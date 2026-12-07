@@ -16,9 +16,11 @@ impl<T, C> QueryClient<T, C> {
     /// heap buffer).
     pub fn invalidate_tags_into(&self, tags: &[Tag64], active_out: &mut Vec<QueryHandle>) {
         active_out.clear();
+        let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
         let (wake, waiters, sync_cb) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
-            let visited_count = s.invalidate_tags_locked(tags, active_out, &mut waiters);
+            let visited_count =
+                s.invalidate_tags_locked(tags, now_i64, Some(active_out), &mut waiters);
             let wake = if visited_count > 0 {
                 s.wake_cb.clone()
             } else {
@@ -33,8 +35,7 @@ impl<T, C> QueryClient<T, C> {
         });
         run_side_effects(wake, waiters);
         if let Some(cb) = sync_cb {
-            let sent_at_ms = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
-            cb(sent_at_ms, SyncMessageRef::InvalidateTags(tags));
+            cb(now_i64, SyncMessageRef::InvalidateTags(tags));
         }
     }
 
@@ -52,16 +53,16 @@ impl<T, C> QueryClient<T, C> {
     /// (also inactive) `StreamPending` slot is released so no waiter blocks on a stream chunk the
     /// client will now refuse.
     pub fn invalidate_all(&self) -> Vec<QueryHandle> {
+        let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
         let (active, wake, waiters, sync_cb) = self.inner.state.with(|s| {
             let mut out = Vec::with_capacity(s.active_slots.len());
             let mut waiters = Vec::new();
-            s.invalidate_all_slots(&mut out, &mut waiters);
+            s.invalidate_all_slots(now_i64, Some(&mut out), &mut waiters);
             (out, s.wake_cb.clone(), waiters, s.sync_cb.clone())
         });
         run_side_effects(wake, waiters);
         if let Some(cb) = sync_cb {
-            let sent_at_ms = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
-            cb(sent_at_ms, SyncMessageRef::InvalidateAll);
+            cb(now_i64, SyncMessageRef::InvalidateAll);
         }
         active
     }
@@ -73,13 +74,13 @@ impl<T, C> QueryClient<T, C> {
         if handles.is_empty() {
             return;
         }
+        let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
         let (wake, waiters) = self.inner.state.with(|s| {
-            let mut active_scratch = Vec::new();
             let mut waiters = Vec::new();
             let mut touched = false;
             for &handle in handles {
                 if s.is_live(handle) {
-                    s.invalidate_slot(handle.slot, &mut active_scratch, &mut waiters);
+                    s.invalidate_slot(handle.slot, now_i64, None, &mut waiters);
                     touched = true;
                 }
             }

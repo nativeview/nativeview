@@ -24,6 +24,8 @@ pub const NVQP_VERSION: u8 = 1;
 pub const MAX_PERSIST_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 /// Fixed header byte size (`4 magic + 1 ver + 8 buster + 8 saved_at + 8 max_age + 4 len = 33`).
 pub const NVQP_HEADER_BYTES: usize = 33;
+/// Hard maximum total byte size of an `NVQP` v1 envelope file or buffer.
+pub const MAX_PERSIST_ENVELOPE_BYTES: usize = NVQP_HEADER_BYTES + MAX_PERSIST_PAYLOAD_BYTES;
 
 const NVQP_BUSTER_SEED: u64 = 0x4E56_5150_4255_5354; // "NVQPBUST"
 

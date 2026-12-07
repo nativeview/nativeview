@@ -9,7 +9,7 @@ use nativeview_hash::xxh64;
 use nativeview_rpc::{MaybeSend, MaybeSync, Tag64, Transport};
 
 pub use self::codec::{nv0q_entry_count, DehydrateError, NV0Q_VERSION};
-pub(crate) use self::codec::{decode_hydration_entries, HydratedPayload};
+pub(crate) use self::codec::{decode_hydration_entries, validate_nv0q_header, HydratedPayload};
 use self::codec::{encode_hydration_entries, DehydrateEntryRef, DehydratePayloadRef};
 
 /// Controls hydration grace flags, stream-chunk epoch guards, and offline age adjustment.
@@ -20,9 +20,12 @@ pub(crate) enum HydrateMode {
     /// Out-of-order `seq > 0` SSR streaming chunk (`FLAG_HYDRATED` set, ignored if `wildcard_epoch > 0`).
     SsrStreamChunk,
     /// Offline persisted snapshot restore (`FLAG_HYDRATED` NOT set so `stale_time_ms` triggers
-    /// background revalidation accurately; `StreamPending` markers ignored; ages shifted by
-    /// `extra_age_ms`).
-    OfflineRestore { extra_age_ms: u64 },
+    /// background revalidation accurately; `StreamPending` and `ProtocolErr` always ignored;
+    /// `DomainErr` skipped unless `include_domain_errors`; ages shifted by `extra_age_ms`).
+    OfflineRestore {
+        extra_age_ms: u64,
+        include_domain_errors: bool,
+    },
 }
 use crate::engine::{query_key_hash, run_side_effects, QueryClient, BODY_HASH_SEED};
 use crate::slab::{
@@ -344,7 +347,8 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     /// slots that already have committed data/errors or local client activity. Returns the number
     /// of entries actually applied.
     pub fn hydrate_bytes(&self, bytes: &[u8]) -> Result<usize, DehydrateError> {
-        self.hydrate_inner(bytes, HydrateMode::SsrInitial)
+        let now_ms = self.inner.clock.now_ms();
+        self.hydrate_inner(bytes, HydrateMode::SsrInitial, now_ms)
     }
 
     /// Fill-only monotonic hydration for an out-of-order streaming `NV0Q` v2 chunk (`seq > 0`).
@@ -352,20 +356,24 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     /// client called `invalidate_all()` after boot, so every streamed server snapshot is stale —
     /// for absent and existing slots alike). Returns the number of entries applied.
     pub fn hydrate_stream_chunk_bytes(&self, bytes: &[u8]) -> Result<usize, DehydrateError> {
-        self.hydrate_inner(bytes, HydrateMode::SsrStreamChunk)
+        let now_ms = self.inner.clock.now_ms();
+        self.hydrate_inner(bytes, HydrateMode::SsrStreamChunk, now_ms)
     }
 
     pub(crate) fn hydrate_inner(
         &self,
         bytes: &[u8],
         mode: HydrateMode,
+        now_ms: u64,
     ) -> Result<usize, DehydrateError> {
         let entries = decode_hydration_entries(bytes)?;
-        let now_ms = self.inner.clock.now_ms();
-        let (is_stream_chunk, extra_age_ms, set_hydrated_flag, skip_stream_pending) = match mode {
-            HydrateMode::SsrInitial => (false, 0, true, false),
-            HydrateMode::SsrStreamChunk => (true, 0, true, false),
-            HydrateMode::OfflineRestore { extra_age_ms } => (false, extra_age_ms, false, true),
+        let (is_stream_chunk, extra_age_ms, set_hydrated_flag, offline_domain_errors) = match mode {
+            HydrateMode::SsrInitial => (false, 0, true, None),
+            HydrateMode::SsrStreamChunk => (true, 0, true, None),
+            HydrateMode::OfflineRestore {
+                extra_age_ms,
+                include_domain_errors,
+            } => (false, extra_age_ms, false, Some(include_domain_errors)),
         };
         let (applied, wake, waiters, tag_cb) = self.inner.state.with(|s| {
             let mut applied = 0usize;
@@ -379,8 +387,17 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
             for entry in entries {
                 let is_pending_entry = matches!(entry.payload, HydratedPayload::StreamPending);
-                if skip_stream_pending && is_pending_entry {
-                    continue;
+                if let Some(allow_domain) = offline_domain_errors {
+                    let allowed = match entry.payload {
+                        HydratedPayload::Ok(_) => true,
+                        HydratedPayload::DomainErr { .. } => allow_domain,
+                        HydratedPayload::ProtocolErr { .. } | HydratedPayload::StreamPending => {
+                            false
+                        }
+                    };
+                    if !allowed {
+                        continue;
+                    }
                 }
                 let key_hash = query_key_hash(entry.proc_id, &entry.encoded_args);
                 let total_age = u64::from(entry.age_ms).saturating_add(extra_age_ms);

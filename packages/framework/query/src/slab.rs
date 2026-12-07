@@ -254,6 +254,7 @@ pub(crate) struct QueryPayload {
     pub active_pos: u32,
     pub completed_seq: u32,
     pub completed_invalidation_version: u64,
+    pub invalidated_at_ms: i64,
     pub in_flight_waiters: Vec<core::task::Waker>,
     pub options: QueryOptions,
 }
@@ -274,6 +275,7 @@ impl QueryPayload {
             active_pos: NONE_IDX,
             completed_seq: 0,
             completed_invalidation_version: 0,
+            invalidated_at_ms: i64::MIN,
             in_flight_waiters: Vec::new(),
             options: QueryOptions::default(),
         }
@@ -301,6 +303,7 @@ impl QueryPayload {
         self.active_pos = NONE_IDX;
         self.completed_seq = 0;
         self.completed_invalidation_version = 0;
+        self.invalidated_at_ms = i64::MIN;
         self.options = QueryOptions::default();
         core::mem::take(&mut self.in_flight_waiters)
     }

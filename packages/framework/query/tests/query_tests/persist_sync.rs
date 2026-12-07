@@ -5,14 +5,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nativeview_query::persist::{
     buster_hash, decode_persist_envelope, encode_persist_envelope, MemoryPersister, PersistConfig,
-    PersistError, QueryPersister, NVQP_MAGIC, NVQP_VERSION,
+    PersistError, QueryPersister, MAX_PERSIST_ENVELOPE_BYTES, MAX_PERSIST_PAYLOAD_BYTES,
+    NVQP_MAGIC, NVQP_VERSION,
 };
 use nativeview_query::sync::{
     decode_sync_packet, encode_sync_packet, with_encoded_sync_packet, MemoryBroadcastBus,
-    QuerySyncBridge, SyncError, SyncMessage, SyncMessageRef, NVQB_MAGIC, NVQB_VERSION,
+    QuerySyncBridge, SyncError, SyncMessage, SyncMessageRef, MAX_SYNC_ARGS_BYTES,
+    MAX_SYNC_FUTURE_SKEW_MS, MAX_SYNC_TAGS, NVQB_MAGIC, NVQB_VERSION,
 };
 use nativeview_query::{
-    DehydrateCursor, ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared,
+    DehydrateCursor, DehydrateError, ManualClock, QueryClient, QueryClientConfig, QueryOptions,
+    Shared,
 };
 use nativeview_rpc::{CborCodec, Procedure, RpcError, RpcStatus, Tag64};
 
@@ -346,7 +349,8 @@ fn persist_fill_only_monotonic_and_excludes_transient_errors_and_stream_pending(
     assert_eq!(client_c.read::<GetItem>(hc1).data.unwrap().title, "Offline v1");
     assert!(client_c.read::<GetItem>(hc2).is_pending());
 
-    // Even if a StreamPending marker is smuggled inside an NVQP payload, offline restore ignores it.
+    // Even if ProtocolErr + StreamPending markers are smuggled inside an NVQP payload, offline
+    // restore skips BOTH and applies ONLY the 1 Ok entry!
     let mut cursor = DehydrateCursor::new();
     let stream_nv0q = client_a
         .dehydrate_initial_stream_chunk(&[h4], &mut cursor)
@@ -354,13 +358,43 @@ fn persist_fill_only_monotonic_and_excludes_transient_errors_and_stream_pending(
     let smuggled = encode_persist_envelope("b1", 10_000, 60_000, &stream_nv0q).unwrap();
     let client_d = make_client(Shared::clone(&clock), ScriptedTransport::default());
     let applied = client_d.restore_persisted_bytes(&smuggled, "b1").unwrap();
-    assert!(applied >= 1);
+    assert_eq!(
+        applied, 1,
+        "offline restore must skip ProtocolErr and StreamPending and apply only the 1 Ok entry"
+    );
+    let hd2 = client_d
+        .subscribe::<GetItem>(&2, QueryOptions::default())
+        .unwrap();
+    assert!(
+        client_d.read::<GetItem>(hd2).is_pending(),
+        "smuggled ProtocolErr must never be hydrated by offline restore"
+    );
     let hd4 = client_d
         .subscribe::<GetItem>(&4, QueryOptions::default())
         .unwrap();
     assert!(
-        !client_d.read::<GetItem>(hd4).is_stream_pending,
+        client_d.read::<GetItem>(hd4).is_pending()
+            && !client_d.read::<GetItem>(hd4).is_stream_pending,
         "offline restore must never wedge slots in StreamPending"
+    );
+
+    // Smuggled DomainErr inside a persisted blob is also skipped unless include_domain_errors=true.
+    let domain_raw_nv0q = domain_src.dehydrate_bytes().unwrap();
+    let domain_smuggled = encode_persist_envelope("b1", 10_000, 60_000, &domain_raw_nv0q).unwrap();
+    let client_e = make_client(Shared::clone(&clock), ScriptedTransport::default());
+    assert_eq!(
+        client_e
+            .restore_persisted_bytes(&domain_smuggled, "b1")
+            .unwrap(),
+        0,
+        "default offline restore must skip smuggled DomainErr"
+    );
+    assert_eq!(
+        client_e
+            .restore_persisted_bytes_with_options(&domain_smuggled, "b1", true)
+            .unwrap(),
+        1,
+        "opt-in offline restore must accept DomainErr"
     );
 }
 
@@ -535,7 +569,8 @@ fn multi_tab_sync_propagates_data_invalidations_actions_removals_and_suppresses_
     assert_eq!(bus.sent_count(), 2);
     assert!(client_b.read::<GetItem>(hb).is_invalidated);
 
-    // 3. Same-millisecond refetch after invalidation propagates to Tab B cleanly.
+    // 3. Post-invalidation refetch (+1ms) propagates to Tab B cleanly.
+    clock.advance(1);
     block_on(client_a.fetch_handle::<GetItem>(ha)).unwrap();
     assert_eq!(bus.sent_count(), 3);
     let snap_b2 = client_b.read::<GetItem>(hb);
@@ -714,6 +749,7 @@ fn multi_tab_sync_guards_against_stale_timestamps_optimistic_layers_and_in_fligh
 
     // 5. Once idle, strictly fresher remote t = 14_000 updates Client B!
     clock_a.set(14_000);
+    clock_b.set(14_000);
     client_a
         .set_query_data::<GetItem>(
             &1,
@@ -728,6 +764,412 @@ fn multi_tab_sync_guards_against_stale_timestamps_optimistic_layers_and_in_fligh
         client_b.read::<GetItem>(hb).data.unwrap().title,
         "Fresher A (14s)"
     );
+}
+
+#[test]
+fn remove_query_and_remote_remove_slot_clear_in_flight_fetch_flag_without_wedging() {
+    let clock = Shared::new(ManualClock::new(10_000));
+    let bus = Shared::new(MemoryBroadcastBus::new());
+    let client_a = make_client(Shared::clone(&clock), ScriptedTransport::default());
+    let client_b = make_client(Shared::clone(&clock), ScriptedTransport::default());
+    let _sync_a = client_a.attach_sync_with_sender_id(Shared::clone(&bus), 1);
+    let _sync_b = client_b.attach_sync_with_sender_id(Shared::clone(&bus), 2);
+
+    let ha = client_a
+        .subscribe::<GetItem>(&1, QueryOptions::default().stale_time_ms(60_000))
+        .unwrap();
+    let hb = client_b
+        .subscribe::<GetItem>(&1, QueryOptions::default().stale_time_ms(60_000))
+        .unwrap();
+
+    // Start in-flight fetches on BOTH A and B.
+    let (ticket_a, _) = client_a.begin_fetch(ha).unwrap();
+    let (ticket_b, _) = client_b.begin_fetch(hb).unwrap();
+    assert!(client_a.read::<GetItem>(ha).is_fetching);
+    assert!(client_b.read::<GetItem>(hb).is_fetching);
+
+    // Local remove_query on A (also broadcasting RemoveSlot to B) MUST clear FLAG_IS_FETCHING!
+    assert!(client_a.remove_query::<GetItem>(&1).unwrap());
+    assert!(
+        !client_a.read::<GetItem>(ha).is_fetching,
+        "local remove_query must clear FLAG_IS_FETCHING on subscribed slot"
+    );
+    assert!(
+        !client_b.read::<GetItem>(hb).is_fetching,
+        "remote RemoveSlot must clear FLAG_IS_FETCHING on subscribed slot"
+    );
+
+    // Stale pre-removal fetch tickets must be rejected cleanly on completion.
+    assert!(!client_a.complete_fetch::<GetItem>(
+        ticket_a,
+        Err(RpcError::Transport(
+            nativeview_rpc::TransportError::network("late")
+        )),
+    ));
+    assert!(!client_b.complete_fetch::<GetItem>(
+        ticket_b,
+        Err(RpcError::Transport(
+            nativeview_rpc::TransportError::network("late")
+        )),
+    ));
+
+    // Subsequent fetch on A AND remote QuerySettled propagation to B must both succeed!
+    clock.advance(5);
+    block_on(client_a.fetch_handle::<GetItem>(ha)).unwrap();
+    assert_eq!(client_a.read::<GetItem>(ha).data.unwrap().title, "Item 1 v0");
+    assert_eq!(client_b.read::<GetItem>(hb).data.unwrap().title, "Item 1 v0");
+}
+
+#[test]
+fn remote_sync_clock_skew_rejection_clamping_pre_invalidation_and_gc_refresh() {
+    let clock_a = Shared::new(ManualClock::new(10_000));
+    let clock_b = Shared::new(ManualClock::new(10_000));
+    let client_a = make_client(Shared::clone(&clock_a), ScriptedTransport::default());
+    let client_b = make_client(Shared::clone(&clock_b), ScriptedTransport::default());
+
+    client_a
+        .set_query_data::<GetItem>(
+            &1,
+            Item {
+                id: 1,
+                title: "Remote v1".into(),
+                closed: false,
+            },
+        )
+        .unwrap();
+    let nv0q = client_a.dehydrate_bytes().unwrap();
+
+    // 1. Negative sent_at_ms rejected with ClockSkew.
+    let neg_pkt = encode_sync_packet(99, -1, SyncMessageRef::QuerySettled(&nv0q)).unwrap();
+    assert!(matches!(
+        client_b.apply_remote_sync_packet(&neg_pkt),
+        Err(SyncError::ClockSkew { sent_at_ms: -1, .. })
+    ));
+
+    // 2. Far-future sent_at_ms (> now + MAX_SYNC_FUTURE_SKEW_MS) rejected with ClockSkew.
+    let far_future = 10_000 + MAX_SYNC_FUTURE_SKEW_MS + 1;
+    let future_pkt =
+        encode_sync_packet(99, far_future, SyncMessageRef::QuerySettled(&nv0q)).unwrap();
+    assert!(matches!(
+        client_b.apply_remote_sync_packet(&future_pkt),
+        Err(SyncError::ClockSkew {
+            sent_at_ms,
+            now_ms: 10_000,
+        }) if sent_at_ms == far_future
+    ));
+
+    // 3. Within-tolerance future skew (+2_000ms <= 5_000ms) accepted, AND stored updated_at_ms is
+    //    clamped to local now_ms (10_000) so stale_time_ms=3_000 expires at t=13_000 (not 15_000)!
+    let mild_skew_pkt =
+        encode_sync_packet(99, 12_000, SyncMessageRef::QuerySettled(&nv0q)).unwrap();
+    assert!(client_b.apply_remote_sync_packet(&mild_skew_pkt).unwrap());
+    let hb = client_b
+        .subscribe::<GetItem>(&1, QueryOptions::default().stale_time_ms(3_000))
+        .unwrap();
+    assert!(!client_b.read::<GetItem>(hb).is_stale);
+    clock_b.set(13_000);
+    assert!(
+        client_b.read::<GetItem>(hb).is_stale,
+        "clamped updated_at_ms must expire on local clock without freezing freshness"
+    );
+
+    // 4. Pre-invalidation delayed QuerySettled MUST NOT clear a newer local invalidation!
+    clock_b.set(15_000);
+    let _ = client_b.invalidate_tags(&[Tag64::keyed("item", 1)]);
+    assert!(client_b.read::<GetItem>(hb).is_invalidated);
+
+    let pre_inv_pkt = encode_sync_packet(99, 14_000, SyncMessageRef::QuerySettled(&nv0q)).unwrap();
+    assert!(
+        !client_b.apply_remote_sync_packet(&pre_inv_pkt).unwrap(),
+        "pre-invalidation remote QuerySettled (14s < 15s) must be rejected"
+    );
+    assert!(client_b.read::<GetItem>(hb).is_invalidated);
+
+    let same_ms_pkt = encode_sync_packet(99, 15_000, SyncMessageRef::QuerySettled(&nv0q)).unwrap();
+    assert!(
+        !client_b.apply_remote_sync_packet(&same_ms_pkt).unwrap(),
+        "same-ms remote QuerySettled (15s == 15s) must fail closed against invalidation"
+    );
+    assert!(client_b.read::<GetItem>(hb).is_invalidated);
+
+    // Post-invalidation packet (15_001 > 15_000) is accepted!
+    clock_b.set(15_001);
+    let post_inv_pkt =
+        encode_sync_packet(99, 15_001, SyncMessageRef::QuerySettled(&nv0q)).unwrap();
+    assert!(client_b.apply_remote_sync_packet(&post_inv_pkt).unwrap());
+    assert!(!client_b.read::<GetItem>(hb).is_invalidated);
+
+    // Wildcard invalidate_all at t=20_000 also rejects delayed packets for absent slots!
+    clock_b.set(20_000);
+    let _ = client_b.invalidate_all();
+    client_a
+        .set_query_data::<GetItem>(
+            &77,
+            Item {
+                id: 77,
+                title: "Pre-wildcard".into(),
+                closed: false,
+            },
+        )
+        .unwrap();
+    let nv0q_77 = client_a.dehydrate_bytes().unwrap();
+    let stale_wc_pkt =
+        encode_sync_packet(99, 19_000, SyncMessageRef::QuerySettled(&nv0q_77)).unwrap();
+    assert!(!client_b.apply_remote_sync_packet(&stale_wc_pkt).unwrap());
+
+    // 5. Refresh `last_inactive_ms` when remote QuerySettled updates an inactive slot.
+    let clock_gc = Shared::new(ManualClock::new(10_000));
+    let client_gc = make_client(Shared::clone(&clock_gc), ScriptedTransport::default());
+    let h_gc = client_gc
+        .subscribe::<GetItem>(&1, QueryOptions::default().gc_time_ms(5_000))
+        .unwrap();
+    client_gc.unsubscribe(h_gc); // inactive since 10_000
+    clock_gc.set(14_000);
+    let refresh_pkt = encode_sync_packet(99, 14_000, SyncMessageRef::QuerySettled(&nv0q)).unwrap();
+    assert!(client_gc.apply_remote_sync_packet(&refresh_pkt).unwrap());
+    clock_gc.set(16_000); // 6s since 10_000, but only 2s since remote refresh at 14_000
+    assert_eq!(
+        client_gc.gc_sweep(64),
+        0,
+        "remote QuerySettled must refresh last_inactive_ms on inactive slot"
+    );
+}
+
+#[test]
+fn reattach_sync_handle_suppresses_superseded_self_echo_and_chunks_large_tag_batches() {
+    let clock = Shared::new(ManualClock::new(10_000));
+    let bus = Shared::new(MemoryBroadcastBus::new());
+    let client_a = make_client(Shared::clone(&clock), ScriptedTransport::default());
+    let client_b = make_client(Shared::clone(&clock), ScriptedTransport::default());
+
+    // Attach h1 then re-attach h2 on the SAME client_a while h1 stays alive.
+    let h1 = client_a.attach_sync_with_sender_id(Shared::clone(&bus), 100);
+    let h2 = client_a.attach_sync_with_sender_id(Shared::clone(&bus), 200);
+    let _hb_sync = client_b.attach_sync_with_sender_id(Shared::clone(&bus), 300);
+
+    let ha = client_a
+        .subscribe::<GetItem>(&1, QueryOptions::default().stale_time_ms(60_000))
+        .unwrap();
+    let hb = client_b
+        .subscribe::<GetItem>(&1, QueryOptions::default().stale_time_ms(60_000))
+        .unwrap();
+    client_a
+        .set_query_data::<GetItem>(
+            &1,
+            Item {
+                id: 1,
+                title: "Before inv".into(),
+                closed: false,
+            },
+        )
+        .unwrap();
+    let inv_ver_before = client_a.read::<GetItem>(ha).invalidation_version;
+    let _ = client_a.invalidate_tags(&[Tag64::keyed("item", 1)]);
+    let inv_ver_after = client_a.read::<GetItem>(ha).invalidation_version;
+    // Superseded h1 MUST NOT apply h2's broadcast back onto client_a (single bump, not double!).
+    assert_eq!(
+        inv_ver_after - inv_ver_before,
+        1,
+        "superseded QuerySyncHandle must not self-echo double-invalidate"
+    );
+    assert!(client_b.read::<GetItem>(hb).is_invalidated);
+
+    // Dropping old h1 must NOT detach active h2.
+    drop(h1);
+    clock.advance(5);
+    client_a
+        .set_query_data::<GetItem>(
+            &1,
+            Item {
+                id: 1,
+                title: "Still synced via h2".into(),
+                closed: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        client_b.read::<GetItem>(hb).data.unwrap().title,
+        "Still synced via h2"
+    );
+
+    // Chunking > MAX_SYNC_TAGS (1050 tags where the matching tag is at index 1049).
+    let mut many_tags: Vec<Tag64> = (0..1049u64).map(|i| Tag64::keyed("filler", i)).collect();
+    many_tags.push(Tag64::keyed("item", 1));
+    let sent_before = bus.sent_count();
+    let _ = client_a.invalidate_tags(&many_tags);
+    assert_eq!(
+        bus.sent_count() - sent_before,
+        2,
+        "1050 tags must be chunked into 2 NVQB packets (1024 + 26)"
+    );
+    assert!(
+        client_b.read::<GetItem>(hb).is_invalidated,
+        "second chunk containing tag #1050 must invalidate Tab B"
+    );
+
+    drop(h2);
+}
+
+#[test]
+fn nvqb_and_nvqp_boundary_limits_heap_spill_and_distinct_nv0q_errors() {
+    // 1. NVQB >256B heap-spill round-trip (40 tags = 22 + 2 + 320 = 344 bytes > SYNC_STACK_BUF_BYTES).
+    let forty_tags: Vec<Tag64> = (0..40u64).map(|i| Tag64::keyed("spill", i)).collect();
+    let spill_len = with_encoded_sync_packet(
+        7,
+        5_000,
+        SyncMessageRef::InvalidateTags(&forty_tags),
+        |pkt| {
+            let dec = decode_sync_packet(pkt).unwrap();
+            assert_eq!(dec.message, SyncMessage::InvalidateTags(forty_tags.clone()));
+            pkt.len()
+        },
+    )
+    .unwrap();
+    assert_eq!(spill_len, 22 + 2 + 40 * 8);
+
+    // 2. NVQB TooManyTags & RemoveSlot TooLarge.
+    let too_many: Vec<Tag64> = (0..=MAX_SYNC_TAGS as u64).map(Tag64::from_raw).collect();
+    assert_eq!(
+        encode_sync_packet(1, 0, SyncMessageRef::InvalidateTags(&too_many)),
+        Err(SyncError::TooManyTags(MAX_SYNC_TAGS + 1))
+    );
+    let huge_args = vec![0u8; MAX_SYNC_ARGS_BYTES + 1];
+    assert_eq!(
+        encode_sync_packet(
+            1,
+            0,
+            SyncMessageRef::RemoveSlot {
+                proc_id: GetItem::ID,
+                encoded_args: &huge_args,
+            }
+        ),
+        Err(SyncError::TooLarge(MAX_SYNC_ARGS_BYTES + 1))
+    );
+
+    // 3. Distinct DehydrateError variants preserved inside NVQB QuerySettled validation.
+    assert_eq!(
+        encode_sync_packet(1, 0, SyncMessageRef::QuerySettled(b"NV")),
+        Err(SyncError::Dehydrate(DehydrateError::Truncated))
+    );
+    assert_eq!(
+        encode_sync_packet(1, 0, SyncMessageRef::QuerySettled(b"BAD!2\0\0\0\0")),
+        Err(SyncError::Dehydrate(DehydrateError::InvalidMagic))
+    );
+    assert_eq!(
+        encode_sync_packet(1, 0, SyncMessageRef::QuerySettled(b"NV0Q\x09\0\0\0\0")),
+        Err(SyncError::Dehydrate(DehydrateError::UnsupportedVersion(9)))
+    );
+
+    // 4. NVQP TooLarge + max_age_ms == 0 + max_age_ms == u64::MAX edge cases.
+    let huge_payload = vec![0u8; MAX_PERSIST_PAYLOAD_BYTES + 1];
+    assert_eq!(
+        encode_persist_envelope("b", 0, 1000, &huge_payload),
+        Err(PersistError::TooLarge(MAX_PERSIST_PAYLOAD_BYTES + 1))
+    );
+
+    let clock = Shared::new(ManualClock::new(10_000));
+    let client = make_client(Shared::clone(&clock), ScriptedTransport::default());
+    client
+        .set_query_data::<GetItem>(
+            &1,
+            Item {
+                id: 1,
+                title: "Boundary".into(),
+                closed: false,
+            },
+        )
+        .unwrap();
+    let zero_age = client.persist_bytes("b", 0).unwrap();
+    let dst_same = make_client(Shared::new(ManualClock::new(10_000)), ScriptedTransport::default());
+    assert_eq!(dst_same.restore_persisted_bytes(&zero_age, "b").unwrap(), 1);
+    let dst_plus1 =
+        make_client(Shared::new(ManualClock::new(10_001)), ScriptedTransport::default());
+    assert_eq!(
+        dst_plus1.restore_persisted_bytes(&zero_age, "b"),
+        Err(PersistError::Expired {
+            age_ms: 1,
+            max_age_ms: 0,
+        })
+    );
+
+    let inf_age = client.persist_bytes("b", u64::MAX).unwrap();
+    let dst_far = make_client(
+        Shared::new(ManualClock::new(10_000_000_000)),
+        ScriptedTransport::default(),
+    );
+    assert_eq!(dst_far.restore_persisted_bytes(&inf_age, "b").unwrap(), 1);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn file_persister_concurrent_writers_and_oversized_load_rejection() {
+    use nativeview_query::FilePersister;
+
+    let unique = format!(
+        "nv_query_file_conc_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let dir = std::env::temp_dir().join(unique);
+    let persister = Shared::new(FilePersister::new(&dir));
+    let clock = Shared::new(ManualClock::new(10_000));
+
+    let mut handles = Vec::new();
+    for worker in 0..8u64 {
+        let p = Shared::clone(&persister);
+        let c_clk = Shared::clone(&clock);
+        handles.push(std::thread::spawn(move || {
+            let client = make_client(c_clk, ScriptedTransport::default());
+            client
+                .set_query_data::<GetItem>(
+                    &worker,
+                    Item {
+                        id: worker,
+                        title: format!("Worker {worker}"),
+                        closed: false,
+                    },
+                )
+                .unwrap();
+            let cfg = PersistConfig::new("shared.key", "conc-v1", 60_000);
+            for _ in 0..4 {
+                p.save(
+                    &cfg.key,
+                    &client.persist_bytes(&cfg.buster, cfg.max_age_ms).unwrap(),
+                )
+                .unwrap();
+            }
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    // Resulting snapshot must decode cleanly (zero torn reads) and leave zero orphan .tmp files.
+    let bytes = persister.load("shared.key").unwrap().unwrap();
+    decode_persist_envelope(&bytes).unwrap();
+    let tmp_files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(tmp_files.is_empty(), "orphan tmp files: {tmp_files:?}");
+
+    // Oversized file on disk MUST fail with PersistError::TooLarge rather than OOMing.
+    let big_path = persister.path_for_key("oversized.key");
+    let big_file = std::fs::File::create(&big_path).unwrap();
+    big_file
+        .set_len((MAX_PERSIST_ENVELOPE_BYTES as u64) + 16)
+        .unwrap();
+    drop(big_file);
+    assert!(matches!(
+        persister.load("oversized.key"),
+        Err(PersistError::TooLarge(_))
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -797,7 +1239,27 @@ fn counting_alloc_zero_alloc_hot_paths_and_bounded_codec_allocs() {
         "4-tag InvalidateTags stack encode must be 0-alloc"
     );
 
-    // 4. Applying remote InvalidateTags packet on a client with no matching slots = ZERO allocations.
+    // 4. Applying remote InvalidateTags & InvalidateAll packets WITH matching active slots = ZERO allocations!
+    let matching_tags = [Tag64::of("items.list")];
+    let pkt_tags_hit =
+        encode_sync_packet(999, 10_000, SyncMessageRef::InvalidateTags(&matching_tags)).unwrap();
+    let (applied_tags, apply_hit_allocs) =
+        count_allocs(|| client.apply_remote_sync_packet(&pkt_tags_hit).unwrap());
+    assert!(applied_tags);
+    assert_eq!(
+        apply_hit_allocs, 0,
+        "remote InvalidateTags matching active slot must be 0-alloc"
+    );
+
+    let pkt_all = encode_sync_packet(999, 10_000, SyncMessageRef::InvalidateAll).unwrap();
+    let (applied_all, apply_all_allocs) =
+        count_allocs(|| client.apply_remote_sync_packet(&pkt_all).unwrap());
+    assert!(applied_all);
+    assert_eq!(
+        apply_all_allocs, 0,
+        "remote InvalidateAll matching active slot must be 0-alloc"
+    );
+
     let pkt_tags =
         encode_sync_packet(999, 10_000, SyncMessageRef::InvalidateTags(&four_tags)).unwrap();
     let (_, apply_miss_allocs) =

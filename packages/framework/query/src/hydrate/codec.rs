@@ -31,15 +31,33 @@ const MAGIC: [u8; 4] = *b"NV0Q";
 /// Current `NV0Q` binary hydration wire format version (`2`).
 pub const NV0Q_VERSION: u8 = 2;
 
+/// Validates an `NV0Q` v2 header (magic, version, length, entry ceiling) and returns its entry
+/// count with distinct [`DehydrateError`] diagnostics.
+pub(crate) fn validate_nv0q_header(bytes: &[u8]) -> Result<u32, DehydrateError> {
+    if bytes.len() > MAX_HYDRATE_BYTES {
+        return Err(DehydrateError::TooLarge(bytes.len()));
+    }
+    if bytes.len() < MAGIC.len() {
+        return Err(DehydrateError::Truncated);
+    }
+    let mut r = ByteReader::new(bytes);
+    r.expect_magic(&MAGIC)
+        .map_err(|_| DehydrateError::InvalidMagic)?;
+    let version = r.read_u8().map_err(|_| DehydrateError::Truncated)?;
+    if version != NV0Q_VERSION {
+        return Err(DehydrateError::UnsupportedVersion(version));
+    }
+    let count = r.read_u32().map_err(|_| DehydrateError::Truncated)?;
+    if (count as usize) > MAX_HYDRATE_ENTRIES {
+        return Err(DehydrateError::TooManyEntries(count as usize));
+    }
+    Ok(count)
+}
+
 /// Reads the encoded entry count from an `NV0Q` v2 header in O(1) without decoding payloads.
 #[inline]
 pub fn nv0q_entry_count(bytes: &[u8]) -> Option<u32> {
-    let mut r = ByteReader::new(bytes);
-    r.expect_magic(&MAGIC).ok()?;
-    if r.read_u8().ok()? != NV0Q_VERSION {
-        return None;
-    }
-    r.read_u32().ok()
+    validate_nv0q_header(bytes).ok()
 }
 const MAX_HYDRATE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_HYDRATE_ENTRIES: usize = 4096;

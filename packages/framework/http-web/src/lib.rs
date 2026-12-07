@@ -36,22 +36,36 @@
 //! - [`FetchTransport`]: Implements [`nativeview_rpc::Transport`] over browser `POST` requests with
 //!   `application/cbor`, `redirect: "manual"`, streaming `ReadableStream` size capping, and
 //!   `AbortController` cancellation.
-//! - [`BrowserClock`]: Implements [`nativeview_query::Clock`] backed by `performance.now()` on
-//!   `wasm32` and `SystemClock` on native hosts.
+//! - [`BrowserClock`] & [`BrowserWallClock`]: Implement [`nativeview_query::Clock`] backed by
+//!   `performance.now()` (monotonic) and `Date.now()` (Unix epoch wall clock) on `wasm32`, falling
+//!   back to `SystemClock` / `WallClock` on native hosts.
 //! - [`attach_browser_lifecycle`] & [`LifecycleGuard`]: Subscribes to browser `visibilitychange`,
 //!   `focus`, and `online` events to drive query cache revalidation, detaching listeners on drop.
+//! - `WebStoragePersister` (`wasm32`): Implements [`nativeview_query::QueryPersister`] over
+//!   `localStorage` / `sessionStorage` with base64-encoded `NVQP` binary envelopes (zero `web-sys`).
+//! - `WebBroadcastTransport` & `attach_browser_sync` (`wasm32`): Implements
+//!   [`nativeview_query::QuerySyncTransport`] over browser `BroadcastChannel` with binary
+//!   `Uint8Array` / `ArrayBuffer` frames (zero `web-sys`).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[cfg(target_arch = "wasm32")]
+pub mod broadcast;
 pub mod config;
 #[cfg(target_arch = "wasm32")]
 mod js_fetch;
+#[cfg(target_arch = "wasm32")]
+pub mod persist;
 pub mod transport;
 
+#[cfg(target_arch = "wasm32")]
+pub use broadcast::{attach_browser_sync, random_browser_sender_id, WebBroadcastTransport};
 pub use config::{CredentialsMode, FetchConfig, DEFAULT_FETCH_TIMEOUT_MS};
+#[cfg(target_arch = "wasm32")]
+pub use persist::WebStoragePersister;
 pub use transport::{
-    attach_browser_lifecycle, BrowserClock, FetchTransport, LifecycleGuard,
+    attach_browser_lifecycle, BrowserClock, BrowserWallClock, FetchTransport, LifecycleGuard,
 };

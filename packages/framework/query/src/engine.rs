@@ -558,18 +558,13 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             settle_layers_up_to(payload, new_fetch_gen);
             let job = prepare_recompute_job(handle.slot, &mut s.metas[idx], &mut s.payloads[idx]);
             let wake = s.mark_dirty(handle.slot);
-            let sync_payload = s.sync_cb.clone().and_then(|cb| {
-                let bytes = crate::hydrate::dehydrate_slot_ok_in_state(s, handle.slot, now_ms)?
-                    .ok()?;
-                Some((cb, bytes))
-            });
+            let sync_payload = crate::sync::prepare_slot_sync_emit(s, handle.slot, now_ms);
             (handle, wake, waiters, job, sync_payload)
         });
         let recompute_wake = job.and_then(|j| self.recompute_jobs_outside_lock(vec![j]));
         run_side_effects(recompute_wake.or(wake), waiters);
-        if let Some((cb, nv0q)) = sync_payload {
-            let sent_at_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-            cb(sent_at_ms, crate::sync::SyncMessageRef::QuerySettled(&nv0q));
+        if let Some((cb, emit)) = sync_payload {
+            emit.dispatch(&cb, i64::try_from(now_ms).unwrap_or(i64::MAX));
         }
         Ok(handle)
     }

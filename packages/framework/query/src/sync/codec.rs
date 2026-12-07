@@ -17,7 +17,7 @@ use core::fmt;
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, CodecError, SliceWriter};
 use nativeview_rpc::{ProcId, Tag64};
 
-use crate::hydrate::{nv0q_entry_count, DehydrateError};
+use crate::hydrate::{validate_nv0q_header, DehydrateError};
 use crate::persist::MAX_PERSIST_PAYLOAD_BYTES;
 
 /// Fixed 4-byte magic prefix for multi-tab query sync packets.
@@ -30,6 +30,8 @@ pub const NVQB_HEADER_BYTES: usize = 22;
 pub const MAX_SYNC_TAGS: usize = 1024;
 /// Hard ceiling on `encoded_args` length inside a `RemoveSlot` packet (1 MiB).
 pub const MAX_SYNC_ARGS_BYTES: usize = 1024 * 1024;
+/// Hard maximum total byte size of any valid `NVQB` v1 packet.
+pub const MAX_SYNC_PACKET_BYTES: usize = NVQB_HEADER_BYTES + 4 + MAX_PERSIST_PAYLOAD_BYTES;
 /// Stack buffer capacity used for zero-allocation encoding of small `NVQB` packets.
 pub const SYNC_STACK_BUF_BYTES: usize = 256;
 
@@ -55,6 +57,13 @@ pub enum SyncError {
     TooManyTags(usize),
     /// Packet payload exceeded its wire size limit.
     TooLarge(usize),
+    /// Remote packet timestamp was negative or beyond allowed future clock skew.
+    ClockSkew {
+        /// Timestamp carried in the incoming `NVQB` packet.
+        sent_at_ms: i64,
+        /// Current local clock timestamp observed on receive.
+        now_ms: u64,
+    },
     /// Inner `NV0Q` payload in `QuerySettled` failed validation or decoding.
     Dehydrate(DehydrateError),
     /// Platform sync transport failure (e.g., `BroadcastChannel` unavailable).
@@ -71,6 +80,10 @@ impl fmt::Display for SyncError {
             Self::UnknownKind(k) => write!(f, "unknown NVQB sync message kind {k}"),
             Self::TooManyTags(n) => write!(f, "NVQB sync packet has too many tags ({n})"),
             Self::TooLarge(n) => write!(f, "NVQB sync payload exceeds limit ({n} bytes)"),
+            Self::ClockSkew { sent_at_ms, now_ms } => write!(
+                f,
+                "NVQB sync timestamp ({sent_at_ms} ms) is skewed relative to clock ({now_ms} ms)"
+            ),
             Self::Dehydrate(err) => write!(f, "NVQB inner NV0Q error: {err}"),
             Self::Transport(msg) => write!(f, "query sync transport error: {msg}"),
         }
@@ -173,9 +186,7 @@ fn encoded_packet_len(message: SyncMessageRef<'_>) -> Result<usize, SyncError> {
             if nv0q.len() > MAX_PERSIST_PAYLOAD_BYTES {
                 return Err(SyncError::TooLarge(nv0q.len()));
             }
-            if nv0q_entry_count(nv0q).is_none() {
-                return Err(SyncError::Dehydrate(DehydrateError::InvalidMagic));
-            }
+            validate_nv0q_header(nv0q)?;
             Ok(NVQB_HEADER_BYTES + 4 + nv0q.len())
         }
         SyncMessageRef::RemoveSlot { encoded_args, .. } => {
@@ -300,9 +311,7 @@ pub(crate) fn decode_sync_packet_view(bytes: &[u8]) -> Result<SyncPacketView<'_>
                     CodecError::LenOverflow { len, .. } => SyncError::TooLarge(len),
                     _ => SyncError::Truncated,
                 })?;
-            if nv0q_entry_count(nv0q).is_none() {
-                return Err(SyncError::Dehydrate(DehydrateError::InvalidMagic));
-            }
+            validate_nv0q_header(nv0q)?;
             SyncMessageView::QuerySettled(nv0q)
         }
         KIND_REMOVE_SLOT => {

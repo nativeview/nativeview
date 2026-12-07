@@ -65,12 +65,13 @@
 //!   SSR dehydration and monotonic fill-only streaming hydration.
 //! - [`QueryPersister`], [`PersistConfig`], [`PersistError`], & [`MemoryPersister`]: Versioned
 //!   `NVQP` v1 offline query persistence wrapping `NV0Q` v2 payloads with `xxh64` buster checks,
-//!   offline elapsed-time age adjustment, native atomic `FilePersister`, and browser
-//!   `WebStoragePersister`.
+//!   offline elapsed-time age adjustment, and native atomic `FilePersister` (browser `localStorage`
+//!   / `sessionStorage` adapter lives in `nativeview-http-web`).
 //! - [`QuerySyncBridge`], [`QuerySyncHandle`], [`QuerySyncTransport`], & [`MemoryBroadcastBus`]:
 //!   Versioned `NVQB` v1 binary multi-tab cache sync (tag/wildcard invalidations, settled data
 //!   propagation, slot removal) with zero-overhead unattached hot paths, self-echo/loop
-//!   suppression, and real browser `WebBroadcastTransport` (`BroadcastChannel` over `Uint8Array`).
+//!   suppression, and conflict guards (browser `BroadcastChannel` adapter lives in
+//!   `nativeview-http-web`).
 //! - [`SsrBoundaryRegistry`], [`BoundaryQuerySet`], & [`SuspenseIdAllocator`]: Per-boundary query
 //!   handle attribution for out-of-order Declarative Shadow DOM SSR streaming.
 
@@ -106,8 +107,6 @@ pub use hydrate::{nv0q_entry_count, DehydrateCursor};
 pub use optimistic::{OptimisticHandle, OptimisticTx};
 #[cfg(not(target_arch = "wasm32"))]
 pub use persist::FilePersister;
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub use persist::WebStoragePersister;
 pub use persist::{
     buster_hash, MemoryPersister, PersistConfig, PersistEnvelopeRef, PersistError, QueryPersister,
     NVQP_VERSION,
@@ -119,15 +118,11 @@ pub use suspense::{
     sanitize_slot_id, BoundaryHookRecord, BoundaryKey, BoundaryQuerySet, InDeferredSuspense,
     SsrBoundaryEntry, SsrBoundaryRegistry, SuspenseIdAllocator,
 };
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub use sync::WebBroadcastTransport;
 pub use sync::{
     decode_sync_packet, encode_sync_packet, MemoryBroadcastBus, QuerySyncBridge, QuerySyncHandle,
     QuerySyncTransport, SyncError, SyncMessage, SyncMessageCallback, SyncMessageRef, SyncPacket,
     SyncSubscription, NVQB_VERSION,
 };
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub use types::BrowserWallClock;
 #[cfg(not(target_arch = "wasm32"))]
 pub use types::{SystemClock, WallClock};
 pub use types::{

@@ -127,6 +127,7 @@ pub(crate) struct CacheState {
     pub active_slots: Vec<QuerySlotId>,
     pub dirty_slots: Vec<QuerySlotId>,
     pub wildcard_epoch: u32,
+    pub wildcard_invalidated_at_ms: i64,
     pub next_mutation_id: u64,
     pub gc_cursor: usize,
     pub live_count: usize,
@@ -154,6 +155,7 @@ impl CacheState {
             active_slots: Vec::new(),
             dirty_slots: Vec::new(),
             wildcard_epoch: 0,
+            wildcard_invalidated_at_ms: i64::MIN,
             next_mutation_id: 1,
             gc_cursor: 0,
             live_count: 0,
@@ -346,14 +348,16 @@ impl CacheState {
     /// client now refuses. Returns whether any slot was invalidated or released.
     pub(crate) fn invalidate_all_slots(
         &mut self,
-        active_out: &mut Vec<QueryHandle>,
+        now_i64: i64,
+        mut active_out: Option<&mut Vec<QueryHandle>>,
         waiters_out: &mut Vec<Waker>,
     ) -> bool {
         self.wildcard_epoch = self.wildcard_epoch.wrapping_add(1);
+        self.wildcard_invalidated_at_ms = self.wildcard_invalidated_at_ms.max(now_i64);
         let active_len = self.active_slots.len();
         for i in 0..active_len {
             let slot = self.active_slots[i];
-            self.invalidate_slot(slot, active_out, waiters_out);
+            self.invalidate_slot(slot, now_i64, active_out.as_deref_mut(), waiters_out);
         }
         let (released, _) = self.release_stream_pending(waiters_out);
         active_len > 0 || released > 0
@@ -501,11 +505,12 @@ impl CacheState {
     }
 
     /// Invalidates every live slot carrying any tag in `tags` (plus wildcard-subscribed slots)
-    /// into `active_out`, returning how many slot visits occurred.
+    /// into optional `active_out`, returning how many slot visits occurred.
     pub(crate) fn invalidate_tags_locked(
         &mut self,
         tags: &[Tag64],
-        active_out: &mut Vec<QueryHandle>,
+        now_i64: i64,
+        mut active_out: Option<&mut Vec<QueryHandle>>,
         waiters_out: &mut Vec<Waker>,
     ) -> usize {
         let mut visited_count = 0usize;
@@ -528,12 +533,12 @@ impl CacheState {
             });
             if let Some(vec) = overflow {
                 for slot in vec {
-                    self.invalidate_slot(slot, active_out, waiters_out);
+                    self.invalidate_slot(slot, now_i64, active_out.as_deref_mut(), waiters_out);
                     visited_count += 1;
                 }
             } else {
                 for &slot in &cur_slots[..len] {
-                    self.invalidate_slot(slot, active_out, waiters_out);
+                    self.invalidate_slot(slot, now_i64, active_out.as_deref_mut(), waiters_out);
                     visited_count += 1;
                 }
             }
@@ -543,7 +548,12 @@ impl CacheState {
                 if !self.metas[idx].is_free()
                     && (self.metas[idx].flags & FLAG_SUBSCRIBED_ALL) != 0
                 {
-                    self.invalidate_slot(QuerySlotId(idx as u32), active_out, waiters_out);
+                    self.invalidate_slot(
+                        QuerySlotId(idx as u32),
+                        now_i64,
+                        active_out.as_deref_mut(),
+                        waiters_out,
+                    );
                     visited_count += 1;
                 }
             }
@@ -554,7 +564,8 @@ impl CacheState {
     pub(crate) fn invalidate_slot(
         &mut self,
         slot: QuerySlotId,
-        active_out: &mut Vec<QueryHandle>,
+        now_i64: i64,
+        active_out: Option<&mut Vec<QueryHandle>>,
         waiters_out: &mut Vec<Waker>,
     ) {
         let idx = slot.index();
@@ -563,17 +574,18 @@ impl CacheState {
         }
         self.clear_stream_pending(idx, FLAG_IS_FETCHING | FLAG_HYDRATED);
         let meta = &mut self.metas[idx];
-        // Bump `fetch_gen` BEFORE refetch so slow pre-mutation replies are discarded cleanly.
         meta.fetch_gen = meta.fetch_gen.wrapping_add(1).max(1);
         meta.flags |= FLAG_IS_INVALIDATED;
         let generation = meta.slot_gen;
         let is_active = meta.subscriber_count > 0;
-        waiters_out.append(&mut self.payloads[idx].in_flight_waiters);
+        let payload = &mut self.payloads[idx];
+        payload.invalidated_at_ms = payload.invalidated_at_ms.max(now_i64);
+        waiters_out.append(&mut payload.in_flight_waiters);
         let _ = self.mark_dirty(slot);
-        if is_active {
+        if is_active && let Some(out) = active_out {
             let handle = QueryHandle { slot, generation };
-            if !active_out.contains(&handle) {
-                active_out.push(handle);
+            if !out.contains(&handle) {
+                out.push(handle);
             }
         }
     }

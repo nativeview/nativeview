@@ -9,8 +9,6 @@
 mod envelope;
 #[cfg(not(target_arch = "wasm32"))]
 mod file;
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-mod web;
 
 use std::collections::BTreeMap;
 
@@ -18,12 +16,11 @@ use nativeview_rpc::{MaybeSend, MaybeSync, Transport};
 
 pub use self::envelope::{
     buster_hash, decode_persist_envelope, encode_persist_envelope, PersistEnvelopeRef,
-    PersistError, MAX_PERSIST_PAYLOAD_BYTES, NVQP_HEADER_BYTES, NVQP_MAGIC, NVQP_VERSION,
+    PersistError, MAX_PERSIST_ENVELOPE_BYTES, MAX_PERSIST_PAYLOAD_BYTES, NVQP_HEADER_BYTES,
+    NVQP_MAGIC, NVQP_VERSION,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use self::file::FilePersister;
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub use self::web::WebStoragePersister;
 
 use crate::engine::{CacheLock, QueryClient};
 use crate::hydrate::HydrateMode;
@@ -172,7 +169,18 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         bytes: &[u8],
         expected_buster: &str,
     ) -> Result<usize, PersistError> {
-        self.restore_persisted_bytes_inner(bytes, expected_buster, None)
+        self.restore_persisted_bytes_inner(bytes, expected_buster, None, false)
+    }
+
+    /// Validates and restores an `NVQP` v1 offline snapshot, optionally allowing settled
+    /// `DomainErr` entries (`ProtocolErr` and `StreamPending` are always excluded).
+    pub fn restore_persisted_bytes_with_options(
+        &self,
+        bytes: &[u8],
+        expected_buster: &str,
+        include_domain_errors: bool,
+    ) -> Result<usize, PersistError> {
+        self.restore_persisted_bytes_inner(bytes, expected_buster, None, include_domain_errors)
     }
 
     fn restore_persisted_bytes_inner(
@@ -180,6 +188,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         bytes: &[u8],
         expected_buster: &str,
         max_age_cap: Option<u64>,
+        include_domain_errors: bool,
     ) -> Result<usize, PersistError> {
         let env = decode_persist_envelope(bytes)?;
         if env.buster_hash != buster_hash(expected_buster) {
@@ -208,7 +217,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             env.payload,
             HydrateMode::OfflineRestore {
                 extra_age_ms: offline_elapsed_ms,
+                include_domain_errors,
             },
+            now_ms,
         )?;
         Ok(applied)
     }
@@ -240,6 +251,11 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         let Some(bytes) = persister.load(&cfg.key)? else {
             return Ok(0);
         };
-        self.restore_persisted_bytes_inner(&bytes, &cfg.buster, Some(cfg.max_age_ms))
+        self.restore_persisted_bytes_inner(
+            &bytes,
+            &cfg.buster,
+            Some(cfg.max_age_ms),
+            cfg.include_domain_errors,
+        )
     }
 }

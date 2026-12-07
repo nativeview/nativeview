@@ -372,7 +372,7 @@
         "id": "query",
         "level": "L3",
         "disposition": "keep",
-        "summary": "Sans-I/O flat-SoA QueryClient (64 B QueryMeta, flat TagEdge O(k) tag index, O(1) wildcard epoch), deduplicated cancellation-safe fetches, outside-lock rebaseable optimistic layers, retry backoff, bounded GC, NV0Q v2 streaming/error dehydration + fill-only hydration, NVQP v1 offline persistence (MemoryPersister, atomic FilePersister, WebStoragePersister on localStorage with xxh64 buster & offline age adjustment), NVQB v1 binary multi-tab BroadcastChannel sync (MemoryBroadcastBus + WebBroadcastTransport over Uint8Array with self-echo/loop suppression & conflict guards), live headless Chrome wasm-bindgen-test verification, wasm32/wasip2 clean, 0-alloc hot paths, Criterion benches, and 2,000-step property test."
+        "summary": "Pure sans-I/O flat-SoA QueryClient (64 B QueryMeta, flat TagEdge O(k) tag index, O(1) wildcard epoch), deduplicated cancellation-safe fetches, outside-lock rebaseable optimistic layers, retry backoff, bounded GC, NV0Q v2 streaming/error dehydration + fill-only hydration, NVQP v1 offline persistence (MemoryPersister, exclusive durable FilePersister with bounded reads, plus WebStoragePersister in http-web), NVQB v1 binary multi-tab sync (MemoryBroadcastBus + WebBroadcastTransport in http-web over Uint8Array/ArrayBuffer with self-echo/loop suppression, clock-skew clamping, pre-invalidation & conflict guards), live headless Chrome wasm-bindgen-test verification, wasm32/wasip2 clean, 0-alloc hot paths, Criterion benches, and 2,000-step property test."
       },
       {
         "id": "query-view",

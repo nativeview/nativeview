@@ -430,6 +430,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         tags: &[Tag64],
         invalidate_all: bool,
     ) -> Vec<QueryHandle> {
+        let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
         let (to_refetch, jobs, waiters, wake, sync_cb) = self.inner.state.with(|s| {
             let mut active = Vec::new();
             let mut jobs = Vec::new();
@@ -438,7 +439,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             let mut touched_any = false;
 
             if invalidate_all {
-                touched_any = s.invalidate_all_slots(&mut active, &mut waiters);
+                touched_any = s.invalidate_all_slots(now_i64, Some(&mut active), &mut waiters);
                 invalidated_slots.extend_from_slice(&s.active_slots);
             } else {
                 for &tag in tags {
@@ -446,7 +447,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     s.tags.for_each_slot(tag, |slot| slots.push(slot));
                     for slot in slots {
                         if !invalidated_slots.contains(&slot) {
-                            s.invalidate_slot(slot, &mut active, &mut waiters);
+                            s.invalidate_slot(slot, now_i64, Some(&mut active), &mut waiters);
                             invalidated_slots.push(slot);
                             touched_any = true;
                         }
@@ -459,7 +460,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                         {
                             let slot = QuerySlotId(idx as u32);
                             if !invalidated_slots.contains(&slot) {
-                                s.invalidate_slot(slot, &mut active, &mut waiters);
+                                s.invalidate_slot(slot, now_i64, Some(&mut active), &mut waiters);
                                 invalidated_slots.push(slot);
                                 touched_any = true;
                             }
@@ -473,7 +474,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     continue;
                 }
                 if !invalidated_slots.contains(&qh.slot) {
-                    s.invalidate_slot(qh.slot, &mut active, &mut waiters);
+                    s.invalidate_slot(qh.slot, now_i64, Some(&mut active), &mut waiters);
                     invalidated_slots.push(qh.slot);
                     touched_any = true;
                 }
@@ -508,11 +509,10 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         let recompute_wake = self.recompute_jobs_outside_lock(jobs);
         run_side_effects(recompute_wake.or(wake), waiters);
         if let Some(cb) = sync_cb {
-            let sent_at_ms = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
             if invalidate_all {
-                cb(sent_at_ms, crate::sync::SyncMessageRef::InvalidateAll);
+                cb(now_i64, crate::sync::SyncMessageRef::InvalidateAll);
             } else if !tags.is_empty() {
-                cb(sent_at_ms, crate::sync::SyncMessageRef::InvalidateTags(tags));
+                cb(now_i64, crate::sync::SyncMessageRef::InvalidateTags(tags));
             }
         }
         to_refetch

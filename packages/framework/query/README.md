@@ -81,12 +81,13 @@ client.unsubscribe(handle);
   SSR dehydration and monotonic fill-only streaming hydration.
 - [`QueryPersister`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QueryPersister), [`PersistConfig`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=PersistConfig), [`PersistError`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=PersistError), & [`MemoryPersister`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=MemoryPersister): Versioned
   `NVQP` v1 offline query persistence wrapping `NV0Q` v2 payloads with `xxh64` buster checks,
-  offline elapsed-time age adjustment, native atomic `FilePersister`, and browser
-  `WebStoragePersister`.
+  offline elapsed-time age adjustment, and native atomic `FilePersister` (browser `localStorage`
+  / `sessionStorage` adapter lives in `nativeview-http-web`).
 - [`QuerySyncBridge`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QuerySyncBridge), [`QuerySyncHandle`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QuerySyncHandle), [`QuerySyncTransport`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QuerySyncTransport), & [`MemoryBroadcastBus`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=MemoryBroadcastBus):
   Versioned `NVQB` v1 binary multi-tab cache sync (tag/wildcard invalidations, settled data
   propagation, slot removal) with zero-overhead unattached hot paths, self-echo/loop
-  suppression, and real browser `WebBroadcastTransport` (`BroadcastChannel` over `Uint8Array`).
+  suppression, and conflict guards (browser `BroadcastChannel` adapter lives in
+  `nativeview-http-web`).
 - [`SsrBoundaryRegistry`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=SsrBoundaryRegistry), [`BoundaryQuerySet`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=BoundaryQuerySet), & [`SuspenseIdAllocator`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=SuspenseIdAllocator): Per-boundary query
   handle attribution for out-of-order Declarative Shadow DOM SSR streaming.
 

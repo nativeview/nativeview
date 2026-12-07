@@ -128,6 +128,41 @@ impl Clock for BrowserClock {
     }
 }
 
+/// Wall-clock epoch millisecond [`Clock`] backed by `Date.now()` on `wasm32` (and
+/// [`nativeview_query::WallClock`] on native).
+///
+/// Recommended for offline query persistence (`WebStoragePersister`) and multi-tab sync
+/// (`WebBroadcastTransport`) so timestamps stay comparable across page reloads and sibling tabs.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct BrowserWallClock;
+
+impl BrowserWallClock {
+    /// Creates a new Unix-epoch wall clock.
+    #[inline]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl Clock for BrowserWallClock {
+    #[inline]
+    fn now_ms(&self) -> u64 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let ms = js_sys::Date::now();
+            if ms.is_finite() && ms > 0.0 {
+                ms as u64
+            } else {
+                0
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            nativeview_query::WallClock::new().now_ms()
+        }
+    }
+}
+
 /// RAII guard detaching browser `visibilitychange`, `focus`, and `online` listeners on drop.
 pub struct LifecycleGuard {
     #[cfg(target_arch = "wasm32")]

@@ -346,37 +346,6 @@ impl Clock for WallClock {
     }
 }
 
-/// Wall-clock epoch millisecond [`Clock`] backed by `Date.now()` on browser `wasm32-unknown-unknown`.
-///
-/// Recommended when using [`crate::persist::WebStoragePersister`] or
-/// [`crate::sync::WebBroadcastTransport`] so timestamps stay comparable across page reloads and
-/// sibling browser tabs.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-#[derive(Debug, Default, Clone, Copy)]
-pub struct BrowserWallClock;
-
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-impl BrowserWallClock {
-    /// Creates a new browser `Date.now()` wall clock.
-    #[inline]
-    pub const fn new() -> Self {
-        Self
-    }
-}
-
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-impl Clock for BrowserWallClock {
-    #[inline]
-    fn now_ms(&self) -> u64 {
-        let ms = js_sys::Date::now();
-        if ms.is_finite() && ms > 0.0 {
-            ms as u64
-        } else {
-            0
-        }
-    }
-}
-
 
 /// Deterministic controllable clock for zero-sleep unit & property tests.
 #[derive(Debug, Default)]

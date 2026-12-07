@@ -21,8 +21,13 @@ nativeview-query = { workspace = true }
 bytes = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+base64 = { workspace = true }
 wasm-bindgen = { workspace = true }
 js-sys = { workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+minicbor = { workspace = true }
+wasm-bindgen-test = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

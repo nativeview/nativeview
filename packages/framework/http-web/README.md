@@ -52,10 +52,16 @@ let _transport = FetchTransport::with_config(config);
 - [`FetchTransport`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=FetchTransport): Implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport) over browser `POST` requests with
   `application/cbor`, `redirect: "manual"`, streaming `ReadableStream` size capping, and
   `AbortController` cancellation.
-- [`BrowserClock`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=BrowserClock): Implements [`nativeview_query::Clock`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=Clock) backed by `performance.now()` on
-  `wasm32` and `SystemClock` on native hosts.
+- [`BrowserClock`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=BrowserClock) & [`BrowserWallClock`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=BrowserWallClock): Implement [`nativeview_query::Clock`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=Clock) backed by
+  `performance.now()` (monotonic) and `Date.now()` (Unix epoch wall clock) on `wasm32`, falling
+  back to `SystemClock` / `WallClock` on native hosts.
 - [`attach_browser_lifecycle`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=attach_browser_lifecycle) & [`LifecycleGuard`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=LifecycleGuard): Subscribes to browser `visibilitychange`,
   `focus`, and `online` events to drive query cache revalidation, detaching listeners on drop.
+- `WebStoragePersister` (`wasm32`): Implements [`nativeview_query::QueryPersister`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QueryPersister) over
+  `localStorage` / `sessionStorage` with base64-encoded `NVQP` binary envelopes (zero `web-sys`).
+- `WebBroadcastTransport` & `attach_browser_sync` (`wasm32`): Implements
+  [`nativeview_query::QuerySyncTransport`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QuerySyncTransport) over browser `BroadcastChannel` with binary
+  `Uint8Array` / `ArrayBuffer` frames (zero `web-sys`).
 
 ## License
 
