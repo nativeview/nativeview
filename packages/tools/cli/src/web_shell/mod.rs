@@ -216,9 +216,15 @@ pub(crate) fn run_wasm_bindgen(wasm_bindgen_bin: &str, wasm_input: &Path, out_di
     Ok(())
 }
 
-/// Performs one-time toolchain validation (`wasm-bindgen` + `wasm32-unknown-unknown` target) so
-/// Tier-2 rebuilds do not repeatedly spawn `rustup` or `wasm-bindgen --version`.
+/// Performs one-time generated-policy codegen + toolchain validation (`wasm-bindgen` +
+/// `wasm32-unknown-unknown` target) so Tier-2 rebuilds do not repeatedly spawn `rustup` or
+/// `wasm-bindgen --version`.
 pub(crate) fn prepare_web_shell_toolchain(repo_root: &Path) -> Result<WebShellToolchain, String> {
+    if repo_root.join("packages/tools/xtask/Cargo.toml").is_file() {
+        crate::codegen::ensure_sdk_abi_headers(&crate::cargo_env::NvSdkRoot(
+            repo_root.to_path_buf(),
+        ))?;
+    }
     let wasm_bindgen = verify_wasm_bindgen(repo_root)?;
     ensure_wasm32_target(repo_root)?;
     Ok(WebShellToolchain { wasm_bindgen })

@@ -87,6 +87,7 @@ pub(crate) fn build_web_pkg(
             app.manifest_path.display()
         ));
     }
+    crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
     let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, sdk_root.path())?;
     web_shell::ensure_wasm32_target(&app.manifest_dir)?;
 

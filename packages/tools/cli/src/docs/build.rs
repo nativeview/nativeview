@@ -1,10 +1,10 @@
 //! `cargo nv docs build` — delegates static SSR + WASM site builds to the selected docs site
 //! package binary (`--site-package`, auto-detecting `nativeview-docs-site` inside the workspace).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::cargo_env::{self, CargoMetadata, CargoPackageInfo};
+use crate::cargo_env::{self, CargoMetadata, CargoPackageInfo, NvSdkRoot};
 
 const DEFAULT_WORKSPACE_DOCS_SITE_PKG: &str = "nativeview-docs-site";
 
@@ -28,6 +28,26 @@ pub(crate) struct SitePackageBin {
     pub package: String,
     pub bin_path: PathBuf,
     pub target_dir: PathBuf,
+    pub abi_codegen_root: Option<PathBuf>,
+}
+
+/// Returns the NativeView monorepo root when `meta` belongs to (or path-depends on) a checkout
+/// containing `packages/tools/xtask/Cargo.toml`, so `wasm32` builds can materialize gitignored
+/// `*.generated.js` policy modules before compiling.
+fn monorepo_abi_root(meta: &CargoMetadata) -> Option<PathBuf> {
+    if meta
+        .workspace_root
+        .join("packages/tools/xtask/Cargo.toml")
+        .is_file()
+    {
+        return Some(meta.workspace_root.clone());
+    }
+    meta.packages
+        .iter()
+        .find(|p| p.name == "nativeview-abi")
+        .and_then(|p| p.manifest_path.ancestors().nth(4))
+        .filter(|root| root.join("packages/tools/xtask/Cargo.toml").is_file())
+        .map(Path::to_path_buf)
 }
 
 /// Selects the binary target of a docs site package: a binary matching `pkg.name`, or the single
@@ -99,14 +119,21 @@ pub(crate) fn resolve_site_package_bin(
         package: pkg.name.clone(),
         bin_path,
         target_dir: resolved_meta.target_directory.clone(),
+        abi_codegen_root: monorepo_abi_root(resolved_meta),
     }))
 }
 
-/// Executes a static docs build using an already-built [`SitePackageBin`] (zero Cargo calls).
+/// Executes a static docs build using an already-built [`SitePackageBin`] (zero Cargo calls when
+/// `opts.skip_wasm` is set).
 pub(crate) fn run_build_with_bin(
     site_bin: &SitePackageBin,
     opts: &BuildOptions,
 ) -> Result<(), String> {
+    if !opts.skip_wasm
+        && let Some(abi_root) = &site_bin.abi_codegen_root
+    {
+        crate::codegen::ensure_sdk_abi_headers(&NvSdkRoot(abi_root.clone()))?;
+    }
     let mut cmd = Command::new(&site_bin.bin_path);
     cmd.arg("build")
         .arg("--content")
@@ -186,5 +213,54 @@ mod tests {
 
         let ambiguous = pkg("acme-docs", &["one", "two"], &[]);
         assert!(select_site_bin_target(&ambiguous).is_err());
+    }
+
+    #[test]
+    fn monorepo_abi_root_detects_monorepo_and_path_dependency_roots() {
+        let tmp = std::env::temp_dir().join(format!(
+            "nv-docs-abi-root-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mono = tmp.join("mono");
+        let xtask = mono.join("packages/tools/xtask");
+        let abi_manifest = mono.join("packages/core/abi/Cargo.toml");
+        std::fs::create_dir_all(&xtask).unwrap();
+        std::fs::write(xtask.join("Cargo.toml"), "[package]\nname = \"nativeview-xtask\"\n").unwrap();
+        std::fs::create_dir_all(abi_manifest.parent().unwrap()).unwrap();
+        std::fs::write(&abi_manifest, "[package]\nname = \"nativeview-abi\"\n").unwrap();
+
+        let mono_meta = CargoMetadata {
+            target_directory: mono.join("target"),
+            workspace_root: mono.clone(),
+            workspace_members: Vec::new(),
+            packages: Vec::new(),
+            resolve_deps: Default::default(),
+        };
+        assert_eq!(monorepo_abi_root(&mono_meta), Some(mono.clone()));
+
+        let mut abi_pkg = pkg("nativeview-abi", &[], &[]);
+        abi_pkg.manifest_path = abi_manifest;
+        let downstream = tmp.join("downstream");
+        std::fs::create_dir_all(&downstream).unwrap();
+        let downstream_meta = CargoMetadata {
+            target_directory: downstream.join("target"),
+            workspace_root: downstream.clone(),
+            workspace_members: Vec::new(),
+            packages: vec![abi_pkg],
+            resolve_deps: Default::default(),
+        };
+        assert_eq!(monorepo_abi_root(&downstream_meta), Some(mono.clone()));
+
+        let standalone_meta = CargoMetadata {
+            target_directory: downstream.join("target"),
+            workspace_root: downstream,
+            workspace_members: Vec::new(),
+            packages: Vec::new(),
+            resolve_deps: Default::default(),
+        };
+        assert_eq!(monorepo_abi_root(&standalone_meta), None);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

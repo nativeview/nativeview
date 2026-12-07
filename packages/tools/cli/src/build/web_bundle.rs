@@ -119,11 +119,15 @@ pub(crate) fn stage_app_assets(manifest_dir: &Path, stage: &Path) -> Result<(), 
     copy_dir_contents(&src, &stage.join(nativeview_resources::APP_ASSET_DIR))
 }
 
-/// Performs one-time `wasm-bindgen` + `wasm32-unknown-unknown` toolchain validation for `app`.
+/// Performs one-time generated-policy codegen + `wasm-bindgen` + `wasm32-unknown-unknown`
+/// toolchain validation for `app`.
 pub(crate) fn prepare_web_app_toolchain(
     app: &AppContext,
     sdk_root: Option<&NvSdkRoot>,
 ) -> Result<WebShellToolchain, String> {
+    if let Some(sdk_root) = sdk_root {
+        crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
+    }
     let probe_root = sdk_root.map(NvSdkRoot::path).unwrap_or(&app.workspace_root);
     let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, probe_root)?;
     web_shell::ensure_wasm32_target(&app.manifest_dir)?;

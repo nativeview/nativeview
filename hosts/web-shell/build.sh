@@ -176,6 +176,11 @@ publish_bundle() {
   stage_bundle_assets "${bundle}" "${out_dir}"
 }
 
+# Materialize gitignored `*.generated.js` policy modules before `wasm32` compilation.
+if [[ -f "${REPO_ROOT}/packages/tools/xtask/Cargo.toml" ]]; then
+  (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${TARGET_DIR}" cargo run --locked -q -p nativeview-xtask -- codegen abi)
+fi
+
 if [[ "${PROFILE}" == "debug" ]]; then
   rustup target list --installed | grep -qx "${TARGET}" || rustup target add "${TARGET}"
   for bundle in "${BUNDLES[@]}"; do
