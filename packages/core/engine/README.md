@@ -5,8 +5,8 @@ Framework-agnostic core runtime (`packages/core/engine`, **Core Runtime layer**)
 ## Key Public API
 
 - `StoreBackend`, `StoreWireReplica`, `Viewport`, `LayoutRect`, `BackendApplyStats`, `BackendError`
-- `app::NvApp`, `persistence::{Frame0File, StateFile, write_file_atomic}`
-- `layout::{StoreLayoutEngine, TextMeasurer, HeuristicTextMeasurer}`, `profiler`, `hotreload::HotPatchMsg`
+- `app::NvApp`, `NvAppModule`, `loader::{HotAppInstance, StagedDylib, reap_stale_staged_copies}`
+- `persistence::{Frame0File, StateFile, write_file_atomic}`, `profiler`, `hotreload::HotPatchMsg`, `ext::{frame, input, slot_registry, vsync}`
 
 ```rust
 use nativeview_engine::{LayoutRect, Viewport};

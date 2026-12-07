@@ -63,12 +63,9 @@
       },
       {
         "id": "engine",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Framework-agnostic StoreBackend trait, input extension points (InputChain, InputInterceptor, DefaultAction, PointerGeometry), StoreWireReplica, NvApp + export_nv_app!, ref-counted NvAppModule shared across sibling surfaces, transactional reload, FrameProfiler, and zero-unsafe crash-atomic Frame0File (frame0.nv02) + StateFile (state.nv).",
-        "gaps": [
-          "Staged hot-swap dylibs under $TMPDIR/nv-hotswap/ can remain on disk after an abrupt process crash."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Framework-agnostic StoreBackend trait, input extension points (InputChain, InputInterceptor, DefaultAction, PointerGeometry), StoreWireReplica, NvApp + export_nv_app!, ref-counted NvAppModule shared across sibling surfaces, transactional reload with TOCTOU-safe automatic crash-orphan staged dylib reaping (reap_stale_staged_copies), FrameProfiler, and zero-unsafe crash-atomic Frame0File (frame0.nv02) + StateFile (state.nv) with CountingAlloc zero-alloc guards and Criterion benches."
       },
       {
         "id": "hash",

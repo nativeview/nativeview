@@ -460,7 +460,7 @@ impl Drop for StagedDylib {
 /// via `fstat` (`S_ISDIR`, `st_uid == geteuid()`), tightened via `fchmod(fd, 0o700)`, and the
 /// copy is created exclusively via `openat(dir_fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW
 /// | O_CLOEXEC, 0o600)`, closing all path-based TOCTOU symlink races.
-fn stage_private_copy(
+pub(super) fn stage_private_copy(
     root: &Path,
     dylib_path: &Path,
     subdir: &str,
@@ -477,6 +477,7 @@ fn stage_private_copy(
         .and_then(|s| s.to_str())
         .unwrap_or("nv_app");
     let dir = staging_dir_in(root, subdir);
+    super::reap::reap_stale_once_in_dir(&dir);
     let mut src = std::fs::File::open(dylib_path).map_err(LoaderError::Io)?;
 
     #[cfg(unix)]

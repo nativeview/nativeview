@@ -4,6 +4,7 @@
 //! `const` interface tables (`NvSurfaceApi`, plus optional `NvLayoutApi`, `NvComponentApi`,
 //! `NvDevApi`), and exposes direct zero-cost calls + state-preserving generation reloads.
 
+mod reap;
 mod staging;
 
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ use nativeview_abi::{
 
 use crate::tracker::PointerCaptureRequest;
 
+pub use reap::reap_stale_staged_copies;
 pub use staging::{
     MODULE_STAGE_DIR_ENV, STAGES_PRIVATE_COPY, StagedDylib, is_valid_nv_interface_symbol,
     resolve_in_process_symbol, staging_dir,
