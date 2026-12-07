@@ -23,28 +23,41 @@ const CONTENT_TYPE_TEXT_PLAIN_UTF8: &str = "text/plain; charset=utf-8";
 /// HTML forms with submitted [`FormPairs`] and [`FieldErrors`] instead of emitting binary payloads.
 #[derive(Debug)]
 pub enum FormOutcome {
+    /// Form action succeeded and should redirect via `303 See Other`.
     Redirect {
+        /// Validated same-origin target path for the `Location` header.
         location: String,
+        /// Cache tags invalidated by the completed action.
         invalidated: TagSink,
     },
+    /// HTML form fields failed `FormDecode` validation (`422 Unprocessable Entity`).
     ValidationFailed {
+        /// Per-field validation errors to display next to inputs.
         errors: FieldErrors,
+        /// Original submitted form pairs for preserving user input on re-render.
         form: FormPairs,
     },
+    /// Action handler returned a typed domain error.
     DomainError {
+        /// HTTP-native status mapped from `DomainStatus::rpc_status`.
         status: RpcStatus,
+        /// Codec-encoded domain error payload.
         body: Bytes,
     },
+    /// Request failed route, CSRF, auth, or body-limit validation before handler execution.
     ProtocolError(Box<Response<Bytes>>),
 }
 
 /// Compact pre-body rejection returned by [`crate::Server::preflight_request`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreflightError {
+    /// Classified HTTP-native RPC protocol status.
     pub status: RpcStatus,
+    /// `true` when the rejection must emit `405 Method Not Allowed` with an `Allow` header.
     pub method_not_allowed: bool,
     pub(crate) allow_options: bool,
     pub(crate) cors_origin_idx: Option<usize>,
+    /// Human-readable error message encoded in the protocol JSON response.
     pub message: Cow<'static, str>,
 }
 

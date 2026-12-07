@@ -55,20 +55,26 @@ impl ExactSizeIterator for HeaderIter<'_> {
 /// Zero-copy borrowed view of one decoded `RpcOp::Call` payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RpcCallView<'a> {
+    /// Per-connection client-assigned call correlation ID.
     pub call_id: u32,
+    /// Target procedure identifier (`Procedure::ID`).
     pub proc_id: ProcId,
     header_count: u8,
     headers_raw: &'a [u8],
+    /// Encoded RPC request arguments payload slice.
     pub body: &'a [u8],
+    /// Byte offset of `body` within the input slice (enables zero-copy `Bytes::slice`).
     pub body_offset: usize,
 }
 
 impl<'a> RpcCallView<'a> {
+    /// Returns the number of per-call metadata headers encoded in this call.
     #[inline]
     pub const fn header_count(&self) -> usize {
         self.header_count as usize
     }
 
+    /// Returns a zero-allocation iterator over validated `(name, value)` call headers.
     #[inline]
     pub fn headers(&self) -> HeaderIter<'a> {
         HeaderIter {
@@ -164,26 +170,35 @@ impl<'a> RpcCallView<'a> {
 /// Zero-copy borrowed view of one decoded `RpcOp::Reply` payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RpcReplyView<'a> {
+    /// Client-assigned call correlation ID matching the originating `RpcOp::Call`.
     pub call_id: u32,
+    /// HTTP-equivalent status code (`200`, `401`, `422`, `429`, etc.).
     pub http_status: u16,
+    /// Semantic reply classification (`Ok`, `Domain`, `FormValidation`, or `Protocol`).
     pub kind: ReplyKind,
+    /// `true` when the server signaled wildcard cache invalidation (`*`).
     pub invalidate_all: bool,
     tags_raw: &'a [u8],
+    /// Encoded RPC reply payload slice.
     pub body: &'a [u8],
+    /// Byte offset of `body` within the input slice (enables zero-copy `Bytes::slice`).
     pub body_offset: usize,
 }
 
 impl<'a> RpcReplyView<'a> {
+    /// Returns the number of explicit invalidated [`Tag64`] entries carried in this reply.
     #[inline]
     pub const fn tag_count(&self) -> usize {
         self.tags_raw.len() / 8
     }
 
+    /// Returns a zero-allocation iterator over the reply's invalidated [`Tag64`]s.
     #[inline]
     pub fn tags(&self) -> TagIter<'a> {
         TagIter::new(self.tags_raw)
     }
 
+    /// Clears `out` and copies all invalidated tags from this reply into it.
     #[inline]
     pub fn copy_tags_into(&self, out: &mut Vec<Tag64>) {
         out.clear();
@@ -270,12 +285,19 @@ impl<'a> RpcReplyView<'a> {
 /// Zero-copy decoded message from `NvWireChannel::Rpc`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RpcMessageView<'a> {
+    /// Incoming procedure invocation.
     Call(RpcCallView<'a>),
+    /// Procedure execution reply.
     Reply(RpcReplyView<'a>),
-    Cancel { call_id: u32 },
+    /// Client cancellation notice for an in-flight call.
+    Cancel {
+        /// Identifier of the in-flight call to abort.
+        call_id: u32,
+    },
 }
 
 impl<'a> RpcMessageView<'a> {
+    /// Decodes any `NvWireChannel::Rpc` message while enforcing `max_body_bytes`.
     pub fn decode(bytes: &'a [u8], max_body_bytes: usize) -> Result<Self, WireCodecError> {
         let mut r = ByteReader::new(bytes);
         let raw_op = r.read_u8()?;

@@ -144,6 +144,7 @@ pub struct RealWasiExchange {
 }
 
 impl RealWasiExchange {
+    /// Wraps a real WASI Preview 2 `IncomingRequest` and `ResponseOutparam`.
     #[inline]
     pub const fn new(request: IncomingRequest, response_out: ResponseOutparam) -> Self {
         Self {

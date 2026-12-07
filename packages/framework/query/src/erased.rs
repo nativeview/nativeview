@@ -14,6 +14,7 @@ use crate::{Clock, OptimisticHandle, QueryClient, QueryClientConfig, QueryHandle
 pub struct DynTransport(Shared<dyn Transport>);
 
 impl DynTransport {
+    /// Wraps any concrete [`Transport`] in a reference-counted [`DynTransport`].
     #[inline]
     pub fn new<T: Transport>(transport: T) -> Self {
         Self(Shared::new(transport))
@@ -33,7 +34,9 @@ pub type ErasedQueryClient = QueryClient<DynTransport, CborCodec>;
 /// Pre-spawn RAII guard rolling back an optimistic layer if its provider-scoped task is dropped
 /// before first poll (e.g. provider unmount).
 pub struct OptimisticDropGuard {
+    /// Target client on which the optimistic handle will be rolled back if unconsumed.
     pub client: ErasedQueryClient,
+    /// Pending optimistic handle (`None` once taken by the executing action future).
     pub handle: Option<OptimisticHandle>,
 }
 

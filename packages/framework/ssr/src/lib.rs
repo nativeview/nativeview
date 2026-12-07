@@ -1,15 +1,64 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Streaming Server-Side Rendering (SSR) orchestrator for `native-view-engine`.
+//! Dedicated `tokio::task::LocalSet` streaming Server-Side Rendering (SSR) orchestrator for
+//! `native-view-engine` web applications.
 //!
-//! Executes `!Send` [`nativeview_view::ReactiveSurface`] trees on a dedicated pool of single-threaded
-//! Tokio `LocalSet` workers ([`SsrLocalPool`]), uniting:
-//! - Adaptive Light-DOM fast path (`HttpBody::Full`) when zero `<QuerySuspense>` boundaries suspend,
-//! - Out-of-order Declarative Shadow DOM `<slot>` streaming (`HttpBody::Stream`) with stateful
-//!   Option 5 Hybrid CSS deduplication (`SsrStyleTracker`),
-//! - Atomic per-slot `NV0Q` v2 query dehydration (`DehydrateCursor`) strictly preceding each slot
-//!   DOM delta,
-//! - Immediate `ReactiveSurface` and in-flight RPC cancellation on client disconnect,
-//! - Strict zero-inline-JS CSP defaults plus per-request CSPRNG nonces ([`generate_csp_nonce`]).
+//! `nativeview-ssr` executes `!Send` [`nativeview_view::ReactiveSurface`] trees on a fixed pool of
+//! single-threaded Tokio `LocalSet` workers ([`SsrLocalPool`]), uniting:
+//! - **Adaptive Light-DOM fast path**: Returns buffered `Response<HttpBody::Full>` HTML when zero
+//!   suspense boundaries suspend.
+//! - **Out-of-order Declarative Shadow DOM streaming**: Returns `Response<HttpBody::Stream>`
+//!   immediately with `<slot name="nv-slot-...">` placeholders and streams CSS-deduplicated
+//!   `<div slot="nv-slot-...">` deltas as async boundaries resolve.
+//! - **Atomic per-slot `NV0Q` v2 query dehydration**: Emits query hydration payloads strictly
+//!   before each matching slot DOM delta so mid-stream WASM hydration stays consistent.
+//! - **Immediate client-disconnect cancellation**: Dropping the HTTP response body aborts the
+//!   `LocalSet` task and cancels in-flight RPC futures promptly.
+//! - **Strict zero-inline-JS CSP defaults**: Generates 128-bit CSPRNG per-request nonces
+//!   ([`generate_csp_nonce`]) and keeps pre-hydration inline replay disabled by default.
+//!
+//! Most fullstack applications access this crate through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `ssr` or
+//! `fullstack` feature.
+//!
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! ```rust,no_run
+//! use nativeview_backend_web::WebBackend;
+//! use nativeview_ssr::{generate_csp_nonce, SsrLocalPool, SsrPageOptions, StreamPlan};
+//!
+//! fn web_backend() -> WebBackend {
+//!     let mut backend = WebBackend::new();
+//!     nativeview_web_html_web::register_web_html_systems(backend.table_registry_mut());
+//!     backend
+//! }
+//!
+//! let pool = SsrLocalPool::new().expect("spawn SSR pool");
+//! let nonce = generate_csp_nonce().expect("CSPRNG nonce");
+//! let page = SsrPageOptions::new("Issues", web_backend)
+//!     .with_style_nonce(nonce)
+//!     .with_modulepreload_src("/assets/app.js")
+//!     .with_async_boot_src("/assets/app.js");
+//! let plan = StreamPlan::default();
+//! # let _ = (pool, page, plan);
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - [`SsrLocalPool`] & [`SsrLocalPoolConfig`]: Round-robin pool of dedicated single-threaded
+//!   Tokio `LocalSet` worker threads with bounded queue backpressure (`SsrError::PoolOverloaded`).
+//! - [`ReactiveSsr`] & [`StreamingSuspense`]: Synchronous (`render_reactive_to_string`) and
+//!   streaming (`render_reactive_stream`, `render_reactive_query_stream`) rendering helpers plus
+//!   `StateSlab` snapshot helpers ([`push_state_snapshot_tag`], [`extract_state_snapshot`]).
+//! - [`SsrPageOptions`] & [`StreamPlan`]: Per-request HTML document metadata, plugin-configured
+//!   `WebBackend` factory, CSP nonces, deadlines, keepalive cadence, and channel capacity.
+//! - [`generate_csp_nonce`] & [`SsrError`]: Cryptographic nonce generation and pre-headers error
+//!   reporting.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 mod options;
 mod pool;

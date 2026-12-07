@@ -5,10 +5,15 @@ use crate::{QueryHandle, QuerySlotId};
 
 /// One active provider-owned fetch or retry-backoff task tracked for a query slot.
 pub struct SlotTaskEntry<T, W = ()> {
+    /// Monotonic sequence ID distinguishing superseded tasks on the same slot.
     pub seq: u64,
+    /// Slot generation active when the task was spawned.
     pub slot_gen: u32,
+    /// Invalidation version targeted by this fetch task.
     pub inv_ver: u64,
+    /// Host task handle (used for cancellation on supersede or teardown).
     pub task: T,
+    /// Optional provider-specific companion state.
     pub extra: W,
 }
 

@@ -43,6 +43,7 @@ impl Default for SsrBoundaryRegistry {
 }
 
 impl SsrBoundaryRegistry {
+    /// Creates an empty SSR streaming boundary registry wired to `SuspenseContext::is_suspended`.
     #[inline]
     pub fn new() -> Self {
         Self(nativeview_query::SsrBoundaryRegistry::new(

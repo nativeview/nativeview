@@ -62,8 +62,11 @@ pub const PUSH_INVALIDATE_FLAG_ALL: u8 = 1 << 0;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum RpcOp {
+    /// Client-to-server procedure invocation.
     Call = 1,
+    /// Server-to-client procedure response.
     Reply = 2,
+    /// Client-to-server cancellation of an in-flight call.
     Cancel = 3,
 }
 
@@ -71,29 +74,72 @@ pub enum RpcOp {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum PushOp {
+    /// Incremental client tag subscription delta.
     Subscribe = 1,
+    /// Incremental client tag unsubscription delta.
     Unsubscribe = 2,
+    /// Full client tag-set + watermark sync sent on connect/reconnect.
     Sync = 3,
+    /// Server-to-client tag invalidation push or baseline watermark.
     Invalidate = 4,
 }
 
 /// Errors returned by `codec` encoding and decoding routines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireCodecError {
+    /// Underlying binary reader/writer error.
     Codec(CodecError),
+    /// Unrecognized `RpcOp` byte discriminant.
     UnknownRpcOp(u8),
+    /// Unrecognized `PushOp` byte discriminant.
     UnknownPushOp(u8),
+    /// Unrecognized `ReplyKind` byte discriminant.
     UnknownReplyKind(u8),
+    /// Unknown or forbidden flags bits set in header.
     UnsupportedFlags(u8),
+    /// Reserved v2 `HAS_MORE_CHUNKS` flag set in v1 reply.
     UnsupportedChunkedReply,
+    /// Non-zero reserved header bytes.
     NonZeroReserved(u16),
-    TooManyHeaders { count: usize, max: usize },
+    /// Call metadata header count exceeded [`MAX_RPC_CALL_HEADERS`].
+    TooManyHeaders {
+        /// Observed header count.
+        count: usize,
+        /// Configured ceiling.
+        max: usize,
+    },
+    /// Call metadata header had an empty name.
     EmptyHeaderName,
-    HeaderNameTooLong { len: usize, max: usize },
-    HeaderValueTooLong { len: usize, max: usize },
-    TooManyTags { count: usize, max: usize },
+    /// Call metadata header name exceeded [`MAX_RPC_HEADER_NAME_BYTES`].
+    HeaderNameTooLong {
+        /// Observed byte length.
+        len: usize,
+        /// Configured ceiling.
+        max: usize,
+    },
+    /// Call metadata header value exceeded [`MAX_RPC_HEADER_VALUE_BYTES`].
+    HeaderValueTooLong {
+        /// Observed byte length.
+        len: usize,
+        /// Configured ceiling.
+        max: usize,
+    },
+    /// Tag count exceeded the operation's wire ceiling.
+    TooManyTags {
+        /// Observed tag count.
+        count: usize,
+        /// Configured ceiling.
+        max: usize,
+    },
+    /// Explicit tags were supplied alongside the `INVALIDATE_ALL` flag.
     TagsWithInvalidateAll,
-    BodyTooLarge { len: usize, max: usize },
+    /// Payload body length exceeded the configured maximum.
+    BodyTooLarge {
+        /// Observed body length in bytes.
+        len: usize,
+        /// Configured ceiling in bytes.
+        max: usize,
+    },
 }
 
 impl From<CodecError> for WireCodecError {
@@ -185,21 +231,25 @@ pub struct TagSliceView<'a> {
 }
 
 impl<'a> TagSliceView<'a> {
+    /// Returns the number of 8-byte [`Tag64`] entries in this view.
     #[inline]
     pub const fn len(&self) -> usize {
         self.raw.len() / 8
     }
 
+    /// Returns `true` when this tag slice contains zero tags.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.raw.is_empty()
     }
 
+    /// Returns a zero-allocation iterator yielding each decoded [`Tag64`].
     #[inline]
     pub fn tags(&self) -> TagIter<'a> {
         TagIter::new(self.raw)
     }
 
+    /// Clears `out` and copies all decoded [`Tag64`] entries into it.
     #[inline]
     pub fn copy_into(&self, out: &mut Vec<Tag64>) {
         out.clear();
@@ -210,32 +260,43 @@ impl<'a> TagSliceView<'a> {
 /// Zero-copy borrowed view of one decoded `PushOp::Sync` payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PushSyncView<'a> {
+    /// `true` when the peer requests wildcard subscription to all published invalidations.
     pub subscribe_all: bool,
+    /// Last server epoch observed by the peer (`0` on initial connect).
     pub server_epoch: u64,
+    /// Last monotonic invalidation sequence observed by the peer.
     pub last_seq: u64,
+    /// Complete active tag set subscribed by the peer.
     pub tags: TagSliceView<'a>,
 }
 
 /// Zero-copy borrowed view of one decoded `PushOp::Invalidate` payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PushInvalidateView<'a> {
+    /// Server hub epoch identifying the sequence space of `seq`.
     pub server_epoch: u64,
+    /// Monotonic invalidation sequence number within `server_epoch`.
     pub seq: u64,
+    /// `true` when clients must invalidate all cached queries (fail-closed wildcard).
     pub invalidate_all: bool,
+    /// Explicit invalidated tags (empty when `invalidate_all` is `true`).
     pub tags: TagSliceView<'a>,
 }
 
 impl<'a> PushInvalidateView<'a> {
+    /// Returns the number of explicit invalidated tags carried in this message.
     #[inline]
     pub const fn tag_count(&self) -> usize {
         self.tags.len()
     }
 
+    /// Returns a zero-allocation iterator over the explicit invalidated [`Tag64`]s.
     #[inline]
     pub fn tags(&self) -> TagIter<'a> {
         self.tags.tags()
     }
 
+    /// Clears `out` and copies all explicit invalidated tags into it.
     #[inline]
     pub fn copy_tags_into(&self, out: &mut Vec<Tag64>) {
         self.tags.copy_into(out);
@@ -255,13 +316,18 @@ impl<'a> PushInvalidateView<'a> {
 /// Zero-copy decoded message from `NvWireChannel::Push`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PushMessageView<'a> {
+    /// Incremental tag subscriptions added by the peer.
     Subscribe(TagSliceView<'a>),
+    /// Incremental tag subscriptions removed by the peer.
     Unsubscribe(TagSliceView<'a>),
+    /// Full tag-set + catch-up watermark synchronization from the peer.
     Sync(PushSyncView<'a>),
+    /// Server-to-client invalidation push or baseline watermark.
     Invalidate(PushInvalidateView<'a>),
 }
 
 impl<'a> PushMessageView<'a> {
+    /// Decodes a validated `NvWireChannel::Push` payload with zero heap allocations.
     pub fn decode(bytes: &'a [u8]) -> Result<Self, WireCodecError> {
         let mut r = ByteReader::new(bytes);
         let raw_op = r.read_u8()?;

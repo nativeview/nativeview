@@ -39,6 +39,17 @@ const fn const_expose_headers() -> &'static str {
 }
 
 /// Opt-in CORS policy for cross-origin browser RPC deployments (e.g. separate dev-server ports).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_server::CorsPolicy;
+///
+/// let cors = CorsPolicy::allow_origins(["http://localhost:8080/"])
+///     .allow_credentials(true)
+///     .max_age_secs(300);
+/// assert_eq!(cors.allowed_origins(), &["http://localhost:8080"]);
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorsPolicy {
     allowed_origins: Vec<String>,
@@ -112,6 +123,7 @@ impl CorsPolicy {
         self
     }
 
+    /// Returns the pre-canonicalized origins allowed by this CORS policy.
     #[inline]
     pub fn allowed_origins(&self) -> &[String] {
         &self.allowed_origins

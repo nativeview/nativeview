@@ -61,16 +61,19 @@ where
     P::Error: DomainStatus + core::fmt::Debug,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
+    /// Returns the underlying [`UseAction<P>`] mutation handle.
     #[inline]
     pub fn action(&self) -> UseAction<P> {
         self.action
     }
 
+    /// Returns `true` while a form submission RPC is in flight.
     #[inline]
     pub fn is_pending(&self) -> bool {
         self.action.is_pending()
     }
 
+    /// Updates controlled field `name` to `value` and clears any prior error for that field.
     pub fn set_field(&self, name: impl Into<String>, value: impl Into<String>) {
         let name = name.into();
         let value = value.into();
@@ -104,6 +107,7 @@ where
         self.state.with(|st| st.controlled_dirty)
     }
 
+    /// Returns the current controlled value stored for field `name` (empty string if unset).
     pub fn field_value(&self, name: &str) -> String {
         self.state.with(|st| {
             st.values
@@ -114,6 +118,7 @@ where
         })
     }
 
+    /// Returns the active validation error message for field `name`, if any.
     pub fn field_error(&self, name: &str) -> Option<String> {
         self.state.with(|st| {
             st.field_errors
@@ -123,18 +128,22 @@ where
         })
     }
 
+    /// Returns all active `(field, message)` validation error pairs.
     pub fn field_errors(&self) -> Vec<(String, String)> {
         self.state.with(|st| st.field_errors.clone())
     }
 
+    /// Returns the top-level non-field form error message, if any.
     pub fn form_error(&self) -> Option<String> {
         self.state.with(|st| st.form_error.clone())
     }
 
+    /// Returns the number of successful submissions completed by this controller.
     pub fn submit_count(&self) -> u32 {
         self.state.with(|st| st.submit_count)
     }
 
+    /// Clears all controlled values, field errors, form error, and underlying action state.
     pub fn reset(&self) {
         let _ = self.state.try_write(|st| {
             st.values.clear();
@@ -371,30 +380,35 @@ where
         self
     }
 
+    /// Applies a reactive or static [`TypedStyle`] to the `<form>` element.
     #[inline]
     pub fn style<M>(mut self, style: impl IntoProp<TypedStyle, M>) -> Self {
         self.node = self.node.style(style);
         self
     }
 
+    /// Attaches a `test_id` to the `<form>` element for UI testing.
     #[inline]
     pub fn test_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
         self.node = self.node.test_id(id);
         self
     }
 
+    /// Appends a single child view inside the `<form>` element.
     #[inline]
     pub fn child<V: View + 'static>(mut self, child: V) -> Self {
         self.node = self.node.child(child);
         self
     }
 
+    /// Appends a child view or tuple of child views inside the `<form>` element.
     #[inline]
     pub fn children<V: View + 'static>(mut self, children: V) -> Self {
         self.node = self.node.children(children);
         self
     }
 
+    /// Applies an arbitrary [`Modifier`] to the underlying `<form>` node.
     #[inline]
     pub fn with<Mod: Modifier + 'static>(mut self, modifier: Mod) -> Self {
         self.node = self.node.with(modifier);

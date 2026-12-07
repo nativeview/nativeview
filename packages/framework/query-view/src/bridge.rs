@@ -112,11 +112,13 @@ impl QueryBridge {
         self.dead_trigger.dispose();
     }
 
+    /// Returns a reference to the wrapped transport-erased [`ErasedQueryClient`].
     #[inline]
     pub fn client(&self) -> &ErasedQueryClient {
         &self.client
     }
 
+    /// Returns the reactive [`ScopeId`] owned by [`QueryClientProvider`].
     #[inline]
     pub fn provider_scope(&self) -> ScopeId {
         self.provider_scope
@@ -258,7 +260,7 @@ impl QueryBridge {
         }
     }
 
-    /// Drains dirty `(QuerySlotId, data_version)` pairs from [`QueryClient`] and notifies ONLY
+    /// Drains dirty `(QuerySlotId, data_version)` pairs from [`nativeview_query::QueryClient`] and notifies ONLY
     /// affected detached [`Trigger`]s (**0 heap allocations** in steady state).
     pub fn flush_dirty_slots(&self) -> usize {
         let mut to_notify = {

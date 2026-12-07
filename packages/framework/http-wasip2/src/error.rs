@@ -50,14 +50,23 @@ impl std::error::Error for ExecutorError {}
 /// Failure encountered while translating incoming WASI HTTP metadata into `http::request::Parts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestTranslationError {
+    /// Custom WASI HTTP method token is not a valid `http::Method`.
     InvalidMethod,
+    /// Custom WASI URI scheme is not a valid `http::uri::Scheme`.
     InvalidScheme,
+    /// WASI request authority is not a valid `http::uri::Authority`.
     InvalidAuthority,
+    /// Reconstructed request target is not a valid `http::Uri`.
     InvalidUri,
+    /// Request URI exceeded [`crate::WasiHttpConfig::max_uri_bytes`].
     UriTooLong,
+    /// Incoming header name is not a valid HTTP field name.
     InvalidHeaderName,
+    /// Incoming header value contains invalid HTTP header bytes.
     InvalidHeaderValue,
+    /// Header entry count exceeded [`crate::WasiHttpConfig::max_header_count`].
     TooManyHeaders,
+    /// Cumulative header bytes exceeded [`crate::WasiHttpConfig::max_header_bytes`].
     HeadersTooLarge,
 }
 
@@ -106,10 +115,18 @@ impl std::error::Error for RequestTranslationError {}
 /// time budgets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodyReadError {
+    /// Host refused to expose an `input-stream` from `incoming-body`.
     StreamUnavailable,
-    TooLarge { limit: usize },
+    /// Incoming body exceeded `max_body_bytes`.
+    TooLarge {
+        /// Configured maximum request body size in bytes.
+        limit: usize,
+    },
+    /// Monotonic-clock body read deadline expired before EOF.
     Timeout,
+    /// Underlying WASI input stream returned an I/O error.
     Stream(WasiStreamError),
+    /// Reactor failed while awaiting stream or timer readiness.
     Executor(ExecutorError),
 }
 
@@ -135,13 +152,21 @@ impl std::error::Error for BodyReadError {}
 /// `OutgoingBody`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResponseWriteError {
+    /// `ResponseOutparam` had already been taken or consumed.
     OutparamMissing,
+    /// Host rejected appending a response header to `Fields`.
     HeaderError(String),
+    /// Host rejected the response HTTP status code.
     InvalidStatus(u16),
+    /// Host refused to expose `OutgoingBody` from `OutgoingResponse`.
     BodyUnavailable,
+    /// Host refused to expose `OutputStream` from `OutgoingBody`.
     StreamUnavailable,
+    /// Underlying WASI output stream returned an I/O error.
     Stream(WasiStreamError),
+    /// `OutgoingBody::finish` failed after flushing the body stream.
     Finish(String),
+    /// Reactor failed while awaiting write or flush readiness.
     Executor(ExecutorError),
 }
 

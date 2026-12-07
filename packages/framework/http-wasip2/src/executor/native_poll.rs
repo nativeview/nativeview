@@ -109,6 +109,7 @@ impl Pollable {
         }
     }
 
+    /// Returns `true` if this pollable is already ready without waiting.
     #[inline]
     pub fn ready(&self) -> bool {
         match &self.kind {

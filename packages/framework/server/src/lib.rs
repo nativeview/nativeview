@@ -1,4 +1,70 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Runtime-agnostic, sans-I/O HTTP RPC server core, sorted-slice procedure registry,
+//! composable CSRF & CORS security layers, and Cookie/Bearer auth resolution.
+//!
+//! `nativeview-server` implements request dispatch for [`nativeview_rpc`] procedures and
+//! progressive zero-JS HTML `<form>` routes over standard `http::Request<Bytes>` /
+//! `http::Response<Bytes>` values with zero `tokio`, `hyper`, `axum`, or `serde_json` runtime
+//! dependencies. The same [`Server`] compiles and runs identically behind `nativeview-http-hyper`,
+//! Axum routers, `nativeview-http-wasip2` edge workers, `nativeview-rpc-wire`, and in-process SSR
+//! loaders via [`DirectTransport`].
+//!
+//! Most fullstack applications access this crate through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc` or `ssr`
+//! feature.
+//!
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_rpc::procedures;
+//! use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
+//!
+//! #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+//! #[cbor(map)]
+//! struct AddReq { #[n(0)] a: i32, #[n(1)] b: i32 }
+//!
+//! #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+//! #[cbor(map)]
+//! struct AddRes { #[n(0)] sum: i32 }
+//!
+//! procedures! {
+//!     query Add = "math.v1.Calc/Add" (AddReq) -> AddRes, ();
+//! }
+//!
+//! let mut reg = RpcRegistry::<(), ()>::builder();
+//! reg.register::<Add, _, _>(|_cx: Cx<(), ()>, req: AddReq| async move {
+//!     Ok(AddRes { sum: req.a + req.b })
+//! });
+//! let server = Server::new(
+//!     (),
+//!     reg.build(),
+//!     AnonymousAuth,
+//!     CsrfPolicy::allow_origins(["https://app.example.com"]),
+//!     ServerConfig::default(),
+//! );
+//! assert_eq!(server.registry().len(), 1);
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - [`RpcRegistry`] & [`RpcRegistryBuilder`]: Registers [`nativeview_rpc::Procedure`] handlers
+//!   with by-value [`Cx`] contexts, sorts entries by `ProcId` for zero-allocation binary-search
+//!   lookup, and panics on startup hash or wire-name collisions.
+//! - [`Server`], [`PreparedRequest`], & [`ServerConfig`]: Splits pre-body route/CSRF/CORS/auth
+//!   validation ([`Server::preflight_request`]) from bounded body execution
+//!   ([`Server::execute_prepared`]) and supports progressive [`FormRoute`] handlers.
+//! - [`CsrfPolicy`] & [`CorsPolicy`]: Fail-closed origin, `Sec-Fetch-Site`, exact `Content-Type`,
+//!   and explicit opt-in CORS policies plus hardened session cookie and redirect helpers.
+//! - [`AuthResolver`] & [`AnonymousAuth`]: Unified principal extraction separating
+//!   `Authorization: Bearer` tokens from `HttpOnly; SameSite=Lax` cookies.
+//! - [`DirectTransport`]: In-process [`nativeview_rpc::Transport`] for trusted SSR loaders and
+//!   strict HTTP integration tests.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod auth;
 pub mod config;

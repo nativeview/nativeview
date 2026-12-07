@@ -23,11 +23,14 @@ pub struct CsrfVerdict {
 /// Failure returned by [`CsrfPolicy`] checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyRejection {
+    /// HTTP-native RPC status (`PermissionDenied` or `UnsupportedMediaType`).
     pub status: RpcStatus,
+    /// Static reason string explaining why the request was rejected.
     pub reason: &'static str,
 }
 
 impl PolicyRejection {
+    /// Creates a `403 Forbidden` ([`RpcStatus::PermissionDenied`]) policy rejection.
     #[inline]
     pub const fn forbidden(reason: &'static str) -> Self {
         Self {
@@ -36,6 +39,7 @@ impl PolicyRejection {
         }
     }
 
+    /// Creates a `415 Unsupported Media Type` ([`RpcStatus::UnsupportedMediaType`]) rejection.
     #[inline]
     pub const fn unsupported_media_type(reason: &'static str) -> Self {
         Self {
@@ -69,6 +73,19 @@ impl std::error::Error for PolicyRejection {}
 ///    fail closed (`403`).
 /// 6. Binary RPC endpoints additionally require an exact media type essence match (e.g.
 ///    `application/cbor`), blocking CORS simple-request smuggling via `text/plain`.
+///
+/// # Examples
+///
+/// ```rust
+/// use http::{HeaderMap, HeaderValue, Method};
+/// use nativeview_server::CsrfPolicy;
+///
+/// let policy = CsrfPolicy::allow_origins(["https://app.example.com"]);
+/// let mut headers = HeaderMap::new();
+/// headers.insert("origin", HeaderValue::from_static("https://app.example.com"));
+/// headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+/// assert!(policy.check_origin(&Method::POST, &headers).is_ok());
+/// ```
 #[derive(Debug, Clone)]
 pub struct CsrfPolicy {
     allowed_origins: Vec<String>,

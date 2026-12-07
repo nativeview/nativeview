@@ -37,9 +37,17 @@ pub enum MockReadStep {
     /// Delivers bytes immediately.
     Chunk(Vec<u8>),
     /// Delivers bytes immediately and advances the exchange's [`MockClock`] by `advance_ns`.
-    ChunkThenAdvanceClock { data: Vec<u8>, advance_ns: u64 },
+    ChunkThenAdvanceClock {
+        /// Chunk payload bytes returned by `read`.
+        data: Vec<u8>,
+        /// Simulated monotonic nanoseconds added once `data` finishes draining.
+        advance_ns: u64,
+    },
     /// Returns `Ok(vec![])` so the reader must subscribe and wait `polls` reactor ticks (`usize::MAX` stalls forever).
-    Pending { polls: usize },
+    Pending {
+        /// Number of reactor poll rounds before readiness fires.
+        polls: usize,
+    },
     /// Signals `StreamError::LastOperationFailed`.
     Error(String),
 }
@@ -62,15 +70,18 @@ impl MockClock {
         }
     }
 
+    /// Configures how many reactor polls elapse before `subscribe_instant` timers fire.
     pub fn with_timer_polls(mut self, polls: usize) -> Self {
         self.timer_polls = polls;
         self
     }
 
+    /// Sets the simulated monotonic timestamp to `ns` nanoseconds.
     pub fn set_now_ns(&self, ns: u64) {
         self.now_ns.store(ns, Ordering::Release);
     }
 
+    /// Advances the simulated monotonic clock by `delta_ns` nanoseconds.
     pub fn advance_ns(&self, delta_ns: u64) {
         self.now_ns.fetch_add(delta_ns, Ordering::AcqRel);
     }
@@ -101,24 +112,43 @@ impl WasiClock for MockClock {
 /// Shared telemetry recorded by [`MockWasiExchange`] during a request/response cycle.
 #[derive(Debug, Clone)]
 pub struct MockExchangeReport {
+    /// `true` if `IncomingRequest::consume` was invoked.
     pub body_consumed: bool,
+    /// `true` if `IncomingBody::finish` was invoked.
     pub incoming_body_finished: bool,
+    /// Total number of times `ResponseOutparam::set` was called.
     pub response_set_count: usize,
+    /// `true` if `ResponseOutparam::set` happened strictly before any body write.
     pub response_set_before_write: bool,
+    /// Internal error message if `ResponseOutparam::set_internal_error` was called.
     pub response_internal_error: Option<String>,
+    /// Emitted HTTP status code, if an `Ok` response was set.
     pub status: Option<u16>,
+    /// Recorded outgoing HTTP response headers in wire order.
     pub headers: Vec<(String, Vec<u8>)>,
+    /// Recorded outgoing HTTP response body bytes.
     pub body: Vec<u8>,
+    /// Total `OutputStream::write` calls issued.
     pub write_calls: usize,
+    /// Total `OutputStream::flush` calls issued.
     pub flush_calls: usize,
+    /// `true` if `OutgoingBody::finish` completed.
     pub outgoing_finished: bool,
+    /// `true` if an injected stream failure aborted outgoing body emission.
     pub outgoing_write_aborted: bool,
+    /// Violation flag: `InputStream` dropped while a child `Pollable` remained alive.
     pub dropped_input_stream_with_live_pollable: bool,
+    /// Violation flag: `IncomingBody` finished/dropped while `InputStream` remained alive.
     pub finished_or_dropped_incoming_body_with_live_stream: bool,
+    /// Violation flag: `OutputStream` dropped while a child `Pollable` remained alive.
     pub dropped_output_stream_with_live_pollable: bool,
+    /// Violation flag: `OutputStream` dropped or body finished while a flush was pending.
     pub dropped_output_stream_with_pending_flush: bool,
+    /// Violation flag: `OutgoingBody` finished/dropped while `OutputStream` remained alive.
     pub finished_or_dropped_outgoing_body_with_live_stream: bool,
+    /// Violation flag: `OutputStream::write` exceeded `check_write()` budget.
     pub wrote_over_check_write_budget: bool,
+    /// Violation flag: `OutputStream::write` was invoked while a flush was pending.
     pub wrote_while_flush_pending: bool,
 }
 
@@ -211,6 +241,7 @@ pub struct MockExchangeHandle {
 }
 
 impl MockExchangeHandle {
+    /// Clones a snapshot of the recorded [`MockExchangeReport`].
     pub fn report(&self) -> MockExchangeReport {
         self.shared.lock_report().clone()
     }
@@ -242,6 +273,7 @@ pub struct MockWasiExchange {
 }
 
 impl MockWasiExchange {
+    /// Creates a new mock WASI HTTP exchange and an inspection handle for reading its telemetry.
     pub fn new(
         method: WasiMethod,
         path_with_query: Option<impl Into<String>>,
@@ -294,21 +326,25 @@ impl MockWasiExchange {
         (exchange, handle)
     }
 
+    /// Sets the simulated incoming URI scheme.
     pub fn with_scheme(mut self, scheme: Option<WasiScheme>) -> Self {
         self.scheme = scheme;
         self
     }
 
+    /// Sets the simulated incoming URI authority (`host[:port]`).
     pub fn with_authority(mut self, authority: Option<impl Into<String>>) -> Self {
         self.authority = authority.map(Into::into);
         self
     }
 
+    /// Appends one incoming HTTP request header pair.
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<Vec<u8>>) -> Self {
         self.headers.push((name.into(), value.into()));
         self
     }
 
+    /// Sets a single-chunk incoming request body.
     pub fn with_body(mut self, bytes: impl Into<Vec<u8>>) -> Self {
         let data = bytes.into();
         let mut q = VecDeque::new();
@@ -319,11 +355,13 @@ impl MockWasiExchange {
         self
     }
 
+    /// Sets a multi-step scripted incoming request body sequence.
     pub fn with_body_steps(mut self, steps: impl IntoIterator<Item = MockReadStep>) -> Self {
         self.body_steps = Some(steps.into_iter().collect());
         self
     }
 
+    /// Replaces the simulated [`MockClock`] used for read deadlines.
     pub fn with_clock(mut self, clock: MockClock) -> Self {
         self.clock = clock;
         self

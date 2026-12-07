@@ -11,6 +11,15 @@ use crate::transport::{MaybeSend, MaybeSync};
 pub const PROC_ID_SEED: u64 = 0x4E56_455F_5052_4F43;
 
 /// Stable 64-bit hash of a procedure's explicit wire name (`"issues.v1.Issues/List"`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::ProcId;
+///
+/// const LIST_ID: ProcId = ProcId::of("issues.v1.Issues/List");
+/// assert_eq!(ProcId::from_raw(LIST_ID.raw()), LIST_ID);
+/// ```
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProcId(u64);
@@ -22,11 +31,13 @@ impl ProcId {
         Self(xxh64(name.as_bytes(), PROC_ID_SEED))
     }
 
+    /// Reconstructs a [`ProcId`] from a raw 64-bit wire identifier.
     #[inline]
     pub const fn from_raw(raw: u64) -> Self {
         Self(raw)
     }
 
+    /// Returns the underlying 64-bit identifier hash.
     #[inline]
     pub const fn raw(self) -> u64 {
         self.0
@@ -81,7 +92,9 @@ pub const fn assert_valid_procedure_name(name: &str) {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Effect {
+    /// Side-effect-free, cacheable read procedure.
     Query = 1,
+    /// State-mutating command procedure.
     Action = 2,
 }
 
@@ -94,7 +107,9 @@ mod sealed {
 /// Type-level marker distinguishing side-effect-free queries from state-mutating actions so
 /// query-only APIs (`preload::<P>()`, `use_query::<P>()`) reject actions during `cargo check`.
 pub trait EffectKind: sealed::Sealed + Copy + 'static {
+    /// Runtime [`Effect`] value corresponding to this type-level marker.
     const EFFECT: Effect;
+    /// `true` for [`Query`] procedures and `false` for [`Action`] procedures.
     const IS_QUERY: bool;
 }
 

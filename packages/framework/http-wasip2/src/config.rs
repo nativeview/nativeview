@@ -72,42 +72,49 @@ impl WasiHttpConfig {
         }
     }
 
+    /// Sets whether an upstream router already stripped `ServerConfig::rpc_prefix`.
     #[inline]
     pub const fn with_nested_rpc(mut self, nested_rpc: bool) -> Self {
         self.nested_rpc = nested_rpc;
         self
     }
 
+    /// Sets the maximum number of incoming HTTP headers accepted before returning `431`.
     #[inline]
     pub const fn with_max_header_count(mut self, max_header_count: usize) -> Self {
         self.max_header_count = max_header_count;
         self
     }
 
+    /// Sets the maximum cumulative byte length of incoming header names and values (`431`).
     #[inline]
     pub const fn with_max_header_bytes(mut self, max_header_bytes: usize) -> Self {
         self.max_header_bytes = max_header_bytes;
         self
     }
 
+    /// Sets the maximum incoming request target URI byte length (`400`).
     #[inline]
     pub const fn with_max_uri_bytes(mut self, max_uri_bytes: usize) -> Self {
         self.max_uri_bytes = max_uri_bytes;
         self
     }
 
+    /// Sets the chunk size requested per `wasi:io/streams.input-stream.read` call.
     #[inline]
     pub const fn with_read_chunk_bytes(mut self, read_chunk_bytes: usize) -> Self {
         self.read_chunk_bytes = read_chunk_bytes;
         self
     }
 
+    /// Sets or clears the optional monotonic-clock deadline for reading the request body.
     #[inline]
     pub const fn with_body_read_timeout(mut self, body_read_timeout: Option<Duration>) -> Self {
         self.body_read_timeout = body_read_timeout;
         self
     }
 
+    /// Sets or disables the consecutive self-wake spin guard in [`crate::block_on`].
     #[inline]
     pub const fn with_max_self_wakes(mut self, max_self_wakes: Option<usize>) -> Self {
         self.max_self_wakes = max_self_wakes;

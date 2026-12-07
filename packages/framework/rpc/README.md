@@ -1,17 +1,36 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-rpc`
 
-Composable, transport-agnostic RPC contracts, integer-keyed CBOR (`minicbor`) payload codec, typed cache tags, and progressive form decoding for `native-view-engine`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-rpc.svg)](https://crates.io/crates/nativeview-rpc)
+[![docs.rs](https://docs.rs/nativeview-rpc/badge.svg)](https://docs.rs/nativeview-rpc)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **`Procedure` / `EffectKind` (`Query` | `Action`)**: zero-sized typed contracts with explicit stable wire names (`"issues.v1.Issues/List"`), compile-time `ProcId` (`xxh64`), and declarative `procedures!` sugar.
-- **`RpcCodec` + `CborCodec`**: pluggable payload codec defaulting to RFC 8949 integer-keyed CBOR (`application/cbor`) with an iterative, zero-allocation ingress validator bounding nesting depth, collection lengths, and total items before decoding.
-- **`Tag64` / `CacheTag` / `TagSink`**: zero-allocation cache invalidation keys carried in the standard `Nv-Invalidate` HTTP response header.
-- **`Transport` / `call`**: bytes-only transport seam (`MaybeSend` on native and `wasm32`) using plain HTTP status codes and headers with zero custom framing envelope.
-- **`FormDecode` / `decode_form_urlencoded_limited`**: bounded zero-dependency decoding for progressive 0-JS HTML `<form>` submissions.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-rpc) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/rpc)
+
+Composable, transport-agnostic RPC contracts, schema-evolvable CBOR (`minicbor`) payload
+codec, zero-allocation cache invalidation tags, and bounded HTML form decoding.
+
+`nativeview-rpc` is the Layer-0 contract crate shared by clients (`nativeview-query`,
+`nativeview-http-hyper`, `nativeview-http-web`, `nativeview-rpc-wire`) and servers
+(`nativeview-server`, `nativeview-http-wasip2`). It defines typed [`Procedure`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Procedure) contracts with
+explicit stable wire names, a pluggable [`RpcCodec`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=RpcCodec) defaulting to RFC 8949 integer-keyed CBOR
+([`CborCodec`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=CborCodec)) guarded by a zero-allocation iterative validator ([`validate_cbor`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=validate_cbor)),
+[`Tag64`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Tag64) invalidation keys carried in `Nv-Invalidate` headers, and [`FormDecode`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=FormDecode) for
+progressive zero-JS HTML `<form>` submissions.
+
+Most fullstack applications access this crate through the
+[`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc` or
+`fullstack` feature.
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Quick Start
 
 ```rust
-use nativeview_rpc::{procedures, DomainStatus, EffectKind, Procedure, Query, Tag64};
+use nativeview_rpc::{procedures, DomainStatus, EffectKind, Procedure, Tag64};
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]
@@ -39,20 +58,25 @@ procedures! {
 }
 
 assert_eq!(Ping::NAME, "demo.v1.Health/Ping");
-assert_eq!(<Ping as Procedure>::Effect::IS_QUERY, true);
+assert!(<Ping as Procedure>::Effect::IS_QUERY);
 let _tag = Tag64::keyed("ping", 1u64);
 ```
 
-## Invariants
+## Key Types & Architecture
 
-- Zero `tokio`, `hyper`, `axum`, `web-sys`, or `serde_json` runtime dependencies; compiles cleanly for native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
-- Pre-decode CBOR validation runs iteratively on a fixed stack array (zero heap allocations, zero recursion stack overflow) and rejects trailing bytes, over-deep nesting, and oversized collection counts before `minicbor::decode`.
+- [`Procedure`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Procedure), [`EffectKind`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=EffectKind) ([`Query`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Query) / [`Action`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Action)), [`ProcId`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=ProcId), and [`procedures!`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=procedures):
+  Zero-sized typed RPC contracts with compile-time wire-name validation and `xxh64` dispatch IDs.
+- [`RpcCodec`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=RpcCodec), [`CborCodec`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=CborCodec), [`CborLimits`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=CborLimits), and [`validate_cbor`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=validate_cbor): Pluggable binary payload
+  encoding with iterative, zero-allocation stack validation of untrusted CBOR ingress.
+- [`Tag64`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Tag64), [`CacheTag`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=CacheTag), and [`TagSink`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=TagSink): Zero-allocation cache invalidation tags with
+  explicit `*` wildcard overflow in `Nv-Invalidate` headers.
+- [`Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport), [`call`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=call), [`call_with_codec`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=call_with_codec), and [`classify_http_reply`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=classify_http_reply): Bytes-only async
+  transport seam portable across multi-threaded native runtimes and single-threaded `wasm32`.
+- [`RpcStatus`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=RpcStatus), [`RpcError`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=RpcError), [`DomainStatus`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=DomainStatus), and [`TransportError`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=TransportError): HTTP-native status
+  classification and Connect-compatible JSON protocol errors without `serde_json`.
+- [`FormDecode`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=FormDecode), [`FormPairs`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=FormPairs), and [`FieldErrors`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=FieldErrors): Bounded `application/x-www-form-urlencoded`
+  decoding for progressive zero-JS HTML forms.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-rpc
-cargo check -p nativeview-rpc --target wasm32-unknown-unknown
-cargo check -p nativeview-rpc --target wasm32-wasip2
-cargo bench -p nativeview-rpc --no-run
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

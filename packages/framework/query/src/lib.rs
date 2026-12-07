@@ -1,4 +1,75 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Runtime-agnostic, sans-I/O data-oriented query & mutation cache with `Tag64` invalidation,
+//! in-flight deduplication, rebaseable optimistic layers, and `NV0Q` v2 streaming SSR hydration.
+//!
+//! `nativeview-query` is the headless data-fetching engine beneath `nativeview-query-view` and
+//! `nativeview-ssr`. It packs hot per-query metadata into 64-byte cache-line-aligned [`QueryMeta`]
+//! slabs, indexes cache tags in a flat doubly-linked edge pool for O(k) invalidation and O(1)
+//! wildcard `*` invalidation, separates server-committed truth from ordered optimistic patch
+//! layers, and serializes settled or streaming-pending entries into compact binary `NV0Q` v2
+//! snapshots without `serde_json`.
+//!
+//! Most fullstack applications access this crate through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `query`, `ssr`, or
+//! `fullstack` feature.
+//!
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared};
+//! use nativeview_rpc::{
+//!     procedures, BoxFuture, CborCodec, RawCall, RawReply, ReplyKind, Transport, TransportError,
+//! };
+//!
+//! procedures! {
+//!     query Echo = "demo.v1.Echo/Ping" (u64) -> u64, ();
+//! }
+//!
+//! struct MockTransport;
+//! impl Transport for MockTransport {
+//!     fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
+//!         Box::pin(async move {
+//!             Ok(RawReply {
+//!                 http_status: 200,
+//!                 kind: ReplyKind::Ok,
+//!                 invalidated_tags: Vec::new(),
+//!                 invalidate_all: false,
+//!                 body: req.body,
+//!             })
+//!         })
+//!     }
+//! }
+//!
+//! let client = QueryClient::with_clock(
+//!     MockTransport,
+//!     CborCodec::default(),
+//!     Shared::new(ManualClock::new(1_000)),
+//!     QueryClientConfig::default(),
+//! );
+//! let handle = client.subscribe::<Echo>(&42, QueryOptions::default()).unwrap();
+//! assert!(client.read::<Echo>(handle).is_pending());
+//! client.unsubscribe(handle);
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - [`QueryClient`], [`ErasedQueryClient`], & [`QueryHandle`]: Thread-safe (native) /
+//!   single-threaded (`wasm32`) cache supporting subscriptions, zero-clone [`Shared`] reads,
+//!   in-flight fetch deduplication, stale-response generation guards, and bounded GC sweeps.
+//! - [`QueryOptions`], [`QueryClientConfig`], & [`QuerySnapshot`]: Freshness (`stale_time_ms`),
+//!   GC retention, exponential retry backoff, focus/reconnect flags, and point-in-time reads.
+//! - [`OptimisticTx`] & [`OptimisticHandle`]: Lock-free layered optimistic updates that rebase
+//!   across concurrent mutations and retire automatically once post-action refetches commit.
+//! - [`DehydrateCursor`], [`DehydrateError`], & [`nv0q_entry_count`]: Zero-reencode `NV0Q` v2
+//!   SSR dehydration and monotonic fill-only streaming hydration.
+//! - [`SsrBoundaryRegistry`], [`BoundaryQuerySet`], & [`SuspenseIdAllocator`]: Per-boundary query
+//!   handle attribution for out-of-order Declarative Shadow DOM SSR streaming.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod actions;
 pub mod engine;

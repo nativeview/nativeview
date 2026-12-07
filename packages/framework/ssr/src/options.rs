@@ -53,12 +53,14 @@ impl Default for SsrLocalPoolConfig {
 }
 
 impl SsrLocalPoolConfig {
+    /// Sets the number of dedicated `LocalSet` OS worker threads (clamped to `>= 1`).
     #[inline]
     pub fn with_worker_count(mut self, worker_count: usize) -> Self {
         self.worker_count = worker_count.max(1);
         self
     }
 
+    /// Sets the maximum queued + active renders per worker before returning `PoolOverloaded`.
     #[inline]
     pub fn with_queue_capacity_per_worker(mut self, capacity: usize) -> Self {
         self.queue_capacity_per_worker = capacity.max(1);
@@ -67,6 +69,19 @@ impl SsrLocalPoolConfig {
 }
 
 /// Streaming timing and backpressure budget for [`crate::SsrLocalPool::render_reactive_streaming`].
+///
+/// # Examples
+///
+/// ```rust
+/// use core::time::Duration;
+/// use nativeview_ssr::StreamPlan;
+///
+/// let plan = StreamPlan::new()
+///     .with_total_deadline(Duration::from_secs(3))
+///     .with_keepalive_interval(Duration::from_secs(10))
+///     .with_channel_capacity(8);
+/// assert_eq!(plan.channel_capacity, 8);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamPlan {
     /// Maximum wall-clock time spent waiting for pending suspense slots after the shell flushes.
@@ -91,23 +106,27 @@ impl Default for StreamPlan {
 }
 
 impl StreamPlan {
+    /// Creates a [`StreamPlan`] initialized with default deadlines and channel capacity.
     #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Overrides the wall-clock streaming deadline before closing the stream cleanly.
     #[inline]
     pub fn with_total_deadline(mut self, total_deadline: Duration) -> Self {
         self.total_deadline = total_deadline;
         self
     }
 
+    /// Overrides the proxy keepalive comment interval (`Duration::ZERO` disables keepalives).
     #[inline]
     pub fn with_keepalive_interval(mut self, keepalive_interval: Duration) -> Self {
         self.keepalive_interval = keepalive_interval;
         self
     }
 
+    /// Overrides the bounded chunk channel capacity feeding Hyper's `ChannelBody` (clamped `>= 1`).
     #[inline]
     pub fn with_channel_capacity(mut self, channel_capacity: usize) -> Self {
         self.channel_capacity = channel_capacity.max(1);
@@ -123,11 +142,17 @@ pub struct SsrPageOptions {
     /// live). Register the app's `WebTableSystem` plugins here (e.g. semantic HTML, canvas) so
     /// streaming SSR emits the same tags as the client.
     pub web_backend: fn() -> WebBackend,
+    /// Document `<title>` text (HTML-escaped automatically).
     pub title: String,
+    /// Optional `<html lang="...">` BCP 47 language tag.
     pub lang: Option<String>,
+    /// Optional `<meta name="description" content="...">` summary.
     pub description: Option<String>,
+    /// Optional raw HTML fragment injected into `<head>`.
     pub head_extra: Option<String>,
+    /// External `<link rel="stylesheet" href="...">` URLs emitted in `<head>`.
     pub stylesheet_links: Vec<String>,
+    /// Optional raw HTML fragment appended near the end of `<body>`.
     pub body_scripts: Option<String>,
     /// Optional per-request CSP `nonce` stamped onto every emitted `<style>` tag.
     pub style_nonce: Option<String>,
@@ -173,30 +198,35 @@ impl SsrPageOptions {
         }
     }
 
+    /// Replaces the document `<title>`.
     #[inline]
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
         self
     }
 
+    /// Sets the `<html lang="...">` attribute (empty strings clear it).
     #[inline]
     pub fn with_lang(mut self, lang: impl Into<String>) -> Self {
         self.lang = non_empty(lang);
         self
     }
 
+    /// Sets the `<meta name="description">` content (empty strings clear it).
     #[inline]
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = non_empty(description);
         self
     }
 
+    /// Sets additional trusted HTML injected into `<head>`.
     #[inline]
     pub fn with_head_extra(mut self, head_extra: impl Into<String>) -> Self {
         self.head_extra = non_empty(head_extra);
         self
     }
 
+    /// Appends a single external stylesheet URL emitted as `<link rel="stylesheet">`.
     #[inline]
     pub fn with_stylesheet_link(mut self, href: impl Into<String>) -> Self {
         let href = href.into();
@@ -206,6 +236,7 @@ impl SsrPageOptions {
         self
     }
 
+    /// Appends multiple external stylesheet URLs in order.
     #[inline]
     pub fn with_stylesheet_links(
         mut self,
@@ -217,36 +248,42 @@ impl SsrPageOptions {
         self
     }
 
+    /// Sets additional trusted HTML appended after boot scripts in `<body>`.
     #[inline]
     pub fn with_body_scripts(mut self, body_scripts: impl Into<String>) -> Self {
         self.body_scripts = non_empty(body_scripts);
         self
     }
 
+    /// Sets the per-request CSP `nonce` applied to emitted `<style>` elements.
     #[inline]
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
         self.style_nonce = non_empty(nonce);
         self
     }
 
+    /// Sets the ES module URL emitted as `<link rel="modulepreload">` in `<head>`.
     #[inline]
     pub fn with_modulepreload_src(mut self, src: impl Into<String>) -> Self {
         self.modulepreload_src = non_empty(src);
         self
     }
 
+    /// Sets the ES module URL emitted as `<script type="module" async>` after `seq=0`.
     #[inline]
     pub fn with_async_boot_src(mut self, src: impl Into<String>) -> Self {
         self.async_boot_src = non_empty(src);
         self
     }
 
+    /// Enables or disables the opt-in inline pre-hydration event replay snippet.
     #[inline]
     pub fn with_enable_event_replay(mut self, enable: bool) -> Self {
         self.enable_event_replay = enable;
         self
     }
 
+    /// Overrides the HTTP response status code (defaults to `200 OK`).
     #[inline]
     pub fn with_status(mut self, status: StatusCode) -> Self {
         self.status = status;

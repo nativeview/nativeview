@@ -152,6 +152,7 @@ impl WireRpcServer {
         })
     }
 
+    /// Returns a reference to the attached [`TagInvalidationHub`].
     #[inline]
     pub fn hub(&self) -> &Arc<TagInvalidationHub> {
         &self.hub

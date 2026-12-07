@@ -1,14 +1,29 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-rpc-wire`
 
-Multiplexed binary RPC transport (`WireTransport`) and real-time `Tag64` server-push invalidation hub (`TagInvalidationHub`, `WireRpcServer`) over `nativeview-wire` (raw QUIC `nv-wire-2`, HTTP/3 WebTransport `h3`, and TLS WebSocket `wss://`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-rpc-wire.svg)](https://crates.io/crates/nativeview-rpc-wire)
+[![docs.rs](https://docs.rs/nativeview-rpc-wire/badge.svg)](https://docs.rs/nativeview-rpc-wire)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Architecture
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Sans-I/O binary wire codec (`codec`, `--no-default-features`)**: Compiles cleanly on `wasm32-unknown-unknown` and `wasm32-wasip2`. Defines fixed little-endian headers for `RpcOp::{Call, Reply, Cancel}` and `PushOp::{Subscribe, Unsubscribe, Sync, Invalidate}` with zero-allocation borrowed views (`RpcCallView`, `RpcReplyView`, `PushInvalidateView`) and raw 8-byte `Tag64` lists.
-- **Server (`server` feature)**: `WireRpcServer` attaches to `NvWireServer` and `nativeview_server::Server` via `execute_raw_rpc` (no `http::Response` allocation or ASCII-hex tag round-trip), enforces per-peer call concurrency limits, aborts handlers on `RpcOp::Cancel` or disconnect, and publishes committed invalidations through `TagInvalidationHub` with `exclude_session` to avoid self-echo double-refetch.
-- **Client (`client` feature)**: `WireTransport` implements `nativeview_rpc::Transport` on top of an existing `ReconnectingWireClient` (sharing one connection alongside `NV02` UI frames on dedicated QUIC/WebTransport stream 1) or standalone, with per-call timeouts, drop-cancellation, fail-fast disconnect handling, and `attach_query_client` live tag-delta + reconnect catch-up synchronization.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-rpc-wire) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/rpc-wire)
 
-## Codec Example
+Multiplexed binary RPC transport and real-time server-push `Tag64` invalidation hub over
+`nativeview-wire` (QUIC, HTTP/3 WebTransport, and TLS WebSocket).
+
+`nativeview-rpc-wire` replaces HTTP request/response overhead on native and streaming
+connections with a compact little-endian binary sub-protocol multiplexed alongside `NV02` UI
+frames. It pairs [`nativeview_rpc`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=nativeview_rpc) contracts and `nativeview-server` registries with live
+`Tag64` cache invalidation pushes, reconnect catch-up rings, and per-call drop cancellation.
+
+Most fullstack applications access this crate through the
+[`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc-wire` feature.
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Quick Start
 
 ```rust
 use nativeview_rpc::{ProcId, ReplyKind, Tag64};
@@ -35,3 +50,27 @@ let RpcMessageView::Reply(reply) = RpcMessageView::decode(&buf, 1024).unwrap() e
 assert_eq!(reply.tags().collect::<Vec<_>>(), vec![tag]);
 assert_eq!(reply.body, b"ok");
 ```
+
+## Feature Flags
+
+| Feature | Default | Enables |
+| :--- | :---: | :--- |
+| *(none)* | — | Sans-I/O [`codec`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=codec) (`wasm32-unknown-unknown` and `wasm32-wasip2` clean) |
+| `client` | yes | `WireTransport`, `WireTransportConfig`, and `attach_query_client` |
+| `server` | yes | `TagInvalidationHub`, `TagAuthorizer`, and `WireRpcServer` |
+
+## Key Types & Architecture
+
+- [`codec`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=codec): Zero-allocation borrowed views ([`RpcCallView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=RpcCallView), [`RpcReplyView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=RpcReplyView),
+  [`PushInvalidateView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=PushInvalidateView)) and reusable-buffer encoders for `RpcOp` and `PushOp`.
+- `WireTransport` (`client` feature): Implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=nativeview_rpc%3A%3ATransport) over an
+  attached or standalone `ReconnectingWireClient` with per-call timeouts and drop cancellation.
+- `attach_query_client` (`client` feature): Streams active `QueryClient` tag deltas and applies
+  pushed `Tag64` invalidations plus reconnect catch-up watermarks.
+- `WireRpcServer` & `TagInvalidationHub` (`server` feature): Executes `Server::execute_raw_rpc`
+  directly, enforces per-peer call limits, suppresses self-echo invalidations, and maintains a
+  1,024-entry `(server_epoch, seq)` catch-up ring.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

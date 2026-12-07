@@ -67,9 +67,22 @@ impl Body for ChannelBody {
 /// Unified HTTP response body supporting both zero-overhead buffered [`Full<Bytes>`] responses
 /// (preserving exact `Content-Length`) and backpressured streaming [`ChannelBody`] responses
 /// (allowing Hyper to drive HTTP/1.1 chunked framing or HTTP/2 `DATA` frames automatically).
+///
+/// # Examples
+///
+/// ```rust
+/// use bytes::Bytes;
+/// use hyper::body::Body;
+/// use nativeview_http_hyper::HttpBody;
+///
+/// let body = HttpBody::full(Bytes::from_static(b"hello"));
+/// assert_eq!(body.size_hint().exact(), Some(5));
+/// ```
 #[derive(Debug)]
 pub enum HttpBody {
+    /// Complete in-memory response payload with a known `Content-Length`.
     Full(Full<Bytes>),
+    /// Incremental streaming response backed by a bounded [`tokio::sync::mpsc`] channel.
     Stream(ChannelBody),
 }
 
@@ -149,8 +162,17 @@ impl Body for HttpBody {
 /// Failure returned when reading an HTTP stream exceeds byte limits, times out, or errors out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodyReadError {
-    TooLarge { limit: usize },
-    Timeout { timeout: Duration },
+    /// Incoming body exceeded the configured byte ceiling.
+    TooLarge {
+        /// Maximum permitted payload size in bytes.
+        limit: usize,
+    },
+    /// Body stream failed to finish within the configured deadline.
+    Timeout {
+        /// Elapsed timeout duration before aborting the read.
+        timeout: Duration,
+    },
+    /// Underlying transport or HTTP body framing error.
     Stream(String),
 }
 
@@ -172,6 +194,22 @@ impl std::error::Error for BodyReadError {}
 /// frame so oversized payloads abort immediately without allocating unbounded memory.
 ///
 /// Single-frame bodies return the frame's [`Bytes`] directly with zero extra heap allocation.
+///
+/// # Examples
+///
+/// ```rust
+/// use bytes::Bytes;
+/// use nativeview_http_hyper::{collect_body_limited, BodyReadError, HttpBody};
+///
+/// # let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+/// # rt.block_on(async {
+/// let body = HttpBody::full(Bytes::from_static(b"ok"));
+/// assert_eq!(collect_body_limited(body, 16).await.unwrap(), Bytes::from_static(b"ok"));
+///
+/// let big = HttpBody::full(Bytes::from_static(b"too-big"));
+/// assert_eq!(collect_body_limited(big, 3).await, Err(BodyReadError::TooLarge { limit: 3 }));
+/// # });
+/// ```
 pub async fn collect_body_limited<B>(mut body: B, max_bytes: usize) -> Result<Bytes, BodyReadError>
 where
     B: Body<Data = Bytes> + Unpin,

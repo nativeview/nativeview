@@ -59,21 +59,25 @@ pub struct DehydrateCursor {
 }
 
 impl DehydrateCursor {
+    /// Creates an empty dehydration cursor tracking zero emitted slots.
     #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Returns the number of distinct slots recorded as already emitted.
     #[inline]
     pub fn len(&self) -> usize {
         self.emitted.len()
     }
 
+    /// Returns `true` when no slots have been emitted yet.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.emitted.is_empty()
     }
 
+    /// Clears all emitted-slot watermarks for cursor reuse.
     #[inline]
     pub fn clear(&mut self) {
         self.emitted.clear();

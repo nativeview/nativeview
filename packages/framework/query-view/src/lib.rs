@@ -1,8 +1,76 @@
-//! Reactive query/action hooks, detached `Trigger` slot bridge, portable
-//! [`QuerySuspense`] streaming boundary with RAII `SuspendGuard`, and progressive [`ActionForm`]
-//! built on [`nativeview_query`], [`nativeview_reactive`], [`nativeview_view`], and
-//! [`nativeview_web_html`].
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Reactive query & action hooks, detached `Trigger` slot bridge, streaming [`QuerySuspense`]
+//! boundary, and progressive [`ActionForm`] built on [`nativeview_query`],
+//! [`nativeview_reactive`], [`nativeview_view`], and [`nativeview_web_html`].
+//!
+//! `nativeview-query-view` connects the sans-I/O `nativeview-query` cache to `nativeview-view`
+//! component trees with zero steady-state heap allocations. [`QueryClientProvider`] installs a
+//! [`QueryBridge`] drain hook on `ReactiveRuntime` so cache updates wake only affected detached
+//! `Trigger` slots; [`QuerySuspense`] coordinates Declarative Shadow DOM SSR streaming and
+//! `ErrorBoundary` recovery using RAII `SuspendGuard`s; and [`ActionForm`] unifies zero-JS HTML
+//! `<form method="post">` fallbacks with hydrated local `FormDecode` validation and CBOR RPC
+//! submission.
+//!
+//! Most fullstack applications access this crate through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `query`, `ssr`, or
+//! `fullstack` feature.
+//!
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_query::QueryOptions;
+//! use nativeview_query_view::prelude::*;
+//! use nativeview_rpc::{
+//!     procedures, BoxFuture, RawCall, RawReply, ReplyKind, Transport, TransportError,
+//! };
+//! use nativeview_view::Text;
+//!
+//! procedures! {
+//!     query Greeting = "demo.v1.Hello/Greet" (()) -> String, ();
+//! }
+//!
+//! struct StaticTransport;
+//! impl Transport for StaticTransport {
+//!     fn call_raw<'a>(&'a self, _req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
+//!         Box::pin(async {
+//!             Ok(RawReply {
+//!                 http_status: 200,
+//!                 kind: ReplyKind::Ok,
+//!                 invalidated_tags: Vec::new(),
+//!                 invalidate_all: false,
+//!                 body: bytes::Bytes::new(),
+//!             })
+//!         })
+//!     }
+//! }
+//!
+//! let client = erased_query_client(StaticTransport);
+//! client.set_query_data::<Greeting>(&(), "Hello NativeView".into()).unwrap();
+//! let _root = QueryClientProvider::new(client, || {
+//!     let q = use_query_with::<Greeting>((), QueryOptions::default().stale_time_ms(60_000));
+//!     Text(move || q.data().map(|s| (*s).clone()).unwrap_or_default())
+//! });
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - [`QueryClientProvider`] & [`QueryBridge`]: Installs an [`ErasedQueryClient`] in scope,
+//!   registers a zero-polling `ReactiveRuntime` drain hook, and recycles per-slot `Trigger`s.
+//! - [`use_query`], [`use_query_with`], [`use_query_client`], & [`UseQuery`]: `Copy` reactive
+//!   query handles supporting `.snapshot()`, `.data()`, `.refetch()`, `.rebind()`, `.suspend()`,
+//!   and `.suspend_result()`.
+//! - [`use_action`] & [`UseAction`]: `Copy` mutation handles supporting provider-scoped `.run()`,
+//!   `.call()`, and rebaseable `.run_optimistic()` / `.call_optimistic()`.
+//! - [`QuerySuspense`] & [`SsrBoundaryRegistry`]: Portable streaming suspense + `ErrorBoundary`
+//!   wrapper with per-boundary `NV0Q` v2 handle attribution.
+//! - [`ActionForm`] & [`use_action_form`]: Progressive zero-JS `<form method="post" novalidate>`
+//!   binding with local `FormDecode` validation and server `FieldErrors` display.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod action_form;
 pub mod action_hooks;
@@ -10,6 +78,7 @@ pub mod bridge;
 pub mod hooks;
 pub mod suspense;
 
+/// Portable async retry-backoff timer helpers shared across native and `wasm32`.
 pub mod sleep {
     pub use nativeview_query::sleep::{SleepCallback, SleepHandle};
     pub use nativeview_timer::default_sleep_callback;
@@ -32,6 +101,7 @@ pub use suspense::{
     SsrBoundaryRegistry, NV_SUSPENSE_ATTR,
 };
 
+/// Convenient glob-import prelude for reactive query, action, suspense, and form APIs.
 pub mod prelude {
     pub use crate::action_form::{use_action_form, ActionForm, UseActionForm};
     pub use crate::action_hooks::{use_action, UseAction};

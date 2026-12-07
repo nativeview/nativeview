@@ -152,11 +152,13 @@ pub struct OptimisticHandle {
 }
 
 impl OptimisticHandle {
+    /// Returns the monotonic [`MutationId`] assigned to this optimistic transaction.
     #[inline]
     pub fn mutation_id(&self) -> MutationId {
         self.mutation_id
     }
 
+    /// Returns how many live query slots received an optimistic layer from this transaction.
     #[inline]
     pub fn touched_count(&self) -> usize {
         self.touched.len()

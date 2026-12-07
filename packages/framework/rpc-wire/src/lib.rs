@@ -1,12 +1,69 @@
-//! Multiplexed binary RPC transport and server-push `Tag64` invalidation hub over `nativeview-wire`.
+//! Multiplexed binary RPC transport and real-time server-push `Tag64` invalidation hub over
+//! `nativeview-wire` (QUIC, HTTP/3 WebTransport, and TLS WebSocket).
 //!
-//! Feature split:
-//! - `--no-default-features`: sans-I/O [`codec`] (`wasm32-unknown-unknown` & `wasm32-wasip2` clean).
-//! - `client`: [`WireTransport`], [`WireTransportConfig`], and [`attach_query_client`].
-//! - `server`: [`TagInvalidationHub`], [`TagAuthorizer`], and [`WireRpcServer`].
+//! `nativeview-rpc-wire` replaces HTTP request/response overhead on native and streaming
+//! connections with a compact little-endian binary sub-protocol multiplexed alongside `NV02` UI
+//! frames. It pairs [`nativeview_rpc`] contracts and `nativeview-server` registries with live
+//! `Tag64` cache invalidation pushes, reconnect catch-up rings, and per-call drop cancellation.
+//!
+//! Most fullstack applications access this crate through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc-wire` feature.
+//!
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_rpc::{ProcId, ReplyKind, Tag64};
+//! use nativeview_rpc_wire::codec::{
+//!     encode_rpc_call_into, encode_rpc_reply_into, RpcMessageView,
+//! };
+//!
+//! let mut buf = Vec::new();
+//! let proc_id = ProcId::of("issues.v1.Issues/List");
+//! encode_rpc_call_into(7, proc_id, &[("x-req", b"abc")], b"\x01\x02", &mut buf).unwrap();
+//!
+//! let RpcMessageView::Call(call) = RpcMessageView::decode(&buf, 1024).unwrap() else {
+//!     unreachable!("expected RpcMessageView::Call");
+//! };
+//! assert_eq!(call.call_id, 7);
+//! assert_eq!(call.proc_id, proc_id);
+//! assert_eq!(call.body, b"\x01\x02");
+//!
+//! let tag = Tag64::of("issues.list");
+//! encode_rpc_reply_into(7, 200, ReplyKind::Ok, &[tag], false, b"ok", &mut buf).unwrap();
+//! let RpcMessageView::Reply(reply) = RpcMessageView::decode(&buf, 1024).unwrap() else {
+//!     unreachable!("expected RpcMessageView::Reply");
+//! };
+//! assert_eq!(reply.tags().collect::<Vec<_>>(), vec![tag]);
+//! assert_eq!(reply.body, b"ok");
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Enables |
+//! | :--- | :---: | :--- |
+//! | *(none)* | — | Sans-I/O [`codec`] (`wasm32-unknown-unknown` and `wasm32-wasip2` clean) |
+//! | `client` | yes | `WireTransport`, `WireTransportConfig`, and `attach_query_client` |
+//! | `server` | yes | `TagInvalidationHub`, `TagAuthorizer`, and `WireRpcServer` |
+//!
+//! ## Key Types & Architecture
+//!
+//! - [`codec`]: Zero-allocation borrowed views ([`RpcCallView`], [`RpcReplyView`],
+//!   [`PushInvalidateView`]) and reusable-buffer encoders for `RpcOp` and `PushOp`.
+//! - `WireTransport` (`client` feature): Implements [`nativeview_rpc::Transport`] over an
+//!   attached or standalone `ReconnectingWireClient` with per-call timeouts and drop cancellation.
+//! - `attach_query_client` (`client` feature): Streams active `QueryClient` tag deltas and applies
+//!   pushed `Tag64` invalidations plus reconnect catch-up watermarks.
+//! - `WireRpcServer` & `TagInvalidationHub` (`server` feature): Executes `Server::execute_raw_rpc`
+//!   directly, enforces per-peer call limits, suppresses self-echo invalidations, and maintains a
+//!   1,024-entry `(server_epoch, seq)` catch-up ring.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 #![forbid(unsafe_code)]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use core::fmt;
 
@@ -57,11 +114,16 @@ pub use server::{WireRpcServer, WireRpcServerConfig, DEFAULT_MAX_CONCURRENT_CALL
 /// Errors produced when attaching or driving `nativeview-rpc-wire` endpoints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireRpcError {
+    /// Binary RPC or push payload encoding/decoding error.
     Codec(WireCodecError),
+    /// Outer `NvWireFrame` framing error.
     Wire(nativeview_wire_core::NvWireError),
+    /// Underlying QUIC, WebTransport, or WebSocket transport error.
     #[cfg(any(feature = "client", feature = "server"))]
     Transport(nativeview_wire::NvWireTransportError),
+    /// Attempted to attach a second consumer to a single-owner wire lane.
     LaneAlreadyTaken(&'static str),
+    /// Invalid transport, header, or hub configuration parameter.
     InvalidConfig(&'static str),
 }
 

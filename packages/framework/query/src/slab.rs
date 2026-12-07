@@ -96,11 +96,13 @@ pub(crate) const fn pack_invalidation_version(wildcard_epoch: u32, fetch_gen: u3
 pub struct QuerySlotId(pub(crate) u32);
 
 impl QuerySlotId {
+    /// Returns the slot index as a `usize` for slice indexing.
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
     }
 
+    /// Returns the underlying `u32` slot index.
     #[inline]
     pub const fn raw(self) -> u32 {
         self.0
@@ -123,19 +125,33 @@ pub(crate) const FLAG_STREAM_PENDING: u16 = 1 << 10;
 #[repr(C, align(64))]
 #[derive(Debug, Clone, Copy)]
 pub struct QueryMeta {
+    /// Procedure identifier for this cached slot.
     pub proc_id: ProcId,
+    /// Pre-computed `xxh64` hash of `(proc_id, encoded_args)`.
     pub args_hash: u64,
+    /// Monotonic timestamp (ms) when committed data or error was last stored.
     pub updated_at_ms: i64,
+    /// Wildcard invalidation epoch last acknowledged by this slot.
     pub invalidated_epoch: u32,
+    /// Configured freshness duration in milliseconds.
     pub stale_time_ms: u32,
+    /// Configured inactive GC retention duration in milliseconds.
     pub gc_time_ms: u32,
+    /// Monotonic fetch generation bumped on invalidation/write to reject stale replies.
     pub fetch_gen: u32,
+    /// Monotonic UI data version bumped whenever observable slot state changes.
     pub data_version: u32,
+    /// Slot generation bumped on eviction to invalidate stale [`crate::QueryHandle`]s.
     pub slot_gen: u32,
+    /// Intrusive hash-bucket chain pointer (`u32::MAX` = end of chain).
     pub hash_next: u32,
+    /// Head index into the flat `TagEdge` pool (`u32::MAX` = no tags).
     pub first_tag_edge: u32,
+    /// Active mounted observer count (`0` means inactive and eligible for GC).
     pub subscriber_count: u32,
+    /// Packed state bitflags (free, data, error, fetching, invalidated, hydrated, etc.).
     pub flags: u16,
+    /// Revision counter guarding lock-free optimistic recomputation races.
     pub optimistic_rev: u16,
 }
 
@@ -165,36 +181,43 @@ impl QueryMeta {
         }
     }
 
+    /// Returns `true` if this slab slot is currently unallocated on the free list.
     #[inline]
     pub fn is_free(&self) -> bool {
         (self.flags & FLAG_FREE) != 0
     }
 
+    /// Returns `true` if committed or hydrated data is stored for this slot.
     #[inline]
     pub fn has_data(&self) -> bool {
         (self.flags & FLAG_HAS_DATA) != 0
     }
 
+    /// Returns `true` if a committed or hydrated error is stored for this slot.
     #[inline]
     pub fn has_error(&self) -> bool {
         (self.flags & FLAG_HAS_ERROR) != 0
     }
 
+    /// Returns `true` if a network fetch is currently in flight for this slot.
     #[inline]
     pub fn is_fetching(&self) -> bool {
         (self.flags & FLAG_IS_FETCHING) != 0
     }
 
+    /// Returns `true` if this slot is awaiting an out-of-order SSR streaming hydration chunk.
     #[inline]
     pub fn is_stream_pending(&self) -> bool {
         (self.flags & FLAG_STREAM_PENDING) != 0
     }
 
+    /// Returns `true` if this slot was explicitly invalidated or trails `wildcard_epoch`.
     #[inline]
     pub fn is_invalidated(&self, wildcard_epoch: u32) -> bool {
         (self.flags & FLAG_IS_INVALIDATED) != 0 || self.invalidated_epoch != wildcard_epoch
     }
 
+    /// Returns `true` if this slot needs revalidation at `now_ms` under `wildcard_epoch` and `hydration_grace_ms`.
     #[inline]
     pub fn is_stale(&self, now_ms: u64, wildcard_epoch: u32, hydration_grace_ms: u32) -> bool {
         if self.is_invalidated(wildcard_epoch) {

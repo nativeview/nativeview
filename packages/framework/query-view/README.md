@@ -1,18 +1,84 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-query-view`
 
-Reactive query/action hooks, `QuerySuspense` SSR streaming boundary, and progressive `ActionForm` built on `nativeview-query`, `nativeview-reactive`, `nativeview-view`, and `nativeview-web-html`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-query-view.svg)](https://crates.io/crates/nativeview-query-view)
+[![docs.rs](https://docs.rs/nativeview-query-view/badge.svg)](https://docs.rs/nativeview-query-view)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Highlights
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Detached `Trigger` slot bridge**: `QueryBridge` maps `QuerySlotId` to detached `Trigger`s flushed via pre-poll `ReactiveRuntime` drain hooks with 0 steady-state heap allocations.
-- **RAII `SuspendGuard` (no `SuspendWaiter`)**: each suspending `use_query` scope holds a `nativeview_reactive::SuspendGuard` on its enclosing `SuspenseContext` — sibling boundaries share one fetch without duplicate waiters, and `ErrorBoundary` unmounts auto-drop guards with zero deadlocks.
-- **`QuerySuspense` streaming wrapper contract**: emits a dedicated `data-nv-suspense` wrapper `Node` (`StreamBoundaryView`) as sole owner of its `StreamSlot` fallback child, preserving `BoundaryQuerySet::retain_live_as_errored()` before `ErrorBoundary` scope disposal.
-- **Progressive `ActionForm` & `use_action_form`**: zero `nativeview-ui` dependency; emits semantic `<form method="post" novalidate>` via `HtmlForm`, validates locally with `FormDecode`, and submits CBOR RPC actions.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-query-view) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/query-view)
 
-## Verification
+Reactive query & action hooks, detached `Trigger` slot bridge, streaming [`QuerySuspense`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=QuerySuspense)
+boundary, and progressive [`ActionForm`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=ActionForm) built on [`nativeview_query`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=nativeview_query),
+[`nativeview_reactive`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=nativeview_reactive), [`nativeview_view`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=nativeview_view), and [`nativeview_web_html`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=nativeview_web_html).
 
-```bash
-cargo test -p nativeview-query-view
-cargo clippy -p nativeview-query-view --all-targets -- -D warnings
-cargo check -p nativeview-query-view --target wasm32-unknown-unknown
+`nativeview-query-view` connects the sans-I/O `nativeview-query` cache to `nativeview-view`
+component trees with zero steady-state heap allocations. [`QueryClientProvider`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=QueryClientProvider) installs a
+[`QueryBridge`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=QueryBridge) drain hook on `ReactiveRuntime` so cache updates wake only affected detached
+`Trigger` slots; [`QuerySuspense`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=QuerySuspense) coordinates Declarative Shadow DOM SSR streaming and
+`ErrorBoundary` recovery using RAII `SuspendGuard`s; and [`ActionForm`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=ActionForm) unifies zero-JS HTML
+`<form method="post">` fallbacks with hydrated local `FormDecode` validation and CBOR RPC
+submission.
+
+Most fullstack applications access this crate through the
+[`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `query`, `ssr`, or
+`fullstack` feature.
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Quick Start
+
+```rust
+use nativeview_query::QueryOptions;
+use nativeview_query_view::prelude::*;
+use nativeview_rpc::{
+    procedures, BoxFuture, RawCall, RawReply, ReplyKind, Transport, TransportError,
+};
+use nativeview_view::Text;
+
+procedures! {
+    query Greeting = "demo.v1.Hello/Greet" (()) -> String, ();
+}
+
+struct StaticTransport;
+impl Transport for StaticTransport {
+    fn call_raw<'a>(&'a self, _req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
+        Box::pin(async {
+            Ok(RawReply {
+                http_status: 200,
+                kind: ReplyKind::Ok,
+                invalidated_tags: Vec::new(),
+                invalidate_all: false,
+                body: bytes::Bytes::new(),
+            })
+        })
+    }
+}
+
+let client = erased_query_client(StaticTransport);
+client.set_query_data::<Greeting>(&(), "Hello NativeView".into()).unwrap();
+let _root = QueryClientProvider::new(client, || {
+    let q = use_query_with::<Greeting>((), QueryOptions::default().stale_time_ms(60_000));
+    Text(move || q.data().map(|s| (*s).clone()).unwrap_or_default())
+});
 ```
+
+## Key Types & Architecture
+
+- [`QueryClientProvider`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=QueryClientProvider) & [`QueryBridge`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=QueryBridge): Installs an [`ErasedQueryClient`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=ErasedQueryClient) in scope,
+  registers a zero-polling `ReactiveRuntime` drain hook, and recycles per-slot `Trigger`s.
+- [`use_query`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=use_query), [`use_query_with`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=use_query_with), [`use_query_client`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=use_query_client), & [`UseQuery`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=UseQuery): `Copy` reactive
+  query handles supporting `.snapshot()`, `.data()`, `.refetch()`, `.rebind()`, `.suspend()`,
+  and `.suspend_result()`.
+- [`use_action`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=use_action) & [`UseAction`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=UseAction): `Copy` mutation handles supporting provider-scoped `.run()`,
+  `.call()`, and rebaseable `.run_optimistic()` / `.call_optimistic()`.
+- [`QuerySuspense`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=QuerySuspense) & [`SsrBoundaryRegistry`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=SsrBoundaryRegistry): Portable streaming suspense + `ErrorBoundary`
+  wrapper with per-boundary `NV0Q` v2 handle attribution.
+- [`ActionForm`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=ActionForm) & [`use_action_form`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=use_action_form): Progressive zero-JS `<form method="post" novalidate>`
+  binding with local `FormDecode` validation and server `FieldErrors` display.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

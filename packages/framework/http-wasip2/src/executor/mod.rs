@@ -277,6 +277,15 @@ fn make_reactor_waker() -> Waker {
 ///   `Poll::Ready` on its first poll.
 /// - Fails closed with [`ExecutorError::StalledFuture`] if `fut` returns `Poll::Pending` without
 ///   registering any [`Pollable`] or waking itself.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_http_wasip2::block_on;
+///
+/// let answer = block_on(async { 21 * 2 }).unwrap();
+/// assert_eq!(answer, 42);
+/// ```
 #[inline]
 pub fn block_on<F: Future>(fut: F) -> Result<F::Output, ExecutorError> {
     block_on_with_self_wake_limit(fut, Some(DEFAULT_MAX_CONSECUTIVE_SELF_WAKES))
@@ -393,8 +402,11 @@ pub fn wait_pollable(pollable: Pollable) -> WaitPollable {
 /// Outcome of racing two WASI `Pollable`s via [`wait_either_pollable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollRace {
+    /// Only the first pollable became ready.
     First,
+    /// Only the second pollable became ready.
     Second,
+    /// Both pollables were ready in the same poll round.
     Both,
 }
 

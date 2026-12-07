@@ -126,6 +126,7 @@ impl<T: Transport> QueryClient<T, CborCodec> {
 }
 
 impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C> {
+    /// Creates a [`QueryClient`] with explicit `transport`, `codec`, [`Clock`], and configuration.
     pub fn with_clock(
         transport: T,
         codec: C,
@@ -143,26 +144,31 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         }
     }
 
+    /// Returns a reference to the underlying RPC [`Transport`].
     #[inline]
     pub fn transport(&self) -> &T {
         &self.inner.transport
     }
 
+    /// Returns a reference to the configured payload codec.
     #[inline]
     pub fn codec(&self) -> &C {
         &self.inner.codec
     }
 
+    /// Returns a copy of this client's [`QueryClientConfig`].
     #[inline]
     pub fn config(&self) -> QueryClientConfig {
         self.inner.config
     }
 
+    /// Returns this client's operating [`QueryMode`] (`Client` vs `Ssr`).
     #[inline]
     pub fn mode(&self) -> QueryMode {
         self.inner.config.mode
     }
 
+    /// Reads the current monotonic timestamp in milliseconds from the configured [`Clock`].
     #[inline]
     pub fn now_ms(&self) -> u64 {
         self.inner.clock.now_ms()

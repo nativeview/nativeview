@@ -16,8 +16,10 @@ pub const DEFAULT_MAX_FORM_FIELDS: usize = 1024;
 #[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]
 pub struct FieldError {
+    /// HTML form field name associated with the error.
     #[n(0)]
     pub field: String,
+    /// Human-readable validation or decoding error message.
     #[n(1)]
     pub message: String,
 }
@@ -26,16 +28,19 @@ pub struct FieldError {
 #[derive(Debug, Clone, Default, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]
 pub struct FieldErrors {
+    /// Ordered list of field validation errors.
     #[n(0)]
     pub errors: Vec<FieldError>,
 }
 
 impl FieldErrors {
+    /// Creates an empty [`FieldErrors`] collection.
     #[inline]
     pub const fn new() -> Self {
         Self { errors: Vec::new() }
     }
 
+    /// Appends a single field validation error.
     #[inline]
     pub fn push(&mut self, field: impl Into<String>, message: impl Into<String>) {
         self.errors.push(FieldError {
@@ -44,16 +49,19 @@ impl FieldErrors {
         });
     }
 
+    /// Returns `true` if no field errors have been recorded.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.errors.is_empty()
     }
 
+    /// Returns the number of recorded field errors.
     #[inline]
     pub fn len(&self) -> usize {
         self.errors.len()
     }
 
+    /// Returns `Ok(value)` when empty, or `Err(self)` when at least one field error was recorded.
     pub fn into_result<T>(self, value: T) -> Result<T, Self> {
         if self.errors.is_empty() {
             Ok(value)
@@ -98,10 +106,12 @@ impl FormPairs {
         decode_form_urlencoded_limited(body, max_fields).map(|pairs| Self { pairs })
     }
 
+    /// Wraps pre-decoded `(name, value)` pairs without reparsing.
     pub fn from_pairs(pairs: Vec<(String, String)>) -> Self {
         Self { pairs }
     }
 
+    /// Returns the underlying `(name, value)` slice in submission order.
     #[inline]
     pub fn as_slice(&self) -> &[(String, String)] {
         &self.pairs
@@ -144,7 +154,32 @@ impl FormPairs {
 /// Kept deliberately outside `minicbor` / payload codecs so HTML coercions (absent checkboxes,
 /// empty `Option<T>`, repeated keys, per-field `422` errors) stay explicit and zero-cost on
 /// non-form procedures.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::{FieldErrors, FormDecode, FormPairs, DEFAULT_MAX_FORM_FIELDS};
+///
+/// struct NewTask { title: String, urgent: bool }
+///
+/// impl FormDecode for NewTask {
+///     fn from_form(form: &FormPairs) -> Result<Self, FieldErrors> {
+///         let mut errs = FieldErrors::new();
+///         let title = match form.get_optional_non_empty("title") {
+///             Some(t) => t.to_owned(),
+///             None => { errs.push("title", "required"); String::new() }
+///         };
+///         errs.into_result(Self { title, urgent: form.get_bool("urgent") })
+///     }
+/// }
+///
+/// let pairs = FormPairs::from_urlencoded_limited("title=Ship+docs&urgent=on", DEFAULT_MAX_FORM_FIELDS).unwrap();
+/// let task = NewTask::from_form(&pairs).unwrap();
+/// assert_eq!(task.title, "Ship docs");
+/// assert!(task.urgent);
+/// ```
 pub trait FormDecode: Sized {
+    /// Decodes and validates a typed action payload from parsed HTML form pairs.
     fn from_form(form: &FormPairs) -> Result<Self, FieldErrors>;
 }
 

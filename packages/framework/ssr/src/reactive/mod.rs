@@ -101,6 +101,7 @@ pub struct StreamingSuspense<V, FB, FV> {
 impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static>
     StreamingSuspense<V, FB, FV>
 {
+    /// Creates a streaming suspense boundary for `slot_id` with primary `content` and `fallback`.
     #[inline]
     pub fn new(slot_id: impl Into<String>, content: V, fallback: FB) -> Self {
         Self {
@@ -174,6 +175,18 @@ impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> View
 }
 
 /// Namespace for `nativeview-view` / `nativeview-reactive` SSR helpers.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_backend_web::WebBackend;
+/// use nativeview_ssr::{ReactiveSsr, SsrPageOptions};
+/// use nativeview_view::Text;
+///
+/// let page = SsrPageOptions::new("Hello", WebBackend::new);
+/// let html = ReactiveSsr::render_to_string(&page, || Text("Hi SSR")).unwrap();
+/// assert!(html.contains("Hi SSR"));
+/// ```
 pub struct ReactiveSsr;
 
 impl ReactiveSsr {

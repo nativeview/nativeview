@@ -56,6 +56,7 @@ impl Default for CborLimits {
 /// Media-type identity for an [`RpcCodec`] implementation (non-generic so `C::CONTENT_TYPE`
 /// resolves without turbofish or dummy `RpcCodec<()>` bounds).
 pub trait CodecFormat: Clone + MaybeSend + MaybeSync + 'static {
+    /// MIME media type sent in the HTTP `Content-Type` header (e.g. `"application/cbor"`).
     const CONTENT_TYPE: &'static str;
 }
 
@@ -69,12 +70,26 @@ pub trait RpcCodec<T>: CodecFormat {
 }
 
 /// Default schema-evolvable CBOR payload codec backed by `minicbor` (`application/cbor`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::{CborCodec, RpcCodec};
+///
+/// let codec = CborCodec::default();
+/// let mut buf = Vec::new();
+/// codec.encode_into(&42u32, &mut buf).unwrap();
+/// let decoded: u32 = codec.decode_bounded(&buf).unwrap();
+/// assert_eq!(decoded, 42);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CborCodec {
+    /// Ingress size, depth, collection length, and total-item bounds checked before decoding.
     pub limits: CborLimits,
 }
 
 impl CborCodec {
+    /// Creates a [`CborCodec`] enforcing the given [`CborLimits`].
     #[inline]
     pub const fn new(limits: CborLimits) -> Self {
         Self { limits }

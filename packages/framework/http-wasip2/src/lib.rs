@@ -1,7 +1,52 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Thin `wasi:http/incoming-handler` edge/serverless adapter and compact single-threaded
+//! `wasi:io/poll` reactor for sans-I/O [`nativeview_server`].
+//!
+//! `nativeview-http-wasip2` runs any `nativeview-server` RPC service on WASI Preview 2 edge
+//! runtimes (such as Wasmtime `wasi:http/proxy`) without `wstd`, `tokio`, `hyper`, `tower`,
+//! `axum`, or `serde_json`. It enforces header and URI ceilings, executes zero-body-read
+//! preflight (`Server::preflight_request`) before consuming `IncomingBody`, streams bounded
+//! request bodies with `monotonic-clock` deadlines, chunks outgoing writes safely via
+//! `check_write` + `subscribe`, and exports the component entrypoint declaratively with
+//! [`export_nv_wasip2_handler!`].
+//!
+//! Most fullstack applications access this crate through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc-wasip2`
+//! feature.
+//!
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use core::time::Duration;
+//! use nativeview_http_wasip2::WasiHttpConfig;
+//!
+//! let cfg = WasiHttpConfig::new()
+//!     .with_max_header_count(64)
+//!     .with_max_header_bytes(32 * 1024)
+//!     .with_body_read_timeout(Some(Duration::from_secs(15)));
+//!
+//! assert!(!cfg.nested_rpc);
+//! assert_eq!(cfg.max_header_count, 64);
+//! assert_eq!(cfg.max_header_bytes, 32 * 1024);
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - [`handle_exchange`] / [`handle_exchange_async`] (and `handle_wasi_request` on
+//!   `wasm32-wasip2`): Translates request metadata, runs `Server::preflight_request` before reading
+//!   body bytes, reads bounded bodies, executes the procedure, and streams the outgoing response.
+//! - [`block_on`], [`wait_pollable`], & [`wait_either_pollable`]: Compact single-threaded
+//!   `wasi:io/poll` reactor with zero heap allocation on ready-first-poll and `<= 4` pollables.
+//! - [`WasiHttpExchange`] & [`ResponseOutparamGuard`]: Zero-cost monomorphized abstraction
+//!   implemented by `wasip2` on `wasm32-wasip2` and by `testing::MockWasiExchange` on native hosts.
+//! - [`WasiHttpConfig`] & [`export_nv_wasip2_handler!`]: Header/URI/body timeout configuration and
+//!   macro-only WASI Component Model proxy export.
 
-//! Thin `wasi:http/incoming-handler` edge/serverless adapter and compact `wasi:io/poll` reactor
-//! for sans-I/O `nativeview-server`.
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod adapter;
 pub mod config;
@@ -37,6 +82,7 @@ pub use executor::{
 };
 
 #[doc(hidden)]
+#[allow(missing_docs)]
 pub mod __private {
     use nativeview_server::Server;
 
@@ -70,6 +116,25 @@ pub mod __private {
 ///
 /// On non-WASI targets this expands a compile-time signature check so native `cargo check` and
 /// `cargo clippy` validate the server factory and config without emitting WASI exports.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_http_wasip2::{export_nv_wasip2_handler, WasiHttpConfig};
+/// use nativeview_server::{AnonymousAuth, CsrfPolicy, RpcRegistry, Server, ServerConfig};
+///
+/// fn build_server() -> Server<(), (), AnonymousAuth> {
+///     Server::new(
+///         (),
+///         RpcRegistry::<(), ()>::builder().build(),
+///         AnonymousAuth,
+///         CsrfPolicy::bearer_only(),
+///         ServerConfig::default(),
+///     )
+/// }
+///
+/// export_nv_wasip2_handler!(build_server, config = WasiHttpConfig::new());
+/// ```
 #[macro_export]
 macro_rules! export_nv_wasip2_handler {
     ($server_fn:path $(,)?) => {

@@ -485,8 +485,10 @@ fn emit(p: &ParsedCodec) -> String {
                     ));
                 }
                 extra.push_str(&format!(
-                    "impl {id} {{ \
+                    "#[allow(missing_docs)] impl {id} {{ \
+                        #[doc = \"Converts this enum variant into its integer wire discriminant.\"] \
                         #[inline] pub const fn to_repr(&self) -> {repr} {{ match self {{ {to_arms} }} }} \
+                        #[doc = \"Converts a raw integer wire discriminant back into a variant, if valid.\"] \
                         #[inline] pub const fn from_repr(__nv_raw: {repr}) -> ::core::option::Option<Self> {{ match __nv_raw {{ {from_arms} _ => ::core::option::Option::None }} }} \
                     }}"
                 ));

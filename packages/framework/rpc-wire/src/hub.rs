@@ -32,8 +32,10 @@ static NEXT_EPOCH_SALT: AtomicU64 = AtomicU64::new(1);
 /// authorizers cannot be bypassed via `PushOp::Sync { subscribe_all: true }`. When
 /// `TagInvalidationHubConfig::authorizer` is `None`, wildcard subscriptions remain permitted.
 pub trait TagAuthorizer: Send + Sync + 'static {
+    /// Returns `true` if `session_id` (authenticated with `bearer_token`) may subscribe to `tag`.
     fn can_subscribe(&self, session_id: u32, bearer_token: &str, tag: Tag64) -> bool;
 
+    /// Returns `true` if `session_id` may subscribe to wildcard (`*`) invalidations (defaults `false`).
     #[inline]
     fn can_subscribe_all(&self, _session_id: u32, _bearer_token: &str) -> bool {
         false
@@ -75,30 +77,66 @@ impl Default for TagInvalidationHubConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatchUpOutcome {
     /// First-time connect (`client_epoch == 0`): server sends baseline `(server_epoch, seq)` watermark.
-    Baseline { server_epoch: u64, seq: u64 },
+    Baseline {
+        /// Current hub epoch identifier.
+        server_epoch: u64,
+        /// Current monotonic invalidation sequence watermark.
+        seq: u64,
+    },
     /// Reconnected peer is already caught up at `seq`.
-    UpToDate { server_epoch: u64, seq: u64 },
+    UpToDate {
+        /// Current hub epoch identifier.
+        server_epoch: u64,
+        /// Confirmed up-to-date sequence number.
+        seq: u64,
+    },
     /// Reconnected peer missed exact subscribed tags within the 1,024-entry catch-up ring.
     MissedTags {
+        /// Current hub epoch identifier.
         server_epoch: u64,
+        /// Latest sequence number covered by `tags`.
         seq: u64,
+        /// Deduplicated subscribed tags missed while disconnected.
         tags: Vec<Tag64>,
     },
     /// Server restarted, catch-up ring wrapped, or missed set overflowed: fail-closed `INVALIDATE_ALL`.
-    InvalidateAll { server_epoch: u64, seq: u64 },
+    InvalidateAll {
+        /// Current hub epoch identifier.
+        server_epoch: u64,
+        /// Latest sequence number after wildcard invalidation.
+        seq: u64,
+    },
 }
 
 /// Summary returned by [`TagInvalidationHub::publish`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PublishTargets {
+    /// Sequence number assigned to this publication.
     pub seq: u64,
+    /// Number of subscribed peers matching the invalidated tags.
     pub matched_peers: usize,
+    /// Number of matched peers that accepted the push frame immediately.
     pub delivered: usize,
+    /// Number of matched peers currently backpressured and marked for coalesced flush.
     pub backpressured: usize,
 }
 
 /// Real-time server-push `Tag64` invalidation hub backed by a flat inverted edge pool and a
 /// fixed 1,024-entry `(server_epoch, seq)` catch-up ring.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::Tag64;
+/// use nativeview_rpc_wire::{TagInvalidationHub, TagInvalidationHubConfig};
+///
+/// let hub = TagInvalidationHub::new(TagInvalidationHubConfig::default());
+/// let tag = Tag64::of("issues.list");
+/// hub.on_peer_connected(1, "tok".into());
+/// assert_eq!(hub.subscribe(1, [tag]), 1);
+/// let stats = hub.publish(&[tag], false, None);
+/// assert_eq!(stats.matched_peers, 1);
+/// ```
 pub struct TagInvalidationHub {
     shared: Arc<HubShared>,
     flusher_abort: Mutex<Option<AbortHandle>>,
@@ -118,6 +156,7 @@ impl Drop for TagInvalidationHub {
 }
 
 impl TagInvalidationHub {
+    /// Creates a new [`TagInvalidationHub`] with a fresh non-zero epoch unless overridden in `config`.
     pub fn new(config: TagInvalidationHubConfig) -> Self {
         let server_epoch = config
             .server_epoch
@@ -136,6 +175,7 @@ impl TagInvalidationHub {
         }
     }
 
+    /// Returns this hub's unique non-zero server epoch identifier.
     #[inline]
     pub fn server_epoch(&self) -> u64 {
         self.shared.server_epoch
@@ -555,6 +595,7 @@ impl TagInvalidationHub {
         st.collect_targets_into(tags, invalidate_all, exclude_session, out);
     }
 
+    /// Returns the number of explicit tags currently subscribed by `session_id`.
     pub fn peer_tag_count(&self, session_id: u32) -> usize {
         self.shared
             .inner
@@ -565,6 +606,7 @@ impl TagInvalidationHub {
             .map_or(0, |p| p.tag_count)
     }
 
+    /// Returns `true` if `session_id` has a coalesced backpressured `INVALIDATE_ALL` pending flush.
     pub fn peer_has_pending_invalidate_all(&self, session_id: u32) -> bool {
         self.shared
             .inner
@@ -575,6 +617,7 @@ impl TagInvalidationHub {
             .is_some_and(|p| p.pending_invalidate_all)
     }
 
+    /// Returns the total number of live `(peer, tag)` subscription edges across all peers.
     pub fn live_edge_count(&self) -> usize {
         let st = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         st.edges.len().saturating_sub(st.free_edges.len())

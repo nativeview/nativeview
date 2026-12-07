@@ -1,17 +1,41 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-ssr`
 
-Dedicated `tokio::task::LocalSet` streaming SSR orchestrator for `native-view-engine` web applications. Bridges `!Send` `nativeview-view` `ReactiveSurface` trees, `QuerySuspense` (`nativeview-query-view`), `NV0Q` v2 incremental query dehydration (`nativeview-query`), Declarative Shadow DOM out-of-order slot deltas (`nativeview-backend-web`), and backpressured Hyper `HttpBody` responses (`nativeview-http-hyper`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-ssr.svg)](https://crates.io/crates/nativeview-ssr)
+[![docs.rs](https://docs.rs/nativeview-ssr/badge.svg)](https://docs.rs/nativeview-ssr)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **`SsrLocalPool`** (`Clone`): Fixed pool of OS worker threads, each owning a single-threaded `current_thread` Tokio runtime and `LocalSet` that interleaves concurrent streaming SSR requests via `spawn_local`, dispatched round-robin with non-panicking bounded backpressure (`SsrError::PoolOverloaded` / `SsrError::PoolClosed`) and non-blocking `Drop`.
-- **`SsrLocalPool::render_reactive_streaming` / `render_reactive_query_streaming`**: Run Frame 1 pre-headers shell rendering and Declarative Shadow DOM placement hygiene validation before emitting HTTP headers:
-  - **Adaptive fast path**: When zero `<QuerySuspense>` slots suspend, returns buffered `Response<HttpBody::Full>` Light-DOM HTML (no shadow root), optional `seq=0` `NV0Q` v2 hydration script, `<template data-nv-stream-end></template>`, and optional async module boot script.
-  - **Streaming path**: Returns `Response<HttpBody::Stream>` (`ChannelBody`) immediately with the DSD shell, `seq=0` (`StreamPending` + settled entries) strictly before `<script type="module" async>`, and streams out-of-order atomic `[NV0Q delta + ack + slot delta CSS/HTML]` chunks with keepalive heartbeats, `total_deadline` recovery, and immediate `ReactiveSurface`/RPC cancellation when the client disconnects.
-- **`SsrPageOptions::new(title, web_backend)`**: mandatory `fn() -> WebBackend` builder run on the `LocalSet` worker so apps register the same `WebTableSystem` plugins (`<form>` via `HtmlForm`, semantic HTML, canvas, …) for streaming SSR as for the client; a bare `WebBackend::new` would silently drop those tags and their `<form>` placement checks.
-- **`SsrPageOptions`**, **`StreamPlan`**, **`SsrLocalPoolConfig`**, and **`generate_csp_nonce()`**: Per-request CSP nonce generation (16 CSPRNG bytes via `getrandom::fill`, Standard Base64), strict zero-inline-JS default (`enable_event_replay: false`), and safe HTML attribute/script escaping.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-ssr) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/ssr)
 
-```rust,no_run
+Dedicated `tokio::task::LocalSet` streaming Server-Side Rendering (SSR) orchestrator for
+`native-view-engine` web applications.
+
+`nativeview-ssr` executes `!Send` [`nativeview_view::ReactiveSurface`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=nativeview_view%3A%3AReactiveSurface) trees on a fixed pool of
+single-threaded Tokio `LocalSet` workers ([`SsrLocalPool`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=SsrLocalPool)), uniting:
+- **Adaptive Light-DOM fast path**: Returns buffered `Response<HttpBody::Full>` HTML when zero
+  suspense boundaries suspend.
+- **Out-of-order Declarative Shadow DOM streaming**: Returns `Response<HttpBody::Stream>`
+  immediately with `<slot name="nv-slot-...">` placeholders and streams CSS-deduplicated
+  `<div slot="nv-slot-...">` deltas as async boundaries resolve.
+- **Atomic per-slot `NV0Q` v2 query dehydration**: Emits query hydration payloads strictly
+  before each matching slot DOM delta so mid-stream WASM hydration stays consistent.
+- **Immediate client-disconnect cancellation**: Dropping the HTTP response body aborts the
+  `LocalSet` task and cancels in-flight RPC futures promptly.
+- **Strict zero-inline-JS CSP defaults**: Generates 128-bit CSPRNG per-request nonces
+  ([`generate_csp_nonce`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=generate_csp_nonce)) and keeps pre-hydration inline replay disabled by default.
+
+Most fullstack applications access this crate through the
+[`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `ssr` or
+`fullstack` feature.
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Quick Start
+
+```rust
 use nativeview_backend_web::WebBackend;
 use nativeview_ssr::{generate_csp_nonce, SsrLocalPool, SsrPageOptions, StreamPlan};
 
@@ -21,28 +45,27 @@ fn web_backend() -> WebBackend {
     backend
 }
 
-let _pool = SsrLocalPool::new().expect("spawn SSR pool");
+let pool = SsrLocalPool::new().expect("spawn SSR pool");
 let nonce = generate_csp_nonce().expect("CSPRNG nonce");
-let _page = SsrPageOptions::new("Issues", web_backend)
+let page = SsrPageOptions::new("Issues", web_backend)
     .with_style_nonce(nonce)
     .with_modulepreload_src("/assets/app.js")
     .with_async_boot_src("/assets/app.js");
-let _plan = StreamPlan::default();
+let plan = StreamPlan::default();
 ```
 
-## Invariants
+## Key Types & Architecture
 
-- Zero `serde_json` and zero runtime `axum` coupling (enforced mechanically by `nativeview_arch_invariants::rpc_dag::check_framework_rpc_server_purity`).
-- DSD placement hygiene (`<form>` ancestors, table/select foster-parenting traps, nested slots) fails closed with `SsrError::Streaming(StreamingError::InvalidSlotPlacement(_))` strictly BEFORE headers are sent.
-- Every per-slot chunk emits its `NV0Q` v2 `<script type="application/x-nv-query">` + `<template data-nv-q-ack>` strictly BEFORE the matching `<div slot="nv-slot-...">` inside one atomic `Bytes` frame, with zero duplicate CSS rules or `NV0Q` entries.
-- Client TCP disconnect closes `ChannelBody` -> `tx.closed()` aborts the `spawn_local` task and drops the `ReactiveSurface` and all in-flight RPC futures immediately.
+- [`SsrLocalPool`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=SsrLocalPool) & [`SsrLocalPoolConfig`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=SsrLocalPoolConfig): Round-robin pool of dedicated single-threaded
+  Tokio `LocalSet` worker threads with bounded queue backpressure (`SsrError::PoolOverloaded`).
+- [`ReactiveSsr`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=ReactiveSsr) & [`StreamingSuspense`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=StreamingSuspense): Synchronous (`render_reactive_to_string`) and
+  streaming (`render_reactive_stream`, `render_reactive_query_stream`) rendering helpers plus
+  `StateSlab` snapshot helpers ([`push_state_snapshot_tag`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=push_state_snapshot_tag), [`extract_state_snapshot`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=extract_state_snapshot)).
+- [`SsrPageOptions`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=SsrPageOptions) & [`StreamPlan`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=StreamPlan): Per-request HTML document metadata, plugin-configured
+  `WebBackend` factory, CSP nonces, deadlines, keepalive cadence, and channel capacity.
+- [`generate_csp_nonce`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=generate_csp_nonce) & [`SsrError`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=SsrError): Cryptographic nonce generation and pre-headers error
+  reporting.
 
-## Verification
+## License
 
-```bash
-cargo test --locked -p nativeview-ssr
-cargo clippy --locked -p nativeview-ssr --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps -p nativeview-ssr
-cargo bench --locked -p nativeview-ssr --bench perf -- --quick
-cargo test --locked -p nativeview-arch-invariants
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

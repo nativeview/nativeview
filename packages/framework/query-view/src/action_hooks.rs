@@ -64,21 +64,25 @@ where
     P: Procedure<Effect = Action> + 'static,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
+    /// Returns `true` while one or more invocations of this action are in flight.
     #[inline]
     pub fn is_pending(&self) -> bool {
         self.ui.with(|st| st.pending_count > 0)
     }
 
+    /// Returns the most recent successful output of this action, if any.
     #[inline]
     pub fn data(&self) -> Option<Shared<P::Output>> {
         self.ui.with(|st| st.data.as_ref().map(Shared::clone))
     }
 
+    /// Returns the most recent RPC or transport error from this action, if any.
     #[inline]
     pub fn error(&self) -> Option<Shared<RpcError<P::Error>>> {
         self.ui.with(|st| st.error.as_ref().map(Shared::clone))
     }
 
+    /// Clears recorded `data` and `error` and invalidates in-flight settlements from prior calls.
     pub fn reset(&self) {
         let _ = self.ui.try_write(|w| {
             w.latest_seq = w.latest_seq.wrapping_add(1);

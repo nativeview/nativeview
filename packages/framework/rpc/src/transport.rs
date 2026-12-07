@@ -55,10 +55,15 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 /// transports and query engines to spawn `'static` async tasks without cloning route names.
 #[derive(Debug, Clone)]
 pub struct RawCall {
+    /// Deterministic 64-bit procedure identifier (`P::ID`).
     pub proc_id: ProcId,
+    /// Stable procedure wire name (`P::NAME`, e.g. `"issues.v1.Issues/List"`).
     pub name: &'static str,
+    /// Runtime read-only (`Query`) vs mutating (`Action`) classification.
     pub effect: Effect,
+    /// MIME media type of `body` (e.g. `"application/cbor"`).
     pub content_type: &'static str,
+    /// Codec-encoded request arguments payload.
     pub body: Bytes,
 }
 
@@ -66,37 +71,92 @@ pub struct RawCall {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_codec::NvCodec)]
 pub enum ReplyKind {
+    /// Successful response containing codec-encoded `P::Output`.
     #[default]
     Ok = 0,
+    /// Application domain error containing codec-encoded `P::Error`.
     Domain = 1,
+    /// Progressive HTML form validation error (`422`).
     FormValidation = 2,
+    /// Protocol/HTTP error containing a Connect-compatible JSON body.
     Protocol = 3,
 }
 
 /// Wire-level reply returned by a [`Transport`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawReply {
+    /// HTTP status code reported by the server or transport.
     pub http_status: u16,
+    /// Semantic reply kind parsed from `http_status` and `Nv-Error-Kind`.
     pub kind: ReplyKind,
+    /// Cache tags invalidated by the completed procedure call.
     pub invalidated_tags: Vec<Tag64>,
     /// True when the server emitted `Nv-Invalidate: *` (or overflowed/malformed the header),
     /// instructing client caches to invalidate all entries rather than dropping tags silently.
     pub invalidate_all: bool,
+    /// Raw response payload bytes.
     pub body: Bytes,
 }
 
 /// Decoded typed RPC reply carrying both the value and server-reported cache invalidations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallReply<T> {
+    /// Decoded `P::Output` value.
     pub value: T,
+    /// Explicit cache tags invalidated by the completed call.
     pub invalidated_tags: Vec<Tag64>,
+    /// `true` if the server signaled wildcard cache invalidation (`*`).
     pub invalidate_all: bool,
+    /// Original wire bytes retained for zero-reencode SSR hydration (`NV0Q`).
     pub raw_body: Bytes,
 }
 
 /// Bytes-only RPC transport seam implemented by HTTP clients (`nativeview-http-hyper`, `nativeview-http-web`),
-/// in-process `DirectTransport` (SSR/tests), and future `nativeview-wire` adapters.
+/// in-process `DirectTransport` (SSR/tests), and `nativeview-rpc-wire` adapters.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::{
+///     call, procedures, BoxFuture, RawCall, RawReply, ReplyKind, Transport, TransportError,
+/// };
+///
+/// procedures! {
+///     query Echo = "demo.v1.Echo/Num" (u32) -> u32, ();
+/// }
+///
+/// struct Loopback;
+/// impl Transport for Loopback {
+///     fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
+///         Box::pin(async move {
+///             Ok(RawReply {
+///                 http_status: 200,
+///                 kind: ReplyKind::Ok,
+///                 invalidated_tags: Vec::new(),
+///                 invalidate_all: false,
+///                 body: req.body,
+///             })
+///         })
+///     }
+/// }
+///
+/// # let reply = {
+/// #     use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+/// #     fn noop(_: *const ()) {}
+/// #     fn clone(p: *const ()) -> RawWaker { RawWaker::new(p, &VTABLE) }
+/// #     static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
+/// #     let waker = unsafe { Waker::from_raw(RawWaker::new(core::ptr::null(), &VTABLE)) };
+/// #     let mut cx = Context::from_waker(&waker);
+/// #     let mut fut = Box::pin(call::<Echo>(&Loopback, &7));
+/// #     match fut.as_mut().poll(&mut cx) {
+/// #         Poll::Ready(r) => r.unwrap(),
+/// #         Poll::Pending => unreachable!(),
+/// #     }
+/// # };
+/// assert_eq!(reply.value, 7);
+/// ```
 pub trait Transport: MaybeSend + MaybeSync + 'static {
+    /// Executes one encoded RPC call and returns the raw wire reply.
     fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>>;
 }
 

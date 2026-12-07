@@ -165,16 +165,19 @@ impl<T, C> QueryClient<T, C> {
         evicted
     }
 
+    /// Returns the total number of live (occupied) cache slots.
     #[inline]
     pub fn live_slot_count(&self) -> usize {
         self.inner.state.with(|s| s.live_count)
     }
 
+    /// Returns the number of currently active (mounted) cache slots with `subscriber_count > 0`.
     #[inline]
     pub fn active_slot_count(&self) -> usize {
         self.inner.state.with(|s| s.active_slots.len())
     }
 
+    /// Returns the number of live `(Tag64, QuerySlotId)` edges in the inverted tag index.
     #[inline]
     pub fn tag_edge_count(&self) -> usize {
         self.inner.state.with(|s| s.tags.live_edge_count())

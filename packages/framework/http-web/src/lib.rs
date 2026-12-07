@@ -1,4 +1,50 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Minimal-WASM browser `fetch` transport, monotonic clock, and page lifecycle bridge for
+//! [`nativeview_rpc`] and [`nativeview_query`].
+//!
+//! `nativeview-http-web` connects browser WASM applications to a `nativeview-server` endpoint
+//! without pulling in `web-sys`, `reqwest`, `http`, `serde_json`, or `wasm-bindgen-futures`. On
+//! `wasm32`, it binds directly to `globalThis.fetch`, `AbortController`, `ReadableStream`, and
+//! `performance.now()`, enforcing response byte limits before allocating into WASM linear memory
+//! and aborting in-flight requests automatically when futures drop.
+//!
+//! Most fullstack applications access this crate through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc-web` feature.
+//!
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_http_web::{CredentialsMode, FetchConfig, FetchTransport};
+//!
+//! let config = FetchConfig::same_origin()
+//!     .with_timeout_ms(15_000)
+//!     .with_credentials(CredentialsMode::SameOrigin);
+//!
+//! assert_eq!(
+//!     config.build_url("issues.v1.Issues/List"),
+//!     "/rpc/issues.v1.Issues/List"
+//! );
+//! let _transport = FetchTransport::with_config(config);
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - [`FetchConfig`] & [`CredentialsMode`]: Portable URL, prefix, timeout, response byte-cap,
+//!   cookie/CORS credential policy, and bearer-token configuration (compiles and tests on native
+//!   hosts as well as `wasm32`).
+//! - [`FetchTransport`]: Implements [`nativeview_rpc::Transport`] over browser `POST` requests with
+//!   `application/cbor`, `redirect: "manual"`, streaming `ReadableStream` size capping, and
+//!   `AbortController` cancellation.
+//! - [`BrowserClock`]: Implements [`nativeview_query::Clock`] backed by `performance.now()` on
+//!   `wasm32` and `SystemClock` on native hosts.
+//! - [`attach_browser_lifecycle`] & [`LifecycleGuard`]: Subscribes to browser `visibilitychange`,
+//!   `focus`, and `online` events to drive query cache revalidation, detaching listeners on drop.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod config;
 #[cfg(target_arch = "wasm32")]

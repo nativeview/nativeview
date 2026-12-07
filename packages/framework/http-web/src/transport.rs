@@ -9,6 +9,15 @@ use crate::config::FetchConfig;
 /// Minimal-WASM browser `fetch` RPC transport (`POST`, `application/cbor`, `redirect: "manual"`
 /// rejecting opaque redirects deterministically, streaming `ReadableStream` response cap,
 /// `AbortController` timeout + abort-on-drop).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_http_web::{FetchConfig, FetchTransport};
+///
+/// let transport = FetchTransport::with_config(FetchConfig::same_origin().with_timeout_ms(5_000));
+/// assert_eq!(transport.config().timeout_ms, 5_000);
+/// ```
 #[derive(Debug, Clone)]
 pub struct FetchTransport {
     config: FetchConfig,
@@ -24,11 +33,13 @@ impl FetchTransport {
         }
     }
 
+    /// Creates a `FetchTransport` using the supplied [`FetchConfig`].
     #[inline]
     pub fn with_config(config: FetchConfig) -> Self {
         Self { config }
     }
 
+    /// Returns a reference to the active [`FetchConfig`].
     #[inline]
     pub fn config(&self) -> &FetchConfig {
         &self.config
@@ -74,6 +85,18 @@ impl Transport for FetchTransport {
 }
 
 /// Monotonic browser clock backed by `performance.now()` on `wasm32` (and `SystemClock` on native).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_http_web::BrowserClock;
+/// use nativeview_query::Clock;
+///
+/// let clock = BrowserClock::new();
+/// let t0 = clock.now_ms();
+/// let t1 = clock.now_ms();
+/// assert!(t1 >= t0);
+/// ```
 #[derive(Debug, Default)]
 pub struct BrowserClock {
     #[cfg(not(target_arch = "wasm32"))]
@@ -81,6 +104,7 @@ pub struct BrowserClock {
 }
 
 impl BrowserClock {
+    /// Creates a new monotonic browser clock.
     #[inline]
     pub fn new() -> Self {
         Self {
@@ -112,6 +136,17 @@ pub struct LifecycleGuard {
 
 /// Attaches browser focus (`visibilitychange` + `focus`) and `online` listeners, invoking
 /// `on_focus` and `on_online` until the returned [`LifecycleGuard`] is dropped.
+///
+/// On non-`wasm32` targets this returns an inert guard so callers can compile shared setup code
+/// unconditionally.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_http_web::attach_browser_lifecycle;
+///
+/// let _guard = attach_browser_lifecycle(|| {}, || {});
+/// ```
 pub fn attach_browser_lifecycle(
     on_focus: impl FnMut() + 'static,
     on_online: impl FnMut() + 'static,

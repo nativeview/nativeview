@@ -82,8 +82,11 @@ impl TagCollector {
 /// on native multi-threaded servers (`axum` / `hyper`) and `?Send` on `wasm32-wasip2`.
 #[derive(Debug, Clone)]
 pub struct Cx<S, U = ()> {
+    /// Cloned shared application state configured on [`crate::Server`].
     pub state: S,
+    /// Authenticated caller principal resolved by [`crate::AuthResolver`].
     pub principal: U,
+    /// Sanitized request HTTP headers (`Cookie` stripped when Bearer auth bypassed CSRF).
     pub headers: HeaderMap,
     tags: TagCollector,
 }
@@ -121,9 +124,13 @@ impl<S, U> Cx<S, U> {
 /// Read-only metadata describing a registered procedure returned by [`RpcRegistry::lookup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcMeta {
+    /// Stable 64-bit procedure identifier (`P::ID`).
     pub id: ProcId,
+    /// Stable procedure wire name (`P::NAME`).
     pub name: &'static str,
+    /// Read-only (`Query`) vs mutating (`Action`) effect classification.
     pub effect: Effect,
+    /// `true` when registered with [`RpcRegistryBuilder::register_with_form`].
     pub supports_form: bool,
 }
 
@@ -216,6 +223,22 @@ impl<S, U> RegistryEntry<S, U> {
 }
 
 /// Immutable sorted-slice procedure table supporting zero-allocation lookup by path.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::{procedures, Procedure};
+/// use nativeview_server::{Cx, RpcRegistry};
+///
+/// procedures! {
+///     query Ping = "demo.v1.Health/Ping" (u32) -> u32, ();
+/// }
+///
+/// let mut builder = RpcRegistry::<(), ()>::builder();
+/// builder.register::<Ping, _, _>(|_cx: Cx<(), ()>, n: u32| async move { Ok(n + 1) });
+/// let registry = builder.build();
+/// assert_eq!(registry.lookup(Ping::NAME).map(|m| m.id), Some(Ping::ID));
+/// ```
 pub struct RpcRegistry<S, U = (), C = CborCodec> {
     entries: Box<[(ProcId, RegistryEntry<S, U>)]>,
     codec: C,
@@ -226,22 +249,26 @@ where
     S: Clone + MaybeSend + MaybeSync + 'static,
     U: Clone + MaybeSend + MaybeSync + 'static,
 {
+    /// Starts an [`RpcRegistryBuilder`] using the default [`CborCodec`].
     pub fn builder() -> RpcRegistryBuilder<S, U, CborCodec> {
         RpcRegistryBuilder::with_codec(CborCodec::default())
     }
 }
 
 impl<S, U, C> RpcRegistry<S, U, C> {
+    /// Returns the payload codec configured for this registry.
     #[inline]
     pub fn codec(&self) -> &C {
         &self.codec
     }
 
+    /// Returns the number of registered procedures.
     #[inline]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` if no procedures have been registered.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
@@ -303,6 +330,7 @@ where
     U: Clone + MaybeSend + MaybeSync + 'static,
     C: Clone + MaybeSend + MaybeSync + 'static,
 {
+    /// Creates a new builder encoding and decoding procedure payloads with `codec`.
     pub fn with_codec(codec: C) -> Self {
         Self {
             entries: Vec::new(),

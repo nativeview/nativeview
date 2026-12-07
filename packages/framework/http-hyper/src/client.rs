@@ -99,8 +99,20 @@ impl<T> Future for AbortOnDropJoinHandle<T> {
 /// Native Hyper plain HTTP/1.1 (`http://`) client implementing [`nativeview_rpc::Transport`].
 ///
 /// Configured with `TCP_NODELAY`, bounded idle pool timer, connect timeout, and per-call request
-/// timeout. For TLS/QUIC over the public internet, pair with an HTTPS reverse proxy or Slice 2's
+/// timeout. For TLS/QUIC over the public internet, pair with an HTTPS reverse proxy or
 /// `nativeview-wire` transport.
+///
+/// # Examples
+///
+/// ```rust
+/// use core::time::Duration;
+/// use nativeview_http_hyper::HyperTransport;
+///
+/// let transport = HyperTransport::new("http://127.0.0.1:8080/")
+///     .with_rpc_prefix("/rpc")
+///     .with_request_timeout(Duration::from_secs(10));
+/// assert_eq!(transport.base_url(), "http://127.0.0.1:8080");
+/// ```
 #[derive(Clone)]
 pub struct HyperTransport {
     client: Client<HttpConnector, Full<Bytes>>,
@@ -159,26 +171,31 @@ impl HyperTransport {
         Ok(self)
     }
 
+    /// Overrides the RPC URL path prefix (default: `"/rpc"`).
     pub fn with_rpc_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.rpc_prefix = prefix.into();
         self
     }
 
+    /// Overrides the maximum accepted response body size in bytes.
     pub fn with_max_response_bytes(mut self, limit: usize) -> Self {
         self.max_response_bytes = limit;
         self
     }
 
+    /// Overrides the end-to-end request and response body timeout.
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = timeout;
         self
     }
 
+    /// Inserts a default HTTP header sent on every outgoing RPC request.
     pub fn with_header(mut self, name: HeaderName, value: HeaderValue) -> Self {
         self.default_headers.insert(name, value);
         self
     }
 
+    /// Validates and attaches an `Authorization: Bearer <token>` header on every outgoing call.
     pub fn with_bearer_token(mut self, token: &str) -> Result<Self, TransportError> {
         validate_bearer_token(token)?;
         let mut s = String::with_capacity(7 + token.len());
@@ -205,6 +222,7 @@ impl HyperTransport {
         Ok(self)
     }
 
+    /// Returns the normalized base URL configured for this transport.
     #[inline]
     pub fn base_url(&self) -> &str {
         &self.base_url

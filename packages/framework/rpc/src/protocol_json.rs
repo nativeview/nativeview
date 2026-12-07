@@ -7,6 +7,17 @@ const MAX_JSON_SKIP_DEPTH: usize = 32;
 
 /// Encodes a Connect-compatible JSON protocol error (`{"code":"...","message":"..."}`) with
 /// zero `serde_json` dependency and proper RFC 8259 string escaping.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::{decode_protocol_error_json, encode_protocol_error_json, RpcStatus};
+///
+/// let body = encode_protocol_error_json(RpcStatus::NotFound, "missing procedure");
+/// let (status, msg) = decode_protocol_error_json(404, &body);
+/// assert_eq!(status, RpcStatus::NotFound);
+/// assert_eq!(msg, "missing procedure");
+/// ```
 pub fn encode_protocol_error_json(status: RpcStatus, message: &str) -> Vec<u8> {
     let code = status.code_str();
     let mut out = String::with_capacity(code.len() + message.len() + 32);

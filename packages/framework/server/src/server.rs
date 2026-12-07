@@ -59,6 +59,7 @@ where
     A: AuthResolver<S, U>,
     C: Clone + MaybeSend + MaybeSync + 'static,
 {
+    /// Creates a [`Server`], validating that every configured [`FormRoute`] targets a form-enabled procedure.
     pub fn new(
         state: S,
         registry: RpcRegistry<S, U, C>,
@@ -98,26 +99,27 @@ where
         }
     }
 
+    /// Returns the server's immutable [`ServerConfig`].
     #[inline]
     pub fn config(&self) -> &ServerConfig {
         &self.inner.config
     }
-
+    /// Returns the normalized RPC URL prefix (e.g. `"/rpc"`).
     #[inline]
     pub fn rpc_prefix(&self) -> &str {
         &self.inner.rpc_prefix_clean
     }
-
+    /// Returns a reference to the shared application state `S`.
     #[inline]
     pub fn state(&self) -> &S {
         &self.inner.state
     }
-
+    /// Returns the server's configured [`CsrfPolicy`].
     #[inline]
     pub fn csrf(&self) -> &CsrfPolicy {
         &self.inner.csrf
     }
-
+    /// Returns the compiled immutable [`RpcRegistry`].
     #[inline]
     pub fn registry(&self) -> &RpcRegistry<S, U, C> {
         &self.inner.registry

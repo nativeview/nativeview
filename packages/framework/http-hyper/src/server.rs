@@ -40,9 +40,13 @@ pub const DEFAULT_ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(250);
 /// Operational limits and timeouts for [`serve_service_with_config`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServeConfig {
+    /// Maximum duration allowed to read HTTP/1.1 request headers before closing the socket.
     pub header_read_timeout: Duration,
+    /// Maximum number of concurrent accepted TCP connections.
     pub max_connections: usize,
+    /// Maximum time to wait for active connections to drain during graceful shutdown.
     pub graceful_shutdown_timeout: Duration,
+    /// Backoff duration after resource-exhaustion `accept()` errors (`EMFILE`/`ENFILE`).
     pub accept_error_backoff: Duration,
 }
 
@@ -62,6 +66,24 @@ impl Default for ServeConfig {
 /// `Router::route_service` or `Router::nest_service`).
 ///
 /// Runs route, method, CSRF, `Content-Type`, and auth preflight BEFORE reading any body frames.
+///
+/// # Examples
+///
+/// ```rust
+/// use core::time::Duration;
+/// use nativeview_http_hyper::NvHyperService;
+/// use nativeview_server::{AnonymousAuth, CsrfPolicy, RpcRegistry, Server, ServerConfig};
+///
+/// let server = Server::new(
+///     (),
+///     RpcRegistry::<(), ()>::builder().build(),
+///     AnonymousAuth,
+///     CsrfPolicy::allow_origins(["http://127.0.0.1:8080"]),
+///     ServerConfig::default(),
+/// );
+/// let svc = NvHyperService::new(server).with_body_read_timeout(Duration::from_secs(10));
+/// assert_eq!(svc.server().config().rpc_prefix, "/rpc");
+/// ```
 pub struct NvHyperService<S, U, A, C = CborCodec> {
     server: Server<S, U, A, C>,
     nested_rpc: bool,
@@ -109,6 +131,7 @@ impl<S, U, A, C> NvHyperService<S, U, A, C> {
         self
     }
 
+    /// Returns a reference to the wrapped [`nativeview_server::Server`].
     #[inline]
     pub fn server(&self) -> &Server<S, U, A, C> {
         &self.server

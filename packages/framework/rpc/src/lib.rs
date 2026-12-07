@@ -1,4 +1,74 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Composable, transport-agnostic RPC contracts, schema-evolvable CBOR (`minicbor`) payload
+//! codec, zero-allocation cache invalidation tags, and bounded HTML form decoding.
+//!
+//! `nativeview-rpc` is the Layer-0 contract crate shared by clients (`nativeview-query`,
+//! `nativeview-http-hyper`, `nativeview-http-web`, `nativeview-rpc-wire`) and servers
+//! (`nativeview-server`, `nativeview-http-wasip2`). It defines typed [`Procedure`] contracts with
+//! explicit stable wire names, a pluggable [`RpcCodec`] defaulting to RFC 8949 integer-keyed CBOR
+//! ([`CborCodec`]) guarded by a zero-allocation iterative validator ([`validate_cbor`]),
+//! [`Tag64`] invalidation keys carried in `Nv-Invalidate` headers, and [`FormDecode`] for
+//! progressive zero-JS HTML `<form>` submissions.
+//!
+//! Most fullstack applications access this crate through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc` or
+//! `fullstack` feature.
+//!
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_rpc::{procedures, DomainStatus, EffectKind, Procedure, Tag64};
+//!
+//! #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+//! #[cbor(map)]
+//! pub struct PingInput {
+//!     #[n(0)]
+//!     pub msg: String,
+//! }
+//!
+//! #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+//! #[cbor(map)]
+//! pub struct PingOutput {
+//!     #[n(0)]
+//!     pub reply: String,
+//! }
+//!
+//! #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+//! pub enum PingError {
+//!     #[n(0)]
+//!     Empty,
+//! }
+//! impl DomainStatus for PingError {}
+//!
+//! procedures! {
+//!     pub query Ping = "demo.v1.Health/Ping" (PingInput) -> PingOutput, PingError;
+//! }
+//!
+//! assert_eq!(Ping::NAME, "demo.v1.Health/Ping");
+//! assert!(<Ping as Procedure>::Effect::IS_QUERY);
+//! let _tag = Tag64::keyed("ping", 1u64);
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - [`Procedure`], [`EffectKind`] ([`Query`] / [`Action`]), [`ProcId`], and [`procedures!`]:
+//!   Zero-sized typed RPC contracts with compile-time wire-name validation and `xxh64` dispatch IDs.
+//! - [`RpcCodec`], [`CborCodec`], [`CborLimits`], and [`validate_cbor`]: Pluggable binary payload
+//!   encoding with iterative, zero-allocation stack validation of untrusted CBOR ingress.
+//! - [`Tag64`], [`CacheTag`], and [`TagSink`]: Zero-allocation cache invalidation tags with
+//!   explicit `*` wildcard overflow in `Nv-Invalidate` headers.
+//! - [`Transport`], [`call`], [`call_with_codec`], and [`classify_http_reply`]: Bytes-only async
+//!   transport seam portable across multi-threaded native runtimes and single-threaded `wasm32`.
+//! - [`RpcStatus`], [`RpcError`], [`DomainStatus`], and [`TransportError`]: HTTP-native status
+//!   classification and Connect-compatible JSON protocol errors without `serde_json`.
+//! - [`FormDecode`], [`FormPairs`], and [`FieldErrors`]: Bounded `application/x-www-form-urlencoded`
+//!   decoding for progressive zero-JS HTML forms.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod cbor;
 pub mod form;

@@ -22,6 +22,7 @@ pub enum CredentialsMode {
 }
 
 impl CredentialsMode {
+    /// Returns the JavaScript Fetch API string value (`"same-origin"`, `"include"`, or `"omit"`).
     #[inline]
     pub const fn as_js_str(self) -> &'static str {
         match self {
@@ -33,6 +34,19 @@ impl CredentialsMode {
 }
 
 /// Configuration for [`crate::FetchTransport`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_http_web::{CredentialsMode, FetchConfig};
+///
+/// let cfg = FetchConfig::with_base_url("https://api.example.com/")
+///     .with_rpc_prefix("/api/rpc")
+///     .with_credentials(CredentialsMode::Omit)
+///     .with_timeout_ms(10_000);
+///
+/// assert_eq!(cfg.build_url("demo.v1.Health/Ping"), "https://api.example.com/api/rpc/demo.v1.Health/Ping");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchConfig {
     /// Base origin (empty string `""` for relative same-origin `/rpc/...` calls).
@@ -76,23 +90,27 @@ impl FetchConfig {
         cfg
     }
 
+    /// Overrides the RPC URL path prefix (default: `"/rpc"`).
     pub fn with_rpc_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.rpc_prefix = prefix.into();
         self
     }
 
+    /// Sets the browser Fetch `credentials` policy.
     #[inline]
     pub fn with_credentials(mut self, credentials: CredentialsMode) -> Self {
         self.credentials = credentials;
         self
     }
 
+    /// Sets the end-to-end request timeout in milliseconds (`0` disables timeout).
     #[inline]
     pub fn with_timeout_ms(mut self, timeout_ms: u32) -> Self {
         self.timeout_ms = timeout_ms;
         self
     }
 
+    /// Sets the maximum response body size enforced in JavaScript before copying into WASM memory.
     #[inline]
     pub fn with_max_response_bytes(mut self, max_bytes: usize) -> Self {
         self.max_response_bytes = max_bytes;
@@ -127,6 +145,7 @@ impl FetchConfig {
         out
     }
 
+    /// Returns the configured `Authorization: Bearer <token>` header value, if any.
     #[inline]
     pub fn auth_header(&self) -> Option<&str> {
         self.auth_header.as_deref()

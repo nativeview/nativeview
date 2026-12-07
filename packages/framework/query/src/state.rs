@@ -15,9 +15,11 @@ use crate::slab::{
 };
 use crate::types::{IdentityBuildHasher, QueryHandle, QueryOptions};
 
+/// Callback invoked when the query cache marks one or more slots dirty.
 #[cfg(not(target_arch = "wasm32"))]
 pub type WakeCallback = std::sync::Arc<dyn Fn() + Send + Sync>;
 
+/// Callback invoked when the query cache marks one or more slots dirty.
 #[cfg(target_arch = "wasm32")]
 pub type WakeCallback = std::rc::Rc<dyn Fn()>;
 

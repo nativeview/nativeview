@@ -38,7 +38,9 @@ pub(crate) fn downcast_shared<T: MaybeSend + MaybeSync + 'static>(
 /// Generational handle identifying a live slot in [`crate::QueryClient`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct QueryHandle {
+    /// Dense slab slot index.
     pub slot: QuerySlotId,
+    /// Slot generation counter detecting recycled slots.
     pub generation: u32,
 }
 
@@ -51,8 +53,11 @@ pub struct MutationId(pub u64);
 /// out-of-order responses, recycled slots, or wildcard invalidations that occurred mid-flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FetchTicket {
+    /// Target cache slot handle.
     pub handle: QueryHandle,
+    /// Per-slot fetch generation captured when the fetch started.
     pub fetch_gen: u32,
+    /// Global wildcard invalidation epoch captured when the fetch started.
     pub wildcard_epoch: u32,
 }
 
@@ -107,42 +112,49 @@ impl Default for QueryOptions {
 }
 
 impl QueryOptions {
+    /// Sets how long cached data stays fresh in milliseconds before background revalidation.
     #[inline]
     pub const fn stale_time_ms(mut self, ms: u32) -> Self {
         self.stale_time_ms = ms;
         self
     }
 
+    /// Sets how long an inactive query slot remains cached before GC eviction.
     #[inline]
     pub const fn gc_time_ms(mut self, ms: u32) -> Self {
         self.gc_time_ms = ms;
         self
     }
 
+    /// Sets the maximum number of automatic retries on transient query errors.
     #[inline]
     pub const fn max_retries(mut self, retries: u8) -> Self {
         self.max_retries = retries;
         self
     }
 
+    /// Sets the base exponential backoff delay in milliseconds for retries.
     #[inline]
     pub const fn retry_base_delay_ms(mut self, ms: u32) -> Self {
         self.retry_base_delay_ms = ms;
         self
     }
 
+    /// Enables or disables automatic refetching on window focus when stale or errored.
     #[inline]
     pub const fn refetch_on_focus(mut self, enabled: bool) -> Self {
         self.refetch_on_focus = enabled;
         self
     }
 
+    /// Enables or disables automatic refetching when network connectivity returns.
     #[inline]
     pub const fn refetch_on_reconnect(mut self, enabled: bool) -> Self {
         self.refetch_on_reconnect = enabled;
         self
     }
 
+    /// Enables or disables retaining the previous key's data while a new key loads.
     #[inline]
     pub const fn keep_previous_data(mut self, enabled: bool) -> Self {
         self.keep_previous_data = enabled;
@@ -166,6 +178,7 @@ impl QueryOptions {
 /// Top-level configuration for [`crate::QueryClient`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueryClientConfig {
+    /// Default per-query freshness, GC, retry, and refetch options.
     pub default_options: QueryOptions,
     /// Hard maximum cached query slots before evicting oldest inactive entries (default: `1024`).
     pub max_entries: usize,
@@ -192,14 +205,20 @@ impl Default for QueryClientConfig {
 /// Point-in-time typed view of a query slot (zero data clones via [`Shared<T>`]).
 #[derive(Debug, PartialEq, Eq)]
 pub struct QuerySnapshot<T, E> {
+    /// Latest visible data (optimistic overlay if active, otherwise server-committed data).
     pub data: Option<Shared<T>>,
+    /// Latest committed error, if the last fetch failed.
     pub error: Option<Shared<RpcError<E>>>,
+    /// `true` while a network fetch is currently in flight for this slot.
     pub is_fetching: bool,
     /// True when the slot was seeded as `StreamPending` by an SSR shell and is awaiting its
     /// out-of-order streaming hydration chunk (or [`crate::QueryClient::finish_ssr_stream`]).
     pub is_stream_pending: bool,
+    /// `true` when the slot is invalidated, missing data, or past `stale_time_ms`.
     pub is_stale: bool,
+    /// `true` when explicitly invalidated by tag, handle, or wildcard epoch bump.
     pub is_invalidated: bool,
+    /// Monotonic version bumped on every observable change to this slot.
     pub data_version: u32,
     /// Monotonic invalidation identity (`(wildcard_epoch << 32) | fetch_gen`). Advances ONLY on
     /// tag/wildcard invalidation, `set_query_data`, or hydration — never on fetch start, error, or
@@ -241,11 +260,13 @@ impl<T, E> QuerySnapshot<T, E> {
         self.data.is_none() && self.error.is_none()
     }
 
+    /// Returns `true` when cached or optimistic data is available (`data.is_some()`).
     #[inline]
     pub fn is_success(&self) -> bool {
         self.data.is_some()
     }
 
+    /// Returns `true` when an error is recorded on this slot (`error.is_some()`).
     #[inline]
     pub fn is_error(&self) -> bool {
         self.error.is_some()
@@ -254,6 +275,7 @@ impl<T, E> QuerySnapshot<T, E> {
 
 /// Monotonic millisecond clock seam for freshness, GC, and deterministic tests.
 pub trait Clock: MaybeSend + MaybeSync + 'static {
+    /// Returns the current monotonic timestamp in milliseconds.
     fn now_ms(&self) -> u64;
 }
 
@@ -266,6 +288,7 @@ pub struct SystemClock {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl SystemClock {
+    /// Creates a new monotonic clock anchored at `Instant::now()`.
     #[inline]
     pub fn new() -> Self {
         Self {
@@ -298,6 +321,7 @@ pub struct ManualClock {
 }
 
 impl ManualClock {
+    /// Creates a controllable test clock starting at `initial_ms`.
     #[inline]
     pub const fn new(initial_ms: u64) -> Self {
         Self {
@@ -305,11 +329,13 @@ impl ManualClock {
         }
     }
 
+    /// Sets the simulated clock timestamp to `ms`.
     #[inline]
     pub fn set(&self, ms: u64) {
         self.now_ms.store(ms, Ordering::Relaxed);
     }
 
+    /// Advances the simulated clock by `delta_ms` and returns the new timestamp.
     #[inline]
     pub fn advance(&self, delta_ms: u64) -> u64 {
         self.now_ms

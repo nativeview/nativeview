@@ -35,8 +35,11 @@ pub const DEFAULT_WIRE_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 /// Configuration for [`WireTransport`].
 #[derive(Debug, Clone)]
 pub struct WireTransportConfig {
+    /// Per-call timeout before aborting the wait and sending `RpcOp::Cancel`.
     pub default_timeout: Duration,
+    /// Maximum decoded reply payload size accepted from the server.
     pub max_reply_body_bytes: usize,
+    /// Default `(name, value)` metadata headers sent on every `RpcOp::Call`.
     pub default_headers: Vec<(String, Vec<u8>)>,
 }
 
@@ -51,11 +54,13 @@ impl Default for WireTransportConfig {
 }
 
 impl WireTransportConfig {
+    /// Overrides the per-call RPC timeout.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.default_timeout = timeout;
         self
     }
 
+    /// Overrides the maximum accepted reply payload size in bytes.
     pub fn with_max_reply_body_bytes(mut self, max_bytes: usize) -> Self {
         self.max_reply_body_bytes = max_bytes;
         self
@@ -275,6 +280,7 @@ impl WireTransport {
         Self { inner }
     }
 
+    /// Returns the active connection epoch (`0` while disconnected).
     #[inline]
     pub fn connected_epoch(&self) -> u64 {
         self.inner
@@ -284,11 +290,13 @@ impl WireTransport {
             .connected_epoch
     }
 
+    /// Returns `true` when the underlying wire lane currently has an active connection epoch.
     #[inline]
     pub fn is_connected(&self) -> bool {
         self.connected_epoch() > 0
     }
 
+    /// Returns the Tokio runtime handle driving this transport's dispatch task.
     #[inline]
     pub fn runtime(&self) -> &tokio::runtime::Handle {
         &self.inner.runtime

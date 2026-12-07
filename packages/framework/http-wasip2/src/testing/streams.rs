@@ -14,6 +14,7 @@ use crate::executor::Pollable;
 
 use super::{MockReadStep, SharedHeaders, SharedState};
 
+/// Mock `wasi:http/types.fields` table recording outgoing response headers.
 pub struct MockFields {
     shared: Arc<SharedState>,
     pub(super) entries: SharedHeaders,
@@ -39,6 +40,7 @@ impl WasiFields for MockFields {
     }
 }
 
+/// Mock `wasi:io/streams.input-stream` driving scripted [`MockReadStep`] chunks and waits.
 pub struct MockInputStream {
     shared: Arc<SharedState>,
     clock_ns: Arc<AtomicU64>,
@@ -102,6 +104,7 @@ impl Drop for MockInputStream {
     }
 }
 
+/// Mock `wasi:http/types.incoming-body` tracking child stream lifetime invariants.
 pub struct MockIncomingBody {
     shared: Arc<SharedState>,
     clock_ns: Arc<AtomicU64>,
@@ -161,6 +164,7 @@ impl Drop for MockIncomingBody {
     }
 }
 
+/// Mock `wasi:io/streams.output-stream` enforcing `check_write` budgets and flush completion.
 pub struct MockOutputStream {
     shared: Arc<SharedState>,
     available_budget: Arc<AtomicUsize>,
@@ -278,6 +282,7 @@ impl Drop for MockOutputStream {
     }
 }
 
+/// Mock `wasi:http/types.outgoing-body` enforcing child stream drop-order invariants.
 pub struct MockOutgoingBody {
     shared: Arc<SharedState>,
     stream_taken: AtomicBool,
@@ -349,6 +354,7 @@ impl Drop for MockOutgoingBody {
     }
 }
 
+/// Mock `wasi:http/types.outgoing-response` recording status code and body handoff.
 pub struct MockOutgoingResponse {
     shared: Arc<SharedState>,
     headers: SharedHeaders,
@@ -397,6 +403,7 @@ impl WasiOutgoingResponse for MockOutgoingResponse {
     }
 }
 
+/// Mock `wasi:http/types.response-outparam` verifying single-use response delivery.
 pub struct MockResponseOutparam {
     shared: Arc<SharedState>,
 }

@@ -1,19 +1,38 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-query`
 
-Runtime-agnostic, sans-I/O data-oriented query & mutation cache for `native-view-engine`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-query.svg)](https://crates.io/crates/nativeview-query)
+[![docs.rs](https://docs.rs/nativeview-query/badge.svg)](https://docs.rs/nativeview-query)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & Architecture
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Hot/Cold Dense Slab (`QueryMeta` 64B aligned + `QueryPayload`)**: 1 cache line per slot for sweeps, generational handles (`QueryHandle`), intrusive hash-collision chaining over `(ProcId, xxh64(encoded_args))` with exact `Bytes` equality verification, and zero-clone `Shared<T>` (`Arc<T>` on native, `Rc<T>` on `wasm32`) typed reads.
-- **O(k) `Tag64` Index & O(1) Wildcard `*` Epoch**: flat free-list `TagEdge` pool with doubly-linked tag lists (zero per-tag `Vec` heap allocations) and monotonic `wildcard_epoch` invalidation.
-- **Deduplication & Race Protection**: shares one in-flight fetch across N subscribers, bumps per-slot `fetch_gen` on invalidation/mutation so slow pre-mutation replies can never clobber fresh state, and supports structural sharing via `raw_body_hash`.
-- **Rebaseable Layered Optimistic Updates**: separates server-committed truth from ordered `OptimisticLayer` patches so concurrent overlapping mutations roll back cleanly without clobbering sibling mutations or flickering on mid-flight refetches.
-- **Zero-Encode Hydration Seam**: preserves `CallReply::raw_body` for compact binary `dehydrate_bytes` / `hydrate_bytes` without a global type registry.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-query) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/query)
+
+Runtime-agnostic, sans-I/O data-oriented query & mutation cache with `Tag64` invalidation,
+in-flight deduplication, rebaseable optimistic layers, and `NV0Q` v2 streaming SSR hydration.
+
+`nativeview-query` is the headless data-fetching engine beneath `nativeview-query-view` and
+`nativeview-ssr`. It packs hot per-query metadata into 64-byte cache-line-aligned [`QueryMeta`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QueryMeta)
+slabs, indexes cache tags in a flat doubly-linked edge pool for O(k) invalidation and O(1)
+wildcard `*` invalidation, separates server-committed truth from ordered optimistic patch
+layers, and serializes settled or streaming-pending entries into compact binary `NV0Q` v2
+snapshots without `serde_json`.
+
+Most fullstack applications access this crate through the
+[`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `query`, `ssr`, or
+`fullstack` feature.
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Quick Start
 
 ```rust
 use nativeview_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared};
-use nativeview_rpc::{procedures, BoxFuture, CborCodec, RawCall, RawReply, ReplyKind, RpcCodec, Transport, TransportError};
-use bytes::Bytes;
+use nativeview_rpc::{
+    procedures, BoxFuture, CborCodec, RawCall, RawReply, ReplyKind, Transport, TransportError,
+};
 
 procedures! {
     query Echo = "demo.v1.Echo/Ping" (u64) -> u64, ();
@@ -41,21 +60,24 @@ let client = QueryClient::with_clock(
     QueryClientConfig::default(),
 );
 let handle = client.subscribe::<Echo>(&42, QueryOptions::default()).unwrap();
-let snap = client.read::<Echo>(handle);
-assert!(snap.is_pending());
+assert!(client.read::<Echo>(handle).is_pending());
 client.unsubscribe(handle);
 ```
 
-## Invariants
+## Key Types & Architecture
 
-- Strictly sans-I/O: zero `web-sys`, `wasm-bindgen`, `tokio`, `http`, or `serde_json` dependencies. Compiles cleanly on native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
-- Interior lock is NEVER held across `.await` or user callbacks.
+- [`QueryClient`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QueryClient), [`ErasedQueryClient`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=ErasedQueryClient), & [`QueryHandle`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QueryHandle): Thread-safe (native) /
+  single-threaded (`wasm32`) cache supporting subscriptions, zero-clone [`Shared`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=Shared) reads,
+  in-flight fetch deduplication, stale-response generation guards, and bounded GC sweeps.
+- [`QueryOptions`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QueryOptions), [`QueryClientConfig`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QueryClientConfig), & [`QuerySnapshot`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QuerySnapshot): Freshness (`stale_time_ms`),
+  GC retention, exponential retry backoff, focus/reconnect flags, and point-in-time reads.
+- [`OptimisticTx`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=OptimisticTx) & [`OptimisticHandle`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=OptimisticHandle): Lock-free layered optimistic updates that rebase
+  across concurrent mutations and retire automatically once post-action refetches commit.
+- [`DehydrateCursor`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=DehydrateCursor), [`DehydrateError`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=DehydrateError), & [`nv0q_entry_count`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=nv0q_entry_count): Zero-reencode `NV0Q` v2
+  SSR dehydration and monotonic fill-only streaming hydration.
+- [`SsrBoundaryRegistry`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=SsrBoundaryRegistry), [`BoundaryQuerySet`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=BoundaryQuerySet), & [`SuspenseIdAllocator`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=SuspenseIdAllocator): Per-boundary query
+  handle attribution for out-of-order Declarative Shadow DOM SSR streaming.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-query
-cargo check -p nativeview-query --target wasm32-unknown-unknown
-cargo check -p nativeview-query --target wasm32-wasip2
-cargo bench -p nativeview-query --no-run
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -1,16 +1,35 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-server`
 
-Runtime-agnostic, sans-I/O HTTP RPC server core for `native-view-engine`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-server.svg)](https://crates.io/crates/nativeview-server)
+[![docs.rs](https://docs.rs/nativeview-server/badge.svg)](https://docs.rs/nativeview-server)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **`RpcRegistry` / `RpcRegistryBuilder`**: registers `Procedure` handlers with by-value `Cx<S, U>`, compiles a sorted `Box<[(ProcId, Entry)]>` table (panicking on startup hash or name collisions), and dispatches with zero heap allocations on lookup.
-- **`CsrfPolicy`**: standalone composable request-security layer enforcing canonical allowed `Origin`s, `Sec-Fetch-Site` fail-closed rules, strict `Content-Type` matching on CBOR RPC, and safe same-origin redirect validation.
-- **`AuthResolver`**: unified principal extraction separating `Authorization: Bearer` (ignoring cookies when present) and `HttpOnly; SameSite=Lax` cookies.
-- **`Server` / `DirectTransport`**: pure sans-I/O `http::Request<Bytes> -> http::Response<Bytes>` handler runnable on Hyper, Axum (`nativeview-http-hyper`), in-process tests, and `wasm32-wasip2`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-server) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/server)
+
+Runtime-agnostic, sans-I/O HTTP RPC server core, sorted-slice procedure registry,
+composable CSRF & CORS security layers, and Cookie/Bearer auth resolution.
+
+`nativeview-server` implements request dispatch for [`nativeview_rpc`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=nativeview_rpc) procedures and
+progressive zero-JS HTML `<form>` routes over standard `http::Request<Bytes>` /
+`http::Response<Bytes>` values with zero `tokio`, `hyper`, `axum`, or `serde_json` runtime
+dependencies. The same [`Server`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=Server) compiles and runs identically behind `nativeview-http-hyper`,
+Axum routers, `nativeview-http-wasip2` edge workers, `nativeview-rpc-wire`, and in-process SSR
+loaders via [`DirectTransport`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=DirectTransport).
+
+Most fullstack applications access this crate through the
+[`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc` or `ssr`
+feature.
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Quick Start
 
 ```rust
-use nativeview_rpc::{procedures, DomainStatus, Procedure};
+use nativeview_rpc::procedures;
 use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
@@ -29,24 +48,31 @@ let mut reg = RpcRegistry::<(), ()>::builder();
 reg.register::<Add, _, _>(|_cx: Cx<(), ()>, req: AddReq| async move {
     Ok(AddRes { sum: req.a + req.b })
 });
-let _server = Server::new(
+let server = Server::new(
     (),
     reg.build(),
     AnonymousAuth,
     CsrfPolicy::allow_origins(["https://app.example.com"]),
     ServerConfig::default(),
 );
+assert_eq!(server.registry().len(), 1);
 ```
 
-## Invariants
+## Key Types & Architecture
 
-- Zero `tokio`, `hyper`, `axum`, or `serde_json` runtime dependencies; compiles cleanly to `wasm32-wasip2` and `wasm32-unknown-unknown`.
-- `Server` is `Clone + Send + Sync + 'static` on native targets so `tower_service::Service` wrappers mount cleanly in Axum/Hyper.
+- [`RpcRegistry`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=RpcRegistry) & [`RpcRegistryBuilder`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=RpcRegistryBuilder): Registers [`nativeview_rpc::Procedure`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=nativeview_rpc%3A%3AProcedure) handlers
+  with by-value [`Cx`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=Cx) contexts, sorts entries by `ProcId` for zero-allocation binary-search
+  lookup, and panics on startup hash or wire-name collisions.
+- [`Server`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=Server), [`PreparedRequest`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=PreparedRequest), & [`ServerConfig`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=ServerConfig): Splits pre-body route/CSRF/CORS/auth
+  validation ([`Server::preflight_request`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=Server%3A%3Apreflight_request)) from bounded body execution
+  ([`Server::execute_prepared`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=Server%3A%3Aexecute_prepared)) and supports progressive [`FormRoute`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=FormRoute) handlers.
+- [`CsrfPolicy`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=CsrfPolicy) & [`CorsPolicy`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=CorsPolicy): Fail-closed origin, `Sec-Fetch-Site`, exact `Content-Type`,
+  and explicit opt-in CORS policies plus hardened session cookie and redirect helpers.
+- [`AuthResolver`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=AuthResolver) & [`AnonymousAuth`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=AnonymousAuth): Unified principal extraction separating
+  `Authorization: Bearer` tokens from `HttpOnly; SameSite=Lax` cookies.
+- [`DirectTransport`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=DirectTransport): In-process [`nativeview_rpc::Transport`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=nativeview_rpc%3A%3ATransport) for trusted SSR loaders and
+  strict HTTP integration tests.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-server
-cargo check -p nativeview-server --target wasm32-wasip2
-cargo bench -p nativeview-server --no-run
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

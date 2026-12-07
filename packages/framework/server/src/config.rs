@@ -48,16 +48,19 @@ impl FormRoute {
         }
     }
 
+    /// Returns the normalized exact HTTP path served by this form route.
     #[inline]
     pub fn path(&self) -> &str {
         &self.path
     }
 
+    /// Returns the stable `Procedure::NAME` bound to this form route.
     #[inline]
     pub fn proc_name(&self) -> &'static str {
         self.proc_name
     }
 
+    /// Returns the validated same-origin redirect path emitted on `303 See Other`.
     #[inline]
     pub fn success_redirect(&self) -> &str {
         &self.success_redirect

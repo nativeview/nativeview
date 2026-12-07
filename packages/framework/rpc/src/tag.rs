@@ -39,6 +39,17 @@ pub enum InvalidateParse {
 
 /// 64-bit cache invalidation tag key computed via `xxh64` with zero heap allocation and
 /// domain/length separation between static, numeric-keyed, and string-keyed constructors.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::Tag64;
+///
+/// const LIST_TAG: Tag64 = Tag64::of("issues.list");
+/// let item_tag = Tag64::keyed("issue", 42);
+/// assert_ne!(LIST_TAG, item_tag);
+/// assert_eq!(Tag64::from_hex(&item_tag.to_string()), Some(item_tag));
+/// ```
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Tag64(pub u64);
@@ -83,6 +94,7 @@ impl Tag64 {
         Self(h.digest())
     }
 
+    /// Returns the raw 64-bit tag hash value.
     #[inline]
     pub const fn raw(self) -> u64 {
         self.0
@@ -112,6 +124,7 @@ impl fmt::Display for Tag64 {
 /// Implemented by application tag enums to convert strongly typed tags into [`Tag64`] without
 /// heap allocations.
 pub trait CacheTag {
+    /// Converts this typed cache tag into its 64-bit wire hash.
     fn tag64(&self) -> Tag64;
 }
 
@@ -124,6 +137,18 @@ impl CacheTag for Tag64 {
 
 /// Inline-backed tag sink avoiding heap allocation for up to 8 tags per request and latching
 /// into O(1) wildcard overflow (`*`) once unique tags exceed [`MAX_INVALIDATE_HEADER_TAGS`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::{format_invalidate_sink, Tag64, TagSink};
+///
+/// let mut sink = TagSink::new();
+/// sink.push(Tag64::of("issues.list"));
+/// sink.push(Tag64::keyed("issue", 7));
+/// assert_eq!(sink.len(), 2);
+/// assert!(format_invalidate_sink(&sink).is_some());
+/// ```
 #[derive(Debug, Clone, Default)]
 pub struct TagSink {
     inline: [Tag64; 8],
@@ -133,6 +158,7 @@ pub struct TagSink {
 }
 
 impl TagSink {
+    /// Creates an empty inline-backed [`TagSink`].
     #[inline]
     pub const fn new() -> Self {
         Self {
@@ -157,6 +183,7 @@ impl TagSink {
         self.overflow_all
     }
 
+    /// Appends `tag` if not already present, latching to wildcard overflow once capacity is exceeded.
     #[inline]
     pub fn push(&mut self, tag: impl CacheTag) {
         if self.overflow_all {
@@ -186,6 +213,7 @@ impl TagSink {
         }
     }
 
+    /// Appends every tag yielded by `tags` until exhausted or latched to wildcard overflow.
     #[inline]
     pub fn extend_tags<T: CacheTag>(&mut self, tags: impl IntoIterator<Item = T>) {
         for tag in tags {
@@ -196,6 +224,7 @@ impl TagSink {
         }
     }
 
+    /// Returns the deduplicated slice of recorded tags (empty if wildcard overflow latched).
     #[inline]
     pub fn as_slice(&self) -> &[Tag64] {
         match &self.overflow {
@@ -204,21 +233,25 @@ impl TagSink {
         }
     }
 
+    /// Returns `true` if no tags have been recorded and wildcard overflow is not latched.
     #[inline]
     pub fn is_empty(&self) -> bool {
         !self.overflow_all && self.as_slice().is_empty()
     }
 
+    /// Returns the number of explicitly recorded unique tags.
     #[inline]
     pub fn len(&self) -> usize {
         self.as_slice().len()
     }
 
+    /// Returns `true` if `tag` is currently recorded in this sink.
     #[inline]
     pub fn contains(&self, tag: Tag64) -> bool {
         self.as_slice().contains(&tag)
     }
 
+    /// Clears all recorded tags and resets wildcard overflow without releasing heap capacity.
     #[inline]
     pub fn clear(&mut self) {
         self.inline_len = 0;

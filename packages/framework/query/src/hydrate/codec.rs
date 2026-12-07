@@ -28,6 +28,7 @@ use nativeview_rpc::{ProcId, Tag64};
 use crate::slab::{rpc_status_from_u8, MAX_PROTOCOL_ERR_MSG_BYTES};
 
 const MAGIC: [u8; 4] = *b"NV0Q";
+/// Current `NV0Q` binary hydration wire format version (`2`).
 pub const NV0Q_VERSION: u8 = 2;
 
 /// Reads the encoded entry count from an `NV0Q` v2 header in O(1) without decoding payloads.
@@ -57,15 +58,25 @@ const ENTRY_KIND_STREAM_PENDING: u8 = 3;
 /// Failure returned when encoding or decoding an `NV0Q` hydration snapshot buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DehydrateError {
+    /// Encoded payload or protocol error message exceeded the wire byte limit.
     TooLarge(usize),
+    /// Buffer did not begin with the `"NV0Q"` magic header.
     InvalidMagic,
+    /// Header version byte did not match [`NV0Q_VERSION`].
     UnsupportedVersion(u8),
+    /// Buffer ended before all declared entries or fields could be read.
     Truncated,
+    /// Snapshot contained more entries than the hard ceiling (`4096`).
     TooManyEntries(usize),
+    /// Single entry declared more cache tags than allowed (`128`).
     TooManyTags(usize),
+    /// Unconsumed trailing bytes remained after the last entry.
     TrailingBytes(usize),
+    /// Entry flags byte contained non-zero reserved bits.
     InvalidFlags(u8),
+    /// Error entry contained `RpcStatus::Ok` or an unrecognized status discriminant.
     InvalidStatus(u8),
+    /// Protocol error message bytes were not valid UTF-8.
     InvalidUtf8,
 }
 

@@ -6,8 +6,11 @@ use core::fmt;
 /// Standard HTTP header distinguishing typed domain errors (`"domain"`), form validation errors
 /// (`"form-validation"`), and protocol errors (`"protocol"`).
 pub const HEADER_ERROR_KIND: &str = "nv-error-kind";
+/// `Nv-Error-Kind` value identifying a typed procedure domain error (`Result::Err(P::Error)`).
 pub const ERROR_KIND_DOMAIN: &str = "domain";
+/// `Nv-Error-Kind` value identifying an HTML form decoding or validation failure (`422`).
 pub const ERROR_KIND_FORM_VALIDATION: &str = "form-validation";
+/// `Nv-Error-Kind` value identifying a Connect-compatible JSON protocol error.
 pub const ERROR_KIND_PROTOCOL: &str = "protocol";
 
 /// Content-Type for Connect-compatible JSON protocol error bodies (`{"code":"...","message":"..."}`).
@@ -16,21 +19,44 @@ pub const CONTENT_TYPE_ERROR_JSON: &str = "application/json";
 pub use crate::protocol_json::{decode_protocol_error_json, encode_protocol_error_json};
 
 /// Canonical RPC status codes mapped to standard HTTP status codes and Connect error names.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_rpc::RpcStatus;
+///
+/// assert_eq!(RpcStatus::TooManyRequests.http_status(), 429);
+/// assert!(RpcStatus::TooManyRequests.is_retryable());
+/// assert!(!RpcStatus::NotFound.is_retryable());
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RpcStatus {
+    /// Successful response (`200 OK`).
     Ok = 0,
+    /// Malformed request or invalid argument (`400 Bad Request`).
     InvalidArgument = 1,
+    /// Missing or invalid authentication credentials (`401 Unauthorized`).
     Unauthenticated = 2,
+    /// Caller lacks permission or failed CSRF checks (`403 Forbidden`).
     PermissionDenied = 3,
+    /// Requested procedure or resource does not exist (`404 Not Found`).
     NotFound = 4,
+    /// Resource version or uniqueness conflict (`409 Conflict`).
     Conflict = 5,
+    /// Request body exceeded configured byte limits (`413 Payload Too Large`).
     PayloadTooLarge = 6,
+    /// Unexpected `Content-Type` header (`415 Unsupported Media Type`).
     UnsupportedMediaType = 7,
+    /// Semantic validation or domain error (`422 Unprocessable Entity`).
     Unprocessable = 8,
+    /// Rate limit exceeded; retryable on queries (`429 Too Many Requests`).
     TooManyRequests = 9,
+    /// Unexpected server-side failure (`500 Internal Server Error`).
     Internal = 10,
+    /// Transient server overload or unavailability; retryable (`503 Service Unavailable`).
     Unavailable = 11,
+    /// Request timed out before completing; retryable (`408 Request Timeout`).
     RequestTimeout = 12,
 }
 
@@ -128,11 +154,13 @@ impl RpcStatus {
 /// errors; application error enums carrying [`crate::FieldErrors`] can override
 /// [`Self::field_errors`] so `<ActionForm<P>>` surfaces per-field server errors automatically.
 pub trait DomainStatus {
+    /// Maps this domain error value to an HTTP-native [`RpcStatus`] (defaults to `422`).
     #[inline]
     fn rpc_status(&self) -> RpcStatus {
         RpcStatus::Unprocessable
     }
 
+    /// Returns structured per-field errors when this domain error wraps [`crate::FieldErrors`].
     #[inline]
     fn field_errors(&self) -> Option<&crate::form::FieldErrors> {
         None
@@ -151,14 +179,23 @@ impl DomainStatus for crate::form::FieldErrors {
 /// Errors produced by encoding or validating RPC payloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodecError {
+    /// Encoder failed to serialize a value.
     Encode(String),
+    /// Decoder or validator rejected malformed input bytes.
     Decode(String),
+    /// Container or semantic tag nesting exceeded [`crate::CborLimits::max_depth`].
     MaxDepthExceeded(usize),
+    /// Array or map length exceeded [`crate::CborLimits::max_collection_len`].
     MaxCollectionLenExceeded(usize),
+    /// Total CBOR item count exceeded [`crate::CborLimits::max_items`].
     MaxItemsExceeded(usize),
+    /// Raw payload length exceeded [`crate::CborLimits::max_bytes`].
     MaxBytesExceeded(usize),
+    /// Input contained unconsumed trailing bytes after the root value.
     TrailingBytes(usize),
+    /// Encountered a `0xff` CBOR break byte outside an indefinite-length container.
     UnexpectedBreak,
+    /// Reached EOF before closing an indefinite-length CBOR container or string.
     UnclosedIndefinite,
 }
 
@@ -188,14 +225,22 @@ impl std::error::Error for CodecError {}
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TransportErrorKind {
+    /// Unclassified transport failure.
     #[default]
     Other = 0,
+    /// Transient connection or I/O failure (retryable on queries).
     Network = 1,
+    /// Client reported an offline network state.
     Offline = 2,
+    /// Request or response body read exceeded its deadline (retryable on queries).
     Timeout = 3,
+    /// Caller dropped or cancelled the in-flight RPC future.
     Cancelled = 4,
+    /// Server returned an unexpected HTTP redirect on an RPC endpoint.
     Redirect = 5,
+    /// Response body exceeded the configured client byte cap.
     ResponseTooLarge = 6,
+    /// Invalid transport URL, header, runtime, or target configuration.
     Config = 7,
 }
 
@@ -210,16 +255,20 @@ impl TransportErrorKind {
 /// Transport-level failure before a valid HTTP/RPC response could be received.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportError {
+    /// Structured error category used for retry decisions.
     pub kind: TransportErrorKind,
+    /// Diagnostic description of the failure.
     pub message: String,
 }
 
 impl TransportError {
+    /// Creates an unclassified [`TransportErrorKind::Other`] error.
     #[inline]
     pub fn new(message: impl Into<String>) -> Self {
         Self::with_kind(TransportErrorKind::Other, message)
     }
 
+    /// Creates a [`TransportError`] with an explicit [`TransportErrorKind`].
     #[inline]
     pub fn with_kind(kind: TransportErrorKind, message: impl Into<String>) -> Self {
         Self {
@@ -228,41 +277,49 @@ impl TransportError {
         }
     }
 
+    /// Creates a retryable [`TransportErrorKind::Network`] error.
     #[inline]
     pub fn network(message: impl Into<String>) -> Self {
         Self::with_kind(TransportErrorKind::Network, message)
     }
 
+    /// Creates a [`TransportErrorKind::Offline`] error.
     #[inline]
     pub fn offline(message: impl Into<String>) -> Self {
         Self::with_kind(TransportErrorKind::Offline, message)
     }
 
+    /// Creates a retryable [`TransportErrorKind::Timeout`] error.
     #[inline]
     pub fn timeout(message: impl Into<String>) -> Self {
         Self::with_kind(TransportErrorKind::Timeout, message)
     }
 
+    /// Creates a [`TransportErrorKind::Cancelled`] error.
     #[inline]
     pub fn cancelled(message: impl Into<String>) -> Self {
         Self::with_kind(TransportErrorKind::Cancelled, message)
     }
 
+    /// Creates a [`TransportErrorKind::Redirect`] error.
     #[inline]
     pub fn redirect(message: impl Into<String>) -> Self {
         Self::with_kind(TransportErrorKind::Redirect, message)
     }
 
+    /// Creates a [`TransportErrorKind::ResponseTooLarge`] error.
     #[inline]
     pub fn response_too_large(message: impl Into<String>) -> Self {
         Self::with_kind(TransportErrorKind::ResponseTooLarge, message)
     }
 
+    /// Creates a [`TransportErrorKind::Config`] error.
     #[inline]
     pub fn config(message: impl Into<String>) -> Self {
         Self::with_kind(TransportErrorKind::Config, message)
     }
 
+    /// Returns `true` if this error kind is transient and safe to retry for read-only queries.
     #[inline]
     pub const fn is_retryable(&self) -> bool {
         self.kind.is_retryable()
@@ -291,9 +348,19 @@ impl std::error::Error for TransportError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RpcError<E> {
     /// Typed application error returned by the procedure handler (`Result::Err(E)`).
-    Domain { status: RpcStatus, error: E },
+    Domain {
+        /// HTTP-native status mapped from [`DomainStatus::rpc_status`].
+        status: RpcStatus,
+        /// Decoded application domain error payload.
+        error: E,
+    },
     /// Protocol/HTTP error (e.g. `401`, `403`, `404`, `408`, `413`, `415`, `429`, `500`, `503`).
-    Protocol { status: RpcStatus, message: String },
+    Protocol {
+        /// Classified protocol status code.
+        status: RpcStatus,
+        /// Server-provided error message or fallback status name.
+        message: String,
+    },
     /// Payload codec encode/decode or validation error.
     Codec(CodecError),
     /// Network or transport layer error.

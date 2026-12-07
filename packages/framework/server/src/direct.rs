@@ -33,6 +33,21 @@ enum DirectMode<U> {
 /// Use [`Self::new`] (trusted SSR mode, read-only queries by default) or [`Self::strict_http`]
 /// (full HTTP CSRF/auth simulation). Because the mode is mutually exclusive by construction,
 /// pre-resolved principals can never be silently dropped under strict HTTP mode.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_server::{AnonymousAuth, CsrfPolicy, DirectTransport, RpcRegistry, Server, ServerConfig};
+///
+/// let server = Server::new(
+///     (),
+///     RpcRegistry::<(), ()>::builder().build(),
+///     AnonymousAuth,
+///     CsrfPolicy::bearer_only(),
+///     ServerConfig::default(),
+/// );
+/// let _transport = DirectTransport::new(server);
+/// ```
 pub struct DirectTransport<S, U, A, C = CborCodec> {
     server: Server<S, U, A, C>,
     default_headers: HeaderMap,
@@ -104,11 +119,13 @@ where
         self
     }
 
+    /// Attaches a default HTTP header forwarded on every in-process call.
     pub fn with_header(mut self, name: HeaderName, value: HeaderValue) -> Self {
         self.default_headers.insert(name, value);
         self
     }
 
+    /// Validates and attaches an `Authorization: Bearer <token>` header on every in-process call.
     pub fn with_bearer_token(mut self, token: &str) -> Result<Self, TransportError> {
         let val = make_bearer_header(token)?;
         self.default_headers.insert(http::header::AUTHORIZATION, val);

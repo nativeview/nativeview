@@ -30,6 +30,7 @@ pub struct SuspenseIdAllocator {
 }
 
 impl SuspenseIdAllocator {
+    /// Returns the sanitized `explicit_id` when valid, or allocates the next `_sN` auto ID.
     pub fn allocate(&mut self, explicit_id: Option<&str>) -> String {
         if let Some(clean) = sanitize_slot_id(explicit_id) {
             return clean;
@@ -53,6 +54,7 @@ struct BoundaryQuerySetInner {
 pub struct BoundaryQuerySet(Rc<RefCell<BoundaryQuerySetInner>>);
 
 impl BoundaryQuerySet {
+    /// Creates an empty per-boundary query handle set.
     #[inline]
     pub fn new() -> Self {
         Self::default()
@@ -152,6 +154,7 @@ impl BoundaryQuerySet {
 pub struct BoundaryHookRecord(Option<(BoundaryQuerySet, QueryHandle)>);
 
 impl BoundaryHookRecord {
+    /// Creates an empty hook attribution record.
     #[inline]
     pub const fn new() -> Self {
         Self(None)
@@ -210,9 +213,13 @@ pub struct InDeferredSuspense(pub bool);
 /// Metadata tracked per top-level streaming query suspense boundary inside [`SsrBoundaryRegistry`].
 #[derive(Clone)]
 pub struct SsrBoundaryEntry<C> {
+    /// Sanitized Declarative Shadow DOM slot identifier for this boundary.
     pub slot_id: String,
+    /// Set of [`QueryHandle`]s attributed strictly to this boundary.
     pub handles: BoundaryQuerySet,
+    /// Runtime suspense context attached once the boundary suspends.
     pub suspense_ctx: Option<C>,
+    /// `true` once this boundary's resolved delta chunk has been flushed to the stream.
     pub flushed: bool,
     is_pending_fn: fn(&C) -> bool,
 }

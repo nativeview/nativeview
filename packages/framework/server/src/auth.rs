@@ -133,11 +133,14 @@ pub fn make_bearer_header(token: &str) -> Result<HeaderValue, TransportError> {
 /// Error returned by an [`AuthResolver`] when rejecting a request before handler execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthError {
+    /// HTTP-native RPC status (`Unauthenticated` or `PermissionDenied`).
     pub status: RpcStatus,
+    /// Human-readable diagnostic message returned in the JSON protocol error body.
     pub message: String,
 }
 
 impl AuthError {
+    /// Creates a `401 Unauthorized` ([`RpcStatus::Unauthenticated`]) rejection.
     pub fn unauthenticated(message: impl Into<String>) -> Self {
         Self {
             status: RpcStatus::Unauthenticated,
@@ -145,6 +148,7 @@ impl AuthError {
         }
     }
 
+    /// Creates a `403 Forbidden` ([`RpcStatus::PermissionDenied`]) rejection.
     pub fn forbidden(message: impl Into<String>) -> Self {
         Self {
             status: RpcStatus::PermissionDenied,
@@ -161,7 +165,29 @@ impl fmt::Display for AuthError {
 
 impl std::error::Error for AuthError {}
 
-/// Pluggable principal resolver shared across HTTP RPC, 0-JS forms, and future transports.
+/// Pluggable principal resolver shared across HTTP RPC, 0-JS forms, and wire transports.
+///
+/// # Examples
+///
+/// ```rust
+/// use http::HeaderMap;
+/// use nativeview_rpc::BoxFuture;
+/// use nativeview_server::{extract_credential, AuthCredential, AuthError, AuthResolver};
+///
+/// struct TokenAuth;
+/// impl AuthResolver<(), String> for TokenAuth {
+///     fn try_resolve_sync(&self, _state: &(), headers: &HeaderMap) -> Option<Result<String, AuthError>> {
+///         match extract_credential(headers, "nv_session") {
+///             AuthCredential::Bearer(tok) => Some(Ok(tok.to_owned())),
+///             _ => Some(Err(AuthError::unauthenticated("missing token"))),
+///         }
+///     }
+///     fn resolve<'a>(&'a self, s: &'a (), h: &'a HeaderMap) -> BoxFuture<'a, Result<String, AuthError>> {
+///         let res = self.try_resolve_sync(s, h).unwrap();
+///         Box::pin(async move { res })
+///     }
+/// }
+/// ```
 pub trait AuthResolver<S, U>: MaybeSend + MaybeSync + 'static {
     /// Optional zero-allocation synchronous fast path (e.g. `AnonymousAuth` or in-memory token
     /// tables). When `Some` is returned, [`crate::Server`] skips boxing the async future.
@@ -170,6 +196,7 @@ pub trait AuthResolver<S, U>: MaybeSend + MaybeSync + 'static {
         None
     }
 
+    /// Asynchronously resolves the authenticated principal `U` from `state` and request `headers`.
     fn resolve<'a>(
         &'a self,
         state: &'a S,

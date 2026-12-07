@@ -1,4 +1,62 @@
-#![cfg_attr(all(doctest, feature = "server"), doc = include_str!("../README.md"))]
+//! Thin Tokio + Hyper HTTP/1.1 & HTTP/2 server adapter and native HTTP/1.1 client transport for
+//! `nativeview-server` and [`nativeview_rpc`].
+//!
+//! `nativeview-http-hyper` bridges the sans-I/O `nativeview-server` core onto Tokio TCP listeners
+//! or any `tower_service::Service`-compatible router (such as Axum) while enforcing route, CSRF,
+//! `Content-Type`, and auth preflight **before** polling request body bytes. On the client side,
+//! `HyperTransport` implements [`nativeview_rpc::Transport`] over plain HTTP/1.1 with `TCP_NODELAY`,
+//! bounded connection pooling, timeouts, and response byte caps.
+//!
+//! Most fullstack applications access this crate through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc` or `ssr`
+//! feature.
+//!
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! ```rust,no_run
+//! # #[cfg(feature = "server")]
+//! # fn main() {
+//! use nativeview_http_hyper::NvHyperService;
+//! use nativeview_server::{AnonymousAuth, CsrfPolicy, RpcRegistry, Server, ServerConfig};
+//!
+//! let server = Server::new(
+//!     (),
+//!     RpcRegistry::<(), ()>::builder().build(),
+//!     AnonymousAuth,
+//!     CsrfPolicy::allow_origins(["http://127.0.0.1:8080"]),
+//!     ServerConfig::default(),
+//! );
+//! let _svc = NvHyperService::new(server);
+//! # }
+//! # #[cfg(not(feature = "server"))]
+//! # fn main() {}
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Enables |
+//! | :--- | :---: | :--- |
+//! | `server` | yes | `NvHyperService`, `ServeConfig`, `serve_service_with_config`, `serve_rpc_with_shutdown`, and `tower_service::Service` support |
+//! | `client` | yes | `HyperTransport` implementing [`nativeview_rpc::Transport`] over plain HTTP/1.1 |
+//!
+//! ## Key Types & Architecture
+//!
+//! - [`HttpBody`] & [`ChannelBody`]: Unified response body supporting zero-overhead buffered
+//!   [`HttpBody::Full`] replies and backpressured streaming [`HttpBody::Stream`] channels (used by
+//!   `nativeview-ssr` and `nativeview-sync-server`).
+//! - [`collect_body_limited`] & [`collect_body_limited_timeout`]: Per-frame bounded body readers
+//!   with zero extra allocation on single-frame payloads.
+//! - `NvHyperService` (`server` feature): Implements both `hyper::service::Service` and
+//!   `tower_service::Service` with preflight-before-body-read enforcement.
+//! - `HyperTransport` (`client` feature): Native HTTP/1.1 [`nativeview_rpc::Transport`] usable both
+//!   inside Tokio tasks and from non-Tokio UI threads via `with_runtime` / `with_background_runtime`.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod body;
 #[cfg(feature = "client")]

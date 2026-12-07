@@ -1,15 +1,33 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-http-hyper`
 
-Thin Tokio + Hyper leaf adapter for `nativeview-server` and `nativeview-rpc`: the server speaks HTTP/1.1 and HTTP/2 (`hyper_util` `auto::Builder`), the client plain HTTP/1.1. The server takes plaintext connections, so browsers reach it over HTTP/1.1 and HTTP/2 serves h2c peers (reverse proxies, gRPC-style clients); browser HTTP/2 needs TLS with ALPN in front (a proxy, or in-process like `examples/studio-workspace/server`). QUIC/HTTP/3 lives in `nativeview-wire`. `h2` pulls `fnv`, the one exemption from the `fnv` ban (`deny.toml` wrapper, `check_zero_fnv_crate_dep`; see `docs/UPSTREAM.md`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-http-hyper.svg)](https://crates.io/crates/nativeview-http-hyper)
+[![docs.rs](https://docs.rs/nativeview-http-hyper/badge.svg)](https://docs.rs/nativeview-http-hyper)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **`NvHyperService`** (`server` feature): wraps `nativeview_server::Server` in a `Clone + Send + Sync + 'static` service implementing both `hyper::service::Service` and `tower_service::Service`, running route/CSRF/auth preflight BEFORE reading any body bytes. Use `NvHyperService::new(server)` for full paths or `axum::Router::route_service("/rpc/{*rest}", ...)`, and `NvHyperService::nested(server)` for `axum::Router::nest_service("/rpc", ...)`.
-- **`collect_body_limited` / `collect_body_limited_timeout`**: enforces streaming per-frame byte limits (`413 Payload Too Large`) and body read deadlines (`408 Request Timeout`) with zero heap allocation on single-frame bodies.
-- **`serve_service_with_shutdown` / `serve_service_with_config` / `serve_rpc_with_shutdown`**: runs Hyper HTTP/1.1 + HTTP/2 over a `tokio::net::TcpListener` with `TCP_NODELAY`, header-read timeout, connection concurrency semaphore, transient `accept()` error backoff, and `GracefulShutdown` connection draining.
-- **`HyperTransport`** (`client` feature): native plain HTTP/1.1 (`http://`) `nativeview_rpc::Transport` with `TCP_NODELAY`, connect/request timeouts, bounded idle pool timer, and response byte caps.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-http-hyper) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/http-hyper)
 
-```rust,no_run
+Thin Tokio + Hyper HTTP/1.1 & HTTP/2 server adapter and native HTTP/1.1 client transport for
+`nativeview-server` and [`nativeview_rpc`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=nativeview_rpc).
+
+`nativeview-http-hyper` bridges the sans-I/O `nativeview-server` core onto Tokio TCP listeners
+or any `tower_service::Service`-compatible router (such as Axum) while enforcing route, CSRF,
+`Content-Type`, and auth preflight **before** polling request body bytes. On the client side,
+`HyperTransport` implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=nativeview_rpc%3A%3ATransport) over plain HTTP/1.1 with `TCP_NODELAY`,
+bounded connection pooling, timeouts, and response byte caps.
+
+Most fullstack applications access this crate through the
+[`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc` or `ssr`
+feature.
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Quick Start
+
+```rust
 use nativeview_http_hyper::NvHyperService;
 use nativeview_server::{AnonymousAuth, CsrfPolicy, RpcRegistry, Server, ServerConfig};
 
@@ -23,14 +41,25 @@ let server = Server::new(
 let _svc = NvHyperService::new(server);
 ```
 
-## Invariants
+## Feature Flags
 
-- Zero `serde_json` or runtime `axum` dependency (`axum` is a dev-dependency solely to verify `Router::nest_service` and `Router::route_service` mountability).
-- Preflight rejects `405`/`404`/`403`/`415`/`401` before polling a single body frame; streaming body cap + timeout abort oversized or stalled payloads immediately.
+| Feature | Default | Enables |
+| :--- | :---: | :--- |
+| `server` | yes | `NvHyperService`, `ServeConfig`, `serve_service_with_config`, `serve_rpc_with_shutdown`, and `tower_service::Service` support |
+| `client` | yes | `HyperTransport` implementing [`nativeview_rpc::Transport`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=nativeview_rpc%3A%3ATransport) over plain HTTP/1.1 |
 
-## Verification
+## Key Types & Architecture
 
-```bash
-cargo test -p nativeview-http-hyper
-cargo bench -p nativeview-http-hyper --bench perf -- --quick
-```
+- [`HttpBody`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=HttpBody) & [`ChannelBody`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=ChannelBody): Unified response body supporting zero-overhead buffered
+  [`HttpBody::Full`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=HttpBody%3A%3AFull) replies and backpressured streaming [`HttpBody::Stream`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=HttpBody%3A%3AStream) channels (used by
+  `nativeview-ssr` and `nativeview-sync-server`).
+- [`collect_body_limited`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=collect_body_limited) & [`collect_body_limited_timeout`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=collect_body_limited_timeout): Per-frame bounded body readers
+  with zero extra allocation on single-frame payloads.
+- `NvHyperService` (`server` feature): Implements both `hyper::service::Service` and
+  `tower_service::Service` with preflight-before-body-read enforcement.
+- `HyperTransport` (`client` feature): Native HTTP/1.1 [`nativeview_rpc::Transport`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=nativeview_rpc%3A%3ATransport) usable both
+  inside Tokio tasks and from non-Tokio UI threads via `with_runtime` / `with_background_runtime`.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).
