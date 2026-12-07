@@ -19,12 +19,12 @@ typedef NvShaderImageKey = (int preset, int uniformVersion, int quantizedTime, i
 final class NvShaderImageCache {
   NvShaderImageCache({
     this.maxEntries = 64,
-    this.maxPendingJobs = 16,
+    this.maxInFlightRenders = 16,
   })  : assert(maxEntries > 0, 'maxEntries must be positive'),
-        assert(maxPendingJobs > 0, 'maxPendingJobs must be positive');
+        assert(maxInFlightRenders > 0, 'maxInFlightRenders must be positive');
 
   final int maxEntries;
-  final int maxPendingJobs;
+  final int maxInFlightRenders;
 
   final LinkedHashMap<NvShaderImageKey, ui.Image> _entries =
       LinkedHashMap<NvShaderImageKey, ui.Image>();
@@ -85,7 +85,7 @@ final class NvShaderImageCache {
       }
       return null;
     }
-    if (_inFlight.length >= maxPendingJobs) {
+    if (_inFlight.length >= maxInFlightRenders) {
       return null;
     }
     final future = renderAndCache(key, timeS: timeS, uniforms: uniforms);

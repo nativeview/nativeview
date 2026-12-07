@@ -7,8 +7,12 @@ import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'nv_shader_policy.generated.dart';
 import 'nv_shader_tables.generated.dart';
 import 'uniforms.dart';
+
+/// Maximum per-axis rasterization dimension in physical pixels across host renderers.
+const int nvMaxShaderRasterDim = NvShaderPolicy.maxShaderRasterDim;
 
 /// Precomputed `xxh64(name, 0)` keys for all built-in preset uniform names.
 abstract final class NvShaderUniformKeys {

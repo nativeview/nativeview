@@ -2,6 +2,7 @@ package io.github.nativeview.modules.shader;
 
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.Xxh64;
+import io.github.nativeview.modules.shader.generated.NvShaderPolicy;
 import io.github.nativeview.modules.shader.generated.NvShaderTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -18,8 +19,8 @@ import java.util.Map;
  */
 public final class ShaderUniforms {
     public static final Key64 KIND = NvShaderTables.Shader.UNIFORMS_RESOURCE_KIND;
-    public static final int MAX_UNIFORMS = 32;
-    public static final int MAX_NAME_BYTES = 64;
+    public static final int MAX_UNIFORMS = NvShaderPolicy.MAX_SHADER_UNIFORMS;
+    public static final int MAX_NAME_BYTES = NvShaderPolicy.MAX_UNIFORM_NAME_BYTES;
 
     public static final int TAG_FLOAT = 1;
     public static final int TAG_VEC2 = 2;

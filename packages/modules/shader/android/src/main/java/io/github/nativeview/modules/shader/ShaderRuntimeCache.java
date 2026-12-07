@@ -6,6 +6,7 @@ import android.graphics.Shader;
 import android.os.Build;
 import io.github.nativeview.host.Xxh64;
 import io.github.nativeview.host.generated.NvAbi;
+import io.github.nativeview.modules.shader.generated.NvShaderPolicy;
 import io.github.nativeview.modules.shader.generated.NvShaderTables.Values.ShaderPreset;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -26,7 +27,7 @@ import java.util.Objects;
 public final class ShaderRuntimeCache {
     public static final int DEFAULT_MAX_SHADERS = 64;
     public static final int DEFAULT_MAX_BITMAPS = 48;
-    public static final int DEFAULT_MAX_RASTER_DIM = 2048;
+    public static final int DEFAULT_MAX_RASTER_DIM = NvShaderPolicy.MAX_SHADER_RASTER_DIM;
     public static final double DEFAULT_TIME_QUANTIZE_HZ = 60.0;
     private static final double MAX_QUANTIZE_BUCKET = 1e15;
 

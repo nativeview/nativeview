@@ -6,10 +6,11 @@ import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'nv_shader_policy.generated.dart';
 import 'nv_shader_tables.generated.dart';
 
 /// Maximum UTF-8 byte length permitted per shading language target in one `ShaderSource`.
-const int nvMaxShaderSourceBytes = 64 * 1024;
+const int nvMaxShaderSourceBytes = NvShaderPolicy.maxShaderSourceBytes;
 
 const int _bitSksl = 1 << 0;
 const int _bitGlslEs300 = 1 << 1;

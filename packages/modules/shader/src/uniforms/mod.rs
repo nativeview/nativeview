@@ -11,11 +11,7 @@ pub use flat::{ShaderUniformRef, ShaderUniformsIter, ShaderUniformsView};
 use nativeview_abi::ColorRgba;
 use nativeview_hash::xxh64;
 
-/// Maximum number of typed uniform entries permitted in one [`ShaderUniforms`] buffer.
-pub const MAX_SHADER_UNIFORMS: usize = 32;
-
-/// Maximum UTF-8 byte length of one shader uniform identifier.
-pub const MAX_UNIFORM_NAME_BYTES: usize = 64;
+pub use crate::policy::{MAX_SHADER_UNIFORMS, MAX_UNIFORM_NAME_BYTES};
 
 pub(crate) const TAG_FLOAT: u32 = 1;
 pub(crate) const TAG_VEC2: u32 = 2;

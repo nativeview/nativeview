@@ -9,8 +9,7 @@ use nativeview_store::{
     write_fixed_str_pack,
 };
 
-/// Maximum UTF-8 byte length permitted per shading language target in one [`ShaderSource`].
-pub const MAX_SHADER_SOURCE_BYTES: usize = 64 * 1024;
+pub use crate::policy::MAX_SHADER_SOURCE_BYTES;
 
 const BIT_SKSL: u32 = 1 << 0;
 const BIT_GLSL_ES300: u32 = 1 << 1;

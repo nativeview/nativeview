@@ -58,7 +58,7 @@ final class NvShaderTablePainter extends NvTablePainter {
     this.fragmentProgramResolver,
     this.fragmentShaderBinder,
     this.maxCacheEntries = 64,
-    this.maxRasterDimension = 2048,
+    this.maxRasterDimension = NvShaderPolicy.maxShaderRasterDim,
     this.timeQuantizeHz = 60.0,
     this.devicePixelRatio,
     int Function()? nowMicros,

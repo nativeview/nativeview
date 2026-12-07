@@ -19,6 +19,7 @@
 #include <nv/host/utf8.h>
 #include <nv/host/xxh64.hpp>
 
+#include "nv_shader_policy.generated.h"
 #include "nv_shader_tables.generated.h"
 
 namespace nv::shader_cxx {
@@ -28,7 +29,7 @@ inline constexpr host::Key64 kSourceKind = host::Key64::of("nv.res.shader_source
 static_assert(kSourceKind.value == NV_TABLE_SHADER_SOURCE_RESOURCE_KIND);
 
 /// Maximum UTF-8 byte length permitted per shading language target.
-inline constexpr size_t kMaxShaderSourceBytes = 64u * 1024u;
+inline constexpr size_t kMaxShaderSourceBytes = NV_MAX_SHADER_SOURCE_BYTES;
 
 inline constexpr uint32_t kLangBitSksl = 1u << 0u;
 inline constexpr uint32_t kLangBitGlslEs300 = 1u << 1u;

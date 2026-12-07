@@ -19,6 +19,7 @@
 #include <nv/host/api.h>
 #include <nv/host/xxh64.hpp>
 
+#include "nv_shader_policy.generated.h"
 #include "nv_shader_tables.generated.h"
 
 namespace nv::shader_cxx {
@@ -28,9 +29,9 @@ inline constexpr host::Key64 kUniformsKind = host::Key64::of("nv.res.shader_unif
 static_assert(kUniformsKind.value == NV_TABLE_SHADER_UNIFORMS_RESOURCE_KIND);
 
 /// Maximum number of typed uniform entries permitted in one buffer.
-inline constexpr size_t kMaxShaderUniforms = 32u;
+inline constexpr size_t kMaxShaderUniforms = NV_MAX_SHADER_UNIFORMS;
 /// Maximum UTF-8 byte length of one shader uniform identifier.
-inline constexpr size_t kMaxUniformNameBytes = 64u;
+inline constexpr size_t kMaxUniformNameBytes = NV_MAX_UNIFORM_NAME_BYTES;
 
 /// Typed uniform discriminant tags matching `packages/modules/shader/src/uniforms/mod.rs`.
 enum class UniformType : uint32_t {

@@ -20,9 +20,9 @@ public extension NvShaderPreset {
 
 /// Bitflag wrapper over `NvShaderTables.Shader.shaderFlags` matching Rust `ShaderFlags`.
 public struct NvShaderFlags: Hashable, Sendable {
-    public static let animateBit: UInt32 = 1 << 0
-    public static let clipToBoundsBit: UInt32 = 1 << 1
-    public static let pausedBit: UInt32 = 1 << 2
+    public static let animateBit: UInt32 = UInt32(NvShaderPolicy.shaderFlagAnimate)
+    public static let clipToBoundsBit: UInt32 = UInt32(NvShaderPolicy.shaderFlagClipToBounds)
+    public static let pausedBit: UInt32 = UInt32(NvShaderPolicy.shaderFlagPaused)
     public static let defaultRawValue: UInt32 = clipToBoundsBit
 
     public let rawValue: UInt32
@@ -143,8 +143,8 @@ public enum NvShaderUniformValue: Equatable, Sendable {
 ///   `xxh64(name, 0)` and strictly ascending `(hash, name)` canonical order.
 /// - Trailing content digest matches `xxh64_words(&words[2..], uniformsResourceKind)`.
 public struct NvShaderUniformsView {
-    public static let maxUniforms = 32
-    public static let maxNameBytes = 64
+    public static let maxUniforms = NvShaderPolicy.maxShaderUniforms
+    public static let maxNameBytes = NvShaderPolicy.maxUniformNameBytes
 
     internal static let tagFloat: UInt32 = 1
     internal static let tagVec2: UInt32 = 2

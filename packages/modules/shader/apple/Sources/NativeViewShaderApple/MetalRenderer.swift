@@ -14,7 +14,7 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
     public static let defaultMaxCachedPipelines = 64
     public static let defaultMaxPooledTextures = 8
     public static let maxPackedUniformBytes = 1024
-    public static let maxRenderDimension = 2048
+    public static let maxRenderDimension = NvShaderPolicy.maxShaderRasterDim
 
     private struct PipelineCacheKey: Hashable {
         let sourceHash: UInt64

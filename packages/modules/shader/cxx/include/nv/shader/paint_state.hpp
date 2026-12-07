@@ -21,6 +21,7 @@
 #include <nv/paint_helpers.hpp>
 
 #include "evaluator.hpp"
+#include "nv_shader_policy.generated.h"
 #include "source.hpp"
 #include "uniforms.hpp"
 
@@ -31,7 +32,7 @@ inline constexpr size_t kDefaultSurfaceCacheMaxEntries = 64u;
 /// Default byte budget for cached rasterized shader surfaces (16 MiB).
 inline constexpr size_t kDefaultSurfaceCacheMaxBytes = 16u * 1024u * 1024u;
 /// Maximum raster width/height per axis to guard against runaway allocations on huge surfaces.
-inline constexpr uint32_t kMaxShaderRasterDim = 2048u;
+inline constexpr uint32_t kMaxShaderRasterDim = NV_MAX_SHADER_RASTER_DIM;
 /// Time quantization frequency in Hz (exact for 0.05s, 0.1s, 0.25s, 0.5s, 1.0s and 60fps steps).
 inline constexpr double kTimeQuantizeHz = 60.0;
 

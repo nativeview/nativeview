@@ -14,7 +14,7 @@ public enum NvShaderLanguage: UInt8, Hashable, Sendable, CaseIterable {
 /// Binary layout matching Rust `ShaderSource::write_words` / `ShaderSource::validate`:
 /// `[content_hash_lo, content_hash_hi, mask, len_sksl, len_glsl, len_wgsl, len_msl, utf8_padded...]`.
 public struct NvShaderSourceView {
-    public static let maxSourceBytes = 64 * 1024
+    public static let maxSourceBytes = NvShaderPolicy.maxShaderSourceBytes
 
     public static let bitSksl: UInt32 = 1 << 0
     public static let bitGlslEs300: UInt32 = 1 << 1

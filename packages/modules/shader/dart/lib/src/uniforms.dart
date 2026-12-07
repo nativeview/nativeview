@@ -6,13 +6,14 @@ import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'nv_shader_policy.generated.dart';
 import 'nv_shader_tables.generated.dart';
 
 /// Maximum number of typed uniform entries permitted in one `nv.res.shader_uniforms` buffer.
-const int nvMaxShaderUniforms = 32;
+const int nvMaxShaderUniforms = NvShaderPolicy.maxShaderUniforms;
 
 /// Maximum UTF-8 byte length of one shader uniform identifier.
-const int nvMaxUniformNameBytes = 64;
+const int nvMaxUniformNameBytes = NvShaderPolicy.maxUniformNameBytes;
 
 /// Discriminant tags stored in `nv.res.shader_uniforms` wire entries.
 abstract final class NvShaderUniformTag {
