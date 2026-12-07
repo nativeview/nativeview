@@ -68,7 +68,6 @@ pub fn lerp_style_props(from: &VisualSnapshot, to: &VisualSnapshot, t: f32) -> V
         opacity: lerp_f32(from.opacity, to.opacity, t).clamp(0.0, 1.0),
         font_size: lerp_f32(from.font_size, to.font_size, t).max(1.0),
         z_index: if t >= 0.5 { to.z_index } else { from.z_index },
-        corner_curve: if t >= 0.5 { to.corner_curve } else { from.corner_curve },
     }
 }
 

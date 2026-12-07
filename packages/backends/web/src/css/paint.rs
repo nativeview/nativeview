@@ -178,8 +178,8 @@ pub(super) fn write_visual_and_typography_css(
 
     if let Some(sc) = store.try_row::<Scroll>(id) {
         match sc.axes() {
-            ScrollAxes::Vertical => out.push_str("overflow-y:auto;overflow-x:hidden;"),
-            ScrollAxes::Horizontal => out.push_str("overflow-x:auto;overflow-y:hidden;"),
+            ScrollAxes::Vertical => out.push_str("overflow-y:auto;overflow-x:clip;"),
+            ScrollAxes::Horizontal => out.push_str("overflow-x:auto;overflow-y:clip;"),
             ScrollAxes::Both => out.push_str("overflow:auto;"),
             ScrollAxes::None => out.push_str("overflow:hidden;"),
         }

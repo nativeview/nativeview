@@ -4,7 +4,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::num::{write_f32, write_u64};
@@ -17,16 +17,18 @@ use nativeview_motion::{
     TransitionProperty, TransitionSpec, Transitions,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
-use nativeview_tables::tables::{Overlay, Responsive};
+use nativeview_tables::tables::{Overlay, Responsive, Transform};
+use nativeview_tables::transform::Transform2D;
 
 mod scroll_anim;
 #[cfg(test)]
 mod tests;
 
 pub use scroll_anim::{
-    compile_scroll_animations, compile_scroll_animations_with_naming, CompiledScrollAnimationRule,
+    compile_scroll_animations, compile_scroll_animations_for_transform,
+    compile_scroll_animations_with_naming, timeline_eq, CompiledScrollAnimationRule,
 };
-use scroll_anim::CachedScrollAnim;
+use scroll_anim::{canonical_f32_bits, has_transform_track};
 
 /// `linear()` segments per damped spring oscillation (keeps the painted curve within ~1-2 % of
 /// the native one, measured in `spring_linear_easing_tracks_the_native_curve_*`).
@@ -295,14 +297,22 @@ impl CachedTransition {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ScrollAnimCacheKey {
+    naming: u8,
+    words: Box<[u32]>,
+    authored_tf: Option<[u32; 5]>,
+}
+
 /// `WebTableSystem` plugin for [`Motion`] (`nv.motion`).
 ///
-/// Compiled rules are memoized by the `Transitions` resource words, so restyling a node never
-/// re-samples spring curves (bounded: the cache resets past [`MAX_CACHED_RULES`]).
+/// Compiled rules are memoized by the `Transitions` / `ScrollAnimations` resource words (and active
+/// [`CssClassNaming`]), so restyling a node never re-samples spring curves (bounded: the cache
+/// resets past [`MAX_CACHED_RULES`]).
 #[derive(Debug, Default)]
 pub struct MotionWebSystem {
     compiled: Mutex<HashMap<Box<[u32]>, Option<CachedTransition>>>,
-    compiled_scroll: Mutex<HashMap<Box<[u32]>, Option<CachedScrollAnim>>>,
+    compiled_scroll: Mutex<HashMap<ScrollAnimCacheKey, Option<Arc<CompiledScrollAnimationRule>>>>,
 }
 
 impl MotionWebSystem {
@@ -364,27 +374,64 @@ impl WebTableSystem for MotionWebSystem {
             }
         }
         if let Some(scroll_specs) = store.resource::<ScrollAnimations>(row.scroll_animations()) {
+            let authored_tf = if has_transform_track(scroll_specs) {
+                store.try_row::<Transform>(node).map(|t| Transform2D {
+                    translate_x: t.translate_x(),
+                    translate_y: t.translate_y(),
+                    scale_x: t.scale_x(),
+                    scale_y: t.scale_y(),
+                    rotate_deg: t.rotate_deg(),
+                    origin_x: t.origin_x(),
+                    origin_y: t.origin_y(),
+                })
+            } else {
+                None
+            };
+            let key = ScrollAnimCacheKey {
+                naming: match naming {
+                    CssClassNaming::Readable => 0,
+                    CssClassNaming::Compact => 1,
+                },
+                words: scroll_specs.words().into(),
+                authored_tf: authored_tf.map(|tf| {
+                    [
+                        canonical_f32_bits(tf.translate_x),
+                        canonical_f32_bits(tf.translate_y),
+                        canonical_f32_bits(tf.scale_x),
+                        canonical_f32_bits(tf.scale_y),
+                        canonical_f32_bits(tf.rotate_deg),
+                    ]
+                }),
+            };
             let rule = {
                 let mut cache = self.compiled_scroll.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(hit) = cache.get(scroll_specs.words()) {
-                    hit.as_ref().map(|c| c.for_naming(naming))
+                if let Some(hit) = cache.get(&key) {
+                    hit.clone()
                 } else {
                     if cache.len() >= MAX_CACHED_RULES {
                         cache.clear();
                     }
-                    let cached = CachedScrollAnim::compile(scroll_specs);
-                    let rule = cached.as_ref().map(|c| c.for_naming(naming));
-                    cache.insert(scroll_specs.words().into(), cached);
-                    rule
+                    let compiled =
+                        compile_scroll_animations_for_transform(scroll_specs, authored_tf, naming)
+                            .map(Arc::new);
+                    cache.insert(key, compiled.clone());
+                    compiled
                 }
             };
             if let Some(rule) = rule {
-                for (name, body) in rule.keyframes {
-                    out.push_keyframes(name, body);
+                for &(prop_key, prop_css) in &rule.properties {
+                    out.push_at_rule(prop_key.to_owned(), prop_css.to_owned());
                 }
-                out.push_class_rule(rule.class_name, rule.decls);
-                if let Some(rm) = rule.reduced_motion_rule {
-                    out.push_media_rule(rm);
+                for (name, body) in &rule.keyframes {
+                    out.push_keyframes(name.clone(), body.clone());
+                }
+                out.push_supports_class_rule(
+                    rule.class_name.clone(),
+                    rule.supports_condition,
+                    rule.decls.clone(),
+                );
+                if let Some(ref rm) = rule.reduced_motion_rule {
+                    out.push_media_rule(rm.clone());
                 }
             }
         }

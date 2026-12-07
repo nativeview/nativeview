@@ -241,13 +241,13 @@ impl StyleSheetCache {
         resolved
     }
 
-    fn register_keyframes(&mut self, name: &str, body: String) {
-        if self.structural_known.contains(name) { return; }
-        let name: Rc<str> = Rc::from(name);
-        self.structural_known.insert(Rc::clone(&name));
+    fn register_keyframes(&mut self, key: &str, rule_css: String) {
+        if self.structural_known.contains(key) { return; }
+        let key: Rc<str> = Rc::from(key);
+        self.structural_known.insert(Rc::clone(&key));
         #[cfg(target_arch = "wasm32")]
-        self.pending_structural.push(format!("@keyframes {name}{{{body}}}"));
-        self.keyframes.push((name, body));
+        self.pending_structural.push(rule_css.clone());
+        self.keyframes.push((key, rule_css));
     }
 
     fn register_layered(&mut self, is_base: bool, cls: &str, decls: Cow<'static, str>) {
@@ -259,7 +259,8 @@ impl StyleSheetCache {
         #[cfg(target_arch = "wasm32")]
         {
             let layer = if is_base { "nv-base" } else { "nv-s" };
-            self.pending_structural.push(format!("@layer {layer}{{.{cls}{{{decls}}}}}"));
+            let rule = if decls.starts_with("@supports ") { format!("@layer {layer}{{{decls}}}") } else { format!("@layer {layer}{{.{cls}{{{decls}}}}}") };
+            self.pending_structural.push(rule);
         }
         let target = if is_base { &mut self.base } else { &mut self.structural };
         target.push((cls, decls));
@@ -287,9 +288,9 @@ impl StyleSheetCache {
         use core::fmt::Write as _;
         let mut css = String::new();
         let mut hashes = Vec::new();
-        for (name, body) in self.keyframes.get(mark.keyframes..).unwrap_or_default() {
-            let _ = write!(css, "@keyframes {name}{{{body}}}");
-            hashes.push(String::from(&**name));
+        for (key, rule_css) in self.keyframes.get(mark.keyframes..).unwrap_or_default() {
+            css.push_str(rule_css);
+            hashes.push(String::from(&**key));
         }
         for (layer, rules) in [
             ("nv-base", self.base.get(mark.base..).unwrap_or_default()),
@@ -297,7 +298,10 @@ impl StyleSheetCache {
         ] {
             if rules.is_empty() { continue; }
             let _ = write!(css, "@layer {layer}{{");
-            for (cls, decls) in rules { let _ = write!(css, ".{cls}{{{decls}}}"); hashes.push(String::from(&**cls)); }
+            for (cls, decls) in rules {
+                if decls.starts_with("@supports ") { css.push_str(decls); } else { let _ = write!(css, ".{cls}{{{decls}}}"); }
+                hashes.push(String::from(&**cls));
+            }
             css.push('}');
         }
         let conditional = self.media.get(mark.media..).unwrap_or_default();

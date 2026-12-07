@@ -29,7 +29,7 @@ pub struct ResolvedNodeStyle {
     pub media_rules: Vec<CompiledConditionalRule>,
     /// Compiled interactive pseudo-state rules (`:hover`, `:focus`, etc.) attached to this node.
     pub state_rules: Vec<CompiledStateRule>,
-    /// Named CSS `@keyframes` rules (`(name, body)`) emitted at top level by style plugins.
+    /// Top-level CSS at-rules (`(dedup_key, full_rule_css)` such as `@keyframes` / `@property`).
     pub keyframes_rules: Vec<(String, String)>,
     naming: CssClassNaming,
 }
@@ -44,9 +44,22 @@ impl ResolvedNodeStyle {
     #[inline]
     pub fn class_naming(&self) -> CssClassNaming { self.naming }
 
+    /// Registers a deduplicated top-level CSS at-rule (e.g. `@property`, `@keyframes`).
+    pub fn push_at_rule(&mut self, key: String, css: String) {
+        self.keyframes_rules.push((key, css));
+    }
+
     /// Registers a content-addressed `@keyframes <name>{<body>}` rule emitted by a plugin.
     pub fn push_keyframes(&mut self, name: String, body: String) {
-        self.keyframes_rules.push((name, body));
+        let css = format!("@keyframes {name}{{{body}}}");
+        self.keyframes_rules.push((name, css));
+    }
+
+    /// Applies `class` gated by `@supports <condition>{.<class>{<decls>}}` inside `@layer nv-s`.
+    pub fn push_supports_class_rule(&mut self, class: String, condition: &str, decls: String) {
+        self.push_class(&class);
+        let wrapped = format!("@supports {condition}{{.{class}{{{decls}}}}}");
+        self.class_rules.push((class, wrapped));
     }
 
     /// Applies a base-layer class (`@layer nv-base`), always overridden by `@layer nv-s`.
