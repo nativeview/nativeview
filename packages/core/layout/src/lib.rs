@@ -119,17 +119,20 @@ pub use scene::{
     CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, CommitHooks, CommitOutcome, InteractionChange,
     InstantScrollPhysics, ItemCount, ItemPaintPhase, LaidOutScene, NoCommitHooks,
     OverlayState, PressOutcome, ResolvedOverlay, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx, ScopeKind,
-    ScrollAxis, ScrollBoundsLookup, ScrollChainOutcome, ScrollContainerCtx, ScrollDeltaResult,
+    AxisAnchorTarget, ScrollAxis, ScrollBoundsLookup, ScrollChainOutcome, ScrollContainerCtx, ScrollDeltaResult,
     ScrollGestureEnd, ScrollInputKind, ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs,
     ScrollTouchPhase, StackingBucket, StackingItem, StackingNodeRole, StackingOverrides, StackingPlan, StackingScope,
     StackingStyleSource, StyleCascade, EffectiveBox, ResponsivePatches, NoResponsivePatches, TopLayerScope,
-    PressedOverlay, TopLayerPress, ZOrder, bucket_for_sc_z, close_request_owner, hide_popovers_until,
+    PressedOverlay, TopLayerPress, ZOrder, axis_anchor_is_partial, bucket_for_sc_z, close_request_owner,
+    compute_axis_anchor_target, hide_popovers_until,
     top_layer_press, topmost_modal_index,
     classify_node_sc_with_parent_display, compute_scroll_content_size, default_px_per_line,
     effective_scrollbar_content, for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip,
     layout_snapshot_of, scrollbar_thumb_drag_offset, scrollbar_thumbs, shows_scrollbars,
     SCROLLBAR_THUMB_COLOR,
-    normalize_shift_wheel, push_unique_node, resolve_node_sc_state, visual_snapshot_of,
+    normalize_shift_wheel, push_unique_node, resolve_node_sc_state, store_find_maintain_anchor,
+    store_is_rtl, store_maintain_container_affected, store_resolve_maintain_list_parent,
+    visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;
 pub use taffy_store::container::anchor::index::{

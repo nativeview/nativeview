@@ -17,12 +17,26 @@ pub fn compute_scroll_content_size(
     display_of: impl Fn(NodeId) -> Display,
     node_id: NodeId,
 ) -> Option<(f32, f32)> {
+    compute_scroll_content_size_rtl(store, layout_of, display_of, node_id, false)
+}
+
+/// [`compute_scroll_content_size`] with RTL horizontal overflow support (`is_rtl = true` includes
+/// children overflowing past the container's left edge, i.e., `cr.x < rect.x`).
+pub(crate) fn compute_scroll_content_size_rtl(
+    store: &NodeStore,
+    layout_of: impl Fn(NodeId) -> Option<LayoutRect>,
+    display_of: impl Fn(NodeId) -> Display,
+    node_id: NodeId,
+    is_rtl: bool,
+) -> Option<(f32, f32)> {
     let rect = layout_of(node_id)?;
     let mut extent = Extent {
         origin_x: rect.x,
         origin_y: rect.y,
+        min_x: 0.0,
         max_w: rect.width,
         max_h: rect.height,
+        is_rtl,
     };
     if let Some(scroll) = store.try_row::<Scroll>(node_id) {
         if let Some(vw) = scroll.virtual_total_width().filter(|v| v.is_finite()) {
@@ -33,15 +47,22 @@ pub fn compute_scroll_content_size(
         }
     }
     extent.visit_box_children(store, &layout_of, &display_of, node_id, 0);
-    Some((extent.max_w.max(0.0), extent.max_h.max(0.0)))
+    let cw = if is_rtl {
+        extent.max_w.max(rect.width - extent.min_x)
+    } else {
+        extent.max_w
+    };
+    Some((cw.max(0.0), extent.max_h.max(0.0)))
 }
 
 /// Running union of box children, relative to the scroll container's origin.
 struct Extent {
     origin_x: f32,
     origin_y: f32,
+    min_x: f32,
     max_w: f32,
     max_h: f32,
+    is_rtl: bool,
 }
 
 impl Extent {
@@ -67,7 +88,11 @@ impl Extent {
                 }
                 _ => {
                     if let Some(cr) = layout_of(cid) {
-                        self.max_w = self.max_w.max((cr.x - self.origin_x) + cr.width);
+                        let rel_x = cr.x - self.origin_x;
+                        if self.is_rtl {
+                            self.min_x = self.min_x.min(rel_x);
+                        }
+                        self.max_w = self.max_w.max(rel_x + cr.width);
                         self.max_h = self.max_h.max((cr.y - self.origin_y) + cr.height);
                     }
                 }
@@ -248,4 +273,58 @@ pub fn scrollbar_thumb_drag_offset(
     let (track, thumb) = scrollbar_track_and_thumb(view, extent, scrollbar_corner_gap(rect, content));
     let travel = (track - thumb).max(1.0);
     (start + delta * (max / travel)).clamp(0.0, max)
+}
+
+/// Single-axis scroll anchor compensation outcome shared by core layout and live DOM backends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AxisAnchorTarget {
+    /// Snap scroll offset on this axis back to the leading edge (`0.0` in both LTR and RTL).
+    SnapToStart,
+    /// Advance scroll offset by signed `delta` (`< 0` for RTL horizontal prepends).
+    Delta(f32),
+}
+
+/// Returns `true` when an anchor's leading edge is scrolled past the viewport's leading edge
+/// while its trailing edge remains inside the viewport (RN #58912), accounting for `rtl`.
+#[inline]
+pub fn axis_anchor_is_partial(
+    item_start: f32,
+    item_end: f32,
+    vp_start: f32,
+    vp_end: f32,
+    rtl: bool,
+) -> bool {
+    if rtl {
+        item_end > vp_end + 0.5 && item_start >= vp_start - 0.5
+    } else {
+        item_start < vp_start - 0.5 && item_end <= vp_end + 0.5
+    }
+}
+
+/// Evaluates single-axis `maintainVisibleContentPosition` / scroll anchor compensation.
+///
+/// - `delta`: residual visual/layout shift (`post - pre`, signed).
+/// - `content_delta`: total content movement since pre-mutation (equals `delta` in core layout,
+///   and `(cur_scroll - prev_scroll) + jump` on Web to account for browser-native `overflow-anchor`).
+/// - `prev_scroll`: pre-mutation scroll offset (signed: `<= 0` for RTL horizontal, `>= 0` otherwise).
+/// - `autoscroll_threshold`: `NaN` when disabled, otherwise `>= 0.0`.
+/// - `rtl`: `true` for RTL horizontal axes where leading edge is `0.0` and scroll grows negative.
+#[inline]
+pub fn compute_axis_anchor_target(
+    delta: f32,
+    content_delta: f32,
+    prev_scroll: f32,
+    autoscroll_threshold: f32,
+    rtl: bool,
+) -> Option<AxisAnchorTarget> {
+    let has_threshold = autoscroll_threshold.is_finite() && autoscroll_threshold >= 0.0;
+    let leading_dist = if rtl { (-prev_scroll).max(0.0) } else { prev_scroll.max(0.0) };
+    let shifted_from_leading = if rtl { content_delta < -0.5 } else { content_delta > 0.5 };
+    if has_threshold && leading_dist <= autoscroll_threshold && shifted_from_leading {
+        return Some(AxisAnchorTarget::SnapToStart);
+    }
+    if delta.is_finite() && delta.abs() > 0.5 {
+        return Some(AxisAnchorTarget::Delta(delta));
+    }
+    None
 }

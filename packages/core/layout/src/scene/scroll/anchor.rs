@@ -13,7 +13,7 @@
 //! zero steady-state heap allocations.
 
 use nativeview_engine::LayoutRect;
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore, NvTable};
 use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
 use nativeview_tables::tables::{Display, Overflow, OverflowAnchor, Overlay, Position, Scroll};
 
@@ -21,6 +21,7 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::style_cascade::StackingStyle;
 use super::super::LaidOutScene;
+use super::extent::{AxisAnchorTarget, axis_anchor_is_partial, compute_axis_anchor_target};
 use super::ScrollOffsets;
 
 const ANCHOR_AXIS_X: u8 = 1 << 0;
@@ -28,6 +29,7 @@ const ANCHOR_AXIS_Y: u8 = 1 << 1;
 const ANCHOR_MAINTAIN_MODE: u8 = 1 << 2;
 const ANCHOR_PARTIAL_X: u8 = 1 << 3;
 const ANCHOR_PARTIAL_Y: u8 = 1 << 4;
+const ANCHOR_RTL_X: u8 = 1 << 5;
 
 /// Pre-layout container-relative anchor snapshot (`Copy`, stored in reusable `Vec`).
 #[derive(Debug, Clone, Copy)]
@@ -38,6 +40,7 @@ pub(crate) struct CapturedScrollAnchor {
     pub pre_rel_y: f32,
     pub pre_w: f32,
     pub pre_h: f32,
+    pub pre_top_spacer: f32,
     pub prev_scroll_x: f32,
     pub prev_scroll_y: f32,
     pub autoscroll_threshold: f32,
@@ -172,43 +175,89 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
     None
 }
 
-/// Resolves the item-list parent for `maintainVisibleContentPosition`: if `container` has a single
-/// unclipped in-flow wrapper child with children (e.g. `ScrollView > ContentColumn > [items...]`),
-/// descends into that wrapper so `min_index` and item selection apply to the list items even when
-/// the wrapper fits inside the viewport.
+/// Returns `true` when `parent` contains at least one live non-inline, in-flow box child
+/// (flattening `Display::Contents`), preventing 1-item lists with inline-only content from
+/// descending into their single item.
+fn has_non_inline_box_child<L: StoreLayoutEngine>(
+    scene: &LaidOutScene<L>,
+    store: &NodeStore,
+    parent: NodeId,
+    depth: usize,
+) -> bool {
+    if depth > MAX_TREE_DEPTH {
+        return false;
+    }
+    let cascade = scene.style_cascade();
+    for &cid in store.children(parent) {
+        if !store.is_live(cid) || store.is_inline(cid) || store.has::<Overlay>(cid) {
+            continue;
+        }
+        let style = cascade.stacking_style(store, cid);
+        match style.display {
+            Display::None => continue,
+            Display::Contents => {
+                if has_non_inline_box_child(scene, store, cid, depth + 1) {
+                    return true;
+                }
+            }
+            _ => {
+                if !matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Resolves the item-list parent for `maintainVisibleContentPosition`: descends through single
+/// unclipped in-flow box wrappers (`ScrollView > Outer > ContentColumn > [items...]`) while
+/// ignoring out-of-flow / `Display::None` siblings, counting newly inserted siblings (so a 1-item
+/// list receiving a prepended sibling stays on the list parent), and requiring wrapper candidates
+/// to contain at least one non-inline box child.
 fn resolve_maintain_list_parent<L: StoreLayoutEngine>(
     scene: &LaidOutScene<L>,
     store: &NodeStore,
     container: NodeId,
 ) -> NodeId {
     let cascade = scene.style_cascade();
-    let mut single: Option<NodeId> = None;
-    for &cid in store.children(container) {
-        if !store.is_live(cid)
-            || store.is_inline(cid)
-            || store.has::<Overlay>(cid)
-            || scene.layout.layout_of(cid).is_none()
+    let mut cur = container;
+    for _ in 0..MAX_TREE_DEPTH {
+        let mut single: Option<(NodeId, StackingStyle)> = None;
+        let mut multiple = false;
+        for &cid in store.children(cur) {
+            if !store.is_live(cid) || store.is_inline(cid) || store.has::<Overlay>(cid) {
+                continue;
+            }
+            let style = cascade.stacking_style(store, cid);
+            if style.display == Display::None
+                || matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky)
+            {
+                continue;
+            }
+            if single.is_some() {
+                multiple = true;
+                break;
+            }
+            single = Some((cid, style));
+        }
+        if multiple {
+            return cur;
+        }
+        let Some((only, style)) = single else {
+            return cur;
+        };
+        if style.display != Display::Contents
+            && scene.layout.layout_of(only).is_some()
+            && !is_clip_box(store, only, &style)
+            && has_non_inline_box_child(scene, store, only, 0)
         {
-            continue;
+            cur = only;
+        } else {
+            return cur;
         }
-        if single.is_some() {
-            return container;
-        }
-        single = Some(cid);
     }
-    let Some(only) = single else {
-        return container;
-    };
-    let style = cascade.stacking_style(store, only);
-    if !matches!(style.display, Display::None | Display::Contents)
-        && !matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky)
-        && !is_clip_box(store, only, &style)
-        && !store.children(only).is_empty()
-    {
-        only
-    } else {
-        container
-    }
+    cur
 }
 
 fn find_maintain_visible_anchor<L: StoreLayoutEngine>(
@@ -257,8 +306,28 @@ fn find_maintain_visible_anchor<L: StoreLayoutEngine>(
         {
             continue;
         }
-        if !rect_is_finite(r) || !vp.has_active_extent(r) || !vp.intersects(r) {
+        // Reject zero-area candidates on both single-axis and `ScrollAxes::Both` (RN #55545/#58187).
+        if !rect_is_finite(r) || r.width <= 0.0 || r.height <= 0.0 || !vp.intersects(r) {
             continue;
+        }
+        // Descend through oversized/partially-visible unclipped wrappers (e.g. `[Header,
+        // ListColumn > [items]]`, nested wrappers, 2D grids) with `min_index = 0`.
+        if !vp.fully_contains(r)
+            && !is_clip_box(store, cid, &style)
+            && !store.children(cid).is_empty()
+        {
+            let mut inner_idx = 0usize;
+            if let Some(inner) = find_maintain_visible_anchor(
+                scene,
+                store,
+                cid,
+                vp,
+                0,
+                &mut inner_idx,
+                depth + 1,
+            ) {
+                return Some(inner);
+            }
         }
         return Some((cid, r));
     }
@@ -266,6 +335,45 @@ fn find_maintain_visible_anchor<L: StoreLayoutEngine>(
 }
 
 impl ScrollOffsets {
+    #[inline]
+    pub(crate) fn ensure_maintain_nodes(&mut self, store: &NodeStore) {
+        if !self.maintain_nodes_dirty {
+            return;
+        }
+        self.maintain_nodes_dirty = false;
+        self.maintain_nodes.clear();
+        let Some(nativeview_store::TableStorage {
+            owners, row_count, ..
+        }) = store.table_storage(Scroll::slot())
+        else {
+            return;
+        };
+        if row_count == 0 {
+            return;
+        }
+        if !owners.is_empty() {
+            for &id in &owners[..row_count.min(owners.len())] {
+                if store.is_live(id)
+                    && store
+                        .try_row::<Scroll>(id)
+                        .is_some_and(|s| s.maintain_visible_content_position())
+                {
+                    self.maintain_nodes.push(id);
+                }
+            }
+        } else {
+            for idx in 1..store.capacity() {
+                if let Some(id) = store.id_at(idx)
+                    && store
+                        .try_row::<Scroll>(id)
+                        .is_some_and(|s| s.maintain_visible_content_position())
+                {
+                    self.maintain_nodes.push(id);
+                }
+            }
+        }
+    }
+
     #[inline]
     pub(crate) fn sync_maintain_node(&mut self, id: NodeId, enabled: bool) {
         let pos = self.maintain_nodes.iter().position(|&n| n == id);
@@ -279,9 +387,33 @@ impl ScrollOffsets {
     }
 
     #[inline]
+    pub(crate) fn last_top_spacer(&self, id: NodeId) -> f32 {
+        self.last_top_spacers
+            .iter()
+            .find(|&&(n, _)| n == id)
+            .map_or(0.0, |&(_, v)| v)
+    }
+
+    #[inline]
+    pub(crate) fn set_last_top_spacer(&mut self, id: NodeId, val: f32) {
+        if let Some(i) = self.last_top_spacers.iter().position(|&(n, _)| n == id) {
+            if val > 0.0 {
+                self.last_top_spacers[i].1 = val;
+            } else {
+                self.last_top_spacers.swap_remove(i);
+            }
+        } else if val > 0.0 {
+            self.last_top_spacers.push((id, val));
+        }
+    }
+
+    #[inline]
     pub(crate) fn remove_maintain_node(&mut self, id: NodeId) {
         if let Some(i) = self.maintain_nodes.iter().position(|&n| n == id) {
             self.maintain_nodes.swap_remove(i);
+        }
+        if let Some(i) = self.last_top_spacers.iter().position(|&(n, _)| n == id) {
+            self.last_top_spacers.swap_remove(i);
         }
         self.captured_anchors.retain(|c| c.container != id);
     }
@@ -318,9 +450,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return;
         }
         let (allow_x, allow_y) = self.scroll_axes_allow(store, container);
-        let sx = if raw_scroll.0.is_finite() { raw_scroll.0.max(0.0) } else { 0.0 };
+        let is_rtl = self.style_cascade().is_rtl(store, container);
+        let sx = if raw_scroll.0.is_finite() {
+            if is_rtl { raw_scroll.0.min(0.0) } else { raw_scroll.0.max(0.0) }
+        } else {
+            0.0
+        };
         let sy = if raw_scroll.1.is_finite() { raw_scroll.1.max(0.0) } else { 0.0 };
-        let active_x = allow_x && (maintain || sx > 0.5);
+        let leading_x = if is_rtl { (-sx).max(0.0) } else { sx };
+        let active_x = allow_x && (maintain || leading_x > 0.5);
         let active_y = allow_y && (maintain || sy > 0.5);
         if !active_x && !active_y {
             return;
@@ -331,7 +469,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if !rect_is_finite(vp_rect) || vp_rect.width <= 0.0 || vp_rect.height <= 0.0 {
             return;
         }
-        let (shift_x, shift_y) = ScrollOffsets::visual_shift_with(store, container, sx, sy);
+        let pre_top_spacer = self.scroll.last_top_spacer(container);
+        let (shift_x, shift_y) = if pre_top_spacer > 0.0 {
+            (sx, (sy - pre_top_spacer).max(0.0))
+        } else {
+            (sx, sy)
+        };
         let search_vp = AnchorSearchViewport {
             left: vp_rect.x + shift_x,
             right: vp_rect.x + shift_x + vp_rect.width,
@@ -358,22 +501,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some((anchor, r)) = found else {
             return;
         };
-        // RN #58912: when the anchor's leading edge is scrolled above/left of the viewport while
-        // its trailing edge stays inside the viewport, pin the trailing edge so anchor growth or
-        // shrinkage compensates without shifting visible content below it.
         let partial_x = maintain
             && active_x
-            && r.x < search_vp.left - 0.5
-            && r.x + r.width <= search_vp.right + 0.5;
+            && axis_anchor_is_partial(r.x, r.x + r.width, search_vp.left, search_vp.right, is_rtl);
         let partial_y = maintain
             && active_y
-            && r.y < search_vp.top - 0.5
-            && r.y + r.height <= search_vp.bottom + 0.5;
+            && axis_anchor_is_partial(r.y, r.y + r.height, search_vp.top, search_vp.bottom, false);
         let flags = (if active_x { ANCHOR_AXIS_X } else { 0 })
             | (if active_y { ANCHOR_AXIS_Y } else { 0 })
             | (if maintain { ANCHOR_MAINTAIN_MODE } else { 0 })
             | (if partial_x { ANCHOR_PARTIAL_X } else { 0 })
-            | (if partial_y { ANCHOR_PARTIAL_Y } else { 0 });
+            | (if partial_y { ANCHOR_PARTIAL_Y } else { 0 })
+            | (if is_rtl { ANCHOR_RTL_X } else { 0 });
         let autoscroll_threshold = if maintain {
             sc.autoscroll_to_top_threshold()
                 .filter(|v| v.is_finite() && *v >= 0.0)
@@ -381,13 +520,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         } else {
             f32::NAN
         };
+        let vp_origin_x = if is_rtl { vp_rect.x + vp_rect.width } else { vp_rect.x };
         captured.push(CapturedScrollAnchor {
             container,
             anchor,
-            pre_rel_x: r.x - vp_rect.x,
+            pre_rel_x: r.x - vp_origin_x,
             pre_rel_y: r.y - vp_rect.y,
             pre_w: r.width,
             pre_h: r.height,
+            pre_top_spacer,
             prev_scroll_x: sx,
             prev_scroll_y: sy,
             autoscroll_threshold,
@@ -400,6 +541,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// O(1) no-op when no container is scrolled or configured; 0 steady-state heap allocations.
     pub fn capture_scroll_anchors(&mut self, store: &NodeStore) {
         self.scroll.captured_anchors.clear();
+        self.scroll.ensure_maintain_nodes(store);
         if self.scroll.offsets_is_empty() && self.scroll.maintain_nodes.is_empty() {
             return;
         }
@@ -448,45 +590,56 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some(new_r) = self.layout.layout_of(cap.anchor) else {
             return ScrollAnchorAdjustment::default();
         };
-        if !rect_is_finite(new_r) || (new_r.width <= 0.0 && new_r.height <= 0.0) {
+        let maintain = (cap.flags & ANCHOR_MAINTAIN_MODE) != 0;
+        let degenerate = if maintain {
+            new_r.width <= 0.0 || new_r.height <= 0.0
+        } else {
+            new_r.width <= 0.0 && new_r.height <= 0.0
+        };
+        if !rect_is_finite(new_r) || degenerate {
             return ScrollAnchorAdjustment::default();
         }
 
-        let maintain = (cap.flags & ANCHOR_MAINTAIN_MODE) != 0;
-        let has_threshold =
-            maintain && cap.autoscroll_threshold.is_finite() && cap.autoscroll_threshold >= 0.0;
         let active_x = allow_x && (cap.flags & ANCHOR_AXIS_X) != 0;
         let active_y = allow_y && (cap.flags & ANCHOR_AXIS_Y) != 0;
+        let is_rtl = (cap.flags & ANCHOR_RTL_X) != 0;
+        let threshold = if maintain { cap.autoscroll_threshold } else { f32::NAN };
 
         let mut adj = ScrollAnchorAdjustment::default();
         if active_x {
-            let new_rel_x = new_r.x - new_vp_rect.x;
-            let raw_dx = if (cap.flags & ANCHOR_PARTIAL_X) != 0 {
+            let vp_origin_x = if is_rtl { new_vp_rect.x + new_vp_rect.width } else { new_vp_rect.x };
+            let new_rel_x = new_r.x - vp_origin_x;
+            // LTR: normal pins left (start), partial pins right (end).
+            // RTL: normal pins right (leading), partial pins left (trailing).
+            let pin_end = ((cap.flags & ANCHOR_PARTIAL_X) != 0) ^ is_rtl;
+            let raw_dx = if pin_end {
                 (new_rel_x + new_r.width) - (cap.pre_rel_x + cap.pre_w)
             } else {
                 new_rel_x - cap.pre_rel_x
             };
-            if raw_dx.is_finite() && raw_dx.abs() > 0.5 {
-                if has_threshold && cap.prev_scroll_x <= cap.autoscroll_threshold && raw_dx > 0.5 {
-                    adj.snap_to_start_x = true;
-                } else {
-                    adj.dx = raw_dx;
-                }
+            match compute_axis_anchor_target(raw_dx, raw_dx, cap.prev_scroll_x, threshold, is_rtl) {
+                Some(AxisAnchorTarget::SnapToStart) => adj.snap_to_start_x = true,
+                Some(AxisAnchorTarget::Delta(dx)) => adj.dx = dx,
+                None => {}
             }
         }
         if active_y {
             let new_rel_y = new_r.y - new_vp_rect.y;
-            let raw_dy = if (cap.flags & ANCHOR_PARTIAL_Y) != 0 {
+            let base_dy = if (cap.flags & ANCHOR_PARTIAL_Y) != 0 {
                 (new_rel_y + new_r.height) - (cap.pre_rel_y + cap.pre_h)
             } else {
                 new_rel_y - cap.pre_rel_y
             };
-            if raw_dy.is_finite() && raw_dy.abs() > 0.5 {
-                if has_threshold && cap.prev_scroll_y <= cap.autoscroll_threshold && raw_dy > 0.5 {
-                    adj.snap_to_start_y = true;
-                } else {
-                    adj.dy = raw_dy;
-                }
+            let new_top_spacer = store
+                .try_row::<Scroll>(container)
+                .and_then(|s| s.virtual_top_spacer())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(0.0);
+            let raw_dy = base_dy + (new_top_spacer - cap.pre_top_spacer);
+            match compute_axis_anchor_target(raw_dy, raw_dy, cap.prev_scroll_y, threshold, false) {
+                Some(AxisAnchorTarget::SnapToStart) => adj.snap_to_start_y = true,
+                Some(AxisAnchorTarget::Delta(dy)) => adj.dy = dy,
+                None => {}
             }
         }
         adj

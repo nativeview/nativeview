@@ -390,6 +390,13 @@ impl WebBackend {
             let key = self.renderer.dom_shadow.tag_key(ns.as_deref(), &el.tag_name());
             self.renderer.dom_shadow.adopted(node, key, ssr_inner);
             self.live_elements.insert(node, el);
+            if store
+                .try_row::<nativeview_tables::tables::Scroll>(node)
+                .is_some_and(|s| s.maintain_visible_content_position())
+                && !self.maintain_scroll_nodes.iter().any(|&(n, _)| n == node)
+            {
+                self.maintain_scroll_nodes.push((node, None));
+            }
         }
         self.renderer
             .deferred_controls

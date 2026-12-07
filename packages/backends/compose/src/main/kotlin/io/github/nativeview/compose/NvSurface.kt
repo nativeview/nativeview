@@ -434,35 +434,35 @@ private fun NvScrollContainer(scene: NvSceneState, node: NvNode, base: Modifier,
     LaunchedEffect(node.id, node.scrollAxes, density) {
         trackScroll(across, down, node, controller, density, reported) { content }
     }
-    // Runtime / app scroll-to and restore: follow `scroll_offsets` unless the user is scrolling.
+    // Runtime scroll-to & anchor compensation: explicit seeks / idle use `scrollTo`; active
+    // drag/fling applies Rust deltas via `dispatchRawDelta` without cancelling momentum or echoing.
     val target = node.scrollOffset
-    LaunchedEffect(node.id, node.scrollAxes, target, node.requestedScrollSeq, density) {
-        if (node.scrollsHorizontally && !across.isScrollInProgress) {
-            reported[0] = target.x
-            val x = (target.x * density).roundToInt()
-            if (across.value != x) across.scrollTo(x)
+    val lastSeq = remember(node.id) { intArrayOf(node.requestedScrollSeq) }
+    LaunchedEffect(node.id, node.scrollAxes, target, node.requestedScrollSeq, density, across.maxValue, down.maxValue) {
+        val seek = node.requestedScrollSeq != 0 && node.requestedScrollSeq != lastSeq[0]
+        lastSeq[0] = node.requestedScrollSeq
+        suspend fun sync(s: ScrollState, i: Int, dest: Float) {
+            if (seek || !s.isScrollInProgress) {
+                reported[i] = dest; val px = (dest * density).roundToInt(); if (s.value != px) s.scrollTo(px)
+            } else if (kotlin.math.abs(dest - reported[i]) > 0.5f) {
+                reported[i] += s.dispatchRawDelta((dest - reported[i]) * density) / density
+            }
         }
-        if (node.scrollsVertically && !down.isScrollInProgress) {
-            reported[1] = target.y
-            val y = (target.y * density).roundToInt()
-            if (down.value != y) down.scrollTo(y)
-        }
+        if (node.scrollsHorizontally) sync(across, 0, target.x)
+        if (node.scrollsVertically) sync(down, 1, target.y)
     }
     val containX = node.scrollsHorizontally && node.overscrollBehaviorX != NvTables.Values.OverscrollBehavior.AUTO
     val containY = node.scrollsVertically && node.overscrollBehaviorY != NvTables.Values.OverscrollBehavior.AUTO
-    var scroller = base
-    if (containX || containY) {
-        val blocker = remember(containX, containY) {
+    var scroller = if (containX || containY) {
+        base.nestedScroll(remember(containX, containY) {
             object : NestedScrollConnection {
-                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
                     Offset(if (containX) available.x else 0f, if (containY) available.y else 0f)
-
-                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
                     Velocity(if (containX) available.x else 0f, if (containY) available.y else 0f)
             }
-        }
-        scroller = scroller.nestedScroll(blocker)
-    }
+        })
+    } else base
     val vOverscroll = if (node.overscrollBehaviorY == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
     val hOverscroll = if (node.overscrollBehaviorX == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
     if (node.scrollsVertically) scroller = scroller.verticalScroll(down, enabled = visible, overscrollEffect = vOverscroll)

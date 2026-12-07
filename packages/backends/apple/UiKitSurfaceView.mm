@@ -256,26 +256,27 @@ using nv::apple::NodeView;
   _updatingScrollFrame = NO;
 }
 
-- (void)nvUpdateScrollView:(UIView *)scrollView
+- (BOOL)nvUpdateScrollView:(UIView *)scrollView
               contentOffset:(CGPoint)contentOffset
                explicitSeek:(BOOL)explicitSeek {
-  if (![scrollView isKindOfClass:[UIScrollView class]]) return;
+  if (![scrollView isKindOfClass:[UIScrollView class]]) return YES;
   UIScrollView *scroll = (UIScrollView *)scrollView;
   const CGFloat maxX = std::max<CGFloat>(0.0, scroll.contentSize.width - scroll.bounds.size.width);
   const CGFloat maxY = std::max<CGFloat>(0.0, scroll.contentSize.height - scroll.bounds.size.height);
   const CGPoint cur = scroll.contentOffset;
   if (!explicitSeek) {
     const BOOL outOfBounds = cur.x < -0.5 || cur.x > maxX + 0.5 || cur.y < -0.5 || cur.y > maxY + 0.5;
-    if (scroll.isTracking || scroll.isDragging || scroll.isDecelerating || outOfBounds) return;
+    if (outOfBounds) return NO;
   }
   const CGPoint target = CGPointMake(std::clamp(contentOffset.x, static_cast<CGFloat>(0.0), maxX),
                                      std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
   if (std::abs(cur.x - target.x) <= 0.5 && std::abs(cur.y - target.y) <= 0.5) {
-    return;
+    return YES;
   }
   _updatingScrollFrame = YES;
   scroll.contentOffset = target;
   _updatingScrollFrame = NO;
+  return YES;
 }
 
 #pragma mark - Input

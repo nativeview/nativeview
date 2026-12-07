@@ -361,6 +361,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   const float sch = (std::isfinite(ch) && ch >= 0.0f) ? ch : 0.0f;
   float rx = sx, ry = sy;
   (void)_session.scroll_to(nodeId, sx, sy, &rx, &ry);
+  [_reconciler recordNativeScrollOffset:CGPointMake(rx, ry) forNodeId:nodeId];
   [self _dispatchEvent:nv::host::EventFactory{_surfaceId}.scroll(nodeId, sx, sy, scw, sch)];
 }
 

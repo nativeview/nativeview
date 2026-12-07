@@ -23,7 +23,6 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) uint8_t nvScrollAxes;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorX;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorY;
-@property (nonatomic, assign) BOOL nvLiveScrolling;
 @property (nonatomic, assign) uint32_t nvBackgroundRgba;
 @end
 
@@ -130,14 +129,6 @@ using nv::apple::NodeView;
              selector:@selector(_handleScrollViewBoundsChanged:)
                  name:NSViewBoundsDidChangeNotification
                object:scroll.contentView];
-      [nc addObserver:self
-             selector:@selector(_handleScrollViewWillStartLiveScroll:)
-                 name:NSScrollViewWillStartLiveScrollNotification
-               object:scroll];
-      [nc addObserver:self
-             selector:@selector(_handleScrollViewDidEndLiveScroll:)
-                 name:NSScrollViewDidEndLiveScrollNotification
-               object:scroll];
       return scroll;
     }
     case NodeKind::Container: {
@@ -271,12 +262,6 @@ using nv::apple::NodeView;
     [nc removeObserver:self
                   name:NSViewBoundsDidChangeNotification
                 object:((NSScrollView *)view).contentView];
-    [nc removeObserver:self
-                  name:NSScrollViewWillStartLiveScrollNotification
-                object:view];
-    [nc removeObserver:self
-                  name:NSScrollViewDidEndLiveScrollNotification
-                object:view];
   }
 }
 
@@ -298,44 +283,32 @@ using nv::apple::NodeView;
   }
 }
 
-- (void)nvUpdateScrollView:(NSView *)scrollView
+- (BOOL)nvUpdateScrollView:(NSView *)scrollView
               contentOffset:(CGPoint)contentOffset
                explicitSeek:(BOOL)explicitSeek {
-  if (![scrollView isKindOfClass:[NSScrollView class]]) return;
+  if (![scrollView isKindOfClass:[NSScrollView class]]) return YES;
   NSScrollView *scroll = (NSScrollView *)scrollView;
-  if (scroll.documentView == nil) return;
+  if (scroll.documentView == nil) return YES;
   const NSSize docSize = scroll.documentView.frame.size;
   const NSSize clipSize = scroll.contentView.bounds.size;
   const CGFloat maxX = std::max<CGFloat>(0.0, docSize.width - clipSize.width);
   const CGFloat maxY = std::max<CGFloat>(0.0, docSize.height - clipSize.height);
   const NSPoint cur = scroll.contentView.bounds.origin;
   if (!explicitSeek) {
-    const BOOL live = [scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvLiveScrolling;
     const BOOL outOfBounds = cur.x < -0.5 || cur.x > maxX + 0.5 || cur.y < -0.5 || cur.y > maxY + 0.5;
-    if (live || outOfBounds) return;
+    if (outOfBounds) return NO;
   }
   const NSPoint target = NSMakePoint(std::clamp(contentOffset.x, static_cast<CGFloat>(0.0), maxX),
                                      std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
-  if (std::abs(cur.x - target.x) <= 0.5 && std::abs(cur.y - target.y) <= 0.5) return;
+  if (std::abs(cur.x - target.x) <= 0.5 && std::abs(cur.y - target.y) <= 0.5) return YES;
   _updatingScrollFrame = YES;
   [scroll.contentView scrollToPoint:target];
   [scroll reflectScrolledClipView:scroll.contentView];
   _updatingScrollFrame = NO;
+  return YES;
 }
 
 #pragma mark - Input
-
-- (void)_handleScrollViewWillStartLiveScroll:(NSNotification *)note {
-  if ([note.object isKindOfClass:[NvMacScrollView class]]) {
-    ((NvMacScrollView *)note.object).nvLiveScrolling = YES;
-  }
-}
-
-- (void)_handleScrollViewDidEndLiveScroll:(NSNotification *)note {
-  if ([note.object isKindOfClass:[NvMacScrollView class]]) {
-    ((NvMacScrollView *)note.object).nvLiveScrolling = NO;
-  }
-}
 
 - (void)_handleScrollViewBoundsChanged:(NSNotification *)note {
   if (_updatingScrollFrame || ![note.object isKindOfClass:[NSClipView class]]) return;

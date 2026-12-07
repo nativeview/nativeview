@@ -401,10 +401,12 @@ int main() {
     CHECK(near(macScroll.contentView.bounds.origin.y, -24.0));
     CHECK([scene nativeViewForNodeId:3u] == image && near(((NvAppleImageView *)image).image.size.width, 8.0));
     CHECK(scene.nvLastReconciledDirtyCount == 1u && scene.nvLastReconciledRemovedCount == 0u);
-    [scene nvUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:NO];
+    CHECK(![scene nvUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:NO]);
     CHECK(near(macScroll.contentView.bounds.origin.y, -24.0));  // out-of-bounds rubber-band preserved
-    [scene nvUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:YES];
+    CHECK([scene nvUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:YES]);
     CHECK(near(macScroll.contentView.bounds.origin.y, 60.0));   // explicit seek applies immediately
+    CHECK([scene nvUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 90.0) explicitSeek:NO]);
+    CHECK(near(macScroll.contentView.bounds.origin.y, 90.0));   // in-bounds anchor delta applies immediately
     // Verify nested `overscroll-behavior: contain` swallows boundary wheel events on `NvMacScrollView`.
     {
       NSScrollView *outerSv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 200.0, 200.0)];

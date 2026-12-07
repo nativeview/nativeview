@@ -40,8 +40,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// Content size of a scroll node after its children were laid out.
 - (void)nvUpdateScrollView:(NvPlatformView *)scrollView contentSize:(CGSize)contentSize;
 /// Runtime scroll offset (programmatic `requested_scroll_seq` when `explicitSeek` is YES, or
-/// Layer-1 scroll anchoring when NO — hosts must not abort live user drag/rubber-band on NO).
-- (void)nvUpdateScrollView:(NvPlatformView *)scrollView
+/// Layer-1 scroll anchoring when NO — hosts must not abort live out-of-bounds rubber-band on NO).
+/// Returns `YES` when applied (or already within tolerance), `NO` when deferred.
+- (BOOL)nvUpdateScrollView:(NvPlatformView *)scrollView
               contentOffset:(CGPoint)contentOffset
                explicitSeek:(BOOL)explicitSeek;
 
@@ -70,6 +71,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nullable NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvPlatformView *)view;
+/// Records a native user scroll offset already forwarded to Rust so subsequent scene syncs
+/// only apply independent Rust-side changes (anchor compensation / layout clamps).
+- (void)recordNativeScrollOffset:(CGPoint)offset forNodeId:(uint32_t)nodeId;
 /// Delegates focus/blur/focused queries to the node's `NativeViewComponent` plugin (if any).
 - (BOOL)focusNodeId:(uint32_t)nodeId;
 - (BOOL)blurNodeId:(uint32_t)nodeId;

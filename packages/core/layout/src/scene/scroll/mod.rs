@@ -11,12 +11,17 @@ use crate::StoreLayoutEngine;
 
 mod anchor;
 mod chain;
+pub use extent::{AxisAnchorTarget, axis_anchor_is_partial, compute_axis_anchor_target};
 pub use chain::push_unique_node;
 pub(crate) mod engine;
 pub(crate) mod extent;
 mod into_view;
+mod maintain;
 
-use extent::compute_scroll_content_size;
+pub use maintain::{
+    store_find_maintain_anchor, store_is_rtl, store_maintain_container_affected,
+    store_resolve_maintain_list_parent,
+};
 
 use super::LaidOutScene;
 use anchor::CapturedScrollAnchor;
@@ -60,6 +65,8 @@ pub struct ScrollOffsets {
     pub(crate) commit_changed: Vec<NodeId>,
     pub(crate) captured_anchors: Vec<CapturedScrollAnchor>,
     pub(crate) maintain_nodes: Vec<NodeId>,
+    pub(crate) last_top_spacers: Vec<(NodeId, f32)>,
+    pub(crate) maintain_nodes_dirty: bool,
     pub(crate) chain_changed_scratch: Vec<NodeId>,
     pub(crate) chain_clamped_scratch: Vec<NodeId>,
     pub(crate) step_visual_scratch: Vec<NodeId>,
@@ -161,6 +168,8 @@ impl ScrollOffsets {
         self.changed_scratch.clear();
         self.captured_anchors.clear();
         self.maintain_nodes.clear();
+        self.last_top_spacers.clear();
+        self.maintain_nodes_dirty = true;
         self.chain_changed_scratch.clear();
         self.chain_clamped_scratch.clear();
         self.step_visual_scratch.clear();
@@ -339,11 +348,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Computes the scrollable content extent `(width, height)` inside container `node_id`.
     pub fn scroll_content_size(&self, store: &NodeStore, node_id: NodeId) -> Option<(f32, f32)> {
         let cascade = self.style_cascade();
-        compute_scroll_content_size(
+        extent::compute_scroll_content_size_rtl(
             store,
             |id| self.layout.layout_of(id),
             |id| cascade.display(store, id),
             node_id,
+            cascade.is_rtl(store, node_id),
         )
     }
 
@@ -358,16 +368,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .scroll_content_size(store, id)
             .unwrap_or((rect.width, rect.height));
         let (allow_x, allow_y) = self.scroll_axes_allow(store, id);
-        let max_x = if allow_x {
-            (cw - rect.width).max(0.0)
-        } else {
-            0.0
-        };
-        let max_y = if allow_y {
-            (ch - rect.height).max(0.0)
-        } else {
-            0.0
-        };
+        let max_x = if allow_x { (cw - rect.width).max(0.0) } else { 0.0 };
+        let max_y = if allow_y { (ch - rect.height).max(0.0) } else { 0.0 };
         Some((rect.width.max(1.0), rect.height.max(1.0), max_x, max_y))
     }
 
@@ -392,7 +394,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some((_, _, max_x, max_y)) = self.scroll_bounds(store, node_id) else {
             return (0.0, 0.0, false);
         };
-        self.set_scroll_offset_clamped_max(node_id, x, y, max_x, max_y)
+        let is_rtl = self.style_cascade().is_rtl(store, node_id);
+        self.set_scroll_offset_clamped_max(node_id, x, y, max_x, max_y, is_rtl)
     }
 
     /// [`Self::set_scroll_offset_clamped`] using pre-cached `(viewport_w, viewport_h, content_w,
@@ -412,7 +415,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let (allow_x, allow_y) = self.scroll_axes_allow(store, node_id);
         let max_x = if allow_x { (cw - vw).max(0.0) } else { 0.0 };
         let max_y = if allow_y { (ch - vh).max(0.0) } else { 0.0 };
-        self.set_scroll_offset_clamped_max(node_id, x, y, max_x, max_y)
+        let is_rtl = self.style_cascade().is_rtl(store, node_id);
+        self.set_scroll_offset_clamped_max(node_id, x, y, max_x, max_y, is_rtl)
     }
 
     #[inline]
@@ -423,8 +427,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         y: f32,
         max_x: f32,
         max_y: f32,
+        is_rtl: bool,
     ) -> (f32, f32, bool) {
-        let clamped_x = if x.is_finite() { x.clamp(0.0, max_x) } else { 0.0 };
+        let (lo_x, hi_x) = if is_rtl { (-max_x, 0.0) } else { (0.0, max_x) };
+        let clamped_x = if x.is_finite() { x.clamp(lo_x, hi_x) } else { 0.0 };
         let clamped_y = if y.is_finite() { y.clamp(0.0, max_y) } else { 0.0 };
         let had_overscroll = self.cancel_scroll_physics(node_id);
         let prev = self.scroll.get(node_id);
@@ -509,6 +515,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.scroll.step_visual_scratch = drop_ids;
         }
         self.scroll_physics.prune_missing(store);
+        self.scroll.ensure_maintain_nodes(store);
         if !self.scroll.maintain_nodes.is_empty() {
             self.scroll.prune_maintain_nodes(store);
         }
@@ -532,6 +539,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         for entry in updates.drain(..) {
             self.scroll.set_last_requested_seq(entry.id, entry.seq);
+            let spacer = store
+                .try_row::<Scroll>(entry.id)
+                .and_then(|s| s.virtual_top_spacer())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(0.0);
+            self.scroll.set_last_top_spacer(entry.id, spacer);
             if entry.x != 0.0 || entry.y != 0.0 || self.scroll.contains(entry.id) {
                 self.scroll.set_raw(entry.id, entry.x, entry.y);
             }
@@ -571,16 +584,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let (cw, ch) = self
             .scroll_content_size(store, id)
             .unwrap_or((rect.width, rect.height));
-        let max_x = if allow_x {
-            (cw - rect.width).max(0.0)
-        } else {
-            0.0
-        };
-        let max_y = if allow_y {
-            (ch - rect.height).max(0.0)
-        } else {
-            0.0
-        };
+        let max_x = if allow_x { (cw - rect.width).max(0.0) } else { 0.0 };
+        let max_y = if allow_y { (ch - rect.height).max(0.0) } else { 0.0 };
 
         let (prev_x, prev_y) = self.scroll.get(id);
         let (mut sx, mut sy) = (prev_x, prev_y);
@@ -617,7 +622,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
 
-        let nx = sx.clamp(0.0, max_x);
+        let (lo_x, hi_x) = if self.style_cascade().is_rtl(store, id) { (-max_x, 0.0) } else { (0.0, max_x) };
+        let nx = sx.clamp(lo_x, hi_x);
         let ny = sy.clamp(0.0, max_y);
         let (ox, oy) = self.scroll_physics.overscroll(id);
         let had_overscroll = ox.abs() > 1e-4 || oy.abs() > 1e-4;

@@ -55,7 +55,11 @@ pub use interaction::InteractionChange;
 pub use light::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};
 pub use overlay::scene::OverlayState;
 pub use overlay::resolved::{ResolvedOverlay, close_request_owner, topmost_modal_index};
-pub use scroll::{ScrollChainOutcome, ScrollOffsets, push_unique_node};
+pub use scroll::{
+    AxisAnchorTarget, ScrollChainOutcome, ScrollOffsets, axis_anchor_is_partial,
+    compute_axis_anchor_target, push_unique_node, store_find_maintain_anchor, store_is_rtl,
+    store_maintain_container_affected, store_resolve_maintain_list_parent,
+};
 pub use scroll::engine::{
     InstantScrollPhysics, ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult,
     ScrollGestureEnd, ScrollInputKind, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
@@ -538,7 +542,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.viewport,
             Some(&self.interaction),
         );
-        if !ran {
+        if !ran && self.scroll.last_top_spacers.is_empty() {
             self.scroll.captured_anchors.clear();
         }
         self.last_layout_ran = ran;

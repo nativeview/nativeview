@@ -91,8 +91,6 @@ impl WebBackend {
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
-        self.maintain_scroll_nodes.clear();
-        self.captured_maintain_anchors.clear();
         self.dropped_files.borrow_mut().clear();
         if let Some(ref mut delegator) = self.delegated_events {
             delegator.clear_pointer_state();
@@ -127,10 +125,11 @@ impl WebBackend {
 
         // 0. Snapshot pre-removal DOM focus anchor and immediately recover to any pre-existing
         //    surviving target BEFORE Step 1 calls `el.remove()`, preserving native `:focus-visible`.
-        //    Also capture pre-mutation scroll anchors for any `maintainVisibleContentPosition`
-        //    containers (0-cost O(1) skip when none are active).
+        //    Sync `maintainVisibleContentPosition` membership BEFORE capture so same-frame
+        //    enable + prepend works, skipping all DOM reads on composite/paint-only commits.
         let deferred_focus_recovery = self.pre_commit_focus_recovery(&doc, &mount_root, store);
-        self.capture_maintain_scroll_anchors(store);
+        self.sync_maintain_scroll_nodes(store, changes);
+        self.capture_maintain_scroll_anchors(store, changes);
 
         // 1. Prune removed/invalidated pointer capture & hover state, notify plugins BEFORE
         //    removing destroyed DOM elements so `remove_node` sees `live_element: Some(el)`.
@@ -155,7 +154,6 @@ impl WebBackend {
                 self.clear_scroll_seq(id);
             }
         }
-        self.sync_maintain_scroll_nodes(store, changes);
         for slot in [Overlay::slot(), Responsive::slot()] {
             if let Some(tc) = changes.table(slot) {
                 for &id in &tc.detached {
@@ -339,6 +337,10 @@ impl WebBackend {
             self.stylesheet.flush_to_dom(&doc);
         }
 
+        // 7b. Restore `maintainVisibleContentPosition` scroll anchors AFTER styles flush and
+        //     strictly BEFORE focus/autofocus recovery so focus-into-view scrolls are never undone.
+        let mut scroll_synced = self.restore_maintain_scroll_anchors(store);
+
         // 8. Imperative state needing connected styled elements (`showModal()`, popovers,
         //    deferred `autofocus` focus(), and `requested_scroll_seq` sync BEFORE gated overlay
         //    fallback positioning).
@@ -363,7 +365,6 @@ impl WebBackend {
             deferred_focus_recovery,
             autofocus_moved,
         );
-        let mut scroll_synced = self.restore_maintain_scroll_anchors(store);
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
         for id in pending_scroll {
             if store.is_live(id)

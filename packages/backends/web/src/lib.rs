@@ -271,7 +271,7 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_scroll_sync: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) maintain_scroll_nodes: Vec<NodeId>,
+    pub(crate) maintain_scroll_nodes: Vec<(NodeId, Option<NodeId>)>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) captured_maintain_anchors: Vec<wasm::scroll_dom::WebCapturedScrollAnchor>,
     #[cfg(target_arch = "wasm32")]

@@ -545,6 +545,14 @@ struct NvAppleAdapter {
   return it != _adapter.ids.end() ? it->second : 0u;
 }
 
+- (void)recordNativeScrollOffset:(CGPoint)offset forNodeId:(uint32_t)nodeId {
+  if (AppleView *h = _tree.find(nodeId)) {
+    h->has_applied_scroll = true;
+    h->last_applied_scroll_x = static_cast<float>(offset.x);
+    h->last_applied_scroll_y = static_cast<float>(offset.y);
+  }
+}
+
 - (BOOL)focusNodeId:(uint32_t)nodeId {
   AppleView *h = _tree.find(nodeId);
   if (h == nullptr || h->view == nil || h->native_plugin == nullptr) return NO;

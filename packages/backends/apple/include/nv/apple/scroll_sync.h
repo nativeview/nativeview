@@ -36,15 +36,18 @@ inline void flush_scroll_offsets(id<NvAppleComponentViewAdapter> views, const nv
     auto *h = tree->find(nid);
     if (h == nullptr || h->kind != NodeKind::Scroll) return;
     const NvScrollOffset off = active_scene->scroll_offset(nid);
-    if (off.x != 0.0f || off.y != 0.0f) next_scrolled.push_back(nid);
     const bool seek = h->scroll_seek_pending;
     h->scroll_seek_pending = false;
     const bool moved = !h->has_applied_scroll || std::abs(off.x - h->last_applied_scroll_x) > 0.5f ||
                        std::abs(off.y - h->last_applied_scroll_y) > 0.5f;
+    bool applied = true;
     if (seek || moved) {
-      h->has_applied_scroll = true; h->last_applied_scroll_x = off.x; h->last_applied_scroll_y = off.y;
-      [views nvUpdateScrollView:h->view contentOffset:CGPointMake(off.x, off.y) explicitSeek:(seek ? YES : NO)];
+      applied = [views nvUpdateScrollView:h->view contentOffset:CGPointMake(off.x, off.y) explicitSeek:(seek ? YES : NO)];
+      if (applied) {
+        h->has_applied_scroll = true; h->last_applied_scroll_x = off.x; h->last_applied_scroll_y = off.y;
+      }
     }
+    if (off.x != 0.0f || off.y != 0.0f || !applied) next_scrolled.push_back(nid);
   };
   for (const uint32_t nid : pending_seeks) sync_one(nid);
   pending_seeks.clear();
