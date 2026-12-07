@@ -1,0 +1,25 @@
+[package]
+name = "nativeview-icons-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-cost compile-time icon!() and icon_pack!() proc-macros for nativeview-icons"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+nativeview-icons = { workspace = true }
+
+[dev-dependencies]
+nativeview-icons = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-svg = { workspace = true, features = ["markup"] }
+nativeview-test-support = { workspace = true }
+
+[lints]
+workspace = true

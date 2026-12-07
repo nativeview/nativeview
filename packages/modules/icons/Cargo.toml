@@ -1,0 +1,34 @@
+[package]
+name = "nativeview-icons"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-cost Iconify-compatible vector icon definitions, binary NVIP icon packs, and runtime icon registry built on nv.svg"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "icons", "iconify", "svg", "vector"]
+categories = ["gui"]
+publish = false
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-svg = { workspace = true }
+
+[dev-dependencies]
+nativeview-svg = { workspace = true, features = ["markup"] }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

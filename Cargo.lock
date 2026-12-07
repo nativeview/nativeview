@@ -4049,6 +4049,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-icons"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-icons-macros"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-icons",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-test-support",
+]
+
+[[package]]
 name = "nativeview-image"
 version = "0.1.0-rc.1"
 dependencies = [

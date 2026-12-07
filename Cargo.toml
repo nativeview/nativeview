@@ -102,6 +102,8 @@ members = [
     "packages/modules/graph-layout",
     "packages/modules/haptics",
     "packages/modules/haptics/web",
+    "packages/modules/icons",
+    "packages/modules/icons/macros",
     "packages/modules/image",
     "packages/modules/image/skia",
     "packages/modules/image/web",
@@ -282,6 +284,8 @@ nativeview-gpu-canvas = { version = "0.1.0-rc.1", path = "packages/modules/gpu-c
 nativeview-graph-layout = { version = "0.1.0-rc.1", path = "packages/modules/graph-layout" }
 nativeview-haptics = { version = "0.1.0-rc.1", path = "packages/modules/haptics" }
 nativeview-haptics-web = { path = "packages/modules/haptics/web" }
+nativeview-icons = { path = "packages/modules/icons" }
+nativeview-icons-macros = { path = "packages/modules/icons/macros" }
 nativeview-image = { version = "0.1.0-rc.1", path = "packages/modules/image" }
 nativeview-image-skia = { path = "packages/modules/image/skia" }
 nativeview-image-web = { path = "packages/modules/image/web" }
