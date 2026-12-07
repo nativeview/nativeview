@@ -37,7 +37,7 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
   final DirectAdapterAsyncErrorHandler? onAsyncError;
 
   final Set<Future<void>> _pendingWrites = <Future<void>>{};
-  String? _cachedText;
+  RichClipboardPayload? _cachedRich;
   bool _cacheValid = false;
   bool _cleared = false;
   int _mutationEpoch = 0;
@@ -49,7 +49,13 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
   }
 
   void _setMirror(String? text, {bool cleared = false}) {
-    _cachedText = text;
+    _cachedRich = text == null ? null : RichClipboardPayload(plainText: text, html: null, rtf: null);
+    _cacheValid = true;
+    _cleared = cleared;
+  }
+
+  void _setRichMirror(RichClipboardPayload? payload, {bool cleared = false}) {
+    _cachedRich = payload;
     _cacheValid = true;
     _cleared = cleared;
   }
@@ -77,7 +83,7 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
     if (!_cacheValid) {
       throw DirectException(ModStatus.unsupported.code, 'Clipboard.getData is async; call read_text_async/primeCache');
     }
-    return _cachedText;
+    return _cachedRich?.plainText;
   }
 
   @override
@@ -96,14 +102,14 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
     if (!_cacheValid) {
       throw DirectException(ModStatus.unsupported.code, 'Clipboard.hasStrings is async; call read_text_async/primeCache');
     }
-    return _cachedText?.isNotEmpty ?? false;
+    return _cachedRich?.plainText?.isNotEmpty ?? false;
   }
 
   @override
   void clearSync() {
     _requireBinding();
     _mutationEpoch++;
-    _setMirror(null, cleared: true);
+    _setRichMirror(null, cleared: true);
     trackPendingAdapterOp(_pendingWrites, services.Clipboard.setData(const services.ClipboardData(text: '')), onAsyncError);
   }
 
@@ -112,7 +118,7 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
     _requireBinding();
     final epochAtStart = _mutationEpoch;
     final data = await _runPlatform(() => services.Clipboard.getData(services.Clipboard.kTextPlain));
-    if (_mutationEpoch != epochAtStart) return _cachedText;
+    if (_mutationEpoch != epochAtStart) return _cachedRich?.plainText;
     final raw = data?.text;
     final normalized = (raw == null || (_cleared && raw.isEmpty)) ? null : raw;
     _setMirror(normalized, cleared: _cleared && (normalized == null || normalized.isEmpty));
@@ -126,5 +132,70 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
     final epochAtStart = ++_mutationEpoch;
     await _runPlatform(() => services.Clipboard.setData(services.ClipboardData(text: text)));
     if (_mutationEpoch == epochAtStart) _setMirror(text);
+  }
+
+  @override
+  RichClipboardPayload? readRichSync() {
+    _requireBinding();
+    if (!_cacheValid) {
+      throw DirectException(ModStatus.unsupported.code, 'Clipboard.getData is async; call read_rich_async/primeCache');
+    }
+    return _cachedRich;
+  }
+
+  @override
+  void writeRichSync(RichClipboardPayload payload) {
+    validateRichClipboardPayload(payload);
+    _requireBinding();
+    _mutationEpoch++;
+    _setRichMirror(payload);
+    final plain = payload.plainText ?? payload.html ?? payload.rtf ?? '';
+    trackPendingAdapterOp(_pendingWrites, services.Clipboard.setData(services.ClipboardData(text: plain)), onAsyncError);
+  }
+
+  @override
+  bool hasFormatSync(ClipboardFormat format) {
+    if (format == ClipboardFormat.plainText) return hasTextSync();
+    _requireBinding();
+    if (!_cacheValid) {
+      throw DirectException(ModStatus.unsupported.code, 'Clipboard.hasStrings is async; call read_rich_async/primeCache');
+    }
+    final p = _cachedRich;
+    if (p == null) return false;
+    return switch (format) {
+      ClipboardFormat.plainText => p.plainText != null && p.plainText!.isNotEmpty,
+      ClipboardFormat.html => p.html != null && p.html!.isNotEmpty,
+      ClipboardFormat.rtf => p.rtf != null && p.rtf!.isNotEmpty,
+    };
+  }
+
+  @override
+  Future<RichClipboardPayload?> readRichAsync() async {
+    _requireBinding();
+    final epochAtStart = _mutationEpoch;
+    final data = await _runPlatform(() => services.Clipboard.getData(services.Clipboard.kTextPlain));
+    if (_mutationEpoch != epochAtStart) return _cachedRich;
+    final raw = data?.text;
+    final normalized = (raw == null || (_cleared && raw.isEmpty)) ? null : raw;
+    if (normalized == null) {
+      _setRichMirror(null, cleared: _cleared);
+      return null;
+    }
+    final existing = _cachedRich;
+    final merged = (existing != null && existing.plainText == normalized)
+        ? existing
+        : RichClipboardPayload(plainText: normalized, html: null, rtf: null);
+    _setRichMirror(merged, cleared: false);
+    return merged;
+  }
+
+  @override
+  Future<void> writeRichAsync(RichClipboardPayload payload) async {
+    validateRichClipboardPayload(payload);
+    _requireBinding();
+    final epochAtStart = ++_mutationEpoch;
+    final plain = payload.plainText ?? payload.html ?? payload.rtf ?? '';
+    await _runPlatform(() => services.Clipboard.setData(services.ClipboardData(text: plain)));
+    if (_mutationEpoch == epochAtStart) _setRichMirror(payload);
   }
 }

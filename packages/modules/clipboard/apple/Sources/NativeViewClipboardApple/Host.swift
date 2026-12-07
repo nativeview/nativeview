@@ -148,6 +148,102 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
         }
     }
 
+    private func readFormat(_ format: ClipboardFormat) throws -> String? {
+        let box = AppleReadBox()
+        let ctx = Unmanaged.passUnretained(box).toOpaque()
+        let rc = withPasteboardName { ptr, len in
+            nv_clip_apple_read_format(ptr, len, format.rawValue, appleClipboardReadCallback, ctx)
+        }
+        if rc == NV_CLIP_APPLE_OK_NONE {
+            return nil
+        }
+        if rc != NV_CLIP_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+        return box.text
+    }
+
+    public func readRich(surface: NvSurfaceToken) throws -> RichClipboardPayload? {
+        _ = surface
+        let plain = try readFormat(.plainText)
+        let html = try readFormat(.html)
+        let rtf = try readFormat(.rtf)
+        if plain == nil && html == nil && rtf == nil {
+            return nil
+        }
+        return RichClipboardPayload(plainText: plain, html: html, rtf: rtf)
+    }
+
+    public func writeRich(surface: NvSurfaceToken, payload: RichClipboardPayload) throws {
+        _ = surface
+        let plainBytes = payload.plainText.map { Array($0.utf8) }
+        let htmlBytes = payload.html.map { Array($0.utf8) }
+        let rtfBytes = payload.rtf.map { Array($0.utf8) }
+        let rc: Int32 = withPasteboardName { namePtr, nameLen in
+            func withOptBytes<R>(_ bytes: [UInt8]?, _ body: (UnsafePointer<UInt8>?, Int, UInt8) -> R) -> R {
+                guard let bytes else { return body(nil, 0, 0) }
+                if bytes.isEmpty { return body(nil, 0, 1) }
+                return bytes.withUnsafeBufferPointer { buf in
+                    body(buf.baseAddress, buf.count, 1)
+                }
+            }
+            return withOptBytes(plainBytes) { pp, pl, hp in
+                withOptBytes(htmlBytes) { hpPtr, hl, hh in
+                    withOptBytes(rtfBytes) { rp, rl, hr in
+                        nv_clip_apple_write_rich(namePtr, nameLen, pp, pl, hp, hpPtr, hl, hh, rp, rl, hr)
+                    }
+                }
+            }
+        }
+        if rc != NV_CLIP_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+    }
+
+    public func hasFormat(surface: NvSurfaceToken, format: ClipboardFormat) throws -> Bool {
+        _ = surface
+        var has: UInt8 = 0
+        let rc = withPasteboardName { namePtr, nameLen in
+            nv_clip_apple_has_format(namePtr, nameLen, format.rawValue, &has)
+        }
+        if rc != NV_CLIP_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+        return has != 0
+    }
+
+    public func readRichAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<RichClipboardPayload?, DirectError>) -> Void
+    ) {
+        if consumeCancelled(requestId) { return }
+        do {
+            completion(.success(try readRich(surface: surface)))
+        } catch let err as DirectError {
+            completion(.failure(err))
+        } catch {
+            completion(.failure(.status(ModStatus.internalError.rawValue)))
+        }
+    }
+
+    public func writeRichAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        payload: RichClipboardPayload,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        if consumeCancelled(requestId) { return }
+        do {
+            try writeRich(surface: surface, payload: payload)
+            completion(.success(()))
+        } catch let err as DirectError {
+            completion(.failure(err))
+        } catch {
+            completion(.failure(.status(ModStatus.internalError.rawValue)))
+        }
+    }
+
     public func cancel(surface: NvSurfaceToken, requestId: UInt64) {
         _ = surface
         cancelLock.lock()

@@ -13,7 +13,7 @@
 use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
 
-use crate::spec::ClipboardContract;
+use crate::spec::{ClipboardContract, ClipboardFormat, RichClipboardPayload};
 
 /// Clipboard's spec contract (`contract = "crate::ClipboardRules"`): every write is validated once,
 /// in Rust, for every platform leaf and every in-process caller.
@@ -38,6 +38,30 @@ impl ClipboardContract for ClipboardRules {
             }
         }
     }
+
+    #[inline]
+    fn write_rich(
+        payload: RichClipboardPayload,
+        mut next: impl FnMut(RichClipboardPayload) -> Result<(), NvModStatus>,
+    ) -> Result<(), NvModStatus> {
+        validate_rich_payload(&payload)?;
+        next(payload)
+    }
+
+    #[inline]
+    fn write_rich_async(
+        payload: RichClipboardPayload,
+        on_done: Done,
+        next: impl FnOnce(RichClipboardPayload, Done) -> Option<u64>,
+    ) -> Option<u64> {
+        match validate_rich_payload(&payload) {
+            Ok(()) => next(payload, on_done),
+            Err(e) => {
+                on_done(Err(e.into()));
+                None
+            }
+        }
+    }
 }
 
 /// Validates plain-text clipboard input before writing to an OS or shadow clipboard.
@@ -53,12 +77,48 @@ pub fn validate_clipboard_text(text: &str) -> Result<&str, ServiceError> {
     Ok(text)
 }
 
+/// Validates a multi-format [`RichClipboardPayload`] before writing to an OS or shadow clipboard.
+///
+/// Requires at least one representation (`plain_text`, `html`, or `rtf`) to be `Some`, and rejects
+/// embedded NUL bytes in every supplied representation.
+#[inline]
+pub fn validate_rich_payload(payload: &RichClipboardPayload) -> Result<(), ServiceError> {
+    if payload.plain_text.is_none() && payload.html.is_none() && payload.rtf.is_none() {
+        return Err(ServiceError::InvalidArg(
+            "rich clipboard payload must contain at least one representation".to_owned(),
+        ));
+    }
+    if let Some(plain) = payload.plain_text.as_deref() {
+        validate_clipboard_text(plain)?;
+    }
+    if let Some(html) = payload.html.as_deref() {
+        validate_clipboard_text(html)?;
+    }
+    if let Some(rtf) = payload.rtf.as_deref() {
+        validate_clipboard_text(rtf)?;
+    }
+    Ok(())
+}
+
 /// Evaluates whether an optional clipboard string represents non-empty text.
 #[inline]
 pub const fn has_non_empty_text(text: Option<&str>) -> bool {
     match text {
         Some(s) => !s.is_empty(),
         None => false,
+    }
+}
+
+/// Evaluates whether a [`RichClipboardPayload`] currently provides the requested [`ClipboardFormat`].
+#[inline]
+pub fn payload_has_format(payload: Option<&RichClipboardPayload>, format: ClipboardFormat) -> bool {
+    let Some(p) = payload else {
+        return false;
+    };
+    match format {
+        ClipboardFormat::PlainText => has_non_empty_text(p.plain_text.as_deref()),
+        ClipboardFormat::Html => p.html.as_deref().is_some_and(|s| !s.is_empty()),
+        ClipboardFormat::Rtf => p.rtf.as_deref().is_some_and(|s| !s.is_empty()),
     }
 }
 

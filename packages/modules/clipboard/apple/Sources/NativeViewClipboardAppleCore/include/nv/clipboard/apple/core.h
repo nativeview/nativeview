@@ -20,6 +20,11 @@ extern "C" {
 #define NV_CLIP_APPLE_INTERNAL_ERROR -8
 #define NV_CLIP_APPLE_CODEC -11
 
+/* Format tags match `ClipboardFormat` in `src/spec.rs`. */
+#define NV_CLIP_APPLE_FMT_PLAIN_TEXT 1u
+#define NV_CLIP_APPLE_FMT_HTML 2u
+#define NV_CLIP_APPLE_FMT_RTF 3u
+
 /* Cargo builds rename symbols so static Rust + Swift/ObjC host linkage can never collide. */
 #ifdef NV_CLIP_APPLE_RUST_BUILD
 #define nv_clip_apple_read_text nv_clip_apple_rs_read_text
@@ -27,6 +32,9 @@ extern "C" {
 #define nv_clip_apple_has_text nv_clip_apple_rs_has_text
 #define nv_clip_apple_clear nv_clip_apple_rs_clear
 #define nv_clip_apple_release_named nv_clip_apple_rs_release_named
+#define nv_clip_apple_read_format nv_clip_apple_rs_read_format
+#define nv_clip_apple_write_rich nv_clip_apple_rs_write_rich
+#define nv_clip_apple_has_format nv_clip_apple_rs_has_format
 #endif
 
 /* Invoked synchronously while UTF-8 bytes remain valid (`ptr` is non-NULL; `len` may be 0). */
@@ -55,6 +63,38 @@ int32_t nv_clip_apple_write_text(
 int32_t nv_clip_apple_has_text(
     const uint8_t* pb_name,
     size_t pb_name_len,
+    uint8_t* out_has);
+
+/* Reads a specific representation (`NV_CLIP_APPLE_FMT_PLAIN_TEXT`, `HTML`, or `RTF`) from the
+ * pasteboard. Returns `NV_CLIP_APPLE_OK_NONE` when that representation is absent. */
+int32_t nv_clip_apple_read_format(
+    const uint8_t* pb_name,
+    size_t pb_name_len,
+    uint8_t format,
+    nv_clip_apple_bytes_cb on_bytes,
+    void* ctx);
+
+/* Writes multiple representations simultaneously (`public.utf8-plain-text`, `public.html`,
+ * `public.rtf`) into a single pasteboard item so rich editors receive HTML/RTF and plain editors
+ * receive plain text. Rejects empty payloads (all `has_* == 0`) or embedded NULs. */
+int32_t nv_clip_apple_write_rich(
+    const uint8_t* pb_name,
+    size_t pb_name_len,
+    const uint8_t* plain,
+    size_t plain_len,
+    uint8_t has_plain,
+    const uint8_t* html,
+    size_t html_len,
+    uint8_t has_html,
+    const uint8_t* rtf,
+    size_t rtf_len,
+    uint8_t has_rtf);
+
+/* Reports whether the pasteboard currently holds the requested format (`*out_has = 0` or `1`). */
+int32_t nv_clip_apple_has_format(
+    const uint8_t* pb_name,
+    size_t pb_name_len,
+    uint8_t format,
     uint8_t* out_has);
 
 /* Clears the general or named pasteboard (`clearContents` on macOS, `items = @[]` on iOS). */

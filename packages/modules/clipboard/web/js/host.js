@@ -10,15 +10,21 @@
  * capture listeners keep it current.
  */
 
+/** @typedef {import('../ts/clipboard_hybrid.generated.js').ClipboardFormat} ClipboardFormat */
 /** @typedef {import('../ts/clipboard_hybrid.generated.js').HybridClipboardHost} HybridClipboardHost */
+/** @typedef {import('../ts/clipboard_hybrid.generated.js').RichClipboardPayload} RichClipboardPayload */
 /** @typedef {import('@nativeview/host').HybridHostRuntime} HybridHostRuntime */
+
+const FMT_PLAIN_TEXT = 1;
+const FMT_HTML = 2;
+const FMT_RTF = 3;
 
 /** @implements {HybridClipboardHost} */
 class WebClipboardHost {
   /** @param {HybridHostRuntime} rt */
   constructor(rt) {
     this.rt = rt;
-    /** @type {string | null} */
+    /** @type {RichClipboardPayload | null} */
     this.shadow = null;
     /** @param {Event} e */
     this.copyListener = (e) => this.onCopyOrCut(/** @type {ClipboardEvent} */ (e));
@@ -39,25 +45,38 @@ class WebClipboardHost {
     }
   }
 
+  /** @param {DataTransfer | null} dt */
+  captureDataTransfer(dt) {
+    if (!dt) return false;
+    const plain = dt.getData('text/plain');
+    const html = dt.getData('text/html');
+    const rtf = dt.getData('text/rtf');
+    if (plain || html || rtf) {
+      this.shadow = {
+        plainText: plain || null,
+        html: html || null,
+        rtf: rtf || null,
+      };
+      return true;
+    }
+    return false;
+  }
+
   /** @param {ClipboardEvent} e */
   onCopyOrCut(e) {
     try {
-      const data = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-      if (data) {
-        this.shadow = data;
-        return;
-      }
+      if (this.captureDataTransfer(e.clipboardData)) return;
       const el = typeof document !== 'undefined' ? document.activeElement : null;
       if (el !== null && 'value' in el && typeof el.value === 'string' && 'selectionStart' in el && 'selectionEnd' in el) {
         const start = Number(el.selectionStart ?? 0);
         const end = Number(el.selectionEnd ?? 0);
         if (end > start) {
-          this.shadow = el.value.slice(start, end);
+          this.shadow = { plainText: el.value.slice(start, end), html: null, rtf: null };
           return;
         }
       }
       const sel = typeof window.getSelection === 'function' ? String(window.getSelection() ?? '') : '';
-      if (sel) this.shadow = sel;
+      if (sel) this.shadow = { plainText: sel, html: null, rtf: null };
     } catch {
       // A listener must never throw into the page's copy / cut dispatch.
     }
@@ -66,8 +85,7 @@ class WebClipboardHost {
   /** @param {ClipboardEvent} e */
   onPaste(e) {
     try {
-      const data = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-      if (data) this.shadow = data;
+      this.captureDataTransfer(e.clipboardData);
     } catch {
       // A listener must never throw into the page's paste dispatch.
     }
@@ -79,17 +97,17 @@ class WebClipboardHost {
   }
 
   readText() {
-    return this.shadow;
+    return this.shadow ? this.shadow.plainText : null;
   }
 
   /** @param {string} text */
   writeText(text) {
-    this.shadow = text;
+    this.shadow = { plainText: text, html: null, rtf: null };
     this.api()?.writeText(text).catch(() => {});
   }
 
   hasText() {
-    return this.shadow !== null && this.shadow.length > 0;
+    return this.shadow !== null && this.shadow.plainText !== null && this.shadow.plainText.length > 0;
   }
 
   clear() {
@@ -100,15 +118,19 @@ class WebClipboardHost {
   /** @param {number} _requestId */
   async readTextAsync(_requestId) {
     const api = this.api();
-    if (api === null || typeof api.readText !== 'function') return this.shadow;
+    if (api === null || typeof api.readText !== 'function') return this.readText();
     try {
       const text = String((await api.readText()) ?? '');
-      this.shadow = text;
+      this.shadow = {
+        plainText: text,
+        html: this.shadow ? this.shadow.html : null,
+        rtf: this.shadow ? this.shadow.rtf : null,
+      };
       return text;
     } catch (err) {
       const e = this.rt.fromDomError(err, this.rt.Unsupported);
-      if (e.code === this.rt.PermissionDenied || this.shadow === null) throw e;
-      return this.shadow;
+      if (e.code === this.rt.PermissionDenied || this.readText() === null) throw e;
+      return this.readText();
     }
   }
 
@@ -119,12 +141,133 @@ class WebClipboardHost {
   async writeTextAsync(text, _requestId) {
     const api = this.api();
     if (api === null || typeof api.writeText !== 'function') {
-      this.shadow = text;
+      this.shadow = { plainText: text, html: null, rtf: null };
       return;
     }
     try {
       await api.writeText(text);
-      this.shadow = text;
+      this.shadow = { plainText: text, html: null, rtf: null };
+    } catch (err) {
+      throw this.rt.fromDomError(err, this.rt.IoError);
+    }
+  }
+
+  readRich() {
+    return this.shadow ? { ...this.shadow } : null;
+  }
+
+  /** @param {RichClipboardPayload} payload */
+  writeRich(payload) {
+    this.shadow = {
+      plainText: payload.plainText ?? null,
+      html: payload.html ?? null,
+      rtf: payload.rtf ?? null,
+    };
+    void this.writeRichToApi(this.shadow).catch(() => {});
+  }
+
+  /** @param {ClipboardFormat} format */
+  hasFormat(format) {
+    if (this.shadow === null) return false;
+    if (format === FMT_PLAIN_TEXT) {
+      return this.shadow.plainText !== null && this.shadow.plainText.length > 0;
+    }
+    if (format === FMT_HTML) {
+      return this.shadow.html !== null && this.shadow.html.length > 0;
+    }
+    if (format === FMT_RTF) {
+      return this.shadow.rtf !== null && this.shadow.rtf.length > 0;
+    }
+    return false;
+  }
+
+  /** @param {RichClipboardPayload} payload */
+  async writeRichToApi(payload) {
+    const api = this.api();
+    if (api === null) return;
+    const canRich = typeof api.write === 'function' && typeof ClipboardItem === 'function' && typeof Blob === 'function';
+    if (canRich) {
+      /** @type {Record<string, Blob>} */
+      const items = {};
+      if (payload.plainText !== null) {
+        items['text/plain'] = new Blob([payload.plainText], { type: 'text/plain' });
+      }
+      if (payload.html !== null) {
+        items['text/html'] = new Blob([payload.html], { type: 'text/html' });
+      }
+      if (Object.keys(items).length > 0) {
+        try {
+          await api.write([new ClipboardItem(items)]);
+          return;
+        } catch (err) {
+          if (payload.plainText === null || typeof api.writeText !== 'function') throw err;
+        }
+      }
+    }
+    if (payload.plainText !== null && typeof api.writeText === 'function') {
+      await api.writeText(payload.plainText);
+    }
+  }
+
+  /** @param {number} _requestId */
+  async readRichAsync(_requestId) {
+    const api = this.api();
+    if (api !== null && typeof api.read === 'function') {
+      try {
+        const items = await api.read();
+        const item = items[0];
+        if (!item) return this.readRich();
+        /** @type {string | null} */
+        let plainText = null;
+        /** @type {string | null} */
+        let html = null;
+        /** @type {string | null} */
+        let rtf = null;
+        if (item.types.includes('text/plain')) {
+          plainText = await (await item.getType('text/plain')).text();
+        }
+        if (item.types.includes('text/html')) {
+          html = await (await item.getType('text/html')).text();
+        }
+        if (item.types.includes('text/rtf')) {
+          rtf = await (await item.getType('text/rtf')).text();
+        }
+        if (plainText === null && html === null && rtf === null) return null;
+        this.shadow = { plainText, html, rtf };
+        return { ...this.shadow };
+      } catch (err) {
+        const e = this.rt.fromDomError(err, this.rt.Unsupported);
+        if (e.code === this.rt.PermissionDenied) throw e;
+        if (this.shadow !== null) return { ...this.shadow };
+      }
+    }
+    const text = await this.readTextAsync(_requestId);
+    if (text === null) return null;
+    return {
+      plainText: text,
+      html: this.shadow ? this.shadow.html : null,
+      rtf: this.shadow ? this.shadow.rtf : null,
+    };
+  }
+
+  /**
+   * @param {RichClipboardPayload} payload
+   * @param {number} _requestId
+   */
+  async writeRichAsync(payload, _requestId) {
+    const normalized = {
+      plainText: payload.plainText ?? null,
+      html: payload.html ?? null,
+      rtf: payload.rtf ?? null,
+    };
+    const api = this.api();
+    if (api === null) {
+      this.shadow = normalized;
+      return;
+    }
+    try {
+      await this.writeRichToApi(normalized);
+      this.shadow = normalized;
     } catch (err) {
       throw this.rt.fromDomError(err, this.rt.IoError);
     }

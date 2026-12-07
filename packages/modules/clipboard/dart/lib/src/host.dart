@@ -27,6 +27,21 @@ abstract interface class ClipboardPlatformAdapter {
 
   /// Asynchronously writes UTF-8 clipboard text, surfacing real platform/permission errors.
   Future<void> writeTextAsync(String text);
+
+  /// Synchronously reads available rich representations (`null` when empty).
+  RichClipboardPayload? readRichSync();
+
+  /// Synchronously writes multiple rich representations simultaneously.
+  void writeRichSync(RichClipboardPayload payload);
+
+  /// Synchronously reports whether the clipboard currently holds `format`.
+  bool hasFormatSync(ClipboardFormat format);
+
+  /// Asynchronously reads available rich representations (`null` when empty).
+  Future<RichClipboardPayload?> readRichAsync();
+
+  /// Asynchronously writes multiple rich representations simultaneously.
+  Future<void> writeRichAsync(RichClipboardPayload payload);
 }
 
 /// Validates clipboard UTF-8 text per the shared NV clipboard contract (rejects embedded NULs).
@@ -37,6 +52,19 @@ void validateClipboardText(String text) {
       'clipboard text must not contain NUL bytes',
     );
   }
+}
+
+/// Validates a [RichClipboardPayload] per the shared NV clipboard contract.
+void validateRichClipboardPayload(RichClipboardPayload payload) {
+  if (payload.plainText == null && payload.html == null && payload.rtf == null) {
+    throw DirectException(
+      ModStatus.invalidArg.code,
+      'rich clipboard payload must contain at least one representation',
+    );
+  }
+  if (payload.plainText case final p?) validateClipboardText(p);
+  if (payload.html case final h?) validateClipboardText(h);
+  if (payload.rtf case final r?) validateClipboardText(r);
 }
 
 /// Honest default adapter when no OS/Flutter clipboard backend is bound.
@@ -69,6 +97,25 @@ final class UnsupportedClipboardAdapter implements ClipboardPlatformAdapter {
   Future<void> writeTextAsync(String text) => Future<void>.error(
         DirectException(ModStatus.unsupported.code, 'no OS clipboard adapter bound'),
       );
+
+  @override
+  RichClipboardPayload? readRichSync() => _unsupported();
+
+  @override
+  void writeRichSync(RichClipboardPayload payload) => _unsupported();
+
+  @override
+  bool hasFormatSync(ClipboardFormat format) => _unsupported();
+
+  @override
+  Future<RichClipboardPayload?> readRichAsync() => Future<RichClipboardPayload?>.error(
+        DirectException(ModStatus.unsupported.code, 'no OS clipboard adapter bound'),
+      );
+
+  @override
+  Future<void> writeRichAsync(RichClipboardPayload payload) => Future<void>.error(
+        DirectException(ModStatus.unsupported.code, 'no OS clipboard adapter bound'),
+      );
 }
 
 /// Opt-in in-memory clipboard adapter for deterministic headless VM tests (never a default fallback).
@@ -77,9 +124,11 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
     String? initialText,
     this.asyncReadHook,
     this.asyncWriteHook,
-  }) : _text = initialText;
+  }) : _payload = initialText == null
+            ? null
+            : RichClipboardPayload(plainText: initialText, html: null, rtf: null);
 
-  String? _text;
+  RichClipboardPayload? _payload;
 
   /// Optional test hook overriding [readTextAsync] (e.g. to inject latency for cancellation tests).
   Future<String?> Function(String? currentText)? asyncReadHook;
@@ -88,32 +137,29 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
   Future<void> Function(String text)? asyncWriteHook;
 
   @override
-  String? readTextSync() => _text;
+  String? readTextSync() => _payload?.plainText;
 
   @override
   void writeTextSync(String text) {
     validateClipboardText(text);
-    _text = text;
+    _payload = RichClipboardPayload(plainText: text, html: null, rtf: null);
   }
 
   @override
-  bool hasTextSync() {
-    final value = _text;
-    return value != null && value.isNotEmpty;
-  }
+  bool hasTextSync() => hasFormatSync(ClipboardFormat.plainText);
 
   @override
   void clearSync() {
-    _text = null;
+    _payload = null;
   }
 
   @override
   Future<String?> readTextAsync() {
     final hook = asyncReadHook;
     if (hook != null) {
-      return hook(_text);
+      return hook(_payload?.plainText);
     }
-    return Future<String?>.value(_text);
+    return Future<String?>.value(_payload?.plainText);
   }
 
   @override
@@ -123,7 +169,37 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
     if (hook != null) {
       return hook(text);
     }
-    _text = text;
+    _payload = RichClipboardPayload(plainText: text, html: null, rtf: null);
+    return Future<void>.value();
+  }
+
+  @override
+  RichClipboardPayload? readRichSync() => _payload;
+
+  @override
+  void writeRichSync(RichClipboardPayload payload) {
+    validateRichClipboardPayload(payload);
+    _payload = payload;
+  }
+
+  @override
+  bool hasFormatSync(ClipboardFormat format) {
+    final p = _payload;
+    if (p == null) return false;
+    return switch (format) {
+      ClipboardFormat.plainText => p.plainText != null && p.plainText!.isNotEmpty,
+      ClipboardFormat.html => p.html != null && p.html!.isNotEmpty,
+      ClipboardFormat.rtf => p.rtf != null && p.rtf!.isNotEmpty,
+    };
+  }
+
+  @override
+  Future<RichClipboardPayload?> readRichAsync() => Future<RichClipboardPayload?>.value(_payload);
+
+  @override
+  Future<void> writeRichAsync(RichClipboardPayload payload) {
+    validateRichClipboardPayload(payload);
+    _payload = payload;
     return Future<void>.value();
   }
 }
@@ -224,6 +300,33 @@ final class DartClipboardHost extends HybridClipboardHost {
       _runCancellable<void>(requestId, () {
         validateClipboardText(text);
         return _adapter.writeTextAsync(text);
+      });
+
+  @override
+  RichClipboardPayload? readRich(NvSurfaceToken surface) => _adapter.readRichSync();
+
+  @override
+  void writeRich(NvSurfaceToken surface, RichClipboardPayload payload) {
+    validateRichClipboardPayload(payload);
+    _adapter.writeRichSync(payload);
+  }
+
+  @override
+  bool hasFormat(NvSurfaceToken surface, ClipboardFormat format) => _adapter.hasFormatSync(format);
+
+  @override
+  Future<RichClipboardPayload?> readRichAsync(NvSurfaceToken surface, {int requestId = 0}) =>
+      _runCancellable<RichClipboardPayload?>(requestId, _adapter.readRichAsync);
+
+  @override
+  Future<void> writeRichAsync(
+    NvSurfaceToken surface,
+    RichClipboardPayload payload, {
+    int requestId = 0,
+  }) =>
+      _runCancellable<void>(requestId, () {
+        validateRichClipboardPayload(payload);
+        return _adapter.writeRichAsync(payload);
       });
 
   @override

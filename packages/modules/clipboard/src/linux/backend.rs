@@ -10,6 +10,7 @@ use nativeview_host_services::ServiceError;
 use super::wayland::WaylandClipboard;
 use super::x11::X11Clipboard;
 use crate::native::NativeDisplayHandle;
+use crate::spec::{ClipboardFormat, RichClipboardPayload};
 
 pub(crate) type ReplySlot<T> = Arc<(Mutex<Option<T>>, Condvar)>;
 
@@ -184,6 +185,30 @@ impl LinuxClipboard {
         self.with_backend(|b| match b {
             LinuxBackend::Wayland(wl) => wl.clear(),
             LinuxBackend::X11(x11) => x11.clear(),
+            LinuxBackend::Unbound | LinuxBackend::Unavailable => Err(ServiceError::Unsupported),
+        })
+    }
+
+    pub(crate) fn read_rich(&self) -> Result<Option<RichClipboardPayload>, ServiceError> {
+        self.with_backend(|b| match b {
+            LinuxBackend::Wayland(wl) => wl.read_rich(),
+            LinuxBackend::X11(x11) => x11.read_rich(),
+            LinuxBackend::Unbound | LinuxBackend::Unavailable => Err(ServiceError::Unsupported),
+        })
+    }
+
+    pub(crate) fn write_rich(&self, payload: RichClipboardPayload) -> Result<(), ServiceError> {
+        self.with_backend(|b| match b {
+            LinuxBackend::Wayland(wl) => wl.write_rich(payload),
+            LinuxBackend::X11(x11) => x11.write_rich(payload),
+            LinuxBackend::Unbound | LinuxBackend::Unavailable => Err(ServiceError::Unsupported),
+        })
+    }
+
+    pub(crate) fn has_format(&self, format: ClipboardFormat) -> Result<bool, ServiceError> {
+        self.with_backend(|b| match b {
+            LinuxBackend::Wayland(wl) => wl.has_format(format),
+            LinuxBackend::X11(x11) => x11.has_format(format),
             LinuxBackend::Unbound | LinuxBackend::Unavailable => Err(ServiceError::Unsupported),
         })
     }

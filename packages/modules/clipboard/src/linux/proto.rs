@@ -4,6 +4,8 @@
 
 use nativeview_host_services::ServiceError;
 
+use crate::spec::{ClipboardFormat, RichClipboardPayload};
+
 /// Maximum clipboard payload accepted from a remote Wayland/X11 peer (64 MiB).
 pub const MAX_REMOTE_CLIPBOARD_BYTES: usize = 64 * 1024 * 1024;
 
@@ -14,21 +16,80 @@ pub const PREFERRED_TEXT_MIMES: &[&str] = &[
     "text/plain",
 ];
 
-/// Selects the highest-priority supported plain-text MIME type advertised by a remote peer.
+/// Preferred HTML MIME types in priority order (shared by Wayland and X11).
+pub const PREFERRED_HTML_MIMES: &[&str] = &["text/html;charset=utf-8", "text/html"];
+
+/// Preferred RTF MIME types in priority order (shared by Wayland and X11).
+pub const PREFERRED_RTF_MIMES: &[&str] = &["text/rtf", "application/rtf"];
+
+/// Returns the preferred MIME list for a [`ClipboardFormat`].
 #[must_use]
-pub fn select_preferred_text_mime(offered: &[String]) -> Option<&'static str> {
-    PREFERRED_TEXT_MIMES
+pub const fn preferred_mimes_for_format(format: ClipboardFormat) -> &'static [&'static str] {
+    match format {
+        ClipboardFormat::PlainText => PREFERRED_TEXT_MIMES,
+        ClipboardFormat::Html => PREFERRED_HTML_MIMES,
+        ClipboardFormat::Rtf => PREFERRED_RTF_MIMES,
+    }
+}
+
+/// Selects the highest-priority supported MIME type for `format` advertised by a remote peer.
+#[must_use]
+pub fn select_preferred_mime(offered: &[String], format: ClipboardFormat) -> Option<&'static str> {
+    preferred_mimes_for_format(format)
         .iter()
         .copied()
         .find(|&preferred| offered.iter().any(|m| m.eq_ignore_ascii_case(preferred)))
 }
 
+/// Selects the highest-priority supported plain-text MIME type advertised by a remote peer.
+#[must_use]
+pub fn select_preferred_text_mime(offered: &[String]) -> Option<&'static str> {
+    select_preferred_mime(offered, ClipboardFormat::PlainText)
+}
+
+/// Maps a MIME type string to the corresponding [`ClipboardFormat`], if supported.
+#[must_use]
+pub fn format_for_mime(mime: &str) -> Option<ClipboardFormat> {
+    if PREFERRED_TEXT_MIMES.iter().any(|&m| m.eq_ignore_ascii_case(mime)) {
+        Some(ClipboardFormat::PlainText)
+    } else if PREFERRED_HTML_MIMES.iter().any(|&m| m.eq_ignore_ascii_case(mime)) {
+        Some(ClipboardFormat::Html)
+    } else if PREFERRED_RTF_MIMES.iter().any(|&m| m.eq_ignore_ascii_case(mime)) {
+        Some(ClipboardFormat::Rtf)
+    } else {
+        None
+    }
+}
+
 /// Returns `true` if `mime` is one of the plain-text MIME types offered by NV.
 #[must_use]
 pub fn is_supported_text_mime(mime: &str) -> bool {
-    PREFERRED_TEXT_MIMES
-        .iter()
-        .any(|&m| m.eq_ignore_ascii_case(mime))
+    format_for_mime(mime) == Some(ClipboardFormat::PlainText)
+}
+
+/// Returns the MIME types to advertise for a populated [`RichClipboardPayload`].
+pub fn offered_mimes_for_payload(payload: &RichClipboardPayload) -> Vec<&'static str> {
+    let mut out = Vec::with_capacity(7);
+    if payload.plain_text.is_some() {
+        out.extend_from_slice(PREFERRED_TEXT_MIMES);
+    }
+    if payload.html.is_some() {
+        out.extend_from_slice(PREFERRED_HTML_MIMES);
+    }
+    if payload.rtf.is_some() {
+        out.extend_from_slice(PREFERRED_RTF_MIMES);
+    }
+    out
+}
+
+/// Returns the UTF-8 payload string matching a requested MIME type, if present in `payload`.
+#[must_use]
+pub fn payload_for_mime<'a>(payload: &'a RichClipboardPayload, mime: &str) -> Option<&'a str> {
+    match format_for_mime(mime)? {
+        ClipboardFormat::PlainText => payload.plain_text.as_deref(),
+        ClipboardFormat::Html => payload.html.as_deref(),
+        ClipboardFormat::Rtf => payload.rtf.as_deref(),
+    }
 }
 
 /// Decodes raw bytes received from a Wayland/X11 clipboard peer into a UTF-8 `String`.
@@ -177,6 +238,31 @@ mod tests {
         assert_eq!(select_preferred_text_mime(&["image/png".to_owned()]), None);
         assert!(is_supported_text_mime("TEXT/PLAIN;CHARSET=UTF-8"));
         assert!(!is_supported_text_mime("image/png"));
+    }
+
+    #[test]
+    fn rich_mime_negotiation_handles_html_and_rtf_and_payload_dispatch() {
+        let offered = vec![
+            "text/plain".to_owned(),
+            "text/html".to_owned(),
+            "application/rtf".to_owned(),
+        ];
+        assert_eq!(select_preferred_mime(&offered, ClipboardFormat::Html), Some("text/html"));
+        assert_eq!(select_preferred_mime(&offered, ClipboardFormat::Rtf), Some("application/rtf"));
+        assert_eq!(format_for_mime("TEXT/HTML;CHARSET=UTF-8"), Some(ClipboardFormat::Html));
+        assert_eq!(format_for_mime("text/rtf"), Some(ClipboardFormat::Rtf));
+
+        let payload = RichClipboardPayload {
+            plain_text: Some("hi".to_owned()),
+            html: Some("<b>hi</b>".to_owned()),
+            rtf: None,
+        };
+        let mimes = offered_mimes_for_payload(&payload);
+        assert!(mimes.contains(&"text/plain;charset=utf-8"));
+        assert!(mimes.contains(&"text/html"));
+        assert!(!mimes.contains(&"text/rtf"));
+        assert_eq!(payload_for_mime(&payload, "text/html"), Some("<b>hi</b>"));
+        assert_eq!(payload_for_mime(&payload, "text/rtf"), None);
     }
 
     #[test]

@@ -4,8 +4,8 @@
 //! background thread, serves `SelectionRequest` (including `TARGETS` and `INCR` chunked writes),
 //! and handles `CLIPBOARD` reads (with `UTF8_STRING` -> `STRING` fallback and `INCR` assembly).
 
-use std::collections::{HashMap, VecDeque};
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::collections::HashMap;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -20,18 +20,19 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::contract::validate_clipboard_text;
+use super::x11_io::{get_clipboard_owner, read_deleted_property, wait_x11_event_until, x11_io};
+
+use crate::contract::{payload_has_format, validate_clipboard_text, validate_rich_payload};
 use crate::linux::{
-    complete_reply, create_nonblocking_pipe, drain_pipe, notify_wake_pipe, wait_reply, ReplySlot,
+    complete_reply, create_nonblocking_pipe, drain_pipe, wait_reply, ReplySlot,
 };
 use crate::linux_proto::{
     decode_remote_text, x11_incr_chunks, x11_max_direct_property_bytes, IncrAssembler,
     MAX_REMOTE_CLIPBOARD_BYTES,
 };
+use crate::spec::{ClipboardFormat, RichClipboardPayload};
 
 const X11_IO_TIMEOUT: Duration = Duration::from_secs(2);
-// Core X11 protocol event mask bits (avoids importing `xproto::EventMask`, which collides with
-// the workspace's banned legacy symbol identifier).
 const X11_MASK_NO_EVENT: u32 = 0;
 const X11_MASK_PROPERTY_CHANGE: u32 = 1 << 22;
 
@@ -41,22 +42,12 @@ struct Atoms {
     text_plain_utf8: Atom,
     text_plain: Atom,
     string: Atom,
+    text_html: Atom,
+    text_rtf: Atom,
+    app_rtf: Atom,
     targets: Atom,
     incr: Atom,
     property: Atom,
-}
-
-fn x11_io<E: core::fmt::Display>(ctx: &str, err: E) -> ServiceError {
-    ServiceError::IoError(format!("X11 {ctx}: {err}"))
-}
-
-fn get_clipboard_owner(conn: &RustConnection, clipboard: Atom) -> Result<Window, ServiceError> {
-    Ok(conn
-        .get_selection_owner(clipboard)
-        .map_err(|e| x11_io("get_selection_owner", e))?
-        .reply()
-        .map_err(|e| x11_io("get_selection_owner reply", e))?
-        .owner)
 }
 
 impl Atoms {
@@ -75,30 +66,44 @@ impl Atoms {
             text_plain_utf8: intern_one(b"text/plain;charset=utf-8")?,
             text_plain: intern_one(b"text/plain")?,
             string: Atom::from(AtomEnum::STRING),
+            text_html: intern_one(b"text/html")?,
+            text_rtf: intern_one(b"text/rtf")?,
+            app_rtf: intern_one(b"application/rtf")?,
             targets: intern_one(b"TARGETS")?,
             incr: intern_one(b"INCR")?,
             property: intern_one(b"NV_CLIPBOARD_DATA")?,
         })
     }
 
-    fn is_text_target(&self, atom: Atom) -> bool {
-        atom == self.utf8_string
+    fn format_for_atom(&self, atom: Atom) -> Option<ClipboardFormat> {
+        if atom == self.utf8_string
             || atom == self.text_plain_utf8
             || atom == self.text_plain
             || atom == self.string
+        {
+            Some(ClipboardFormat::PlainText)
+        } else if atom == self.text_html {
+            Some(ClipboardFormat::Html)
+        } else if atom == self.text_rtf || atom == self.app_rtf {
+            Some(ClipboardFormat::Rtf)
+        } else {
+            None
+        }
     }
 }
 
 enum X11Reply {
     Read(Result<Option<String>, ServiceError>),
+    ReadRich(Result<Option<RichClipboardPayload>, ServiceError>),
     Unit(Result<(), ServiceError>),
     Bool(Result<bool, ServiceError>),
 }
 
 enum X11Command {
     Read(ReplySlot<X11Reply>),
-    Write(String, ReplySlot<X11Reply>),
-    HasText(ReplySlot<X11Reply>),
+    ReadRich(ReplySlot<X11Reply>),
+    WriteRich(RichClipboardPayload, ReplySlot<X11Reply>),
+    HasFormat(ClipboardFormat, ReplySlot<X11Reply>),
     Clear(ReplySlot<X11Reply>),
     Shutdown,
 }
@@ -117,7 +122,7 @@ struct X11WorkerState {
     window: Window,
     atoms: Atoms,
     max_direct: usize,
-    owned_text: Option<String>,
+    owned_payload: Option<RichClipboardPayload>,
     outgoing_incr: HashMap<(Window, Atom), OutgoingIncr>,
 }
 
@@ -178,7 +183,7 @@ impl X11Clipboard {
                     window,
                     atoms,
                     max_direct,
-                    owned_text: None,
+                    owned_payload: None,
                     outgoing_incr: HashMap::new(),
                 };
                 run_x11_worker(conn, wake_read, worker_queue, state);
@@ -210,14 +215,34 @@ impl X11Clipboard {
 
     pub(crate) fn write_text(&self, text: &str) -> Result<(), ServiceError> {
         let valid = validate_clipboard_text(text)?;
-        match self.call(|s| X11Command::Write(valid.to_owned(), s))? {
+        self.write_rich(RichClipboardPayload {
+            plain_text: Some(valid.to_owned()),
+            html: None,
+            rtf: None,
+        })
+    }
+
+    pub(crate) fn has_text(&self) -> Result<bool, ServiceError> {
+        self.has_format(ClipboardFormat::PlainText)
+    }
+
+    pub(crate) fn read_rich(&self) -> Result<Option<RichClipboardPayload>, ServiceError> {
+        match self.call(X11Command::ReadRich)? {
+            X11Reply::ReadRich(r) => r,
+            _ => Err(ServiceError::IoError("unexpected X11 reply".to_owned())),
+        }
+    }
+
+    pub(crate) fn write_rich(&self, payload: RichClipboardPayload) -> Result<(), ServiceError> {
+        validate_rich_payload(&payload)?;
+        match self.call(|s| X11Command::WriteRich(payload, s))? {
             X11Reply::Unit(r) => r,
             _ => Err(ServiceError::IoError("unexpected X11 reply".to_owned())),
         }
     }
 
-    pub(crate) fn has_text(&self) -> Result<bool, ServiceError> {
-        match self.call(X11Command::HasText)? {
+    pub(crate) fn has_format(&self, format: ClipboardFormat) -> Result<bool, ServiceError> {
+        match self.call(|s| X11Command::HasFormat(format, s))? {
             X11Reply::Bool(r) => r,
             _ => Err(ServiceError::IoError("unexpected X11 reply".to_owned())),
         }
@@ -268,12 +293,16 @@ fn run_x11_worker(
                     let res = x11_read_text(&conn, &mut state);
                     complete_reply(slot, X11Reply::Read(res));
                 }
-                X11Command::Write(text, slot) => {
-                    let res = x11_write_text(&conn, &mut state, text);
+                X11Command::ReadRich(slot) => {
+                    let res = x11_read_rich(&conn, &mut state);
+                    complete_reply(slot, X11Reply::ReadRich(res));
+                }
+                X11Command::WriteRich(payload, slot) => {
+                    let res = x11_write_rich(&conn, &mut state, payload);
                     complete_reply(slot, X11Reply::Unit(res));
                 }
-                X11Command::HasText(slot) => {
-                    let res = x11_has_text(&conn, &mut state);
+                X11Command::HasFormat(format, slot) => {
+                    let res = x11_has_format(&conn, &mut state, format);
                     complete_reply(slot, X11Reply::Bool(res));
                 }
                 X11Command::Clear(slot) => {
@@ -311,7 +340,7 @@ fn handle_x11_background_event(conn: &RustConnection, state: &mut X11WorkerState
         Event::SelectionRequest(req) => serve_selection_request(conn, state, req),
         Event::SelectionClear(clr) => {
             if clr.selection == state.atoms.clipboard {
-                state.owned_text = None;
+                state.owned_payload = None;
             }
         }
         Event::PropertyNotify(prop) => serve_outgoing_incr_notify(conn, state, prop),
@@ -332,57 +361,51 @@ fn serve_selection_request(
     let mut response_prop = x11rb::NONE;
 
     if req.selection == state.atoms.clipboard
-        && let Some(text) = state.owned_text.as_deref()
+        && let Some(payload) = state.owned_payload.as_ref()
     {
         if req.target == state.atoms.targets {
-            let offered = [
-                state.atoms.targets,
-                state.atoms.utf8_string,
-                state.atoms.text_plain_utf8,
-                state.atoms.text_plain,
-                state.atoms.string,
-            ];
+            let mut offered = Vec::with_capacity(8);
+            offered.push(state.atoms.targets);
+            if payload.plain_text.is_some() {
+                offered.extend_from_slice(&[
+                    state.atoms.utf8_string,
+                    state.atoms.text_plain_utf8,
+                    state.atoms.text_plain,
+                    state.atoms.string,
+                ]);
+            }
+            if payload.html.is_some() {
+                offered.push(state.atoms.text_html);
+            }
+            if payload.rtf.is_some() {
+                offered.extend_from_slice(&[state.atoms.text_rtf, state.atoms.app_rtf]);
+            }
             if conn
-                .change_property32(
-                    PropMode::REPLACE,
-                    req.requestor,
-                    property,
-                    AtomEnum::ATOM,
-                    &offered,
-                )
+                .change_property32(PropMode::REPLACE, req.requestor, property, AtomEnum::ATOM, &offered)
                 .is_ok()
             {
                 response_prop = property;
             }
-        } else if state.atoms.is_text_target(req.target) {
+        } else if let Some(text) = state.atoms.format_for_atom(req.target).and_then(|fmt| match fmt {
+            ClipboardFormat::PlainText => payload.plain_text.as_deref(),
+            ClipboardFormat::Html => payload.html.as_deref(),
+            ClipboardFormat::Rtf => payload.rtf.as_deref(),
+        }) {
             let bytes = text.as_bytes();
             if bytes.len() <= state.max_direct {
                 if conn
-                    .change_property8(
-                        PropMode::REPLACE,
-                        req.requestor,
-                        property,
-                        req.target,
-                        bytes,
-                    )
+                    .change_property8(PropMode::REPLACE, req.requestor, property, req.target, bytes)
                     .is_ok()
                 {
                     response_prop = property;
                 }
             } else {
-                // Switch to ICCCM INCR protocol for payloads larger than max_direct.
                 let attr = x11rb::protocol::xproto::ChangeWindowAttributesAux::new()
                     .event_mask(Some(X11_MASK_PROPERTY_CHANGE.into()));
                 let _ = conn.change_window_attributes(req.requestor, &attr);
                 let total_u32 = bytes.len().min(u32::MAX as usize) as u32;
                 if conn
-                    .change_property32(
-                        PropMode::REPLACE,
-                        req.requestor,
-                        property,
-                        state.atoms.incr,
-                        &[total_u32],
-                    )
+                    .change_property32(PropMode::REPLACE, req.requestor, property, state.atoms.incr, &[total_u32])
                     .is_ok()
                 {
                     let chunks: Vec<Vec<u8>> = x11_incr_chunks(bytes, state.max_direct)
@@ -447,17 +470,17 @@ fn serve_outgoing_incr_notify(
     }
 }
 
-fn x11_write_text(
+fn x11_write_rich(
     conn: &RustConnection,
     state: &mut X11WorkerState,
-    text: String,
+    payload: RichClipboardPayload,
 ) -> Result<(), ServiceError> {
-    state.owned_text = Some(text);
+    state.owned_payload = Some(payload);
     conn.set_selection_owner(state.window, state.atoms.clipboard, x11rb::CURRENT_TIME)
         .map_err(|e| x11_io("set_selection_owner", e))?;
     conn.flush().map_err(|e| x11_io("flush", e))?;
     if get_clipboard_owner(conn, state.atoms.clipboard)? != state.window {
-        state.owned_text = None;
+        state.owned_payload = None;
         return Err(ServiceError::IoError(
             "X11 failed to acquire CLIPBOARD selection ownership".to_owned(),
         ));
@@ -466,7 +489,7 @@ fn x11_write_text(
 }
 
 fn x11_clear(conn: &RustConnection, state: &mut X11WorkerState) -> Result<(), ServiceError> {
-    if state.owned_text.take().is_some() {
+    if state.owned_payload.take().is_some() {
         conn.set_selection_owner(x11rb::NONE, state.atoms.clipboard, x11rb::CURRENT_TIME)
             .map_err(|e| x11_io("clear set_selection_owner", e))?;
         conn.flush().map_err(|e| x11_io("flush", e))?;
@@ -474,9 +497,13 @@ fn x11_clear(conn: &RustConnection, state: &mut X11WorkerState) -> Result<(), Se
     Ok(())
 }
 
-fn x11_has_text(conn: &RustConnection, state: &mut X11WorkerState) -> Result<bool, ServiceError> {
-    if let Some(owned) = state.owned_text.as_deref() {
-        return Ok(!owned.is_empty());
+fn x11_has_format(
+    conn: &RustConnection,
+    state: &mut X11WorkerState,
+    format: ClipboardFormat,
+) -> Result<bool, ServiceError> {
+    if state.owned_payload.is_some() {
+        return Ok(payload_has_format(state.owned_payload.as_ref(), format));
     }
     if get_clipboard_owner(conn, state.atoms.clipboard)? == x11rb::NONE {
         return Ok(false);
@@ -488,7 +515,7 @@ fn x11_has_text(conn: &RustConnection, state: &mut X11WorkerState) -> Result<boo
             .iter()
             .copied()
             .map(u32::from_ne_bytes)
-            .any(|atom| state.atoms.is_text_target(atom))),
+            .any(|atom| state.atoms.format_for_atom(atom) == Some(format))),
         None => Ok(false),
     }
 }
@@ -497,8 +524,8 @@ fn x11_read_text(
     conn: &RustConnection,
     state: &mut X11WorkerState,
 ) -> Result<Option<String>, ServiceError> {
-    if let Some(owned) = state.owned_text.clone() {
-        return Ok(Some(owned));
+    if let Some(owned) = state.owned_payload.as_ref() {
+        return Ok(owned.plain_text.clone());
     }
     if get_clipboard_owner(conn, state.atoms.clipboard)? == x11rb::NONE {
         return Ok(None);
@@ -512,22 +539,32 @@ fn x11_read_text(
     Ok(None)
 }
 
-fn read_deleted_property(
+fn x11_read_rich(
     conn: &RustConnection,
-    window: Window,
-    property: Atom,
-) -> Result<x11rb::protocol::xproto::GetPropertyReply, ServiceError> {
-    conn.get_property(
-        true,
-        window,
-        property,
-        AtomEnum::ANY,
-        0,
-        (MAX_REMOTE_CLIPBOARD_BYTES / 4) as u32,
-    )
-    .map_err(|e| x11_io("get_property", e))?
-    .reply()
-    .map_err(|e| x11_io("get_property reply", e))
+    state: &mut X11WorkerState,
+) -> Result<Option<RichClipboardPayload>, ServiceError> {
+    if let Some(owned) = state.owned_payload.clone() {
+        return Ok(Some(owned));
+    }
+    if get_clipboard_owner(conn, state.atoms.clipboard)? == x11rb::NONE {
+        return Ok(None);
+    }
+    let plain_text = x11_read_text(conn, state)?;
+    let html = match request_selection_bytes(conn, state, state.atoms.text_html)? {
+        Some((bytes, _)) => Some(decode_remote_text(&bytes, false)?),
+        None => None,
+    };
+    let rtf = match request_selection_bytes(conn, state, state.atoms.text_rtf)? {
+        Some((bytes, _)) => Some(decode_remote_text(&bytes, false)?),
+        None => match request_selection_bytes(conn, state, state.atoms.app_rtf)? {
+            Some((bytes, _)) => Some(decode_remote_text(&bytes, false)?),
+            None => None,
+        },
+    };
+    if plain_text.is_none() && html.is_none() && rtf.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(RichClipboardPayload { plain_text, html, rtf }))
 }
 
 fn request_selection_bytes(
@@ -589,46 +626,4 @@ fn request_selection_bytes(
         }
     }
     Ok(Some((asm.into_bytes(), target)))
-}
-
-fn wait_x11_event_until(
-    conn: &RustConnection,
-    deadline: Instant,
-) -> Result<Option<Event>, ServiceError> {
-    loop {
-        if let Some(ev) = conn
-            .poll_for_event()
-            .map_err(|e| ServiceError::IoError(format!("X11 poll_for_event: {e}")))?
-        {
-            return Ok(Some(ev));
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            return Ok(None);
-        }
-        let rem_ms = deadline
-            .saturating_duration_since(now)
-            .as_millis()
-            .min(i32::MAX as u128) as libc::c_int;
-        let mut pfd = libc::pollfd {
-            fd: conn.stream().as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: `pfd` points to a valid stack `pollfd`.
-        let rc = unsafe { libc::poll(&raw mut pfd, 1, rem_ms) };
-        if rc < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(ServiceError::IoError(format!("X11 poll failed: {err}")));
-        }
-        if rc == 0 {
-            return Ok(None);
-        }
-        if (pfd.revents & (libc::POLLERR | libc::POLLHUP)) != 0 {
-            return Err(ServiceError::IoError("X11 connection closed".to_owned()));
-        }
-    }
 }

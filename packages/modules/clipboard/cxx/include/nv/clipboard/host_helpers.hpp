@@ -117,4 +117,40 @@ inline void run_sync_write_async(
   }
 }
 
+template <typename Host, typename Payload>
+inline void run_sync_read_rich_async(
+    Host& host,
+    CancelTombstones& tombstones,
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const std::function<void(int32_t, std::optional<Payload>)>& on_done) {
+  if (tombstones.consume(request_id)) return;
+  try {
+    on_done(NV_MOD_OK, host.readRich(surface));
+  } catch (const nv::host::DirectError& e) {
+    on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR, std::nullopt);
+  } catch (...) {
+    on_done(NV_MOD_INTERNAL_ERROR, std::nullopt);
+  }
+}
+
+template <typename Host, typename Payload>
+inline void run_sync_write_rich_async(
+    Host& host,
+    CancelTombstones& tombstones,
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const Payload& payload,
+    const std::function<void(int32_t)>& on_done) {
+  if (tombstones.consume(request_id)) return;
+  try {
+    host.writeRich(surface, payload);
+    on_done(NV_MOD_OK);
+  } catch (const nv::host::DirectError& e) {
+    on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
+  } catch (...) {
+    on_done(NV_MOD_INTERNAL_ERROR);
+  }
+}
+
 }  // namespace nv::clipboard_detail

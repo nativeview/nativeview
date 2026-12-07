@@ -675,9 +675,9 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Direct-FFI plain-text clipboard across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart/Flutter, Win32 CF_UNICODETEXT, GTK4 GdkClipboard, Qt 6 QClipboard, and browser navigator.clipboard.",
+        "summary": "Direct-FFI plain-text and multi-format rich clipboard (UTF-8 plain text, HTML with Windows CF_HTML framing, and RTF) across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart/Flutter, Win32 CF_UNICODETEXT/HTML Format/RTF, Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, and browser navigator.clipboard.",
         "gaps": [
-          "Plain text only (no HTML, image, or file-list clipboard formats yet).",
+          "Image and file-list clipboard formats remain open.",
           "Live Windows MSVC Win32 clipboard verification pending off-machine."
         ]
       },

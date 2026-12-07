@@ -35,6 +35,65 @@ std::optional<std::string> read_mime_text_utf8(QClipboard* cb) {
   return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
 }
 
+std::optional<nv::hybrid::RichClipboardPayload> read_mime_rich(QClipboard* cb) {
+  const QMimeData* mime = cb->mimeData();
+  if (mime == nullptr) return std::nullopt;
+  nv::hybrid::RichClipboardPayload out{};
+  if (mime->hasText()) {
+    const QByteArray utf8 = mime->text().toUtf8();
+    out.plainText = std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
+  }
+  if (mime->hasHtml()) {
+    const QByteArray utf8 = mime->html().toUtf8();
+    out.html = std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
+  }
+  if (mime->hasFormat(QStringLiteral("text/rtf"))) {
+    const QByteArray raw = mime->data(QStringLiteral("text/rtf"));
+    out.rtf = std::string(raw.constData(), static_cast<size_t>(raw.size()));
+  } else if (mime->hasFormat(QStringLiteral("application/rtf"))) {
+    const QByteArray raw = mime->data(QStringLiteral("application/rtf"));
+    out.rtf = std::string(raw.constData(), static_cast<size_t>(raw.size()));
+  }
+  if (!out.plainText.has_value() && !out.html.has_value() && !out.rtf.has_value()) {
+    return std::nullopt;
+  }
+  return out;
+}
+
+void write_mime_rich(QClipboard* cb, const nv::hybrid::RichClipboardPayload& payload) {
+  auto* mime = new QMimeData();
+  if (payload.plainText.has_value()) {
+    mime->setText(QString::fromUtf8(
+        payload.plainText->data(), static_cast<qsizetype>(payload.plainText->size())));
+  }
+  if (payload.html.has_value()) {
+    mime->setHtml(
+        QString::fromUtf8(payload.html->data(), static_cast<qsizetype>(payload.html->size())));
+  }
+  if (payload.rtf.has_value()) {
+    mime->setData(
+        QStringLiteral("text/rtf"),
+        QByteArray(payload.rtf->data(), static_cast<qsizetype>(payload.rtf->size())));
+  }
+  cb->setMimeData(mime);
+}
+
+void validate_qt_rich(const nv::hybrid::RichClipboardPayload& payload) {
+  if (!payload.plainText.has_value() && !payload.html.has_value() && !payload.rtf.has_value()) {
+    throw nv::host::DirectError(
+        NV_MOD_INVALID_ARG, "Qt rich clipboard payload must have at least one representation");
+  }
+  auto check = [](const std::optional<std::string>& opt) {
+    if (opt.has_value() && opt->find('\0') != std::string::npos) {
+      throw nv::host::DirectError(
+          NV_MOD_INVALID_ARG, "Qt clipboard text must not contain NUL bytes");
+    }
+  };
+  check(payload.plainText);
+  check(payload.html);
+  check(payload.rtf);
+}
+
 }  // namespace
 
 struct QtClipboardHost::State {
@@ -238,6 +297,110 @@ void QtClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
     entry->cancelled.store(true, std::memory_order_release);
     entry->complete_cancelled();
   }
+}
+
+std::optional<nv::hybrid::RichClipboardPayload> QtClipboardHost::readRich(
+    NvSurfaceToken /*surface*/) {
+  return nv::os_modules::run_sync_on_qt_main(
+      gate_, []() -> std::optional<nv::hybrid::RichClipboardPayload> {
+        return read_mime_rich(require_clipboard());
+      });
+}
+
+void QtClipboardHost::writeRich(
+    NvSurfaceToken /*surface*/,
+    const nv::hybrid::RichClipboardPayload& payload) {
+  validate_qt_rich(payload);
+  nv::hybrid::RichClipboardPayload owned = payload;
+  nv::os_modules::run_sync_on_qt_main(gate_, [owned = std::move(owned)]() {
+    write_mime_rich(require_clipboard(), owned);
+  });
+}
+
+bool QtClipboardHost::hasFormat(
+    NvSurfaceToken /*surface*/, nv::hybrid::ClipboardFormat format) {
+  return nv::os_modules::run_sync_on_qt_main(gate_, [format]() -> bool {
+    QClipboard* cb = require_clipboard();
+    const QMimeData* mime = cb->mimeData();
+    if (mime == nullptr) return false;
+    switch (format) {
+      case nv::hybrid::ClipboardFormat::PlainText:
+        return mime->hasText() && !mime->text().isEmpty();
+      case nv::hybrid::ClipboardFormat::Html:
+        return mime->hasHtml() && !mime->html().isEmpty();
+      case nv::hybrid::ClipboardFormat::Rtf:
+        return (mime->hasFormat(QStringLiteral("text/rtf")) &&
+                !mime->data(QStringLiteral("text/rtf")).isEmpty()) ||
+               (mime->hasFormat(QStringLiteral("application/rtf")) &&
+                !mime->data(QStringLiteral("application/rtf")).isEmpty());
+    }
+    return false;
+  });
+}
+
+void QtClipboardHost::readRichAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<nv::hybrid::RichClipboardPayload>)> on_done) {
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->tombstones.consume_unlocked(request_id)) {
+      if (on_done) on_done(NV_MOD_CANCELLED, std::nullopt);
+      return;
+    }
+  }
+  nv::os_modules::post_to_qt_main(
+      gate_,
+      [on_done]() {
+        if (!on_done) return;
+        try {
+          on_done(NV_MOD_OK, read_mime_rich(require_clipboard()));
+        } catch (const nv::host::DirectError& e) {
+          on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR, std::nullopt);
+        } catch (...) {
+          on_done(NV_MOD_INTERNAL_ERROR, std::nullopt);
+        }
+      },
+      [on_done]() {
+        if (on_done) on_done(NV_MOD_CANCELLED, std::nullopt);
+      });
+}
+
+void QtClipboardHost::writeRichAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    const nv::hybrid::RichClipboardPayload& payload,
+    std::function<void(int32_t)> on_done) {
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->tombstones.consume_unlocked(request_id)) {
+      if (on_done) on_done(NV_MOD_CANCELLED);
+      return;
+    }
+  }
+  try {
+    validate_qt_rich(payload);
+  } catch (const nv::host::DirectError& e) {
+    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INVALID_ARG);
+    return;
+  }
+  nv::hybrid::RichClipboardPayload owned = payload;
+  nv::os_modules::post_to_qt_main(
+      gate_,
+      [on_done, owned = std::move(owned)]() {
+        if (!on_done) return;
+        try {
+          write_mime_rich(require_clipboard(), owned);
+          on_done(NV_MOD_OK);
+        } catch (const nv::host::DirectError& e) {
+          on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
+        } catch (...) {
+          on_done(NV_MOD_INTERNAL_ERROR);
+        }
+      },
+      [on_done]() {
+        if (on_done) on_done(NV_MOD_CANCELLED);
+      });
 }
 
 }  // namespace nv::clipboard_qt

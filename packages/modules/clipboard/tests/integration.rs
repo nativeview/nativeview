@@ -6,10 +6,11 @@ use nativeview_clipboard::spec::wire::{
     dispatch_clipboard_wire, dispatch_clipboard_wire_async, WireClipboardClient,
 };
 use nativeview_clipboard::{
-    box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, ClipboardService,
-    DirectClipboardClient, MemoryClipboard, METHOD_CLEAR, METHOD_HAS_TEXT, METHOD_READ_TEXT,
-    METHOD_READ_TEXT_ASYNC, METHOD_WRITE_TEXT, METHOD_WRITE_TEXT_ASYNC,
-    NV_MOD_CLIPBOARD_SERVICE_ID,
+    box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, ClipboardFormat,
+    ClipboardService, DirectClipboardClient, MemoryClipboard, RichClipboardPayload, METHOD_CLEAR,
+    METHOD_HAS_FORMAT, METHOD_HAS_TEXT, METHOD_READ_RICH, METHOD_READ_RICH_ASYNC, METHOD_READ_TEXT,
+    METHOD_READ_TEXT_ASYNC, METHOD_WRITE_RICH, METHOD_WRITE_RICH_ASYNC, METHOD_WRITE_TEXT,
+    METHOD_WRITE_TEXT_ASYNC, NV_MOD_CLIPBOARD_SERVICE_ID,
 };
 use nativeview_host_services::ServiceSlotsBuilder;
 
@@ -156,6 +157,15 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
         fn clear(&self) -> Result<(), NvModStatus> {
             Err(NvModStatus::PermissionDenied)
         }
+        fn read_rich(&self) -> Result<Option<RichClipboardPayload>, NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
+        }
+        fn write_rich(&self, _: RichClipboardPayload) -> Result<(), NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
+        }
+        fn has_format(&self, _: ClipboardFormat) -> Result<bool, NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
+        }
     }
     impl ClipboardAsyncBackend for DeniedClipboard {}
     let denied_ops = box_clipboard_host_ops(Arc::new(DeniedClipboard));
@@ -200,12 +210,98 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
             METHOD_WRITE_TEXT,
             METHOD_HAS_TEXT,
             METHOD_CLEAR,
+            METHOD_READ_RICH,
+            METHOD_WRITE_RICH,
+            METHOD_HAS_FORMAT,
             99,
         ] {
             let _ = dispatch_clipboard_wire(&adapter, method, &buf, |_| {});
         }
-        for async_method in [METHOD_READ_TEXT_ASYNC, METHOD_WRITE_TEXT_ASYNC, 99] {
+        for async_method in [
+            METHOD_READ_TEXT_ASYNC,
+            METHOD_WRITE_TEXT_ASYNC,
+            METHOD_READ_RICH_ASYNC,
+            METHOD_WRITE_RICH_ASYNC,
+            99,
+        ] {
             dispatch_clipboard_wire_async(&adapter, async_method, &buf, Box::new(|_| {}));
         }
     }
+}
+
+#[test]
+fn clipboard_rich_multiformat_direct_slots_and_wire() {
+    let backend = Arc::new(MemoryClipboard::new());
+    let slots = ServiceSlotsBuilder::new()
+        .set_value(ClipboardService::new(backend.clone()))
+        .build();
+    let svc = slots.get::<ClipboardService>().expect("clipboard slot");
+    let owned_ops = svc.host_ops();
+    let direct = DirectClipboardClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+    let wire = WireClipboardClient::new(DirectWireLoopback(backend));
+
+    assert_eq!(svc.read_rich().unwrap(), None);
+    assert!(!svc.has_format(ClipboardFormat::PlainText).unwrap());
+    assert!(!svc.has_format(ClipboardFormat::Html).unwrap());
+    assert!(!svc.has_format(ClipboardFormat::Rtf).unwrap());
+
+    // Empty payload rejected by contract across ServiceSlots, Direct, and Wire.
+    let empty = RichClipboardPayload { plain_text: None, html: None, rtf: None };
+    assert_eq!(svc.write_rich(empty.clone()), Err(NvModStatus::InvalidArg));
+    assert_eq!(direct.write_rich(empty.clone()), Err(NvModStatus::InvalidArg));
+    assert_eq!(wire.write_rich(empty), Err(NvModStatus::InvalidArg));
+
+    // Embedded NUL in HTML or RTF rejected by contract.
+    let bad_html = RichClipboardPayload {
+        plain_text: Some("ok".to_owned()),
+        html: Some("<b>bad\0</b>".to_owned()),
+        rtf: None,
+    };
+    assert_eq!(svc.write_rich(bad_html), Err(NvModStatus::InvalidArg));
+    let bad_rtf = RichClipboardPayload {
+        plain_text: None,
+        html: None,
+        rtf: Some("{\\rtf1 bad\0}".to_owned()),
+    };
+    assert_eq!(direct.write_rich(bad_rtf), Err(NvModStatus::InvalidArg));
+
+    // Full multi-format roundtrip through Direct C-ABI and Wire.
+    let payload = RichClipboardPayload {
+        plain_text: Some("Plain café 🚀".to_owned()),
+        html: Some("<p>Rich <strong>café 🚀</strong></p>".to_owned()),
+        rtf: Some(r"{\rtf1\ansi Rich text}".to_owned()),
+    };
+    direct.write_rich(payload.clone()).unwrap();
+    assert!(wire.has_format(ClipboardFormat::PlainText).unwrap());
+    assert!(wire.has_format(ClipboardFormat::Html).unwrap());
+    assert!(wire.has_format(ClipboardFormat::Rtf).unwrap());
+    assert_eq!(wire.read_rich().unwrap(), Some(payload.clone()));
+    assert_eq!(svc.read_text().unwrap().as_deref(), Some("Plain café 🚀"));
+
+    // Async rich write + read via Direct client.
+    let partial = RichClipboardPayload {
+        plain_text: None,
+        html: Some("<em>HTML only</em>".to_owned()),
+        rtf: None,
+    };
+    let w_done = Arc::new(Mutex::new(None));
+    let w_done_c = Arc::clone(&w_done);
+    let _ = direct.write_rich_async(partial.clone(), Box::new(move |r| {
+        *w_done_c.lock().unwrap() = Some(r);
+    }));
+    assert_eq!(w_done.lock().unwrap().take(), Some(Ok(())));
+    assert!(!direct.has_format(ClipboardFormat::PlainText).unwrap());
+    assert!(direct.has_format(ClipboardFormat::Html).unwrap());
+    assert!(!direct.has_format(ClipboardFormat::Rtf).unwrap());
+
+    let r_done = Arc::new(Mutex::new(None));
+    let r_done_c = Arc::clone(&r_done);
+    let _ = wire.read_rich_async(Box::new(move |r| {
+        *r_done_c.lock().unwrap() = Some(r);
+    }));
+    assert_eq!(r_done.lock().unwrap().take(), Some(Ok(Some(partial))));
+
+    svc.clear().unwrap();
+    assert_eq!(direct.read_rich().unwrap(), None);
 }

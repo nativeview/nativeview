@@ -4,9 +4,9 @@ Standalone opt-in clipboard capability module (`packages/modules/clipboard`, **C
 
 ## Key Public API
 
-- `NV_MOD_CLIPBOARD_SERVICE_ID`, `ClipboardBackend`, `ClipboardAsyncBackend`, `MemoryClipboard`, `NativeClipboard`
-- `METHOD_READ_TEXT`, `METHOD_READ_TEXT_ASYNC`, `METHOD_WRITE_TEXT`, `METHOD_HAS_TEXT`, `METHOD_CLEAR`
-- `DirectClipboardClient`, `NvModClipboardHostOps`, `ClipboardService`, `box_clipboard_host_ops`
+- `NV_MOD_CLIPBOARD_SERVICE_ID`, `ClipboardBackend`, `ClipboardAsyncBackend`, `ClipboardFormat`, `RichClipboardPayload`, `MemoryClipboard`, `NativeClipboard`
+- `METHOD_READ_TEXT`, `METHOD_READ_TEXT_ASYNC`, `METHOD_WRITE_TEXT`, `METHOD_HAS_TEXT`, `METHOD_CLEAR`, `METHOD_READ_RICH`, `METHOD_WRITE_RICH`, `METHOD_HAS_FORMAT`, `METHOD_READ_RICH_ASYNC`, `METHOD_WRITE_RICH_ASYNC`
+- `DirectClipboardClient`, `NvModClipboardHostOps`, `ClipboardService`, `box_clipboard_host_ops`, `cf_html::{encode_cf_html, decode_cf_html}`
 
 ```rust
 use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};

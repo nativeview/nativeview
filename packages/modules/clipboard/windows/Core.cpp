@@ -3,6 +3,7 @@
 #include "core.h"
 
 #include <exception>
+#include <tuple>
 #include <utility>
 
 namespace nv::clipboard_win {
@@ -91,6 +92,67 @@ void WinClipboardHost::writeTextAsync(
     std::function<void(int32_t)> on_done) {
   nv::clipboard_detail::run_sync_write_async(
       *this, tombstones_, surface, request_id, text, on_done);
+}
+
+std::optional<nv::hybrid::RichClipboardPayload> WinClipboardHost::readRich(
+    NvSurfaceToken /*surface*/) {
+  void* hwnd = owner_hwnd_.load(std::memory_order_acquire);
+  auto read_fmt = [&](uint8_t fmt) -> std::optional<std::string> {
+    std::string out;
+    const int32_t rc = nv_clip_win_read_format(hwnd, fmt, &collect_utf8_bytes, &out);
+    if (rc == NV_CLIP_WIN_OK_NONE) return std::nullopt;
+    throw_if_status_error(rc, "Win32 clipboard read_format failed");
+    return out;
+  };
+  nv::hybrid::RichClipboardPayload payload{};
+  payload.plainText = read_fmt(NV_CLIP_WIN_FMT_PLAIN_TEXT);
+  payload.html = read_fmt(NV_CLIP_WIN_FMT_HTML);
+  payload.rtf = read_fmt(NV_CLIP_WIN_FMT_RTF);
+  if (!payload.plainText.has_value() && !payload.html.has_value() && !payload.rtf.has_value()) {
+    return std::nullopt;
+  }
+  return payload;
+}
+
+void WinClipboardHost::writeRich(
+    NvSurfaceToken /*surface*/,
+    const nv::hybrid::RichClipboardPayload& payload) {
+  auto slice = [](const std::optional<std::string>& opt) -> std::tuple<const uint8_t*, size_t, uint8_t> {
+    if (!opt.has_value()) return {nullptr, 0u, 0u};
+    const uint8_t* ptr = opt->empty() ? nullptr : reinterpret_cast<const uint8_t*>(opt->data());
+    return {ptr, opt->size(), 1u};
+  };
+  const auto [pp, pl, hp] = slice(payload.plainText);
+  const auto [hp_ptr, hl, hh] = slice(payload.html);
+  const auto [rp, rl, hr] = slice(payload.rtf);
+  const int32_t rc = nv_clip_win_write_rich(
+      owner_hwnd_.load(std::memory_order_acquire), pp, pl, hp, hp_ptr, hl, hh, rp, rl, hr);
+  throw_if_status_error(rc, "Win32 clipboard write_rich failed");
+}
+
+bool WinClipboardHost::hasFormat(NvSurfaceToken /*surface*/, nv::hybrid::ClipboardFormat format) {
+  uint8_t has = 0u;
+  const int32_t rc = nv_clip_win_has_format(
+      owner_hwnd_.load(std::memory_order_acquire), static_cast<uint8_t>(format), &has);
+  throw_if_status_error(rc, "Win32 clipboard has_format failed");
+  return has != 0u;
+}
+
+void WinClipboardHost::readRichAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<nv::hybrid::RichClipboardPayload>)> on_done) {
+  nv::clipboard_detail::run_sync_read_rich_async(
+      *this, tombstones_, surface, request_id, on_done);
+}
+
+void WinClipboardHost::writeRichAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const nv::hybrid::RichClipboardPayload& payload,
+    std::function<void(int32_t)> on_done) {
+  nv::clipboard_detail::run_sync_write_rich_async(
+      *this, tombstones_, surface, request_id, payload, on_done);
 }
 
 void WinClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

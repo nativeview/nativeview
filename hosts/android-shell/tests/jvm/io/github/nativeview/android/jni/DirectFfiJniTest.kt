@@ -37,7 +37,9 @@ import io.github.nativeview.hybrid.HapticStyle
 import io.github.nativeview.hybrid.HapticsHostBridge
 import io.github.nativeview.hybrid.HybridAppSceneHost
 import io.github.nativeview.hybrid.HybridCameraHost
+import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.HybridClipboardHost
+import io.github.nativeview.hybrid.RichClipboardPayload
 import io.github.nativeview.hybrid.HybridFilesystemHost
 import io.github.nativeview.hybrid.HybridHapticsHost
 import io.github.nativeview.hybrid.HybridSecureStoreHost
@@ -97,6 +99,20 @@ fun main(args: Array<String>) {
         }
         override fun writeTextAsync(surfaceToken: Long, requestId: Long, text: String, onDone: (Int) -> Unit) {
             current = text
+            onDone(WireCodec.ModStatus.OK.code)
+        }
+        override fun readRich(surfaceToken: Long): RichClipboardPayload? =
+            current?.let { RichClipboardPayload(plainText = it) }
+        override fun writeRich(surfaceToken: Long, payload: RichClipboardPayload) {
+            current = payload.plainText ?: payload.html ?: payload.rtf
+        }
+        override fun hasFormat(surfaceToken: Long, format: ClipboardFormat): Boolean =
+            format == ClipboardFormat.PlainText && !current.isNullOrEmpty()
+        override fun readRichAsync(surfaceToken: Long, requestId: Long, onDone: (Int, RichClipboardPayload?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, readRich(surfaceToken))
+        }
+        override fun writeRichAsync(surfaceToken: Long, requestId: Long, payload: RichClipboardPayload, onDone: (Int) -> Unit) {
+            writeRich(surfaceToken, payload)
             onDone(WireCodec.ModStatus.OK.code)
         }
         override fun cancel(surfaceToken: Long, requestId: Long) {

@@ -92,5 +92,29 @@ final class AppleClipboardHostTests: XCTestCase {
         try host.clear(surface: surface)
         XCTAssertFalse(try host.hasText(surface: surface))
         XCTAssertNil(try host.readText(surface: surface))
+
+        // Rich multi-format round-trip (plain text + HTML + RTF) on named pasteboard.
+        let rich = RichClipboardPayload(
+            plainText: "Hello café 🚀",
+            html: "<b>Hello caf\u{00E9} 🚀</b>",
+            rtf: #"{\rtf1\ansi Hello}"#
+        )
+        try host.writeRich(surface: surface, payload: rich)
+        XCTAssertTrue(try host.hasFormat(surface: surface, format: .plainText))
+        XCTAssertTrue(try host.hasFormat(surface: surface, format: .html))
+        XCTAssertTrue(try host.hasFormat(surface: surface, format: .rtf))
+        XCTAssertEqual(try host.readRich(surface: surface), rich)
+        XCTAssertEqual(try host.readText(surface: surface), "Hello café 🚀")
+
+        // HTML-only representation.
+        let htmlOnly = RichClipboardPayload(plainText: nil, html: "<em>Only HTML</em>", rtf: nil)
+        try host.writeRich(surface: surface, payload: htmlOnly)
+        XCTAssertFalse(try host.hasFormat(surface: surface, format: .plainText))
+        XCTAssertTrue(try host.hasFormat(surface: surface, format: .html))
+        XCTAssertFalse(try host.hasFormat(surface: surface, format: .rtf))
+        XCTAssertEqual(try host.readRich(surface: surface), htmlOnly)
+
+        try host.clear(surface: surface)
+        XCTAssertNil(try host.readRich(surface: surface))
     }
 }

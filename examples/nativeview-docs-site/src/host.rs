@@ -95,6 +95,21 @@ impl ClipboardBackend for DirectOrMemoryClipboard {
         self.with_direct(|c| c.clear())
             .unwrap_or_else(|| self.fallback.clear())
     }
+
+    fn read_rich(&self) -> Result<Option<nativeview_clipboard::RichClipboardPayload>, NvModStatus> {
+        self.with_direct(|c| c.read_rich())
+            .unwrap_or_else(|| self.fallback.read_rich())
+    }
+
+    fn write_rich(&self, payload: nativeview_clipboard::RichClipboardPayload) -> Result<(), NvModStatus> {
+        self.with_direct(|c| c.write_rich(payload.clone()))
+            .unwrap_or_else(|| self.fallback.write_rich(payload))
+    }
+
+    fn has_format(&self, format: nativeview_clipboard::ClipboardFormat) -> Result<bool, NvModStatus> {
+        self.with_direct(|c| c.has_format(format))
+            .unwrap_or_else(|| self.fallback.has_format(format))
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

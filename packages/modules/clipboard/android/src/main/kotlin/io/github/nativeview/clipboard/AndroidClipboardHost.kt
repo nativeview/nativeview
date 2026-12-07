@@ -8,7 +8,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.HybridClipboardHost
+import io.github.nativeview.hybrid.RichClipboardPayload
 import java.util.concurrent.Executor
 
 /**
@@ -151,6 +153,143 @@ class AndroidClipboardHost(
             if (dropped) return@execute
             try {
                 writeText(surfaceToken, text)
+                onDone(WireCodec.ModStatus.OK.code)
+            } catch (e: WireCodec.DirectException) {
+                onDone(e.statusCode())
+            } catch (_: Throwable) {
+                onDone(WireCodec.ModStatus.INTERNAL_ERROR.code)
+            }
+        }
+    }
+
+    override fun readRich(surfaceToken: Long): RichClipboardPayload? {
+        val cm = clipboardManager()
+        val clip = try {
+            cm.primaryClip
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard read denied: ${e.message}",
+            )
+        } ?: return null
+        if (clip.itemCount <= 0) return null
+        val item = clip.getItemAt(0)
+        val desc = clip.description
+        val isRtfOnly = desc != null &&
+            (desc.hasMimeType("text/rtf") || desc.hasMimeType("application/rtf")) &&
+            !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) &&
+            !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+        val html = item.htmlText
+        val plain = if (isRtfOnly) null else try {
+            item.text?.toString() ?: item.coerceToText(appContext)?.toString()
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard text coercion denied: ${e.message}",
+            )
+        }
+        val rtf = if (isRtfOnly) item.text?.toString() else null
+        if (plain == null && html == null && rtf == null) return null
+        return RichClipboardPayload(plainText = plain, html = html, rtf = rtf)
+    }
+
+    override fun writeRich(surfaceToken: Long, payload: RichClipboardPayload) {
+        if (payload.plainText == null && payload.html == null && payload.rtf == null) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.INVALID_ARG.code,
+                "rich clipboard payload must contain at least one representation",
+            )
+        }
+        for (value in listOf(payload.plainText, payload.html, payload.rtf)) {
+            if (value != null && value.indexOf('\u0000') >= 0) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.INVALID_ARG.code,
+                    "clipboard text must not contain NUL bytes",
+                )
+            }
+        }
+        val cm = clipboardManager()
+        val clip = when {
+            payload.html != null -> ClipData.newHtmlText("nv", payload.plainText ?: "", payload.html)
+            payload.plainText != null -> ClipData.newPlainText("nv", payload.plainText)
+            else -> ClipData(
+                ClipDescription("nv", arrayOf("text/rtf")),
+                ClipData.Item(payload.rtf ?: ""),
+            )
+        }
+        try {
+            cm.setPrimaryClip(clip)
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard write denied: ${e.message}",
+            )
+        }
+    }
+
+    override fun hasFormat(surfaceToken: Long, format: ClipboardFormat): Boolean {
+        if (format == ClipboardFormat.PlainText) return hasText(surfaceToken)
+        val cm = clipboardManager()
+        val hasClip = try {
+            cm.hasPrimaryClip()
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard query denied: ${e.message}",
+            )
+        }
+        if (!hasClip) return false
+        val desc = try {
+            cm.primaryClipDescription
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard description query denied: ${e.message}",
+            )
+        } ?: return false
+        return when (format) {
+            ClipboardFormat.PlainText -> desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)
+            ClipboardFormat.Html -> desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+            ClipboardFormat.Rtf -> desc.hasMimeType("text/rtf") || desc.hasMimeType("application/rtf")
+        }
+    }
+
+    override fun readRichAsync(
+        surfaceToken: Long,
+        requestId: Long,
+        onDone: (Int, RichClipboardPayload?) -> Unit,
+    ) {
+        val alreadyCancelled = synchronized(lock) { cancelled.remove(requestId) }
+        if (alreadyCancelled) return
+
+        mainExecutor.execute {
+            val dropped = synchronized(lock) { cancelled.remove(requestId) }
+            if (dropped) return@execute
+            try {
+                val rich = readRich(surfaceToken)
+                onDone(WireCodec.ModStatus.OK.code, rich)
+            } catch (e: WireCodec.DirectException) {
+                onDone(e.statusCode(), null)
+            } catch (_: Throwable) {
+                onDone(WireCodec.ModStatus.INTERNAL_ERROR.code, null)
+            }
+        }
+    }
+
+    override fun writeRichAsync(
+        surfaceToken: Long,
+        requestId: Long,
+        payload: RichClipboardPayload,
+        onDone: (Int) -> Unit,
+    ) {
+        val alreadyCancelled = synchronized(lock) { cancelled.remove(requestId) }
+        if (alreadyCancelled) return
+
+        mainExecutor.execute {
+            val dropped = synchronized(lock) { cancelled.remove(requestId) }
+            if (dropped) return@execute
+            try {
+                writeRich(surfaceToken, payload)
                 onDone(WireCodec.ModStatus.OK.code)
             } catch (e: WireCodec.DirectException) {
                 onDone(e.statusCode())

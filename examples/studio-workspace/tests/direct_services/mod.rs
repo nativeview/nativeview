@@ -249,6 +249,21 @@ impl ClipboardBackend for ControllableClipboard {
     fn clear(&self) -> Result<(), NvModStatus> {
         self.inner.clear()
     }
+
+    fn read_rich(&self) -> Result<Option<nativeview_clipboard::RichClipboardPayload>, NvModStatus> {
+        self.inner.read_rich()
+    }
+
+    fn write_rich(&self, payload: nativeview_clipboard::RichClipboardPayload) -> Result<(), NvModStatus> {
+        if self.fail_write.load(Ordering::Acquire) {
+            return Err(NvModStatus::Unsupported);
+        }
+        self.inner.write_rich(payload)
+    }
+
+    fn has_format(&self, format: nativeview_clipboard::ClipboardFormat) -> Result<bool, NvModStatus> {
+        self.inner.has_format(format)
+    }
 }
 
 impl ClipboardAsyncBackend for ControllableClipboard {}

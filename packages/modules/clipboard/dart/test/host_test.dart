@@ -142,6 +142,33 @@ void main() {
     host.clear(nvSurfaceToken());
     expect(host.hasText(nvSurfaceToken()), isFalse);
     expect(host.readText(nvSurfaceToken()), isNull);
+
+    // Rich multi-format round-trip + validation.
+    const rich = RichClipboardPayload(
+      plainText: 'Hello café 🚀',
+      html: '<b>Hello café 🚀</b>',
+      rtf: r'{\rtf1\ansi Hello}',
+    );
+    host.writeRich(nvSurfaceToken(), rich);
+    expect(host.hasFormat(nvSurfaceToken(), ClipboardFormat.plainText), isTrue);
+    expect(host.hasFormat(nvSurfaceToken(), ClipboardFormat.html), isTrue);
+    expect(host.hasFormat(nvSurfaceToken(), ClipboardFormat.rtf), isTrue);
+    final gotRich = host.readRich(nvSurfaceToken());
+    expect(gotRich?.plainText, rich.plainText);
+    expect(gotRich?.html, rich.html);
+    expect(gotRich?.rtf, rich.rtf);
+    final gotRichAsync = await host.readRichAsync(nvSurfaceToken(), requestId: 12);
+    expect(gotRichAsync?.html, rich.html);
+
+    expect(
+      () => host.writeRich(
+        nvSurfaceToken(),
+        const RichClipboardPayload(plainText: null, html: null, rtf: null),
+      ),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    host.clear(nvSurfaceToken());
+    expect(host.readRich(nvSurfaceToken()), isNull);
   });
 
   test('ClipboardHostRegistration FFI thunks, async completion, and post-close suppression', () async {

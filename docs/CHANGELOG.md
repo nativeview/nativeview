@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Rich Multi-Format Clipboard (`packages/modules/clipboard`)
+
+- **Spec & contract (`src/spec.rs`, `src/contract.rs`, `src/cf_html.rs`)**: extended `ClipboardSpec` (`#[nativeview_hybrid_spec]`, `interface_id = 0x0010`) with `ClipboardFormat::{PlainText, Html, Rtf}`, `RichClipboardPayload`, `read_rich`, `write_rich`, `has_format`, `read_rich_async`, and `write_rich_async`; regenerated Direct-FFI C/C++/Swift/Kotlin/JNI/Dart/TS bindings via `cargo xtask codegen abi`; added portable Windows `CF_HTML` (`HTML Format`) encoder/decoder (`cf_html::{encode_cf_html, decode_cf_html}`) with exact 10-digit UTF-8 byte offsets and NUL/bounds validation.
+- **All-platform leaf parity**:
+  - **Apple (`NSPasteboard` / `UIPasteboard`)**: simultaneous multi-format item writes (`public.utf8-plain-text`, `public.html`, `public.rtf`), metadata-only iOS `has_format`, ObjC++ (`Core.mm`) & Swift 6 (`Host.swift`) leaves verified on live named pasteboards.
+  - **Windows (`windows/core.c`, `Core.cpp`)**: single-transaction multi-format writes (`CF_UNICODETEXT`, `HTML Format` with `CF_HTML` framing, `Rich Text Format`) with portable C CF_HTML codec.
+  - **Linux (`wayland.rs`, `x11.rs`, `gtk/Core.cpp`, `qt/Core.cpp`)**: `text/plain;charset=utf-8`, `text/html`, and `text/rtf` / `application/rtf` targets across Wayland (`wl_data_source`), X11 (`TARGETS` + `INCR`), GTK4 (`GdkContentProvider` union), and Qt 6 (`QMimeData`).
+  - **Web (`web/js/host.js`)**: `navigator.clipboard.write([new ClipboardItem(...)])` + `read()` with graceful plain-text/shadow fallback and `copy`/`cut`/`paste` multi-format capture.
+  - **Android (`AndroidClipboardHost.kt`)**: `ClipData.newHtmlText` / `ClipData` with API 28+ `primaryClipDescription` `hasFormat` checks.
+  - **Dart / Flutter (`dart/lib/src/host.dart`, `standard-flutter/lib/src/adapters/clipboard.dart`)**: full `HybridClipboardHost` and `ClipboardPlatformAdapter` rich format parity.
+
+---
+
 ## Generic UI Primitives Slice (`packages/framework/ui`: `Navbar`, `Toolbar`, `Collapsible`, `HoverCard`, `AttributedText`)
 
 - **`Navbar`, `Toolbar`, `ToolbarGroup` (`components/layout/navbar.rs`)**: navigation landmark (`AriaRole::Navigation`) with `leading` / center / `trailing` slots, reactive `elevated` and `bordered` chrome, plus composite `Toolbar` (`roving_focus_group`, `Orientation::{Horizontal, Vertical}`, `ToolbarVariant::{Surface, Subtle, Transparent}`, `compact`, `wrap`) and `ToolbarGroup`.

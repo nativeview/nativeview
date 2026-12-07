@@ -6,13 +6,13 @@
 //! `winit`'s own event loop.
 
 use core::ffi::c_void;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Write};
-use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
+use std::io::Write;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nativeview_host_services::ServiceError;
 use wayland_client::protocol::{
@@ -21,92 +21,36 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
-use crate::contract::validate_clipboard_text;
+use super::pipe::read_offer_pipe_bounded;
+use crate::contract::{payload_has_format, validate_clipboard_text, validate_rich_payload};
 use crate::linux::{
-    complete_reply, create_nonblocking_pipe, drain_pipe, notify_wake_pipe, wait_reply, ReplySlot,
+    complete_reply, create_nonblocking_pipe, drain_pipe, wait_reply, ReplySlot,
 };
 use crate::linux_proto::{
-    decode_remote_text, is_supported_text_mime, select_preferred_text_mime, WaylandSerialTracker,
-    MAX_REMOTE_CLIPBOARD_BYTES, PREFERRED_TEXT_MIMES,
+    decode_remote_text, offered_mimes_for_payload, payload_for_mime, select_preferred_mime,
+    WaylandSerialTracker,
 };
+use crate::spec::{ClipboardFormat, RichClipboardPayload};
 
 const WAYLAND_IO_TIMEOUT: Duration = Duration::from_secs(2);
 
 enum WlReply {
     Read(Result<Option<String>, ServiceError>),
+    ReadRich(Result<Option<RichClipboardPayload>, ServiceError>),
     Unit(Result<(), ServiceError>),
     Bool(Result<bool, ServiceError>),
 }
 
 enum WlCommand {
     Read(ReplySlot<WlReply>),
-    Write(String, ReplySlot<WlReply>),
-    HasText(ReplySlot<WlReply>),
+    ReadRich(ReplySlot<WlReply>),
+    WriteRich(RichClipboardPayload, ReplySlot<WlReply>),
+    HasFormat(ClipboardFormat, ReplySlot<WlReply>),
     Clear(ReplySlot<WlReply>),
     Shutdown,
 }
 
 type SharedQueue = super::WakeQueue<WlCommand>;
-
-fn read_offer_pipe_bounded(read_fd: OwnedFd) -> Result<Vec<u8>, ServiceError> {
-    let raw = read_fd.as_raw_fd();
-    let mut file = File::from(read_fd);
-    let mut out = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let deadline = Instant::now() + WAYLAND_IO_TIMEOUT;
-
-    loop {
-        let now = Instant::now();
-        if now >= deadline {
-            return Err(ServiceError::IoError(
-                "Wayland clipboard read timed out".to_owned(),
-            ));
-        }
-        let rem_ms = deadline
-            .saturating_duration_since(now)
-            .as_millis()
-            .min(i32::MAX as u128) as libc::c_int;
-        let mut pfd = libc::pollfd {
-            fd: raw,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: `pfd` points to a valid stack `pollfd`.
-        let rc = unsafe { libc::poll(&raw mut pfd, 1, rem_ms) };
-        if rc < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(ServiceError::IoError(format!(
-                "Wayland clipboard poll failed: {err}"
-            )));
-        }
-        if rc == 0 {
-            return Err(ServiceError::IoError(
-                "Wayland clipboard read timed out".to_owned(),
-            ));
-        }
-        match file.read(&mut chunk) {
-            Ok(0) => return Ok(out),
-            Ok(n) => {
-                if out.len().saturating_add(n) > MAX_REMOTE_CLIPBOARD_BYTES {
-                    return Err(ServiceError::IoError(
-                        "Wayland clipboard payload exceeded 64 MiB".to_owned(),
-                    ));
-                }
-                out.extend_from_slice(&chunk[..n]);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                return Err(ServiceError::IoError(format!(
-                    "Wayland clipboard pipe read failed: {e}"
-                )));
-            }
-        }
-    }
-}
 
 struct WaylandState {
     seat: Option<wl_seat::WlSeat>,
@@ -118,7 +62,7 @@ struct WaylandState {
     pending_offers: HashMap<wayland_client::backend::ObjectId, Vec<String>>,
     selection_offer: Option<(wl_data_offer::WlDataOffer, Vec<String>)>,
     owned_source: Option<wl_data_source::WlDataSource>,
-    owned_text: Option<String>,
+    owned_payload: Option<RichClipboardPayload>,
 }
 
 impl WaylandState {
@@ -133,7 +77,7 @@ impl WaylandState {
             pending_offers: HashMap::new(),
             selection_offer: None,
             owned_source: None,
-            owned_text: None,
+            owned_payload: None,
         }
     }
 
@@ -323,16 +267,14 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandState {
     ) {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
-                if is_supported_text_mime(&mime_type)
-                    && let Some(text) = state.owned_text.clone()
+                if let Some(payload) = state.owned_payload.as_ref()
+                    && let Some(text) = payload_for_mime(payload, &mime_type)
                 {
-                    let bytes = text.into_bytes();
+                    let bytes = text.as_bytes().to_vec();
                     if bytes.len() <= 32 * 1024 {
                         let mut file = File::from(fd);
                         let _ = file.write_all(&bytes);
                     } else {
-                        // Large payloads write on a detached helper thread so a slow consumer never
-                        // stalls our Wayland dispatch loop.
                         let _ = thread::Builder::new()
                             .name("nv-wl-clip-send".into())
                             .spawn(move || {
@@ -349,7 +291,7 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandState {
                     .is_some_and(|s| s.id() == source.id())
                 {
                     state.owned_source = None;
-                    state.owned_text = None;
+                    state.owned_payload = None;
                 }
                 source.destroy();
             }
@@ -436,14 +378,34 @@ impl WaylandClipboard {
 
     pub(crate) fn write_text(&self, text: &str) -> Result<(), ServiceError> {
         let valid = validate_clipboard_text(text)?;
-        match self.call(|s| WlCommand::Write(valid.to_owned(), s))? {
+        self.write_rich(RichClipboardPayload {
+            plain_text: Some(valid.to_owned()),
+            html: None,
+            rtf: None,
+        })
+    }
+
+    pub(crate) fn has_text(&self) -> Result<bool, ServiceError> {
+        self.has_format(ClipboardFormat::PlainText)
+    }
+
+    pub(crate) fn read_rich(&self) -> Result<Option<RichClipboardPayload>, ServiceError> {
+        match self.call(WlCommand::ReadRich)? {
+            WlReply::ReadRich(r) => r,
+            _ => Err(ServiceError::IoError("unexpected Wayland reply".to_owned())),
+        }
+    }
+
+    pub(crate) fn write_rich(&self, payload: RichClipboardPayload) -> Result<(), ServiceError> {
+        validate_rich_payload(&payload)?;
+        match self.call(|s| WlCommand::WriteRich(payload, s))? {
             WlReply::Unit(r) => r,
             _ => Err(ServiceError::IoError("unexpected Wayland reply".to_owned())),
         }
     }
 
-    pub(crate) fn has_text(&self) -> Result<bool, ServiceError> {
-        match self.call(WlCommand::HasText)? {
+    pub(crate) fn has_format(&self, format: ClipboardFormat) -> Result<bool, ServiceError> {
+        match self.call(|s| WlCommand::HasFormat(format, s))? {
             WlReply::Bool(r) => r,
             _ => Err(ServiceError::IoError("unexpected Wayland reply".to_owned())),
         }
@@ -499,19 +461,23 @@ fn run_wayland_worker(
             match cmd {
                 WlCommand::Shutdown => break 'worker,
                 WlCommand::Read(slot) => {
-                    let res = handle_wl_read(&conn, &mut eq, &mut state);
+                    let res = handle_wl_read_format(&conn, &mut eq, &mut state, ClipboardFormat::PlainText);
                     complete_reply(slot, WlReply::Read(res));
                 }
-                WlCommand::Write(text, slot) => {
-                    let res = handle_wl_write(&conn, &qh, &mut state, text);
+                WlCommand::ReadRich(slot) => {
+                    let res = handle_wl_read_rich(&conn, &mut eq, &mut state);
+                    complete_reply(slot, WlReply::ReadRich(res));
+                }
+                WlCommand::WriteRich(payload, slot) => {
+                    let res = handle_wl_write_rich(&conn, &qh, &mut state, payload);
                     complete_reply(slot, WlReply::Unit(res));
                 }
-                WlCommand::HasText(slot) => {
+                WlCommand::HasFormat(format, slot) => {
                     let _ = eq.dispatch_pending(&mut state);
-                    let has = if let Some(owned) = state.owned_text.as_deref() {
-                        !owned.is_empty()
+                    let has = if state.owned_payload.is_some() {
+                        payload_has_format(state.owned_payload.as_ref(), format)
                     } else if let Some((_, mimes)) = state.selection_offer.as_ref() {
-                        select_preferred_text_mime(mimes).is_some()
+                        select_preferred_mime(mimes, format).is_some()
                     } else {
                         false
                     };
@@ -565,19 +531,13 @@ fn run_wayland_worker(
     }
 }
 
-fn handle_wl_read(
+fn receive_offer_format(
     conn: &Connection,
-    eq: &mut wayland_client::EventQueue<WaylandState>,
-    state: &mut WaylandState,
+    offer: &wl_data_offer::WlDataOffer,
+    mimes: &[String],
+    format: ClipboardFormat,
 ) -> Result<Option<String>, ServiceError> {
-    let _ = eq.dispatch_pending(state);
-    if let Some(owned) = state.owned_text.clone() {
-        return Ok(Some(owned));
-    }
-    let Some((offer, mimes)) = state.selection_offer.as_ref() else {
-        return Ok(None);
-    };
-    let Some(mime) = select_preferred_text_mime(mimes) else {
+    let Some(mime) = select_preferred_mime(mimes, format) else {
         return Ok(None);
     };
     let (read_fd, write_fd) = create_nonblocking_pipe()?;
@@ -585,27 +545,68 @@ fn handle_wl_read(
     drop(write_fd);
     conn.flush()
         .map_err(|e| ServiceError::IoError(format!("Wayland flush failed: {e}")))?;
-    let bytes = read_offer_pipe_bounded(read_fd)?;
+    let bytes = read_offer_pipe_bounded(read_fd, WAYLAND_IO_TIMEOUT)?;
     decode_remote_text(&bytes, false).map(Some)
 }
 
-fn handle_wl_write(
+fn handle_wl_read_format(
+    conn: &Connection,
+    eq: &mut wayland_client::EventQueue<WaylandState>,
+    state: &mut WaylandState,
+    format: ClipboardFormat,
+) -> Result<Option<String>, ServiceError> {
+    let _ = eq.dispatch_pending(state);
+    if let Some(owned) = state.owned_payload.as_ref() {
+        return Ok(match format {
+            ClipboardFormat::PlainText => owned.plain_text.clone(),
+            ClipboardFormat::Html => owned.html.clone(),
+            ClipboardFormat::Rtf => owned.rtf.clone(),
+        });
+    }
+    let Some((offer, mimes)) = state.selection_offer.as_ref() else {
+        return Ok(None);
+    };
+    receive_offer_format(conn, offer, mimes, format)
+}
+
+fn handle_wl_read_rich(
+    conn: &Connection,
+    eq: &mut wayland_client::EventQueue<WaylandState>,
+    state: &mut WaylandState,
+) -> Result<Option<RichClipboardPayload>, ServiceError> {
+    let _ = eq.dispatch_pending(state);
+    if let Some(owned) = state.owned_payload.clone() {
+        return Ok(Some(owned));
+    }
+    let Some((offer, mimes)) = state.selection_offer.as_ref() else {
+        return Ok(None);
+    };
+    let plain_text = receive_offer_format(conn, offer, mimes, ClipboardFormat::PlainText)?;
+    let html = receive_offer_format(conn, offer, mimes, ClipboardFormat::Html)?;
+    let rtf = receive_offer_format(conn, offer, mimes, ClipboardFormat::Rtf)?;
+    if plain_text.is_none() && html.is_none() && rtf.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(RichClipboardPayload { plain_text, html, rtf }))
+}
+
+fn handle_wl_write_rich(
     conn: &Connection,
     qh: &QueueHandle<WaylandState>,
     state: &mut WaylandState,
-    text: String,
+    payload: RichClipboardPayload,
 ) -> Result<(), ServiceError> {
     let (Some(mgr), Some(dev)) = (&state.data_device_manager, &state.data_device) else {
         return Err(ServiceError::Unsupported);
     };
     let source = mgr.create_data_source(qh, ());
-    for &mime in PREFERRED_TEXT_MIMES {
+    for mime in offered_mimes_for_payload(&payload) {
         source.offer(mime.to_owned());
     }
     if let Some(old) = state.owned_source.replace(source.clone()) {
         old.destroy();
     }
-    state.owned_text = Some(text);
+    state.owned_payload = Some(payload);
     dev.set_selection(Some(&source), state.serials.latest());
     conn.flush()
         .map_err(|e| ServiceError::IoError(format!("Wayland flush failed: {e}")))
@@ -618,7 +619,7 @@ fn handle_wl_clear(conn: &Connection, state: &mut WaylandState) -> Result<(), Se
     if let Some(old) = state.owned_source.take() {
         old.destroy();
     }
-    state.owned_text = None;
+    state.owned_payload = None;
     dev.set_selection(None, state.serials.latest());
     conn.flush()
         .map_err(|e| ServiceError::IoError(format!("Wayland flush failed: {e}")))

@@ -35,6 +35,18 @@ class QtClipboardHost final : public nv::hybrid::HybridClipboardHost {
       uint64_t request_id,
       std::string_view text,
       std::function<void(int32_t)> on_done) override;
+  std::optional<nv::hybrid::RichClipboardPayload> readRich(NvSurfaceToken surface) override;
+  void writeRich(NvSurfaceToken surface, const nv::hybrid::RichClipboardPayload& payload) override;
+  bool hasFormat(NvSurfaceToken surface, nv::hybrid::ClipboardFormat format) override;
+  void readRichAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::function<void(int32_t, std::optional<nv::hybrid::RichClipboardPayload>)> on_done) override;
+  void writeRichAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      const nv::hybrid::RichClipboardPayload& payload,
+      std::function<void(int32_t)> on_done) override;
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
   struct State;  // Opaque; defined in Core.cpp.

@@ -50,6 +50,19 @@ mod native {
             self.has.store(false, Ordering::Relaxed);
             Ok(())
         }
+
+        fn read_rich(&self) -> Result<Option<nativeview_clipboard::RichClipboardPayload>, NvModStatus> {
+            Ok(None)
+        }
+
+        fn write_rich(&self, payload: nativeview_clipboard::RichClipboardPayload) -> Result<(), NvModStatus> {
+            self.has.store(payload.plain_text.as_deref().is_some_and(|s| !s.is_empty()), Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn has_format(&self, _format: nativeview_clipboard::ClipboardFormat) -> Result<bool, NvModStatus> {
+            Ok(self.has.load(Ordering::Relaxed))
+        }
     }
 
     impl ClipboardAsyncBackend for BenchClipboard {}

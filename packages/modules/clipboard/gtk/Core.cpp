@@ -20,6 +20,68 @@ bool formats_have_text(GdkContentFormats* formats) noexcept {
          gdk_content_formats_contain_mime_type(formats, "text/plain") != FALSE;
 }
 
+bool formats_have_format(GdkContentFormats* formats, nv::hybrid::ClipboardFormat fmt) noexcept {
+  if (formats == nullptr) return false;
+  switch (fmt) {
+    case nv::hybrid::ClipboardFormat::PlainText:
+      return formats_have_text(formats);
+    case nv::hybrid::ClipboardFormat::Html:
+      return gdk_content_formats_contain_mime_type(formats, "text/html") != FALSE ||
+             gdk_content_formats_contain_mime_type(formats, "text/html;charset=utf-8") != FALSE;
+    case nv::hybrid::ClipboardFormat::Rtf:
+      return gdk_content_formats_contain_mime_type(formats, "text/rtf") != FALSE ||
+             gdk_content_formats_contain_mime_type(formats, "application/rtf") != FALSE;
+  }
+  return false;
+}
+
+void validate_rich_no_nul(const nv::hybrid::RichClipboardPayload& payload) {
+  if (!payload.plainText.has_value() && !payload.html.has_value() && !payload.rtf.has_value()) {
+    throw nv::host::DirectError(
+        NV_MOD_INVALID_ARG, "GTK4 rich clipboard payload must have at least one representation");
+  }
+  auto check = [](const std::optional<std::string>& opt) {
+    if (opt.has_value() && opt->find('\0') != std::string::npos) {
+      throw nv::host::DirectError(
+          NV_MOD_INVALID_ARG, "GTK4 clipboard text must not contain NUL bytes");
+    }
+  };
+  check(payload.plainText);
+  check(payload.html);
+  check(payload.rtf);
+}
+
+void set_gdk_rich_content(GdkClipboard* cb, const nv::hybrid::RichClipboardPayload& payload) {
+  std::vector<GdkContentProvider*> providers;
+  providers.reserve(4u);
+  if (payload.plainText.has_value()) {
+    GValue val = G_VALUE_INIT;
+    g_value_init(&val, G_TYPE_STRING);
+    g_value_set_string(&val, payload.plainText->c_str());
+    providers.push_back(gdk_content_provider_new_for_value(&val));
+    g_value_unset(&val);
+  }
+  if (payload.html.has_value()) {
+    GBytes* bytes = g_bytes_new(payload.html->data(), payload.html->size());
+    providers.push_back(gdk_content_provider_new_for_bytes("text/html", bytes));
+    g_bytes_unref(bytes);
+  }
+  if (payload.rtf.has_value()) {
+    GBytes* bytes = g_bytes_new(payload.rtf->data(), payload.rtf->size());
+    providers.push_back(gdk_content_provider_new_for_bytes("text/rtf", bytes));
+    g_bytes_unref(bytes);
+  }
+  if (providers.size() == 1u) {
+    gdk_clipboard_set_content(cb, providers[0]);
+    g_object_unref(providers[0]);
+  } else if (!providers.empty()) {
+    // `gdk_content_provider_new_union` takes ownership of each element in the array.
+    GdkContentProvider* uni = gdk_content_provider_new_union(providers.data(), providers.size());
+    gdk_clipboard_set_content(cb, uni);
+    g_object_unref(uni);
+  }
+}
+
 }  // namespace
 
 struct GtkClipboardHost::State {
@@ -40,6 +102,7 @@ struct GtkClipboardHost::State {
   std::mutex mu;
   std::unordered_map<uint64_t, std::shared_ptr<PendingOp>> pending;
   nv::clipboard_detail::CancelTombstones tombstones;
+  std::optional<nv::hybrid::RichClipboardPayload> local_rich;
 
   void erase_if_match(uint64_t request_id, const std::shared_ptr<PendingOp>& entry) {
     nv::clipboard_detail::erase_pending_if_match(mu, pending, request_id, entry);
@@ -195,6 +258,8 @@ void GtkClipboardHost::writeText(NvSurfaceToken /*surface*/, std::string_view te
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
     }
     gdk_clipboard_set_text(cb, owned.c_str());
+    std::lock_guard<std::mutex> lock(state_->mu);
+    state_->local_rich = nv::hybrid::RichClipboardPayload{owned, std::nullopt, std::nullopt};
   });
 }
 
@@ -229,6 +294,8 @@ void GtkClipboardHost::clear(NvSurfaceToken /*surface*/) {
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
     }
     gdk_clipboard_set_content(cb, nullptr);
+    std::lock_guard<std::mutex> lock(state_->mu);
+    state_->local_rich = std::nullopt;
   });
 }
 
@@ -373,11 +440,121 @@ void GtkClipboardHost::writeTextAsync(
           return;
         }
         gdk_clipboard_set_text(cb, owned.c_str());
+        {
+          std::lock_guard<std::mutex> lock(state->mu);
+          state->local_rich = nv::hybrid::RichClipboardPayload{owned, std::nullopt, std::nullopt};
+        }
         if (!entry->completed.exchange(true, std::memory_order_acq_rel)) {
           if (auto done = std::move(entry->on_write_done)) done(NV_MOD_OK);
         }
       },
       std::move(abort_fn));
+}
+
+std::optional<nv::hybrid::RichClipboardPayload> GtkClipboardHost::readRich(
+    NvSurfaceToken surface) {
+  return nv::os_modules::run_sync_on_gtk_main(
+      gate_, [this, surface]() -> std::optional<nv::hybrid::RichClipboardPayload> {
+        GdkClipboard* cb = clipboard();
+        if (cb == nullptr) {
+          throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
+        }
+        if (gdk_clipboard_is_local(cb) != FALSE) {
+          std::lock_guard<std::mutex> lock(state_->mu);
+          if (state_->local_rich.has_value()) return state_->local_rich;
+        }
+        auto text = readText(surface);
+        if (!text.has_value()) return std::nullopt;
+        return nv::hybrid::RichClipboardPayload{std::move(text), std::nullopt, std::nullopt};
+      });
+}
+
+void GtkClipboardHost::writeRich(
+    NvSurfaceToken /*surface*/,
+    const nv::hybrid::RichClipboardPayload& payload) {
+  validate_rich_no_nul(payload);
+  nv::hybrid::RichClipboardPayload owned = payload;
+  nv::os_modules::run_sync_on_gtk_main(gate_, [this, owned = std::move(owned)]() {
+    GdkClipboard* cb = clipboard();
+    if (cb == nullptr) {
+      throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
+    }
+    set_gdk_rich_content(cb, owned);
+    std::lock_guard<std::mutex> lock(state_->mu);
+    state_->local_rich = owned;
+  });
+}
+
+bool GtkClipboardHost::hasFormat(NvSurfaceToken surface, nv::hybrid::ClipboardFormat format) {
+  if (format == nv::hybrid::ClipboardFormat::PlainText) {
+    return hasText(surface);
+  }
+  return nv::os_modules::run_sync_on_gtk_main(gate_, [this, format]() -> bool {
+    GdkClipboard* cb = clipboard();
+    if (cb == nullptr) {
+      throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
+    }
+    return formats_have_format(gdk_clipboard_get_formats(cb), format);
+  });
+}
+
+void GtkClipboardHost::readRichAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<nv::hybrid::RichClipboardPayload>)> on_done) {
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->tombstones.consume_unlocked(request_id)) {
+      if (on_done) on_done(NV_MOD_CANCELLED, std::nullopt);
+      return;
+    }
+  }
+  try {
+    auto rich = readRich(surface);
+    if (on_done) on_done(NV_MOD_OK, std::move(rich));
+  } catch (const nv::host::DirectError& e) {
+    if (e.code() == NV_MOD_UNSUPPORTED) {
+      readTextAsync(
+          surface,
+          request_id,
+          [on_done = std::move(on_done)](int32_t status, std::optional<std::string> text) {
+            if (!on_done) return;
+            if (status != NV_MOD_OK || !text.has_value()) {
+              on_done(status, std::nullopt);
+            } else {
+              on_done(
+                  NV_MOD_OK,
+                  nv::hybrid::RichClipboardPayload{std::move(text), std::nullopt, std::nullopt});
+            }
+          });
+      return;
+    }
+    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR, std::nullopt);
+  } catch (...) {
+    if (on_done) on_done(NV_MOD_INTERNAL_ERROR, std::nullopt);
+  }
+}
+
+void GtkClipboardHost::writeRichAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const nv::hybrid::RichClipboardPayload& payload,
+    std::function<void(int32_t)> on_done) {
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->tombstones.consume_unlocked(request_id)) {
+      if (on_done) on_done(NV_MOD_CANCELLED);
+      return;
+    }
+  }
+  try {
+    writeRich(surface, payload);
+    if (on_done) on_done(NV_MOD_OK);
+  } catch (const nv::host::DirectError& e) {
+    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
+  } catch (...) {
+    if (on_done) on_done(NV_MOD_INTERNAL_ERROR);
+  }
 }
 
 void GtkClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
@@ -399,6 +576,68 @@ void GtkClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
     } else {
       entry->complete_cancelled();
     }
+  }
+}
+
+bool formats_have_format(GdkContentFormats* formats, nv::hybrid::ClipboardFormat fmt) noexcept {
+  if (formats == nullptr) return false;
+  switch (fmt) {
+    case nv::hybrid::ClipboardFormat::PlainText:
+      return formats_have_text(formats);
+    case nv::hybrid::ClipboardFormat::Html:
+      return gdk_content_formats_contain_mime_type(formats, "text/html") != FALSE ||
+             gdk_content_formats_contain_mime_type(formats, "text/html;charset=utf-8") != FALSE;
+    case nv::hybrid::ClipboardFormat::Rtf:
+      return gdk_content_formats_contain_mime_type(formats, "text/rtf") != FALSE ||
+             gdk_content_formats_contain_mime_type(formats, "application/rtf") != FALSE;
+  }
+  return false;
+}
+
+void validate_rich_no_nul(const nv::hybrid::RichClipboardPayload& payload) {
+  if (!payload.plainText.has_value() && !payload.html.has_value() && !payload.rtf.has_value()) {
+    throw nv::host::DirectError(
+        NV_MOD_INVALID_ARG, "GTK4 rich clipboard payload must have at least one representation");
+  }
+  auto check = [](const std::optional<std::string>& opt) {
+    if (opt.has_value() && opt->find('\0') != std::string::npos) {
+      throw nv::host::DirectError(
+          NV_MOD_INVALID_ARG, "GTK4 clipboard text must not contain NUL bytes");
+    }
+  };
+  check(payload.plainText);
+  check(payload.html);
+  check(payload.rtf);
+}
+
+void set_gdk_rich_content(GdkClipboard* cb, const nv::hybrid::RichClipboardPayload& payload) {
+  std::vector<GdkContentProvider*> providers;
+  providers.reserve(4u);
+  if (payload.plainText.has_value()) {
+    GValue val = G_VALUE_INIT;
+    g_value_init(&val, G_TYPE_STRING);
+    g_value_set_string(&val, payload.plainText->c_str());
+    providers.push_back(gdk_content_provider_new_for_value(&val));
+    g_value_unset(&val);
+  }
+  if (payload.html.has_value()) {
+    GBytes* bytes = g_bytes_new(payload.html->data(), payload.html->size());
+    providers.push_back(gdk_content_provider_new_for_bytes("text/html", bytes));
+    g_bytes_unref(bytes);
+  }
+  if (payload.rtf.has_value()) {
+    GBytes* bytes = g_bytes_new(payload.rtf->data(), payload.rtf->size());
+    providers.push_back(gdk_content_provider_new_for_bytes("text/rtf", bytes));
+    g_bytes_unref(bytes);
+  }
+  if (providers.size() == 1u) {
+    gdk_clipboard_set_content(cb, providers[0]);
+    g_object_unref(providers[0]);
+  } else if (!providers.empty()) {
+    // `gdk_content_provider_new_union` takes ownership of each element in the array.
+    GdkContentProvider* uni = gdk_content_provider_new_union(providers.data(), providers.size());
+    gdk_clipboard_set_content(cb, uni);
+    g_object_unref(uni);
   }
 }
 

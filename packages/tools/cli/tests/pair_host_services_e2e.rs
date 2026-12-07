@@ -81,6 +81,18 @@ impl DirectClipboardOps for PendingCancelClipboard {
     fn clear(&self) -> Result<(), NvModStatus> {
         self.mem.clear()
     }
+
+    fn read_rich(&self) -> Result<Option<nativeview_clipboard::RichClipboardPayload>, NvModStatus> {
+        self.mem.read_rich()
+    }
+
+    fn write_rich(&self, payload: nativeview_clipboard::RichClipboardPayload) -> Result<(), NvModStatus> {
+        self.mem.write_rich(payload)
+    }
+
+    fn has_format(&self, format: nativeview_clipboard::ClipboardFormat) -> Result<bool, NvModStatus> {
+        self.mem.has_format(format)
+    }
 }
 
 impl ClipboardAsyncBackend for PendingCancelClipboard {
