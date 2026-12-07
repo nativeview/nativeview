@@ -6,7 +6,6 @@ use std::rc::Rc;
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web_runtime::{DEFAULT_SURFACE_ID, MountHook, MountMode, MountedSurface, WebAppSession};
 use nativeview_example_issues_api::parse_comments_issue_query;
-use nativeview_reactive::provide_context;
 use nativeview_example_issues_client::browser::{BrowserIssuesRoot, IssuesBootConfig, browser_query_client};
 use nativeview_example_issues_client::wasm_query_stream::{QueryStreamGuard, SeedHashesFn, attach_nv_query_stream};
 use wasm_bindgen::prelude::*;
@@ -39,7 +38,7 @@ pub fn start_issues_app(mount_id: &str, api_base: Option<String>) -> Result<WebA
         "IssuesApp", DEFAULT_SURFACE_ID, mount_id, None, has_ssr, MountMode::Standalone,
         move |sid, backend, vp| {
             let app = ReactiveRuntimeApp::from_view(sid, move || {
-                provide_context(IssuesBootConfig { client, featured_issue_id, stream_guard }); BrowserIssuesRoot::new()
+                BrowserIssuesRoot::new(IssuesBootConfig { client, featured_issue_id, stream_guard })
             });
             WebAppSession::new_reactive(sid, app, crate::register_issues_web_systems, backend, vp)
         },

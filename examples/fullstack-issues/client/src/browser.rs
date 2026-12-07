@@ -10,7 +10,7 @@ use nativeview_http_web::{
 };
 use nativeview_query::{QueryClientConfig, Shared};
 use nativeview_query_view::{erased_query_client_with_clock, ErasedQueryClient};
-use nativeview_reactive::{on_cleanup, try_use_context};
+use nativeview_reactive::on_cleanup;
 use nativeview_view::{component, view, View};
 
 use crate::wasm_query_stream::QueryStreamGuard;
@@ -24,9 +24,7 @@ pub struct IssuesBootConfig {
 }
 
 #[component]
-pub fn BrowserIssuesRoot() -> impl View {
-    let boot = try_use_context::<IssuesBootConfig>()
-        .expect("IssuesBootConfig must be provided before mounting BrowserIssuesRoot");
+pub fn BrowserIssuesRoot(boot: IssuesBootConfig) -> impl View {
     let client_for_lifecycle = boot.client.clone();
     // Hold `LifecycleGuard` inside the root scope so unmount detaches window listeners cleanly.
     let focus_client = client_for_lifecycle.clone();

@@ -5,6 +5,8 @@
 //! `nativeview-http-hyper::HyperTransport::with_background_runtime()` (Native Skia Bearer auth),
 //! and `nativeview-server::DirectTransport` (SSR / headless tests).
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
 /// The issues family's web table plugins (`nativeview-web-html` only: no canvas), registered identically
 /// by the SSR server and the browser shell so Frame-0 tags and placement checks match.
 #[cfg(feature = "web")]
