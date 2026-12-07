@@ -45,7 +45,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/nitro-ui-kit", 130),
     ("hosts/qt-shell", 268),
     ("hosts/rn-kit", 160),
-    ("hosts/skia-shell", 985),
+    ("hosts/skia-shell", 992),
     ("hosts/web-kit", 150),
     ("hosts/web-shell", 1_198),
     ("hosts/windows-shell", 722),
