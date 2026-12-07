@@ -1,0 +1,41 @@
+// Shared Qt 6 `NativeViewComponent` helpers (fixed-notation QSS formatting and explicit
+// `nv.accessibility` role/label probing).
+#pragma once
+
+#include <nv/host/scene_nodes.hpp>
+
+#include <QString>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace nv::qt_util {
+
+struct ExplicitA11y {
+  bool has_role = false;
+  bool has_label = false;
+};
+
+[[nodiscard]] inline ExplicitA11y read_explicit_a11y(const host::SceneReader& scene, const host::SceneTables& tables,
+                                                     uint32_t index) noexcept {
+  ExplicitA11y out{};
+  if (const NvNodeRow* row = scene.row(index)) {
+    if (const host::RowRef a = tables.accessibility.at(index, *row); a.present()) {
+      out.has_role = a.opt_bits(NV_TABLE_ACCESSIBILITY_ROLE).has_value();
+      out.has_label = !a.str(NV_TABLE_ACCESSIBILITY_LABEL, scene).empty();
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] inline QString qss_rgba(host::Rgba c) {
+  return QStringLiteral("rgba(%1, %2, %3, %4)").arg(c.r()).arg(c.g()).arg(c.b()).arg(c.a());
+}
+
+[[nodiscard]] inline QString qss_px(float v) {
+  const double clamped = std::isfinite(v) ? static_cast<double>(std::clamp(v, 0.0f, 10000.0f)) : 0.0;
+  return QString::number(clamped, 'f', 2);
+}
+
+}  // namespace nv::qt_util

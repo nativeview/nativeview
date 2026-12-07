@@ -7,6 +7,12 @@
 #if NV_MOD_CHARTS
 #include <nv/charts/spec_encoder.hpp>
 #endif
+#if NV_MOD_TOGGLE
+#include <nv/toggle/nv_toggle_tables.generated.h>
+#endif
+#if NV_MOD_PROGRESS
+#include <nv/progress/nv_progress_tables.generated.h>
+#endif
 #if NV_MOD_TEXT_INPUT
 #include <nv/text_input/qt/component.hpp>
 #endif
@@ -96,7 +102,9 @@ void test_quick_all_five_components() {
   nv::host_modules::register_component_plugins(item.host());
   NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
   const QImage img = q.grab();
-  NV_CHECK(item.sceneGraphStats().componentRasterizations == 5u);
+  // Gauge, DateText, and Charts use `QtPaintComponent` (3 rasterizations); Toggle and Progress
+  // render via `QtQuickNativeViewComponent` (`QQuickPaintedItem`) directly into the scene graph.
+  NV_CHECK(item.sceneGraphStats().componentRasterizations == 3u);
 
   // Toggle green track (row 0..40), Gauge red bar (row 40..60), Progress blue bar (row 60..76),
   // DateText dark slate glyphs (row 76..104), Chart red bar (row 104..200).
@@ -118,7 +126,7 @@ void test_quick_all_five_components() {
   w.define_resource(kPalRes, nv::charts::kChartPaletteKind, nv::charts::encode_palette(pal));
   flush(item.host());
   const QImage img2 = q.grab();
-  NV_CHECK(item.sceneGraphStats().componentRasterizations == 6u);
+  NV_CHECK(item.sceneGraphStats().componentRasterizations == 4u);
   NV_CHECK(img2.pixelColor(80, 150).green() > 200 && img2.pixelColor(80, 150).red() < 70);
 
   // Switch chart spec to Treemap and verify non-background blue & orange tile pixels inside chart rect.
@@ -129,7 +137,7 @@ void test_quick_all_five_components() {
   w.define_resource(kSpecRes, nv::charts::kChartSpecKind, tm.finish());
   flush(item.host());
   const QImage img3 = q.grab();
-  NV_CHECK(item.sceneGraphStats().componentRasterizations == 7u);
+  NV_CHECK(item.sceneGraphStats().componentRasterizations == 5u);
   size_t blue_px = 0u, orange_px = 0u;
   for (int y = 104; y < 200; ++y) {
     for (int x = 0; x < 160; ++x) {

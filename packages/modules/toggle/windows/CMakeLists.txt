@@ -13,7 +13,8 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_toggle_windows ALIAS nv::toggle_windows TOOLKIT WINDOWS
-  SOURCES D2D.cpp LIBS nv::toggle_cxx WIN32_LIBS d2d1
+  SOURCES Component.cpp Control.cpp D2D.cpp LIBS nv::toggle_cxx
+  WIN32_LIBS comctl32 user32 gdi32 d2d1
 )
 
 option(NV_TOGGLE_WINDOWS_BUILD_TESTS "Build the nv_toggle_windows test suite" ${PROJECT_IS_TOP_LEVEL})
@@ -33,7 +34,7 @@ if(NV_TOGGLE_WINDOWS_BUILD_TESTS)
   add_test(NAME nv_toggle_windows COMMAND nv_toggle_windows_test)
 
   set(_hdr_tu "${CMAKE_CURRENT_BINARY_DIR}/header_check_toggle_windows.cpp")
-  file(WRITE "${_hdr_tu}" "#include <nv/toggle/windows/adaptive_card.hpp>\n#include <nv/toggle/windows/paint_component.hpp>\n")
+  file(WRITE "${_hdr_tu}" "#include <nv/toggle/windows/adaptive_card.hpp>\n#include <nv/toggle/windows/component.hpp>\n#include <nv/toggle/windows/paint_component.hpp>\n")
   add_library(nv_toggle_windows_hdr_check OBJECT "${_hdr_tu}")
   set_target_properties(nv_toggle_windows_hdr_check PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

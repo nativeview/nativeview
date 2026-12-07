@@ -119,6 +119,7 @@ class ProgressPaintState {
                      host::PaintInvalidator invalidator, bool full) {
     const auto drop_owner = [&](uint32_t nid) {
       live_nodes_.erase(nid);
+      deferred_nodes_.erase(nid);
       if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
     };
     host::prune_detached_owners(scene, table, entries_, detached_owners, full, drop_owner);
@@ -142,8 +143,13 @@ class ProgressPaintState {
       if (next.has_timer_interval()) live_nodes_.insert(nid);
       else live_nodes_.erase(nid);
 
+      const bool defer = host::has_visual_children(scene, idx);
+      const bool was_deferred = deferred_nodes_.contains(nid);
+      if (defer) deferred_nodes_.insert(nid);
+      else deferred_nodes_.erase(nid);
+
       auto [it, inserted] = entries_.try_emplace(nid);
-      if (inserted || !(it->second == next)) {
+      if (inserted || !(it->second == next) || defer != was_deferred) {
         it->second = next;
         invalidator.invalidate(nid);
       }
@@ -155,6 +161,7 @@ class ProgressPaintState {
     return it == entries_.end() ? nullptr : &it->second;
   }
 
+  [[nodiscard]] bool is_deferred(uint32_t node_id) const noexcept { return deferred_nodes_.contains(node_id); }
   [[nodiscard]] bool has_live_nodes() const noexcept { return !live_nodes_.empty(); }
   void invalidate_live_nodes(host::PaintInvalidator invalidator) const noexcept {
     for (const uint32_t nid : live_nodes_) invalidator.invalidate(nid);
@@ -163,11 +170,13 @@ class ProgressPaintState {
   void clear() noexcept {
     entries_.clear();
     live_nodes_.clear();
+    deferred_nodes_.clear();
   }
 
  private:
   std::unordered_map<uint32_t, ProgressEntry> entries_;
   std::unordered_set<uint32_t> live_nodes_;
+  std::unordered_set<uint32_t> deferred_nodes_;
 };
 
 }  // namespace nv::progress

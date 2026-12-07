@@ -1,4 +1,4 @@
-// Qt Widgets component-module parity tests (`toggle`, `gauge`, `progress`, `date-text`, `charts`)
+// Qt Widgets component-module parity tests (`gauge`, `date-text`, `charts`)
 // exercising `PaintComponent` registration via `NV_MODULES`, real `QPainter` `QImage` pixels,
 // resource invalidation, zero spurious redraws, detach cleanup, and zero-plugin no-op behavior.
 #include <nv/qt/widget_internal.hpp>
@@ -15,7 +15,7 @@
 
 namespace {
 
-#if NV_MOD_TOGGLE || NV_MOD_GAUGE || NV_MOD_PROGRESS || NV_MOD_DATE_TEXT || NV_MOD_CHARTS
+#if NV_MOD_GAUGE || NV_MOD_DATE_TEXT || NV_MOD_CHARTS
 using namespace nv::qt;
 using namespace nv::qt::test;
 namespace h = nv::host;
@@ -35,76 +35,6 @@ size_t count_pixels(const QImage& img, Pred&& pred) {
 #if NV_MOD_DATE_TEXT
 size_t count_opaque_pixels(const QImage& img) {
   return count_pixels(img, [](const QColor& c) { return c.alpha() > 16; });
-}
-#endif
-
-#if NV_MOD_TOGGLE
-void test_qt_toggle() {
-  constexpr uint32_t kToggle = 2u;
-  const auto init_scene = [](h::Nv02Writer& w) {
-    w.create(1u);
-    w.create(kToggle);
-    size_node(w, kToggle, 72.0f, 40.0f);
-    w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, 0u);
-    w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_TINT, h::rgba(34, 197, 94));
-    const uint32_t kids[] = {kToggle};
-    w.set_children(1u, kids);
-  };
-
-  {
-    ScriptedApp plain_app;
-    init_scene(plain_app.w);
-    NvQtWidget plain;
-    NV_CHECK(plain.host().attach_interface(&ScriptedApp::get_interface));
-    auto* node = dynamic_cast<NvQtNodeWidget*>(plain.nativeWidgetForNodeId(kToggle));
-    NV_CHECK(node != nullptr && node->paint().active_paint.empty());
-    NV_CHECK(plain.componentRedrawCountForNodeId(kToggle) == 0u);
-  }
-
-  ScriptedApp app;
-  h::Nv02Writer& w = app.w;
-  init_scene(w);
-
-  NvQtWidget widget;
-  QtHost& host = widget.host();
-  nv::host_modules::register_component_plugins(host);
-  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  auto* node = dynamic_cast<NvQtNodeWidget*>(widget.nativeWidgetForNodeId(kToggle));
-  NV_CHECK(node != nullptr && node->paint().active_paint.any());
-  NV_CHECK(widget.componentRedrawCountForNodeId(kToggle) == 1u);
-
-  const QImage unchecked = render(node);
-  NV_CHECK(unchecked.pixelColor(20, 20).red() > 230 && unchecked.pixelColor(52, 20).green() < 170);
-
-  w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, 1u);
-  flush(host);
-  NV_CHECK(widget.componentRedrawCountForNodeId(kToggle) == 2u);
-  const QImage checked = render(node);
-  NV_CHECK(checked.pixelColor(20, 20).green() > 180 && checked.pixelColor(20, 20).red() < 60);
-  NV_CHECK(checked.pixelColor(52, 20).red() > 230 && checked.pixelColor(52, 20).green() > 230);
-
-  // Visual child causes defer_to_children; child-only display:none flips it back.
-  constexpr uint32_t kChild = 3u;
-  w.create(kChild);
-  size_node(w, kChild, 20.0f, 20.0f);
-  const uint32_t t_kids[] = {kChild};
-  w.set_children(kToggle, t_kids);
-  flush(host);
-  NV_CHECK(widget.componentRedrawCountForNodeId(kToggle) == 3u);
-  NV_CHECK(count_pixels(render(node), [](const QColor& c) { return c.green() > 180 && c.red() < 60; }) == 0u);
-
-  w.set(kChild, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE);
-  flush(host);
-  NV_CHECK(widget.componentRedrawCountForNodeId(kToggle) == 4u);
-  NV_CHECK(render(node).pixelColor(20, 20).green() > 180);
-
-  w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_DISABLED, 1u);
-  flush(host);
-  NV_CHECK(widget.componentRedrawCountForNodeId(kToggle) == 5u && render(node).pixelColor(20, 20).alpha() < 180);
-
-  w.detach(kToggle, NV_TABLE_TOGGLE_DESC);
-  flush(host);
-  NV_CHECK(node->paint().active_paint.empty());
 }
 #endif
 
@@ -180,54 +110,6 @@ void test_qt_gauge() {
   NV_CHECK(widget.componentRedrawCountForNodeId(kInherit) == r_before + 1u);
   const QImage inh_typo = render(inh_n);
   NV_CHECK(inh_typo.pixelColor(25, 10).blue() > 200 && inh_typo.pixelColor(25, 10).red() < 80);
-}
-#endif
-
-#if NV_MOD_PROGRESS
-void test_qt_progress() {
-  constexpr uint32_t kProg = 2u;
-  ScriptedApp app;
-  h::Nv02Writer& w = app.w;
-  w.create(1u);
-  w.create(kProg);
-  size_node(w, kProg, 100.0f, 16.0f);
-  w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_VALUE, 40.0f);
-  w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TOTAL, 100.0f);
-  w.set(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TINT, h::rgba(59, 130, 246));
-  const uint32_t kids[] = {kProg};
-  w.set_children(1u, kids);
-
-  NvQtWidget widget;
-  QtHost& host = widget.host();
-  nv::host_modules::register_component_plugins(host);
-  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  auto* node = dynamic_cast<NvQtNodeWidget*>(widget.nativeWidgetForNodeId(kProg));
-  NV_CHECK(node != nullptr);
-
-  const QImage det = render(node);
-  NV_CHECK(det.pixelColor(15, 8).blue() > 220 && det.pixelColor(15, 8).alpha() > 220);
-  NV_CHECK(det.pixelColor(80, 8).alpha() < 100 && det.pixelColor(80, 8).alpha() > 10);
-
-  w.set(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_INDETERMINATE, 1u);
-  flush(host);
-  NV_CHECK(widget.componentRedrawCountForNodeId(kProg) == 2u);
-  const QImage ind = render(node);
-  NV_CHECK(ind.pixelColor(50, 8).alpha() > 220 && ind.pixelColor(10, 8).alpha() < 100);
-
-  // Timer interval + counts_down activates live 1 Hz timer and stops on detach.
-  NV_CHECK(!host.has_live_paint_timer());
-  w.set(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_INDETERMINATE, 0u);
-  w.set_i64(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TIMER_START_S, 1000);
-  w.set_i64(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TIMER_END_S, 2000000000LL);
-  w.set(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_COUNTS_DOWN, 1u);
-  flush(host);
-  NV_CHECK(host.has_live_paint_timer());
-  const uint64_t r_live = widget.componentRedrawCountForNodeId(kProg);
-  NV_CHECK(host.tick_live_paint() && widget.componentRedrawCountForNodeId(kProg) == r_live + 1u);
-
-  w.detach(kProg, NV_TABLE_PROGRESS_DESC);
-  flush(host);
-  NV_CHECK(!host.has_live_paint_timer());
 }
 #endif
 
@@ -399,9 +281,9 @@ void test_qt_charts() {
 }
 #endif
 
-#if NV_MOD_TOGGLE && NV_MOD_GAUGE && NV_MOD_PROGRESS && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
+#if NV_MOD_GAUGE && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
 void test_qt_full_sync_pruning() {
-  constexpr uint32_t kToggle = 2u, kGauge = 3u, kProg = 4u, kDate = 5u, kChart = 6u;
+  constexpr uint32_t kGauge = 2u, kDate = 3u, kChart = 4u;
   constexpr uint32_t kSpecRes = 40u, kPalRes = 41u;
   nv::charts::ChartSpecEncoder bar(nv::charts::ChartKind::Bar, 0u);
   bar.y_bounds(0.0f, 100.0f).series_meta(0u, nv::charts::ColorSlot::Series0, "S").data_point(0u, 0.0f, 100.0f);
@@ -411,14 +293,9 @@ void test_qt_full_sync_pruning() {
   ScriptedApp app;
   h::Nv02Writer& w = app.w;
   w.create(1u);
-  w.create(kToggle);
-  w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, 1u);
   w.create(kGauge);
   w.set_f32(kGauge, NV_TABLE_GAUGE_DESC, NV_TABLE_GAUGE_VALUE, 50.0f);
   w.set_f32(kGauge, NV_TABLE_GAUGE_DESC, NV_TABLE_GAUGE_MAX, 100.0f);
-  w.create(kProg);
-  w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_VALUE, 50.0f);
-  w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TOTAL, 100.0f);
   w.create(kDate);
   w.set(kDate, NV_TABLE_DATE_TEXT_DESC, NV_TABLE_DATE_TEXT_MODE, NV_DATE_TEXT_MODE_DATE);
   w.set_i64(kDate, NV_TABLE_DATE_TEXT_DESC, NV_TABLE_DATE_TEXT_TARGET_EPOCH_S, 1709215509);
@@ -427,7 +304,7 @@ void test_qt_full_sync_pruning() {
   w.define_resource(kPalRes, nv::charts::kChartPaletteKind, nv::charts::encode_palette(pal));
   w.set(kChart, NV_TABLE_CHART_DESC, NV_TABLE_CHART_SPEC, kSpecRes);
   w.set(kChart, NV_TABLE_CHART_DESC, NV_TABLE_CHART_PALETTE, kPalRes);
-  const uint32_t kids[] = {kToggle, kGauge, kProg, kDate, kChart};
+  const uint32_t kids[] = {kGauge, kDate, kChart};
   w.set_children(1u, kids);
 
   NvQtWidget widget;
@@ -440,9 +317,7 @@ void test_qt_full_sync_pruning() {
     std::unique_ptr<QtPaintComponent> comp;
   };
   Case cases[] = {
-      {kToggle, NV_TABLE_TOGGLE_DESC.key, nv::toggle_qt::make_toggle_paint_component()},
       {kGauge, NV_TABLE_GAUGE_DESC.key, nv::gauge_qt::make_gauge_paint_component()},
-      {kProg, NV_TABLE_PROGRESS_DESC.key, nv::progress_qt::make_progress_paint_component()},
       {kDate, NV_TABLE_DATE_TEXT_DESC.key, nv::date_text_qt::make_date_text_paint_component()},
       {kChart, NV_TABLE_CHART_DESC.key, nv::charts_qt::make_charts_paint_component()},
   };
@@ -479,7 +354,7 @@ void test_qt_full_sync_pruning() {
       c.comp->prepare_batch(scene, tables, *tbl, dirty, {}, {}, binder, res, inv, false);
       NV_CHECK(paint_comp(*c.comp, nid));
     }
-    NV_CHECK(inv_count == 5u);
+    NV_CHECK(inv_count == 3u);
   }
 
   // Full-sync resource refresh on charts with empty resource_dirty_owners.
@@ -498,18 +373,16 @@ void test_qt_full_sync_pruning() {
     const uint32_t nid = scene.node_id(kChart);
     const uint32_t dirty[] = {nid};
     inv_count = 0u;
-    cases[4].comp->prepare_batch(scene, tables, *tbl, dirty, {}, {}, binder, h::ResourceLookup::from_guard(&*guard),
+    cases[2].comp->prepare_batch(scene, tables, *tbl, dirty, {}, {}, binder, h::ResourceLookup::from_guard(&*guard),
                                  inv, true);
     QImage img;
-    NV_CHECK(inv_count == 1u && paint_comp(*cases[4].comp, nid, &img, 20.0f, 16.0f));
+    NV_CHECK(inv_count == 1u && paint_comp(*cases[2].comp, nid, &img, 20.0f, 16.0f));
     NV_CHECK(img.pixelColor(4, 4).alpha() == 0);  // content_rect.x/y honored
     NV_CHECK(count_pixels(img, [](const QColor& c) { return c.green() > 180 && c.red() < 70; }) > 100u);
   }
 
-  // Detach all 5 tables, pass empty detached_owners: full=false retains entries, full=true prunes all 5.
-  w.detach(kToggle, NV_TABLE_TOGGLE_DESC);
+  // Detach all 3 tables, pass empty detached_owners: full=false retains entries, full=true prunes all 3.
   w.detach(kGauge, NV_TABLE_GAUGE_DESC);
-  w.detach(kProg, NV_TABLE_PROGRESS_DESC);
   w.detach(kDate, NV_TABLE_DATE_TEXT_DESC);
   w.detach(kChart, NV_TABLE_CHART_DESC);
   flush(host);
@@ -581,14 +454,8 @@ void test_qt_charts_canonical_parity() {
 }  // namespace
 
 void nv_test_qt_components() {
-#if NV_MOD_TOGGLE
-  test_qt_toggle();
-#endif
 #if NV_MOD_GAUGE
   test_qt_gauge();
-#endif
-#if NV_MOD_PROGRESS
-  test_qt_progress();
 #endif
 #if NV_MOD_DATE_TEXT
   test_qt_date_text();
@@ -597,7 +464,7 @@ void nv_test_qt_components() {
   test_qt_charts();
   test_qt_charts_canonical_parity();
 #endif
-#if NV_MOD_TOGGLE && NV_MOD_GAUGE && NV_MOD_PROGRESS && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
+#if NV_MOD_GAUGE && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
   test_qt_full_sync_pruning();
 #endif
 }

@@ -29,8 +29,8 @@ using nv::win::WinNativeA11yAction;
 using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
-
-COLORREF to_colorref(host::Rgba c) noexcept { return RGB(c.r(), c.g(), c.b()); }
+using nv::win_child::BusyGuard;
+using nv::win_child::to_colorref;
 
 host::Rgba shade_color(host::Rgba c, float mul) noexcept {
   const auto ch = [mul](uint8_t v) noexcept -> uint8_t {
@@ -39,13 +39,6 @@ host::Rgba shade_color(host::Rgba c, float mul) noexcept {
   return host::rgba_color(ch(c.r()), ch(c.g()), ch(c.b()), c.a());
 }
 
-struct Busy {
-  bool& flag;
-  bool prev;
-  explicit Busy(bool& f) noexcept : flag(f), prev(std::exchange(f, true)) {}
-  ~Busy() { flag = prev; }
-};
-
 }  // namespace
 
 bool WinButtonComponent::focus(WinNativeSyncContext&, WinNativeViewHandle& handle) {
@@ -53,7 +46,7 @@ bool WinButtonComponent::focus(WinNativeSyncContext&, WinNativeViewHandle& handl
 }
 
 void WinButtonComponent::clear() noexcept {
-  const Busy busy(busy_);
+  const BusyGuard busy(busy_);
   for (auto& [id, e] : entries_) destroy_hwnd(e);
   by_hwnd_.clear();
   entries_.clear();
@@ -73,7 +66,7 @@ void WinButtonComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVi
 
   const float safe_scale =
       (std::isfinite(ctx.scale) && ctx.scale > 0.0f) ? std::clamp(ctx.scale, 0.25f, 16.0f) : 1.0f;
-  const Busy busy(busy_);
+  const BusyGuard busy(busy_);
 
   for (auto it = entries_.begin(); it != entries_.end();) {
     if (tree.find(it->first) == nullptr) {
@@ -117,7 +110,7 @@ void WinButtonComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVi
 }
 
 void WinButtonComponent::detach_native_children() noexcept {
-  const Busy busy(busy_);
+  const BusyGuard busy(busy_);
   for (auto& [id, e] : entries_) destroy_hwnd(e);
   by_hwnd_.clear();
   parent_ = nullptr;

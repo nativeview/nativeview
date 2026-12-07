@@ -42,6 +42,7 @@ add_executable(nv_qt_shell_test
   tests/svg.cpp
   tests/components.cpp
   tests/button.cpp
+  tests/toggle_progress.cpp
   tests/window_manager.cpp
   tests/direct_modules.cpp
   tests/desktop_menu.cpp
@@ -59,11 +60,19 @@ endif()
 if(NOT TARGET nv::button_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/button/cxx" "${CMAKE_BINARY_DIR}/nv_button_cxx")
 endif()
+if(NOT TARGET nv::toggle_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/toggle/cxx" "${CMAKE_BINARY_DIR}/nv_toggle_cxx")
+endif()
+if(NOT TARGET nv::progress_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/progress/cxx" "${CMAKE_BINARY_DIR}/nv_progress_cxx")
+endif()
 target_link_libraries(nv_qt_shell_test PRIVATE
   nv::backend_qt
   nv::image_cxx
   nv::text_input_cxx
   nv::button_cxx
+  nv::toggle_cxx
+  nv::progress_cxx
   nv::canvas_cxx
   nv::svg_cxx
   nv::host_test_support
@@ -111,6 +120,8 @@ if(TARGET nv::backend_qt_quick)
     nv::backend_qt_quick
     nv::image_cxx
     nv::text_input_cxx
+    nv::toggle_cxx
+    nv::progress_cxx
     nv::canvas_cxx
     nv::svg_cxx
     nv::host_test_support

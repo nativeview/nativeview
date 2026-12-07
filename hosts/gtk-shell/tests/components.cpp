@@ -1,4 +1,4 @@
-// GTK4 host component-module parity tests (`toggle`, `gauge`, `progress`, `date-text`, `charts`)
+// GTK4 host component-module parity tests (`gauge`, `date-text`, `charts`)
 // exercising `PaintComponent` registration via `NV_MODULES`, real Cairo pixel output, resource
 // invalidation, zero spurious redraws, detach cleanup, and zero-plugin no-op behavior.
 #include "helpers.hpp"
@@ -14,7 +14,7 @@
 
 namespace {
 
-#if NV_MOD_TOGGLE || NV_MOD_GAUGE || NV_MOD_PROGRESS || NV_MOD_DATE_TEXT || NV_MOD_CHARTS
+#if NV_MOD_GAUGE || NV_MOD_DATE_TEXT || NV_MOD_CHARTS
 using namespace nv::gtk;
 using namespace nv::gtk::test;
 namespace h = nv::host;
@@ -68,77 +68,6 @@ Surface paint_node(const NvGtkHost& host, uint32_t node_id, int w, int hgt) {
 void size_node(h::Nv02Writer& w, uint32_t id, float width, float height) {
   w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(width));
   w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(height));
-}
-#endif
-
-#if NV_MOD_TOGGLE
-void test_gtk_toggle() {
-  constexpr uint32_t kToggle = 2u;
-  const auto init_scene = [](h::Nv02Writer& w) {
-    w.create(1u);
-    w.create(kToggle);
-    size_node(w, kToggle, 72.0f, 40.0f);
-    w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, 0u);
-    w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_TINT, h::rgba(34, 197, 94));
-    const uint32_t kids[] = {kToggle};
-    w.set_children(1u, kids);
-  };
-
-  // Zero-plugin host: paints nothing, 0 redraws.
-  {
-    ScriptedApp plain_app;
-    init_scene(plain_app.w);
-    NvGtkHost plain;
-    NV_CHECK(plain.attach_interface(&ScriptedApp::get_interface));
-    NV_CHECK(plain.component_redraw_count_for_node_id(kToggle) == 0u);
-    NV_CHECK(!paint_node(plain, kToggle, 72, 40).drawn);
-  }
-
-  ScriptedApp app;
-  h::Nv02Writer& w = app.w;
-  init_scene(w);
-
-  NvGtkHost host;
-  nv::host_modules::register_component_plugins(host);
-  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  NV_CHECK(host.component_redraw_count_for_node_id(kToggle) == 1u);
-  const Surface unchecked = paint_node(host, kToggle, 72, 40);
-  NV_CHECK(unchecked.drawn && unchecked.at(20, 20).r > 230u && unchecked.at(52, 20).g < 170u);
-
-  // Unrelated change: no component redraw.
-  w.set(kToggle, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(1, 2, 3));
-  flush(host);
-  NV_CHECK(host.component_redraw_count_for_node_id(kToggle) == 1u);
-
-  // Check toggle: thumb moves right, left side shows green tint.
-  w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, 1u);
-  flush(host);
-  NV_CHECK(host.component_redraw_count_for_node_id(kToggle) == 2u);
-  const Surface checked = paint_node(host, kToggle, 72, 40);
-  NV_CHECK(checked.drawn && checked.at(20, 20).g > 180u && checked.at(20, 20).r < 60u);
-  NV_CHECK(checked.at(52, 20).r > 230u && checked.at(52, 20).g > 230u);
-
-  // Visual child causes Toggle to defer_to_children; child-only display:none flips it back.
-  constexpr uint32_t kChild = 3u;
-  w.create(kChild);
-  size_node(w, kChild, 20.0f, 20.0f);
-  const uint32_t t_kids[] = {kChild};
-  w.set_children(kToggle, t_kids);
-  flush(host);
-  NV_CHECK(host.component_redraw_count_for_node_id(kToggle) == 3u && !paint_node(host, kToggle, 72, 40).drawn);
-
-  w.set(kChild, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE);
-  flush(host);
-  NV_CHECK(host.component_redraw_count_for_node_id(kToggle) == 4u && paint_node(host, kToggle, 72, 40).drawn);
-
-  // Disabled toggle dims alpha.
-  w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_DISABLED, 1u);
-  flush(host);
-  NV_CHECK(host.component_redraw_count_for_node_id(kToggle) == 5u && paint_node(host, kToggle, 72, 40).at(20, 20).a < 180u);
-
-  w.detach(kToggle, NV_TABLE_TOGGLE_DESC);
-  flush(host);
-  NV_CHECK(!paint_node(host, kToggle, 72, 40).drawn);
 }
 #endif
 
@@ -215,52 +144,6 @@ void test_gtk_gauge() {
   w.detach(kCirc, NV_TABLE_GAUGE_DESC);
   flush(host);
   NV_CHECK(!paint_node(host, kCirc, 80, 80).drawn);
-}
-#endif
-
-#if NV_MOD_PROGRESS
-void test_gtk_progress() {
-  constexpr uint32_t kProg = 2u;
-  ScriptedApp app;
-  h::Nv02Writer& w = app.w;
-  w.create(1u);
-  w.create(kProg);
-  size_node(w, kProg, 100.0f, 16.0f);
-  w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_VALUE, 40.0f);
-  w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TOTAL, 100.0f);
-  w.set(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TINT, h::rgba(59, 130, 246));
-  const uint32_t kids[] = {kProg};
-  w.set_children(1u, kids);
-
-  NvGtkHost host;
-  nv::host_modules::register_component_plugins(host);
-  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  NV_CHECK(host.component_redraw_count_for_node_id(kProg) == 1u);
-
-  const Surface det = paint_node(host, kProg, 100, 16);
-  NV_CHECK(det.drawn && det.at(15, 8).b > 220u && det.at(15, 8).a > 220u);
-  NV_CHECK(det.at(80, 8).a < 100u && det.at(80, 8).a > 10u);
-
-  w.set(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_INDETERMINATE, 1u);
-  flush(host);
-  NV_CHECK(host.component_redraw_count_for_node_id(kProg) == 2u);
-  const Surface ind = paint_node(host, kProg, 100, 16);
-  NV_CHECK(ind.drawn && ind.at(50, 8).a > 220u && ind.at(10, 8).a < 100u);
-
-  // Timer interval + counts_down activates live 1 Hz timer and stops on detach.
-  NV_CHECK(!host.has_live_paint_timer());
-  w.set(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_INDETERMINATE, 0u);
-  w.set_i64(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TIMER_START_S, 1000);
-  w.set_i64(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TIMER_END_S, 2000000000LL);
-  w.set(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_COUNTS_DOWN, 1u);
-  flush(host);
-  NV_CHECK(host.has_live_paint_timer());
-  const uint64_t r_live = host.component_redraw_count_for_node_id(kProg);
-  NV_CHECK(host.tick_live_paint() && host.component_redraw_count_for_node_id(kProg) == r_live + 1u);
-
-  w.detach(kProg, NV_TABLE_PROGRESS_DESC);
-  flush(host);
-  NV_CHECK(!host.has_live_paint_timer() && !paint_node(host, kProg, 100, 16).drawn);
 }
 #endif
 
@@ -449,9 +332,9 @@ void test_gtk_charts() {
 }
 #endif
 
-#if NV_MOD_TOGGLE && NV_MOD_GAUGE && NV_MOD_PROGRESS && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
+#if NV_MOD_GAUGE && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
 void test_gtk_full_sync_pruning() {
-  constexpr uint32_t kToggle = 2u, kGauge = 3u, kProg = 4u, kDate = 5u, kChart = 6u;
+  constexpr uint32_t kGauge = 2u, kDate = 3u, kChart = 4u;
   constexpr uint32_t kSpecRes = 40u, kPalRes = 41u;
   nv::charts::ChartSpecEncoder bar(nv::charts::ChartKind::Bar, 0u);
   bar.y_bounds(0.0f, 100.0f).series_meta(0u, nv::charts::ColorSlot::Series0, "S").data_point(0u, 0.0f, 100.0f);
@@ -461,14 +344,9 @@ void test_gtk_full_sync_pruning() {
   ScriptedApp app;
   h::Nv02Writer& w = app.w;
   w.create(1u);
-  w.create(kToggle);
-  w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, 1u);
   w.create(kGauge);
   w.set_f32(kGauge, NV_TABLE_GAUGE_DESC, NV_TABLE_GAUGE_VALUE, 50.0f);
   w.set_f32(kGauge, NV_TABLE_GAUGE_DESC, NV_TABLE_GAUGE_MAX, 100.0f);
-  w.create(kProg);
-  w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_VALUE, 50.0f);
-  w.set_f32(kProg, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_TOTAL, 100.0f);
   w.create(kDate);
   w.set(kDate, NV_TABLE_DATE_TEXT_DESC, NV_TABLE_DATE_TEXT_MODE, NV_DATE_TEXT_MODE_DATE);
   w.set_i64(kDate, NV_TABLE_DATE_TEXT_DESC, NV_TABLE_DATE_TEXT_TARGET_EPOCH_S, 1709215509);
@@ -477,7 +355,7 @@ void test_gtk_full_sync_pruning() {
   w.define_resource(kPalRes, nv::charts::kChartPaletteKind, nv::charts::encode_palette(pal));
   w.set(kChart, NV_TABLE_CHART_DESC, NV_TABLE_CHART_SPEC, kSpecRes);
   w.set(kChart, NV_TABLE_CHART_DESC, NV_TABLE_CHART_PALETTE, kPalRes);
-  const uint32_t kids[] = {kToggle, kGauge, kProg, kDate, kChart};
+  const uint32_t kids[] = {kGauge, kDate, kChart};
   w.set_children(1u, kids);
 
   NvGtkHost host;
@@ -489,9 +367,7 @@ void test_gtk_full_sync_pruning() {
     std::unique_ptr<GtkPaintComponent> comp;
   };
   Case cases[] = {
-      {kToggle, NV_TABLE_TOGGLE_DESC.key, nv::toggle_gtk::make_toggle_paint_component()},
       {kGauge, NV_TABLE_GAUGE_DESC.key, nv::gauge_gtk::make_gauge_paint_component()},
-      {kProg, NV_TABLE_PROGRESS_DESC.key, nv::progress_gtk::make_progress_paint_component()},
       {kDate, NV_TABLE_DATE_TEXT_DESC.key, nv::date_text_gtk::make_date_text_paint_component()},
       {kChart, NV_TABLE_CHART_DESC.key, nv::charts_gtk::make_charts_paint_component()},
   };
@@ -526,7 +402,7 @@ void test_gtk_full_sync_pruning() {
       c.comp->prepare_batch(scene, tables, *tbl, dirty, {}, {}, binder, res, inv, false);
       NV_CHECK(paint_comp(*c.comp, nid).drawn);
     }
-    NV_CHECK(inv_count == 5u);
+    NV_CHECK(inv_count == 3u);
   }
 
   // Full-sync resource refresh on charts even when resource_dirty_owners is empty.
@@ -545,18 +421,16 @@ void test_gtk_full_sync_pruning() {
     const uint32_t nid = scene.node_id(kChart);
     const uint32_t dirty[] = {nid};
     inv_count = 0u;
-    cases[4].comp->prepare_batch(scene, tables, *tbl, dirty, {}, {}, binder, h::ResourceLookup::from_guard(&*guard),
+    cases[2].comp->prepare_batch(scene, tables, *tbl, dirty, {}, {}, binder, h::ResourceLookup::from_guard(&*guard),
                                  inv, true);
     NV_CHECK(inv_count == 1u);
-    const Surface s = paint_comp(*cases[4].comp, nid, 20.0f, 16.0f);
+    const Surface s = paint_comp(*cases[2].comp, nid, 20.0f, 16.0f);
     NV_CHECK(s.drawn && s.at(4, 4).a == 0u);  // content_rect.x/y honored (top-left margin stays transparent)
     NV_CHECK(s.count_pixels([](Rgba8 c) { return c.g > 180u && c.r < 70u; }) > 100u);
   }
 
-  // Detach all 5 tables, then pass EMPTY detached_owners: full=false keeps entries, full=true prunes all 5.
-  w.detach(kToggle, NV_TABLE_TOGGLE_DESC);
+  // Detach all 3 tables, then pass EMPTY detached_owners: full=false keeps entries, full=true prunes all 3.
   w.detach(kGauge, NV_TABLE_GAUGE_DESC);
-  w.detach(kProg, NV_TABLE_PROGRESS_DESC);
   w.detach(kDate, NV_TABLE_DATE_TEXT_DESC);
   w.detach(kChart, NV_TABLE_CHART_DESC);
   flush(host);
@@ -624,14 +498,8 @@ void test_gtk_charts_canonical_parity() {
 }  // namespace
 
 void nv_test_gtk_components() {
-#if NV_MOD_TOGGLE
-  test_gtk_toggle();
-#endif
 #if NV_MOD_GAUGE
   test_gtk_gauge();
-#endif
-#if NV_MOD_PROGRESS
-  test_gtk_progress();
 #endif
 #if NV_MOD_DATE_TEXT
   test_gtk_date_text();
@@ -640,7 +508,7 @@ void nv_test_gtk_components() {
   test_gtk_charts();
   test_gtk_charts_canonical_parity();
 #endif
-#if NV_MOD_TOGGLE && NV_MOD_GAUGE && NV_MOD_PROGRESS && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
+#if NV_MOD_GAUGE && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
   test_gtk_full_sync_pruning();
 #endif
 }

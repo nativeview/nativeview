@@ -83,6 +83,7 @@ namespace {
 class WinProgressPaintComponent final : public nv::win::WinPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_PROGRESS_DESC.key; }
+  [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }
   void invalidate_live_nodes(host::PaintInvalidator invalidator) noexcept override {
@@ -98,6 +99,7 @@ class WinProgressPaintComponent final : public nv::win::WinPaintComponent {
 
   bool paint(nv::win::WinPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) override {
 #if defined(_WIN32)
+    if (ctx.native_overlay_active || state_.is_deferred(node_id)) return false;
     const progress::ProgressEntry* e = state_.find(node_id);
     if (e == nullptr) return false;
     const D2D1_RECT_F bounds = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,

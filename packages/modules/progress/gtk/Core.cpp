@@ -1,94 +1,266 @@
-// `nv.progress` on GTK4: rounded track + determinate / timer / indeterminate capsule painted via
-// Cairo inside `NvGtkPaintFixed::snapshot` as a `GtkPaintComponent` plugin.
-#include <nv/progress/gtk/paint_component.hpp>
+// `nv.progress` GTK4 `NativeViewComponent` plugin (`GtkProgressBar` + `GtkFixed` child-deferral container).
+#include <nv/progress/gtk/component.hpp>
+
+#include <nv/gtk_component_helpers.hpp>
+#include <nv/progress/nv_progress_tables.generated.h>
+#include <nv/progress/state.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
+#include <string>
+
 namespace nv::progress_gtk {
 
 namespace {
 
-class GtkProgressPaintComponent final : public nv::gtk::GtkPaintComponent {
- public:
-  [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_PROGRESS_DESC.key; }
-  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
-  [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }
-  void invalidate_live_nodes(host::PaintInvalidator invalidator) noexcept override {
-    state_.invalidate_live_nodes(invalidator);
-  }
+using nv::gtk::GtkNativeSyncContext;
+using nv::gtk::GtkNativeViewComponent;
+using nv::gtk::GtkNodeSemantics;
+using nv::gtk::NvGtkHost;
+using nv::gtk_util::ascii_float;
+using nv::gtk_util::css_rgba;
+using nv::gtk_util::resolve_role;
+using nv::progress::ProgressResolvedState;
 
-  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
-                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
-                     std::span<const uint32_t>, host::ResourceBinder&, host::ResourceLookup,
-                     host::PaintInvalidator invalidator, bool full) override {
-    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, invalidator, full);
-  }
+std::atomic<uint32_t> g_next_instance_id{1u};
 
-  bool paint(nv::gtk::GtkPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) override {
-    const progress::ProgressEntry* e = state_.find(node_id);
-    if (e == nullptr || ctx.cr == nullptr) return false;
-    const bool offset = content_rect.x != 0.0f || content_rect.y != 0.0f;
-    if (offset) {
-      cairo_save(ctx.cr);
-      cairo_translate(ctx.cr, static_cast<double>(content_rect.x), static_cast<double>(content_rect.y));
+std::string build_progress_css_rule(const std::string& selector, const ProgressResolvedState& s,
+                                    bool has_visual_children) {
+  if (has_visual_children) {
+    return "." + selector +
+           " {\n"
+           "  background-color: transparent;\n"
+           "  background-image: none;\n"
+           "  border: 0px none transparent;\n"
+           "  padding: 0px;\n"
+           "  min-width: 0px;\n"
+           "  min-height: 0px;\n"
+           "}\n";
+  }
+  std::string out;
+  std::string trough;
+  // Do NOT emit CSS `opacity:` here: `NvGtkHost::apply_chrome` already calls `gtk_widget_set_opacity`.
+  if (s.visual_background.has_value()) {
+    trough += "  background-color: " + css_rgba(*s.visual_background) + ";\n";
+    trough += "  background-image: none;\n";
+  }
+  if (s.has_visual_border()) {
+    trough += "  border: " + ascii_float(std::max(0.0f, *s.visual_border_width), "%.2f") + "px solid " +
+              css_rgba(*s.visual_border_color) + ";\n";
+  }
+  if (s.visual_border_radius.has_value()) {
+    trough += "  border-radius: " + ascii_float(std::max(0.0f, *s.visual_border_radius), "%.2f") + "px;\n";
+  }
+  if (!trough.empty()) {
+    out += "progressbar." + selector + " trough {\n" + trough + "}\n";
+  }
+  if (s.entry.tint.has_value()) {
+    std::string bar = "  background-color: " + css_rgba(*s.entry.tint) + ";\n  background-image: none;\n";
+    if (s.visual_border_radius.has_value()) {
+      bar += "  border-radius: " + ascii_float(std::max(0.0f, *s.visual_border_radius), "%.2f") + "px;\n";
     }
-    const bool ok = render_progress_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
-                                             static_cast<double>(content_rect.height), *e,
-                                             host::current_epoch_seconds());
-    if (offset) cairo_restore(ctx.cr);
-    return ok;
+    out += "progressbar." + selector + " progress {\n" + bar + "}\n";
+  }
+  return out;
+}
+
+class GtkProgressComponent final : public GtkNativeViewComponent {
+ public:
+  struct Entry {
+    NvGtkHost* host = nullptr;
+    uint32_t id = 0u;
+    GtkWidget* widget = nullptr;
+    bool has_visual_children = false;
+    bool synced = false;
+    std::string css_class;
+    ProgressResolvedState state;
+  };
+
+  GtkProgressComponent() : instance_id_(g_next_instance_id.fetch_add(1u, std::memory_order_relaxed)) {}
+
+  ~GtkProgressComponent() override {
+    alive_->store(false, std::memory_order_release);
+    clear();
   }
 
-  void clear() noexcept override { state_.clear(); }
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_PROGRESS_KEY; }
+  [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool watches_visual() const noexcept override { return true; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
+
+  [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables,
+                                uint32_t index) const noexcept override {
+    const uint16_t base = nv::progress::progress_subtag(scene, index);
+    const GtkAccessibleRole role = resolve_role(scene, tables, index, GTK_ACCESSIBLE_ROLE_PROGRESS_BAR);
+    return static_cast<uint16_t>(base | (static_cast<uint16_t>(role) << 8u));
+  }
+
+  [[nodiscard]] GtkWidget* child_container(GtkWidget* const& widget) const noexcept override {
+    return entries_.deferred_container(widget);
+  }
+
+  void mount_batch(GtkNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
+                   std::span<host::MountItem<GtkWidget*>> items, host::ResourceLookup) override {
+    css_.ensure_provider();
+    for (auto& it : items) {
+      const bool visual_kids = (host::tag_subtag(it.tag) & 1u) != 0u;
+      const auto role = static_cast<GtkAccessibleRole>((host::tag_subtag(it.tag) >> 8u) & 0xFFu);
+      GtkWidget* widget =
+          visual_kids ? GTK_WIDGET(g_object_new(GTK_TYPE_FIXED, "accessible-role", role, nullptr))
+                      : GTK_WIDGET(g_object_new(GTK_TYPE_PROGRESS_BAR, "accessible-role", role, nullptr));
+      if (!visual_kids) {
+        gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(widget), FALSE);
+      }
+
+      auto entry = std::make_unique<Entry>();
+      entry->host = ctx.host;
+      entry->id = it.id;
+      entry->widget = widget;
+      entry->has_visual_children = visual_kids;
+      entry->css_class = "nv-prog-" + std::to_string(instance_id_) + "-node-" + std::to_string(it.id);
+      gtk_widget_add_css_class(widget, entry->css_class.c_str());
+
+      g_object_add_weak_pointer(G_OBJECT(widget), reinterpret_cast<gpointer*>(&entry->widget));
+      entries_.insert(it.id, widget, std::move(entry));
+      *it.handle = widget;
+    }
+  }
+
+  void sync_batch(GtkNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
+                  const host::TableReader& table, std::span<const host::SyncItem<GtkWidget*>> items,
+                  std::span<const uint32_t> detached_owners) override {
+    css_.ensure_provider();
+    for (const uint32_t id : detached_owners) entries_.teardown(id, css_, disconnect_entry);
+
+    const int64_t now_s = host::current_epoch_seconds();
+    ProgressResolvedState next;
+    for (const auto& it : items) {
+      Entry* ep = entries_.find(it.id);
+      if (ep == nullptr || ep->widget == nullptr) continue;
+      Entry& e = *ep;
+      e.host = ctx.host;
+      if (!nv::progress::resolve_progress_state(scene, tables, table, it.index, next)) continue;
+
+      const bool changed = !e.synced || !(e.state == next);
+      e.state = next;
+      e.synced = true;
+
+      const std::optional<float> frac = e.state.fraction_at(now_s);
+      if (!e.has_visual_children && GTK_IS_PROGRESS_BAR(e.widget)) {
+        GtkProgressBar* bar = GTK_PROGRESS_BAR(e.widget);
+        if (frac.has_value()) {
+          gtk_progress_bar_set_fraction(bar, static_cast<double>(*frac));
+        } else {
+          gtk_progress_bar_pulse(bar);
+        }
+      }
+
+      if (changed) {
+        css_.set_rule(it.id, build_progress_css_rule(e.css_class, e.state, e.has_visual_children));
+      }
+
+      if (ctx.host != nullptr) {
+        const GtkAccessibleRole role = resolve_role(scene, tables, it.index, GTK_ACCESSIBLE_ROLE_PROGRESS_BAR);
+        ctx.host->update_native_semantics(it.id, [&](GtkNodeSemantics& s) {
+          s.role = role;
+          if (frac.has_value()) {
+            s.value_min = 0.0f;
+            s.value_max = 1.0f;
+            s.value_now = *frac;
+            s.busy = false;
+          } else {
+            s.value_min = NAN;
+            s.value_max = NAN;
+            s.value_now = NAN;
+            s.busy = true;
+          }
+        });
+      }
+    }
+    css_.flush();
+    update_live_timer();
+  }
+
+  void unmount_batch(GtkNativeSyncContext&, std::span<host::UnmountItem<GtkWidget*>> items) override {
+    entries_.unmount_all(items, css_, disconnect_entry);
+    update_live_timer();
+  }
+
+  void clear() noexcept override {
+    stop_live_timer();
+    entries_.clear(css_, disconnect_entry);
+  }
 
  private:
-  progress::ProgressPaintState state_;
+  static void disconnect_entry(Entry& e) noexcept {
+    if (e.widget != nullptr) {
+      g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
+      e.widget = nullptr;
+    }
+  }
+
+  [[nodiscard]] bool needs_live_timer() const noexcept {
+    for (const auto& [_, e] : entries_) {
+      if (e && !e->has_visual_children && e->widget != nullptr &&
+          (e->state.indeterminate() || e->state.has_timer_interval())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void stop_live_timer() noexcept {
+    if (live_timer_id_ != 0u) {
+      g_source_remove(live_timer_id_);
+      live_timer_id_ = 0u;
+    }
+  }
+
+  void update_live_timer() noexcept {
+    const bool want = needs_live_timer();
+    if (want && live_timer_id_ == 0u) {
+      live_timer_id_ = g_timeout_add(200u, &on_live_tick, this);
+    } else if (!want) {
+      stop_live_timer();
+    }
+  }
+
+  static gboolean on_live_tick(gpointer data) {
+    auto* self = static_cast<GtkProgressComponent*>(data);
+    if (self == nullptr || !self->alive_->load(std::memory_order_acquire)) return G_SOURCE_REMOVE;
+    const int64_t now_s = host::current_epoch_seconds();
+    bool any = false;
+    for (auto& [_, e] : self->entries_) {
+      if (!e || e->has_visual_children || e->widget == nullptr || !GTK_IS_PROGRESS_BAR(e->widget)) continue;
+      if (e->state.indeterminate()) {
+        gtk_progress_bar_pulse(GTK_PROGRESS_BAR(e->widget));
+        any = true;
+      } else if (e->state.has_timer_interval()) {
+        if (const auto frac = e->state.fraction_at(now_s)) {
+          gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(e->widget), static_cast<double>(*frac));
+        }
+        any = true;
+      }
+    }
+    if (!any) {
+      self->live_timer_id_ = 0u;
+      return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+  }
+
+  uint32_t instance_id_ = 0u;
+  guint live_timer_id_ = 0u;
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+  nv::gtk_util::ScopedCssStore css_;
+  nv::gtk_util::NativeWidgetMap<Entry> entries_;
 };
 
 }  // namespace
 
-bool render_progress_to_cairo(cairo_t* cr, double width, double height, const progress::ProgressEntry& entry,
-                              int64_t now_epoch_s) noexcept {
-  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height)) return false;
-  const std::optional<progress::ProgressBarGeometry> geom =
-      progress::compute_geometry(entry, static_cast<float>(width), static_cast<float>(height), now_epoch_s);
-  if (!geom) return false;
-
-  cairo_save(cr);
-  cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
-  cairo_new_path(cr);
-  cairo_rectangle(cr, 0.0, 0.0, width, height);
-  cairo_clip(cr);
-
-  const auto arc = [cr](double cx, double cy, double rr, double a0, double a1) {
-    cairo_arc(cr, cx, cy, rr, a0, a1);
-  };
-  cairo_new_path(cr);
-  cairo_new_sub_path(cr);
-  host::trace_rounded_rect(0.0, geom->bar_y, width, geom->bar_h, geom->radius, arc);
-  cairo_close_path(cr);
-  cairo_set_source_rgba(cr, geom->track.r() / 255.0, geom->track.g() / 255.0, geom->track.b() / 255.0,
-                        geom->track.a() / 255.0);
-  cairo_fill_preserve(cr);
-
-  if (geom->has_segment && geom->seg_w > 0.0f) {
-    cairo_clip(cr);
-    cairo_new_path(cr);
-    cairo_new_sub_path(cr);
-    host::trace_rounded_rect(geom->seg_x, geom->bar_y, geom->seg_w, geom->bar_h, geom->radius, arc);
-    cairo_close_path(cr);
-    cairo_set_source_rgba(cr, geom->fg.r() / 255.0, geom->fg.g() / 255.0, geom->fg.b() / 255.0, geom->fg.a() / 255.0);
-    cairo_fill(cr);
-  } else {
-    cairo_new_path(cr);
-  }
-
-  cairo_restore(cr);
-  return true;
-}
-
-std::unique_ptr<nv::gtk::GtkPaintComponent> make_progress_paint_component() {
-  return std::make_unique<GtkProgressPaintComponent>();
-}
+std::unique_ptr<GtkNativeViewComponent> make_progress_component() { return std::make_unique<GtkProgressComponent>(); }
 
 }  // namespace nv::progress_gtk

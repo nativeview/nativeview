@@ -1,0 +1,199 @@
+// Shared GTK4 `NativeViewComponent` helpers (accessible role/label lookup, locale-safe CSS
+// formatting via `g_ascii_formatd`, and lazy per-component `GtkCssProvider` rule management).
+#pragma once
+
+#include <nv/gtk/host.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace nv::gtk_util {
+
+[[nodiscard]] inline GtkAccessibleRole resolve_role(const host::SceneReader& scene, const host::SceneTables& tables,
+                                                    uint32_t index, GtkAccessibleRole fallback) noexcept {
+  if (const NvNodeRow* row = scene.row(index)) {
+    if (const host::RowRef a = tables.accessibility.at(index, *row); a.present()) {
+      if (const auto r = a.opt_bits(NV_TABLE_ACCESSIBILITY_ROLE)) {
+        return nv::gtk::aria_role_to_gtk(static_cast<uint8_t>(*r));
+      }
+    }
+  }
+  return fallback;
+}
+
+[[nodiscard]] inline bool has_explicit_a11y_label(const host::SceneReader& scene, const host::SceneTables& tables,
+                                                  uint32_t index) noexcept {
+  if (const NvNodeRow* row = scene.row(index)) {
+    if (const host::RowRef a = tables.accessibility.at(index, *row); a.present()) {
+      return !a.str(NV_TABLE_ACCESSIBILITY_LABEL, scene).empty();
+    }
+  }
+  return false;
+}
+
+[[nodiscard]] inline std::string ascii_float(double value, const char* fmt) {
+  char buf[G_ASCII_DTOSTR_BUF_SIZE];
+  g_ascii_formatd(buf, sizeof(buf), fmt, std::isfinite(value) ? value : 0.0);
+  return std::string(buf);
+}
+
+[[nodiscard]] inline std::string css_rgba(host::Rgba c) {
+  const double alpha = static_cast<double>(c.a()) / 255.0;
+  return "rgba(" + std::to_string(c.r()) + ", " + std::to_string(c.g()) + ", " + std::to_string(c.b()) + ", " +
+         ascii_float(alpha, "%.4f") + ")";
+}
+
+inline void load_css(GtkCssProvider* provider, const std::string& css) {
+  if (provider == nullptr) return;
+#if GTK_CHECK_VERSION(4, 12, 0)
+  gtk_css_provider_load_from_string(provider, css.c_str());
+#else
+  gtk_css_provider_load_from_data(provider, css.data(), static_cast<gssize>(css.size()));
+#endif
+}
+
+/// Manages a display-scoped `GtkCssProvider` attached lazily at `APPLICATION + 1` priority with
+/// deterministic rule concatenation per node ID.
+class ScopedCssStore {
+ public:
+  ScopedCssStore() : css_provider_(gtk_css_provider_new()) { ensure_provider(); }
+
+  ~ScopedCssStore() {
+    clear();
+    if (display_ != nullptr) {
+      gtk_style_context_remove_provider_for_display(display_, GTK_STYLE_PROVIDER(css_provider_));
+      g_object_unref(display_);
+      display_ = nullptr;
+    }
+    if (css_provider_ != nullptr) {
+      g_object_unref(css_provider_);
+      css_provider_ = nullptr;
+    }
+  }
+
+  ScopedCssStore(const ScopedCssStore&) = delete;
+  ScopedCssStore& operator=(const ScopedCssStore&) = delete;
+
+  void ensure_provider() noexcept {
+    if (display_ != nullptr || css_provider_ == nullptr) return;
+    GdkDisplay* dpy = gdk_display_get_default();
+    if (dpy == nullptr) return;
+    display_ = GDK_DISPLAY(g_object_ref(dpy));
+    // Priority +1 sits above `NvGtkHost`'s generic `APPLICATION` transparent background reset
+    // while remaining below `GTK_STYLE_PROVIDER_PRIORITY_USER`.
+    gtk_style_context_add_provider_for_display(display_, GTK_STYLE_PROVIDER(css_provider_),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+  }
+
+  void set_rule(uint32_t id, std::string rule) {
+    if (rule.empty()) {
+      erase_rule(id);
+      return;
+    }
+    auto [it, inserted] = css_rules_.try_emplace(id);
+    if (!inserted && it->second == rule) return;
+    it->second = std::move(rule);
+    css_dirty_ = true;
+  }
+
+  void erase_rule(uint32_t id) {
+    if (css_rules_.erase(id) > 0u) css_dirty_ = true;
+  }
+
+  void clear() noexcept {
+    if (!css_rules_.empty()) {
+      css_rules_.clear();
+      css_dirty_ = true;
+      flush();
+    }
+  }
+
+  void flush() noexcept {
+    if (!css_dirty_ || css_provider_ == nullptr) return;
+    std::vector<uint32_t> ids;
+    ids.reserve(css_rules_.size());
+    for (const auto& [id, _] : css_rules_) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    std::string css;
+    for (const uint32_t id : ids) css += css_rules_[id];
+    load_css(css_provider_, css);
+    css_dirty_ = false;
+  }
+
+ private:
+  GdkDisplay* display_ = nullptr;
+  GtkCssProvider* css_provider_ = nullptr;
+  std::unordered_map<uint32_t, std::string> css_rules_;
+  bool css_dirty_ = false;
+};
+
+/// Shared per-node/per-widget entry table + teardown/clear/child-container lookup for GTK4
+/// `NativeViewComponent` plugins.
+template <class Entry>
+class NativeWidgetMap {
+ public:
+  void insert(uint32_t id, GtkWidget* widget, std::unique_ptr<Entry> entry) {
+    by_widget_[widget] = entry.get();
+    entries_[id] = std::move(entry);
+  }
+
+  [[nodiscard]] Entry* find(uint32_t id) noexcept {
+    const auto it = entries_.find(id);
+    return it != entries_.end() ? it->second.get() : nullptr;
+  }
+
+  [[nodiscard]] Entry* find_by_widget(GtkWidget* widget) const noexcept {
+    const auto it = by_widget_.find(widget);
+    return it != by_widget_.end() ? it->second : nullptr;
+  }
+
+  /// Returns `widget` itself when the entry is mounted as a `GtkFixed` child-deferral container.
+  [[nodiscard]] GtkWidget* deferred_container(GtkWidget* widget) const noexcept {
+    const Entry* e = find_by_widget(widget);
+    return (e != nullptr && e->has_visual_children) ? widget : nullptr;
+  }
+
+  template <class DisconnectFn>
+  void teardown(uint32_t id, ScopedCssStore& css, DisconnectFn&& disconnect) {
+    const auto it = entries_.find(id);
+    if (it == entries_.end()) return;
+    if (it->second) {
+      if (it->second->widget != nullptr) by_widget_.erase(it->second->widget);
+      disconnect(*it->second);
+    }
+    entries_.erase(it);
+    css.erase_rule(id);
+  }
+
+  template <class DisconnectFn>
+  void unmount_all(std::span<host::UnmountItem<GtkWidget*>> items, ScopedCssStore& css, DisconnectFn&& disconnect) {
+    for (const auto& it : items) teardown(it.id, css, disconnect);
+    css.flush();
+  }
+
+  template <class DisconnectFn>
+  void clear(ScopedCssStore& css, DisconnectFn&& disconnect) noexcept {
+    for (auto& [id, e] : entries_) {
+      if (e) disconnect(*e);
+    }
+    by_widget_.clear();
+    entries_.clear();
+    css.clear();
+  }
+
+  [[nodiscard]] auto begin() noexcept { return entries_.begin(); }
+  [[nodiscard]] auto end() noexcept { return entries_.end(); }
+  [[nodiscard]] auto begin() const noexcept { return entries_.begin(); }
+  [[nodiscard]] auto end() const noexcept { return entries_.end(); }
+
+ private:
+  std::unordered_map<uint32_t, std::unique_ptr<Entry>> entries_;
+  std::unordered_map<GtkWidget*, Entry*> by_widget_;
+};
+
+}  // namespace nv::gtk_util

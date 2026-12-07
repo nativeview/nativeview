@@ -9,8 +9,13 @@
 #endif
 #include <windows.h>
 
+#include <nv/host/scene_reader.hpp>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <string>
+#include <utility>
 
 namespace nv::win_child {
 
@@ -29,6 +34,25 @@ struct PlacementState {
     region = RECT{};
   }
 };
+
+/// Key identifying a cached Win32 GDI `HFONT` for a native child control.
+struct FontKey {
+  std::string family;
+  LONG height = 0;
+  uint16_t weight = 0u;
+  bool valid = false;
+  friend bool operator==(const FontKey&, const FontKey&) noexcept = default;
+};
+
+/// Scoped re-entrancy / programmatic-sync guard for Win32 control message handlers.
+struct BusyGuard {
+  bool& flag;
+  bool prev;
+  explicit BusyGuard(bool& f) noexcept : flag(f), prev(std::exchange(f, true)) {}
+  ~BusyGuard() { flag = prev; }
+};
+
+[[nodiscard]] inline COLORREF to_colorref(host::Rgba c) noexcept { return RGB(c.r(), c.g(), c.b()); }
 
 [[nodiscard]] inline LONG dip_to_px(float dip, float scale) noexcept {
   const float v = std::round(dip * scale);

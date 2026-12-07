@@ -49,19 +49,19 @@ factory = "nv::toggle::apple::make_toggle_view_component"
 subdir = "toggle/gtk"
 target = "nv::toggle_gtk"
 raw_targets = ["nv_toggle_gtk"]
-header = "<nv/toggle/gtk/paint_component.hpp>"
-factory = "nv::toggle_gtk::make_toggle_paint_component"
+header = "<nv/toggle/gtk/component.hpp>"
+factory = "nv::toggle_gtk::make_toggle_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "toggle/qt"
 target = "nv::toggle_qt"
 raw_targets = ["nv_toggle_qt"]
-header = "<nv/toggle/qt/paint_component.hpp>"
-factory = "nv::toggle_qt::make_toggle_paint_component"
+header = "<nv/toggle/qt/component.hpp>"
+factory = "nv::toggle_qt::make_toggle_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "toggle/windows"
 target = "nv::toggle_windows"
 raw_targets = ["nv_toggle_windows"]
-header = "<nv/toggle/windows/paint_component.hpp>"
-factory = "nv::toggle_windows::make_toggle_paint_component"
+header = "<nv/toggle/windows/component.hpp>"
+factory = "nv::toggle_windows::make_toggle_component"

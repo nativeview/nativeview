@@ -398,13 +398,14 @@ void test_adaptive_card_emission_and_scene_decode() {
   std::array<uint8_t, 2> focusable{0u, 0u};
   std::array<uint8_t, 2> layout_direction{NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_LTR};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NvSceneFact, 6> facts{{
+  std::array<NvSceneFact, 7> facts{{
       {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
       {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
       {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
       {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
       {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
       {nv::host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, 2u, layout_direction.data()},
+      {nv::host::SCENE_FACT_BACK_HANDLER_ID, 4u, 1u, zero_scalar.data()},
   }};
 
   NvSceneView view{};

@@ -75,7 +75,6 @@ class TogglePaintState {
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      host::PaintInvalidator invalidator, bool full) {
-    (void)tables;
     const auto drop_owner = [&](uint32_t nid) {
       if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
     };
@@ -89,7 +88,8 @@ class TogglePaintState {
       }
       ToggleEntry next{};
       next.checked = table.boolean(*row, NV_TABLE_TOGGLE_CHECKED).value_or(false);
-      next.disabled = table.boolean(*row, NV_TABLE_TOGGLE_DISABLED).value_or(false);
+      next.disabled = table.boolean(*row, NV_TABLE_TOGGLE_DISABLED).value_or(false) ||
+                      host::is_subtree_disabled(scene, tables.interaction, idx);
       next.tint = table.color(*row, NV_TABLE_TOGGLE_TINT);
       next.defer_to_children = host::has_visual_children(scene, idx);
 

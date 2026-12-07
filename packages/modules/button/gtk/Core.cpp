@@ -3,14 +3,13 @@
 
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/button/state.hpp>
+#include <nv/gtk_component_helpers.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <memory>
 #include <string>
-#include <unordered_map>
-#include <vector>
 
 namespace nv::button_gtk {
 
@@ -21,51 +20,12 @@ using nv::gtk::GtkNativeSyncContext;
 using nv::gtk::GtkNativeViewComponent;
 using nv::gtk::GtkNodeSemantics;
 using nv::gtk::NvGtkHost;
+using nv::gtk_util::ascii_float;
+using nv::gtk_util::css_rgba;
+using nv::gtk_util::has_explicit_a11y_label;
+using nv::gtk_util::resolve_role;
 
 std::atomic<uint32_t> g_next_instance_id{1u};
-
-GtkAccessibleRole resolve_role(const host::SceneReader& scene, const host::SceneTables& tables,
-                               uint32_t index) noexcept {
-  if (const NvNodeRow* row = scene.row(index)) {
-    if (const host::RowRef a = tables.accessibility.at(index, *row); a.present()) {
-      if (const auto r = a.opt_bits(NV_TABLE_ACCESSIBILITY_ROLE)) {
-        return nv::gtk::aria_role_to_gtk(static_cast<uint8_t>(*r));
-      }
-    }
-  }
-  return GTK_ACCESSIBLE_ROLE_BUTTON;
-}
-
-bool has_explicit_a11y_label(const host::SceneReader& scene, const host::SceneTables& tables,
-                             uint32_t index) noexcept {
-  if (const NvNodeRow* row = scene.row(index)) {
-    if (const host::RowRef a = tables.accessibility.at(index, *row); a.present()) {
-      return !a.str(NV_TABLE_ACCESSIBILITY_LABEL, scene).empty();
-    }
-  }
-  return false;
-}
-
-std::string ascii_float(double value, const char* fmt) {
-  char buf[G_ASCII_DTOSTR_BUF_SIZE];
-  g_ascii_formatd(buf, sizeof(buf), fmt, std::isfinite(value) ? value : 0.0);
-  return std::string(buf);
-}
-
-std::string css_rgba(host::Rgba c) {
-  const double alpha = static_cast<double>(c.a()) / 255.0;
-  return "rgba(" + std::to_string(c.r()) + ", " + std::to_string(c.g()) + ", " + std::to_string(c.b()) + ", " +
-         ascii_float(alpha, "%.4f") + ")";
-}
-
-void load_css(GtkCssProvider* provider, const std::string& css) {
-  if (provider == nullptr) return;
-#if GTK_CHECK_VERSION(4, 12, 0)
-  gtk_css_provider_load_from_string(provider, css.c_str());
-#else
-  gtk_css_provider_load_from_data(provider, css.data(), static_cast<gssize>(css.size()));
-#endif
-}
 
 std::string build_button_css_rule(const std::string& selector, const ButtonResolvedState& s,
                                   bool has_visual_children) {
@@ -133,23 +93,9 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
     ButtonResolvedState state;
   };
 
-  GtkButtonComponent() : instance_id_(g_next_instance_id.fetch_add(1u, std::memory_order_relaxed)) {
-    css_provider_ = gtk_css_provider_new();
-    ensure_css_provider();
-  }
+  GtkButtonComponent() : instance_id_(g_next_instance_id.fetch_add(1u, std::memory_order_relaxed)) {}
 
-  ~GtkButtonComponent() override {
-    clear();
-    if (display_ != nullptr) {
-      gtk_style_context_remove_provider_for_display(display_, GTK_STYLE_PROVIDER(css_provider_));
-      g_object_unref(display_);
-      display_ = nullptr;
-    }
-    if (css_provider_ != nullptr) {
-      g_object_unref(css_provider_);
-      css_provider_ = nullptr;
-    }
-  }
+  ~GtkButtonComponent() override { clear(); }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_BUTTON_KEY; }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override { return widget != nullptr; }
@@ -161,18 +107,18 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables,
                                 uint32_t index) const noexcept override {
     const uint16_t base = nv::button::button_subtag(scene, index, false);
-    const GtkAccessibleRole role = resolve_role(scene, tables, index);
+    const GtkAccessibleRole role = resolve_role(scene, tables, index, GTK_ACCESSIBLE_ROLE_BUTTON);
     return static_cast<uint16_t>(base | (static_cast<uint16_t>(role) << 8u));
   }
 
   [[nodiscard]] GtkWidget* child_container(GtkWidget* const& widget) const noexcept override {
-    const auto it = by_widget_.find(widget);
-    return it != by_widget_.end() && it->second != nullptr ? it->second->child_fixed : nullptr;
+    const Entry* e = entries_.find_by_widget(widget);
+    return e != nullptr ? e->child_fixed : nullptr;
   }
 
   void mount_batch(GtkNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<GtkWidget*>> items, host::ResourceLookup) override {
-    ensure_css_provider();
+    css_.ensure_provider();
     for (auto& it : items) {
       const bool visual_kids = (host::tag_subtag(it.tag) & 1u) != 0u;
       const auto role = static_cast<GtkAccessibleRole>((host::tag_subtag(it.tag) >> 8u) & 0xFFu);
@@ -196,8 +142,7 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
 
       g_object_add_weak_pointer(G_OBJECT(btn), reinterpret_cast<gpointer*>(&entry->widget));
       entry->clicked_handler = g_signal_connect(btn, "clicked", host::to_gcallback(&on_clicked), entry.get());
-      by_widget_[btn] = entry.get();
-      entries_[it.id] = std::move(entry);
+      entries_.insert(it.id, btn, std::move(entry));
       *it.handle = btn;
     }
   }
@@ -205,14 +150,14 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
   void sync_batch(GtkNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
                   const host::TableReader& table, std::span<const host::SyncItem<GtkWidget*>> items,
                   std::span<const uint32_t> detached_owners) override {
-    ensure_css_provider();
-    for (const uint32_t id : detached_owners) teardown_entry(id);
+    css_.ensure_provider();
+    for (const uint32_t id : detached_owners) entries_.teardown(id, css_, disconnect_entry);
 
     ButtonResolvedState next;
     for (const auto& it : items) {
-      const auto eit = entries_.find(it.id);
-      if (eit == entries_.end() || !eit->second || eit->second->widget == nullptr) continue;
-      Entry& e = *eit->second;
+      Entry* ep = entries_.find(it.id);
+      if (ep == nullptr || ep->widget == nullptr) continue;
+      Entry& e = *ep;
       e.host = ctx.host;
       if (!nv::button::resolve_button_state(scene, tables, table, it.index, next)) continue;
 
@@ -232,11 +177,11 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
           }
         }
 
-        set_css_rule(it.id, build_button_css_rule(e.css_class, e.state, e.has_visual_children));
+        css_.set_rule(it.id, build_button_css_rule(e.css_class, e.state, e.has_visual_children));
       }
 
       if (ctx.host != nullptr) {
-        const GtkAccessibleRole role = resolve_role(scene, tables, it.index);
+        const GtkAccessibleRole role = resolve_role(scene, tables, it.index, GTK_ACCESSIBLE_ROLE_BUTTON);
         const bool explicit_label = has_explicit_a11y_label(scene, tables, it.index);
         ctx.host->update_native_semantics(it.id, [&](GtkNodeSemantics& s) {
           s.role = role;
@@ -246,12 +191,11 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
         });
       }
     }
-    flush_css();
+    css_.flush();
   }
 
   void unmount_batch(GtkNativeSyncContext&, std::span<host::UnmountItem<GtkWidget*>> items) override {
-    for (const auto& it : items) teardown_entry(it.id);
-    flush_css();
+    entries_.unmount_all(items, css_, disconnect_entry);
   }
 
   bool focus(GtkNativeSyncContext&, GtkWidget*& widget) override {
@@ -260,31 +204,9 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
     return true;
   }
 
-  void clear() noexcept override {
-    for (auto& [id, e] : entries_) {
-      if (e) disconnect_entry(*e);
-    }
-    by_widget_.clear();
-    entries_.clear();
-    if (!css_rules_.empty()) {
-      css_rules_.clear();
-      css_dirty_ = true;
-      flush_css();
-    }
-  }
+  void clear() noexcept override { entries_.clear(css_, disconnect_entry); }
 
  private:
-  void ensure_css_provider() noexcept {
-    if (display_ != nullptr || css_provider_ == nullptr) return;
-    GdkDisplay* dpy = gdk_display_get_default();
-    if (dpy == nullptr) return;
-    display_ = GDK_DISPLAY(g_object_ref(dpy));
-    // Priority +1 sits above `NvGtkHost`'s generic `APPLICATION` transparent background reset
-    // while remaining below `GTK_STYLE_PROVIDER_PRIORITY_USER`.
-    gtk_style_context_add_provider_for_display(display_, GTK_STYLE_PROVIDER(css_provider_),
-                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-  }
-
   static void disconnect_entry(Entry& e) noexcept {
     if (e.widget != nullptr) {
       if (e.clicked_handler != 0u) {
@@ -298,36 +220,6 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
     }
   }
 
-  void teardown_entry(uint32_t id) {
-    const auto it = entries_.find(id);
-    if (it == entries_.end()) return;
-    if (it->second) {
-      if (it->second->widget != nullptr) by_widget_.erase(it->second->widget);
-      disconnect_entry(*it->second);
-    }
-    entries_.erase(it);
-    if (css_rules_.erase(id) > 0u) css_dirty_ = true;
-  }
-
-  void set_css_rule(uint32_t id, std::string rule) {
-    auto [it, inserted] = css_rules_.try_emplace(id);
-    if (!inserted && it->second == rule) return;
-    it->second = std::move(rule);
-    css_dirty_ = true;
-  }
-
-  void flush_css() noexcept {
-    if (!css_dirty_ || css_provider_ == nullptr) return;
-    std::vector<uint32_t> ids;
-    ids.reserve(css_rules_.size());
-    for (const auto& [id, _] : css_rules_) ids.push_back(id);
-    std::sort(ids.begin(), ids.end());
-    std::string css;
-    for (const uint32_t id : ids) css += css_rules_[id];
-    load_css(css_provider_, css);
-    css_dirty_ = false;
-  }
-
   static void on_clicked(GtkButton*, gpointer data) {
     auto* e = static_cast<Entry*>(data);
     if (e == nullptr || e->host == nullptr || e->state.effective_disabled()) return;
@@ -338,12 +230,8 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
   }
 
   uint32_t instance_id_ = 0u;
-  GdkDisplay* display_ = nullptr;
-  GtkCssProvider* css_provider_ = nullptr;
-  std::unordered_map<uint32_t, std::string> css_rules_;
-  bool css_dirty_ = false;
-  std::unordered_map<uint32_t, std::unique_ptr<Entry>> entries_;
-  std::unordered_map<GtkWidget*, Entry*> by_widget_;
+  nv::gtk_util::ScopedCssStore css_;
+  nv::gtk_util::NativeWidgetMap<Entry> entries_;
 };
 
 }  // namespace

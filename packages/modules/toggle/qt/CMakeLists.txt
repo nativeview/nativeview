@@ -10,8 +10,18 @@ if(NOT TARGET nv_toggle_qt)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cxx" "${CMAKE_BINARY_DIR}/nv_toggle_cxx")
   endif()
 
+  set(_sources Widget.cpp)
+  set(_libs nv::toggle_cxx Qt6::Widgets)
+  if(TARGET Qt6::Quick)
+    list(APPEND _sources Quick.cpp)
+    list(APPEND _libs Qt6::Quick)
+  endif()
+
   nv_define_desktop_component_module(
     TARGET nv_toggle_qt ALIAS nv::toggle_qt TOOLKIT QT
-    SOURCES Core.cpp LIBS nv::toggle_cxx
+    SOURCES ${_sources} LIBS ${_libs}
   )
+  if(TARGET Qt6::Quick)
+    target_compile_definitions(nv_toggle_qt PUBLIC NV_QT_HAS_QUICK=1)
+  endif()
 endif()

@@ -7,6 +7,7 @@
 
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/button/state.hpp>
+#include <nv/qt_component_helpers.hpp>
 
 #include <QColor>
 #include <QFont>
@@ -153,18 +154,11 @@ class QtQuickButtonComponent final : public QtQuickNativeViewComponent {
       iit->second->sync_state(next);
 
       if (ctx.host != nullptr) {
-        bool has_explicit_role = false;
-        bool has_explicit_label = false;
-        if (const NvNodeRow* row = scene.row(it.index)) {
-          if (const host::RowRef a = tables.accessibility.at(it.index, *row); a.present()) {
-            has_explicit_role = a.opt_bits(NV_TABLE_ACCESSIBILITY_ROLE).has_value();
-            has_explicit_label = !a.str(NV_TABLE_ACCESSIBILITY_LABEL, scene).empty();
-          }
-        }
+        const auto a11y = nv::qt_util::read_explicit_a11y(scene, tables, it.index);
         const QString label = nv::qt::scene_string(next.label);
         ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
-          if (!has_explicit_role) s.role = QAccessible::Button;
-          if (!has_explicit_label) s.label = label;
+          if (!a11y.has_role) s.role = QAccessible::Button;
+          if (!a11y.has_label) s.label = label;
           s.focusable = !next.effective_disabled();
           s.activatable = !next.effective_disabled();
           s.disabled = next.effective_disabled();

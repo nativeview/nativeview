@@ -6,6 +6,7 @@
 
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/button/state.hpp>
+#include <nv/qt_component_helpers.hpp>
 
 #include <QColor>
 #include <QEnterEvent>
@@ -33,15 +34,8 @@ using nv::qt::NodeSemantics;
 using nv::qt::QtHost;
 using nv::qt::QtWidgetNativeViewComponent;
 using nv::qt::QtWidgetSyncContext;
-
-QString qss_rgba(host::Rgba c) {
-  return QStringLiteral("rgba(%1, %2, %3, %4)").arg(c.r()).arg(c.g()).arg(c.b()).arg(c.a());
-}
-
-QString qss_px(float v) {
-  const double clamped = std::isfinite(v) ? static_cast<double>(std::clamp(v, 0.0f, 10000.0f)) : 0.0;
-  return QString::number(clamped, 'f', 2);
-}
+using nv::qt_util::qss_px;
+using nv::qt_util::qss_rgba;
 
 QString button_style_sheet(const ButtonResolvedState& s, bool has_visual_children) {
   if (has_visual_children) {
@@ -233,18 +227,11 @@ class QtWidgetButtonComponent final : public QtWidgetNativeViewComponent {
       }
 
       if (ctx.host != nullptr) {
-        bool has_explicit_role = false;
-        bool has_explicit_label = false;
-        if (const NvNodeRow* row = scene.row(it.index)) {
-          if (const host::RowRef a = tables.accessibility.at(it.index, *row); a.present()) {
-            has_explicit_role = a.opt_bits(NV_TABLE_ACCESSIBILITY_ROLE).has_value();
-            has_explicit_label = !a.str(NV_TABLE_ACCESSIBILITY_LABEL, scene).empty();
-          }
-        }
+        const auto a11y = nv::qt_util::read_explicit_a11y(scene, tables, it.index);
         const QString label = nv::qt::scene_string(e.state.label);
         ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
-          if (!has_explicit_role) s.role = QAccessible::Button;
-          if (!has_explicit_label) s.label = label;
+          if (!a11y.has_role) s.role = QAccessible::Button;
+          if (!a11y.has_label) s.label = label;
           s.focusable = !e.state.effective_disabled();
           s.activatable = !e.state.effective_disabled();
           s.disabled = e.state.effective_disabled();

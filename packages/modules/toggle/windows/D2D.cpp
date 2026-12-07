@@ -46,6 +46,7 @@ class WinTogglePaintComponent final : public nv::win::WinPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_TOGGLE_DESC.key; }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
@@ -56,6 +57,7 @@ class WinTogglePaintComponent final : public nv::win::WinPaintComponent {
 
   bool paint(nv::win::WinPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) override {
 #if defined(_WIN32)
+    if (ctx.native_overlay_active) return false;
     const toggle::ToggleEntry* e = state_.find(node_id);
     if (e == nullptr) return false;
     const D2D1_RECT_F bounds = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
