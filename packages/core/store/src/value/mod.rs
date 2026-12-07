@@ -493,7 +493,7 @@ macro_rules! __word_flags_impl {
 
         #[allow(dead_code)]
         impl $name {
-            #[inline(always)]
+            #[doc = "Encodes an optional bitflags value (`None` -> `0`, `Some(f)` -> `(bits << 1) | 1`)."] #[inline(always)]
             pub const fn opt_to_word(v: ::core::option::Option<Self>) -> u32 {
                 match v {
                     ::core::option::Option::None => 0,
@@ -530,14 +530,14 @@ macro_rules! __word_flags_impl {
     ($name:ident, $repr:ty, wide) => {
         #[allow(dead_code)]
         impl $name {
-            pub const BITS: u8 = $crate::__private::bitflags_width(Self::ALL.bits() as u32);
+            #[doc = "Minimum bit width required to pack these flags into a `NodeStore` word."] pub const BITS: u8 = $crate::__private::bitflags_width(Self::ALL.bits() as u32);
 
-            #[inline(always)]
+            #[doc = "Encodes these flags as a masked `u32` word."] #[inline(always)]
             pub const fn to_word(self) -> u32 {
                 (self.bits() as u32) & (Self::ALL.bits() as u32)
             }
 
-            #[inline(always)]
+            #[doc = "Decodes a packed `u32` word, truncating undeclared bits."] #[inline(always)]
             pub const fn from_word(bits: u32) -> Self {
                 Self::from_bits_truncate(bits as $repr)
             }
