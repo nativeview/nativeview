@@ -182,6 +182,7 @@ pub enum GoldenDiffError {
     BlessRefusedInCi,
     PngEncode(String),
     PngDecode(String),
+    Base64Decode(String),
     Io(String),
 }
 
@@ -210,6 +211,7 @@ impl fmt::Display for GoldenDiffError {
             }
             Self::PngEncode(msg) => write!(f, "golden PNG encode error: {msg}"),
             Self::PngDecode(msg) => write!(f, "golden PNG decode error: {msg}"),
+            Self::Base64Decode(msg) => write!(f, "golden base64 decode error: {msg}"),
             Self::Io(msg) => write!(f, "golden artifact I/O error: {msg}"),
         }
     }

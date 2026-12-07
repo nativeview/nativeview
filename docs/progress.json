@@ -1251,12 +1251,9 @@
       },
       {
         "id": "golden",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Dev-only renderer-agnostic pixel golden harness: borrowed RgbaView, strict L-infinity + alpha-aware YIQ delta-E + 3x3 AA detector, MaskRegion exclusion, 0-alloc diff_rgba, assert_golden! with NV_UPDATE_GOLDENS=1 (refused in CI), and strictly out-of-tree GoldenArtifactDir.",
-        "gaps": [
-          "Native host screenshot and web CDP bitmap adapters are not wired yet."
-        ]
+        "summary": "Dev-only renderer-agnostic pixel golden harness: borrowed RgbaView, strided RGBA8/BGRA8/premultiplied native screenshot adapters, strict zero-dep Web CDP base64 PNG adapter (from_cdp_base64_png, compare_png_bytes, assert_cdp_golden!), strict L-infinity + alpha-aware YIQ delta-E + 3x3 AA detector, MaskRegion exclusion, 0-alloc diff_rgba, assert_golden! with NV_UPDATE_GOLDENS=1 (refused in CI), and strictly out-of-tree GoldenArtifactDir."
       },
       {
         "id": "host-conformance",
