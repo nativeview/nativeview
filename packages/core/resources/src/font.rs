@@ -93,6 +93,20 @@ impl<'a> FontQuery<'a> {
     }
 }
 
+/// Zero-cost face index inside a font collection (`0` for single-face `.ttf`/`.otf` files).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FaceIndex(pub u32);
+
+impl FaceIndex {
+    pub const ZERO: Self = Self(0);
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
 /// Resolved font face bytes and metadata returned by a [`FontSource`].
 ///
 /// Cloning a shared [`FontFaceData`] (`AssetBytes::Shared`) increments two `Arc` refcounts with
@@ -104,7 +118,7 @@ pub struct FontFaceData {
     pub italic: bool,
     pub bytes: AssetBytes,
     /// Face index inside a font collection (`0` for single-face `.ttf`/`.otf` files).
-    pub face_index: u32,
+    pub face_index: FaceIndex,
 }
 
 impl FontFaceData {
@@ -116,7 +130,7 @@ impl FontFaceData {
             weight: 400,
             italic: false,
             bytes: bytes.into(),
-            face_index: 0,
+            face_index: FaceIndex::ZERO,
         }
     }
 
@@ -137,7 +151,7 @@ impl FontFaceData {
     #[must_use]
     #[inline]
     pub const fn with_face_index(mut self, face_index: u32) -> Self {
-        self.face_index = face_index;
+        self.face_index = FaceIndex(face_index);
         self
     }
 
@@ -272,7 +286,7 @@ impl FontSourceChain {
                 weight: 400,
                 italic: false,
                 bytes: payload.bytes,
-                face_index: 0,
+                face_index: FaceIndex::ZERO,
             })),
             Some(Err(asset_err)) => Some(Err(first_err.unwrap_or(asset_err))),
             None => first_err.map(Err),

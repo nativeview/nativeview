@@ -228,12 +228,12 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         arenas: &mut ChunkArenas,
         meta: &mut NodeChunkMeta,
     ) {
-        let prev_total = (meta.shadow_len as usize) + (meta.op_len as usize);
+        let prev_total = meta.shadow_len.as_usize() + meta.op_len.as_usize();
         let prev_cap = usize::from(meta.op_cap).max(prev_total);
         let prev_slot = (prev_cap > 0)
             .then_some((meta.shadow_start as usize, prev_cap))
             .filter(|&(start, cap)| {
-                (meta.shadow_start as usize).saturating_add(meta.shadow_len as usize)
+                (meta.shadow_start as usize).saturating_add(meta.shadow_len.as_usize())
                     == meta.op_start as usize
                     && start.saturating_add(cap) <= arenas.ops.len()
             });
@@ -471,8 +471,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 meta.op_start = 0;
                 meta.op_cap = 0;
             }
-            meta.shadow_len = 0;
-            meta.op_len = 0;
+            meta.shadow_len = crate::chunks::OpCount::ZERO;
+            meta.op_len = crate::chunks::OpCount::ZERO;
             meta.fg_op_offset = 0;
         } else if let Some((slot_start, slot_cap)) = prev_slot
             && new_total <= slot_cap
@@ -481,9 +481,9 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 .copy_from_slice(&arenas.ops_scratch[..new_total]);
             let base = slot_start as u32;
             meta.shadow_start = base;
-            meta.shadow_len = shadow_len;
+            meta.shadow_len = crate::chunks::OpCount(shadow_len);
             meta.op_start = base + shadow_len;
-            meta.op_len = op_len;
+            meta.op_len = crate::chunks::OpCount(op_len);
             meta.fg_op_offset = fg_op_offset;
             meta.op_cap = u16::try_from(slot_cap).unwrap_or(u16::MAX);
             arenas.dead_ops = arenas.dead_ops.saturating_sub(new_total);
@@ -492,9 +492,9 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             let base = arenas.ops.len() as u32;
             arenas.ops.extend_from_slice(&arenas.ops_scratch[..new_total]);
             meta.shadow_start = base;
-            meta.shadow_len = shadow_len;
+            meta.shadow_len = crate::chunks::OpCount(shadow_len);
             meta.op_start = base + shadow_len;
-            meta.op_len = op_len;
+            meta.op_len = crate::chunks::OpCount(op_len);
             meta.fg_op_offset = fg_op_offset;
             meta.op_cap = u16::try_from(new_total).unwrap_or(u16::MAX);
             arenas.live_op_count += new_total;

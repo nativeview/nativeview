@@ -43,6 +43,44 @@ pub const MAX_META_BYTES: usize = 4096;
 /// Maximum byte length of a single icon short name.
 pub const MAX_ICON_NAME_BYTES: usize = 128;
 
+/// Zero-cost byte length of an `NVIP` v1 section.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ByteLen(pub u32);
+
+impl ByteLen {
+    pub const ZERO: Self = Self(0);
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn as_usize(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// Zero-cost `u32` word length of an `NVIP` v1 SVG picture blob.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WordLen(pub u32);
+
+impl WordLen {
+    pub const ZERO: Self = Self(0);
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn as_usize(self) -> usize {
+        self.0 as usize
+    }
+}
+
 /// Decoded `NVIP` v1 file header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IconPackHeader {
@@ -50,10 +88,10 @@ pub struct IconPackHeader {
     pub flags: u32,
     pub icon_count: u32,
     pub meta_offset: u32,
-    pub meta_len: u32,
+    pub meta_len: ByteLen,
     pub index_offset: u32,
     pub names_offset: u32,
-    pub names_len: u32,
+    pub names_len: ByteLen,
     pub blobs_offset: u32,
     pub blob_word_count: u32,
     pub pack_hash: u64,
@@ -82,7 +120,7 @@ pub struct IconPackInfo<'a> {
 pub struct IconIndexEntry {
     pub key: Key64,
     pub word_offset: u32,
-    pub word_len: u32,
+    pub word_len: WordLen,
     pub flags: IconFlags,
     pub name_offset: u32,
 }
@@ -229,10 +267,10 @@ fn validate_header_words(
         flags: w[2],
         icon_count: w[3],
         meta_offset: w[4],
-        meta_len: w[5],
+        meta_len: ByteLen(w[5]),
         index_offset: w[6],
         names_offset: w[7],
-        names_len: w[8],
+        names_len: ByteLen(w[8]),
         blobs_offset: w[9],
         blob_word_count: w[10],
         pack_hash: u64::from(w[12]) | (u64::from(w[13]) << 32),
@@ -250,7 +288,7 @@ fn validate_section_bounds(h: &IconPackHeader, byte_len: usize) -> Result<(), Ic
         }
     };
     let meta_off = check_align(h.meta_offset, "meta_offset not 4-byte aligned")?;
-    let meta_len = h.meta_len as usize;
+    let meta_len = h.meta_len.as_usize();
     if meta_off < NVIP_HEADER_BYTES || meta_len > MAX_META_BYTES {
         return Err(IconPackError::BadSectionLayout("meta section out of range"));
     }
@@ -271,11 +309,11 @@ fn validate_section_bounds(h: &IconPackHeader, byte_len: usize) -> Result<(), Ic
     let names_end = if h.has_names() {
         let names_off = check_align(h.names_offset, "names_offset not 4-byte aligned")?;
         names_off
-            .checked_add(h.names_len as usize)
+            .checked_add(h.names_len.as_usize())
             .filter(|&e| names_off >= index_end && e <= byte_len)
             .ok_or(IconPackError::BadSectionLayout("names section out of bounds"))?
     } else {
-        if h.names_offset != 0 || h.names_len != 0 {
+        if h.names_offset != 0 || h.names_len.get() != 0 {
             return Err(IconPackError::BadSectionLayout("names offset/len non-zero without HAS_NAMES"));
         }
         index_end
@@ -315,10 +353,10 @@ pub(crate) const fn parse_header_words_const(words: &[u32]) -> Option<IconPackHe
         flags: words[2],
         icon_count: words[3],
         meta_offset: words[4],
-        meta_len: words[5],
+        meta_len: ByteLen(words[5]),
         index_offset: words[6],
         names_offset: words[7],
-        names_len: words[8],
+        names_len: ByteLen(words[8]),
         blobs_offset: words[9],
         blob_word_count: words[10],
         pack_hash: (words[12] as u64) | ((words[13] as u64) << 32),
@@ -330,7 +368,7 @@ pub(crate) const fn parse_header_words_const(words: &[u32]) -> Option<IconPackHe
         return None;
     }
     let meta_off = header.meta_offset as usize;
-    let meta_len = header.meta_len as usize;
+    let meta_len = header.meta_len.as_usize();
     if meta_off < NVIP_HEADER_BYTES || meta_len > MAX_META_BYTES || meta_off + meta_len > byte_len {
         return None;
     }
@@ -344,13 +382,13 @@ pub(crate) const fn parse_header_words_const(words: &[u32]) -> Option<IconPackHe
             return None;
         }
         let noff = header.names_offset as usize;
-        let nlen = header.names_len as usize;
+        let nlen = header.names_len.as_usize();
         if noff < index_off + index_bytes || noff + nlen > byte_len {
             return None;
         }
         noff + nlen
     } else {
-        if header.names_offset != 0 || header.names_len != 0 {
+        if header.names_offset != 0 || header.names_len.get() != 0 {
             return None;
         }
         index_off + index_bytes
@@ -424,7 +462,7 @@ pub(crate) fn read_index_entry_bytes(bytes: &[u8], off: usize) -> Option<IconInd
     Some(IconIndexEntry {
         key: Key64(u64::from(key_lo) | (u64::from(key_hi) << 32)),
         word_offset,
-        word_len,
+        word_len: WordLen(word_len),
         flags,
         name_offset,
     })
@@ -437,7 +475,7 @@ pub(crate) fn read_index_entry_words(words: &[u32], word_idx: usize) -> Option<I
     Some(IconIndexEntry {
         key: Key64(u64::from(s[0]) | (u64::from(s[1]) << 32)),
         word_offset: s[2],
-        word_len: s[3],
+        word_len: WordLen(s[3]),
         flags: IconFlags(s[4]),
         name_offset: s[5],
     })

@@ -209,7 +209,7 @@ fn bake_icon(
         };
         return Err(format!("icon {full_id:?} not found in {shown}{hint}"));
     };
-    let mut words = Vec::with_capacity(entry.word_len as usize);
+    let mut words = Vec::with_capacity(entry.word_len.as_usize());
     if !pack.read_words_into(entry, &mut words) {
         return Err(format!("{shown}: failed to read icon {full_id:?} blob words"));
     }

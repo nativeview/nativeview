@@ -315,7 +315,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                     format!(
                                         "Theme: {} · {}",
                                         st.theme_mode.label(),
-                                        st.density.label()
+                                        crate::state::density_label(st.density)
                                     )
                                 })
                             },

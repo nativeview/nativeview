@@ -30,10 +30,10 @@ impl<'a> IconPack<'a> {
     /// Validates and opens an `NVIP` v1 pack from raw bytes without allocating.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, IconPackError> {
         let header = parse_header_bytes(bytes)?;
-        let meta = &bytes[header.meta_offset as usize..header.meta_offset as usize + header.meta_len as usize];
+        let meta = &bytes[header.meta_offset as usize..header.meta_offset as usize + header.meta_len.as_usize()];
         let info = parse_metadata(meta, header.icon_count, header.has_names())?;
         let names = if header.has_names() {
-            &bytes[header.names_offset as usize..header.names_offset as usize + header.names_len as usize]
+            &bytes[header.names_offset as usize..header.names_offset as usize + header.names_len.as_usize()]
         } else {
             &[]
         };
@@ -118,13 +118,13 @@ impl<'a> IconPack<'a> {
     /// `out`'s capacity for zero steady-state allocations).
     pub fn read_words_into(&self, entry: IconIndexEntry, out: &mut Vec<u32>) -> bool {
         let byte_start = self.header.blobs_offset as usize + (entry.word_offset as usize) * 4;
-        let byte_len = (entry.word_len as usize) * 4;
+        let byte_len = entry.word_len.as_usize() * 4;
         let Some(slice) = self.bytes.get(byte_start..byte_start + byte_len) else {
             return false;
         };
         out.clear();
         ByteReader::new(slice)
-            .read_u32_words_into(entry.word_len as usize, out)
+            .read_u32_words_into(entry.word_len.as_usize(), out)
             .is_ok()
     }
 
@@ -148,7 +148,7 @@ impl<'a> IconPack<'a> {
 
     /// Decodes a located [`IconIndexEntry`] into a validated [`ResolvedIcon`].
     pub fn decode_entry(&self, entry: IconIndexEntry) -> Option<ResolvedIcon> {
-        let mut words = Vec::with_capacity(entry.word_len as usize);
+        let mut words = Vec::with_capacity(entry.word_len.as_usize());
         if !self.read_words_into(entry, &mut words) {
             return None;
         }
@@ -160,7 +160,7 @@ impl<'a> IconPack<'a> {
     pub fn iter_names(&self) -> impl Iterator<Item = (&'a str, IconIndexEntry)> + '_ {
         let names = if self.header.has_names() {
             &self.bytes[self.header.names_offset as usize
-                ..self.header.names_offset as usize + self.header.names_len as usize]
+                ..self.header.names_offset as usize + self.header.names_len.as_usize()]
         } else {
             &[]
         };
@@ -222,7 +222,7 @@ impl OwnedIconPack {
     #[inline]
     pub fn as_pack(&self) -> IconPack<'_> {
         let meta = &self.bytes[self.header.meta_offset as usize
-            ..self.header.meta_offset as usize + self.header.meta_len as usize];
+            ..self.header.meta_offset as usize + self.header.meta_len.as_usize()];
         let info = parse_metadata(meta, self.header.icon_count, self.header.has_names())
             .unwrap_or(IconPackInfo {
                 prefix: &self.prefix,
@@ -292,10 +292,10 @@ impl StaticIconPack {
                 flags: 0,
                 icon_count: 0,
                 meta_offset: 0,
-                meta_len: 0,
+                meta_len: crate::format::ByteLen::ZERO,
                 index_offset: 0,
                 names_offset: 0,
-                names_len: 0,
+                names_len: crate::format::ByteLen::ZERO,
                 blobs_offset: 0,
                 blob_word_count: 0,
                 pack_hash: 0,
@@ -336,7 +336,7 @@ impl StaticIconPack {
         let header = parse_header_words(words)?;
         // Validate metadata prefix matches without keeping a byte-slice pointer cast (0 unsafe).
         let meta_start = header.meta_offset as usize / 4;
-        let meta_words = (header.meta_len as usize).div_ceil(4);
+        let meta_words = header.meta_len.as_usize().div_ceil(4);
         let mut meta_buf = Vec::with_capacity(meta_words * 4);
         for &w in words
             .get(meta_start..meta_start + meta_words)
@@ -344,7 +344,7 @@ impl StaticIconPack {
         {
             meta_buf.extend_from_slice(&w.to_le_bytes());
         }
-        meta_buf.truncate(header.meta_len as usize);
+        meta_buf.truncate(header.meta_len.as_usize());
         let info = parse_metadata(&meta_buf, header.icon_count, header.has_names())?;
         if info.prefix != prefix {
             return Err(IconPackError::CorruptMetadata(format!(
@@ -398,7 +398,7 @@ impl StaticIconPack {
             let entry = read_index_entry_words(self.words, base + mid * NVIP_INDEX_ENTRY_WORDS)?;
             if entry.key.0 == key.0 {
                 let blob_base = self.header.blobs_offset as usize / 4 + entry.word_offset as usize;
-                let slice = self.words.get(blob_base..blob_base + entry.word_len as usize)?;
+                let slice = self.words.get(blob_base..blob_base + entry.word_len.as_usize())?;
                 return Some((slice, entry.flags));
             } else if entry.key.0 < key.0 {
                 lo = mid + 1;
@@ -431,12 +431,12 @@ impl StaticIconPack {
 }
 
 fn validate_entry_bounds(entry: IconIndexEntry, header: IconPackHeader) -> Result<(), IconPackError> {
-    if !entry.flags.is_valid() || entry.word_len == 0 {
+    if !entry.flags.is_valid() || entry.word_len.get() == 0 {
         return Err(IconPackError::InvalidIndexEntry);
     }
     let end = entry
         .word_offset
-        .checked_add(entry.word_len)
+        .checked_add(entry.word_len.get())
         .ok_or(IconPackError::InvalidIndexEntry)?;
     if end > header.blob_word_count {
         return Err(IconPackError::InvalidIndexEntry);

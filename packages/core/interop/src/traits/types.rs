@@ -194,6 +194,16 @@ impl SizeClass {
     /// Width threshold separating [`SizeClass::Medium`] and [`SizeClass::Expanded`].
     pub const EXPANDED_MIN: f32 = 1024.0;
 
+    /// Lower bound width in logical px for this [`SizeClass`].
+    #[inline]
+    pub const fn min_width(self) -> f32 {
+        match self {
+            Self::Compact => 0.0,
+            Self::Medium => Self::MEDIUM_MIN,
+            Self::Expanded => Self::EXPANDED_MIN,
+        }
+    }
+
     /// Computes the discrete [`SizeClass`] for a logical width (or extent).
     #[inline]
     pub fn from_width(width: f32) -> Self {
@@ -295,7 +305,7 @@ pub use nativeview_abi::ColorScheme;
 
 /// Visual spacing/control density preference.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 pub enum UiDensity {
     Compact = 0,
     #[default]

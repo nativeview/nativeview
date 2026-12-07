@@ -371,40 +371,5 @@ impl Layer {
     }
 }
 
-/// Window-width breakpoints aligned 1:1 with [`SizeClass`] (`< 600`, `600..1024`, `≥ 1024`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Breakpoint {
-    Compact,
-    Medium,
-    Expanded,
-}
-
-impl Breakpoint {
-    pub const fn min_width(self) -> f32 {
-        match self {
-            Self::Compact => 0.0,
-            Self::Medium => SizeClass::MEDIUM_MIN,
-            Self::Expanded => SizeClass::EXPANDED_MIN,
-        }
-    }
-
-    pub const fn from_width(width: f32) -> Self {
-        if width >= SizeClass::EXPANDED_MIN {
-            Self::Expanded
-        } else if width >= SizeClass::MEDIUM_MIN {
-            Self::Medium
-        } else {
-            Self::Compact
-        }
-    }
-}
-
-impl From<SizeClass> for Breakpoint {
-    fn from(size: SizeClass) -> Self {
-        match size {
-            SizeClass::Compact => Self::Compact,
-            SizeClass::Medium => Self::Medium,
-            SizeClass::Expanded => Self::Expanded,
-        }
-    }
-}
+/// Window-width breakpoints — canonical alias of [`SizeClass`] (`< 600`, `600..1024`, `≥ 1024`).
+pub type Breakpoint = SizeClass;

@@ -13,7 +13,10 @@ use nativeview_view::{component, view, View};
 use crate::i18n_copy::copy;
 use crate::sections::{self, caption_muted_style, title_text_style};
 use crate::shell::AppHandle;
-use crate::state::{next_theme_mode, DensityPreset, LocalePreset, TextScalePreset, ThemeMode};
+use crate::state::{
+    density_id, density_label, next_theme_mode, DensityPreset, LocalePreset, TextScalePreset,
+    ThemeMode,
+};
 
 #[component]
 pub(crate) fn KitchenSinkToolbar(
@@ -165,7 +168,7 @@ pub(crate) fn KitchenSinkToolbar(
                 Node(test_id: "ks-density-group", style: wrap_row_4.clone()) {
                     for preset in DensityPreset::ALL {
                         Button(
-                            test_id: format!("ks-density-{}", preset.id()),
+                            test_id: format!("ks-density-{}", density_id(preset)),
                             variant: move || {
                                 if handle.with_state(|st| st.density) == preset {
                                     ButtonVariant::Primary
@@ -176,7 +179,7 @@ pub(crate) fn KitchenSinkToolbar(
                             size: ButtonSize::Sm,
                             on_press: move |()| handle.update(|st| st.density = preset),
                         ) {
-                            Text(move || copy(preset.label(), pseudo_memo.get()))
+                            Text(move || copy(density_label(preset), pseudo_memo.get()))
                         }
                     }
                 }

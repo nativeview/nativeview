@@ -22,7 +22,7 @@ pub use asset::{
 };
 pub use decoder::{DecodedResource, DecoderChain, ResourceDecodeError, ResourceDecoder};
 pub use font::{
-    empty_arc_str, FontFaceData, FontFormat, FontQuery, FontSource, FontSourceChain,
+    empty_arc_str, FaceIndex, FontFaceData, FontFormat, FontQuery, FontSource, FontSourceChain,
     MemoryFontSource,
 };
 pub use memory_pressure::{

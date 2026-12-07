@@ -470,7 +470,7 @@ impl CompositorScene {
             if env.frame_hooks.overrides_text_color(id)
                 || role.clips_children != self.props.clips[cidx.index()].clips_children
                 || self.props.clips[cidx.index()].radius.to_bits() != radius.to_bits()
-                || meta.shadow_len > 0
+                || meta.shadow_len.get() > 0
                 || has_shadows
                 || env.plugins.has_any_on(env.store, id)
                 || env
@@ -578,7 +578,7 @@ impl CompositorScene {
                 .frame_hooks
                 .resolve_transform(id, env.layout_scene.effective_transform(env.store, id));
             self.props.transforms[cidx.index()].set_transform(eff_tf);
-            let op_idx = (meta.op_start + meta.op_len - 1) as usize;
+            let op_idx = (meta.op_start + meta.op_len.get() - 1) as usize;
             if let Some(LocalPaintOp::DrawParagraph {
                 para_slot,
                 paint_hash,

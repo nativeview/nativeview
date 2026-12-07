@@ -20,9 +20,9 @@ mod registry;
 pub use builder::{IconPackBuildError, IconPackBuilder};
 pub use def::{IconDef, IconFlags, ResolvedIcon};
 pub use format::{
-    IconIndexEntry, IconPackError, IconPackHeader, IconPackInfo, MAX_PACK_BYTES, MAX_PACK_ICONS,
-    NVIP_FLAG_HAS_NAMES, NVIP_HEADER_BYTES, NVIP_HEADER_WORDS, NVIP_INDEX_ENTRY_BYTES,
-    NVIP_INDEX_ENTRY_WORDS, NVIP_MAGIC, NVIP_VERSION,
+    ByteLen, IconIndexEntry, IconPackError, IconPackHeader, IconPackInfo, WordLen, MAX_PACK_BYTES,
+    MAX_PACK_ICONS, NVIP_FLAG_HAS_NAMES, NVIP_HEADER_BYTES, NVIP_HEADER_WORDS,
+    NVIP_INDEX_ENTRY_BYTES, NVIP_INDEX_ENTRY_WORDS, NVIP_MAGIC, NVIP_VERSION,
 };
 pub use pack::{IconPack, OwnedIconPack, StaticIconPack};
 pub use registry::{IconRegistry, DEFAULT_ICON_ASSET_DIR};

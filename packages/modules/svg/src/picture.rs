@@ -20,7 +20,7 @@ pub use crate::path_parser::{parse_svg_path_data, MAX_SVG_PATH_COMMANDS, MAX_SVG
 
 /// Stroke line-cap style matching SVG `stroke-linecap` (`round` / `butt` / `square`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum StrokeCap {
     #[default]
     Round = 0,
@@ -41,7 +41,7 @@ impl StrokeCap {
 
 /// Stroke line-join style matching SVG `stroke-linejoin` (`round` / `miter` / `bevel`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum StrokeJoin {
     #[default]
     Round = 0,

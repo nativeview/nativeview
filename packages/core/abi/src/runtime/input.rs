@@ -83,12 +83,3 @@ const _: () = {
             == NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT
     );
 };
-
-impl NvInputDisposition {
-    /// Converts a `dispatch_events_ex` disposition word (`NV_POINTER_OUTCOME_*` bits ignored)
-    /// into a typed [`NvInputDisposition`].
-    #[inline]
-    pub const fn from_raw(raw: u32) -> Option<Self> {
-        Self::try_from_u32(raw & NV_INPUT_DISPOSITION_MASK)
-    }
-}

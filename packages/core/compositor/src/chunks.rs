@@ -116,6 +116,25 @@ pub enum LocalPaintOp {
     },
 }
 
+/// Strongly-typed count of [`LocalPaintOp`] entries in a node chunk slice (zero-cost `u32`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct OpCount(pub u32);
+
+impl OpCount {
+    pub const ZERO: Self = Self(0);
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn as_usize(self) -> usize {
+        self.0 as usize
+    }
+}
+
 /// Per-node retained chunk header (strictly `Copy` POD, <= 64 B single cache line, zero heap fields).
 ///
 /// Parallel transform, clip, and effect nodes live at the same [`ChunkIdx`] in `PropertyTrees`.
@@ -124,9 +143,9 @@ pub struct NodeChunkMeta {
     pub node_id: NodeId,
     pub parent_chunk: ChunkIdx,
     pub shadow_start: u32,
-    pub shadow_len: u32,
+    pub shadow_len: OpCount,
     pub op_start: u32,
-    pub op_len: u32,
+    pub op_len: OpCount,
     pub plugin_epoch: u64,
     pub child_inherit_hash: u64,
     pub resolved_text: ResolvedChunkText,
@@ -146,9 +165,9 @@ impl Default for NodeChunkMeta {
             node_id: NodeId::NULL,
             parent_chunk: ChunkIdx::NONE,
             shadow_start: 0,
-            shadow_len: 0,
+            shadow_len: OpCount::ZERO,
             op_start: 0,
-            op_len: 0,
+            op_len: OpCount::ZERO,
             plugin_epoch: 0,
             child_inherit_hash: 0,
             resolved_text: ResolvedChunkText::default(),
@@ -165,9 +184,9 @@ impl NodeChunkMeta {
     #[inline]
     pub fn clear_ops(&mut self) {
         self.shadow_start = 0;
-        self.shadow_len = 0;
+        self.shadow_len = OpCount::ZERO;
         self.op_start = 0;
-        self.op_len = 0;
+        self.op_len = OpCount::ZERO;
         self.fg_op_offset = 0;
         self.op_cap = 0;
         self.flags &= !CHUNK_HAS_OUTLINE;
@@ -191,7 +210,7 @@ impl NodeChunkMeta {
     /// `true`, the trailing op at `op_start + body_op_len()` is the post-children outline stroke.
     #[inline]
     pub const fn body_op_len(&self) -> u32 {
-        self.op_len.saturating_sub(self.has_outline() as u32)
+        self.op_len.get().saturating_sub(self.has_outline() as u32)
     }
 
     #[inline]
@@ -329,14 +348,14 @@ impl ChunkArenas {
     #[inline]
     pub fn shadow_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
         let start = meta.shadow_start as usize;
-        let end = start.saturating_add(meta.shadow_len as usize);
+        let end = start.saturating_add(meta.shadow_len.as_usize());
         self.ops.get(start..end).unwrap_or(&[])
     }
 
     #[inline]
     pub fn op_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
         let start = meta.op_start as usize;
-        let end = start.saturating_add(meta.op_len as usize);
+        let end = start.saturating_add(meta.op_len.as_usize());
         self.ops.get(start..end).unwrap_or(&[])
     }
 
@@ -361,7 +380,7 @@ impl ChunkArenas {
     pub fn op_fg_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
         let start = meta.op_start as usize;
         let fg = (meta.fg_op_offset as usize).min(meta.body_op_len() as usize);
-        let end = start.saturating_add(meta.op_len as usize);
+        let end = start.saturating_add(meta.op_len.as_usize());
         self.ops.get(start.saturating_add(fg)..end).unwrap_or(&[])
     }
 
@@ -387,8 +406,8 @@ impl ChunkArenas {
     /// Accounts for the ops, strings, and gradients freed when replacing or deleting a chunk's ops.
     pub fn retire_chunk_ops(&mut self, meta: &mut NodeChunkMeta) {
         let op_range = meta.op_start as usize
-            ..(meta.op_start as usize).saturating_add(meta.op_len as usize);
-        let total_ops = (meta.shadow_len as usize) + (meta.op_len as usize);
+            ..(meta.op_start as usize).saturating_add(meta.op_len.as_usize());
+        let total_ops = meta.shadow_len.as_usize() + meta.op_len.as_usize();
         if total_ops > 0 {
             if let Some(slice) = self.ops.get(op_range) {
                 for op in slice {
@@ -444,7 +463,7 @@ impl ChunkArenas {
             }
             let sh_start = new_ops.len() as u32;
             let old_sh_s = meta.shadow_start as usize;
-            let old_sh_e = old_sh_s.saturating_add(meta.shadow_len as usize);
+            let old_sh_e = old_sh_s.saturating_add(meta.shadow_len.as_usize());
             if let Some(slice) = self.ops.get(old_sh_s..old_sh_e) {
                 new_ops.extend_from_slice(slice);
             }
@@ -452,7 +471,7 @@ impl ChunkArenas {
 
             let op_start = new_ops.len() as u32;
             let old_op_s = meta.op_start as usize;
-            let old_op_e = old_op_s.saturating_add(meta.op_len as usize);
+            let old_op_e = old_op_s.saturating_add(meta.op_len.as_usize());
             if let Some(slice) = self.ops.get(old_op_s..old_op_e) {
                 for &op in slice {
                     let rewritten = match op {
@@ -505,7 +524,8 @@ impl ChunkArenas {
                 }
             }
             meta.op_start = op_start;
-            meta.op_cap = u16::try_from(meta.shadow_len.saturating_add(meta.op_len)).unwrap_or(u16::MAX);
+            meta.op_cap = u16::try_from(meta.shadow_len.get().saturating_add(meta.op_len.get()))
+                .unwrap_or(u16::MAX);
         }
 
         self.ops = new_ops;

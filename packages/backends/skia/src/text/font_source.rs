@@ -52,7 +52,7 @@ impl FontSource for CosmicFontSource {
         let info = db.face(id)?;
         let (weight, italic) = (info.weight.0, matches!(info.style, DbStyle::Italic | DbStyle::Oblique));
         db.with_face_data(id, |bytes, face_index| {
-            Ok(FontFaceData { family: Arc::from(family), weight, italic, bytes: AssetBytes::Owned(bytes.to_vec()), face_index })
+            Ok(FontFaceData { family: Arc::from(family), weight, italic, bytes: AssetBytes::Owned(bytes.to_vec()), face_index: nativeview_resources::FaceIndex(face_index) })
         })
     }
 }

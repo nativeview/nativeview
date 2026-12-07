@@ -387,8 +387,10 @@ impl<'a> Iterator for VectorShapesIter<'a> {
                     fill: PaintSlot::FILL.decode(flags, paint[1]),
                     stroke: PaintSlot::STROKE.decode(flags, paint[2]),
                     stroke_width: f32::from_bits(paint[3]),
-                    stroke_cap: decode_stroke_cap(flags),
-                    stroke_join: decode_stroke_join(flags),
+                    stroke_cap: StrokeCap::try_from_u8(((flags >> 5) & 0b11) as u8)
+                        .unwrap_or(StrokeCap::Round),
+                    stroke_join: StrokeJoin::try_from_u8(((flags >> 7) & 0b11) as u8)
+                        .unwrap_or(StrokeJoin::Round),
                     fill_rule: if flags & PAINT_EVEN_ODD != 0 {
                         FillRule::EvenOdd
                     } else {
@@ -515,44 +517,23 @@ fn emit_body_words(
     }
 }
 
-#[inline]
-const fn encode_stroke_cap(cap: StrokeCap) -> u32 {
-    match cap {
-        StrokeCap::Round => 0,
-        StrokeCap::Butt => PAINT_STROKE_CAP_BUTT,
-        StrokeCap::Square => PAINT_STROKE_CAP_SQUARE,
-    }
-}
+const _: () = {
+    assert!((StrokeCap::Round as u32) << 5 == 0);
+    assert!((StrokeCap::Butt as u32) << 5 == PAINT_STROKE_CAP_BUTT);
+    assert!((StrokeCap::Square as u32) << 5 == PAINT_STROKE_CAP_SQUARE);
+    assert!((StrokeJoin::Round as u32) << 7 == 0);
+    assert!((StrokeJoin::Miter as u32) << 7 == PAINT_STROKE_JOIN_MITER);
+    assert!((StrokeJoin::Bevel as u32) << 7 == PAINT_STROKE_JOIN_BEVEL);
+};
 
 #[inline]
-const fn decode_stroke_cap(flags: u32) -> StrokeCap {
-    if flags & PAINT_STROKE_CAP_BUTT != 0 {
-        StrokeCap::Butt
-    } else if flags & PAINT_STROKE_CAP_SQUARE != 0 {
-        StrokeCap::Square
-    } else {
-        StrokeCap::Round
-    }
+const fn encode_stroke_cap(cap: StrokeCap) -> u32 {
+    (cap as u32) << 5
 }
 
 #[inline]
 const fn encode_stroke_join(join: StrokeJoin) -> u32 {
-    match join {
-        StrokeJoin::Round => 0,
-        StrokeJoin::Miter => PAINT_STROKE_JOIN_MITER,
-        StrokeJoin::Bevel => PAINT_STROKE_JOIN_BEVEL,
-    }
-}
-
-#[inline]
-const fn decode_stroke_join(flags: u32) -> StrokeJoin {
-    if flags & PAINT_STROKE_JOIN_MITER != 0 {
-        StrokeJoin::Miter
-    } else if flags & PAINT_STROKE_JOIN_BEVEL != 0 {
-        StrokeJoin::Bevel
-    } else {
-        StrokeJoin::Round
-    }
+    (join as u32) << 7
 }
 
 /// Deterministic XXH64 content hash of a picture: the hash of its canonical flat body words.

@@ -128,43 +128,24 @@ impl GallerySection {
     }
 }
 
-/// Interactive `UiDensity` selector preset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
-#[repr(u8)]
-pub enum DensityPreset {
-    Compact = 0,
-    #[default]
-    Comfortable = 1,
-    Spacious = 2,
+/// Interactive `UiDensity` selector preset (canonical alias of [`UiDensity`]).
+pub type DensityPreset = UiDensity;
+
+#[inline]
+pub const fn density_label(density: UiDensity) -> &'static str {
+    match density {
+        UiDensity::Compact => "Compact",
+        UiDensity::Comfortable => "Comfortable",
+        UiDensity::Spacious => "Spacious",
+    }
 }
 
-impl DensityPreset {
-    #[inline]
-    pub const fn to_ui_density(self) -> UiDensity {
-        [UiDensity::Compact, UiDensity::Comfortable, UiDensity::Spacious][self as usize]
-    }
-
-    #[inline]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Compact => "Compact",
-            Self::Comfortable => "Comfortable",
-            Self::Spacious => "Spacious",
-        }
-    }
-
-    #[inline]
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Compact => "compact",
-            Self::Comfortable => "comfortable",
-            Self::Spacious => "spacious",
-        }
-    }
-
-    #[inline]
-    pub const fn next(self) -> Self {
-        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+#[inline]
+pub const fn density_id(density: UiDensity) -> &'static str {
+    match density {
+        UiDensity::Compact => "compact",
+        UiDensity::Comfortable => "comfortable",
+        UiDensity::Spacious => "spacious",
     }
 }
 
@@ -394,7 +375,7 @@ impl KitchenSinkState {
     pub fn build_theme(&self) -> Theme {
         ThemeConfig {
             mode: self.theme_mode,
-            density: self.density.to_ui_density(),
+            density: self.density,
             ..ThemeConfig::new(AppBrand::Default)
         }
         .resolve(self.os)

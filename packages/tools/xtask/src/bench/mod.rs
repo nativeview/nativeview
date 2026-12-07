@@ -452,8 +452,7 @@ pub(crate) fn run_compare_cmd(
 
     match report.verdict {
         CompareVerdict::Pass => Ok(0),
-        CompareVerdict::MachineMismatch if skip_on_machine_mismatch => Ok(0),
-        CompareVerdict::MachineMismatch => Ok(2),
+        CompareVerdict::MachineMismatch => Ok(if skip_on_machine_mismatch { 0 } else { 2 }),
         CompareVerdict::Regression | CompareVerdict::BudgetExceeded => Ok(1),
     }
 }

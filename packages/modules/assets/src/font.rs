@@ -73,7 +73,7 @@ impl BundleFontSource {
                         weight: matched_weight,
                         italic: matched_italic,
                         bytes: payload.bytes,
-                        face_index: 0,
+                        face_index: nativeview_resources::FaceIndex::ZERO,
                     }));
                 }
                 Some(Err(AssetError::NotFound | AssetError::Unsupported)) | None => {}
@@ -170,7 +170,7 @@ impl FontSource for BundleFontSource {
             weight: 400,
             italic: false,
             bytes: payload.bytes,
-            face_index: 0,
+            face_index: nativeview_resources::FaceIndex::ZERO,
         }))
     }
 }

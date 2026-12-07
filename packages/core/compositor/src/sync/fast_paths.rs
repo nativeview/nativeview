@@ -102,6 +102,7 @@ impl CompositorScene {
             let meta = self.chunks[cidx.index()];
             let found = if !has_bb {
                 meta.op_len
+                    .get()
                     .checked_sub(1)
                     .and_then(|d| self.arenas.ops.get(meta.op_start as usize + d as usize))
                     .is_some_and(|op| matches!(*op, LocalPaintOp::Plugin { node_id, .. } if node_id == id))
@@ -110,7 +111,7 @@ impl CompositorScene {
                 let want_fg = env.plugins.has_foreground_on(env.store, id);
                 let (s, e) = (
                     meta.op_start as usize,
-                    (meta.op_start as usize).saturating_add(meta.op_len as usize),
+                    (meta.op_start as usize).saturating_add(meta.op_len.as_usize()),
                 );
                 self.arenas.ops.get(s..e).is_some_and(|ops| {
                     let (mut have_bb, mut have_fg) = (false, false);
@@ -136,10 +137,10 @@ impl CompositorScene {
             let meta = &mut self.chunks[cidx.index()];
             meta.plugin_epoch = epoch;
             if !has_bb {
-                if let LocalPaintOp::Plugin { plugin_epoch, .. } = &mut self.arenas.ops[meta.op_start as usize + meta.op_len as usize - 1] {
+                if let LocalPaintOp::Plugin { plugin_epoch, .. } = &mut self.arenas.ops[meta.op_start as usize + meta.op_len.as_usize() - 1] {
                     *plugin_epoch = epoch;
                 }
-            } else if let Some(ops) = self.arenas.ops.get_mut(meta.op_start as usize..(meta.op_start as usize).saturating_add(meta.op_len as usize)) {
+            } else if let Some(ops) = self.arenas.ops.get_mut(meta.op_start as usize..(meta.op_start as usize).saturating_add(meta.op_len.as_usize())) {
                 for op in ops {
                     if let LocalPaintOp::Plugin { node_id, plugin_epoch, .. } = op && *node_id == id { *plugin_epoch = epoch; }
                 }
