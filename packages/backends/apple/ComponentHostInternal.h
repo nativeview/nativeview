@@ -42,6 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
   nv::host::OwnedEvents _rawPointerEvents;
   nv::host::OwnedEvents _emittedEvents;
   BOOL _rawPointerHandledRelease;
+  uint64_t _rawReleaseGen;
+  uint16_t _mouseButtonsMask;
   BOOL _appAttached;
   BOOL _pairRequested;
   BOOL _hasReplayedFrame0;

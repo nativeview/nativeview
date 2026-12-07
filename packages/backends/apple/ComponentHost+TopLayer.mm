@@ -24,6 +24,19 @@
 
 namespace {
 
+#if TARGET_OS_OSX
+constexpr uint16_t w3c_button_bit(uint8_t button) noexcept {
+  switch (button) {
+    case 0u: return 1u;
+    case 2u: return 2u;
+    case 1u: return 4u;
+    case 3u: return 8u;
+    case 4u: return 16u;
+    default: return 0u;
+  }
+}
+#endif
+
 /// Visits `view` and its descendants in key order (document order), stopping when `f` returns true.
 template <class F>
 bool visit_key_views(NvPlatformView *view, F &&f) {
@@ -139,11 +152,11 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   [super touchesBegan:touches withEvent:event];
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_DOWN buttons:1u remove:NO];
   constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  if ((outcome & kClaim) != 0u) {
+  if (!_claimed && (outcome & kClaim) != 0u) {
     _claimed = YES;
     self.cancelsTouchesInView = YES;
     self.state = UIGestureRecognizerStateBegan;
-  } else {
+  } else if (!_claimed) {
     self.cancelsTouchesInView = NO;
   }
   (void)event;
@@ -441,16 +454,27 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   }
   bool changed = false;
   uint32_t disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
-  if (_session.dispatch_events_ex(_rawPointerEvents.batch(), &changed, &disposition) != NV_RUNTIME_OK) {
+  uint32_t outcome = 0u;
+  if (_session.dispatch_events_ex(_rawPointerEvents.batch(), &changed, &disposition, &outcome) != NV_RUNTIME_OK) {
     return 0u;
   }
-  const uint32_t outcome = disposition & ~NV_INPUT_DISPOSITION_MASK;
-  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u) {
-    _rawPointerHandledRelease = (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u ? YES : NO;
-  } else if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
+  if (_tornDown) return outcome;
+  constexpr uint32_t kSwallow =
+      NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u &&
+      (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u && (outcome & kSwallow) == 0u) {
+    _rawPointerHandledRelease = YES;
+    const uint64_t gen = ++_rawReleaseGen;
+    __weak NvAppleComponentHost *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NvAppleComponentHost *h = weakSelf;
+      if (h != nil && h->_rawReleaseGen == gen) h->_rawPointerHandledRelease = NO;
+    });
+  } else {
     _rawPointerHandledRelease = NO;
   }
   if (changed) [self syncNativeViewsFromHost];
+  if (_tornDown) return outcome;
   [self drainEmittedEvents];
   return outcome;
 }
@@ -484,6 +508,8 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
       kind = NV_INTERACTION_EVENT_POINTER_MOVE;
       break;
     case NSEventTypeMouseExited:
+      // Ignore subview tracking-area exits while the cursor is still inside the surface bounds.
+      if (NSPointInRect(p, overlay.bounds)) return NO;
       kind = NV_INTERACTION_EVENT_POINTER_LEAVE;
       break;
     default:
@@ -494,19 +520,21 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
        t == NSEventTypeLeftMouseUp || t == NSEventTypeRightMouseUp || t == NSEventTypeOtherMouseUp ||
        t == NSEventTypeMouseExited);
   if (!isDragOrUp && !NSPointInRect(p, overlay.bounds)) return NO;
-  const NSUInteger pressed = [NSEvent pressedMouseButtons];
-  uint16_t buttons = 0u;
-  if ((pressed & 1u) != 0u) buttons |= 1u;
-  if ((pressed & 2u) != 0u) buttons |= 2u;
-  if ((pressed & 4u) != 0u) buttons |= 4u;
+  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
+    _mouseButtonsMask |= w3c_button_bit(button);
+  } else if (kind == NV_INTERACTION_EVENT_POINTER_UP) {
+    _mouseButtonsMask &= static_cast<uint16_t>(~w3c_button_bit(button));
+  }
+  const BOOL hasPressure = (t != NSEventTypeMouseMoved && t != NSEventTypeMouseExited);
+  const float pressure = hasPressure ? event.pressure : 0.0f;
   const uint64_t tsUs = event.timestamp > 0.0 ? static_cast<uint64_t>(event.timestamp * 1e6) : 0u;
   const uint32_t outcome = [self _dispatchPointerRawKind:kind
                                                    point:p
                                                pointerId:1u
                                              pointerType:NV_POINTER_TYPE_MOUSE
                                                   button:button
-                                                 buttons:buttons
-                                                pressure:event.pressure
+                                                 buttons:_mouseButtonsMask
+                                                pressure:pressure
                                              timestampUs:tsUs];
   constexpr uint32_t kSwallow = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
   return (outcome & kSwallow) != 0u ? YES : NO;
@@ -607,6 +635,9 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 #endif
   _modalFocus.clear();
   _focusModal = 0u;
+  _mouseButtonsMask = 0u;
+  _rawPointerHandledRelease = NO;
+  ++_rawReleaseGen;
 }
 
 @end
