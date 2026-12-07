@@ -63,6 +63,14 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
+      - name: Pin MSVC link.exe ahead of Git Bash /usr/bin/link.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msvcLink = (Get-Command link.exe -CommandType Application | Where-Object { $_.Source -like "*MSVC*" } | Select-Object -First 1).Source
+          if (-not $msvcLink) { throw "MSVC link.exe not found on PATH" }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$msvcLink" >> $env:GITHUB_ENV
+
       - name: Install Linux native dependencies (GIO/GTK4 parity)
         if: runner.os == 'Linux'
         run: |
