@@ -564,7 +564,7 @@
       {
         "id": "blur",
         "category": "graphics",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": false,
         "leaves": {
           "apple": "verified",
@@ -573,9 +573,9 @@
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nv.blur_surface NvTable spec with CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
+        "summary": "Standalone nv.blur_surface NvTable spec with CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) verified offscreen on real AppKit views (material sweep, bounds/radius/tint/compositing/ARC teardown in macos_blur_test), and verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
         "gaps": [
-          "Native Apple blur leaf needs full end-to-end pixel verification across all shells; Windows blur leaf re-lands via M5 component plugin."
+          "Windows blur leaf re-lands via M5 component plugin."
         ]
       },
       {
