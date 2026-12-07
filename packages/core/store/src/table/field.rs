@@ -18,6 +18,7 @@ pub struct Res<R: FlatResource>(PhantomData<fn() -> R>);
 
 /// Field type metadata consumed by `#[derive(NvTable)]` and compile-time `pack_table`.
 pub trait TableField {
+    /// Reflection field kind emitted into `TableDesc`.
     const KIND: FieldKind;
     /// Optionality & bit-encoding discriminator hashed into `TableDesc::schema_hash`.
     const OPT_ENCODING: OptEncoding;
@@ -32,7 +33,9 @@ pub trait TableField {
 /// Uniform read/write/patch codec for scalar, narrow `Option<T: OptWord>`, wide
 /// `Option<f32|u32|i32|Rgba>`, and 64-bit (`u64`/`i64`/`f64`) table fields.
 pub trait ScalarField: TableField + Copy {
+    /// Reads and decodes this field directly from a raw table word slice `row`.
     fn read_row(row: &[Word], word: usize, shift: u32, mask: u32, val_word: usize) -> Self;
+    /// Encodes and writes `self` into `writer`, updating dirty masks and node effects.
     fn write_row(
         self,
         writer: &mut RowWriter<'_>,
@@ -51,6 +54,7 @@ pub trait ScalarField: TableField + Copy {
         emit: &mut dyn FnMut(usize, u32, u32),
     );
 
+    /// Convenience wrapper that reads this field from a sealed [`RowRef`].
     #[inline(always)]
     fn read_ref(row: RowRef<'_>, word: usize, shift: u32, mask: u32, val_word: usize) -> Self {
         Self::read_row(row.words(), word, shift, mask, val_word)
@@ -373,26 +377,31 @@ impl<T: NvTable, V: ScalarField> Prop<T, V> {
         self
     }
 
+    /// Returns the primary word index (`0..32`) storing this property (or its presence bit).
     #[inline(always)]
     pub const fn word(self) -> u8 {
         self.word
     }
 
+    /// Returns the bit shift within [`Self::word`].
     #[inline(always)]
     pub const fn shift(self) -> u8 {
         self.shift
     }
 
+    /// Returns the secondary payload word index for wide `Option<T>` / 64-bit fields (or `NO_VAL_WORD`).
     #[inline(always)]
     pub const fn val_word(self) -> u8 {
         self.val_word
     }
 
+    /// Returns the pre-shifted bitmask selecting this property's bits inside [`Self::word`].
     #[inline(always)]
     pub const fn mask(self) -> u32 {
         self.mask
     }
 
+    /// Reads and decodes this property's value from raw table row words `row`.
     #[inline(always)]
     pub fn get(self, row: &[Word]) -> V {
         V::read_row(
@@ -452,6 +461,7 @@ impl<T: NvTable> StrProp<T> {
         self
     }
 
+    /// Returns the starting word index (`0..31`) of this two-word string span.
     #[inline(always)]
     pub const fn word(self) -> u8 {
         self.word
@@ -505,6 +515,7 @@ impl<T: NvTable, R: FlatResource> ResProp<T, R> {
         self
     }
 
+    /// Returns the word index (`0..32`) storing this field's [`crate::ResourceId`].
     #[inline(always)]
     pub const fn word(self) -> u8 {
         self.word

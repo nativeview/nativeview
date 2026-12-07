@@ -19,6 +19,7 @@ pub enum ContainerUnit {
 }
 
 impl ContainerUnit {
+    /// Returns the CSS unit suffix string (`"cqw"`, `"cqh"`, `"cqi"`, or `"cqb"`).
     #[inline(always)]
     pub const fn css_suffix(self) -> &'static str {
         match self {
@@ -29,6 +30,7 @@ impl ContainerUnit {
         }
     }
 
+    /// Returns `true` if this unit resolves against the container's block/height axis.
     #[inline(always)]
     pub const fn is_block_axis(self) -> bool {
         matches!(self, Self::Cqh | Self::Cqb)
@@ -56,7 +58,9 @@ impl Length {
     const EXT_CQI: u32 = nativeview_abi::table::NV_LENGTH_EXT_CQI;
     const EXT_CQB: u32 = nativeview_abi::table::NV_LENGTH_EXT_CQB;
 
+    /// CSS `auto` length.
     pub const AUTO: Self = Self(Self::EXT_AUTO);
+    /// Zero logical points (`0.0`).
     pub const ZERO: Self = Self(0);
 
     #[inline(always)]
@@ -87,6 +91,7 @@ impl Length {
         (bits.wrapping_add(16)) & !Self::EXT_MASK
     }
 
+    /// Constructs a length in logical points (`px`).
     #[inline(always)]
     pub const fn points(v: f32) -> Self {
         Self(Self::quantize(v) | Self::TAG_POINTS)
@@ -122,6 +127,7 @@ impl Length {
         Self(Self::quantize_ext(v) | Self::EXT_CQB)
     }
 
+    /// Extracts the numeric magnitude (returns `0.0` for [`Self::AUTO`]).
     #[inline(always)]
     pub const fn value(self) -> f32 {
         if self.0 & Self::TAG_MASK == Self::TAG_EXT {
@@ -135,21 +141,25 @@ impl Length {
         }
     }
 
+    /// Returns `true` if this length is [`Self::AUTO`].
     #[inline(always)]
     pub const fn is_auto(self) -> bool {
         self.0 & Self::EXT_MASK == Self::EXT_AUTO
     }
 
+    /// Returns `true` if this length is a percentage (`0%..100%`).
     #[inline(always)]
     pub const fn is_percent(self) -> bool {
         self.0 & Self::TAG_MASK == Self::TAG_PERCENT
     }
 
+    /// Returns `true` if this length is in logical points (`px`).
     #[inline(always)]
     pub const fn is_points(self) -> bool {
         self.0 & Self::TAG_MASK == Self::TAG_POINTS
     }
 
+    /// Returns the container-query unit if this length is container-relative (`cqw`/`cqh`/`cqi`/`cqb`).
     #[inline(always)]
     pub const fn container_unit(self) -> Option<ContainerUnit> {
         match self.0 & Self::EXT_MASK {
@@ -161,16 +171,19 @@ impl Length {
         }
     }
 
+    /// Returns `true` if this length uses a container-query-relative unit.
     #[inline(always)]
     pub const fn is_container_relative(self) -> bool {
         self.container_unit().is_some()
     }
 
+    /// Returns the raw packed `u32` word representation.
     #[inline(always)]
     pub const fn to_word(self) -> u32 {
         self.0
     }
 
+    /// Decodes a raw `u32` word back into a [`Length`] (unrecognized tags normalize to [`Self::AUTO`]).
     #[inline(always)]
     pub const fn from_word(bits: u32) -> Self {
         match bits & Self::TAG_MASK {

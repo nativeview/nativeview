@@ -8,9 +8,12 @@ use super::{OptWord, WordValue};
 /// One grid line: `Auto`, a 1-based (negative = from end) line, or a span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GridLine {
+    /// Automatic grid placement (`auto`).
     #[default]
     Auto,
+    /// Explicit 1-based grid line (negative counts backward from the end).
     Line(i16),
+    /// Relative span across `N` grid tracks (`span N`).
     Span(u16),
 }
 
@@ -51,6 +54,7 @@ impl GridLine {
         }
     }
 
+    /// Decodes a 16-bit packed word back into a [`GridLine`] (unknown tags normalize to `Auto`).
     #[inline(always)]
     pub const fn from_word(bits: u32) -> Self {
         let v = bits & 0x3FFF;

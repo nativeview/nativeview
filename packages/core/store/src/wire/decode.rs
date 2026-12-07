@@ -82,6 +82,7 @@ impl<'a> R<'a> {
 }
 
 impl WireDecoder {
+    /// Clears all session wire-slot mappings, dynamic descriptors, scratch buffers, and budgets.
     pub fn reset(&mut self) {
         self.map = [u8::MAX; MAX_TABLE_SLOTS];
         self.dynamic_descs.clear();

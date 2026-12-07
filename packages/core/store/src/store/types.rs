@@ -10,10 +10,12 @@ use crate::table::{NvTable, TableSlot};
 /// node's `primary_slot`; nodes with none of them get [`TableSlot::NONE`] (plain container).
 #[derive(Debug, Clone, Default)]
 pub struct RealizationOrder {
+    /// Table slots ordered from highest to lowest realization priority.
     pub slots: Vec<TableSlot>,
 }
 
 impl RealizationOrder {
+    /// Creates an empty realization order (all nodes default to [`TableSlot::NONE`]).
     pub const fn new() -> Self {
         Self { slots: Vec::new() }
     }
@@ -30,6 +32,7 @@ impl RealizationOrder {
         self
     }
 
+    /// Resolves the highest-priority realizing slot present in `tables` (or [`TableSlot::NONE`]).
     #[inline]
     pub fn primary_slot(&self, tables: TableSet) -> TableSlot {
         self.slots
@@ -43,13 +46,21 @@ impl RealizationOrder {
 /// Memory and live-count snapshot of a [`crate::NodeStore`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StoreStats {
+    /// Number of currently live nodes (including [`NodeId::ROOT`]).
     pub live_nodes: usize,
+    /// Total node slot capacity (including slot 0 and recycled free slots).
     pub node_capacity: usize,
+    /// Number of live child `NodeId` entries across all parent spans.
     pub children_live: usize,
+    /// Total capacity of the child `SpanPool` slab in elements.
     pub children_capacity: usize,
+    /// Number of live UTF-8 bytes occupied in the string arena.
     pub text_live: usize,
+    /// Total backing capacity of the string arena in bytes.
     pub text_capacity: usize,
+    /// Number of currently live deduplicated resources.
     pub resources_live: usize,
+    /// Number of installed table columns in the store.
     pub table_count: usize,
 }
 
@@ -60,6 +71,7 @@ pub struct TableStorage<'a> {
     pub rows: &'a [Word],
     /// Sparse: raw owner `NodeId` per row. Dense: empty (row = node index, at most `capacity()`).
     pub owners: &'a [NodeId],
+    /// Number of rows stored in [`Self::rows`].
     pub row_count: usize,
     /// Sparse: page per `NV_ROW_INDEX_PAGE_LEN` node indices (`NV_ROW_INDEX_NO_PAGE` = none).
     pub row_index_dir: &'a [u32],

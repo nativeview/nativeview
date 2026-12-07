@@ -25,62 +25,74 @@ impl<'a> NodeRef<'a> {
         Self { store, index }
     }
 
+    /// Returns the raw 32-byte [`NodeRow`] header for this node.
     #[inline(always)]
     pub fn raw_row(self) -> &'a NodeRow {
         &self.store.nodes[self.index]
     }
 
+    /// Returns the dense [`NodeIndex`] of this node.
     #[inline(always)]
     pub fn index(self) -> NodeIndex {
         self.index
     }
 
+    /// Returns the generational [`NodeId`] of this node.
     #[inline(always)]
     pub fn id(self) -> NodeId {
         NodeId::from_index(self.index, self.raw_row().generation)
     }
 
+    /// Returns the bitset of all table slots currently attached to this node.
     #[inline(always)]
     pub fn tables(self) -> TableSet {
         self.raw_row().tables
     }
 
+    /// Returns the node's highest-priority realizing [`TableSlot`] (or [`TableSlot::NONE`]).
     #[inline(always)]
     pub fn primary_slot(self) -> TableSlot {
         self.raw_row().primary_slot
     }
 
+    /// Returns `true` if this node participates in an inline formatting context.
     #[inline(always)]
     pub fn is_inline(self) -> bool {
         self.raw_row().is_inline()
     }
 
+    /// Returns `true` if this node is live and reachable from [`NodeId::ROOT`].
     #[inline(always)]
     pub fn is_connected(self) -> bool {
         self.raw_row().is_connected()
     }
 
+    /// Returns this node's parent [`NodeId`], or `None` for the root or detached nodes.
     #[inline(always)]
     pub fn parent(self) -> Option<NodeId> {
         let p = self.raw_row().parent;
         (!p.is_null()).then_some(p)
     }
 
+    /// Returns this node's ordered child [`NodeId`] slice.
     #[inline(always)]
     pub fn children(self) -> &'a [NodeId] {
         self.store.children.get(self.raw_row().children)
     }
 
+    /// Returns `true` if table `T` is attached to this node.
     #[inline(always)]
     pub fn has<T: NvTable>(self) -> bool {
         self.raw_row().tables.contains(T::slot())
     }
 
+    /// Returns `true` if `slot` is attached to this node.
     #[inline(always)]
     pub fn has_slot(self, slot: TableSlot) -> bool {
         self.raw_row().tables.contains(slot)
     }
 
+    /// Returns the raw row words for `slot`, or `None` if `slot` is not attached.
     #[inline(always)]
     pub fn words(self, slot: TableSlot) -> Option<&'a [Word]> {
         if !self.has_slot(slot) {
@@ -106,12 +118,14 @@ impl<'a> NodeRef<'a> {
         Some(w)
     }
 
+    /// Returns a typed zero-copy reader for table `T`, or `None` if `T` is not attached.
     #[inline(always)]
     pub fn try_row<T: NvTable>(self) -> Option<T::Ref<'a>> {
         self.words_for::<T>()
             .map(|w| T::from_row_ref(RowRef::new(w, &self.store.text, T::DESC.str_words)))
     }
 
+    /// Returns a typed zero-copy reader for table `T`, falling back to `T::DESC.defaults` if unattached.
     #[inline(always)]
     pub fn row<T: NvTable>(self) -> T::Ref<'a> {
         let w = self.words_for::<T>().unwrap_or(T::DESC.defaults);
@@ -130,6 +144,7 @@ impl<'a> NodeRef<'a> {
         self.store.text.str(span)
     }
 
+    /// Resolves a zero-copy typed view over flat resource `id`, if live and matching `R`.
     #[inline(always)]
     pub fn resource<R: FlatResource>(self, id: ResourceId) -> Option<R::View<'a>> {
         self.store.resources.get::<R>(id)

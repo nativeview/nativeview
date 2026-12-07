@@ -4,6 +4,7 @@
 mod grid_line;
 mod length;
 mod opt;
+mod rgba;
 
 use nativeview_abi::table::{FieldKind, OptEncoding, ValueSetDesc};
 use nativeview_abi::SurfaceId;
@@ -15,20 +16,25 @@ pub use opt::{
     opt_nz_u32_to_word, opt_nz_u8_to_word, opt_surf_to_word, opt_u16_to_word, opt_u8_to_word,
     OptWord,
 };
+pub use rgba::Rgba;
 
 /// A value stored in `BITS` bits of one row word.
 ///
 /// `from_bits` must be total: any bit pattern (e.g. from a corrupt wire frame) decodes to some
 /// value (enums fall back to their default variant).
 pub trait WordValue: Copy {
+    /// Minimum number of bits required to store this value (`1..=32`).
     const BITS: u8;
+    /// Reflection field kind emitted into `TableDesc`.
     const KIND: FieldKind;
     /// Optionality & bit-encoding discriminator hashed into `TableDesc::schema_hash`.
     const OPT_ENCODING: OptEncoding = OptEncoding::Required;
     /// Named values (`WordEnum` variants, `word_flags!` bits), mirrored to hosts as
     /// `NV_<TYPE>_<VALUE>` by codegen so foreign code never hand-copies them.
     const VALUES: Option<&'static ValueSetDesc> = None;
+    /// Encodes `self` into its low `BITS` bits of a `u32` word.
     fn to_bits(self) -> u32;
+    /// Decodes a value from the low `BITS` bits of `bits` (total over all bit patterns).
     fn from_bits(bits: u32) -> Self;
 
     /// Encodes `self` into a field of `bit_width` (`1..=32`) bits.
@@ -315,78 +321,6 @@ impl<E: nativeview_abi::EventEnum> WordValue for nativeview_abi::EventSet<E> {
     }
 }
 
-/// Packed `RGBA8888` color (`r | g<<8 | b<<16 | a<<24`).
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Rgba(pub u32);
-
-impl Rgba {
-    pub const TRANSPARENT: Self = Self(0);
-    pub const BLACK: Self = Self::rgb(0, 0, 0);
-    pub const WHITE: Self = Self::rgb(255, 255, 255);
-
-    #[inline(always)]
-    pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
-        Self(u32::from_le_bytes([r, g, b, a]))
-    }
-    #[inline(always)]
-    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
-        Self::new(r, g, b, 255)
-    }
-    #[inline(always)]
-    pub const fn r(self) -> u8 {
-        self.0 as u8
-    }
-    #[inline(always)]
-    pub const fn g(self) -> u8 {
-        (self.0 >> 8) as u8
-    }
-    #[inline(always)]
-    pub const fn b(self) -> u8 {
-        (self.0 >> 16) as u8
-    }
-    #[inline(always)]
-    pub const fn a(self) -> u8 {
-        (self.0 >> 24) as u8
-    }
-    #[inline(always)]
-    pub const fn with_alpha(self, a: u8) -> Self {
-        Self(self.0 & 0x00FF_FFFF | (a as u32) << 24)
-    }
-    #[inline(always)]
-    pub const fn to_word(self) -> u32 {
-        self.0
-    }
-}
-
-/// Both pack `r | g << 8 | b << 16 | a << 24`: theme / style colors become table words for free.
-impl From<nativeview_abi::ColorRgba> for Rgba {
-    #[inline(always)]
-    fn from(c: nativeview_abi::ColorRgba) -> Self {
-        Self(c.to_u32())
-    }
-}
-
-impl From<Rgba> for nativeview_abi::ColorRgba {
-    #[inline(always)]
-    fn from(c: Rgba) -> Self {
-        Self::from_u32(c.0)
-    }
-}
-
-impl WordValue for Rgba {
-    const BITS: u8 = 32;
-    const KIND: FieldKind = FieldKind::Color;
-    #[inline(always)]
-    fn to_bits(self) -> u32 {
-        self.0
-    }
-    #[inline(always)]
-    fn from_bits(bits: u32) -> Self {
-        Self(bits)
-    }
-}
-
 /// Computes the minimum bit width needed to pack a bitmask `all_mask` (minimum 1 bit).
 #[doc(hidden)]
 pub const fn bitflags_width(all_mask: u32) -> u8 {
@@ -491,9 +425,10 @@ macro_rules! __word_flags_impl {
     ($name:ident, $repr:ty, opt) => {
         $crate::__word_flags_impl!($name, $repr, wide);
 
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         impl $name {
-            #[doc = "Encodes an optional bitflags value (`None` -> `0`, `Some(f)` -> `(bits << 1) | 1`)."] #[inline(always)]
+            /// Encodes `Option<Self>` with bit-0 presence (`None => 0`, `Some(f) => (bits << 1) | 1`).
+            #[inline(always)]
             pub const fn opt_to_word(v: ::core::option::Option<Self>) -> u32 {
                 match v {
                     ::core::option::Option::None => 0,
@@ -528,16 +463,19 @@ macro_rules! __word_flags_impl {
         }
     };
     ($name:ident, $repr:ty, wide) => {
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         impl $name {
-            #[doc = "Minimum bit width required to pack these flags into a `NodeStore` word."] pub const BITS: u8 = $crate::__private::bitflags_width(Self::ALL.bits() as u32);
+            /// Minimum bit width required to pack all declared flags into a table word.
+            pub const BITS: u8 = $crate::__private::bitflags_width(Self::ALL.bits() as u32);
 
-            #[doc = "Encodes these flags as a masked `u32` word."] #[inline(always)]
+            /// Encodes the declared flag bits into a `u32` word, masking undeclared bits.
+            #[inline(always)]
             pub const fn to_word(self) -> u32 {
                 (self.bits() as u32) & (Self::ALL.bits() as u32)
             }
 
-            #[doc = "Decodes a packed `u32` word, truncating undeclared bits."] #[inline(always)]
+            /// Decodes a `u32` word back into flags, truncating undeclared bits.
+            #[inline(always)]
             pub const fn from_word(bits: u32) -> Self {
                 Self::from_bits_truncate(bits as $repr)
             }

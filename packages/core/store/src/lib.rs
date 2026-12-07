@@ -1,17 +1,70 @@
-//! Data-oriented word-table `NodeStore`.
+//! Data-oriented word-table scene graph ([`NodeStore`]), transactional diffs ([`ChangeSet`]),
+//! flat deduplicated blobs ([`ResourceStore`]), and the `NV02` table-major binary wire codec for
+//! Native View Engine.
 //!
-//! - Every node is a bare [`NodeId`] with attached tables; no component kinds. Backends derive a
-//!   native realizing slot (`primary_slot`) from the attached tables via [`RealizationOrder`].
-//! - Tables are `#[derive(NvTable)]` structs: fixed rows of `<= 32` `u32` words (dense or paged
-//!   sparse), strings in one [`StrArena`], children in one flat [`SpanPool`], blobs in the
-//!   refcounted, deduplicated [`ResourceStore`].
-//! - Writes go through a [`Transaction`] (branchless word write + dirty mask + first-dirty append);
-//!   [`Transaction::commit_into`] yields a reusable [`ChangeSet`] that in-process backends consume
-//!   with `&NodeStore` (zero copies, zero encoding). Across process / `dlopen` / network
-//!   boundaries [`wire`] encodes the same `ChangeSet` as table-major `NV02` and applies it to a
-//!   replica store.
+//! ![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate. Depend on `nativeview-store` directly when defining custom `#[derive(NvTable)]`
+//! capability tables, implementing layout/render backends that read `&NodeStore` + `&ChangeSet`
+//! zero-copy, or streaming scene frames across process/network boundaries via [`wire`].
+//!
+//! ## Quick Start
+//!
+//! Define a typed word table, mutate nodes inside a [`Transaction`], commit into a reusable
+//! [`ChangeSet`], and read back typed rows with zero heap allocations:
+//!
+//! ```rust
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba};
+//!
+//! #[derive(NvTable)]
+//! #[nv_table(name = "docs.box_style", storage = "dense")]
+//! struct BoxStyle {
+//!     #[effect(paint)]
+//!     fill: Rgba,
+//!     #[effect(layout)]
+//!     padding: f32,
+//! }
+//!
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//!
+//! let card = {
+//!     let mut tx = store.tx();
+//!     let card = tx.create();
+//!     tx.append_child(NodeId::ROOT, card);
+//!     tx.edit::<BoxStyle>(card)
+//!         .fill(Rgba::rgb(30, 64, 175))
+//!         .padding(12.0);
+//!     tx.commit_into(&mut changes);
+//!     card
+//! };
+//!
+//! assert_eq!(changes.created, &[NodeId::ROOT, card]);
+//! let row = store.row::<BoxStyle>(card);
+//! assert_eq!(row.fill(), Rgba::rgb(30, 64, 175));
+//! assert_eq!(row.padding(), 12.0);
+//! ```
+//!
+//! ## Architecture & Key Types
+//!
+//! - [`NodeStore`] — Single owner of every 32-byte [`NodeRow`], dense/sparse word columns,
+//!   contiguous child [`SpanPool`], UTF-8 [`StrArena`], and refcounted [`ResourceStore`].
+//! - [`Transaction`] / [`TxCore`] / [`NodeMut`] — Branchless word writes, per-row dirty bitmasks,
+//!   and effect accumulation committed into a reusable [`ChangeSet`].
+//! - [`NvTable`] / [`Prop`] / [`StrProp`] / [`ResProp`] — Compile-time packed word schemas (`<= 32`
+//!   `u32` words per row) with typed zero-copy [`RowRef`] readers and [`RowPatch`] overlays.
+//! - [`FlatResource`] / [`ResourceStore`] — Refcounted, `xxh64`-deduplicated 4-byte-aligned word
+//!   blobs with transitive child tracking and zero dynamic trait objects.
+//! - [`wire`] — Closed, 4-byte-aligned `NV02` binary framing ([`wire::WireEncoder`] /
+//!   [`wire::WireDecoder`]) for replicating committed frames across processes or networks.
+//! - [`lru`] / [`NodeSlotTable`] — Zero-allocation intrusive LRU caches and generational node maps.
+//! - [`events::SurfaceEventTracker`] — Incremental surface-level listener interest bitsets.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 extern crate self as nativeview_store;
 

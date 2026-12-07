@@ -46,11 +46,13 @@ impl WordMask {
     /// Mask selecting all 32 bits of a word.
     pub const ALL: Self = Self(u32::MAX);
 
+    /// Returns the raw 32-bit bitmask.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0
     }
 
+    /// Replaces the bits selected by `self` in `current` with the corresponding bits of `set_bits`.
     #[inline(always)]
     pub const fn apply(self, current: Word, set_bits: Word) -> Word {
         (current & !self.0) | (set_bits & self.0)
@@ -61,7 +63,9 @@ impl WordMask {
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WordOpKind {
+    /// Masked update to scalar or packed bitfield bits in a table word.
     Scalar = 0,
+    /// Full-word replacement of a [`ResourceId`] slot (`clear_mask == WordMask::ALL`).
     Resource = 1,
 }
 
@@ -127,26 +131,31 @@ impl WordOp {
         }
     }
 
+    /// Returns the 0-based target word index within the table row.
     #[inline(always)]
     pub const fn word(self) -> u8 {
         self.word
     }
 
+    /// Returns whether this op targets a scalar/bitfield word or a resource word.
     #[inline(always)]
     pub const fn kind(self) -> WordOpKind {
         self.kind
     }
 
+    /// Returns the bitmask of bits cleared before ORing [`Self::set_bits`].
     #[inline(always)]
     pub const fn clear_mask(self) -> WordMask {
         self.clear_mask
     }
 
+    /// Returns the pre-shifted bits (or raw [`ResourceId`]) written under [`Self::clear_mask`].
     #[inline(always)]
     pub const fn set_bits(self) -> Word {
         self.set_bits
     }
 
+    /// Returns `true` if this operation writes a [`ResourceId`] word.
     #[inline(always)]
     pub const fn is_resource(self) -> bool {
         matches!(self.kind, WordOpKind::Resource)
@@ -167,26 +176,31 @@ pub struct RowPatch {
 }
 
 impl RowPatch {
+    /// Creates an empty [`RowPatch`] without allocating.
     #[inline]
     pub const fn new() -> Self {
         Self { tables: Vec::new() }
     }
 
+    /// Returns `true` if no table operations have been added.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.tables.is_empty()
     }
 
+    /// Returns the number of distinct tables patched.
     #[inline]
     pub fn table_count(&self) -> usize {
         self.tables.len()
     }
 
+    /// Returns `true` if this patch contains operations for table `T`.
     #[inline]
     pub fn has_table<T: NvTable>(&self) -> bool {
         self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0).is_ok()
     }
 
+    /// Removes all recorded table operations, retaining allocated capacity.
     #[inline]
     pub fn clear(&mut self) {
         self.tables.clear();

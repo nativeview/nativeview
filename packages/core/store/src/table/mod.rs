@@ -32,11 +32,13 @@ impl TableSlot {
     /// Sentinel slot meaning plain container with no realizing table (`NV_PRIMARY_SLOT_NONE`).
     pub const NONE: Self = Self(nativeview_abi::NV_PRIMARY_SLOT_NONE);
 
+    /// Returns `true` if this slot is [`Self::NONE`] (plain container).
     #[inline(always)]
     pub const fn is_none(self) -> bool {
         self.0 == nativeview_abi::NV_PRIMARY_SLOT_NONE
     }
 
+    /// Returns the single-bit `u128` mask (`1 << self.0`) for [`crate::TableSet`], or `0` if out of range.
     #[inline(always)]
     pub const fn bit(self) -> u128 {
         if self.0 >= MAX_TABLE_SLOTS as u8 {
@@ -52,13 +54,14 @@ impl TableSlot {
 /// # Safety
 ///
 /// Implementors must guarantee that:
-/// - [`Self::DESC`] satisfies [`validate_desc_invariants`] (`str_words`, `resource_words`,
+/// - [`Self::DESC`] satisfies table descriptor invariants (`str_words`, `resource_words`,
 ///   `defaults`, and `word_effects` are mutually consistent and string/resource defaults are zero).
 /// - [`Self::from_row_ref`] and [`Self::from_row_writer`] only read/write word indices matching
 ///   the declared field kinds in [`Self::DESC`].
 /// - [`Self::slot`] returns the static slot (`< MAX_STATIC_TABLE_SLOTS`) registered for
-///   [`Self::DESC`] via [`register_static`].
+///   [`Self::DESC`].
 pub unsafe trait NvTable: 'static {
+    /// Compile-time table schema descriptor (key, word layout, defaults, field metadata).
     const DESC: TableDesc;
     /// Zero-copy typed row reader tied to the borrowing `NodeStore`'s lifetime.
     type Ref<'a>: Copy;
@@ -99,7 +102,9 @@ pub trait TableValue: Default {
 /// - `Self::DESC.defaults[0] == 0`, and
 /// - [`Self::LISTENERS`] addresses word `0` with full 32-bit mask `u32::MAX`.
 pub unsafe trait HasEvents: NvTable + Sized {
+    /// Table-scoped event enum identifying listeners in [`Self::LISTENERS`].
     type Event: nativeview_abi::EventEnum;
+    /// Typed property handle to word `0`, storing the node's [`nativeview_abi::EventSet`] bitmask.
     const LISTENERS: Prop<Self, nativeview_abi::EventSet<Self::Event>>;
 }
 
@@ -305,7 +310,12 @@ pub enum RegistryError {
     /// All `MAX_STATIC_TABLE_SLOTS` slots are taken.
     Full,
     /// A table with this key is registered with a different schema.
-    SchemaMismatch { name: &'static str, key: TableKey },
+    SchemaMismatch {
+        /// Human-readable table name of the conflicting registration.
+        name: &'static str,
+        /// Canonical 64-bit table key whose schema differed.
+        key: TableKey,
+    },
 }
 
 fn resource_kinds_match(a: &[(u8, nativeview_abi::Key64)], b: &[(u8, nativeview_abi::Key64)]) -> bool {

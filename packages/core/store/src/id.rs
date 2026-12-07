@@ -14,33 +14,40 @@ use crate::table::TableSlot;
 pub struct TableSet(pub u128);
 
 impl TableSet {
+    /// Empty bitset with no attached tables.
     pub const EMPTY: Self = Self(0);
 
+    /// Returns the raw 128-bit table-slot bitmask.
     #[inline(always)]
     pub const fn raw(self) -> u128 {
         self.0
     }
 
+    /// Returns `true` if no table slots are set.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 
+    /// Returns `true` if `slot` is present in this set.
     #[inline(always)]
     pub const fn contains(self, slot: TableSlot) -> bool {
         (self.0 & slot.bit()) != 0
     }
 
+    /// Returns `true` if `self` and `other` share at least one table slot.
     #[inline(always)]
     pub const fn intersects(self, other: Self) -> bool {
         (self.0 & other.0) != 0
     }
 
+    /// Sets the bit for `slot`.
     #[inline(always)]
     pub fn insert(&mut self, slot: TableSlot) {
         self.0 |= slot.bit();
     }
 
+    /// Clears the bit for `slot`.
     #[inline(always)]
     pub fn remove(&mut self, slot: TableSlot) {
         self.0 &= !slot.bit();
@@ -73,7 +80,9 @@ impl Iterator for TableSetIter {
 
 /// Trait for dense `u32`-backed index newtypes usable with [`IndexVec`].
 pub trait Idx: Copy {
+    /// Converts this index into a `usize` slice offset.
     fn as_usize(self) -> usize;
+    /// Constructs an index from a `usize` slice offset.
     fn from_usize(v: usize) -> Self;
 }
 
@@ -103,6 +112,7 @@ impl<I: Idx, T> Default for IndexVec<I, T> {
 }
 
 impl<I: Idx, T> IndexVec<I, T> {
+    /// Creates an empty [`IndexVec`] without allocating.
     #[inline]
     pub const fn new() -> Self {
         Self {
@@ -111,6 +121,7 @@ impl<I: Idx, T> IndexVec<I, T> {
         }
     }
 
+    /// Wraps an existing `Vec<T>` as a typed [`IndexVec`].
     #[inline]
     pub fn from_vec(raw: Vec<T>) -> Self {
         Self {
@@ -119,36 +130,43 @@ impl<I: Idx, T> IndexVec<I, T> {
         }
     }
 
+    /// Returns the number of elements in the vector.
     #[inline(always)]
     pub fn len(&self) -> usize {
         self.raw.len()
     }
 
+    /// Returns `true` if the vector contains no elements.
     #[inline(always)]
     pub fn is_empty(&self) -> bool {
         self.raw.is_empty()
     }
 
+    /// Returns a shared reference to the element at `idx`, or `None` if out of bounds.
     #[inline(always)]
     pub fn get(&self, idx: I) -> Option<&T> {
         self.raw.get(idx.as_usize())
     }
 
+    /// Returns a mutable reference to the element at `idx`, or `None` if out of bounds.
     #[inline(always)]
     pub fn get_mut(&mut self, idx: I) -> Option<&mut T> {
         self.raw.get_mut(idx.as_usize())
     }
 
+    /// Reserves capacity for at least `additional` more elements.
     #[inline]
     pub fn reserve(&mut self, additional: usize) {
         self.raw.reserve(additional);
     }
 
+    /// Returns the total allocated capacity in elements.
     #[inline]
     pub fn capacity(&self) -> usize {
         self.raw.capacity()
     }
 
+    /// Fallibly reserves capacity for at least `additional` more elements.
     #[inline]
     pub fn try_reserve(
         &mut self,
@@ -157,6 +175,7 @@ impl<I: Idx, T> IndexVec<I, T> {
         self.raw.try_reserve(additional)
     }
 
+    /// Fallibly reserves exact capacity for `additional` more elements.
     #[inline]
     pub fn try_reserve_exact(
         &mut self,
@@ -165,6 +184,7 @@ impl<I: Idx, T> IndexVec<I, T> {
         self.raw.try_reserve_exact(additional)
     }
 
+    /// Appends `value` and returns its newly assigned typed index.
     #[inline]
     pub fn push(&mut self, value: T) -> I {
         let idx = I::from_usize(self.raw.len());
@@ -172,6 +192,7 @@ impl<I: Idx, T> IndexVec<I, T> {
         idx
     }
 
+    /// Resizes the vector to `new_len`, filling new slots with clones of `value`.
     #[inline]
     pub fn resize(&mut self, new_len: usize, value: T)
     where
@@ -180,16 +201,19 @@ impl<I: Idx, T> IndexVec<I, T> {
         self.raw.resize(new_len, value);
     }
 
+    /// Truncates the vector to at most `len` elements.
     #[inline]
     pub fn truncate(&mut self, len: usize) {
         self.raw.truncate(len);
     }
 
+    /// Returns the underlying elements as a contiguous slice.
     #[inline(always)]
     pub fn as_slice(&self) -> &[T] {
         &self.raw
     }
 
+    /// Returns the underlying elements as a mutable contiguous slice.
     #[inline(always)]
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         &mut self.raw
@@ -222,32 +246,38 @@ impl<I: Idx, T> IndexMut<I> for IndexVec<I, T> {
 pub struct ResourceId(pub u32);
 
 impl ResourceId {
+    /// Null sentinel indicating no resource is attached.
     pub const NONE: Self = Self(0);
     /// Bitmask selecting the 24-bit dense slot index.
     pub const INDEX_MASK: u32 = 0x00FF_FFFF;
     /// Maximum valid slot index (`16,777,215` concurrent live resources per surface).
     pub const MAX_INDEX: u32 = Self::INDEX_MASK;
 
+    /// Packs a 24-bit dense slot `index` and 8-bit `generation` into a [`ResourceId`].
     #[inline(always)]
     pub const fn new(index: u32, generation: u8) -> Self {
         Self((index & Self::INDEX_MASK) | ((generation as u32) << 24))
     }
 
+    /// Returns the raw packed `u32` representation.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0
     }
 
+    /// Extracts the 24-bit dense slot index.
     #[inline(always)]
     pub const fn index(self) -> usize {
         (self.0 & Self::INDEX_MASK) as usize
     }
 
+    /// Extracts the 8-bit ABA generation counter.
     #[inline(always)]
     pub const fn generation(self) -> u8 {
         (self.0 >> 24) as u8
     }
 
+    /// Returns `true` if this handle is [`Self::NONE`] (`0`).
     #[inline(always)]
     pub const fn is_none(self) -> bool {
         self.0 == 0

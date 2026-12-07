@@ -98,6 +98,7 @@ impl<T> fmt::Debug for Span<T> {
 }
 
 impl<T> Span<T> {
+    /// Empty zero-length span at offset `0`.
     pub const EMPTY: Self = Self {
         off: 0,
         len: 0,
@@ -113,21 +114,25 @@ impl<T> Span<T> {
         }
     }
 
+    /// Returns the starting element offset in the owning [`SpanPool`].
     #[inline(always)]
     pub const fn off(self) -> u32 {
         self.off
     }
 
+    /// Returns the number of elements covered by this span.
     #[inline(always)]
     pub const fn len(self) -> u32 {
         self.len
     }
 
+    /// Returns `true` if this span has zero length.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.len == 0
     }
 
+    /// Returns the `start..end` `usize` index range for slicing the backing slab.
     #[inline(always)]
     pub const fn range(self) -> core::ops::Range<usize> {
         let start = self.off as usize;
@@ -135,6 +140,7 @@ impl<T> Span<T> {
     }
 }
 
+/// Power-of-two size-class slab allocator backing child lists, text bytes, and resource payloads.
 #[derive(Debug, Clone)]
 pub struct SpanPool<T: Copy + Default> {
     data: Vec<T>,
@@ -161,6 +167,7 @@ impl<T: Copy + Default> SpanPool<T> {
         &self.data
     }
 
+    /// Returns the slice for `span` (panics if `span` is out of bounds).
     #[inline(always)]
     pub fn get(&self, span: Span<T>) -> &[T] {
         if span.len == 0 {
@@ -169,6 +176,7 @@ impl<T: Copy + Default> SpanPool<T> {
         &self.data[span.range()]
     }
 
+    /// Checked slice lookup for `span`, returning `None` if out of bounds.
     #[inline(always)]
     pub fn try_get(&self, span: Span<T>) -> Option<&[T]> {
         if span.len == 0 {
@@ -349,11 +357,13 @@ impl<T: Copy + Default> SpanPool<T> {
 pub struct StrArena(SpanPool<u8>);
 
 impl StrArena {
+    /// Returns the entire contiguous UTF-8 text slab as raw bytes.
     #[inline(always)]
     pub fn data(&self) -> &[u8] {
         self.0.data()
     }
 
+    /// Returns the number of bytes occupied by live strings in the arena.
     #[inline(always)]
     pub fn live(&self) -> usize {
         self.0.live()

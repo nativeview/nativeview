@@ -18,17 +18,29 @@ use super::{pad4, Op, HEADER_WORDS, MAGIC, VERSION};
 /// source of truth across the workspace.
 #[derive(Debug, Clone, Copy)]
 pub struct DeclareTableWire<'a> {
+    /// Canonical 64-bit table key (`xxh64(name)`).
     pub key: nativeview_abi::table::TableKey,
+    /// Deterministic schema hash covering field kinds, packing, defaults, and resource kinds.
     pub schema_hash: u64,
+    /// Session-scoped wire slot assigned by the sender (`0..MAX_TABLE_SLOTS`).
     pub wire_slot: TableSlot,
+    /// Storage mode byte (`0` = dense, `1` = sparse).
     pub storage: u8,
+    /// Wire-transmitted `table_flags` bitmask (process-local `HOST_SLOT` stripped).
     pub flags: u16,
+    /// Number of `u32` words per row (`1..=32`).
     pub words: u8,
+    /// Bitmask of starting word indices holding two-word string spans.
     pub str_words: u32,
+    /// Bitmask of word indices holding [`ResourceId`] references.
     pub resource_words: u32,
+    /// Realization priority rank (`0` = non-realizing container table).
     pub realization_priority: u32,
+    /// Default row word values (`len == words`).
     pub defaults: &'a [u32],
+    /// Per-word `effect` bitmask slice (`len == words`).
     pub word_effects: &'a [u8],
+    /// Human-readable UTF-8 table name (e.g. `"nv.layout"`).
     pub name: &'a str,
 }
 

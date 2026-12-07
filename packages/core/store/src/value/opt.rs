@@ -87,12 +87,17 @@ use crate::NodeId;
 /// default overflow, ill-typed defaults, magic sentinels, split-bool pairs, `WordEnum`, and >32
 /// word tables are snapshot-tested via `trybuild` in `tests/compile_fail_ui.rs`.
 pub trait OptWord: Copy {
+    /// Bit width occupied by `Option<Self>` (`1..=32`).
     const OPT_BITS: u8;
+    /// Reflection field kind of the inner value.
     const OPT_KIND: FieldKind;
+    /// Bit-encoding strategy distinguishing `None` from `Some(v)`.
     const OPT_ENCODING: OptEncoding;
     /// Named values of the inner type (see [`WordValue::VALUES`]).
     const VALUES: Option<&'static ValueSetDesc> = None;
+    /// Encodes `Option<Self>` into the low `OPT_BITS` bits of a `u32` word (`0` = `None`).
     fn opt_to_bits(v: Option<Self>) -> u32;
+    /// Decodes `Option<Self>` from the low `OPT_BITS` bits of `bits`.
     fn opt_from_bits(bits: u32) -> Option<Self>;
 }
 

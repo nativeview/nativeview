@@ -53,6 +53,7 @@ impl<T> Default for NodeSlotTable<T> {
 }
 
 impl<T> NodeSlotTable<T> {
+    /// Creates an empty [`NodeSlotTable`] without allocating.
     #[inline]
     pub const fn new() -> Self {
         Self {
@@ -61,21 +62,25 @@ impl<T> NodeSlotTable<T> {
         }
     }
 
+    /// Returns `true` if the table stores zero live node entries.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Returns the number of live node entries stored.
     #[inline]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` if an entry exists for the exact generational `node`.
     #[inline]
     pub fn contains_key(&self, node: NodeId) -> bool {
         self.get(node).is_some()
     }
 
+    /// Looks up the value for `node` in O(1), returning `None` if absent or generation-mismatched.
     #[inline(always)]
     pub fn get(&self, node: NodeId) -> Option<&T> {
         let &pos = self.slots.get(node.node_index())?;
@@ -83,6 +88,7 @@ impl<T> NodeSlotTable<T> {
         (entry.owner == node).then_some(&entry.value)
     }
 
+    /// Looks up a mutable reference to `node`'s value in O(1), returning `None` if absent or stale.
     #[inline(always)]
     pub fn get_mut(&mut self, node: NodeId) -> Option<&mut T> {
         let &pos = self.slots.get(node.node_index())?;

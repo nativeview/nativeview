@@ -49,6 +49,7 @@ impl Default for SurfaceEventTracker {
 }
 
 impl SurfaceEventTracker {
+    /// Creates an empty tracker with no tracked event tables.
     pub const fn new() -> Self {
         Self {
             slot_to_idx: [u8::MAX; MAX_TABLE_SLOTS],

@@ -118,6 +118,7 @@ impl DirtyList {
         self.buf.len()
     }
 
+    /// Returns the slice of dirty [`NodeIndex`] entries accumulated in the current frame.
     #[inline]
     pub fn as_slice(&self) -> &[NodeIndex] {
         &self.buf[..self.len]

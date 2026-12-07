@@ -363,6 +363,7 @@ impl NodeStore {
         self.node(id).map_or(TableSet::EMPTY, |r| r.tables)
     }
 
+    /// Returns `true` if `id` refers to a currently live node with matching generation.
     #[inline(always)]
     pub fn is_live(&self, id: NodeId) -> bool {
         self.nodes
@@ -426,16 +427,19 @@ impl NodeStore {
         (1..self.nodes.len()).filter_map(|i| self.id_at(i))
     }
 
+    /// Returns the parent of live node `id`, or `None` if `id` is root, detached, or dead.
     #[inline]
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.get(id).and_then(NodeRef::parent)
     }
 
+    /// Returns the ordered child slice of live node `id` (empty if dead or childless).
     #[inline]
     pub fn children(&self, id: NodeId) -> &[NodeId] {
         self.get(id).map_or(&[], NodeRef::children)
     }
 
+    /// Returns the highest-priority realizing [`TableSlot`] of `id` (or [`TableSlot::NONE`]).
     #[inline]
     pub fn primary_slot(&self, id: NodeId) -> TableSlot {
         self.get(id).map_or(TableSlot::NONE, NodeRef::primary_slot)
@@ -467,11 +471,13 @@ impl NodeStore {
         })
     }
 
+    /// Returns `true` if live node `id` has table `T` attached.
     #[inline(always)]
     pub fn has<T: NvTable>(&self, id: NodeId) -> bool {
         self.get(id).is_some_and(NodeRef::has::<T>)
     }
 
+    /// Returns `true` if live node `id` has table `slot` attached.
     #[inline(always)]
     pub fn has_slot(&self, id: NodeId, slot: TableSlot) -> bool {
         self.get(id).is_some_and(|n| n.has_slot(slot))
@@ -499,7 +505,7 @@ impl NodeStore {
     }
 
     /// Zero-copy typed reader over a caller-owned word buffer (e.g. a stack `[Word; N]` overlaid
-    /// with a [`RowPatchView`]). Requires `T` to contain no string words (`T::DESC.str_words == 0`)
+    /// with a [`crate::RowPatchView`]). Requires `T` to contain no string words (`T::DESC.str_words == 0`)
     /// so caller-synthesized words can never index out of `StrArena`.
     #[inline]
     pub fn row_from_words<'a, T: NvTable>(&'a self, words: &'a [Word]) -> T::Ref<'a> {
@@ -553,11 +559,13 @@ impl NodeStore {
         self.children.data()
     }
 
+    /// Returns a shared reference to the store's deduplicated [`ResourceStore`].
     #[inline]
     pub fn resources(&self) -> &ResourceStore {
         &self.resources
     }
 
+    /// Resolves a zero-copy typed view over flat resource `id`, if live and matching `R`.
     #[inline]
     pub fn resource<R: FlatResource>(&self, id: ResourceId) -> Option<R::View<'_>> {
         self.resources.get::<R>(id)

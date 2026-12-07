@@ -95,7 +95,7 @@ impl Drop for TempResources<'_> {
 /// Zero-cost validated mutable handle to a single live node (2 registers: `&mut NodeStore` +
 /// `NodeIndex`).
 ///
-/// Created via [`Transaction::spawn`] or [`Transaction::node_mut`], validating liveness once so
+/// Created via [`crate::TxCore::spawn`] or [`crate::TxCore::node_mut`], validating liveness once so
 /// multiple table edits / property writes on the same node skip repeated checks.
 pub struct NodeMut<'a> {
     pub(crate) store: &'a mut NodeStore,
@@ -108,16 +108,19 @@ impl<'a> NodeMut<'a> {
         Self { store, index }
     }
 
+    /// Returns the dense [`NodeIndex`] of this node.
     #[inline(always)]
     pub fn index(&self) -> NodeIndex {
         self.index
     }
 
+    /// Returns the full generational [`NodeId`] of this node.
     #[inline(always)]
     pub fn id(&self) -> NodeId {
         NodeId::from_index(self.index, self.store.nodes[self.index].generation)
     }
 
+    /// Borrows a read-only [`NodeRef`] to this node.
     #[inline(always)]
     pub fn as_ref(&self) -> NodeRef<'_> {
         NodeRef::new_unchecked(self.store, self.index)

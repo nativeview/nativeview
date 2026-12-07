@@ -22,6 +22,7 @@ pub use encode::{encode_declare_table_entry, DeclareTableWire, WireEncoder};
 
 /// `"NV02"` little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"NV02");
+/// Current `NV02` wire format version (`3`).
 pub const VERSION: u16 = 3;
 /// Header size in words.
 pub const HEADER_WORDS: usize = 6;
@@ -30,45 +31,72 @@ pub const HEADER_WORDS: usize = 6;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, crate::ReprEnum)]
 pub enum Op {
+    /// Declares session-scoped wire table slots and descriptors.
     DeclareTables = 1,
+    /// Removes nodes and their subtrees in postorder.
     RemoveNodes = 2,
+    /// Allocates replica nodes at exact generational [`crate::NodeId`]s.
     CreateNodes = 3,
+    /// Defines or updates deduplicated flat resources and child edges.
     DefineResources = 4,
+    /// Releases previously defined resources whose refcounts reached zero.
     ReleaseResources = 5,
+    /// Applies sparse word patches for one declared table across dirty nodes.
     Patch = 6,
+    /// Detaches one declared table from a list of live nodes.
     Detach = 7,
+    /// Sets UTF-8 string fields for one declared table across dirty nodes.
     SetStrings = 8,
+    /// Replaces ordered child slices for modified parent nodes.
     SetChildren = 9,
 }
 
 /// Decoding / apply failure. The replica must be discarded (or resynced) after an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireError {
+    /// Header magic did not match [`MAGIC`] (`"NV02"`).
     BadMagic(u32),
+    /// Header version did not match [`VERSION`].
     UnsupportedVersion(u16),
+    /// Header contained unknown or unsupported flag bits.
     UnsupportedFlags(u16),
+    /// Frame ended unexpectedly before the declared header or op payload completed.
     Truncated,
+    /// Unconsumed trailing bytes remained after decoding all declared ops.
     TrailingBytes,
+    /// Frame length or embedded payload was not 4-byte aligned.
     Misaligned,
+    /// Encountered an unrecognized [`Op`] discriminant byte.
     UnknownOp(u8),
     /// Wire slot used before being declared.
     UndeclaredTable(u8),
     /// A declared key exists locally with another schema / words, or violates table invariants.
     SchemaMismatch {
+        /// Canonical 64-bit table key whose declared schema did not match.
         key: u64,
     },
+    /// Local table registry capacity was exceeded while declaring tables.
     TableRegistry,
+    /// `Op::CreateNodes` targeted a node slot already occupied by a live node.
     NodeExists(u32),
+    /// An op targeted a node ID that is dead or has a mismatched generation.
     DeadNode(u32),
+    /// `Op::SetChildren` contained invalid, dead, duplicate, or cyclic child links.
     InvalidChildren,
+    /// `Op::Patch` carried a dirty-word bitmask exceeding the table's word count.
     BadMask {
+        /// Offending 32-bit dirty-word bitmask.
         mask: u32,
+        /// Declared word count of the target table.
         words: u32,
     },
+    /// A string payload or table name contained invalid UTF-8 bytes.
     InvalidUtf8,
     /// Resource definition failed validation (bounds, alignment, flags, missing child, or cycle).
     Resource {
+        /// Offending raw [`crate::ResourceId`] value.
         id: u32,
+        /// Resource kind key (`FlatResource::KIND`).
         kind: u64,
     },
     /// Session or frame slot-memory budget exceeded while decoding a wire frame.

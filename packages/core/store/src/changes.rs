@@ -10,6 +10,7 @@ use crate::table::TableSlot;
 /// Row changes of one table in one frame.
 #[derive(Debug, Clone, Default)]
 pub struct TableChanges {
+    /// Process-local slot of the table whose rows changed.
     pub slot: TableSlot,
     /// Nodes whose row changed (newly attached rows report every word).
     pub nodes: Vec<NodeId>,
@@ -20,10 +21,12 @@ pub struct TableChanges {
 }
 
 impl TableChanges {
+    /// Iterates `(node_id, dirty_word_mask)` pairs for every modified row in this table.
     pub fn iter(&self) -> impl Iterator<Item = (NodeId, u32)> + '_ {
         self.nodes.iter().copied().zip(self.masks.iter().copied())
     }
 
+    /// Returns `true` when no rows were modified or detached in this table.
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty() && self.detached.is_empty()
     }
@@ -50,6 +53,7 @@ impl TableCount {
 /// One frame of changes.
 #[derive(Debug, Clone, Default)]
 pub struct ChangeSet {
+    /// Monotonic frame counter assigned by [`crate::Transaction::commit_into`].
     pub frame: u64,
     /// Nodes created this frame (and still live), in creation order.
     pub created: Vec<NodeId>,
@@ -59,11 +63,14 @@ pub struct ChangeSet {
     pub children: Vec<NodeId>,
     /// Nodes with any effect this frame, with their effect bits.
     pub touched: Vec<NodeId>,
+    /// Per-node effect bitmask parallel to [`Self::touched`].
     pub effects: Vec<u8>,
     /// Per-table row changes (only tables that changed).
     pub tables: Vec<TableChanges>,
     pub(crate) table_len: TableCount,
+    /// Resource IDs newly defined or updated in-place during this frame.
     pub resources_defined: Vec<ResourceId>,
+    /// Resource IDs whose reference count dropped to zero during this frame.
     pub resources_released: Vec<ResourceId>,
 }
 
@@ -93,6 +100,7 @@ impl ChangeSet {
             || self.effects_union() & (effect::LAYOUT | effect::MEASURE) != 0
     }
 
+    /// Returns `true` when no nodes, tables, children, or resources changed in this frame.
     pub fn is_empty(&self) -> bool {
         self.created.is_empty()
             && self.removed.is_empty()

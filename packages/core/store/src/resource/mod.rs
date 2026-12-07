@@ -299,8 +299,10 @@ impl ResourceStore {
         self.entry(id).map_or(&[], |e| self.children.get(e.children))
     }
 
+    /// Returns the `FlatResource::KIND` key of `id`, or `None` if `id` is free or stale.
     pub fn kind(&self, id: ResourceId) -> Option<Key64> { self.entry(id).map(|e| e.kind) }
 
+    /// Returns `true` if `id` is live (`refs > 0` with matching generation).
     #[inline]
     pub fn is_live(&self, id: ResourceId) -> bool { self.entry(id).is_some_and(|e| e.refs > 0) }
 

@@ -578,6 +578,7 @@ impl TxCore<'_> {
         self.detach_slot(id, T::slot());
     }
 
+    /// Detaches table `slot` from `id`, releasing its strings and resources (no-op if unattached).
     pub fn detach_slot(&mut self, id: NodeId, slot: TableSlot) {
         if !self.store.has_slot(id, slot) {
             return;

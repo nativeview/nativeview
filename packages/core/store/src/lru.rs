@@ -202,36 +202,43 @@ where
         }
     }
 
+    /// Returns the number of live cached entries.
     #[inline]
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Returns `true` if the cache holds zero live entries.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Returns the total byte weight of all currently cached entries.
     #[inline]
     pub fn live_bytes(&self) -> usize {
         self.live_bytes
     }
 
+    /// Returns the configured maximum number of live entries before eviction.
     #[inline]
     pub fn max_entries(&self) -> usize {
         self.max_entries
     }
 
+    /// Returns the configured maximum byte budget before eviction.
     #[inline]
     pub fn max_bytes(&self) -> usize {
         self.max_bytes
     }
 
+    /// Returns the cumulative number of entries evicted due to capacity or byte limits.
     #[inline]
     pub fn evictions(&self) -> u64 {
         self.evictions
     }
 
+    /// Returns the total number of backing slots allocated (live + recycled free slots).
     #[inline]
     pub fn slot_len(&self) -> usize {
         self.slots.len()

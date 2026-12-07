@@ -54,6 +54,7 @@ pub struct NodeRow {
     pub parent: NodeId,
     /// Ordered child list span in `NodeStore::children`.
     pub children: ChildSpan,
+    /// ABA generation counter bumped each time this node slot is recycled.
     pub generation: u8,
     /// Highest-priority realizing [`TableSlot`] (`TableSlot::NONE` = plain container), see
     /// [`crate::RealizationOrder`].
@@ -64,16 +65,19 @@ pub struct NodeRow {
 }
 
 impl NodeRow {
+    /// Returns `true` if this node slot is currently live.
     #[inline(always)]
     pub const fn is_live(&self) -> bool {
         (self.flags & LIVE) != 0
     }
 
+    /// Returns `true` if this node carries the [`INLINE`] formatting-context flag.
     #[inline(always)]
     pub const fn is_inline(&self) -> bool {
         (self.flags & INLINE) != 0
     }
 
+    /// Returns `true` if this node is live and connected to [`NodeId::ROOT`].
     #[inline(always)]
     pub const fn is_connected(&self) -> bool {
         (self.flags & (LIVE | CONNECTED)) == (LIVE | CONNECTED)

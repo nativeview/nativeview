@@ -16,6 +16,7 @@ use super::{RowPatch, WordMask, WordOp, WordOpKind, MAX_PATCH_TABLES, WORD_OP_RE
 pub struct RowPatchView<'a>(&'a [u32]);
 
 impl<'a> RowPatchView<'a> {
+    /// Static empty patch view containing zero tables.
     pub const EMPTY: Self = Self(&[0]);
 
     /// Validates `words` via [`RowPatch::validate`] and returns a zero-copy view on success.
@@ -30,11 +31,13 @@ impl<'a> RowPatchView<'a> {
         Self(words)
     }
 
+    /// Returns the underlying flat `u32` word slice.
     #[inline(always)]
     pub const fn raw_words(self) -> &'a [u32] {
         self.0
     }
 
+    /// Returns the number of distinct tables encoded in this patch.
     #[inline(always)]
     pub const fn table_count(self) -> usize {
         if self.0.is_empty() {
@@ -44,11 +47,13 @@ impl<'a> RowPatchView<'a> {
         }
     }
 
+    /// Returns `true` if this patch encodes zero tables.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.table_count() == 0
     }
 
+    /// Returns an iterator over each per-table [`TableOpsView`] in this patch.
     #[inline]
     pub fn tables(self) -> TableOpsIter<'a> {
         let count = self.table_count();
@@ -65,6 +70,7 @@ impl<'a> RowPatchView<'a> {
         self.tables().find(|t| t.key() == key)
     }
 
+    /// Returns `true` if this patch targets table `T`.
     #[inline]
     pub fn has_table<T: NvTable>(self) -> bool {
         self.table_ops(T::DESC.key).is_some()
@@ -142,21 +148,25 @@ pub struct TableOpsView<'a> {
 }
 
 impl<'a> TableOpsView<'a> {
+    /// Returns the canonical [`TableKey`] targeted by these word operations.
     #[inline(always)]
     pub const fn key(self) -> TableKey {
         self.key
     }
 
+    /// Returns the number of [`WordOp`] entries for this table.
     #[inline(always)]
     pub const fn len(self) -> usize {
         self.op_words.len() / 3
     }
 
+    /// Returns `true` if this table section has zero operations.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.op_words.is_empty()
     }
 
+    /// Returns an iterator yielding each decoded [`WordOp`] in order.
     #[inline]
     pub fn ops(self) -> WordOpsIter<'a> {
         WordOpsIter {

@@ -74,7 +74,7 @@ impl NodeStore {
 
     /// Deterministic 64-bit XXH64 schema digest over `base_descs` unioned with every table
     /// actually attached to at least one live node in this store (both compiled static and
-    /// wire-declared dynamic tables). Matches [`crate::tables_schema_hash(base_descs)`] when
+    /// wire-declared dynamic tables). Matches [`crate::tables_schema_hash`] when
     /// only tables in `base_descs` are live.
     pub fn schema_hash_with_base(&self, base_descs: &[&'static TableDesc]) -> u64 {
         let mut live_bits = 0u128;
@@ -258,6 +258,7 @@ impl NodeStore {
             .map_or(&[], |c| c.owners.as_slice())
     }
 
+    /// Computes a [`StoreStats`] snapshot of live counts and slab capacities.
     pub fn stats(&self) -> StoreStats {
         let live_nodes = (1..self.nodes.len())
             .filter(|&i| self.nodes[NodeIndex(i as u32)].flags & LIVE != 0)
