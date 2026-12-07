@@ -1,16 +1,49 @@
 //! Native Skia GPU/CPU gradient shaders (`gradient::shaders::linear_gradient` / `radial_gradient`)
 //!, reusing caller scratch buffers for zero per-frame allocations.
 
+use std::sync::OnceLock;
+
 use nativeview_abi::ColorRgba;
 use nativeview_tables::paint::{
     normalize_stops_in_place, stops_are_normalized, BackgroundFill, GradientStop,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_tables::tables::CornerCurve;
+use nativeview_tables::wide_color::ColorSpace as NvColorSpace;
 use skia_safe::gradient::{
     self, interpolation::InPremul, Colors as GradientColors, Gradient, Interpolation,
 };
-use skia_safe::{Canvas, Color4f, Paint, PaintStyle, Point, RRect, Rect, Shader, TileMode};
+use skia_safe::{
+    named_primaries, named_transfer_fn, Canvas, Color4f, ColorSpace, Paint, PaintStyle, Point,
+    RRect, Rect, Shader, TileMode,
+};
+
+fn skia_color_space(space: NvColorSpace) -> &'static ColorSpace {
+    static SPACES: OnceLock<[ColorSpace; 5]> = OnceLock::new();
+    let table = SPACES.get_or_init(|| {
+        let srgb = ColorSpace::new_srgb();
+        [
+            srgb.clone(),
+            ColorSpace::new_cicp(
+                named_primaries::CicpId::SMPTE_EG_432_1,
+                named_transfer_fn::CicpId::SRGB,
+            )
+            .unwrap_or_else(|| srgb.clone()),
+            ColorSpace::new_cicp(
+                named_primaries::CicpId::Rec2020,
+                named_transfer_fn::CicpId::Rec2020_10bit,
+            )
+            .unwrap_or_else(|| srgb.clone()),
+            ColorSpace::new_srgb_linear(),
+            ColorSpace::new_cicp(
+                named_primaries::CicpId::SMPTE_EG_432_1,
+                named_transfer_fn::CicpId::Linear,
+            )
+            .unwrap_or_else(ColorSpace::new_srgb_linear),
+        ]
+    });
+    &table[space as usize]
+}
 
 use super::primitives::{rect_is_valid, safe_radius};
 use super::renderer::to_skia_color;
@@ -59,6 +92,20 @@ pub(crate) fn draw_rounded_rect_gradient_curved(
         BackgroundFill::Solid(c) => {
             if c.a > 0 {
                 paint.set_color(to_skia_color(*c));
+                draw_shape(canvas, paint);
+            }
+        }
+        BackgroundFill::WideSolid(c) => {
+            if c.r.is_finite()
+                && c.g.is_finite()
+                && c.b.is_finite()
+                && c.a.is_finite()
+                && c.a > 0.0
+            {
+                paint.set_color4f(
+                    Color4f::new(c.r, c.g, c.b, c.a.clamp(0.0, 1.0)),
+                    skia_color_space(c.space),
+                );
                 draw_shape(canvas, paint);
             }
         }
@@ -188,4 +235,72 @@ fn build_radial_shader(
         None
     };
     gradient::shaders::radial_gradient((Point::new(cx, cy), r), &grad, local_matrix.as_ref())
+}
+
+#[cfg(test)]
+mod wide_color_tests {
+    use super::*;
+    use nativeview_tables::wide_color::{f16_to_f32, WideColor};
+    use skia_safe::{surfaces, AlphaType, ColorType, ImageInfo};
+
+    #[test]
+    fn wide_solid_preserves_display_p3_and_hdr_overdrive_in_rgba16f_surface() {
+        let info = ImageInfo::new(
+            (8, 8),
+            ColorType::RGBAF16,
+            AlphaType::Premul,
+            ColorSpace::new_srgb_linear(),
+        );
+        let mut surface = surfaces::raster(&info, None, None).expect("RGBA16F surface");
+        let mut paint = Paint::default();
+        let mut scratch = GradientScratch::default();
+
+        let rect = LayoutRect { x: 0.0, y: 0.0, width: 8.0, height: 8.0 };
+
+        // 1. Display P3 pure red (1, 0, 0) in Linear sRGB extends past sRGB gamut (r > 1.0, g < 0.0).
+        let p3_red = BackgroundFill::wide_solid(WideColor::display_p3(1.0, 0.0, 0.0));
+        draw_rounded_rect_gradient_curved(
+            surface.canvas(),
+            rect,
+            0.0,
+            &p3_red,
+            &mut paint,
+            &mut scratch,
+            CornerCurve::Circular,
+        );
+        let mut buf = [0u8; 8 * 8 * 8];
+        assert!(surface.read_pixels(&info, &mut buf, 8 * 8, (0, 0)));
+        let read_px = |b: &[u8]| -> [f32; 4] {
+            let off = (4 * 8 + 4) * 8;
+            [
+                f16_to_f32(u16::from_le_bytes([b[off], b[off + 1]])),
+                f16_to_f32(u16::from_le_bytes([b[off + 2], b[off + 3]])),
+                f16_to_f32(u16::from_le_bytes([b[off + 4], b[off + 5]])),
+                f16_to_f32(u16::from_le_bytes([b[off + 6], b[off + 7]])),
+            ]
+        };
+        let p3_px = read_px(&buf);
+        assert!(
+            p3_px[0] > 1.15 && p3_px[1] < -0.02 && (p3_px[3] - 1.0).abs() < 1e-2,
+            "Display P3 red must preserve out-of-sRGB linear primaries in RGBA16F: {p3_px:?}"
+        );
+
+        // 2. HDR highlight (2.5, 1.5, 0.5) in Linear sRGB must preserve > 1.0 luminance without clipping.
+        let hdr = BackgroundFill::wide_solid(WideColor::hdr_linear_srgb(2.5, 1.5, 0.5, 1.0));
+        draw_rounded_rect_gradient_curved(
+            surface.canvas(),
+            rect,
+            0.0,
+            &hdr,
+            &mut paint,
+            &mut scratch,
+            CornerCurve::Circular,
+        );
+        assert!(surface.read_pixels(&info, &mut buf, 8 * 8, (0, 0)));
+        let hdr_px = read_px(&buf);
+        assert!(
+            (hdr_px[0] - 2.5).abs() < 0.05 && (hdr_px[1] - 1.5).abs() < 0.05 && (hdr_px[2] - 0.5).abs() < 0.05,
+            "HDR highlight must preserve >1.0 linear values in RGBA16F: {hdr_px:?}"
+        );
+    }
 }

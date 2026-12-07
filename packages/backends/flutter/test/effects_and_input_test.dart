@@ -256,6 +256,34 @@ void main() {
           reason: 'major axis (rx=50) is midway at x=75 ($halfwayX)');
       expect(pixelAt(px, 100, 20, 80), _green, reason: 'corrupt fill payload falls back to Visual.background');
     });
+
+    test('wide-gamut Display P3 solid background fill converts primaries vs sRGB', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final p3Box = b.node(const Rect.fromLTWH(0, 0, 50, 100), parent: root);
+      final srgbBox = b.node(const Rect.fromLTWH(50, 0, 50, 100), parent: root);
+      b
+        ..bits(visualShape, p3Box, VisualTable.backgroundFill, 23)
+        ..bits(visualShape, srgbBox, VisualTable.backgroundFill, 24);
+      final payloads = <int, (Key64, Uint8List)>{
+        23: (
+          VisualTable.backgroundFillResourceKind,
+          encodeWideSolidBackgroundFill(NvColorSpace.displayP3, 1.0, 0.25, 0.0, 1.0),
+        ),
+        24: (
+          VisualTable.backgroundFillResourceKind,
+          encodeWideSolidBackgroundFill(NvColorSpace.srgb, 1.0, 0.25, 0.0, 1.0),
+        ),
+      };
+      final px = await _paint(b, payloads: payloads);
+      final p3 = pixelAt(px, 100, 25, 50);
+      final srgb = pixelAt(px, 100, 75, 50);
+      expect(p3.$1 == 255 && p3.$2 > 10 && p3.$2 < 45 && p3.$3 == 0 && p3.$4 == 255, isTrue,
+          reason: 'Display P3 (1.0, 0.25, 0.0) maps to deeper red-orange ($p3)');
+      expect(srgb.$1 == 255 && srgb.$2 >= 60 && srgb.$2 <= 68 && srgb.$3 == 0 && srgb.$4 == 255, isTrue,
+          reason: 'sRGB (1.0, 0.25, 0.0) stays at g≈64 ($srgb)');
+      expect(p3.$2 < srgb.$2 - 20, isTrue, reason: 'Display P3 must differ from sRGB ($p3 vs $srgb)');
+    });
   });
 
   group('Transform-aware hit testing & S*R paint parity', () {

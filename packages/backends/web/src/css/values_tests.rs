@@ -80,6 +80,20 @@ fn gradients_and_colors_are_canonical_and_injection_free() {
     assert_eq!(css(&unsorted), "linear-gradient(180deg,#000000 0%,#ffffff 100%)");
     let single = BackgroundFill::linear(0.0, [GradientStop::new(0.3, ColorRgba::rgba(1, 2, 3, 128))]);
     assert!(css(&single).ends_with(",rgba(1,2,3,0.502) 0%,rgba(1,2,3,0.502) 100%)"), "{}", css(&single));
+
+    // Wide-gamut Display P3 and Linear sRGB HDR emit CSS Color 4 `background-color:color(...)`.
+    use nativeview_tables::wide_color::WideColor;
+    let p3 = BackgroundFill::wide_solid(WideColor::display_p3(1.0, 0.25, 0.0));
+    let mut decl = String::new();
+    super::write_background_decl(&p3, false, &mut decl);
+    assert_eq!(decl, "background-color:color(display-p3 1.00000 0.25000 0.00000);");
+    decl.clear();
+    let hdr_alpha = BackgroundFill::wide_solid(WideColor::hdr_linear_srgb(2.0, 1.0, 0.5, 0.5));
+    super::write_background_decl(&hdr_alpha, true, &mut decl);
+    assert_eq!(
+        decl,
+        "background-image:none;background-color:color(srgb-linear 2.00000 1.00000 0.50000 / 0.5000);"
+    );
 }
 
 #[test]

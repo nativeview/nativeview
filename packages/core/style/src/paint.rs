@@ -4,17 +4,32 @@
 use nativeview_tables::clip::ClipShape;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nativeview_tables::tables::{CornerCurve, Overflow};
+use nativeview_tables::wide_color::WideColor;
 
 use crate::mask::S_CORNER_CURVE;
 use crate::TypedStyle;
 
 impl TypedStyle {
-    /// Sets a typed [`BackgroundFill`] (`Solid`, `Linear`, or `Radial`) with zero CSS string
-    /// serialization.
+    /// Sets a typed [`BackgroundFill`] (`Solid`, `WideSolid`, `Linear`, or `Radial`) with zero CSS
+    /// string serialization.
     #[inline]
     pub fn background_fill(mut self, fill: BackgroundFill) -> Self {
         self.background_fill = Some(fill);
         self
+    }
+
+    /// Sets a wide-gamut or HDR solid background fill (`Display P3`, `Rec.2020`, `Linear sRGB`,
+    /// `Linear Display P3`) with zero dense-table word overhead.
+    #[inline]
+    pub fn background_wide(mut self, color: WideColor) -> Self {
+        self.background_fill = Some(BackgroundFill::wide_solid(color));
+        self
+    }
+
+    /// Sets a Display P3 wide-gamut solid background fill (`r, g, b` in Display P3, `a` in `0..=1`).
+    #[inline]
+    pub fn background_display_p3(self, r: f32, g: f32, b: f32, a: f32) -> Self {
+        self.background_wide(WideColor::display_p3_alpha(r, g, b, a))
     }
 
     /// Sets a typed CSS-aligned [`LinearGradient`] (`0°` = bottom->top, `90°` = left->right,

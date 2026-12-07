@@ -281,6 +281,9 @@ impl WriteCss for BackgroundFill {
     fn write_css(&self, out: &mut String) {
         match self {
             Self::Solid(c) => c.write_css(out),
+            Self::WideSolid(c) => {
+                let _ = c.write_css(out);
+            }
             Self::Linear(lg) => write_linear(lg.angle_deg, lg.stops.iter().copied(), out),
             Self::Radial(rg) => write_radial(
                 (rg.center_x, rg.center_y),
@@ -296,6 +299,9 @@ impl WriteCss for BackgroundFillView<'_> {
     fn write_css(&self, out: &mut String) {
         match *self {
             Self::Solid(c) => c.write_css(out),
+            Self::WideSolid(c) => {
+                let _ = c.write_css(out);
+            }
             Self::Linear { angle_deg, stops } => write_linear(angle_deg, stops.iter(), out),
             Self::Radial { center_x, center_y, radius, stops } => {
                 write_radial((center_x, center_y), radius, stops.iter(), out);
@@ -307,18 +313,18 @@ impl WriteCss for BackgroundFillView<'_> {
 /// `background-*` declaration(s) of `fill`. With `clear_image_on_solid` (state/`@media`
 /// overrides), a solid fill also resets any base gradient (`background-image:none`).
 pub fn write_background_decl(fill: &impl BackgroundValue, clear_image_on_solid: bool, out: &mut String) {
-    match fill.solid() {
-        Some(c) if clear_image_on_solid => {
+    match fill.solid_visible() {
+        Some(_) if clear_image_on_solid => {
             out.push_str("background-image:none;background-color:");
-            c.write_css(out);
+            fill.write_css(out);
             out.push(';');
         }
-        Some(c) if c.a > 0 => {
+        Some(true) => {
             out.push_str("background-color:");
-            c.write_css(out);
+            fill.write_css(out);
             out.push(';');
         }
-        Some(_) => {}
+        Some(false) => {}
         None => {
             out.push_str("background-image:");
             fill.write_css(out);
@@ -329,23 +335,25 @@ pub fn write_background_decl(fill: &impl BackgroundValue, clear_image_on_solid: 
 
 /// Owned or borrowed background fill.
 pub trait BackgroundValue: WriteCss {
-    /// Returns the solid [`ColorRgba`] color if this fill is a solid color, or `None` for gradients.
-    fn solid(&self) -> Option<ColorRgba>;
+    /// Returns `Some(is_visible)` for solid fills (`Solid` / `WideSolid`), or `None` for gradients.
+    fn solid_visible(&self) -> Option<bool>;
 }
 
 impl BackgroundValue for BackgroundFill {
-    fn solid(&self) -> Option<ColorRgba> {
+    fn solid_visible(&self) -> Option<bool> {
         match self {
-            Self::Solid(c) => Some(*c),
+            Self::Solid(c) => Some(c.a > 0),
+            Self::WideSolid(c) => Some(c.a.is_finite() && c.a > 0.0),
             _ => None,
         }
     }
 }
 
 impl BackgroundValue for BackgroundFillView<'_> {
-    fn solid(&self) -> Option<ColorRgba> {
+    fn solid_visible(&self) -> Option<bool> {
         match self {
-            Self::Solid(c) => Some(*c),
+            Self::Solid(c) => Some(c.a > 0),
+            Self::WideSolid(c) => Some(c.a.is_finite() && c.a > 0.0),
             _ => None,
         }
     }

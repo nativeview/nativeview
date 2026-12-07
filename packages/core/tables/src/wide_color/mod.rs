@@ -462,11 +462,13 @@ impl WideColor {
         )
     }
 
-    /// Formats a sanitized CSS Color 4 `color(<space> r g b / a)` string.
-    pub fn to_css_string(self) -> String {
+    /// Writes a sanitized CSS Color 4 `color(<space> r g b / a)` literal into `out` with zero
+    /// intermediate allocations.
+    pub fn write_css(self, out: &mut impl fmt::Write) -> fmt::Result {
         let s = self.sanitized();
         if (s.a - 1.0).abs() < 1e-4 {
-            format!(
+            write!(
+                out,
                 "color({} {:.5} {:.5} {:.5})",
                 s.space.css_name(),
                 s.r,
@@ -474,7 +476,8 @@ impl WideColor {
                 s.b
             )
         } else {
-            format!(
+            write!(
+                out,
                 "color({} {:.5} {:.5} {:.5} / {:.4})",
                 s.space.css_name(),
                 s.r,
@@ -484,11 +487,18 @@ impl WideColor {
             )
         }
     }
+
+    /// Formats a sanitized CSS Color 4 `color(<space> r g b / a)` string.
+    pub fn to_css_string(self) -> String {
+        let mut out = String::with_capacity(48);
+        let _ = self.write_css(&mut out);
+        out
+    }
 }
 
 impl fmt::Display for WideColor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.to_css_string())
+        self.write_css(f)
     }
 }
 

@@ -56,6 +56,17 @@ void runCoreResources(Check c) {
   c.that(solid != null && solid.kind == NvBackgroundFillKind.solid && solid.solidColor == 0xFFAA5500,
       'background_fill solid round-trip');
 
+  final wide = NvBackgroundFillView.tryDecode(encodeWideSolidBackgroundFill(NvColorSpace.displayP3, 1.0, 0.25, 0.0, 0.8));
+  c.that(
+    wide != null && wide.kind == NvBackgroundFillKind.wideSolid && wide.wideSpace == NvColorSpace.displayP3 && (wide.wideG - 0.25).abs() < 1e-5,
+    'background_fill wideSolid round-trip',
+  );
+  final badWide = Uint8List.fromList(encodeWideSolidBackgroundFill(NvColorSpace.displayP3, 1.0, 0.0, 0.0, 1.5));
+  c.that(NvBackgroundFillView.tryDecode(badWide) == null, 'background_fill wideSolid rejects alpha > 1');
+  final negZeroWide = Uint8List.fromList(encodeWideSolidBackgroundFill(NvColorSpace.displayP3, 0.0, 0.0, 0.0, 1.0));
+  ByteData.sublistView(negZeroWide).setUint32(8, 0x80000000, Endian.little);
+  c.that(NvBackgroundFillView.tryDecode(negZeroWide) == null, 'background_fill wideSolid rejects -0.0');
+
   final linear = NvBackgroundFillView.tryDecode(encodeLinearBackgroundFill(90, const [
     (1.0, 0xFF0000FF),
     (0.0, 0xFFFF0000),

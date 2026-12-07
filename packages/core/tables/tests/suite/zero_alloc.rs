@@ -142,6 +142,9 @@ fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
                     BackgroundFillView::Solid(c) => {
                         sum = sum.wrapping_add(u64::from(c.to_u32()));
                     }
+                    BackgroundFillView::WideSolid(c) => {
+                        sum = sum.wrapping_add(u64::from(c.r.to_bits()));
+                    }
                     BackgroundFillView::Linear { angle_deg, stops } => {
                         sum = sum.wrapping_add(u64::from(angle_deg.to_bits()));
                         for stop in stops.iter() {

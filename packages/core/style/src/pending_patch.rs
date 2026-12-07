@@ -10,6 +10,7 @@ use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::layout_ext::GridTrack;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::wide_color::WideColor;
 use nativeview_tables::StylePatchExt;
 
 /// Staged style patch for [`crate::TypedStyle`] responsive, container, and interaction-state rules.
@@ -64,6 +65,19 @@ impl PendingStylePatch {
     pub fn background_fill(mut self, fill: BackgroundFill) -> Self {
         self.background_fill = Some(fill);
         self
+    }
+
+    /// Stages a wide-gamut or HDR solid background fill override.
+    #[inline]
+    pub fn background_wide(mut self, color: WideColor) -> Self {
+        self.background_fill = Some(BackgroundFill::wide_solid(color));
+        self
+    }
+
+    /// Stages a Display P3 solid background fill override.
+    #[inline]
+    pub fn background_display_p3(self, r: f32, g: f32, b: f32, a: f32) -> Self {
+        self.background_wide(WideColor::display_p3_alpha(r, g, b, a))
     }
 
     /// Stages a linear gradient [`BackgroundFill`] override at `angle_deg`.

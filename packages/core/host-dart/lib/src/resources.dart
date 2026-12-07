@@ -140,13 +140,20 @@ final class NvGradientStopsView {
   }
 }
 
-enum NvBackgroundFillKind { solid, linear, radial }
+enum NvColorSpace { srgb, displayP3, rec2020, linearSrgb, linearDisplayP3 }
+
+enum NvBackgroundFillKind { solid, linear, radial, wideSolid }
 
 /// Zero-copy view over a validated `nv.res.background_fill` payload.
 final class NvBackgroundFillView {
   const NvBackgroundFillView._({
     required this.kind,
     this.solidColor = 0,
+    this.wideSpace = NvColorSpace.srgb,
+    this.wideR = 0.0,
+    this.wideG = 0.0,
+    this.wideB = 0.0,
+    this.wideA = 0.0,
     this.angleDeg = 180.0,
     this.centerX = 0.5,
     this.centerY = 0.5,
@@ -156,6 +163,8 @@ final class NvBackgroundFillView {
 
   final NvBackgroundFillKind kind;
   final int solidColor;
+  final NvColorSpace wideSpace;
+  final double wideR, wideG, wideB, wideA;
   final double angleDeg, centerX, centerY, radius;
   final NvGradientStopsView stops;
 
@@ -180,6 +189,25 @@ final class NvBackgroundFillView {
         if (!cx.isFinite || !cy.isFinite || !r.isFinite || r < 0 || count > _maxItems || bytes.length != (5 + count * 2) * 4) return null;
         if (!_finiteStops(d, 20, count)) return null;
         return NvBackgroundFillView._(kind: NvBackgroundFillKind.radial, centerX: cx, centerY: cy, radius: r, stops: NvGradientStopsView._(d, 20, count));
+      case 3:
+        if (bytes.length != 24) return null;
+        final spaceId = d.getUint32(4, Endian.little);
+        if (spaceId >= NvColorSpace.values.length) return null;
+        const negZero = 0x80000000;
+        for (var off = 8; off < 24; off += 4) {
+          if (d.getUint32(off, Endian.little) == negZero) return null;
+        }
+        final r = d.getFloat32(8, Endian.little), g = d.getFloat32(12, Endian.little);
+        final b = d.getFloat32(16, Endian.little), a = d.getFloat32(20, Endian.little);
+        if (!r.isFinite || !g.isFinite || !b.isFinite || !a.isFinite || a < 0.0 || a > 1.0) return null;
+        return NvBackgroundFillView._(
+          kind: NvBackgroundFillKind.wideSolid,
+          wideSpace: NvColorSpace.values[spaceId],
+          wideR: r,
+          wideG: g,
+          wideB: b,
+          wideA: a,
+        );
       default:
         return null;
     }
@@ -222,6 +250,42 @@ Uint8List encodeSolidBackgroundFill(int rgba) {
     ..setUint32(0, 0, Endian.little)
     ..setUint32(4, rgba & 0xFFFFFFFF, Endian.little);
   return out;
+}
+
+/// Encodes a wide-gamut / HDR solid fill (`tag = 3`, 6 words matching `BackgroundFillRes`).
+Uint8List encodeWideSolidBackgroundFill(NvColorSpace space, double r, double g, double b, double a) {
+  double c(double v) => v == 0.0 ? 0.0 : v;
+  final out = Uint8List(24);
+  ByteData.sublistView(out)
+    ..setUint32(0, 3, Endian.little)
+    ..setUint32(4, space.index, Endian.little)
+    ..setFloat32(8, c(r), Endian.little)
+    ..setFloat32(12, c(g), Endian.little)
+    ..setFloat32(16, c(b), Endian.little)
+    ..setFloat32(20, c(a), Endian.little);
+  return out;
+}
+
+double _linToSrgb(double x) {
+  final s = x < 0.0 ? -1.0 : 1.0;
+  final a = x.abs();
+  return s * (a <= 0.0031308 ? 12.92 * a : 1.055 * math.pow(a, 1.0 / 2.4) - 0.055);
+}
+
+/// Converts a wide-solid fill into `(r, g, b, a, useDisplayP3)` channels for extended-sRGB or
+/// Display P3 host color APIs (e.g. Flutter `Color.from`).
+({double r, double g, double b, double a, bool isDisplayP3}) wideSolidToHostChannels(NvBackgroundFillView fill) {
+  switch (fill.wideSpace) {
+    case NvColorSpace.displayP3:
+      return (r: fill.wideR, g: fill.wideG, b: fill.wideB, a: fill.wideA, isDisplayP3: true);
+    case NvColorSpace.linearDisplayP3:
+      return (r: _linToSrgb(fill.wideR), g: _linToSrgb(fill.wideG), b: _linToSrgb(fill.wideB), a: fill.wideA, isDisplayP3: true);
+    case NvColorSpace.linearSrgb:
+      return (r: _linToSrgb(fill.wideR), g: _linToSrgb(fill.wideG), b: _linToSrgb(fill.wideB), a: fill.wideA, isDisplayP3: false);
+    case NvColorSpace.srgb:
+    case NvColorSpace.rec2020:
+      return (r: fill.wideR, g: fill.wideG, b: fill.wideB, a: fill.wideA, isDisplayP3: false);
+  }
 }
 
 Uint8List encodeLinearBackgroundFill(double angleDeg, List<(double, int)> stops) {

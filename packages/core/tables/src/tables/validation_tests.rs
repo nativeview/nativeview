@@ -113,6 +113,35 @@ fn background_fill_and_grid_tracks_reject_non_finite_and_negative_domain_floats(
         0,
     ]));
 
+    // WideSolid (tag = 3): valid Display P3 & HDR LinearSrgb round-trip; rejects bad space,
+    // NaN/Inf, -0.0, wrong word length, and out-of-range alpha.
+    use crate::wide_color::{ColorSpace, WideColor};
+    let mut wide_words = Vec::new();
+    let hdr_p3 = BackgroundFillRes(BackgroundFill::WideSolid(WideColor::new(
+        1.5,
+        -0.0,
+        0.25,
+        0.75,
+        ColorSpace::LinearDisplayP3,
+    )));
+    assert!(hdr_p3.write_words(&mut wide_words));
+    assert_eq!(wide_words.len(), 6);
+    assert_eq!(wide_words[3], 0.0f32.to_bits(), "-0.0 must canonicalize to +0.0");
+    assert!(BackgroundFillRes::validate(&wide_words));
+    assert!(!BackgroundFillRes::validate(&[3, 99, 0, 0, 0, 1.0f32.to_bits()]));
+    assert!(!BackgroundFillRes::validate(&[3, 1, (-0.0f32).to_bits(), 0, 0, 1.0f32.to_bits()]));
+    assert!(!BackgroundFillRes::validate(&[3, 1, f32::NAN.to_bits(), 0, 0, 1.0f32.to_bits()]));
+    assert!(!BackgroundFillRes::validate(&[3, 1, 0, 0, 0, 1.5f32.to_bits()]));
+    assert!(!BackgroundFillRes::validate(&[3, 1, 0, 0, 0]));
+    let bad_wide = BackgroundFillRes(BackgroundFill::WideSolid(WideColor {
+        r: f32::INFINITY,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+        space: ColorSpace::DisplayP3,
+    }));
+    assert!(!bad_wide.write_words(&mut Vec::new()));
+
     // 2. GridTracks: NaN, +inf, -inf in Px/Percent/Fr and negative Fr (top-level, MinMax, Repeat).
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         // Raw wire words: tag 1 (Px), tag 2 (Percent), tag 3 (Fr), tag 4 (MinMax), tag 5 (Repeat).

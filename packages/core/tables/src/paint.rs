@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Xxh64Hasher};
 
+use crate::wide_color::WideColor;
+
 /// One color stop along a linear or radial gradient (`offset` in `0.0..=1.0`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -161,11 +163,13 @@ impl RadialGradient {
     }
 }
 
-/// Unified typed background fill: solid color, linear gradient, or radial gradient.
+/// Unified typed background fill: solid sRGB, wide-gamut/HDR solid, linear gradient, or radial gradient.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackgroundFill {
-    /// Uniform solid color fill.
+    /// Uniform solid sRGB color fill.
     Solid(ColorRgba),
+    /// Uniform wide-gamut or HDR color fill (`DisplayP3`, `Rec2020`, `LinearSrgb`, `LinearDisplayP3`).
+    WideSolid(WideColor),
     /// Linear color gradient fill.
     Linear(LinearGradient),
     /// Radial color gradient fill.
@@ -173,6 +177,12 @@ pub enum BackgroundFill {
 }
 
 impl BackgroundFill {
+    /// Convenience constructor for a wide-gamut / HDR solid color fill.
+    #[inline]
+    pub fn wide_solid(color: WideColor) -> Self {
+        Self::WideSolid(color.sanitized())
+    }
+
     /// Convenience constructor for a linear gradient background fill.
     #[inline]
     pub fn linear(angle_deg: f32, stops: impl Into<Vec<GradientStop>>) -> Self {
@@ -194,6 +204,15 @@ impl BackgroundFill {
     pub fn hash_into(&self, h: &mut Xxh64Hasher) {
         match self {
             Self::Solid(c) => h.update(&[1, c.r, c.g, c.b, c.a]),
+            Self::WideSolid(c) => {
+                let s = c.sanitized();
+                let canon = |v: f32| if v == 0.0 { 0.0 } else { v };
+                h.update(&[4, s.space as u8]);
+                h.update_f32(canon(s.r));
+                h.update_f32(canon(s.g));
+                h.update_f32(canon(s.b));
+                h.update_f32(canon(s.a));
+            }
             Self::Linear(lg) => {
                 h.update(&[2]);
                 h.update_f32(lg.angle_deg);

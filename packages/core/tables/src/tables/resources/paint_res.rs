@@ -8,6 +8,7 @@ use nativeview_store::{FlatResource, Rgba, ValidatedWords};
 
 use crate::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use crate::tables::box_shadow::BoxShadow;
+use crate::wide_color::{ColorSpace, WideColor};
 
 use super::MAX_ITEMS;
 
@@ -207,8 +208,10 @@ pub type GradientStopsIter<'a> = super::IndexedViewIter<GradientStopsView<'a>>;
 /// Zero-copy borrowed view over flat [`BackgroundFillRes`] words.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BackgroundFillView<'a> {
-    /// Solid RGBA fill color.
+    /// Solid sRGB RGBA fill color.
     Solid(ColorRgba),
+    /// Solid wide-gamut / HDR fill color (`DisplayP3`, `Rec2020`, `LinearSrgb`, `LinearDisplayP3`).
+    WideSolid(WideColor),
     /// Linear gradient with clockwise angle in degrees and borrowed stops.
     Linear {
         /// Clockwise gradient direction angle in degrees (`180.0` = top to bottom).
@@ -234,6 +237,7 @@ impl BackgroundFillView<'_> {
     pub fn to_owned(self) -> BackgroundFill {
         match self {
             Self::Solid(c) => BackgroundFill::Solid(c),
+            Self::WideSolid(c) => BackgroundFill::WideSolid(c),
             Self::Linear { angle_deg, stops } => {
                 BackgroundFill::Linear(LinearGradient::new(angle_deg, stops.to_vec()))
             }
@@ -262,6 +266,25 @@ impl FlatResource for BackgroundFillRes {
         match &self.0 {
             BackgroundFill::Solid(c) => {
                 out.extend_from_slice(&[0, c.to_u32()]);
+            }
+            BackgroundFill::WideSolid(c) => {
+                if !c.r.is_finite()
+                    || !c.g.is_finite()
+                    || !c.b.is_finite()
+                    || !c.a.is_finite()
+                    || !(0.0..=1.0).contains(&c.a)
+                {
+                    return false;
+                }
+                let canon = |v: f32| if v == 0.0 { 0.0f32.to_bits() } else { v.to_bits() };
+                out.extend_from_slice(&[
+                    3,
+                    u32::from(c.space as u8),
+                    canon(c.r),
+                    canon(c.g),
+                    canon(c.b),
+                    canon(c.a),
+                ]);
             }
             BackgroundFill::Linear(lg) => {
                 if lg.stops.len() > MAX_ITEMS
@@ -348,6 +371,23 @@ impl FlatResource for BackgroundFillRes {
                         .iter()
                         .all(|stop| f32::from_bits(stop[0]).is_finite())
             }
+            3 => {
+                if words.len() != 6 || words[1] > u32::from(u8::MAX) {
+                    return false;
+                }
+                let neg_zero = (-0.0f32).to_bits();
+                let r = f32::from_bits(words[2]);
+                let g = f32::from_bits(words[3]);
+                let b = f32::from_bits(words[4]);
+                let a = f32::from_bits(words[5]);
+                ColorSpace::from_u8(words[1] as u8).is_some()
+                    && words[2..6].iter().all(|&w| w != neg_zero)
+                    && r.is_finite()
+                    && g.is_finite()
+                    && b.is_finite()
+                    && a.is_finite()
+                    && (0.0..=1.0).contains(&a)
+            }
             _ => false,
         }
     }
@@ -369,6 +409,17 @@ impl FlatResource for BackgroundFillRes {
                 radius: f32::from_bits(slice.get(3).copied().unwrap_or(1.0f32.to_bits())),
                 stops: GradientStopsView(slice.get(5..).unwrap_or(&[])),
             },
+            Some(3) => BackgroundFillView::WideSolid(WideColor {
+                r: f32::from_bits(slice.get(2).copied().unwrap_or(0)),
+                g: f32::from_bits(slice.get(3).copied().unwrap_or(0)),
+                b: f32::from_bits(slice.get(4).copied().unwrap_or(0)),
+                a: f32::from_bits(slice.get(5).copied().unwrap_or(0)),
+                space: slice
+                    .get(1)
+                    .and_then(|&w| u8::try_from(w).ok())
+                    .and_then(ColorSpace::from_u8)
+                    .unwrap_or(ColorSpace::Srgb),
+            }),
             _ => BackgroundFillView::Solid(ColorRgba::TRANSPARENT),
         }
     }

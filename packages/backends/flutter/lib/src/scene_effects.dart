@@ -210,6 +210,12 @@ final class NvSceneEffectsPainter {
     switch (fill.kind) {
       case NvBackgroundFillKind.solid:
         if ((fill.solidColor >>> 24) != 0) drawShape(solid..color = nvColor(fill.solidColor));
+      case NvBackgroundFillKind.wideSolid:
+        if (fill.wideA > 0.0) {
+          final ch = wideSolidToHostChannels(fill);
+          final cs = ch.isDisplayP3 ? ui.ColorSpace.displayP3 : ui.ColorSpace.extendedSRGB;
+          drawShape(solid..color = Color.from(alpha: ch.a, red: ch.r, green: ch.g, blue: ch.b, colorSpace: cs));
+        }
       case NvBackgroundFillKind.linear:
         final stops = fill.stops;
         if (stops.isEmpty) return;
