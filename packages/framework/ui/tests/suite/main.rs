@@ -84,3 +84,4 @@ mod wave_s1_native_web_form;
 mod widget_primitives;
 mod widget_primitives_alloc;
 mod widget_primitives_lifecycle;
+mod workbench_time_travel;

@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Interactive `ComponentWorkbench` & Live `TimeTravelInspector` (`nativeview-reactive`, `nativeview-ui`)
+
+- **Binary `StateSlab` Diffing & Active Runtime Access (`packages/core/reactive/src/{state_slab/diff.rs,runtime/mod.rs}`)**:
+  - Added `inspect_state_snapshot` (`SnapshotSummary`) and deterministic key-sorted `diff_state_snapshots` (`SnapshotDiff`, `SlotChange`, `SlotChangeKind::{Added, Removed, Modified, TypeChanged}`) single-sourced directly on `ParsedSnapshot::parse` (zero `serde_json`).
+  - Added `ReactiveRuntime::current() -> Option<ReactiveRuntime>` so UI tools capture and hydrate the active runtime in place.
+- **Time-Travel Timeline, Component Workbench & Inspector UI (`packages/framework/ui/src/components/workbench/`)**:
+  - Added bounded `TimeTravelTimeline` & `TimeTravelFrame` with verbatim `NVSS` snapshot capture, live in-place signal hydration (`jump_to`, `step_back`, `step_forward`, `jump_to_latest`), branch truncation on post-rewind recording, and `nativeview-codec` binary `NVTT` persistence (`encode_binary`/`decode_binary` with raw 4-byte magic, version check, `read_len` bounds, and embedded `NVSS` checksum verification).
+  - Added zero-remount `ComponentWorkbench` (`WorkbenchPreset`, `WorkbenchHandle`, `use_workbench_state`) driving `TraitScope` + `ThemeProvider` presets (Light/Dark, High Contrast, Dynamic Type `TextScale`, `UiDensity`, and `@container` viewport width) without remounting stories.
+  - Added `Copy` `TimeTravelHandle` (`use_time_travel`) and accessible `TimeTravelInspector` (`AriaRole::ListBox`/`Option`, `aria-selected`, `aria-activedescendant`, `ArrowUp`/`ArrowDown`/`Home`/`End` live scrubbing, and binary slot-diff display).
+- **Verification**: `cargo test -p nativeview-reactive --lib -- state_slab::diff` (2/2), `cargo test -p nativeview-ui --test suite -- workbench_time_travel` (2/2 incl. live signal replay, binary `NVTT` error-variant checks, zero-remount preset switching, keyboard scrubbing, and Web SSR), `wasm32-unknown-unknown`, 0-warning `clippy --lib`, and `cargo xtask progress check`; marked `workbench-time-travel-inspector` done in `docs/progress.json`.
+
+---
+
 ## `InfiniteCanvas` Pan/Zoom Viewport & `PieceTable` Virtualized `CodeEditor` (`nativeview-ui`)
 
 - **Infinite Pan/Zoom Canvas (`packages/framework/ui/src/components/canvas_viewport/`)**:

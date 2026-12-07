@@ -24,6 +24,7 @@ pub mod table;
 pub mod tree_view;
 #[cfg(feature = "virtual-list")]
 pub mod virtual_list;
+pub mod workbench;
 
 pub use inputs::{
     actions, drag_drop, form_view, forms, native_switch, radio, range_slider, slider, slider_state,
@@ -56,6 +57,12 @@ pub use stylus::{
     pressure_to_stroke_width, tilt_to_azimuth_altitude, PalmRejectionConfig, PalmRejectionFilter,
     PredictedStylusSample, StylusEventDecision, StylusPredictorConfig, StylusSample,
     StylusStrokePredictor, StylusTracker,
+};
+pub use workbench::{
+    use_default_time_travel, use_time_travel, use_workbench_state, ComponentWorkbench,
+    TimeTravelFrame, TimeTravelHandle, TimeTravelInspector, TimeTravelTimeline, WorkbenchHandle,
+    WorkbenchPreset, DEFAULT_MAX_TIMELINE_FRAMES, MAX_DECODE_TIMELINE_FRAMES, TIMELINE_MAGIC,
+    TIMELINE_VERSION,
 };
 pub use dock::{
     hit_test_drop_zone, use_dock_state, DockAction, DockGroupId, DockHandle, DockLayout, DockNode,

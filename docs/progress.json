@@ -2001,8 +2001,8 @@
               {
                 "id": "workbench-time-travel-inspector",
                 "name": "Interactive Component Workbench & Time-Travel State-Replay Inspector",
-                "status": "partial",
-                "evidence": "Foundation exists in studio-workspace and signal_archive; interactive time-travel replay UI remains planned."
+                "status": "done",
+                "evidence": "Shipped inspect_state_snapshot, diff_state_snapshots, and ReactiveRuntime::current() in nativeview-reactive, plus TimeTravelTimeline (binary NVTT persistence via nativeview-codec + live StateSlab replay), zero-remount ComponentWorkbench (TraitScope + ThemeProvider presets), and accessible TimeTravelInspector (keyboard listbox scrubbing + live binary slot diffs) in nativeview-ui."
               }
             ]
           }
