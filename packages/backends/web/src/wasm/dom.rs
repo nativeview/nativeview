@@ -3,7 +3,7 @@
 //! synchronization.
 
 use nativeview_abi::table::effect;
-use nativeview_tables::tables::{Interaction, Overlay, Scroll};
+use nativeview_tables::tables::{Interaction, Overlay, Responsive, Scroll};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use wasm_bindgen::JsCast;
 
@@ -156,10 +156,12 @@ impl WebBackend {
             }
         }
         self.sync_maintain_scroll_nodes(store, changes);
-        if let Some(tc) = changes.table(Overlay::slot()) {
-            for &id in &tc.detached {
-                if self.overlay_anchors.remove(id) {
-                    self.renderer.dom_shadow.invalidate_attr(id, "style");
+        for slot in [Overlay::slot(), Responsive::slot()] {
+            if let Some(tc) = changes.table(slot) {
+                for &id in &tc.detached {
+                    if self.overlay_anchors.remove(id) {
+                        self.renderer.dom_shadow.invalidate_attr(id, "style");
+                    }
                 }
             }
         }
@@ -372,6 +374,30 @@ impl WebBackend {
                 scroll_synced = true;
             }
         }
+        // If descendant `@container anchored(fallback: ...)` rules changed, re-evaluate enclosing
+        // anchored elements so JS fallback activates/deactivates when `Side*`/tactic rules appear.
+        if let Some(tc) = changes.table(Responsive::slot()) {
+            for &nid in tc.nodes.iter().chain(&tc.detached) {
+                let mut cur = store.parent(nid).filter(|&p| p != nid);
+                for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
+                    let Some(anc) = cur else { break };
+                    if store.is_live(anc)
+                        && (store.has::<Overlay>(anc)
+                            || store
+                                .try_row::<Responsive>(anc)
+                                .is_some_and(|r| r.has_anchor_target()))
+                    {
+                        if let Some(ael) = self.live_elements.get(&anc).cloned() {
+                            if self.overlay_anchors.sync_node(store, anc, &ael) {
+                                self.renderer.dom_shadow.invalidate_attr(anc, "style");
+                            }
+                        }
+                        break;
+                    }
+                    cur = store.parent(anc).filter(|&p| p != anc);
+                }
+            }
+        }
         let fallback_dirty = self.overlay_anchors.take_dirty();
         if crate::overlay_anchor::should_reposition_overlay_anchors(
             !self.overlay_anchors.is_empty(),
@@ -381,6 +407,8 @@ impl WebBackend {
             changes,
             &self.overlay_anchor_targets,
         ) {
+            self.overlay_anchors
+                .resolve_anchor_elements(store, &self.live_elements);
             self.overlay_anchors.reposition_all();
         }
         core_muts + plugin_muts

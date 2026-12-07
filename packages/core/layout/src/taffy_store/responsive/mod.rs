@@ -43,7 +43,13 @@ pub(crate) fn container_env_hash(seed: u64, cenv: ContainerEnv) -> u64 {
     let bits = |v: Option<f32>| u64::from(canon_f32_bits(v.unwrap_or(0.0)));
     let (sw, sh) = cenv.size_pt.unzip();
     let fb_bits = match cenv.anchored_fallback {
-        Some(fb) => 1u64 | ((fb.kind as u64) << 1) | ((fb.side as u64) << 4),
+        Some(fb) => {
+            let side_bits = match fb.side {
+                None => 0u64,
+                Some(s) => 1u64 + (s as u64),
+            };
+            1u64 | ((fb.kind as u64) << 1) | (side_bits << 3)
+        }
         None => 0u64,
     };
     let axes = u64::from(cenv.inline_pt.is_some())

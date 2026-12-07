@@ -6,10 +6,12 @@
 //! using reusable zero-alloc dense storage.
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{
-    AnchorFallbackKind, DebugId, Layout as NvLayout, Overlay, OverlayFlags, OverlayLayer,
-    ResolvedAnchorFallback, Responsive, Transform as TransformTable,
+    AnchorFallbackKind, AnchorSizeMatch, DebugId, Layout as NvLayout, Overlay, OverlayFlags,
+    OverlayLayer, Position as NvPosition, ResolvedAnchorFallback, Responsive,
+    Transform as TransformTable,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -37,6 +39,8 @@ pub struct OverlayState {
     anchor_index: AnchorIndex,
     /// Reusable buffer forwarding `(overlay_node, ResolvedAnchorFallback)` to the layout engine.
     pub(crate) fallback_scratch: Vec<(NodeId, ResolvedAnchorFallback)>,
+    /// Reusable buffer of `(anchor_node, visual_rect)` for `position: fixed` in-tree anchors.
+    pub(crate) fixed_anchor_rects: Vec<(NodeId, LayoutRect)>,
     /// Set by `reconcile_overlays_with_transform` when a layout-affecting anchored-fallback rule
     /// flipped on an overlay descendant and requires one localized re-layout pass.
     pub(crate) fallback_needs_relayout: bool,
@@ -113,6 +117,7 @@ impl OverlayState {
         self.top_layer_generation = u64::MAX;
         self.anchor_index.clear();
         self.fallback_scratch.clear();
+        self.fixed_anchor_rects.clear();
         self.fallback_needs_relayout = false;
         self.anchored_nodes.clear();
         self.bump_generation();
@@ -289,7 +294,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut anchor_index = core::mem::take(&mut self.overlays.anchor_index);
         if any_anchored {
             anchor_index.rebuild_named(store);
-            anchor_index.rebuild_debug_ids(store);
         }
 
         for i in 0..hoisted_len {
@@ -297,7 +301,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let Some(ov) = store.try_row::<Overlay>(id) else {
                 continue;
             };
-            let ro = self.compute_resolved_overlay(store, id, ov, &anchor_index, &resolve_transform);
+            let ro =
+                self.compute_resolved_overlay(store, id, ov, &mut anchor_index, &resolve_transform);
             if !ro.anchor.is_null() && !self.overlays.anchored_nodes.contains(&ro.anchor) {
                 self.overlays.anchored_nodes.push(ro.anchor);
             }
@@ -313,6 +318,68 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
+    /// Re-resolves in-tree anchored elements (`Responsive::anchor_target`) against live scene
+    /// scroll offsets and transform-aware anchor visual rects (`position: fixed` anchors).
+    /// O(1) no-op when no in-tree anchors exist.
+    pub fn reconcile_in_tree_anchors_with_transform(
+        &mut self,
+        store: &NodeStore,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) {
+        if !self.layout.has_in_tree_anchors() {
+            return;
+        }
+        let mut fixed_rects = core::mem::take(&mut self.overlays.fixed_anchor_rects);
+        fixed_rects.clear();
+        let mut anchor_index = core::mem::take(&mut self.overlays.anchor_index);
+        let mut rebuilt = false;
+        if let Some(TableStorage {
+            owners, row_count, ..
+        }) = store.table_storage(Responsive::slot())
+        {
+            for &nid in owners.iter().take(row_count) {
+                if nid.is_null()
+                    || !store.is_connected(nid)
+                    || store.is_inline(nid)
+                    || self.layout.top_layer().is_hoisted(nid)
+                {
+                    continue;
+                }
+                if store
+                    .try_row::<NvLayout>(nid)
+                    .is_some_and(|l| l.position() == NvPosition::Fixed)
+                    && let Some(resp) = store.try_row::<Responsive>(nid)
+                    && resp.has_anchor_target()
+                {
+                    if !rebuilt {
+                        anchor_index.rebuild_named(store);
+                        rebuilt = true;
+                    }
+                    if let Some(aid) =
+                        anchor_index.lookup_scoped(store, nid, resp.anchor_target(), true)
+                        && !fixed_rects.iter().any(|&(k, _)| k == aid)
+                        && let Some(vr) =
+                            self.visual_rect_of_with_transform(store, aid, &resolve_transform)
+                    {
+                        fixed_rects.push((aid, vr));
+                    }
+                }
+            }
+        }
+        self.overlays.anchor_index = anchor_index;
+        let scroll = &self.scroll;
+        let interaction = &self.interaction;
+        self.layout.reconcile_in_tree_anchors_with_scene(
+            store,
+            NodeId::ROOT,
+            self.viewport,
+            Some(interaction),
+            &|nid| scroll.get(nid),
+            &fixed_rects,
+        );
+        self.overlays.fixed_anchor_rects = fixed_rects;
+    }
+
     /// Pushes open anchored overlays' [`ResolvedAnchorFallback`] state into the layout engine so
     /// descendant `@container anchored(fallback: ...)` rules update immediately. Returns `true`
     /// when a layout-affecting fallback rule changed and requires one localized re-layout pass.
@@ -324,17 +391,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 scratch.push((ro.node, ro.fallback));
             }
         }
-        let needs_relayout = self.layout.sync_overlay_anchor_fallbacks(store, &scratch);
+        let needs_relayout =
+            self.layout
+                .sync_overlay_anchor_fallbacks(store, &scratch, Some(&self.interaction));
         self.overlays.fallback_scratch = scratch;
         needs_relayout
     }
 
     fn compute_resolved_overlay(
-        &self,
+        &mut self,
         store: &NodeStore,
         id: NodeId,
         ov: nativeview_tables::tables::OverlayRef<'_>,
-        anchor_index: &AnchorIndex,
+        anchor_index: &mut AnchorIndex,
         resolve_transform: &impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) -> ResolvedOverlay {
         let base_rect = self.layout.layout_of(id).unwrap_or_default();
@@ -394,6 +463,30 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if pos_opts.shift || auto_size {
                 effective_base_w = effective_base_w.min(vp_max_w);
                 effective_base_h = effective_base_h.min(vp_max_h);
+            }
+            if size_match != AnchorSizeMatch::None {
+                let kw = size_match.matches_width().then_some(effective_base_w);
+                let kh = size_match.matches_height().then_some(effective_base_h);
+                let w_diff = kw.is_some_and(|w| (w - base_rect.width).abs() > 1e-3);
+                let h_diff = kh.is_some_and(|h| (h - base_rect.height).abs() > 1e-3);
+                if (w_diff || h_diff)
+                    && let Some((rw, rh)) = self.layout.relayout_overlay_with_size(
+                        store,
+                        NodeId::ROOT,
+                        id,
+                        kw,
+                        kh,
+                        self.viewport,
+                        Some(&self.interaction),
+                    )
+                {
+                    effective_base_w = rw;
+                    effective_base_h = rh;
+                    if pos_opts.shift || auto_size {
+                        effective_base_w = effective_base_w.min(vp_max_w);
+                        effective_base_h = effective_base_h.min(vp_max_h);
+                    }
+                }
             }
             let computed = compute_overlay_position(
                 Rect::new(ar.x, ar.y, ar.width, ar.height),
@@ -531,7 +624,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             close_on_escape,
             backdrop_color,
             anchor: anchor.unwrap_or(NodeId::NULL),
-            fallback: ResolvedAnchorFallback::new(AnchorFallbackKind::None, ov.placement().side()),
+            fallback: ResolvedAnchorFallback::new(
+                AnchorFallbackKind::None,
+                Some(ov.placement().side()),
+            ),
         }
     }
 }

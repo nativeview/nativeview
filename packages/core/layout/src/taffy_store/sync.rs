@@ -5,7 +5,7 @@ use nativeview_abi::table::effect;
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
-    Direction as NvDirection, Interaction, Layout as NvLayout, Overlay, Responsive,
+    DebugId, Direction as NvDirection, Interaction, Layout as NvLayout, Overlay, Responsive,
     Transform as TransformTable, Typography,
 };
 use taffy::tree::ClearState;
@@ -56,6 +56,16 @@ impl TaffyStoreLayout {
             self.responsive_changed_this_pass = true;
             // `@media { display: none }` or `show_on` on open overlays/ancestors may flip hoisting.
             self.top_layer.invalidate();
+            if self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty() {
+                self.layout_dirty = true;
+                self.full_layout_needed = true;
+            }
+        }
+        if (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
+            && changes.table(DebugId::slot()).is_some()
+        {
+            self.layout_dirty = true;
+            self.full_layout_needed = true;
         }
         let flag_words = super::responsive::LAYOUT_FLAG_WORD_MASK;
         if let Some(layout_td) = changes.table(NvLayout::slot()) {
@@ -98,6 +108,11 @@ impl TaffyStoreLayout {
             }
             for (&id, &m) in td.nodes.iter().zip(&td.masks) {
                 if !store.is_inline(id) && m & layout_bits != 0 {
+                    if m & disp_bit != 0
+                        && (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
+                    {
+                        self.full_layout_needed = true;
+                    }
                     if m & disp_bit != 0
                         && self.display_change_reshapes_boxes(store, id, interaction)
                     {
@@ -547,45 +562,6 @@ impl TaffyStoreLayout {
     ) -> bool {
         display_env!(self, interaction).is_display_contents(store, id)
             != self.was_contents.get(id.index()).copied().unwrap_or(false)
-    }
-
-    /// Marks every live node dirty (used after full replica load or measurer swap).
-    pub fn invalidate_all(&mut self, store: &NodeStore) {
-        self.hoisted.reset();
-        self.box_children.reset();
-        self.ensure_capacity(store.capacity());
-        for c in &mut self.caches {
-            c.clear();
-        }
-        self.resolved_rtl.fill(false);
-        self.resolved_text.fill(ResolvedTextStyle::default());
-        self.paragraphs.reset();
-        self.was_contents.fill(false);
-        self.was_transformed.fill(false);
-        self.top_layer.invalidate();
-        self.style_flags.fill(NodeStyleFlags::empty());
-        self.responsive_node_count = 0;
-        self.container_node_count = 0;
-        self.size_container_count = 0;
-        self.anchored_node_count = 0;
-        self.has_anchor_fallbacks = false;
-        self.responsive_changed_this_pass = true;
-        self.counts_dirty = true;
-        self.responsive_tree_dirty = true;
-        self.cached_env_hash.fill(0);
-        self.para_last_env_hash.fill(0);
-        self.container_records.reset_all();
-        self.boundary_records.reset_all();
-        self.dirty_boundaries.clear();
-        self.resolved_container_scope.reset_all();
-        self.anchor_fallbacks.reset_all();
-        self.overlay_anchor_fallbacks.clear();
-        self.anchor_index.clear();
-        self.pass_root = None;
-        self.dry.invalidate();
-        self.mark_inherit_full();
-        self.layout_dirty = true;
-        self.full_layout_needed = true;
     }
 
     #[inline]

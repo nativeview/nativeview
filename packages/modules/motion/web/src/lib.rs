@@ -273,11 +273,13 @@ impl CachedTransition {
         CompiledTransitionRule {
             class_name: self.classes[idx].clone(),
             decls: self.decls.clone(),
-            reduced_motion_rule: self.rm.as_ref().map(|(rm_decls, names)| CompiledConditionalRule {
-                tier: ConditionalTier::Media,
-                class_name: names[idx].clone(),
-                condition: REDUCED_MOTION_COND.to_owned(),
-                decls: rm_decls.clone(),
+            reduced_motion_rule: self.rm.as_ref().map(|(rm_decls, names)| {
+                CompiledConditionalRule::with_class_name(
+                    ConditionalTier::Media,
+                    names[idx].clone(),
+                    REDUCED_MOTION_COND.to_owned(),
+                    rm_decls.clone(),
+                )
             }),
         }
     }

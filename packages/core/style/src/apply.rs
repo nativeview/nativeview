@@ -521,41 +521,42 @@ impl TypedStyle {
         {
             tx.edit::<Responsive>(node).container_name(cname.as_ref());
         }
-        if (ov_extra & crate::OVERRIDE_ANCHOR == 0)
-            && let Some(ref a) = self.anchor
-            && ((prev_ov_extra & crate::OVERRIDE_ANCHOR != 0)
-                || !prev.is_some_and(|p| p.anchor.as_deref() == Some(a.as_ref())))
-        {
-            let mut row = tx.edit::<Responsive>(node);
-            if let Some(ref name) = a.anchor_name {
-                row = row.anchor_name(name.as_ref());
-            }
-            if let Some(ref target) = a.anchor_target {
-                row = row.anchor_target(target.as_ref());
-            }
-            if let Some(off) = a.anchor_offset_px {
-                row = row.anchor_offset_px(off);
-            }
-            if let Some(pl) = a.anchor_placement {
-                row = row.anchor_placement(pl);
-            }
-            if let Some(sm) = a.anchor_size_match {
-                row = row.anchor_size_match(sm);
-            }
-            if a.anchor_scope_all.is_some() || a.anchor_flip.is_some() || a.anchor_shift.is_some() {
-                let mut flags = nativeview_tables::tables::AnchorFlags::EMPTY;
-                if a.anchor_scope_all.unwrap_or(false) {
-                    flags |= nativeview_tables::tables::AnchorFlags::SCOPE_ALL;
+        if let Some(ref a) = self.anchor {
+            use nativeview_tables::tables::AnchorFlags;
+            let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
+            let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
+            let unmasked = (allow_decl && (prev_ov_extra & crate::OVERRIDE_ANCHOR_DECL != 0))
+                || (allow_pos && (prev_ov_extra & crate::OVERRIDE_ANCHOR_POS != 0));
+            if (allow_decl || allow_pos)
+                && (unmasked || !prev.is_some_and(|p| p.anchor.as_deref() == Some(a.as_ref())))
+            {
+                let flag_updates = [
+                    (AnchorFlags::SCOPE_ALL, allow_decl.then_some(a.anchor_scope_all).flatten()),
+                    (AnchorFlags::FLIP, allow_pos.then_some(a.anchor_flip).flatten()),
+                    (AnchorFlags::SHIFT, allow_pos.then_some(a.anchor_shift).flatten()),
+                ];
+                let existing = flag_updates.iter().any(|(_, v)| v.is_some()).then(|| {
+                    tx.store()
+                        .try_row::<Responsive>(node)
+                        .map_or(AnchorFlags::EMPTY, |r| r.anchor_flags())
+                });
+                let mut row = tx.edit::<Responsive>(node);
+                if allow_decl && let Some(ref name) = a.anchor_name {
+                    row = row.anchor_name(name.as_ref());
                 }
-                if a.anchor_flip.unwrap_or(false) {
-                    flags |= nativeview_tables::tables::AnchorFlags::FLIP;
+                if allow_pos {
+                    if let Some(ref target) = a.anchor_target { row = row.anchor_target(target.as_ref()); }
+                    if let Some(off) = a.anchor_offset_px { row = row.anchor_offset_px(off); }
+                    if let Some(pl) = a.anchor_placement { row = row.anchor_placement(pl); }
+                    if let Some(sm) = a.anchor_size_match { row = row.anchor_size_match(sm); }
                 }
-                if a.anchor_shift.unwrap_or(false) {
-                    flags |= nativeview_tables::tables::AnchorFlags::SHIFT;
+                if let Some(mut flags) = existing {
+                    for (bit, val) in flag_updates {
+                        if let Some(on) = val { flags.set(bit, on); }
+                    }
+                    let _ = row.anchor_flags(flags);
                 }
-                row = row.anchor_flags(flags);
             }
-            let _ = row;
         }
         if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
             && let Some(ref rules) = self.container_rules

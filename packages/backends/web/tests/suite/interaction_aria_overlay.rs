@@ -563,6 +563,7 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
 
         let tab = tx.create();
         tx.edit::<Responsive>(tab).anchor_name("active-tab");
+        tx.edit::<DebugId>(tab).id("tab-dom-id");
 
         let pill = tx.create();
         tx.edit::<Layout>(pill).position(Position::Absolute);
@@ -570,6 +571,11 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
             .anchor_target("active-tab")
             .anchor_placement(AnchorPlacement::Inset)
             .anchor_size_match(AnchorSizeMatch::Both);
+
+        // In-tree anchor targeting `tab` via its `DebugId::id` -> triggers comma-separated anchor-name!
+        let dbg_pill = tx.create();
+        tx.edit::<Layout>(dbg_pill).position(Position::Absolute);
+        tx.edit::<Responsive>(dbg_pill).anchor_target("tab-dom-id");
 
         let auto_ov = tx.create();
         tx.edit::<Overlay>(auto_ov)
@@ -592,39 +598,58 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
         flip_patch.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38));
         let mut side_patch = RowPatch::new();
         side_patch.set(Visual::OPACITY, 0.5);
+        let mut combo_patch = RowPatch::new();
+        combo_patch.set(Visual::BORDER_RADIUS, 8.0);
         tx.edit::<Responsive>(caret).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(
                 ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
                 flip_patch,
             ),
             ContainerRule::new(ContainerQuery::anchored_side(Side::Top), side_patch),
+            ContainerRule::named(
+                "card",
+                ContainerQuery::min_width(200).and_anchored_fallback(AnchoredFallbackQuery::SideTop),
+                combo_patch.clone(),
+            ),
+            ContainerRule::new(
+                ContainerQuery::min_width(200).and_anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+                combo_patch,
+            ),
         ])));
 
         tx.set_children(flip_ov, &[caret]);
-        tx.set_children(scope_box, &[tab, pill, auto_ov, flip_ov]);
+        tx.set_children(scope_box, &[tab, pill, dbg_pill, auto_ov, flip_ov]);
         tx.set_children(NodeId::ROOT, &[scope_box]);
         tx.commit_into(&mut changes);
         (scope_box, tab, pill, auto_ov, flip_ov, caret)
     };
 
-    // 1. Auto-size overlay keeps min-width:anchor-size(width).
+    // 1. Auto-size overlay keeps min-width:anchor-size(width), and Overlay WITHOUT a `Layout` row
+    //    still emits `container-type:anchored;`.
     let mut css_auto = String::new();
-    write_overlay_anchor_css(&store, auto_ov, &mut css_auto);
+    nativeview_backend_web::css::write_store_node_css(&store, auto_ov, true, &mut css_auto);
     assert!(css_auto.contains("min-width:anchor-size(width);"), "{css_auto}");
+    assert!(
+        css_auto.contains("container-type:anchored;"),
+        "Overlay without Layout row must still emit container-type:anchored;, got: {css_auto}"
+    );
 
-    // 2. Scope box + anchor_name + in-tree anchor-fill CSS.
+    // 2. Scope box + comma-separated `anchor-name` (Responsive + referenced DebugId) + Inset CSS.
     let mut css_scope = String::new();
     write_overlay_anchor_css(&store, scope_box, &mut css_scope);
     assert!(css_scope.contains("anchor-scope:all;"), "{css_scope}");
 
     let mut css_tab = String::new();
     write_overlay_anchor_css(&store, tab, &mut css_tab);
-    assert!(css_tab.contains("anchor-name:--nv-a-active-tab;"), "{css_tab}");
+    assert!(
+        css_tab.contains("anchor-name:--nv-a-active-tab,--nv-a-tab-dom-id;"),
+        "both Responsive::anchor_name and referenced DebugId::id must emit comma-separated anchor-name, got: {css_tab}"
+    );
 
     let mut css_pill = String::new();
     write_overlay_anchor_css(&store, pill, &mut css_pill);
     assert!(css_pill.contains("position-anchor:--nv-a-active-tab;"), "{css_pill}");
-    assert!(css_pill.contains("position-area:center;"), "{css_pill}");
+    assert!(css_pill.contains("top:anchor(top);left:anchor(left);"), "{css_pill}");
     assert!(css_pill.contains("width:anchor-size(width);"), "{css_pill}");
     assert!(css_pill.contains("height:anchor-size(height);"), "{css_pill}");
 
@@ -646,26 +671,37 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
         "Overlay::size_match Width must emit width:anchor-size(width), got: {css_flip_ov}"
     );
 
-    // 4. @container anchored(fallback: flip-block) emits BOTH native CSS and fallback attr rule,
-    // and SideTop emits [data-nv-anchor-side="top"].
+    // 4. @container anchored(fallback: flip-block) emits native CSS + `@supports not` + `@scope`
+    //    (preventing outer fallback leak into nested containers); `Side*` emits `@scope` WITHOUT
+    //    `@supports not` (so it works on Chrome 143+); combined `size + Side*` & `size + FlipBlock`
+    //    preserve `@container [name ](200px <= width)`.
     let rules_id = store.row::<Responsive>(caret).container_rules();
     let rules_view = store.resource::<ContainerRules>(rules_id).unwrap();
     let mut compiled = Vec::new();
     compile_node_container_rules_view(rules_view, Some(&store), false, &mut compiled);
-    assert_eq!(compiled.len(), 2);
+    assert_eq!(compiled.len(), 4);
     let r0 = compiled[0].to_css_rule();
+    assert!(r0.contains("@container anchored(fallback: flip-block)"), "{r0}");
     assert!(
-        r0.contains("@container anchored(fallback: flip-block)"),
-        "expected native anchored query, got: {r0}"
-    );
-    assert!(
-        r0.contains("[data-nv-anchor-fallback=\"flip-block\"] ."),
-        "expected companion JS fallback selector, got: {r0}"
+        r0.contains("@supports not (container-type: anchored){@scope ([data-nv-anchor-fallback=\"flip-block\"]) to ([data-nv-anchor-fallback]){:scope ."),
+        "expected @supports not + @scope guard for tactic fallback, got: {r0}"
     );
     let r1 = compiled[1].to_css_rule();
+    assert!(!r1.contains("@supports not"), "Side* must not be hidden by @supports not: {r1}");
     assert!(
-        r1.contains("[data-nv-anchor-side=\"top\"] ."),
-        "expected side fallback selector, got: {r1}"
+        r1.contains("@scope ([data-nv-anchor-side=\"top\"]) to ([data-nv-anchor-side],[data-nv-anchor-fallback]){:scope ."),
+        "expected @scope-isolated side selector, got: {r1}"
+    );
+    let r2 = compiled[2].to_css_rule();
+    assert!(
+        r2.contains("@container card (200px <= width){@scope ([data-nv-anchor-side=\"top\"]) to ([data-nv-anchor-side],[data-nv-anchor-fallback]){:scope ."),
+        "named combined size + Side* must not be dropped, got: {r2}"
+    );
+    let r3 = compiled[3].to_css_rule();
+    assert!(r3.contains("@container (200px <= width) and anchored(fallback: flip-block)"), "{r3}");
+    assert!(
+        r3.contains("@supports not (container-type: anchored){@container (200px <= width){@scope ([data-nv-anchor-fallback=\"flip-block\"]) to ([data-nv-anchor-fallback])"),
+        "combined size + FlipBlock must emit guarded fallback, got: {r3}"
     );
 }
 

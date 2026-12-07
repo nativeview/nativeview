@@ -4,7 +4,9 @@
 use nativeview_engine::InteractionTracker;
 use nativeview_layout::{InheritedText, MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSlot};
-use nativeview_tables::tables::{Direction, Display, Layout, Overlay, Responsive, Scroll, Typography, Visual};
+use nativeview_tables::tables::{
+    DebugId, Direction, Display, Layout, Overlay, Responsive, Scroll, Typography, Visual,
+};
 
 use crate::ffi::{
     encode_display, NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_apply_layout,
@@ -18,25 +20,6 @@ use crate::overlay_sync::has_yoga_box_children;
 use crate::real::YogaLayoutEngine;
 
 impl YogaLayoutEngine {
-    pub(crate) fn ensure_inherit_capacity(&mut self, cap: usize) {
-        if self.resolved_text.len() < cap {
-            self.resolved_text.resize(cap, ResolvedTextStyle::default());
-            self.resolved_rtl.resize(cap, false);
-        }
-    }
-
-    pub(crate) fn next_sync_epoch(&mut self) -> u32 {
-        self.sync_epoch = self.sync_epoch.wrapping_add(1);
-        if self.sync_epoch == 0 {
-            for entry in self.nodes.values_mut() {
-                entry.synced_epoch = 0;
-                entry.children_synced_epoch = 0;
-            }
-            self.sync_epoch = 1;
-        }
-        self.sync_epoch
-    }
-
     pub(crate) fn ensure_node(&mut self, store: &NodeStore, id: NodeId, epoch: u32) -> bool {
         if store.is_inline(id) {
             return false;
@@ -399,13 +382,23 @@ impl YogaLayoutEngine {
         self.ensure_inherit_capacity(store.capacity());
         if cfg!(debug_assertions)
             && !self.warned_responsive
-            && changes.table(Responsive::slot()).is_some()
+            && let Some(rtd) = changes.table(Responsive::slot())
+            && rtd
+                .nodes
+                .iter()
+                .any(|&nid| store.try_row::<Responsive>(nid).is_some_and(|r| r.has_responsive_rules()))
         {
             self.warned_responsive = true;
             eprintln!(
                 "nativeview-layout-yoga: `@media` / `@container` rules (`Responsive` rows) are ignored by \
                  the Yoga engine; use the default `TaffyStoreLayout` for responsive styles"
             );
+        }
+        if changes.table(Responsive::slot()).is_some()
+            || (self.has_in_tree_anchors && changes.table(DebugId::slot()).is_some())
+        {
+            self.has_in_tree_anchors = self.has_live_in_tree_anchors(store);
+            self.layout_dirty = true;
         }
         // The index recomputes only when overlay rows changed or a `display` / `input_kind` /
         // structural change touched an overlay owner's ancestor chain. Yoga has no `@media` /

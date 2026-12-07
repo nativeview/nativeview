@@ -4,10 +4,11 @@
 //! Anchor Positioning is unsupported or `OverlayFlags::AUTO_SIZE` is active.
 
 use nativeview_abi::table::effect;
+use nativeview_layout::AnchoredFallbackSubtreeRules;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{
-    AnchorFlags, AnchorPlacement, AnchorSizeMatch, DebugId, Layout, Overlay, OverlayFlags,
-    OverlayLayer, OverlayPlacement, Responsive, Side, Transform,
+    AnchorFallbackKind, AnchorFlags, AnchorSizeMatch, DebugId, Display, Layout, Overlay,
+    OverlayFlags, OverlayLayer, OverlayPlacement, Position, Responsive, Side, Transform,
 };
 
 use crate::css::write_px;
@@ -31,6 +32,37 @@ pub const FALLBACK_STYLE_PROPS: [&str; 10] = [
 #[inline]
 pub fn overlay_state_attr(ov: Option<&nativeview_tables::tables::OverlayRef<'_>>) -> Option<&'static str> {
     ov.map(|ov| if ov.options().contains(OverlayFlags::OPEN) { "open" } else { "closed" })
+}
+
+/// Lowercase CSS side keyword (`"top"`, `"bottom"`, `"left"`, `"right"`) for Web attributes.
+#[inline]
+pub const fn side_css_keyword(side: Side) -> &'static str {
+    match side {
+        Side::Top => "top",
+        Side::Bottom => "bottom",
+        Side::Left => "left",
+        Side::Right => "right",
+    }
+}
+
+/// Compact `data-nv-anchor-fallback` DOM attribute token (no spaces).
+#[inline]
+pub const fn fallback_kind_attr_value(kind: AnchorFallbackKind) -> &'static str {
+    match kind {
+        AnchorFallbackKind::None => "none",
+        AnchorFallbackKind::FlipBlock => "flip-block",
+        AnchorFallbackKind::FlipInline => "flip-inline",
+        AnchorFallbackKind::FlipBoth => "flip-both",
+    }
+}
+
+/// Scopes an anchor DOM `id` for the current surface (`[INV:web-multi-surface-isolation]`).
+#[inline]
+pub fn scoped_anchor_dom_id<'a>(
+    id_scope: Option<&str>,
+    anchor_id: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    crate::document_host::scope::scope_dom_id(id_scope, anchor_id)
 }
 
 /// Sanitizes an arbitrary DOM `id` into a valid CSS `<dashed-ident>` (`--nv-a-<ident>`).
@@ -67,13 +99,21 @@ pub const fn css_position_area(placement: OverlayPlacement) -> &'static str {
     }
 }
 
-/// Maps [`AnchorPlacement`] to its CSS `position-area` keyword (`"center"` for `Inset`).
+/// Emits anchor-facing offset margin (`margin-top`/`bottom`/`left`/`right`) for `side` when `off`
+/// is finite and non-zero (single shared table for both `Overlay` and in-tree `Responsive`).
 #[inline]
-pub const fn css_anchor_position_area(placement: AnchorPlacement) -> &'static str {
-    match placement.to_overlay_placement() {
-        Some(p) => css_position_area(p),
-        None => "center",
+fn write_anchor_offset_margin(side: Side, off: f32, out: &mut String) {
+    if !off.is_finite() || off == 0.0 {
+        return;
     }
+    out.push_str(match side {
+        Side::Top => "margin-bottom:",
+        Side::Bottom => "margin-top:",
+        Side::Left => "margin-right:",
+        Side::Right => "margin-left:",
+    });
+    write_px(off, out);
+    out.push(';');
 }
 
 /// Emits `width:anchor-size(width);` / `height:anchor-size(height);` for `size_match`.
@@ -88,40 +128,39 @@ pub fn write_anchor_size_match_css(size_match: AnchorSizeMatch, out: &mut String
 }
 
 /// Returns `true` when `id` acts as a CSS `container-type: anchored` container (an open anchored
-/// `Overlay` or an in-tree anchored node with `AnchorFlags::FLIP`).
+/// `Overlay` or an eligible in-tree positioned anchored node).
 #[inline]
 pub fn is_anchored_query_container(store: &NodeStore, id: NodeId) -> bool {
     if let Some(ov) = store.try_row::<Overlay>(id) {
         let opts = ov.options();
         return opts.contains(OverlayFlags::OPEN) && !ov.anchor_id().is_empty();
     }
-    store
+    if store
         .try_row::<Responsive>(id)
-        .is_some_and(|r| r.has_anchor_target() && r.anchor_flags().contains(AnchorFlags::FLIP))
+        .is_some_and(|r| r.has_anchor_target())
+    {
+        let layout = store.try_row::<Layout>(id);
+        let pos = layout.as_ref().map_or(Position::Static, |l| l.position());
+        let disp = layout.as_ref().map_or(Display::Flex, |l| l.display());
+        return matches!(pos, Position::Absolute | Position::Fixed)
+            && !matches!(disp, Display::None | Display::Contents);
+    }
+    false
 }
 
-/// Returns `true` when `dom_id` is referenced by at least one live [`Overlay::anchor_id`] in
-/// `store` (O(1) zero-work fast path when no `Overlay` rows exist).
+/// Returns `true` when `dom_id` is referenced by at least one live [`Overlay::anchor_id`] or
+/// [`Responsive::anchor_target`] in `store`.
 pub fn is_referenced_overlay_anchor(store: &NodeStore, dom_id: &str) -> bool {
     if dom_id.is_empty() {
         return false;
     }
-    let Some(TableStorage {
-        owners, row_count, ..
-    }) = store.table_storage(Overlay::slot())
-    else {
-        return false;
+    let matches_in = |slot, pred: fn(&NodeStore, NodeId, &str) -> bool| {
+        store.table_storage(slot).is_some_and(|TableStorage { owners, row_count, .. }| {
+            owners.iter().take(row_count).any(|&id| !id.is_null() && store.is_live(id) && pred(store, id, dom_id))
+        })
     };
-    if row_count == 0 {
-        return false;
-    }
-    owners.iter().take(row_count).any(|&oid| {
-        !oid.is_null()
-            && store.is_live(oid)
-            && store
-                .try_row::<Overlay>(oid)
-                .is_some_and(|ov| ov.anchor_id() == dom_id)
-    })
+    matches_in(Overlay::slot(), |s, id, target| s.try_row::<Overlay>(id).is_some_and(|ov| ov.anchor_id() == target))
+        || matches_in(Responsive::slot(), |s, id, target| s.try_row::<Responsive>(id).is_some_and(|r| r.anchor_target() == target))
 }
 
 /// Emits CSS Anchor Positioning declarations (`anchor-name` on referenced anchors; `position:fixed`,
@@ -140,26 +179,26 @@ pub fn write_overlay_anchor_css_scoped(
     out: &mut String,
 ) {
     let resp = store.try_row::<Responsive>(id);
-    let mut emitted_anchor_name = false;
-    if let Some(ref r) = resp {
-        let aname = r.anchor_name();
+    let aname = resp.as_ref().map_or("", |r| r.anchor_name());
+    let dom_anchor = store
+        .try_row::<DebugId>(id)
+        .map(|d| d.id())
+        .filter(|dom_id| !dom_id.is_empty() && *dom_id != aname && is_referenced_overlay_anchor(store, dom_id));
+    if !aname.is_empty() || dom_anchor.is_some() {
+        out.push_str("anchor-name:");
         if !aname.is_empty() {
-            out.push_str("anchor-name:");
             write_anchor_ident_scoped(id_scope, aname, out);
-            out.push(';');
-            emitted_anchor_name = true;
+            if dom_anchor.is_some() {
+                out.push(',');
+            }
         }
-        if r.is_anchor_scope_all() {
-            out.push_str("anchor-scope:all;");
-        }
-    }
-    if !emitted_anchor_name && let Some(dbg) = store.try_row::<DebugId>(id) {
-        let dom_id = dbg.id();
-        if is_referenced_overlay_anchor(store, dom_id) {
-            out.push_str("anchor-name:");
+        if let Some(dom_id) = dom_anchor {
             write_anchor_ident_scoped(id_scope, dom_id, out);
-            out.push(';');
         }
+        out.push(';');
+    }
+    if resp.as_ref().is_some_and(|r| r.is_anchor_scope_all()) {
+        out.push_str("anchor-scope:all;");
     }
     let Some(ov) = store.try_row::<Overlay>(id) else {
         if let Some(ref r) = resp
@@ -167,23 +206,20 @@ pub fn write_overlay_anchor_css_scoped(
         {
             out.push_str("position-anchor:");
             write_anchor_ident_scoped(id_scope, r.anchor_target(), out);
-            out.push_str(";position-area:");
-            out.push_str(css_anchor_position_area(r.anchor_placement()));
             out.push(';');
-            write_anchor_size_match_css(r.anchor_size_match(), out);
-            if let Some(ov_pl) = r.anchor_placement().to_overlay_placement() {
-                let off = r.anchor_offset_px();
-                if off.is_finite() && off != 0.0 {
-                    out.push_str(match ov_pl.side() {
-                        Side::Top => "margin-bottom:",
-                        Side::Bottom => "margin-top:",
-                        Side::Left => "margin-right:",
-                        Side::Right => "margin-left:",
-                    });
-                    write_px(off, out);
+            match r.anchor_placement().adjacent() {
+                None => {
+                    // Align top-left identically to Native & Web JS even when `size_match != Both`.
+                    out.push_str("top:anchor(top);left:anchor(left);");
+                }
+                Some(ov_pl) => {
+                    out.push_str("position-area:");
+                    out.push_str(css_position_area(ov_pl));
                     out.push(';');
+                    write_anchor_offset_margin(ov_pl.side(), r.anchor_offset_px(), out);
                 }
             }
+            write_anchor_size_match_css(r.anchor_size_match(), out);
             if r.anchor_flags().contains(AnchorFlags::FLIP) {
                 out.push_str("position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;");
             }
@@ -204,18 +240,7 @@ pub fn write_overlay_anchor_css_scoped(
         out.push_str(css_position_area(ov.placement()));
         out.push(';');
         write_anchor_size_match_css(ov.size_match(), out);
-        let off = ov.offset_px();
-        if off.is_finite() && off != 0.0 {
-            let prop = match ov.placement().side() {
-                Side::Top => "margin-bottom:",
-                Side::Bottom => "margin-top:",
-                Side::Left => "margin-right:",
-                Side::Right => "margin-left:",
-            };
-            out.push_str(prop);
-            write_px(off, out);
-            out.push(';');
-        }
+        write_anchor_offset_margin(ov.placement().side(), ov.offset_px(), out);
         if opts.contains(OverlayFlags::FLIP) {
             out.push_str("position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;");
         }
@@ -313,6 +338,21 @@ pub const fn needs_js_anchor_fallback(
         && (!supports_css_anchor || opts.contains(OverlayFlags::AUTO_SIZE))
 }
 
+/// Pure decision for whether descendant `@container anchored(fallback: ...)` / `Side*` rules
+/// require the JS fallback manager to publish `data-nv-anchor-fallback` / `data-nv-anchor-side`:
+/// - `Side*` queries always need JS attributes (no native CSS `anchored()` side keyword yet,
+///   including Chrome 143+).
+/// - Tactic queries (`FlipBlock`, `FlipInline`, `FlipBoth`, `None`, `Any`) need JS attributes ONLY
+///   when the browser lacks native `container-type: anchored`.
+/// - When no descendant queries fallback at all, CSS Anchor Positioning browsers stay 100% CSS.
+#[inline]
+pub const fn needs_js_anchored_fallback_state(
+    supports_css_anchored_queries: bool,
+    fb_rules: AnchoredFallbackSubtreeRules,
+) -> bool {
+    fb_rules.has_side_rules || (fb_rules.has_tactic_rules && !supports_css_anchored_queries)
+}
+
 /// Pure gate deciding whether a committed frame can affect anchored overlay fallback geometry.
 ///
 /// Prevents unrelated 120 Hz `COMPOSITE`-only animations (`opacity`, `z_index`, or transforms on
@@ -390,6 +430,27 @@ mod tests {
             OverlayFlags::OPEN | OverlayFlags::AUTO_SIZE
         ));
         assert!(!needs_js_anchor_fallback(true, true, OverlayFlags::OPEN));
+
+        // Chrome 143+ (supports_css_anchored_queries = true): tactic-only stays pure CSS, Side* activates JS.
+        use nativeview_layout::AnchoredFallbackSubtreeRules;
+        let none = AnchoredFallbackSubtreeRules::default();
+        let tactic_only = AnchoredFallbackSubtreeRules {
+            has_tactic_rules: true,
+            has_side_rules: false,
+            has_layout_rules: false,
+        };
+        let side_only = AnchoredFallbackSubtreeRules {
+            has_tactic_rules: false,
+            has_side_rules: true,
+            has_layout_rules: false,
+        };
+        assert!(!super::needs_js_anchored_fallback_state(true, none));
+        assert!(!super::needs_js_anchored_fallback_state(true, tactic_only));
+        assert!(super::needs_js_anchored_fallback_state(true, side_only));
+        // Chrome 125-142 / Safari 26 (supports_css_anchored_queries = false): no rules stays pure CSS!
+        assert!(!super::needs_js_anchored_fallback_state(false, none));
+        assert!(super::needs_js_anchored_fallback_state(false, tactic_only));
+        assert!(super::needs_js_anchored_fallback_state(false, side_only));
     }
 
     #[test]

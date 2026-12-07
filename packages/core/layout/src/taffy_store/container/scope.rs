@@ -127,8 +127,21 @@ pub(crate) struct PaddingBorder {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct ContainerScope {
     pub(crate) env: ContainerEnv,
+    /// Full cache-key chain hash (enclosing size containers + active anchored fallback).
     pub(crate) chain: u64,
+    /// Size-container-only chain hash (independent of `env.anchored_fallback`), so updating or
+    /// clearing `anchored_fallback` is idempotent and never double-mixes `chain`.
+    pub(crate) size_chain: u64,
     pub(crate) nearest: NodeId,
+}
+
+#[inline]
+fn apply_anchored_fallback_hash(size_chain: u64, env: ContainerEnv) -> u64 {
+    if env.anchored_fallback.is_some() {
+        container_env_hash(size_chain, env)
+    } else {
+        size_chain
+    }
 }
 
 impl ContainerScope {
@@ -154,7 +167,12 @@ impl ContainerScope {
             0.0
         };
         let env = self.env.nested(ct, cw, ch);
-        let mut chain = container_env_hash(self.chain, env);
+        let size_only_env = ContainerEnv {
+            inline_pt: env.inline_pt,
+            size_pt: env.size_pt,
+            anchored_fallback: None,
+        };
+        let mut size_chain = container_env_hash(self.size_chain, size_only_env);
         if name_key.0 != 0 {
             let cw_bits = u64::from(if cw == 0.0 { 0.0f32.to_bits() } else { cw.to_bits() });
             let ch_bits = if ct == ContainerType::Size {
@@ -162,26 +180,27 @@ impl ContainerScope {
             } else {
                 0
             };
-            chain = mix64(mix64(chain, name_key.0), cw_bits | (ch_bits << 32));
+            size_chain = mix64(mix64(size_chain, name_key.0), cw_bits | (ch_bits << 32));
         }
+        let chain = apply_anchored_fallback_hash(size_chain, env);
         Self {
             env,
             chain,
+            size_chain,
             nearest: owner,
         }
     }
 
-    /// Returns `self` updated with a nearest ancestor anchored element's [`ResolvedAnchorFallback`]
-    /// for `@container anchored(fallback: ...)` evaluation and cache keying.
+    /// Returns `self` with its nearest ancestor [`ResolvedAnchorFallback`] replaced by `fb`
+    /// (`None` clears it). Idempotent: never double-mixes `chain` when re-applied or overwritten.
     #[inline]
-    pub(crate) fn with_anchored_fallback(self, fb: ResolvedAnchorFallback) -> Self {
-        let env = self.env.with_anchored_fallback(fb);
-        let chain = container_env_hash(self.chain, env);
-        Self {
-            env,
-            chain,
-            nearest: self.nearest,
+    pub(crate) fn with_anchored_fallback(mut self, fb: Option<ResolvedAnchorFallback>) -> Self {
+        if self.env.anchored_fallback == fb {
+            return self;
         }
+        self.env.anchored_fallback = fb;
+        self.chain = apply_anchored_fallback_hash(self.size_chain, self.env);
+        self
     }
 }
 
@@ -259,11 +278,13 @@ impl ActiveContainer {
         inner: ContainerScope {
             env: ContainerEnv::NONE,
             chain: 0,
+            size_chain: 0,
             nearest: NodeId::NULL,
         },
         enclosing: ContainerScope {
             env: ContainerEnv::NONE,
             chain: 0,
+            size_chain: 0,
             nearest: NodeId::NULL,
         },
     };
@@ -298,22 +319,33 @@ impl ActiveContainer {
     }
 }
 
+/// Walks strict flat-tree ancestors of `id` to return the nearest slot entry in `slots`.
+#[inline]
+fn nearest_ancestor_slot<T: Copy + Default>(
+    store: &NodeStore,
+    slots: &GenSlots<T>,
+    id: NodeId,
+) -> Option<T> {
+    let mut cur = store.parent(id).filter(|&p| p != id);
+    for _ in 0..MAX_TREE_DEPTH {
+        let anc = cur?;
+        if let Some(val) = slots.get(anc) {
+            return Some(val);
+        }
+        cur = store.parent(anc).filter(|&p| p != anc);
+    }
+    None
+}
+
 /// The scope `id` resolves `@container` rules against: its nearest flat-tree ancestor container's
 /// recorded inner scope (CSS queries follow the flat tree, never the containing block).
+#[inline]
 pub(crate) fn nearest_container_record(
     store: &NodeStore,
     records: &GenSlots<ContainerRecord>,
     id: NodeId,
 ) -> Option<ContainerRecord> {
-    let mut cur = store.parent(id).filter(|&p| p != id);
-    for _ in 0..MAX_TREE_DEPTH {
-        let anc = cur?;
-        if let Some(rec) = records.get(anc) {
-            return Some(rec);
-        }
-        cur = store.parent(anc).filter(|&p| p != anc);
-    }
-    None
+    nearest_ancestor_slot(store, records, id)
 }
 
 #[inline]
@@ -325,6 +357,16 @@ pub(crate) fn scope_of(
     nearest_container_record(store, records, id).map_or(ContainerScope::default(), |r| r.inner)
 }
 
+/// Returns the nearest strict flat-tree ancestor's [`ResolvedAnchorFallback`], or `None`.
+#[inline]
+pub(crate) fn enclosing_anchor_fallback(
+    store: &NodeStore,
+    fallbacks: &GenSlots<ResolvedAnchorFallback>,
+    id: NodeId,
+) -> Option<ResolvedAnchorFallback> {
+    nearest_ancestor_slot(store, fallbacks, id)
+}
+
 /// Like [`scope_of`], also incorporating the nearest flat-tree ancestor's [`ResolvedAnchorFallback`]
 /// so out-of-flow descendants (such as `position: absolute` tooltip carets) inherit their enclosing
 /// anchored element's resolved fallback even when it has `ContainerType::Normal`.
@@ -334,22 +376,16 @@ pub(crate) fn scope_with_anchors(
     fallbacks: Option<&GenSlots<ResolvedAnchorFallback>>,
     id: NodeId,
 ) -> ContainerScope {
-    let mut scope = scope_of(store, records, id);
+    let scope = scope_of(store, records, id);
     let Some(fallbacks) = fallbacks else {
         return scope;
     };
-    let mut cur = store.parent(id).filter(|&p| p != id);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(anc) = cur else {
-            break;
-        };
-        if let Some(fb) = fallbacks.get(anc) {
-            scope = scope.with_anchored_fallback(fb);
-            break;
-        }
-        cur = store.parent(anc).filter(|&p| p != anc);
+    let fb = enclosing_anchor_fallback(store, fallbacks, id);
+    if scope.env.anchored_fallback != fb {
+        scope.with_anchored_fallback(fb)
+    } else {
+        scope
     }
-    scope
 }
 
 /// Committed scope a node resolved its `@container` rules against (`default` when stale/unset).

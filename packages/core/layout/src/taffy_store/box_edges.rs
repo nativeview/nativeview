@@ -38,6 +38,48 @@ impl TaffyStoreLayout {
         self.full_layout_needed = true;
     }
 
+    /// Marks every live node dirty (used after full replica load or measurer swap).
+    pub fn invalidate_all(&mut self, store: &NodeStore) {
+        self.hoisted.reset();
+        self.box_children.reset();
+        self.ensure_capacity(store.capacity());
+        for c in &mut self.caches {
+            c.clear();
+        }
+        self.resolved_rtl.fill(false);
+        self.resolved_text.fill(ResolvedTextStyle::default());
+        self.paragraphs.reset();
+        self.was_contents.fill(false);
+        self.was_transformed.fill(false);
+        self.top_layer.invalidate();
+        self.style_flags
+            .fill(super::responsive::sync::NodeStyleFlags::empty());
+        self.responsive_node_count = 0;
+        self.container_node_count = 0;
+        self.size_container_count = 0;
+        self.anchored_node_count = 0;
+        self.has_anchor_fallbacks = false;
+        self.responsive_changed_this_pass = true;
+        self.counts_dirty = true;
+        self.responsive_tree_dirty = true;
+        self.cached_env_hash.fill(0);
+        self.para_last_env_hash.fill(0);
+        self.container_records.reset_all();
+        self.boundary_records.reset_all();
+        self.dirty_boundaries.clear();
+        self.resolved_container_scope.reset_all();
+        self.anchor_fallbacks.reset_all();
+        self.overlay_anchor_fallbacks.clear();
+        self.active_in_tree_anchors.clear();
+        self.prev_active_in_tree_anchors.clear();
+        self.anchor_index.clear();
+        self.pass_root = None;
+        self.dry.invalidate();
+        self.mark_inherit_full();
+        self.layout_dirty = true;
+        self.full_layout_needed = true;
+    }
+
     /// Returns the currently installed [`TextMeasurer`].
     pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
         &self.measurer
@@ -237,6 +279,8 @@ impl TaffyStoreLayout {
         self.resolved_container_scope.release();
         self.anchor_fallbacks.release();
         self.overlay_anchor_fallbacks.clear();
+        self.active_in_tree_anchors.clear();
+        self.prev_active_in_tree_anchors.clear();
         self.anchor_index.clear();
         self.para_last_env_hash.clear();
         self.measure_paragraphs.reset();
@@ -458,7 +502,53 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         &mut self,
         store: &NodeStore,
         overlays: &[(NodeId, nativeview_tables::tables::ResolvedAnchorFallback)],
+        interaction: Option<&InteractionTracker>,
     ) -> bool {
-        TaffyStoreLayout::sync_overlay_anchor_fallbacks(self, store, overlays)
+        TaffyStoreLayout::sync_overlay_anchor_fallbacks(self, store, overlays, interaction)
+    }
+
+    fn relayout_overlay_with_size(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        id: NodeId,
+        known_w: Option<f32>,
+        known_h: Option<f32>,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+    ) -> Option<(f32, f32)> {
+        TaffyStoreLayout::relayout_overlay_with_size(
+            self,
+            store,
+            root,
+            id,
+            known_w,
+            known_h,
+            viewport,
+            interaction,
+        )
+    }
+
+    fn has_in_tree_anchors(&self) -> bool {
+        self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty()
+    }
+
+    fn reconcile_in_tree_anchors_with_scene(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+        scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
+        fixed_visual_rects: &[(NodeId, LayoutRect)],
+    ) {
+        self.resolve_in_tree_anchors_with_scene(
+            store,
+            root,
+            viewport,
+            interaction,
+            scroll_offset,
+            fixed_visual_rects,
+        );
     }
 }

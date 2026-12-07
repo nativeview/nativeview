@@ -4,7 +4,8 @@
 //! overlays again after a focus-driven re-layout) runs in exactly one order everywhere.
 
 use nativeview_engine::FocusRecoveryResult;
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{DebugId, Responsive, Transform as TransformTable};
 use nativeview_tables::transform::Transform2D;
 
 use crate::StoreLayoutEngine;
@@ -69,8 +70,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let _ = self.reconcile_scroll_offsets_if_needed(store, changes, ran);
         let hooks_dirty = hooks.after_layout(self, store, changes);
         // Offsets moved by layout clamping above or by wheel / physics input since the last
-        // reconcile: anchored overlays follow them here, once.
+        // reconcile: anchored overlays and in-tree anchors follow them here, once.
         let scrolled = self.scroll.take_moved();
+        if self.layout.has_in_tree_anchors()
+            && (ran
+                || scrolled
+                || hooks_dirty
+                || changes.table(TransformTable::slot()).is_some()
+                || changes.table(Responsive::slot()).is_some()
+                || changes.table(DebugId::slot()).is_some())
+        {
+            self.reconcile_in_tree_anchors_with_transform(store, |id, b| {
+                hooks.resolve_transform(id, b)
+            });
+        }
         self.reconcile_overlays_if_needed(
             store,
             changes,

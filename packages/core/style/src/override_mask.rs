@@ -60,8 +60,14 @@ pub const OVERRIDE_CONTAINER_RULES: u32 = 1 << 24;
 pub const OVERRIDE_TOUCH_ACTION: u32 = 1 << 25;
 /// Standalone modifier override bit for `Typography::letter_spacing`.
 pub const OVERRIDE_LETTER_SPACING: u32 = 1 << 26;
-/// Standalone modifier override bit for `Responsive::anchor_*` element-anchoring fields.
-pub const OVERRIDE_ANCHOR: u32 = 1 << 27;
+/// Standalone modifier override bit for `Responsive::anchor_name` / `AnchorFlags::SCOPE_ALL`
+/// (anchor declaration and subtree anchor scoping).
+pub const OVERRIDE_ANCHOR_DECL: u32 = 1 << 27;
+/// Standalone modifier override bit for `Responsive::anchor_target` / `anchor_placement` /
+/// `anchor_size_match` / `anchor_offset_px` / `AnchorFlags::{FLIP, SHIFT}` (anchor positioning).
+pub const OVERRIDE_ANCHOR_POS: u32 = 1 << 28;
+/// Combined override bits for all `Responsive::anchor_*` element-anchoring fields.
+pub const OVERRIDE_ANCHOR: u32 = OVERRIDE_ANCHOR_DECL | OVERRIDE_ANCHOR_POS;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u32 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;

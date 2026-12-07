@@ -227,7 +227,7 @@ impl<'s> LayoutView<'s> {
                 if tree.has_anchor_fallbacks
                     && let Some(fb) = tree.anchor_fallbacks.and_then(|f| f.get(id))
                 {
-                    inner = inner.with_anchored_fallback(fb);
+                    inner = inner.with_anchored_fallback(Some(fb));
                 }
                 inputs.known_dimensions.width = Some(contained.size.width);
                 inputs.known_dimensions_are_definite.width = true;
@@ -268,7 +268,7 @@ impl<'s> LayoutView<'s> {
                     && has_children
                     && let Some(fb) = tree.anchor_fallbacks.and_then(|f| f.get(id))
                 {
-                    let inner = tree.scope_for(id).with_anchored_fallback(fb);
+                    let inner = tree.scope_for(id).with_anchored_fallback(Some(fb));
                     let entered = tree.active_container.entering(id, inner);
                     saved_active = Some(std::mem::replace(&mut tree.active_container, entered));
                 }

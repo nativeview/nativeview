@@ -288,7 +288,7 @@ impl TaffyStoreLayout {
                 && !is_contents
                 && let Some(fb) = self.anchor_fallbacks.get(id)
             {
-                child_scope = child_scope.with_anchored_fallback(fb);
+                child_scope = child_scope.with_anchored_fallback(Some(fb));
             }
 
             if !hidden {

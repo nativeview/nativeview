@@ -144,37 +144,72 @@ impl TypedStyle {
         {
             tx.edit::<Responsive>(node).container_name("");
         }
-        if (ov_extra & crate::OVERRIDE_ANCHOR == 0)
-            && let Some(ref a) = self.anchor
+        if let Some(ref a) = self.anchor
             && tx.store().has::<Responsive>(node)
         {
-            let next_a = next.and_then(|n| n.anchor.as_deref());
-            let mut row = tx.edit::<Responsive>(node);
-            if a.anchor_name.is_some() && next_a.is_none_or(|n| n.anchor_name.is_none()) {
-                row = row.anchor_name("");
+            let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
+            let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
+            if allow_decl || allow_pos {
+                let next_a = next.and_then(|n| n.anchor.as_deref());
+                let drop_scope = allow_decl
+                    && a.anchor_scope_all.is_some()
+                    && next_a.is_none_or(|n| n.anchor_scope_all.is_none());
+                let drop_flip = allow_pos
+                    && a.anchor_flip.is_some()
+                    && next_a.is_none_or(|n| n.anchor_flip.is_none());
+                let drop_shift = allow_pos
+                    && a.anchor_shift.is_some()
+                    && next_a.is_none_or(|n| n.anchor_shift.is_none());
+                let cur_flags = (drop_scope || drop_flip || drop_shift).then(|| {
+                    tx.store()
+                        .try_row::<Responsive>(node)
+                        .map_or(nativeview_tables::tables::AnchorFlags::EMPTY, |r| {
+                            r.anchor_flags()
+                        })
+                });
+                let mut row = tx.edit::<Responsive>(node);
+                if allow_decl
+                    && a.anchor_name.is_some()
+                    && next_a.is_none_or(|n| n.anchor_name.is_none())
+                {
+                    row = row.anchor_name("");
+                }
+                if allow_pos {
+                    if a.anchor_target.is_some()
+                        && next_a.is_none_or(|n| n.anchor_target.is_none())
+                    {
+                        row = row.anchor_target("");
+                    }
+                    if a.anchor_offset_px.is_some()
+                        && next_a.is_none_or(|n| n.anchor_offset_px.is_none())
+                    {
+                        row = row.anchor_offset_px(0.0);
+                    }
+                    if a.anchor_placement.is_some()
+                        && next_a.is_none_or(|n| n.anchor_placement.is_none())
+                    {
+                        row = row.anchor_placement(nativeview_tables::tables::AnchorPlacement::Inset);
+                    }
+                    if a.anchor_size_match.is_some()
+                        && next_a.is_none_or(|n| n.anchor_size_match.is_none())
+                    {
+                        row = row.anchor_size_match(nativeview_tables::tables::AnchorSizeMatch::None);
+                    }
+                }
+                if let Some(mut flags) = cur_flags {
+                    if drop_scope {
+                        flags.set(nativeview_tables::tables::AnchorFlags::SCOPE_ALL, false);
+                    }
+                    if drop_flip {
+                        flags.set(nativeview_tables::tables::AnchorFlags::FLIP, false);
+                    }
+                    if drop_shift {
+                        flags.set(nativeview_tables::tables::AnchorFlags::SHIFT, false);
+                    }
+                    row = row.anchor_flags(flags);
+                }
+                let _ = row;
             }
-            if a.anchor_target.is_some() && next_a.is_none_or(|n| n.anchor_target.is_none()) {
-                row = row.anchor_target("");
-            }
-            if a.anchor_offset_px.is_some() && next_a.is_none_or(|n| n.anchor_offset_px.is_none()) {
-                row = row.anchor_offset_px(0.0);
-            }
-            if a.anchor_placement.is_some() && next_a.is_none_or(|n| n.anchor_placement.is_none()) {
-                row = row.anchor_placement(nativeview_tables::tables::AnchorPlacement::Inset);
-            }
-            if a.anchor_size_match.is_some() && next_a.is_none_or(|n| n.anchor_size_match.is_none()) {
-                row = row.anchor_size_match(nativeview_tables::tables::AnchorSizeMatch::None);
-            }
-            if (a.anchor_scope_all.is_some() || a.anchor_flip.is_some() || a.anchor_shift.is_some())
-                && next_a.is_none_or(|n| {
-                    n.anchor_scope_all.is_none()
-                        && n.anchor_flip.is_none()
-                        && n.anchor_shift.is_none()
-                })
-            {
-                row = row.anchor_flags(nativeview_tables::tables::AnchorFlags::EMPTY);
-            }
-            let _ = row;
         }
         if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
             && !self.container_rules().is_empty()

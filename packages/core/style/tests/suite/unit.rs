@@ -994,17 +994,59 @@ fn typed_style_element_anchoring_scope_fill_and_fallback_roundtrip() {
     assert_eq!(ma.anchor_size_match, Some(AnchorSizeMatch::Width));
     assert_eq!(ma.anchor_offset_px, Some(12.0));
 
-    // OVERRIDE_ANCHOR protects standalone anchor_name from being clobbered.
+    // OVERRIDE_ANCHOR_DECL protects anchor_name/SCOPE_ALL while allowing TypedStyle positioning
+    // props AND preserving the existing SCOPE_ALL flag bit.
+    let mut ov_decl = StyleOverrideMask::new();
+    ov_decl.mark_extra(nativeview_style::OVERRIDE_ANCHOR_DECL);
+    {
+        let mut tx = store.tx();
+        TypedStyle::new()
+            .anchor_name("clobbered")
+            .anchor_scope(false)
+            .anchor_target("retargeted")
+            .anchor_flip(false)
+            .apply_to_tx_with_prev(Some(&s1), &mut tx, node, Some(&ov_decl));
+        tx.commit_into(&mut changes);
+    }
+    let after_decl = store.row::<Responsive>(node);
+    assert_eq!(after_decl.anchor_name(), "active-tab");
+    assert_eq!(after_decl.anchor_target(), "retargeted");
+    assert_eq!(
+        after_decl.anchor_flags(),
+        AnchorFlags::SCOPE_ALL | AnchorFlags::SHIFT,
+        "unspecified SHIFT and masked SCOPE_ALL bits must be preserved"
+    );
+
+    // OVERRIDE_ANCHOR_POS protects positioning props while allowing anchor_name updates.
+    let mut ov_pos = StyleOverrideMask::new();
+    ov_pos.mark_extra(nativeview_style::OVERRIDE_ANCHOR_POS);
+    {
+        let mut tx = store.tx();
+        TypedStyle::new()
+            .anchor_name("renamed")
+            .anchor_target("ignored")
+            .anchor_shift(false)
+            .apply_to_tx_with_prev(Some(&s1), &mut tx, node, Some(&ov_pos));
+        tx.commit_into(&mut changes);
+    }
+    let after_pos = store.row::<Responsive>(node);
+    assert_eq!(after_pos.anchor_name(), "renamed");
+    assert_eq!(after_pos.anchor_target(), "retargeted");
+    assert!(after_pos.anchor_flags().contains(AnchorFlags::SHIFT));
+
+    // OVERRIDE_ANCHOR protects both declaration and positioning props.
     let mut ov = StyleOverrideMask::new();
     ov.mark_extra(OVERRIDE_ANCHOR);
     {
         let mut tx = store.tx();
         TypedStyle::new()
             .anchor_name("clobbered")
+            .anchor_target("clobbered-target")
             .apply_to_tx_with_prev(Some(&s1), &mut tx, node, Some(&ov));
         tx.commit_into(&mut changes);
     }
-    assert_eq!(store.row::<Responsive>(node).anchor_name(), "active-tab");
+    assert_eq!(store.row::<Responsive>(node).anchor_name(), "renamed");
+    assert_eq!(store.row::<Responsive>(node).anchor_target(), "retargeted");
 
     // Clear diff resets anchor fields when unmasked.
     {

@@ -247,41 +247,41 @@ fn anchored_fallback_query_classification_matching_and_wire_roundtrip() {
 
     // Placement -> AnchorFallbackKind classification across vertical, horizontal, corner, and cross-axis flips.
     assert_eq!(
-        AnchorFallbackKind::from_placements(OverlayPlacement::Top, OverlayPlacement::Top),
+        AnchorFallbackKind::classify(OverlayPlacement::Top, OverlayPlacement::Top),
         AnchorFallbackKind::None
     );
     assert_eq!(
-        AnchorFallbackKind::from_placements(OverlayPlacement::Top, OverlayPlacement::Bottom),
+        AnchorFallbackKind::classify(OverlayPlacement::Top, OverlayPlacement::Bottom),
         AnchorFallbackKind::FlipBlock
     );
     assert_eq!(
-        AnchorFallbackKind::from_placements(OverlayPlacement::TopStart, OverlayPlacement::TopEnd),
+        AnchorFallbackKind::classify(OverlayPlacement::TopStart, OverlayPlacement::TopEnd),
         AnchorFallbackKind::FlipInline
     );
     assert_eq!(
-        AnchorFallbackKind::from_placements(
+        AnchorFallbackKind::classify(
             OverlayPlacement::TopStart,
             OverlayPlacement::BottomEnd
         ),
         AnchorFallbackKind::FlipBoth
     );
     assert_eq!(
-        AnchorFallbackKind::from_placements(OverlayPlacement::Left, OverlayPlacement::Right),
+        AnchorFallbackKind::classify(OverlayPlacement::Left, OverlayPlacement::Right),
         AnchorFallbackKind::FlipInline
     );
     assert_eq!(
-        AnchorFallbackKind::from_placements(OverlayPlacement::LeftStart, OverlayPlacement::LeftEnd),
+        AnchorFallbackKind::classify(OverlayPlacement::LeftStart, OverlayPlacement::LeftEnd),
         AnchorFallbackKind::FlipBlock
     );
     assert_eq!(
-        AnchorFallbackKind::from_placements(
+        AnchorFallbackKind::classify(
             OverlayPlacement::LeftStart,
             OverlayPlacement::RightEnd
         ),
         AnchorFallbackKind::FlipBoth
     );
     assert_eq!(
-        AnchorFallbackKind::from_placements(OverlayPlacement::Top, OverlayPlacement::Right),
+        AnchorFallbackKind::classify(OverlayPlacement::Top, OverlayPlacement::Right),
         AnchorFallbackKind::FlipBoth
     );
 
@@ -290,7 +290,17 @@ fn anchored_fallback_query_classification_matching_and_wire_roundtrip() {
         OverlayPlacement::Top,
     );
     assert_eq!(fb_flip_block.kind, AnchorFallbackKind::FlipBlock);
-    assert_eq!(fb_flip_block.side, Side::Top);
+    assert_eq!(fb_flip_block.side, Some(Side::Top));
+
+    // Inset fallback has `side: None` and never matches any `Side*` predicate.
+    let fb_inset = ResolvedAnchorFallback::inset();
+    assert_eq!(fb_inset.kind, AnchorFallbackKind::None);
+    assert_eq!(fb_inset.side, None);
+    let env_inset = ContainerEnv::anchored(fb_inset);
+    assert!(ContainerQuery::anchored_fallback(AnchoredFallbackQuery::None).matches(&env_inset));
+    for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
+        assert!(!ContainerQuery::anchored_side(side).matches(&env_inset));
+    }
 
     let env_anchored = ContainerEnv::anchored(fb_flip_block);
     assert!(!env_anchored.is_none());
@@ -313,10 +323,11 @@ fn anchored_fallback_query_classification_matching_and_wire_roundtrip() {
     assert!(!combined.matches(&env_narrow));
 
     // Invalid anchored_fallback encodings rejected by is_valid() and wire validator.
-    let mut bad_unset = ContainerQuery::anchored_fallback(AnchoredFallbackQuery::Unset);
-    assert!(!bad_unset.is_valid());
-    bad_unset.anchored_fallback = 99;
-    assert!(!bad_unset.is_valid());
+    let mut bad_zero = ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock);
+    bad_zero.anchored_fallback = 0;
+    assert!(!bad_zero.is_valid());
+    bad_zero.anchored_fallback = 99;
+    assert!(!bad_zero.is_valid());
     let mut stray_payload = ContainerQuery::min_width(100);
     stray_payload.anchored_fallback = AnchoredFallbackQuery::FlipBlock as u8;
     assert!(!stray_payload.is_valid());

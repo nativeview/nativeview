@@ -42,7 +42,11 @@ pub struct YogaLayoutEngine {
     /// Reusable stack for iterative bounded subtree syncing `(node_id, depth, children_pushed)`.
     pub(crate) sync_stack: Vec<(NodeId, usize, bool)>,
     /// Reusable stack for iterative bounded rect collection `(node_id, ox, oy, depth)`.
-    rect_stack: Vec<(NodeId, f32, f32, usize)>,
+    pub(crate) rect_stack: Vec<(NodeId, f32, f32, usize)>,
+    /// Reusable zero-alloc scoped anchor lookup index for post-layout in-tree anchoring.
+    pub(crate) anchor_index: nativeview_layout::AnchorIndex,
+    /// `true` when the store currently contains live in-tree anchored nodes.
+    pub(crate) has_in_tree_anchors: bool,
     /// Monotonic per-`sync_changes` epoch used to avoid redundant FFI prop/child re-syncs.
     pub(crate) sync_epoch: u32,
     /// Whether the active root's full subtree has been synced after `new` / `reset`.
@@ -112,6 +116,8 @@ impl YogaLayoutEngine {
             typo_stack: Vec::new(),
             sync_stack: Vec::new(),
             rect_stack: Vec::new(),
+            anchor_index: nativeview_layout::AnchorIndex::new(),
+            has_in_tree_anchors: false,
             sync_epoch: 0,
             tree_seeded: false,
             typo_dirty: true,
@@ -151,6 +157,25 @@ impl YogaLayoutEngine {
     #[inline]
     pub fn has_measure_hook_allocated(&self, id: NodeId) -> bool {
         self.nodes.get(&id).is_some_and(|e| e.measure_hook.is_some())
+    }
+
+    pub(crate) fn ensure_inherit_capacity(&mut self, cap: usize) {
+        if self.resolved_text.len() < cap {
+            self.resolved_text.resize(cap, ResolvedTextStyle::default());
+            self.resolved_rtl.resize(cap, false);
+        }
+    }
+
+    pub(crate) fn next_sync_epoch(&mut self) -> u32 {
+        self.sync_epoch = self.sync_epoch.wrapping_add(1);
+        if self.sync_epoch == 0 {
+            for entry in self.nodes.values_mut() {
+                entry.synced_epoch = 0;
+                entry.children_synced_epoch = 0;
+            }
+            self.sync_epoch = 1;
+        }
+        self.sync_epoch
     }
 
     /// Re-attaches and dirties Yoga measure hooks on existing childless leaf nodes after
@@ -405,6 +430,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         }
         self.computed_rects.clear();
         self.collect_rects(store, root);
+        self.resolve_in_tree_anchors_with_scene(store, viewport, interaction, &|_| (0.0, 0.0), &[]);
         self.last_pass = Some(pass_key);
         if self.measurer_panicked.swap(false, Ordering::AcqRel) {
             for entry in self.nodes.values() {
@@ -469,5 +495,43 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.typo_dirty = true;
         self.layout_dirty = true;
         self.last_pass = None;
+        self.anchor_index.clear();
+        self.has_in_tree_anchors = false;
+    }
+
+    fn relayout_overlay_with_size(
+        &mut self,
+        store: &NodeStore,
+        _root: NodeId,
+        id: NodeId,
+        known_w: Option<f32>,
+        known_h: Option<f32>,
+        viewport: Viewport,
+        _interaction: Option<&InteractionTracker>,
+    ) -> Option<(f32, f32)> {
+        let cur = self.computed_rects.get(&id).copied()?;
+        self.relayout_subtree_with_size(store, id, cur.x, cur.y, known_w, known_h, viewport)
+    }
+
+    fn has_in_tree_anchors(&self) -> bool {
+        self.has_in_tree_anchors
+    }
+
+    fn reconcile_in_tree_anchors_with_scene(
+        &mut self,
+        store: &NodeStore,
+        _root: NodeId,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+        scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
+        fixed_visual_rects: &[(NodeId, LayoutRect)],
+    ) {
+        self.resolve_in_tree_anchors_with_scene(
+            store,
+            viewport,
+            interaction,
+            scroll_offset,
+            fixed_visual_rects,
+        );
     }
 }

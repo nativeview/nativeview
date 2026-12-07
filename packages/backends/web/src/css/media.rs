@@ -7,7 +7,7 @@ use nativeview_abi::ColorScheme;
 use nativeview_tables::media::{MediaPointer, MediaQuery};
 pub use nativeview_tables::media::ConditionalTier;
 use nativeview_tables::container::{
-    ContainerQuery, ContainerRulesView, is_valid_container_name,
+    AnchoredFallbackQuery, ContainerQuery, ContainerRulesView, is_valid_container_name,
 };
 use nativeview_tables::tables::ResponsiveRulesView;
 use nativeview_store::{NodeStore, RowPatchView};
@@ -215,25 +215,79 @@ impl CssConditionalQuery for ContainerQuery {
     }
 }
 
+/// Native CSS `@container anchored(...)` clause when directly representable in CSS Anchor
+/// Positioning Level 2 (`None` for `Side*` predicates, which lower to `[data-nv-anchor-side]`).
+#[inline]
+pub const fn css_anchored_fallback_clause(query: AnchoredFallbackQuery) -> Option<&'static str> {
+    match query {
+        AnchoredFallbackQuery::None => Some("anchored(fallback: none)"),
+        AnchoredFallbackQuery::Any => Some("anchored(fallback)"),
+        AnchoredFallbackQuery::FlipBlock => Some("anchored(fallback: flip-block)"),
+        AnchoredFallbackQuery::FlipInline => Some("anchored(fallback: flip-inline)"),
+        AnchoredFallbackQuery::FlipBoth => Some("anchored(fallback: flip-block flip-inline)"),
+        AnchoredFallbackQuery::SideTop
+        | AnchoredFallbackQuery::SideBottom
+        | AnchoredFallbackQuery::SideLeft
+        | AnchoredFallbackQuery::SideRight => None,
+    }
+}
+
+/// Fallback DOM ancestor attribute selector (`[data-nv-anchor-fallback=...]` or
+/// `[data-nv-anchor-side=...]`) used by the JS fallback path and for `Side*` queries.
+#[inline]
+pub const fn anchored_fallback_attr_selector(query: AnchoredFallbackQuery) -> &'static str {
+    match query {
+        AnchoredFallbackQuery::None => "[data-nv-anchor-fallback=\"none\"]",
+        AnchoredFallbackQuery::Any => {
+            "[data-nv-anchor-fallback]:not([data-nv-anchor-fallback=\"none\"])"
+        }
+        AnchoredFallbackQuery::FlipBlock => "[data-nv-anchor-fallback=\"flip-block\"]",
+        AnchoredFallbackQuery::FlipInline => "[data-nv-anchor-fallback=\"flip-inline\"]",
+        AnchoredFallbackQuery::FlipBoth => "[data-nv-anchor-fallback=\"flip-both\"]",
+        AnchoredFallbackQuery::SideTop => "[data-nv-anchor-side=\"top\"]",
+        AnchoredFallbackQuery::SideBottom => "[data-nv-anchor-side=\"bottom\"]",
+        AnchoredFallbackQuery::SideLeft => "[data-nv-anchor-side=\"left\"]",
+        AnchoredFallbackQuery::SideRight => "[data-nv-anchor-side=\"right\"]",
+    }
+}
+
 /// One compiled, content-addressed conditional rule
-/// (`@media|@container <condition>{.<class_name>{<decls>}}`), with an optional ancestor attribute
-/// fallback selector for `@container anchored(fallback: ...)` / side queries on browsers without
-/// native CSS anchored container queries.
+/// (`@media|@container <condition>{.<class_name>{<decls>}}`), with an optional `@scope`-isolated
+/// ancestor attribute fallback for `@container anchored(fallback: ...)` / `Side*` queries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledConditionalRule {
     /// Conditional rule tier (`Media` or `Container`).
     pub tier: ConditionalTier,
     /// Content-addressed CSS class name.
     pub class_name: String,
-    /// Serialized `@media` or `@container` predicate condition (may be empty for side-only fallback rules).
+    /// Serialized `@media` or `@container` predicate condition (may be empty for `Side*`-only rules).
     pub condition: String,
-    /// Optional ancestor attribute selector (e.g. `[data-nv-anchor-fallback="flip-block"]`).
-    pub fallback_selector: Option<&'static str>,
+    /// Optional anchored-fallback predicate for `@scope`-isolated attribute fallback emission.
+    pub fallback_query: Option<AnchoredFallbackQuery>,
+    /// Optional `@container <name> (<size>)` wrapper around the fallback `@scope` block.
+    pub fallback_size_condition: String,
     /// CSS declarations applied when the condition matches.
     pub decls: String,
 }
 
 impl CompiledConditionalRule {
+    /// Constructs a plain conditional rule with an already-computed `class_name`.
+    pub fn with_class_name(
+        tier: ConditionalTier,
+        class_name: String,
+        condition: String,
+        decls: String,
+    ) -> Self {
+        Self {
+            tier,
+            class_name,
+            condition,
+            fallback_query: None,
+            fallback_size_condition: String::new(),
+            decls,
+        }
+    }
+
     /// A rule whose class is content-addressed from `(tier, condition, decls)` using
     /// [`CssClassNaming::default`].
     pub fn new(tier: ConditionalTier, condition: String, decls: String) -> Self {
@@ -247,58 +301,69 @@ impl CompiledConditionalRule {
         condition: String,
         decls: String,
     ) -> Self {
-        Self::new_with_fallback(naming, tier, condition, None, decls)
+        Self::new_with_fallback(naming, tier, condition, None, String::new(), decls)
     }
 
-    /// Same as [`Self::new_with`], attaching an optional ancestor attribute fallback selector.
+    /// Same as [`Self::new_with`], attaching an optional `@scope`-isolated ancestor attribute
+    /// fallback (and optional combined `@container` size condition).
     pub fn new_with_fallback(
         naming: CssClassNaming,
         tier: ConditionalTier,
         condition: String,
-        fallback_selector: Option<&'static str>,
+        fallback_query: Option<AnchoredFallbackQuery>,
+        fallback_size_condition: String,
         decls: String,
     ) -> Self {
-        let fb_bytes = fallback_selector.map_or(&[][..], str::as_bytes);
+        let fb_tag = [fallback_query.map_or(0u8, |q| q as u8)];
         let class_name = format_content_class_with(
             naming,
             tier.class_prefix(),
             tier.compact_class_prefix(),
-            &[condition.as_bytes(), &[0], fb_bytes, &[0], decls.as_bytes()],
+            &[
+                condition.as_bytes(),
+                &[0],
+                &fb_tag,
+                &[0],
+                fallback_size_condition.as_bytes(),
+                &[0],
+                decls.as_bytes(),
+            ],
         );
         Self {
             tier,
             class_name,
             condition,
-            fallback_selector,
+            fallback_query,
+            fallback_size_condition,
             decls,
         }
     }
 
-    /// Appends `@media|@container {condition}{.{class_name}{decls}}` (and optional fallback
-    /// ancestor attribute rule) into `out`.
+    /// Appends `@media|@container {condition}{.{class_name}{decls}}` (and optional `@scope`-isolated
+    /// fallback ancestor attribute rule) into `out`.
     pub fn write_css_rule_into(&self, out: &mut String) {
         if !self.condition.is_empty() {
-            out.push_str(self.tier.at_rule());
-            out.push_str(&self.condition);
-            out.push_str("{.");
-            out.push_str(&self.class_name);
-            out.push('{');
-            out.push_str(&self.decls);
-            out.push_str("}}");
+            let _ = write!(out, "{}{}{{.{}{{{}}}}}", self.tier.at_rule(), self.condition, self.class_name, self.decls);
         }
-        if let Some(sel) = self.fallback_selector {
-            out.push_str(sel);
-            out.push_str(" .");
-            out.push_str(&self.class_name);
-            out.push('{');
-            out.push_str(&self.decls);
-            out.push('}');
+        if let Some(fbq) = self.fallback_query {
+            let is_side = fbq.is_side_query();
+            let sel = anchored_fallback_attr_selector(fbq);
+            let limit = if is_side { "[data-nv-anchor-side],[data-nv-anchor-fallback]" } else { "[data-nv-anchor-fallback]" };
+            if !is_side { out.push_str("@supports not (container-type: anchored){"); }
+            if !self.fallback_size_condition.is_empty() {
+                let _ = write!(out, "@container {}{{", self.fallback_size_condition);
+            }
+            let _ = write!(out, "@scope ({sel}) to ({limit}){{:scope .{}{{{}}}}}", self.class_name, self.decls);
+            if !self.fallback_size_condition.is_empty() { out.push('}'); }
+            if !is_side { out.push('}'); }
         }
     }
 
     /// Formats the complete conditional rule string.
     pub fn to_css_rule(&self) -> String {
-        let fb_len = self.fallback_selector.map_or(0, |s| s.len() + self.class_name.len() + self.decls.len() + 8);
+        let fb_len = self.fallback_query.map_or(0, |_| {
+            self.fallback_size_condition.len() + self.class_name.len() + self.decls.len() + 192
+        });
         let mut out = String::with_capacity(
             self.condition.len() + self.class_name.len() + self.decls.len() + fb_len + 16,
         );
@@ -336,16 +401,12 @@ fn push_show_on_rules(
     }
 }
 
-/// Writes a deterministic CSS `@container` condition with an optional validated container name
-/// (`{name} ({min} <= width < {max + 1}px)` and/or `anchored(fallback: ...)`).
-pub fn write_named_container_css_condition(
+/// Writes only the `{name} ({size})` portion of a [`ContainerQuery`] (ignoring `anchored_fallback`).
+fn write_named_container_size_condition(
     name: Option<&str>,
     query: &ContainerQuery,
     out: &mut String,
 ) -> bool {
-    if !query.is_valid() {
-        return false;
-    }
     let start = out.len();
     if let Some(n) = name {
         if !is_valid_container_name(n) {
@@ -368,21 +429,47 @@ pub fn write_named_container_css_condition(
         first = false;
         write_range_clause(out, feature, min.map(u32::from), max.map(|m| u32::from(m) + 1));
     }
-    if let Some(fb) = query.anchored_fallback_opt() {
-        let Some(clause) = fb.css_anchored_clause() else {
-            out.truncate(start);
-            return false;
-        };
-        if !first {
-            out.push_str(" and ");
-        }
-        first = false;
-        out.push_str(clause);
-    }
     if first {
         out.truncate(start);
     }
     !first
+}
+
+/// Writes a deterministic CSS `@container` condition with an optional validated container name
+/// (`{name} ({min} <= width < {max + 1}px)` and/or `anchored(fallback: ...)`).
+pub fn write_named_container_css_condition(
+    name: Option<&str>,
+    query: &ContainerQuery,
+    out: &mut String,
+) -> bool {
+    if !query.is_valid() {
+        return false;
+    }
+    let start = out.len();
+    let has_size = write_named_container_size_condition(name, query, out);
+    let mut has_any = has_size;
+    if let Some(fb) = query.anchored_fallback_opt() {
+        let Some(clause) = css_anchored_fallback_clause(fb) else {
+            out.truncate(start);
+            return false;
+        };
+        if has_any {
+            out.push_str(" and ");
+        } else if let Some(n) = name {
+            if !is_valid_container_name(n) {
+                out.truncate(start);
+                return false;
+            }
+            out.push_str(n);
+            out.push(' ');
+        }
+        has_any = true;
+        out.push_str(clause);
+    }
+    if !has_any {
+        out.truncate(start);
+    }
+    has_any
 }
 
 /// Writes a deterministic CSS `@container` size condition for `query` in range syntax,
@@ -437,13 +524,13 @@ pub fn compile_node_container_rules_view_with(
         let mut condition = String::new();
         let name = rule.name.as_ref().map(|b| b.as_str());
         let has_native_cond = write_named_container_css_condition(name, &rule.query, &mut condition);
-        let fallback_selector = rule
-            .query
-            .anchored_fallback_opt()
-            .filter(|_| !rule.query.queries_size())
-            .and_then(|fb| fb.fallback_attr_selector());
-        if !has_native_cond && fallback_selector.is_none() {
+        let fallback_query = rule.query.anchored_fallback_opt();
+        if !has_native_cond && fallback_query.is_none() {
             continue;
+        }
+        let mut fallback_size_condition = String::new();
+        if fallback_query.is_some() && rule.query.queries_size() {
+            let _ = write_named_container_size_condition(name, &rule.query, &mut fallback_size_condition);
         }
         let mut decls = String::new();
         write_container_rule_decls(rule.patch, store, node_is_contents, &mut decls);
@@ -456,7 +543,8 @@ pub fn compile_node_container_rules_view_with(
                 naming,
                 ConditionalTier::Container,
                 condition,
-                fallback_selector,
+                fallback_query,
+                fallback_size_condition,
                 decls,
             ),
         );

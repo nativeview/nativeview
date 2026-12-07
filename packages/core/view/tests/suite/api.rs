@@ -648,9 +648,12 @@ fn reactive_anchor_fast_lane_builders_toggle_active_tab_cleanly() {
             .child(
                 Node::new()
                     .node_ref(pill_ref)
+                    .anchor_name("pill-self")
                     .anchor_target("active-tab")
                     .anchor_placement(AnchorPlacement::Inset)
-                    .anchor_fill(AnchorSizeMatch::Both),
+                    .anchor_fill(AnchorSizeMatch::Both)
+                    .anchor_flip(true)
+                    .anchor_shift(true),
             )
     });
     let _ = surface.reconcile(FrameId(1));
@@ -668,11 +671,34 @@ fn reactive_anchor_fast_lane_builders_toggle_active_tab_cleanly() {
     assert!(surface.store().row::<Responsive>(bar).is_anchor_scope_all());
     assert_eq!(surface.store().row::<Responsive>(t0).anchor_name(), "active-tab");
     assert_eq!(surface.store().row::<Responsive>(t1).anchor_name(), "");
-    assert_eq!(surface.store().row::<Responsive>(pill).anchor_target(), "active-tab");
+    let pill_resp = surface.store().row::<Responsive>(pill);
+    assert_eq!(pill_resp.anchor_name(), "pill-self");
+    assert_eq!(pill_resp.anchor_target(), "active-tab");
+    assert_eq!(pill_resp.anchor_size_match(), AnchorSizeMatch::Both);
     assert_eq!(
-        surface.store().row::<Responsive>(pill).anchor_size_match(),
-        AnchorSizeMatch::Both
+        pill_resp.anchor_flags(),
+        nativeview_tables::tables::AnchorFlags::FLIP
+            | nativeview_tables::tables::AnchorFlags::SHIFT
     );
+
+    // Separate test: standalone `.anchor_name(...)` does NOT clobber `TypedStyle` positioning props.
+    {
+        let mut s2 = ReactiveSurface::new(SurfaceId::ROOT, || {
+            Node::new()
+                .style(
+                    TypedStyle::new()
+                        .anchor_target("target-a")
+                        .anchor_fill(AnchorSizeMatch::Width),
+                )
+                .anchor_name("self-a")
+        });
+        let _ = s2.reconcile(FrameId(1));
+        let n = s2.store().children(NodeId::ROOT)[0];
+        let r = s2.store().row::<Responsive>(n);
+        assert_eq!(r.anchor_name(), "self-a");
+        assert_eq!(r.anchor_target(), "target-a");
+        assert_eq!(r.anchor_size_match(), AnchorSizeMatch::Width);
+    }
 
     surface.run_in_runtime(|| active_tab.set(1));
     let _ = surface.reconcile(FrameId(2));

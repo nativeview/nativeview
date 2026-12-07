@@ -169,6 +169,10 @@ pub struct TaffyStoreLayout {
     anchor_fallbacks: GenSlots<ResolvedAnchorFallback>,
     /// Reusable snapshot of open top-layer overlay fallbacks synced from `LaidOutScene`.
     overlay_anchor_fallbacks: Vec<(NodeId, ResolvedAnchorFallback)>,
+    /// Reusable set of in-tree anchored nodes that resolved an anchor in the latest pass.
+    active_in_tree_anchors: Vec<NodeId>,
+    /// Reusable scratch copy of the prior pass's `active_in_tree_anchors` for stale slot cleanup.
+    prev_active_in_tree_anchors: Vec<NodeId>,
     /// Reusable zero-alloc scoped anchor lookup index and DFS scratch.
     anchor_index: AnchorIndex,
     para_last_env_hash: Vec<u64>,
@@ -277,6 +281,8 @@ impl TaffyStoreLayout {
             resolved_container_scope: GenSlots::default(),
             anchor_fallbacks: GenSlots::default(),
             overlay_anchor_fallbacks: Vec::new(),
+            active_in_tree_anchors: Vec::new(),
+            prev_active_in_tree_anchors: Vec::new(),
             anchor_index: AnchorIndex::default(),
             para_last_env_hash: Vec::new(),
             measure_paragraphs: MeasureParagraphs::default(),
@@ -459,7 +465,7 @@ impl TaffyStoreLayout {
                         self.full_layout_needed = true;
                         force_all_rects = true;
                     } else {
-                        if self.anchored_node_count > 0 {
+                        if self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty() {
                             self.resolve_in_tree_anchors(store, root, viewport, interaction);
                         }
                         if self.responsive_node_count > 0
@@ -545,7 +551,7 @@ impl TaffyStoreLayout {
         self.hoisted.compact_if_fragmented();
 
         let envs_changed = self.commit_round_pass(store, root, interaction);
-        if self.anchored_node_count > 0 {
+        if self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty() {
             self.resolve_in_tree_anchors(store, root, viewport, interaction);
         }
         let resp_envs_changed = envs_changed && self.responsive_node_count > 0;

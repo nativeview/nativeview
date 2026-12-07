@@ -43,12 +43,11 @@ const VALID_CONTAINER_FLAGS: u8 =
 
 /// Predicate for `@container anchored(fallback: ...)` matching an ancestor anchored element's
 /// [`ResolvedAnchorFallback`] (collision-flip tactic or resolved side).
+///
+/// Discriminants start at `1` so `0` encodes `Option::None` inside [`ContainerQuery::anchored_fallback`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum AnchoredFallbackQuery {
-    /// No fallback predicate active (`CONTAINER_FLAG_HAS_ANCHORED_FALLBACK` unset).
-    #[default]
-    Unset = 0,
     /// Matches when preferred placement won (`@container anchored(fallback: none)`).
     None = 1,
     /// Matches when any collision fallback won (`@container anchored(fallback)`).
@@ -70,94 +69,30 @@ pub enum AnchoredFallbackQuery {
 }
 
 impl AnchoredFallbackQuery {
-    /// Decodes a raw `u8` wire discriminant into [`AnchoredFallbackQuery`].
+    /// Returns `true` for side predicates (`SideTop`, `SideBottom`, `SideLeft`, `SideRight`),
+    /// which have no native CSS `anchored(fallback: ...)` keyword yet and evaluate via resolved
+    /// placement side.
     #[inline]
-    pub const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Unset),
-            1 => Some(Self::None),
-            2 => Some(Self::Any),
-            3 => Some(Self::FlipBlock),
-            4 => Some(Self::FlipInline),
-            5 => Some(Self::FlipBoth),
-            6 => Some(Self::SideTop),
-            7 => Some(Self::SideBottom),
-            8 => Some(Self::SideLeft),
-            9 => Some(Self::SideRight),
-            _ => Option::None,
-        }
-    }
-
-    /// Converts an [`AnchorFallbackKind`] into its exact [`AnchoredFallbackQuery`].
-    #[inline]
-    pub const fn from_kind(kind: AnchorFallbackKind) -> Self {
-        match kind {
-            AnchorFallbackKind::None => Self::None,
-            AnchorFallbackKind::FlipBlock => Self::FlipBlock,
-            AnchorFallbackKind::FlipInline => Self::FlipInline,
-            AnchorFallbackKind::FlipBoth => Self::FlipBoth,
-        }
-    }
-
-    /// Converts a resolved [`Side`] into its [`AnchoredFallbackQuery`] predicate.
-    #[inline]
-    pub const fn from_side(side: Side) -> Self {
-        match side {
-            Side::Top => Self::SideTop,
-            Side::Bottom => Self::SideBottom,
-            Side::Left => Self::SideLeft,
-            Side::Right => Self::SideRight,
-        }
+    pub const fn is_side_query(self) -> bool {
+        matches!(
+            self,
+            Self::SideTop | Self::SideBottom | Self::SideLeft | Self::SideRight
+        )
     }
 
     /// Returns `true` when `resolved` satisfies this predicate.
     #[inline]
     pub const fn matches(self, resolved: ResolvedAnchorFallback) -> bool {
         match self {
-            Self::Unset => false,
             Self::None => matches!(resolved.kind, AnchorFallbackKind::None),
             Self::Any => !matches!(resolved.kind, AnchorFallbackKind::None),
             Self::FlipBlock => matches!(resolved.kind, AnchorFallbackKind::FlipBlock),
             Self::FlipInline => matches!(resolved.kind, AnchorFallbackKind::FlipInline),
             Self::FlipBoth => matches!(resolved.kind, AnchorFallbackKind::FlipBoth),
-            Self::SideTop => matches!(resolved.side, Side::Top),
-            Self::SideBottom => matches!(resolved.side, Side::Bottom),
-            Self::SideLeft => matches!(resolved.side, Side::Left),
-            Self::SideRight => matches!(resolved.side, Side::Right),
-        }
-    }
-
-    /// Native CSS `@container anchored(...)` clause when directly representable in CSS Anchor
-    /// Positioning Level 2 (`None` for `Side*` predicates, which lower to `[data-nv-anchor-side]`).
-    #[inline]
-    pub const fn css_anchored_clause(self) -> Option<&'static str> {
-        match self {
-            Self::None => Some("anchored(fallback: none)"),
-            Self::Any => Some("anchored(fallback)"),
-            Self::FlipBlock => Some("anchored(fallback: flip-block)"),
-            Self::FlipInline => Some("anchored(fallback: flip-inline)"),
-            Self::FlipBoth => Some("anchored(fallback: flip-block flip-inline)"),
-            Self::Unset | Self::SideTop | Self::SideBottom | Self::SideLeft | Self::SideRight => {
-                Option::None
-            }
-        }
-    }
-
-    /// Fallback DOM ancestor attribute selector (`[data-nv-anchor-fallback=...]` or
-    /// `[data-nv-anchor-side=...]`) used by the JS fallback path and for `Side*` queries.
-    #[inline]
-    pub const fn fallback_attr_selector(self) -> Option<&'static str> {
-        match self {
-            Self::Unset => Option::None,
-            Self::None => Some("[data-nv-anchor-fallback=\"none\"]"),
-            Self::Any => Some("[data-nv-anchor-fallback]:not([data-nv-anchor-fallback=\"none\"])"),
-            Self::FlipBlock => Some("[data-nv-anchor-fallback=\"flip-block\"]"),
-            Self::FlipInline => Some("[data-nv-anchor-fallback=\"flip-inline\"]"),
-            Self::FlipBoth => Some("[data-nv-anchor-fallback=\"flip-both\"]"),
-            Self::SideTop => Some("[data-nv-anchor-side=\"top\"]"),
-            Self::SideBottom => Some("[data-nv-anchor-side=\"bottom\"]"),
-            Self::SideLeft => Some("[data-nv-anchor-side=\"left\"]"),
-            Self::SideRight => Some("[data-nv-anchor-side=\"right\"]"),
+            Self::SideTop => matches!(resolved.side, Some(Side::Top)),
+            Self::SideBottom => matches!(resolved.side, Some(Side::Bottom)),
+            Self::SideLeft => matches!(resolved.side, Some(Side::Left)),
+            Self::SideRight => matches!(resolved.side, Some(Side::Right)),
         }
     }
 }
@@ -306,13 +241,25 @@ impl ContainerQuery {
     /// Creates an `@container anchored(fallback: ...)` predicate matching `kind`.
     #[inline]
     pub const fn anchored_fallback_kind(kind: AnchorFallbackKind) -> Self {
-        Self::anchored_fallback(AnchoredFallbackQuery::from_kind(kind))
+        let q = match kind {
+            AnchorFallbackKind::None => AnchoredFallbackQuery::None,
+            AnchorFallbackKind::FlipBlock => AnchoredFallbackQuery::FlipBlock,
+            AnchorFallbackKind::FlipInline => AnchoredFallbackQuery::FlipInline,
+            AnchorFallbackKind::FlipBoth => AnchoredFallbackQuery::FlipBoth,
+        };
+        Self::anchored_fallback(q)
     }
 
     /// Creates an anchored-fallback query matching resolved placement [`Side`].
     #[inline]
     pub const fn anchored_side(side: Side) -> Self {
-        Self::anchored_fallback(AnchoredFallbackQuery::from_side(side))
+        let q = match side {
+            Side::Top => AnchoredFallbackQuery::SideTop,
+            Side::Bottom => AnchoredFallbackQuery::SideBottom,
+            Side::Left => AnchoredFallbackQuery::SideLeft,
+            Side::Right => AnchoredFallbackQuery::SideRight,
+        };
+        Self::anchored_fallback(q)
     }
 
     /// Creates a `(min-width: px)` container query.
@@ -421,10 +368,7 @@ impl ContainerQuery {
     #[inline]
     pub const fn anchored_fallback_opt(&self) -> Option<AnchoredFallbackQuery> {
         if (self.flags & CONTAINER_FLAG_HAS_ANCHORED_FALLBACK) != 0 {
-            match AnchoredFallbackQuery::from_u8(self.anchored_fallback) {
-                Some(AnchoredFallbackQuery::Unset) | None => None,
-                some => some,
-            }
+            AnchoredFallbackQuery::try_from_u8(self.anchored_fallback)
         } else {
             None
         }

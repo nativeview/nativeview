@@ -217,7 +217,7 @@ impl WebBackend {
         let ov = store.try_row::<Overlay>(id);
         let resp = store.try_row::<nativeview_tables::tables::Responsive>(id);
         let fallback_styled = if ov.is_some() || resp.as_ref().is_some_and(|r| r.has_anchor_target()) {
-            self.overlay_anchors.sync_node(store, id, el, self.id_scope.as_deref())
+            self.overlay_anchors.sync_node(store, id, el)
         } else {
             self.overlay_anchors.remove(id)
         };

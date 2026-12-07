@@ -12,6 +12,8 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 #[cfg(nv_has_rn_yoga)]
+mod anchor;
+#[cfg(nv_has_rn_yoga)]
 mod ffi;
 #[cfg(nv_has_rn_yoga)]
 mod measure;

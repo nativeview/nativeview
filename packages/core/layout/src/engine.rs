@@ -203,8 +203,45 @@ pub trait StoreLayoutEngine: Send {
         &mut self,
         _store: &NodeStore,
         _overlays: &[(NodeId, ResolvedAnchorFallback)],
+        _interaction: Option<&InteractionTracker>,
     ) -> bool {
         false
+    }
+
+    /// Re-lays out a hoisted overlay subtree `id` constrained to matched dimensions
+    /// `(known_w, known_h)` (for `Overlay::size_match`), returning the resolved `(width, height)`
+    /// so overlay children (`width: 100%` rows, wrapped text) lay out at the matched size.
+    #[allow(clippy::too_many_arguments)]
+    fn relayout_overlay_with_size(
+        &mut self,
+        _store: &NodeStore,
+        _root: NodeId,
+        _id: NodeId,
+        _known_w: Option<f32>,
+        _known_h: Option<f32>,
+        _viewport: Viewport,
+        _interaction: Option<&InteractionTracker>,
+    ) -> Option<(f32, f32)> {
+        None
+    }
+
+    /// Returns `true` when the engine has live or previously active in-tree anchored nodes
+    /// (`Responsive::anchor_target`). O(1) gate for scene-level scroll/transform reconciliation.
+    fn has_in_tree_anchors(&self) -> bool {
+        false
+    }
+
+    /// Re-resolves in-tree anchored nodes using live scene scroll offsets and pre-resolved
+    /// transform-aware visual rects for `position: fixed` anchors.
+    fn reconcile_in_tree_anchors_with_scene(
+        &mut self,
+        _store: &NodeStore,
+        _root: NodeId,
+        _viewport: Viewport,
+        _interaction: Option<&InteractionTracker>,
+        _scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
+        _fixed_visual_rects: &[(NodeId, LayoutRect)],
+    ) {
     }
 }
 
@@ -339,7 +376,52 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         &mut self,
         store: &NodeStore,
         overlays: &[(NodeId, ResolvedAnchorFallback)],
+        interaction: Option<&InteractionTracker>,
     ) -> bool {
-        (**self).sync_overlay_anchor_fallbacks(store, overlays)
+        (**self).sync_overlay_anchor_fallbacks(store, overlays, interaction)
+    }
+
+    fn relayout_overlay_with_size(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        id: NodeId,
+        known_w: Option<f32>,
+        known_h: Option<f32>,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+    ) -> Option<(f32, f32)> {
+        (**self).relayout_overlay_with_size(
+            store,
+            root,
+            id,
+            known_w,
+            known_h,
+            viewport,
+            interaction,
+        )
+    }
+
+    fn has_in_tree_anchors(&self) -> bool {
+        (**self).has_in_tree_anchors()
+    }
+
+    fn reconcile_in_tree_anchors_with_scene(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+        scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
+        fixed_visual_rects: &[(NodeId, LayoutRect)],
+    ) {
+        (**self).reconcile_in_tree_anchors_with_scene(
+            store,
+            root,
+            viewport,
+            interaction,
+            scroll_offset,
+            fixed_visual_rects,
+        );
     }
 }

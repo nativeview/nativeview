@@ -371,6 +371,31 @@ pub fn write_store_node_css_scoped(
     id_scope: Option<&str>,
     out: &mut String,
 ) {
+    let size_ct = store
+        .try_row::<Layout>(id)
+        .map_or(ContainerType::Normal, |l| l.container_type());
+    let anchored_ct = crate::overlay_anchor::is_anchored_query_container(store, id);
+    if size_ct != ContainerType::Normal || anchored_ct {
+        out.push_str("container-type:");
+        if size_ct != ContainerType::Normal {
+            out.push_str(size_ct.keyword());
+            if anchored_ct {
+                out.push(' ');
+            }
+        }
+        if anchored_ct {
+            out.push_str("anchored");
+        }
+        out.push(';');
+    }
+    if let Some(resp) = store.try_row::<nativeview_tables::tables::Responsive>(id) {
+        let cname = resp.container_name();
+        if nativeview_tables::container::is_valid_container_name(cname) {
+            out.push_str("container-name:");
+            out.push_str(cname);
+            out.push(';');
+        }
+    }
     if let Some(l) = store.try_row::<Layout>(id) {
         if l.display() != Display::Flex {
             out.push_str("display:");
@@ -384,28 +409,6 @@ pub fn write_store_node_css_scoped(
         }
         if l.box_sizing() == BoxSizing::ContentBox {
             out.push_str("box-sizing:content-box;");
-        }
-        let anchored_ct = crate::overlay_anchor::is_anchored_query_container(store, id);
-        if l.container_type() != ContainerType::Normal || anchored_ct {
-            out.push_str("container-type:");
-            if l.container_type() != ContainerType::Normal {
-                out.push_str(l.container_type().keyword());
-                if anchored_ct {
-                    out.push(' ');
-                }
-            }
-            if anchored_ct {
-                out.push_str("anchored");
-            }
-            out.push(';');
-        }
-        if let Some(resp) = store.try_row::<nativeview_tables::tables::Responsive>(id) {
-            let cname = resp.container_name();
-            if nativeview_tables::container::is_valid_container_name(cname) {
-                out.push_str("container-name:");
-                out.push_str(cname);
-                out.push(';');
-            }
         }
         match l.direction() {
             Direction::Inherit => {}

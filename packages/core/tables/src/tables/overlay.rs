@@ -93,17 +93,6 @@ impl Side {
     pub const fn is_vertical(self) -> bool {
         matches!(self, Self::Top | Self::Bottom)
     }
-
-    /// Lowercase CSS side keyword (`"top"`, `"bottom"`, `"left"`, `"right"`).
-    #[inline]
-    pub const fn css_keyword(self) -> &'static str {
-        match self {
-            Self::Top => "top",
-            Self::Bottom => "bottom",
-            Self::Left => "left",
-            Self::Right => "right",
-        }
-    }
 }
 
 /// Cross-axis alignment relative to an anchor rectangle.
@@ -325,45 +314,41 @@ pub enum AnchorPlacement {
 }
 
 impl AnchorPlacement {
-    /// Converts adjacent placements to [`OverlayPlacement`]; returns `None` for [`Self::Inset`].
-    #[inline]
-    pub const fn to_overlay_placement(self) -> Option<OverlayPlacement> {
-        match self {
-            Self::Inset => None,
-            Self::Top => Some(OverlayPlacement::Top),
-            Self::TopStart => Some(OverlayPlacement::TopStart),
-            Self::TopEnd => Some(OverlayPlacement::TopEnd),
-            Self::Bottom => Some(OverlayPlacement::Bottom),
-            Self::BottomStart => Some(OverlayPlacement::BottomStart),
-            Self::BottomEnd => Some(OverlayPlacement::BottomEnd),
-            Self::Left => Some(OverlayPlacement::Left),
-            Self::LeftStart => Some(OverlayPlacement::LeftStart),
-            Self::LeftEnd => Some(OverlayPlacement::LeftEnd),
-            Self::Right => Some(OverlayPlacement::Right),
-            Self::RightStart => Some(OverlayPlacement::RightStart),
-            Self::RightEnd => Some(OverlayPlacement::RightEnd),
-        }
-    }
+    const OVERLAY_BY_IDX: [OverlayPlacement; 12] = [
+        OverlayPlacement::Top,
+        OverlayPlacement::TopStart,
+        OverlayPlacement::TopEnd,
+        OverlayPlacement::Bottom,
+        OverlayPlacement::BottomStart,
+        OverlayPlacement::BottomEnd,
+        OverlayPlacement::Left,
+        OverlayPlacement::LeftStart,
+        OverlayPlacement::LeftEnd,
+        OverlayPlacement::Right,
+        OverlayPlacement::RightStart,
+        OverlayPlacement::RightEnd,
+    ];
 
-    /// Converts an [`OverlayPlacement`] into the corresponding adjacent [`AnchorPlacement`].
+    /// Returns the adjacent [`OverlayPlacement`], or `None` for [`Self::Inset`].
     #[inline]
-    pub const fn from_overlay_placement(p: OverlayPlacement) -> Self {
-        match p {
-            OverlayPlacement::Top => Self::Top,
-            OverlayPlacement::TopStart => Self::TopStart,
-            OverlayPlacement::TopEnd => Self::TopEnd,
-            OverlayPlacement::Bottom => Self::Bottom,
-            OverlayPlacement::BottomStart => Self::BottomStart,
-            OverlayPlacement::BottomEnd => Self::BottomEnd,
-            OverlayPlacement::Left => Self::Left,
-            OverlayPlacement::LeftStart => Self::LeftStart,
-            OverlayPlacement::LeftEnd => Self::LeftEnd,
-            OverlayPlacement::Right => Self::Right,
-            OverlayPlacement::RightStart => Self::RightStart,
-            OverlayPlacement::RightEnd => Self::RightEnd,
+    pub const fn adjacent(self) -> Option<OverlayPlacement> {
+        let idx = self as usize;
+        if idx == 0 {
+            None
+        } else {
+            Some(Self::OVERLAY_BY_IDX[idx - 1])
         }
     }
 }
+
+const _: () = {
+    let mut i = 0usize;
+    while i < 12 {
+        let ov = AnchorPlacement::OVERLAY_BY_IDX[i];
+        assert!(ov as usize == i);
+        i += 1;
+    }
+};
 
 word_flags! {
     /// In-tree anchoring and subtree anchor-scoping flags packed into 8 bits (`Responsive::anchor_flags`).
@@ -398,7 +383,7 @@ impl AnchorFallbackKind {
     /// Classifies how `resolved` differs from `requested` along block (vertical) and inline
     /// (horizontal) axes.
     #[inline]
-    pub const fn from_placements(requested: OverlayPlacement, resolved: OverlayPlacement) -> Self {
+    pub const fn classify(requested: OverlayPlacement, resolved: OverlayPlacement) -> Self {
         let req_side = requested.side();
         let res_side = resolved.side();
         let req_align = requested.alignment();
@@ -406,75 +391,61 @@ impl AnchorFallbackKind {
         if req_side as u8 == res_side as u8 && req_align as u8 == res_align as u8 {
             return Self::None;
         }
+        let req_v = req_side.is_vertical();
+        if req_v != res_side.is_vertical() {
+            // Cross-axis fallback (e.g. vertical -> horizontal): both axes changed.
+            return Self::FlipBoth;
+        }
         let side_flipped = req_side.opposite() as u8 == res_side as u8;
         let align_flipped = req_align as u8 != res_align as u8;
-        if req_side.is_vertical() && res_side.is_vertical() {
-            match (side_flipped, align_flipped) {
-                (true, true) => Self::FlipBoth,
-                (true, false) => Self::FlipBlock,
-                (false, true) => Self::FlipInline,
-                (false, false) => Self::None,
-            }
-        } else if !req_side.is_vertical() && !res_side.is_vertical() {
-            match (side_flipped, align_flipped) {
-                (true, true) => Self::FlipBoth,
-                (true, false) => Self::FlipInline,
-                (false, true) => Self::FlipBlock,
-                (false, false) => Self::None,
-            }
-        } else {
-            // Cross-axis fallback (e.g. vertical -> horizontal): both axes changed.
+        let block_flipped = if req_v { side_flipped } else { align_flipped };
+        let inline_flipped = if req_v { align_flipped } else { side_flipped };
+        if block_flipped && inline_flipped {
             Self::FlipBoth
-        }
-    }
-
-    /// CSS `@container anchored(fallback: <kw>)` keyword.
-    #[inline]
-    pub const fn css_keyword(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::FlipBlock => "flip-block",
-            Self::FlipInline => "flip-inline",
-            Self::FlipBoth => "flip-block flip-inline",
-        }
-    }
-
-    /// Compact `data-nv-anchor-fallback` DOM attribute token (no spaces).
-    #[inline]
-    pub const fn attr_value(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::FlipBlock => "flip-block",
-            Self::FlipInline => "flip-inline",
-            Self::FlipBoth => "flip-both",
+        } else if block_flipped {
+            Self::FlipBlock
+        } else if inline_flipped {
+            Self::FlipInline
+        } else {
+            Self::None
         }
     }
 }
 
 /// Resolved collision-fallback state published by an anchored element to its descendants for
 /// `@container anchored(fallback: ...)` evaluation.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ResolvedAnchorFallback {
     /// Winning collision-flip tactic (`None`, `FlipBlock`, `FlipInline`, `FlipBoth`).
     pub kind: AnchorFallbackKind,
-    /// Final resolved [`Side`] of the anchored element relative to its anchor.
-    pub side: Side,
+    /// Final resolved [`Side`] of the anchored element relative to its anchor (`None` for
+    /// [`AnchorPlacement::Inset`], which has no adjacent placement side).
+    pub side: Option<Side>,
 }
 
 impl ResolvedAnchorFallback {
-    /// Creates a [`ResolvedAnchorFallback`] from explicit `kind` and `side`.
+    /// Creates a [`ResolvedAnchorFallback`] from explicit `kind` and optional `side`.
     #[inline]
-    pub const fn new(kind: AnchorFallbackKind, side: Side) -> Self {
+    pub const fn new(kind: AnchorFallbackKind, side: Option<Side>) -> Self {
         Self { kind, side }
+    }
+
+    /// Creates a [`ResolvedAnchorFallback`] for an unflipped `AnchorPlacement::Inset` node
+    /// (`kind: None`, `side: None`).
+    #[inline]
+    pub const fn inset() -> Self {
+        Self {
+            kind: AnchorFallbackKind::None,
+            side: None,
+        }
     }
 
     /// Derives [`ResolvedAnchorFallback`] from `requested` and `resolved` placements.
     #[inline]
     pub const fn from_placements(requested: OverlayPlacement, resolved: OverlayPlacement) -> Self {
         Self {
-            kind: AnchorFallbackKind::from_placements(requested, resolved),
-            side: resolved.side(),
+            kind: AnchorFallbackKind::classify(requested, resolved),
+            side: Some(resolved.side()),
         }
     }
 }
