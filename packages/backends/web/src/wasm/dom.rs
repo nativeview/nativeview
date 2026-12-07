@@ -157,7 +157,9 @@ impl WebBackend {
         for slot in [Overlay::slot(), Responsive::slot()] {
             if let Some(tc) = changes.table(slot) {
                 for &id in &tc.detached {
-                    if self.overlay_anchors.remove(id) {
+                    if self.overlay_anchors.remove(id)
+                        == crate::overlay_anchor::FallbackSyncState::Exited
+                    {
                         self.renderer.dom_shadow.invalidate_attr(id, "style");
                     }
                 }
@@ -389,7 +391,9 @@ impl WebBackend {
                                 .is_some_and(|r| r.has_anchor_target()))
                     {
                         if let Some(ael) = self.live_elements.get(&anc).cloned() {
-                            if self.overlay_anchors.sync_node(store, anc, &ael) {
+                            if self.overlay_anchors.sync_node(store, anc, &ael)
+                                == crate::overlay_anchor::FallbackSyncState::Exited
+                            {
                                 self.renderer.dom_shadow.invalidate_attr(anc, "style");
                             }
                         }

@@ -211,17 +211,18 @@ impl WebBackend {
                 sys.write_inline_css(store, id, &mut inline);
             });
         }
-        // Exiting the JS anchor fallback clears its positioning properties BEFORE the style write;
-        // a fallback-positioned element's style is rewritten whole (author values the fallback
-        // overrode or cleared come back).
+        // Exiting the JS anchor fallback clears its positioning properties BEFORE the style write
+        // and invalidates `style` so author values come back. Staying active across a retarget must
+        // NOT wipe inline `style` (which would strip `left`/`top`/`width`/`height` before Phase 1
+        // and snap CSS `transition: inset` from `auto`).
         let ov = store.try_row::<Overlay>(id);
         let resp = store.try_row::<nativeview_tables::tables::Responsive>(id);
-        let fallback_styled = if ov.is_some() || resp.as_ref().is_some_and(|r| r.has_anchor_target()) {
+        let fb_state = if ov.is_some() || resp.as_ref().is_some_and(|r| r.has_anchor_target()) {
             self.overlay_anchors.sync_node(store, id, el)
         } else {
             self.overlay_anchors.remove(id)
         };
-        if fallback_styled {
+        if fb_state == crate::overlay_anchor::FallbackSyncState::Exited {
             self.renderer.dom_shadow.invalidate_attr(id, "style");
         }
         let dbg = store.try_row::<DebugId>(id);
@@ -237,8 +238,28 @@ impl WebBackend {
             .and_then(|l| crate::table_system::direction_attr(l.direction()));
         let id_scope = self.id_scope.as_deref();
         let (shadow, plugin_attrs) = self.renderer.shadow_and_plugin_attrs(id);
+        let mut reapply_fallback = false;
+        if !plugin_owns(plugin_attrs, CoreAttr::Style.name()) {
+            let style_val = non_empty(&inline);
+            let write = shadow.attr(id, CoreAttr::Style, style_val);
+            match crate::overlay_anchor::fallback_style_sync_action(fb_state, write != AttrWrite::Keep) {
+                crate::overlay_anchor::FallbackStyleAction::Skip => {}
+                crate::overlay_anchor::FallbackStyleAction::RewriteWhole => match write {
+                    AttrWrite::Set => { let _ = el.set_attribute("style", style_val.unwrap_or_default()); }
+                    AttrWrite::Remove => { let _ = el.remove_attribute("style"); }
+                    AttrWrite::Keep => {}
+                },
+                crate::overlay_anchor::FallbackStyleAction::RewriteAndReapplyFallback => {
+                    match write {
+                        AttrWrite::Set => { let _ = el.set_attribute("style", style_val.unwrap_or_default()); }
+                        AttrWrite::Remove => { let _ = el.remove_attribute("style"); }
+                        AttrWrite::Keep => {}
+                    }
+                    reapply_fallback = true;
+                }
+            }
+        }
         let mut attrs = AttrSync { shadow, plugin_attrs, el, id };
-        attrs.set(CoreAttr::Style, non_empty(&inline));
         attrs.set(CoreAttr::Overlay, crate::overlay_anchor::overlay_state_attr(ov.as_ref()));
         if let Some(scoped) = &scoped_id {
             attrs.set(CoreAttr::Id, non_empty(scoped));
@@ -272,6 +293,9 @@ impl WebBackend {
         }
         if id != NodeId::ROOT {
             crate::aria::sync_accessibility_dom_attrs(attrs.shadow, store, id, el, id_scope, plugin_attrs);
+        }
+        if reapply_fallback {
+            self.overlay_anchors.reapply_cached_inline(id, el);
         }
         if autofocus_added {
             self.pending_autofocus.push(id);

@@ -10,10 +10,10 @@ nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-motion = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 
 [dev-dependencies]
 nativeview-engine = { workspace = true }
-nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

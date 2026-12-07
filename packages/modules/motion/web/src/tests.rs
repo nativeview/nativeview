@@ -206,3 +206,92 @@ fn inset_and_geometry_spring_compile_for_anchored_ssr_with_reduced_motion() {
     assert!(ssr.style_css.contains("linear(0,"), "{}", ssr.style_css);
     assert!(ssr.style_css.contains("(prefers-reduced-motion:reduce)"), "{}", ssr.style_css);
 }
+
+#[test]
+fn adjacent_anchored_inset_transitions_emit_explicit_anchor_insets_for_web_glide() {
+    use nativeview_tables::tables::{
+        AnchorPlacement, Layout, Overlay, OverlayFlags, OverlayPlacement, Position, Responsive,
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (animated_bottom, animated_start, static_adj, overlay_adj) = {
+        let mut tx = store.tx();
+        let anc = tx.create();
+        let animated_bottom = tx.create();
+        let animated_start = tx.create();
+        let static_adj = tx.create();
+        let overlay_adj = tx.create();
+        tx.set_children(
+            NodeId::ROOT,
+            &[anc, animated_bottom, animated_start, static_adj, overlay_adj],
+        );
+        tx.edit::<Responsive>(anc).anchor_name("btn");
+
+        // 1. Centered adjacent placement (`Bottom`) WITH `Inset` transition -> explicit `anchor()` + `translate`.
+        tx.edit::<Layout>(animated_bottom).position(Position::Absolute);
+        tx.edit::<Responsive>(animated_bottom)
+            .anchor_target("btn")
+            .anchor_placement(AnchorPlacement::Bottom);
+        tx.edit::<Motion>(animated_bottom)
+            .transitions(Some(&Transitions::new([TransitionSpec::inset(180)])));
+
+        // 2. Edge-aligned adjacent placement (`TopEnd`) WITH `All` transition -> explicit `bottom`/`right` `anchor()`.
+        tx.edit::<Layout>(animated_start).position(Position::Absolute);
+        tx.edit::<Responsive>(animated_start)
+            .anchor_target("btn")
+            .anchor_placement(AnchorPlacement::TopEnd);
+        tx.edit::<Motion>(animated_start)
+            .transitions(Some(&Transitions::new([TransitionSpec::all(180)])));
+
+        // 3. Adjacent placement with ONLY `Opacity` transition -> keeps `position-area`, no override!
+        tx.edit::<Layout>(static_adj).position(Position::Absolute);
+        tx.edit::<Responsive>(static_adj)
+            .anchor_target("btn")
+            .anchor_placement(AnchorPlacement::RightStart);
+        tx.edit::<Motion>(static_adj).transitions(Some(&Transitions::new([
+            TransitionSpec::new(TransitionProperty::Opacity, 180),
+        ])));
+
+        // 4. `Overlay` node with `Inset` transition -> stays untouched (`position-area` preserved).
+        tx.edit::<Overlay>(overlay_adj)
+            .anchor_id("btn")
+            .placement(OverlayPlacement::LeftEnd)
+            .options(OverlayFlags::OPEN);
+        tx.edit::<Motion>(overlay_adj)
+            .transitions(Some(&Transitions::new([TransitionSpec::inset(180)])));
+
+        tx.commit_into(&mut changes);
+        (animated_bottom, animated_start, static_adj, overlay_adj)
+    };
+    let _ = (animated_bottom, animated_start, static_adj, overlay_adj);
+
+    let mut web = WebBackend::new();
+    web.register_table_system(MotionWebSystem::new());
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+
+    assert!(
+        ssr.style_css.contains(
+            "position-area:none!important;top:anchor(bottom);left:anchor(center);translate:-50% 0;"
+        ),
+        "Bottom adjacent with Inset transition must emit explicit anchor() insets: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css
+            .contains("position-area:none!important;bottom:anchor(top);right:anchor(right);"),
+        "TopEnd adjacent with All transition must emit explicit anchor() insets: {}",
+        ssr.style_css
+    );
+    assert!(
+        !ssr.style_css.contains("left:anchor(right);top:anchor(top);"),
+        "adjacent node without Inset transition must not emit anchor() override: {}",
+        ssr.style_css
+    );
+    assert!(
+        !ssr.style_css.contains("right:anchor(left);bottom:anchor(bottom);"),
+        "Overlay node must not emit in-tree adjacent anchor() override: {}",
+        ssr.style_css
+    );
+}

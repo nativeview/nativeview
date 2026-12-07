@@ -10,11 +10,14 @@ use nativeview_abi::hash::HashMap;
 use nativeview_abi::num::{write_f32, write_u64};
 use nativeview_backend_web::css::{format_plugin_class, CssClassNaming};
 use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
+use nativeview_backend_web::overlay_anchor::write_adjacent_anchor_inset_css;
 use nativeview_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
 use nativeview_motion::{
-    EasingCurve, Motion, SpringSpec, StepPosition, TransitionProperty, TransitionSpec, Transitions,
+    resolve_transition_for, EasingCurve, Motion, SpringSpec, StepPosition, TransitionProperty,
+    TransitionSpec, Transitions,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::{Overlay, Responsive};
 
 #[cfg(test)]
 mod tests;
@@ -337,6 +340,21 @@ impl WebTableSystem for MotionWebSystem {
             out.push_class_rule(rule.class_name, rule.decls);
             if let Some(rm) = rule.reduced_motion_rule {
                 out.push_media_rule(rm);
+            }
+            // Adjacent in-tree anchored nodes emit `position-area` by default, which CSS cannot
+            // interpolate via `transition: inset`. When an `Inset`/`All` transition is active on a
+            // non-`Overlay` anchored node, override `position-area` with explicit `anchor()` inset
+            // coordinates so native CSS Anchor Positioning glides adjacent placements smoothly too.
+            if !store.has::<Overlay>(node)
+                && resolve_transition_for(specs.iter(), TransitionProperty::Inset).is_some()
+                && let Some(resp) = store.try_row::<Responsive>(node)
+                && resp.has_anchor_target()
+                && let Some(ov_pl) = resp.anchor_placement().adjacent()
+            {
+                let mut decls = String::with_capacity(80);
+                write_adjacent_anchor_inset_css(ov_pl, &mut decls);
+                let cls = format_plugin_class(naming, "nv-ai-", &[decls.as_bytes()]);
+                out.push_class_rule(cls, decls);
             }
         }
     }

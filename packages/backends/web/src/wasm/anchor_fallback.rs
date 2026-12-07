@@ -28,8 +28,9 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use crate::css::write_px;
 use crate::events::DomListenerGuard;
 use crate::overlay_anchor::{
-    FALLBACK_STYLE_PROPS, clamp_overlay_max_height, fallback_kind_attr_value,
-    needs_js_anchor_fallback, needs_js_anchored_fallback_state, side_css_keyword,
+    FALLBACK_STYLE_PROPS, FallbackInlineCache, FallbackSyncState, clamp_overlay_max_height,
+    fallback_kind_attr_value, needs_js_anchor_fallback, needs_js_anchored_fallback_state,
+    side_css_keyword,
 };
 
 #[wasm_bindgen(inline_js = "
@@ -61,6 +62,36 @@ fn clear_fallback_styles(el: &web_sys::Element) {
     }
 }
 
+fn apply_fallback_inline_cache(
+    style: &web_sys::CssStyleDeclaration,
+    cache: &FallbackInlineCache,
+    buf: &mut String,
+) {
+    let set_opt_px = |buf: &mut String, prop: &str, v: Option<f32>| {
+        if let Some(px) = v {
+            buf.clear();
+            write_px(px, buf);
+            let _ = style.set_property(prop, buf);
+        } else {
+            let _ = style.remove_property(prop);
+        }
+    };
+    let _ = style.set_property("position-area", "none");
+    let _ = style.set_property("margin", "0");
+    let _ = style.set_property("position", if cache.is_fixed { "fixed" } else { "absolute" });
+    set_opt_px(buf, "left", Some(cache.left));
+    set_opt_px(buf, "top", Some(cache.top));
+    if cache.width.is_some() {
+        set_opt_px(buf, "width", cache.width);
+    }
+    if cache.height.is_some() {
+        set_opt_px(buf, "height", cache.height);
+    }
+    set_opt_px(buf, "min-width", cache.min_width);
+    set_opt_px(buf, "max-width", cache.max_width);
+    set_opt_px(buf, "max-height", cache.max_height);
+}
+
 #[derive(Clone)]
 struct FallbackEntry {
     el: web_sys::Element,
@@ -72,6 +103,7 @@ struct FallbackEntry {
     size_match: AnchorSizeMatch,
     inset_over: bool,
     author_max_height: Length,
+    last_written: Option<FallbackInlineCache>,
 }
 
 /// Owns active `getBoundingClientRect()` fallback registrations and a single pair of shared
@@ -111,23 +143,37 @@ impl OverlayAnchorFallbackManager {
         std::mem::replace(&mut self.dirty, false)
     }
 
-    /// Stops the JS fallback for `id`; `true` when it cleared fallback positioning properties
-    /// from the element's inline style (which the caller must then rewrite).
-    pub(crate) fn remove(&mut self, id: NodeId) -> bool {
+    /// Stops the JS fallback for `id`; returns [`FallbackSyncState::Exited`] when fallback
+    /// positioning properties were removed (so the caller restores author `style`).
+    pub(crate) fn remove(&mut self, id: NodeId) -> FallbackSyncState {
         let (removed, empty) = {
             let mut map = self.entries.borrow_mut();
             let removed = map.remove(&id);
             (removed, map.is_empty())
         };
-        let cleared = removed.is_some();
-        if let Some(entry) = removed {
+        let state = if let Some(entry) = removed {
             clear_fallback_styles(&entry.el);
-        }
+            FallbackSyncState::Exited
+        } else {
+            FallbackSyncState::Inactive
+        };
         if empty {
             self.dirty = false;
             self.listeners = None;
         }
-        cleared
+        state
+    }
+
+    /// Re-applies the last fallback-owned inline positioning properties onto `el` purely from Rust
+    /// state after an author `style` attribute rewrite (zero DOM readback).
+    pub(crate) fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element) {
+        let Some(cache) = self.entries.borrow().get(&id).and_then(|e| e.last_written) else {
+            return;
+        };
+        if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
+            let mut buf = String::with_capacity(16);
+            apply_fallback_inline_cache(&html_el.style(), &cache, &mut buf);
+        }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -146,14 +192,14 @@ impl OverlayAnchorFallbackManager {
         self.listeners = None;
     }
 
-    /// Starts, updates or stops the JS fallback for `id`; `true` when the element's inline
-    /// style holds (or just lost) fallback positioning properties.
+    /// Starts, updates, or stops the JS fallback for `id`, preserving cached fallback inline props
+    /// across active retargets so `left`/`top`/`width`/`height` are not wiped before Phase 1.
     pub(crate) fn sync_node(
         &mut self,
         store: &NodeStore,
         id: NodeId,
         el: &web_sys::Element,
-    ) -> bool {
+    ) -> FallbackSyncState {
         let layout = store.try_row::<Layout>(id);
         let disp = layout.as_ref().map_or(Display::Flex, |l| l.display());
         let pos = layout.as_ref().map_or(Position::Static, |l| l.position());
@@ -212,12 +258,18 @@ impl OverlayAnchorFallbackManager {
         if !need_fb {
             return self.remove(id);
         }
-        let (anchor_node, anchor_el) = self
+        let (was_active, anchor_node, anchor_el, last_written) = self
             .entries
             .borrow()
             .get(&id)
-            .filter(|e| e.anchor_name == anchor_name)
-            .map_or((None, None), |e| (e.anchor_node, e.anchor_el.clone()));
+            .map_or((false, None, None, None), |e| {
+                let (an, ael) = if e.anchor_name == anchor_name {
+                    (e.anchor_node, e.anchor_el.clone())
+                } else {
+                    (None, None)
+                };
+                (true, an, ael, e.last_written)
+            });
         let entry = FallbackEntry {
             el: el.clone(),
             anchor_name: anchor_name.to_owned(),
@@ -228,11 +280,12 @@ impl OverlayAnchorFallbackManager {
             size_match,
             inset_over,
             author_max_height,
+            last_written,
         };
         self.entries.borrow_mut().insert(id, entry);
         self.dirty = true;
         self.ensure_listeners();
-        true
+        FallbackSyncState::Active { was_active }
     }
 
     /// Resolves and caches every active fallback entry's target anchor `NodeId` and live DOM
@@ -258,8 +311,8 @@ impl OverlayAnchorFallbackManager {
     }
 
     pub(crate) fn reposition_all(&self) {
-        let entries = self.entries.borrow();
-        reposition_entries(&entries, None);
+        let mut entries = self.entries.borrow_mut();
+        reposition_entries(&mut entries, None);
     }
 
     fn ensure_listeners(&mut self) {
@@ -273,11 +326,11 @@ impl OverlayAnchorFallbackManager {
         let make = |name: &'static str, capture: bool, filter_scroll: bool| {
             let entries = Rc::clone(&self.entries);
             let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
-                if let Ok(map) = entries.try_borrow() {
+                if let Ok(mut map) = entries.try_borrow_mut() {
                     let scroll_el = filter_scroll
                         .then(|| ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()))
                         .flatten();
-                    reposition_entries(&map, scroll_el.as_ref());
+                    reposition_entries(&mut map, scroll_el.as_ref());
                 }
             });
             DomListenerGuard::attach(target.clone(), name, capture, cb)
@@ -300,15 +353,15 @@ fn is_composed_ancestor(ancestor: &web_sys::Node, descendant: &web_sys::Node) ->
 }
 
 fn reposition_entries(
-    entries: &HashMap<NodeId, FallbackEntry>,
+    entries: &mut HashMap<NodeId, FallbackEntry>,
     scroll_target: Option<&web_sys::Element>,
 ) {
     let Some(win) = (!entries.is_empty()).then(web_sys::window).flatten() else {
         return;
     };
     let active: Vec<_> = entries
-        .values()
-        .filter_map(|entry| {
+        .iter()
+        .filter_map(|(&id, entry)| {
             let anchor_el = entry.anchor_el.as_ref()?;
             if !entry.el.is_connected() || !anchor_el.is_connected() {
                 return None;
@@ -324,23 +377,22 @@ fn reposition_entries(
             } else {
                 (0, 0)
             };
-            Some((entry, anchor_el.clone(), html_el, scroll_pos))
+            Some((id, entry, anchor_el.clone(), html_el, scroll_pos))
         })
         .collect();
     if active.is_empty() {
         return;
     }
 
-    // Phase 0: disable CSS `position-area` and clear stale inline coords/`AUTO_SIZE` bounds.
-    for (entry, _, html_el, _) in &active {
+    // Phase 0: disable CSS `position-area` and clear `AUTO_SIZE` bounds. Preserve `left`/`top` for
+    // non-`AUTO_SIZE` anchored nodes (both `Inset` and adjacent placements) so CSS `transition: inset`
+    // glides smoothly from the previous coordinates instead of snapping `auto -> <length>`.
+    for (_, entry, _, html_el, _) in &active {
         let style = html_el.style();
         let _ = style.set_property("position-area", "none");
         let _ = style.set_property("margin", "0");
-        for prop in ["left", "top"].into_iter().filter(|_| !entry.inset_over) {
-            let _ = style.remove_property(prop);
-        }
         if entry.opts.auto_size {
-            for prop in ["min-width", "max-width", "max-height"] {
+            for prop in ["left", "top", "min-width", "max-width", "max-height"] {
                 let _ = style.remove_property(prop);
             }
         }
@@ -351,7 +403,7 @@ fn reposition_entries(
     let vp_h = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let viewport = OverlayViewport::new(vp_w, vp_h);
     let mut updates = Vec::with_capacity(active.len());
-    for &(entry, ref anchor_el, ref html_el, scroll_pos) in &active {
+    for &(id, entry, ref anchor_el, ref html_el, scroll_pos) in &active {
         let ar = anchor_el.get_bounding_client_rect();
         let or = entry.el.get_bounding_client_rect();
         let (op_x, op_y) = if !entry.is_fixed
@@ -407,61 +459,51 @@ fn reposition_entries(
         };
         let min_w = (entry.opts.auto_size && anchor_w > 0.0)
             .then(|| max_w.map_or(anchor_w, |mw| anchor_w.min(mw)));
-        let match_w = entry.size_match.matches_width().then_some(eff_w);
-        let match_h = entry.size_match.matches_height().then_some(eff_h);
-        updates.push((
-            html_el.clone(),
-            entry.is_fixed,
-            x - op_x,
-            y - op_y,
-            match_w,
-            match_h,
-            min_w,
-            max_w,
-            max_h,
-            fb_attr,
-            side_attr,
-            scroll_pos,
-        ));
+        let cache = FallbackInlineCache {
+            is_fixed: entry.is_fixed,
+            left: x - op_x,
+            top: y - op_y,
+            width: entry.size_match.matches_width().then_some(eff_w),
+            height: entry.size_match.matches_height().then_some(eff_h),
+            min_width: min_w,
+            max_width: max_w,
+            max_height: max_h,
+        };
+        updates.push((id, html_el.clone(), cache, fb_attr, side_attr, scroll_pos));
     }
 
     // Phase 2: write-all inline positioning styles and fallback attributes in one batch.
+    // On scroll-only updates, suppress CSS transitions while applying the new coordinates and
+    // flush layout once before restoring transitions so anchors track scroll without rubber-banding.
+    let suppress_transition = scroll_target.is_some();
     let mut buf = String::with_capacity(16);
-    let set_opt_px = |style: &web_sys::CssStyleDeclaration, buf: &mut String, prop: &str, v: Option<f32>| {
-        if let Some(px) = v {
-            buf.clear();
-            write_px(px, buf);
-            let _ = style.set_property(prop, buf);
-        } else {
-            let _ = style.remove_property(prop);
-        }
-    };
-    for (html_el, is_fixed, x, y, match_w, match_h, min_w, max_w, max_h, fb_attr, side_attr, _) in
-        &updates
-    {
+    for (id, html_el, cache, fb_attr, side_attr, _) in &updates {
         let style = html_el.style();
-        let _ = style.set_property("position", if *is_fixed { "fixed" } else { "absolute" });
-        set_opt_px(&style, &mut buf, "left", Some(*x));
-        set_opt_px(&style, &mut buf, "top", Some(*y));
-        if match_w.is_some() {
-            set_opt_px(&style, &mut buf, "width", *match_w);
+        if suppress_transition {
+            let _ = style.set_property_with_priority("transition", "none", "important");
         }
-        if match_h.is_some() {
-            set_opt_px(&style, &mut buf, "height", *match_h);
-        }
-        set_opt_px(&style, &mut buf, "min-width", *min_w);
-        set_opt_px(&style, &mut buf, "max-width", *max_w);
-        set_opt_px(&style, &mut buf, "max-height", *max_h);
+        apply_fallback_inline_cache(&style, cache, &mut buf);
         let _ = html_el.set_attribute("data-nv-anchor-fallback", fb_attr);
         if let Some(side) = side_attr {
             let _ = html_el.set_attribute("data-nv-anchor-side", side);
         } else {
             let _ = html_el.remove_attribute("data-nv-anchor-side");
         }
+        if let Some(entry) = entries.get_mut(id) {
+            entry.last_written = Some(*cache);
+        }
+    }
+    if suppress_transition {
+        for (_, html_el, _, _, _, _) in &updates {
+            let _ = html_el.get_bounding_client_rect();
+        }
+        for (_, html_el, _, _, _, _) in &updates {
+            let _ = html_el.style().remove_property("transition");
+        }
     }
 
     // Phase 3: restore snapshotted `AUTO_SIZE` scroll offsets after all style writes complete.
-    for (html_el, _, _, _, _, _, _, _, _, _, _, (st, sl)) in updates {
+    for (_, html_el, _, _, _, (st, sl)) in updates {
         if st != 0 {
             html_el.set_scroll_top(st);
         }

@@ -13,6 +13,87 @@ use nativeview_tables::tables::{
 
 use crate::css::write_px;
 
+/// Result of synchronizing a node with the Web JS anchor fallback manager.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FallbackSyncState {
+    /// Node is not (and was not) positioned by the JS fallback.
+    Inactive,
+    /// Node just exited the JS fallback (its fallback inline properties were removed).
+    Exited,
+    /// Node is positioned by the JS fallback (`was_active` is `true` on updates/retargets).
+    Active { was_active: bool },
+}
+
+/// Last inline positioning values written by the Web JS anchor fallback (pure Rust cache so
+/// author `style` rewrites never need DOM readback `[INV:web-no-dom-readback]`).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct FallbackInlineCache {
+    pub(crate) is_fixed: bool,
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    pub(crate) width: Option<f32>,
+    pub(crate) height: Option<f32>,
+    pub(crate) min_width: Option<f32>,
+    pub(crate) max_width: Option<f32>,
+    pub(crate) max_height: Option<f32>,
+}
+
+/// How live DOM sync should handle the `style` attribute for an anchor-fallback node.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FallbackStyleAction {
+    /// Author `style` is unchanged while fallback owns inline positioning: leave DOM `style` alone.
+    Skip,
+    /// Rewrite the whole `style` attribute from author inline CSS.
+    RewriteWhole,
+    /// Author `style` changed while fallback is active: write author `style`, then re-apply cached
+    /// fallback inline properties so `left`/`top`/`width`/`height` are never wiped before Phase 1.
+    RewriteAndReapplyFallback,
+}
+
+/// Decides how `element.rs` should sync `CoreAttr::Style` given `state` and whether author `style`
+/// changed since the shadow's last write.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[inline]
+pub(crate) const fn fallback_style_sync_action(
+    state: FallbackSyncState,
+    author_style_changed: bool,
+) -> FallbackStyleAction {
+    match (state, author_style_changed) {
+        (FallbackSyncState::Exited, _) => FallbackStyleAction::RewriteWhole,
+        (FallbackSyncState::Active { was_active: true }, false) => FallbackStyleAction::Skip,
+        (FallbackSyncState::Active { was_active: true }, true) => {
+            FallbackStyleAction::RewriteAndReapplyFallback
+        }
+        (_, false) => FallbackStyleAction::Skip,
+        (_, true) => FallbackStyleAction::RewriteWhole,
+    }
+}
+
+/// Emits explicit CSS `anchor()` inset declarations (`position-area:none!important;` + `top`/
+/// `bottom`/`left`/`right` and optional centering `translate`) for an adjacent [`OverlayPlacement`]
+/// so CSS `transition: inset` glides smoothly on anchor retargets instead of snapping discrete
+/// `position-area`.
+pub fn write_adjacent_anchor_inset_css(placement: OverlayPlacement, out: &mut String) {
+    out.push_str("position-area:none!important;");
+    out.push_str(match placement {
+        OverlayPlacement::Top => "bottom:anchor(top);left:anchor(center);translate:-50% 0;",
+        OverlayPlacement::TopStart => "bottom:anchor(top);left:anchor(left);",
+        OverlayPlacement::TopEnd => "bottom:anchor(top);right:anchor(right);",
+        OverlayPlacement::Bottom => "top:anchor(bottom);left:anchor(center);translate:-50% 0;",
+        OverlayPlacement::BottomStart => "top:anchor(bottom);left:anchor(left);",
+        OverlayPlacement::BottomEnd => "top:anchor(bottom);right:anchor(right);",
+        OverlayPlacement::Left => "right:anchor(left);top:anchor(center);translate:0 -50%;",
+        OverlayPlacement::LeftStart => "right:anchor(left);top:anchor(top);",
+        OverlayPlacement::LeftEnd => "right:anchor(left);bottom:anchor(bottom);",
+        OverlayPlacement::Right => "left:anchor(right);top:anchor(center);translate:0 -50%;",
+        OverlayPlacement::RightStart => "left:anchor(right);top:anchor(top);",
+        OverlayPlacement::RightEnd => "left:anchor(right);bottom:anchor(bottom);",
+    });
+}
+
 /// Inline CSS properties managed by the JS anchor positioning fallback.
 pub const FALLBACK_STYLE_PROPS: [&str; 10] = [
     "position",
@@ -495,5 +576,58 @@ mod tests {
                 && css_plain.contains("overflow-y:auto;"),
             "anchored overlay must emit viewport max-width/max-height/overflow-y clamps, got: {css_plain}"
         );
+    }
+
+    #[test]
+    fn fallback_style_sync_preserves_inline_on_retarget_and_reapplies_on_author_change() {
+        use super::{
+            fallback_style_sync_action, write_adjacent_anchor_inset_css, FallbackStyleAction,
+            FallbackSyncState,
+        };
+
+        // Active retarget with unchanged author style must NOT touch DOM `style` (prevents snap).
+        assert_eq!(
+            fallback_style_sync_action(FallbackSyncState::Active { was_active: true }, false),
+            FallbackStyleAction::Skip
+        );
+        // Active retarget with changed author style rewrites author CSS and re-applies cached fallback.
+        assert_eq!(
+            fallback_style_sync_action(FallbackSyncState::Active { was_active: true }, true),
+            FallbackStyleAction::RewriteAndReapplyFallback
+        );
+        // First enter only writes when author style changed; exit always rewrites whole.
+        assert_eq!(
+            fallback_style_sync_action(FallbackSyncState::Active { was_active: false }, false),
+            FallbackStyleAction::Skip
+        );
+        assert_eq!(
+            fallback_style_sync_action(FallbackSyncState::Active { was_active: false }, true),
+            FallbackStyleAction::RewriteWhole
+        );
+        assert_eq!(
+            fallback_style_sync_action(FallbackSyncState::Exited, false),
+            FallbackStyleAction::RewriteWhole
+        );
+        assert_eq!(
+            fallback_style_sync_action(FallbackSyncState::Inactive, false),
+            FallbackStyleAction::Skip
+        );
+        assert_eq!(
+            fallback_style_sync_action(FallbackSyncState::Inactive, true),
+            FallbackStyleAction::RewriteWhole
+        );
+
+        // All 12 adjacent placements emit `position-area:none!important;` + explicit `anchor()`.
+        for pl in [
+            OverlayPlacement::Top, OverlayPlacement::TopStart, OverlayPlacement::TopEnd,
+            OverlayPlacement::Bottom, OverlayPlacement::BottomStart, OverlayPlacement::BottomEnd,
+            OverlayPlacement::Left, OverlayPlacement::LeftStart, OverlayPlacement::LeftEnd,
+            OverlayPlacement::Right, OverlayPlacement::RightStart, OverlayPlacement::RightEnd,
+        ] {
+            let mut css = String::new();
+            write_adjacent_anchor_inset_css(pl, &mut css);
+            assert!(css.starts_with("position-area:none!important;"), "{pl:?}: {css}");
+            assert!(css.contains("anchor("), "{pl:?}: {css}");
+        }
     }
 }
