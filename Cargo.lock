@@ -4370,6 +4370,7 @@ name = "nativeview-native-component-skia"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
+ "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-native-component",
  "nativeview-store",
@@ -5435,6 +5436,8 @@ dependencies = [
  "nativeview-linking",
  "nativeview-linking-web",
  "nativeview-motion-web",
+ "nativeview-native-component",
+ "nativeview-native-component-web",
  "nativeview-reactive",
  "nativeview-rpc",
  "nativeview-shortcuts",

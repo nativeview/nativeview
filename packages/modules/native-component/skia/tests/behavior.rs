@@ -3,7 +3,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas, SkiaTableRegistry};
+use nativeview_abi::{BinValueView, BinWriter};
+use nativeview_backend_skia::{
+    CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+};
 use nativeview_native_component::{NativeComponent, NativeComponentProps, NATIVE_COMPONENT_PLACEHOLDER_FILL_RGBA};
 use nativeview_native_component_skia::NativeComponentSkiaSystem;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba};
@@ -55,4 +58,57 @@ fn registered_painter_gets_props_and_unregistered_paints_placeholder() {
         assert!(got.abs_diff(want) <= 3, "placeholder fill {r},{g},{b} vs {want}");
     }
     assert!(!system.paint(&store, nodes[1], &PluginCanvas::new(surf.canvas(), 0.0, 40.0, Rgba::BLACK)), "empty boxes skip");
+}
+
+fn encode_dial_props(value: i64, label: &str, enabled: bool) -> NativeComponentProps {
+    let mut w = BinWriter::new();
+    w.map(|m| {
+        m.key("value").i64(value);
+        m.key("label").str(label);
+        m.key("enabled").bool(enabled);
+    });
+    NativeComponentProps(w.finish().expect("valid NvBinValue map").into())
+}
+
+#[test]
+fn painter_decodes_nv_bin_value_props_and_tracks_updates() {
+    let decoded = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&decoded);
+    let system = NativeComponentSkiaSystem::new().with_painter("Dial", move |props, _target| {
+        let view = BinValueView::parse(props).expect("valid NvBinValue map");
+        let value = view.map_get("value").and_then(|v| v.as_i64()).expect("i64 value");
+        let label = view.map_get("label").and_then(|v| v.as_str()).expect("str label").to_owned();
+        let enabled = view.map_get("enabled").and_then(|v| v.as_bool()).expect("bool enabled");
+        sink.lock().unwrap().push((value, label, enabled));
+        true
+    });
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let dial = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        let props = encode_dial_props(42, "Volume", true);
+        tx.edit::<NativeComponent>(node).component("Dial").props(Some(&props));
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let mut surf = CpuSkiaSurface::new_with_scale(80, 40, 1.0).expect("cpu surface");
+    let target = PluginCanvas::new(surf.canvas(), 80.0, 40.0, Rgba::BLACK);
+    assert!(system.paint(&store, dial, &target));
+
+    {
+        let mut tx = store.tx();
+        let props = encode_dial_props(99, "Gain", false);
+        tx.edit::<NativeComponent>(dial).props(Some(&props));
+        tx.commit_into(&mut changes);
+    }
+    assert!(system.paint(&store, dial, &target));
+
+    assert_eq!(
+        *decoded.lock().unwrap(),
+        vec![(42, "Volume".to_owned(), true), (99, "Gain".to_owned(), false)]
+    );
 }

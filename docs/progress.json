@@ -916,25 +916,25 @@
       {
         "id": "native-component",
         "category": "ui-primitive",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": false,
         "leaves": {
-          "android": "cross-verified",
+          "android": "verified",
           "apple": "verified",
-          "compose": "cross-verified",
-          "cxx": "cross-verified",
-          "dart": "cross-verified",
-          "flutter": "cross-verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "gtk": "cross-verified",
           "qt": "cross-verified",
-          "skia": "cross-verified",
-          "web": "cross-verified",
+          "skia": "verified",
+          "web": "verified",
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
         "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings, and a name -> factory registry in every host leaf (web Custom Elements, Skia painters, C++ GTK/Qt/Windows, AppKit/UIKit, Android Views/Compose, Dart/Flutter) with a visible placeholder for unregistered names.",
         "gaps": [
-          "No live run on iOS Simulator, Android device/emulator, Windows, or GTK/Qt live hosts; Android/Compose/Dart/Flutter verified by Robolectric and widget tests only."
+          "No live OS-host run on iOS Simulator (UIKit path compiled with -Werror only), physical/emulator Android device, Windows (Win32 HWND), GTK4, or Qt6; Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), AppKit (ASan/UBSan), C++ core (ASan/UBSan), Android Views & Compose (Robolectric), Dart, and Flutter leaves are verified."
         ]
       },
       {

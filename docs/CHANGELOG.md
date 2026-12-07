@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.6B: Top-Layer Focus Parity, Expanded Single-Source Host Conformance, & `nv.native_component` Multi-Host Verification (`L2`)
+
+- **Top-layer R2 leftovers & modal focus/opener-restore parity (`09fa0f2837`)**: added `OverlayFocusRestore` across `host-java`, Android Views (`backends/android`), and Jetpack Compose (`backends/compose`), fixed synchronous `NV02` frame focus settlement in Flutter (`NvCanvasController.submitFrame`), and added host tests covering removed openers, nested modals, and popovers inside modals across `host-cxx`, `macos-shell`, `swiftui`, `host-java`, Android Views, Compose, and Flutter (driven by single-source `modal_focus_0..8.nv02` fixtures).
+- **Single-source `host-conformance` expanded to 13 cases across 6 families (`e82fa69857`)**: added `focus`, `expect_focus`, `expect_close_events`, `scroll`, and `expect_scroll_offset` checks plus `top_layer/popover_light_dismiss`, `top_layer/modal_escape_and_focus`, and `scroll/vertical_offset_and_clip` across C++, Java, and JS generated runners and all 6 live host probes (`skia-shell`, `macos-shell`, `gtk-shell`, `qt-shell`, Android Robolectric, Web Chrome CDP), fixing Android `ScrollView`/`overflow` viewport clipping and headless-Chrome `<dialog>` close flushing (`WebBackend::flush_native_changes`).
+- **`nv.native_component` multi-host verification (`L1` → `L2`)**: verified C++ core (`native_component_cxx_test`, ASan/UBSan), Apple AppKit (`apple_native_component_test`, ASan/UBSan + iOS Simulator SDK `-Werror`), Android Views & Jetpack Compose (Robolectric), Dart, Flutter, Skia CPU raster + `NvBinValue` prop decode (`BinWriter`/`BinValueView`), and a new live Chrome CDP E2E suite (`hosts/web-shell/e2e/native_component.mjs` via `NvNativeComponentWebProbe`) covering Custom Element realization, `NvBinValue` props + in-place update deltas, `nv-native-component` custom event bridging + `stopPropagation`, component renames, and unregistered placeholders.
+
+---
+
 ## Wave 3.2 Architectural Parity: Repo-Wide `<= 650` LOC Hygiene, `LayoutDirection` SceneFact & SVG RTL Mirroring, Top-Layer Focus Parity, Complete `StyleCascade`, Named `@container` & Container Units
 
 - **Zero `[INV:max-650-lines]` violations repo-wide (`276470c8e3`)**: split the final 2 oversize Rust production files (`packages/core/store/src/resource/mod.rs` and `packages/modules/svg/src/picture.rs`) into focused submodules under `<= 650` lines each.

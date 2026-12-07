@@ -149,6 +149,16 @@ pub const fn density_id(density: UiDensity) -> &'static str {
     }
 }
 
+/// Next density preset: Compact → Comfortable → Spacious → Compact.
+#[inline]
+pub const fn next_density(density: UiDensity) -> UiDensity {
+    match density {
+        UiDensity::Compact => UiDensity::Comfortable,
+        UiDensity::Comfortable => UiDensity::Spacious,
+        UiDensity::Spacious => UiDensity::Compact,
+    }
+}
+
 /// Supported live `nativeview-i18n` locales in the toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 #[repr(u8)]

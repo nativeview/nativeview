@@ -14,6 +14,7 @@ import { runCoreControlsSuite } from "./core_controls.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
 import { runLinkingWebSuite } from "./linking.mjs";
+import { runNativeComponentWebSuite } from "./native_component.mjs";
 import { runStudioStoragePersistenceSuite } from "./studio_views.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad.mjs";
 import { runTvLiveProbesSuite } from "./tv_probes.mjs";
@@ -95,6 +96,12 @@ const ONLY_SUITES = {
     url: "?app=studio&ws=off&bundle=dev",
     ready: STUDIO_DEV_READY,
     run: (ctx) => runHostConformanceWebSuite(ctx),
+  },
+  "native-component": {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runNativeComponentWebSuite(ctx),
   },
   camera: {
     ...KITCHEN_SINK,

@@ -9,7 +9,7 @@ use nativeview_backend_web::WebBackend;
 use nativeview_tv::{RemoteAction, WebTvPlatform};
 use nativeview_tv_web::{WeakWebTvController, WebTvConfig, WebTvController};
 
-use crate::state::next_theme_mode;
+use crate::state::{next_density, next_theme_mode};
 use crate::{GallerySection, KitchenSinkState};
 
 const MAX_ACTION_LOG: usize = 64;
@@ -275,7 +275,7 @@ impl KitchenSinkTvHandle {
                 }
                 RemoteAction::ColorGreen => {
                     host_for_actions.mutate_state(&mut |st| {
-                        st.density = st.density.next();
+                        st.density = next_density(st.density);
                         true
                     });
                     true

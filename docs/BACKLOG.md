@@ -77,8 +77,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — UI & OS Capability Maturity (from [progress.json](./progress.json))
 
-- [ ] **`nv.native_component` runtime verification on unrun hosts**
-  - Run the native-component leaves end to end where this Mac could not: iOS Simulator (UIKit path compiled only), Android Views / Compose on an emulator, Windows (mingw-compiled only: `WinNativeChildHook` HWND placement, `STATIC` placeholder, `DestroyWindow` on unmount), GTK4 / Qt live hosts with a registered factory.
+- [ ] **`nv.native_component` remaining OS-host verification & dogfood example (`L2` — Web Chrome CDP, Skia, AppKit, C++ core, Android/Compose Robolectric, Dart, Flutter verified)**
+  - Run the remaining OS-host leaves end to end where this Mac could not: iOS Simulator (UIKit path compiled only), Android Views / Compose on a physical device or emulator, Windows (mingw-compiled only: `WinNativeChildHook` HWND placement, `STATIC` placeholder, `DestroyWindow` on unmount), and GTK4 / Qt6 live hosts with a registered factory.
   - Add a dogfood example that imports a real RN component (`nv codegen import-rn`) and registers a factory on each host.
 
 - [ ] **Close-Request Host Follow-Ups ([INV:close-request-single-path] landed across all 9 native hosts + Web; SwiftUI/UIKit/Flutter focus, Tab-trap & modal opener restore parity landed)**
