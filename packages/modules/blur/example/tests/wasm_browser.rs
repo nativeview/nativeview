@@ -9,6 +9,26 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
+struct DomMountGuard {
+    el: web_sys::Element,
+}
+
+impl DomMountGuard {
+    fn new(document: &web_sys::Document, id: &str) -> Self {
+        let body = document.body().expect("body");
+        let el = document.create_element("div").expect("create mount div");
+        el.set_id(id);
+        body.append_child(&el).expect("append mount div");
+        Self { el }
+    }
+}
+
+impl Drop for DomMountGuard {
+    fn drop(&mut self) {
+        self.el.remove();
+    }
+}
+
 fn click_test_id(document: &web_sys::Document, test_id: &str) {
     let selector = format!("[data-testid=\"{test_id}\"]");
     document
@@ -24,11 +44,7 @@ fn click_test_id(document: &web_sys::Document, test_id: &str) {
 fn blur_web_showcase_updates_backdrop_filter_tint_and_tears_down_cleanly() {
     let window = web_sys::window().expect("window");
     let document = window.document().expect("document");
-    let body = document.body().expect("body");
-
-    let mount = document.create_element("div").expect("create mount div");
-    mount.set_id("blur-test-root");
-    body.append_child(&mount).expect("append mount div");
+    let mount = DomMountGuard::new(&document, "blur-test-root");
 
     let handle = nativeview_blur_showcase::web_mount::mount_blur_showcase("blur-test-root")
         .expect("mount_blur_showcase");
@@ -114,7 +130,7 @@ fn blur_web_showcase_updates_backdrop_filter_tint_and_tears_down_cleanly() {
         .expect("background-color");
     assert_eq!(
         cleared_bg, "rgba(0, 0, 0, 0)",
-        "TintPreset::None must clear tint background-color"
+        "BlurTint::None must clear tint background-color"
     );
 
     // Crisp foreground title tracks the active material.
@@ -126,6 +142,5 @@ fn blur_web_showcase_updates_backdrop_filter_tint_and_tears_down_cleanly() {
 
     // Clean teardown removes the entire mounted DOM subtree.
     drop(handle);
-    assert_eq!(mount.child_element_count(), 0);
-    mount.remove();
+    assert_eq!(mount.el.child_element_count(), 0);
 }

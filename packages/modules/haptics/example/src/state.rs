@@ -10,8 +10,8 @@ pub struct HapticsPreset {
     pub style: PressHaptic,
 }
 
-/// Seven core tactile feedback styles spanning selection, impact intensity, and notifications.
-pub const HAPTICS_PRESETS: [HapticsPreset; 7] = [
+/// Nine tactile feedback styles spanning selection, all five impact intensities, and notifications.
+pub const HAPTICS_PRESETS: [HapticsPreset; 9] = [
     HapticsPreset {
         test_id: "preset-selection",
         label: "Selection",
@@ -31,6 +31,16 @@ pub const HAPTICS_PRESETS: [HapticsPreset; 7] = [
         test_id: "preset-impact-heavy",
         label: "Impact Heavy",
         style: PressHaptic::Impact(ImpactStyle::Heavy),
+    },
+    HapticsPreset {
+        test_id: "preset-impact-soft",
+        label: "Impact Soft",
+        style: PressHaptic::Impact(ImpactStyle::Soft),
+    },
+    HapticsPreset {
+        test_id: "preset-impact-rigid",
+        label: "Impact Rigid",
+        style: PressHaptic::Impact(ImpactStyle::Rigid),
     },
     HapticsPreset {
         test_id: "preset-success",
@@ -76,7 +86,7 @@ pub const TRIGGER_OPTIONS: [TriggerOption; 4] = [
     },
     TriggerOption {
         test_id: "trigger-snap",
-        label: "Snap",
+        label: "Snap (Reserved)",
         trigger: HapticTrigger::Snap,
     },
 ];

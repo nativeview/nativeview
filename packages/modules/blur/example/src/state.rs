@@ -201,8 +201,3 @@ pub const BACKDROP_LAYERS: [BackdropLayer; 5] = [
         color: ColorRgba::rgb(16, 185, 129),
     },
 ];
-
-/// Crisp high-contrast foreground text color for the glass card content.
-pub const GLASS_CARD_BORDER: ColorRgba = ColorRgba::rgba(255, 255, 255, 96);
-pub const GLASS_CARD_TEXT: ColorRgba = ColorRgba::rgb(248, 250, 252);
-pub const GLASS_CARD_SUBTEXT: ColorRgba = ColorRgba::rgb(226, 232, 240);

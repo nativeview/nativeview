@@ -771,7 +771,7 @@
           "web"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Direct-FFI + declarative press haptics (`nv.haptic` 1-word 4-trigger table, X1 pre-dispatch interceptors, `NodeHapticExt` / `view!` props, `#[batchable]` HapticsBatch, `interaction` + `prepare`): Apple singleton `UIFeedbackGenerator` cache + macOS Force Touch, Android `View.performHapticFeedback` (API 34/30) + Compose `HapticFeedbackType` leaf, Windows `SimpleHapticsController` C11/C++20 leaf, Dart/Flutter `HapticFeedback`, Web single-sourced PWM `navigator.vibrate` (`nv_policy!`) + iOS Safari lazy/pooled switch overlay (`HapticWebSystem`), `UnsupportedHapticsHost` on Linux, and standalone interactive packages/modules/haptics/example showcase app (HeadlessBackend + HapticWebSystem wasm32 live browser showcase)."
+        "summary": "Direct-FFI + declarative press haptics (`nv.haptic` 1-word 4-trigger table, X1 pre-dispatch interceptors, `NodeHapticExt` / `view!` props, `#[batchable]` HapticsBatch, `interaction` + `prepare`): Apple singleton `UIFeedbackGenerator` cache + macOS Force Touch, Android `View.performHapticFeedback` (API 34/30) + Compose `HapticFeedbackType` leaf, Windows `SimpleHapticsController` C11/C++20 leaf, Dart/Flutter `HapticFeedback`, Web single-sourced PWM `navigator.vibrate` (`nv_policy!`) + iOS Safari lazy/pooled switch overlay (`HapticWebSystem`), `UnsupportedHapticsHost` on Linux, and standalone interactive packages/modules/haptics/example showcase app (Skia desktop `NativeHaptics` + `--headless-smoke` + Web `WebHaptics` Direct-FFI PWM `navigator.vibrate` & `HapticWebSystem` iOS switch overlay)."
       },
       {
         "id": "icons",

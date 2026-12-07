@@ -24,7 +24,6 @@ web = [
 [dependencies]
 nativeview-abi = { path = "../../../core/abi" }
 nativeview-blur = { path = ".." }
-nativeview-engine = { path = "../../../core/engine" }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
 nativeview-style = { path = "../../../core/style" }
@@ -42,6 +41,7 @@ web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", 
 nativeview-backend-headless = { path = "../../../backends/headless" }
 nativeview-backend-web = { path = "../../../backends/web" }
 nativeview-blur-web = { path = "../web" }
+nativeview-engine = { path = "../../../core/engine" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3.80"

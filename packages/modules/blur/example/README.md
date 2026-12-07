@@ -2,6 +2,8 @@
 
 Interactive showcase exercising declarative `nv.blur_surface` (`BlurSurface`, all 6 `BlurMaterial` presets, variable `intensity`, optional `tint`, and `STACKING_CONTEXT` isolation) over a vivid layered backdrop with crisp foreground card content.
 
+> **Platform coverage note:** `nativeview-blur` ships leaves for `web`, `apple`, `swiftui`, `dart`, and `flutter` — there is no Skia blur leaf, so this Rust standalone showcase runs live in browsers (`wasm32` via `BlurWebSystem`) and verifies table/CSS parity headlessly on native (`HeadlessBackend` + `BlurWebSystem`).
+
 ## Run Native Headless & Web-CSS Verification
 
 ```bash
@@ -32,7 +34,9 @@ Then serve `packages/modules/blur/example/web/` with any static HTTP server and 
 # Apple & SwiftUI package suites (macOS)
 swift test --package-path packages/modules/blur
 
-# AppKit live blur suite (hosts/macos-shell)
+# AppKit live blur suite (configure & build hosts/macos-shell first)
+cmake -S hosts/macos-shell -B hosts/macos-shell/build -DNV_MODULES=blur
+cmake --build hosts/macos-shell/build --target macos_blur_test
 ctest --test-dir hosts/macos-shell/build -R macos_blur_test --output-on-failure
 
 # Dart & Flutter BackdropFilter suites

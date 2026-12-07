@@ -1,8 +1,21 @@
 # `nativeview-haptics` Standalone Showcase Example
 
-Interactive showcase exercising declarative `nv.haptic` (`Haptic` 1-word 4-trigger sparse table, `NodeHapticExt` / `view!` `haptic:`, `haptic_down:`, and `haptic_long_press:` props, `HapticTrigger::{PressActivate, PressDown, LongPress, Snap}`, `PressHaptic` presets across selection/impact/notification/toggle, `Switch` C1 toggle haptics, and mute/clear teardown).
+Interactive cross-platform showcase exercising declarative `nv.haptic` (`Haptic` 1-word 4-trigger sparse table, `NodeHapticExt` / `view!` `haptic:`, `haptic_down:`, and `haptic_long_press:` props, `HapticTrigger::{PressActivate, PressDown, LongPress, Snap}`, all 9 `PressHaptic` selection/impact/notification presets, `Switch` C1 `ToggleOn`/`ToggleOff` haptics, and global mute/restore teardown) across Skia desktop (`NativeHaptics`) and Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay).
 
-## Run Native Headless, Pre-Dispatch & Web-Decoration Verification
+## Run Desktop Skia Window (`NativeHaptics`)
+
+```bash
+cargo run --manifest-path packages/modules/haptics/example/Cargo.toml
+```
+
+## Run Headless Skia Smoke & Screenshot
+
+```bash
+cargo run --manifest-path packages/modules/haptics/example/Cargo.toml -- --headless-smoke
+cargo run --manifest-path packages/modules/haptics/example/Cargo.toml -- --screenshot /tmp/haptics-showcase.png
+```
+
+## Run Native Headless, Interceptor & Skia Verification
 
 ```bash
 cargo test --manifest-path packages/modules/haptics/example/Cargo.toml
@@ -10,7 +23,7 @@ cargo test --manifest-path packages/modules/haptics/example/Cargo.toml
 
 ## Run Live Browser (`wasm32`) Verification
 
-On a fresh checkout, materialize generated Web policy files first with `cargo xtask codegen abi`:
+On a fresh checkout, materialize generated Web PWM policy files first with `cargo xtask codegen abi`:
 
 ```bash
 cargo xtask codegen abi
@@ -21,7 +34,10 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
 
 ## Build Web Bundle
 
+Run `cargo xtask codegen abi` first on a fresh checkout so `packages/modules/haptics/web/js/nv_haptics_web_policy.generated.js` exists:
+
 ```bash
+cargo xtask codegen abi
 wasm-pack build packages/modules/haptics/example --target web --out-dir web/pkg -- --features web
 ```
 

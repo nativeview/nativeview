@@ -13,7 +13,7 @@ use nativeview_view::{component, table_effect, view, AnyView, AriaProps, View};
 
 use crate::state::{
     effective_blur_px, material_label, material_test_id, next_material, BlurIntensity, BlurTint,
-    ALL_MATERIALS, BACKDROP_LAYERS, GLASS_CARD_BORDER, GLASS_CARD_SUBTEXT, GLASS_CARD_TEXT,
+    ALL_MATERIALS, BACKDROP_LAYERS,
 };
 
 /// Root interactive `view!` component exercising declarative `nv.blur_surface` materials,
@@ -127,7 +127,8 @@ pub fn BlurShowcaseApp() -> impl View {
                 style: move || {
                     let theme = use_theme();
                     TypedStyle::col()
-                        .width_px(740.0)
+                        .width_pct(100.0)
+                        .max_width_px(740.0)
                         .padding(16.0)
                         .gap(12.0)
                         .bg(theme.surface.base)
@@ -191,7 +192,7 @@ pub fn BlurShowcaseApp() -> impl View {
                             .overflow(Overflow::Hidden)
                             .align(FlexAlign::Center)
                             .justify(FlexJustify::Center)
-                            .width_px(708.0)
+                            .width_pct(100.0)
                             .height_px(220.0)
                             .radius(14.0)
                             .border(1.0, theme.border.default)
@@ -203,21 +204,28 @@ pub fn BlurShowcaseApp() -> impl View {
                         test_id: "blur-surface-card",
                         aria: AriaProps::new().label("Backdrop blur surface card"),
                         with: blur_modifier,
-                        style: TypedStyle::col()
-                            .position_relative()
-                            .z_index(1)
-                            .width_px(360.0)
-                            .padding(18.0)
-                            .gap(6.0)
-                            .radius(16.0)
-                            .border(1.0, GLASS_CARD_BORDER),
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::col()
+                                .position_relative()
+                                .z_index(1)
+                                .width_pct(88.0)
+                                .max_width_px(360.0)
+                                .padding(18.0)
+                                .gap(6.0)
+                                .radius(16.0)
+                                .border(1.0, theme.border.default)
+                        },
                     ) {
                         Text(
                             move || format!("{} Material", material_label(material.get())),
                             test_id: "blur-card-title",
-                            style: TypedStyle::new()
-                                .color(GLASS_CARD_TEXT)
-                                .font_size(17.0),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .color(theme.text.primary)
+                                    .font_size(17.0)
+                            },
                         )
                         Text(
                             move || {
@@ -229,15 +237,21 @@ pub fn BlurShowcaseApp() -> impl View {
                                 )
                             },
                             test_id: "blur-card-readout",
-                            style: TypedStyle::new()
-                                .color(GLASS_CARD_SUBTEXT)
-                                .font_size(12.0),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .color(theme.text.secondary)
+                                    .font_size(12.0)
+                            },
                         )
                         Text(
                             "Foreground typography stays razor-sharp above the blurred backdrop.",
-                            style: TypedStyle::new()
-                                .color(GLASS_CARD_TEXT)
-                                .font_size(12.0),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .color(theme.text.primary)
+                                    .font_size(12.0)
+                            },
                         )
                     }
                 }

@@ -28,11 +28,7 @@ impl Drop for WebBlurShowcaseHandle {
 impl WebBlurShowcaseHandle {
     /// Flushes any queued DOM events synchronously (useful in headless browser tests).
     pub fn flush(&self) {
-        let _ = self
-            .controller
-            .session()
-            .try_borrow_mut()
-            .map(|mut s| s.pump_events());
+        let _ = self.controller.pump_events();
     }
 }
 

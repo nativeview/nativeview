@@ -5,15 +5,20 @@ name = "nativeview-example-haptics-showcase"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Standalone interactive declarative haptics showcase built on nativeview-view, nativeview-ui, and nativeview-haptics."
+description = "Standalone interactive declarative haptics showcase built on nativeview-view, nativeview-ui, and nativeview-haptics across Skia desktop and Web."
 publish = false
 
 [lib]
 name = "nativeview_haptics_showcase"
 crate-type = ["rlib", "cdylib"]
 
+[[bin]]
+name = "haptics-showcase"
+path = "src/main.rs"
+
 [features]
 web = [
+    "dep:nativeview-app",
     "dep:nativeview-backend-web",
     "dep:nativeview-backend-web-runtime",
     "dep:nativeview-haptics-web",
@@ -23,7 +28,6 @@ web = [
 
 [dependencies]
 nativeview-abi = { path = "../../../core/abi" }
-nativeview-engine = { path = "../../../core/engine" }
 nativeview-haptics = { path = "..", features = ["view"] }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
@@ -32,20 +36,30 @@ nativeview-tables = { path = "../../../core/tables" }
 nativeview-ui = { path = "../../../framework/ui" }
 nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
+nativeview-app = { path = "../../../core/app", optional = true }
 nativeview-backend-web = { path = "../../../backends/web", optional = true }
 nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
 nativeview-haptics-web = { path = "../web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
-web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "Element", "HtmlElement", "Window"], optional = true }
+web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Window"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-skia = { path = "../../../backends/skia" }
+nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+nativeview-haptics = { path = "..", features = ["native", "view"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-app = { path = "../../../core/app" }
 nativeview-backend-headless = { path = "../../../backends/headless" }
 nativeview-backend-web = { path = "../../../backends/web" }
+nativeview-backend-web-runtime = { path = "../../../backends/web-runtime" }
+nativeview-engine = { path = "../../../core/engine" }
 nativeview-haptics-web = { path = "../web" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = "0.3.107"
 wasm-bindgen-test = "0.3.80"
+web-sys = { version = "0.3.107", features = ["Event", "EventInit", "MouseEvent", "MouseEventInit", "Navigator", "PointerEvent", "PointerEventInit"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.18 Review Fixes: `blur/example` & `haptics/example` Direct-FFI `WebHaptics`, Skia Desktop `NativeHaptics`, & Honest Verification
+
+- **`packages/modules/haptics/example/`**:
+  - Wired `WebHaptics` Direct-FFI (`OwnedHostBridge` + `WebDirectState` with `box_haptics_host_ops(Arc::new(WebHaptics::default()))`) alongside `HapticWebSystem` in `src/web_mount.rs` via `start_surface_app_with_mode`, and delegated `flush()` to `WebSurfaceController::pump_events()`.
+  - Added runnable Skia desktop binary (`src/main.rs` + `src/desktop.rs`: `HapticsDesktopBridge` registering OS `NativeHaptics` globally, `--headless-smoke`, `--screenshot`, reusing `skia-desktop` shared headless helpers) plus `tests/skia.rs`.
+  - Wired real `PointerDown` and `ContextMenu` handlers across `haptic-trigger-pad`, `decl-down-card`, and `decl-long-press-card`, made `Fires` increment strictly on the armed trigger event (explicitly labeling `Snap` as schema-reserved), made `Mute Haptics` globally detach `nv.haptic` across all 5 surfaces (pad, declarative cards, and `Switch`), added `ImpactStyle::{Soft, Rigid}` presets (9 total), made layouts responsive (`width_pct(100.0).max_width_px(740.0)`), and upgraded `tests/headless.rs` (real `ReactiveRuntimeApp` + `ViewHapticInterceptor` + `MemoryHaptics`) and `tests/wasm_browser.rs` (both non-iOS `navigator.vibrate` exact `HAPTICS_WEB_POLICY` PWM assertions with 0 overlays and forced iOS switch-overlay lifecycle + mute/recovery under an RAII cleanup guard).
+- **`packages/modules/blur/example/`**:
+  - Delegated `WebBlurShowcaseHandle::flush()` to `WebSurfaceController::pump_events()`, replaced hardcoded `GLASS_CARD_*` colors with `use_theme()` tokens, made layout responsive (`width_pct(100.0).max_width_px(740.0)`), moved `nativeview-engine` to native dev-dependencies, scoped SSR CSS assertions in `tests/headless.rs` strictly to `blur-surface-card`'s `style` attribute + live badge/title/readout checks, wrapped `tests/wasm_browser.rs` DOM mount in an RAII `Drop` guard, and documented `blur` platform coverage + CMake prerequisites in `README.md` and `docs/BACKLOG.md`.
+
+---
+
 ## `framework/ssr` (`L2` → `L3`): Edge `wasm32-wasip2` Streaming SSR Adapter & Single-Source State Machine
 
 - **`packages/framework/http-wasip2` (`dac4dfb297`)**:
