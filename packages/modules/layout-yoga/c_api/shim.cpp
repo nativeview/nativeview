@@ -460,7 +460,8 @@ void nv_yg_node_apply_layout_ext(YGNodeRef node, const NvYogaLayoutExt* ext) noe
     YGNodeStyleSetBorder(node, YGEdgeAll, 0.0f);
     return;
   }
-  YGNodeStyleSetDisplay(node, ext->display == 1 ? YGDisplayNone : YGDisplayFlex);
+  static constexpr YGDisplay kDisplayMap[] = {YGDisplayFlex, YGDisplayNone, YGDisplayContents};
+  YGNodeStyleSetDisplay(node, ext->display < 3 ? kDisplayMap[ext->display] : YGDisplayFlex);
   apply_dim_auto(node, ext->flex_basis_tag, ext->flex_basis_val, YGNodeStyleSetFlexBasis, YGNodeStyleSetFlexBasisPercent, YGNodeStyleSetFlexBasisAuto);
   if (ext->has_aspect_ratio && std::isfinite(ext->aspect_ratio) && ext->aspect_ratio > 0.0f) {
     YGNodeStyleSetAspectRatio(node, ext->aspect_ratio);

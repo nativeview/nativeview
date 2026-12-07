@@ -114,6 +114,15 @@ pub struct NvYogaLayoutExt {
 }
 
 #[inline]
+pub(crate) const fn encode_display(d: Display) -> u8 {
+    match d {
+        Display::None => 1,
+        Display::Contents => 2,
+        _ => 0,
+    }
+}
+
+#[inline]
 fn encode_len(l: Length) -> (u8, f32) {
     if l.is_points() {
         (1, l.value())
@@ -218,7 +227,7 @@ impl NvYogaLayoutExt {
         let pad_inline = l.padding_inline_logical();
         let mar_inline = l.margin_inline_logical();
         Self {
-            display: u8::from(l.display() == Display::None),
+            display: encode_display(l.display()),
             flex_basis_tag,
             flex_basis_val,
             has_aspect_ratio: u8::from(ar.is_some()),

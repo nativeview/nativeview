@@ -4,11 +4,12 @@
 use nativeview_engine::InteractionTracker;
 use nativeview_layout::{InheritedText, MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSlot};
-use nativeview_tables::tables::{Direction, Layout, Overlay, Responsive, Scroll, Typography, Visual};
+use nativeview_tables::tables::{Direction, Display, Layout, Overlay, Responsive, Scroll, Typography, Visual};
 
 use crate::ffi::{
-    NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_apply_layout, nv_yg_node_apply_layout_ext,
-    nv_yg_node_mark_dirty, nv_yg_node_new_with_config, nv_yg_node_set_children,
+    encode_display, NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_apply_layout,
+    nv_yg_node_apply_layout_ext, nv_yg_node_mark_dirty, nv_yg_node_new_with_config,
+    nv_yg_node_set_children,
 };
 use crate::measure::{
     YogaNodeEntry, node_depth_within_limit, preserve_scroll_child_intrinsic_size,
@@ -64,24 +65,21 @@ impl YogaLayoutEngine {
         let Some(entry) = self.nodes.get_mut(&id) else {
             return;
         };
-        // The shared effective-display cascade: static rows, or the pseudo-state result cached by
-        // `refresh_state_display` for nodes whose `StateRules` patch `display`.
-        let hidden_node = entry
+        let mut eff_display = entry
             .state_display
-            .unwrap_or_else(|| nativeview_layout::DisplayEnv::default().display(store, id))
-            == nativeview_tables::tables::Display::None;
+            .unwrap_or_else(|| nativeview_layout::DisplayEnv::default().display(store, id));
+        if id == self.active_root && eff_display == Display::Contents {
+            eff_display = Display::Flex;
+        }
+        let hidden_node = eff_display == Display::None;
+        let is_contents = eff_display == Display::Contents;
         let hoisted_overlay = !self.dry_run && self.top_layer.is_hoisted(id);
         entry.is_hoisted_overlay = hoisted_overlay;
-        let layout = store.try_row::<Layout>(id);
-        let visual = store.try_row::<Visual>(id);
-        let mut props = if let Some(ref l) = layout {
-            NvYogaLayoutProps::from_store_layout(l)
-        } else {
-            NvYogaLayoutProps {
-                flex_shrink: 1.0,
-                ..Default::default()
-            }
-        };
+        entry.is_display_contents = is_contents;
+        let (layout, visual) = (store.try_row::<Layout>(id), store.try_row::<Visual>(id));
+        let mut props = layout
+            .as_ref()
+            .map_or(NvYogaLayoutProps { flex_shrink: 1.0, ..Default::default() }, NvYogaLayoutProps::from_store_layout);
         let preserve =
             !hoisted_overlay && preserve_scroll_child_intrinsic_size(store, &self.top_layer, id);
         entry.shrink_preserved = preserve;
@@ -89,8 +87,8 @@ impl YogaLayoutEngine {
             props.flex_shrink = 0.0;
         }
         let mut ext = NvYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref());
-        ext.display = u8::from(hidden_node);
-        if !hidden_node && hoisted_overlay {
+        ext.display = encode_display(eff_display);
+        if !hidden_node && !is_contents && hoisted_overlay {
             ext.position_mode = 1;
         }
         // SAFETY: `entry.yg_node` is a valid Yoga node owned by `self.nodes`.

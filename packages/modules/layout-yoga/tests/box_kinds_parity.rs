@@ -108,3 +108,118 @@ fn yoga_publishes_the_same_box_kinds_as_taffy() {
         tx.edit::<Interaction>(guarded).disabled(false);
     });
 }
+
+#[test]
+fn yoga_display_contents_matches_taffy_rects_and_root_fallback() {
+    if !require_yoga::require_yoga_or_skip() {
+        return;
+    }
+    use nativeview_engine::{LayoutRect, StoreBackend};
+    use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout};
+    use nativeview_tables::tables::{FlexDirection, Overflow, Scroll, ScrollAxes, Visual};
+
+    let vp = Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (row, c1, c2, a, b, d, e, scroller, sc_wrap, sc_child) = {
+        let mut tx = store.tx();
+        let row = tx.create();
+        tx.edit::<Layout>(row)
+            .flex_direction(FlexDirection::Row)
+            .width(Length::points(300.0))
+            .height(Length::points(40.0))
+            .padding_left(Length::points(10.0))
+            .padding_top(Length::points(10.0));
+        let sized = |tx: &mut Transaction<'_>, w: f32, h: f32| {
+            let id = tx.create();
+            tx.edit::<Layout>(id)
+                .width(Length::points(w))
+                .height(Length::points(h))
+                .flex_shrink(0.0);
+            id
+        };
+        let a = sized(&mut tx, 50.0, 20.0);
+        let b = sized(&mut tx, 60.0, 20.0);
+        let d = sized(&mut tx, 70.0, 20.0);
+        let e = sized(&mut tx, 40.0, 20.0);
+        let c1 = tx.create();
+        let c2 = tx.create();
+        for c in [c1, c2] {
+            tx.edit::<Layout>(c)
+                .display(Display::Contents)
+                .width(Length::points(999.0));
+        }
+        let scroller = tx.create();
+        tx.edit::<Layout>(scroller)
+            .width(Length::points(200.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(scroller).overflow_y(Overflow::Scroll);
+        tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical);
+        let sc_wrap = tx.create();
+        tx.edit::<Layout>(sc_wrap).display(Display::Contents);
+        let sc_child = tx.create();
+        tx.edit::<Layout>(sc_child).width(Length::points(200.0));
+        let inner = sized(&mut tx, 200.0, 150.0);
+
+        tx.set_children(NodeId::ROOT, &[row, scroller]);
+        tx.set_children(row, &[a, c1, e]);
+        tx.set_children(c1, &[b, c2]);
+        tx.set_children(c2, &[d]);
+        tx.set_children(scroller, &[sc_wrap]);
+        tx.set_children(sc_wrap, &[sc_child]);
+        tx.set_children(sc_child, &[inner]);
+        tx.commit_into(&mut changes);
+        (row, c1, c2, a, b, d, e, scroller, sc_wrap, sc_child)
+    };
+
+    let mut taffy = nativeview_backend_headless::HeadlessBackend::new();
+    let mut yoga = nativeview_backend_headless::HeadlessBackend::with_layout(
+        YogaLayoutEngine::new().expect("yoga"),
+    );
+    taffy.set_viewport(nativeview_abi::SurfaceId::ROOT, vp);
+    yoga.set_viewport(nativeview_abi::SurfaceId::ROOT, vp);
+    taffy.commit(&store, &changes).unwrap();
+    yoga.commit(&store, &changes).unwrap();
+
+    for id in [NodeId::ROOT, row, c1, c2, a, b, d, e, scroller, sc_wrap, sc_child] {
+        assert_eq!(yoga.layout_of(id), taffy.layout_of(id), "initial parity for node #{id:?}");
+    }
+    assert_eq!(yoga.layout_of(c1), Some(LayoutRect::default()));
+    assert_eq!(yoga.layout_of(c2), Some(LayoutRect::default()));
+    assert_eq!(yoga.layout_of(b), Some(LayoutRect { x: 60.0, y: 10.0, width: 60.0, height: 20.0 }));
+    assert_eq!(yoga.layout_of(d), Some(LayoutRect { x: 120.0, y: 10.0, width: 70.0, height: 20.0 }));
+    assert_eq!(yoga.layout_of(sc_child).unwrap().height, 150.0);
+
+    // Root `Display::Contents` computes to viewport box; flipping `c1` to `Flex` / `None` / back
+    // stays in lockstep with Taffy.
+    for (label, root_d, c1_d) in [
+        ("root contents", Display::Contents, Display::Contents),
+        ("c1 flex", Display::Contents, Display::Flex),
+        ("c1 none", Display::Contents, Display::None),
+        ("c1 contents again", Display::Flex, Display::Contents),
+    ] {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).display(root_d);
+        tx.edit::<Layout>(c1).display(c1_d).width(Length::points(80.0));
+        tx.commit_into(&mut changes);
+        taffy.commit(&store, &changes).unwrap();
+        yoga.commit(&store, &changes).unwrap();
+        assert_eq!(
+            yoga.layout_of(NodeId::ROOT),
+            Some(LayoutRect { x: 0.0, y: 0.0, width: 400.0, height: 300.0 }),
+            "{label}: root keeps viewport box"
+        );
+        for id in [row, c1, c2, a, b, d, e] {
+            let tr = taffy.layout_of(id).unwrap();
+            let yr = yoga.layout_of(id).unwrap();
+            if c1_d == Display::None && matches!(id, x if x == b || x == c2 || x == d) {
+                assert_eq!((yr.width, yr.height), (0.0, 0.0), "{label}: hidden descendant {id:?}");
+            } else {
+                assert_eq!(yr, tr, "{label}: node #{id:?}");
+            }
+        }
+    }
+
+    // Direct `TaffyStoreLayout` sanity check so unused import never warns.
+    let _ = TaffyStoreLayout::new().name();
+}

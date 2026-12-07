@@ -214,20 +214,29 @@ impl YogaLayoutEngine {
             let Some(entry) = self.nodes.get(&id) else {
                 continue;
             };
-            // SAFETY: `entry.yg_node` is a live owned Yoga node after `calculate_layout`.
-            let raw = unsafe { nv_yg_node_get_layout_rect(entry.yg_node) };
-            let rect = LayoutRect {
-                x: origin_x + raw.x,
-                y: origin_y + raw.y,
-                width: raw.width,
-                height: raw.height,
+            let (rect, child_ox, child_oy) = if entry.is_display_contents {
+                (
+                    LayoutRect { x: origin_x, y: origin_y, width: 0.0, height: 0.0 },
+                    origin_x,
+                    origin_y,
+                )
+            } else {
+                // SAFETY: `entry.yg_node` is a live owned Yoga node after `calculate_layout`.
+                let raw = unsafe { nv_yg_node_get_layout_rect(entry.yg_node) };
+                let rect = LayoutRect {
+                    x: origin_x + raw.x,
+                    y: origin_y + raw.y,
+                    width: raw.width,
+                    height: raw.height,
+                };
+                (rect, rect.x, rect.y)
             };
             self.computed_rects.insert(id, rect);
             if depth < MAX_TREE_DEPTH && !store.is_inline_context_root(id) {
                 if id == root && !self.hoisted_overlays.is_empty() {
                     for &ov in self.hoisted_overlays.iter().rev() {
                         if store.is_live(ov) && !store.is_inline(ov) {
-                            self.rect_stack.push((ov, rect.x, rect.y, depth + 1));
+                            self.rect_stack.push((ov, child_ox, child_oy, depth + 1));
                         }
                     }
                 }
@@ -238,7 +247,7 @@ impl YogaLayoutEngine {
                             .get(&child)
                             .is_some_and(|e| e.is_hoisted_overlay)
                     {
-                        self.rect_stack.push((child, rect.x, rect.y, depth + 1));
+                        self.rect_stack.push((child, child_ox, child_oy, depth + 1));
                     }
                 }
             }
@@ -339,8 +348,12 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         if let Some((prev_root, _, _, _)) = self.last_pass
             && prev_root != root
         {
+            self.active_root = root;
             if store.is_live(prev_root) && self.nodes.contains_key(&prev_root) {
                 self.sync_node_props(store, prev_root, 0);
+            }
+            if self.nodes.contains_key(&root) {
+                self.sync_node_props(store, root, 0);
             }
             self.tree_seeded = false;
             self.typo_dirty = true;

@@ -16,7 +16,7 @@ use nativeview_layout::{
 };
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Visual,
+    Display, FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Visual,
 };
 
 use crate::ffi::{
@@ -28,6 +28,7 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) yg_node: YGNodeRef,
     pub(crate) yoga_parent: Option<NodeId>,
     pub(crate) is_hoisted_overlay: bool,
+    pub(crate) is_display_contents: bool,
     pub(crate) is_paragraph: bool,
     pub(crate) measure_attached: bool,
     pub(crate) shrink_preserved: bool,
@@ -44,6 +45,7 @@ impl YogaNodeEntry {
             yg_node,
             yoga_parent: None,
             is_hoisted_overlay: false,
+            is_display_contents: false,
             is_paragraph: false,
             measure_attached: false,
             shrink_preserved: false,
@@ -360,12 +362,23 @@ pub(crate) fn preserve_scroll_child_intrinsic_size(
     top_layer: &nativeview_layout::TopLayerIndex,
     id: NodeId,
 ) -> bool {
-    if top_layer.is_hoisted(id) {
+    let is_contents = |nid: NodeId| {
+        store.try_row::<Layout>(nid).is_some_and(|l| l.display() == Display::Contents)
+    };
+    if top_layer.is_hoisted(id) || is_contents(id) {
         return false;
     }
-    let Some(parent) = store.parent(id) else {
+    let Some(mut parent) = store.parent(id) else {
         return false;
     };
+    let mut hops = 0usize;
+    while is_contents(parent) && hops < MAX_TREE_DEPTH {
+        let Some(next) = store.parent(parent) else {
+            return false;
+        };
+        parent = next;
+        hops += 1;
+    }
     let p_dir = store
         .try_row::<Layout>(parent)
         .map_or(FlexDirection::Column, |l| l.flex_direction());
