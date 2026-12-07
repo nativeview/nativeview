@@ -372,6 +372,7 @@ impl SkiaCanvasRenderer {
                     radius,
                     inherited_text_color,
                     plugin_epoch,
+                    is_rtl,
                 }
                 | PaintOp::Plugin {
                     node_id,
@@ -379,6 +380,7 @@ impl SkiaCanvasRenderer {
                     radius,
                     inherited_text_color,
                     plugin_epoch,
+                    is_rtl,
                 } => {
                     if let Some(plugins) = plugins {
                         let phase = if matches!(op, PaintOp::PluginBeforeBorders { .. }) {
@@ -400,6 +402,7 @@ impl SkiaCanvasRenderer {
                             *radius,
                             scale,
                             *inherited_text_color,
+                            *is_rtl,
                             font_size,
                             font_weight,
                             context_tag,

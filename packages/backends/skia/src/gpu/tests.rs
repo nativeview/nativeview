@@ -451,6 +451,7 @@ fn cpu_skia_surface_plugin_preserves_transparent_background() {
             radius: 0.0,
             inherited_text_color: Rgba::WHITE,
             plugin_epoch: 0,
+            is_rtl: false,
         }],
     };
     let mut surface = CpuSkiaSurface::new(40, 40).unwrap();

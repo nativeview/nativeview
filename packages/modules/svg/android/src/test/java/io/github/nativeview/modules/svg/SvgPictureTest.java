@@ -45,10 +45,11 @@ class SvgPictureTest {
     private static final class Recorder implements SvgPicture.PathCanvas {
         final StringBuilder log = new StringBuilder();
         final StringBuilder paints = new StringBuilder();
-        float scale, tx, ty;
+        float scaleX, scale, tx, ty;
         float lastMoveX = Float.NaN, lastMoveY = Float.NaN;
 
-        @Override public void transform(float s, float x, float y) { scale = s; tx = x; ty = y; }
+        @Override public void transform(float s, float x, float y) { scaleX = s; scale = s; tx = x; ty = y; }
+        @Override public void transform(float sx, float sy, float x, float y) { scaleX = sx; scale = sy; tx = x; ty = y; }
         @Override public void moveTo(float x, float y) { log.append('M'); lastMoveX = x; lastMoveY = y; }
         @Override public void lineTo(float x, float y) { log.append('L'); }
         @Override public void quadTo(float cx, float cy, float x, float y) { log.append('Q'); }
@@ -77,7 +78,11 @@ class SvgPictureTest {
 
         final Recorder wide = new Recorder();
         assertTrue(SvgPicture.draw(bytes, 200f, 100f, false, 0, wide));
-        assertTrue(wide.scale == 1f && wide.tx == 50f && wide.ty == 0f);
+        assertTrue(wide.scaleX == 1f && wide.scale == 1f && wide.tx == 50f && wide.ty == 0f);
+
+        final Recorder mirrored = new Recorder();
+        assertTrue(SvgPicture.draw(bytes, 200f, 100f, false, 0, true, mirrored));
+        assertTrue(mirrored.scaleX == -1f && mirrored.scale == 1f && mirrored.tx == 150f && mirrored.ty == 0f);
 
         final Recorder tinted = new Recorder();
         SvgPicture.draw(bytes, 100f, 100f, true, 0xCCC06020, tinted);

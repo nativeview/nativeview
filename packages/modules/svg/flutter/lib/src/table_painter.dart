@@ -122,7 +122,9 @@ final class NvSvgTablePainter extends NvTablePainter {
       } else {
         effectiveTint = null;
       }
-      _painter.paint(ctx.canvas, rect, bytes, tint: effectiveTint, borderRadius: radius);
+      final mirror = table.boolean(row, SvgTable.mirrorDirectional) &&
+          s.facts.layoutDirectionAt(index) == nvLayoutDirRtl;
+      _painter.paint(ctx.canvas, rect, bytes, tint: effectiveTint, borderRadius: radius, mirror: mirror);
     }
   }
 }

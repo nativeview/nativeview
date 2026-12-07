@@ -14,7 +14,7 @@ use nativeview_abi_macros::NvAbi;
 
 use crate::{const_id, Key64};
 
-use super::{NV_BOX_KIND_NONE, NV_SCENE_FACT_MAX, NV_TOP_LAYER_STATE_HIDDEN};
+use super::{NV_BOX_KIND_NONE, NV_LAYOUT_DIR_RTL, NV_SCENE_FACT_MAX, NV_TOP_LAYER_STATE_HIDDEN};
 
 /// One entry of `NvSceneView::facts`: a borrowed slab of `count` elements of `stride` bytes
 /// valid until `scene_release`. `align(8)`: 24 bytes on every data model (i686 included).
@@ -154,6 +154,16 @@ scene_facts! {
         shape: PerNode,
         elem: U8 { max: 1 },
         doc: "1 when node slot `index` can hold focus (live, shown, enabled, in no closed overlay, focusable itself), else 0.",
+    },
+    /// Per node: `NV_LAYOUT_DIR_*` (`LTR = 0`, `RTL = 1`), the node's resolved inherited layout
+    /// direction (`Layout.direction` through the full style cascade, inheriting from ancestors and
+    /// defaulting to `LTR`). Shared by directional SVG mirroring (`nv.svg` `mirror_directional`) and
+    /// any host needing per-node resolved layout direction without walking ancestors.
+    LayoutDirection {
+        name: "layout_direction",
+        shape: PerNode,
+        elem: U8 { max: NV_LAYOUT_DIR_RTL },
+        doc: "NV_LAYOUT_DIR_* (0 = LTR, 1 = RTL) of node slot `index`: resolved inherited Layout.direction under the full cascade.",
     },
 }
 

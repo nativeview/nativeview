@@ -190,4 +190,52 @@ final class NvSvgPictureRendererTests: XCTestCase {
         let registry = NvSwiftUIComponentRegistry([comp])
         XCTAssertEqual(registry.count, 1)
     }
+
+    @MainActor
+    func testMirrorHorizontalReflectsAboutNodeBox() throws {
+        var b: [UInt8] = []
+        func u32(_ v: UInt32) { b += withUnsafeBytes(of: v.littleEndian, Array.init) }
+        func f32(_ v: Float) { u32(v.bitPattern) }
+        // 24x24 viewBox with a red bar on the left (x in 0..6).
+        u32(6); u32(0); u32(0); [0, 0, 24, 24].forEach(f32)
+        u32(1); f32(0); f32(0)
+        u32(2); f32(6); f32(0)
+        u32(2); f32(6); f32(24)
+        u32(2); f32(0); f32(24)
+        u32(5)
+        u32(6); u32(1); u32(0xFF00_00FF); u32(0); f32(0)
+        XCTAssertNil(NvSvgPicture.validate(b))
+
+        func sample(mirror: Bool) throws -> (Int, Int) -> (UInt8, UInt8, UInt8, UInt8) {
+            let view = Canvas { context, size in
+                XCTAssertTrue(NvSvgPictureRenderer.draw(
+                    b, into: context, in: CGRect(origin: .zero, size: size), mirrorHorizontal: mirror
+                ))
+            }.frame(width: 48, height: 24)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            let img = try XCTUnwrap(renderer.cgImage)
+            let w = img.width, h = img.height
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+            let ctx = CGContext(
+                data: &rgba, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return { x, y in
+                let i = (y * w + x) * 4
+                return (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])
+            }
+        }
+
+        // 48x24 box: viewBox sits at x 12..36 -> left bar is 12..18 (LTR) or 30..36 (RTL mirrored).
+        let ltr = try sample(mirror: false)
+        XCTAssertGreaterThanOrEqual(ltr(14, 12).0, 250)
+        XCTAssertEqual(ltr(33, 12).3, 0)
+
+        let rtl = try sample(mirror: true)
+        XCTAssertGreaterThanOrEqual(rtl(33, 12).0, 250)
+        XCTAssertEqual(rtl(14, 12).3, 0)
+    }
 }

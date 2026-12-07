@@ -130,7 +130,8 @@ const SvgGeometry* D2DSvgCache::svg(ID2D1Factory* factory, uint32_t node, std::s
 
 bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
                        D2DSvgCache& cache, uint32_t node, const D2D1_RECT_F& bounds,
-                       std::span<const uint8_t> bytes, std::optional<uint32_t> tint) noexcept {
+                       std::span<const uint8_t> bytes, std::optional<uint32_t> tint,
+                       bool mirror_horizontal) noexcept {
   if (rt == nullptr || brush == nullptr || factory == nullptr || !std::isfinite(bounds.left) ||
       !std::isfinite(bounds.top)) {
     return false;
@@ -143,12 +144,14 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
   }
   if (picture == nullptr) return false;
   const std::optional<svg::Transform> t =
-      svg::view_box_transform(picture->header, bounds.right - bounds.left, bounds.bottom - bounds.top);
+      svg::view_box_transform(picture->header, bounds.right - bounds.left, bounds.bottom - bounds.top,
+                              mirror_horizontal);
   if (!t) return false;
   D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
   rt->GetTransform(&prev);
   rt->PushAxisAlignedClip(bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-  rt->SetTransform(D2D1::Matrix3x2F::Scale(t->scale, t->scale) * D2D1::Matrix3x2F::Translation(t->tx, t->ty) *
+  rt->SetTransform(D2D1::Matrix3x2F::Scale(t->mirror ? -t->scale : t->scale, t->scale) *
+                   D2D1::Matrix3x2F::Translation(t->tx, t->ty) *
                    D2D1::Matrix3x2F::Translation(bounds.left, bounds.top) * prev);
   for (const SvgShape& shape : picture->shapes) {
     const svg::ShapePaint paint = svg::tinted(shape.paint, tint);
@@ -196,7 +199,7 @@ class WinSvgPaintComponent final : public nv::win::WinPaintComponent {
     const D2D1_RECT_F bounds =
         D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
                     content_rect.y + content_rect.height);
-    return render_svg_to_d2d(ctx.rt, ctx.brush, ctx.factory, cache_, node_id, bounds, e->bytes, e->tint);
+    return render_svg_to_d2d(ctx.rt, ctx.brush, ctx.factory, cache_, node_id, bounds, e->bytes, e->tint, e->mirror);
 #else
     (void)ctx;
     (void)node_id;

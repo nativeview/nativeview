@@ -24,12 +24,22 @@ fn svg_store(pictures: &[SvgPicture], tint: Option<Rgba>) -> (NodeStore, Vec<Nod
 
 /// Paints `node` through [`SvgSkiaSystem`] onto a fresh black `w x h` Skia raster at `scale`.
 fn paint_raster(store: &NodeStore, node: NodeId, (w, h): (f32, f32), scale: f32) -> PixelBuffer {
+    paint_raster_dir(store, node, (w, h), scale, false)
+}
+
+fn paint_raster_dir(
+    store: &NodeStore,
+    node: NodeId,
+    (w, h): (f32, f32),
+    scale: f32,
+    is_rtl: bool,
+) -> PixelBuffer {
     let (pw, ph) = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
     let mut surface = CpuSkiaSurface::new_with_scale(pw, ph, scale).expect("cpu surface");
     let canvas = surface.canvas();
     canvas.clear(Color::BLACK);
     canvas.scale((scale, scale));
-    let target = PluginCanvas::new(canvas, w, h, Rgba::WHITE);
+    let target = PluginCanvas::new(canvas, w, h, Rgba::WHITE).with_rtl(is_rtl);
     assert!(SvgSkiaSystem.paint(store, node, &target));
     let mut buf = PixelBuffer::new(pw, ph);
     surface.copy_to_pixel_buffer(&mut buf).expect("readback");
@@ -295,8 +305,13 @@ fn mirror_directional_flips_the_picture_about_the_node_box() {
         tx.edit::<Svg>(node).mirror_directional(true);
         tx.commit_into(&mut changes);
     }
+    // Even with `mirror_directional(true)`, LTR MUST NOT flip (parity with Web `[dir=rtl]`).
+    let ltr_mirror = paint_raster_dir(&store, node, (48.0, 24.0), 1.0, false);
+    assert_eq!(ltr_mirror.get_rgb(14, 12), Some((255, 0, 0)), "LTR stays unmirrored");
+    assert_eq!(ltr_mirror.get_rgb(33, 12), Some((0, 0, 0)), "LTR mirrored side stays empty");
+
     for scale in [1.0, 2.0] {
-        let rtl = paint_raster(&store, node, (48.0, 24.0), scale);
+        let rtl = paint_raster_dir(&store, node, (48.0, 24.0), scale, true);
         let at = |x: f32| rtl.get_rgb((x * scale) as u32, (12.0 * scale) as u32);
         assert_eq!(at(33.0), Some((255, 0, 0)), "@{scale}x mirrored bar");
         assert_eq!(at(14.0), Some((0, 0, 0)), "@{scale}x LTR side is empty");

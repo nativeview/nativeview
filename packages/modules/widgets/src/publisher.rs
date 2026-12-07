@@ -4,13 +4,14 @@
 use nativeview_abi::table::{NvTableView, TableKey};
 use nativeview_abi::{
     slab_ptr, ByteLen, NvLayoutRect, NvNodeRow, NvSceneFact, NvSceneView, SceneFact,
-    NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NV_RUNTIME_SCHEMA_HASH,
+    NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL,
+    NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_adaptive_paint::{AdaptivePaint, SystemColor};
 use nativeview_codec::{ByteReader, CodecError};
 use nativeview_hash::Key64;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId, Rgba, TableSlot};
-use nativeview_tables::tables::{Display, Layout};
+use nativeview_tables::tables::{Direction, Display, Layout};
 
 use crate::producer::{BudgetKind, WidgetError};
 
@@ -49,6 +50,7 @@ pub struct WidgetScenePublisher {
     published_tables: Vec<NvTableView>,
     published_dirty_buf: Vec<NodeId>,
     box_kinds: Vec<u8>,
+    layout_direction: Vec<u8>,
     zero_u8_slab: Vec<u8>,
     resource_fields: Vec<(TableSlot, usize)>,
     walk_stack: Vec<(NodeId, usize)>,
@@ -74,6 +76,7 @@ impl WidgetScenePublisher {
             published_tables: Vec::new(),
             published_dirty_buf: Vec::new(),
             box_kinds: Vec::new(),
+            layout_direction: Vec::new(),
             zero_u8_slab: Vec::new(),
             resource_fields: Vec::new(),
             walk_stack: Vec::with_capacity(MAX_WIDGET_NODES),
@@ -114,14 +117,17 @@ impl WidgetScenePublisher {
 
         ensure_zero_slab(&mut self.rects, cap, NvLayoutRect::default());
         ensure_zero_slab(&mut self.box_kinds, cap, NV_BOX_KIND_BOX);
+        ensure_zero_slab(&mut self.layout_direction, cap, NV_LAYOUT_DIR_LTR);
         ensure_zero_slab(&mut self.zero_u8_slab, cap, 0u8);
 
         if cap > 0 {
             self.box_kinds[0] = NV_BOX_KIND_BOX;
+            self.layout_direction[0] = NV_LAYOUT_DIR_LTR;
         }
         for (idx, row) in rows_slice.iter().enumerate().skip(1) {
             if !row.is_live() {
                 self.box_kinds[idx] = NV_BOX_KIND_BOX;
+                self.layout_direction[idx] = NV_LAYOUT_DIR_LTR;
                 continue;
             }
             let id = NodeId::new(idx as u32, row.generation);
@@ -130,6 +136,25 @@ impl WidgetScenePublisher {
                 Some(Display::Contents) => NV_BOX_KIND_CONTENTS,
                 _ => NV_BOX_KIND_BOX,
             };
+            let mut cur = Some(id);
+            let mut dir = NV_LAYOUT_DIR_LTR;
+            for _ in 0..=MAX_WIDGET_DEPTH + 1 {
+                let Some(n) = cur else {
+                    break;
+                };
+                match store.try_row::<Layout>(n).map(|l| l.direction()) {
+                    Some(Direction::Ltr) => {
+                        dir = NV_LAYOUT_DIR_LTR;
+                        break;
+                    }
+                    Some(Direction::Rtl) => {
+                        dir = NV_LAYOUT_DIR_RTL;
+                        break;
+                    }
+                    _ => cur = store.parent(n).filter(|&p| p != n),
+                }
+            }
+            self.layout_direction[idx] = dir;
         }
 
         // Exhaustive match over `SceneFact::ALL` — NO wildcard `_` arm.
@@ -146,6 +171,7 @@ impl WidgetScenePublisher {
                 }
                 SceneFact::BoxKinds => per_node_bytes_fact(fact, &self.box_kinds, cap),
                 SceneFact::Focusable => per_node_bytes_fact(fact, &self.zero_u8_slab, cap),
+                SceneFact::LayoutDirection => per_node_bytes_fact(fact, &self.layout_direction, cap),
             };
         }
 

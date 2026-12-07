@@ -12,6 +12,7 @@ import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.svg.generated.NvSvgPicture;
 import io.github.nativeview.modules.svg.generated.NvSvgTables;
@@ -32,6 +33,7 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
         boolean hasCurrentColor;
         boolean hasTint;
         int tintRgba;
+        boolean mirror;
     }
 
     private final Paint fillPaint = NvAndroidPaintComponent.newFillPaint();
@@ -127,6 +129,13 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
             entry.tintRgba = tintRgba;
             if (entry.picture != null) changed = true;
         }
+        final int nodeIdx = scene.resolve(nodeId);
+        final boolean nextMirror = table.bool(row, NvSvgTables.Svg.MIRROR_DIRECTIONAL)
+                && nodeIdx > 0 && scene.facts().layoutDirectionAt(nodeIdx) == NvRuntimeAbi.LAYOUT_DIR_RTL;
+        if (entry.mirror != nextMirror) {
+            entry.mirror = nextMirror;
+            if (entry.picture != null) changed = true;
+        }
         return changed;
     }
 
@@ -134,18 +143,24 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
     public void paint(int nodeId, Canvas canvas, int widthPx, int heightPx, float density) {
         final Entry entry = cache.get(nodeId);
         if (entry == null || entry.picture == null) return;
-        drawPicture(canvas, widthPx, heightPx, entry.picture, entry.hasTint, entry.tintRgba);
+        drawPicture(canvas, widthPx, heightPx, entry.picture, entry.hasTint, entry.tintRgba, entry.mirror);
     }
 
     /** Direct draw helper reusing this component's native {@link Path} and {@link Paint} objects. */
     public boolean drawPicture(Canvas c, int widthPx, int heightPx, byte[] picture, boolean hasTint, int tintRgba) {
+        return drawPicture(c, widthPx, heightPx, picture, hasTint, tintRgba, false);
+    }
+
+    /** Direct draw helper with optional horizontal mirroring (RTL {@code mirror_directional}). */
+    public boolean drawPicture(Canvas c, int widthPx, int heightPx, byte[] picture, boolean hasTint, int tintRgba,
+                               boolean mirrorHorizontal) {
         if (picture == null) return false;
         activeCanvas = c;
         activeWidth = widthPx;
         activeHeight = heightPx;
         final int saved = c.save();
         try {
-            return SvgPicture.draw(picture, widthPx, heightPx, hasTint, tintRgba, this);
+            return SvgPicture.draw(picture, widthPx, heightPx, hasTint, tintRgba, mirrorHorizontal, this);
         } finally {
             c.restoreToCount(saved);
             path.rewind();
@@ -155,9 +170,14 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
 
     @Override
     public void transform(float scale, float translateX, float translateY) {
+        transform(scale, scale, translateX, translateY);
+    }
+
+    @Override
+    public void transform(float scaleX, float scaleY, float translateX, float translateY) {
         activeCanvas.clipRect(0f, 0f, activeWidth, activeHeight);
         activeCanvas.translate(translateX, translateY);
-        activeCanvas.scale(scale, scale);
+        activeCanvas.scale(scaleX, scaleY);
     }
 
     @Override public void moveTo(float x, float y) { path.moveTo(x, y); }

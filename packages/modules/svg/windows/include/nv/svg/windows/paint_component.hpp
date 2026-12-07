@@ -71,7 +71,8 @@ class D2DSvgCache {
 /// round-capped `DrawGeometry`. Malformed or undrawable pictures (or null handles) paint nothing (`false`).
 bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
                        D2DSvgCache& cache, uint32_t node, const D2D1_RECT_F& bounds,
-                       std::span<const uint8_t> bytes, std::optional<uint32_t> tint) noexcept;
+                       std::span<const uint8_t> bytes, std::optional<uint32_t> tint,
+                       bool mirror_horizontal = false) noexcept;
 #endif
 
 }  // namespace nv::svg_windows

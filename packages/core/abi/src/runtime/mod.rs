@@ -128,6 +128,10 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_BOX_KIND_CONTENTS: u8 = 1;
     /// `box_kinds` scene fact: effectively `display: none` (its native view hides its subtree).
     pub const NV_BOX_KIND_NONE: u8 = 2;
+    /// `layout_direction` scene fact: resolved left-to-right layout direction (`Direction::Ltr`).
+    pub const NV_LAYOUT_DIR_LTR: u8 = 0;
+    /// `layout_direction` scene fact: resolved right-to-left layout direction (`Direction::Rtl`).
+    pub const NV_LAYOUT_DIR_RTL: u8 = 1;
     /// Sentinel value in `NvSceneView::node_to_paragraph` meaning the node is not a paragraph root.
     #[nativeview_abi(hex)]
     pub const NV_PARAGRAPH_NONE: u32 = u32::MAX;

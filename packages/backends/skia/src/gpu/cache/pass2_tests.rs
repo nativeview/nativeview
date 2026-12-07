@@ -267,6 +267,7 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
                 radius: 0.0,
                 inherited_text_color: Rgba::WHITE,
                 plugin_epoch: u64::from(i) + 1,
+                is_rtl: false,
             });
             ops.push(PaintOp::DrawShadow {
                 rect: LayoutRect { x: 44.0, y: 4.0, width: 16.0, height: 16.0 },

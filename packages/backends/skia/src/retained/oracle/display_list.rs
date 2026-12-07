@@ -565,8 +565,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 if self.table_registry.has_before_borders_on(self.store, id) {
                     let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
                     let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
+                    let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
                     self.ops.push(PaintOp::PluginBeforeBorders {
-                        node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch,
+                        node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch, is_rtl,
                     });
                 }
                 if let Some(shadows) = shadow_view {
@@ -629,8 +630,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             }
             if self.table_registry.has_foreground_on(self.store, id) {
                 let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
+                let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
                 self.ops.push(PaintOp::Plugin {
-                    node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch,
+                    node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch, is_rtl,
                 });
             }
             if emit_outline {

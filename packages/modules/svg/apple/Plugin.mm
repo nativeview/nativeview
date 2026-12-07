@@ -12,7 +12,7 @@
 namespace nv::svg::apple {
 
 bool render_svg_to_cgcontext(CGContextRef ctx, CGRect bounds, std::span<const uint8_t> bytes,
-                             std::optional<uint32_t> tint, CGFloat corner_radius) noexcept {
+                             std::optional<uint32_t> tint, CGFloat corner_radius, bool mirror_horizontal) noexcept {
   if (!svg::validated_header(bytes)) return false;
   if (ctx != nullptr && std::isfinite(corner_radius) && corner_radius > 0.0 &&
       bounds.size.width > 0.0 && bounds.size.height > 0.0) {
@@ -25,14 +25,14 @@ bool render_svg_to_cgcontext(CGContextRef ctx, CGRect bounds, std::span<const ui
         CGContextClip(ctx);
         CGPathRelease(clipPath);
         const bool ok = nv_apple_cg_svg_render_bytes(
-            ctx, bounds, bytes.data(), bytes.size(), tint.has_value(), tint.value_or(0u));
+            ctx, bounds, bytes.data(), bytes.size(), tint.has_value(), tint.value_or(0u), mirror_horizontal);
         CGContextRestoreGState(ctx);
         return ok;
       }
     }
   }
   return nv_apple_cg_svg_render_bytes(
-      ctx, bounds, bytes.data(), bytes.size(), tint.has_value(), tint.value_or(0u));
+      ctx, bounds, bytes.data(), bytes.size(), tint.has_value(), tint.value_or(0u), mirror_horizontal);
 }
 
 namespace {
@@ -41,6 +41,7 @@ struct SvgNodeState {
   uint32_t picture_id = 0u;
   std::optional<uint32_t> tint;
   bool has_current_color = false;
+  bool mirror = false;
   std::vector<uint8_t> bytes;
 };
 
@@ -107,6 +108,11 @@ class SvgPaintComponent final : public nv::apple::PaintComponent {
         st.tint = next_tint;
         if (!st.bytes.empty()) changed = true;
       }
+      const bool next_mirror = data.mirror_directional && scene.is_rtl(idx);
+      if (st.mirror != next_mirror) {
+        st.mirror = next_mirror;
+        if (!st.bytes.empty()) changed = true;
+      }
       if (changed && invalidate_node) invalidate_node(nid);
     };
 
@@ -117,7 +123,8 @@ class SvgPaintComponent final : public nv::apple::PaintComponent {
     if (paint.phase != nv::apple::PaintPhase::BeforeBorders) return;
     const auto it = nodes_.find(paint.node_id);
     if (it == nodes_.end() || it->second.bytes.empty()) return;
-    (void)render_svg_to_cgcontext(paint.ctx, paint.bounds, it->second.bytes, it->second.tint, paint.corner_radius);
+    (void)render_svg_to_cgcontext(paint.ctx, paint.bounds, it->second.bytes, it->second.tint,
+                                  paint.corner_radius, it->second.mirror);
   }
 
   void clear() noexcept override { nodes_.clear(); }

@@ -21,6 +21,7 @@ class SvgPaintState {
     uint32_t resource_id = 0u;
     std::optional<uint32_t> tint;
     bool has_current_color = false;
+    bool mirror = false;
     std::vector<uint8_t> bytes;
   };
 
@@ -79,7 +80,10 @@ class SvgPaintState {
       }
       const bool retint = !inserted && e.tint != next_tint;
       e.tint = next_tint;
-      if (inserted || bytes_changed || retint) {
+      const bool next_mirror = table.boolean(*row, NV_TABLE_SVG_MIRROR_DIRECTIONAL) && scene.is_rtl(idx);
+      const bool mirror_changed = !inserted && e.mirror != next_mirror;
+      e.mirror = next_mirror;
+      if (inserted || bytes_changed || retint || mirror_changed) {
         invalidator.invalidate(nid);
       }
     };

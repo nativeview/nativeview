@@ -47,7 +47,8 @@ public enum NvSvgPictureRenderer {
         _ raw: UnsafeRawBufferPointer,
         into context: GraphicsContext,
         in bounds: CGRect,
-        tint: UInt32? = nil
+        tint: UInt32? = nil,
+        mirrorHorizontal: Bool = false
     ) -> Bool {
         guard NvSvgPicture.validate(raw) == nil, let base = raw.baseAddress else { return false }
         var drawn = false
@@ -58,7 +59,8 @@ public enum NvSvgPictureRenderer {
                 base.assumingMemoryBound(to: UInt8.self),
                 raw.count,
                 tint != nil,
-                tint ?? 0
+                tint ?? 0,
+                mirrorHorizontal
             )
         }
         return drawn
@@ -66,7 +68,13 @@ public enum NvSvgPictureRenderer {
 
     /// Convenience overload for byte arrays.
     @discardableResult
-    public static func draw(_ bytes: [UInt8], into context: GraphicsContext, in bounds: CGRect, tint: UInt32? = nil) -> Bool {
-        bytes.withUnsafeBytes { draw($0, into: context, in: bounds, tint: tint) }
+    public static func draw(
+        _ bytes: [UInt8],
+        into context: GraphicsContext,
+        in bounds: CGRect,
+        tint: UInt32? = nil,
+        mirrorHorizontal: Bool = false
+    ) -> Bool {
+        bytes.withUnsafeBytes { draw($0, into: context, in: bounds, tint: tint, mirrorHorizontal: mirrorHorizontal) }
     }
 }

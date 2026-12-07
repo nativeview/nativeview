@@ -280,6 +280,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         }
 
         let active_plugins = self.plugins.active_mask(self.store, id);
+        let plugin_rtl = active_plugins != 0 && self.layout_scene.style_cascade().is_rtl(self.store, id);
         if (active_plugins & self.plugins.before_borders_mask()) != 0 {
             arenas.ops.push(LocalPaintOp::Plugin {
                 node_id: id,
@@ -288,6 +289,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 inherited_text_color: Rgba::from(resolved_text.text_color),
                 plugin_epoch,
                 phase: PluginPaintPhase::BeforeBorders,
+                is_rtl: plugin_rtl,
             });
         }
 
@@ -396,6 +398,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 inherited_text_color: Rgba::from(resolved_text.text_color),
                 plugin_epoch,
                 phase: PluginPaintPhase::Foreground,
+                is_rtl: plugin_rtl,
             });
         }
 

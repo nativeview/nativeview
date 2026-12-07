@@ -385,6 +385,33 @@ void main() {
     expect(tablePainter.validateCount, 1, reason: 'fresh Uint8List wrappers must hit (resourceId, version) cache');
     scenePainter.dispose();
   });
+
+  test('mirror_directional flips horizontally only under RTL layout_direction', () async {
+    final leftBar = _svgBytes(6, 24.0, 24.0, (u32, f32) {
+      u32(NvSvgPicture.opMoveTo); f32(0); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(6); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(6); f32(24);
+      u32(NvSvgPicture.opLineTo); f32(0); f32(24);
+      u32(NvSvgPicture.opClose);
+      u32(NvSvgPicture.opPaintPath); u32(nvSvgPaintFill); u32(packRgba(255, 0, 0)); u32(0); f32(0);
+    });
+    // 48x24 box: 24x24 viewBox sits at x 12..36 -> left bar at 12..18 (LTR) or 30..36 (RTL mirrored).
+    final ltrPx = await rasterize(
+      48,
+      24,
+      (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 48, 24), leftBar, mirror: false),
+    );
+    expect(pixelAt(ltrPx, 48, 14, 12), (255, 0, 0, 255));
+    expect(pixelAt(ltrPx, 48, 33, 12).$4, 0);
+
+    final rtlPx = await rasterize(
+      48,
+      24,
+      (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 48, 24), leftBar, mirror: true),
+    );
+    expect(pixelAt(rtlPx, 48, 33, 12), (255, 0, 0, 255));
+    expect(pixelAt(rtlPx, 48, 14, 12).$4, 0);
+  });
 }
 
 final class _CopyingSceneResources implements NvSceneResources {

@@ -189,6 +189,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
                 radius: 0.0,
                 inherited_text_color: Rgba::WHITE,
                 plugin_epoch: 1,
+                is_rtl: false,
             },
         ],
     };
@@ -350,6 +351,7 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
             radius: 8.0,
             inherited_text_color: Rgba::WHITE,
             plugin_epoch: 1,
+            is_rtl: false,
         }],
     };
 

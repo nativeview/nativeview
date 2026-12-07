@@ -21,7 +21,7 @@ struct CairoPathBackend {
 
   void transform(const svg::Transform& t) noexcept {
     cairo_translate(cr, t.tx, t.ty);
-    cairo_scale(cr, t.scale, t.scale);
+    cairo_scale(cr, t.mirror ? -t.scale : t.scale, t.scale);
   }
   void move_to(float x, float y) noexcept { cairo_move_to(cr, x, y); }
   void line_to(float x, float y) noexcept { cairo_line_to(cr, x, y); }
@@ -77,7 +77,7 @@ class GtkSvgPaintComponent final : public nv::gtk::GtkPaintComponent {
     const svg::SvgPaintState::Entry* e = state_.find(node_id);
     if (e == nullptr || e->bytes.empty()) return false;
     return render_svg_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
-                               static_cast<double>(content_rect.height), e->bytes, e->tint);
+                               static_cast<double>(content_rect.height), e->bytes, e->tint, e->mirror);
   }
 
   void clear() noexcept override { state_.clear(); }
@@ -89,7 +89,7 @@ class GtkSvgPaintComponent final : public nv::gtk::GtkPaintComponent {
 }  // namespace
 
 bool render_svg_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> bytes,
-                         std::optional<uint32_t> tint) noexcept {
+                         std::optional<uint32_t> tint, bool mirror_horizontal) noexcept {
   if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height)) return false;
   cairo_save(cr);
   cairo_new_path(cr);
@@ -97,8 +97,8 @@ bool render_svg_to_cairo(cairo_t* cr, double width, double height, std::span<con
   cairo_rectangle(cr, 0.0, 0.0, std::max(0.0, width), std::max(0.0, height));
   cairo_clip(cr);
   CairoPathBackend backend{cr};
-  const bool drawn =
-      svg::draw_picture(bytes, static_cast<float>(width), static_cast<float>(height), tint, backend);
+  const bool drawn = svg::draw_picture(bytes, static_cast<float>(width), static_cast<float>(height), tint, backend,
+                                       mirror_horizontal);
   cairo_restore(cr);
   return drawn;
 }

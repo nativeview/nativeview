@@ -19,17 +19,20 @@ import io.github.nativeview.modules.svg.SvgPicture
 class NvSvgPainter : SvgPicture.PathCanvas {
     private val path = Path()
     private var scope: DrawScope? = null
+    private var scaleX = 1f
     private var scale = 1f
     private var tx = 0f
     private var ty = 0f
 
     /** Paints [picture] into the scope's size; [tint] (packed RGBA) is the CSS `color` of its `currentColor` paints; `false` draws nothing. */
-    fun draw(scope: DrawScope, picture: ByteArray, tint: Int? = null): Boolean {
+    fun draw(scope: DrawScope, picture: ByteArray, tint: Int? = null, mirrorHorizontal: Boolean = false): Boolean {
         try {
             var drawn = false
             scope.clipRect(0f, 0f, scope.size.width, scope.size.height) {
                 this@NvSvgPainter.scope = this
-                drawn = SvgPicture.draw(picture, size.width, size.height, tint != null, tint ?: 0, this@NvSvgPainter)
+                drawn = SvgPicture.draw(
+                    picture, size.width, size.height, tint != null, tint ?: 0, mirrorHorizontal, this@NvSvgPainter
+                )
             }
             return drawn
         } finally {
@@ -38,13 +41,17 @@ class NvSvgPainter : SvgPicture.PathCanvas {
         }
     }
 
-    override fun transform(scale: Float, translateX: Float, translateY: Float) {
-        this.scale = scale
+    override fun transform(scale: Float, translateX: Float, translateY: Float) =
+        transform(scale, scale, translateX, translateY)
+
+    override fun transform(scaleX: Float, scaleY: Float, translateX: Float, translateY: Float) {
+        this.scaleX = scaleX
+        this.scale = scaleY
         tx = translateX
         ty = translateY
     }
 
-    private fun x(v: Float) = v * scale + tx
+    private fun x(v: Float) = v * scaleX + tx
     private fun y(v: Float) = v * scale + ty
 
     override fun moveTo(x: Float, y: Float) = path.moveTo(x(x), y(y))

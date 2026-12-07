@@ -273,13 +273,15 @@ void test_svg_table_decodes_mirror_directional() {
   std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
   std::array<uint8_t, 2> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 2> focusable{0u, 0u};
+  std::array<uint8_t, 2> layout_direction{NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_LTR};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NvSceneFact, 5> facts{{
+  std::array<NvSceneFact, 6> facts{{
       {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
       {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
       {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
       {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
       {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+      {nv::host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, 2u, layout_direction.data()},
   }};
 
   NvSceneView view{};
@@ -364,13 +366,15 @@ void test_paint_state_tint_invariance_and_inherited_color() {
   std::array<uint8_t, 3> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
   std::array<uint8_t, 3> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 3> focusable{0u, 0u, 0u};
+  std::array<uint8_t, 3> layout_direction{NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_LTR};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NvSceneFact, 5> facts{{
+  std::array<NvSceneFact, 6> facts{{
       {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 3u, top_layer_states.data()},
       {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
       {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
       {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 3u, box_kinds.data()},
       {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 3u, focusable.data()},
+      {nv::host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, 3u, layout_direction.data()},
   }};
 
   NvSceneView view{};
@@ -473,6 +477,45 @@ void test_paint_state_tint_invariance_and_inherited_color() {
     CHECK(entry != nullptr && entry->has_current_color && entry->tint == 0xFF445566u);
     CHECK(invalidations == 3u);
   }
+
+  // Frame 5: mirror_directional=true under LTR stays unmirrored; under RTL flips `entry->mirror`
+  // and invalidates the node.
+  svg_words[1] = 0x3u;  // tint present (bit 0) | mirror_directional (bit 1)
+  layout_direction[2] = static_cast<uint8_t>(NV_LAYOUT_DIR_LTR);
+  view.frame_id = 5u;
+  {
+    const auto scene = nv::host::SceneReader::open(&view);
+    CHECK(scene.has_value());
+    nv::host::SceneTables tables;
+    tables.bind(*scene);
+    const auto tbl = scene->find_table(nv::host::Key64{NV_TABLE_SVG_KEY});
+    state.prepare_batch(*scene, tables, *tbl, dirty, {}, {}, binder, lookup, invalidator, false);
+    const auto* entry = state.find(child_id);
+    CHECK(entry != nullptr && !entry->mirror);
+    CHECK(invalidations == 3u);
+  }
+  layout_direction[2] = static_cast<uint8_t>(NV_LAYOUT_DIR_RTL);
+  view.frame_id = 6u;
+  {
+    const auto scene = nv::host::SceneReader::open(&view);
+    CHECK(scene.has_value());
+    nv::host::SceneTables tables;
+    tables.bind(*scene);
+    const auto tbl = scene->find_table(nv::host::Key64{NV_TABLE_SVG_KEY});
+    state.prepare_batch(*scene, tables, *tbl, dirty, {}, {}, binder, lookup, invalidator, false);
+    const auto* entry = state.find(child_id);
+    CHECK(entry != nullptr && entry->mirror);
+    CHECK(invalidations == 4u);
+  }
+
+  // Transform reflection parity: 24x24 viewBox in 48x24 box -> LTR ox=12, RTL tx=48-12=36, mirror=true.
+  nv::svg::picture::Header h{};
+  h.view_box_width = 24.0f;
+  h.view_box_height = 24.0f;
+  const auto ltr_t = nv::svg::view_box_transform(h, 48.0f, 24.0f, false);
+  const auto rtl_t = nv::svg::view_box_transform(h, 48.0f, 24.0f, true);
+  CHECK(ltr_t && !ltr_t->mirror && ltr_t->scale == 1.0f && ltr_t->tx == 12.0f);
+  CHECK(rtl_t && rtl_t->mirror && rtl_t->scale == 1.0f && rtl_t->tx == 36.0f);
 }
 
 }  // namespace

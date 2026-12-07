@@ -70,6 +70,7 @@ pub enum PaintOp {
         radius: f32,
         inherited_text_color: Rgba,
         plugin_epoch: u64,
+        is_rtl: bool,
     },
     Plugin {
         node_id: NodeId,
@@ -77,6 +78,7 @@ pub enum PaintOp {
         radius: f32,
         inherited_text_color: Rgba,
         plugin_epoch: u64,
+        is_rtl: bool,
     },
 }
 

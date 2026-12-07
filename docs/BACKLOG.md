@@ -59,8 +59,7 @@ Ported by hand (no build / test run) from the deleted `t3/web-tv-dpad` (`b3e8d71
   - **Android emulator / Compose instrumentation CI**: add real emulator / Compose instrumentation runs in CI (JNI/Robolectric/Compose JVM suites already run in `check-all.sh`).
   - Dart / TS wasm32 `SceneReader`s read the row-index layout in tests only: wire them to a wasm32 `libnv_runtime` publisher once one exists (the browser shell lays out in the DOM and publishes no scene).
 
-- [ ] **`nv.svg` native follow-ups ([INV:svg-native-every-host] landed)**
-  - `mirror_directional`: native hosts receive no resolved per-node layout direction (`Layout.direction` is inherited and unresolved in the scene ABI); publish the resolved direction, then mirror pictures under RTL in the shared drivers (Web mirrors via CSS `[dir=rtl]`, Skia mirrors unconditionally).
+- [ ] **`nv.svg` native follow-ups ([INV:svg-native-every-host] + `layout_direction` RTL `mirror_directional` landed)**
   - Run the Direct2D `nv.svg` pixel suite (`d2d_svg.cpp`) live on Windows (`samuel-pc`).
 
 - [ ] **Skia renderer: promote hot plugin pictures to GPU textures only if replay is the bottleneck ([INV:plugins-native-skia])**

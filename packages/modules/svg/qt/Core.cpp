@@ -22,7 +22,7 @@ struct PainterPathBackend {
 
   void transform(const svg::Transform& t) {
     p.translate(t.tx, t.ty);
-    p.scale(t.scale, t.scale);
+    p.scale(t.mirror ? -t.scale : t.scale, t.scale);
   }
   void move_to(float x, float y) { path.moveTo(x, y); }
   void line_to(float x, float y) { path.lineTo(x, y); }
@@ -65,7 +65,8 @@ class QtSvgPaintComponent final : public nv::qt::QtPaintComponent {
     if (ctx.painter == nullptr) return false;
     const svg::SvgPaintState::Entry* e = state_.find(node_id);
     if (e == nullptr || e->bytes.empty()) return false;
-    return paint_svg(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), e->bytes, e->tint);
+    return paint_svg(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), e->bytes, e->tint,
+                     e->mirror);
   }
 
   void clear() noexcept override { state_.clear(); }
@@ -76,7 +77,8 @@ class QtSvgPaintComponent final : public nv::qt::QtPaintComponent {
 
 }  // namespace
 
-bool paint_svg(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) {
+bool paint_svg(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes, std::optional<uint32_t> tint,
+               bool mirror_horizontal) {
   if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y())) return false;
   p.save();
   p.setRenderHint(QPainter::Antialiasing, true);
@@ -84,7 +86,7 @@ bool paint_svg(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes
   p.translate(bounds.topLeft());
   PainterPathBackend backend{p, {}};
   const bool drawn = svg::draw_picture(bytes, static_cast<float>(bounds.width()), static_cast<float>(bounds.height()),
-                                       tint, backend);
+                                       tint, backend, mirror_horizontal);
   p.restore();
   return drawn;
 }

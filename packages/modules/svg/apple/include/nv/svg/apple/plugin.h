@@ -15,7 +15,8 @@ namespace nv::svg::apple {
 /// `color` of `currentColor` paints; `corner_radius` clips to a rounded rect when `> 0`).
 /// Malformed or undrawable payloads make zero CG calls.
 bool render_svg_to_cgcontext(CGContextRef _Nullable ctx, CGRect bounds, std::span<const uint8_t> bytes,
-                             std::optional<uint32_t> tint, CGFloat corner_radius = 0.0) noexcept;
+                             std::optional<uint32_t> tint, CGFloat corner_radius = 0.0,
+                             bool mirror_horizontal = false) noexcept;
 
 /// Creates the opt-in Apple `PaintComponent` realizing `nv.svg` nodes through `NvApplePaintHostView`.
 std::shared_ptr<nv::apple::PaintComponent> make_svg_paint_component();

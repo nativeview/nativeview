@@ -381,6 +381,7 @@ fn huge_plugin_node_records_one_uncapped_picture() {
             radius: 0.0,
             inherited_text_color: Rgba::WHITE,
             plugin_epoch: 1,
+            is_rtl: false,
         }],
     };
     for scale in [1.0f32, 2.0, 1.0] {

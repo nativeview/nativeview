@@ -111,6 +111,7 @@ pub enum LocalPaintOp {
         inherited_text_color: Rgba,
         plugin_epoch: u64,
         phase: PluginPaintPhase,
+        is_rtl: bool,
     },
 }
 

@@ -329,6 +329,7 @@ class RetainedTree {
     Handle handle{};
     TextStyle style, applied;
     std::string applied_family;
+    uint8_t applied_dir = NV_LAYOUT_DIR_LTR;
   };
 
   void clear_scratch() noexcept {
@@ -346,16 +347,13 @@ class RetainedTree {
     cascade_.clear();
   }
 
-  [[nodiscard]] static bool same_applied(const Entry& e, const TextStyle& s) noexcept {
-    TextStyle bare = s;
-    bare.font_family = {};
-    return e.applied == bare && e.applied_family == s.font_family;
+  [[nodiscard]] static bool same_applied(const Entry& e, const TextStyle& s, uint8_t dir) noexcept {
+    TextStyle bare = s; bare.font_family = {};
+    return e.applied == bare && e.applied_family == s.font_family && e.applied_dir == dir;
   }
-
-  static void store_applied(Entry& e, const TextStyle& s) {
-    e.applied = s;
-    e.applied.font_family = {};
-    e.applied_family.assign(s.font_family);
+  static void store_applied(Entry& e, const TextStyle& s, uint8_t dir) {
+    e.applied = s; e.applied.font_family = {};
+    e.applied_family.assign(s.font_family); e.applied_dir = dir;
   }
 
   void set_node_resources(uint32_t i, Adapter& adapter, const NodeData& node) {
@@ -457,10 +455,9 @@ class RetainedTree {
     if (e.live) queue_destroy(i, adapter);  // box -> contents: its view goes, its children reattach
     if (entered) relink_.push_back(node_index(box_parent(scene, i, row)));
     users_.clear(i);
-    const bool style_changed = entered || !same_applied(e, style);
-    e.id = id;
-    e.contents = true;
-    store_applied(e, style);
+    const uint8_t dir = scene.layout_direction(i);
+    const bool style_changed = entered || !same_applied(e, style, dir);
+    e.id = id; e.contents = true; store_applied(e, style, dir);
     if (style_changed) {
       if (const auto kids = scene.node_children(i)) {
         for (const uint32_t child : *kids) cascade_.push_back(node_index(child));  // bounds-checked on pop
@@ -501,8 +498,9 @@ class RetainedTree {
             [&] { queue_destroy(i, adapter); },
             [&](bool was_live) {
               const TextStyle style = resolve_style(scene, tables, i);
-              if (!was_live || !same_applied(e, style)) {
-                store_applied(e, style);
+              const uint8_t dir = scene.layout_direction(i);
+              if (!was_live || !same_applied(e, style, dir)) {
+                store_applied(e, style, dir);
                 if constexpr (TableWatchAdapter<Adapter>) {
                   if (incremental_ && adapter.has_typography_watchers()) {
                     if (const NvNodeRow* r = scene.row(i)) {
@@ -524,7 +522,8 @@ class RetainedTree {
     }
     const TextStyle style = resolve_style(scene, tables, i);
     const NodeData node = read_node(scene, tables, i, style);
-    const bool style_changed = !e.live || !same_applied(e, style);
+    const uint8_t dir = scene.layout_direction(i);
+    const bool style_changed = !e.live || !same_applied(e, style, dir);
     if constexpr (TableWatchAdapter<Adapter>) {
       if (const NvNodeRow* r = scene.row(i)) {
         note_children_watchers(scene, adapter, i, *r);
@@ -565,7 +564,7 @@ class RetainedTree {
     }
     copy_entry_table_set<Adapter>(e, scene.row(i));
     set_node_resources(i, adapter, node);
-    store_applied(e, style);
+    store_applied(e, style, dir);
     ++updated_;
     if (style_changed && !node.paragraph.has_value()) {
       for (const uint32_t child : node.children) cascade_.push_back(node_index(child));  // bounds-checked on pop

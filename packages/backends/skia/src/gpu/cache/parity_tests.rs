@@ -185,6 +185,7 @@ pub(super) fn build_rich_corpus(plugin_node: NodeId, plugin_epoch: u64) -> Displ
                 radius: 0.0,
                 inherited_text_color: Rgba::WHITE,
                 plugin_epoch,
+                is_rtl: false,
             },
         ],
     }

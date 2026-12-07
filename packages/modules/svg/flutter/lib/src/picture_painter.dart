@@ -14,14 +14,16 @@ final class NvSvgPicturePainter {
   /// Paints [bytes] into [rect] of [canvas]; [tint] (packed `r | g << 8 | b << 16 | a << 24`) is
   /// the CSS `color` of its `currentColor` paints.
   /// Returns `false`, drawing nothing, for empty, malformed, or undrawable pictures.
-  bool paint(Canvas canvas, Rect rect, Uint8List bytes, {int? tint, double borderRadius = 0.0}) {
+  bool paint(Canvas canvas, Rect rect, Uint8List bytes,
+      {int? tint, double borderRadius = 0.0, bool mirror = false}) {
     if (NvSvgPicture.validate(bytes) != null || !rect.left.isFinite || !rect.top.isFinite) return false;
     final sink = _sink
       ..reset()
       ..canvas = canvas
       ..rect = rect
       ..borderRadius = borderRadius
-      ..tint = tint;
+      ..tint = tint
+      ..mirror = mirror;
     try {
       NvSvgPicture.streamValidated(bytes, sink);
       return sink.drawable;
@@ -41,6 +43,7 @@ final class _PathSink implements NvSvgPictureSink {
   Rect rect = Rect.zero;
   double borderRadius = 0.0;
   int? tint;
+  bool mirror = false;
   final Paint fill = Paint()..style = PaintingStyle.fill;
   final Paint stroke = Paint()
     ..style = PaintingStyle.stroke
@@ -56,6 +59,7 @@ final class _PathSink implements NvSvgPictureSink {
     rect = Rect.zero;
     borderRadius = 0.0;
     tint = null;
+    mirror = false;
     drawable = false;
     _resetPath();
   }
@@ -80,9 +84,10 @@ final class _PathSink implements NvSvgPictureSink {
     } else {
       c.clipRect(rect);
     }
+    final tx = mirror ? (rect.width - t.$2) : t.$2;
     c
-      ..translate(rect.left + t.$2, rect.top + t.$3)
-      ..scale(t.$1);
+      ..translate(rect.left + tx, rect.top + t.$3)
+      ..scale(mirror ? -t.$1 : t.$1, t.$1);
   }
 
   void _segment() {

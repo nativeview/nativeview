@@ -25,12 +25,14 @@ public final class NvSvgPaintComponent: NvSwiftUIPaintComponent, @unchecked Send
             ? (paintContext.table.color(paintContext.rowIndex, NvSvgTables.Svg.tint)?.packed
                 ?? paintContext.tables.textColor(paintContext.nodeIndex)?.packed)
             : nil
+        let mirror = (paintContext.table.bool(paintContext.rowIndex, NvSvgTables.Svg.mirrorDirectional) ?? false)
+            && paintContext.tables.scene.facts.layoutDirectionAt(UInt32(paintContext.nodeIndex)) == nvLayoutDirRtl
         if paintContext.cornerRadius > 0 {
             var clipped = context
             clipped.clip(to: Path(roundedRect: paintContext.rect, cornerRadius: paintContext.cornerRadius))
-            NvSvgPictureRenderer.draw(bytes, into: clipped, in: paintContext.rect, tint: tint)
+            NvSvgPictureRenderer.draw(bytes, into: clipped, in: paintContext.rect, tint: tint, mirrorHorizontal: mirror)
         } else {
-            NvSvgPictureRenderer.draw(bytes, into: context, in: paintContext.rect, tint: tint)
+            NvSvgPictureRenderer.draw(bytes, into: context, in: paintContext.rect, tint: tint, mirrorHorizontal: mirror)
         }
     }
 }

@@ -94,11 +94,17 @@ object NvSceneCapture {
                 markScrollParent(pIdx)
             }
             val typo = if (hasTypoWatchers) t.typography else null
-            var typoChanged = typo != null && (typo.dirtyCount() > 0 || typo.detachedCount() > 0)
+            val layoutTbl = if (hasTypoWatchers) t.layout else null
+            var typoChanged = (typo != null && (typo.dirtyCount() > 0 || typo.detachedCount() > 0)) ||
+                (layoutTbl != null && (layoutTbl.dirtyCount() > 0 || layoutTbl.detachedCount() > 0))
             val typoSlot = typo?.slot() ?: -1
+            val layoutSlot = layoutTbl?.slot() ?: -1
             for (d in 0 until s.dirtyCount()) {
                 val i = s.dirtyIndex(d)
-                if (hasTypoWatchers && !typoChanged && typoSlot >= 0 && s.hasTable(i, typoSlot)) typoChanged = true
+                if (hasTypoWatchers && !typoChanged &&
+                    ((typoSlot >= 0 && s.hasTable(i, typoSlot)) || (layoutSlot >= 0 && s.hasTable(i, layoutSlot)))) {
+                    typoChanged = true
+                }
                 if (i == root) {
                     rootDirty = true
                     continue

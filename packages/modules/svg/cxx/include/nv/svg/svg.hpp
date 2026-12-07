@@ -79,17 +79,20 @@ class SvgTable {
   host::BoundTable table_;
 };
 
-/// Uniform map from `viewBox` space to the target: `x' = scale * x + tx`, `y' = scale * y + ty`.
+/// Uniform map from `viewBox` space to the target: `x' = (mirror ? -scale : scale) * x + tx`,
+/// `y' = scale * y + ty`. When `mirror` is true, `tx = dst_w - ox`, reflecting horizontally about
+/// `[0, dst_w]` after `xMidYMid meet` placement.
 struct Transform {
   float scale = 1.0f;
   float tx = 0.0f;
   float ty = 0.0f;
+  bool mirror = false;
 };
 
 /// `nativeview_svg::view_box_transform` (uniform `xMidYMid meet`) into `(0, 0, dst_w, dst_h)`; `nullopt`
 /// when nothing can be drawn. `h` is a validated header: a finite `viewBox` with a positive extent.
 [[nodiscard]] inline std::optional<Transform> view_box_transform(const picture::Header& h, float dst_w,
-                                                                 float dst_h) noexcept {
+                                                                 float dst_h, bool mirror = false) noexcept {
   const float vx = h.view_box_x, vy = h.view_box_y, vw = h.view_box_width, vh = h.view_box_height;
   if (!std::isfinite(dst_w) || !std::isfinite(dst_h) || dst_w <= 0.0f || dst_h <= 0.0f) return std::nullopt;
   if (vw <= 1e-6f || vh <= 1e-6f) return std::nullopt;
@@ -97,7 +100,7 @@ struct Transform {
   if (!std::isfinite(scale) || scale <= 0.0f) return std::nullopt;
   const float ox = (dst_w - vw * scale) * 0.5f - vx * scale;
   const float oy = (dst_h - vh * scale) * 0.5f - vy * scale;
-  return Transform{scale, ox, oy};
+  return Transform{scale, mirror ? (dst_w - ox) : ox, oy, mirror};
 }
 
 /// `nativeview_svg::Paint::resolve` delegated to the generated flat-op helper.
@@ -225,10 +228,10 @@ struct PictureVisitor {
 /// malformed, or undrawable pictures.
 template <class Backend>
 bool draw_picture(std::span<const uint8_t> bytes, float dst_w, float dst_h, std::optional<uint32_t> tint,
-                  Backend& backend) {
+                  Backend& backend, bool mirror = false) {
   const std::optional<picture::Header> header = validated_header(bytes);
   if (!header) return false;
-  const std::optional<Transform> t = view_box_transform(*header, dst_w, dst_h);
+  const std::optional<Transform> t = view_box_transform(*header, dst_w, dst_h, mirror);
   if (!t) return false;
   backend.transform(*t);
   PictureVisitor<Backend> visitor{backend, tint};

@@ -8,9 +8,12 @@
 //! ([`DeriveInputs`] or a store commit): scrolling, animation and relayout of a stable scene
 //! republish them untouched.
 
-use nativeview_abi::{slab_ptr, NodeId, NvSceneFact, SceneFact, SceneFactShape};
+use nativeview_abi::{
+    slab_ptr, NodeId, NvSceneFact, SceneFact, SceneFactShape, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL,
+};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::NodeStore;
+use nativeview_tables::tables::Direction;
 
 const FACTS: usize = SceneFact::ALL.len();
 
@@ -76,6 +79,7 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
         SceneFact::TopmostModal => FactSource::Scalar(scene.topmost_modal()),
         SceneFact::BoxKinds => FactSource::PerNode(frame.box_kinds),
         SceneFact::Focusable => FactSource::Derived(fill_focusable),
+        SceneFact::LayoutDirection => FactSource::Derived(fill_layout_direction),
     }
 }
 
@@ -195,6 +199,64 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _res
     for (index, f) in out.iter_mut().enumerate() {
         *f = store.id_at(index).is_some_and(|id| nativeview_engine::is_focusable_node(store, &oracle, id)) as u8;
     }
+}
+
+/// The `layout_direction` fact over `capacity` slots (`NV_LAYOUT_DIR_LTR = 0`,
+/// `NV_LAYOUT_DIR_RTL = 1`): O(capacity), zero-allocation memoized resolution of inherited
+/// `Layout::direction` through the scene's `StyleCascade`.
+fn fill_layout_direction(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _reset: bool) {
+    const UNRESOLVED: u8 = 0xFF;
+    out.clear();
+    out.resize(capacity, UNRESOLVED);
+    let (store, cascade) = (frame.store, frame.scene.style_cascade());
+    let mut chain = [0usize; nativeview_layout::MAX_TREE_DEPTH];
+    for start in 0..capacity {
+        if out[start] != UNRESOLVED {
+            continue;
+        }
+        let mut depth = 0usize;
+        let mut cur = start;
+        let resolved = loop {
+            if out[cur] != UNRESOLVED {
+                break out[cur];
+            }
+            let Some(id) = store.id_at(cur) else {
+                out[cur] = NV_LAYOUT_DIR_LTR;
+                break NV_LAYOUT_DIR_LTR;
+            };
+            match cascade.own_direction(store, id) {
+                Direction::Ltr => {
+                    out[cur] = NV_LAYOUT_DIR_LTR;
+                    break NV_LAYOUT_DIR_LTR;
+                }
+                Direction::Rtl => {
+                    out[cur] = NV_LAYOUT_DIR_RTL;
+                    break NV_LAYOUT_DIR_RTL;
+                }
+                Direction::Inherit => {
+                    if depth == chain.len() {
+                        break NV_LAYOUT_DIR_LTR;
+                    }
+                    chain[depth] = cur;
+                    depth += 1;
+                    match store.parent(id) {
+                        Some(p) if p != id && p.index() < capacity => {
+                            let pi = p.index();
+                            if chain[..depth].contains(&pi) {
+                                break NV_LAYOUT_DIR_LTR;
+                            }
+                            cur = pi;
+                        }
+                        _ => break NV_LAYOUT_DIR_LTR,
+                    }
+                }
+            }
+        };
+        for &slot in &chain[..depth] {
+            out[slot] = resolved;
+        }
+    }
+    debug_assert!(out.iter().all(|&b| b <= NV_LAYOUT_DIR_RTL));
 }
 
 

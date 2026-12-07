@@ -12,9 +12,9 @@ use nativeview_tables::media::{ConditionalTier, cascade_display};
 use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::snapshots::transform_from_patch_view;
 use nativeview_tables::tables::{
-    ContainerType, Display, GridItem, GridLayout, Interaction, Isolation, Layout, LayoutRef, Overflow, Position,
-    StateRules, StateRulesView, Transform as TransformTable, Typography, Visibility, Visual,
-    is_closed_overlay,
+    ContainerType, Direction, Display, GridItem, GridLayout, Interaction, Isolation, Layout,
+    LayoutRef, Overflow, Position, StateRules, StateRulesView, Transform as TransformTable,
+    Typography, Visibility, Visual, is_closed_overlay,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -246,6 +246,38 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     #[inline]
     pub fn display(&self, store: &NodeStore, id: NodeId) -> Display {
         self.effective_box(store, id).display
+    }
+
+    /// Effective own `Direction` of `id` (`Layout::DIRECTION` through base -> `@media` ->
+    /// `@container` -> state).
+    #[inline]
+    pub fn own_direction(&self, store: &NodeStore, id: NodeId) -> Direction {
+        if let Some(d) = self.patched(store, id, Layout::DIRECTION) {
+            return d;
+        }
+        store
+            .is_live(id)
+            .then(|| store.row::<Layout>(id).direction())
+            .unwrap_or(Direction::Inherit)
+    }
+
+    /// Resolved inherited layout direction (`true` = RTL, `false` = LTR) of `id`, walking
+    /// ancestors until an explicit `Ltr`/`Rtl` is found (defaulting to LTR).
+    pub fn is_rtl(&self, store: &NodeStore, id: NodeId) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..crate::MAX_TREE_DEPTH {
+            let Some(node) = cur else {
+                break;
+            };
+            match self.own_direction(store, node) {
+                Direction::Ltr => return false,
+                Direction::Rtl => return true,
+                Direction::Inherit => {
+                    cur = store.parent(node).filter(|&p| p != node);
+                }
+            }
+        }
+        false
     }
 }
 

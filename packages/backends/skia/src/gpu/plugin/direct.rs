@@ -462,6 +462,7 @@ pub(crate) fn draw_plugin_op(
     radius: f32,
     scale_factor: f32,
     inherited_text_color: Rgba,
+    is_rtl: bool,
     font_size: f32,
     font_weight: u16,
     context_tag: u32,
@@ -487,6 +488,7 @@ pub(crate) fn draw_plugin_op(
             paint_mask,
             rect,
             inherited_text_color,
+            is_rtl,
             plugins,
             Some(&mut tc),
         );

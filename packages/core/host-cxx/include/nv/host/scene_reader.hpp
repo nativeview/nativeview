@@ -229,6 +229,10 @@ class SceneReader {
   /// `NONE` node's native view hides its subtree. Out-of-range slots read `BOX`.
   [[nodiscard]] uint8_t box_kind(uint32_t index) const noexcept { return facts_.box_kinds_at(index); }
 
+  /// O(1) `NV_LAYOUT_DIR_*` (`LTR = 0`, `RTL = 1`) of node slot `index` (the `layout_direction` fact).
+  [[nodiscard]] uint8_t layout_direction(uint32_t index) const noexcept { return facts_.layout_direction_at(index); }
+  [[nodiscard]] bool is_rtl(uint32_t index) const noexcept { return facts_.layout_direction_at(index) == NV_LAYOUT_DIR_RTL; }
+
   /// O(1) top-layer state of packed `NodeId` (`NV_TOP_LAYER_STATE_*`, the `top_layer_states`
   /// fact): `HOISTED` for an effectively-open top-layer root, `HIDDEN` for a closed overlay root
   /// (keep its subtree alive but hidden), `NONE` otherwise and for stale / out-of-range ids.

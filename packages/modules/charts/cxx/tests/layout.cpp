@@ -329,13 +329,15 @@ void test_paint_state_decode_once_and_layout_cache() {
   std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
   std::array<uint8_t, 2> top_layer{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 2> focusable{0u, 0u};
+  std::array<uint8_t, 2> layout_direction{NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_LTR};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NvSceneFact, 5> facts{{
+  std::array<NvSceneFact, 6> facts{{
       {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer.data()},
       {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
       {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
       {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
       {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+      {nv::host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, 2u, layout_direction.data()},
   }};
 
   NvSceneView view{};

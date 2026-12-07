@@ -67,6 +67,14 @@ public final class SvgPicture {
     public interface PathCanvas {
         void transform(float scale, float translateX, float translateY);
 
+        /**
+         * Transform with optional horizontal reflection about the target box (`mirror == true` sets
+         * `scaleX = -scale, translateX = width - ox`). Default delegates to the unmirrored form.
+         */
+        default void transform(float scaleX, float scaleY, float translateX, float translateY) {
+            transform(scaleY, translateX, translateY);
+        }
+
         void moveTo(float x, float y);
 
         void lineTo(float x, float y);
@@ -120,15 +128,34 @@ public final class SvgPicture {
      */
     public static boolean draw(ByteBuffer buf, int offset, int length, float width, float height,
                                boolean hasTint, int tintRgba, PathCanvas canvas) {
+        return draw(buf, offset, length, width, height, hasTint, tintRgba, false, canvas);
+    }
+
+    /**
+     * Validates {@code buf[offset .. offset + length)} and replays it onto {@code canvas} for a
+     * {@code width x height} target; {@code tintRgba} (when {@code hasTint}) is the CSS {@code color}
+     * of its {@code currentColor} paints ({@link #resolvePaint}); {@code mirrorHorizontal} flips
+     * horizontally about the target box (RTL {@code mirror_directional}).
+     * Returns {@code false}, without a single canvas call, for malformed or undrawable pictures.
+     */
+    public static boolean draw(ByteBuffer buf, int offset, int length, float width, float height,
+                               boolean hasTint, int tintRgba, boolean mirrorHorizontal, PathCanvas canvas) {
         if (NvSvgPicture.validate(buf, offset, length) != null) return false;
-        final Replay replay = new Replay(canvas, width, height, hasTint, tintRgba);
+        final Replay replay = new Replay(canvas, width, height, hasTint, tintRgba, mirrorHorizontal);
         NvSvgPicture.streamValidated(buf, offset, replay);
         return replay.drawable;
     }
 
     /** {@link #draw(ByteBuffer, int, int, float, float, boolean, int, PathCanvas)} over a whole array. */
     public static boolean draw(byte[] bytes, float width, float height, boolean hasTint, int tintRgba, PathCanvas canvas) {
-        return bytes != null && draw(ByteBuffer.wrap(bytes), 0, bytes.length, width, height, hasTint, tintRgba, canvas);
+        return draw(bytes, width, height, hasTint, tintRgba, false, canvas);
+    }
+
+    /** {@link #draw(ByteBuffer, int, int, float, float, boolean, int, boolean, PathCanvas)} over a whole array. */
+    public static boolean draw(byte[] bytes, float width, float height, boolean hasTint, int tintRgba,
+                               boolean mirrorHorizontal, PathCanvas canvas) {
+        return bytes != null && draw(ByteBuffer.wrap(bytes), 0, bytes.length, width, height,
+                hasTint, tintRgba, mirrorHorizontal, canvas);
     }
 
     private static final class Replay implements NvSvgPicture.Sink {
@@ -137,25 +164,31 @@ public final class SvgPicture {
         private final float height;
         private final boolean hasTint;
         private final int tint;
+        private final boolean mirrorHorizontal;
         private final float[] transform = new float[3];
         boolean drawable;
         private boolean hasPath;
         private boolean open;
         private float startX, startY, curX, curY;
 
-        Replay(PathCanvas canvas, float width, float height, boolean hasTint, int tint) {
+        Replay(PathCanvas canvas, float width, float height, boolean hasTint, int tint, boolean mirrorHorizontal) {
             this.canvas = canvas;
             this.width = width;
             this.height = height;
             this.hasTint = hasTint;
             this.tint = tint;
+            this.mirrorHorizontal = mirrorHorizontal;
         }
 
         @Override
         public void onHeader(int contentHashLo, int contentHashHi, float viewBoxX, float viewBoxY,
                              float viewBoxWidth, float viewBoxHeight) {
             drawable = viewBoxTransform(viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight, width, height, transform);
-            if (drawable) canvas.transform(transform[0], transform[1], transform[2]);
+            if (drawable) {
+                final float scale = transform[0];
+                final float tx = mirrorHorizontal ? (width - transform[1]) : transform[1];
+                canvas.transform(mirrorHorizontal ? -scale : scale, scale, tx, transform[2]);
+            }
         }
 
         private boolean segment() {

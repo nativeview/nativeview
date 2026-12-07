@@ -19,7 +19,7 @@ namespace nv::svg_qt {
 /// `tint` is the CSS `color` of `currentColor` paints; malformed or undrawable pictures paint
 /// nothing (`false`).
 bool paint_svg(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes,
-               std::optional<uint32_t> tint);
+               std::optional<uint32_t> tint, bool mirror_horizontal = false);
 
 /// Factory wired by `NvModuleCatalog.generated.cmake` for Qt 6 host shells.
 [[nodiscard]] std::unique_ptr<nv::qt::QtPaintComponent> make_svg_paint_component();

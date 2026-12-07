@@ -1041,7 +1041,6 @@
         "disposition": "keep",
         "summary": "Standalone nv.svg NvTable + nv.res.svg_picture FlatResource with zero-decode const svg_picture! static word baking (28.5 ns warm intern, 0 allocs via CountingAlloc), single-source generated paint flags/validation/resolve_tinted_color across all 6 languages (SVG_PICTURE_CODEC_DESC), inherited currentColor text-color resolution (CSS color restyling without re-serialization on Web, PluginCanvas::inherited_text_color on Skia, TypographyTable.color across all native hosts), has_current_color tint-invariant caching/invalidation across Skia and all native hosts, full path + arc support, C++ ShapePaint naming parity, GTK4/Qt/Windows PaintComponent plugins, and widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards).",
         "gaps": [
-          "mirror_directional awaits resolved per-node direction in the host scene ABI.",
           "Direct2D SVG pixel suite remains to run live on Windows."
         ]
       },

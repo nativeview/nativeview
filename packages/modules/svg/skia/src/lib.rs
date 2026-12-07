@@ -574,7 +574,7 @@ impl SkiaTableSystem for SvgSkiaSystem {
             return false;
         };
         canvas.save();
-        if row.mirror_directional() {
+        if row.mirror_directional() && target.is_rtl() {
             canvas.translate((w, 0.0));
             canvas.scale((-1.0, 1.0));
         }

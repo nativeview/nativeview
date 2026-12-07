@@ -25,7 +25,7 @@ struct CoreGraphicsPathBackend {
     CGContextSetLineCap(ctx, kCGLineCapRound);
     CGContextSetLineJoin(ctx, kCGLineJoinRound);
     CGContextTranslateCTM(ctx, bounds.origin.x + t.tx, bounds.origin.y + t.ty);
-    CGContextScaleCTM(ctx, t.scale, t.scale);
+    CGContextScaleCTM(ctx, t.mirror ? -t.scale : t.scale, t.scale);
     CGContextBeginPath(ctx);
   }
 
@@ -93,7 +93,7 @@ bool nv_apple_cg_svg_view_box_transform(float vb_x, float vb_y, float vb_w, floa
 }
 
 bool nv_apple_cg_svg_render_bytes(CGContextRef _Nullable ctx, CGRect bounds, const uint8_t * _Nullable bytes,
-                                  size_t byte_len, bool has_tint, uint32_t tint_rgba) {
+                                  size_t byte_len, bool has_tint, uint32_t tint_rgba, bool mirror_horizontal) {
   if (ctx == nullptr || bytes == nullptr || !std::isfinite(bounds.origin.x) || !std::isfinite(bounds.origin.y) ||
       !std::isfinite(bounds.size.width) || !std::isfinite(bounds.size.height)) {
     return false;
@@ -101,7 +101,7 @@ bool nv_apple_cg_svg_render_bytes(CGContextRef _Nullable ctx, CGRect bounds, con
   CoreGraphicsPathBackend backend{ctx, bounds};
   const std::optional<uint32_t> tint = has_tint ? std::optional<uint32_t>(tint_rgba) : std::nullopt;
   if (!nv::svg::draw_picture(std::span<const uint8_t>(bytes, byte_len), static_cast<float>(bounds.size.width),
-                             static_cast<float>(bounds.size.height), tint, backend)) {
+                             static_cast<float>(bounds.size.height), tint, backend, mirror_horizontal)) {
     return false;
   }
   CGContextBeginPath(ctx);
@@ -110,8 +110,8 @@ bool nv_apple_cg_svg_render_bytes(CGContextRef _Nullable ctx, CGRect bounds, con
 }
 
 bool nv_apple_cg_svg_render_words(CGContextRef _Nullable ctx, CGRect bounds, const uint32_t * _Nullable words,
-                                  size_t word_count, bool has_tint, uint32_t tint_rgba) {
+                                  size_t word_count, bool has_tint, uint32_t tint_rgba, bool mirror_horizontal) {
   return word_count <= SIZE_MAX / 4u &&
          nv_apple_cg_svg_render_bytes(ctx, bounds, reinterpret_cast<const uint8_t *>(words), word_count * 4u,
-                                      has_tint, tint_rgba);
+                                      has_tint, tint_rgba, mirror_horizontal);
 }

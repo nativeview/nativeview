@@ -12,6 +12,7 @@ import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.svg.SvgPicture
 import io.github.nativeview.modules.svg.generated.NvSvgPicture
@@ -24,6 +25,7 @@ data class NvSvgSnapshot(
     val tint: Int?,
     override val resourceId: Int,
     val hasCurrentColor: Boolean = false,
+    val mirror: Boolean = false,
 ) : NvComponentSnapshot
 
 /** Pluggable Jetpack Compose [NvComposePaintComponent] for `nv.svg`. */
@@ -76,7 +78,15 @@ class NvSvgComposeComponent : NvComposePaintComponent {
         } else {
             SceneSemantics.resolveInheritedColor(scene, scene.findTable(NvTables.Typography.KEY), nodeIndex)
         }
-        return NvSvgSnapshot(picture = picture, tint = tint, resourceId = resId, hasCurrentColor = hasCurrentColor)
+        val mirror = table.bool(row, NvSvgTables.Svg.MIRROR_DIRECTIONAL) &&
+            scene.facts().layoutDirectionAt(nodeIndex) == NvRuntimeAbi.LAYOUT_DIR_RTL
+        return NvSvgSnapshot(
+            picture = picture,
+            tint = tint,
+            resourceId = resId,
+            hasCurrentColor = hasCurrentColor,
+            mirror = mirror,
+        )
     }
 
     override fun createPainter(): NvComposeComponentPainter = object : NvComposeComponentPainter {
@@ -85,7 +95,7 @@ class NvSvgComposeComponent : NvComposePaintComponent {
         override fun draw(scope: DrawScope, snapshot: NvComponentSnapshot) {
             val svg = snapshot as? NvSvgSnapshot ?: return
             val bytes = svg.picture?.bytes ?: return
-            painter.draw(scope, bytes, svg.tint)
+            painter.draw(scope, bytes, svg.tint, svg.mirror)
         }
     }
 }

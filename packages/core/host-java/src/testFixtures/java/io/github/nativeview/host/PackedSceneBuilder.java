@@ -199,6 +199,8 @@ public final class PackedSceneBuilder {
     private int topmostModalIndex;
     /** The {@code box_kinds} scene fact per node slot ({@code BOX_KIND_BOX} by default). */
     private final byte[] boxKinds;
+    /** The {@code layout_direction} scene fact per node slot ({@code LAYOUT_DIR_LTR} by default). */
+    private final byte[] layoutDirections;
     private int[] dirty;
     private int[] moved = new int[0];
     private int[] removed = new int[0];
@@ -218,6 +220,7 @@ public final class PackedSceneBuilder {
         nodeToParagraph = new int[capacity];
         rects = new float[capacity * 4];
         boxKinds = new byte[capacity];
+        layoutDirections = new byte[capacity];
         java.util.Arrays.fill(generation, 1);
         java.util.Arrays.fill(primary, NvAbi.PRIMARY_SLOT_NONE);
         java.util.Arrays.fill(nodeToParagraph, NvRuntimeAbi.PARAGRAPH_NONE);
@@ -404,6 +407,12 @@ public final class PackedSceneBuilder {
         return this;
     }
 
+    /** The {@code layout_direction} scene fact of node {@code nodeIndex}: {@code NvRuntimeAbi.LAYOUT_DIR_*}. */
+    public PackedSceneBuilder layoutDirection(int nodeIndex, int dir) {
+        layoutDirections[nodeIndex] = (byte) dir;
+        return this;
+    }
+
     /** The {@code topmost_modal} scene fact: node {@code nodeIndex} ({@code 0}: none). */
     public PackedSceneBuilder topmostModal(int nodeIndex) {
         topmostModalIndex = nodeIndex;
@@ -555,6 +564,9 @@ public final class PackedSceneBuilder {
         final ByteBuffer bkBuf = buf(capacity);
         for (int i = 0; i < capacity; i++) bkBuf.put(i, boxKinds[i]);
         s[S_FACT_BOX_KINDS] = bkBuf;
+        final ByteBuffer dirBuf = buf(capacity);
+        for (int i = 0; i < capacity; i++) dirBuf.put(i, layoutDirections[i]);
+        s[S_FACT_LAYOUT_DIRECTION] = dirBuf;
         for (int t = 0; t < tables.size(); t++) {
             tables.get(t).writeSlabs(s, S_TABLES + t * TABLE_SLAB_STRIDE, capacity, this::nodeId);
         }
