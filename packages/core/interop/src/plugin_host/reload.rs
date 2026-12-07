@@ -263,6 +263,7 @@ impl NvPluginHost {
         }
     }
 
+    /// Borrows the mounted [`NvPluginSlot`] for `plugin_id`, if present.
     pub fn get(&self, plugin_id: PluginId) -> Option<&NvPluginSlot> {
         self.slots.get(&plugin_id)
     }
@@ -271,14 +272,17 @@ impl NvPluginHost {
         self.slots.get_mut(&plugin_id)
     }
 
+    /// Looks up a mounted plugin's [`PluginId`] by its unique registered name.
     pub fn find_by_name(&self, name: &str) -> Option<PluginId> {
         self.name_index.get(name).copied()
     }
 
+    /// Looks up the [`PluginId`] bound to `surface_id`, if any.
     pub fn find_by_surface(&self, surface_id: SurfaceId) -> Option<PluginId> {
         self.surface_index.get(&surface_id).copied()
     }
 
+    /// Returns the number of currently mounted plugin slots.
     pub fn active_count(&self) -> usize {
         self.slots.len()
     }

@@ -24,11 +24,16 @@ pub const DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS: u64 = 200;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum BarEdge {
+    /// Host did not report which screen edge holds the bar.
     #[default]
     Unknown = 0,
+    /// Bar is anchored along the top display edge (e.g. macOS menu bar).
     Top = 1,
+    /// Bar is anchored along the bottom display edge (e.g. Windows taskbar).
     Bottom = 2,
+    /// Bar is anchored along the left display edge.
     Left = 3,
+    /// Bar is anchored along the right display edge.
     Right = 4,
 }
 
@@ -36,8 +41,11 @@ pub enum BarEdge {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FlyoutPlacement {
+    /// Computed logical flyout rectangle clamped within the screen work area.
     pub rect: WindowRect,
+    /// Final concrete edge (`Top`, `Bottom`, `Left`, `Right`) selected relative to the anchor.
     pub resolved_edge: FlyoutEdge,
+    /// `true` if insufficient space forced flipping opposite the requested edge.
     pub flipped: bool,
 }
 

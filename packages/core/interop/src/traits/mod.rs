@@ -6,7 +6,7 @@
 //!   field access, zero hashing/boxing).
 //! - User-defined [`TraitKey`]s live in a persistent copy-on-write `TypeId` overlay map.
 //! - [`TraitStore`] tracks per-trait `u64` revision counters with breakpoint-only viewport updates
-//!   so 1px window drags within the same [`SizeClass`]/[`Orientation`] never trigger re-renders.
+//!   so 1px window drags within the same [`SizeClass`]/[`ViewportOrientation`] never trigger re-renders.
 
 mod builtin;
 mod environment;

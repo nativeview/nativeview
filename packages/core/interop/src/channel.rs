@@ -12,15 +12,22 @@ pub type ChannelId = u32;
 /// Unique identifier for an active subscription on [`NvChannelBus`].
 pub use crate::error::SubscriptionId;
 
-/// Built-in well-known cross-framework topics and stable numeric channel IDs.
+/// Well-known built-in topic name for theme updates (`"theme"`).
 pub const TOPIC_THEME: &str = "theme";
+/// Well-known built-in topic name for locale updates (`"locale"`).
 pub const TOPIC_LOCALE: &str = "locale";
+/// Well-known built-in topic name for authentication state (`"auth"`).
 pub const TOPIC_AUTH: &str = "auth";
+/// Well-known built-in topic name for navigation events (`"navigation"`).
 pub const TOPIC_NAVIGATION: &str = "navigation";
 
+/// Stable numeric [`ChannelId`] reserved for [`TOPIC_THEME`] (`1`).
 pub const CHANNEL_ID_THEME: ChannelId = 1;
+/// Stable numeric [`ChannelId`] reserved for [`TOPIC_LOCALE`] (`2`).
 pub const CHANNEL_ID_LOCALE: ChannelId = 2;
+/// Stable numeric [`ChannelId`] reserved for [`TOPIC_AUTH`] (`3`).
 pub const CHANNEL_ID_AUTH: ChannelId = 3;
+/// Stable numeric [`ChannelId`] reserved for [`TOPIC_NAVIGATION`] (`4`).
 pub const CHANNEL_ID_NAVIGATION: ChannelId = 4;
 const FIRST_CUSTOM_CHANNEL_ID: ChannelId = 100;
 
@@ -29,6 +36,7 @@ const FIRST_CUSTOM_CHANNEL_ID: ChannelId = 100;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PayloadEncoding {
+    /// Opaque binary payload bytes.
     Binary = 0,
 }
 
@@ -37,26 +45,32 @@ pub enum PayloadEncoding {
 pub struct ChannelPayload(Arc<[u8]>);
 
 impl ChannelPayload {
+    /// Wraps an `Arc<[u8]>` (or value convertible into one) as a shared payload.
     pub fn from_bytes(bytes: impl Into<Arc<[u8]>>) -> Self {
         Self(bytes.into())
     }
 
+    /// Converts an owned `Vec<u8>` into a shared [`ChannelPayload`].
     pub fn from_vec(bytes: Vec<u8>) -> Self {
         Self(Arc::from(bytes.into_boxed_slice()))
     }
 
+    /// Copies a byte slice once into a shared [`ChannelPayload`].
     pub fn from_slice(bytes: &[u8]) -> Self {
         Self(Arc::from(bytes))
     }
 
+    /// Borrows the underlying payload bytes.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 
+    /// Returns the payload length in bytes.
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// Returns `true` when the payload contains zero bytes.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -70,15 +84,22 @@ impl ChannelPayload {
 /// Message published on [`NvChannelBus`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelMessage {
+    /// Stable numeric channel identifier.
     pub channel_id: ChannelId,
+    /// Human-readable topic name.
     pub topic: String,
+    /// Monotonically increasing per-channel sequence number.
     pub seq: u64,
+    /// Optional surface that published this message.
     pub sender_surface: Option<SurfaceId>,
+    /// Wire encoding of `payload`.
     pub encoding: PayloadEncoding,
+    /// Zero-copy shared binary payload.
     pub payload: ChannelPayload,
 }
 
 impl ChannelMessage {
+    /// Borrows the raw payload bytes carried by this message.
     pub fn as_bytes(&self) -> &[u8] {
         self.payload.as_bytes()
     }
@@ -119,6 +140,7 @@ impl Default for NvChannelBus {
 }
 
 impl NvChannelBus {
+    /// Creates a new [`NvChannelBus`] pre-populated with the built-in well-known topics.
     pub fn new() -> Self {
         let mut bus = Self {
             next_custom_id: FIRST_CUSTOM_CHANNEL_ID,
@@ -177,18 +199,22 @@ impl NvChannelBus {
         Ok(id)
     }
 
+    /// Looks up the numeric [`ChannelId`] registered for `topic`, if any.
     pub fn channel_id(&self, topic: &str) -> Option<ChannelId> {
         self.topic_to_id.get(topic).copied()
     }
 
+    /// Looks up the topic string registered under `channel_id`, if any.
     pub fn topic_for(&self, channel_id: ChannelId) -> Option<&str> {
         self.channels.get(&channel_id).map(|c| c.topic.as_str())
     }
 
+    /// Returns all currently registered topic names in sorted order.
     pub fn topics(&self) -> Vec<&str> {
         self.topic_to_id.keys().map(String::as_str).collect()
     }
 
+    /// Returns the number of active subscribers on `topic` (`0` if unregistered).
     pub fn subscriber_count(&self, topic: &str) -> usize {
         self.channel_id(topic)
             .and_then(|id| self.channels.get(&id))

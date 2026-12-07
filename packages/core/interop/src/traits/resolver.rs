@@ -16,6 +16,7 @@ pub struct TraitResolver<'a, T> {
 }
 
 impl<'a, T> TraitResolver<'a, T> {
+    /// Resolves to `value` when `PlatformOs` equals `os` (if not already resolved).
     #[inline]
     pub fn when_os(mut self, os: PlatformOs, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.platform_os == os {
@@ -24,6 +25,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Lazily resolves via `f()` when `PlatformOs` equals `os` (if not already resolved).
     #[inline]
     pub fn when_os_with(mut self, os: PlatformOs, f: impl FnOnce() -> T) -> Self {
         if self.resolved.is_none() && self.env.builtins.platform_os == os {
@@ -32,6 +34,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when `HostToolkit` equals `toolkit`.
     #[inline]
     pub fn when_toolkit(mut self, toolkit: HostToolkit, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.host_toolkit == toolkit {
@@ -40,6 +43,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when `DeviceFormFactor` equals `factor`.
     #[inline]
     pub fn when_form_factor(mut self, factor: DeviceFormFactor, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.device_form_factor == factor {
@@ -48,21 +52,25 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` on TV form factors (`DeviceFormFactor::Tv`).
     #[inline]
     pub fn when_tv(self, value: T) -> Self {
         self.when_form_factor(DeviceFormFactor::Tv, value)
     }
 
+    /// Resolves to `value` on watch form factors (`DeviceFormFactor::Watch`).
     #[inline]
     pub fn when_watch(self, value: T) -> Self {
         self.when_form_factor(DeviceFormFactor::Watch, value)
     }
 
+    /// Resolves to `value` on spatial/XR form factors (`DeviceFormFactor::Spatial`).
     #[inline]
     pub fn when_spatial(self, value: T) -> Self {
         self.when_form_factor(DeviceFormFactor::Spatial, value)
     }
 
+    /// Resolves to `value` when horizontal [`SizeClass`] equals `size`.
     #[inline]
     pub fn when_size(mut self, size: SizeClass, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.size_class == size {
@@ -71,6 +79,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Lazily resolves via `f()` when horizontal [`SizeClass`] equals `size`.
     #[inline]
     pub fn when_size_with(mut self, size: SizeClass, f: impl FnOnce() -> T) -> Self {
         if self.resolved.is_none() && self.env.builtins.size_class == size {
@@ -79,6 +88,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when [`VerticalSizeClass`] equals `size`.
     #[inline]
     pub fn when_vertical_size(mut self, size: SizeClass, value: T) -> Self {
         if self.resolved.is_none() && self.env.get::<VerticalSizeClass>() == size {
@@ -87,6 +97,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when scoped [`super::types::ContainerSize`]'s breakpoint equals `size`.
     #[inline]
     pub fn when_container_size(mut self, size: SizeClass, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.container_size.class == size {
@@ -95,6 +106,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when [`ViewportOrientation`] equals `orientation`.
     #[inline]
     pub fn when_orientation(mut self, orientation: ViewportOrientation, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.orientation == orientation {
@@ -103,6 +115,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when [`ColorScheme`] equals `scheme`.
     #[inline]
     pub fn when_color_scheme(mut self, scheme: ColorScheme, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.color_scheme == scheme {
@@ -111,16 +124,19 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when [`ColorScheme::Dark`] is active.
     #[inline]
     pub fn when_dark(self, value: T) -> Self {
         self.when_color_scheme(ColorScheme::Dark, value)
     }
 
+    /// Resolves to `value` when [`ColorScheme::Light`] is active.
     #[inline]
     pub fn when_light(self, value: T) -> Self {
         self.when_color_scheme(ColorScheme::Light, value)
     }
 
+    /// Resolves to `value` when [`PointerKind`] equals `pointer`.
     #[inline]
     pub fn when_pointer(mut self, pointer: PointerKind, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.pointer_kind == pointer {
@@ -129,6 +145,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when [`UiDensity`] equals `density`.
     #[inline]
     pub fn when_density(mut self, density: UiDensity, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.ui_density == density {
@@ -137,6 +154,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when reduced-motion accessibility is enabled.
     #[inline]
     pub fn when_reduced_motion(mut self, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.reduced_motion {
@@ -145,6 +163,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when high-contrast accessibility is enabled.
     #[inline]
     pub fn when_high_contrast(mut self, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.high_contrast {
@@ -153,6 +172,7 @@ impl<'a, T> TraitResolver<'a, T> {
         self
     }
 
+    /// Resolves to `value` when the active locale is right-to-left (RTL).
     #[inline]
     pub fn when_rtl(mut self, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.locale.is_rtl() {

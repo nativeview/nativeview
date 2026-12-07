@@ -279,7 +279,9 @@ impl ReactiveTraitStore {
 /// (zero heap allocations even inside deeply nested `TraitScope` trees).
 #[derive(Clone, Default)]
 pub struct TraitScopeContext {
+    /// Optional root [`ReactiveTraitStore`] backing inherited environment traits.
     pub root_store: Option<ReactiveTraitStore>,
+    /// Reference-counted stack of enclosing `TraitScope` override layers (outermost to innermost).
     pub layers: Option<Rc<Vec<LocalSignal<TraitOverrides>>>>,
 }
 

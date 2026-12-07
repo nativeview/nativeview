@@ -3,6 +3,7 @@
 pub mod hlc;
 pub mod lww;
 pub mod orset;
+pub mod records;
 pub mod rga;
 pub mod wire;
 

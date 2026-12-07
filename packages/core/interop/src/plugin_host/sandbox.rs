@@ -180,22 +180,27 @@ impl NvPluginSlot {
         self.metadata.generation = generation;
     }
 
+    /// Borrows this plugin slot's immutable [`PluginMetadata`].
     pub fn metadata(&self) -> &PluginMetadata {
         &self.metadata
     }
 
+    /// Returns this slot's unique [`PluginId`].
     pub fn plugin_id(&self) -> PluginId {
         self.metadata.plugin_id
     }
 
+    /// Returns the orchestrated [`SurfaceId`] owned by this plugin.
     pub fn surface_id(&self) -> SurfaceId {
         self.metadata.surface_id
     }
 
+    /// Returns the current hot-swap generation counter of this slot.
     pub fn generation(&self) -> u64 {
         self.metadata.generation
     }
 
+    /// Returns the probed C-ABI [`PluginCapabilities`] of this slot.
     pub fn capabilities(&self) -> PluginCapabilities {
         self.metadata.capabilities
     }

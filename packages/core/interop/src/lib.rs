@@ -1,16 +1,93 @@
-//! Universal Framework Compatibility Orchestration Layer for Native View Engine (NV).
+//! Universal framework-compatibility orchestration layer for Native View Engine.
 //!
-//! Enables embedding NV components natively inside any UI framework (React Native Fabric,
-//! Flutter, SwiftUI/UIKit, Jetpack Compose, Web DOM) with unified surface lifecycle,
-//! layout negotiation, typed native views, and shared binary channels.
+//! `nativeview-interop` enables embedding Native View Engine surfaces cleanly inside any host
+//! framework (React Native Fabric, Flutter, SwiftUI/UIKit, Jetpack Compose, Web DOM, or native
+//! desktop shells) with a unified surface lifecycle ([`SurfaceOrchestrator`]), inherited theme
+//! and environment propagation ([`ThemeContext`], [`SurfaceEnvironment`]), memoized layout
+//! negotiation (`layout`), binary pub/sub channels (`channel`), multi-window / flyout lifecycle
+//! management (`window`), extensible environment traits (`traits`), offline-first CRDTs (`crdt`),
+//! 3-way divergence reconciliation (`reconcile`), and sandboxed plugin hosting (`plugin-host`).
+//! Most application authors consume these primitives via the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
+//!
+//! ![Native View Engine Architecture Overview](https://nativeview.org/assets/docs/arch-overview.svg)
+//!
+//! ## Quick Start
+//!
+//! Orchestrate a parent/child surface hierarchy and propagate theme updates across framework
+//! boundaries via [`InteropRuntime`]:
+//!
+//! ```rust
+//! use nativeview_interop::{
+//!     ColorScheme, FrameworkKind, InteropRuntime, LifecycleState, SurfaceEnvironment, ThemeContext,
+//! };
+//!
+//! let mut runtime = InteropRuntime::new();
+//! let root = runtime
+//!     .register_root(FrameworkKind::SwiftUI, "HostScreen", SurfaceEnvironment::default())
+//!     .unwrap();
+//! let child = runtime
+//!     .register_child(root, FrameworkKind::Nv, "EmbeddedChart")
+//!     .unwrap();
+//!
+//! // Propagate dark theme down the entire surface tree.
+//! let updated = runtime.set_theme(root, ThemeContext::dark()).unwrap();
+//! assert_eq!(updated, vec![root, child]);
+//! assert_eq!(
+//!     runtime.surfaces().get(child).unwrap().environment.theme.color_scheme,
+//!     Some(ColorScheme::Dark)
+//! );
+//!
+//! // Tear down cleanly in bottom-up order.
+//! let torn_down = runtime.destroy_surface_cascade(root).unwrap();
+//! assert_eq!(torn_down.len(), 2);
+//! assert_eq!(torn_down[0].surface_id, child);
+//! assert_eq!(torn_down[1].surface_id, root);
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :---: | :--- |
+//! | `crdt` | **Yes** | Hybrid Logical Clock, LWW register, G/PN counters, OR-Set, RGA list, and `XXH64`-verified binary `NvCrdtDelta` wire framing. |
+//! | `traits` | **Yes** | Zero-allocation built-in & custom `TraitKey` environment store with breakpoint-only viewport revisions. |
+//! | `window` | **Yes** | Multi-window / flyout `WindowManager`, presentation modes, and zero-alloc flyout anchor placement. |
+//! | `plugin-host` | **Yes** | Sandboxed in-process and hot-swappable `cdylib` plugin host (`NvPluginHost`). |
+//! | `channel` | **Yes** | Zero-copy binary pub/sub and retained shared-state bus (`NvChannelBus`). |
+//! | `layout` | **Yes** | Memoized cross-framework box-constraint layout negotiation (`LayoutNegotiator`). |
+//! | `reconcile` | **Yes** | Generic 3-way state divergence reconciler (`StateReconciler`). |
+//! | `reactive` | No | Bridges `TraitStore` and `TraitScopeContext` into `nativeview-reactive` signals (enables `traits`). |
+//!
+//! ## Architecture & Key Types
+//!
+//! - [`InteropRuntime`] — unified facade keeping [`SurfaceOrchestrator`] and all enabled
+//!   subsystems strictly synchronized on cascade teardown.
+//! - [`surface`] — generational surface registry ([`SurfaceOrchestrator`]), [`ThemeContext`],
+//!   [`SafeAreaInsets`], and [`SurfaceEnvironment`] inheritance/override propagation.
+//! - `channel` — O(N) binary pub/sub and retained state bus (`NvChannelBus`).
+//! - `layout` — box constraints (`SizeConstraints`), baseline metrics, and memoized
+//!   `LayoutNegotiator`.
+//! - `traits` — 19 compact `Copy` built-in traits (`BuiltinTraits`), extensible `TraitKey`,
+//!   short-circuiting `TraitResolver`, and breakpoint-only `TraitStore`.
+//! - `window` — single-source `SurfaceId`-keyed `WindowManager`, `SurfacePresentation`, and
+//!   flyout geometry solver.
+//! - `crdt` & `reconcile` — convergent CRDT data structures (`HlcClock`, `LwwRegister`, `OrSet`,
+//!   `RgaList`, `NvCrdtDelta`) and 3-way divergence reconciliation (`StateReconciler`).
+//! - `plugin_host` — panic-isolated, capability-checked `NvPluginHost` with transactional hot-swap.
 
-#![cfg_attr(all(doctest, feature = "channel"), doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
+/// Binary pub/sub and retained shared-state channel bus (`NvChannelBus`).
 #[cfg(feature = "channel")]
 pub mod channel;
 #[cfg(feature = "crdt")]
 pub mod crdt;
+/// Unified cross-framework interop error type ([`InteropError`]).
 pub mod error;
+/// Cross-framework box-constraint and baseline layout negotiation (`LayoutNegotiator`).
 #[cfg(feature = "layout")]
 pub mod layout;
 #[cfg(feature = "plugin-host")]
@@ -76,13 +153,16 @@ pub use nativeview_abi::SurfaceId;
 /// so teardown stays strictly synchronized with zero leaked subscriptions or locks.
 ///
 /// `surfaces` and `plugins` are kept private so every destructive teardown goes exclusively
-/// through [`Self::destroy_surface_cascade`] or [`Self::unload_plugin`].
+/// through [`Self::destroy_surface_cascade`] or `Self::unload_plugin`.
 pub struct InteropRuntime {
     surfaces: SurfaceOrchestrator,
+    /// Memoizing cross-framework layout negotiator.
     #[cfg(feature = "layout")]
     pub layout: LayoutNegotiator,
+    /// Shared binary pub/sub and retained-state channel bus.
     #[cfg(feature = "channel")]
     pub channels: NvChannelBus,
+    /// Single-source multi-window and flyout lifecycle manager.
     #[cfg(feature = "window")]
     pub windows: WindowManager,
     #[cfg(feature = "plugin-host")]
@@ -96,6 +176,7 @@ impl Default for InteropRuntime {
 }
 
 impl InteropRuntime {
+    /// Creates a fresh [`InteropRuntime`] with empty surface, layout, channel, window, and plugin state.
     pub fn new() -> Self {
         Self {
             surfaces: SurfaceOrchestrator::new(),

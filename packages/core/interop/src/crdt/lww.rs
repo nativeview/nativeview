@@ -17,21 +17,25 @@ pub struct LwwRegister<T> {
 }
 
 impl<T> LwwRegister<T> {
+    /// Creates a register initialized to `value` at `timestamp`.
     #[inline]
     pub const fn new(value: T, timestamp: HlcTimestamp) -> Self {
         Self { value, timestamp }
     }
 
+    /// Borrows the current winning value.
     #[inline]
     pub const fn value(&self) -> &T {
         &self.value
     }
 
+    /// Returns the [`HlcTimestamp`] of the current winning value.
     #[inline]
     pub const fn timestamp(&self) -> HlcTimestamp {
         self.timestamp
     }
 
+    /// Consumes the register and returns its current value.
     #[inline]
     pub fn into_value(self) -> T {
         self.value
@@ -84,6 +88,7 @@ pub struct GCounter {
 }
 
 impl GCounter {
+    /// Creates an empty grow-only counter (`0` across all peers).
     #[inline]
     pub fn new() -> Self {
         Self {
@@ -117,6 +122,7 @@ impl GCounter {
         }
     }
 
+    /// Returns the accumulated count recorded for `peer` (`0` if absent).
     #[inline]
     pub fn peer_count(&self, peer: PeerId) -> u64 {
         self.counts.get(&peer).copied().unwrap_or(0)
@@ -130,11 +136,13 @@ impl GCounter {
             .fold(0u64, |acc, &v| acc.saturating_add(v))
     }
 
+    /// Returns `true` when no peer has recorded a non-zero count.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.counts.is_empty()
     }
 
+    /// Iterates over all `(peer, count)` slots in deterministic ascending [`PeerId`] order.
     #[inline]
     pub fn iter(&self) -> impl Iterator<Item = (PeerId, u64)> + '_ {
         self.counts.iter().map(|(&p, &v)| (p, v))
@@ -161,6 +169,7 @@ pub struct PnCounter {
 }
 
 impl PnCounter {
+    /// Creates an empty positive-negative counter (`0`).
     #[inline]
     pub fn new() -> Self {
         Self {
@@ -169,11 +178,13 @@ impl PnCounter {
         }
     }
 
+    /// Increments `peer`'s positive counter by `delta`.
     #[inline]
     pub fn increment(&mut self, peer: PeerId, delta: u64) {
         self.pos.increment(peer, delta);
     }
 
+    /// Increments `peer`'s negative counter by `delta`.
     #[inline]
     pub fn decrement(&mut self, peer: PeerId, delta: u64) {
         self.neg.increment(peer, delta);
@@ -197,6 +208,7 @@ impl PnCounter {
         p || n
     }
 
+    /// Returns `(positive, negative)` accumulated counts for `peer`.
     #[inline]
     pub fn peer_counts(&self, peer: PeerId) -> (u64, u64) {
         (self.pos.peer_count(peer), self.neg.peer_count(peer))
@@ -215,11 +227,13 @@ impl PnCounter {
         self.value().clamp(0, i64::from(u32::MAX)) as u32
     }
 
+    /// Borrows the underlying positive [`GCounter`].
     #[inline]
     pub const fn pos(&self) -> &GCounter {
         &self.pos
     }
 
+    /// Borrows the underlying negative [`GCounter`].
     #[inline]
     pub const fn neg(&self) -> &GCounter {
         &self.neg

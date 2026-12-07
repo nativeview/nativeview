@@ -6,6 +6,7 @@ use super::manager::WindowManager;
 use super::{WindowCommand, WindowError};
 
 impl WindowManager {
+    /// Applies a typed [`WindowCommand`] to this manager, returning `Some(surface_id)` when opening a window.
     pub fn apply_command(&mut self, cmd: WindowCommand) -> Result<Option<SurfaceId>, WindowError> {
         match cmd {
             WindowCommand::OpenWindow {

@@ -52,7 +52,9 @@ pub struct WindowTraitDispatch {
 
 /// Target store receiving decoded `SERVICE_WINDOW` inset updates (`KeyboardInsets`, `SafeAreaInsets`).
 pub trait WindowInsetSink {
+    /// Applies updated [`KeyboardInsets`], returning `true` if the stored value changed.
     fn set_keyboard_insets(&self, insets: KeyboardInsets) -> bool;
+    /// Applies updated [`SafeAreaInsets`], returning `true` if the stored value changed.
     fn set_safe_area_insets(&self, insets: SafeAreaInsets) -> bool;
 }
 

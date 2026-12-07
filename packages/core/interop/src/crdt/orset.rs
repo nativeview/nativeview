@@ -24,6 +24,7 @@ impl<K> Default for OrSetDelta<K> {
 }
 
 impl<K> OrSetDelta<K> {
+    /// Returns `true` when this delta contains neither add entries nor remove tombstones.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.adds.is_empty() && self.removes.is_empty()
@@ -61,6 +62,7 @@ impl<K: Ord + PartialEq> PartialEq for OrSet<K> {
 impl<K: Ord + Eq> Eq for OrSet<K> {}
 
 impl<K: Ord> OrSet<K> {
+    /// Creates an empty [`OrSet`].
     #[inline]
     pub fn new() -> Self {
         Self {
@@ -110,31 +112,37 @@ impl<K: Ord> OrSet<K> {
         newly_tombstoned
     }
 
+    /// Returns `true` if `key` currently has at least one active (non-tombstoned) tag.
     #[inline]
     pub fn contains(&self, key: &K) -> bool {
         self.entries.contains_key(key)
     }
 
+    /// Returns the number of currently present keys.
     #[inline]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` when no keys are currently present in the set.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Iterates over all currently present keys in sorted order.
     #[inline]
     pub fn iter(&self) -> impl Iterator<Item = &K> {
         self.entries.keys()
     }
 
+    /// Returns the set of active [`OpId`] add-tags for `key`, if present.
     #[inline]
     pub fn active_tags(&self, key: &K) -> Option<&BTreeSet<OpId>> {
         self.entries.get(key)
     }
 
+    /// Returns all tombstoned [`OpId`] tags recorded by this set.
     #[inline]
     pub fn tombstones(&self) -> &BTreeSet<OpId> {
         &self.tombstones

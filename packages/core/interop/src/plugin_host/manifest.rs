@@ -16,19 +16,28 @@ pub type PluginId = u32;
 /// Probed ABI capability bitmap discovered via `nv_get_interface(uint32_t)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PluginCapabilities {
+    /// Exposes the required `NV_IFACE_SURFACE` interface.
     pub surface: bool,
+    /// Exposes the optional `NV_IFACE_LAYOUT` interface.
     pub layout: bool,
+    /// Exposes the optional `NV_IFACE_COMPONENT` interface.
     pub component: bool,
+    /// Exposes the optional `NV_IFACE_DEV` hot-reload/snapshot interface.
     pub dev: bool,
+    /// Supports direct validated event batches.
     pub direct_events: bool,
+    /// Supports direct map-entry prop updates.
     pub direct_props: bool,
 }
 
 /// Optional interface requirements enforced when mounting or hot-swapping a plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PluginRequirement {
+    /// Rejects plugins that do not export `NV_IFACE_LAYOUT`.
     pub require_layout: bool,
+    /// Rejects plugins that do not export `NV_IFACE_COMPONENT`.
     pub require_component: bool,
+    /// Rejects plugins that do not export `NV_IFACE_DEV`.
     pub require_dev: bool,
 }
 
@@ -51,42 +60,68 @@ impl PluginRequirement {
 /// Describes how a plugin slot was loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginSourceKind {
+    /// Linked directly in-process via a function pointer.
     InProcess,
+    /// Dynamically staged and loaded from a `cdylib` file on disk.
     DynamicLibrary(PathBuf),
 }
 
 /// Immutable descriptor of a mounted plugin slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginMetadata {
+    /// Unique identifier assigned by [`super::NvPluginHost`].
     pub plugin_id: PluginId,
+    /// Human-readable unique plugin name.
     pub name: String,
+    /// Orchestrated surface owned by this plugin.
     pub surface_id: SurfaceId,
+    /// Current hot-swap generation counter.
     pub generation: u64,
+    /// Probed C-ABI interface capability flags.
     pub capabilities: PluginCapabilities,
+    /// How this plugin module was loaded.
     pub source: PluginSourceKind,
 }
 
 /// Errors produced by [`super::NvPluginHost`] and [`super::NvPluginSlot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginError {
+    /// Plugin did not export the mandatory `NV_IFACE_SURFACE` vtable.
     MissingSurfaceInterface,
+    /// Plugin omitted an interface required by [`PluginRequirement`].
     MissingRequiredInterface {
+        /// Human-readable interface name.
         interface_name: &'static str,
+        /// Numeric ABI interface identifier.
         interface_id: InterfaceId,
     },
+    /// Plugin's `NvSurfaceApi::create` returned a null handle.
     NullHandleReturned,
+    /// No free generational surface slots remained.
     SurfaceSlotsExhausted,
+    /// Plugin's surface was already destroyed before a hot-swap or operation.
     SurfaceNotLive(SurfaceId),
+    /// Failed to register a surface for the plugin.
     SurfaceAllocationFailed(String),
+    /// Exhausted monotonic `PluginId` space.
     PluginIdsExhausted,
+    /// Exhausted monotonic plugin generation counter.
     GenerationExhausted(PluginId),
+    /// No mounted plugin matches the requested [`PluginId`].
     PluginNotFound(PluginId),
+    /// Another mounted plugin already registered the same name.
     DuplicatePluginName(String),
+    /// Supplied plugin name was empty or invalid.
     InvalidPluginName(String),
+    /// Operation required an optional capability not exported by this plugin.
     UnsupportedCapability(&'static str),
+    /// OS dynamic loader failed to load the plugin `cdylib`.
     LibraryLoadFailed(String),
+    /// Required `nv_get_interface` symbol was not found in the library.
     SymbolNotFound(String),
+    /// Filesystem I/O error while staging a dynamic plugin.
     Io(String),
+    /// Plugin panicked across the FFI boundary (caught by the sandbox).
     PluginPanicked(String),
 }
 

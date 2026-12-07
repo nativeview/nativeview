@@ -16,9 +16,13 @@ use super::hlc::{OpId, VersionVector};
 /// One element in an [`RgaList`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RgaNode<T> {
+    /// Globally unique operation ID identifying this element.
     pub id: OpId,
+    /// Anchor element immediately preceding this element (`None` = list head).
     pub after_id: Option<OpId>,
+    /// Payload stored in this list node.
     pub value: T,
+    /// Whether this node has been tombstoned (hidden from visible iteration).
     pub deleted: bool,
 }
 
@@ -41,6 +45,7 @@ impl<T> Default for RgaDelta<T> {
 }
 
 impl<T> RgaDelta<T> {
+    /// Returns `true` when this delta contains neither inserts nor deletes.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.inserts.is_empty() && self.deletes.is_empty()
@@ -126,6 +131,7 @@ impl<T: PartialEq> PartialEq for RgaList<T> {
 impl<T: Eq> Eq for RgaList<T> {}
 
 impl<T> RgaList<T> {
+    /// Creates an empty [`RgaList`].
     #[inline]
     pub fn new() -> Self {
         Self {
@@ -181,7 +187,7 @@ impl<T> RgaList<T> {
     }
 
     /// Applies multiple insertions and deletes in a scoped batch, running at most one
-    /// [`rebuild_order`](Self::rebuild_order) pass when the closure returns.
+    /// internal `rebuild_order` pass when the closure returns.
     pub fn apply_batch<R>(&mut self, f: impl FnOnce(&mut RgaBatch<'_, T>) -> R) -> R {
         let mut batch = RgaBatch {
             list: self,
@@ -232,26 +238,31 @@ impl<T> RgaList<T> {
         newly
     }
 
+    /// Borrows the [`RgaNode`] stored under `id` (including tombstoned nodes), if present.
     #[inline]
     pub fn get(&self, id: OpId) -> Option<&RgaNode<T>> {
         self.nodes.get(&id)
     }
 
+    /// Returns `true` if `id` has been tombstoned.
     #[inline]
     pub fn is_deleted(&self, id: OpId) -> bool {
         self.tombstones.contains(&id)
     }
 
+    /// Returns the total number of stored nodes, including tombstones.
     #[inline]
     pub fn total_nodes(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Returns the number of currently visible (non-deleted) elements.
     #[inline]
     pub fn visible_len(&self) -> usize {
         self.visible_order.len()
     }
 
+    /// Returns `true` when no visible elements remain in the list.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.visible_order.is_empty()

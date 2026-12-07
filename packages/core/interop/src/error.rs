@@ -11,27 +11,47 @@ pub type SubscriptionId = u64;
 /// channel bus, and island operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InteropError {
+    /// Referenced surface ID does not exist or has already been destroyed.
     SurfaceNotFound(SurfaceId),
+    /// All 24-bit generational surface slots have been exhausted or retired.
     SurfaceSlotsExhausted,
+    /// Proposed parent surface ID does not exist.
     ParentNotFound(SurfaceId),
+    /// Reparenting `surface` under `proposed_parent` would introduce a cycle.
     InvalidParentCycle {
+        /// Surface being reparented.
         surface: SurfaceId,
+        /// Proposed ancestor that is already a descendant of `surface` (or `surface` itself).
         proposed_parent: SurfaceId,
     },
+    /// Surface cannot legally transition between the given lifecycle states.
     InvalidLifecycleTransition {
+        /// Target surface identifier.
         surface: SurfaceId,
+        /// Current lifecycle state.
         from: LifecycleState,
+        /// Rejected target lifecycle state.
         to: LifecycleState,
     },
+    /// Supplied layout constraints failed validation (NaN, negative, or `min > max`).
     InvalidConstraints(String),
+    /// Supplied surface environment or override contained non-finite floats.
     InvalidEnvironment(String),
+    /// Channel topic name was empty or invalid.
     InvalidTopic(String),
+    /// Channel ID does not correspond to any registered channel.
     ChannelNotFound(u32),
+    /// Subscription ID does not match any active subscription.
     SubscriptionNotFound(SubscriptionId),
+    /// Serialization or deserialization error.
     Serialization(String),
+    /// State synchronization delta validation or apply failure.
     SyncDelta(String),
+    /// State synchronization transport failure.
     SyncTransport(String),
+    /// Plugin host operation failure.
     Plugin(String),
+    /// Window manager operation failure.
     Window(String),
 }
 

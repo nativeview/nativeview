@@ -12,16 +12,19 @@ use std::hash::Hash;
 
 use nativeview_abi::hash::HashMap;
 
-/// Lamport logical clock with deterministic peer tie-breaker.
-///
-/// Ordering compares `counter` first and breaks ties deterministically by `peer_id`.
+/// Peer identifier used as a deterministic tie-breaker in [`LogicalClock`].
 #[repr(transparent)]
 #[derive(Debug, Default, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct ReconcilePeerId(pub u32);
 
+/// Lamport logical clock with deterministic peer tie-breaker.
+///
+/// Ordering compares `counter` first and breaks ties deterministically by `peer_id`.
 #[derive(Debug, Default, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct LogicalClock {
+    /// Monotonically increasing logical event counter.
     pub counter: u64,
+    /// Deterministic peer tie-breaker identifier.
     pub peer_id: ReconcilePeerId,
 }
 
@@ -62,11 +65,17 @@ impl LogicalClock {
 /// `local` state, and an `incoming` remote/code update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreeWayEntry<K, V> {
+    /// Identifier of the field or record being reconciled.
     pub key: K,
+    /// Last common synchronized ancestor value.
     pub base: V,
+    /// Current local value (including uncommitted edits).
     pub local: V,
+    /// Incoming remote or hot-reloaded default value.
     pub incoming: V,
+    /// Optional logical clock stamped on the local edit.
     pub local_clock: Option<LogicalClock>,
+    /// Optional logical clock stamped on the incoming edit.
     pub incoming_clock: Option<LogicalClock>,
 }
 
@@ -100,10 +109,15 @@ pub enum ConflictPolicy {
 /// Deterministic outcome of reconciling one [`ThreeWayEntry`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconcileDecision<K, V> {
+    /// Identifier of the reconciled entry.
     pub key: K,
+    /// Classification of how `local` and `incoming` diverged from `base`.
     pub kind: DivergenceKind,
+    /// Winning value selected by the reconciliation rules.
     pub resolved: V,
+    /// `true` when `resolved` should be emitted upstream to sync remote peers.
     pub emit_upstream: bool,
+    /// `true` when `resolved` should be written into local state.
     pub apply_local: bool,
 }
 
@@ -195,8 +209,11 @@ fn resolve_conflict<K, V>(
 /// Aggregated result returned by [`StateReconciler::reconcile_incoming_batch`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconcileBatch<K, V> {
+    /// Individual reconciliation decisions for every processed entry.
     pub decisions: Vec<ReconcileDecision<K, V>>,
+    /// Entries whose winning incoming value should be applied locally.
     pub to_apply_local: Vec<(K, V)>,
+    /// Entries whose winning local value should be emitted upstream with its clock.
     pub to_emit_upstream: Vec<(K, V, LogicalClock)>,
 }
 
@@ -211,11 +228,13 @@ impl<K, V> Default for ReconcileBatch<K, V> {
 }
 
 impl<K, V> ReconcileBatch<K, V> {
+    /// Returns `true` when no entries were processed in this batch.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.decisions.is_empty()
     }
 
+    /// Returns the number of entries classified as [`DivergenceKind::Conflict`].
     #[inline]
     pub fn conflict_count(&self) -> usize {
         self.decisions
@@ -244,11 +263,13 @@ impl<K: Eq + Hash + Clone, V: PartialEq + Clone> StateReconciler<K, V> {
         }
     }
 
+    /// Returns the numeric peer identifier owned by this reconciler.
     #[inline]
     pub const fn peer_id(&self) -> u32 {
         self.clock.peer_id.0
     }
 
+    /// Returns the current [`LogicalClock`] of this reconciler.
     #[inline]
     pub const fn clock(&self) -> LogicalClock {
         self.clock
@@ -304,16 +325,19 @@ impl<K: Eq + Hash + Clone, V: PartialEq + Clone> StateReconciler<K, V> {
         }
     }
 
+    /// Returns the number of keys with pending dirty local edits.
     #[inline]
     pub fn dirty_count(&self) -> usize {
         self.dirty_local.len()
     }
 
+    /// Iterates over keys with pending dirty local edits.
     #[inline]
     pub fn dirty_keys(&self) -> impl Iterator<Item = &K> {
         self.dirty_local.keys()
     }
 
+    /// Iterates over `(key, value, clock)` tuples for all pending dirty local edits.
     #[inline]
     pub fn dirty_entries(&self) -> impl Iterator<Item = (&K, &V, LogicalClock)> {
         self.dirty_local.iter().map(|(k, (v, c))| (k, v, *c))

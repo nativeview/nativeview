@@ -23,11 +23,13 @@ impl PeerId {
     /// Reserved deterministic peer ID used for shared initial snapshot seeds.
     pub const SEED: Self = Self(0);
 
+    /// Wraps a raw 64-bit peer identifier.
     #[inline]
     pub const fn new(id: u64) -> Self {
         Self(id)
     }
 
+    /// Returns the raw 64-bit peer identifier.
     #[inline]
     pub const fn as_u64(self) -> u64 {
         self.0
@@ -51,16 +53,20 @@ impl fmt::Display for PeerId {
 /// `(seq, peer)` suitable for Lamport/RGA tie-breaking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NvCodec)]
 pub struct OpId {
+    /// Peer that originated this operation.
     pub peer: PeerId,
+    /// Per-peer monotonically increasing sequence number.
     pub seq: u64,
 }
 
 impl OpId {
+    /// Sentinel zero operation ID `(peer = 0, seq = 0)`.
     pub const ZERO: Self = Self {
         peer: PeerId(0),
         seq: 0,
     };
 
+    /// Constructs an [`OpId`] from `peer` and sequence number `seq`.
     #[inline]
     pub const fn new(peer: PeerId, seq: u64) -> Self {
         Self { peer, seq }
@@ -103,18 +109,23 @@ impl PartialEq<u64> for HlcPhysicalMs {
 /// and 18-byte fixed little-endian binary encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
 pub struct HlcTimestamp {
+    /// Physical wall-clock milliseconds since epoch.
     pub physical_ms: HlcPhysicalMs,
+    /// Logical sub-millisecond counter for events within the same millisecond.
     pub logical: u16,
+    /// Deterministic tie-breaking peer identifier.
     pub peer_id: PeerId,
 }
 
 impl HlcTimestamp {
+    /// Zero sentinel timestamp `(0, 0, 0)`.
     pub const ZERO: Self = Self {
         physical_ms: HlcPhysicalMs(0),
         logical: 0,
         peer_id: PeerId(0),
     };
 
+    /// Constructs an [`HlcTimestamp`] from raw `(physical_ms, logical, peer_id)` parts.
     #[inline]
     pub const fn new(physical_ms: u64, logical: u16, peer_id: u64) -> Self {
         Self {
@@ -124,6 +135,7 @@ impl HlcTimestamp {
         }
     }
 
+    /// Decodes an 18-byte little-endian [`HlcTimestamp`], returning `None` if malformed.
     #[inline]
     pub fn decode_slice(bytes: &[u8]) -> Option<Self> {
         <Self as NvDecode>::decode_exact(bytes).ok()
@@ -140,6 +152,7 @@ pub struct HlcClock {
 }
 
 impl HlcClock {
+    /// Creates a new [`HlcClock`] for `peer_id` starting at epoch `0`.
     #[inline]
     pub const fn new(peer_id: PeerId) -> Self {
         Self {
@@ -149,6 +162,7 @@ impl HlcClock {
         }
     }
 
+    /// Creates a new [`HlcClock`] for `peer_id` seeded at `physical_ms`.
     #[inline]
     pub const fn with_initial(peer_id: PeerId, physical_ms: u64) -> Self {
         Self {
@@ -158,11 +172,13 @@ impl HlcClock {
         }
     }
 
+    /// Returns the [`PeerId`] owned by this clock.
     #[inline]
     pub const fn peer_id(&self) -> PeerId {
         self.peer_id
     }
 
+    /// Returns the most recently generated [`HlcTimestamp`].
     #[inline]
     pub const fn last_timestamp(&self) -> HlcTimestamp {
         HlcTimestamp {
@@ -222,6 +238,7 @@ pub struct VersionVector {
 }
 
 impl VersionVector {
+    /// Creates an empty [`VersionVector`].
     #[inline]
     pub fn new() -> Self {
         Self {
@@ -229,16 +246,19 @@ impl VersionVector {
         }
     }
 
+    /// Returns the number of peers tracked in this version vector.
     #[inline]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` when no peer sequence numbers are recorded.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Returns the highest observed sequence number for `peer` (`0` if unseen).
     #[inline]
     pub fn get(&self, peer: PeerId) -> u64 {
         self.entries.get(&peer).copied().unwrap_or(0)
@@ -290,6 +310,7 @@ impl VersionVector {
             .all(|(&peer, &seq)| self.get(peer) >= seq)
     }
 
+    /// Iterates over all `(peer, max_seq)` entries in canonical ascending [`PeerId`] order.
     #[inline]
     pub fn iter(&self) -> impl Iterator<Item = (PeerId, u64)> + '_ {
         self.entries.iter().map(|(&p, &s)| (p, s))

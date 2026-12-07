@@ -12,15 +12,22 @@ use crate::layout::IntrinsicSize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum FrameworkKind {
+    /// Native View Engine standalone surface.
     Nv = 0,
+    /// React Native Fabric host or embedded view.
     ReactNativeFabric = 1,
+    /// Flutter engine host or platform view.
     Flutter = 2,
+    /// Apple SwiftUI / UIKit host or representable view.
     SwiftUI = 3,
+    /// Android Jetpack Compose host or view.
     JetpackCompose = 4,
+    /// Browser Web DOM host or island container.
     WebDom = 5,
 }
 
 impl FrameworkKind {
+    /// Returns the canonical `snake_case` identifier for this framework kind.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Nv => "nv",
@@ -46,13 +53,18 @@ impl FrameworkKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LifecycleState {
+    /// Surface is allocated and attached to its host container.
     Mounted = 0,
+    /// Surface is backgrounded or occluded and should pause active animations.
     Paused = 1,
+    /// Surface is foregrounded and actively rendering/handling input.
     Resumed = 2,
+    /// Surface has been permanently torn down and cannot transition further.
     Destroyed = 3,
 }
 
 impl LifecycleState {
+    /// Returns `true` if transitioning from `self` to `next` is a valid lifecycle transition.
     pub fn can_transition_to(self, next: Self) -> bool {
         if self == next {
             return true;
@@ -70,10 +82,12 @@ impl LifecycleState {
 /// Theme state propagated hierarchically across framework boundaries.
 ///
 /// `color_scheme: None` explicitly means "follow the host system scheme" (never silently coerced
-/// to light when applied to a live [`crate::traits::TraitStore`]).
+/// to light when applied to a live `crate::traits::TraitStore`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemeContext {
+    /// Explicit light/dark scheme, or `None` to follow the host system color scheme.
     pub color_scheme: Option<ColorScheme>,
+    /// Accessibility contrast preference (`Standard` or `High`).
     #[serde(default)]
     pub contrast: ContrastLevel,
     /// Accent color packed as `0xRRGGBBAA`.
@@ -95,6 +109,7 @@ impl Default for ThemeContext {
 }
 
 impl ThemeContext {
+    /// Returns a standard dark [`ThemeContext`] with default accent color.
     pub fn dark() -> Self {
         Self {
             color_scheme: Some(ColorScheme::Dark),
@@ -104,6 +119,7 @@ impl ThemeContext {
         }
     }
 
+    /// Returns a [`ThemeContext`] configured to inherit the host OS color scheme (`color_scheme: None`).
     pub fn system() -> Self {
         Self {
             color_scheme: None,
@@ -122,16 +138,19 @@ impl ThemeContext {
         }
     }
 
+    /// Returns `true` if `color_scheme` is explicitly [`ColorScheme::Dark`].
     #[inline]
     pub const fn is_dark(&self) -> bool {
         matches!(self.color_scheme, Some(ColorScheme::Dark))
     }
 
+    /// Returns `true` if the resolved scheme (falling back to `system`) is dark.
     #[inline]
     pub const fn is_dark_with_system(&self, system: ColorScheme) -> bool {
         self.resolve_color_scheme(system).is_dark()
     }
 
+    /// Returns `true` if [`ContrastLevel::High`] is active.
     #[inline]
     pub const fn is_high_contrast(&self) -> bool {
         self.contrast.is_high()
@@ -142,9 +161,13 @@ impl ThemeContext {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub struct SafeAreaInsets {
+    /// Top inset (status bar / notch / dynamic island).
     pub top: f32,
+    /// Right edge inset.
     pub right: f32,
+    /// Bottom inset (home indicator / navigation bar).
     pub bottom: f32,
+    /// Left edge inset.
     pub left: f32,
 }
 
@@ -158,6 +181,7 @@ const _: () = {
 };
 
 impl SafeAreaInsets {
+    /// All-zero safe-area insets.
     pub const ZERO: Self = Self {
         top: 0.0,
         right: 0.0,
@@ -165,6 +189,7 @@ impl SafeAreaInsets {
         left: 0.0,
     };
 
+    /// Constructs [`SafeAreaInsets`] from `(top, right, bottom, left)` logical point insets.
     pub const fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
         Self {
             top,
@@ -193,11 +218,17 @@ impl SafeAreaInsets {
 /// Inherited environment context propagated across framework boundaries.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceEnvironment {
+    /// Active theme and semantic token table.
     pub theme: ThemeContext,
+    /// Window safe-area insets in logical points.
     pub safe_area: SafeAreaInsets,
+    /// Display pixel scale factor (DPR).
     pub scale_factor: f32,
+    /// User accessibility text scale multiplier.
     pub text_scale_factor: f32,
+    /// BCP-47 locale tag (e.g. `"en-US"`).
     pub locale: String,
+    /// Whether reduced-motion accessibility preference is active.
     pub reduced_motion: bool,
 }
 
@@ -305,12 +336,18 @@ impl SurfaceEnvironment {
 /// Optional per-surface overrides that stop parent propagation for the overridden fields.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct EnvironmentOverrides {
+    /// Optional local theme override.
     pub theme: Option<ThemeContext>,
+    /// Optional local safe-area insets override.
     pub safe_area: Option<SafeAreaInsets>,
+    /// Optional local scale factor override.
     pub scale_factor: Option<f32>,
+    /// Optional local text scale factor override.
     #[serde(default)]
     pub text_scale_factor: Option<f32>,
+    /// Optional local BCP-47 locale override.
     pub locale: Option<String>,
+    /// Optional local reduced-motion override.
     #[serde(default)]
     pub reduced_motion: Option<bool>,
 }
@@ -425,16 +462,23 @@ impl EnvironmentOverrides {
 /// allocator (`index:24 | generation:8`) so stale handles can never be resurrected.
 #[derive(Debug, Clone)]
 pub struct SurfaceDescriptor {
+    /// Optional parent surface ID (`None` registers a root surface).
     pub parent: Option<SurfaceId>,
+    /// Framework kind hosting or rendering this surface.
     pub framework: FrameworkKind,
+    /// Component or screen identifier for diagnostics and telemetry.
     pub component_name: String,
+    /// Explicit initial environment (`None` inherits from `parent` or defaults).
     pub environment: Option<SurfaceEnvironment>,
+    /// Local environment field overrides pinned on this surface.
     pub overrides: EnvironmentOverrides,
+    /// Initial negotiated viewport size.
     #[cfg(feature = "layout")]
     pub initial_size: IntrinsicSize,
 }
 
 impl SurfaceDescriptor {
+    /// Creates a root surface descriptor for `framework` and `component_name`.
     pub fn new(framework: FrameworkKind, component_name: impl Into<String>) -> Self {
         Self {
             parent: None,
@@ -447,21 +491,25 @@ impl SurfaceDescriptor {
         }
     }
 
+    /// Attaches this descriptor under `parent`.
     pub fn with_parent(mut self, parent: SurfaceId) -> Self {
         self.parent = Some(parent);
         self
     }
 
+    /// Sets an explicit initial [`SurfaceEnvironment`].
     pub fn with_environment(mut self, env: SurfaceEnvironment) -> Self {
         self.environment = Some(env);
         self
     }
 
+    /// Attaches pinned [`EnvironmentOverrides`].
     pub fn with_overrides(mut self, overrides: EnvironmentOverrides) -> Self {
         self.overrides = overrides;
         self
     }
 
+    /// Sets the initial [`IntrinsicSize`] for layout tracking.
     #[cfg(feature = "layout")]
     pub fn with_initial_size(mut self, size: IntrinsicSize) -> Self {
         self.initial_size = size;
@@ -472,14 +520,23 @@ impl SurfaceDescriptor {
 /// Metadata stored for every registered surface in the hierarchy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceRecord {
+    /// Generational [`SurfaceId`] assigned to this surface.
     pub id: SurfaceId,
+    /// Parent surface ID, or `None` for root surfaces.
     pub parent: Option<SurfaceId>,
+    /// Direct child surface IDs in registration order.
     pub children: Vec<SurfaceId>,
+    /// Framework kind backing this surface.
     pub framework: FrameworkKind,
+    /// Component or screen identifier.
     pub component_name: String,
+    /// Current lifecycle state.
     pub state: LifecycleState,
+    /// Effective resolved [`SurfaceEnvironment`].
     pub environment: SurfaceEnvironment,
+    /// Local [`EnvironmentOverrides`] blocking ancestor updates.
     pub overrides: EnvironmentOverrides,
+    /// Latest negotiated viewport size.
     #[cfg(feature = "layout")]
     pub viewport_size: IntrinsicSize,
 }
@@ -487,36 +544,58 @@ pub struct SurfaceRecord {
 /// Record describing one surface torn down during cascading destruction (bottom-up order).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeardownRecord {
+    /// Destroyed surface identifier.
     pub surface_id: SurfaceId,
+    /// Framework kind of the destroyed surface.
     pub framework: FrameworkKind,
+    /// Component name of the destroyed surface.
     pub component_name: String,
+    /// Lifecycle state immediately prior to destruction.
     pub previous_state: LifecycleState,
 }
 
 /// Lifecycle/environment notification emitted by [`super::SurfaceOrchestrator`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SurfaceEvent {
+    /// A new surface was registered and mounted.
     Mounted {
+        /// Newly allocated surface ID.
         surface_id: SurfaceId,
+        /// Parent surface ID (`None` for root).
         parent: Option<SurfaceId>,
+        /// Framework kind of the mounted surface.
         framework: FrameworkKind,
     },
+    /// A surface transitioned between lifecycle states.
     LifecycleChanged {
+        /// Target surface ID.
         surface_id: SurfaceId,
+        /// Prior lifecycle state.
         from: LifecycleState,
+        /// New lifecycle state.
         to: LifecycleState,
     },
+    /// An updated [`SurfaceEnvironment`] was applied to a surface.
     EnvironmentPropagated {
+        /// Affected surface ID.
         surface_id: SurfaceId,
+        /// Newly resolved effective environment.
         environment: SurfaceEnvironment,
     },
+    /// A surface was moved under a different parent (or promoted to root).
     Reparented {
+        /// Moved surface ID.
         surface_id: SurfaceId,
+        /// Previous parent surface ID.
         old_parent: Option<SurfaceId>,
+        /// New parent surface ID.
         new_parent: Option<SurfaceId>,
     },
+    /// A surface was destroyed.
     Destroyed {
+        /// Destroyed surface ID.
         surface_id: SurfaceId,
+        /// Framework kind of the destroyed surface.
         framework: FrameworkKind,
     },
 }

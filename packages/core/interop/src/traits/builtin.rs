@@ -16,38 +16,60 @@ pub const BUILTIN_TRAIT_COUNT: usize = 19;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuiltinTraitSlot {
+    /// Host operating system (`PlatformOs`).
     PlatformOs = 0,
+    /// Native rendering or embedding host toolkit (`HostToolkit`).
     HostToolkit = 1,
+    /// Horizontal viewport breakpoint (`SizeClass`).
     SizeClass = 2,
+    /// Vertical viewport breakpoint (`VerticalSizeClass`).
     VerticalSizeClass = 3,
+    /// Scoped `@container` dimensions (`ContainerSize`).
     ContainerSize = 4,
+    /// Viewport aspect orientation (`ViewportOrientation`).
     Orientation = 5,
+    /// Window safe-area edge insets (`SafeAreaInsets`).
     SafeAreaInsets = 6,
+    /// Display scale factor / DPR (`ScaleFactor`).
     ScaleFactor = 7,
+    /// Primary pointing device precision (`PointerKind`).
     PointerKind = 8,
+    /// Whether primary pointer supports hover (`CanHover`).
     CanHover = 9,
+    /// Whether a physical hardware keyboard is attached (`HasHardwareKeyboard`).
     HasHardwareKeyboard = 10,
+    /// Light or dark color scheme (`ColorScheme`).
     ColorScheme = 11,
+    /// Reduced-motion accessibility flag (`ReducedMotion`).
     ReducedMotion = 12,
+    /// High-contrast accessibility flag (`HighContrast`).
     HighContrast = 13,
+    /// User text scale multiplier (`TextScale`).
     TextScale = 14,
+    /// Visual control spacing density (`UiDensity`).
     UiDensity = 15,
+    /// BCP-47 locale tag (`Locale`).
     Locale = 16,
+    /// Device form factor (`DeviceFormFactor`).
     DeviceFormFactor = 17,
+    /// Soft keyboard insets (`KeyboardInsets`).
     KeyboardInsets = 18,
 }
 
 impl BuiltinTraitSlot {
+    /// Returns the zero-based slot index (`0..BUILTIN_TRAIT_COUNT`).
     #[inline]
     pub const fn index(self) -> usize {
         self as usize
     }
 
+    /// Returns the single-bit mask (`1 << self`) for this slot.
     #[inline]
     pub const fn bit(self) -> u32 {
         1u32 << (self as u32)
     }
 
+    /// All built-in trait slots in canonical index order.
     pub const ALL: [Self; BUILTIN_TRAIT_COUNT] = [
         Self::PlatformOs,
         Self::HostToolkit,
@@ -78,6 +100,7 @@ impl BuiltinTraitSlot {
 /// heap allocation. User-defined keys only implement `Value` and `default_value()` and are stored
 /// in a persistent copy-on-write `TypeId` overlay.
 pub trait TraitKey: 'static {
+    /// Value type stored for this environment trait key.
     type Value: Clone + PartialEq + Send + Sync + 'static;
 
     /// Returns the default value when no scope or root store has overridden this trait.
@@ -106,24 +129,43 @@ pub trait TraitKey: 'static {
 /// Compact, `Copy`, zero-allocation storage for all built-in NV environment traits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BuiltinTraits {
+    /// Host operating system.
     pub platform_os: PlatformOs,
+    /// Physical device form factor.
     pub device_form_factor: DeviceFormFactor,
+    /// Native rendering or embedding host toolkit.
     pub host_toolkit: HostToolkit,
+    /// Horizontal viewport breakpoint class.
     pub size_class: SizeClass,
+    /// Vertical viewport breakpoint class.
     pub vertical_size_class: SizeClass,
+    /// Current scoped container dimensions.
     pub container_size: ContainerSize,
+    /// Current viewport orientation.
     pub orientation: ViewportOrientation,
+    /// Window safe-area edge insets.
     pub safe_area: SafeAreaInsets,
+    /// Soft keyboard occlusion insets.
     pub keyboard_insets: KeyboardInsets,
+    /// Display scale factor (DPR).
     pub scale_factor: f32,
+    /// Primary pointer precision / navigation class.
     pub pointer_kind: PointerKind,
+    /// Whether the primary pointer supports hover.
     pub can_hover: bool,
+    /// Whether a hardware keyboard is currently attached.
     pub has_hardware_keyboard: bool,
+    /// Active light/dark color scheme.
     pub color_scheme: ColorScheme,
+    /// Whether reduced-motion accessibility preference is enabled.
     pub reduced_motion: bool,
+    /// Whether high-contrast accessibility preference is enabled.
     pub high_contrast: bool,
+    /// Accessibility text scale multiplier.
     pub text_scale: f32,
+    /// Visual control density preference.
     pub ui_density: UiDensity,
+    /// Inline BCP-47 locale tag.
     pub locale: Locale,
 }
 

@@ -10,13 +10,18 @@ use crate::error::InteropError;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SizeConstraints {
+    /// Minimum allowed width in logical points.
     pub min_w: f32,
+    /// Minimum allowed height in logical points.
     pub min_h: f32,
+    /// Maximum allowed width in logical points (`f32::INFINITY` when unbounded).
     pub max_w: f32,
+    /// Maximum allowed height in logical points (`f32::INFINITY` when unbounded).
     pub max_h: f32,
 }
 
 impl SizeConstraints {
+    /// Completely unconstrained box (`0..=INF` on both axes).
     pub const UNBOUNDED: Self = Self {
         min_w: 0.0,
         min_h: 0.0,
@@ -24,6 +29,7 @@ impl SizeConstraints {
         max_h: f32::INFINITY,
     };
 
+    /// Constructs box constraints from explicit min/max bounds.
     pub const fn new(min_w: f32, min_h: f32, max_w: f32, max_h: f32) -> Self {
         Self {
             min_w,
@@ -33,6 +39,7 @@ impl SizeConstraints {
         }
     }
 
+    /// Constructs exact (tight) constraints forcing `width x height`.
     pub const fn tight(width: f32, height: f32) -> Self {
         Self {
             min_w: width,
@@ -42,6 +49,7 @@ impl SizeConstraints {
         }
     }
 
+    /// Constructs loose constraints allowing `0..=max_w` by `0..=max_h`.
     pub const fn loose(max_w: f32, max_h: f32) -> Self {
         Self {
             min_w: 0.0,
@@ -51,6 +59,7 @@ impl SizeConstraints {
         }
     }
 
+    /// Validates that all bounds are non-NaN, non-negative, and satisfy `min <= max`.
     pub fn validate(self) -> Result<Self, InteropError> {
         if self.min_w.is_nan()
             || self.min_h.is_nan()
@@ -79,14 +88,17 @@ impl SizeConstraints {
         Ok(self)
     }
 
+    /// Returns `true` if `max_w` is finite.
     pub fn has_bounded_width(self) -> bool {
         self.max_w.is_finite()
     }
 
+    /// Returns `true` if `max_h` is finite.
     pub fn has_bounded_height(self) -> bool {
         self.max_h.is_finite()
     }
 
+    /// Returns `true` if both axes are tightly constrained (`min == max`).
     pub fn is_tight(self) -> bool {
         self.min_w == self.max_w && self.min_h == self.max_h
     }
@@ -147,20 +159,25 @@ impl SizeConstraints {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub struct IntrinsicSize {
+    /// Width in logical points.
     pub width: f32,
+    /// Height in logical points.
     pub height: f32,
 }
 
 impl IntrinsicSize {
+    /// Zero-sized `0 x 0` extent.
     pub const ZERO: Self = Self {
         width: 0.0,
         height: 0.0,
     };
 
+    /// Constructs an [`IntrinsicSize`] from `width` and `height`.
     pub const fn new(width: f32, height: f32) -> Self {
         Self { width, height }
     }
 
+    /// Returns `true` if both `width` and `height` are finite numbers.
     pub fn is_finite(self) -> bool {
         self.width.is_finite() && self.height.is_finite()
     }
@@ -180,19 +197,25 @@ impl IntrinsicSize {
 /// Optional typographic baseline metrics for inline alignment in SwiftUI/Compose/Flutter rows.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub struct BaselineMetrics {
+    /// Distance in logical points from the top edge to the first text baseline.
     pub first_baseline: Option<f32>,
+    /// Distance in logical points from the top edge to the last text baseline.
     pub last_baseline: Option<f32>,
 }
 
 /// Full layout proposal sent from a host framework into a measurable surface.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LayoutProposal {
+    /// Proposed box constraints from the host layout engine.
     pub constraints: SizeConstraints,
+    /// Display scale factor used for pixel-grid snapping.
     pub scale_factor: f32,
+    /// Whether to snap the measured size to physical pixel boundaries.
     pub snap_to_pixels: bool,
 }
 
 impl LayoutProposal {
+    /// Creates a pixel-snapped [`LayoutProposal`] for `constraints` and `scale_factor`.
     pub fn new(constraints: SizeConstraints, scale_factor: f32) -> Self {
         Self {
             constraints,
@@ -220,9 +243,13 @@ impl LayoutProposal {
 /// Output of a layout negotiation pass.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LayoutResult {
+    /// Final clamped (and optionally pixel-snapped) size.
     pub size: IntrinsicSize,
+    /// Raw intrinsic size reported before clamping to `constraints`.
     pub unclipped_size: IntrinsicSize,
+    /// Optional typographic baseline offsets for the negotiated size.
     pub baseline: BaselineMetrics,
+    /// `true` when `unclipped_size` exceeded `constraints` and was clamped.
     pub clipped: bool,
 }
 
@@ -230,27 +257,33 @@ pub struct LayoutResult {
 /// intrinsic dimensions to Flutter `RenderBox`, RN Yoga, SwiftUI `sizeThatFits`,
 /// and Jetpack Compose `MeasurePolicy`.
 pub trait MeasurableSurface {
+    /// Measures the surface's preferred intrinsic size under `constraints`.
     fn measure(&self, constraints: SizeConstraints) -> IntrinsicSize;
 
+    /// Returns optional first/last baseline offsets for the negotiated `size`.
     fn baseline_metrics(&self, _size: IntrinsicSize) -> BaselineMetrics {
         BaselineMetrics::default()
     }
 
+    /// Returns the minimum intrinsic width for a given `height` bound.
     fn min_intrinsic_width(&self, height: f32) -> f32 {
         self.measure(SizeConstraints::new(0.0, 0.0, 0.0, height))
             .width
     }
 
+    /// Returns the maximum intrinsic width for a given `height` bound.
     fn max_intrinsic_width(&self, height: f32) -> f32 {
         self.measure(SizeConstraints::new(0.0, 0.0, f32::INFINITY, height))
             .width
     }
 
+    /// Returns the minimum intrinsic height for a given `width` bound.
     fn min_intrinsic_height(&self, width: f32) -> f32 {
         self.measure(SizeConstraints::new(width, 0.0, width, f32::INFINITY))
             .height
     }
 
+    /// Validates `proposal`, measures `self`, clamps/snaps the size, and attaches baseline metrics.
     fn negotiate(&self, proposal: LayoutProposal) -> Result<LayoutResult, InteropError> {
         let constraints = proposal.constraints.validate()?;
         let raw = self.measure(constraints);
@@ -288,10 +321,12 @@ pub struct LayoutNegotiator {
 }
 
 impl LayoutNegotiator {
+    /// Creates an empty [`LayoutNegotiator`] cache.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Negotiates layout for `surface_id`, returning a memoized [`LayoutResult`] on cache hits.
     pub fn negotiate_surface<S: MeasurableSurface + ?Sized>(
         &mut self,
         surface_id: SurfaceId,
@@ -320,14 +355,17 @@ impl LayoutNegotiator {
         self.cache.retain(|k, _| k.surface_id != surface_id);
     }
 
+    /// Clears all cached layout measurements across every surface.
     pub fn clear(&mut self) {
         self.cache.clear();
     }
 
+    /// Returns the cumulative number of layout cache hits.
     pub fn cache_hits(&self) -> u64 {
         self.hit_count
     }
 
+    /// Returns the cumulative number of layout cache misses.
     pub fn cache_misses(&self) -> u64 {
         self.miss_count
     }

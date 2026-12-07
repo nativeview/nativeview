@@ -160,11 +160,13 @@ impl PartialEq for TraitEnvironment {
 }
 
 impl TraitEnvironment {
+    /// Creates a [`TraitEnvironment`] populated with default built-in traits and no custom entries.
     #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Creates a [`TraitEnvironment`] from `builtins`, sanitizing `text_scale`.
     #[inline]
     pub fn from_builtins(mut builtins: BuiltinTraits) -> Self {
         builtins.text_scale = crate::traits::TextScale::sanitize(builtins.text_scale);
@@ -259,14 +261,14 @@ impl TraitEnvironment {
     }
 }
 
-/// Sparse set of trait overrides applied by a `<TraitScope>` or surface subtree.
-///
-/// Built-in overrides are tracked via a 32-bit bitmask (`O(1)` lookup and merge); custom user
-/// overrides use a persistent copy-on-write `Arc<CustomTraitMap>`.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct BuiltinTraitMask(u32);
 
+/// Sparse set of trait overrides applied by a `<TraitScope>` or surface subtree.
+///
+/// Built-in overrides are tracked via a 32-bit bitmask (`O(1)` lookup and merge); custom user
+/// overrides use a persistent copy-on-write `Arc<CustomTraitMap>`.
 #[derive(Clone, Default)]
 pub struct TraitOverrides {
     builtins: BuiltinTraits,
@@ -306,6 +308,7 @@ impl PartialEq for TraitOverrides {
 }
 
 impl TraitOverrides {
+    /// Creates an empty [`TraitOverrides`] layer.
     #[inline]
     pub fn new() -> Self {
         Self::default()

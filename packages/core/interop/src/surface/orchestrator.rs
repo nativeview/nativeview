@@ -67,6 +67,7 @@ impl SurfaceOrchestrator {
     /// walks across realistic nesting depths.
     pub const INLINE_ANCESTOR_CAP: usize = 32;
 
+    /// Creates an empty [`SurfaceOrchestrator`] with generational slab allocation.
     pub fn new() -> Self {
         Self {
             slots: vec![SurfaceSlot::empty()],
@@ -234,16 +235,19 @@ impl SurfaceOrchestrator {
         Ok(())
     }
 
+    /// Borrows the [`SurfaceRecord`] for a live `surface_id`, or `None` if missing/destroyed.
     #[inline]
     pub fn get(&self, surface_id: SurfaceId) -> Option<&SurfaceRecord> {
         self.slot_ref(surface_id)?.record.as_deref()
     }
 
+    /// Returns the slice of all currently registered root surface IDs.
     #[inline]
     pub fn roots(&self) -> &[SurfaceId] {
         &self.roots
     }
 
+    /// Returns the direct child surface IDs of `surface_id`.
     pub fn children(&self, surface_id: SurfaceId) -> Result<&[SurfaceId], InteropError> {
         self.get(surface_id)
             .map(|s| s.children.as_slice())

@@ -11,6 +11,7 @@ use super::{
     WindowLifecycleState, WindowRect, WindowState, MAX_WINDOW_TITLE_BYTES,
 };
 
+/// Single-source [`SurfaceId`]-keyed window, panel, flyout, and headless scene lifecycle state machine.
 #[derive(Debug, Default)]
 pub struct WindowManager {
     windows: BTreeMap<SurfaceId, ManagedWindow>,
@@ -21,6 +22,7 @@ pub struct WindowManager {
 }
 
 impl WindowManager {
+    /// Creates an empty [`WindowManager`] with [`AppPresence::Standard`].
     pub fn new() -> Self {
         Self::default()
     }
@@ -71,6 +73,7 @@ impl WindowManager {
         !matches!(self.presence, AppPresence::Accessory | AppPresence::Adaptive)
     }
 
+    /// Opens a managed window or headless scene for `surface_id` under `presentation`.
     pub fn open_window(
         &mut self,
         surface_id: SurfaceId,
@@ -188,6 +191,7 @@ impl WindowManager {
         Ok(surface_id)
     }
 
+    /// Returns the deepest active modal child window blocking focus on `surface_id`, if any.
     pub fn active_modal_blocker(&self, surface_id: SurfaceId) -> Option<SurfaceId> {
         let win = self.windows.get(&surface_id)?;
         for &cid in win.children.iter().rev() {
@@ -205,6 +209,7 @@ impl WindowManager {
         None
     }
 
+    /// Moves OS focus to `surface_id`, rejecting closed, headless, hibernated, or modal-blocked targets.
     pub fn focus_window(&mut self, surface_id: SurfaceId) -> Result<(), WindowError> {
         let win = self
             .windows
@@ -233,6 +238,7 @@ impl WindowManager {
         Ok(())
     }
 
+    /// Updates the title of `surface_id` (bounded to `16 KiB`).
     pub fn set_title(&mut self, surface_id: SurfaceId, title: String) -> Result<(), WindowError> {
         if title.len() > MAX_WINDOW_TITLE_BYTES {
             return Err(WindowError::InvalidDescriptor("title too long".into()));
@@ -245,6 +251,7 @@ impl WindowManager {
         Ok(())
     }
 
+    /// Updates `surface_id`'s logical bounds at scale `1.0`, emitting `Moved`/`Resized` events.
     pub fn set_bounds(
         &mut self,
         surface_id: SurfaceId,
@@ -253,6 +260,7 @@ impl WindowManager {
         self.set_bounds_with_scale(surface_id, bounds, 1.0)
     }
 
+    /// Updates `surface_id`'s logical bounds clamped to constraints, reporting `scale` in `Resized`.
     pub fn set_bounds_with_scale(
         &mut self,
         surface_id: SurfaceId,
@@ -297,6 +305,7 @@ impl WindowManager {
         Ok(())
     }
 
+    /// Updates minimum and maximum logical size bounds on `surface_id`.
     pub fn set_size_constraints(
         &mut self,
         surface_id: SurfaceId,
@@ -313,6 +322,7 @@ impl WindowManager {
         Ok(())
     }
 
+    /// Transitions `surface_id`'s [`WindowState`] (alias for [`Self::set_scene_state`]).
     pub fn set_window_state(
         &mut self,
         surface_id: SurfaceId,
@@ -321,6 +331,7 @@ impl WindowManager {
         self.set_scene_state(surface_id, state)
     }
 
+    /// Transitions `surface_id`'s [`SceneState`], transferring focus if hibernated.
     pub fn set_scene_state(
         &mut self,
         surface_id: SurfaceId,
@@ -387,6 +398,7 @@ impl WindowManager {
         }
     }
 
+    /// Toggles native titlebar/border decorations on `surface_id`.
     pub fn set_decorations(
         &mut self,
         surface_id: SurfaceId,
@@ -401,6 +413,7 @@ impl WindowManager {
         Ok(())
     }
 
+    /// Toggles always-on-top floating behavior on `surface_id`.
     pub fn set_always_on_top(
         &mut self,
         surface_id: SurfaceId,
@@ -415,6 +428,7 @@ impl WindowManager {
         Ok(())
     }
 
+    /// Marks `surface_id` as `ClosePending` and emits [`WindowLifecycleEvent::CloseRequested`].
     pub fn request_close(&mut self, surface_id: SurfaceId) -> Result<bool, WindowError> {
         let win = self
             .windows
@@ -432,6 +446,7 @@ impl WindowManager {
         }
     }
 
+    /// Approves (`allow = true`) or cancels (`allow = false`) a pending close request on `surface_id`.
     pub fn respond_close_request(
         &mut self,
         surface_id: SurfaceId,
@@ -451,6 +466,7 @@ impl WindowManager {
         self.close_window(surface_id)
     }
 
+    /// Closes `surface_id` and any cascading child windows in post-order, returning closed IDs.
     pub fn close_window(&mut self, surface_id: SurfaceId) -> Result<Vec<SurfaceId>, WindowError> {
         if !self.windows.contains_key(&surface_id) {
             return Err(WindowError::WindowNotFound(surface_id));
@@ -545,21 +561,25 @@ impl WindowManager {
         }
     }
 
+    /// Borrows the [`ManagedWindow`] record for `surface_id`, if present.
     #[inline]
     pub fn get(&self, surface_id: SurfaceId) -> Option<&ManagedWindow> {
         self.windows.get(&surface_id)
     }
 
+    /// Returns `true` if `surface_id` is currently tracked by this manager.
     #[inline]
     pub fn contains(&self, surface_id: SurfaceId) -> bool {
         self.windows.contains_key(&surface_id)
     }
 
+    /// Returns the currently focused window [`SurfaceId`], if any.
     #[inline]
     pub fn focused_window(&self) -> Option<SurfaceId> {
         self.focused_window
     }
 
+    /// Returns the primary window [`SurfaceId`], if one is open.
     #[inline]
     pub fn primary_window(&self) -> Option<SurfaceId> {
         self.primary_window
@@ -583,21 +603,25 @@ impl WindowManager {
             .count()
     }
 
+    /// Returns `true` when no managed windows or headless scenes are open.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.windows.is_empty()
     }
 
+    /// Borrows the ordered map of all managed windows keyed by [`SurfaceId`].
     #[inline]
     pub fn windows(&self) -> &BTreeMap<SurfaceId, ManagedWindow> {
         &self.windows
     }
 
+    /// Returns the number of queued [`WindowLifecycleEvent`]s awaiting drain.
     #[inline]
     pub fn pending_event_count(&self) -> usize {
         self.events.len()
     }
 
+    /// Drains and returns all queued [`WindowLifecycleEvent`]s in FIFO order.
     pub fn drain_events(&mut self) -> Vec<WindowLifecycleEvent> {
         std::mem::take(&mut self.events)
     }

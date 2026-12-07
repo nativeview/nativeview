@@ -23,17 +23,28 @@ pub(crate) fn f32_changed(old: f32, new: f32) -> bool {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PlatformOs {
+    /// Apple macOS desktop.
     MacOs = 0,
+    /// Apple iOS / iPadOS.
     Ios = 1,
+    /// Microsoft Windows desktop.
     Windows = 2,
+    /// Google Android mobile / tablet.
     Android = 3,
+    /// Linux desktop / embedded.
     Linux = 4,
+    /// Web browser (WASM).
     Web = 5,
+    /// Unrecognized or headless host OS.
     #[default]
     Unknown = 6,
+    /// Apple tvOS.
     TvOs = 7,
+    /// Apple watchOS.
     WatchOs = 8,
+    /// Apple visionOS spatial OS.
     VisionOs = 9,
+    /// Android TV / Google TV.
     AndroidTv = 10,
 }
 
@@ -92,6 +103,7 @@ impl PlatformOs {
         }
     }
 
+    /// Returns `true` on any Apple OS (`macOS`, `iOS`, `tvOS`, `watchOS`, `visionOS`).
     #[inline]
     pub const fn is_apple(self) -> bool {
         matches!(
@@ -100,26 +112,31 @@ impl PlatformOs {
         )
     }
 
+    /// Returns `true` on mobile operating systems (`iOS`, `Android`).
     #[inline]
     pub const fn is_mobile(self) -> bool {
         matches!(self, Self::Ios | Self::Android)
     }
 
+    /// Returns `true` on desktop operating systems (`macOS`, `Windows`, `Linux`).
     #[inline]
     pub const fn is_desktop(self) -> bool {
         matches!(self, Self::MacOs | Self::Windows | Self::Linux)
     }
 
+    /// Returns `true` on television operating systems (`tvOS`, `AndroidTv`).
     #[inline]
     pub const fn is_tv(self) -> bool {
         matches!(self, Self::TvOs | Self::AndroidTv)
     }
 
+    /// Returns `true` on wearable operating systems (`watchOS`).
     #[inline]
     pub const fn is_watch(self) -> bool {
         matches!(self, Self::WatchOs)
     }
 
+    /// Returns `true` on spatial/XR operating systems (`visionOS`).
     #[inline]
     pub const fn is_spatial(self) -> bool {
         matches!(self, Self::VisionOs)
@@ -144,12 +161,18 @@ impl PlatformOs {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DeviceFormFactor {
+    /// Handheld phone form factor.
     Phone = 0,
+    /// Tablet / foldable form factor.
     Tablet = 1,
+    /// Desktop / laptop form factor.
     #[default]
     Desktop = 2,
+    /// Living-room 10-foot television display.
     Tv = 3,
+    /// Wrist-worn watch display.
     Watch = 4,
+    /// Spatial computing / XR headset.
     Spatial = 5,
 }
 
@@ -157,18 +180,31 @@ pub enum DeviceFormFactor {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum HostToolkit {
+    /// Native View Engine GPU Skia renderer.
     Skia = 0,
+    /// macOS AppKit host.
     AppKit = 1,
+    /// iOS / tvOS UIKit host.
     UiKit = 2,
+    /// Windows Win32 host.
     Win32 = 3,
+    /// Windows WinUI / Fabric host.
     WinUiFabric = 4,
+    /// Android Jetpack Compose host.
     AndroidCompose = 5,
+    /// Android classic View system host.
     AndroidViews = 6,
+    /// Qt Widgets / Quick host.
     Qt = 7,
+    /// GTK4 Linux host.
     Gtk = 8,
+    /// Apple SwiftUI host.
     SwiftUi = 9,
+    /// Flutter engine host.
     Flutter = 10,
+    /// Browser DOM host.
     WebDom = 11,
+    /// Headless / offscreen test host.
     #[default]
     Headless = 12,
 }
@@ -182,9 +218,12 @@ pub enum HostToolkit {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum SizeClass {
+    /// Compact viewport (`< 600` logical px, e.g. phone portrait).
     #[default]
     Compact = 0,
+    /// Medium viewport (`600..1024` logical px, e.g. tablet / split view).
     Medium = 1,
+    /// Expanded viewport (`>= 1024` logical px, e.g. desktop / landscape tablet).
     Expanded = 2,
 }
 
@@ -226,18 +265,23 @@ impl SizeClass {
 /// Scoped `@container`-style dimensions and derived [`SizeClass`] for Skia/Fabric/Web subtrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContainerSize {
+    /// Logical container width in points.
     pub width: f32,
+    /// Logical container height in points.
     pub height: f32,
+    /// Breakpoint [`SizeClass`] derived from `width`.
     pub class: SizeClass,
 }
 
 impl ContainerSize {
+    /// Zero-sized `0 x 0` compact container.
     pub const ZERO: Self = Self {
         width: 0.0,
         height: 0.0,
         class: SizeClass::Compact,
     };
 
+    /// Constructs a sanitized [`ContainerSize`] (clamping non-finite/negative values to `0.0`).
     #[inline]
     pub fn new(width: f32, height: f32) -> Self {
         let w = if width.is_finite() {
@@ -268,12 +312,15 @@ impl Default for ContainerSize {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ViewportOrientation {
+    /// Height exceeds width.
     #[default]
     Portrait = 0,
+    /// Width is greater than or equal to height.
     Landscape = 1,
 }
 
 impl ViewportOrientation {
+    /// Derives [`ViewportOrientation`] from logical `(width, height)`.
     #[inline]
     pub fn from_dimensions(width: f32, height: f32) -> Self {
         if width >= height {
@@ -289,9 +336,12 @@ impl ViewportOrientation {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PointerKind {
+    /// Accurate pointer such as a mouse, trackpad, or stylus.
     #[default]
     Fine = 0,
+    /// Touch-finger coarse pointer.
     Coarse = 1,
+    /// No pointing device available (keyboard-only / headless).
     None = 2,
     /// Directional TV remote / Siri Remote / D-Pad / gamepad navigation.
     Remote = 3,
@@ -307,9 +357,12 @@ pub use nativeview_abi::ColorScheme;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 pub enum UiDensity {
+    /// Tighter padding and smaller touch targets for information-dense desktop UIs.
     Compact = 0,
+    /// Balanced default spacing across desktop and mobile.
     #[default]
     Comfortable = 1,
+    /// Generous padding and larger hit targets for touch/TV/accessibility ergonomics.
     Spacious = 2,
 }
 
@@ -356,6 +409,7 @@ impl Locale {
         }
     }
 
+    /// Borrows this locale as a UTF-8 BCP-47 string slice.
     #[inline]
     pub fn as_str(&self) -> &str {
         std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or("en-US")

@@ -10,9 +10,13 @@ use super::types::{ContainerSize, SizeClass, VerticalSizeClass, ViewportOrientat
 /// Summary of which discrete viewport traits changed during [`TraitStore::update_viewport`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ViewportChangeMask {
+    /// Horizontal [`SizeClass`] crossed a breakpoint.
     pub size_class_changed: bool,
+    /// Vertical [`VerticalSizeClass`] crossed a breakpoint.
     pub vertical_size_class_changed: bool,
+    /// [`ViewportOrientation`] flipped between portrait and landscape.
     pub orientation_changed: bool,
+    /// Continuous [`ContainerSize`] dimensions changed.
     pub container_size_changed: bool,
 }
 
@@ -35,7 +39,7 @@ impl ViewportChangeMask {
 /// subscribers re-render strictly when the specific trait they read actually changes.
 ///
 /// In particular, continuous 1px window resizes within the same breakpoint (e.g. `1200x800` ->
-/// `1201x800`) do NOT bump [`SizeClass`] or [`Orientation`] revisions, while crossing a breakpoint
+/// `1201x800`) do NOT bump [`SizeClass`] or [`ViewportOrientation`] revisions, while crossing a breakpoint
 /// (e.g. `599x800` -> `600x800`) bumps only [`SizeClass`]'s revision.
 #[derive(Debug, Clone)]
 pub struct TraitStore {
@@ -54,14 +58,17 @@ impl Default for TraitStore {
 }
 
 impl TraitStore {
+    /// Creates a [`TraitStore`] seeded with default [`TraitEnvironment`] values.
     pub fn new() -> Self {
         Self::from_environment(TraitEnvironment::default())
     }
 
+    /// Creates a [`TraitStore`] seeded with `builtins`.
     pub fn from_builtins(builtins: BuiltinTraits) -> Self {
         Self::from_environment(TraitEnvironment::from_builtins(builtins))
     }
 
+    /// Creates a [`TraitStore`] initialized from an existing [`TraitEnvironment`].
     pub fn from_environment(env: TraitEnvironment) -> Self {
         let cs = env.builtins.container_size;
         Self {
