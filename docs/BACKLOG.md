@@ -14,10 +14,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ---
 
-## P0 — Green `main` (CI `./scripts/check-all.sh`)
-
-- [ ] **arch-invariants guard runtime**: one full `run_repo_guards` pass over a repo overlay costs ~30–60 s under load; `module_scaffold_roundtrip` does ~7 of them (`test_changed` runs it only for scaffold / codegen / arch-invariants changes). Incremental guard runs (re-check only the overlaid files' guards) would make it cheap enough for every change.
-
 ## Ported from stale branches (unverified)
 
 Ported by hand (no build / test run) from the deleted `t3/web-tv-dpad` (`b3e8d7100`), the NodeStore word-table branch (`b201252f6`) and `t3/standardize-hashing-xxh64` (`70a062638`); the NodeStore and XXH64 branches were already fully on `main`.

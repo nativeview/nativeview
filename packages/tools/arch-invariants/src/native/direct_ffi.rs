@@ -72,21 +72,29 @@ pub fn check_no_legacy_os_service_ids(idx: &RepoIndex) -> Vec<Violation> {
         {
             continue;
         }
-        let Some(content) = idx.read_text(rel) else {
+        let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
-        for (i, line) in content.lines().enumerate() {
-            if let Some(sym) = detect_legacy_os_service_id(line) {
-                violations.push(Violation::new(
-                    rel,
-                    i + 1,
-                    line,
-                    format!(
-                        "Retired legacy OS service ID `{sym}` is permanently banned ([INV:no-legacy-os-service-ids]); use Direct-First `NV_MOD_<CAP>_SERVICE_ID`"
-                    ),
-                ));
+        let hits = crate::source::memo::memo_file_scan("no_legacy_os_service_ids", rel, &content, |r, text| {
+            if !text.contains("SERVICE_") {
+                return Vec::new();
             }
-        }
+            let mut out = Vec::new();
+            for (i, line) in text.lines().enumerate() {
+                if let Some(sym) = detect_legacy_os_service_id(line) {
+                    out.push(Violation::new(
+                        r,
+                        i + 1,
+                        line,
+                        format!(
+                            "Retired legacy OS service ID `{sym}` is permanently banned ([INV:no-legacy-os-service-ids]); use Direct-First `NV_MOD_<CAP>_SERVICE_ID`"
+                        ),
+                    ));
+                }
+            }
+            out
+        });
+        violations.extend(hits.iter().cloned());
     }
     violations
 }
@@ -111,21 +119,29 @@ pub fn check_no_oversized_retry_cache(idx: &RepoIndex) -> Vec<Violation> {
         {
             continue;
         }
-        let Some(content) = idx.read_text(rel) else {
+        let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
-        for (i, line) in content.lines().enumerate() {
-            if let Some(sym) = detect_oversized_retry_symbol(line) {
-                violations.push(Violation::new(
-                    rel,
-                    i + 1,
-                    line,
-                    format!(
-                        "Retired legacy 4 KiB retry symbol `{sym}` is permanently banned ([INV:no-oversized-retry-cache]); use zero-retry `NvBytesSink` / Direct-First FFI"
-                    ),
-                ));
+        let hits = crate::source::memo::memo_file_scan("no_oversized_retry_cache", rel, &content, |r, text| {
+            if !BANNED_OVERSIZED_RETRY_SYMBOLS.iter().any(|s| text.contains(s)) {
+                return Vec::new();
             }
-        }
+            let mut out = Vec::new();
+            for (i, line) in text.lines().enumerate() {
+                if let Some(sym) = detect_oversized_retry_symbol(line) {
+                    out.push(Violation::new(
+                        r,
+                        i + 1,
+                        line,
+                        format!(
+                            "Retired legacy 4 KiB retry symbol `{sym}` is permanently banned ([INV:no-oversized-retry-cache]); use zero-retry `NvBytesSink` / Direct-First FFI"
+                        ),
+                    ));
+                }
+            }
+            out
+        });
+        violations.extend(hits.iter().cloned());
     }
     violations
 }

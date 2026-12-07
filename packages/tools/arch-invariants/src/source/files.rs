@@ -14,9 +14,11 @@
 //! source language fails loudly instead of going uncounted.
 
 use std::path::Path;
+use std::sync::{Arc, LazyLock};
 
 use syn::spanned::Spanned;
 
+use super::memo::ContentMemo;
 use crate::rust_modules::{RustFileKind, RustFileKinds};
 use crate::source_lexer::{strip_path, Strip};
 use crate::is_cfg_test_attr;
@@ -85,29 +87,35 @@ pub fn is_production_source(rust: &RustFileKinds, rel: &str) -> bool {
     code_ext(rel).is_some() && !is_generated_source(rel) && !rel.ends_with(".gradle.kts") && !is_test_tooling(rust, rel)
 }
 
+type LineRanges = Arc<[(usize, usize)]>;
+static PROD_LOC_MEMO: LazyLock<ContentMemo<Option<&'static str>, usize>> = LazyLock::new(ContentMemo::new);
+static CFG_TEST_MEMO: LazyLock<ContentMemo<(), LineRanges>> = LazyLock::new(ContentMemo::new);
+
 /// Production lines of `content`: non-blank lines once comments are stripped, minus
 /// `#[cfg(test)]` items in Rust files.
 ///
 /// # Panics
 /// When a Rust file does not parse with `syn` (every workspace Rust file must).
 pub fn production_loc(rel: &str, content: &str) -> usize {
-    let code = strip_path(rel, content, Strip::Comments).unwrap_or_else(|| content.to_string());
-    let test_ranges = if rel.ends_with(".rs") && content.contains("cfg(") {
-        let ast = syn::parse_file(content).unwrap_or_else(|e| {
-            let at = e.span().start();
-            #[expect(clippy::panic, reason = "workspace Rust files must parse")]
-            {
-                panic!("{rel}:{}:{}: {e}", at.line, at.column)
-            }
-        });
-        if is_cfg_test_attr(&ast.attrs) { vec![(1, usize::MAX)] } else { cfg_test_line_ranges(&ast.items) }
-    } else {
-        Vec::new()
-    };
-    code.lines()
-        .enumerate()
-        .filter(|(i, line)| !line.trim().is_empty() && !test_ranges.iter().any(|&(s, e)| (s..=e).contains(&(i + 1))))
-        .count()
+    PROD_LOC_MEMO.get_or_insert(code_ext(rel), content, || {
+        let code = strip_path(rel, content, Strip::Comments).unwrap_or_else(|| content.to_string());
+        let test_ranges = if rel.ends_with(".rs") && content.contains("cfg(") {
+            let ast = syn::parse_file(content).unwrap_or_else(|e| {
+                let at = e.span().start();
+                #[expect(clippy::panic, reason = "workspace Rust files must parse")]
+                {
+                    panic!("{rel}:{}:{}: {e}", at.line, at.column)
+                }
+            });
+            if is_cfg_test_attr(&ast.attrs) { vec![(1, usize::MAX)] } else { cfg_test_line_ranges(&ast.items) }
+        } else {
+            Vec::new()
+        };
+        code.lines()
+            .enumerate()
+            .filter(|(i, line)| !line.trim().is_empty() && !test_ranges.iter().any(|&(s, e)| (s..=e).contains(&(i + 1))))
+            .count()
+    })
 }
 
 /// 1-based inclusive line ranges of `#[cfg(test)]` items in a Rust file (whole-file
@@ -117,14 +125,18 @@ pub fn rust_cfg_test_ranges(rel: &str, raw: &str) -> Vec<(usize, usize)> {
     if !rel.ends_with(".rs") || !raw.contains("cfg(") {
         return Vec::new();
     }
-    let Ok(ast) = syn::parse_file(raw) else {
-        return Vec::new();
-    };
-    if is_cfg_test_attr(&ast.attrs) {
-        vec![(1, usize::MAX)]
-    } else {
-        cfg_test_line_ranges(&ast.items)
-    }
+    CFG_TEST_MEMO
+        .get_or_insert((), raw, || {
+            let Ok(ast) = syn::parse_file(raw) else {
+                return Arc::from([]);
+            };
+            if is_cfg_test_attr(&ast.attrs) {
+                Arc::from([(1, usize::MAX)])
+            } else {
+                Arc::from(cfg_test_line_ranges(&ast.items))
+            }
+        })
+        .to_vec()
 }
 
 /// Whether 1-based `line_1based` falls inside any inclusive `(start, end)` range.

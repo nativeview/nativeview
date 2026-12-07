@@ -8,7 +8,9 @@
 //! reaches are [`RustFileKind::Unreached`]; callers decide how strict to be.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::{Arc, LazyLock};
 
+use super::memo::ContentMemo;
 use crate::{is_cfg_test_attr, SourceTree};
 
 /// How rustc reaches a Rust file.
@@ -46,13 +48,13 @@ impl RustFileKinds {
                 continue;
             }
             let Some(text) = tree.read_text(&rel) else { continue };
-            // A file declares child modules only through the `mod` keyword.
-            if !text.contains("mod") {
+            // A file declares child modules only through `mod` or `include!`.
+            if !text.contains("mod") && !text.contains("include") {
                 continue;
             }
-            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let raw_decls = parse_raw_decls(&text);
             let exists = |p: &str| tree.is_file(p);
-            for child in declared_files(&rel, mod_rs, &ast.items, &exists) {
+            for child in resolve_raw_decls(&rel, mod_rs, &raw_decls, &exists) {
                 queue.push_back((child.rel, test || child.test, child.mod_rs));
             }
         }
@@ -80,20 +82,28 @@ pub struct DeclaredFile {
     pub mod_rs: bool,
 }
 
-/// Module files `items` of `file` declare. `mod_rs`: `file` is a crate root, a `mod.rs` or a
-/// `#[path]` file. `exists` picks between `x.rs` and `x/mod.rs`.
-pub fn declared_files(file: &str, mod_rs: bool, items: &[syn::Item], exists: &dyn Fn(&str) -> bool) -> Vec<DeclaredFile> {
-    let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
-    let stem = file.rsplit('/').next().unwrap_or(file).trim_end_matches(".rs");
-    let base = if mod_rs { dir.to_string() } else { join(dir, stem) };
-    let mut out = Vec::new();
-    collect(items, dir, &base, false, exists, &mut out);
-    out
+/// Path-independent module declaration extracted once per unique Rust source text.
+#[derive(Clone, Debug)]
+enum RawModDecl {
+    /// `#[path = "..."] mod x;` or `include!("...")`: resolves from `dir` when `from_base == false`
+    /// (top level), or from `base` + `sub_prefix` when `from_base == true` (inside an inline `mod`).
+    Explicit { from_base: bool, sub_prefix: String, path: String, test: bool },
+    /// Plain `mod x;`: resolves `<base>[/<sub_prefix>]/<name>.rs` vs `<name>/mod.rs`.
+    Implicit { sub_prefix: String, name: String, test: bool },
 }
 
-/// `path_dir`: where `#[path]` resolves (the file's directory at top level, the inline module's
-/// directory inside one); `base`: where `mod x;` resolves.
-fn collect(items: &[syn::Item], path_dir: &str, base: &str, test: bool, exists: &dyn Fn(&str) -> bool, out: &mut Vec<DeclaredFile>) {
+static RAW_DECL_MEMO: LazyLock<ContentMemo<(), Arc<[RawModDecl]>>> = LazyLock::new(ContentMemo::new);
+
+fn parse_raw_decls(text: &str) -> Arc<[RawModDecl]> {
+    RAW_DECL_MEMO.get_or_insert((), text, || {
+        let Ok(ast) = syn::parse_file(text) else { return Arc::from([]) };
+        let mut out = Vec::new();
+        collect_raw(&ast.items, false, "", false, &mut out);
+        Arc::from(out)
+    })
+}
+
+fn collect_raw(items: &[syn::Item], in_inline: bool, sub_prefix: &str, test: bool, out: &mut Vec<RawModDecl>) {
     for item in items {
         match item {
             syn::Item::Mod(m) => {
@@ -102,33 +112,77 @@ fn collect(items: &[syn::Item], path_dir: &str, base: &str, test: bool, exists: 
                 let name = name.trim_start_matches("r#");
                 let path_attr = path_attr(&m.attrs);
                 if let Some((_, sub)) = &m.content {
-                    let sub_base = join(base, path_attr.as_deref().unwrap_or(name));
-                    collect(sub, &sub_base, &sub_base, test, exists, out);
+                    let next_prefix = join(sub_prefix, path_attr.as_deref().unwrap_or(name));
+                    collect_raw(sub, true, &next_prefix, test, out);
                     continue;
                 }
-                let decl = match path_attr {
-                    Some(p) => DeclaredFile { rel: normalize(&join(path_dir, &p)), test, mod_rs: true },
-                    None => {
-                        let flat = join(base, &format!("{name}.rs"));
-                        let nested = join(base, &format!("{name}/mod.rs"));
-                        if !exists(&flat) && exists(&nested) {
-                            DeclaredFile { rel: normalize(&nested), test, mod_rs: true }
-                        } else {
-                            DeclaredFile { rel: normalize(&flat), test, mod_rs: false }
-                        }
-                    }
-                };
-                out.push(decl);
+                match path_attr {
+                    Some(path) => out.push(RawModDecl::Explicit {
+                        from_base: in_inline,
+                        sub_prefix: sub_prefix.to_owned(),
+                        path,
+                        test,
+                    }),
+                    None => out.push(RawModDecl::Implicit {
+                        sub_prefix: sub_prefix.to_owned(),
+                        name: name.to_owned(),
+                        test,
+                    }),
+                }
             }
             syn::Item::Macro(m) if m.mac.path.is_ident("include") => {
                 if let Ok(lit) = m.mac.parse_body::<syn::LitStr>() {
                     let test = test || is_cfg_test_attr(&m.attrs);
-                    out.push(DeclaredFile { rel: normalize(&join(path_dir, &lit.value())), test, mod_rs: true });
+                    out.push(RawModDecl::Explicit {
+                        from_base: in_inline,
+                        sub_prefix: sub_prefix.to_owned(),
+                        path: lit.value(),
+                        test,
+                    });
                 }
             }
             _ => {}
         }
     }
+}
+
+fn resolve_raw_decls(
+    file: &str,
+    mod_rs: bool,
+    decls: &[RawModDecl],
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<DeclaredFile> {
+    let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
+    let stem = file.rsplit('/').next().unwrap_or(file).trim_end_matches(".rs");
+    let base = if mod_rs { dir.to_string() } else { join(dir, stem) };
+    let mut out = Vec::with_capacity(decls.len());
+    for decl in decls {
+        match decl {
+            RawModDecl::Explicit { from_base, sub_prefix, path, test } => {
+                let anchor = if *from_base { join(&base, sub_prefix) } else { join(dir, sub_prefix) };
+                out.push(DeclaredFile { rel: normalize(&join(&anchor, path)), test: *test, mod_rs: true });
+            }
+            RawModDecl::Implicit { sub_prefix, name, test } => {
+                let anchor = join(&base, sub_prefix);
+                let flat = join(&anchor, &format!("{name}.rs"));
+                let nested = join(&anchor, &format!("{name}/mod.rs"));
+                if !exists(&flat) && exists(&nested) {
+                    out.push(DeclaredFile { rel: normalize(&nested), test: *test, mod_rs: true });
+                } else {
+                    out.push(DeclaredFile { rel: normalize(&flat), test: *test, mod_rs: false });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Module files `items` of `file` declare. `mod_rs`: `file` is a crate root, a `mod.rs` or a
+/// `#[path]` file. `exists` picks between `x.rs` and `x/mod.rs`.
+pub fn declared_files(file: &str, mod_rs: bool, items: &[syn::Item], exists: &dyn Fn(&str) -> bool) -> Vec<DeclaredFile> {
+    let mut raw = Vec::new();
+    collect_raw(items, false, "", false, &mut raw);
+    resolve_raw_decls(file, mod_rs, &raw, exists)
 }
 
 fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {

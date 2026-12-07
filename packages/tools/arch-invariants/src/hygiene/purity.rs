@@ -359,11 +359,19 @@ fn check_acronym_list(idx: &RepoIndex, list: &[&str]) -> Vec<Violation> {
         {
             continue;
         }
-        let Some(content) = idx.read_text(rel) else {
+        let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
         scanned += 1;
-        scan_acronyms_in_list(rel, &content, list, &mut violations);
+        let hits = crate::source::memo::memo_file_scan("retired_zero_tolerance_acronyms", rel, &content, |r, text| {
+            if !list.iter().any(|a| text.contains(a)) {
+                return Vec::new();
+            }
+            let mut out = Vec::new();
+            scan_acronyms_in_list(r, text, list, &mut out);
+            out
+        });
+        violations.extend(hits.iter().cloned());
     }
     assert!(scanned > 0, "banned acronym scanner must scan > 0 tracked files");
     violations

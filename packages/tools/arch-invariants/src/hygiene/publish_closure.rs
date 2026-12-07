@@ -282,14 +282,27 @@ fn check_crate_source_escapes_and_benches(
 
     // 2. Check all `.rs` files inside `crate_dir` for escaping `include_str!`, `include_bytes!`, and `#[path = "..."]`.
     for rel in idx.rs_files_under(crate_dir) {
-        let Some(src) = idx.read_text(&rel) else {
+        let Some(src) = idx.read_text_arc(&rel) else {
             continue;
         };
+        if !src.contains("include_str") && !src.contains("include_bytes") && !src.contains("path") {
+            continue;
+        }
         let rel_in_crate = rel
             .strip_prefix(crate_dir)
             .and_then(|s| s.strip_prefix('/'))
             .unwrap_or(&rel);
-        scan_rust_include_and_path_escapes(&rel, rel_in_crate, &src, violations);
+        let hits = crate::source::memo::memo_file_scan(
+            "publish_closure_escapes",
+            &rel,
+            &src,
+            |r, s| {
+                let mut local = Vec::new();
+                scan_rust_include_and_path_escapes(r, rel_in_crate, s, &mut local);
+                local
+            },
+        );
+        violations.extend(hits.iter().cloned());
     }
 
     // 3. Check `[[bench]]` targets (both declared build targets and `benches/*.rs`) for imports of `publish = false` crates.
@@ -315,9 +328,9 @@ fn check_crate_source_escapes_and_benches(
             ));
             continue;
         }
-        if let Some(src) = idx.read_text(&bench_rel) {
+        if let Some(src) = idx.read_text_arc(&bench_rel) {
             for (ident, crate_name) in non_publishable_idents {
-                if file_contains_ident(&src, ident) {
+                if src.contains(ident.as_str()) && file_contains_ident(&src, ident) {
                     violations.push(Violation::new(
                         &bench_rel,
                         1,
@@ -386,6 +399,9 @@ pub fn relative_path_escapes_crate(file_rel_in_crate: &str, literal_path: &str) 
 
 /// Scans `build.rs` string literals for `..` parent-directory traversal outside the crate root.
 pub fn scan_build_rs_escapes(rel: &str, src: &str, violations: &mut Vec<Violation>) {
+    if !src.contains("..") {
+        return;
+    }
     let Ok(ast) = syn::parse_file(src) else {
         return;
     };
@@ -421,6 +437,9 @@ pub fn scan_rust_include_and_path_escapes(
     src: &str,
     violations: &mut Vec<Violation>,
 ) {
+    if !src.contains("include_str") && !src.contains("include_bytes") && !src.contains("path") {
+        return;
+    }
     let Ok(ast) = syn::parse_file(src) else {
         return;
     };

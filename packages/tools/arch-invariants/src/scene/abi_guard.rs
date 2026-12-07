@@ -51,38 +51,36 @@ fn exempt(rel: &str) -> bool {
 }
 
 /// Case-insensitive substring match that ignores `_` and `-`, catching CamelCase (`NvFabricHost`)
-/// alongside `nv-fabric-host` and `NV_FABRIC_HOST`.
+/// alongside `nv-fabric-host` and `NV_FABRIC_HOST` with zero heap allocations.
 fn contains_squashed_token(haystack: &str, token: &str) -> bool {
-    let needle: Vec<u8> = token
-        .bytes()
-        .filter(|&b| b != b'_' && b != b'-')
-        .map(|b| b.to_ascii_lowercase())
-        .collect();
-    if needle.is_empty() {
+    let tb = token.as_bytes();
+    let Some(first_needle_idx) = tb.iter().position(|&b| b != b'_' && b != b'-') else {
         return false;
-    }
+    };
+    let first_needle = tb[first_needle_idx].to_ascii_lowercase();
     let hb = haystack.as_bytes();
     for start in 0..hb.len() {
         let first = hb[start];
-        if first == b'_' || first == b'-' || first.to_ascii_lowercase() != needle[0] {
+        if first == b'_' || first == b'-' || first.to_ascii_lowercase() != first_needle {
             continue;
         }
-        let mut matched = 1usize;
-        let mut idx = start + 1;
-        while matched < needle.len() && idx < hb.len() {
-            let b = hb[idx];
-            idx += 1;
-            if b == b'_' || b == b'-' {
-                continue;
+        let mut ti = first_needle_idx + 1;
+        let mut hi = start + 1;
+        loop {
+            while ti < tb.len() && (tb[ti] == b'_' || tb[ti] == b'-') {
+                ti += 1;
             }
-            if b.to_ascii_lowercase() == needle[matched] {
-                matched += 1;
-            } else {
+            if ti == tb.len() {
+                return true;
+            }
+            while hi < hb.len() && (hb[hi] == b'_' || hb[hi] == b'-') {
+                hi += 1;
+            }
+            if hi == hb.len() || !hb[hi].eq_ignore_ascii_case(&tb[ti]) {
                 break;
             }
-        }
-        if matched == needle.len() {
-            return true;
+            ti += 1;
+            hi += 1;
         }
     }
     false
@@ -140,25 +138,33 @@ pub fn check_no_legacy_single_run_text_abi(idx: &RepoIndex) -> Vec<Violation> {
         {
             continue;
         }
-        let Some(content) = idx.read_text(rel) else {
+        let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
         scanned += 1;
-        for (i, line) in content.lines().enumerate() {
-            if let Some(&sym) = RETIRED_SINGLE_RUN_TEXT_ABI_SYMBOLS
-                .iter()
-                .find(|&&s| contains_ident_word(line, s))
-            {
-                violations.push(Violation::new(
-                    rel,
-                    i + 1,
-                    line,
-                    format!(
-                        "`{sym}` is retired [INV:no-legacy-single-run-text-abi]: use `NvTextParagraphView` / `NvRuntimeMeasureParagraphFn`"
-                    ),
-                ));
+        let hits = crate::source::memo::memo_file_scan("no_legacy_single_run_text_abi", rel, &content, |r, text| {
+            if !RETIRED_SINGLE_RUN_TEXT_ABI_SYMBOLS.iter().any(|s| text.contains(s)) {
+                return Vec::new();
             }
-        }
+            let mut out = Vec::new();
+            for (i, line) in text.lines().enumerate() {
+                if let Some(&sym) = RETIRED_SINGLE_RUN_TEXT_ABI_SYMBOLS
+                    .iter()
+                    .find(|&&s| contains_ident_word(line, s))
+                {
+                    out.push(Violation::new(
+                        r,
+                        i + 1,
+                        line,
+                        format!(
+                            "`{sym}` is retired [INV:no-legacy-single-run-text-abi]: use `NvTextParagraphView` / `NvRuntimeMeasureParagraphFn`"
+                        ),
+                    ));
+                }
+            }
+            out
+        });
+        violations.extend(hits.iter().cloned());
     }
     assert!(
         scanned > 0,
@@ -189,22 +195,27 @@ pub fn check_single_scene_abi(idx: &RepoIndex) -> Vec<Violation> {
         if is_binary_ext(rel) || rel == "Cargo.lock" {
             continue;
         }
-        let Some(content) = idx.read_text(rel) else {
+        let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
         scanned += 1;
-        for (i, line) in content.lines().enumerate() {
-            if let Some(hit) = detect_retired_scene_reference(line) {
-                violations.push(Violation::new(
-                    rel,
-                    i + 1,
-                    line,
-                    format!(
-                        "`{hit}` is retired [INV:single-scene-abi]: read the one `NvSceneView` through `SceneReader`; no C++ Fabric bridge"
-                    ),
-                ));
+        let hits = crate::source::memo::memo_file_scan("single_scene_abi", rel, &content, |r, text| {
+            let mut out = Vec::new();
+            for (i, line) in text.lines().enumerate() {
+                if let Some(hit) = detect_retired_scene_reference(line) {
+                    out.push(Violation::new(
+                        r,
+                        i + 1,
+                        line,
+                        format!(
+                            "`{hit}` is retired [INV:single-scene-abi]: read the one `NvSceneView` through `SceneReader`; no C++ Fabric bridge"
+                        ),
+                    ));
+                }
             }
-        }
+            out
+        });
+        violations.extend(hits.iter().cloned());
     }
     assert!(scanned > 0, "single-scene-abi scanner must scan > 0 files");
     violations

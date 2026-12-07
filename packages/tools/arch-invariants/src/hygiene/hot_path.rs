@@ -248,20 +248,25 @@ pub fn check_zero_fnv1a_repo_wide(idx: &RepoIndex) -> Vec<Violation> {
         {
             continue;
         }
-        let Some(content) = idx.read_text(rel) else {
+        let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
         scanned += 1;
-        for (line_idx, line) in content.lines().enumerate() {
-            if line_has_fnv1a(line) {
-                violations.push(Violation::new(
-                    rel,
-                    line_idx + 1,
-                    line,
-                    "FNV-1a is banned; standardize on `const fn xxh64` (`nativeview-hash` / `nativeview-abi`)",
-                ));
+        let hits = crate::source::memo::memo_file_scan("zero_fnv1a_repo_wide", rel, &content, |r, text| {
+            let mut out = Vec::new();
+            for (line_idx, line) in text.lines().enumerate() {
+                if line_has_fnv1a(line) {
+                    out.push(Violation::new(
+                        r,
+                        line_idx + 1,
+                        line,
+                        "FNV-1a is banned; standardize on `const fn xxh64` (`nativeview-hash` / `nativeview-abi`)",
+                    ));
+                }
             }
-        }
+            out
+        });
+        violations.extend(hits.iter().cloned());
     }
     assert!(scanned > 0, "zero_fnv1a_repo_wide must scan > 0 files");
     violations
@@ -322,11 +327,22 @@ pub fn check_zero_per_node_downcast_ref(idx: &RepoIndex) -> Vec<Violation> {
         {
             continue;
         }
-        let Some(parsed) = idx.parse_rust(&rel) else {
+        let Some(raw) = idx.read_text_arc(&rel) else {
             continue;
         };
         scanned += 1;
-        scan_downcast_ref_ast(&rel, &parsed.raw, &parsed.ast, &mut violations);
+        if !raw.contains("downcast_ref") {
+            continue;
+        }
+        let hits = crate::source::memo::memo_file_scan("zero_per_node_downcast_ref", &rel, &raw, |r, text| {
+            let ast = syn::parse_file(text)
+                .map_err(|e| format!("{r}:{}:{}: {e}", e.span().start().line, e.span().start().column))
+                .expect("workspace Rust file must parse with syn");
+            let mut out = Vec::new();
+            scan_downcast_ref_ast(r, text, &ast, &mut out);
+            out
+        });
+        violations.extend(hits.iter().cloned());
     }
     assert!(
         scanned > 0,
@@ -413,11 +429,24 @@ pub fn check_zero_overhead_component_dispatch(idx: &RepoIndex) -> Vec<Violation>
             if idx.is_test_tooling(&rel) || is_self_invariant_file(&rel) {
                 continue;
             }
-            let Some(parsed) = idx.parse_rust(&rel) else {
+            let Some(raw) = idx.read_text_arc(&rel) else {
                 continue;
             };
             scanned += 1;
-            scan_zero_overhead_component_dispatch_ast(&rel, &parsed.raw, &parsed.ast, &mut violations);
+            let hits = crate::source::memo::memo_file_scan(
+                "zero_overhead_component_dispatch",
+                &rel,
+                &raw,
+                |r, text| {
+                    let ast = syn::parse_file(text)
+                        .map_err(|e| format!("{r}:{}:{}: {e}", e.span().start().line, e.span().start().column))
+                        .expect("workspace Rust file must parse with syn");
+                    let mut local = Vec::new();
+                    scan_zero_overhead_component_dispatch_ast(r, text, &ast, &mut local);
+                    local
+                },
+            );
+            violations.extend(hits.iter().cloned());
         }
     }
     assert!(

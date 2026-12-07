@@ -6,11 +6,11 @@
 //! the same guards run on the working tree with planned files laid over it (the `nv new module`
 //! round trip, `[INV:module-scaffold-roundtrip]`), including the package graph of new crates.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use guppy::graph::PackageGraph;
 use guppy::MetadataCommand;
@@ -58,6 +58,18 @@ impl SourceTree for DiskTree {
     }
 }
 
+/// Disk-backed read caches shared between the live [`RepoIndex`] and every [`RepoIndex::overlaid`]
+/// child. Overlay paths are always checked before consulting these caches, so an overlay never
+/// pollutes the shared base caches and never repeats disk reads, directory walks, or `stat` calls
+/// for unchanged files.
+#[derive(Default)]
+struct SharedDiskCaches {
+    text: RwLock<HashMap<String, Option<Arc<str>>>>,
+    is_file: RwLock<HashMap<String, bool>>,
+    walk: RwLock<HashMap<String, Arc<Vec<String>>>>,
+    dirs_in: RwLock<HashMap<String, Arc<Vec<String>>>>,
+}
+
 pub struct RepoIndex {
     pub root: PathBuf,
     pub tracked: Vec<String>,
@@ -67,10 +79,8 @@ pub struct RepoIndex {
     pub fs_root: PathBuf,
     disk: DiskTree,
     /// Planned files laid over the working tree (path → content); empty for the live index.
-    overlay: BTreeMap<String, String>,
-    text_cache: RwLock<BTreeMap<String, Option<String>>>,
-    /// Memo of [`DiskTree::files_under`] per directory: every guard walks the same trees.
-    walk_cache: Mutex<BTreeMap<String, Arc<Vec<String>>>>,
+    overlay: BTreeMap<String, Arc<str>>,
+    shared: Arc<SharedDiskCaches>,
     rust_kinds: OnceLock<rust_modules::RustFileKinds>,
 }
 
@@ -79,7 +89,7 @@ impl RepoIndex {
         let root = repo_root();
         let tracked = git_tracked_files(&root);
         let graph = package_graph(&root, true);
-        Self::new(root.clone(), root, tracked, Arc::new(graph), BTreeMap::new(), BTreeMap::new())
+        Self::new(root.clone(), root, tracked, Arc::new(graph), BTreeMap::new(), Arc::default())
     }
 
     fn new(
@@ -87,8 +97,8 @@ impl RepoIndex {
         fs_root: PathBuf,
         tracked: Vec<String>,
         graph: Arc<PackageGraph>,
-        overlay: BTreeMap<String, String>,
-        text_cache: BTreeMap<String, Option<String>>,
+        overlay: BTreeMap<String, Arc<str>>,
+        shared: Arc<SharedDiskCaches>,
     ) -> Self {
         Self {
             disk: DiskTree(root.clone()),
@@ -97,8 +107,7 @@ impl RepoIndex {
             tracked,
             graph,
             overlay,
-            text_cache: RwLock::new(text_cache),
-            walk_cache: Mutex::default(),
+            shared,
             rust_kinds: OnceLock::new(),
         }
     }
@@ -109,7 +118,7 @@ impl RepoIndex {
     /// written, every other entry a symlink into the working tree), and when a `Cargo.toml`
     /// changes the package graph comes from `cargo metadata` on it.
     pub fn overlaid(&self, files: impl IntoIterator<Item = (String, String)>, scratch: &Path) -> Self {
-        let overlay: BTreeMap<String, String> = files.into_iter().collect();
+        let overlay: BTreeMap<String, Arc<str>> = files.into_iter().map(|(k, v)| (k, Arc::from(v))).collect();
         let mut tracked: BTreeSet<String> = self.tracked.iter().cloned().collect();
         tracked.extend(overlay.keys().cloned());
         materialize(&self.root, &overlay, scratch);
@@ -118,8 +127,14 @@ impl RepoIndex {
         } else {
             Arc::clone(&self.graph)
         };
-        let cache = self.text_cache.read().map(|c| c.clone()).unwrap_or_default();
-        Self::new(self.root.clone(), scratch.to_path_buf(), tracked.into_iter().collect(), graph, overlay, cache)
+        Self::new(
+            self.root.clone(),
+            scratch.to_path_buf(),
+            tracked.into_iter().collect(),
+            graph,
+            overlay,
+            Arc::clone(&self.shared),
+        )
     }
 
     /// Repository-relative form of a path from [`Self::graph`] (a shadow workspace's or the
@@ -148,24 +163,41 @@ impl RepoIndex {
         source_files::is_test_tooling(self.rust_file_kinds(), rel)
     }
 
-    pub fn read_text(&self, rel: &str) -> Option<String> {
+    /// Zero-copy shared view of `rel`'s UTF-8 text (checks the overlay before the shared base cache).
+    pub fn read_text_arc(&self, rel: &str) -> Option<Arc<str>> {
         if let Some(text) = self.overlay.get(rel) {
-            return Some(text.clone());
+            return Some(Arc::clone(text));
         }
-        if let Ok(guard) = self.text_cache.read()
+        if let Ok(guard) = self.shared.text.read()
             && let Some(cached) = guard.get(rel)
         {
             return cached.clone();
         }
-        let val = self.disk.read_text(rel);
-        if let Ok(mut guard) = self.text_cache.write() {
-            guard.insert(rel.to_string(), val.clone());
+        let val = self.disk.read_text(rel).map(Arc::<str>::from);
+        if let Ok(mut guard) = self.shared.text.write() {
+            return guard.entry(rel.to_string()).or_insert(val).clone();
         }
         val
     }
 
+    pub fn read_text(&self, rel: &str) -> Option<String> {
+        self.read_text_arc(rel).map(|s| s.as_ref().to_owned())
+    }
+
     pub fn is_file(&self, rel: &str) -> bool {
-        self.overlay.contains_key(rel) || self.disk.is_file(rel)
+        if self.overlay.contains_key(rel) {
+            return true;
+        }
+        if let Ok(guard) = self.shared.is_file.read()
+            && let Some(&cached) = guard.get(rel)
+        {
+            return cached;
+        }
+        let exists = self.disk.is_file(rel);
+        if let Ok(mut guard) = self.shared.is_file.write() {
+            guard.insert(rel.to_string(), exists);
+        }
+        exists
     }
 
     /// `rel` is a file, or a directory holding at least one file.
@@ -175,20 +207,62 @@ impl RepoIndex {
 
     pub fn files_under(&self, dir: &str) -> Vec<String> {
         let prefix = dir_prefix(dir);
-        let walked = {
-            let mut cache = self.walk_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            Arc::clone(cache.entry(dir.to_string()).or_insert_with(|| Arc::new(self.disk.files_under(dir))))
+        let walked = if let Ok(guard) = self.shared.walk.read()
+            && let Some(hit) = guard.get(dir)
+        {
+            Arc::clone(hit)
+        } else {
+            let fresh = Arc::new(self.disk.files_under(dir));
+            if let Ok(mut guard) = self.shared.walk.write() {
+                Arc::clone(guard.entry(dir.to_string()).or_insert(fresh))
+            } else {
+                fresh
+            }
         };
-        let mut files: BTreeSet<String> = walked.iter().cloned().collect();
-        files.extend(self.overlay.keys().filter(|r| r.starts_with(&prefix)).cloned());
-        files.into_iter().collect()
+        if self.overlay.is_empty() {
+            return walked.as_ref().clone();
+        }
+        let mut extra = self.overlay.keys().filter(|r| r.starts_with(&prefix)).peekable();
+        if extra.peek().is_none() {
+            return walked.as_ref().clone();
+        }
+        let mut files = walked.as_ref().clone();
+        files.extend(extra.cloned());
+        files.sort();
+        files.dedup();
+        files
     }
 
     pub fn dirs_in(&self, dir: &str) -> Vec<String> {
         let prefix = dir_prefix(dir);
-        let mut dirs: BTreeSet<String> = self.disk.dirs_in(dir).into_iter().collect();
-        dirs.extend(self.overlay.keys().filter_map(|r| Some(r.strip_prefix(&prefix)?.split_once('/')?.0.to_string())));
-        dirs.into_iter().collect()
+        let cached = if let Ok(guard) = self.shared.dirs_in.read()
+            && let Some(hit) = guard.get(dir)
+        {
+            Arc::clone(hit)
+        } else {
+            let fresh = Arc::new(self.disk.dirs_in(dir));
+            if let Ok(mut guard) = self.shared.dirs_in.write() {
+                Arc::clone(guard.entry(dir.to_string()).or_insert(fresh))
+            } else {
+                fresh
+            }
+        };
+        if self.overlay.is_empty() {
+            return cached.as_ref().clone();
+        }
+        let mut extra = self
+            .overlay
+            .keys()
+            .filter_map(|r| Some(r.strip_prefix(&prefix)?.split_once('/')?.0.to_string()))
+            .peekable();
+        if extra.peek().is_none() {
+            return cached.as_ref().clone();
+        }
+        let mut dirs = cached.as_ref().clone();
+        dirs.extend(extra);
+        dirs.sort();
+        dirs.dedup();
+        dirs
     }
 
     /// Tracked files that exist plus every file under `dirs`: what a guard banning paths or
@@ -261,7 +335,7 @@ fn package_graph(workspace: &Path, locked: bool) -> PackageGraph {
 /// Writes the working tree with `overlay` applied into `scratch`: directories holding an overlaid
 /// file are real, every other entry is a symlink into `root`, and `Cargo.lock` is a copy (cargo
 /// may add the new crates to it, never to the real one).
-fn materialize(root: &Path, overlay: &BTreeMap<String, String>, scratch: &Path) {
+fn materialize(root: &Path, overlay: &BTreeMap<String, Arc<str>>, scratch: &Path) {
     let _ = fs::remove_dir_all(scratch);
     let mut real_dirs = BTreeSet::from([String::new()]);
     for rel in overlay.keys() {
@@ -285,7 +359,7 @@ fn materialize(root: &Path, overlay: &BTreeMap<String, String>, scratch: &Path) 
         }
     }
     for (rel, text) in overlay {
-        fs::write(scratch.join(rel), text).expect("write shadow workspace file");
+        fs::write(scratch.join(rel), text.as_bytes()).expect("write shadow workspace file");
     }
     if !overlay.contains_key("Cargo.lock") {
         let _ = fs::remove_file(scratch.join("Cargo.lock"));

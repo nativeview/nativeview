@@ -108,21 +108,29 @@ pub fn check_banned_legacy_persistence_symbols(idx: &RepoIndex) -> Vec<Violation
         {
             continue;
         }
-        let Some(content) = idx.read_text(rel) else {
+        let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
-        for (i, line) in content.lines().enumerate() {
-            if let Some(sym) = detect_banned_legacy_persistence_symbol(line) {
-                violations.push(Violation::new(
-                    rel,
-                    i + 1,
-                    line,
-                    format!(
-                        "Retired legacy persistence symbol `{sym}` is permanently banned ([INV:no-reloc-mmap-snapshot]); use Frame-0 `NV02` (`Frame0File`) + atomic `StateFile`"
-                    ),
-                ));
+        let hits = crate::source::memo::memo_file_scan("banned_legacy_persistence_symbols", rel, &content, |r, text| {
+            if !BANNED_LEGACY_PERSISTENCE_SYMBOLS.iter().any(|s| text.contains(s)) {
+                return Vec::new();
             }
-        }
+            let mut out = Vec::new();
+            for (i, line) in text.lines().enumerate() {
+                if let Some(sym) = detect_banned_legacy_persistence_symbol(line) {
+                    out.push(Violation::new(
+                        r,
+                        i + 1,
+                        line,
+                        format!(
+                            "Retired legacy persistence symbol `{sym}` is permanently banned ([INV:no-reloc-mmap-snapshot]); use Frame-0 `NV02` (`Frame0File`) + atomic `StateFile`"
+                        ),
+                    ));
+                }
+            }
+            out
+        });
+        violations.extend(hits.iter().cloned());
     }
     violations
 }

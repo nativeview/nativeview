@@ -35,10 +35,21 @@ pub fn check_no_inline_css_style_attrs(idx: &RepoIndex) -> Vec<Violation> {
         if is_self_invariant_file(&rel) {
             continue;
         }
-        let Some(parsed) = idx.parse_rust_if_contains(&rel, "style") else {
+        let Some(raw) = idx.read_text_arc(&rel) else {
             continue;
         };
-        scan_banned_inline_style(&rel, &parsed.raw, &parsed.ast, &mut out);
+        if !raw.contains("style") {
+            continue;
+        }
+        let hits = crate::source::memo::memo_file_scan("no_inline_css_style_attrs", &rel, &raw, |r, text| {
+            let ast = syn::parse_file(text)
+                .map_err(|e| format!("{r}:{}:{}: {e}", e.span().start().line, e.span().start().column))
+                .expect("workspace Rust file must parse with syn");
+            let mut local = Vec::new();
+            scan_banned_inline_style(r, text, &ast, &mut local);
+            local
+        });
+        out.extend(hits.iter().cloned());
     }
     out
 }

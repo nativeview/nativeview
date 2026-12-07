@@ -193,16 +193,55 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     graph native::widgets::check_widgets_appex_lean_dag,
 ];
 
-/// Every registered guard's violations on `idx`, tagged with the guard's name. Guards run in
-/// parallel (they only read the index), results in registry order.
+/// Every registered guard's violations on `idx`, tagged with the guard's name. Guards run on a
+/// bounded work-stealing pool (they only read the index), with results returned in registry order.
 pub fn run_repo_guards(idx: &RepoIndex, inputs: &GuardInputs) -> Vec<(&'static str, Violation)> {
+    use std::num::NonZero;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    let profile = std::env::var_os("NV_PROFILE_GUARDS").is_some();
+    let t_kinds = profile.then(Instant::now);
     let _ = idx.rust_file_kinds();
-    std::thread::scope(|s| {
-        let runs: Vec<_> = REPO_GUARDS.iter().map(|g| (g.name, s.spawn(move || (g.check)(idx, inputs)))).collect();
-        runs.into_iter()
-            .flat_map(|(name, run)| run.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)).into_iter().map(move |v| (name, v)))
+    let kinds_dt = t_kinds.map(|t| t.elapsed());
+
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(4, NonZero::get).min(REPO_GUARDS.len()).max(1);
+    let mut indexed: Vec<(usize, &'static str, Vec<Violation>, Duration)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(g) = REPO_GUARDS.get(i) else { break };
+                        let started = profile.then(Instant::now);
+                        let v = (g.check)(idx, inputs);
+                        let dt = started.map_or(Duration::ZERO, |t| t.elapsed());
+                        local.push((i, g.name, v, dt));
+                    }
+                    local
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
             .collect()
-    })
+    });
+    if profile {
+        let mut by_time: Vec<(&'static str, Duration)> = indexed.iter().map(|(_, n, _, d)| (*n, *d)).collect();
+        by_time.sort_by_key(|a| std::cmp::Reverse(a.1));
+        eprintln!("[NV_PROFILE_GUARDS] rust_file_kinds: {:.2?}", kinds_dt.unwrap_or_default());
+        for (name, dt) in by_time.into_iter().take(12) {
+            eprintln!("  {dt:>8.2?}  {name}");
+        }
+    }
+    indexed.sort_by_key(|(i, _, _, _)| *i);
+    indexed
+        .into_iter()
+        .flat_map(|(_, name, v, _)| v.into_iter().map(move |viol| (name, viol)))
+        .collect()
 }
 
 #[cfg(test)]

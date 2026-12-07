@@ -256,14 +256,19 @@ pub fn check_zero_legacy_prefix(idx: &RepoIndex) -> Vec<Violation> {
         if is_skipped_binary_ext(rel) {
             continue;
         }
-        let Some(content) = idx.read_text(rel) else {
+        let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
         if content.as_bytes().iter().take(8192).any(|&b| b == 0) {
             continue;
         }
         scanned += 1;
-        scan_legacy_prefix_in_text(rel, &content, &mut violations);
+        let hits = crate::source::memo::memo_file_scan("zero_legacy_prefix", rel, &content, |r, text| {
+            let mut local = Vec::new();
+            scan_legacy_prefix_in_text(r, text, &mut local);
+            local
+        });
+        violations.extend(hits.iter().cloned());
     }
 
     // Also scan any untracked gitignored generated ABI outputs materialized on disk.
@@ -276,14 +281,19 @@ pub fn check_zero_legacy_prefix(idx: &RepoIndex) -> Vec<Violation> {
             if is_skipped_binary_ext(&rel) {
                 continue;
             }
-            let Some(content) = idx.read_text(&rel) else {
+            let Some(content) = idx.read_text_arc(&rel) else {
                 continue;
             };
             if content.as_bytes().iter().take(8192).any(|&b| b == 0) {
                 continue;
             }
             scanned += 1;
-            scan_legacy_prefix_in_text(&rel, &content, &mut violations);
+            let hits = crate::source::memo::memo_file_scan("zero_legacy_prefix", &rel, &content, |r, text| {
+                let mut local = Vec::new();
+                scan_legacy_prefix_in_text(r, text, &mut local);
+                local
+            });
+            violations.extend(hits.iter().cloned());
         }
     }
 

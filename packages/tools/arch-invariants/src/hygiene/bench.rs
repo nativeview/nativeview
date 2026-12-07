@@ -132,7 +132,13 @@ pub fn check_single_counting_allocator(idx: &RepoIndex) -> Vec<Violation> {
         if rel == COUNTING_ALLOC_HOME {
             continue;
         }
-        let Some((impls, installs)) = idx.read_text(&rel).and_then(|src| allocator_items(&src)) else {
+        let Some(src) = idx.read_text_arc(&rel) else {
+            continue;
+        };
+        if !src.contains("GlobalAlloc") && !src.contains("global_allocator") {
+            continue;
+        }
+        let Some((impls, installs)) = allocator_items(&src) else {
             continue;
         };
         for line in impls {

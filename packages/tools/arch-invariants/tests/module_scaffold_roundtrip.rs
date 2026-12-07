@@ -80,9 +80,12 @@ fn plan_overlay(plan: &ModulePlan, name: &str) -> RepoIndex {
 
 /// What every registered guard reports on `idx` beyond the live tree.
 fn added_violations(idx: &RepoIndex) -> Vec<String> {
+    // Warm the shared content-addressed caches once on the live tree before running overlay passes
+    // so parallel tests reuse warm caches instead of redoing cold parses concurrently.
+    let live = live_violations();
     run_repo_guards(idx, &guard_inputs())
         .iter()
-        .filter(|v| !live_violations().contains(&identity(v)))
+        .filter(|v| !live.contains(&identity(v)))
         .map(rendered)
         .collect()
 }

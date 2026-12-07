@@ -322,23 +322,41 @@ pub fn check_scene_facts_registered(idx: &RepoIndex) -> Vec<Violation> {
             v.push(at(reader, format!("the hand-written SceneReader must validate the fact table through `{call}`")));
         }
     }
+    let registry_hash = nativeview_hash::xxh64(registry.raw.as_bytes(), 0);
     for rel in &idx.tracked {
-        if rel == REGISTRY || FACT_STRING_ALLOWED.iter().any(|p| rel.starts_with(p)) {
+        if rel == REGISTRY
+            || FACT_STRING_ALLOWED.iter().any(|p| rel.starts_with(p))
+            || crate::is_binary_ext(rel)
+            || rel == "Cargo.lock"
+        {
             continue;
         }
-        let Some(text) = idx.read_text(rel) else { continue };
+        let Some(text) = idx.read_text_arc(rel) else { continue };
         if text.contains("nv.fact.") {
-            for line in fact_identity_literal_lines(rel, &text) {
-                v.push(Violation::new(
-                    rel,
-                    line,
-                    line_at(&text, line),
-                    format!("[INV:scene-facts-registered] fact identity spelled in a string outside {REGISTRY}"),
-                ));
-            }
+            let hits = crate::source::memo::memo_file_scan("scene_fact_ident_str", rel, &text, |r, s| {
+                fact_identity_literal_lines(r, s)
+                    .into_iter()
+                    .map(|line| {
+                        Violation::new(
+                            r,
+                            line,
+                            line_at(s, line),
+                            format!("[INV:scene-facts-registered] fact identity spelled in a string outside {REGISTRY}"),
+                        )
+                    })
+                    .collect()
+            });
+            v.extend(hits.iter().cloned());
         }
         if is_hand_written_host_source(rel) {
-            v.extend(host_fact_literal_violations(rel, &text, &entries));
+            type HostFactMemo = crate::source::memo::ContentMemo<(u64, u64, usize), std::sync::Arc<[Violation]>>;
+            static HOST_FACT_MEMO: std::sync::LazyLock<HostFactMemo> = std::sync::LazyLock::new(HostFactMemo::new);
+            let rb = rel.as_bytes();
+            let key = (registry_hash, nativeview_hash::xxh64(rb, 0), rb.len());
+            let hits = HOST_FACT_MEMO.get_or_insert(key, &text, || {
+                host_fact_literal_violations(rel, &text, &entries).into()
+            });
+            v.extend(hits.iter().cloned());
         }
     }
     v

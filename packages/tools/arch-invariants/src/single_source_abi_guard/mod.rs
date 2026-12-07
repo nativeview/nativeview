@@ -89,28 +89,47 @@ pub fn evaluate_single_source_abi(
     let mut rust_nv_types: BTreeMap<String, String> = BTreeMap::new();
     let mut rule_c_seen: BTreeSet<(String, String)> = BTreeSet::new();
 
+    type RustSummary = (std::sync::Arc<[String]>, std::sync::Arc<[(String, usize)]>);
+    static RUST_ABI_MEMO: std::sync::LazyLock<crate::source::memo::ContentMemo<(), RustSummary>> =
+        std::sync::LazyLock::new(crate::source::memo::ContentMemo::new);
+
     for (rel, raw) in rust_files {
         let has_repr = raw.contains("repr(");
         let has_offset_of = raw.contains("offset_of");
         if !has_repr && !has_offset_of {
             continue;
         }
-        let Ok(ast) = syn::parse_file(raw) else {
-            continue;
-        };
-        if has_repr {
-            collect_rust_repr_nv_types(rel, &ast, &mut rust_nv_types);
+        let (repr_names, offset_targets) = RUST_ABI_MEMO.get_or_insert((), raw, || {
+            let Ok(ast) = syn::parse_file(raw) else {
+                return (std::sync::Arc::from([]), std::sync::Arc::from([]));
+            };
+            let mut names = BTreeMap::new();
+            if has_repr {
+                collect_rust_repr_nv_types("", &ast, &mut names);
+            }
+            let targets = if has_offset_of {
+                extract_rust_offset_of_targets(&ast)
+            } else {
+                Vec::new()
+            };
+            (
+                names.into_keys().collect::<Vec<_>>().into(),
+                targets.into(),
+            )
+        });
+        for name in repr_names.iter() {
+            rust_nv_types.entry(name.clone()).or_insert_with(|| rel.clone());
         }
         if has_offset_of && !is_rule_c_excluded_rust_path(rel) {
             let mut reported_types = BTreeSet::new();
-            for (ty, line) in extract_rust_offset_of_targets(&ast) {
+            for (ty, line) in offset_targets.iter() {
                 rule_c_seen.insert((rel.clone(), ty.clone()));
                 let allowed = rule_c_allow.iter().any(|&(r, t)| r == rel && t == ty);
                 if !allowed && reported_types.insert(ty.clone()) {
                     violations.push(Violation::new(
                         rel,
-                        line,
-                        line_at(raw, line),
+                        *line,
+                        line_at(raw, *line),
                         format!(
                             "Hand-locked `offset_of!({ty}, ...)` outside `packages/core/abi` ([INV:single-source-generated-abi]); move FFI structs to `packages/core/abi` with `#[derive(NvAbi)]` or `packages/modules/<cap>/src/spec.rs`"
                         ),
@@ -120,34 +139,58 @@ pub fn evaluate_single_source_abi(
         }
     }
 
+    type CSummary = (std::sync::Arc<[Violation]>, std::sync::Arc<[(String, usize)]>);
+    static C_ABI_MEMO: std::sync::LazyLock<
+        crate::source::memo::ContentMemo<(bool, u64, usize), CSummary>,
+    > = std::sync::LazyLock::new(crate::source::memo::ContentMemo::new);
+
     let mut rule_a_seen_legacy: BTreeSet<String> = BTreeSet::new();
     let mut rule_b_seen_legacy: BTreeSet<(String, String)> = BTreeSet::new();
 
     for (rel, raw, is_header) in c_files {
-        let (text, tokens) = c_rules::lex_cpp(raw);
+        let maybe_offsetof = raw.contains("offsetof") || raw.contains("OFFSETOF");
+        let maybe_nv = *is_header && raw.contains("Nv");
+        if !maybe_offsetof && !maybe_nv {
+            continue;
+        }
+        let rb = rel.as_bytes();
+        let key = (*is_header, nativeview_hash::xxh64(rb, 0), rb.len());
+        let (a_hits, b_defs) = C_ABI_MEMO.get_or_insert(key, raw, || {
+            let (text, tokens) = c_rules::lex_cpp(raw);
+            let a = if maybe_offsetof {
+                c_rules::scan_c_offsetof_asserts_tokens(rel, text, &tokens)
+            } else {
+                Vec::new()
+            };
+            let b = if maybe_nv {
+                c_rules::extract_header_nv_definitions_tokens(text, &tokens)
+            } else {
+                Vec::new()
+            };
+            (a.into(), b.into())
+        });
 
         // Rule A (all non-generated production C/C++/ObjC files).
-        let a_hits = c_rules::scan_c_offsetof_asserts_tokens(rel, text, &tokens);
         if !a_hits.is_empty() {
             if rule_a_allow.contains(&rel.as_str()) {
                 rule_a_seen_legacy.insert(rel.clone());
             } else {
-                violations.extend(a_hits);
+                violations.extend(a_hits.iter().cloned());
             }
         }
 
         // Rule B (headers only).
         if *is_header {
-            for (name, line) in c_rules::extract_header_nv_definitions_tokens(text, &tokens) {
-                if let Some(rust_rel) = rust_nv_types.get(&name) {
+            for (name, line) in b_defs.iter() {
+                if let Some(rust_rel) = rust_nv_types.get(name) {
                     let is_legacy = rule_b_allow.iter().any(|&(h, t)| h == rel && t == name);
                     if is_legacy {
-                        rule_b_seen_legacy.insert((rel.clone(), name));
+                        rule_b_seen_legacy.insert((rel.clone(), name.clone()));
                     } else {
                         violations.push(Violation::new(
                             rel,
-                            line,
-                            line_at(text, line),
+                            *line,
+                            line_at(raw, *line),
                             format!(
                                 "Hand-written C/C++ definition `{name}` duplicates Rust ABI type in `{rust_rel}` ([INV:single-source-generated-abi]); use `#[derive(NvAbi)]` in `packages/core/abi` or `spec/*.nv.rs` and `nv codegen abi`"
                             ),

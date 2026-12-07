@@ -90,12 +90,19 @@ pub fn check_os_module_single_source(idx: &RepoIndex) -> Vec<Violation> {
 
     for rel in &idx.tracked {
         if is_workspace_rust_source_for_objc_guard(rel)
-            && let Some(content) = idx.read_text(rel)
+            && let Some(content) = idx.read_text_arc(rel)
         {
-            check_rust_no_raw_objc_ffi(rel, &content, is_module_rust_src(rel), &mut violations);
-            if is_module_rust_src(rel) {
-                check_module_rust_no_win32_links(rel, &content, &mut violations);
-            }
+            let in_mod = is_module_rust_src(rel);
+            let tag = if in_mod { "os_unif_rust_mod" } else { "os_unif_rust_other" };
+            let hits = crate::source::memo::memo_file_scan(tag, rel, &content, |r, text| {
+                let mut local = Vec::new();
+                check_rust_no_raw_objc_ffi(r, text, in_mod, &mut local);
+                if in_mod {
+                    check_module_rust_no_win32_links(r, text, &mut local);
+                }
+                local
+            });
+            violations.extend(hits.iter().cloned());
         }
 
         if !rel.starts_with(MODULES_PREFIX) {
@@ -104,9 +111,14 @@ pub fn check_os_module_single_source(idx: &RepoIndex) -> Vec<Violation> {
         check_pure_os_no_toolkit_dirs(rel, &mut violations);
 
         if is_toolkit_leaf_source(rel)
-            && let Some(content) = idx.read_text(rel)
+            && let Some(content) = idx.read_text_arc(rel)
         {
-            check_toolkit_leaf_no_os_reimpl(rel, &content, &mut violations);
+            let hits = crate::source::memo::memo_file_scan("os_unif_toolkit_leaf", rel, &content, |r, text| {
+                let mut local = Vec::new();
+                check_toolkit_leaf_no_os_reimpl(r, text, &mut local);
+                local
+            });
+            violations.extend(hits.iter().cloned());
         }
 
         if (rel.ends_with("/build.rs")

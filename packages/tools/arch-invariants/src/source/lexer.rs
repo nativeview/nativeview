@@ -100,7 +100,7 @@ pub struct LexSpan {
 /// # Panics
 /// When a Rust file does not lex (every workspace Rust file must).
 pub fn lex_spans(lang: Lang, text: &str) -> Arc<[LexSpan]> {
-    super::span_cache::get_or_lex(lang, text, lex_spans_uncached)
+    super::memo::get_or_lex(lang, text, lex_spans_uncached)
 }
 
 fn lex_spans_uncached(lang: Lang, text: &str) -> Vec<LexSpan> {

@@ -19,10 +19,12 @@ pub(crate) mod tokenize;
 
 use std::num::NonZero;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 
 pub use baseline::{evaluate, BaselineEntry, BASELINE};
 pub use fingerprint::{DuplicateGroup, Family, FnRecord, Member, Rule, R1_MIN_TOKENS, R2_MIN_TOKENS};
 
+use crate::source::memo::ContentMemo;
 use crate::source_lexer::Lang;
 use crate::{RepoIndex, Violation, CODEGEN_FIXTURES_DIR};
 
@@ -53,7 +55,7 @@ pub fn scanned_files(idx: &RepoIndex) -> Vec<(&str, Lang)> {
 
 /// Duplicate groups of the workspace, evaluated against [`BASELINE`].
 pub fn check_duplicate_functions(idx: &RepoIndex) -> DuplicateFunctionReport {
-    let records = parallel_records(&scanned_files(idx), |rel| idx.read_text(rel));
+    let records = parallel_records(&scanned_files(idx), |rel| idx.read_text_arc(rel));
     evaluate(records.len(), fingerprint::duplicate_groups(&records), BASELINE)
 }
 
@@ -64,40 +66,69 @@ pub fn find_duplicates(sources: &[(&str, &str)]) -> Vec<DuplicateGroup> {
     fingerprint::duplicate_groups(&records)
 }
 
+/// Path-independent per-function summary memoized across repository overlays by `(Lang, content)`.
+#[derive(Clone)]
+struct FnTemplate {
+    name: String,
+    line: usize,
+    tokens: usize,
+    hash: u64,
+    is_free: bool,
+    family: fingerprint::Family,
+}
+
+static FN_RECORDS_MEMO: LazyLock<ContentMemo<Lang, Arc<[FnTemplate]>>> = LazyLock::new(ContentMemo::new);
+
 /// The functions of one file.
 ///
 /// # Panics
 /// When a Rust file does not lex (every workspace Rust file must).
 pub fn function_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) -> Vec<FnRecord> {
-    let Some(t) = Tokens::new(lang, text) else {
-        #[expect(clippy::panic, reason = "workspace Rust files must lex")]
-        {
-            panic!("{rel}: Rust source does not lex")
-        }
-    };
-    let defs = extract::extract(lang, &t);
-    if defs.is_empty() {
-        return Vec::new();
-    }
-    let newlines: Vec<usize> = text.bytes().enumerate().filter_map(|(i, b)| (b == b'\n').then_some(i)).collect();
-    defs.iter()
-        .map(|def| {
-            let tokens = def.end - def.body + 1;
-            let hash = if tokens < R2_MIN_TOKENS || (!def.is_free && tokens < R1_MIN_TOKENS) {
-                0
-            } else {
-                let declared = bindings::declared(lang, &t, def);
-                fingerprint::body_hash(lang, &t, def, &declared, buf)
-            };
-            FnRecord {
-                path: rel.to_string(),
-                name: def.name.clone(),
-                line: newlines.partition_point(|&nl| nl < def.offset as usize) + 1,
-                tokens,
-                hash,
-                is_free: def.is_free,
-                family: fingerprint::Family::of(lang),
+    let templates = FN_RECORDS_MEMO.get_or_insert(lang, text, || {
+        let Some(t) = Tokens::new(lang, text) else {
+            #[expect(clippy::panic, reason = "workspace Rust files must lex")]
+            {
+                panic!("{rel}: Rust source does not lex")
             }
+        };
+        let defs = extract::extract(lang, &t);
+        if defs.is_empty() {
+            return Arc::from([]);
+        }
+        let newlines: Vec<usize> = text.bytes().enumerate().filter_map(|(i, b)| (b == b'\n').then_some(i)).collect();
+        let family = fingerprint::Family::of(lang);
+        let items: Vec<FnTemplate> = defs
+            .iter()
+            .map(|def| {
+                let tokens = def.end - def.body + 1;
+                let hash = if tokens < R2_MIN_TOKENS || (!def.is_free && tokens < R1_MIN_TOKENS) {
+                    0
+                } else {
+                    let declared = bindings::declared(lang, &t, def);
+                    fingerprint::body_hash(lang, &t, def, &declared, buf)
+                };
+                FnTemplate {
+                    name: def.name.clone(),
+                    line: newlines.partition_point(|&nl| nl < def.offset as usize) + 1,
+                    tokens,
+                    hash,
+                    is_free: def.is_free,
+                    family,
+                }
+            })
+            .collect();
+        Arc::from(items)
+    });
+    templates
+        .iter()
+        .map(|tpl| FnRecord {
+            path: rel.to_string(),
+            name: tpl.name.clone(),
+            line: tpl.line,
+            tokens: tpl.tokens,
+            hash: tpl.hash,
+            is_free: tpl.is_free,
+            family: tpl.family,
         })
         .collect()
 }

@@ -2,6 +2,6 @@
 
 pub mod files;
 pub mod lexer;
+pub mod memo;
 pub mod repo_index;
 pub mod rust_modules;
-mod span_cache;

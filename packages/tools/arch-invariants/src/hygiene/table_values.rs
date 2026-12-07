@@ -9,9 +9,11 @@
 //! tables with fewer than two fields are skipped (a lone field name is too common).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, LazyLock};
 
 use syn::{Fields, Item};
 
+use crate::source::memo::ContentMemo;
 use crate::{RepoIndex, Violation};
 
 const ROOTS: &[&str] = &["packages", "examples", "hosts"];
@@ -28,6 +30,7 @@ pub const PENDING_TABLE_MIRRORS: &[(&str, &str)] = &[
     ("packages/modules/adaptive-paint/src/lib.rs", "AdaptivePaintSpec"),
 ];
 
+#[derive(Clone)]
 struct Named {
     file: String,
     line: usize,
@@ -36,6 +39,30 @@ struct Named {
     table: bool,
     derived: bool,
     test: bool,
+}
+
+static STRUCTS_MEMO: LazyLock<ContentMemo<bool, Arc<[Named]>>> = LazyLock::new(ContentMemo::new);
+
+fn extract_named_structs(rel: &str, raw: &str, test: bool) -> Arc<[Named]> {
+    if !raw.contains("struct ") {
+        return Arc::from([]);
+    }
+    let cached = STRUCTS_MEMO.get_or_insert(test, raw, || {
+        let Ok(ast) = syn::parse_file(raw) else {
+            return Arc::from([]);
+        };
+        let mut out = Vec::new();
+        collect(&ast.items, "", test, &mut out);
+        Arc::from(out)
+    });
+    if cached.is_empty() {
+        return cached;
+    }
+    let stamped: Vec<Named> = cached
+        .iter()
+        .map(|s| Named { file: rel.to_owned(), ..s.clone() })
+        .collect();
+    Arc::from(stamped)
 }
 
 /// One Rust source of a crate: `(path, text, is test tooling)`.
@@ -94,11 +121,12 @@ pub fn table_value_mirrors(crates: &BTreeMap<String, Vec<CrateFile>>, pending: &
     let mut violations = Vec::new();
     let mut pending_hit = BTreeSet::new();
     for files in crates.values() {
+        if !files.iter().any(|(_, raw, test)| !*test && raw.contains("NvTable")) {
+            continue;
+        }
         let mut structs = Vec::new();
         for (rel, raw, test) in files {
-            if let Ok(ast) = syn::parse_file(raw) {
-                collect(&ast.items, rel, *test, &mut structs);
-            }
+            structs.extend(extract_named_structs(rel, raw, *test).iter().cloned());
         }
         for table in structs.iter().filter(|s| s.table && !s.test && s.fields.len() >= 2) {
             for mirror in structs.iter().filter(|s| !s.table && s.derived && s.fields == table.fields) {

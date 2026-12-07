@@ -40,11 +40,16 @@ pub(crate) fn run_eviction_check(idx: &RepoIndex, spec: &EvictionSpec) -> Vec<Vi
         if !is_guarded_path(rel) || is_self_invariant_file(rel) || !idx.is_production_source(rel) {
             continue;
         }
-        let Some(raw) = idx.read_text(rel) else {
+        let Some(raw) = idx.read_text_arc(rel) else {
             continue;
         };
         scanned += 1;
-        scan_eviction_source(spec, rel, &raw, &mut violations);
+        let hits = crate::source::memo::memo_file_scan(spec.inv_id, rel, &raw, |r, text| {
+            let mut local = Vec::new();
+            scan_eviction_source(spec, r, text, &mut local);
+            local
+        });
+        violations.extend(hits.iter().cloned());
     }
     assert!(
         scanned > 50,

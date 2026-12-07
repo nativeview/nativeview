@@ -239,18 +239,18 @@ pub fn check_personal_endpoints_or_paths(idx: &RepoIndex) -> Vec<Violation> {
             || rel.contains("examples/")
             || rel.ends_with(".md")
             || rel.ends_with(".mdx");
-        let Some(content) = idx.read_text(rel) else {
+        let Some(content) = idx.read_text_arc(rel) else {
             continue;
         };
-        let cfg_test_ranges = if is_test_or_doc {
-            Vec::new()
-        } else {
-            rust_cfg_test_ranges(rel, &content)
-        };
-        for (i, line) in content.lines().enumerate() {
-            let in_cfg_test = is_test_or_doc || line_in_ranges(i + 1, &cfg_test_ranges);
-            if let Some(reason) = detect_personal_endpoint_or_path(line, in_cfg_test) {
-                if let Some(&max_hits) = pending.get(rel.as_str()) {
+        if let Some(&max_hits) = pending.get(rel.as_str()) {
+            let cfg_test_ranges = if is_test_or_doc {
+                Vec::new()
+            } else {
+                rust_cfg_test_ranges(rel, &content)
+            };
+            for (i, line) in content.lines().enumerate() {
+                let in_cfg_test = is_test_or_doc || line_in_ranges(i + 1, &cfg_test_ranges);
+                if let Some(reason) = detect_personal_endpoint_or_path(line, in_cfg_test) {
                     let count = pending_counts.entry(rel.clone()).or_insert(0);
                     *count += 1;
                     if *count > max_hits {
@@ -261,10 +261,26 @@ pub fn check_personal_endpoints_or_paths(idx: &RepoIndex) -> Vec<Violation> {
                             format!("Personal-path hits in `{rel}` grew to {count} (ceiling {max_hits}): {reason}"),
                         ));
                     }
-                } else {
-                    violations.push(Violation::new(rel, i + 1, line, reason));
                 }
             }
+        } else {
+            let tag = if is_test_or_doc { "personal_paths_doc" } else { "personal_paths_prod" };
+            let hits = crate::source::memo::memo_file_scan(tag, rel, &content, |r, text| {
+                let cfg_test_ranges = if is_test_or_doc {
+                    Vec::new()
+                } else {
+                    rust_cfg_test_ranges(r, text)
+                };
+                let mut out = Vec::new();
+                for (i, line) in text.lines().enumerate() {
+                    let in_cfg_test = is_test_or_doc || line_in_ranges(i + 1, &cfg_test_ranges);
+                    if let Some(reason) = detect_personal_endpoint_or_path(line, in_cfg_test) {
+                        out.push(Violation::new(r, i + 1, line, reason));
+                    }
+                }
+                out
+            });
+            violations.extend(hits.iter().cloned());
         }
     }
 

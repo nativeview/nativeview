@@ -269,15 +269,24 @@ pub fn scan_extension_points(idx: &RepoIndex) -> (Vec<ExtensionPoint>, BTreeMap<
             }
         }
     }
+    type ImplsMemo = crate::source::memo::ContentMemo<(u64, usize), std::sync::Arc<[ImplementedTrait]>>;
+    static IMPLS_MEMO: std::sync::LazyLock<ImplsMemo> = std::sync::LazyLock::new(ImplsMemo::new);
     let mut impls = BTreeMap::new();
     for rel in rs_files {
-        let Some(raw) = idx.read_text(rel) else { continue };
-        if !points.iter().any(|p| raw.contains(p.name.as_str())) {
+        let Some(raw) = idx.read_text_arc(rel) else { continue };
+        if !raw.contains("impl") || !points.iter().any(|p| raw.contains(p.name.as_str())) {
             continue;
         }
-        if let Some(parsed) = idx.parse_rust(rel) {
-            impls.insert(rel.clone(), implemented_traits(&parsed.ast, &crate_name(rel)));
-        }
+        let krate = crate_name(rel);
+        let kb = krate.as_bytes();
+        let key = (nativeview_hash::xxh64(kb, 0), kb.len());
+        let found = IMPLS_MEMO.get_or_insert(key, &raw, || {
+            let Ok(ast) = syn::parse_file(&raw) else {
+                return std::sync::Arc::from([]);
+            };
+            implemented_traits(&ast, &krate).into_iter().collect::<Vec<_>>().into()
+        });
+        impls.insert(rel.clone(), found.iter().cloned().collect());
     }
     (points, impls)
 }
