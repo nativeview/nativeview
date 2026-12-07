@@ -132,6 +132,12 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **AOT `const` `PackedStyle` + `Theme`-cached `Rc` presets**: `const fn` builder emitting `&'static [u32]` `RowPatch` words (`IntoAttributeValue` with zero `Rc` alloc, O(1) `ptr_eq` skip, single `apply_row_patch`), paired with `Theme`-cached presets for `nativeview-ui` (where ~26% of styles are theme-token-only vs ~40–48% pure literals in apps).
   - **Virtualization & niche SIMD kernels**: list/grid virtualization so offscreen rows skip layout entirely; avoid general per-component machine-code AOT layout (49% of UI nodes are dynamic text leaves, L1i thrashing, breaks Tier-1 `RowPatch` hot reload & `NV02`/`cdylib` ABI).
 
+- [ ] **General Element Anchoring, `anchor-fill` Geometry Glide/Morph & Resolved-Fallback Queries (Inspiration: [Anchored Auto Layout](https://nerdy.dev/anchored-auto-layout))**
+  - Extend NV's existing top-layer `nv.overlay` anchoring (`packages/core/layout/src/overlay.rs`, `packages/backends/web/src/overlay_anchor.rs`), `nv.motion` declarative springs, and `@container` size queries with three general cross-platform layout/motion primitives (Web lowers to native CSS Anchor Positioning + `@container anchored(...)`; native hosts resolve in `nativeview-layout` + `nv.motion` publish-time overrides):
+  - **In-tree element anchoring + subtree `anchor_scope`**: anchor any positioned node to another element (flex item, grid cell, tab trigger) with locally scoped anchor names (`anchor-scope: all` per repeated row/card without unique global IDs) and `anchor-fill` size matching (`anchor-size()`).
+  - **Interruptible anchor-retarget & layout-morph transitions (`matchedGeometryEffect` / `layoutId` / "move the cheese")**: smoothly interpolate `(x, y, width, height)` when an element retargets to a different anchor (tab/segmented-control pill, hover highlight) or when pinned via `anchor-fill` to snapping grid↔list layout cells — driven via `nv.motion` publish-time overrides (0 per-frame Taffy relayout, spring-interruptible) on native hosts and CSS inset/size transitions on Web, honoring `prefers-reduced-motion`.
+  - **Resolved-fallback styling (`@container anchored(fallback: ...)`)**: let descendants (e.g. tooltip arrows, popover carets) style declaratively based on which collision fallback (`flip-block` / `flip-inline` / resolved side) won, without app-level re-renders.
+
 ---
 
 ## Flagship / Vision (Remaining Work Only)
