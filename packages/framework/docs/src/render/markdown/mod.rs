@@ -2,6 +2,14 @@
 //! over `nativeview-mdx` (`parse_markdown_body` + `StreamingMarkdownParser`) and the shared
 //! `nativeview-docs` block/inline/code renderer (`BlocksView`) without requiring a `DocsShell`.
 
+pub mod editor;
+
+pub use editor::{
+    active_mention_query, apply_markdown_format, apply_mention_completion, MarkdownEditorHistory,
+    MarkdownFormatAction, MarkdownHistorySnapshot, MarkdownInput, MarkdownInputMode,
+    MarkdownMentionProvider, MarkdownSelection, DEFAULT_MAX_HISTORY,
+};
+
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 

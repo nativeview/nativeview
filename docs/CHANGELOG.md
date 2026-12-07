@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native `<MarkdownInput>` Editor (`nativeview-docs`)
+
+- **`packages/framework/docs/src/render/markdown/editor/{mod,ops,tests}.rs`**:
+  - Added pure UTF-8-safe Markdown editing primitives (`MarkdownSelection`, `MarkdownFormatAction`, `apply_markdown_format`, `active_mention_query`, `apply_mention_completion`, and bounded `MarkdownEditorHistory` Undo/Redo).
+  - Implemented zero-WebView `MarkdownInput` over `nativeview-ui::TextInput` + `MarkdownView` with accessible formatting toolbar (`Bold`, `Italic`, `Strike`, `Code`, `H2`, `Quote`, `List`, `Task`, `Link`, `Undo`, `Redo`), `Write` / `Split` / `Preview` mode switching, `Cmd/Ctrl+B/I/E/K/Z/Shift+Z/Y` keyboard shortcuts, live `@mention` completion pills, and RTL / Dynamic Type support.
+  - Verified with unit & headless E2E tests covering UTF-8/emoji/Arabic boundaries, inline toggle unwrap, multiline list/heading toggles, URL vs label link wrapping, bounded history, keyboard shortcuts, mention completion, and live `Split`/`Preview` rendering.
+
+---
+
 ## Live `<MarkdownView>` Raw/Rendered Preview in `examples/studio-workspace` Docs Editor
 
 - **`examples/studio-workspace`**:

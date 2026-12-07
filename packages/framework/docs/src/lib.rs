@@ -98,9 +98,12 @@ pub use registry::{
     PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
 };
 pub use render::{
+    active_mention_query, apply_markdown_format, apply_mention_completion,
     try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-    StreamingMarkdownHandle, StreamingMarkdownView,
+    MarkdownEditorHistory, MarkdownFormatAction, MarkdownHistorySnapshot, MarkdownInput,
+    MarkdownInputMode, MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
+    MarkdownMentionProvider, MarkdownSelection, MarkdownView, StreamingMarkdownHandle,
+    StreamingMarkdownView,
 };
 pub use route::DocsRoute;
 pub use scroll_spy::{
