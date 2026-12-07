@@ -294,8 +294,8 @@ final class _PackFakeController extends ChangeNotifier implements NvCanvasContro
   final SceneReader _scene;
   final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
   final ValueNotifier<int> _close = ValueNotifier<int>(0);
+  final ValueNotifier<int> _focused = ValueNotifier<int>(0);
   bool _disposed = false;
-  int _focused = 0;
 
   @override
   bool get isDisposed => _disposed;
@@ -306,7 +306,9 @@ final class _PackFakeController extends ChangeNotifier implements NvCanvasContro
   @override
   ValueListenable<int> get closeRequestTarget => _close;
   @override
-  int get focusedNodeId => _focused;
+  ValueListenable<int> get focusedNode => _focused;
+  @override
+  int get focusedNodeId => _focused.value;
   @override
   String? get defaultFontFamily => null;
   @override
@@ -317,7 +319,7 @@ final class _PackFakeController extends ChangeNotifier implements NvCanvasContro
   void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
   @override
   void reportFocus(int nodeId, {required bool focused}) {
-    _focused = focused ? nodeId : (_focused == nodeId ? 0 : _focused);
+    _focused.value = focused ? nodeId : (_focused.value == nodeId ? 0 : _focused.value);
     dispatched.add(RuntimeEvent.focus(nodeId, focused: focused));
   }
   @override
@@ -327,15 +329,9 @@ final class _PackFakeController extends ChangeNotifier implements NvCanvasContro
   @override
   int? pressHit(Offset point) => 0;
   @override
-  void dispatchClose(List<int> nodeIds) {}
-  @override
   void focusOnPress(int hit) {}
   @override
-  int? hitTest(Offset point) => null;
-  @override
   int? scrollableAt(Offset point) => null;
-  @override
-  Offset? scrollBy(int nodeId, Offset delta) => null;
   @override
   bool isBlockedByModalBackdrop(Offset point) => false;
   @override
@@ -343,9 +339,12 @@ final class _PackFakeController extends ChangeNotifier implements NvCanvasContro
   @override
   bool forwardCloseKeyPress(String key, {String code = ''}) => false;
   @override
+  bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) => false;
+  @override
   void dispose() {
     _disposed = true;
     _close.dispose();
+    _focused.dispose();
     super.dispose();
   }
   @override

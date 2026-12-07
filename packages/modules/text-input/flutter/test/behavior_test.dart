@@ -23,8 +23,10 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
   final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
   void Function(List<RuntimeEvent>)? onDispatch;
   final ValueNotifier<int> _closeTarget = ValueNotifier<int>(0);
-  int _focused = 0;
+  final ValueNotifier<int> _focused = ValueNotifier<int>(0);
   bool _disposed = false;
+
+  void setFocused(int nodeId) => _focused.value = nodeId;
 
   void publish(SceneReader next) {
     _scene = next;
@@ -45,7 +47,10 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
   ValueListenable<int> get closeRequestTarget => _closeTarget;
 
   @override
-  int get focusedNodeId => _focused;
+  ValueListenable<int> get focusedNode => _focused;
+
+  @override
+  int get focusedNodeId => _focused.value;
 
   @override
   String? get defaultFontFamily => null;
@@ -65,9 +70,9 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
   @override
   void reportFocus(int nodeId, {required bool focused}) {
     if (focused) {
-      _focused = nodeId;
-    } else if (_focused == nodeId) {
-      _focused = 0;
+      _focused.value = nodeId;
+    } else if (_focused.value == nodeId) {
+      _focused.value = 0;
     }
     dispatch(<RuntimeEvent>[RuntimeEvent.focus(nodeId, focused: focused)]);
   }
@@ -81,19 +86,10 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
   int? pressHit(Offset point) => 0;
 
   @override
-  void dispatchClose(List<int> nodeIds) {}
-
-  @override
   void focusOnPress(int hit) {}
 
   @override
-  int? hitTest(Offset point) => null;
-
-  @override
   int? scrollableAt(Offset point) => null;
-
-  @override
-  Offset? scrollBy(int nodeId, Offset delta) => null;
 
   @override
   bool isBlockedByModalBackdrop(Offset point) => false;
@@ -105,9 +101,26 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
   bool forwardCloseKeyPress(String key, {String code = ''}) => false;
 
   @override
+  bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) {
+    dispatch(<RuntimeEvent>[
+      RuntimeEvent.key(
+        down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
+        focusedNodeId != 0 ? focusedNodeId : rootNodeId,
+        key,
+        code,
+        modifiers: modifiers,
+        composing: composing,
+        keyCode: keyCode,
+      ),
+    ]);
+    return true;
+  }
+
+  @override
   void dispose() {
     _disposed = true;
     _closeTarget.dispose();
+    _focused.dispose();
     super.dispose();
   }
 
@@ -470,5 +483,52 @@ void main() {
     c.publish(_inputScene(frameId: 4, includeInput: false));
     await tester.pump();
     expect(find.byType(EditableText), findsNothing);
+  });
+
+  testWidgets('controller focusedNode syncs EditableText focus and selection editing emits exact text', (tester) async {
+    final c = _FakeCanvasController(_inputScene(value: 'hello world'), synchronous: false);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 400,
+          height: 200,
+          child: NvCanvasView(controller: c, overlays: const [NvTextInputFlutterOverlay()], autofocus: true),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editable.focusNode.hasFocus, isFalse);
+
+    // Programmatic / Tab focus transition to the TextInput node focuses EditableText without duplicate Focus events.
+    c.dispatched.clear();
+    c.setFocused(2);
+    await tester.pump();
+    expect(editable.focusNode.hasFocus, isTrue);
+    expect(c.dispatched.where((e) => e.interaction == NvInteractionEvent.focus), isEmpty);
+
+    // Selection & replacement through IME updates controller and emits TextInput change without canvas stealing keys.
+    editable.controller.selection = const TextSelection(baseOffset: 0, extentOffset: 5);
+    await tester.pump();
+    expect(editable.controller.selection, const TextSelection(baseOffset: 0, extentOffset: 5));
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(text: 'hi world', selection: TextSelection.collapsed(offset: 2)),
+    );
+    await tester.pump();
+    expect(editable.controller.text, 'hi world');
+    expect(c.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventChange).last.text,
+        'hi world');
+
+    // Moving controller focus back to a canvas node blurs EditableText and reclaims canvas primary focus.
+    c.dispatched.clear();
+    c.setFocused(99);
+    await tester.pump();
+    expect(editable.focusNode.hasFocus, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    expect(c.dispatched.any((e) => e.interaction == NvInteractionEvent.keyDown && e.nodeId == 99 && e.code == 'KeyK'),
+        isTrue, reason: 'canvas reclaimed primary keyboard focus after focus left TextInput overlay');
   });
 }

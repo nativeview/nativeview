@@ -19,6 +19,7 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   final Map<int, (Key64, Uint8List)> payloads = <int, (Key64, Uint8List)>{};
   final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
   final ValueNotifier<int> _closeTarget = ValueNotifier<int>(0);
+  final ValueNotifier<int> _focused = ValueNotifier<int>(0);
   bool _disposed = false;
 
   void publish(SceneReader next) {
@@ -35,7 +36,9 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   @override
   ValueListenable<int> get closeRequestTarget => _closeTarget;
   @override
-  int get focusedNodeId => 0;
+  ValueListenable<int> get focusedNode => _focused;
+  @override
+  int get focusedNodeId => _focused.value;
   @override
   String? get defaultFontFamily => null;
   @override
@@ -53,15 +56,9 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   @override
   int? pressHit(Offset point) => 0;
   @override
-  void dispatchClose(List<int> nodeIds) {}
-  @override
   void focusOnPress(int hit) {}
   @override
-  int? hitTest(Offset point) => null;
-  @override
   int? scrollableAt(Offset point) => null;
-  @override
-  Offset? scrollBy(int nodeId, Offset delta) => null;
   @override
   bool isBlockedByModalBackdrop(Offset point) => false;
   @override
@@ -69,9 +66,12 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   @override
   bool forwardCloseKeyPress(String key, {String code = ''}) => false;
   @override
+  bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) => false;
+  @override
   void dispose() {
     _disposed = true;
     _closeTarget.dispose();
+    _focused.dispose();
     super.dispose();
   }
 

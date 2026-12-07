@@ -280,22 +280,22 @@ class NvCanvasController extends ChangeNotifier {
   ValueListenable<int> get closeRequestTarget => _closeRequestTarget;
   final ValueNotifier<int> _closeRequestTarget = ValueNotifier<int>(0);
 
-  /// The focused node (raw `NodeId`), `0` when none. The canvas owns focus: a primary press moves
-  /// it ([focusOnPress]) and the runtime hears it as `Focus` / `Blur`. Every published frame
-  /// validates it against the runtime's `focusable` fact: a node removed, hidden, disabled or
-  /// closed drops it (keys then go to the root).
-  int get focusedNodeId => _focused;
-  int _focused = 0;
+  /// The focused node (raw `NodeId`), `0` when none. The canvas owns focus: a primary press or Tab
+  /// moves it and the runtime hears it as `Focus` / `Blur`. Interactive overlays observe
+  /// [focusedNode] to keep native focus synchronized.
+  ValueListenable<int> get focusedNode => _focusedNode;
+  final ValueNotifier<int> _focusedNode = ValueNotifier<int>(0);
+  int get focusedNodeId => _focusedNode.value;
   final OverlayFocusRestore _overlayFocus = OverlayFocusRestore();
   int _focusModal = 0;
   bool _settlingFocus = false;
 
   void _setFocusedNode(int next) {
-    final prev = _focused;
+    final prev = _focusedNode.value;
     if (next == prev || isDisposed) {
       return;
     }
-    _focused = next;
+    _focusedNode.value = next;
     final ts = _nowUs();
     dispatch([
       if (prev != 0) RuntimeEvent.focus(prev, focused: false, timestampUs: ts),
@@ -311,7 +311,7 @@ class NvCanvasController extends ChangeNotifier {
     try {
       final (:step, :modal) = withTree((t) {
         _overlayFocus.update(t.s.overlays, focusedBefore);
-        return (step: _overlayFocus.settle(t.s, _focused), modal: t.s.facts.topmostModal);
+        return (step: _overlayFocus.settle(t.s, _focusedNode.value), modal: t.s.facts.topmostModal);
       });
       final modalChanged = modal != _focusModal;
       _focusModal = modal;
@@ -323,7 +323,7 @@ class NvCanvasController extends ChangeNotifier {
         case OverlayFocusAction.blur:
           _setFocusedNode(0);
         case OverlayFocusAction.trap:
-          if (!modalChanged && _focused == 0) {
+          if (!modalChanged && _focusedNode.value == 0) {
             return;
           }
           final ({int target, int flags}) outcome;
@@ -338,7 +338,7 @@ class NvCanvasController extends ChangeNotifier {
           }
           if (outcome.target != 0) {
             _setFocusedNode(outcome.target);
-          } else if (_focused != 0 && !withTree((t) => t.s.overlays.inActiveLayer(_focused))) {
+          } else if (_focusedNode.value != 0 && !withTree((t) => t.s.overlays.inActiveLayer(_focusedNode.value))) {
             _setFocusedNode(0);
           }
       }
@@ -353,12 +353,20 @@ class NvCanvasController extends ChangeNotifier {
     if (isDisposed || nodeId == 0) {
       return;
     }
+    final prev = _focusedNode.value;
+    final ts = _nowUs();
     if (focused) {
-      _focused = nodeId;
-    } else if (_focused == nodeId) {
-      _focused = 0;
+      _focusedNode.value = nodeId;
+      dispatch([
+        if (prev != 0 && prev != nodeId) RuntimeEvent.focus(prev, focused: false, timestampUs: ts),
+        RuntimeEvent.focus(nodeId, focused: true, timestampUs: ts),
+      ]);
+      return;
     }
-    dispatch([RuntimeEvent.focus(nodeId, focused: focused, timestampUs: _nowUs())]);
+    if (prev == nodeId) {
+      _focusedNode.value = 0;
+    }
+    dispatch([RuntimeEvent.focus(nodeId, focused: false, timestampUs: ts)]);
   }
 
   /// Moves focus for a primary press on raw press hit [hit] ([pressHit]; `0`: nothing hit) by the
@@ -402,6 +410,33 @@ class NvCanvasController extends ChangeNotifier {
           modifiers: repeat ? nvEventFlagModRepeat : 0, timestampUs: _nowUs()),
     ]);
     return consumed;
+  }
+
+  /// Forwards a general hardware key DOWN or UP to [focusedNodeId] (else [rootNodeId]) via
+  /// `dispatchEventsEx`; returns `true` when the runtime consumed the event.
+  bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) {
+    if (isDisposed) return false;
+    final target = focusedNodeId;
+    final ev = RuntimeEvent.key(
+      down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
+      target != 0 ? target : rootNodeId,
+      key,
+      code,
+      modifiers: modifiers,
+      keyCode: keyCode,
+      composing: composing,
+      timestampUs: _nowUs(),
+    );
+    final int disposition;
+    try {
+      disposition = session.dispatchEventsEx([ev]).disposition;
+    } on Exception catch (e, st) {
+      _report(e, st);
+      return false;
+    }
+    onEvent?.call(ev);
+    scheduleTick();
+    return (disposition & nvInputDispositionMask) != nvInputDispositionPassThrough;
   }
 
   /// One whole press of [key] (DOWN then UP), for platform actions without key events (system
@@ -556,11 +591,11 @@ class NvCanvasController extends ChangeNotifier {
     } finally {
       // A throwing app-event listener must not hide the published frame from painting.
       if (outcome.changed && !isDisposed) {
-        final focusedBefore = _focused;
+        final focusedBefore = _focusedNode.value;
         _frames++;
         _closeRequestTarget.value = withTree((t) => t.s.facts.closeTarget);
-        if (_focused != 0 && !withTree((t) => t.s.isFocusable(_focused))) {
-          _focused = 0;
+        if (_focusedNode.value != 0 && !withTree((t) => t.s.isFocusable(_focusedNode.value))) {
+          _focusedNode.value = 0;
         }
         _settleOverlayFocus(focusedBefore);
         notifyListeners();
@@ -596,6 +631,7 @@ class NvCanvasController extends ChangeNotifier {
     _cancelDeferredTick();
     session.dispose();
     _closeRequestTarget.dispose();
+    _focusedNode.dispose();
     super.dispose();
   }
 }

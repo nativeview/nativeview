@@ -1,0 +1,94 @@
+import 'dart:typed_data';
+
+import 'package:nativeview_host/nativeview_host.dart';
+
+import 'check.dart';
+
+void runCoreResources(Check c) {
+  // BoxShadows round-trip & validation.
+  final shadowsBytes = encodeBoxShadows(const <NvBoxShadow>[
+    NvBoxShadow(offsetX: 2, offsetY: 4, blurRadius: 8, spreadRadius: 1, color: 0x80112233),
+    NvBoxShadow(offsetX: -1, offsetY: 0, blurRadius: 6, spreadRadius: -2, color: 0xFF445566, inset: true),
+  ]);
+  final shadows = NvBoxShadowsView.tryDecode(shadowsBytes);
+  c.that(shadows != null, 'box_shadows decodes valid payload');
+  if (shadows != null) {
+    c.eq(shadows.length, 2, 'box_shadows length');
+    c.eq(shadows.offsetX(0), 2.0, 'shadow 0 offsetX');
+    c.eq(shadows.offsetY(0), 4.0, 'shadow 0 offsetY');
+    c.eq(shadows.blurRadius(0), 8.0, 'shadow 0 blur');
+    c.eq(shadows.spreadRadius(0), 1.0, 'shadow 0 spread');
+    c.eq(shadows.color(0), 0x80112233, 'shadow 0 color');
+    c.that(!shadows.inset(0), 'shadow 0 outer');
+    c.eq(shadows.offsetX(1), -1.0, 'shadow 1 offsetX');
+    c.eq(shadows.spreadRadius(1), -2.0, 'shadow 1 spread');
+    c.eq(shadows.color(1), 0xFF445566, 'shadow 1 color');
+    c.that(shadows.inset(1), 'shadow 1 inset');
+  }
+  c.that(NvBoxShadowsView.tryDecode(Uint8List(0)) == null, 'box_shadows rejects empty');
+  c.that(NvBoxShadowsView.tryDecode(Uint8List(3)) == null, 'box_shadows rejects unaligned');
+  c.that(NvBoxShadowsView.tryDecode(Uint8List.fromList([...shadowsBytes, 0, 0, 0, 0])) == null,
+      'box_shadows rejects trailing words');
+  // Negative blur rejected.
+  final negBlur = encodeBoxShadows(const [NvBoxShadow(blurRadius: -1, color: 0xFF000000)]);
+  c.that(NvBoxShadowsView.tryDecode(negBlur) == null, 'box_shadows rejects negative blur');
+  // NaN offset rejected.
+  final nanOff = encodeBoxShadows(const [NvBoxShadow(offsetX: double.nan, color: 0xFF000000)]);
+  c.that(NvBoxShadowsView.tryDecode(nanOff) == null, 'box_shadows rejects NaN');
+  // Invalid inset flag (>1) rejected.
+  final badInset = Uint8List.fromList(shadowsBytes);
+  ByteData.sublistView(badInset).setUint32(24, 2, Endian.little);
+  c.that(NvBoxShadowsView.tryDecode(badInset) == null, 'box_shadows rejects inset > 1');
+
+  // CSS Backgrounds 3 §7.2 shape: sharp corners stay sharp under positive spread.
+  final sharp = nvBoxShadowShape(
+      offsetX: 0, offsetY: 0, spreadRadius: 6, inset: false, width: 100, height: 50, radius: 0);
+  c.eq(sharp.radius, 0.0, 'sharp corner stays sharp with spread');
+  c.eq(sharp.width, 112.0, 'spread expands width');
+  final rounded = nvBoxShadowShape(
+      offsetX: 3, offsetY: 4, spreadRadius: 5, inset: false, width: 100, height: 50, radius: 10);
+  c.eq(rounded.x, -2.0, 'outer shape x');
+  c.eq(rounded.y, -1.0, 'outer shape y');
+  c.eq(rounded.radius, 15.0, 'rounded corner grows linearly when r >= spread');
+
+  // BackgroundFill Solid / Linear / Radial round-trip & validation.
+  final solid = NvBackgroundFillView.tryDecode(encodeSolidBackgroundFill(0xFFAA5500));
+  c.that(solid != null && solid.kind == NvBackgroundFillKind.solid && solid.solidColor == 0xFFAA5500,
+      'background_fill solid round-trip');
+
+  final linear = NvBackgroundFillView.tryDecode(encodeLinearBackgroundFill(90, const [
+    (1.0, 0xFF0000FF),
+    (0.0, 0xFFFF0000),
+  ]));
+  c.that(linear != null && linear.kind == NvBackgroundFillKind.linear, 'background_fill linear decodes');
+  if (linear != null) {
+    final ep = linear.linearEndpoints(0, 0, 100, 200);
+    c.that((ep.x0 - 0.0).abs() < 1e-3 && (ep.x1 - 100.0).abs() < 1e-3, 'linear 90deg left->right');
+    c.that((ep.y0 - 100.0).abs() < 1e-3 && (ep.y1 - 100.0).abs() < 1e-3, 'linear 90deg mid y');
+    final norm = linear.stops.normalized();
+    c.eq(norm[0].$1, 0.0, 'unsorted stops normalize first');
+    c.eq(norm[1].$1, 1.0, 'unsorted stops normalize second');
+  }
+
+  final radial = NvBackgroundFillView.tryDecode(encodeRadialBackgroundFill(0.25, 0.5, 1.0, const [
+    (0.0, 0xFFFFFFFF),
+    (1.0, 0xFF000000),
+  ]));
+  c.that(radial != null && radial.kind == NvBackgroundFillKind.radial, 'background_fill radial decodes');
+  if (radial != null) {
+    final g = radial.radialGeometry(10, 20, 200, 100);
+    c.eq(g.cx, 60.0, 'radial cx');
+    c.eq(g.cy, 70.0, 'radial cy');
+    c.eq(g.rx, 100.0, 'radial rx');
+    c.eq(g.ry, 50.0, 'radial ry');
+  }
+
+  // Malformed background_fill payloads rejected.
+  final badTag = Uint8List(8);
+  ByteData.sublistView(badTag).setUint32(0, 99, Endian.little);
+  c.that(NvBackgroundFillView.tryDecode(badTag) == null, 'background_fill rejects unknown tag');
+  final negRadius = encodeRadialBackgroundFill(0.5, 0.5, -1.0, const [(0.0, 0xFF000000)]);
+  c.that(NvBackgroundFillView.tryDecode(negRadius) == null, 'background_fill rejects negative radial radius');
+  final nanStop = encodeLinearBackgroundFill(0, const [(double.nan, 0xFF000000)]);
+  c.that(NvBackgroundFillView.tryDecode(nanStop) == null, 'background_fill rejects NaN stop offset');
+}

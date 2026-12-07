@@ -9,6 +9,8 @@ import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'scene_effects.dart';
+
 /// Visit marks of one recursive tree walk: [enter] admits each live slot once, so a corrupt frame
 /// whose children slab forms a cycle (or lists one child twice) ends after at most
 /// `nodeCapacity` visits instead of hanging the UI isolate.
@@ -48,13 +50,15 @@ final class NvSceneTree {
       : visual = s.findTable(VisualTable.key),
         layout = s.findTable(LayoutTable.key),
         scroll = s.findTable(ScrollTable.key),
-        interaction = s.findTable(InteractionTable.key);
+        interaction = s.findTable(InteractionTable.key),
+        transform = s.findTable(TransformTable.key);
 
   final SceneReader s;
   final TableReader? visual;
   final TableReader? layout;
   final TableReader? scroll;
   final TableReader? interaction;
+  final TableReader? transform;
 
   /// Root slot index, or `-1` before the first published frame.
   int get root => s.indexOf(rootNodeId);
@@ -188,14 +192,19 @@ final class NvSceneTree {
       return null;
     }
     final rect = rectOf(index).shift(-shift);
-    final inside = rect.contains(point);
+    final tr = s.rowOf(transform, index);
+    final localPoint = tr >= 0 ? nvInverseTransformPoint(transform!, tr, rect, point) : point;
+    if (localPoint == null) {
+      return null;
+    }
+    final inside = rect.contains(localPoint);
     if (!inside && clipsChildren(index)) {
       return null;
     }
     final kids = paintOrder(index);
     final childShift = shift + scrollShift(index);
     for (var i = kids.length - 1; i >= 0; i--) {
-      final hit = _deepestAt(w, kids[i], point, childShift, accept);
+      final hit = _deepestAt(w, kids[i], localPoint, childShift, accept);
       if (hit != null) {
         return hit;
       }

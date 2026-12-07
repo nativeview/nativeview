@@ -172,11 +172,21 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     _controlled.appPublished(snap.value, snap.value, valueGen: snap.valueGen);
     _textController.addListener(_onEditingValueChanged);
     _focusNode = FocusNode(debugLabel: 'NvTextInput(${snap.nodeId})')..addListener(_onFocusChanged);
+    widget.controller.focusedNode.addListener(_onControllerFocusChanged);
+    if (widget.controller.focusedNodeId == snap.nodeId && snap.visible && !snap.disabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onControllerFocusChanged();
+      });
+    }
   }
 
   @override
   void didUpdateWidget(covariant _NvTextInputOverlayWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.focusedNode.removeListener(_onControllerFocusChanged);
+      widget.controller.focusedNode.addListener(_onControllerFocusChanged);
+    }
     final snap = widget.snapshot;
     final val = _textController.value;
     final composing = val.composing.isValid && !val.composing.isCollapsed;
@@ -187,8 +197,32 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     }
   }
 
+  void _onControllerFocusChanged() {
+    if (!mounted) return;
+    final snap = widget.snapshot;
+    final wantFocus = widget.controller.focusedNodeId == snap.nodeId && snap.visible && !snap.disabled;
+    if (wantFocus && !_focusNode.hasFocus) {
+      _focusNode.requestFocus();
+    } else if (!wantFocus && _focusNode.hasFocus) {
+      final val = _textController.value;
+      if (val.composing.isValid && !val.composing.isCollapsed) {
+        _reconcileEditingValue(val, forceEndComposition: true);
+      }
+      if (widget.controller.focusedNodeId == 0) {
+        _focusNode.unfocus();
+      } else {
+        Future<void>.microtask(() {
+          if (mounted && _focusNode.hasPrimaryFocus && widget.controller.focusedNodeId != widget.snapshot.nodeId) {
+            _focusNode.unfocus();
+          }
+        });
+      }
+    }
+  }
+
   @override
   void dispose() {
+    widget.controller.focusedNode.removeListener(_onControllerFocusChanged);
     if (_wasFocused && !widget.controller.isDisposed) {
       _wasFocused = false;
       widget.controller.reportFocus(widget.snapshot.nodeId, focused: false);
@@ -328,7 +362,10 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
         _reconcileEditingValue(val, forceEndComposition: true);
       }
     }
-    widget.controller.reportFocus(widget.snapshot.nodeId, focused: focused);
+    final nodeId = widget.snapshot.nodeId;
+    if (focused && widget.controller.focusedNodeId == nodeId) return;
+    if (!focused && widget.controller.focusedNodeId != nodeId) return;
+    widget.controller.reportFocus(nodeId, focused: focused);
   }
 
   @override

@@ -6,6 +6,7 @@ library;
 
 export 'src/bin_codec.dart';
 export 'src/close_key_press.dart';
+export 'src/core_resources.dart';
 export 'src/direct_hybrid.dart';
 export 'src/event_batch.dart';
 export 'src/generated/nv_abi_const.generated.dart';

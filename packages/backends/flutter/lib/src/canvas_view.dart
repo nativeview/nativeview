@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'canvas_keys.dart';
 import 'canvas_semantics.dart';
 import 'canvas_controller.dart';
 import 'scene_painter.dart';
@@ -59,6 +60,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _syncOverlayListener(null);
+    widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
     _captureOverlays();
   }
 
@@ -92,8 +94,19 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   @override
   void didUpdateWidget(covariant NvCanvasView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.focusedNode.removeListener(_onFocusedNodeChanged);
+      widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
+    }
     _syncOverlayListener(oldWidget.controller);
     _captureOverlays();
+  }
+
+  void _onFocusedNodeChanged() {
+    if (!mounted || !_hasOverlays || !_focus.hasFocus || _focus.hasPrimaryFocus) return;
+    final target = widget.controller.focusedNodeId;
+    final inOverlay = target != 0 && _captured.entries.any((e) => e.snapshot.nodeId == target);
+    if (!inOverlay) _focus.requestFocus();
   }
 
   void _syncOverlayListener(NvCanvasController? previous) {
@@ -130,6 +143,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.controller.focusedNode.removeListener(_onFocusedNodeChanged);
     if (_listening) {
       widget.controller.removeListener(_onOverlayFrame);
       _listening = false;
@@ -151,11 +165,20 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
       );
       return handled ? KeyEventResult.handled : KeyEventResult.ignored;
     }
-    if (event.logicalKey != LogicalKeyboardKey.escape) {
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      final consumed = c.forwardCloseKey(closeKeyEscape,
+          code: 'Escape', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
+      return consumed ? KeyEventResult.handled : KeyEventResult.ignored;
+    }
+    if (!_focus.hasPrimaryFocus) {
       return KeyEventResult.ignored;
     }
-    final consumed = c.forwardCloseKey(closeKeyEscape,
-        code: 'Escape', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
+    final mapped = nvKeyFromFlutterEvent(event);
+    if (mapped == null) {
+      return KeyEventResult.ignored;
+    }
+    final consumed = c.forwardKey(mapped.key, mapped.code,
+        down: event is! KeyUpEvent, modifiers: mapped.modifiers);
     return consumed ? KeyEventResult.handled : KeyEventResult.ignored;
   }
 

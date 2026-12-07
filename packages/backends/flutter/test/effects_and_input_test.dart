@@ -1,0 +1,365 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/src/canvas_keys.dart';
+
+import 'src/support.dart';
+
+const _white = (255, 255, 255, 255);
+const _red = (255, 0, 0, 255);
+const _green = (0, 255, 0, 255);
+const _blue = (0, 0, 255, 255);
+
+void _fill(SceneBuilder b, int node, int color) => b.bits(visualShape, node, VisualTable.background, color);
+
+Future<Uint8List> _paint(SceneBuilder b, {Map<int, (Key64, Uint8List)> payloads = const <int, (Key64, Uint8List)>{}}) {
+  final painter = NvScenePainter();
+  final res = InMemorySceneResources(payloads);
+  return rasterize(100, 100, (canvas) => painter.paint(canvas, b.tree(), Offset.zero, resources: res));
+}
+
+final class _KeyFakeController extends ChangeNotifier implements NvCanvasController {
+  _KeyFakeController(this._scene);
+
+  final SceneReader _scene;
+  final ValueNotifier<int> _close = ValueNotifier<int>(0);
+  final ValueNotifier<int> _focused = ValueNotifier<int>(0);
+  final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
+  int traverseCount = 0;
+  bool consumeKeys = true;
+  bool _disposed = false;
+
+  void setFocused(int id) => _focused.value = id;
+
+  @override
+  bool get isDisposed => _disposed;
+  @override
+  bool get isPairConnected => false;
+  @override
+  bool get dispatchIsSynchronous => true;
+  @override
+  ValueListenable<int> get closeRequestTarget => _close;
+  @override
+  ValueListenable<int> get focusedNode => _focused;
+  @override
+  int get focusedNodeId => _focused.value;
+  @override
+  String? get defaultFontFamily => null;
+  @override
+  NvSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
+  @override
+  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
+  @override
+  void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
+  @override
+  void reportFocus(int nodeId, {required bool focused}) {
+    _focused.value = focused ? nodeId : (_focused.value == nodeId ? 0 : _focused.value);
+  }
+  @override
+  void setViewport(Size size, double devicePixelRatio) {}
+  @override
+  void setGestureSettings({required double touchSlop}) {}
+  @override
+  int? pressHit(Offset point) => 0;
+  @override
+  void focusOnPress(int hit) {}
+  @override
+  int? scrollableAt(Offset point) => null;
+  @override
+  bool isBlockedByModalBackdrop(Offset point) => false;
+  @override
+  bool traverseFocus({required bool reverse, int flags = nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView}) {
+    traverseCount++;
+    return true;
+  }
+  @override
+  bool forwardCloseKey(String key, {String code = '', required bool down, bool repeat = false}) {
+    dispatched.add(RuntimeEvent.key(
+      down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
+      focusedNodeId != 0 ? focusedNodeId : rootNodeId,
+      key,
+      code,
+      modifiers: repeat ? nvEventFlagModRepeat : 0,
+    ));
+    return true;
+  }
+  @override
+  bool forwardCloseKeyPress(String key, {String code = ''}) => true;
+  @override
+  bool forwardKey(String key, String code,
+      {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) {
+    dispatched.add(RuntimeEvent.key(
+      down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
+      focusedNodeId != 0 ? focusedNodeId : rootNodeId,
+      key,
+      code,
+      modifiers: modifiers,
+      composing: composing,
+      keyCode: keyCode,
+    ));
+    return consumeKeys;
+  }
+  @override
+  void dispose() {
+    _disposed = true;
+    _close.dispose();
+    _focused.dispose();
+    super.dispose();
+  }
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  group('Box shadows (nv.res.box_shadows)', () {
+    test('outer box shadow paints offset/spread/blur outside transparent box without interior bleed', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final box = b.node(const Rect.fromLTWH(20, 20, 40, 40), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      // Transparent box: outer shadow MUST be clipped outside the box body (CSS Backgrounds 3 §7.1).
+      b.bits(visualShape, box, VisualTable.boxShadows, 1);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        1: (
+          VisualTable.boxShadowsResourceKind,
+          encodeBoxShadows(<NvBoxShadow>[
+            NvBoxShadow(offsetX: 10, offsetY: 10, blurRadius: 0, spreadRadius: 2, color: packRgba(0, 0, 255)),
+          ]),
+        ),
+      };
+      final px = await _paint(b, payloads: payloads);
+      expect(pixelAt(px, 100, 40, 40), _white, reason: 'transparent box interior stays unshadowed');
+      expect(pixelAt(px, 100, 65, 45), _blue, reason: 'outer shadow paints to the right at offset + spread');
+      expect(pixelAt(px, 100, 45, 65), _blue, reason: 'outer shadow paints below at offset + spread');
+      expect(pixelAt(px, 100, 5, 5), _white, reason: 'outside shadow reach stays background');
+    });
+
+    test('outer shadows stack back-to-front (first shadow on top) and blur softens edges', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final box = b.node(const Rect.fromLTWH(25, 25, 30, 30), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, box, packRgba(255, 255, 255));
+      b.bits(visualShape, box, VisualTable.boxShadows, 2);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        2: (
+          VisualTable.boxShadowsResourceKind,
+          encodeBoxShadows(<NvBoxShadow>[
+            NvBoxShadow(offsetX: 8, offsetY: 0, blurRadius: 0, spreadRadius: 0, color: packRgba(255, 0, 0)),
+            NvBoxShadow(offsetX: 16, offsetY: 0, blurRadius: 8, spreadRadius: 0, color: packRgba(0, 0, 255)),
+          ]),
+        ),
+      };
+      final px = await _paint(b, payloads: payloads);
+      expect(pixelAt(px, 100, 60, 40), _red, reason: 'shadow[0] paints on top of shadow[1]');
+      final (r, g, bl, _) = pixelAt(px, 100, 71, 40);
+      expect(bl > r && r < 250 && g < 250, isTrue, reason: 'blurred shadow[1] tints edge pixels blue ($r,$g,$bl)');
+    });
+
+    test('inset box shadow paints inside padding box only and collapses to solid fill when spread fills box', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final ringBox = b.node(const Rect.fromLTWH(10, 10, 40, 40), parent: root);
+      final solidBox = b.node(const Rect.fromLTWH(60, 10, 30, 30), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, ringBox, packRgba(255, 255, 255));
+      _fill(b, solidBox, packRgba(255, 255, 255));
+      b
+        ..f32(visualShape, ringBox, VisualTable.borderWidth, 2)
+        ..bits(visualShape, ringBox, VisualTable.borderColor, packRgba(0, 0, 0))
+        ..bits(visualShape, ringBox, VisualTable.boxShadows, 10)
+        ..bits(visualShape, solidBox, VisualTable.boxShadows, 11);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        10: (
+          VisualTable.boxShadowsResourceKind,
+          encodeBoxShadows(<NvBoxShadow>[
+            NvBoxShadow(offsetX: 6, offsetY: 6, blurRadius: 0, spreadRadius: 0, color: packRgba(0, 255, 0), inset: true),
+          ]),
+        ),
+        11: (
+          VisualTable.boxShadowsResourceKind,
+          encodeBoxShadows(<NvBoxShadow>[
+            NvBoxShadow(offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 20, color: packRgba(255, 0, 0), inset: true),
+          ]),
+        ),
+      };
+      final px = await _paint(b, payloads: payloads);
+      expect(pixelAt(px, 100, 5, 25), _white, reason: 'inset shadow never leaks outside box');
+      expect(pixelAt(px, 100, 14, 25), _green, reason: 'inset shadow paints inside left padding edge');
+      expect(pixelAt(px, 100, 30, 30), _white, reason: 'inset cutout hole preserves background');
+      expect(pixelAt(px, 100, 75, 25), _red, reason: 'collapsed inset hole fills entire padding box');
+    });
+  });
+
+  group('Background fill gradients (nv.res.background_fill)', () {
+    test('linear gradient paints CSS angle endpoints and interpolates stops', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      _fill(b, root, packRgba(255, 255, 255));
+      b.bits(visualShape, root, VisualTable.backgroundFill, 20);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        20: (
+          VisualTable.backgroundFillResourceKind,
+          encodeLinearBackgroundFill(90, <(double, int)>[
+            (1.0, packRgba(0, 0, 255)),
+            (0.0, packRgba(255, 0, 0)),
+          ]),
+        ),
+      };
+      final px = await _paint(b, payloads: payloads);
+      final left = pixelAt(px, 100, 1, 50);
+      final mid = pixelAt(px, 100, 50, 50);
+      final right = pixelAt(px, 100, 98, 50);
+      expect(left.$1 > 240 && left.$3 < 15, isTrue, reason: 'left start is red ($left)');
+      expect(mid.$1 > 100 && mid.$1 < 160 && mid.$3 > 100 && mid.$3 < 160, isTrue, reason: 'midpoint blends ($mid)');
+      expect(right.$3 > 240 && right.$1 < 15, isTrue, reason: 'right end is blue ($right)');
+    });
+
+    test('elliptical radial gradient respects center and rx != ry and falls back cleanly on invalid payload', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final ellipse = b.node(const Rect.fromLTWH(0, 0, 100, 50), parent: root);
+      final fallback = b.node(const Rect.fromLTWH(0, 60, 40, 40), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, fallback, packRgba(0, 255, 0));
+      b
+        ..bits(visualShape, ellipse, VisualTable.backgroundFill, 21)
+        ..bits(visualShape, fallback, VisualTable.backgroundFill, 22);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        21: (
+          VisualTable.backgroundFillResourceKind,
+          encodeRadialBackgroundFill(0.5, 0.5, 1.0, <(double, int)>[
+            (0.0, packRgba(255, 0, 0)),
+            (1.0, packRgba(0, 0, 255)),
+          ]),
+        ),
+        22: (VisualTable.backgroundFillResourceKind, Uint8List.fromList(const <int>[99, 0, 0, 0, 0, 0, 0, 0])),
+      };
+      final px = await _paint(b, payloads: payloads);
+      final center = pixelAt(px, 100, 50, 25);
+      final topEdge = pixelAt(px, 100, 50, 1);
+      final halfwayX = pixelAt(px, 100, 75, 25);
+      expect(center.$1 > 240 && center.$3 < 15, isTrue, reason: 'radial center is red ($center)');
+      expect(topEdge.$3 > 230 && topEdge.$1 < 30, isTrue, reason: 'minor axis reaches outer blue at y=1 ($topEdge)');
+      expect(halfwayX.$1 > 100 && halfwayX.$3 > 100, isTrue,
+          reason: 'major axis (rx=50) is midway at x=75 ($halfwayX)');
+      expect(pixelAt(px, 100, 20, 80), _green, reason: 'corrupt fill payload falls back to Visual.background');
+    });
+  });
+
+  group('Transform-aware hit testing & S*R paint parity', () {
+    test('deepestAt honors translate, scale, rotate (S*R), custom origin, nested transforms, and singular scale',
+        () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final moved = b.node(const Rect.fromLTWH(0, 0, 20, 20), parent: root);
+      final scaledRotated = b.node(const Rect.fromLTWH(30, 30, 20, 10), parent: root);
+      final parentGroup = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: root);
+      final nestedChild = b.node(const Rect.fromLTWH(10, 10, 10, 10), parent: parentGroup);
+      final singular = b.node(const Rect.fromLTWH(70, 70, 20, 20), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, scaledRotated, packRgba(255, 0, 0));
+      b
+        ..f32(transformShape, moved, TransformTable.translateX, 60)
+        ..f32(transformShape, moved, TransformTable.translateY, 10)
+        // Non-uniform scale + 90deg rotate around top-left origin (0, 0):
+        // M = T(30,30) * S(2, 1) * R(90deg) * T(-30,-30)
+        // Maps local (dx, dy) -> (30 - 2*dy, 30 + dx), so box [0..20]x[0..10] paints on [10..30]x[30..50]!
+        ..f32(transformShape, scaledRotated, TransformTable.scaleX, 2)
+        ..f32(transformShape, scaledRotated, TransformTable.scaleY, 1)
+        ..f32(transformShape, scaledRotated, TransformTable.rotateDeg, 90)
+        ..f32(transformShape, scaledRotated, TransformTable.originX, 0)
+        ..f32(transformShape, scaledRotated, TransformTable.originY, 0)
+        ..f32(transformShape, parentGroup, TransformTable.translateX, 40)
+        ..f32(transformShape, parentGroup, TransformTable.translateY, 50)
+        ..f32(transformShape, nestedChild, TransformTable.scaleX, 2)
+        ..f32(transformShape, nestedChild, TransformTable.scaleY, 2)
+        ..f32(transformShape, singular, TransformTable.scaleX, 0);
+
+      final tree = b.tree();
+      // Translated hit test.
+      expect(tree.deepestAt(const Offset(70, 20), (i) => i == moved), moved);
+      expect(tree.deepestAt(const Offset(10, 10), (i) => i == moved), isNull);
+
+      // S*R parity: both painted pixels AND deepestAt agree on [10..30] x [30..50].
+      final px = await _paint(b);
+      expect(pixelAt(px, 100, 15, 45), _red, reason: 'S*R paints at (15, 45)');
+      expect(pixelAt(px, 100, 25, 65), _white, reason: 'old R*S bug would have painted down to y=70');
+      expect(tree.deepestAt(const Offset(15, 45), (i) => i == scaledRotated), scaledRotated,
+          reason: 'hit test matches S*R painted bounds');
+      expect(tree.deepestAt(const Offset(25, 65), (i) => i == scaledRotated), isNull);
+
+      // Nested parent translate(40,50) + child scale(2) around center (15,15) -> [45..65] x [55..75].
+      expect(tree.deepestAt(const Offset(47, 57), (i) => i == nestedChild), nestedChild);
+      expect(tree.deepestAt(const Offset(15, 15), (i) => i == nestedChild), isNull);
+
+      // Singular transform never hits.
+      expect(tree.deepestAt(const Offset(80, 80), (i) => i == singular), isNull);
+    });
+  });
+
+  group('Keyboard event forwarding', () {
+    testWidgets('NvCanvasView forwards KeyDown/KeyRepeat/KeyUp with W3C key, code, and modifiers', (tester) async {
+      final b = SceneBuilder();
+      b.node(const Rect.fromLTWH(0, 0, 200, 200));
+      final controller = _KeyFakeController(b.build());
+      addTearDown(controller.dispose);
+      controller.setFocused(42);
+
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(width: 200, height: 200, child: NvCanvasView(controller: controller, autofocus: true)),
+      ));
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+
+      final aDown = controller.dispatched.firstWhere(
+        (e) => e.interaction == NvInteractionEvent.keyDown && e.code == 'KeyA' && (e.modifiers & nvEventFlagModRepeat) == 0,
+      );
+      expect(aDown.nodeId, 42);
+      expect(aDown.key.toLowerCase(), 'a');
+      expect(aDown.modifiers & nvEventFlagModShift, isNot(0));
+
+      final aRepeat = controller.dispatched.firstWhere(
+        (e) => e.interaction == NvInteractionEvent.keyDown && e.code == 'KeyA' && (e.modifiers & nvEventFlagModRepeat) != 0,
+      );
+      expect(aRepeat.nodeId, 42);
+
+      final aUp = controller.dispatched.firstWhere((e) => e.interaction == NvInteractionEvent.keyUp && e.code == 'KeyA');
+      expect(aUp.nodeId, 42);
+      expect(aUp.key, 'A', reason: 'KeyUp without character uses shifted keyLabel');
+
+      final arrow = controller.dispatched.firstWhere((e) => e.key == 'ArrowDown');
+      expect(arrow.code, 'ArrowDown');
+
+      expect(controller.traverseCount, 1, reason: 'Tab still routes through focus traversal');
+      expect(controller.dispatched.any((e) => e.key == 'Escape'), isTrue, reason: 'Escape routes through close key');
+    });
+
+    test('nvKeyFromFlutterEvent maps special keys cleanly', () {
+      final ev = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.enter,
+        logicalKey: LogicalKeyboardKey.enter,
+        timeStamp: Duration.zero,
+      );
+      final mapped = nvKeyFromFlutterEvent(ev);
+      expect(mapped?.key, 'Enter');
+      expect(mapped?.code, 'Enter');
+    });
+  });
+}

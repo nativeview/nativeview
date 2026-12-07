@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'scene_effects.dart';
 import 'scene_style.dart';
 import 'scene_text_keys.dart';
 import 'scene_tree.dart';
@@ -92,6 +93,7 @@ final class NvScenePainter {
   final Paint _fill = Paint();
   /// Reused for every layout-neutral CSS outline stroke (zero per-node `Paint` allocation).
   final Paint _outline = Paint()..style = PaintingStyle.stroke;
+  final NvSceneEffectsPainter _effects = NvSceneEffectsPainter();
 
   final bool _ownsTablePainters;
   List<NvTablePainter> _tablePainters;
@@ -260,9 +262,15 @@ final class NvScenePainter {
 
     void paintContent() {
       if (!hidden && rect.width > 0 && rect.height > 0) {
+        final shadows = vr >= 0 ? _boxShadows(v!, vr) : null;
+        if (shadows != null) {
+          _effects.paintOuterShadows(_canvas, rect, rrect, radius, shadows);
+        }
         if (vr >= 0) {
-          final bg = v!.color(vr, VisualTable.background).packed;
-          if ((bg >>> 24) != 0) _canvas.drawRRect(rrect, _fill..color = nvColor(bg));
+          _paintBackground(v!, vr, rect, rrect);
+        }
+        if (shadows != null) {
+          _effects.paintInsetShadows(_canvas, rect, radius, v!.f32(vr, VisualTable.borderWidth), shadows);
         }
         _leaf(index, rect, rrect, radius, style);
         if (vr >= 0) {
@@ -313,21 +321,30 @@ final class NvScenePainter {
     for (; saves > 0; saves--) { _canvas.restore(); }
   }
 
-  Float64List _matrix(TableReader tf, int row, Rect rect) {
-    final ox = rect.left + rect.width * tf.f32(row, TransformTable.originX);
-    final oy = rect.top + rect.height * tf.f32(row, TransformTable.originY);
-    final rad = tf.f32(row, TransformTable.rotateDeg) * math.pi / 180;
-    final sx = tf.f32(row, TransformTable.scaleX), sy = tf.f32(row, TransformTable.scaleY);
-    final c = math.cos(rad), n = math.sin(rad);
-    // translate(t + origin) · rotate · scale · translate(-origin), column-major 4×4.
-    final tx = tf.f32(row, TransformTable.translateX) + ox, ty = tf.f32(row, TransformTable.translateY) + oy;
-    final a = c * sx, b = n * sx, cc = -n * sy, d = c * sy;
-    return Float64List.fromList(<double>[
-      a, b, 0, 0, //
-      cc, d, 0, 0, //
-      0, 0, 1, 0, //
-      tx - a * ox - cc * oy, ty - b * ox - d * oy, 0, 1,
-    ]);
+  Float64List _matrix(TableReader tf, int row, Rect rect) =>
+      nvMatrix4FromAffine(nvSurfaceTransformMatrix(tf, row, rect));
+
+  NvBoxShadowsView? _boxShadows(TableReader v, int row) {
+    final res = _resources;
+    if (res == null) return null;
+    final id = v.resource(row, VisualTable.boxShadows);
+    if (id == 0) return null;
+    final bytes = res.payload(id, expectedKind: VisualTable.boxShadowsResourceKind);
+    return bytes == null ? null : NvBoxShadowsView.tryDecode(bytes);
+  }
+
+  void _paintBackground(TableReader v, int row, Rect rect, RRect rrect) {
+    final fillId = v.resource(row, VisualTable.backgroundFill);
+    if (fillId != 0 && _resources != null) {
+      final bytes = _resources!.payload(fillId, expectedKind: VisualTable.backgroundFillResourceKind);
+      final fill = bytes == null ? null : NvBackgroundFillView.tryDecode(bytes);
+      if (fill != null) {
+        _effects.paintBackgroundFill(_canvas, rect, rrect, fill, _fill);
+        return;
+      }
+    }
+    final bg = v.color(row, VisualTable.background).packed;
+    if ((bg >>> 24) != 0) _canvas.drawRRect(rrect, _fill..color = nvColor(bg));
   }
 
   void _boxBorder(TableReader v, int row, Rect rect, double radius) {
