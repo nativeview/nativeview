@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 
-pub use markdown::transform_rustdoc_to_markdown;
+pub use markdown::transform_rustdoc_to_markdown_with_publish;
 
 /// Marker line placed at the top of every synced crate `README.md`.
 pub const GENERATED_HEADER: &str =

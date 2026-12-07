@@ -9,15 +9,6 @@ const DOCS_ASSET_PREFIX: &str = "https://nativeview.org/assets/docs/";
 /// - Expands themed `https://nativeview.org/assets/docs/<name>.svg` images into dark + light `<picture>` sets.
 /// - Rewrites Rust intra-doc links to `https://docs.rs/<crate>/latest/<lib_name>/?search=<item>`
 ///   (or sibling crate / `doc.rust-lang.org` URLs for cross-crate and stdlib paths).
-pub fn transform_rustdoc_to_markdown(
-    input: &str,
-    crate_name: &str,
-    lib_name: &str,
-    siblings: &HashMap<&str, (&str, &str)>,
-) -> String {
-    transform_rustdoc_to_markdown_with_publish(input, crate_name, lib_name, true, siblings)
-}
-
 /// Converts rustdoc markdown into GitHub / crates.io markdown, emitting `docs.rs` links for
 /// local items only when `self_publishable` is `true` (unpublished workspace modules keep
 /// clean inline code without broken `docs.rs` URLs).
@@ -391,6 +382,15 @@ fn find_matching_bracket(s: &str, open: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn transform_rustdoc_to_markdown(
+        input: &str,
+        crate_name: &str,
+        lib_name: &str,
+        siblings: &HashMap<&str, (&str, &str)>,
+    ) -> String {
+        transform_rustdoc_to_markdown_with_publish(input, crate_name, lib_name, true, siblings)
+    }
 
     #[test]
     fn strips_hidden_doctest_lines_and_normalizes_rust_fence() {
