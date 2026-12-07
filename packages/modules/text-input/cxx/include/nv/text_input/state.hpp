@@ -24,6 +24,36 @@ namespace nv::text_input {
 /// Resource kind `Key64` for `nv.res.text_input_spans` (single-sourced from generated table header).
 inline constexpr host::Key64 kTextInputSpansKind{NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND};
 
+/// Encodes canonical `spans` into wire bytes for `nv.res.text_input_spans` with exact `xxh64_words`
+/// header hash matching Rust `TextInputSpans::write_words`.
+[[nodiscard]] inline std::vector<uint8_t> encode_text_input_spans(std::span<const TextInputSpan> spans) {
+  std::vector<uint32_t> words;
+  words.reserve(kSpansHeaderWords + spans.size() * kSpanEntryWords);
+  words.push_back(static_cast<uint32_t>(spans.size()));
+  words.push_back(0u);
+  words.push_back(0u);
+  host::Xxh64Hasher hasher(kTextInputSpansKind.value);
+  for (const TextInputSpan& s : spans) {
+    const uint32_t style_word = static_cast<uint32_t>(s.font_weight) | (static_cast<uint32_t>(s.flags) << 16u);
+    words.push_back(s.start_byte);
+    words.push_back(s.end_byte);
+    words.push_back(s.color_rgba);
+    words.push_back(s.background_rgba);
+    words.push_back(style_word);
+    hasher.update_u32(s.start_byte);
+    hasher.update_u32(s.end_byte);
+    hasher.update_u32(s.color_rgba);
+    hasher.update_u32(s.background_rgba);
+    hasher.update_u32(style_word);
+  }
+  const uint64_t hash = hasher.digest();
+  words[1u] = static_cast<uint32_t>(hash & 0xFFFFFFFFu);
+  words[2u] = static_cast<uint32_t>(hash >> 32u);
+  std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
+  std::memcpy(bytes.data(), words.data(), bytes.size());
+  return bytes;
+}
+
 /// Owned snapshot of one node's `nv.text_input` row.
 struct TextInputSnapshot {
   uint32_t events = 0u;  // `NV_TEXT_INPUT_EVENT_SET_*` bits

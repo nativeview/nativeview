@@ -480,6 +480,7 @@ void nv_test_gtk_button();
 void nv_test_gtk_toggle_progress();
 void nv_test_gtk_checkbox_slider();
 void nv_test_gtk_input_parity();
+void nv_test_gtk_text_input_spans();
 void nv_test_gtk_top_layer();
 void nv_test_gtk_window_manager();
 void nv_test_gtk_reconcile();
@@ -502,6 +503,11 @@ int main(int argc, char** argv) {
     std::cout << "nv_gtk_shell_test (--only direct_modules): ok\n";
     return 0;
   }
+  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "text_input_spans") {
+    nv_test_gtk_text_input_spans();
+    std::cout << "nv_gtk_shell_test (--only text_input_spans): ok\n";
+    return 0;
+  }
   test_counter_widgets_measurement_and_events();
   test_runtime_measures_labels_with_their_typography();
   test_modules_hot_reload_and_state();
@@ -515,6 +521,7 @@ int main(int argc, char** argv) {
   nv_test_gtk_toggle_progress();
   nv_test_gtk_checkbox_slider();
   nv_test_gtk_input_parity();
+  nv_test_gtk_text_input_spans();
   nv_test_gtk_top_layer();
   nv_test_gtk_window_manager();
   nv_test_gtk_reconcile();

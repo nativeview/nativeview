@@ -41,6 +41,7 @@ add_executable(nv_gtk_shell_test
   tests/toggle_progress.cpp
   tests/checkbox_slider.cpp
   tests/input_parity.cpp
+  tests/text_input_spans.cpp
   tests/top_layer.cpp
   tests/reconcile.cpp
   tests/window_manager.cpp
