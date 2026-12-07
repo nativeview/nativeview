@@ -15,6 +15,8 @@ use nativeview_backend_skia_desktop::{
 };
 use nativeview_button::{Button as ButtonTable, ButtonMeasureHook};
 use nativeview_button_skia::ButtonSkiaSystem;
+use nativeview_checkbox::{Checkbox as CheckboxTable, CheckboxMeasureHook};
+use nativeview_checkbox_skia::CheckboxSkiaSystem;
 use nativeview_canvas::DirectCanvasRegistry;
 use nativeview_canvas_skia::CanvasSkiaSystem;
 #[cfg(feature = "gpu-canvas-skia")]
@@ -25,6 +27,8 @@ use nativeview_interop::{AppPresence, SurfacePresentation};
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_progress::{Progress as ProgressTable, ProgressMeasureHook};
 use nativeview_progress_skia::ProgressSkiaSystem;
+use nativeview_slider::{Slider as SliderTable, SliderMeasureHook};
+use nativeview_slider_skia::SliderSkiaSystem;
 use nativeview_store::NvTable;
 use nativeview_text_input_skia::TextInputSkiaSystem;
 use nativeview_toggle::{Toggle as ToggleTable, ToggleMeasureHook};
@@ -39,12 +43,16 @@ pub fn register_standard_skia_systems<L: StoreLayoutEngine>(backend: &mut SkiaBa
     backend
         .register_table_system(TextInputSkiaSystem::new())
         .register_table_system(ButtonSkiaSystem)
+        .register_table_system(CheckboxSkiaSystem)
+        .register_table_system(SliderSkiaSystem)
         .register_table_system(ToggleSkiaSystem)
         .register_table_system(ImageSkiaSystem::new())
         .register_table_system(CanvasSkiaSystem::new())
         .register_table_system(ProgressSkiaSystem::new());
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
+    backend.register_measure_hook(CheckboxTable::slot(), Arc::new(CheckboxMeasureHook));
+    backend.register_measure_hook(SliderTable::slot(), Arc::new(SliderMeasureHook));
     backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));
     backend.register_measure_hook(ProgressTable::slot(), Arc::new(ProgressMeasureHook));
 }
@@ -173,12 +181,16 @@ impl DesktopHostBridge for StandardSkiaDesktopBridge {
         backend
             .register_table_system(TextInputSkiaSystem::new())
             .register_table_system(ButtonSkiaSystem)
+            .register_table_system(CheckboxSkiaSystem)
+            .register_table_system(SliderSkiaSystem)
             .register_table_system(ToggleSkiaSystem)
             .register_table_system(ImageSkiaSystem::new())
             .register_table_system(canvas_sys)
             .register_table_system(ProgressSkiaSystem::new());
         backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
         backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
+        backend.register_measure_hook(CheckboxTable::slot(), Arc::new(CheckboxMeasureHook));
+        backend.register_measure_hook(SliderTable::slot(), Arc::new(SliderMeasureHook));
         backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));
         backend.register_measure_hook(ProgressTable::slot(), Arc::new(ProgressMeasureHook));
 

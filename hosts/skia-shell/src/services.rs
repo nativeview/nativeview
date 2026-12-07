@@ -19,12 +19,8 @@ use nativeview_backend_skia_desktop::{
 };
 #[cfg(target_os = "macos")]
 use nativeview_backend_skia_desktop::DesktopSurfaceRole;
-use nativeview_button::{Button as ButtonTable, ButtonMeasureHook};
-use nativeview_button_skia::ButtonSkiaSystem;
 use nativeview_camera::{register_camera_wire_bridge, CameraPreviewTable, NativeCamera};
 use nativeview_camera_skia::{register_camera_skia, CameraFrameHub};
-use nativeview_canvas_skia::CanvasSkiaSystem;
-use nativeview_charts_skia::ChartSkiaSystem;
 use nativeview_clipboard::{
     ClipboardService, FallbackClipboard, NativeClipboard, NativeDisplayHandle,
 };
@@ -32,24 +28,17 @@ use nativeview_desktop_menu::{DesktopMenuBackend, DesktopMenuService, NativeDesk
 use nativeview_filesystem::{
     register_standard_path_assets, FilesystemService, NativeFilesystem,
 };
-use nativeview_gauge_skia::GaugeSkiaSystem;
 use nativeview_haptics::{HapticsService, NativeHaptics};
 use nativeview_image_skia::{Image, ImageDragContributor, ImageMeasureHook, ImageSkiaSystem};
 use nativeview_host_services::ServiceSlots;
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
 use nativeview_layout::{DynLayoutEngine, TextDragContributor};
 use nativeview_linking::{Link, LinkDragContributor, LinkingService, NativeLinking};
-use nativeview_motion_skia::MotionDriver;
-use nativeview_progress::{Progress as ProgressTable, ProgressMeasureHook};
-use nativeview_progress_skia::ProgressSkiaSystem;
 use nativeview_scroll_physics::{PlatformScrollPhysics, ScrollPhysics};
 use nv_runtime::direct::nv_runtime_direct_event_sink;
 use nativeview_secure_store::{NativeSecureStore, SecureStoreService};
 use nativeview_store::NvTable;
 use nativeview_svg_skia::{SvgHitTestHook, SvgMeasureHook, SvgSkiaSystem, SvgTable};
-use nativeview_text_input_skia::TextInputSkiaSystem;
-use nativeview_toggle::{Toggle as ToggleTable, ToggleMeasureHook};
-use nativeview_toggle_skia::ToggleSkiaSystem;
 use nativeview_system_env::{
     emit_system_env_locale_changed, emit_system_env_theme_changed, ColorScheme, LocaleSnapshot,
     NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, SystemEnvService,
@@ -71,21 +60,24 @@ use crate::adapters::{
 pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     let _ = CameraPreviewTable::slot();
     backend
-        .register_table_system(ImageSkiaSystem::new()).register_table_system(CanvasSkiaSystem::new())
-        .register_table_system(ChartSkiaSystem).register_table_system(ProgressSkiaSystem::new())
-        .register_table_system(GaugeSkiaSystem).register_table_system(SvgSkiaSystem)
-        .register_table_system(TextInputSkiaSystem::new()).register_table_system(ButtonSkiaSystem)
-        .register_table_system(ToggleSkiaSystem);
+        .register_table_system(ImageSkiaSystem::new()).register_table_system(nativeview_canvas_skia::CanvasSkiaSystem::new())
+        .register_table_system(nativeview_charts_skia::ChartSkiaSystem).register_table_system(nativeview_progress_skia::ProgressSkiaSystem::new())
+        .register_table_system(nativeview_gauge_skia::GaugeSkiaSystem).register_table_system(SvgSkiaSystem)
+        .register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new()).register_table_system(nativeview_button_skia::ButtonSkiaSystem)
+        .register_table_system(nativeview_checkbox_skia::CheckboxSkiaSystem).register_table_system(nativeview_slider_skia::SliderSkiaSystem)
+        .register_table_system(nativeview_toggle_skia::ToggleSkiaSystem);
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(SvgTable::slot(), Arc::new(SvgMeasureHook));
-    backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
-    backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));
-    backend.register_measure_hook(ProgressTable::slot(), Arc::new(ProgressMeasureHook));
+    backend.register_measure_hook(nativeview_button::Button::slot(), Arc::new(nativeview_button::ButtonMeasureHook));
+    backend.register_measure_hook(nativeview_checkbox::Checkbox::slot(), Arc::new(nativeview_checkbox::CheckboxMeasureHook));
+    backend.register_measure_hook(nativeview_slider::Slider::slot(), Arc::new(nativeview_slider::SliderMeasureHook));
+    backend.register_measure_hook(nativeview_toggle::Toggle::slot(), Arc::new(nativeview_toggle::ToggleMeasureHook));
+    backend.register_measure_hook(nativeview_progress::Progress::slot(), Arc::new(nativeview_progress::ProgressMeasureHook));
     backend.register_hit_test_hook(SvgTable::slot(), Arc::new(SvgHitTestHook));
     backend.register_drag_contributor(Link::slot(), Arc::new(LinkDragContributor));
     backend.register_drag_contributor(Image::slot(), Arc::new(ImageDragContributor));
     backend.register_drag_contributor(nativeview_tables::tables::TextContent::slot(), Arc::new(TextDragContributor));
-    backend.register_frame_hook(MotionDriver::new());
+    backend.register_frame_hook(nativeview_motion_skia::MotionDriver::new());
     let _ = ScrollPhysics::slot();
     backend.set_scroll_physics(Box::new(PlatformScrollPhysics::platform_default()));
 }

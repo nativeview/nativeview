@@ -91,6 +91,9 @@ members = [
     "packages/modules/charts",
     "packages/modules/charts/skia",
     "packages/modules/charts/web",
+    "packages/modules/checkbox",
+    "packages/modules/checkbox/skia",
+    "packages/modules/checkbox/web",
     "packages/modules/clipboard",
     "packages/modules/clipboard/web",
     "packages/modules/date-text",
@@ -141,6 +144,9 @@ members = [
     "packages/modules/shader/web",
     "packages/modules/shortcuts",
     "packages/modules/shortcuts/web",
+    "packages/modules/slider",
+    "packages/modules/slider/skia",
+    "packages/modules/slider/web",
     "packages/modules/storage",
     "packages/modules/storage/web",
     "packages/modules/svg",
@@ -286,6 +292,9 @@ nativeview-canvas-web = { path = "packages/modules/canvas/web" }
 nativeview-charts = { version = "0.1.0-rc.1", path = "packages/modules/charts" }
 nativeview-charts-skia = { path = "packages/modules/charts/skia" }
 nativeview-charts-web = { path = "packages/modules/charts/web" }
+nativeview-checkbox = { version = "0.1.0-rc.1", path = "packages/modules/checkbox" }
+nativeview-checkbox-skia = { version = "0.1.0-rc.1", path = "packages/modules/checkbox/skia" }
+nativeview-checkbox-web = { version = "0.1.0-rc.1", path = "packages/modules/checkbox/web" }
 nativeview-clipboard = { version = "0.1.0-rc.1", path = "packages/modules/clipboard" }
 nativeview-clipboard-web = { path = "packages/modules/clipboard/web" }
 nativeview-date-text = { version = "0.1.0-rc.1", path = "packages/modules/date-text" }
@@ -335,6 +344,9 @@ nativeview-shader-skia = { path = "packages/modules/shader/skia" }
 nativeview-shader-web = { path = "packages/modules/shader/web" }
 nativeview-shortcuts = { version = "0.1.0-rc.1", path = "packages/modules/shortcuts" }
 nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
+nativeview-slider = { version = "0.1.0-rc.1", path = "packages/modules/slider" }
+nativeview-slider-skia = { version = "0.1.0-rc.1", path = "packages/modules/slider/skia" }
+nativeview-slider-web = { version = "0.1.0-rc.1", path = "packages/modules/slider/web" }
 nativeview-storage = { path = "packages/modules/storage" }
 nativeview-storage-web = { path = "packages/modules/storage/web" }
 nativeview-svg = { version = "0.1.0-rc.1", path = "packages/modules/svg" }

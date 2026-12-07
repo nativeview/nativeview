@@ -23,70 +23,7 @@ use crate::components::tooltip::{
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
 
-/// Tri-state value for [`Checkbox`], eliminating invalid `(checked: true, indeterminate: true)`
-/// combinations and ensuring `Indeterminate` always toggles to `Checked` (`true`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CheckboxState {
-    /// Checkbox is unchecked (`aria-checked="false"`).
-    #[default]
-    Unchecked,
-    /// Checkbox is checked (`aria-checked="true"`).
-    Checked,
-    /// Checkbox is in a partially selected mixed state (`aria-checked="mixed"`).
-    Indeterminate,
-}
-
-impl CheckboxState {
-    /// Returns `true` only when the state is [`Self::Checked`].
-    #[inline]
-    pub const fn is_checked(self) -> bool {
-        matches!(self, Self::Checked)
-    }
-
-    /// Returns `true` only when the state is [`Self::Indeterminate`].
-    #[inline]
-    pub const fn is_indeterminate(self) -> bool {
-        matches!(self, Self::Indeterminate)
-    }
-
-    /// Returns the ARIA `aria-checked` attribute token (`"false"`, `"true"`, or `"mixed"`).
-    #[inline]
-    pub const fn as_aria_str(self) -> &'static str {
-        match self {
-            Self::Unchecked => "false",
-            Self::Checked => "true",
-            Self::Indeterminate => "mixed",
-        }
-    }
-
-    /// Canonical next boolean state on user toggle: `Indeterminate` and `Unchecked` advance to
-    /// `true` (`Checked`); `Checked` advances to `false` (`Unchecked`).
-    #[inline]
-    pub const fn toggled_bool(self) -> bool {
-        !matches!(self, Self::Checked)
-    }
-
-    /// Canonical next [`CheckboxState`] on user activation.
-    #[inline]
-    pub const fn toggled(self) -> Self {
-        if self.toggled_bool() {
-            Self::Checked
-        } else {
-            Self::Unchecked
-        }
-    }
-}
-
-impl From<bool> for CheckboxState {
-    #[inline]
-    fn from(v: bool) -> Self {
-        if v {
-            Self::Checked
-        } else {
-            Self::Unchecked
-        }
-    }
-}
+pub use nativeview_checkbox::CheckboxState;
 
 /// Accessible tri-state checkbox (`CheckboxState`, `aria-checked="true"|"false"|"mixed"`,
 /// `Space` toggle, draft-safe `FormHiddenField`, and `TooltipTriggerContext` integration).

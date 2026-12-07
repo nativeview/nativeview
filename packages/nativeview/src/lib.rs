@@ -290,6 +290,15 @@ pub mod modules {
     /// Pure-Rust data-visualization module (line, bar, area, heatmap, squarified treemap).
     #[cfg(feature = "ui")]
     pub use nativeview_charts as charts;
+    /// Tri-state native checkbox (`nv.checkbox`) schema, policy, and layout hook module.
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    pub use nativeview_checkbox as checkbox;
+    /// Skia leaf adapter painting standalone `nv.checkbox` controls (`CheckboxSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_checkbox_skia as checkbox_skia;
+    /// Web DOM & SSR leaf adapter for `nv.checkbox` (`CheckboxWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_checkbox_web as checkbox_web;
     /// Cross-platform OS clipboard Direct-FFI capability module.
     #[cfg(feature = "docs")]
     pub use nativeview_clipboard as clipboard;
@@ -338,6 +347,15 @@ pub mod modules {
     /// Platform-aware keyboard shortcut registration and chord matching module.
     #[cfg(feature = "ui")]
     pub use nativeview_shortcuts as shortcuts;
+    /// Native slider (`nv.slider`) schema, `SliderEvent` ABI, policy, and layout hook module.
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    pub use nativeview_slider as slider;
+    /// Skia leaf adapter painting standalone `nv.slider` controls (`SliderSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_slider_skia as slider_skia;
+    /// Web DOM & SSR leaf adapter for `nv.slider` (`SliderWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_slider_web as slider_web;
     /// OS appearance polarity, locale, and reduced-motion detection module.
     #[cfg(feature = "docs")]
     pub use nativeview_system_env as system_env;

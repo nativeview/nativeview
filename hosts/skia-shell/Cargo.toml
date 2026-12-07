@@ -28,12 +28,16 @@ nativeview-button = { workspace = true, features = ["layout"] }
 nativeview-button-skia = { workspace = true }
 nativeview-canvas-skia = { workspace = true }
 nativeview-charts-skia = { workspace = true }
+nativeview-checkbox = { workspace = true, features = ["layout"] }
+nativeview-checkbox-skia = { workspace = true }
 nativeview-gauge-skia = { workspace = true }
 nativeview-image-skia = { workspace = true }
 nativeview-motion-skia = { workspace = true }
 nativeview-progress = { workspace = true, features = ["layout"] }
 nativeview-progress-skia = { workspace = true }
 nativeview-scroll-physics = { workspace = true }
+nativeview-slider = { workspace = true, features = ["layout"] }
+nativeview-slider-skia = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-text-input-skia = { workspace = true }
 nativeview-toggle = { workspace = true, features = ["layout"] }

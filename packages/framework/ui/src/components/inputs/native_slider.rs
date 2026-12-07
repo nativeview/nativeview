@@ -1,0 +1,305 @@
+//! Public [`NativeSlider`] primitive emitting a zero-child [`LeafNode`] carrying `nv.slider`.
+//!
+//! Works uniformly across native hosts (`SliderEvent::{Change, Commit}`), Web (`<input type="range">`),
+//! Skia (`SliderSkiaSystem` + capture-owner `TARGET_LOCAL_NORM` pointer drag), APG keyboard
+//! (`Arrow*` / `PageUp` / `PageDown` / `Home` / `End`), and AccessKit `setnumericvalue` with zero
+//! text-entry rows (`[INV:slider-no-text-input]`).
+
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_reactive::{Callback, CopyProp, StoredValue, untrack};
+pub use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderValue};
+use nativeview_slider::decode_slider_value;
+use nativeview_style::TypedStyle;
+use nativeview_tables::LayoutDirection;
+use nativeview_tables::tables::{AriaOrientation, AriaRole, PointerCaptureMode};
+use nativeview_view::{
+    AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp, TypedEventModifier,
+    View, component, table_value,
+};
+
+use crate::components::control_chrome::use_is_rtl;
+use crate::components::inputs::form_view::use_form_value;
+use crate::components::interactive::{InteractionProps, custom_event_f64};
+use crate::components::pan::{PanNodeExt, PanPhase};
+use crate::components::slider_state::{SliderKeyStep, SliderRange, parse_slider_key};
+use crate::components::tooltip::{
+    TooltipTriggerContext, apply_tooltip_disabled_pointer_events, merge_aria_describedby,
+    use_tooltip_trigger,
+};
+use crate::focus::Orientation;
+
+/// Native OS slider primitive emitting a child-free [`LeafNode`] carrying `nv.slider`.
+///
+/// Web renders `<input type="range">` forwarding `input` -> `SliderEvent::Change` and `change` ->
+/// `SliderEvent::Commit`, Skia renders via `SliderSkiaSystem` and supports direct pointer drag,
+/// and all backends handle APG keyboard navigation and AccessKit `setnumericvalue`.
+#[component]
+#[allow(clippy::too_many_arguments)]
+pub fn NativeSlider(
+    value: Prop<f64>,
+    #[prop(default = 0.0)] min: Prop<f64>,
+    #[prop(default = 100.0)] max: Prop<f64>,
+    #[prop(default = 0.0)] step: Prop<f64>,
+    #[prop(default = 10)] page_steps: Prop<i32>,
+    #[prop(default = Orientation::Horizontal)] orientation: Prop<Orientation>,
+    #[prop(default)] direction: OptProp<LayoutDirection>,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default)] label: OptTextProp,
+    #[prop(default)] value_text: OptTextProp,
+    #[prop(default)] tint: OptProp<ColorRgba>,
+    #[prop(default = true)] focusable: Prop<bool>,
+    #[prop(default)] tab_index: OptProp<i16>,
+    #[prop(optional, strip_option, into)] name: Option<String>,
+    #[prop(optional, strip_option, into)] on_change: Option<Callback<f64>>,
+    #[prop(optional, strip_option, into)] on_commit: Option<Callback<f64>>,
+    #[prop(default)] id: OptTextProp,
+    #[prop(default)] aria_describedby: OptTextProp,
+    #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+) -> impl View {
+    let tip_ctx = use_tooltip_trigger();
+    let value_copy = value.into_copy();
+    let min_copy = min.into_copy();
+    let max_copy = max.into_copy();
+    let step_copy = step.into_copy();
+    let page_steps_copy = page_steps.into_copy();
+    let orientation_copy = orientation.into_copy();
+    let direction_copy = direction.into_copy();
+    let disabled_copy = disabled.into_copy();
+    let label_copy = label.into_copy();
+    let value_text_copy = value_text.into_copy();
+    let tint_copy = tint.into_copy();
+    let focusable_copy = focusable.into_copy();
+    let tab_index_copy = tab_index.into_copy();
+    let aria_desc_copy = aria_describedby.into_copy();
+    let a11y_copy = accessibility_label.into_copy();
+    let nv_style_copy = nv_style.into_copy();
+
+    let range = CopyProp::from_derived(move || {
+        SliderRange::new(min_copy.get(), max_copy.get(), step_copy.get())
+    });
+    let current = CopyProp::from_derived(move || range.get().quantize(value_copy.get()));
+
+    let mut mods = ModifierList::new();
+    let slider_row = Prop::Derived(Box::new(move || {
+        let r = range.get();
+        SliderValue {
+            value: current.get() as f32,
+            min: r.min() as f32,
+            max: r.max() as f32,
+            step: r.step().unwrap_or(0.0) as f32,
+            disabled: disabled_copy.get(),
+            vertical: orientation_copy.get() == Orientation::Vertical,
+            label: label_copy.get().map(Cow::into_owned).unwrap_or_default(),
+            tint: tint_copy.get().map(nativeview_store::Rgba::from),
+        }
+    }));
+    mods.push(table_value::<SliderValue, _>(slider_row));
+
+    if let Some(field_name) = name {
+        let submitted = TextProp::Derived(Box::new(move || {
+            if disabled_copy.get() {
+                Cow::Borrowed("")
+            } else {
+                Cow::Owned(range.get().format(current.get()))
+            }
+        }));
+        use_form_value(Some(field_name.clone()), submitted, false, move |draft| {
+            if let Ok(v) = draft.trim().parse::<f64>() {
+                let q = untrack(|| range.get().quantize(v));
+                if let Some(cb) = on_change {
+                    let _ = cb.try_call(q);
+                }
+                if let Some(cb) = on_commit {
+                    let _ = cb.try_call(q);
+                }
+            }
+        });
+        let form_mods = crate::components::html_tables::html_invoker_mod(
+            OptTextProp::default(),
+            OptTextProp::Static(Some(Cow::Owned(field_name))),
+            OptTextProp::default(),
+            OptTextProp::default(),
+            OptTextProp::default(),
+            OptTextProp::default(),
+            OptTextProp::default(),
+        );
+        mods.extend_list(form_mods);
+    }
+
+    mods.extend_list(with);
+
+    let emit_change = move |next: f64| {
+        if let Some(cb) = on_change
+            && next != untrack(|| current.get())
+        {
+            let _ = cb.try_call(next);
+        }
+    };
+    let emit_commit = move |next: f64| {
+        if let Some(cb) = on_commit {
+            let _ = cb.try_call(next);
+        }
+    };
+
+    let last_drag = StoredValue::new(None::<f64>);
+    let value_from_pan = move |norm_x: Option<f32>, norm_y: Option<f32>| -> Option<f64> {
+        let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
+        let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
+        let invert_axis = is_vertical || is_rtl;
+        let norm = if is_vertical { norm_y } else { norm_x }?;
+        Some(untrack(|| range.get().value_from_norm(norm, invert_axis)))
+    };
+
+    let a11y_label = OptTextProp::Derived(Box::new(move || {
+        a11y_copy
+            .get()
+            .filter(|s| !s.is_empty())
+            .or_else(|| label_copy.get())
+    }));
+    let merged_desc = OptTextProp::Derived(Box::new(move || {
+        merge_aria_describedby(aria_desc_copy.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
+    }));
+
+    let mut node = LeafNode::new()
+        .debug_id(id)
+        .test_id(test_id)
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Slider)
+                .label(a11y_label)
+                .described_by(merged_desc)
+                .orientation(move || {
+                    Some(if orientation_copy.get() == Orientation::Vertical {
+                        AriaOrientation::Vertical
+                    } else {
+                        AriaOrientation::Horizontal
+                    })
+                })
+                .value_min(move || Some(range.get().min() as f32))
+                .value_max(move || Some(range.get().max() as f32))
+                .value_now(move || Some(current.get() as f32))
+                .value_text(OptTextProp::Derived(Box::new(move || value_text_copy.get()))),
+        )
+        .with(
+            InteractionProps::new()
+                .disabled(disabled_copy)
+                .focusable(focusable_copy)
+                .tab_index(move || tab_index_copy.get())
+                .capture_mode(PointerCaptureMode::OnPrimaryDown),
+        );
+
+    if nv_style_copy.is_reactive() || nv_style_copy.get().is_some() || tip_ctx.is_some() {
+        node = node.style(move || {
+            let base = nv_style_copy.get().unwrap_or_default();
+            apply_tooltip_disabled_pointer_events(base, disabled_copy.get(), tip_ctx)
+        });
+    }
+
+    node = node
+        .with(mods)
+        .on_focus(move |_| {
+            TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
+        })
+        .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx));
+
+    let has_value_handler = on_change.is_some() || on_commit.is_some();
+    if has_value_handler {
+        let active = Prop::Derived(Box::new(move || !disabled_copy.get()));
+        node = node.when(active, move || {
+            let change_mod = TypedEventModifier::<SliderTable> {
+                event: SliderEvent::Change,
+                listener: Rc::new(move |cx| {
+                    if untrack(|| disabled_copy.get()) {
+                        return;
+                    }
+                    if let Some(raw) = decode_slider_value(cx.event().payload()[0]) {
+                        let q = untrack(|| range.get().quantize(f64::from(raw)));
+                        emit_change(q);
+                    }
+                }),
+            };
+            let commit_mod = TypedEventModifier::<SliderTable> {
+                event: SliderEvent::Commit,
+                listener: Rc::new(move |cx| {
+                    if untrack(|| disabled_copy.get()) {
+                        return;
+                    }
+                    if let Some(raw) = decode_slider_value(cx.event().payload()[0]) {
+                        let q = untrack(|| range.get().quantize(f64::from(raw)));
+                        emit_change(q);
+                        emit_commit(q);
+                    }
+                }),
+            };
+            (change_mod, commit_mod)
+        });
+    }
+
+    node.on_pan(move |pan| {
+        if untrack(|| disabled_copy.get()) {
+            return;
+        }
+        match pan.phase {
+            PanPhase::Start | PanPhase::Move => {
+                if let Some(next) = value_from_pan(pan.norm_x, pan.norm_y) {
+                    last_drag.set(Some(next));
+                    emit_change(next);
+                }
+            }
+            PanPhase::End => {
+                let final_val = value_from_pan(pan.norm_x, pan.norm_y).or_else(|| last_drag.get());
+                last_drag.set(None);
+                if let Some(next) = final_val {
+                    emit_change(next);
+                    emit_commit(next);
+                }
+            }
+            PanPhase::Cancel => {
+                last_drag.set(None);
+            }
+        }
+    })
+    .on_custom("setnumericvalue", move |cx| {
+        if !untrack(|| disabled_copy.get())
+            && let Some(v) = custom_event_f64(cx.event())
+        {
+            let q = untrack(|| range.get().quantize(v));
+            emit_change(q);
+            emit_commit(q);
+        }
+    })
+    .on_key(InteractionEvent::KeyDown, move |cx| {
+        let ev = cx.event();
+        if untrack(|| disabled_copy.get())
+            || ev.is_composing()
+            || ev.meta()
+            || ev.ctrl()
+            || ev.alt()
+        {
+            return;
+        }
+        let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
+        let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
+        let ps = untrack(|| page_steps_copy.get());
+        if let Some(action) = parse_slider_key(ev.key(), is_vertical, is_rtl, ps) {
+            cx.stop_propagation();
+            let next = untrack(|| {
+                let r = range.get();
+                let cur = current.get();
+                match action {
+                    SliderKeyStep::Steps(d) => r.step_by(cur, d),
+                    SliderKeyStep::ToMin => r.min(),
+                    SliderKeyStep::ToMax => r.max(),
+                }
+            });
+            emit_change(next);
+            emit_commit(next);
+        }
+    })
+}

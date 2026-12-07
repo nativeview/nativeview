@@ -1,0 +1,39 @@
+[package]
+name = "nativeview-checkbox-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Web DOM & SSR leaf of nativeview-checkbox (`CheckboxWebSystem` emitting native tri-state checkboxes)."
+keywords = ["nativeview", "web", "wasm", "checkbox", "gui"]
+categories = ["gui", "web-programming"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-checkbox = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Element", "Event", "HtmlInputElement"] }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

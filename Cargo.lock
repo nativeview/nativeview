@@ -2813,6 +2813,9 @@ dependencies = [
  "nativeview-canvas",
  "nativeview-canvas-skia",
  "nativeview-charts",
+ "nativeview-checkbox",
+ "nativeview-checkbox-skia",
+ "nativeview-checkbox-web",
  "nativeview-clipboard",
  "nativeview-codec",
  "nativeview-codegen",
@@ -2855,6 +2858,9 @@ dependencies = [
  "nativeview-scroll-physics",
  "nativeview-server",
  "nativeview-shortcuts",
+ "nativeview-slider",
+ "nativeview-slider-skia",
+ "nativeview-slider-web",
  "nativeview-ssr",
  "nativeview-store",
  "nativeview-style",
@@ -3448,6 +3454,51 @@ dependencies = [
  "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-charts",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-checkbox"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-checkbox",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-checkbox-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-backend-skia",
+ "nativeview-checkbox",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-checkbox-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-checkbox",
  "nativeview-engine",
  "nativeview-store",
  "nativeview-tables",
@@ -5028,6 +5079,8 @@ dependencies = [
  "nativeview-canvas",
  "nativeview-canvas-skia",
  "nativeview-charts-skia",
+ "nativeview-checkbox",
+ "nativeview-checkbox-skia",
  "nativeview-clipboard",
  "nativeview-desktop-menu",
  "nativeview-engine",
@@ -5050,6 +5103,8 @@ dependencies = [
  "nativeview-runtime",
  "nativeview-scroll-physics",
  "nativeview-secure-store",
+ "nativeview-slider",
+ "nativeview-slider-skia",
  "nativeview-store",
  "nativeview-style",
  "nativeview-svg-skia",
@@ -5065,6 +5120,51 @@ dependencies = [
  "nativeview-workspace-hack",
  "tungstenite",
  "winit",
+]
+
+[[package]]
+name = "nativeview-slider"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-slider",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-slider-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-backend-skia",
+ "nativeview-slider",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-slider-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-slider",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5587,6 +5687,9 @@ dependencies = [
  "nativeview-button-skia",
  "nativeview-button-web",
  "nativeview-charts",
+ "nativeview-checkbox",
+ "nativeview-checkbox-skia",
+ "nativeview-checkbox-web",
  "nativeview-codec",
  "nativeview-date-text",
  "nativeview-engine",
@@ -5606,6 +5709,9 @@ dependencies = [
  "nativeview-reactive",
  "nativeview-rpc",
  "nativeview-shortcuts",
+ "nativeview-slider",
+ "nativeview-slider-skia",
+ "nativeview-slider-web",
  "nativeview-store",
  "nativeview-style",
  "nativeview-svg",
@@ -5821,6 +5927,7 @@ dependencies = [
  "nativeview-canvas-web",
  "nativeview-charts",
  "nativeview-charts-web",
+ "nativeview-checkbox-web",
  "nativeview-clipboard",
  "nativeview-clipboard-web",
  "nativeview-date-text-web",
@@ -5851,6 +5958,7 @@ dependencies = [
  "nativeview-rpc",
  "nativeview-shortcuts",
  "nativeview-shortcuts-web",
+ "nativeview-slider-web",
  "nativeview-store",
  "nativeview-studio-workspace-app",
  "nativeview-svg-web",
@@ -6120,6 +6228,7 @@ dependencies = [
  "nativeview-camera",
  "nativeview-canvas",
  "nativeview-charts",
+ "nativeview-checkbox",
  "nativeview-cli",
  "nativeview-clipboard",
  "nativeview-codec",
@@ -6143,6 +6252,7 @@ dependencies = [
  "nativeview-runtime",
  "nativeview-scaffold",
  "nativeview-secure-store",
+ "nativeview-slider",
  "nativeview-store",
  "nativeview-style",
  "nativeview-svg",

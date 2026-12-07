@@ -22,6 +22,8 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_native_component::policy::NATIVE_COMPONENT_POLICY,
     &nativeview_notifications::contract::NOTIFICATIONS_POLICY,
     &nativeview_button::policy::BUTTON_POLICY,
+    &nativeview_checkbox::policy::CHECKBOX_POLICY,
+    &nativeview_slider::policy::SLIDER_POLICY,
 ];
 
 /// The registered families `nv codegen abi` renders beyond the core ABI files: every family but

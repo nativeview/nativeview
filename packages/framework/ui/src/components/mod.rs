@@ -28,8 +28,8 @@ pub mod virtual_list;
 pub mod workbench;
 
 pub use inputs::{
-    actions, drag_drop, form_view, forms, native_switch, radio, range_slider, slider, slider_state,
-    text as text_input,
+    actions, drag_drop, form_view, forms, native_checkbox, native_slider, native_switch, radio,
+    range_slider, slider, slider_state, text as text_input,
 };
 pub use selection::listbox;
 #[cfg(feature = "overlays")]
@@ -142,6 +142,8 @@ pub use form_view::{
     FormSubmitPayload,
 };
 pub use forms::{Checkbox, CheckboxState, Input, Switch};
+pub use native_checkbox::{CheckboxValue, NativeCheckbox};
+pub use native_slider::{NativeSlider, SliderEvent, SliderValue};
 pub use native_switch::{NativeSwitch, ToggleValue};
 pub use text_input::{
     AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputValue, TextInputTable,

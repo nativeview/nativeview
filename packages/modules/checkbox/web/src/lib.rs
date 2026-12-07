@@ -1,0 +1,363 @@
+//! Web DOM & SSR adapter for `nativeview-checkbox` (`WebTableSystem`).
+//!
+//! - For standalone `nv.checkbox` nodes (`!has_visual_children`), renders a native
+//!   `<input type="checkbox">` with `checked` (only when `Checked`), `disabled`,
+//!   `aria-checked="true|false|mixed"`, fallback `aria-label`, `data-nv-checkbox-state`, live DOM
+//!   `.checked`/`.indeterminate`/`.disabled` IDL sync plus controlled click `preventDefault()` on
+//!   `wasm32`, and `@layer nv-base` styles (static base classes + hashed `--nv-checkbox-tint` /
+//!   `accent-color` rules that diff across dark/light SSR polarities) strictly below user
+//!   `TypedStyle` (`@layer nv-s`).
+//! - For composite checkboxes that own visual children, leaves the element tag and children
+//!   untouched while syncing ARIA and `data-nv-checkbox-*` attributes.
+
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![warn(missing_docs)]
+
+use std::sync::{Arc, Mutex};
+
+use nativeview_abi::ColorRgba;
+use nativeview_abi::hash::HashSet;
+use nativeview_backend_web::css::WriteCss;
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{
+    ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
+};
+#[cfg(any(target_arch = "wasm32", test))]
+use nativeview_checkbox::CheckboxState;
+use nativeview_checkbox::Checkbox;
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
+
+/// Static `@layer nv-base` class name for standalone `<input type="checkbox">`.
+pub const CHECKBOX_BASE_CLASS: &str = "nv-checkbox";
+/// Static `@layer nv-base` CSS declarations for standalone checkboxes (strictly below `@layer nv-s`).
+pub const CHECKBOX_BASE_CSS: &str =
+    "appearance:auto;display:inline-block;width:20px;height:20px;margin:0;cursor:pointer;";
+/// Static `@layer nv-base` class name applied when a standalone checkbox is disabled.
+pub const CHECKBOX_DISABLED_CLASS: &str = "nv-checkbox-dis";
+/// Static `@layer nv-base` CSS declarations for disabled standalone checkboxes.
+pub const CHECKBOX_DISABLED_CSS: &str = "cursor:not-allowed;opacity:0.5;";
+
+const CB_STATE_MASK: u32 = 1u32 << Checkbox::STATE.word();
+const CB_DISABLED_MASK: u32 = 1u32 << Checkbox::DISABLED.word();
+const CB_LABEL_MASK: u32 = 1u32 << Checkbox::LABEL.word();
+
+/// Core `Accessibility` / `Interaction` ownership flags shared identically by SSR and live DOM.
+struct CoreCheckboxAttrs {
+    role: bool,
+    checked: bool,
+    disabled: bool,
+    label: bool,
+}
+
+impl CoreCheckboxAttrs {
+    #[inline]
+    fn resolve(store: &NodeStore, node: NodeId) -> Self {
+        let a11y = (node != NodeId::ROOT)
+            .then(|| store.try_row::<Accessibility>(node))
+            .flatten();
+        let interaction = store.try_row::<Interaction>(node);
+        Self {
+            role: a11y.as_ref().and_then(|a| a.role()).is_some(),
+            checked: a11y.as_ref().and_then(|a| a.checked()).is_some(),
+            disabled: interaction.as_ref().is_some_and(|i| i.disabled()),
+            label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn sync_checkbox_idl_props(el: &web_sys::Element, state: CheckboxState, disabled: bool) {
+    use wasm_bindgen::JsCast;
+    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+        let checked = state.is_checked();
+        let indet = state.is_indeterminate();
+        if inp.checked() != checked {
+            inp.set_checked(checked);
+        }
+        if inp.indeterminate() != indet {
+            inp.set_indeterminate(indet);
+        }
+        if inp.disabled() != disabled {
+            inp.set_disabled(disabled);
+        }
+    }
+}
+
+/// [`WebTableSystem`] plugin for [`Checkbox`] (`nv.checkbox`).
+#[derive(Debug, Default, Clone)]
+pub struct CheckboxWebSystem {
+    active_inputs: Arc<Mutex<HashSet<NodeId>>>,
+}
+
+impl CheckboxWebSystem {
+    /// Creates a new [`CheckboxWebSystem`] instance.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of currently mounted standalone `<input type="checkbox">` nodes tracked for lazy
+    /// `wasm32` root click listener attachment.
+    #[inline]
+    pub fn active_input_count(&self) -> usize {
+        self.active_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+}
+
+impl WebTableSystem for CheckboxWebSystem {
+    #[inline]
+    fn slot(&self) -> TableSlot {
+        Checkbox::slot()
+    }
+
+    #[inline]
+    fn priority(&self) -> u8 {
+        108
+    }
+
+    #[inline]
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG
+            | WebTableCaps::SSR_ATTRS
+            | WebTableCaps::STYLE
+            | WebTableCaps::REMOVE_NODE
+            | WebTableCaps::ROOT_LISTENERS
+    }
+
+    #[inline]
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Accessibility::slot().bit() | Interaction::slot().bit())
+    }
+
+    #[inline]
+    fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
+        (!has_visual_children(store, node)).then_some("input")
+    }
+
+    fn write_ssr_attrs_for_tag(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        tag: &str,
+        _id_scope: Option<&str>,
+        out: &mut String,
+    ) {
+        let Some(row) = store.try_row::<Checkbox>(node) else {
+            return;
+        };
+        let core = CoreCheckboxAttrs::resolve(store, node);
+        let is_input = tag.eq_ignore_ascii_case("input");
+        let state = row.state();
+
+        if is_input {
+            write_attr("type", "checkbox", out);
+            if state.is_checked() {
+                out.push_str(" checked");
+            }
+            if !core.disabled && row.disabled() {
+                out.push_str(" disabled");
+            }
+        } else if !core.role {
+            write_attr("role", "checkbox", out);
+        }
+        if !core.checked {
+            write_attr("aria-checked", state.as_aria_str(), out);
+        }
+        if !core.disabled && row.disabled() {
+            write_attr("aria-disabled", "true", out);
+        }
+        let label = row.label();
+        if !core.label && !label.is_empty() {
+            write_attr("aria-label", label, out);
+        }
+        write_attr("data-nv-checkbox-state", state.keyword(), out);
+        if row.disabled() {
+            write_attr("data-nv-checkbox-disabled", "true", out);
+        }
+    }
+
+    fn resolve_style(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut ResolvedNodeStyle,
+    ) {
+        if has_visual_children(store, node) {
+            return;
+        }
+        let Some(row) = store.try_row::<Checkbox>(node) else {
+            return;
+        };
+        if let Some(tint) = row.tint() {
+            let mut decls = String::with_capacity(64);
+            decls.push_str("--nv-checkbox-tint:");
+            ColorRgba::from(tint).write_css(&mut decls);
+            decls.push_str(";accent-color:var(--nv-checkbox-tint);");
+            out.push_hashed_base_class_rule("nv-cb-", decls);
+        }
+        out.push_base_class_rule(CHECKBOX_BASE_CLASS, CHECKBOX_BASE_CSS);
+        if row.disabled()
+            || store
+                .try_row::<Interaction>(node)
+                .is_some_and(|i| i.disabled())
+        {
+            out.push_base_class_rule(CHECKBOX_DISABLED_CLASS, CHECKBOX_DISABLED_CSS);
+        }
+    }
+
+    fn commit_node(
+        &self,
+        ctx: &mut WebSystemCommitCtx<'_>,
+        store: &NodeStore,
+        node: NodeId,
+        dirty_words: u32,
+    ) {
+        let Some(row) = store.try_row::<Checkbox>(node) else {
+            return;
+        };
+        let core = CoreCheckboxAttrs::resolve(store, node);
+        let is_input = ctx.resolved_tag(store, node).eq_ignore_ascii_case("input");
+        let state = row.state();
+        let disabled = row.disabled();
+        let is_new_input = {
+            let mut active = self.active_inputs.lock().unwrap_or_else(|e| e.into_inner());
+            if is_input {
+                active.insert(node)
+            } else {
+                active.remove(&node);
+                false
+            }
+        };
+        let watched_only = dirty_words == 0 && !ctx.is_retagged();
+        let sync_all = ctx.is_retagged() || dirty_words == u32::MAX || is_new_input;
+
+        if sync_all || watched_only {
+            if is_input {
+                ctx.set_attr(node, "type", "checkbox");
+                ctx.sync_fallback_attr(node, "role", core.role, None);
+            } else {
+                ctx.remove_attr(node, "type");
+                ctx.sync_fallback_attr(node, "role", core.role, Some("checkbox"));
+            }
+        }
+
+        if sync_all || watched_only || (dirty_words & CB_STATE_MASK) != 0 {
+            if is_input && state.is_checked() {
+                ctx.set_attr(node, "checked", "");
+            } else {
+                ctx.remove_attr(node, "checked");
+            }
+            ctx.sync_fallback_attr(node, "aria-checked", core.checked, Some(state.as_aria_str()));
+            ctx.set_attr(node, "data-nv-checkbox-state", state.keyword());
+        }
+
+        if sync_all || watched_only || (dirty_words & CB_DISABLED_MASK) != 0 {
+            if is_input {
+                ctx.sync_fallback_attr(node, "disabled", core.disabled, disabled.then_some(""));
+            } else {
+                ctx.remove_attr(node, "disabled");
+            }
+            ctx.sync_fallback_attr(
+                node,
+                "aria-disabled",
+                core.disabled,
+                disabled.then_some("true"),
+            );
+            if disabled {
+                ctx.set_attr(node, "data-nv-checkbox-disabled", "true");
+            } else {
+                ctx.remove_attr(node, "data-nv-checkbox-disabled");
+            }
+        }
+
+        if sync_all || watched_only || (dirty_words & CB_LABEL_MASK) != 0 {
+            let label = row.label();
+            ctx.sync_fallback_attr(
+                node,
+                "aria-label",
+                core.label,
+                (!label.is_empty()).then_some(label),
+            );
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        if is_input
+            && (sync_all
+                || watched_only
+                || (dirty_words & (CB_STATE_MASK | CB_DISABLED_MASK)) != 0)
+            && let Some(el) = ctx.live_element
+        {
+            sync_checkbox_idl_props(el, state, disabled || core.disabled);
+        }
+    }
+
+    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
+        self.active_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&node);
+    }
+
+    fn reset(&self) {
+        self.active_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
+        let has_active = !self
+            .active_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty();
+        if !has_active {
+            ctx.detach();
+            return;
+        }
+        if ctx.is_attached() {
+            return;
+        }
+        let r = ctx.root.clone();
+        // Prevent browser default checkbox mutation so Rust commits remain the single writer of
+        // `el.checked` / `el.indeterminate` while letting `click` bubble to `attach_click`.
+        ctx.on_root("click", false, move |ev| {
+            use wasm_bindgen::JsCast;
+            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                return;
+            };
+            if nativeview_backend_web::collect_ancestors(&el, &r).is_empty() {
+                return;
+            }
+            if el.has_attribute("data-nv-checkbox-state")
+                && el
+                    .dyn_ref::<web_sys::HtmlInputElement>()
+                    .is_some_and(|inp| inp.type_().eq_ignore_ascii_case("checkbox"))
+            {
+                ev.prevent_default();
+            }
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        if let Some(row) = store.try_row::<Checkbox>(node) {
+            let disabled = row.disabled() || CoreCheckboxAttrs::resolve(store, node).disabled;
+            sync_checkbox_idl_props(el, row.state(), disabled);
+        }
+    }
+}
+
+/// Registers [`CheckboxWebSystem`] on `registry`.
+pub fn register(registry: &mut WebTableRegistry) {
+    registry.register(CheckboxWebSystem::new());
+}
+
+#[cfg(test)]
+mod tests;

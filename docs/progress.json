@@ -636,6 +636,21 @@
         ]
       },
       {
+        "id": "checkbox",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "implement",
+        "summary": "Tri-state native checkbox (`nv.checkbox`) schema, `CheckboxState` WordEnum, `CHECKBOX_POLICY`, zero-alloc `CheckboxMeasureHook`, Web (`CheckboxWebSystem`), Skia (`CheckboxSkiaSystem`), and `nativeview-ui` `NativeCheckbox`.",
+        "gaps": [
+          "Native OS leaves (Apple/SwiftUI, Android/Compose, C++/GTK/Qt/Windows, Dart/Flutter) planned for Slice S2."
+        ]
+      },
+      {
         "id": "clipboard",
         "category": "os-service",
         "level": "L2",
@@ -1048,6 +1063,21 @@
         },
         "disposition": "keep",
         "summary": "Standalone sparse 1-word nv.shortcuts NvTable, nv.res.shortcut_bindings FlatResource, zero-alloc priority-scoped ShortcutRegistry (physical vs logical keys, ModFlags::PRIMARY, modal barriers, text-input/IME suppression), ActiveShortcuts matcher, and nativeview-shortcuts-web WebTableSystem + InputInterceptor leaf."
+      },
+      {
+        "id": "slider",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "implement",
+        "summary": "Native slider (`nv.slider`) schema, `SliderEvent` (`Change`, `Commit`), zero-alloc `f32` payload codec and range math, `SLIDER_POLICY`, zero-alloc `SliderMeasureHook`, Web (`SliderWebSystem`), Skia (`SliderSkiaSystem`), and `nativeview-ui` `NativeSlider`.",
+        "gaps": [
+          "Native OS leaves (Apple/SwiftUI, Android/Compose, C++/GTK/Qt/Windows, Dart/Flutter) planned for Slice S2."
+        ]
       },
       {
         "id": "storage",

@@ -60,6 +60,8 @@ pub fn register_dev_web_systems(backend: &mut nativeview_backend_web::WebBackend
     nativeview_accessibility_web::register_accessibility_web_tables(backend.table_registry_mut());
     nativeview_linking_web::register_linking_web_tables(backend.table_registry_mut());
     nativeview_button_web::register(backend.table_registry_mut());
+    nativeview_checkbox_web::register(backend.table_registry_mut());
+    nativeview_slider_web::register(backend.table_registry_mut());
     nativeview_toggle_web::register(backend.table_registry_mut());
     nativeview_progress_web::register(backend.table_registry_mut());
     let _ = nativeview_shortcuts_web::install_shortcuts_web(backend);

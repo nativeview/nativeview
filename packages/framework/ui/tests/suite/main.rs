@@ -11,6 +11,7 @@ mod common;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "web-html"))]
 mod arrow_ownership_guard;
 mod button_pressable;
+mod checkbox_slider;
 #[cfg(feature = "overlays")]
 mod close_request;
 #[cfg(feature = "virtual-list")]

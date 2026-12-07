@@ -8,10 +8,10 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{InteractionEvent, ValidatedEvent};
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 use nativeview_reactive::StoredValue;
-use nativeview_view::Node;
+use nativeview_view::{EventCx, LeafNode, Node};
 
 use crate::components::interactive::monotonic_now_ms;
 
@@ -105,7 +105,7 @@ fn sample_ms(ev_ts_us: u64) -> u64 {
     }
 }
 
-/// Extension adding [`Self::on_pan`] to [`Node`].
+/// Extension adding [`Self::on_pan`] to [`Node`] and [`LeafNode`].
 pub trait PanNodeExt {
     /// Attaches a unified primary-pointer pan gesture listener (`PointerDown` / `PointerMove` /
     /// `PointerUp` / `PointerCancel` / `LostPointerCapture`) backed by [`VelocityTrackerConfig::DRAG`].
@@ -115,7 +115,37 @@ pub trait PanNodeExt {
     fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self;
 }
 
-impl PanNodeExt for Node {
+trait PointerTarget: Sized {
+    fn attach_pointer(
+        self,
+        event: InteractionEvent,
+        handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+    ) -> Self;
+}
+
+impl PointerTarget for Node {
+    #[inline]
+    fn attach_pointer(
+        self,
+        event: InteractionEvent,
+        handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+    ) -> Self {
+        self.on_pointer(event, handler)
+    }
+}
+
+impl PointerTarget for LeafNode {
+    #[inline]
+    fn attach_pointer(
+        self,
+        event: InteractionEvent,
+        handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+    ) -> Self {
+        self.on_pointer(event, handler)
+    }
+}
+
+impl<T: PointerTarget> PanNodeExt for T {
     fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self {
         let state = StoredValue::new(PanState::default());
         let cb: Rc<dyn Fn(PanEvent)> = Rc::new(handler);
@@ -124,7 +154,7 @@ impl PanNodeExt for Node {
         let cb_cancel = Rc::clone(&cb);
         let cb_lost = Rc::clone(&cb);
 
-        self.on_pointer(InteractionEvent::PointerDown, move |cx| {
+        self.attach_pointer(InteractionEvent::PointerDown, move |cx| {
             let ev = cx.event();
             if ev.pointer_button() != 0 || state.get().active {
                 return;
@@ -167,7 +197,7 @@ impl PanNodeExt for Node {
                 pointer_id: pid,
             });
         })
-        .on_pointer(InteractionEvent::PointerMove, move |cx| {
+        .attach_pointer(InteractionEvent::PointerMove, move |cx| {
             let cur = state.get();
             if !cur.active {
                 return;
@@ -247,7 +277,7 @@ impl PanNodeExt for Node {
                 pointer_id: cur.pointer_id,
             });
         })
-        .on_pointer(InteractionEvent::PointerUp, move |cx| {
+        .attach_pointer(InteractionEvent::PointerUp, move |cx| {
             let ev = cx.event();
             if ev.pointer_button() != 0 {
                 return;
@@ -280,7 +310,7 @@ impl PanNodeExt for Node {
                 pointer_id: cur.pointer_id,
             });
         })
-        .on_pointer(InteractionEvent::PointerCancel, move |cx| {
+        .attach_pointer(InteractionEvent::PointerCancel, move |cx| {
             let cur = state.get();
             if !cur.active || cx.event().pointer_id() != cur.pointer_id {
                 return;
@@ -305,7 +335,7 @@ impl PanNodeExt for Node {
                 pointer_id: cur.pointer_id,
             });
         })
-        .on_pointer(InteractionEvent::LostPointerCapture, move |cx| {
+        .attach_pointer(InteractionEvent::LostPointerCapture, move |cx| {
             let cur = state.get();
             if !cur.active || cx.event().pointer_id() != cur.pointer_id {
                 return;
