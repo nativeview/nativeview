@@ -85,9 +85,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - Win32 / Direct2D top-layer paths (`Overlay.cpp` focus, D2D scrim) are tested only through the portable core on macOS: run `nv_windows_shell_test` on `samuel-pc`.
   - Native `nv pair` client: the pair server never routes close requests (the paired host owns the scene; the Web client's browser close watchers close natively). A future native pair client needs a wire message carrying the app's `DispatchResult::CLOSE_REQUEST` for the dispatched `EventBatch`, routed client-side through `LaidOutScene::dispatch_routing_close_request`.
 
-- [ ] **Post-Dioxus-removal (M5) follow-ups**
-  - Re-record `benchmarks/baseline.json` with `cargo xtask bench record` so the `reactive_view/*` suite (`initial_frame_render`, `incremental_state_update_diff`, `tier1_hot_patch_apply`) replaces the deleted `dioxus/*` metrics; the docs-site hot-path chart reads `rust::reactive_view/incremental_state_update_diff`.
-
 - [ ] **Desktop OS Polish Follow-Ups (Live Windows MSVC & Linux Wayland Verification, Win32 Acrylic/Mica Backdrop, Frameless Titlebar Drag / Snap Layouts)**
   - Live layout inspector (`3ce3a177`), internal + external OS file drag-and-drop (Slice B), `packages/modules/desktop-menu` v2 (incl. pure-GIO Linux `com.canonical.dbusmenu`, multi-DPI `icon_frames`, screen-space `TrayAnchorRect`, split left/right clicks, Win32 `NOTIFYICON_VERSION_4` + `TaskbarCreated`), and multi-surface `packages/modules/app-scene` (ADR-015, Slices 0–5) are landed; remaining work is live Windows MSVC `/W4 /WX` verification of `app-scene`/`desktop-menu` v2 on `samuel-pc` (MinGW-w64 `-Werror` 62/62 verified), live Linux desktop/Wayland `gtk4-layer-shell` runtime verification, optional Win32 `IDCompositionDevice` premultiplied Acrylic/Mica backdrop in `NvWinHostWindow`, and custom frameless titlebar drag / Windows 11 Snap Layouts.
 

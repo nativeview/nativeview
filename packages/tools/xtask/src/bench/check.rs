@@ -35,38 +35,28 @@ pub(crate) fn discover_live_rust_bench_prefixes(repo_root: &Path) -> Result<Vec<
     Ok(prefixes.into_iter().collect())
 }
 
+fn insert_prefix(lit: &str, out: &mut BTreeSet<String>) {
+    let prefix = lit.split('{').next().unwrap_or(lit).trim_end_matches('/');
+    if !prefix.is_empty() {
+        out.insert(prefix.to_owned());
+    }
+}
+
 fn extract_bench_prefixes_from_source(src: &str, out: &mut BTreeSet<String>) {
     for line in src.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("//") {
             continue;
         }
-        // `c.benchmark_group("abi/nv02_wire_encode")` or `c.benchmark_group(format!("store_handoff/{label}"))`
-        if let Some(pos) = trimmed.find("benchmark_group(") {
-            let rest = &trimmed[pos + "benchmark_group(".len()..];
-            if let Some(lit) = extract_first_quoted_string(rest) {
-                let prefix = lit.split('{').next().unwrap_or(lit).trim_end_matches('/');
-                if !prefix.is_empty() {
-                    out.insert(prefix.to_owned());
+        // `c.benchmark_group("abi/nv02_wire_encode")`, `c.benchmark_group(format!("store_handoff/{label}"))`,
+        // `c.bench_function("shortcut_resolve_hit_16_bindings", ...)`, `c.bench_function(&format!("input_dispatch/{name}"), ...)`,
+        // or helper `bench_case(c, "skia_plugin/canvas_recorded", ...)`.
+        for needle in ["benchmark_group(", "c.bench_function(", "bench_case("] {
+            if let Some(pos) = trimmed.find(needle) {
+                let rest = &trimmed[pos + needle.len()..];
+                if let Some(lit) = extract_first_quoted_string(rest) {
+                    insert_prefix(lit, out);
                 }
-            }
-        }
-        // Top-level `c.bench_function("shortcut_resolve_hit_16_bindings", ...)`
-        if let Some(pos) = trimmed.find("c.bench_function(") {
-            let rest = &trimmed[pos + "c.bench_function(".len()..];
-            if let Some(lit) = extract_first_quoted_string(rest)
-                && !lit.is_empty()
-            {
-                out.insert(lit.to_owned());
-            }
-        }
-        // Helper call `bench_case(c, "skia_plugin/canvas_recorded", ...)`
-        if let Some(pos) = trimmed.find("bench_case(") {
-            let rest = &trimmed[pos + "bench_case(".len()..];
-            if let Some(lit) = extract_first_quoted_string(rest)
-                && !lit.is_empty()
-            {
-                out.insert(lit.to_owned());
             }
         }
     }
@@ -144,6 +134,7 @@ mod tests {
             let mut g = c.benchmark_group("abi/nv02_wire_encode");
             let mut d = c.benchmark_group(format!("store_handoff/{label}"));
             c.bench_function("shortcut_resolve_hit_16_bindings", |b| {});
+            c.bench_function(&format!("input_dispatch/{name}"), |b| {});
             bench_case(c, "skia_plugin/canvas_recorded", &id, fx);
             // c.benchmark_group("commented_out_should_be_ignored");
         "#;
@@ -152,6 +143,7 @@ mod tests {
         assert!(out.contains("abi/nv02_wire_encode"));
         assert!(out.contains("store_handoff"));
         assert!(out.contains("shortcut_resolve_hit_16_bindings"));
+        assert!(out.contains("input_dispatch"));
         assert!(out.contains("skia_plugin/canvas_recorded"));
         assert!(!out.contains("commented_out_should_be_ignored"));
     }

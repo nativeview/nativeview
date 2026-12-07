@@ -171,20 +171,19 @@ mod native {
         // two or more roots are hoisted.
         let (wide, wide_one) = (build_wide_list(true), build_wide_list(false));
         let mut wide_index = TopLayerIndex::new();
-        for (name, store, hoisted) in [
-            ("top_layer_index_recompute_wide_10k_3_open", &wide, 3),
-            ("top_layer_index_recompute_wide_10k_1_open", &wide_one, 1),
-        ] {
-            wide_index.invalidate();
-            let _ = wide_index.refresh(store, NodeId::ROOT, &env);
-            assert_eq!(wide_index.hoisted().len(), hoisted);
+        let bench_case = |c: &mut Criterion, name: &str, store: &NodeStore, hoisted: usize, idx: &mut TopLayerIndex| {
+            idx.invalidate();
+            let _ = idx.refresh(store, NodeId::ROOT, &env);
+            assert_eq!(idx.hoisted().len(), hoisted);
             c.bench_function(name, |b| {
                 b.iter(|| {
-                    wide_index.invalidate();
-                    black_box(wide_index.refresh(store, NodeId::ROOT, &env))
+                    idx.invalidate();
+                    black_box(idx.refresh(store, NodeId::ROOT, &env))
                 });
             });
-        }
+        };
+        bench_case(c, "top_layer_index_recompute_wide_10k_3_open", &wide, 3, &mut wide_index);
+        bench_case(c, "top_layer_index_recompute_wide_10k_1_open", &wide_one, 1, &mut wide_index);
 
         // Hit-test benchmark over 1,000-node tree with 4 open top-layer overlays.
         let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
