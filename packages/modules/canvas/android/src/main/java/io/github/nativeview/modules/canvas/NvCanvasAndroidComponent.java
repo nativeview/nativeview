@@ -43,6 +43,8 @@ public final class NvCanvasAndroidComponent implements NvAndroidPaintComponent, 
     private int activeHeight;
     private float activeDensity = 1f;
     private boolean polyDrawn;
+    private boolean polySingleDot;
+    private float polyDotRadius;
 
     public NvCanvasAndroidComponent() {}
 
@@ -201,7 +203,14 @@ public final class NvCanvasAndroidComponent implements NvAndroidPaintComponent, 
 
     @Override
     public void onStrokePolylineStart(int pointCount, float width, int rgba) {
-        polyDrawn = pointCount >= 2 && width > 0.0f && visible(rgba);
+        final boolean vis = width > 0.0f && visible(rgba);
+        polySingleDot = pointCount == 1 && vis;
+        polyDrawn = pointCount >= 2 && vis;
+        if (polySingleDot) {
+            fillPaint.setColor(Rgba.toArgb(rgba));
+            polyDotRadius = Math.max(width * 0.5f, 0.5f) * activeDensity;
+            return;
+        }
         if (!polyDrawn) return;
         polyPath.rewind();
         strokePaint.setColor(Rgba.toArgb(rgba));
@@ -210,6 +219,12 @@ public final class NvCanvasAndroidComponent implements NvAndroidPaintComponent, 
 
     @Override
     public void onStrokePolylinePoint(int index, float x, float y) {
+        if (polySingleDot) {
+            if (index == 0) {
+                activeCanvas.drawCircle(x * activeDensity, y * activeDensity, polyDotRadius, fillPaint);
+            }
+            return;
+        }
         if (!polyDrawn) return;
         if (index == 0) {
             polyPath.moveTo(x * activeDensity, y * activeDensity);
@@ -221,6 +236,8 @@ public final class NvCanvasAndroidComponent implements NvAndroidPaintComponent, 
     @Override
     public void onStrokePolylineEnd() {
         if (polyDrawn) activeCanvas.drawPath(polyPath, strokePaint);
+        polyDrawn = false;
+        polySingleDot = false;
     }
 
     @Override

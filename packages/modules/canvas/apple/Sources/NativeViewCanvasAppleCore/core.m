@@ -103,8 +103,9 @@ bool nv_apple_cg_draw_list_render_bytes(CGContextRef _Nullable ctx, CGRect bound
       if (n > 0u && lw > 0.0f && (c >> 24u) != 0u) {
         const float x0 = nv_cg_read_f32(pts), y0 = nv_cg_read_f32(pts + 4u);
         if (n == 1u) {
+          const CGFloat r = fmax((CGFloat)lw * 0.5, 0.5);
           nv_cg_set_rgba(ctx, c, true);
-          CGContextFillEllipseInRect(ctx, CGRectMake(x0 - lw * 0.5, y0 - lw * 0.5, lw, lw));
+          CGContextFillEllipseInRect(ctx, CGRectMake(x0 - r, y0 - r, r * 2.0, r * 2.0));
         } else {
           nv_cg_set_rgba(ctx, c, false);
           CGContextSetLineWidth(ctx, lw);

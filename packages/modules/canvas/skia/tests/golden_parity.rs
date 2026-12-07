@@ -1,8 +1,9 @@
 //! Canonical 96x96 cross-host visual parity golden (`tests/goldens/parity_96x96.png`,
 //! `assert_golden!`, blessed via `NV_UPDATE_GOLDENS=1`): exercises all 8 `DrawList` opcodes plus
-//! 1-point polyline dots and clip restore through both `SkiaBackend` (`CanvasSkiaSystem` picture
-//! cache) and direct `SkiaCanvasPainter`, matching the identical 60-word (`240`-byte) wire fixture
-//! verified on Apple CoreGraphics (`macos_canvas_parity_test`) and Flutter Canvas
+//! 1-point polyline dots, translucent compositing, and clip restore through both `SkiaBackend`
+//! (`CanvasSkiaSystem` picture cache) and direct `SkiaCanvasPainter`, matching the identical
+//! 12-op, 68-word (`272`-byte) wire fixture verified on Apple CoreGraphics
+//! (`macos_canvas_parity_test`) and Flutter Canvas
 //! (`packages/modules/canvas/flutter/test/table_painter_test.dart`).
 
 use nativeview_abi::{ColorRgba, SurfaceId};
@@ -22,12 +23,13 @@ use skia_safe::Color;
 const W: u32 = 96;
 const H: u32 = 96;
 
-/// Canonical 11-op, 60-word (`240`-byte) `DrawList` shared across Skia, Apple CG, and Flutter.
+/// Canonical 12-op, 68-word (`272`-byte) `DrawList` shared across Skia, Apple CG, and Flutter.
 fn paint_canonical_parity_fixture(p: &mut impl CanvasPainter) {
     p.clear(ColorRgba::rgb(10, 20, 30));
     p.fill_rect(4.0, 4.0, 24.0, 24.0, ColorRgba::rgb(220, 38, 38));
     p.fill_rounded_rect(34.0, 4.0, 24.0, 24.0, 6.0, ColorRgba::rgb(16, 185, 129));
     p.fill_circle(76.0, 16.0, 10.0, ColorRgba::rgb(37, 99, 235));
+    p.fill_rect(4.0, 30.0, 24.0, 8.0, ColorRgba::rgba(255, 255, 255, 128));
     p.stroke_line(4.0, 42.0, 92.0, 42.0, 4.0, ColorRgba::rgb(245, 158, 11));
     p.stroke_polyline(
         &[(6.0, 62.0), (48.0, 52.0), (90.0, 62.0)],
@@ -100,11 +102,11 @@ fn render_direct_wire(words: &[u32]) -> RgbaImage {
 #[test]
 fn canonical_96x96_canvas_parity_matches_golden_and_direct_wire_replay() {
     let dl = DrawList::record(paint_canonical_parity_fixture);
-    assert_eq!(dl.len(), 11);
+    assert_eq!(dl.len(), 12);
 
     let mut words = Vec::new();
     assert!(dl.write_words(&mut words));
-    assert_eq!(words.len(), 62, "canonical parity fixture must stay 62 words (248 bytes)");
+    assert_eq!(words.len(), 68, "canonical parity fixture must stay 68 words (272 bytes)");
 
     let via_scene = render_via_skia_backend(&dl);
     let via_direct = render_direct_wire(&words);
@@ -127,6 +129,14 @@ fn canonical_96x96_canvas_parity_matches_golden_and_direct_wire_replay() {
     assert_eq!(via_scene.pixel(46, 16), Some([16, 185, 129, 255]));
     assert_eq!(via_scene.pixel(34, 4), Some([10, 20, 30, 255]));
     assert_eq!(via_scene.pixel(76, 16), Some([37, 99, 235, 255]));
+    let blended = via_scene.pixel(16, 34).expect("translucent blend");
+    assert!(
+        (i16::from(blended[0]) - 133).abs() <= 2
+            && (i16::from(blended[1]) - 138).abs() <= 2
+            && (i16::from(blended[2]) - 143).abs() <= 2
+            && blended[3] == 255,
+        "unexpected translucent blend pixel: {blended:?}"
+    );
     assert_eq!(via_scene.pixel(48, 42), Some([245, 158, 11, 255]));
     let poly_apex = via_scene.pixel(48, 52).expect("polyline apex");
     assert!(poly_apex[0] > 200 && poly_apex[2] > 120 && poly_apex[3] == 255);

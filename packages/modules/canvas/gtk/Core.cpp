@@ -135,7 +135,17 @@ DrawListDecodeResult render_draw_list_to_cairo(cairo_t* cr, double width, double
     }
 
     void on_stroke_polyline(const DrawStrokePolylineOp& op) noexcept {
-      if (op.points.size() < 2u || op.width <= 0.0f || op.color.a == 0u) return;
+      if (op.points.empty() || op.width <= 0.0f || op.color.a == 0u) return;
+      if (op.points.size() == 1u) {
+        constexpr double kTwoPi = 6.28318530717958647692;
+        const double r = std::max(static_cast<double>(op.width) * 0.5, 0.5);
+        set_color(ctx, op.color);
+        cairo_new_sub_path(ctx);
+        cairo_arc(ctx, static_cast<double>(op.points[0u].x), static_cast<double>(op.points[0u].y), r, 0.0, kTwoPi);
+        cairo_close_path(ctx);
+        cairo_fill(ctx);
+        return;
+      }
       set_color(ctx, op.color);
       cairo_set_line_width(ctx, static_cast<double>(op.width));
       cairo_set_line_cap(ctx, CAIRO_LINE_CAP_ROUND);

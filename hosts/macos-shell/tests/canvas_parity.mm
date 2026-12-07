@@ -1,5 +1,5 @@
 // Canonical 96x96 cross-host visual parity matrix for Apple CoreGraphics (`nv::canvas::apple`),
-// encoding the identical 11-op, 60-word (`240`-byte) `DrawList` fixture verified against
+// encoding the identical 12-op, 68-word (`272`-byte) `DrawList` fixture verified against
 // `nativeview-golden` on Skia (`packages/modules/canvas/skia/tests/golden_parity.rs`) and Flutter
 // Canvas (`packages/modules/canvas/flutter/test/table_painter_test.dart`).
 #import <AppKit/AppKit.h>
@@ -29,6 +29,7 @@ std::vector<uint8_t> build_canonical_parity_draw_list() {
       .fill_rect(4.0f, 4.0f, 24.0f, 24.0f, DrawColorRgba::rgb(220, 38, 38))
       .fill_rounded_rect(34.0f, 4.0f, 24.0f, 24.0f, 6.0f, DrawColorRgba::rgb(16, 185, 129))
       .fill_circle(76.0f, 16.0f, 10.0f, DrawColorRgba::rgb(37, 99, 235))
+      .fill_rect(4.0f, 30.0f, 24.0f, 8.0f, DrawColorRgba::rgba(255, 255, 255, 128))
       .stroke_line(4.0f, 42.0f, 92.0f, 42.0f, 4.0f, DrawColorRgba::rgb(245, 158, 11))
       .stroke_polyline(poly, 4.0f, DrawColorRgba::rgb(236, 72, 153))
       .stroke_polyline(dot, 6.0f, DrawColorRgba::rgb(251, 146, 60))
@@ -39,16 +40,27 @@ std::vector<uint8_t> build_canonical_parity_draw_list() {
   return enc.finish();
 }
 
-bool close_rgb(const std::array<uint8_t, 4> &px, int r, int g, int b) {
+bool close_rgba(const std::array<uint8_t, 4> &px, int r, int g, int b, int a) {
   return std::abs(static_cast<int>(px[0]) - r) <= 2 &&
          std::abs(static_cast<int>(px[1]) - g) <= 2 &&
          std::abs(static_cast<int>(px[2]) - b) <= 2 &&
-         px[3] == 255u;
+         std::abs(static_cast<int>(px[3]) - a) <= 2;
 }
 
-std::array<uint8_t, 4> sample_cg(const std::vector<uint8_t> &buf, int x, int y) {
-  const size_t off = static_cast<size_t>((y * kW + x) * 4);
-  return {buf[off], buf[off + 1], buf[off + 2], buf[off + 3]};
+bool close_rgb(const std::array<uint8_t, 4> &px, int r, int g, int b) {
+  return close_rgba(px, r, g, b, 255);
+}
+
+std::array<uint8_t, 4> sample_cg(const std::vector<uint8_t> &buf, int width, int x, int y) {
+  const size_t off = static_cast<size_t>((y * width + x) * 4);
+  const uint8_t a = buf[off + 3];
+  if (a == 0u) return {0u, 0u, 0u, 0u};
+  if (a == 255u) return {buf[off], buf[off + 1], buf[off + 2], 255u};
+  auto unpremul = [a](uint8_t c) -> uint8_t {
+    const uint32_t v = (static_cast<uint32_t>(c) * 255u + static_cast<uint32_t>(a) / 2u) / static_cast<uint32_t>(a);
+    return static_cast<uint8_t>(v > 255u ? 255u : v);
+  };
+  return {unpremul(buf[off]), unpremul(buf[off + 1]), unpremul(buf[off + 2]), a};
 }
 
 std::array<uint8_t, 4> sample_rep(NSBitmapImageRep *rep, int x, int y) {
@@ -68,6 +80,7 @@ void assert_canonical_probes(auto &&fetch) {
   CHECK(close_rgb(fetch(46, 16), 16, 185, 129));
   CHECK(close_rgb(fetch(34, 4), 10, 20, 30));
   CHECK(close_rgb(fetch(76, 16), 37, 99, 235));
+  CHECK(close_rgb(fetch(16, 34), 133, 138, 143));
   CHECK(close_rgb(fetch(48, 42), 245, 158, 11));
   const auto apex = fetch(48, 52);
   CHECK(apex[0] > 200u && apex[2] > 120u && apex[3] == 255u);
@@ -83,7 +96,7 @@ int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
     const std::vector<uint8_t> dl = build_canonical_parity_draw_list();
-    CHECK(dl.size() == 62u * 4u);
+    CHECK(dl.size() == 68u * 4u);
 
     // 1. Direct CoreGraphics CGBitmapContext rasterization.
     std::vector<uint8_t> pixels(static_cast<size_t>(kW * kH * 4), 0u);
@@ -91,13 +104,30 @@ int main() {
     CGContextRef ctx = CGBitmapContextCreate(
         pixels.data(), kW, kH, 8, kW * 4, cs,
         static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrder32Big));
-    CGColorSpaceRelease(cs);
     CGContextTranslateCTM(ctx, 0.0, kH);
     CGContextScaleCTM(ctx, 1.0, -1.0);
     const auto res = nv::canvas::apple::render_draw_list_to_cgcontext(ctx, CGRectMake(0, 0, kW, kH), dl);
     CGContextRelease(ctx);
-    CHECK(res.ok() && res.ops_decoded == 11u);
-    assert_canonical_probes([&](int x, int y) { return sample_cg(pixels, x, y); });
+    CHECK(res.ok() && res.ops_decoded == 12u);
+    assert_canonical_probes([&](int x, int y) { return sample_cg(pixels, kW, x, y); });
+
+    // 1b. Straight-alpha unpremultiplication verification over a transparent backdrop.
+    {
+      nv::canvas::DrawListEncoder alpha_enc;
+      alpha_enc.fill_rect(0.0f, 0.0f, 16.0f, 16.0f, nv::canvas::DrawColorRgba::rgba(200, 100, 50, 128));
+      const std::vector<uint8_t> alpha_dl = alpha_enc.finish();
+      std::vector<uint8_t> alpha_px(16u * 16u * 4u, 0u);
+      CGContextRef actx = CGBitmapContextCreate(
+          alpha_px.data(), 16, 16, 8, 16 * 4, cs,
+          static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrder32Big));
+      CGContextTranslateCTM(actx, 0.0, 16.0);
+      CGContextScaleCTM(actx, 1.0, -1.0);
+      const auto ares = nv::canvas::apple::render_draw_list_to_cgcontext(actx, CGRectMake(0, 0, 16, 16), alpha_dl);
+      CGContextRelease(actx);
+      CHECK(ares.ok() && ares.ops_decoded == 1u);
+      CHECK(close_rgba(sample_cg(alpha_px, 16, 8, 8), 200, 100, 50, 128));
+    }
+    CGColorSpaceRelease(cs);
 
     // 2. Live AppKit `NvApplePaintHostView` (`nv.canvas` table plugin) offscreen `drawRect:` parity.
     constexpr uint8_t kCanvasSlot = 28u;

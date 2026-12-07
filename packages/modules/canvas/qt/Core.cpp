@@ -65,7 +65,14 @@ struct PainterVisitor {
   }
 
   void on_stroke_polyline(const DrawStrokePolylineOp& op) {
-    if (op.points.size() < 2u || op.width <= 0.0f || op.color.a == 0u) return;
+    if (op.points.empty() || op.width <= 0.0f || op.color.a == 0u) return;
+    if (op.points.size() == 1u) {
+      const qreal r = std::max<qreal>(static_cast<qreal>(op.width) * 0.5, 0.5);
+      p.setPen(Qt::NoPen);
+      p.setBrush(color_of(op.color));
+      p.drawEllipse(QPointF(op.points[0u].x, op.points[0u].y), r, r);
+      return;
+    }
     p.setPen(stroke_pen(op.color, op.width));
     p.setBrush(Qt::NoBrush);
     QPainterPath path;

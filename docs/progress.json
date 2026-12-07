@@ -620,9 +620,10 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone nv.canvas NvTable + CanvasPainter with flat-word DrawList (nv.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, SkiaCanvasSink picture-cache recording (nativeview-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nativeview-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nv::canvas_{gtk,qt,windows}), generated decoders in all host languages, and canonical 96x96 11-op cross-host visual parity matrix verified across Skia (nativeview-golden), Apple CoreGraphics (macos_canvas_parity_test), and Flutter Canvas.",
+        "summary": "Standalone nv.canvas NvTable + CanvasPainter with flat-word DrawList (nv.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, 1-point polyline round-dot parity across every leaf, SkiaCanvasSink picture-cache recording (nativeview-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nativeview-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nv::canvas_{gtk,qt,windows}), generated decoders in all host languages, and canonical 96x96 12-op cross-host visual parity matrix (incl. translucent compositing) verified across Skia (nativeview-golden), Apple CoreGraphics (macos_canvas_parity_test), and Flutter Canvas.",
         "gaps": [
-          "Standalone canvas example app remains open."
+          "Standalone canvas example app remains open.",
+          "Canonical 96x96 cross-host pixel parity matrix covers Skia, Apple CoreGraphics, and Flutter; Web Canvas2D, Android Views, Jetpack Compose, GTK4, Qt, and Windows D2D leaves remain to be added to the pixel parity matrix."
         ]
       },
       {

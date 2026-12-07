@@ -67,8 +67,13 @@ nv::canvas::DrawListDecodeResult render_draw_list_to_d2d(ID2D1RenderTarget* rt, 
       rt->DrawLine(D2D1::Point2F(op.x0, op.y0), D2D1::Point2F(op.x1, op.y1), brush, op.width, stroke);
     }
     void on_stroke_polyline(const DrawStrokePolylineOp& op) {
-      if (op.points.size() < 2u || op.width <= 0.0f || op.color.a == 0u) return;
+      if (op.points.empty() || op.width <= 0.0f || op.color.a == 0u) return;
       color(op.color);
+      if (op.points.size() == 1u) {
+        const float r = std::max(op.width * 0.5f, 0.5f);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(op.points[0].x, op.points[0].y), r, r), brush);
+        return;
+      }
       ID2D1PathGeometry* path = nullptr;
       ID2D1GeometrySink* sink = nullptr;
       if (factory != nullptr && SUCCEEDED(factory->CreatePathGeometry(&path)) && SUCCEEDED(path->Open(&sink))) {

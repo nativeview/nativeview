@@ -120,4 +120,28 @@ public class NvCanvasAndroidComponentTest {
         assertEquals("clip #64 stays active after 2 overflow restores", 0, bmp.getPixel(8, 8));
         assertEquals("3rd restore pops clip #64", Color.BLUE, bmp.getPixel(12, 12));
     }
+
+    @Test
+    public void singlePointPolylineDrawsRoundDotWithMinimumRadius() {
+        final NvCanvasAndroidComponent comp = new NvCanvasAndroidComponent();
+        // 2 ops: 1-point polyline width 6 at (8, 8) red + 1-point hairline width 0.2 at (24, 8) blue.
+        final ByteBuffer buf = ByteBuffer.allocate(DrawList.HEADER_SIZE + 2 * 24)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(2)
+                .putInt(DrawList.OP_STROKE_POLYLINE).putFloat(6f).putInt(0xFF0000FF).putInt(1)
+                .putFloat(8f).putFloat(8f)
+                .putInt(DrawList.OP_STROKE_POLYLINE).putFloat(0.2f).putInt(0xFFFF0000).putInt(1)
+                .putFloat(24f).putFloat(8f);
+        buf.flip();
+
+        final Bitmap bmp = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888);
+        final Canvas c = new Canvas(bmp);
+        assertEquals(null, comp.draw(c, 64, 32, 2f, buf));
+        assertEquals("1-point polyline center painted red at 2x", Color.RED, bmp.getPixel(16, 16));
+        assertEquals("outside 1-point polyline dot remains transparent", 0, bmp.getPixel(2, 2));
+        final int hairlinePx = bmp.getPixel(48, 16);
+        assertTrue(
+                "hairline 1-point polyline clamps radius to 0.5dp (1px at 2x), got 0x" + Integer.toHexString(hairlinePx),
+                Color.alpha(hairlinePx) >= 180 && Color.blue(hairlinePx) == 255 && Color.red(hairlinePx) == 0);
+    }
 }

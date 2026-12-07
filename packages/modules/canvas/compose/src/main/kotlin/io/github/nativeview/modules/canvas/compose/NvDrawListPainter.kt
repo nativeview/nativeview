@@ -97,21 +97,32 @@ class NvDrawListPainter : DrawList.Sink {
     private var polyWidth = 0f
     private var polyRgba = 0
     private var polyDrawn = false
+    private var polySingleDot = false
 
     override fun onStrokePolylineStart(pointCount: Int, width: Float, rgba: Int) {
-        polyDrawn = pointCount >= 2 && width > 0f && visible(rgba)
+        val vis = width > 0f && visible(rgba)
+        polySingleDot = pointCount == 1 && vis
+        polyDrawn = pointCount >= 2 && vis
         polyWidth = width
         polyRgba = rgba
-        path.reset()
+        if (polyDrawn) path.reset()
     }
 
     override fun onStrokePolylinePoint(index: Int, x: Float, y: Float) {
+        if (polySingleDot) {
+            if (index == 0) {
+                s.drawCircle(rgbaToColor(polyRgba), maxOf(polyWidth * 0.5f, 0.5f) * scale, Offset(x * scale, y * scale))
+            }
+            return
+        }
         if (!polyDrawn) return
         if (index == 0) path.moveTo(x * scale, y * scale) else path.lineTo(x * scale, y * scale)
     }
 
     override fun onStrokePolylineEnd() {
         if (polyDrawn) s.drawPath(path, rgbaToColor(polyRgba), style = strokeOf(polyWidth * scale))
+        polyDrawn = false
+        polySingleDot = false
     }
 
     override fun onClipRect(x: Float, y: Float, w: Float, h: Float) {

@@ -57,6 +57,23 @@ class NvCanvasComposeComponentTest {
     }
 
     @Test
+    fun singlePointPolylineDrawsRoundDotWithMinimumRadius() {
+        val list = DrawListBytes()
+            .polyline(6f, red, 6f, 6f)
+            .polyline(0.2f, blue, 14f, 6f)
+            .build()
+        val image = ImageBitmap(40, 40)
+        assertNull(paint(Canvas(image), list, scale = 2f))
+        val px = image.toPixelMap()
+        assertEquals("1-point polyline dot center painted red at 2x", Color.Red, px[12, 12])
+        assertEquals("outside 1-point polyline dot remains transparent", 0f, px[2, 2].alpha)
+        val hairlinePx = px[28, 12]
+        assertEquals("hairline 1-point polyline clamps radius to 0.5dp (blue channel)", 1f, hairlinePx.blue, 0.01f)
+        assertEquals("hairline 1-point polyline has zero red channel", 0f, hairlinePx.red, 0.01f)
+        org.junit.Assert.assertTrue("hairline 1-point polyline alpha >= 0.7f (got ${hairlinePx.alpha})", hairlinePx.alpha >= 0.7f)
+    }
+
+    @Test
     fun openClipsAreClosedAndUnmatchedRestoresDropped() {
         val list = DrawListBytes().restore().clip(0f, 0f, 2f, 2f).clip(0f, 0f, 1f, 1f).build()
         val canvas = Canvas(ImageBitmap(8, 8))
