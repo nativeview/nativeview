@@ -176,21 +176,30 @@ pub fn ShowcaseApp() -> impl View {
                     }
                 }
 
-                // Vector canvas surface (`nv.canvas`)
+                // Framed vector canvas surface (`nv.canvas` kept borderless & unrounded so
+                // canvas-local coordinates map 1:1 to raster pixels without border/corner clip).
                 Node(
-                    test_id: "showcase-canvas",
-                    aria: AriaProps::new().label("Interactive vector canvas showcase"),
-                    with: canvas_modifier,
+                    test_id: "showcase-canvas-frame",
                     style: move || {
                         let theme = use_theme();
                         TypedStyle::new()
-                            .width_px(CANVAS_WIDTH)
-                            .height_px(CANVAS_HEIGHT)
+                            .width_px(CANVAS_WIDTH + 10.0)
+                            .height_px(CANVAS_HEIGHT + 10.0)
+                            .padding(4.0)
                             .radius(10.0)
                             .border(1.0, theme.border.default)
                             .bg(theme.surface.sunken)
                     },
-                )
+                ) {
+                    Node(
+                        test_id: "showcase-canvas",
+                        aria: AriaProps::new().label("Interactive vector canvas showcase"),
+                        with: canvas_modifier,
+                        style: TypedStyle::new()
+                            .width_px(CANVAS_WIDTH)
+                            .height_px(CANVAS_HEIGHT),
+                    )
+                }
 
                 // Interactive scene, palette, clip, zoom, and phase-step controls
                 Node(

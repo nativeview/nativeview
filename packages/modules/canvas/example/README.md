@@ -32,4 +32,12 @@ RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo run --manifest-path packages/modules/ca
 
 # Web / wasm32-unknown-unknown compile check (WebBackend + CanvasWebSystem)
 RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo check --manifest-path packages/modules/canvas/example/Cargo.toml --target wasm32-unknown-unknown --features web
+
+# Build browser WASM bundle for web/index.html
+(cd packages/modules/canvas/example && wasm-pack build --target web --out-dir web/pkg -- --features web)
+
+# Live headless-Chrome wasm-bindgen-test browser mount & Canvas2D verification
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
+  RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/canvas/example/Cargo.toml \
+  --target wasm32-unknown-unknown --features web --test wasm_browser
 ```

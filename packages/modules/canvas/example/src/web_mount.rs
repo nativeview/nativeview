@@ -36,6 +36,7 @@ struct WebShowcaseSession {
     frame_id: FrameId,
     surface: ReactiveSurface,
     backend: WebBackend,
+    container: web_sys::Element,
     window: web_sys::Window,
     resize_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
 }
@@ -47,7 +48,9 @@ impl Drop for WebShowcaseSession {
                 .window
                 .remove_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
         }
+        self.backend.reset();
         self.backend.detach_dom();
+        self.container.set_inner_html("");
     }
 }
 
@@ -58,10 +61,17 @@ impl WebShowcaseSession {
     }
 
     fn flush_dom_events(&mut self) {
+        const MAX_DRAIN_ROUNDS: usize = 8;
         let mut batch = EventBatchBuf::new();
-        self.backend.drain_events(&mut batch);
-        if !batch.is_empty() && self.surface.dispatch_events(batch.as_validated()) {
-            self.commit();
+        for _ in 0..MAX_DRAIN_ROUNDS {
+            batch.clear();
+            self.backend.drain_events(&mut batch);
+            if batch.is_empty() {
+                break;
+            }
+            if self.surface.dispatch_events(batch.as_validated()) {
+                self.commit();
+            }
         }
     }
 }
@@ -92,7 +102,7 @@ pub fn start_canvas_showcase(container_id: &str) -> Result<WebCanvasShowcaseHand
         .get_element_by_id(container_id)
         .ok_or_else(|| JsValue::from_str("mount container element not found"))?;
 
-    let mut backend = WebBackend::mount_into(container);
+    let mut backend = WebBackend::mount_into(container.clone());
     backend.register_table_system(CanvasWebSystem::new());
     backend.set_viewport(SurfaceId::ROOT, current_viewport(&window));
 
@@ -106,6 +116,7 @@ pub fn start_canvas_showcase(container_id: &str) -> Result<WebCanvasShowcaseHand
         frame_id,
         surface,
         backend,
+        container,
         window: window.clone(),
         resize_cb: None,
     }));
