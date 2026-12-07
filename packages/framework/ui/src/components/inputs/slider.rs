@@ -299,8 +299,17 @@ pub fn Slider(
                     let theme = use_theme();
                     let m = SliderMetrics::new(&theme);
                     let is_vertical = orientation_copy.get() == Orientation::Vertical;
+                    let constrained_h =
+                        nv_style_copy.get().is_some_and(|s| s.explicit_points_size().1.is_some());
                     let focus_border = theme.border.focus;
-                    slider_track_style(&theme, m, is_vertical, disabled_copy.get(), tip_ctx)
+                    slider_track_style(
+                        &theme,
+                        m,
+                        is_vertical,
+                        constrained_h,
+                        disabled_copy.get(),
+                        tip_ctx,
+                    )
                         .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
                 })
                 .on_focus(move |_| {

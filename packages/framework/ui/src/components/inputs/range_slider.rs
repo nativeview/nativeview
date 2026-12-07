@@ -277,7 +277,7 @@ pub fn RangeSlider(
                 .style(move || {
                     let theme = use_theme();
                     let m = SliderMetrics::new(&theme);
-                    slider_track_style(&theme, m, false, disabled_copy.get(), tip_ctx)
+                    slider_track_style(&theme, m, false, false, disabled_copy.get(), tip_ctx)
                 })
                 .on_pan(move |pan| match pan.phase {
                     PanPhase::Start => {

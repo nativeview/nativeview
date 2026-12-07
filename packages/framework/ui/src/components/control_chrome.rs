@@ -97,14 +97,15 @@ pub(crate) fn slider_track_style(
     theme: &Theme,
     m: SliderMetrics,
     vertical: bool,
+    constrained_height: bool,
     disabled: bool,
     tip: Option<TooltipTriggerContext>,
 ) -> TypedStyle {
     let base = if vertical {
+        let min_h = if constrained_height { m.hit } else { 180.0 };
         TypedStyle::new()
             .min_width_px(m.hit)
-            .height_px(180.0)
-            .min_height_px(m.hit)
+            .min_height_px(min_h)
             .flex_grow(1.0)
             .flex_shrink(1.0)
             .justify_content(FlexJustify::Center)

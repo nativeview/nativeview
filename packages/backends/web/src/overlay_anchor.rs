@@ -204,13 +204,22 @@ fn write_viewport_clamped_overlay_bounds(store: &NodeStore, id: NodeId, margin_p
     }
 }
 
-/// Clamps a computed viewport `max-height` against the element's computed author CSS `max-height`.
-pub fn clamp_overlay_max_height(computed: Option<f32>, author_css: Option<&str>) -> Option<f32> {
+/// Clamps a computed viewport `max-height` against the node's `NodeStore` `Layout::max_height`
+/// without reading computed styles back from the DOM ([INV:web-no-dom-readback]).
+pub fn clamp_overlay_max_height(
+    computed: Option<f32>,
+    author_max_height: nativeview_store::Length,
+    viewport_h: f32,
+) -> Option<f32> {
     let mh = computed?;
-    let author = author_css
-        .and_then(|s| s.trim().strip_suffix("px"))
-        .and_then(|n| n.trim().parse::<f32>().ok())
-        .filter(|v| v.is_finite() && *v > 0.0);
+    let author = if author_max_height.is_points() {
+        Some(author_max_height.value())
+    } else if author_max_height.is_percent() && viewport_h.is_finite() && viewport_h > 0.0 {
+        Some((viewport_h * author_max_height.value()) / 100.0)
+    } else {
+        None
+    }
+    .filter(|v| v.is_finite() && *v > 0.0);
     Some(author.map_or(mh, |a| mh.min(a)))
 }
 
@@ -284,8 +293,8 @@ mod live {
     use nativeview_layout::overlay::{
         PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
     };
-    use nativeview_store::{NodeId, NodeStore};
-    use nativeview_tables::tables::{Overlay, OverlayFlags};
+    use nativeview_store::{Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{Layout, Overlay, OverlayFlags};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::wasm_bindgen;
@@ -322,6 +331,7 @@ export function nv_supports_css_anchor() {
         el: web_sys::Element,
         anchor_id: String,
         opts: PositionOptions,
+        author_max_height: Length,
     }
 
     /// Owns active `getBoundingClientRect()` fallback registrations and a single pair of shared
@@ -406,6 +416,7 @@ export function nv_supports_css_anchor() {
                     auto_size: opts.contains(OverlayFlags::AUTO_SIZE),
                     fallback_placements: Vec::new(),
                 },
+                author_max_height: store.try_row::<Layout>(id).map_or(Length::AUTO, |l| l.max_height()),
             };
             self.entries.borrow_mut().insert(id, entry);
             self.dirty = true;
@@ -502,10 +513,7 @@ export function nv_supports_css_anchor() {
                 &entry.opts,
             );
             let min_w = (entry.opts.auto_size && anchor_w > 0.0).then(|| pos.max_width.map_or(anchor_w, |mw| anchor_w.min(mw)));
-            let author_mh = entry.opts.auto_size
-                .then(|| win.get_computed_style(&entry.el).ok().flatten()?.get_property_value("max-height").ok())
-                .flatten();
-            let max_h = clamp_overlay_max_height(pos.max_height, author_mh.as_deref());
+            let max_h = clamp_overlay_max_height(pos.max_height, entry.author_max_height, vp_h);
             updates.push((html_el.clone(), pos, min_w, max_h, scroll_pos));
         }
 
@@ -542,16 +550,18 @@ mod tests {
 
     #[test]
     fn clamp_overlay_max_height_respects_author_cap_and_handles_none() {
-        // Author cap tighter than viewport space -> author cap wins.
-        assert_eq!(clamp_overlay_max_height(Some(500.0), Some("280px")), Some(280.0));
-        // Viewport space tighter than author cap (e.g. `max-height: 80%` resolved to 672px).
-        assert_eq!(clamp_overlay_max_height(Some(320.0), Some("672px")), Some(320.0));
-        // Author `"none"` or invalid value falls back to computed viewport clamp.
-        assert_eq!(clamp_overlay_max_height(Some(410.0), Some("none")), Some(410.0));
-        assert_eq!(clamp_overlay_max_height(Some(410.0), Some("0px")), Some(410.0));
-        assert_eq!(clamp_overlay_max_height(Some(410.0), None), Some(410.0));
+        use nativeview_store::Length;
+        // Author point cap tighter than viewport space -> author cap wins.
+        assert_eq!(clamp_overlay_max_height(Some(500.0), Length::points(280.0), 840.0), Some(280.0));
+        // Viewport space tighter than author percent cap (`80%` of 840px = 672px).
+        assert_eq!(clamp_overlay_max_height(Some(320.0), Length::percent(80.0), 840.0), Some(320.0));
+        // Author percent cap tighter than viewport space (`30%` of 800px = 240px).
+        assert_eq!(clamp_overlay_max_height(Some(410.0), Length::percent(30.0), 800.0), Some(240.0));
+        // Author `AUTO` or zero falls back to computed viewport clamp.
+        assert_eq!(clamp_overlay_max_height(Some(410.0), Length::AUTO, 840.0), Some(410.0));
+        assert_eq!(clamp_overlay_max_height(Some(410.0), Length::points(0.0), 840.0), Some(410.0));
         // Non-AUTO_SIZE (`None`) stays `None`.
-        assert_eq!(clamp_overlay_max_height(None, Some("280px")), None);
+        assert_eq!(clamp_overlay_max_height(None, Length::points(280.0), 840.0), None);
         // AUTO_SIZE always engages fallback even when CSS Anchor Positioning is supported.
         assert!(needs_js_anchor_fallback(
             true,
