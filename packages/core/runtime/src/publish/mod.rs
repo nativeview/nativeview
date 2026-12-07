@@ -2,6 +2,7 @@
 //! pointer-drift validation, and per-frame publish of rows, rects, slabs, tables, and resources.
 
 mod overrides;
+mod shadow;
 pub(crate) use overrides::PublishOverrideBuffers;
 
 use nativeview_abi::table::NV_ROW_INDEX_PAGE_LEN;
@@ -46,6 +47,7 @@ impl SurfaceState {
         self.scene_epoch = self.scene_epoch.wrapping_add(1);
         self.committed_store = 0;
         self.invalidate_published_view();
+        self.override_buffers.reset_cache();
         self.delta.reset();
         self.published_facts.reset_derived();
         self.tick_hooks.on_scene_reset();
@@ -82,7 +84,7 @@ impl SurfaceState {
         self.published_resources = PublishedResources::None;
         self.published_tables.clear();
         self.published_dirty_buf.clear();
-        self.override_buffers.clear_active();
+        self.override_buffers.clear_published();
         self.delta.clear_sets();
         self.published_scroll.clear();
         self.dirty_resources.clear();

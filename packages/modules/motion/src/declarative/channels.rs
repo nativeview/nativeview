@@ -10,22 +10,45 @@ use crate::interpolate::{lerp_color_rgba, lerp_transform_2d};
 use crate::spring::{MotionPreference, SpringSpec, SpringState};
 use crate::table::TransitionSpec;
 
-/// Scalar animation channel (`opacity` or `border_radius`): velocity-preserving closed-form spring
-/// or eased [`TimedTransition`].
+/// Shared wrapper holding the one-frame `just_started` deferral flag across all animation
+/// channels so start/publish/step timing stays single-sourced.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ScalarAnim {
+pub(crate) struct ChannelAnim<K> {
+    pub(crate) kind: K,
+    just_started: bool,
+}
+
+impl<K> ChannelAnim<K> {
+    #[inline]
+    pub(crate) const fn new(kind: K) -> Self {
+        Self {
+            kind,
+            just_started: true,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_just_started(&mut self) {
+        self.just_started = false;
+    }
+}
+
+/// Scalar animation channel kind (`opacity` or `border_radius`): velocity-preserving closed-form
+/// spring or eased [`TimedTransition`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ScalarKind {
     Spring {
         spec: SpringSpec,
         state: SpringState,
         delay_s: f32,
         reduced_motion_instant: bool,
-        just_started: bool,
     },
     Timed {
         timer: TimedTransition,
-        just_started: bool,
     },
 }
+
+pub(crate) type ScalarAnim = ChannelAnim<ScalarKind>;
 
 impl ScalarAnim {
     pub(crate) fn start_or_retarget(
@@ -46,7 +69,10 @@ impl ScalarAnim {
         if let EasingCurve::Spring(raw_spring) = spec.easing {
             let spring = SpringSpec::new(raw_spring.stiffness, raw_spring.damping, raw_spring.mass);
             let (val, vel) = match existing {
-                Some(Self::Spring { state, .. }) => (state.value, state.velocity),
+                Some(Self {
+                    kind: ScalarKind::Spring { state, .. },
+                    ..
+                }) => (state.value, state.velocity),
                 _ => (from, 0.0),
             };
             let state = SpringState::with_velocity(val, vel, target);
@@ -54,60 +80,48 @@ impl ScalarAnim {
             if delay_s <= 0.0 && state.is_settled(&spring) {
                 return None;
             }
-            Some(Self::Spring {
+            Some(Self::new(ScalarKind::Spring {
                 spec: spring,
                 state,
                 delay_s,
                 reduced_motion_instant: spec.reduced_motion_instant,
-                just_started: true,
-            })
+            }))
         } else {
+            if (from - target).abs() <= 1e-4 {
+                return None;
+            }
             let mut timer = TimedTransition::new(from, target, spec);
             if timer.step(0.0, pref) {
                 return None;
             }
-            Some(Self::Timed {
-                timer,
-                just_started: true,
-            })
+            Some(Self::new(ScalarKind::Timed { timer }))
         }
     }
 
     #[inline]
     pub(crate) fn value(&self) -> f32 {
-        match self {
-            Self::Spring { state, .. } => state.value,
-            Self::Timed { timer, .. } => timer.value,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn clear_just_started(&mut self) {
-        match self {
-            Self::Spring { just_started, .. } | Self::Timed { just_started, .. } => {
-                *just_started = false;
-            }
+        match &self.kind {
+            ScalarKind::Spring { state, .. } => state.value,
+            ScalarKind::Timed { timer } => timer.value,
         }
     }
 
     /// Advances by `dt_s`; returns `(settled, visible_value_changed)`.
     pub(crate) fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, bool) {
-        match self {
-            Self::Spring {
+        match &mut self.kind {
+            ScalarKind::Spring {
                 spec,
                 state,
                 delay_s,
                 reduced_motion_instant,
-                just_started,
             } => {
                 if pref.is_reduced() && *reduced_motion_instant {
-                    let moved = (state.value - state.target).abs() > 1e-6 || state.velocity != 0.0;
                     state.snap_to_target();
                     *delay_s = 0.0;
-                    *just_started = false;
-                    return (true, moved || true);
+                    self.just_started = false;
+                    return (true, true);
                 }
-                if *just_started {
+                if self.just_started {
                     return (false, false);
                 }
                 let dt = consume_delay(delay_s, dt_s);
@@ -118,16 +132,13 @@ impl ScalarAnim {
                 let settled = state.step(spec, dt);
                 (settled, settled || state.value.to_bits() != before.to_bits())
             }
-            Self::Timed {
-                timer,
-                just_started,
-            } => {
+            ScalarKind::Timed { timer } => {
                 if pref.is_reduced() && timer.reduced_motion_instant {
                     timer.snap_to_target();
-                    *just_started = false;
+                    self.just_started = false;
                     return (true, true);
                 }
-                if *just_started {
+                if self.just_started {
                     return (false, false);
                 }
                 let before = timer.value;
@@ -138,24 +149,24 @@ impl ScalarAnim {
     }
 }
 
-/// Premultiplied RGBA color animation channel (`background`, `border_color`, `text_color`).
+/// Premultiplied RGBA color animation channel kind (`background`, `border_color`, `text_color`).
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ColorAnim {
+pub(crate) enum ColorKind {
     Spring {
         spec: SpringSpec,
         channels: [SpringState; 4],
         target: ColorRgba,
         delay_s: f32,
         reduced_motion_instant: bool,
-        just_started: bool,
     },
     Timed {
         from: ColorRgba,
         to: ColorRgba,
         timer: TimedTransition,
-        just_started: bool,
     },
 }
+
+pub(crate) type ColorAnim = ChannelAnim<ColorKind>;
 
 #[inline]
 fn color_to_premul(c: ColorRgba) -> [f32; 4] {
@@ -198,7 +209,10 @@ impl ColorAnim {
             let spring = SpringSpec::new(raw_spring.stiffness, raw_spring.damping, raw_spring.mass);
             let dst = color_to_premul(target);
             let channels = match existing {
-                Some(Self::Spring { mut channels, .. }) => {
+                Some(Self {
+                    kind: ColorKind::Spring { mut channels, .. },
+                    ..
+                }) => {
                     for i in 0..4 {
                         channels[i].retarget(dst[i]);
                     }
@@ -213,14 +227,13 @@ impl ColorAnim {
             if delay_s <= 0.0 && channels.iter().all(|s| s.is_settled(&spring)) {
                 return None;
             }
-            Some(Self::Spring {
+            Some(Self::new(ColorKind::Spring {
                 spec: spring,
                 channels,
                 target,
                 delay_s,
                 reduced_motion_instant: spec.reduced_motion_instant,
-                just_started: true,
-            })
+            }))
         } else {
             if current_value == target {
                 return None;
@@ -229,19 +242,18 @@ impl ColorAnim {
             if timer.step(0.0, pref) {
                 return None;
             }
-            Some(Self::Timed {
+            Some(Self::new(ColorKind::Timed {
                 from: current_value,
                 to: target,
                 timer,
-                just_started: true,
-            })
+            }))
         }
     }
 
     #[inline]
     pub(crate) fn current(&self) -> ColorRgba {
-        match self {
-            Self::Spring {
+        match &self.kind {
+            ColorKind::Spring {
                 spec,
                 channels,
                 target,
@@ -258,27 +270,17 @@ impl ColorAnim {
                     ])
                 }
             }
-            Self::Timed { from, to, timer, .. } => lerp_color_rgba(*from, *to, timer.progress()),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn clear_just_started(&mut self) {
-        match self {
-            Self::Spring { just_started, .. } | Self::Timed { just_started, .. } => {
-                *just_started = false;
-            }
+            ColorKind::Timed { from, to, timer } => lerp_color_rgba(*from, *to, timer.progress()),
         }
     }
 
     pub(crate) fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, bool) {
-        match self {
-            Self::Spring {
+        match &mut self.kind {
+            ColorKind::Spring {
                 spec,
                 channels,
                 delay_s,
                 reduced_motion_instant,
-                just_started,
                 ..
             } => {
                 if pref.is_reduced() && *reduced_motion_instant {
@@ -286,10 +288,10 @@ impl ColorAnim {
                         s.snap_to_target();
                     }
                     *delay_s = 0.0;
-                    *just_started = false;
+                    self.just_started = false;
                     return (true, true);
                 }
-                if *just_started {
+                if self.just_started {
                     return (false, false);
                 }
                 let dt = consume_delay(delay_s, dt_s);
@@ -316,18 +318,13 @@ impl ColorAnim {
                 ]);
                 (all_settled, all_settled || after != before)
             }
-            Self::Timed {
-                from,
-                to,
-                timer,
-                just_started,
-            } => {
+            ColorKind::Timed { from, to, timer } => {
                 if pref.is_reduced() && timer.reduced_motion_instant {
                     timer.snap_to_target();
-                    *just_started = false;
+                    self.just_started = false;
                     return (true, true);
                 }
-                if *just_started {
+                if self.just_started {
                     return (false, false);
                 }
                 let before = lerp_color_rgba(*from, *to, timer.progress());
@@ -339,24 +336,24 @@ impl ColorAnim {
     }
 }
 
-/// 7-axis [`Transform2D`] animation channel preserving per-axis spring velocity on interruption.
+/// 7-axis [`Transform2D`] animation channel kind preserving per-axis spring velocity on interruption.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum TransformAnim {
+pub(crate) enum TransformKind {
     Spring {
         spec: SpringSpec,
         axes: [SpringState; 7],
         target: Transform2D,
         delay_s: f32,
         reduced_motion_instant: bool,
-        just_started: bool,
     },
     Timed {
         from: Transform2D,
         to: Transform2D,
         timer: TimedTransition,
-        just_started: bool,
     },
 }
+
+pub(crate) type TransformAnim = ChannelAnim<TransformKind>;
 
 #[inline]
 fn tf_to_axes(tf: &Transform2D) -> [f32; 7] {
@@ -406,7 +403,10 @@ impl TransformAnim {
             let spring = SpringSpec::new(raw_spring.stiffness, raw_spring.damping, raw_spring.mass);
             let dst = tf_to_axes(&target);
             let axes = match existing {
-                Some(Self::Spring { mut axes, .. }) => {
+                Some(Self {
+                    kind: TransformKind::Spring { mut axes, .. },
+                    ..
+                }) => {
                     for i in 0..7 {
                         axes[i].retarget(dst[i]);
                     }
@@ -421,14 +421,13 @@ impl TransformAnim {
             if delay_s <= 0.0 && axes.iter().all(|s| s.is_settled(&spring)) {
                 return None;
             }
-            Some(Self::Spring {
+            Some(Self::new(TransformKind::Spring {
                 spec: spring,
                 axes,
                 target,
                 delay_s,
                 reduced_motion_instant: spec.reduced_motion_instant,
-                just_started: true,
-            })
+            }))
         } else {
             if !transform_differs(&current_value, &target) {
                 return None;
@@ -437,19 +436,18 @@ impl TransformAnim {
             if timer.step(0.0, pref) {
                 return None;
             }
-            Some(Self::Timed {
+            Some(Self::new(TransformKind::Timed {
                 from: current_value,
                 to: target,
                 timer,
-                just_started: true,
-            })
+            }))
         }
     }
 
     #[inline]
     pub(crate) fn current(&self) -> Transform2D {
-        match self {
-            Self::Spring {
+        match &self.kind {
+            TransformKind::Spring {
                 spec,
                 axes,
                 target,
@@ -461,27 +459,17 @@ impl TransformAnim {
                     axes_to_tf(core::array::from_fn(|i| axes[i].value))
                 }
             }
-            Self::Timed { from, to, timer, .. } => lerp_transform_2d(from, to, timer.progress()),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn clear_just_started(&mut self) {
-        match self {
-            Self::Spring { just_started, .. } | Self::Timed { just_started, .. } => {
-                *just_started = false;
-            }
+            TransformKind::Timed { from, to, timer } => lerp_transform_2d(from, to, timer.progress()),
         }
     }
 
     pub(crate) fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, bool) {
-        match self {
-            Self::Spring {
+        match &mut self.kind {
+            TransformKind::Spring {
                 spec,
                 axes,
                 delay_s,
                 reduced_motion_instant,
-                just_started,
                 ..
             } => {
                 if pref.is_reduced() && *reduced_motion_instant {
@@ -489,10 +477,10 @@ impl TransformAnim {
                         s.snap_to_target();
                     }
                     *delay_s = 0.0;
-                    *just_started = false;
+                    self.just_started = false;
                     return (true, true);
                 }
-                if *just_started {
+                if self.just_started {
                     return (false, false);
                 }
                 let dt = consume_delay(delay_s, dt_s);
@@ -512,17 +500,13 @@ impl TransformAnim {
                 }
                 (all_settled, all_settled || any_moved)
             }
-            Self::Timed {
-                timer,
-                just_started,
-                ..
-            } => {
+            TransformKind::Timed { timer, .. } => {
                 if pref.is_reduced() && timer.reduced_motion_instant {
                     timer.snap_to_target();
-                    *just_started = false;
+                    self.just_started = false;
                     return (true, true);
                 }
-                if *just_started {
+                if self.just_started {
                     return (false, false);
                 }
                 let before = timer.progress();

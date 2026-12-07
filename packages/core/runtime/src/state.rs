@@ -409,7 +409,7 @@ impl RuntimeInner {
         (follow_up, armed_ack)
     }
 
-    pub(crate) fn submit_nv02(&mut self, bytes: &[u8]) -> Result<bool, RuntimeError> {
+    pub(crate) fn submit_nv02(&mut self, bytes: &[u8]) -> Result<(bool, bool), RuntimeError> {
         if self.app.is_some() {
             return Err(RuntimeError::InvalidArg(
                 "cannot submit NV02 wire frames while an app is attached",
@@ -421,10 +421,11 @@ impl RuntimeInner {
             ));
         }
         if bytes.is_empty() {
-            return Ok(false);
+            return Ok((false, false));
         }
         let mut has_changes = false;
         self.apply_wire_bytes(bytes, false, true, &mut has_changes)?;
+        let mut needs_wake = false;
         if has_changes {
             let now_ms = self.state.tick_hooks.last_now_ms().unwrap_or(0);
             self.state.tick_hooks.refresh_active_with_store(
@@ -432,12 +433,14 @@ impl RuntimeInner {
                 &self.state.merged_changes,
                 now_ms,
             );
+            needs_wake = !self.state.tick_hooks.next_demand(now_ms).is_idle()
+                || self.state.tick_hooks.has_pending_wakes();
         }
         let layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
         self.state.intrinsic_size_dirty = false;
         self.commit_and_publish(has_changes);
-        Ok(layout_invalidated)
+        Ok((layout_invalidated, needs_wake))
     }
 
     /// Atomically decodes a pre-validated Frame-0 `NV02` keyframe payload into a staging
@@ -481,6 +484,12 @@ impl RuntimeInner {
         self.state.wire_decoder = decoder;
         self.state.has_replica_state = true;
         self.state.merged_changes.copy_from(&changes);
+        let now_ms = self.state.tick_hooks.last_now_ms().unwrap_or(0);
+        self.state.tick_hooks.refresh_active_with_store(
+            &self.replica_store,
+            &self.state.merged_changes,
+            now_ms,
+        );
         self.state.needs_publish = true;
         self.commit_and_publish(true);
         Ok(())

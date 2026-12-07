@@ -55,10 +55,14 @@ pub(crate) struct SceneDelta {
     pub(crate) dirty: Vec<u32>,
     pub(crate) moved: Vec<u32>,
     pub(crate) removed: Vec<u32>,
-    /// `epoch` once a slot joined `dirty` or `moved` this frame.
+    /// `epoch` (`dirty`) or `epoch + 1` (`moved`) once a slot joined this frame's change sets.
     stamp: Vec<u32>,
+    /// Index of each `moved` slot inside `self.moved` so later content-dirty promotion removes it
+    /// in O(1) while keeping `dirty` and `moved` strictly disjoint.
+    moved_pos: Vec<u32>,
     /// `epoch` once a slot's `rects`/`locals` were updated this frame.
     rect_stamp: Vec<u32>,
+    /// Even nonzero per-frame epoch (`dirty = epoch`, `moved = epoch + 1`).
     epoch: u32,
     /// `epoch` once a slot is a root of, or was visited by, this frame's inherited-typography
     /// walk.
@@ -109,15 +113,18 @@ impl SceneDelta {
         if self.stamp.len() < cap {
             self.stamp.resize(cap, 0);
         }
+        if self.moved_pos.len() < cap {
+            self.moved_pos.resize(cap, 0);
+        }
         if self.rect_stamp.len() < cap {
             self.rect_stamp.resize(cap, 0);
         }
-        self.epoch = self.epoch.wrapping_add(1);
+        self.epoch = self.epoch.wrapping_add(2);
         if self.epoch == 0 {
             self.stamp.fill(0);
             self.rect_stamp.fill(0);
             self.inherit_stamp.fill(0);
-            self.epoch = 1;
+            self.epoch = 2;
         }
         self.clear_sets();
 
@@ -522,13 +529,27 @@ impl SceneDelta {
 
     #[inline]
     fn mark(&mut self, idx: usize, content: bool) {
-        if self.stamp[idx] != self.epoch {
-            self.stamp[idx] = self.epoch;
-            if content {
-                self.dirty.push(idx as u32);
-            } else {
-                self.moved.push(idx as u32);
+        let dirty_tag = self.epoch;
+        let moved_tag = self.epoch + 1;
+        let cur = self.stamp[idx];
+        if cur == dirty_tag {
+            return;
+        }
+        if content {
+            if cur == moved_tag {
+                let pos = self.moved_pos[idx] as usize;
+                let last = self.moved.pop().expect("moved_tag implies slot in moved");
+                if pos < self.moved.len() {
+                    self.moved[pos] = last;
+                    self.moved_pos[last as usize] = pos as u32;
+                }
             }
+            self.stamp[idx] = dirty_tag;
+            self.dirty.push(idx as u32);
+        } else if cur != moved_tag {
+            self.stamp[idx] = moved_tag;
+            self.moved_pos[idx] = self.moved.len() as u32;
+            self.moved.push(idx as u32);
         }
     }
 }

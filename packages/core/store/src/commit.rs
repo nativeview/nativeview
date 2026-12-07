@@ -59,8 +59,14 @@ impl Transaction<'_> {
         let s = self.core.store;
         changes.clear();
         s.frame += 1;
-        s.commit_epoch = s.commit_epoch.wrapping_add(1).max(1);
         changes.frame = s.frame;
+        let mut any_mutation = !s.created.is_empty()
+            || !s.removed.is_empty()
+            || !s.reparented.as_slice().is_empty()
+            || !s.touched.as_slice().is_empty()
+            || !s.pending_free.is_empty()
+            || !s.resources.defined.is_empty()
+            || !s.resources.released.is_empty();
 
         for &id in &s.created {
             let row = &mut s.nodes[id.node_index()];
@@ -104,6 +110,7 @@ impl Transaction<'_> {
             if col.dirty.as_slice().is_empty() && col.detached.is_empty() {
                 continue;
             }
+            any_mutation = true;
             let t = changes.next_table(slot);
             let dirty_len = col.dirty.as_slice().len();
             if t.nodes.capacity() < dirty_len {
@@ -165,6 +172,9 @@ impl Transaction<'_> {
                     s.free.push_back(index);
                 }
             }
+        }
+        if any_mutation {
+            s.commit_epoch = s.commit_epoch.wrapping_add(1).max(1);
         }
     }
 }

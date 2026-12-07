@@ -2,158 +2,51 @@
 //! `NvSceneView` `Visual`, `Transform`, and `Typography` slabs without mutating `NodeStore`.
 //!
 //! When no `FrameTickHook` publishes overrides (`overrides.is_empty()`), this module is a single
-//! predicted branch and `NvSceneView` borrows `NodeStore` slabs directly with zero copies.
+//! predicted branch and `NvSceneView` borrows `NodeStore` slabs directly with zero copies. When
+//! overrides stay active across frames without `NodeStore` mutations (same `(instance_id,
+//! commit_epoch)`), shadow slabs restore only the previously patched slots in O(active) instead of
+//! copying the full table.
 
-use nativeview_abi::table::{
-    NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
-};
+use nativeview_abi::table::NvTableView;
 use nativeview_abi::{slab_ptr, NodeId, NvNodeRow};
 use nativeview_engine::{
     NodePublishOverride, ScenePublishOverrides, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
     OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY,
 };
-use nativeview_store::{NodeStore, NvTable, Prop, Rgba, ScalarField, TableSlot};
+use nativeview_store::{NodeStore, NvTable, Rgba, TableSlot};
 use nativeview_tables::tables::{Transform, Typography, Visual};
 
+use super::shadow::{empty_table_view, patch_row_prop, sort_and_dedup_tail, SparseTableShadow};
 use crate::delta::SceneDelta;
 
-const PAGE_LEN: usize = NV_ROW_INDEX_PAGE_LEN as usize;
-const PAGE_MASK: usize = PAGE_LEN - 1;
-
-/// Patches one scalar/wide-opt `Prop` into a raw table row word slice using the table's canonical
-/// `#[derive(NvTable)]` field metadata (also setting word-0 `__explicit` on inherited tables).
-#[inline]
-fn patch_row_prop<T: NvTable, V: ScalarField>(row: &mut [u32], prop: Prop<T, V>, value: V) {
-    V::encode_patch_ops(
-        value,
-        prop.word() as usize,
-        prop.shift() as u32,
-        prop.mask(),
-        prop.val_word() as usize,
-        &mut |w, clear, set| {
-            row[w] = (row[w] & !clear) | set;
-        },
-    );
-    let explicit = prop.explicit_mask();
-    if explicit != 0 {
-        row[0] |= explicit;
-    }
-}
-
-/// Reusable grow-only shadow storage for one sparse table (`Transform` or `Typography`).
-#[derive(Default)]
-struct SparseTableShadow {
-    active: bool,
-    rows: Vec<u32>,
-    owners: Vec<NodeId>,
-    dir: Vec<u32>,
-    pages: Vec<u32>,
-}
-
-impl SparseTableShadow {
-    #[inline]
-    fn clear(&mut self) {
-        self.active = false;
-        self.rows.clear();
-        self.owners.clear();
-        self.dir.clear();
-        self.pages.clear();
-    }
-
-    /// Initializes the shadow from `store`'s live sparse column (if allocated).
-    fn seed_from_store<T: NvTable>(&mut self, store: &NodeStore) {
-        self.rows.clear();
-        self.owners.clear();
-        self.dir.clear();
-        self.pages.clear();
-        if let Some(t) = store.table_storage(T::slot()) {
-            self.rows.extend_from_slice(t.rows);
-            self.owners.extend_from_slice(t.owners);
-            self.dir.extend_from_slice(t.row_index_dir);
-            self.pages.extend_from_slice(t.row_index_pages);
-        }
-        self.active = true;
-    }
-
-    #[inline]
-    fn find_row(&self, node_idx: usize) -> Option<usize> {
-        let dir_slot = node_idx >> NV_ROW_INDEX_PAGE_BITS;
-        let page = *self.dir.get(dir_slot)?;
-        if page == NV_ROW_INDEX_NO_PAGE {
-            return None;
-        }
-        let off = (page as usize) * PAGE_LEN + (node_idx & PAGE_MASK);
-        let row_plus_one = *self.pages.get(off)?;
-        row_plus_one.checked_sub(1).map(|r| r as usize)
-    }
-
-    fn set_index(&mut self, node_idx: usize, row_plus_one: u32) {
-        let dir_slot = node_idx >> NV_ROW_INDEX_PAGE_BITS;
-        if self.dir.len() <= dir_slot {
-            self.dir.resize(dir_slot + 1, NV_ROW_INDEX_NO_PAGE);
-        }
-        if self.dir[dir_slot] == NV_ROW_INDEX_NO_PAGE {
-            let page_idx = (self.pages.len() / PAGE_LEN) as u32;
-            self.dir[dir_slot] = page_idx;
-            self.pages.resize(self.pages.len() + PAGE_LEN, 0);
-        }
-        let page = self.dir[dir_slot] as usize;
-        self.pages[page * PAGE_LEN + (node_idx & PAGE_MASK)] = row_plus_one;
-    }
-
-    /// Returns `(row_words_mut, inserted_synthetic)` for `node`, appending a default row and
-    /// updating the paged row index if `node` had no row in `store`.
-    fn ensure_row<T: NvTable>(&mut self, node: NodeId) -> (&mut [u32], bool) {
-        let w = T::DESC.words();
-        let node_idx = node.index();
-        if let Some(r) = self.find_row(node_idx) {
-            return (&mut self.rows[r * w..(r + 1) * w], false);
-        }
-        let r = self.owners.len();
-        self.owners.push(node);
-        let start = self.rows.len();
-        self.rows.extend_from_slice(T::DESC.defaults);
-        self.set_index(node_idx, (r + 1) as u32);
-        (&mut self.rows[start..start + w], true)
-    }
-
-    fn write_into_view<T: NvTable>(&self, tv: &mut NvTableView) {
-        tv.key_lo = T::DESC.key.lo();
-        tv.key_hi = T::DESC.key.hi();
-        tv.slot = T::slot().0 as u32;
-        tv.words = T::DESC.words() as u32;
-        tv.row_count = self.owners.len() as u32;
-        tv.row_index_dir_len = self.dir.len() as u32;
-        tv.row_index_page_count = (self.pages.len() / PAGE_LEN) as u32;
-        tv.rows = slab_ptr(&self.rows);
-        tv.owners = slab_ptr(&self.owners);
-        tv.row_index_dir = slab_ptr(&self.dir);
-        tv.row_index_pages = slab_ptr(&self.pages);
-    }
-
-    fn matches_view(&self, tv: &NvTableView) -> bool {
-        tv.row_count as usize == self.owners.len()
-            && tv.rows == slab_ptr(&self.rows)
-            && tv.owners == slab_ptr(&self.owners)
-            && tv.row_index_dir_len as usize == self.dir.len()
-            && tv.row_index_dir == slab_ptr(&self.dir)
-            && tv.row_index_page_count as usize * PAGE_LEN == self.pages.len()
-            && tv.row_index_pages == slab_ptr(&self.pages)
-    }
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum DenseShadowMode {
+    #[default]
+    Inactive,
+    /// Synthetic empty `Visual` table published only to emit `detached_owners` on settle.
+    EmptySynthetic,
+    Active,
 }
 
 /// Reusable grow-only publish-time override buffers owned by `SurfaceState`.
 #[derive(Default)]
 pub(crate) struct PublishOverrideBuffers {
     rows_active: bool,
+    rows_key: (u64, u64),
     rows: Vec<NvNodeRow>,
-    visual_active: bool,
+    rows_dirty_indices: Vec<usize>,
+    visual_mode: DenseShadowMode,
+    visual_key: (u64, u64),
     visual_rows: Vec<u32>,
     visual_row_count: usize,
+    visual_dirty_indices: Vec<usize>,
     transform: SparseTableShadow,
     typography: SparseTableShadow,
     /// Merged `dirty_owners` / `detached_owners` slices for tables touched by publish overrides.
     dirty_buf: Vec<NodeId>,
+    /// Epoch-stamped node slot membership set for O(1) active-override lookup in `build_dirty_patch`.
+    override_stamp: Vec<u32>,
+    override_epoch: u32,
 }
 
 /// Deferred pointer patch into `published_tables[table_idx]` applied once `dirty_buf` stops growing.
@@ -167,14 +60,29 @@ struct DirtyPatch {
 }
 
 impl PublishOverrideBuffers {
+    /// Clears published-view pointer bindings while preserving warm shadow caches across frames.
     #[inline]
-    pub(crate) fn clear_active(&mut self) {
+    pub(crate) fn clear_published(&mut self) {
         self.rows_active = false;
-        self.visual_active = false;
-        self.visual_row_count = 0;
-        self.transform.clear();
-        self.typography.clear();
+        self.visual_mode = DenseShadowMode::Inactive;
+        self.transform.clear_published();
+        self.typography.clear_published();
         self.dirty_buf.clear();
+    }
+
+    /// Discards all cached shadow snapshots (scene epoch reset or store replacement).
+    #[inline]
+    pub(crate) fn reset_cache(&mut self) {
+        self.clear_published();
+        self.rows_key = (0, 0);
+        self.rows.clear();
+        self.rows_dirty_indices.clear();
+        self.visual_key = (0, 0);
+        self.visual_rows.clear();
+        self.visual_row_count = 0;
+        self.visual_dirty_indices.clear();
+        self.transform.reset_cache();
+        self.typography.reset_cache();
     }
 
     #[inline]
@@ -190,16 +98,32 @@ impl PublishOverrideBuffers {
     /// Returns `Some(matches)` when `tv` points at one of our active shadow tables, or `None` if
     /// `tv` is an unshadowed `NodeStore` table.
     pub(crate) fn matches_table(&self, tv: &NvTableView) -> Option<bool> {
-        if self.visual_active && tv.slot == Visual::slot().0 as u32 {
-            return Some(
-                tv.row_count as usize == self.visual_row_count
-                    && tv.rows == slab_ptr(&self.visual_rows)
-                    && tv.owners.is_null()
-                    && tv.row_index_dir_len == 0
-                    && tv.row_index_dir.is_null()
-                    && tv.row_index_page_count == 0
-                    && tv.row_index_pages.is_null(),
-            );
+        if tv.slot == Visual::slot().0 as u32 {
+            match self.visual_mode {
+                DenseShadowMode::Inactive => {}
+                DenseShadowMode::EmptySynthetic => {
+                    return Some(
+                        tv.row_count == 0
+                            && tv.rows.is_null()
+                            && tv.owners.is_null()
+                            && tv.row_index_dir_len == 0
+                            && tv.row_index_dir.is_null()
+                            && tv.row_index_page_count == 0
+                            && tv.row_index_pages.is_null(),
+                    );
+                }
+                DenseShadowMode::Active => {
+                    return Some(
+                        tv.row_count as usize == self.visual_row_count
+                            && tv.rows == slab_ptr(&self.visual_rows)
+                            && tv.owners.is_null()
+                            && tv.row_index_dir_len == 0
+                            && tv.row_index_dir.is_null()
+                            && tv.row_index_page_count == 0
+                            && tv.row_index_pages.is_null(),
+                    );
+                }
+            }
         }
         if self.transform.active && tv.slot == Transform::slot().0 as u32 {
             return Some(self.transform.matches_view(tv));
@@ -210,23 +134,33 @@ impl PublishOverrideBuffers {
         None
     }
 
-    /// Ensures `self.rows` holds a mutable copy of `store.node_rows()` and sets `slot`'s bit in
-    /// `table_set` for `node_idx`.
+    /// Ensures `self.rows` mirrors `store.node_rows()` (O(prev_synthetic) restore when the store
+    /// key matches) and sets `slot`'s bit in `table_set` for `node_idx`.
     fn set_node_table_bit(&mut self, store: &NodeStore, node_idx: usize, slot: TableSlot) {
         if !self.rows_active {
             let src = store.node_rows();
-            self.rows.clear();
             // SAFETY: `NodeRow` and `NvNodeRow` are compile-time layout-locked bit-for-bit equal
             // in `crate::state` and `nativeview_store::node_row`.
             let src_nv = unsafe {
                 core::slice::from_raw_parts(src.as_ptr().cast::<NvNodeRow>(), src.len())
             };
-            self.rows.extend_from_slice(src_nv);
+            let key = (store.instance_id(), store.commit_epoch());
+            if self.rows_key == key && key.0 != 0 && self.rows.len() == src_nv.len() {
+                for prev_idx in self.rows_dirty_indices.drain(..) {
+                    self.rows[prev_idx] = src_nv[prev_idx];
+                }
+            } else {
+                self.rows.clear();
+                self.rows.extend_from_slice(src_nv);
+                self.rows_dirty_indices.clear();
+                self.rows_key = key;
+            }
             self.rows_active = true;
         }
         if let Some(row) = self.rows.get_mut(node_idx) {
             let s = slot.0 as usize;
             row.table_set[s >> 5] |= 1u32 << (s & 31);
+            self.rows_dirty_indices.push(node_idx);
         }
     }
 
@@ -240,13 +174,13 @@ impl PublishOverrideBuffers {
         delta: &mut SceneDelta,
     ) -> *const NvNodeRow {
         let raw_rows = slab_ptr(store.node_rows()).cast::<NvNodeRow>();
-        self.clear_active();
+        self.clear_published();
         if overrides.is_empty() {
             return raw_rows;
         }
 
-        // 1. Mark all active and newly-settled nodes dirty in `SceneDelta` (so retained hosts
-        //    re-read them in O(animating), including inherited typography descendants).
+        // 1. Mark all active and newly-settled nodes dirty in `SceneDelta` (promoting any node
+        //    previously stamped `moved` into `dirty` while keeping the sets disjoint).
         let mut any_visual = false;
         let mut any_transform = false;
         let mut any_typography = false;
@@ -340,30 +274,52 @@ impl PublishOverrideBuffers {
         let w = Visual::DESC.words();
         let cap = store.capacity();
 
+        let mut need_synthetic = false;
         let table_idx = if let Some(i) = find_table_idx(published_tables, slot) {
             i
-        } else if any_active {
+        } else {
+            need_synthetic = true;
             published_tables.push(empty_table_view::<Visual>());
             published_tables.len() - 1
-        } else {
-            return None;
         };
 
         if any_active {
-            self.visual_rows.clear();
-            if let Some(t) = store.table_storage(slot) {
-                self.visual_rows.extend_from_slice(t.rows);
-                let have_rows = self.visual_rows.len() / w;
-                for _ in have_rows..cap {
-                    self.visual_rows.extend_from_slice(Visual::DESC.defaults);
+            let key = (store.instance_id(), store.commit_epoch());
+            if self.visual_key == key
+                && key.0 != 0
+                && self.visual_row_count == cap
+                && self.visual_rows.len() == cap * w
+            {
+                let live_rows = store.table_storage(slot).map(|t| t.rows);
+                for prev_idx in self.visual_dirty_indices.drain(..) {
+                    let start = prev_idx * w;
+                    let end = start + w;
+                    if let Some(src) = live_rows
+                        && end <= src.len()
+                    {
+                        self.visual_rows[start..end].copy_from_slice(&src[start..end]);
+                    } else {
+                        self.visual_rows[start..end].copy_from_slice(Visual::DESC.defaults);
+                    }
                 }
             } else {
-                for _ in 0..cap {
-                    self.visual_rows.extend_from_slice(Visual::DESC.defaults);
+                self.visual_rows.clear();
+                if let Some(t) = store.table_storage(slot) {
+                    self.visual_rows.extend_from_slice(t.rows);
+                    let have_rows = self.visual_rows.len() / w;
+                    for _ in have_rows..cap {
+                        self.visual_rows.extend_from_slice(Visual::DESC.defaults);
+                    }
+                } else {
+                    for _ in 0..cap {
+                        self.visual_rows.extend_from_slice(Visual::DESC.defaults);
+                    }
                 }
+                self.visual_row_count = cap;
+                self.visual_dirty_indices.clear();
+                self.visual_key = key;
             }
-            self.visual_row_count = cap;
-            self.visual_active = true;
+            self.visual_mode = DenseShadowMode::Active;
 
             for entry in &overrides.entries {
                 if !entry.has_visual() || !store.is_live(entry.node) {
@@ -377,6 +333,7 @@ impl PublishOverrideBuffers {
                 if need_init {
                     self.set_node_table_bit(store, idx, slot);
                 }
+                self.visual_dirty_indices.push(idx);
                 let row = &mut self.visual_rows[idx * w..(idx + 1) * w];
                 if need_init {
                     row.copy_from_slice(Visual::DESC.defaults);
@@ -387,6 +344,8 @@ impl PublishOverrideBuffers {
             let tv = &mut published_tables[table_idx];
             tv.row_count = self.visual_row_count as u32;
             tv.rows = slab_ptr(&self.visual_rows);
+        } else if need_synthetic {
+            self.visual_mode = DenseShadowMode::EmptySynthetic;
         }
 
         Some(self.build_dirty_patch(
@@ -418,7 +377,7 @@ impl PublishOverrideBuffers {
         };
 
         if any_active || need_synthetic {
-            self.transform.seed_from_store::<Transform>(store);
+            self.transform.prepare_from_store::<Transform>(store);
             if any_active {
                 for entry in &overrides.entries {
                     if !entry.has_transform() || !store.is_live(entry.node) {
@@ -471,7 +430,7 @@ impl PublishOverrideBuffers {
         };
 
         if any_active || need_synthetic {
-            self.typography.seed_from_store::<Typography>(store);
+            self.typography.prepare_from_store::<Typography>(store);
             if any_active {
                 for entry in &overrides.entries {
                     if !entry.has_text_color() || !store.is_live(entry.node) {
@@ -510,6 +469,17 @@ impl PublishOverrideBuffers {
         matches_entry: fn(&NodePublishOverride) -> bool,
         settled: &[NodeId],
     ) -> DirtyPatch {
+        let cap = store.capacity();
+        if self.override_stamp.len() < cap {
+            self.override_stamp.resize(cap, 0);
+        }
+        self.override_epoch = self.override_epoch.wrapping_add(1);
+        if self.override_epoch == 0 {
+            self.override_stamp.fill(0);
+            self.override_epoch = 1;
+        }
+        let epoch = self.override_epoch;
+
         // 1. Merged `dirty_owners`: existing + live active overrides + live settled attached nodes.
         let dirty_start = self.dirty_buf.len();
         if tv.dirty_count > 0 && !tv.dirty_owners.is_null() {
@@ -521,6 +491,10 @@ impl PublishOverrideBuffers {
         for entry in &overrides.entries {
             if matches_entry(entry) && store.is_live(entry.node) {
                 self.dirty_buf.push(entry.node);
+                let idx = entry.node.index();
+                if idx < self.override_stamp.len() {
+                    self.override_stamp[idx] = epoch;
+                }
             }
         }
         for &id in settled {
@@ -538,10 +512,9 @@ impl PublishOverrideBuffers {
                 core::slice::from_raw_parts(tv.detached_owners, tv.detached_count as usize)
             };
             for &id in existing {
-                let overridden = overrides
-                    .entries
-                    .iter()
-                    .any(|e| e.node == id && matches_entry(e));
+                let idx = id.index();
+                let overridden =
+                    store.is_live(id) && idx < self.override_stamp.len() && self.override_stamp[idx] == epoch;
                 if !overridden {
                     self.dirty_buf.push(id);
                 }
@@ -549,10 +522,8 @@ impl PublishOverrideBuffers {
         }
         for &id in settled {
             if store.is_live(id) && !store.has_slot(id, slot) {
-                let overridden = overrides
-                    .entries
-                    .iter()
-                    .any(|e| e.node == id && matches_entry(e));
+                let idx = id.index();
+                let overridden = idx < self.override_stamp.len() && self.override_stamp[idx] == epoch;
                 if !overridden {
                     self.dirty_buf.push(id);
                 }
@@ -590,42 +561,4 @@ fn patch_visual_entry(row: &mut [u32], entry: &NodePublishOverride) {
 fn find_table_idx(tables: &[NvTableView], slot: TableSlot) -> Option<usize> {
     let raw = slot.0 as u32;
     tables.iter().position(|tv| tv.slot == raw)
-}
-
-fn empty_table_view<T: NvTable>() -> NvTableView {
-    NvTableView {
-        key_lo: T::DESC.key.lo(),
-        key_hi: T::DESC.key.hi(),
-        slot: T::slot().0 as u32,
-        words: T::DESC.words() as u32,
-        row_count: 0,
-        dirty_count: 0,
-        detached_count: 0,
-        row_index_dir_len: 0,
-        row_index_page_count: 0,
-        _pad0: 0,
-        rows: core::ptr::null(),
-        owners: core::ptr::null(),
-        dirty_owners: core::ptr::null(),
-        detached_owners: core::ptr::null(),
-        row_index_dir: core::ptr::null(),
-        row_index_pages: core::ptr::null(),
-    }
-}
-
-fn sort_and_dedup_tail(buf: &mut Vec<NodeId>, start: usize) -> usize {
-    let slice = &mut buf[start..];
-    if slice.len() <= 1 {
-        return slice.len();
-    }
-    slice.sort_unstable_by_key(|id| id.raw());
-    let mut write = 1usize;
-    for read in 1..slice.len() {
-        if slice[read] != slice[write - 1] {
-            slice[write] = slice[read];
-            write += 1;
-        }
-    }
-    buf.truncate(start + write);
-    write
 }

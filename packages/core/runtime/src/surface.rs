@@ -384,9 +384,12 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn submit_nv02_shared(&self, bytes: &[u8]) -> Result<(), RuntimeError> {
-        let layout_invalidated = self.with_write(|inner| inner.submit_nv02(bytes))?;
+        let (layout_invalidated, needs_wake) = self.with_write(|inner| inner.submit_nv02(bytes))?;
         if layout_invalidated {
             self.core.intrinsic_size.notify();
+        }
+        if needs_wake {
+            self.core.wake.trigger();
         }
         Ok(())
     }
