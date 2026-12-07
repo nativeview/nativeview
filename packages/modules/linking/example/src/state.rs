@@ -44,79 +44,54 @@ pub const URL_PRESETS: [UrlPreset; 4] = [
 /// Pre-seeded inbox deep link used by standalone desktop preview and smoke runs.
 pub const DEMO_INBOX_URL: &str = "nv://inbox/welcome-42";
 
-/// Selectable `nv.link` browsing context targets.
+/// Selectable `nv.link` browsing context target option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TargetChoice {
-    Blank,
-    Self_,
-    Parent,
+pub struct TargetOption {
+    pub test_id: &'static str,
+    pub label: &'static str,
+    pub target: LinkTarget,
 }
 
-impl TargetChoice {
-    pub const ALL: [Self; 3] = [Self::Blank, Self::Self_, Self::Parent];
+/// Built-in `nv.link` browsing context targets.
+pub const TARGET_OPTIONS: [TargetOption; 3] = [
+    TargetOption {
+        test_id: "target-blank",
+        label: "_blank",
+        target: LinkTarget::Blank,
+    },
+    TargetOption {
+        test_id: "target-self",
+        label: "_self",
+        target: LinkTarget::Self_,
+    },
+    TargetOption {
+        test_id: "target-parent",
+        label: "_parent",
+        target: LinkTarget::Parent,
+    },
+];
 
-    #[must_use]
-    pub const fn test_id(self) -> &'static str {
-        match self {
-            Self::Blank => "target-blank",
-            Self::Self_ => "target-self",
-            Self::Parent => "target-parent",
-        }
-    }
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Blank => "_blank",
-            Self::Self_ => "_self",
-            Self::Parent => "_parent",
-        }
-    }
-
-    #[must_use]
-    pub const fn to_link_target(self) -> LinkTarget {
-        match self {
-            Self::Blank => LinkTarget::Blank,
-            Self::Self_ => LinkTarget::Self_,
-            Self::Parent => LinkTarget::Parent,
-        }
-    }
-}
-
-/// Selectable `nv.link` relationship flag presets.
+/// Selectable `nv.link` relationship flag option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RelChoice {
-    SafeExternal,
-    NoFollow,
+pub struct RelOption {
+    pub test_id: &'static str,
+    pub label: &'static str,
+    pub rel: LinkRel,
 }
 
-impl RelChoice {
-    pub const ALL: [Self; 2] = [Self::SafeExternal, Self::NoFollow];
-
-    #[must_use]
-    pub const fn test_id(self) -> &'static str {
-        match self {
-            Self::SafeExternal => "rel-safe",
-            Self::NoFollow => "rel-nofollow",
-        }
-    }
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::SafeExternal => "noopener noreferrer",
-            Self::NoFollow => "nofollow",
-        }
-    }
-
-    #[must_use]
-    pub const fn to_link_rel(self) -> LinkRel {
-        match self {
-            Self::SafeExternal => LinkRel::NOOPENER.union(LinkRel::NOREFERRER),
-            Self::NoFollow => LinkRel::NOFOLLOW,
-        }
-    }
-}
+/// Built-in `nv.link` relationship flag presets.
+pub const REL_OPTIONS: [RelOption; 2] = [
+    RelOption {
+        test_id: "rel-safe",
+        label: "noopener noreferrer",
+        rel: LinkRel::NOOPENER.union(LinkRel::NOREFERRER),
+    },
+    RelOption {
+        test_id: "rel-nofollow",
+        label: "nofollow",
+        rel: LinkRel::NOFOLLOW,
+    },
+];
 
 /// Live Direct-FFI interaction readout displayed by `LinkingShowcaseApp`.
 #[derive(Debug, Clone, PartialEq, Eq)]

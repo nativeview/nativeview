@@ -15,7 +15,7 @@ use nativeview_ui::{
 use nativeview_view::{component, table_effect, view, AnyView, View};
 
 use crate::state::{
-    contract_validation_label, LinkingReadout, RelChoice, TargetChoice, URL_PRESETS,
+    contract_validation_label, LinkingReadout, REL_OPTIONS, TARGET_OPTIONS, URL_PRESETS,
 };
 
 fn resolve_linking_client(host: &DirectHostHandle) -> Option<DirectLinkingClient> {
@@ -31,18 +31,18 @@ fn resolve_linking_client(host: &DirectHostHandle) -> Option<DirectLinkingClient
 pub fn LinkingShowcaseApp() -> impl View {
     let host = use_direct_host();
     let preset_idx = LocalSignal::new(0usize);
-    let target_choice = LocalSignal::new(TargetChoice::Blank);
-    let rel_choice = LocalSignal::new(RelChoice::SafeExternal);
+    let target_idx = LocalSignal::new(0usize);
+    let rel_idx = LocalSignal::new(0usize);
     let readout = LocalSignal::new(LinkingReadout::default());
 
     let link_modifier = table_effect(
-        move || (preset_idx.get(), target_choice.get(), rel_choice.get()),
-        move |tx, node, &(idx, target, rel)| {
+        move || (preset_idx.get(), target_idx.get(), rel_idx.get()),
+        move |tx, node, &(idx, t_idx, r_idx)| {
             let preset = URL_PRESETS[idx];
             tx.edit::<Link>(node)
                 .href(preset.url)
-                .target(target.to_link_target())
-                .rel(rel.to_link_rel());
+                .target(TARGET_OPTIONS[t_idx].target)
+                .rel(REL_OPTIONS[r_idx].rel);
         },
     );
 
@@ -69,45 +69,47 @@ pub fn LinkingShowcaseApp() -> impl View {
         })
         .collect();
 
-    let target_buttons: Vec<AnyView> = TargetChoice::ALL
-        .into_iter()
-        .map(|choice| {
+    let target_buttons: Vec<AnyView> = TARGET_OPTIONS
+        .iter()
+        .enumerate()
+        .map(|(idx, choice)| {
             AnyView::new(view! {
                 Button(
-                    test_id: choice.test_id(),
+                    test_id: choice.test_id,
                     size: ButtonSize::Sm,
                     variant: move || {
-                        if target_choice.get() == choice {
+                        if target_idx.get() == idx {
                             ButtonVariant::Primary
                         } else {
                             ButtonVariant::Outline
                         }
                     },
-                    on_press: move |()| target_choice.set(choice),
+                    on_press: move |()| target_idx.set(idx),
                 ) {
-                    Text(choice.label())
+                    Text(choice.label)
                 }
             })
         })
         .collect();
 
-    let rel_buttons: Vec<AnyView> = RelChoice::ALL
-        .into_iter()
-        .map(|choice| {
+    let rel_buttons: Vec<AnyView> = REL_OPTIONS
+        .iter()
+        .enumerate()
+        .map(|(idx, choice)| {
             AnyView::new(view! {
                 Button(
-                    test_id: choice.test_id(),
+                    test_id: choice.test_id,
                     size: ButtonSize::Sm,
                     variant: move || {
-                        if rel_choice.get() == choice {
+                        if rel_idx.get() == idx {
                             ButtonVariant::Primary
                         } else {
                             ButtonVariant::Outline
                         }
                     },
-                    on_press: move |()| rel_choice.set(choice),
+                    on_press: move |()| rel_idx.set(idx),
                 ) {
-                    Text(choice.label())
+                    Text(choice.label)
                 }
             })
         })
@@ -254,8 +256,8 @@ pub fn LinkingShowcaseApp() -> impl View {
                                 format!(
                                     "Anchor: {}  [target={} rel={}]",
                                     p.url,
-                                    target_choice.get().label(),
-                                    rel_choice.get().label()
+                                    TARGET_OPTIONS[target_idx.get()].label,
+                                    REL_OPTIONS[rel_idx.get()].label
                                 )
                             },
                             test_id: "linking-anchor-label",
