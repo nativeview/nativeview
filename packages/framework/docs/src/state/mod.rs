@@ -574,13 +574,11 @@ fn expand_ancestors_for_route(
                 index_route,
                 children,
                 ..
-            } => {
-                if index_route.as_deref() == Some(target_route)
-                    || expand_ancestors_for_route(children, target_route, collapsed)
-                {
-                    collapsed.remove(slug);
-                    return true;
-                }
+            } if index_route.as_deref() == Some(target_route)
+                || expand_ancestors_for_route(children, target_route, collapsed) =>
+            {
+                collapsed.remove(slug);
+                return true;
             }
             _ => {}
         }

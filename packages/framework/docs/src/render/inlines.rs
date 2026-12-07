@@ -420,11 +420,11 @@ fn resolve_image_url(base_path: &str, url: &str) -> String {
 }
 
 fn themed_docs_svg_variants(url: &str) -> Option<(String, String)> {
-    let (prefix, rest) = if let Some(idx) = url.find("/assets/docs/") {
-        (&url[..idx + "/assets/docs/".len()], &url[idx + "/assets/docs/".len()..])
-    } else {
-        return None;
-    };
+    let idx = url.find("/assets/docs/")?;
+    let (prefix, rest) = (
+        &url[..idx + "/assets/docs/".len()],
+        &url[idx + "/assets/docs/".len()..],
+    );
     let stem = rest.strip_suffix(".svg")?;
     if stem.is_empty()
         || stem.contains('/')

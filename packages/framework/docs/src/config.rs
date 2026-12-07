@@ -369,20 +369,19 @@ impl DocsSiteConfig {
                     children,
                     ..
                 } = node
+                    && slug == target_slug
                 {
-                    if slug == target_slug {
-                        let mut scoped = Vec::with_capacity(children.len() + 1);
-                        if let Some(route) = index_route {
-                            scoped.push(NavNode::Page {
-                                title: format!("All {title}"),
-                                route: route.clone(),
-                                badge: None,
-                                icon: None,
-                            });
-                        }
-                        scoped.extend(children.iter().cloned());
-                        return scoped;
+                    let mut scoped = Vec::with_capacity(children.len() + 1);
+                    if let Some(route) = index_route {
+                        scoped.push(NavNode::Page {
+                            title: format!("All {title}"),
+                            route: route.clone(),
+                            badge: None,
+                            icon: None,
+                        });
                     }
+                    scoped.extend(children.iter().cloned());
+                    return scoped;
                 }
             }
         }

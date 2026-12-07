@@ -75,6 +75,43 @@ Cross FFI boundaries via flat binary scenes only.
             });
         });
 
+        let gfm_doc = r#"CommonMark &amp; GFM Document
+============================
+
+See [Reference][ref-a], [Collapsed][], www.nativeview.org/docs, and team@nativeview.org.
+Supports ~strike~, ~~double~~, ***bold italic***, and entities (&mdash; &#x1F600;).
+
+    // Indented code block
+    let value = 42;
+
+- [x] Nested list item
+  - Sub-item with `inline | pipe`
+    1. Ordered leaf
+- [ ] Pending task
+
+> Outer quote
+> > Nested quote with [Reference][ref-a]
+
+| Expr | Escaped | Align |
+| :--- | :---: | ---: |
+| `` a | `b` `` | foo \| bar | 1 |
+| `x | y` | ok | 2 |
+
+[ref-a]: https://nativeview.org/docs "NativeView Docs"
+[collapsed]: https://nativeview.org/guide
+"#;
+
+        g.bench_function("compile_document_full_gfm_commonmark", |b| {
+            b.iter(|| {
+                let page = compile_document(
+                    black_box("/gfm"),
+                    black_box("gfm.md"),
+                    black_box(gfm_doc),
+                );
+                black_box(page.blocks.len())
+            });
+        });
+
         let (index, encoded) = build_bench_index();
 
         g.bench_function("search_index_encode_80_pages", |b| {

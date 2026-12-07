@@ -1,7 +1,9 @@
-//! Block-level syntax helpers (code fences, headings, tables, lists, plain-text extraction).
+//! Block-level syntax helpers (indentation, code fences, headings, tables, lists, plain-text).
+
+use std::borrow::Cow;
 
 use crate::ast::{Block, DirectiveBlock, MdxTableAlign};
-use crate::inline::append_inline_plain_text;
+use crate::inline::{append_inline_plain_text, parse_code_span};
 
 pub(crate) struct ParsedCodeMeta {
     pub lang: Option<String>,
@@ -15,12 +17,114 @@ pub(crate) struct ListMarker<'a> {
     pub indent: usize,
     pub content_indent: usize,
     pub ordered: bool,
+    pub delimiter: u8,
     pub number: Option<usize>,
     pub checked: Option<bool>,
     pub rest: &'a str,
+    pub can_interrupt_paragraph: bool,
 }
 
-pub(crate) fn parse_code_fence_open(trimmed: &str) -> Option<(u8, usize, &str)> {
+/// Count leading indentation columns (space = +1, tab = advance to next multiple of 4).
+pub(crate) fn leading_indent_cols(line: &str) -> usize {
+    let mut cols = 0usize;
+    for b in line.bytes() {
+        match b {
+            b' ' => cols += 1,
+            b'\t' => cols += 4 - (cols % 4),
+            _ => break,
+        }
+    }
+    cols
+}
+
+/// Strip up to `target_cols` leading indentation columns, expanding a partially consumed tab into
+/// spaces per CommonMark §2.2. Returns `Cow::Borrowed` in the common space-only case.
+pub(crate) fn strip_indent_cols<'a>(line: &'a str, target_cols: usize) -> Cow<'a, str> {
+    if target_cols == 0 {
+        return Cow::Borrowed(line);
+    }
+    let bytes = line.as_bytes();
+    let mut cols = 0usize;
+    let mut idx = 0usize;
+    while idx < bytes.len() && cols < target_cols {
+        match bytes[idx] {
+            b' ' => {
+                cols += 1;
+                idx += 1;
+            }
+            b'\t' => {
+                let advance = 4 - (cols % 4);
+                if cols + advance > target_cols {
+                    let rem_spaces = (cols + advance) - target_cols;
+                    let mut owned = String::with_capacity(rem_spaces + (line.len() - idx - 1));
+                    for _ in 0..rem_spaces {
+                        owned.push(' ');
+                    }
+                    owned.push_str(&line[idx + 1..]);
+                    return Cow::Owned(owned);
+                }
+                cols += advance;
+                idx += 1;
+            }
+            _ => break,
+        }
+    }
+    Cow::Borrowed(&line[idx..])
+}
+
+/// Strip a single CommonMark blockquote marker (`0..=3` leading cols, `>`, optional 1 space or
+/// tab column) from `line`.
+pub(crate) fn strip_blockquote_prefix<'a>(line: &'a str) -> Option<Cow<'a, str>> {
+    let bytes = line.as_bytes();
+    let mut cols = 0usize;
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        match bytes[idx] {
+            b' ' => {
+                cols += 1;
+                idx += 1;
+            }
+            b'\t' => {
+                cols += 4 - (cols % 4);
+                idx += 1;
+            }
+            _ => break,
+        }
+    }
+    if cols >= 4 || bytes.get(idx) != Some(&b'>') {
+        return None;
+    }
+    idx += 1;
+    cols += 1; // '>' occupies 1 column
+    match bytes.get(idx) {
+        Some(b' ') => Some(Cow::Borrowed(&line[idx + 1..])),
+        Some(b'\t') => {
+            // CommonMark §2.2: tab after `>` expands to next 4-col tab stop, and 1 space is consumed.
+            let tab_width = 4 - (cols % 4);
+            let rem_spaces = tab_width.saturating_sub(1);
+            if rem_spaces == 0 {
+                Some(Cow::Borrowed(&line[idx + 1..]))
+            } else {
+                let mut owned = String::with_capacity(rem_spaces + (line.len() - idx - 1));
+                for _ in 0..rem_spaces {
+                    owned.push(' ');
+                }
+                owned.push_str(&line[idx + 1..]);
+                Some(Cow::Owned(owned))
+            }
+        }
+        _ => Some(Cow::Borrowed(&line[idx..])),
+    }
+}
+
+/// Parse a CommonMark §4.5 fenced code opener (`0..=3` leading cols).
+/// Returns `(indent_cols, fence_byte, fence_len, info_str)`.
+pub(crate) fn parse_code_fence_open(line: &str) -> Option<(usize, u8, usize, &str)> {
+    let indent = leading_indent_cols(line);
+    if indent >= 4 {
+        return None;
+    }
+    let trimmed = line.trim_start_matches([' ', '\t']);
     let first = *trimmed.as_bytes().first()?;
     if first != b'`' && first != b'~' {
         return None;
@@ -33,7 +137,7 @@ pub(crate) fn parse_code_fence_open(trimmed: &str) -> Option<(u8, usize, &str)> 
     if first == b'`' && info.contains('`') {
         return None;
     }
-    Some((first, count, info))
+    Some((indent, first, count, info))
 }
 
 pub(crate) fn parse_code_meta(info: &str) -> ParsedCodeMeta {
@@ -133,7 +237,12 @@ fn parse_line_ranges(spec: &str) -> Vec<usize> {
     lines
 }
 
-pub(crate) fn parse_atx_heading(trimmed: &str) -> Option<(u8, &str)> {
+/// Parse an ATX heading (`#`..`######`) with CommonMark's `0..=3` leading indentation rule.
+pub(crate) fn parse_atx_heading(line: &str) -> Option<(u8, &str)> {
+    if leading_indent_cols(line) >= 4 {
+        return None;
+    }
+    let trimmed = line.trim_start_matches([' ', '\t']);
     let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
     if !(1..=6).contains(&hashes) {
         return None;
@@ -150,7 +259,31 @@ pub(crate) fn parse_atx_heading(trimmed: &str) -> Option<(u8, &str)> {
     Some((hashes as u8, text))
 }
 
-pub(crate) fn is_thematic_break(trimmed: &str) -> bool {
+/// Parse a CommonMark §4.3 setext heading underline (`===` -> H1, `---` -> H2).
+pub(crate) fn parse_setext_underline(line: &str) -> Option<u8> {
+    if leading_indent_cols(line) >= 4 {
+        return None;
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let first = trimmed.as_bytes()[0];
+    if first == b'=' && trimmed.bytes().all(|b| b == b'=') {
+        Some(1)
+    } else if first == b'-' && trimmed.bytes().all(|b| b == b'-') {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// Check if `line` is a CommonMark thematic break (`---`, `***`, `___`) with `0..=3` leading cols.
+pub(crate) fn is_thematic_break(line: &str) -> bool {
+    if leading_indent_cols(line) >= 4 {
+        return false;
+    }
+    let trimmed = line.trim();
     let mut marker: Option<u8> = None;
     let mut count = 0usize;
     for b in trimmed.bytes() {
@@ -174,10 +307,31 @@ pub(crate) fn is_thematic_break(trimmed: &str) -> bool {
 }
 
 pub(crate) fn looks_like_table_row(line: &str) -> bool {
-    line.contains('|')
+    leading_indent_cols(line) < 4 && line.contains('|')
+}
+
+/// Verify that `(header_line, sep_line)` form a valid GFM §4.10 pipe table header and delimiter
+/// row (matching column counts).
+pub(crate) fn is_table_header_and_sep(
+    header_line: &str,
+    sep_line: &str,
+) -> Option<Vec<MdxTableAlign>> {
+    if !looks_like_table_row(header_line) {
+        return None;
+    }
+    let alignments = parse_table_separator(sep_line)?;
+    let header_cells = split_table_cells(header_line);
+    if header_cells.len() == alignments.len() {
+        Some(alignments)
+    } else {
+        None
+    }
 }
 
 pub(crate) fn parse_table_separator(line: &str) -> Option<Vec<MdxTableAlign>> {
+    if leading_indent_cols(line) >= 4 {
+        return None;
+    }
     let trimmed = line.trim();
     if !trimmed.contains('|') || !trimmed.contains('-') {
         return None;
@@ -209,97 +363,193 @@ pub(crate) fn parse_table_separator(line: &str) -> Option<Vec<MdxTableAlign>> {
     Some(aligns)
 }
 
+/// Split a GFM §4.10 pipe table row into raw cells, preserving pipes inside single- or
+/// multi-backtick code spans and decoding `\|` escapes (while respecting `\\|` backslash escapes).
 pub(crate) fn split_table_cells(line: &str) -> Vec<String> {
     let mut s = line.trim();
     if let Some(stripped) = s.strip_prefix('|') {
         s = stripped;
     }
     if let Some(stripped) = s.strip_suffix('|')
-        && !stripped.ends_with('\\')
+        && count_trailing_backslashes(stripped).is_multiple_of(2)
     {
         s = stripped;
     }
+
+    let bytes = s.as_bytes();
     let mut cells = Vec::new();
     let mut cur = String::new();
-    let mut in_code = false;
-    let mut chars = s.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' && chars.peek() == Some(&'|') {
-            cur.push('|');
-            chars.next();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        // Handle backslashes before a pipe: `\|` -> literal `|`; `\\|` -> literal `\\` + split.
+        if bytes[i] == b'\\' {
+            let bs_run = bytes[i..].iter().take_while(|&&b| b == b'\\').count();
+            if bytes.get(i + bs_run) == Some(&b'|') && bs_run % 2 == 1 {
+                for _ in 0..bs_run - 1 {
+                    cur.push('\\');
+                }
+                cur.push('|');
+                i += bs_run + 1;
+                continue;
+            }
+            cur.push_str(&s[i..i + bs_run]);
+            i += bs_run;
             continue;
         }
-        if ch == '`' {
-            in_code = !in_code;
-            cur.push(ch);
+
+        // Preserve any valid balanced code span (`...`, ``...``, ...) without splitting on `|`.
+        if bytes[i] == b'`'
+            && let Some((_, span)) = parse_code_span(&s[i..])
+        {
+            // Per GFM §4.10, `\|` inside a code span still unescapes to `|` within table cells.
+            append_unescaped_table_pipes(&s[i..i + span], &mut cur);
+            i += span;
             continue;
         }
-        if ch == '|' && !in_code {
+
+        if bytes[i] == b'|' {
             cells.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(ch);
+            i += 1;
+            continue;
         }
+
+        let Some(ch) = s[i..].chars().next() else {
+            break;
+        };
+        cur.push(ch);
+        i += ch.len_utf8();
     }
     cells.push(cur);
     cells
 }
 
-pub(crate) fn count_leading_spaces(line: &str) -> usize {
-    line.bytes().take_while(|&b| b == b' ').count()
+fn count_trailing_backslashes(s: &str) -> usize {
+    s.bytes().rev().take_while(|&b| b == b'\\').count()
 }
 
+fn append_unescaped_table_pipes(segment: &str, out: &mut String) {
+    let bytes = segment.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'|') {
+            out.push('|');
+            i += 2;
+        } else {
+            let Some(ch) = segment[i..].chars().next() else {
+                break;
+            };
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+}
+
+/// Parse a CommonMark §5.2 unordered or ordered list marker (0..=3 leading cols) plus optional
+/// GFM task-list checkbox (`[ ]`, `[x]`, `[X]`).
 pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker<'_>> {
-    let indent = count_leading_spaces(line);
-    let after = &line[indent..];
+    let indent = leading_indent_cols(line);
+    if indent >= 4 {
+        return None;
+    }
+    let leading_bytes = line
+        .bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count();
+    let after = &line[leading_bytes..];
     let bytes = after.as_bytes();
-    if bytes.len() < 2 {
+    if bytes.is_empty() {
         return None;
     }
 
-    if matches!(bytes[0], b'-' | b'*' | b'+') && (bytes[1] == b' ' || bytes[1] == b'\t') {
-        let mut rest = &after[2..];
-        let mut checked = None;
-        if let Some(r) = rest.strip_prefix("[x] ").or_else(|| rest.strip_prefix("[X] ")) {
-            checked = Some(true);
-            rest = r;
-        } else if let Some(r) = rest.strip_prefix("[ ] ") {
-            checked = Some(false);
-            rest = r;
-        } else if rest == "[x]" || rest == "[X]" {
-            checked = Some(true);
-            rest = "";
-        } else if rest == "[ ]" {
-            checked = Some(false);
-            rest = "";
+    let (ordered, delimiter, number, marker_width) = if matches!(bytes[0], b'-' | b'*' | b'+') {
+        if bytes.len() > 1 && !matches!(bytes[1], b' ' | b'\t') {
+            return None;
         }
-        return Some(ListMarker {
-            indent,
-            content_indent: indent + 2,
-            ordered: false,
-            number: None,
-            checked,
-            rest,
-        });
-    }
-
-    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-    if (1..=9).contains(&digits)
-        && bytes.len() > digits + 1
-        && matches!(bytes[digits], b'.' | b')')
-        && (bytes[digits + 1] == b' ' || bytes[digits + 1] == b'\t')
-    {
+        (false, bytes[0], None, 1usize)
+    } else {
+        let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+        if !(1..=9).contains(&digits) || bytes.len() <= digits {
+            return None;
+        }
+        let delim = bytes[digits];
+        if !matches!(delim, b'.' | b')') {
+            return None;
+        }
+        if bytes.len() > digits + 1 && !matches!(bytes[digits + 1], b' ' | b'\t') {
+            return None;
+        }
         let num = after[..digits].parse::<usize>().ok()?;
-        return Some(ListMarker {
-            indent,
-            content_indent: indent + digits + 2,
-            ordered: true,
-            number: Some(num),
-            checked: None,
-            rest: &after[digits + 2..],
-        });
-    }
+        (true, delim, Some(num), digits + 1)
+    };
 
-    None
+    let after_marker = &after[marker_width..];
+    let (content_indent, mut rest) = if after_marker.trim().is_empty() {
+        (indent + marker_width + 1, "")
+    } else {
+        // Compute column width of whitespace immediately following the marker.
+        let mut ws_cols = 0usize;
+        let mut ws_bytes = 0usize;
+        let base_col = indent + marker_width;
+        for b in after_marker.bytes() {
+            match b {
+                b' ' => {
+                    ws_cols += 1;
+                    ws_bytes += 1;
+                }
+                b'\t' => {
+                    ws_cols += 4 - ((base_col + ws_cols) % 4);
+                    ws_bytes += 1;
+                }
+                _ => break,
+            }
+        }
+        if ws_cols >= 5 {
+            // CommonMark §5.2: >= 5 spaces after marker starts an indented code block inside the item.
+            let skip_one = if after_marker.starts_with(' ') { 1 } else { 0 };
+            (indent + marker_width + 1, &after_marker[skip_one..])
+        } else {
+            (indent + marker_width + ws_cols.max(1), &after_marker[ws_bytes..])
+        }
+    };
+
+    // Optional GFM task list marker (`[ ]`, `[x]`, `[X]` followed by whitespace or EOL).
+    let (checked, final_rest) = parse_task_checkbox(rest);
+    rest = final_rest;
+
+    let is_empty_item = rest.trim().is_empty() && checked.is_none();
+    let can_interrupt_paragraph = !is_empty_item && (!ordered || number == Some(1));
+
+    Some(ListMarker {
+        indent,
+        content_indent,
+        ordered,
+        delimiter,
+        number,
+        checked,
+        rest,
+        can_interrupt_paragraph,
+    })
+}
+
+fn parse_task_checkbox(rest: &str) -> (Option<bool>, &str) {
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 3 && bytes[0] == b'[' && bytes[2] == b']' {
+        let state = match bytes[1] {
+            b' ' => Some(false),
+            b'x' | b'X' => Some(true),
+            _ => None,
+        };
+        if let Some(checked) = state {
+            if bytes.len() == 3 {
+                return (Some(checked), "");
+            }
+            if matches!(bytes[3], b' ' | b'\t') {
+                return (Some(checked), &rest[4..]);
+            }
+        }
+    }
+    (None, rest)
 }
 
 pub(crate) fn collect_blocks_plain_text(blocks: &[Block]) -> String {

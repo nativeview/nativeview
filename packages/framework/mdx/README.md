@@ -13,11 +13,13 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Pure-Rust Markdown & declarative `.mdx` compiler, syntax highlighter, `_meta.toml` navigation
 builder, compile-time validator, and compact binary full-text [`SearchIndex`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=SearchIndex).
 
-`nativeview-mdx` parses CommonMark, GFM tables/task-lists, fenced `:::` directives
-(`callout`, `tabs`, `steps`, `cards`, `demo`), and typed `<Component prop=... />` MDX tags
-with zero runtime JavaScript. Re-exported from the
-[`nativeview`](https://crates.io/crates/nativeview) umbrella crate as `nativeview::mdx` (behind
-the `docs` feature).
+`nativeview-mdx` parses full CommonMark + GFM (reference links/images, Setext headings,
+indented & fenced code blocks, recursive nested lists & blockquotes, pipe tables with
+code-span/escaped pipes, task lists, autolink literals, single/double-tilde strikethrough, and
+HTML5 character references), fenced `:::` directives (`callout`, `tabs`, `steps`, `cards`,
+`demo`), and typed `<Component prop=... />` MDX tags with zero runtime JavaScript. Re-exported
+from the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as `nativeview::mdx`
+(behind the `docs` feature).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/framework-docs-mdx-dark.svg">
@@ -67,8 +69,9 @@ assert!(!site.search_index.query("searchable", 5).is_empty());
   [`compile_site_with_validation`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=compile_site_with_validation) produce [`CompiledPage`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=CompiledPage) and [`CompiledSite`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=CompiledSite).
 - **AST & Frontmatter** ([`ast`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=ast), [`frontmatter`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=frontmatter), [`parser`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=parser), [`inline`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=inline)): typed [`Block`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=Block),
   [`Inline`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=Inline), [`DirectiveBlock`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=DirectiveBlock), [`ComponentNode`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=ComponentNode), and YAML/TOML [`Frontmatter`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=Frontmatter).
-- **Syntax Highlighting** ([`highlight`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=highlight)): compile-time tokenizer ([`highlight_code`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=highlight_code)) across
-  12+ languages ([`Language`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=Language)) emitting [`HighlightLine`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=HighlightLine) and [`MdxTokenKind`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=MdxTokenKind) spans.
+- **Syntax Highlighting** ([`highlight`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=highlight)): bytecode-driven [`limn-hl`](https://crates.io/crates/limn-hl)
+  highlighter supporting ~85 languages ([`Language`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=Language)) with owned line output ([`highlight_code`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=highlight_code))
+  and zero-allocation token streaming ([`each_highlight_token`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=each_highlight_token), [`HighlightTokenRef`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=HighlightTokenRef)).
 - **Navigation & Codegen** ([`nav`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=nav), [`codegen`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=codegen)): Nextra-style `_meta.toml` [`NavTree`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=NavTree)
   builder ([`build_navigation`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=build_navigation)) and deterministic Rust module emitter ([`generate_rust_module`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=generate_rust_module)).
 - **Binary Full-Text Search** ([`search`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=search)): zero-server [`SearchIndex`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=SearchIndex) with prefix + trigram

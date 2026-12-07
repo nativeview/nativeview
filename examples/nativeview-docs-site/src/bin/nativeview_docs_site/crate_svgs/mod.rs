@@ -107,7 +107,8 @@ fn build_all_docs_svgs() -> Vec<(String, String)> {
         ("hero-dark.svg".to_owned(), render_hero_svg(dark)),
         ("hero-light.svg".to_owned(), render_hero_svg(light)),
     ];
-    let themed: [(&str, fn(DocTheme) -> String); 24] = [
+    type ThemedSvgEntry = (&'static str, fn(DocTheme) -> String);
+    let themed: [ThemedSvgEntry; 24] = [
         ("arch-overview", render_arch_svg),
         ("reactivity-flow", render_reactivity_svg),
         ("nodestore-layout", render_nodestore_svg),

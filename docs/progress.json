@@ -358,12 +358,9 @@
       },
       {
         "id": "mdx",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Pure-Rust Markdown/MDX parser, YAML frontmatter, _meta.toml navigation, Rust static codegen, and binary SearchIndex (search.nv-idx) with edge-case tests.",
-        "gaps": [
-          "Docs-subset Markdown/MDX rather than full CommonMark/GFM; keyword-level syntax highlighter."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Pure-Rust CommonMark + GFM + declarative MDX compiler (reference links/images, Setext headings, indented code blocks, recursive nested lists/blockquotes, GFM tables with code-span pipes/escapes/ragged rows, task lists, autolink literals, single/double-tilde strikethrough, HTML5 character references, YAML/TOML frontmatter, _meta.toml navigation, Rust static codegen, and binary SearchIndex with zero-alloc queries), plus limn-hl 0.7 bytecode syntax highlighting with zero-alloc streaming (each_highlight_token), wasm32 clean, CountingAlloc guards, and Criterion benches."
       },
       {
         "id": "query",

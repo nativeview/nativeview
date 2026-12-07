@@ -27,6 +27,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.22: `framework/mdx` (`L2` → `L3`) — Full CommonMark + GFM Completeness & `limn-hl` 0.7 Zero-Alloc Syntax Highlighting
+
+- **`packages/framework/mdx` (`nativeview-mdx` `L2` → `L3`)**:
+  - Replaced the 13-language hand-rolled keyword scanner (`src/highlight/{mod,langs,scan}.rs`, ~1,088 LOC deleted) with `limn-hl` 0.7 (MIT, pure-Rust, zero runtime dependencies, `wasm32`-clean, selective `lang-*` features without `detect`/`render`/`themes`) in `src/highlight.rs`, mapping `limn::TokenKind` onto `MdxTokenKind` across ~85 languages while preserving 1-based line splitting, `highlight_lines`, CRLF normalization, unified diffs, Objective-C `@` keywords, Rust macros, and all legacy aliases.
+  - Added zero-copy streaming API (`each_highlight_token`, `HighlightTokenRef<'a>`, `warm_highlighter`) guarded by `CountingAlloc` (`tests/zero_alloc.rs`: strictly **0 heap allocations** across languages, uppercase tags, unknown `>32`-byte tags, and plain fallback) for future `<MarkdownView>` and live streaming renderers.
+  - Completed CommonMark + GFM parsing across `src/parser/{mod,blocks,containers,link_defs}.rs` and `src/inline/{mod,entities,links}.rs`: reference-style links & images (`[text][ref]`, `[text][]`, `[ref]`, `![alt][ref]` + document-wide forward link reference definitions with case-insensitive whitespace-collapsed labels, first-definition-wins, and next-line title rollback), Setext headings (`===`/`---` respecting frontmatter and thematic breaks, plus whitespace-aware `slugify`), 4-column/tab indented code blocks coexisting with column-accurate nested lists and fenced code blocks, recursive nested lists (delimiter separation, ordered start numbers, multi-blank-line loose lists, fenced code inside items, GFM task lists on unordered & ordered lists) and nested blockquotes (`0..=3` leading cols, `>\t` tab expansion, lazy continuation), hardened GFM pipe tables (header/delimiter column-count parity, pipes inside single/multi-backtick code spans, `\|` and `\\|` backslash-parity escapes, ragged row padding/truncation), GFM autolink literals (`http://`, `https://`, `www.`, email, balanced parens, trailing punctuation & entity stripping), single/double-tilde strikethrough (`~`/`~~`), `***bold italic***` & `*a **b** c*`, 2+ space hard breaks, and HTML5 named/decimal/hex character references.
+  - Verified across 102 native tests (`nativeview-mdx` 31/31 incl. `gfm_conformance` 9/9, `zero_alloc` 4/4, 4 doctests; `nativeview-docs` 38/38; `nativeview-docs-site` 33/33 incl. all 30 embedded docs routes SSR + hydration), 0-warning `clippy --all-targets -D warnings` across all three crates, `wasm32-unknown-unknown` check, targeted `nativeview-arch-invariants`, and Criterion `benches/perf.rs` (`compile_document_rich_mdx` **10.68 µs**, `compile_document_full_gfm_commonmark` **12.23 µs**, `highlight_limn_streaming_rust_8kb` **35.53 µs / 0 allocs (~225 MB/s)**, `highlight_limn_lines_rust_8kb` **110.55 µs**, `search_index_query_refs_into_warm` **9.83 µs / 0 allocs**).
+- **`docs/BACKLOG.md` & `docs/progress.json`**:
+  - Promoted `framework/mdx` from `L2` to `L3` (`keep`), removed the shipped `limn-hl` backlog entry, and refreshed `packages/framework/mdx/README.md` via `cargo xtask docs sync`.
+
+---
+
 ## Wave 3.21: `framework/sync-server` (`L2` → `L3`) — Horizontal Multi-Node Pub/Sub Room Broker
 
 - **`packages/framework/sync-server`**:

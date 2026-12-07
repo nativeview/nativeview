@@ -559,7 +559,7 @@ pub fn slugify(input: &str) -> String {
                 out.push(lc);
             }
             prev_dash = false;
-        } else if (ch == ' ' || ch == '-' || ch == '_') && !out.is_empty() && !prev_dash {
+        } else if (ch.is_whitespace() || ch == '-' || ch == '_') && !out.is_empty() && !prev_dash {
             out.push('-');
             prev_dash = true;
         }
