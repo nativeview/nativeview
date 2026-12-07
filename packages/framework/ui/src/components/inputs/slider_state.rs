@@ -181,7 +181,14 @@ impl SliderRange {
         }
         let c = raw.clamp(self.min, self.max);
         match self.step {
-            Some(s) if c < self.max => self.grid_value(self.grid_coord(c, s).round(), s),
+            Some(s) if c < self.max => {
+                let grid = self.grid_value(self.grid_coord(c, s).round(), s);
+                if grid < self.max && (self.max - c) < (c - grid).abs() {
+                    self.max
+                } else {
+                    grid
+                }
+            }
             _ => self.round(c),
         }
     }
@@ -375,6 +382,9 @@ mod tests {
         assert_eq!(r.value_from_norm(0.0, false), 0.0);
         assert_eq!(r.value_from_norm(0.3, false), 3.0);
         assert_eq!(r.value_from_norm(0.9, false), 9.0);
+        assert_eq!(r.quantize(9.4), 9.0);
+        assert_eq!(r.quantize(9.6), 10.0);
+        assert_eq!(r.quantize(9.99), 10.0);
         assert_eq!(r.value_from_norm(1.0, false), 10.0);
         assert_eq!(r.value_from_norm(1.25, false), 10.0);
         assert_eq!(r.value_from_norm(0.25, true), 9.0);

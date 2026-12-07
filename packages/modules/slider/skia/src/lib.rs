@@ -1,9 +1,11 @@
 //! Skia adapter for `nativeview-slider` (`SkiaTableSystem`).
 //!
-//! Paints a horizontal or vertical rounded rail, active fill segment, and circular thumb inset by
-//! explicit `Layout` padding and `Visual::border_width` when a [`Slider`] node has no visual
-//! children, honoring `tint`, explicit `Visual::background`, and `Interaction::disabled` without
-//! double-applying explicit `Visual::opacity`. Defers (`return false`) when visual children exist.
+//! Paints a horizontal (LTR or RTL) or vertical rounded rail, active fill segment, and circular
+//! thumb inset by explicit `Layout` padding and `Visual::border_width` when a [`Slider`] node has
+//! no visual children, honoring `tint`, `Layout::direction` RTL mirroring, explicit
+//! `Visual::background`, and `Interaction::disabled` via a single `save_layer_alpha_f` pass
+//! without double-applying explicit `Visual::opacity`. Defers (`return false`) when visual
+//! children exist.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
@@ -15,8 +17,29 @@ use nativeview_slider::policy::{
 };
 use nativeview_slider::{Slider, slider_fraction};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
-use nativeview_tables::tables::{Interaction, Layout, Visual, has_visual_children};
+use nativeview_tables::tables::{Direction, Interaction, Layout, Visual, has_visual_children};
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
+
+/// Resolves whether `node` has effective RTL direction from its own or ancestor `Layout::direction`.
+#[inline]
+fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> bool {
+    loop {
+        if let Some(layout) = store.try_row::<Layout>(node) {
+            match layout.direction() {
+                Direction::Rtl => return true,
+                Direction::Ltr => return false,
+                Direction::Inherit => {}
+            }
+        }
+        let Some(parent) = store.parent(node) else {
+            return false;
+        };
+        if parent == node {
+            return false;
+        }
+        node = parent;
+    }
+}
 
 /// [`SkiaTableSystem`] plugin painting standalone [`Slider`] (`nv.slider`) controls via Skia.
 #[derive(Debug, Default, Clone, Copy)]
@@ -91,59 +114,55 @@ impl SkiaTableSystem for SliderSkiaSystem {
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
 
-        // Compositor already applies explicit `Visual::opacity() < 1.0`, so never double-dim.
+        // Compositor already applies explicit `Visual::opacity() < 1.0`, so isolate disabled
+        // dimming into a single offscreen alpha layer so overlapping rail/thumb alpha stays uniform.
         let has_explicit_opacity = vis
             .as_ref()
             .is_some_and(|v| v.opacity().is_finite() && v.opacity() < 1.0);
-        let alpha_scale = if disabled && !has_explicit_opacity {
-            0.5
-        } else {
-            1.0
-        };
-        let to_color = |c: Rgba| -> Color {
-            let a = (f32::from(c.a()) * alpha_scale).round() as u8;
-            Color::from_argb(a, c.r(), c.g(), c.b())
-        };
-
-        let has_explicit_bg = vis
-            .as_ref()
-            .is_some_and(|v| v.background().a() > 0 || !v.background_fill().is_none());
+        let use_disabled_layer = disabled && !has_explicit_opacity;
+        let to_color = |c: Rgba| Color::from_argb(c.a(), c.r(), c.g(), c.b());
 
         let frac = slider_fraction(row.value(), row.min(), row.max());
         let vertical = row.vertical();
+        let is_rtl = !vertical && is_effective_rtl(store, node);
         let accent = row.tint().unwrap_or_else(slider_fill_color);
         let track_color = slider_track_color();
         let thumb_color = slider_thumb_color();
         let thumb_border = slider_thumb_border_color();
 
         let thumb_d = slider_thumb_diameter().min(iw).min(ih);
-        let thumb_r = (thumb_d * 0.5).max(1.0);
-        let rail_thick = slider_rail_thickness().min(thumb_d).max(1.0);
+        let thumb_r = thumb_d * 0.5;
+        let rail_thick = slider_rail_thickness().min(thumb_d);
         let rail_r = rail_thick * 0.5;
 
         let canvas = target.canvas();
+        if use_disabled_layer {
+            canvas.save_layer_alpha_f(None, 0.5);
+        }
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
 
         let (thumb_cx, thumb_cy) = if vertical {
             let cx = ix + iw * 0.5;
             let rail_x = cx - rail_thick * 0.5;
-            let travel = (ih - thumb_d).max(0.0);
-            let cy = iy + thumb_r + travel * (1.0 - frac);
+            let rail_top = iy + thumb_r;
+            let rail_bottom = (iy + ih - thumb_r).max(rail_top);
+            let travel = rail_bottom - rail_top;
+            let cy = rail_top + travel * (1.0 - frac);
 
-            let inactive_h = (cy - iy).clamp(0.0, ih);
-            if !has_explicit_bg && inactive_h > 0.0 {
+            let inactive_h = (cy - rail_top).max(0.0);
+            if inactive_h > 0.0 && rail_thick > 0.0 {
                 paint.set_style(PaintStyle::Fill).set_color(to_color(track_color));
                 let rail = RRect::new_rect_xy(
-                    Rect::from_xywh(rail_x, iy, rail_thick, inactive_h),
+                    Rect::from_xywh(rail_x, rail_top, rail_thick, inactive_h),
                     rail_r,
                     rail_r,
                 );
                 canvas.draw_rrect(rail, &paint);
             }
 
-            let fill_h = ((iy + ih) - cy).clamp(0.0, ih);
-            if fill_h > 0.0 {
+            let fill_h = (rail_bottom - cy).max(0.0);
+            if fill_h > 0.0 && rail_thick > 0.0 {
                 paint.set_style(PaintStyle::Fill).set_color(to_color(accent));
                 let fill = RRect::new_rect_xy(
                     Rect::from_xywh(rail_x, cy, rail_thick, fill_h),
@@ -156,25 +175,45 @@ impl SkiaTableSystem for SliderSkiaSystem {
         } else {
             let cy = iy + ih * 0.5;
             let rail_y = cy - rail_thick * 0.5;
-            let travel = (iw - thumb_d).max(0.0);
-            let cx = ix + thumb_r + travel * frac;
+            let rail_left = ix + thumb_r;
+            let rail_right = (ix + iw - thumb_r).max(rail_left);
+            let travel = rail_right - rail_left;
+            let cx = if is_rtl {
+                rail_right - travel * frac
+            } else {
+                rail_left + travel * frac
+            };
 
-            let inactive_w = ((ix + iw) - cx).clamp(0.0, iw);
-            if !has_explicit_bg && inactive_w > 0.0 {
+            let (inactive_x, inactive_w, fill_x, fill_w) = if is_rtl {
+                (
+                    rail_left,
+                    (cx - rail_left).max(0.0),
+                    cx,
+                    (rail_right - cx).max(0.0),
+                )
+            } else {
+                (
+                    cx,
+                    (rail_right - cx).max(0.0),
+                    rail_left,
+                    (cx - rail_left).max(0.0),
+                )
+            };
+
+            if inactive_w > 0.0 && rail_thick > 0.0 {
                 paint.set_style(PaintStyle::Fill).set_color(to_color(track_color));
                 let rail = RRect::new_rect_xy(
-                    Rect::from_xywh(cx, rail_y, inactive_w, rail_thick),
+                    Rect::from_xywh(inactive_x, rail_y, inactive_w, rail_thick),
                     rail_r,
                     rail_r,
                 );
                 canvas.draw_rrect(rail, &paint);
             }
 
-            let fill_w = (cx - ix).clamp(0.0, iw);
-            if fill_w > 0.0 {
+            if fill_w > 0.0 && rail_thick > 0.0 {
                 paint.set_style(PaintStyle::Fill).set_color(to_color(accent));
                 let fill = RRect::new_rect_xy(
-                    Rect::from_xywh(ix, rail_y, fill_w, rail_thick),
+                    Rect::from_xywh(fill_x, rail_y, fill_w, rail_thick),
                     rail_r,
                     rail_r,
                 );
@@ -183,17 +222,22 @@ impl SkiaTableSystem for SliderSkiaSystem {
             (cx, cy)
         };
 
-        paint.set_style(PaintStyle::Fill).set_color(to_color(thumb_color));
-        canvas.draw_circle((thumb_cx, thumb_cy), thumb_r, &paint);
+        if thumb_r > 0.0 {
+            paint.set_style(PaintStyle::Fill).set_color(to_color(thumb_color));
+            canvas.draw_circle((thumb_cx, thumb_cy), thumb_r, &paint);
 
-        if thumb_r > 2.0 {
-            paint
-                .set_style(PaintStyle::Stroke)
-                .set_stroke_width(1.0)
-                .set_color(to_color(thumb_border));
-            canvas.draw_circle((thumb_cx, thumb_cy), (thumb_r - 0.5).max(0.5), &paint);
+            if thumb_r > 2.0 {
+                paint
+                    .set_style(PaintStyle::Stroke)
+                    .set_stroke_width(1.0)
+                    .set_color(to_color(thumb_border));
+                canvas.draw_circle((thumb_cx, thumb_cy), (thumb_r - 0.5).max(0.5), &paint);
+            }
         }
 
+        if use_disabled_layer {
+            canvas.restore();
+        }
         true
     }
 }

@@ -201,12 +201,17 @@ mod tests {
     #[test]
     fn slider_codec_quantize_and_fraction_handle_edge_cases() {
         assert_eq!(decode_slider_value(encode_slider_value(37.25)), Some(37.25));
+        assert_eq!(encode_slider_value(-0.0), 0.0_f32.to_bits());
+        assert_eq!(decode_slider_value((-0.0_f32).to_bits()).unwrap().to_bits(), 0.0_f32.to_bits());
         assert_eq!(decode_slider_value(encode_slider_value(f32::NAN)), None);
         assert_eq!(decode_slider_value(encode_slider_value(f32::INFINITY)), None);
         assert_eq!(decode_slider_value(encode_slider_value(f32::NEG_INFINITY)), None);
 
-        // Normal stepped quantization & reaching non-dividing max.
+        // Normal stepped quantization & fair near-max snap on non-dividing steps.
         assert_eq!(quantize_slider_value(23.0, 0.0, 100.0, 5.0), 25.0);
+        assert_eq!(quantize_slider_value(9.4, 0.0, 10.0, 3.0), 9.0);
+        assert_eq!(quantize_slider_value(9.6, 0.0, 10.0, 3.0), 10.0);
+        assert_eq!(quantize_slider_value(9.99, 0.0, 10.0, 3.0), 10.0);
         assert_eq!(quantize_slider_value(10.0, 0.0, 10.0, 3.0), 10.0);
         assert_eq!(quantize_slider_value(150.0, 0.0, 100.0, 5.0), 100.0);
         assert_eq!(quantize_slider_value(-10.0, 0.0, 100.0, 5.0), 0.0);

@@ -16,17 +16,23 @@ pub enum SliderEvent {
     Commit = 1,
 }
 
-/// Encodes a slider `f32` value into a `u32` inline event payload word (`v.to_bits()`).
+/// Encodes a slider `f32` value into a `u32` inline event payload word, canonicalizing `-0.0` to `0.0`.
 #[inline]
 pub const fn encode_slider_value(v: f32) -> u32 {
-    v.to_bits()
+    let canonical = if v == 0.0 { 0.0 } else { v };
+    canonical.to_bits()
 }
 
-/// Decodes a finite `f32` slider value from an inline event payload word, rejecting `NaN`/`inf`.
+/// Decodes a finite `f32` slider value from an inline event payload word, rejecting `NaN`/`inf`
+/// and canonicalizing `-0.0` to `0.0`.
 #[inline]
 pub const fn decode_slider_value(word: u32) -> Option<f32> {
     let v = f32::from_bits(word);
-    if v.is_finite() { Some(v) } else { None }
+    if v.is_finite() {
+        Some(if v == 0.0 { 0.0 } else { v })
+    } else {
+        None
+    }
 }
 
 /// Normalizes `(min, max)` into a finite ordered pair `(lo, hi)` (mapping non-finite bounds to
@@ -60,8 +66,14 @@ pub fn quantize_slider_value(value: f32, min: f32, max: f32, step: f32) -> f32 {
     if !span64.is_finite() || step64 < span64 * 1e-7 {
         return if clamped == 0.0 { 0.0 } else { clamped };
     }
-    let steps = ((f64::from(clamped) - lo64) / step64).round();
-    let snapped = (lo64 + steps * step64).clamp(lo64, hi64) as f32;
+    let clamped64 = f64::from(clamped);
+    let steps = ((clamped64 - lo64) / step64).round();
+    let grid = (lo64 + steps * step64).clamp(lo64, hi64);
+    let snapped = if grid < hi64 && (hi64 - clamped64) < (clamped64 - grid).abs() {
+        hi
+    } else {
+        grid as f32
+    };
     if snapped == 0.0 { 0.0 } else { snapped }
 }
 

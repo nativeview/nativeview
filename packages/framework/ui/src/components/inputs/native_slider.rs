@@ -9,27 +9,41 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
-use nativeview_reactive::{Callback, CopyProp, StoredValue, untrack};
+use nativeview_reactive::{Callback, CopyProp, untrack};
+#[cfg(not(target_arch = "wasm32"))]
+use nativeview_reactive::StoredValue;
 pub use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderValue};
 use nativeview_slider::decode_slider_value;
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
-use nativeview_tables::tables::{AriaOrientation, AriaRole, PointerCaptureMode};
+use nativeview_tables::tables::{AriaOrientation, AriaRole, Interaction};
+#[cfg(not(target_arch = "wasm32"))]
+use nativeview_tables::tables::PointerCaptureMode;
 use nativeview_view::{
-    AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp, TypedEventModifier,
-    View, component, table_value,
+    AriaProps, CustomEventModifier, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp,
+    TypedEventModifier, View, component, table_value,
 };
 
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::interactive::{InteractionProps, custom_event_f64};
-use crate::components::pan::{PanNodeExt, PanPhase};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::components::pan::{PanPhase, pan_modifier};
 use crate::components::slider_state::{SliderKeyStep, SliderRange, parse_slider_key};
 use crate::components::tooltip::{
     TooltipTriggerContext, apply_tooltip_disabled_pointer_events, merge_aria_describedby,
     use_tooltip_trigger,
 };
 use crate::focus::Orientation;
+
+#[inline]
+fn clamp_f64_to_f32(v: f64) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    let clamped = v.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
+    if clamped == 0.0 { 0.0 } else { clamped }
+}
 
 /// Native OS slider primitive emitting a child-free [`LeafNode`] carrying `nv.slider`.
 ///
@@ -80,6 +94,9 @@ pub fn NativeSlider(
     let a11y_copy = accessibility_label.into_copy();
     let nv_style_copy = nv_style.into_copy();
 
+    // Derive RTL during component setup so event closures never query ambient `Locale` outside setup.
+    let is_rtl = CopyProp::from_derived(move || use_is_rtl(direction_copy.get()));
+
     let range = CopyProp::from_derived(move || {
         SliderRange::new(min_copy.get(), max_copy.get(), step_copy.get())
     });
@@ -89,10 +106,10 @@ pub fn NativeSlider(
     let slider_row = Prop::Derived(Box::new(move || {
         let r = range.get();
         SliderValue {
-            value: current.get() as f32,
-            min: r.min() as f32,
-            max: r.max() as f32,
-            step: r.step().unwrap_or(0.0) as f32,
+            value: clamp_f64_to_f32(current.get()),
+            min: clamp_f64_to_f32(r.min()),
+            max: clamp_f64_to_f32(r.max()),
+            step: clamp_f64_to_f32(r.step().unwrap_or(0.0)),
             disabled: disabled_copy.get(),
             vertical: orientation_copy.get() == Orientation::Vertical,
             label: label_copy.get().map(Cow::into_owned).unwrap_or_default(),
@@ -147,15 +164,6 @@ pub fn NativeSlider(
         }
     };
 
-    let last_drag = StoredValue::new(None::<f64>);
-    let value_from_pan = move |norm_x: Option<f32>, norm_y: Option<f32>| -> Option<f64> {
-        let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
-        let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
-        let invert_axis = is_vertical || is_rtl;
-        let norm = if is_vertical { norm_y } else { norm_x }?;
-        Some(untrack(|| range.get().value_from_norm(norm, invert_axis)))
-    };
-
     let a11y_label = OptTextProp::Derived(Box::new(move || {
         a11y_copy
             .get()
@@ -165,6 +173,25 @@ pub fn NativeSlider(
     let merged_desc = OptTextProp::Derived(Box::new(move || {
         merge_aria_describedby(aria_desc_copy.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
     }));
+
+    let has_value_handler = on_change.is_some() || on_commit.is_some();
+
+    let inter_props = InteractionProps::new()
+        .disabled(disabled_copy)
+        .focusable(focusable_copy)
+        .tab_index(move || tab_index_copy.get());
+    #[cfg(not(target_arch = "wasm32"))]
+    let inter_props = if has_value_handler {
+        inter_props.capture_mode(move || {
+            if disabled_copy.get() {
+                PointerCaptureMode::None
+            } else {
+                PointerCaptureMode::OnPrimaryDown
+            }
+        })
+    } else {
+        inter_props
+    };
 
     let mut node = LeafNode::new()
         .debug_id(id)
@@ -181,34 +208,42 @@ pub fn NativeSlider(
                         AriaOrientation::Horizontal
                     })
                 })
-                .value_min(move || Some(range.get().min() as f32))
-                .value_max(move || Some(range.get().max() as f32))
-                .value_now(move || Some(current.get() as f32))
+                .value_min(move || Some(clamp_f64_to_f32(range.get().min())))
+                .value_max(move || Some(clamp_f64_to_f32(range.get().max())))
+                .value_now(move || Some(clamp_f64_to_f32(current.get())))
                 .value_text(OptTextProp::Derived(Box::new(move || value_text_copy.get()))),
         )
-        .with(
-            InteractionProps::new()
-                .disabled(disabled_copy)
-                .focusable(focusable_copy)
-                .tab_index(move || tab_index_copy.get())
-                .capture_mode(PointerCaptureMode::OnPrimaryDown),
-        );
+        .with(inter_props);
 
-    if nv_style_copy.is_reactive() || nv_style_copy.get().is_some() || tip_ctx.is_some() {
+    let needs_style = nv_style_copy.is_reactive()
+        || nv_style_copy.get().is_some()
+        || direction_copy.is_reactive()
+        || direction_copy.get().is_some()
+        || untrack(|| is_rtl.get())
+        || tip_ctx.is_some();
+    if needs_style {
         node = node.style(move || {
-            let base = nv_style_copy.get().unwrap_or_default();
-            apply_tooltip_disabled_pointer_events(base, disabled_copy.get(), tip_ctx)
+            let mut base = TypedStyle::new();
+            if let Some(dir) = direction_copy.get() {
+                base = base.direction(dir);
+            } else if is_rtl.get() {
+                base = base.direction(LayoutDirection::Rtl);
+            }
+            let merged = base.merge_opt(nv_style_copy.get().as_ref());
+            apply_tooltip_disabled_pointer_events(merged, disabled_copy.get(), tip_ctx)
         });
     }
 
-    node = node
-        .with(mods)
-        .on_focus(move |_| {
-            TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
-        })
-        .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx));
+    node = node.with(mods);
 
-    let has_value_handler = on_change.is_some() || on_commit.is_some();
+    if tip_ctx.is_some() {
+        node = node
+            .on_focus(move |_| {
+                TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
+            })
+            .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx));
+    }
+
     if has_value_handler {
         let active = Prop::Derived(Box::new(move || !disabled_copy.get()));
         node = node.when(active, move || {
@@ -237,69 +272,97 @@ pub fn NativeSlider(
                     }
                 }),
             };
-            (change_mod, commit_mod)
+            let a11y_mod = CustomEventModifier {
+                name: Cow::Borrowed("setnumericvalue"),
+                listener: Rc::new(move |cx| {
+                    if !untrack(|| disabled_copy.get())
+                        && let Some(v) = custom_event_f64(cx.event())
+                    {
+                        let q = untrack(|| range.get().quantize(v));
+                        emit_change(q);
+                        emit_commit(q);
+                    }
+                }),
+            };
+            let key_mod = TypedEventModifier::<Interaction> {
+                event: InteractionEvent::KeyDown,
+                listener: Rc::new(move |cx| {
+                    let ev = cx.event();
+                    if untrack(|| disabled_copy.get())
+                        || ev.is_composing()
+                        || ev.meta()
+                        || ev.ctrl()
+                        || ev.alt()
+                    {
+                        return;
+                    }
+                    let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
+                    let rtl = untrack(|| is_rtl.get());
+                    let ps = untrack(|| page_steps_copy.get());
+                    if let Some(action) = parse_slider_key(ev.key(), is_vertical, rtl, ps) {
+                        cx.stop_propagation();
+                        let next = untrack(|| {
+                            let r = range.get();
+                            let cur = current.get();
+                            match action {
+                                SliderKeyStep::Steps(d) => r.step_by(cur, d),
+                                SliderKeyStep::ToMin => r.min(),
+                                SliderKeyStep::ToMax => r.max(),
+                            }
+                        });
+                        emit_change(next);
+                        emit_commit(next);
+                    }
+                }),
+            };
+
+            #[cfg(not(target_arch = "wasm32"))]
+            let pan_mod = {
+                let last_drag = StoredValue::new(None::<f64>);
+                let value_from_pan = move |norm_x: Option<f32>, norm_y: Option<f32>| -> Option<f64> {
+                    let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
+                    let rtl = untrack(|| is_rtl.get());
+                    let invert_axis = is_vertical || rtl;
+                    let norm = if is_vertical { norm_y } else { norm_x }?;
+                    Some(untrack(|| range.get().value_from_norm(norm, invert_axis)))
+                };
+                pan_modifier(move |pan| {
+                    if untrack(|| disabled_copy.get()) {
+                        return;
+                    }
+                    match pan.phase {
+                        PanPhase::Start | PanPhase::Move => {
+                            if let Some(next) = value_from_pan(pan.norm_x, pan.norm_y) {
+                                last_drag.set(Some(next));
+                                emit_change(next);
+                            }
+                        }
+                        PanPhase::End => {
+                            let final_val =
+                                value_from_pan(pan.norm_x, pan.norm_y).or_else(|| last_drag.get());
+                            last_drag.set(None);
+                            if let Some(next) = final_val {
+                                emit_change(next);
+                                emit_commit(next);
+                            }
+                        }
+                        PanPhase::Cancel => {
+                            last_drag.set(None);
+                        }
+                    }
+                })
+            };
+
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                ((change_mod, commit_mod), (a11y_mod, key_mod, pan_mod))
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                ((change_mod, commit_mod), (a11y_mod, key_mod))
+            }
         });
     }
 
-    node.on_pan(move |pan| {
-        if untrack(|| disabled_copy.get()) {
-            return;
-        }
-        match pan.phase {
-            PanPhase::Start | PanPhase::Move => {
-                if let Some(next) = value_from_pan(pan.norm_x, pan.norm_y) {
-                    last_drag.set(Some(next));
-                    emit_change(next);
-                }
-            }
-            PanPhase::End => {
-                let final_val = value_from_pan(pan.norm_x, pan.norm_y).or_else(|| last_drag.get());
-                last_drag.set(None);
-                if let Some(next) = final_val {
-                    emit_change(next);
-                    emit_commit(next);
-                }
-            }
-            PanPhase::Cancel => {
-                last_drag.set(None);
-            }
-        }
-    })
-    .on_custom("setnumericvalue", move |cx| {
-        if !untrack(|| disabled_copy.get())
-            && let Some(v) = custom_event_f64(cx.event())
-        {
-            let q = untrack(|| range.get().quantize(v));
-            emit_change(q);
-            emit_commit(q);
-        }
-    })
-    .on_key(InteractionEvent::KeyDown, move |cx| {
-        let ev = cx.event();
-        if untrack(|| disabled_copy.get())
-            || ev.is_composing()
-            || ev.meta()
-            || ev.ctrl()
-            || ev.alt()
-        {
-            return;
-        }
-        let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
-        let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
-        let ps = untrack(|| page_steps_copy.get());
-        if let Some(action) = parse_slider_key(ev.key(), is_vertical, is_rtl, ps) {
-            cx.stop_propagation();
-            let next = untrack(|| {
-                let r = range.get();
-                let cur = current.get();
-                match action {
-                    SliderKeyStep::Steps(d) => r.step_by(cur, d),
-                    SliderKeyStep::ToMin => r.min(),
-                    SliderKeyStep::ToMax => r.max(),
-                }
-            });
-            emit_change(next);
-            emit_commit(next);
-        }
-    })
+    node
 }

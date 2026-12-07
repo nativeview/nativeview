@@ -192,3 +192,69 @@ fn checkbox_skia_respects_padding_border_explicit_bg_and_single_opacity() {
     let inner = buf_pad.get_rgb(13, 13).unwrap();
     assert!(inner.1 > 170 && inner.0 < 30, "inner checkbox green: {inner:?}");
 }
+
+#[test]
+fn checkbox_skia_honors_explicit_zero_radius_skips_tiny_marks_and_isolates_disabled_elbow() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let sharp = tx.create();
+    let disabled_chk = tx.create();
+    let tiny = tx.create();
+
+    tx.edit::<Checkbox>(sharp)
+        .state(CheckboxState::Checked)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+    tx.edit::<Visual>(sharp).border_radius(0.0);
+
+    tx.edit::<Checkbox>(disabled_chk)
+        .state(CheckboxState::Checked)
+        .disabled(true)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+
+    tx.edit::<Checkbox>(tiny)
+        .state(CheckboxState::Checked)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+
+    tx.set_children(NodeId::ROOT, &[sharp, disabled_chk, tiny]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut surf = CpuSkiaSurface::new_with_scale(20, 20, 1.0).expect("cpu surface");
+    let mut buf = PixelBuffer::new(20, 20);
+
+    // Explicit `Visual::border_radius(0.0)` fills the corner pixel (0, 0) instead of rounding.
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 20.0, 20.0, Rgba::WHITE);
+    assert!(CheckboxSkiaSystem.paint(&store, sharp, &target));
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let corner = buf.get_rgb(0, 0).expect("sharp corner");
+    assert!(corner.1 > 170, "explicit border_radius(0.0) must paint sharp corner: {corner:?}");
+
+    // Disabled checkmark uses `save_layer_alpha_f` (0 alloc, no elbow bright dot above ~135).
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 20.0, 20.0, Rgba::WHITE);
+    let (drew, allocs) = nativeview_test_support::count_allocs(|| {
+        CheckboxSkiaSystem.paint(&store, disabled_chk, &target)
+    });
+    assert!(drew);
+    assert_eq!(allocs, 0, "disabled save_layer_alpha_f paint must remain 0-alloc");
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let elbow = buf.get_rgb(9, 14).expect("checkmark elbow");
+    assert!(
+        elbow.0 <= 145 && elbow.1 <= 145 && elbow.2 <= 145,
+        "disabled checkmark elbow must not double-blend brighter than 50% white: {elbow:?}"
+    );
+
+    // Tight 3x3 box skips checkmark stroke cleanly without clipping artifacts (0 alloc).
+    let mut tiny_surf = CpuSkiaSurface::new_with_scale(3, 3, 1.0).expect("tiny surface");
+    let mut tiny_buf = PixelBuffer::new(3, 3);
+    tiny_surf.canvas().clear(Color::BLACK);
+    let tiny_target = PluginCanvas::new(tiny_surf.canvas(), 3.0, 3.0, Rgba::WHITE);
+    let (drew_tiny, tiny_allocs) = nativeview_test_support::count_allocs(|| {
+        CheckboxSkiaSystem.paint(&store, tiny, &tiny_target)
+    });
+    assert!(drew_tiny);
+    assert_eq!(tiny_allocs, 0);
+    tiny_surf.copy_to_pixel_buffer(&mut tiny_buf).expect("readback");
+    let mid = tiny_buf.get_rgb(1, 1).expect("tiny center");
+    assert!(mid.1 > 150 && mid.0 < 30, "tiny 3x3 box skips white mark and stays green: {mid:?}");
+}

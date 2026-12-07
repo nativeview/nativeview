@@ -295,3 +295,45 @@ fn checkbox_base_layer_diffs_polarities_and_preserves_compact_hydration() {
         "static nv-checkbox / nv-checkbox-dis classes must never flip Compact hydration to Readable"
     );
 }
+
+#[test]
+fn checkbox_web_effective_disabled_and_space_keydown_guard() {
+    assert!(should_prevent_checkbox_key(" ", false, false, false, false, false));
+    assert!(!should_prevent_checkbox_key("Enter", false, false, false, false, false));
+    assert!(!should_prevent_checkbox_key(" ", false, false, false, true, false));
+    assert!(!should_prevent_checkbox_key(" ", true, false, false, false, false));
+    assert!(!should_prevent_checkbox_key(" ", false, false, false, false, true));
+
+    // Core `Interaction::disabled(true)` with `Checkbox::disabled(false)` still sets `data-nv-checkbox-disabled="true"`.
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.edit::<Checkbox>(n).state(CheckboxState::Checked).disabled(false);
+    tx.edit::<Interaction>(n).disabled(true);
+    tx.set_children(NodeId::ROOT, &[n]);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    register(web.table_registry_mut());
+    let ssr = web.render_ssr(&store);
+    assert!(ssr.html.contains("data-nv-checkbox-disabled=\"true\""), "{}", ssr.html);
+
+    web.commit(&store, &changes).expect("commit");
+    assert!(web
+        .renderer()
+        .plugin_attrs(n)
+        .iter()
+        .any(|(k, v)| k == "data-nv-checkbox-disabled" && v == "true"));
+
+    let mut tx2 = store.tx();
+    tx2.edit::<Interaction>(n).disabled(false);
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    web.commit(&store, &changes2).expect("clear interaction disabled");
+    assert!(!web
+        .renderer()
+        .plugin_attrs(n)
+        .iter()
+        .any(|(k, _)| k == "data-nv-checkbox-disabled"));
+}

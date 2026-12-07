@@ -8,10 +8,11 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::{InteractionEvent, ValidatedEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 use nativeview_reactive::StoredValue;
-use nativeview_view::{EventCx, LeafNode, Node};
+use nativeview_tables::tables::Interaction;
+use nativeview_view::{LeafNode, Modifier, Node, TypedEventModifier};
 
 use crate::components::interactive::monotonic_now_ms;
 
@@ -115,46 +116,20 @@ pub trait PanNodeExt {
     fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self;
 }
 
-trait PointerTarget: Sized {
-    fn attach_pointer(
-        self,
-        event: InteractionEvent,
-        handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
-    ) -> Self;
-}
+/// Builds a composable [`Modifier`] attaching the unified primary-pointer pan gesture listeners
+/// (`PointerDown` / `PointerMove` / `PointerUp` / `PointerCancel` / `LostPointerCapture`), usable
+/// inside conditional [`Node::when`] / [`LeafNode::when`] blocks.
+pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
+    let state = StoredValue::new(PanState::default());
+    let cb: Rc<dyn Fn(PanEvent)> = Rc::new(handler);
+    let cb_move = Rc::clone(&cb);
+    let cb_up = Rc::clone(&cb);
+    let cb_cancel = Rc::clone(&cb);
+    let cb_lost = Rc::clone(&cb);
 
-impl PointerTarget for Node {
-    #[inline]
-    fn attach_pointer(
-        self,
-        event: InteractionEvent,
-        handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
-    ) -> Self {
-        self.on_pointer(event, handler)
-    }
-}
-
-impl PointerTarget for LeafNode {
-    #[inline]
-    fn attach_pointer(
-        self,
-        event: InteractionEvent,
-        handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
-    ) -> Self {
-        self.on_pointer(event, handler)
-    }
-}
-
-impl<T: PointerTarget> PanNodeExt for T {
-    fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self {
-        let state = StoredValue::new(PanState::default());
-        let cb: Rc<dyn Fn(PanEvent)> = Rc::new(handler);
-        let cb_move = Rc::clone(&cb);
-        let cb_up = Rc::clone(&cb);
-        let cb_cancel = Rc::clone(&cb);
-        let cb_lost = Rc::clone(&cb);
-
-        self.attach_pointer(InteractionEvent::PointerDown, move |cx| {
+    let down = TypedEventModifier::<Interaction> {
+        event: InteractionEvent::PointerDown,
+        listener: Rc::new(move |cx| {
             let ev = cx.event();
             if ev.pointer_button() != 0 || state.get().active {
                 return;
@@ -196,8 +171,11 @@ impl<T: PointerTarget> PanNodeExt for T {
                 norm_y: ev.target_norm_y(),
                 pointer_id: pid,
             });
-        })
-        .attach_pointer(InteractionEvent::PointerMove, move |cx| {
+        }),
+    };
+    let mov = TypedEventModifier::<Interaction> {
+        event: InteractionEvent::PointerMove,
+        listener: Rc::new(move |cx| {
             let cur = state.get();
             if !cur.active {
                 return;
@@ -276,8 +254,11 @@ impl<T: PointerTarget> PanNodeExt for T {
                 norm_y: ev.target_norm_y(),
                 pointer_id: cur.pointer_id,
             });
-        })
-        .attach_pointer(InteractionEvent::PointerUp, move |cx| {
+        }),
+    };
+    let up = TypedEventModifier::<Interaction> {
+        event: InteractionEvent::PointerUp,
+        listener: Rc::new(move |cx| {
             let ev = cx.event();
             if ev.pointer_button() != 0 {
                 return;
@@ -309,8 +290,11 @@ impl<T: PointerTarget> PanNodeExt for T {
                 norm_y: ev.target_norm_y(),
                 pointer_id: cur.pointer_id,
             });
-        })
-        .attach_pointer(InteractionEvent::PointerCancel, move |cx| {
+        }),
+    };
+    let cancel = TypedEventModifier::<Interaction> {
+        event: InteractionEvent::PointerCancel,
+        listener: Rc::new(move |cx| {
             let cur = state.get();
             if !cur.active || cx.event().pointer_id() != cur.pointer_id {
                 return;
@@ -334,8 +318,11 @@ impl<T: PointerTarget> PanNodeExt for T {
                 norm_y: cx.event().target_norm_y(),
                 pointer_id: cur.pointer_id,
             });
-        })
-        .attach_pointer(InteractionEvent::LostPointerCapture, move |cx| {
+        }),
+    };
+    let lost = TypedEventModifier::<Interaction> {
+        event: InteractionEvent::LostPointerCapture,
+        listener: Rc::new(move |cx| {
             let cur = state.get();
             if !cur.active || cx.event().pointer_id() != cur.pointer_id {
                 return;
@@ -359,6 +346,21 @@ impl<T: PointerTarget> PanNodeExt for T {
                 norm_y: None,
                 pointer_id: cur.pointer_id,
             });
-        })
+        }),
+    };
+    ((down, mov), (up, cancel, lost))
+}
+
+impl PanNodeExt for Node {
+    #[inline]
+    fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self {
+        self.with(pan_modifier(handler))
+    }
+}
+
+impl PanNodeExt for LeafNode {
+    #[inline]
+    fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self {
+        self.with(pan_modifier(handler))
     }
 }

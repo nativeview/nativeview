@@ -264,6 +264,95 @@ fn slider_base_layer_diffs_polarities_and_preserves_compact_hydration() {
     assert_eq!(
         cache2.class_naming(),
         CssClassNaming::Compact,
-        "static nv-slider / nv-slider-v / nv-slider-dis classes must never flip Compact hydration"
+        "static nv-slider / nv-slider-h / nv-slider-v / nv-slider-dis classes must never flip Compact hydration"
     );
+
+    // Horizontal standalone slider uses mutually exclusive `.nv-slider-h` (not `.nv-slider-v`)
+    // and preserves Compact hydration inference.
+    let mut horiz_store = NodeStore::new();
+    let mut htx = horiz_store.tx();
+    let h_node = htx.create();
+    htx.edit::<Slider>(h_node).value(40.0).vertical(false);
+    htx.set_children(NodeId::ROOT, &[h_node]);
+    htx.commit_into(&mut ChangeSet::default());
+
+    let mut h_compact_web = WebBackend::new();
+    h_compact_web.set_css_class_naming(CssClassNaming::Compact);
+    register(h_compact_web.table_registry_mut());
+    let h_compact = h_compact_web.render_ssr(&horiz_store);
+    assert_eq!(
+        h_compact.rule_hashes,
+        vec![SLIDER_BASE_CLASS.to_owned(), SLIDER_HORIZONTAL_CLASS.to_owned()]
+    );
+    let mut cache3 = StyleSheetCache::new();
+    cache3.seed_ssr_hashes(
+        h_compact
+            .rule_hashes
+            .iter()
+            .map(String::as_str)
+            .chain(core::iter::once("_n123456")),
+    );
+    assert_eq!(cache3.class_naming(), CssClassNaming::Compact);
+}
+
+#[test]
+fn slider_web_handles_non_dividing_step_effective_disabled_committed_value_and_keydown_guard() {
+    for k in ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"] {
+        assert!(should_prevent_slider_key(k, false, false, false, false), "{k}");
+        assert!(!should_prevent_slider_key(k, true, false, false, false), "meta+{k}");
+        assert!(!should_prevent_slider_key(k, false, false, false, true), "composing+{k}");
+    }
+    assert!(!should_prevent_slider_key("Enter", false, false, false, false));
+    assert!(!should_prevent_slider_key("Tab", false, false, false, false));
+
+    let sys = SliderWebSystem::new();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let non_div = tx.create();
+    let div_ok = tx.create();
+    tx.edit::<Slider>(non_div)
+        .value(9.0)
+        .min(0.0)
+        .max(10.0)
+        .step(3.0);
+    tx.edit::<Interaction>(non_div).disabled(true);
+
+    tx.edit::<Slider>(div_ok)
+        .value(5.0)
+        .min(0.0)
+        .max(10.0)
+        .step(2.5);
+    tx.set_children(NodeId::ROOT, &[non_div, div_ok]);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    web.register_table_system(sys.clone());
+    let ssr = web.render_ssr(&store);
+    assert!(ssr.html.contains("min=\"0\" max=\"10\" step=\"any\" value=\"9\""), "{}", ssr.html);
+    assert!(ssr.html.contains("min=\"0\" max=\"10\" step=\"2.5\" value=\"5\""), "{}", ssr.html);
+    assert!(ssr.html.contains("data-nv-slider-disabled=\"true\""), "{}", ssr.html);
+
+    web.commit(&store, &changes).expect("commit");
+    assert_eq!(sys.committed_value(non_div).as_deref(), Some("9"));
+    assert_eq!(sys.committed_value(div_ok).as_deref(), Some("5"));
+    assert!(web
+        .renderer()
+        .plugin_attrs(non_div)
+        .iter()
+        .any(|(k, v)| k == "data-nv-slider-disabled" && v == "true"));
+
+    // Updating value updates committed tracking and clearing Interaction::disabled clears data attr.
+    let mut tx2 = store.tx();
+    tx2.edit::<Slider>(non_div).value(10.0);
+    tx2.edit::<Interaction>(non_div).disabled(false);
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    web.commit(&store, &changes2).expect("update");
+    assert_eq!(sys.committed_value(non_div).as_deref(), Some("10"));
+    assert!(!web
+        .renderer()
+        .plugin_attrs(non_div)
+        .iter()
+        .any(|(k, _)| k == "data-nv-slider-disabled"));
 }

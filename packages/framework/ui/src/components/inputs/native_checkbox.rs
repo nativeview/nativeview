@@ -28,7 +28,7 @@ fn is_checkbox_activation_key(ev: &nativeview_abi::ValidatedEvent<'_>) -> bool {
         && !ev.ctrl()
         && !ev.alt()
         && !ev.shift()
-        && matches!(ev.key(), " " | "Space" | "Enter")
+        && matches!(ev.key(), " " | "Space")
 }
 
 /// Native OS tri-state checkbox primitive emitting a child-free [`LeafNode`] carrying

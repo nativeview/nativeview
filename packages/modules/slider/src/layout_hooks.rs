@@ -3,7 +3,7 @@
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size};
 use nativeview_tables::tables::{Layout, Visual, has_visual_children};
 
-use crate::policy::{slider_default_length, slider_thickness};
+use crate::policy::{slider_default_length, slider_thickness, slider_thumb_diameter};
 use crate::Slider;
 
 /// Zero-allocation intrinsic [`LeafMeasureHook`] for standalone [`Slider`] (`nv.slider`) nodes.
@@ -53,19 +53,21 @@ impl LeafMeasureHook for SliderMeasureHook {
         let content_h = (base_h - exp_py - exp_bw * 2.0).max(0.0);
 
         let non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
+        let thumb_floor_w = (slider_thumb_diameter() - exp_px - exp_bw * 2.0).max(0.0);
+        let thumb_floor_h = (slider_thumb_diameter() - exp_py - exp_bw * 2.0).max(0.0);
         let intrinsic_w = if vertical {
             content_w
         } else {
             match ctx.available_space.width {
                 AvailableSpace::Definite(w) => content_w.min(non_neg(w)),
-                AvailableSpace::MinContent => 0.0,
+                AvailableSpace::MinContent => thumb_floor_w,
                 AvailableSpace::MaxContent => content_w,
             }
         };
         let intrinsic_h = if vertical {
             match ctx.available_space.height {
                 AvailableSpace::Definite(h) => content_h.min(non_neg(h)),
-                AvailableSpace::MinContent => 0.0,
+                AvailableSpace::MinContent => thumb_floor_h,
                 AvailableSpace::MaxContent => content_h,
             }
         } else {
@@ -188,5 +190,39 @@ mod tests {
             scene.layout_of(s_h).expect("narrow horizontal")
         };
         assert!((narrow.width - 90.0).abs() < 0.01 && (narrow.height - thick).abs() < 0.01, "{narrow:?}");
+
+        // MinContent floor preserves thumb diameter (20px) instead of collapsing to 0px.
+        let measurer = nativeview_layout::HeuristicTextMeasurer;
+        let resolved = nativeview_layout::ResolvedTextStyle::default();
+        let min_h = SliderMeasureHook
+            .measure(&LeafMeasureContext {
+                store: &store,
+                node: horiz,
+                known_dimensions: Size { width: None, height: None },
+                available_space: Size {
+                    width: AvailableSpace::MinContent,
+                    height: AvailableSpace::MaxContent,
+                },
+                text_measurer: &measurer,
+                resolved_text: &resolved,
+                aspect_ratio: None,
+            })
+            .expect("horiz MinContent");
+        assert!((min_h.width - slider_thumb_diameter()).abs() < 0.01, "{min_h:?}");
+        let min_v = SliderMeasureHook
+            .measure(&LeafMeasureContext {
+                store: &store,
+                node: vert,
+                known_dimensions: Size { width: None, height: None },
+                available_space: Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MinContent,
+                },
+                text_measurer: &measurer,
+                resolved_text: &resolved,
+                aspect_ratio: None,
+            })
+            .expect("vert MinContent");
+        assert!((min_v.height - slider_thumb_diameter()).abs() < 0.01, "{min_v:?}");
     }
 }

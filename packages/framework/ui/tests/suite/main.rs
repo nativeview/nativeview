@@ -11,7 +11,6 @@ mod common;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "web-html"))]
 mod arrow_ownership_guard;
 mod button_pressable;
-mod checkbox_slider;
 #[cfg(feature = "overlays")]
 mod close_request;
 #[cfg(feature = "virtual-list")]
@@ -41,6 +40,8 @@ mod link_component;
 mod m4a_review_fixes;
 #[cfg(feature = "overlays")]
 mod modal_shortcut_barrier;
+mod native_checkbox;
+mod native_slider;
 #[cfg(feature = "overlays")]
 mod overlay_key_parity;
 #[cfg(all(feature = "overlays", feature = "web-html"))]

@@ -165,12 +165,16 @@ fn slider_skia_respects_padding_border_explicit_bg_and_single_opacity() {
     let op_px = buf.get_rgb(30, 14).expect("op");
     assert!(op_px.1 > 180, "explicit Visual::opacity must not double-dim: {op_px:?}");
 
-    // Explicit Visual::background skips default inactive track rail while active fill still paints.
+    // Explicit Visual::background still keeps inactive track rail visible behind the thumb.
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
     assert!(SliderSkiaSystem.paint(&store, explicit_bg, &target));
     surf.copy_to_pixel_buffer(&mut buf).expect("readback");
-    assert_eq!(buf.get_rgb(130, 14).unwrap(), (0, 0, 0), "inactive track skipped with explicit bg");
+    let bg_track = buf.get_rgb(130, 14).unwrap();
+    assert!(
+        bg_track.0 > 180 && bg_track.1 > 180 && bg_track.2 > 180,
+        "inactive track must still paint when Visual::background is set: {bg_track:?}"
+    );
     assert!(buf.get_rgb(30, 14).unwrap().1 > 180, "active fill still paints");
 
     // Inset by explicit Layout padding + Visual::border_width leaves outer margin untouched.
@@ -183,4 +187,95 @@ fn slider_skia_respects_padding_border_explicit_bg_and_single_opacity() {
     surf.copy_to_pixel_buffer(&mut buf).expect("readback");
     assert_eq!(buf.get_rgb(4, 14).unwrap(), (0, 0, 0), "padding+border margin untouched");
     assert!(buf.get_rgb(30, 14).unwrap().1 > 180, "inner active fill painted");
+}
+
+#[test]
+fn slider_skia_mirrors_rtl_zero_stub_at_extremes_tiny_bounds_and_zero_alloc_disabled_layer() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let rtl_25 = tx.create();
+    let at_zero = tx.create();
+    let at_max = tx.create();
+    let disabled_mid = tx.create();
+
+    tx.edit::<Slider>(rtl_25)
+        .value(25.0)
+        .min(0.0)
+        .max(100.0)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+    tx.edit::<Layout>(rtl_25).direction(Direction::Rtl);
+
+    tx.edit::<Slider>(at_zero)
+        .value(0.0)
+        .min(0.0)
+        .max(100.0)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+
+    tx.edit::<Slider>(at_max)
+        .value(100.0)
+        .min(0.0)
+        .max(100.0)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+
+    tx.edit::<Slider>(disabled_mid)
+        .value(50.0)
+        .disabled(true)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+
+    tx.set_children(NodeId::ROOT, &[rtl_25, at_zero, at_max, disabled_mid]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut surf = CpuSkiaSurface::new_with_scale(160, 28, 1.0).expect("cpu surface");
+    let mut buf = PixelBuffer::new(160, 28);
+
+    // RTL at 25%: thumb is near right (~115), green active fill is on right (~135), inactive gray is on left (~35).
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    assert!(SliderSkiaSystem.paint(&store, rtl_25, &target));
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let rtl_right_fill = buf.get_rgb(135, 14).unwrap();
+    let rtl_left_track = buf.get_rgb(35, 14).unwrap();
+    assert!(rtl_right_fill.1 > 160 && rtl_right_fill.0 < 30, "RTL active fill on right: {rtl_right_fill:?}");
+    assert!(
+        rtl_left_track.0 > 180 && rtl_left_track.1 > 180 && rtl_left_track.2 > 180,
+        "RTL inactive rail on left: {rtl_left_track:?}"
+    );
+
+    // At 0% and 100%, active/inactive rails start/end at thumb centers so no rail stub bleeds behind
+    // or past the circular thumb (inside the white thumb at x=3 / x=157, pixels stay pure neutral).
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    assert!(SliderSkiaSystem.paint(&store, at_zero, &target));
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let zero_thumb = buf.get_rgb(5, 14).unwrap();
+    assert_eq!(zero_thumb, (255, 255, 255), "thumb at 0% must be clean white with zero green rail stub");
+    assert_eq!(buf.get_rgb(5, 2).unwrap(), (0, 0, 0), "outside thumb above left edge stays clear");
+
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    assert!(SliderSkiaSystem.paint(&store, at_max, &target));
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let max_thumb = buf.get_rgb(155, 14).unwrap();
+    assert_eq!(max_thumb, (255, 255, 255), "thumb at 100% must be clean white with zero inactive rail stub");
+    assert_eq!(buf.get_rgb(155, 2).unwrap(), (0, 0, 0), "outside thumb above right edge stays clear");
+
+    // Disabled save_layer_alpha_f stays 0-alloc and isolates thumb over rail cleanly.
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew, allocs) = nativeview_test_support::count_allocs(|| {
+        SliderSkiaSystem.paint(&store, disabled_mid, &target)
+    });
+    assert!(drew);
+    assert_eq!(allocs, 0, "disabled save_layer_alpha_f must be 0-alloc");
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let dis_thumb = buf.get_rgb(80, 14).unwrap();
+    assert!(
+        dis_thumb.0 > 100 && dis_thumb.0 < 145 && dis_thumb.1 > 100 && dis_thumb.1 < 145,
+        "disabled thumb uniformly ~50% white without rail bleed: {dis_thumb:?}"
+    );
+
+    // Tiny 1x1 canvas stays within bounds without overflowing thumb radius.
+    let mut tiny_surf = CpuSkiaSurface::new_with_scale(1, 1, 1.0).expect("tiny surface");
+    let tiny_target = PluginCanvas::new(tiny_surf.canvas(), 1.0, 1.0, Rgba::WHITE);
+    assert!(SliderSkiaSystem.paint(&store, at_max, &tiny_target));
 }
