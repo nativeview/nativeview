@@ -5046,6 +5046,7 @@ dependencies = [
  "nativeview-canvas-web",
  "nativeview-clipboard",
  "nativeview-desktop-menu",
+ "nativeview-docs",
  "nativeview-engine",
  "nativeview-filesystem",
  "nativeview-haptics",

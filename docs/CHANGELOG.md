@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Live `<MarkdownView>` Raw/Rendered Preview in `examples/studio-workspace` Docs Editor
+
+- **`examples/studio-workspace`**:
+  - Wired standalone `nativeview_docs::MarkdownView` with `MarkdownCallbacks` (`on_copy_code` -> `direct_host::copy_text` + haptic selection, `on_link` -> `direct_host::open_external_url`, `on_link_context_menu` -> status notice) behind a `Raw` / `Rendered` toggle inside `DocsView`'s `doc-markdown-preview` panel.
+  - Extended `examples/studio-workspace/tests/suite/persistence_docs.rs` to verify switching between Raw and Rendered `<MarkdownView>` modes with zero horizontal overflow across desktop layouts.
+
+---
+
 ## `<MarkdownView>` & `<StreamingMarkdownView>` RTL, Dynamic Type & Link Context Menu Polish (`nativeview-docs`)
 
 - **`packages/framework/docs/src/render/{markdown,blocks,inlines}`**:
