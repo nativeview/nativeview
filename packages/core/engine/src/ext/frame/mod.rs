@@ -12,6 +12,7 @@
 
 mod overrides;
 mod registry;
+mod slots;
 #[cfg(test)]
 mod tests;
 
@@ -144,6 +145,12 @@ impl TickHookId {
         Self(raw)
     }
 
+    /// Constructs a [`TickHookId`] from a raw non-zero ABI handle value.
+    #[inline]
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
     /// Returns the raw monotonic identifier.
     #[inline]
     pub const fn raw(self) -> u64 {
@@ -216,6 +223,15 @@ pub trait FrameTickHook: Send {
     /// keyframe reset, or store replacement).
     #[inline]
     fn on_scene_reset(&mut self) {}
+
+    /// Updates this hook with the host OS's live `prefers-reduced-motion` setting (`true` = reduce).
+    ///
+    /// Returns [`TickDemand::NextFrame`] when active animations must snap immediately on the next
+    /// tick, or [`TickDemand::Idle`] otherwise (default no-op).
+    #[inline]
+    fn set_reduced_motion(&mut self, _reduced: bool) -> TickDemand {
+        TickDemand::Idle
+    }
 }
 
 /// Zero-allocation wall-clock epoch source mapping monotonic `now_ms` to Unix epoch milliseconds.

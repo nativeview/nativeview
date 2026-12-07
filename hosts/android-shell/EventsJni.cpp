@@ -368,6 +368,13 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setGestureSe
   return status_of(*s, s->session.set_gesture_settings(&gs));
 }
 
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setReducedMotion(
+    JNIEnv*, jclass, jlong handle, jboolean reduced) {
+  AndroidSurface* s = owned_surface(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  return status_of(*s, s->session.set_reduced_motion(reduced != JNI_FALSE));
+}
+
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setTextMeasurer(JNIEnv* env, jclass, jlong handle,
                                                                       jobject measurer) {
   AndroidSurface* s = owned_surface(handle);

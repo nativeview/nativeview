@@ -60,6 +60,7 @@ NS_ASSUME_NONNULL_BEGIN
   nv::apple::ValueArena _arena;
   nv::host::NvValueTree _propsTree;
   uint32_t _trackedFocusedNodeId;
+  id<NSObject> _Nullable _reduceMotionObserver;
 #if TARGET_OS_OSX
   dispatch_source_t _memoryPressureSource;
   /// App-local event monitors: top-layer press on pointer DOWN, Tab trapped in the topmost modal.

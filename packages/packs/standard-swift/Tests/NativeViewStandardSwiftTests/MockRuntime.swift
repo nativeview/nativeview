@@ -97,6 +97,9 @@ final class PackMockRuntime: @unchecked Sendable {
             return 0
         }
         a.set_gesture_settings = { _, _ in 0 }
+        a.set_reduced_motion = { _, _ in 0 }
+        a.add_tick_hook = { _, _, _, outId in outId?.pointee = 1; return 0 }
+        a.remove_tick_hook = { _, _ in 0 }
         a.notify_memory_pressure = { _, _, outReport in
             outReport?.pointee = NvMemoryTrimReport()
             return 0

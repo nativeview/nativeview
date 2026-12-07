@@ -1,24 +1,26 @@
 //! Zero-allocation publish-time visual/transform/typography override records passed from
 //! [`super::FrameTickHook`]s to `SurfaceRuntime::publish_scene` without mutating `NodeStore`.
 
-use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_abi::{
+    ColorRgba, NodeId, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS,
+    NV_OVERRIDE_OPACITY, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_VISUAL_MASK,
+};
 use nativeview_tables::transform::Transform2D;
 
 /// Override `Visual::background`.
-pub const OVERRIDE_BACKGROUND: u8 = 1 << 0;
+pub const OVERRIDE_BACKGROUND: u8 = NV_OVERRIDE_BACKGROUND as u8;
 /// Override `Visual::border_color`.
-pub const OVERRIDE_BORDER_COLOR: u8 = 1 << 1;
+pub const OVERRIDE_BORDER_COLOR: u8 = NV_OVERRIDE_BORDER_COLOR as u8;
 /// Override `Visual::border_radius`.
-pub const OVERRIDE_BORDER_RADIUS: u8 = 1 << 2;
+pub const OVERRIDE_BORDER_RADIUS: u8 = NV_OVERRIDE_BORDER_RADIUS as u8;
 /// Override `Visual::opacity`.
-pub const OVERRIDE_OPACITY: u8 = 1 << 3;
+pub const OVERRIDE_OPACITY: u8 = NV_OVERRIDE_OPACITY as u8;
 /// Override `Typography::color`.
-pub const OVERRIDE_TEXT_COLOR: u8 = 1 << 4;
+pub const OVERRIDE_TEXT_COLOR: u8 = NV_OVERRIDE_TEXT_COLOR as u8;
 /// Override `Transform` (`Transform2D`).
-pub const OVERRIDE_TRANSFORM: u8 = 1 << 5;
+pub const OVERRIDE_TRANSFORM: u8 = NV_OVERRIDE_TRANSFORM as u8;
 /// Bitmask of every `Visual` table override channel.
-pub const OVERRIDE_VISUAL_MASK: u8 =
-    OVERRIDE_BACKGROUND | OVERRIDE_BORDER_COLOR | OVERRIDE_BORDER_RADIUS | OVERRIDE_OPACITY;
+pub const OVERRIDE_VISUAL_MASK: u8 = NV_OVERRIDE_VISUAL_MASK as u8;
 
 /// Per-node publish-time override written into published `NvSceneView` table slabs without
 /// mutating the canonical authored `NodeStore`.

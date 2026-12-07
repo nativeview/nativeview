@@ -161,6 +161,11 @@ pub trait StoreLayoutEngine: Send {
         false
     }
 
+    /// Returns the active `@media` environment (`MediaEnv::default()` when unsupported).
+    fn media_env(&self) -> MediaEnv {
+        MediaEnv::default()
+    }
+
     /// Visits `id`'s matching `@media` then `@container` rule patches (cascade order) under the
     /// environment of the last committed pass. Engines without responsive support visit nothing.
     fn visit_responsive_patches<'a>(
@@ -291,6 +296,10 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn set_media_env(&mut self, env: MediaEnv) -> bool {
         (**self).set_media_env(env)
+    }
+
+    fn media_env(&self) -> MediaEnv {
+        (**self).media_env()
     }
 
     fn visit_responsive_patches<'a>(

@@ -50,6 +50,25 @@ extension NvRuntimeSession {
         }
     }
 
+    /// Owner thread; forwards live OS `prefers-reduced-motion` (`true` = reduce).
+    public func setReducedMotion(_ reduced: Bool) throws {
+        try check(api.pointee.set_reduced_motion(handle, reduced ? 1 : 0))
+    }
+
+    /// Owner thread; registers a C-ABI `FrameTickHook` plugin vtable and returns its hook id.
+    @discardableResult
+    public func addTickHook(_ vtable: NvTickHookVtable, context: UnsafeMutableRawPointer?) throws -> UInt64 {
+        var v = vtable
+        var id: UInt64 = 0
+        try check(api.pointee.add_tick_hook(handle, &v, context, &id))
+        return id
+    }
+
+    /// Owner thread; removes and destroys a previously registered tick hook by id.
+    public func removeTickHook(_ id: UInt64) throws {
+        try check(api.pointee.remove_tick_hook(handle, id))
+    }
+
     /// Any thread; broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's
     /// `MemoryPressureHub` and returns aggregate trim telemetry.
     @discardableResult

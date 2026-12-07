@@ -232,27 +232,18 @@ class RuntimeSession {
   [[nodiscard]] const NvRuntimeApi* api() const noexcept { return api_; }
 
   [[nodiscard]] NvRuntimeStatus set_wake_callback(NvRuntimeWakeFn cb, void* ctx) noexcept {
-    if (!valid()) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(api_->set_wake_callback(handle_, cb, ctx));
+    return valid() ? static_cast<NvRuntimeStatus>(api_->set_wake_callback(handle_, cb, ctx)) : NV_RUNTIME_INVALID_ARG;
   }
-
-  [[nodiscard]] NvRuntimeStatus clear_wake_callback() noexcept {
-    return set_wake_callback(nullptr, nullptr);
-  }
-
+  [[nodiscard]] NvRuntimeStatus clear_wake_callback() noexcept { return set_wake_callback(nullptr, nullptr); }
   [[nodiscard]] NvRuntimeStatus set_viewport(float width, float height, float scale_factor) noexcept {
-    if (!valid()) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(api_->set_viewport(handle_, width, height, scale_factor));
+    return valid() ? static_cast<NvRuntimeStatus>(api_->set_viewport(handle_, width, height, scale_factor))
+                   : NV_RUNTIME_INVALID_ARG;
   }
-
   [[nodiscard]] NvRuntimeStatus attach_app_interface(NvGetInterfaceFn get_iface) noexcept {
-    if (!valid()) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(api_->attach_app_interface(handle_, get_iface));
+    return valid() ? static_cast<NvRuntimeStatus>(api_->attach_app_interface(handle_, get_iface))
+                   : NV_RUNTIME_INVALID_ARG;
   }
-
-  [[nodiscard]] NvRuntimeStatus detach_app() noexcept {
-    return attach_app_interface(nullptr);
-  }
+  [[nodiscard]] NvRuntimeStatus detach_app() noexcept { return attach_app_interface(nullptr); }
 
   /// Loads and attaches the app `cdylib` at `utf8_path` from a private staged copy, so a rebuilt
   /// file always runs its new code; `carry_state` moves the running app's state into the new app
@@ -481,40 +472,48 @@ class RuntimeSession {
   }
 
   [[nodiscard]] NvRuntimeStatus metrics(NvRuntimeMetrics* out_metrics) const noexcept {
-    if (!valid()) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(api_->get_metrics(handle_, out_metrics));
+    return valid() ? static_cast<NvRuntimeStatus>(api_->get_metrics(handle_, out_metrics)) : NV_RUNTIME_INVALID_ARG;
   }
-
-  /// Any thread; broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's
-  /// `MemoryPressureHub` and optionally writes aggregate trim telemetry into `out_report`.
   [[nodiscard]] NvRuntimeStatus notify_memory_pressure(
       NvMemoryPressureLevel level, NvMemoryTrimReport* out_report = nullptr) const noexcept {
-    if (!valid()) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(
-        api_->notify_memory_pressure(handle_, static_cast<uint8_t>(level), out_report));
+    return valid() ? static_cast<NvRuntimeStatus>(
+                         api_->notify_memory_pressure(handle_, static_cast<uint8_t>(level), out_report))
+                   : NV_RUNTIME_INVALID_ARG;
   }
 
-  /// Owner thread; live OS gesture settings (touch slop, long-press / double-tap timeouts, fling
-  /// threshold, pointer bound). A `0` field keeps the `GESTURE_POLICY` default; `nullptr` resets all.
+  /// Owner thread; live OS gesture settings (`0` keeps default; `nullptr` resets all).
   [[nodiscard]] NvRuntimeStatus set_gesture_settings(const NvGestureSettings* settings) noexcept {
-    if (!valid()) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(api_->set_gesture_settings(handle_, settings));
+    return valid() ? static_cast<NvRuntimeStatus>(api_->set_gesture_settings(handle_, settings))
+                   : NV_RUNTIME_INVALID_ARG;
   }
 
-  [[nodiscard]] NvRuntimeStatus pair_connect(std::string_view uri,
-                                              std::string_view token = {}) noexcept {
-    if (!valid()) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(api_->pair_connect(handle_, str_slice(uri), str_slice(token)));
+  /// Owner thread; forwards live OS `prefers-reduced-motion` (`true` = reduce).
+  [[nodiscard]] NvRuntimeStatus set_reduced_motion(bool reduced) noexcept {
+    return valid() ? static_cast<NvRuntimeStatus>(api_->set_reduced_motion(handle_, reduced ? 1u : 0u))
+                   : NV_RUNTIME_INVALID_ARG;
   }
 
+  /// Owner thread; registers a C-ABI `FrameTickHook` plugin vtable (ownership of `ctx` transfers).
+  [[nodiscard]] NvRuntimeStatus add_tick_hook(const NvTickHookVtable* hook, void* ctx,
+                                              uint64_t* out_hook_id = nullptr) noexcept {
+    return valid() ? static_cast<NvRuntimeStatus>(api_->add_tick_hook(handle_, hook, ctx, out_hook_id))
+                   : NV_RUNTIME_INVALID_ARG;
+  }
+
+  /// Owner thread; removes and destroys a previously registered tick hook by id.
+  [[nodiscard]] NvRuntimeStatus remove_tick_hook(uint64_t hook_id) noexcept {
+    return valid() ? static_cast<NvRuntimeStatus>(api_->remove_tick_hook(handle_, hook_id))
+                   : NV_RUNTIME_INVALID_ARG;
+  }
+
+  [[nodiscard]] NvRuntimeStatus pair_connect(std::string_view uri, std::string_view token = {}) noexcept {
+    return valid() ? static_cast<NvRuntimeStatus>(api_->pair_connect(handle_, str_slice(uri), str_slice(token)))
+                   : NV_RUNTIME_INVALID_ARG;
+  }
   [[nodiscard]] NvRuntimeStatus pair_disconnect() noexcept {
-    if (!valid()) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(api_->pair_disconnect(handle_));
+    return valid() ? static_cast<NvRuntimeStatus>(api_->pair_disconnect(handle_)) : NV_RUNTIME_INVALID_ARG;
   }
-
-  [[nodiscard]] bool pair_is_connected() const noexcept {
-    return valid() && api_->pair_is_connected(handle_) != 0u;
-  }
+  [[nodiscard]] bool pair_is_connected() const noexcept { return valid() && api_->pair_is_connected(handle_) != 0u; }
 
   /// Measures the surface under `constraints` and `NV_MEASURE_FLAG_*` bits without mutating
   /// committed viewport, rects, or published scene state.

@@ -53,10 +53,48 @@ impl SurfaceRuntime {
         priority: TickPriority,
         hook: Box<dyn FrameTickHook>,
     ) -> Result<(TickHookId, SlotWaker), RuntimeError> {
-        let (id, slot, demand) = self.with_write(|inner| {
-            Ok(inner.state.tick_hooks.push_with_priority(priority, hook))
+        self.add_tick_hook_with_priority_shared(priority, hook)
+    }
+
+    pub(crate) fn add_tick_hook_with_priority_shared(
+        &self,
+        priority: TickPriority,
+        mut hook: Box<dyn FrameTickHook>,
+    ) -> Result<(TickHookId, SlotWaker), RuntimeError> {
+        let (id, slot, should_wake) = self.with_write(|inner| {
+            let reduced = inner.state.reduced_motion;
+            let mut extra_demand = if reduced {
+                hook.set_reduced_motion(true).normalize()
+            } else {
+                TickDemand::Idle
+            };
+            // If this surface already committed nodes before the hook was installed, seed the
+            // hook with a one-shot snapshot of all currently live nodes so stateful declarative
+            // hooks track pre-existing nodes immediately without waiting for another commit.
+            let mut seed_dirty = false;
+            if inner.state.committed_store != 0 {
+                let (store, _, state) = inner.split_store_and_state();
+                let mut seed = nativeview_store::ChangeSet::default();
+                for (idx, row) in store.node_rows().iter().enumerate() {
+                    if row.is_live()
+                        && let Some(id) = nativeview_abi::NodeId::try_new(idx as u32, row.generation)
+                    {
+                        seed.created.push(id);
+                    }
+                }
+                if !seed.created.is_empty() {
+                    extra_demand = extra_demand.merge(hook.on_commit(store, &seed).normalize());
+                    if hook.take_publish_dirty() {
+                        state.needs_publish = true;
+                        seed_dirty = true;
+                    }
+                }
+            }
+            let (id, slot, demand) = inner.state.tick_hooks.push_with_priority(priority, hook);
+            let combined = demand.merge(extra_demand);
+            Ok((id, slot, !combined.is_idle() || seed_dirty))
         })?;
-        if !demand.is_idle() {
+        if should_wake {
             self.core.wake.trigger();
         }
         Ok((id, self.core.frame_waker.slot(slot)))
@@ -65,7 +103,50 @@ impl SurfaceRuntime {
     /// Removes a previously registered [`FrameTickHook`] by `id` without shifting any other
     /// hook's stable slot index.
     pub fn remove_tick_hook(&mut self, id: TickHookId) -> Result<bool, RuntimeError> {
+        self.remove_tick_hook_shared(id)
+    }
+
+    pub(crate) fn remove_tick_hook_shared(&self, id: TickHookId) -> Result<bool, RuntimeError> {
         self.with_write(|inner| Ok(inner.state.tick_hooks.remove(id)))
+    }
+
+    /// Forwards the host OS's live `prefers-reduced-motion` setting (`true` = reduce) into scroll
+    /// physics, `@media (prefers-reduced-motion)` `MediaEnv`, and every registered [`FrameTickHook`].
+    pub fn set_reduced_motion(&mut self, reduced: bool) -> Result<(), RuntimeError> {
+        self.set_reduced_motion_shared(reduced)
+    }
+
+    pub(crate) fn set_reduced_motion_shared(&self, reduced: bool) -> Result<(), RuntimeError> {
+        let should_wake = self.with_write(|inner| {
+            inner.state.reduced_motion = reduced;
+            let now_ms = inner.state.tick_hooks.last_now_ms().unwrap_or(0);
+            let mut changed = false;
+            if let Some(scene) = inner.state.scene.as_mut() {
+                let mut env = scene.media_env();
+                if env.reduced_motion != reduced {
+                    env.reduced_motion = reduced;
+                    if scene.set_media_env(env) {
+                        changed = true;
+                    }
+                }
+                if scene.set_scroll_reduced_motion(reduced) {
+                    changed = true;
+                }
+            }
+            inner.state.tick_hooks.set_reduced_motion(reduced, now_ms);
+            if inner.state.tick_hooks.take_publish_dirty() {
+                changed = true;
+            }
+            if changed {
+                inner.state.needs_publish = true;
+            }
+            let demand = inner.state.tick_hooks.next_demand(now_ms);
+            Ok(changed || !demand.is_idle())
+        })?;
+        if should_wake {
+            self.core.wake.trigger();
+        }
+        Ok(())
     }
 
     /// Installs a custom [`ScrollPhysicsEngine`] on this surface's scene (no-op on headless

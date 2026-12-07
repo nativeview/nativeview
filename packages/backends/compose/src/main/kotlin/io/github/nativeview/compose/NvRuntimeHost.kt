@@ -71,6 +71,8 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
         minFlingDpS: Float,
     ): Int = NvRuntimeAbi.STATUS_OK
 
+    fun setReducedMotion(reduced: Boolean): Int = NvRuntimeAbi.STATUS_OK
+
     fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int
 
     /**
@@ -211,6 +213,8 @@ class NativeRuntimeHost(
         doubleTapMs: Int,
         minFlingDpS: Float,
     ): Int = surface.setGestureSettings(touchSlopDp, mouseDragSlopPx, longPressMs, doubleTapMs, minFlingDpS)
+
+    override fun setReducedMotion(reduced: Boolean): Int = surface.setReducedMotion(reduced)
 
     override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = surface.scrollBy(nodeId, dxDp, dyDp)
 

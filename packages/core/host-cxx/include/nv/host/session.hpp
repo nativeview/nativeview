@@ -164,6 +164,20 @@ class HostSession {
     return runtime_.set_gesture_settings(settings);
   }
 
+  /// Forwards live OS `prefers-reduced-motion` (`true` = reduce).
+  [[nodiscard]] NvRuntimeStatus set_reduced_motion(bool reduced) noexcept {
+    return runtime_.set_reduced_motion(reduced);
+  }
+
+  /// Registers / removes a C-ABI `FrameTickHook` plugin vtable on this session.
+  [[nodiscard]] NvRuntimeStatus add_tick_hook(const NvTickHookVtable* hook, void* ctx,
+                                              uint64_t* out_hook_id = nullptr) noexcept {
+    return runtime_.add_tick_hook(hook, ctx, out_hook_id);
+  }
+  [[nodiscard]] NvRuntimeStatus remove_tick_hook(uint64_t hook_id) noexcept {
+    return runtime_.remove_tick_hook(hook_id);
+  }
+
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's `MemoryPressureHub`.
   [[nodiscard]] NvRuntimeStatus notify_memory_pressure(
       NvMemoryPressureLevel level, NvMemoryTrimReport* out_report = nullptr) const noexcept {

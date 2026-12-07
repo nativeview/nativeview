@@ -184,7 +184,9 @@ void NvGtkHost::report_gesture_settings() {
   GtkSettings* settings = gtk_settings_get_default();
   if (settings == nullptr) return;
   gint drag_px = 0, dbl_ms = 0, lp_ms = 0;
-  g_object_get(settings, "gtk-dnd-drag-threshold", &drag_px, "gtk-double-click-time", &dbl_ms, nullptr);
+  gboolean enable_anim = TRUE;
+  g_object_get(settings, "gtk-dnd-drag-threshold", &drag_px, "gtk-double-click-time", &dbl_ms,
+               "gtk-enable-animations", &enable_anim, nullptr);
   if (g_object_class_find_property(G_OBJECT_GET_CLASS(settings), "gtk-long-press-time") != nullptr) {
     g_object_get(settings, "gtk-long-press-time", &lp_ms, nullptr);
   }
@@ -193,6 +195,7 @@ void NvGtkHost::report_gesture_settings() {
   if (dbl_ms > 0) gs.double_tap_ms = static_cast<NvDurationMs>(dbl_ms);
   if (lp_ms > 0) gs.long_press_ms = static_cast<NvDurationMs>(lp_ms);
   (void)session_->set_gesture_settings(&gs);
+  (void)session_->set_reduced_motion(enable_anim == FALSE);
 }
 
 void NvGtkHost::install_top_layer_press() {
@@ -207,6 +210,7 @@ void NvGtkHost::install_top_layer_press() {
     };
     g_signal_connect(settings, "notify::gtk-dnd-drag-threshold", host::to_gcallback(on_changed), this);
     g_signal_connect(settings, "notify::gtk-double-click-time", host::to_gcallback(on_changed), this);
+    g_signal_connect(settings, "notify::gtk-enable-animations", host::to_gcallback(on_changed), this);
   }
 }
 

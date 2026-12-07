@@ -343,6 +343,10 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         TaffyStoreLayout::set_media_env(self, env)
     }
 
+    fn media_env(&self) -> MediaEnv {
+        TaffyStoreLayout::media_env(self)
+    }
+
     fn visit_responsive_patches<'a>(
         &self,
         store: &'a NodeStore,

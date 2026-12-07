@@ -275,15 +275,19 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
       MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble();
 
   @override
-  RenderNvCanvas createRenderObject(BuildContext context) => RenderNvCanvas(
-        controller: controller, devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
-        touchSlop: _touchSlop(context),
-        backgroundColor: backgroundColor, painter: painter, tablePainters: tablePainters,
-        layerPainters: layerPainters, suppressedOverlayNodes: suppressedOverlayNodes, focusNode: focusNode,
-      );
+  RenderNvCanvas createRenderObject(BuildContext context) {
+    controller.setReducedMotion(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    return RenderNvCanvas(
+      controller: controller, devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
+      touchSlop: _touchSlop(context), backgroundColor: backgroundColor, painter: painter,
+      tablePainters: tablePainters, layerPainters: layerPainters,
+      suppressedOverlayNodes: suppressedOverlayNodes, focusNode: focusNode,
+    );
+  }
 
   @override
   void updateRenderObject(BuildContext context, RenderNvCanvas renderObject) {
+    controller.setReducedMotion(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     renderObject
       ..controller = controller
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1

@@ -5,76 +5,8 @@ use std::sync::Arc;
 
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
+use super::slots::{HookSlot, MonotonicMs, OverflowState, SlotBitMask};
 use super::{FrameTickHook, FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority};
-
-pub(super) struct HookSlot {
-    id: TickHookId,
-    priority: TickPriority,
-    pub(super) hook: Box<dyn FrameTickHook>,
-}
-
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct SlotBitMask(u64);
-
-impl SlotBitMask {
-    const EMPTY: Self = Self(0);
-
-    #[inline]
-    const fn raw(self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    #[inline]
-    const fn contains(self, slot: usize) -> bool {
-        (self.0 & (1u64 << slot)) != 0
-    }
-
-    #[inline]
-    fn set(&mut self, slot: usize) {
-        self.0 |= 1u64 << slot;
-    }
-
-    #[inline]
-    fn clear(&mut self, slot: usize) {
-        self.0 &= !(1u64 << slot);
-    }
-
-    #[inline]
-    fn union_raw(&mut self, bits: u64) {
-        self.0 |= bits;
-    }
-
-    #[inline]
-    fn clear_raw(&mut self, bits: u64) {
-        self.0 &= !bits;
-    }
-}
-
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-struct MonotonicMs(u64);
-
-impl MonotonicMs {
-    const NEVER: Self = Self(u64::MAX);
-
-    #[inline]
-    const fn raw(self) -> u64 {
-        self.0
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-struct OverflowState {
-    active: bool,
-    timed: bool,
-    deadline_ms: MonotonicMs,
-}
 
 /// Stable-slot, priority-ordered registry of [`FrameTickHook`] participants with O(1) idle and
 /// future-deadline checks and zero steady-state allocations.
@@ -498,6 +430,28 @@ impl FrameTickRegistry {
     pub fn has_pending_wakes(&self) -> bool {
         (self.woken_mask.load(Ordering::Acquire) & self.live_mask.raw()) != 0
             || (self.overflow_live_count > 0 && self.woken_overflow.load(Ordering::Acquire))
+    }
+
+    /// Notifies every live hook of an OS `prefers-reduced-motion` change and merges any resulting
+    /// scheduling demand sticky into the schedule (zero allocations).
+    #[inline]
+    pub fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) {
+        self.last_now_ms = Some(MonotonicMs(now_ms));
+        if self.order.is_empty() {
+            return;
+        }
+        let mut timed_changed = false;
+        for i in 0..self.order.len() {
+            let slot = self.order[i];
+            let Some(entry) = self.slots[slot].as_mut() else {
+                continue;
+            };
+            let demand = entry.hook.set_reduced_motion(reduced).normalize();
+            timed_changed |= self.merge_slot_demand_sticky(slot, demand, now_ms);
+        }
+        if timed_changed {
+            self.recompute_earliest_deadline();
+        }
     }
 
     /// Queries every live hook's [`FrameTickHook::demand`] after a store commit and merges any

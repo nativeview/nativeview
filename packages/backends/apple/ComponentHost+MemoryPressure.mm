@@ -24,8 +24,33 @@
     dispatch_resume(source);
     _memoryPressureSource = source;
   }
+  (void)_session.set_reduced_motion([[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] ? true : false);
+  _reduceMotionObserver = [[[NSWorkspace sharedWorkspace] notificationCenter]
+      addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                  object:nil
+                   queue:[NSOperationQueue mainQueue]
+              usingBlock:^(NSNotification * _Nonnull note) {
+                (void)note;
+                NvAppleComponentHost *strongSelf = weakSelf;
+                if (strongSelf != nil && !strongSelf->_tornDown) {
+                  (void)strongSelf->_session.set_reduced_motion(
+                      [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] ? true : false);
+                }
+              }];
 #else
   NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+  (void)_session.set_reduced_motion(UIAccessibilityIsReduceMotionEnabled() ? true : false);
+  _reduceMotionObserver = [center addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification
+                                              object:nil
+                                               queue:[NSOperationQueue mainQueue]
+                                          usingBlock:^(NSNotification * _Nonnull note) {
+                                            (void)note;
+                                            NvAppleComponentHost *strongSelf = weakSelf;
+                                            if (strongSelf != nil && !strongSelf->_tornDown) {
+                                              (void)strongSelf->_session.set_reduced_motion(
+                                                  UIAccessibilityIsReduceMotionEnabled() ? true : false);
+                                            }
+                                          }];
   _memoryWarningObserver = [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
                                                object:nil
                                                 queue:[NSOperationQueue mainQueue]
@@ -55,8 +80,16 @@
     dispatch_source_cancel(_memoryPressureSource);
     _memoryPressureSource = nil;
   }
+  if (_reduceMotionObserver != nil) {
+    [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:_reduceMotionObserver];
+    _reduceMotionObserver = nil;
+  }
 #else
   NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+  if (_reduceMotionObserver != nil) {
+    [center removeObserver:_reduceMotionObserver];
+    _reduceMotionObserver = nil;
+  }
   if (_memoryWarningObserver != nil) {
     [center removeObserver:_memoryWarningObserver];
     _memoryWarningObserver = nil;

@@ -70,6 +70,7 @@ public final class NvSurfaceController: ObservableObject {
     private var pumpScheduled = false
     private var tickTimer: DispatchSourceTimer?
     private var memoryPressureObserver: NvMemoryPressureObserver?
+    private var reduceMotionObserver: NSObjectProtocol?
     internal var onTickSchedule: ((_ demand: UInt32, _ delayMs: UInt32) -> Void)?
     private let intrinsicLock = NSLock()
     private var intrinsicInvalidationScheduled = false
@@ -109,6 +110,23 @@ public final class NvSurfaceController: ObservableObject {
                 double_tap_ms: doubleTapMs, min_fling_dp_s: 0, max_pointers: 0
             ))
         }
+        try? session.setReducedMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            weakSelf.value?.setReducedMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+        #elseif canImport(UIKit)
+        try? session.setReducedMotion(UIAccessibility.isReduceMotionEnabled)
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            weakSelf.value?.setReducedMotion(UIAccessibility.isReduceMotionEnabled)
+        }
         #endif
         memoryPressureObserver = NvMemoryPressureObserver { level in _ = weakSelf.value?.notifyMemoryPressure(level) }
         if getInterface == nil, let dylibPath, !dylibPath.isEmpty {
@@ -121,11 +139,23 @@ public final class NvSurfaceController: ObservableObject {
     }
 
     deinit {
+        if let obs = reduceMotionObserver {
+            #if os(macOS)
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            #else
+            NotificationCenter.default.removeObserver(obs)
+            #endif
+        }
         memoryPressureObserver?.stop()
         cancelTickTimer()
         // Explicitly unregister and drain runtime callbacks before `session` tears down.
         _ = try? session.setIntrinsicSizeInvalidatedHandler(nil)
         _ = try? session.setWakeHandler(nil)
+    }
+
+    /// Forwards live OS `prefers-reduced-motion` (`true` = reduce) into the runtime session.
+    public func setReducedMotion(_ reduced: Bool) {
+        try? session.setReducedMotion(reduced)
     }
 
     private func installIntrinsicSizeInvalidationCallback() throws {

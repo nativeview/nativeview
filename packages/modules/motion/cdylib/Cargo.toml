@@ -1,0 +1,19 @@
+[package]
+name = "nativeview-motion-cdylib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "`libnv_motion.{dylib,so,dll}`: dynamically loadable `DeclarativeMotionTickHook` C-ABI plugin for native host shells"
+
+[lib]
+name = "nv_motion"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+motion = { package = "nativeview-motion", path = ".." }
+
+[lints]
+workspace = true

@@ -480,6 +480,9 @@ final class MockRuntime: @unchecked Sendable {
             m.gestureSettings = settings?.pointee
             return m.status()
         }
+        a.set_reduced_motion = { _, _ in MockRuntime.shared.status() }
+        a.add_tick_hook = { _, _, _, outId in outId?.pointee = 1; return MockRuntime.shared.status() }
+        a.remove_tick_hook = { _, _ in MockRuntime.shared.status() }
         a.notify_memory_pressure = { _, level, outReport in
             let m = MockRuntime.shared
             m.memoryPressureCalls.append(level)

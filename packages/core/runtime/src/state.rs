@@ -115,6 +115,9 @@ pub(crate) struct SurfaceState {
     pub(crate) intrinsic_size_dirty: bool,
     pub(crate) needs_render: bool,
     pub(crate) needs_publish: bool,
+    /// Live OS `prefers-reduced-motion` flag (`set_reduced_motion`), forwarded to scroll physics,
+    /// `@media` `MediaEnv`, and every registered (or subsequently added) `FrameTickHook`.
+    pub(crate) reduced_motion: bool,
 }
 
 /// Which `ResourceStore` the published view borrows. The replica store lives inline in

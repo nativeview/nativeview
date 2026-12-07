@@ -4,31 +4,20 @@
 use std::sync::atomic::Ordering;
 
 use nativeview_abi::{ColorRgba, NodeId};
-use nativeview_store::NodeStore;
 use nativeview_tables::transform::Transform2D;
 
 use crate::spring::MotionPreference;
-use crate::table::{resolve_transition_for, Motion, TransitionProperty, TransitionSpec, Transitions};
+use crate::table::TransitionProperty;
 
 use super::channels::{transform_differs, ColorAnim, ScalarAnim, TransformAnim};
-use super::state::{pose_to_override, read_transform, read_visual, MotionCommand, MotionPose};
+use super::source::MotionSource;
+use super::state::{pose_to_override, MotionCommand, MotionPose};
 use super::DeclarativeMotionTickHook;
 
-#[inline]
-pub(super) fn resolve_spec(
-    store: &NodeStore,
-    node: NodeId,
-    prop: TransitionProperty,
-) -> Option<TransitionSpec> {
-    let row = store.try_row::<Motion>(node)?;
-    let specs = store.resource::<Transitions>(row.transitions())?;
-    resolve_transition_for(specs.iter(), prop)
-}
-
 #[allow(clippy::too_many_arguments)]
-pub(super) fn update_color_channel(
+pub(super) fn update_color_channel<S: MotionSource>(
     slot: &mut Option<ColorAnim>,
-    store: &NodeStore,
+    src: &S,
     id: NodeId,
     prop: TransitionProperty,
     preserve_existing: bool,
@@ -39,7 +28,7 @@ pub(super) fn update_color_channel(
     let existing = if preserve_existing { *slot } else { None };
     let had = slot.is_some();
     *slot = if existing.is_some() || from != to {
-        resolve_spec(store, id, prop)
+        src.resolve_spec(id, prop)
             .and_then(|s| ColorAnim::start_or_retarget(existing, from, to, &s, pref))
     } else {
         None
@@ -48,9 +37,9 @@ pub(super) fn update_color_channel(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn update_scalar_channel(
+pub(super) fn update_scalar_channel<S: MotionSource>(
     slot: &mut Option<ScalarAnim>,
-    store: &NodeStore,
+    src: &S,
     id: NodeId,
     prop: TransitionProperty,
     preserve_existing: bool,
@@ -61,7 +50,7 @@ pub(super) fn update_scalar_channel(
     let existing = if preserve_existing { *slot } else { None };
     let had = slot.is_some();
     *slot = if existing.is_some() || (from - to).abs() > 1e-4 {
-        resolve_spec(store, id, prop)
+        src.resolve_spec(id, prop)
             .and_then(|s| ScalarAnim::start_or_retarget(existing, from, to, &s, pref))
     } else {
         None
@@ -70,9 +59,9 @@ pub(super) fn update_scalar_channel(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn update_transform_channel(
+pub(super) fn update_transform_channel<S: MotionSource>(
     slot: &mut Option<TransformAnim>,
-    store: &NodeStore,
+    src: &S,
     id: NodeId,
     preserve_existing: bool,
     from: Transform2D,
@@ -82,7 +71,7 @@ pub(super) fn update_transform_channel(
     let existing = if preserve_existing { *slot } else { None };
     let had = slot.is_some();
     *slot = if existing.is_some() || transform_differs(&from, &to) {
-        resolve_spec(store, id, TransitionProperty::Transform)
+        src.resolve_spec(id, TransitionProperty::Transform)
             .and_then(|s| TransformAnim::start_or_retarget(existing, from, to, &s, pref))
     } else {
         None
@@ -91,7 +80,7 @@ pub(super) fn update_transform_channel(
 }
 
 impl DeclarativeMotionTickHook {
-    pub(super) fn drain_commands(&mut self, store: &NodeStore) {
+    pub(super) fn drain_commands<S: MotionSource>(&mut self, src: &S) {
         if !self.shared.has_commands.swap(false, Ordering::AcqRel) {
             return;
         }
@@ -104,13 +93,13 @@ impl DeclarativeMotionTickHook {
         for i in 0..self.command_scratch.len() {
             match self.command_scratch[i] {
                 MotionCommand::Enter { node, from } => {
-                    if let Some(idx) = self.ensure_tracked(store, node) {
-                        self.start_enter_on_slot(store, idx, from, pref);
+                    if let Some(idx) = self.ensure_tracked(src, node) {
+                        self.start_enter_on_slot(src, idx, from, pref);
                     }
                 }
                 MotionCommand::Exit { node, to } => {
-                    if let Some(idx) = self.ensure_tracked(store, node) {
-                        self.start_exit_on_slot(store, idx, to, pref);
+                    if let Some(idx) = self.ensure_tracked(src, node) {
+                        self.start_exit_on_slot(src, idx, to, pref);
                     }
                 }
                 MotionCommand::CancelExit { node } => {
@@ -139,9 +128,9 @@ impl DeclarativeMotionTickHook {
         self.command_scratch.clear();
     }
 
-    fn start_enter_on_slot(
+    fn start_enter_on_slot<S: MotionSource>(
         &mut self,
-        store: &NodeStore,
+        store: &S,
         idx: usize,
         from: MotionPose,
         pref: MotionPreference,
@@ -160,8 +149,8 @@ impl DeclarativeMotionTickHook {
         let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
             return;
         };
-        let dst_vis = read_visual(store, id);
-        let dst_tf = read_transform(store, id);
+        let dst_vis = store.read_visual(id);
+        let dst_tf = store.read_transform(id);
         state.target_visual = dst_vis;
         state.target_transform = dst_tf;
 
@@ -245,9 +234,9 @@ impl DeclarativeMotionTickHook {
         }
     }
 
-    fn start_exit_on_slot(
+    fn start_exit_on_slot<S: MotionSource>(
         &mut self,
-        store: &NodeStore,
+        store: &S,
         idx: usize,
         to: MotionPose,
         pref: MotionPreference,

@@ -248,6 +248,18 @@ class NvCanvasController extends ChangeNotifier {
     _touchSlop = touchSlop;
   }
 
+  bool? _reducedMotion;
+
+  /// Forwards live `prefers-reduced-motion` (`MediaQuery.disableAnimations`). No-op when unchanged.
+  void setReducedMotion(bool reduced) {
+    if (isDisposed || reduced == _reducedMotion) {
+      return;
+    }
+    session.setReducedMotion(reduced);
+    _reducedMotion = reduced;
+    scheduleTick();
+  }
+
   /// Dispatches [events] in order and schedules the follow-up tick.
   void dispatch(List<RuntimeEvent> events) {
     if (events.isEmpty || isDisposed) {

@@ -51,6 +51,11 @@ public interface FrameHost extends EventSink {
         return io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_OK;
     }
 
+    /** Forwards live OS {@code prefers-reduced-motion} ({@code true} = reduce). */
+    default int setReducedMotion(boolean reduced) {
+        return io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_OK;
+    }
+
     /**
      * Advances focus in {@code direction} ({@code NvRuntimeAbi.FOCUS_DIR_*}) from
      * {@code currentFocused} ({@code 0}: unfocused) under the surface's installed

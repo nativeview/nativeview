@@ -218,6 +218,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.set_media_env(env)
     }
 
+    /// Returns the currently active `@media` environment.
+    #[inline]
+    pub fn media_env(&self) -> nativeview_tables::media::MediaEnv {
+        self.layout.media_env()
+    }
+
     #[inline]
     pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
         &self.text_measurer

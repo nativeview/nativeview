@@ -1,0 +1,329 @@
+//! Live C-ABI end-to-end tests for [`nv_motion_install_declarative_hook`] running across
+//! `nv_runtime_get_interface` (`NvRuntimeApi::add_tick_hook`, `set_reduced_motion`,
+//! `remove_tick_hook`), including a `CountingAlloc` zero-allocation steady-state proof.
+
+mod common;
+
+use common::read_prop;
+use nativeview_abi::{
+    NvBufferSlice, NvRuntimeApi, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeStatus, NvSceneView,
+    NvTickOutcome, NV_RUNTIME_ABI_VERSION, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
+};
+use nativeview_motion::{
+    nv_motion_install_declarative_hook, EasingCurve, Motion, SpringSpec, TransitionProperty,
+    TransitionSpec, Transitions,
+};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, Transform, Typography, Visual};
+use nativeview_test_support::count_allocs;
+
+nativeview_test_support::install_counting_allocator!();
+
+struct CAbiRuntime {
+    api: &'static NvRuntimeApi,
+    handle: NvRuntimeHandle,
+}
+
+impl CAbiRuntime {
+    fn new() -> Self {
+        let ptr = nv_runtime::nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+        assert!(!ptr.is_null(), "nv_runtime_get_interface returned null");
+        // SAFETY: `nv_runtime_get_interface` returns a valid `'static` table.
+        let api = unsafe { &*ptr };
+        let cfg = NvRuntimeConfig {
+            surface_id: 1,
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+            flags: 0,
+            _reserved: 0,
+        };
+        let handle = unsafe { (api.create)(&raw const cfg) };
+        assert!(!handle.is_null(), "create returned null");
+        Self { api, handle }
+    }
+
+    fn install_motion(&self) -> u64 {
+        let mut hook_id = 0u64;
+        let rc =
+            unsafe { nv_motion_install_declarative_hook(self.api, self.handle, &raw mut hook_id) };
+        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "install hook failed: {rc}");
+        assert_ne!(hook_id, 0);
+        hook_id
+    }
+
+    fn remove_hook(&self, hook_id: u64) -> i32 {
+        unsafe { (self.api.remove_tick_hook)(self.handle, hook_id) }
+    }
+
+    fn set_reduced_motion(&self, reduced: bool) {
+        let rc = unsafe { (self.api.set_reduced_motion)(self.handle, u32::from(reduced)) };
+        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "set_reduced_motion failed: {rc}");
+    }
+
+    fn submit_delta(
+        &self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        enc: &mut WireEncoder,
+        buf: &mut Vec<u8>,
+    ) {
+        buf.clear();
+        enc.encode(store, changes, buf);
+        let rc = unsafe { (self.api.submit_nv02)(self.handle, NvBufferSlice::from_slice(buf)) };
+        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "submit_nv02 failed: {rc}");
+    }
+
+    fn tick_ex(&self, dt_s: f32, now_ms: u64) -> NvTickOutcome {
+        let mut out = NvTickOutcome::default();
+        let rc = unsafe { (self.api.tick_ex)(self.handle, dt_s, now_ms, &raw mut out) };
+        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "tick_ex failed: {rc}");
+        out
+    }
+
+    fn with_scene<R>(&self, f: impl FnOnce(&NvSceneView) -> R) -> R {
+        let mut view = NvSceneView::default();
+        let rc = unsafe { (self.api.scene_acquire)(self.handle, &raw mut view) };
+        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "scene_acquire failed: {rc}");
+        let res = f(&view);
+        let rc_rel = unsafe { (self.api.scene_release)(self.handle) };
+        assert_eq!(rc_rel, NvRuntimeStatus::Ok.as_i32(), "scene_release failed: {rc_rel}");
+        res
+    }
+}
+
+impl Drop for CAbiRuntime {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe { (self.api.destroy)(self.handle) };
+        }
+    }
+}
+
+#[test]
+fn c_abi_declarative_motion_interpolates_respects_reduced_motion_and_idles() {
+    let rt = CAbiRuntime::new();
+    let hook_id = rt.install_motion();
+
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut enc = WireEncoder::default();
+    let mut buf = Vec::new();
+
+    let (box_node, opt_out_node) = {
+        let mut tx = src.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        for n in [a, b] {
+            tx.edit::<Layout>(n)
+                .width(Length::points(100.0))
+                .height(Length::points(40.0));
+        }
+        tx.edit::<Visual>(a)
+            .opacity(0.2)
+            .border_radius(4.0)
+            .background(Rgba::rgb(20, 40, 80));
+        tx.edit::<Typography>(a).color(Rgba::rgb(0, 0, 0));
+        tx.edit::<Transform>(a).translate_x(0.0);
+        tx.edit::<Motion>(a).transitions(Some(&Transitions::new([
+            TransitionSpec::all(200).easing(EasingCurve::Linear),
+        ])));
+
+        tx.edit::<Visual>(b).opacity(0.0);
+        tx.edit::<Motion>(b).transitions(Some(&Transitions::new([
+            TransitionSpec::new(TransitionProperty::Opacity, 200)
+                .easing(EasingCurve::Linear)
+                .reduced_motion_instant(false),
+        ])));
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+
+    let o0 = rt.tick_ex(1.0 / 60.0, 0);
+    assert_eq!(o0.demand, NV_TICK_DEMAND_IDLE);
+    assert_eq!(o0.changed, 0);
+
+    // Mutate targets on both nodes.
+    {
+        let mut tx = src.tx();
+        tx.edit::<Visual>(box_node)
+            .opacity(1.0)
+            .border_radius(24.0)
+            .background(Rgba::rgb(220, 140, 80));
+        tx.edit::<Typography>(box_node).color(Rgba::rgb(200, 100, 50));
+        tx.edit::<Transform>(box_node).translate_x(100.0);
+        tx.edit::<Visual>(opt_out_node).opacity(1.0);
+        tx.commit_into(&mut changes);
+    }
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+
+    // Commit frame holds start pose (no 1-frame flash).
+    rt.with_scene(|v| {
+        assert!((read_prop(v, box_node, Visual::OPACITY).unwrap() - 0.2).abs() < 1e-4);
+        assert!((read_prop(v, box_node, Transform::TRANSLATE_X).unwrap() - 0.0).abs() < 1e-4);
+        assert!((read_prop(v, opt_out_node, Visual::OPACITY).unwrap() - 0.0).abs() < 1e-4);
+    });
+
+    // Advance 50 ms (25% of 200 ms linear).
+    let o1 = rt.tick_ex(0.05, 50);
+    assert_eq!(o1.changed, 1);
+    assert_eq!(o1.demand, NV_TICK_DEMAND_NEXT_FRAME);
+    rt.with_scene(|v| {
+        assert!((read_prop(v, box_node, Visual::OPACITY).unwrap() - 0.4).abs() < 1e-3);
+        assert!((read_prop(v, box_node, Visual::BORDER_RADIUS).unwrap() - 9.0).abs() < 1e-2);
+        assert!((read_prop(v, box_node, Transform::TRANSLATE_X).unwrap() - 25.0).abs() < 1e-2);
+        assert_eq!(read_prop(v, box_node, Typography::COLOR).unwrap(), Rgba::rgb(50, 25, 13));
+        assert!((read_prop(v, opt_out_node, Visual::OPACITY).unwrap() - 0.25).abs() < 1e-3);
+    });
+
+    // Enable live OS prefers-reduced-motion: box_node snaps immediately on next tick, while
+    // opt_out_node (`reduced_motion_instant(false)`) keeps animating smoothly!
+    rt.set_reduced_motion(true);
+    let o2 = rt.tick_ex(0.05, 100);
+    assert_eq!(o2.changed, 1);
+    assert_eq!(o2.demand, NV_TICK_DEMAND_NEXT_FRAME);
+    rt.with_scene(|v| {
+        assert!((read_prop(v, box_node, Visual::OPACITY).unwrap() - 1.0).abs() < 1e-4);
+        assert!((read_prop(v, box_node, Transform::TRANSLATE_X).unwrap() - 100.0).abs() < 1e-4);
+        assert_eq!(read_prop(v, box_node, Typography::COLOR).unwrap(), Rgba::rgb(200, 100, 50));
+        assert!((read_prop(v, opt_out_node, Visual::OPACITY).unwrap() - 0.5).abs() < 1e-3);
+    });
+
+    // Finish opt_out_node; demand drops to Idle.
+    let o3 = rt.tick_ex(0.15, 250);
+    assert_eq!(o3.changed, 1);
+    assert_eq!(o3.demand, NV_TICK_DEMAND_IDLE);
+    rt.with_scene(|v| {
+        assert!((read_prop(v, opt_out_node, Visual::OPACITY).unwrap() - 1.0).abs() < 1e-4);
+    });
+
+    // Remove hook once (Ok), twice (NotFound).
+    assert_eq!(rt.remove_hook(hook_id), NvRuntimeStatus::Ok.as_i32());
+    assert_eq!(rt.remove_hook(hook_id), NvRuntimeStatus::NotFound.as_i32());
+}
+
+#[test]
+fn c_abi_late_hook_install_seeds_preexisting_live_nodes() {
+    let rt = CAbiRuntime::new();
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut enc = WireEncoder::default();
+    let mut buf = Vec::new();
+
+    // Commit initial scene BEFORE installing the motion hook (mirrors hosts that attach hooks
+    // lazily after initial hydration).
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n)
+            .width(Length::points(80.0))
+            .height(Length::points(40.0));
+        tx.edit::<Visual>(n).opacity(0.1);
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new([
+            TransitionSpec::new(TransitionProperty::Opacity, 200).easing(EasingCurve::Linear),
+        ])));
+        tx.commit_into(&mut changes);
+        n
+    };
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+
+    let _hook_id = rt.install_motion();
+
+    // Subsequent target change must animate immediately from 0.1 -> 0.9.
+    {
+        let mut tx = src.tx();
+        tx.edit::<Visual>(node).opacity(0.9);
+        tx.commit_into(&mut changes);
+    }
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    rt.with_scene(|v| {
+        assert!((read_prop(v, node, Visual::OPACITY).unwrap() - 0.1).abs() < 1e-4);
+    });
+    let o = rt.tick_ex(0.1, 100);
+    assert_eq!(o.demand, NV_TICK_DEMAND_NEXT_FRAME);
+    rt.with_scene(|v| {
+        assert!((read_prop(v, node, Visual::OPACITY).unwrap() - 0.5).abs() < 1e-3);
+    });
+}
+
+#[test]
+fn c_abi_declarative_motion_zero_alloc_in_steady_state_active_and_idle() {
+    let rt = CAbiRuntime::new();
+    let _hook_id = rt.install_motion();
+
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut enc = WireEncoder::default();
+    let mut buf = Vec::new();
+
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n)
+            .width(Length::points(120.0))
+            .height(Length::points(48.0));
+        tx.edit::<Visual>(n).opacity(0.0);
+        tx.edit::<Transform>(n).translate_x(0.0);
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new([
+            TransitionSpec::spring(TransitionProperty::All, SpringSpec::new(220.0, 22.0, 1.0)),
+        ])));
+        tx.commit_into(&mut changes);
+        n
+    };
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+
+    // Warm up override slabs with one full transition cycle.
+    {
+        let mut tx = src.tx();
+        tx.edit::<Visual>(node).opacity(1.0);
+        tx.edit::<Transform>(node).translate_x(120.0);
+        tx.commit_into(&mut changes);
+    }
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    for frame in 1..=6 {
+        let _ = rt.tick_ex(1.0 / 120.0, frame * 8);
+        rt.with_scene(|v| {
+            let _ = read_prop(v, node, Visual::OPACITY);
+        });
+    }
+
+    // Measure 60 steady-state 120 Hz active frames across the full C-ABI boundary: MUST be 0 allocs!
+    let ((), active_allocs) = count_allocs(|| {
+        for frame in 7..=66 {
+            let o = rt.tick_ex(1.0 / 120.0, frame * 8);
+            assert_eq!(o.demand, NV_TICK_DEMAND_NEXT_FRAME);
+            rt.with_scene(|v| {
+                let op = read_prop(v, node, Visual::OPACITY).unwrap();
+                assert!(op.is_finite());
+            });
+        }
+    });
+    assert_eq!(
+        active_allocs, 0,
+        "steady-state C-ABI declarative motion tick + publish must allocate 0 times (got {active_allocs})"
+    );
+
+    // Let spring settle completely, then assert 0 allocs while idle.
+    for frame in 67..=400 {
+        let o = rt.tick_ex(1.0 / 60.0, frame * 16);
+        if o.demand == NV_TICK_DEMAND_IDLE {
+            break;
+        }
+    }
+    let ((), idle_allocs) = count_allocs(|| {
+        for frame in 0..30 {
+            let o = rt.tick_ex(1.0 / 60.0, 10_000 + frame * 16);
+            assert_eq!(o.demand, NV_TICK_DEMAND_IDLE);
+            assert_eq!(o.changed, 0);
+        }
+    });
+    assert_eq!(
+        idle_allocs, 0,
+        "idle C-ABI declarative motion ticks must allocate 0 times (got {idle_allocs})"
+    );
+}

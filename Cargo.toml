@@ -118,6 +118,7 @@ members = [
     "packages/modules/linking/web",
     "packages/modules/media-fit",
     "packages/modules/motion",
+    "packages/modules/motion/cdylib",
     "packages/modules/motion/skia",
     "packages/modules/motion/web",
     "packages/modules/native-component",

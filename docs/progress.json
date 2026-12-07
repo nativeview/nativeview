@@ -896,17 +896,15 @@
       {
         "id": "motion",
         "category": "graphics",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
+          "cxx": "verified",
           "skia": "verified",
           "web": "verified"
         },
-        "disposition": "keep-and-wire",
-        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nativeview-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, 0-alloc nativeview-motion-skia MotionDriver, and 0-alloc DeclarativeMotionTickHook driving declarative nv.motion visual/transform/typography transitions via SurfaceRuntime publish-time NvSceneView overrides with velocity-preserving spring retargeting, enter/exit poses, reduced-motion snap, CountingAlloc guards, and Criterion benches.",
-        "gaps": [
-          "C-ABI native host shells (macOS, iOS, GTK4, Qt6, Windows, Android, SwiftUI, Flutter) link module-free libnv_runtime and do not yet instantiate DeclarativeMotionTickHook or forward OS prefers-reduced-motion into it."
-        ]
+        "disposition": "keep",
+        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nativeview-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, 0-alloc nativeview-motion-skia MotionDriver, 0-alloc DeclarativeMotionTickHook driving declarative nv.motion visual/transform/typography transitions via SurfaceRuntime publish-time NvSceneView overrides, standalone libnv_motion C-ABI plugin + cxx/include/nv/motion/runtime_hook.hpp over module-free NvRuntimeApi::{add_tick_hook, remove_tick_hook, set_reduced_motion} (CountingAlloc == 0 verified in steady-state active 120 Hz and idle frames), and OS prefers-reduced-motion forwarding across Apple AppKit/UIKit, SwiftUI, Flutter, Android Views, Jetpack Compose, GTK4, Qt6, and Windows (GTK4/Qt6/Windows live OS runtime checks pending Linux/Windows CI)."
       },
       {
         "id": "native-component",

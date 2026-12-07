@@ -62,7 +62,13 @@ pub use paragraph::{
     TextRunFlags,
 };
 pub use tick::{
-    NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
+    NvCommitResourcePayloadFn, NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn,
+    NvPublishOverride, NvTickHookCollectFn, NvTickHookCommitFn, NvTickHookDemandFn,
+    NvTickHookQueryFn, NvTickHookReducedMotionFn, NvTickHookTickFn, NvTickHookVoidFn,
+    NvTickHookVtable, NvTickOutcome, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
+    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_OPACITY, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
+    NV_OVERRIDE_VISUAL_MASK, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
 };
 pub use vtable::{NvRuntimeApi, NvRuntimeGetInterfaceFn};
 pub use wm::{
@@ -79,7 +85,7 @@ nativeview_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nv_runtime_get_interface(uint32_t abi_version)`.
-    pub const NV_RUNTIME_ABI_VERSION: u32 = 16;
+    pub const NV_RUNTIME_ABI_VERSION: u32 = 17;
     /// Exact byte size of one `NvLayoutRect` record (16 bytes).
     pub const NV_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NvNodeRow` record (32 bytes, matching `nativeview_store::NodeRow`).
@@ -481,6 +487,7 @@ concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
 
 concat_abi_slices!(RUNTIME_CALLBACKS: [AbiCallbackDescriptor] = [
     RUNTIME_HOOK_CALLBACKS,
+    tick::TICK_HOOK_CALLBACKS,
     vtable::RUNTIME_ENTRY_CALLBACKS,
 ]);
 
@@ -502,6 +509,9 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvRuntimeConfig as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvRuntimeMetrics as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTickOutcome as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvPublishOverride as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvCommitView as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvTickHookVtable as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvGestureSettings as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvSceneView as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmRect as NvStructSchema>::SCHEMA),

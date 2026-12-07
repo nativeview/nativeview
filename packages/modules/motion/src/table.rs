@@ -163,6 +163,83 @@ impl Transitions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransitionsView<'a>(&'a [u32]);
 
+#[inline]
+fn decode_transition_words(w: [u32; TRANSITION_STRIDE]) -> Option<TransitionSpec> {
+    let hdr = w[0];
+    if ((hdr >> 16) & 0xFF) > 1 || (hdr >> 24) != 0 {
+        return None;
+    }
+    let c = |i: usize| f32::from_bits(w[3 + i]);
+    let tag = (hdr >> 8) & 0xFF;
+    let easing = if let Some(&preset) = PRESET_EASINGS.get(tag as usize) {
+        if w[3..].iter().any(|&x| x != 0) {
+            return None;
+        }
+        preset
+    } else if tag == EASING_CUBIC {
+        if !(0..4).all(|i| c(i).is_finite())
+            || !(0.0..=1.0).contains(&c(0))
+            || !(0.0..=1.0).contains(&c(2))
+        {
+            return None;
+        }
+        EasingCurve::CubicBezier(c(0), c(1), c(2), c(3))
+    } else if tag == EASING_SPRING {
+        if !(0..3).all(|i| c(i).is_finite() && c(i) > 0.0) || w[6] != 0 {
+            return None;
+        }
+        EasingCurve::Spring(SpringSpec::new(c(0), c(1), c(2)))
+    } else if tag == EASING_STEP {
+        let pos = *StepPosition::ALL.get(usize::try_from(w[4]).ok()?)?;
+        let min_count = if pos == StepPosition::JumpNone { 2 } else { 1 };
+        if w[3] < min_count || w[5] != 0 || w[6] != 0 {
+            return None;
+        }
+        EasingCurve::Step {
+            count: w[3],
+            position: pos,
+        }
+    } else {
+        return None;
+    };
+    Some(TransitionSpec {
+        property: TransitionProperty::try_from_word(u32::from(hdr as u8))?,
+        duration_ms: DurationMs(w[1]),
+        delay_ms: DurationMs(w[2]),
+        easing,
+        reduced_motion_instant: ((hdr >> 16) & 0xFF) != 0,
+    })
+}
+
+/// Resolves the winning [`TransitionSpec`] for `prop` (CSS last-match-wins) directly from raw
+/// flat-word [`Transitions`] payload bytes without heap allocation or alignment assumptions.
+pub fn resolve_transition_from_bytes(
+    bytes: &[u8],
+    prop: TransitionProperty,
+) -> Option<TransitionSpec> {
+    if bytes.len() < 4 || (bytes.len() & 3) != 0 {
+        return None;
+    }
+    let read_u32 = |word_idx: usize| -> u32 {
+        let o = word_idx * 4;
+        u32::from_ne_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]])
+    };
+    let count = read_u32(0) as usize;
+    let total_words = bytes.len() / 4;
+    if count > MAX_TRANSITIONS || total_words != 1 + count * TRANSITION_STRIDE {
+        return None;
+    }
+    for i in (0..count).rev() {
+        let base = 1 + i * TRANSITION_STRIDE;
+        let words = core::array::from_fn(|k| read_u32(base + k));
+        let spec = decode_transition_words(words)?;
+        if spec.property.matches(prop) {
+            return Some(spec);
+        }
+    }
+    None
+}
+
 impl<'a> TransitionsView<'a> {
     #[inline(always)]
     pub fn len(self) -> usize {
@@ -183,31 +260,7 @@ impl<'a> TransitionsView<'a> {
     pub fn get(self, index: usize) -> Option<TransitionSpec> {
         let b = 1 + index.checked_mul(TRANSITION_STRIDE)?;
         let w = self.0.get(b..b + TRANSITION_STRIDE)?;
-        let hdr = w[0];
-        let c = |i: usize| f32::from_bits(w[3 + i]);
-        let tag = (hdr >> 8) & 0xFF;
-        let easing = if let Some(&preset) = PRESET_EASINGS.get(tag as usize) {
-            preset
-        } else if tag == EASING_CUBIC {
-            EasingCurve::CubicBezier(c(0), c(1), c(2), c(3))
-        } else if tag == EASING_SPRING {
-            EasingCurve::Spring(SpringSpec::new(c(0), c(1), c(2)))
-        } else if tag == EASING_STEP {
-            let pos = *StepPosition::ALL.get(usize::try_from(w[4]).ok()?)?;
-            EasingCurve::Step {
-                count: w[3],
-                position: pos,
-            }
-        } else {
-            return None;
-        };
-        Some(TransitionSpec {
-            property: TransitionProperty::try_from_word(u32::from(hdr as u8))?,
-            duration_ms: DurationMs(w[1]),
-            delay_ms: DurationMs(w[2]),
-            easing,
-            reduced_motion_instant: ((hdr >> 16) & 0xFF) != 0,
-        })
+        decode_transition_words(w.try_into().ok()?)
     }
 
     #[inline]

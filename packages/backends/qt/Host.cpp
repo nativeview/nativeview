@@ -4,10 +4,12 @@
 
 #include <nv/host/drag_events.hpp>
 
+#include <QApplication>
 #include <QGuiApplication>
 #include <QMetaObject>
 #include <QObject>
 #include <QScreen>
+#include <QStyle>
 #include <QStyleHints>
 #include <QTimer>
 
@@ -74,6 +76,9 @@ void QtHost::create_session() {
       s.double_tap_ms = static_cast<NvDurationMs>(std::max(0, hints->mouseDoubleClickInterval()));
       s.long_press_ms = static_cast<NvDurationMs>(std::max(0, hints->mousePressAndHoldInterval()));
       (void)session_->set_gesture_settings(&s);
+    }
+    if (const QStyle* style = QApplication::style(); style != nullptr) {
+      (void)session_->set_reduced_motion(style->styleHint(QStyle::SH_Widget_Animation_Duration) == 0);
     }
   };
   report_gestures();

@@ -9,8 +9,6 @@ use nativeview_engine::{
     NodePublishOverride, SlotWaker, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
     OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM,
 };
-use nativeview_store::NodeStore;
-use nativeview_tables::tables::{Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
 use crate::spring::MotionPreference;
@@ -208,35 +206,6 @@ impl Default for TrackedVisual {
             opacity: 1.0,
             text_color: ColorRgba::BLACK,
         }
-    }
-}
-
-pub(super) fn read_visual(store: &NodeStore, id: NodeId) -> TrackedVisual {
-    let mut out = TrackedVisual::default();
-    if let Some(v) = store.try_row::<Visual>(id) {
-        out.background = ColorRgba::from(v.background());
-        out.border_color = ColorRgba::from(v.border_color());
-        out.border_radius = v.border_radius();
-        out.opacity = v.opacity();
-    }
-    if let Some(t) = store.try_row::<Typography>(id) {
-        out.text_color = ColorRgba::from(t.color());
-    }
-    out
-}
-
-pub(super) fn read_transform(store: &NodeStore, id: NodeId) -> Transform2D {
-    match store.try_row::<Transform>(id) {
-        Some(t) => Transform2D {
-            translate_x: t.translate_x(),
-            translate_y: t.translate_y(),
-            scale_x: t.scale_x(),
-            scale_y: t.scale_y(),
-            rotate_deg: t.rotate_deg(),
-            origin_x: t.origin_x(),
-            origin_y: t.origin_y(),
-        },
-        None => Transform2D::IDENTITY,
     }
 }
 

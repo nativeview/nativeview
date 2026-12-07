@@ -7,9 +7,10 @@ use core::ffi::c_void;
 use nativeview_abi_macros::NvAbi;
 
 use super::{
-    NvModuleHandle, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
-    NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
-    NvGestureSettings, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickOutcome,
+    NvGestureSettings, NvModuleHandle, NvRuntimeConfig, NvRuntimeHandle,
+    NvRuntimeHitTestParagraphFn, NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn,
+    NvRuntimeMetrics, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickHookVtable,
+    NvTickOutcome,
 };
 use crate::event::NvEventBatch;
 use crate::ffi::{NvBufferSlice, NvGetInterfaceFn, NvSizeConstraints};
@@ -354,6 +355,22 @@ pub struct NvRuntimeApi {
         handle: NvRuntimeHandle,
         settings: *const NvGestureSettings,
     ) -> i32,
+    /// Owner thread; forwards OS `prefers-reduced-motion` (`0` = full motion, non-zero = reduce)
+    /// into scroll physics, `@media (prefers-reduced-motion)` `MediaEnv`, and every registered
+    /// `FrameTickHook` (including C-ABI hooks).
+    pub set_reduced_motion: unsafe extern "C" fn(handle: NvRuntimeHandle, reduced: u32) -> i32,
+    /// Owner thread; registers a module-free C-ABI `FrameTickHook` vtable + opaque `ctx` on this
+    /// surface (calling `hook.destroy(ctx)` automatically on `remove_tick_hook` or `destroy`),
+    /// writing its stable `TickHookId` into `out_hook_id` (nullable).
+    pub add_tick_hook: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        hook: *const NvTickHookVtable,
+        ctx: *mut c_void,
+        out_hook_id: *mut u64,
+    ) -> i32,
+    /// Owner thread; removes a previously registered C-ABI tick hook by `hook_id` (calling its
+    /// `destroy` callback); `NOT_FOUND` when unknown.
+    pub remove_tick_hook: unsafe extern "C" fn(handle: NvRuntimeHandle, hook_id: u64) -> i32,
 }
 
 nativeview_abi_macros::abi_callbacks! {

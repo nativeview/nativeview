@@ -32,6 +32,10 @@ void NvWinHostWindow::report_gesture_settings() {
   s.mouse_drag_slop_px = dip(::GetSystemMetrics(SM_CXDRAG)) * 0.5f;
   s.double_tap_ms = static_cast<NvDurationMs>(::GetDoubleClickTime());
   (void)host_->session().set_gesture_settings(&s);
+  BOOL client_anim = TRUE;
+  if (::SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &client_anim, 0) != 0) {
+    (void)host_->session().set_reduced_motion(client_anim == FALSE);
+  }
 }
 
 LRESULT NvWinHostWindow::on_mouse(UINT msg, WPARAM wparam, LPARAM lparam) {

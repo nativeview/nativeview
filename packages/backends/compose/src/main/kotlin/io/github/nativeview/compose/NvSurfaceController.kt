@@ -318,6 +318,8 @@ class NvSurfaceController(
         minFlingDpS: Float,
     ): Int = host.setGestureSettings(touchSlopDp, mouseDragSlopPx, longPressMs, doubleTapMs, minFlingDpS)
 
+    fun setReducedMotion(reduced: Boolean): Int = host.setReducedMotion(reduced)
+
     /**
      * Dispatches one untargeted OS pointer sample (`RAW_POINTER`) to the core pointer stage and
      * returns the `NvRuntimeAbi.POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER`

@@ -254,6 +254,12 @@ void test_scene_reader_and_session_mock() {
     g_mock->max_pointers = s == nullptr ? 0u : s->max_pointers;
     return NV_RUNTIME_OK;
   };
+  mock_api.set_reduced_motion = [](NvRuntimeHandle, uint32_t) -> int32_t { return NV_RUNTIME_OK; };
+  mock_api.add_tick_hook = [](NvRuntimeHandle, const NvTickHookVtable*, void*, uint64_t* out) -> int32_t {
+    if (out != nullptr) *out = 1u;
+    return NV_RUNTIME_OK;
+  };
+  mock_api.remove_tick_hook = [](NvRuntimeHandle, uint64_t) -> int32_t { return NV_RUNTIME_OK; };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);

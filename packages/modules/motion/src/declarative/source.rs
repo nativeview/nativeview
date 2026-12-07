@@ -1,0 +1,322 @@
+//! Zero-cost [`MotionSource`] abstraction shared by in-process [`NodeStore`] and C-ABI
+//! [`NvCommitView`] declarative motion tracking.
+
+use nativeview_abi::table::{
+    NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
+};
+use nativeview_abi::{ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvNodeRow, NvRuntimeStatus};
+use nativeview_store::{FlatResource, NodeStore, NvTable};
+use nativeview_tables::tables::{Transform, Typography, Visual};
+use nativeview_tables::transform::Transform2D;
+
+use crate::table::{
+    resolve_transition_for, resolve_transition_from_bytes, Motion, TransitionProperty,
+    TransitionSpec, Transitions,
+};
+
+use super::state::TrackedVisual;
+
+pub(super) trait MotionSource {
+    fn is_live(&self, id: NodeId) -> bool;
+    fn has_motion(&self, id: NodeId) -> bool;
+    fn read_visual(&self, id: NodeId) -> TrackedVisual;
+    fn read_transform(&self, id: NodeId) -> Transform2D;
+    fn resolve_spec(&self, id: NodeId, prop: TransitionProperty) -> Option<TransitionSpec>;
+}
+
+impl MotionSource for NodeStore {
+    #[inline]
+    fn is_live(&self, id: NodeId) -> bool {
+        NodeStore::is_live(self, id)
+    }
+
+    #[inline]
+    fn has_motion(&self, id: NodeId) -> bool {
+        self.has::<Motion>(id)
+    }
+
+    fn read_visual(&self, id: NodeId) -> TrackedVisual {
+        let mut out = TrackedVisual::default();
+        if let Some(v) = self.try_row::<Visual>(id) {
+            out.background = ColorRgba::from(v.background());
+            out.border_color = ColorRgba::from(v.border_color());
+            out.border_radius = v.border_radius();
+            out.opacity = v.opacity();
+        }
+        if let Some(t) = self.try_row::<Typography>(id) {
+            out.text_color = ColorRgba::from(t.color());
+        }
+        out
+    }
+
+    fn read_transform(&self, id: NodeId) -> Transform2D {
+        match self.try_row::<Transform>(id) {
+            Some(t) => Transform2D {
+                translate_x: t.translate_x(),
+                translate_y: t.translate_y(),
+                scale_x: t.scale_x(),
+                scale_y: t.scale_y(),
+                rotate_deg: t.rotate_deg(),
+                origin_x: t.origin_x(),
+                origin_y: t.origin_y(),
+            },
+            None => Transform2D::IDENTITY,
+        }
+    }
+
+    #[inline]
+    fn resolve_spec(&self, id: NodeId, prop: TransitionProperty) -> Option<TransitionSpec> {
+        let row = self.try_row::<Motion>(id)?;
+        let specs = self.resource::<Transitions>(row.transitions())?;
+        resolve_transition_for(specs.iter(), prop)
+    }
+}
+
+/// Zero-copy, zero-allocation [`MotionSource`] borrowing a synchronous [`NvCommitView`].
+pub(super) struct CommitViewSource<'a> {
+    commit: &'a NvCommitView,
+    rows: &'a [NvNodeRow],
+    visual: Option<&'a NvTableView>,
+    typography: Option<&'a NvTableView>,
+    transform: Option<&'a NvTableView>,
+    motion: Option<&'a NvTableView>,
+}
+
+#[inline]
+fn table_key_of(view: &NvTableView) -> u64 {
+    u64::from(view.key_lo) | (u64::from(view.key_hi) << 32)
+}
+
+#[inline]
+fn row_has_slot(row: &NvNodeRow, slot: u32) -> bool {
+    let s = slot as usize;
+    s < 128 && (row.table_set[s / 32] & (1u32 << (s % 32))) != 0
+}
+
+#[inline]
+unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: u32) -> &'a [T] {
+    if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `ptr` points to `len` valid `T`s for `'a`.
+        unsafe { core::slice::from_raw_parts(ptr, len as usize) }
+    }
+}
+
+impl<'a> CommitViewSource<'a> {
+    /// Borrows `commit` and locates the 4 published table views in O(table_count) with 0 allocs.
+    ///
+    /// # Safety
+    /// All non-null pointers inside `commit` must remain valid for `'a`.
+    pub(super) unsafe fn new(commit: &'a NvCommitView) -> Self {
+        let rows = unsafe { slice_from_raw(commit.rows, commit.node_capacity) };
+        let tables = unsafe { slice_from_raw(commit.tables, commit.table_count) };
+        let visual_key = Visual::DESC.key.0;
+        let typo_key = Typography::DESC.key.0;
+        let tf_key = Transform::DESC.key.0;
+        let motion_key = Motion::DESC.key.0;
+        let mut visual = None;
+        let mut typography = None;
+        let mut transform = None;
+        let mut motion = None;
+        for t in tables {
+            let k = table_key_of(t);
+            if k == visual_key {
+                visual = Some(t);
+            } else if k == typo_key {
+                typography = Some(t);
+            } else if k == tf_key {
+                transform = Some(t);
+            } else if k == motion_key {
+                motion = Some(t);
+            }
+        }
+        Self {
+            commit,
+            rows,
+            visual,
+            typography,
+            transform,
+            motion,
+        }
+    }
+
+    #[inline]
+    pub(super) fn created(&self) -> &'a [NodeId] {
+        unsafe { slice_from_raw(self.commit.created, self.commit.created_count) }
+    }
+
+    #[inline]
+    pub(super) fn touched(&self) -> &'a [NodeId] {
+        unsafe { slice_from_raw(self.commit.touched, self.commit.touched_count) }
+    }
+
+    #[inline]
+    pub(super) fn removed(&self) -> &'a [NodeId] {
+        unsafe { slice_from_raw(self.commit.removed, self.commit.removed_count) }
+    }
+
+    #[inline]
+    pub(super) fn motion_detached(&self) -> &'a [NodeId] {
+        self.motion
+            .map_or(&[], |v| unsafe { slice_from_raw(v.detached_owners, v.detached_count) })
+    }
+
+    #[inline]
+    pub(super) fn transform_detached(&self) -> &'a [NodeId] {
+        self.transform
+            .map_or(&[], |v| unsafe { slice_from_raw(v.detached_owners, v.detached_count) })
+    }
+
+    #[inline]
+    pub(super) fn typography_detached(&self) -> &'a [NodeId] {
+        self.typography
+            .map_or(&[], |v| unsafe { slice_from_raw(v.detached_owners, v.detached_count) })
+    }
+
+    #[inline]
+    fn live_row(&self, id: NodeId) -> Option<&'a NvNodeRow> {
+        if id.is_null() {
+            return None;
+        }
+        let row = self.rows.get(id.index())?;
+        (row.is_live() && row.generation == id.generation()).then_some(row)
+    }
+
+    fn table_row_words(&self, view: &'a NvTableView, id: NodeId, min_words: usize) -> Option<&'a [u32]> {
+        let node_row = self.live_row(id)?;
+        if !row_has_slot(node_row, view.slot) {
+            return None;
+        }
+        let words = view.words as usize;
+        if words < min_words || view.rows.is_null() {
+            return None;
+        }
+        let row_idx = if view.owners.is_null() {
+            // Dense table: row index == node index.
+            let idx = id.index();
+            if idx >= view.row_count as usize {
+                return None;
+            }
+            idx
+        } else {
+            // Sparse table: O(1) paged node-index -> row+1 lookup.
+            let idx = id.index();
+            let dir_idx = idx >> NV_ROW_INDEX_PAGE_BITS;
+            if dir_idx >= view.row_index_dir_len as usize
+                || view.row_index_dir.is_null()
+                || view.row_index_pages.is_null()
+            {
+                return None;
+            }
+            let dir = unsafe { slice_from_raw(view.row_index_dir, view.row_index_dir_len) };
+            let page = dir[dir_idx];
+            if page == NV_ROW_INDEX_NO_PAGE || page >= view.row_index_page_count {
+                return None;
+            }
+            let page_len = NV_ROW_INDEX_PAGE_LEN as usize;
+            let page_off = (page as usize) * page_len + (idx & (page_len - 1));
+            let total_entries = (view.row_index_page_count as usize) * page_len;
+            if page_off >= total_entries {
+                return None;
+            }
+            let pages = unsafe { core::slice::from_raw_parts(view.row_index_pages, total_entries) };
+            let entry = pages[page_off];
+            if entry == 0 {
+                return None;
+            }
+            let r = (entry - 1) as usize;
+            if r >= view.row_count as usize {
+                return None;
+            }
+            let owners = unsafe { slice_from_raw(view.owners, view.row_count) };
+            if owners[r] != id {
+                return None;
+            }
+            r
+        };
+        let total_words = (view.row_count as usize).checked_mul(words)?;
+        let start = row_idx.checked_mul(words)?;
+        let end = start.checked_add(words)?;
+        if end > total_words {
+            return None;
+        }
+        let all_words = unsafe { core::slice::from_raw_parts(view.rows, total_words) };
+        Some(&all_words[start..end])
+    }
+}
+
+impl MotionSource for CommitViewSource<'_> {
+    #[inline]
+    fn is_live(&self, id: NodeId) -> bool {
+        self.live_row(id).is_some()
+    }
+
+    #[inline]
+    fn has_motion(&self, id: NodeId) -> bool {
+        let (Some(view), Some(row)) = (self.motion, self.live_row(id)) else {
+            return false;
+        };
+        row_has_slot(row, view.slot)
+    }
+
+    fn read_visual(&self, id: NodeId) -> TrackedVisual {
+        let mut out = TrackedVisual::default();
+        if let Some(view) = self.visual
+            && let Some(w) = self.table_row_words(view, id, Visual::DESC.words())
+        {
+            out.background = ColorRgba::from(Visual::BACKGROUND.get(w));
+            out.border_color = ColorRgba::from(Visual::BORDER_COLOR.get(w));
+            out.border_radius = Visual::BORDER_RADIUS.get(w);
+            out.opacity = Visual::OPACITY.get(w);
+        }
+        if let Some(view) = self.typography
+            && let Some(w) = self.table_row_words(view, id, Typography::DESC.words())
+        {
+            out.text_color = ColorRgba::from(Typography::COLOR.get(w));
+        }
+        out
+    }
+
+    fn read_transform(&self, id: NodeId) -> Transform2D {
+        let Some(view) = self.transform else {
+            return Transform2D::IDENTITY;
+        };
+        let Some(w) = self.table_row_words(view, id, Transform::DESC.words()) else {
+            return Transform2D::IDENTITY;
+        };
+        Transform2D {
+            translate_x: Transform::TRANSLATE_X.get(w),
+            translate_y: Transform::TRANSLATE_Y.get(w),
+            scale_x: Transform::SCALE_X.get(w),
+            scale_y: Transform::SCALE_Y.get(w),
+            rotate_deg: Transform::ROTATE_DEG.get(w),
+            origin_x: Transform::ORIGIN_X.get(w),
+            origin_y: Transform::ORIGIN_Y.get(w),
+        }
+    }
+
+    fn resolve_spec(&self, id: NodeId, prop: TransitionProperty) -> Option<TransitionSpec> {
+        let view = self.motion?;
+        let w = self.table_row_words(view, id, Motion::DESC.words())?;
+        let res_id = w[Motion::TRANSITIONS.word() as usize];
+        if res_id == 0 {
+            return None;
+        }
+        let query = self.commit.resource_payload?;
+        let mut kind = 0u64;
+        let mut payload = NvBufferSlice::EMPTY;
+        // SAFETY: `resource_ctx` and `resource_payload` live for the duration of `on_commit`.
+        let rc = unsafe { query(self.commit.resource_ctx, res_id, &raw mut kind, &raw mut payload) };
+        if rc != NvRuntimeStatus::Ok.as_i32()
+            || kind != Transitions::KIND.0
+            || payload.ptr.is_null()
+            || payload.len == 0
+        {
+            return None;
+        }
+        // SAFETY: Runtime guarantees `payload.ptr..payload.len` is readable during `on_commit`.
+        let bytes = unsafe { core::slice::from_raw_parts(payload.ptr, payload.len) };
+        resolve_transition_from_bytes(bytes, prop)
+    }
+}

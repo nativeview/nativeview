@@ -1,10 +1,20 @@
-//! Per-frame tick outcome record and demand constants ([`super::NvRuntimeApi::tick_ex`]).
+//! Per-frame tick outcome record, demand constants, and generic module-free C-ABI `FrameTickHook`
+//! plugin contract (`NvPublishOverride`, `NvCommitView`, `NvTickHookVtable`) for
+//! [`super::NvRuntimeApi::tick_ex`], [`super::NvRuntimeApi::add_tick_hook`], and
+//! [`super::NvRuntimeApi::set_reduced_motion`].
 
+use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
-use nativeview_abi_macros::NvAbi;
+use nativeview_abi_macros::{abi_callbacks, abi_consts, NvAbi};
 
-nativeview_abi_macros::abi_consts! {
+use crate::ffi::NvBufferSlice;
+use crate::id::NodeId;
+use crate::table::NvTableView;
+
+use super::NvNodeRow;
+
+abi_consts! {
     pub(super) const TICK_CONSTS;
 
     /// `NvTickOutcome::demand`: all hooks, animations, scroll physics, and pending work are idle;
@@ -15,6 +25,28 @@ nativeview_abi_macros::abi_consts! {
     /// `NvTickOutcome::demand`: no participant needs the next vsync frame, but at least one timed
     /// participant has a deadline after `NvTickOutcome::next_tick_ms` milliseconds.
     pub const NV_TICK_DEMAND_AFTER_MS: u32 = 2;
+
+    /// `NvPublishOverride::mask`: override `Visual::background`.
+    pub const NV_OVERRIDE_BACKGROUND: u32 = 1 << 0;
+    /// `NvPublishOverride::mask`: override `Visual::border_color`.
+    pub const NV_OVERRIDE_BORDER_COLOR: u32 = 1 << 1;
+    /// `NvPublishOverride::mask`: override `Visual::border_radius`.
+    pub const NV_OVERRIDE_BORDER_RADIUS: u32 = 1 << 2;
+    /// `NvPublishOverride::mask`: override `Visual::opacity`.
+    pub const NV_OVERRIDE_OPACITY: u32 = 1 << 3;
+    /// `NvPublishOverride::mask`: override `Typography::color`.
+    pub const NV_OVERRIDE_TEXT_COLOR: u32 = 1 << 4;
+    /// `NvPublishOverride::mask`: override `Transform` (`Transform2D`).
+    pub const NV_OVERRIDE_TRANSFORM: u32 = 1 << 5;
+    /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
+    pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x0F;
+
+    /// `NvEmitSettledOverrideFn` settled-channel bit: `Visual` override settled/cancelled.
+    pub const NV_SETTLED_VISUAL: u32 = 1 << 0;
+    /// `NvEmitSettledOverrideFn` settled-channel bit: `Transform` override settled/cancelled.
+    pub const NV_SETTLED_TRANSFORM: u32 = 1 << 1;
+    /// `NvEmitSettledOverrideFn` settled-channel bit: `Typography` override settled/cancelled.
+    pub const NV_SETTLED_TYPOGRAPHY: u32 = 1 << 2;
 }
 
 /// 16-byte outcome returned by [`super::NvRuntimeApi::tick_ex`].
@@ -37,6 +69,172 @@ pub struct NvTickOutcome {
     pub flags: u32,
 }
 
+/// 64-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
+#[nativeview_abi(size = 64)]
+pub struct NvPublishOverride {
+    #[nativeview_abi(offset = 0)]
+    pub node_id: NodeId,
+    /// Bitmask of active channels (`NV_OVERRIDE_*`).
+    #[nativeview_abi(offset = 4)]
+    pub mask: u32,
+    #[nativeview_abi(offset = 8)]
+    pub background: u32,
+    #[nativeview_abi(offset = 12)]
+    pub border_color: u32,
+    #[nativeview_abi(offset = 16)]
+    pub border_radius: f32,
+    #[nativeview_abi(offset = 20)]
+    pub opacity: f32,
+    #[nativeview_abi(offset = 24)]
+    pub text_color: u32,
+    #[nativeview_abi(offset = 28)]
+    pub translate_x: f32,
+    #[nativeview_abi(offset = 32)]
+    pub translate_y: f32,
+    #[nativeview_abi(offset = 36)]
+    pub scale_x: f32,
+    #[nativeview_abi(offset = 40)]
+    pub scale_y: f32,
+    #[nativeview_abi(offset = 44)]
+    pub rotate_deg: f32,
+    #[nativeview_abi(offset = 48)]
+    pub origin_x: f32,
+    #[nativeview_abi(offset = 52)]
+    pub origin_y: f32,
+    #[nativeview_abi(offset = 56)]
+    pub _reserved0: u32,
+    #[nativeview_abi(offset = 60)]
+    pub _reserved1: u32,
+}
+
+abi_callbacks! {
+    pub(super) const TICK_HOOK_CALLBACKS;
+
+    /// Borrows the canonical bytes and kind `Key64` of `resource_id` during `on_commit` (`0` = OK,
+    /// non-zero = not found).
+    pub type NvCommitResourcePayloadFn = unsafe extern "C" fn(
+        resource_ctx: *mut c_void,
+        resource_id: u32,
+        out_kind: *mut u64,
+        out_payload: *mut NvBufferSlice,
+    ) -> i32;
+
+    /// Emits one active `NvPublishOverride` into the runtime's reusable override buffer.
+    pub type NvEmitPublishOverrideFn =
+        unsafe extern "C" fn(sink_ctx: *mut c_void, ov: *const NvPublishOverride);
+
+    /// Emits a settled/cancelled override notification (`settled_mask` = `NV_SETTLED_*`).
+    pub type NvEmitSettledOverrideFn =
+        unsafe extern "C" fn(sink_ctx: *mut c_void, node_id: NodeId, settled_mask: u32);
+
+    /// Reports a C-ABI tick hook's scheduling demand (`NV_TICK_DEMAND_*`; writes delay into `out_next_ms`).
+    pub type NvTickHookDemandFn =
+        unsafe extern "C" fn(ctx: *mut c_void, out_next_ms: *mut u32) -> u32;
+
+    /// Delivers committed authored store rows, tables, and change slices to a C-ABI tick hook.
+    pub type NvTickHookCommitFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        commit: *const NvCommitView,
+        out_next_ms: *mut u32,
+    ) -> u32;
+
+    /// Advances a C-ABI tick hook by `dt_s` seconds at monotonic `now_ms`.
+    pub type NvTickHookTickFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        dt_s: f32,
+        now_ms: u64,
+        out_next_ms: *mut u32,
+    ) -> u32;
+
+    /// Forwards OS `prefers-reduced-motion` (`0`/`1`) into a C-ABI tick hook.
+    pub type NvTickHookReducedMotionFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        reduced: u32,
+        out_next_ms: *mut u32,
+    ) -> u32;
+
+    /// Boolean query on a C-ABI tick hook (`0` = false, non-zero = true).
+    pub type NvTickHookQueryFn = unsafe extern "C" fn(ctx: *mut c_void) -> u32;
+
+    /// Collects active publish overrides and settled notifications into the runtime sink.
+    pub type NvTickHookCollectFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        sink_ctx: *mut c_void,
+        emit_override: NvEmitPublishOverrideFn,
+        emit_settled: NvEmitSettledOverrideFn,
+    );
+
+    /// Void lifecycle callback (`on_scene_reset` / `destroy`) on a C-ABI tick hook.
+    pub type NvTickHookVoidFn = unsafe extern "C" fn(ctx: *mut c_void);
+}
+
+/// Borrowed view of committed authored store tables and change slices handed to
+/// [`NvTickHookVtable::on_commit`] before scene publication (zero heap allocations).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 80)]
+pub struct NvCommitView {
+    #[nativeview_abi(offset64 = 0)]
+    pub node_capacity: u32,
+    #[nativeview_abi(offset64 = 4)]
+    pub table_count: u32,
+    #[nativeview_abi(offset64 = 8)]
+    pub created_count: u32,
+    #[nativeview_abi(offset64 = 12)]
+    pub touched_count: u32,
+    #[nativeview_abi(offset64 = 16)]
+    pub removed_count: u32,
+    #[nativeview_abi(offset64 = 20)]
+    pub _reserved: u32,
+    #[nativeview_abi(offset64 = 24)]
+    pub rows: *const NvNodeRow,
+    #[nativeview_abi(offset64 = 32)]
+    pub tables: *const NvTableView,
+    #[nativeview_abi(offset64 = 40)]
+    pub created: *const NodeId,
+    #[nativeview_abi(offset64 = 48)]
+    pub touched: *const NodeId,
+    #[nativeview_abi(offset64 = 56)]
+    pub removed: *const NodeId,
+    #[nativeview_abi(offset64 = 64)]
+    pub resource_ctx: *mut c_void,
+    #[nativeview_abi(offset64 = 72)]
+    pub resource_payload: Option<NvCommitResourcePayloadFn>,
+}
+
+/// Module-free C-ABI `FrameTickHook` vtable registered via [`super::NvRuntimeApi::add_tick_hook`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 80)]
+pub struct NvTickHookVtable {
+    /// Must equal `sizeof(NvTickHookVtable)`.
+    #[nativeview_abi(offset64 = 0)]
+    pub struct_size: u32,
+    /// Dispatch priority (`TickPriority`: lower runs earlier; e.g. `10` = motion).
+    #[nativeview_abi(offset64 = 4)]
+    pub priority: i32,
+    #[nativeview_abi(offset64 = 8)]
+    pub demand: Option<NvTickHookDemandFn>,
+    #[nativeview_abi(offset64 = 16)]
+    pub on_commit: Option<NvTickHookCommitFn>,
+    #[nativeview_abi(offset64 = 24)]
+    pub tick: Option<NvTickHookTickFn>,
+    #[nativeview_abi(offset64 = 32)]
+    pub set_reduced_motion: Option<NvTickHookReducedMotionFn>,
+    #[nativeview_abi(offset64 = 40)]
+    pub has_publish_overrides: Option<NvTickHookQueryFn>,
+    #[nativeview_abi(offset64 = 48)]
+    pub take_publish_dirty: Option<NvTickHookQueryFn>,
+    #[nativeview_abi(offset64 = 56)]
+    pub collect_publish_overrides: Option<NvTickHookCollectFn>,
+    #[nativeview_abi(offset64 = 64)]
+    pub on_scene_reset: Option<NvTickHookVoidFn>,
+    #[nativeview_abi(offset64 = 72)]
+    pub destroy: Option<NvTickHookVoidFn>,
+}
+
 const _: () = {
     assert!(size_of::<NvTickOutcome>() == 16);
     assert!(align_of::<NvTickOutcome>() == 4);
@@ -44,4 +242,15 @@ const _: () = {
     assert!(offset_of!(NvTickOutcome, demand) == 4);
     assert!(offset_of!(NvTickOutcome, next_tick_ms) == 8);
     assert!(offset_of!(NvTickOutcome, flags) == 12);
+
+    assert!(size_of::<NvPublishOverride>() == 64);
+    assert!(align_of::<NvPublishOverride>() == 4);
+    assert!(offset_of!(NvPublishOverride, node_id) == 0);
+    assert!(offset_of!(NvPublishOverride, mask) == 4);
+    assert!(offset_of!(NvPublishOverride, opacity) == 20);
+    assert!(offset_of!(NvPublishOverride, translate_x) == 28);
+    assert!(offset_of!(NvPublishOverride, origin_y) == 52);
+
+    assert!(size_of::<NvCommitView>() == 24 + 7 * size_of::<*const u8>());
+    assert!(size_of::<NvTickHookVtable>() == 8 + 9 * size_of::<*const u8>());
 };

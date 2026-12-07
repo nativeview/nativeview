@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -175,6 +176,10 @@ public final class NvAndroidViewSurface extends FrameLayout {
                     ViewConfiguration.getLongPressTimeout(),
                     ViewConfiguration.getDoubleTapTimeout(),
                     vc.getScaledMinimumFlingVelocity() / density);
+            if (context.getContentResolver() != null) {
+                backend.setReducedMotion(Settings.Global.getFloat(
+                        context.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f);
+            }
         }
         backend.setIntrinsicSizeInvalidatedListener(this::scheduleIntrinsicLayout);
     }

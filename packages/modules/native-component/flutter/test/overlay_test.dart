@@ -54,6 +54,8 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   @override
   void setGestureSettings({required double touchSlop}) {}
   @override
+  void setReducedMotion(bool reduced) {}
+  @override
   int? pressHit(Offset point) => 0;
   @override
   void focusOnPress(int hit) {}

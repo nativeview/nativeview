@@ -475,6 +475,7 @@ impl RuntimeBuilder {
                     intrinsic_size_dirty: false,
                     needs_render: true,
                     needs_publish: true,
+                    reduced_motion: false,
                 },
             }),
             }),

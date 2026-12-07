@@ -82,6 +82,7 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
     @Override public int sendEx(EventWriter writer, int[] outDisposition) { return surface.sendEx(writer, outDisposition); }
     @Override public boolean handlesRawPointer() { return surface.handlesRawPointer(); }
     @Override public int setGestureSettings(float ts, float md, int lp, int dt, float mf) { return surface.setGestureSettings(ts, md, lp, dt, mf); }
+    @Override public int setReducedMotion(boolean reduced) { return surface.setReducedMotion(reduced); }
     @Override public boolean dispatchesSynchronously() { return surface.dispatchesSynchronously(); }
     @Override public int scrollBy(int nodeId, float dx, float dy) { return surface.scrollBy(nodeId, dx, dy); }
     @Override public long pressHit(float x, float y) { return surface.pressHit(x, y); }

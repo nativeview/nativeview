@@ -7,6 +7,7 @@ mod app_files;
 mod hooks;
 mod host;
 mod module;
+mod tick_hook;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -597,6 +598,9 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     tick_ex: rt_tick_ex,
     notify_memory_pressure: rt_notify_memory_pressure,
     set_gesture_settings: rt_set_gesture_settings,
+    set_reduced_motion: tick_hook::rt_set_reduced_motion,
+    add_tick_hook: tick_hook::rt_add_tick_hook,
+    remove_tick_hook: tick_hook::rt_remove_tick_hook,
 };
 
 /// Single exported C ABI entry point for `libnv_runtime`.

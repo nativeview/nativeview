@@ -350,6 +350,10 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
                 : NativeRuntime.setGestureSettings(handle, ts, md, lp, dt, mf, 0);
     }
 
+    @Override public int setReducedMotion(boolean reduced) {
+        return handle == 0L ? NvRuntimeAbi.STATUS_INVALID_ARG : NativeRuntime.setReducedMotion(handle, reduced);
+    }
+
     private int sendInternal(EventWriter writer, boolean useEx, int[] outDisposition) {
         if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
         final boolean defer = inFrame || rendering;

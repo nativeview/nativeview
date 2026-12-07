@@ -9,12 +9,17 @@
 
 mod channels;
 mod commands;
+mod source;
 mod state;
 
+use core::ffi::c_void;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nativeview_abi::NodeId;
+use nativeview_abi::{
+    NodeId, NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvPublishOverride,
+    NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+};
 use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Transform, Typography};
@@ -23,7 +28,8 @@ use crate::spring::MotionPreference;
 use crate::table::{Motion, TransitionProperty};
 use channels::transform_differs;
 use commands::{update_color_channel, update_scalar_channel, update_transform_channel};
-use state::{read_transform, read_visual, MotionCommand, NodeMotionState, SharedMotionControl};
+use source::{CommitViewSource, MotionSource};
+use state::{MotionCommand, NodeMotionState, SharedMotionControl};
 
 pub use state::{DeclarativeMotionHandle, MotionPose};
 
@@ -178,13 +184,13 @@ impl DeclarativeMotionTickHook {
         }
     }
 
-    fn retain_live(&mut self, store: &NodeStore) {
+    fn retain_live<S: MotionSource>(&mut self, src: &S) {
         let mut i = 0usize;
         while i < self.tracked_slots.len() {
             let idx = self.tracked_slots[i];
             let live = self.slots[idx]
                 .as_ref()
-                .is_some_and(|s| store.is_live(s.id));
+                .is_some_and(|s| src.is_live(s.id));
             if !live {
                 self.untrack_slot(idx, false);
             } else {
@@ -193,8 +199,8 @@ impl DeclarativeMotionTickHook {
         }
     }
 
-    pub(super) fn ensure_tracked(&mut self, store: &NodeStore, id: NodeId) -> Option<usize> {
-        if !store.is_live(id) || !store.has::<Motion>(id) {
+    fn ensure_tracked<S: MotionSource>(&mut self, src: &S, id: NodeId) -> Option<usize> {
+        if !src.is_live(id) || !src.has_motion(id) {
             return None;
         }
         let idx = id.index();
@@ -207,21 +213,21 @@ impl DeclarativeMotionTickHook {
         }
         self.slots[idx] = Some(NodeMotionState::new(
             id,
-            read_visual(store, id),
-            read_transform(store, id),
+            src.read_visual(id),
+            src.read_transform(id),
         ));
         self.tracked_slots.push(idx);
         Some(idx)
     }
 
-    fn sync_node(&mut self, store: &NodeStore, idx: usize) {
+    fn sync_node<S: MotionSource>(&mut self, src: &S, idx: usize) {
         let pref = self.shared.preference();
         let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
             return;
         };
         let id = state.id;
-        let next_vis = read_visual(store, id);
-        let next_tf = read_transform(store, id);
+        let next_vis = src.read_visual(id);
+        let next_tf = src.read_transform(id);
         let prev_vis = state.target_visual;
         let prev_tf = state.target_transform;
 
@@ -253,7 +259,7 @@ impl DeclarativeMotionTickHook {
         if prev_vis.background != next_vis.background {
             let (s, c) = update_color_channel(
                 &mut state.background,
-                store,
+                src,
                 id,
                 TransitionProperty::BackgroundColor,
                 true,
@@ -267,7 +273,7 @@ impl DeclarativeMotionTickHook {
         if prev_vis.border_color != next_vis.border_color {
             let (s, c) = update_color_channel(
                 &mut state.border_color,
-                store,
+                src,
                 id,
                 TransitionProperty::BorderColor,
                 true,
@@ -281,7 +287,7 @@ impl DeclarativeMotionTickHook {
         if (prev_vis.border_radius - next_vis.border_radius).abs() > 1e-4 {
             let (s, c) = update_scalar_channel(
                 &mut state.border_radius,
-                store,
+                src,
                 id,
                 TransitionProperty::BorderRadius,
                 true,
@@ -295,7 +301,7 @@ impl DeclarativeMotionTickHook {
         if (prev_vis.opacity - next_vis.opacity).abs() > 1e-4 {
             let (s, c) = update_scalar_channel(
                 &mut state.opacity,
-                store,
+                src,
                 id,
                 TransitionProperty::Opacity,
                 true,
@@ -309,7 +315,7 @@ impl DeclarativeMotionTickHook {
         if prev_vis.text_color != next_vis.text_color {
             let (s, c) = update_color_channel(
                 &mut state.text_color,
-                store,
+                src,
                 id,
                 TransitionProperty::Color,
                 true,
@@ -323,7 +329,7 @@ impl DeclarativeMotionTickHook {
         if tf_changed {
             let (s, c) = update_transform_channel(
                 &mut state.transform,
-                store,
+                src,
                 id,
                 true,
                 cur_tf,
@@ -345,42 +351,38 @@ impl DeclarativeMotionTickHook {
             self.clear_active_slot(idx);
         }
     }
-}
 
-impl FrameTickHook for DeclarativeMotionTickHook {
-    #[inline]
-    fn demand(&self) -> TickDemand {
-        if !self.active_slots.is_empty() || self.shared.has_commands.load(Ordering::Acquire) {
-            TickDemand::NextFrame
-        } else {
-            TickDemand::Idle
+    fn sync_commit_changes<S: MotionSource>(
+        &mut self,
+        src: &S,
+        created: &[NodeId],
+        touched: &[NodeId],
+        removed: &[NodeId],
+        motion_detached: &[NodeId],
+        transform_detached: &[NodeId],
+        typography_detached: &[NodeId],
+    ) -> TickDemand {
+        if !removed.is_empty() {
+            self.retain_live(src);
         }
-    }
-
-    fn on_commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> TickDemand {
-        if !changes.removed.is_empty() {
-            self.retain_live(store);
-        }
-        if let Some(tc) = changes.table(Motion::slot()) {
-            for &id in &tc.detached {
-                let idx = id.index();
-                if self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id) {
-                    self.untrack_slot(idx, true);
-                }
+        for &id in motion_detached {
+            let idx = id.index();
+            if self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id) {
+                self.untrack_slot(idx, true);
             }
         }
-        for &id in &changes.created {
-            let _ = self.ensure_tracked(store, id);
+        for &id in created {
+            let _ = self.ensure_tracked(src, id);
         }
-        for &id in &changes.touched {
-            if store.has::<Motion>(id) {
+        for &id in touched {
+            if src.has_motion(id) {
                 let idx = id.index();
                 let tracked =
                     self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id);
                 if tracked {
-                    self.sync_node(store, idx);
+                    self.sync_node(src, idx);
                 } else {
-                    let _ = self.ensure_tracked(store, id);
+                    let _ = self.ensure_tracked(src, id);
                 }
             } else {
                 let idx = id.index();
@@ -389,23 +391,19 @@ impl FrameTickHook for DeclarativeMotionTickHook {
                 }
             }
         }
-        for slot in [Transform::slot(), Typography::slot()] {
-            if let Some(tc) = changes.table(slot) {
-                for &id in &tc.detached {
-                    let idx = id.index();
-                    if self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id) {
-                        self.sync_node(store, idx);
-                    }
+        for detached in [transform_detached, typography_detached] {
+            for &id in detached {
+                let idx = id.index();
+                if self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id) {
+                    self.sync_node(src, idx);
                 }
             }
         }
-        self.drain_commands(store);
+        self.drain_commands(src);
         self.demand()
     }
 
-    fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
-        let store = tx.store();
-        self.drain_commands(store);
+    fn step_active_slots(&mut self, dt_s: f32, is_live: impl Fn(NodeId) -> bool) -> TickDemand {
         if self.active_slots.is_empty() {
             return TickDemand::Idle;
         }
@@ -417,7 +415,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
                 self.active_slots.swap_remove(i);
                 continue;
             };
-            if !store.is_live(state.id) {
+            if !is_live(state.id) {
                 self.untrack_slot(idx, false);
                 continue;
             }
@@ -440,6 +438,130 @@ impl FrameTickHook for DeclarativeMotionTickHook {
             }
         }
         self.demand()
+    }
+
+    /// C-ABI `on_commit` entry point backed by [`NvCommitView`] (0-alloc once warm).
+    ///
+    /// # Safety
+    /// All non-null pointers inside `view` must be valid for the duration of this call.
+    pub(crate) unsafe fn on_commit_view(&mut self, view: &NvCommitView) -> TickDemand {
+        let src = unsafe { CommitViewSource::new(view) };
+        self.sync_commit_changes(
+            &src,
+            src.created(),
+            src.touched(),
+            src.removed(),
+            src.motion_detached(),
+            src.transform_detached(),
+            src.typography_detached(),
+        )
+    }
+
+    /// C-ABI `tick` entry point: advances active animation slots without needing a `NodeStore`.
+    pub(crate) fn tick_detached(&mut self, dt_s: f32) -> TickDemand {
+        self.step_active_slots(dt_s, |_| true)
+    }
+
+    /// C-ABI `collect_publish_overrides` entry point emitting directly to the runtime's sinks.
+    ///
+    /// # Safety
+    /// `emit_override` and `emit_settled` must be valid callbacks accepting `sink_ctx`.
+    pub(crate) unsafe fn collect_publish_overrides_c(
+        &mut self,
+        sink_ctx: *mut c_void,
+        emit_override: NvEmitPublishOverrideFn,
+        emit_settled: NvEmitSettledOverrideFn,
+    ) {
+        self.publish_dirty = false;
+        let emit_one = |ov: NodePublishOverride| {
+            let raw = NvPublishOverride {
+                node_id: ov.node,
+                mask: u32::from(ov.mask),
+                background: ov.background.to_u32(),
+                border_color: ov.border_color.to_u32(),
+                border_radius: ov.border_radius,
+                opacity: ov.opacity,
+                text_color: ov.text_color.to_u32(),
+                translate_x: ov.transform.translate_x,
+                translate_y: ov.transform.translate_y,
+                scale_x: ov.transform.scale_x,
+                scale_y: ov.transform.scale_y,
+                rotate_deg: ov.transform.rotate_deg,
+                origin_x: ov.transform.origin_x,
+                origin_y: ov.transform.origin_y,
+                _reserved0: 0,
+                _reserved1: 0,
+            };
+            // SAFETY: Valid C sink for the synchronous collect call.
+            unsafe { emit_override(sink_ctx, &raw const raw) };
+        };
+        for &idx in &self.active_slots {
+            if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
+                && let Some(ov) = state.build_publish_override_and_clear_just_started()
+            {
+                emit_one(ov);
+            }
+        }
+        for &idx in &self.exit_hold_slots {
+            if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
+                && !state.in_active_list
+                && let Some(ov) = state.exit_hold
+            {
+                emit_one(ov);
+            }
+        }
+        for id in self.settled_visual.drain(..) {
+            unsafe { emit_settled(sink_ctx, id, NV_SETTLED_VISUAL) };
+        }
+        for id in self.settled_transform.drain(..) {
+            unsafe { emit_settled(sink_ctx, id, NV_SETTLED_TRANSFORM) };
+        }
+        for id in self.settled_typography.drain(..) {
+            unsafe { emit_settled(sink_ctx, id, NV_SETTLED_TYPOGRAPHY) };
+        }
+    }
+}
+
+impl FrameTickHook for DeclarativeMotionTickHook {
+    #[inline]
+    fn demand(&self) -> TickDemand {
+        if !self.active_slots.is_empty() || self.shared.has_commands.load(Ordering::Acquire) {
+            TickDemand::NextFrame
+        } else {
+            TickDemand::Idle
+        }
+    }
+
+    fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
+        self.shared.reduced_motion.store(reduced, Ordering::Release);
+        self.demand()
+    }
+
+    fn on_commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> TickDemand {
+        let motion_det = changes
+            .table(Motion::slot())
+            .map_or(&[][..], |tc| tc.detached.as_slice());
+        let tf_det = changes
+            .table(Transform::slot())
+            .map_or(&[][..], |tc| tc.detached.as_slice());
+        let typo_det = changes
+            .table(Typography::slot())
+            .map_or(&[][..], |tc| tc.detached.as_slice());
+        self.sync_commit_changes(
+            store,
+            &changes.created,
+            &changes.touched,
+            &changes.removed,
+            motion_det,
+            tf_det,
+            typo_det,
+        )
+    }
+
+    fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
+        let store = tx.store();
+        self.drain_commands(store);
+        self.step_active_slots(dt_s, |id| store.is_live(id))
     }
 
     #[inline]

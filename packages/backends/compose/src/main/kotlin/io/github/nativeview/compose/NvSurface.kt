@@ -1,5 +1,6 @@
 package io.github.nativeview.compose
 
+import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
@@ -131,7 +132,8 @@ fun NvSurface(
     var sizePx by remember { mutableStateOf(IntSize.Zero) }
     val densityValue = density.density
     val viewConfig = LocalViewConfiguration.current
-    LaunchedEffect(controller, viewConfig, densityValue) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(controller, viewConfig, densityValue, context) {
         if (densityValue > 0f) {
             controller.setGestureSettings(
                 touchSlopDp = viewConfig.touchSlop / densityValue,
@@ -139,6 +141,12 @@ fun NvSurface(
                 longPressMs = viewConfig.longPressTimeoutMillis.toInt(),
                 doubleTapMs = viewConfig.doubleTapTimeoutMillis.toInt(),
                 minFlingDpS = 0f,
+            )
+        }
+        val cr = context.contentResolver
+        if (cr != null) {
+            controller.setReducedMotion(
+                Settings.Global.getFloat(cr, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f,
             )
         }
     }

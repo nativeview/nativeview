@@ -193,6 +193,9 @@ public final class NativeRuntime {
             long handle, float touchSlopDp, float mouseDragSlopPx, int longPressMs,
             int doubleTapMs, float minFlingDpS, int maxPointers);
 
+    /** Forwards live OS `prefers-reduced-motion` (`true` = reduce). */
+    public static native int setReducedMotion(long handle, boolean reduced);
+
     /** Deepest painted raw {@code NodeId} at {@code (x, y)} logical points into {@code outNodeId[0]} ({@code 0} = none). */
     public static native int hitTestPainted(long handle, float x, float y, int[] outNodeId);
 
