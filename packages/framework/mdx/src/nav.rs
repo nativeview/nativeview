@@ -363,10 +363,17 @@ fn build_folder_node(
         .or_else(|| index_page.map(|p| p.title.clone()))
         .unwrap_or_else(|| titleize_slug(slug));
     let children = build_dir_nodes(sub_dir, source, page_by_path);
+    let index_listed_in_children = index_page.is_some_and(|idx| {
+        children
+            .iter()
+            .any(|c| matches!(c, NavNode::Page { route, .. } if route == &idx.route))
+    });
     NavNode::Folder {
         title,
         slug: slug.to_string(),
-        index_route: index_page.map(|p| p.route.clone()),
+        index_route: (!index_listed_in_children)
+            .then(|| index_page.map(|p| p.route.clone()))
+            .flatten(),
         collapsed: meta.is_some_and(|m| m.collapsed),
         badge: meta
             .and_then(|m| m.badge.clone())
@@ -422,4 +429,31 @@ fn titleize_slug(slug: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compile_document;
+
+    #[test]
+    fn folder_omits_duplicate_index_route_when_listed_as_child() {
+        let mut source = SiteSource::new();
+        source.insert("camera/_meta.toml", "index = \"Overview\"\nsetup = \"Setup\"\n");
+        source.insert("camera/index.mdx", "---\ntitle: \"Camera\"\n---\n# Camera\n");
+        source.insert("camera/setup.mdx", "---\ntitle: \"Setup\"\n---\n# Setup\n");
+        let pages: Vec<CompiledPage> = source
+            .doc_files()
+            .map(|(p, c)| compile_document(&route_from_source_path(p), p, c))
+            .collect();
+        let (nav, _) = build_navigation(&source, &pages);
+        assert_eq!(nav.items.len(), 1);
+        match &nav.items[0] {
+            NavNode::Folder { index_route, children, .. } => {
+                assert_eq!(*index_route, None);
+                assert!(matches!(&children[0], NavNode::Page { title, route, .. } if title == "Overview" && route == "/camera"));
+            }
+            other => panic!("expected Folder, got {other:?}"),
+        }
+    }
 }

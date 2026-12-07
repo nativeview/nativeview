@@ -161,6 +161,20 @@ fn watch_and_rebuild(
         eprintln!("[docs dev] warning: watch failed: {err}");
         return;
     }
+    if let Some(modules_root) = content_dir
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.parent().and_then(Path::parent).map(|r| r.join("packages/modules")))
+        .filter(|p| p.is_dir())
+        && let Ok(entries) = fs::read_dir(&modules_root)
+    {
+        for entry in entries.flatten() {
+            let docs_dir = entry.path().join("docs");
+            if docs_dir.is_dir() {
+                let _ = watcher.watch(&docs_dir, RecursiveMode::Recursive);
+            }
+        }
+    }
 
     let parent = out_dir.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
     while let Ok(evt_res) = rx.recv() {
