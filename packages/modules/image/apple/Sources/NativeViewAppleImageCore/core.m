@@ -381,10 +381,21 @@ void nv_apple_image_cache_destroy(NvAppleImageCacheCore *c) {
     [st->_queue cancelAllOperations];
   }
 }
+static void nv_prefetch_noop(void *ctx, NvAppleImageReadyStatus st, const NvAppleDecodedImage *img) {
+  (void)ctx; (void)st; (void)img;
+}
+
 bool nv_apple_image_cache_lookup_or_load_source(
     NvAppleImageCacheCore *c, const char *src, size_t len, CGSize target, NvAppleImageFit fit, bool async,
     NvAppleImageReadyFn fn, void *ctx, NvAppleImageCtxDestroyFn destroy, NvAppleDecodedImage *outImm) {
   return nv_lookup_common(c, src, len, src, len, false, target, fit, async, fn, ctx, destroy, outImm);
+}
+void nv_apple_image_cache_prefetch_source(
+    NvAppleImageCacheCore *c, const char *src, size_t len, CGSize target, NvAppleImageFit fit, float mult) {
+  if (!c || !src || !len) return;
+  const CGFloat m = (CGFloat)nv_apple_image_clamp_resize_multiplier(mult);
+  const CGSize scaled = CGSizeMake(target.width * m, target.height * m);
+  (void)nv_lookup_common(c, src, len, src, len, false, scaled, fit, true, &nv_prefetch_noop, NULL, NULL, NULL);
 }
 bool nv_apple_image_cache_lookup_or_load_encoded(
     NvAppleImageCacheCore *c, const char *key, size_t klen, const uint8_t *bytes, size_t blen, CGSize target, NvAppleImageFit fit,

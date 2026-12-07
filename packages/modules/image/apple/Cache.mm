@@ -85,13 +85,27 @@ NvPlatformImage * _Nullable AppleImageCache::image_for_source(std::string_view s
 NvPlatformImage * _Nullable AppleImageCache::lookup_or_load_source(
     std::string_view src, CGSize target_px, uint32_t fit, bool async_allowed,
     void (^ _Nullable on_ready)(NvPlatformImage * _Nullable)) {
+  return lookup_or_load_source_scaled(src, target_px, fit, 1.0f, async_allowed, on_ready);
+}
+
+NvPlatformImage * _Nullable AppleImageCache::lookup_or_load_source_scaled(
+    std::string_view src, CGSize target_px, uint32_t fit, float resize_multiplier, bool async_allowed,
+    void (^ _Nullable on_ready)(NvPlatformImage * _Nullable)) {
   if (!core_ || src.empty()) return nil;
+  const CGFloat mult = static_cast<CGFloat>(nv_apple_image_clamp_resize_multiplier(resize_multiplier));
+  const CGSize scaled = CGSizeMake(target_px.width * mult, target_px.height * mult);
   ReadyBox *b = (async_allowed && on_ready) ? new ReadyBox{[on_ready copy]} : nullptr;
   NvAppleDecodedImage out{};
   const bool hit = nv_apple_image_cache_lookup_or_load_source(
-      core_, src.data(), src.size(), target_px, to_core_fit(fit), async_allowed && b,
+      core_, src.data(), src.size(), scaled, to_core_fit(fit), async_allowed && b,
       b ? &ready_cb : nullptr, b, b ? &del_ready : nullptr, &out);
   return hit ? take_decoded(out) : nil;
+}
+
+void AppleImageCache::prefetch_source(
+    std::string_view src, CGSize target_px, uint32_t fit, float resize_multiplier) {
+  if (!core_ || src.empty()) return;
+  nv_apple_image_cache_prefetch_source(core_, src.data(), src.size(), target_px, to_core_fit(fit), resize_multiplier);
 }
 
 NvPlatformImage * _Nullable AppleImageCache::lookup_or_load_encoded(

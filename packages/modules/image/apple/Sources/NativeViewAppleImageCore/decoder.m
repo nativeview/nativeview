@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
+#import <objc/runtime.h>
 #include <ctype.h>
 #include <math.h>
 #include <string.h>
@@ -120,16 +121,126 @@ static bool nv_parse_data_uri(const char *src, size_t len, NvDataUri *out) {
   return true;
 }
 
+static const uint32_t kNvHttpMaxRedirects = 5u;
+static const NSUInteger kNvHttpMemCacheBytes = 8u * 1024u * 1024u;
+static const NSUInteger kNvHttpDiskCacheBytes = 128u * 1024u * 1024u;
+static const NSTimeInterval kNvHttpConnectTimeoutS = 10.0;
+static const NSTimeInterval kNvHttpReadTimeoutS = 15.0;
+
+@interface NvImgHttpDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation NvImgHttpDelegate
+- (void)URLSession:(NSURLSession *)session
+              task:(NSURLSessionTask *)task
+willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+        newRequest:(NSURLRequest *)request
+ completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+  (void)session; (void)response;
+  NSString *scheme = request.URL.scheme.lowercaseString;
+  const bool okScheme = [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
+  NSNumber *hops = objc_getAssociatedObject(task, @selector(willPerformHTTPRedirection));
+  const uint32_t nextHop = hops ? (hops.unsignedIntValue + 1u) : 1u;
+  if (!okScheme || nextHop > kNvHttpMaxRedirects) {
+    completionHandler(nil);
+    return;
+  }
+  objc_setAssociatedObject(task, @selector(willPerformHTTPRedirection), @(nextHop), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  completionHandler(request);
+}
+@end
+
+static NSURLSession *nv_image_http_session(void) {
+  static NSURLSession *session = nil;
+  static NvImgHttpDelegate *delegate = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
+    cfg.URLCache = [[NSURLCache alloc] initWithMemoryCapacity:kNvHttpMemCacheBytes
+                                                 diskCapacity:kNvHttpDiskCacheBytes
+                                                     diskPath:@"nv-image-http-cache"];
+    cfg.requestCachePolicy = NSURLRequestUseProtocolCachePolicy;
+    cfg.timeoutIntervalForRequest = kNvHttpConnectTimeoutS;
+    cfg.timeoutIntervalForResource = kNvHttpReadTimeoutS;
+    delegate = [NvImgHttpDelegate new];
+    session = [NSURLSession sessionWithConfiguration:cfg delegate:delegate delegateQueue:nil];
+  });
+  return session;
+}
+
+void nv_apple_image_http_cache_clear(void) {
+  @autoreleasepool {
+    [nv_image_http_session().configuration.URLCache removeAllCachedResponses];
+  }
+}
+
+static NSData * _Nullable nv_apple_fetch_http_image(const char *src, size_t len) {
+  if (!src || !len || len > NV_MAX_IMAGE_URL_BYTES) return nil;
+  NSString *urlStr = [[NSString alloc] initWithBytes:src length:len encoding:NSUTF8StringEncoding];
+  NSURL *url = urlStr ? [NSURL URLWithString:urlStr] : nil;
+  NSString *scheme = url.scheme.lowercaseString;
+  if (!url || (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"])) return nil;
+  NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                     cachePolicy:NSURLRequestUseProtocolCachePolicy
+                                                 timeoutInterval:kNvHttpConnectTimeoutS];
+  [req setValue:@"image/*,*/*;q=0.5" forHTTPHeaderField:@"Accept"];
+  NSURLCache *cache = nv_image_http_session().configuration.URLCache;
+  NSCachedURLResponse *cached = [cache cachedResponseForRequest:req];
+  if (cached.data.length > 0u && cached.data.length <= NV_ASSET_DEFAULT_MAX_BYTES) {
+    return cached.data;
+  }
+  __block NSData *result = nil;
+  __block NSURLResponse *finalResp = nil;
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  NSURLSessionDataTask *task = [nv_image_http_session()
+      dataTaskWithRequest:req
+        completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+          if (!err && [resp isKindOfClass:[NSHTTPURLResponse class]]) {
+            NSHTTPURLResponse *http = (NSHTTPURLResponse *)resp;
+            NSString *mime = http.MIMEType.lowercaseString;
+            const bool isHtml = mime && [mime hasPrefix:@"text/html"];
+            if (http.statusCode >= 200 && http.statusCode < 300 && !isHtml &&
+                data.length > 0u && data.length <= NV_ASSET_DEFAULT_MAX_BYTES) {
+              result = data;
+              finalResp = resp;
+            }
+          }
+          dispatch_semaphore_signal(sem);
+        }];
+  [task resume];
+  if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kNvHttpReadTimeoutS * (double)NSEC_PER_SEC))) != 0) {
+    [task cancel];
+    return nil;
+  }
+  if (result && finalResp && cache) {
+    NSCachedURLResponse *entry = [[NSCachedURLResponse alloc] initWithResponse:finalResp
+                                                                          data:result
+                                                                      userInfo:nil
+                                                                 storagePolicy:NSURLCacheStorageAllowed];
+    [cache storeCachedResponse:entry forRequest:req];
+  }
+  return result;
+}
+
+float nv_apple_image_clamp_resize_multiplier(float mult) {
+  if (!isfinite(mult) || mult <= 0.0f) return 1.0f;
+  return fminf(4.0f, fmaxf(0.25f, mult));
+}
+
 uint16_t nv_apple_image_quantize_bucket(uint32_t px) {
   if (!px) return 0u;
   for (size_t i = 0u; i < NV_IMAGE_DECODE_BUCKETS_COUNT; ++i) if (px <= (uint32_t)NV_IMAGE_DECODE_BUCKETS[i]) return NV_IMAGE_DECODE_BUCKETS[i];
   return 0u;
 }
 uint16_t nv_apple_image_compute_target_bucket(CGSize nat, CGSize target, NvAppleImageFit fit) {
+  return nv_apple_image_compute_target_bucket_scaled(nat, target, fit, 1.0f);
+}
+uint16_t nv_apple_image_compute_target_bucket_scaled(CGSize nat, CGSize target, NvAppleImageFit fit, float mult) {
+  const double m = (double)nv_apple_image_clamp_resize_multiplier(mult);
   const double nw = nat.width, nh = nat.height, natMax = fmax(nw, nh);
   if (nw <= 0.0 || nh <= 0.0 || natMax <= (double)NV_SMALL_ICON_NATURAL_THRESHOLD_PX ||
       fit == NV_APPLE_IMAGE_FIT_NONE || target.width <= 0.0 || target.height <= 0.0) return 0u;
-  const double sx = target.width / nw, sy = target.height / nh;
+  const double sx = (target.width * m) / nw, sy = (target.height * m) / nh;
   const double sc = (fit == NV_APPLE_IMAGE_FIT_COVER || fit == NV_APPLE_IMAGE_FIT_FILL) ? fmax(sx, sy) : fmin(sx, sy);
   if (!isfinite(sc) || sc >= 1.0) return 0u;
   const uint32_t need = (uint32_t)ceil(fmax(1.0, natMax * sc));
@@ -230,6 +341,10 @@ bool nv_apple_image_decode_source(const char *src, size_t len, CGSize target, Nv
     if (nv_ci_prefix(src, len, "asset://")) {
       // Bundled resources (`nativeview-assets` policy): NSBundle root, traversal/symlink containment, byte cap.
       NSData *bytes = nv_asset_apple_read_in_root(nv_asset_apple_root(), src, len, NV_ASSET_DEFAULT_MAX_BYTES, NULL, NULL);
+      return bytes.length && nv_apple_image_decode_data((const uint8_t *)bytes.bytes, bytes.length, target, fit, expB, out);
+    }
+    if (nv_ci_prefix(src, len, "http://") || nv_ci_prefix(src, len, "https://")) {
+      NSData *bytes = nv_apple_fetch_http_image(src, len);
       return bytes.length && nv_apple_image_decode_data((const uint8_t *)bytes.bytes, bytes.length, target, fit, expB, out);
     }
   }

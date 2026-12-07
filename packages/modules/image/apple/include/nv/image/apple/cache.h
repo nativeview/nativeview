@@ -47,6 +47,10 @@ class AppleImageCache {
   NvPlatformImage * _Nullable lookup_or_load_source(
       std::string_view src, CGSize target_size_px, uint32_t fit, bool async_allowed,
       void (^ _Nullable on_ready)(NvPlatformImage * _Nullable image));
+  NvPlatformImage * _Nullable lookup_or_load_source_scaled(
+      std::string_view src, CGSize target_size_px, uint32_t fit, float resize_multiplier, bool async_allowed,
+      void (^ _Nullable on_ready)(NvPlatformImage * _Nullable image));
+  void prefetch_source(std::string_view src, CGSize target_size_px, uint32_t fit, float resize_multiplier = 1.0f);
   NvPlatformImage * _Nullable lookup_or_load_encoded(
       std::string_view key, NSData * _Nullable data, CGSize target_size_px, uint32_t fit, bool async_allowed,
       void (^ _Nullable on_ready)(NvPlatformImage * _Nullable image));

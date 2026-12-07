@@ -62,8 +62,10 @@ typedef struct NvAppleImageCacheStats {
   uint64_t generation, decode_count;
 } NvAppleImageCacheStats;
 
+float nv_apple_image_clamp_resize_multiplier(float mult);
 uint16_t nv_apple_image_quantize_bucket(uint32_t px);
 uint16_t nv_apple_image_compute_target_bucket(CGSize natural_size, CGSize target_size_px, NvAppleImageFit fit);
+uint16_t nv_apple_image_compute_target_bucket_scaled(CGSize natural_size, CGSize target_size_px, NvAppleImageFit fit, float resize_multiplier);
 uint16_t nv_apple_image_clamp_bucket_to_budget(CGSize natural_size, uint16_t bucket, size_t max_bytes);
 NvAppleImageFit nv_apple_image_parse_fit(const char * _Nullable raw, size_t raw_len);
 CGSize nv_apple_image_encoded_natural_size(const uint8_t * _Nullable bytes, size_t len);
@@ -79,6 +81,9 @@ void nv_apple_image_cache_destroy(NvAppleImageCacheCore * _Nullable cache);
 bool nv_apple_image_cache_lookup_or_load_source(
     NvAppleImageCacheCore * _Nonnull cache, const char * _Nullable src, size_t src_len, CGSize target_size_px, NvAppleImageFit fit,
     bool async_allowed, NvAppleImageReadyFn _Nullable on_ready, void * _Nullable ready_ctx, NvAppleImageCtxDestroyFn _Nullable ready_destroy, NvAppleDecodedImage * _Nullable out_immediate);
+void nv_apple_image_cache_prefetch_source(
+    NvAppleImageCacheCore * _Nonnull cache, const char * _Nullable src, size_t src_len, CGSize target_size_px, NvAppleImageFit fit, float resize_multiplier);
+void nv_apple_image_http_cache_clear(void);
 bool nv_apple_image_cache_lookup_or_load_encoded(
     NvAppleImageCacheCore * _Nonnull cache, const char * _Nullable key, size_t key_len, const uint8_t * _Nullable bytes, size_t bytes_len,
     CGSize target_size_px, NvAppleImageFit fit, bool async_allowed, NvAppleImageReadyFn _Nullable on_ready, void * _Nullable ready_ctx, NvAppleImageCtxDestroyFn _Nullable ready_destroy, NvAppleDecodedImage * _Nullable out_immediate);

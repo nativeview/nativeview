@@ -11,11 +11,15 @@ import android.os.Build;
 import io.github.nativeview.modules.image.generated.NvImageCachePolicy;
 import io.github.nativeview.mediafit.generated.NvMediaFitValues;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.ByteBuffer;
+import java.util.Locale;
 
 /**
  * Half-octave decode-bucket quantization and Android {@link ImageDecoder} / two-pass
@@ -24,6 +28,19 @@ import java.nio.ByteBuffer;
 final class NvBitmapDecoder {
     static final int SMALL_ICON_NATURAL_THRESHOLD_PX = NvImageCachePolicy.SMALL_ICON_NATURAL_THRESHOLD_PX;
     static final int SYNC_INLINE_DECODE_MAX_BYTES = NvImageCachePolicy.SYNC_INLINE_DECODE_MAX_BYTES;
+    private static final int HTTP_CONNECT_TIMEOUT_MS = 10_000;
+    private static final int HTTP_READ_TIMEOUT_MS = 15_000;
+    private static final int MAX_HTTP_REDIRECTS = 5;
+
+    static float clampResizeMultiplier(float mult) {
+        if (!Float.isFinite(mult) || mult <= 0f) return 1f;
+        return Math.max(0.25f, Math.min(4.0f, mult));
+    }
+
+    static int computeTargetBucketScaled(int rawW, int rawH, int reqW, int reqH, int fit, float resizeMultiplier) {
+        final float m = clampResizeMultiplier(resizeMultiplier);
+        return computeTargetBucket(rawW, rawH, Math.max(1, Math.round(reqW * m)), Math.max(1, Math.round(reqH * m)), fit);
+    }
 
     private NvBitmapDecoder() {}
 
@@ -112,8 +129,80 @@ final class NvBitmapDecoder {
             if (url.startsWith("file://")) {
                 return decodeFileScaled(url.substring("file://".length()), reqW, reqH, fit);
             }
+            if (isHttpUrl(url)) {
+                final byte[] fetched = loadHttpWithDiskCache(appContext, url);
+                return fetched != null ? decodeByteArrayScaled(fetched, reqW, reqH, fit) : null;
+            }
         } catch (Exception ignored) {
             return null;
+        }
+        return null;
+    }
+
+    private static boolean isHttpUrl(String url) {
+        final String lower = url.length() >= 8 ? url.substring(0, 8).toLowerCase(Locale.ROOT) : url.toLowerCase(Locale.ROOT);
+        return lower.startsWith("http://") || lower.startsWith("https://");
+    }
+
+    private static byte[] loadHttpWithDiskCache(Context appContext, String url) {
+        if (url.length() > NvImageCachePolicy.MAX_IMAGE_URL_BYTES) return null;
+        final int maxBytes = (int) Math.min(Integer.MAX_VALUE, NvAssetPath.MAX_BYTES);
+        final NvDiskImageCache disk = NvDiskImageCache.shared(appContext);
+        if (disk != null) {
+            final byte[] cached = disk.get(url, maxBytes);
+            if (cached != null) return cached;
+        }
+        final byte[] fetched = fetchHttpBytes(url, maxBytes);
+        if (fetched != null && disk != null) {
+            disk.put(url, fetched);
+        }
+        return fetched;
+    }
+
+    private static byte[] fetchHttpBytes(String initialUrl, int maxBytes) {
+        String current = initialUrl.trim();
+        for (int hop = 0; hop <= MAX_HTTP_REDIRECTS; hop++) {
+            HttpURLConnection conn = null;
+            try {
+                final URL parsed = new URL(current);
+                final String proto = parsed.getProtocol() != null ? parsed.getProtocol().toLowerCase(Locale.ROOT) : "";
+                if (!"http".equals(proto) && !"https".equals(proto)) return null;
+                conn = (HttpURLConnection) parsed.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(HTTP_READ_TIMEOUT_MS);
+                conn.setRequestProperty("Accept", "image/*,*/*;q=0.5");
+                final int status = conn.getResponseCode();
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    final String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.isEmpty()) return null;
+                    final URL next = new URL(parsed, loc);
+                    final String nextProto = next.getProtocol() != null ? next.getProtocol().toLowerCase(Locale.ROOT) : "";
+                    if (!"http".equals(nextProto) && !"https".equals(nextProto)) return null;
+                    current = next.toString();
+                    continue;
+                }
+                if (status < 200 || status >= 300) return null;
+                final String ct = conn.getContentType();
+                if (ct != null && ct.toLowerCase(Locale.ROOT).startsWith("text/html")) return null;
+                final long contentLen = conn.getContentLengthLong();
+                if (contentLen > maxBytes) return null;
+                try (InputStream in = conn.getInputStream()) {
+                    final ByteArrayOutputStream out = new ByteArrayOutputStream(
+                            contentLen > 0 && contentLen <= 256 * 1024 ? (int) contentLen : 8192);
+                    final byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        if (out.size() + n > maxBytes) return null;
+                        out.write(buf, 0, n);
+                    }
+                    return out.size() > 0 ? out.toByteArray() : null;
+                }
+            } catch (IOException ignored) {
+                return null;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
         }
         return null;
     }

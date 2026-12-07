@@ -5,6 +5,10 @@
 #import <nv/image/apple/cache.h>
 #import "nv/image/apple/core.h"
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -482,6 +486,91 @@ int main() {
       CHECK(ready->load() == 1);
       std::filesystem::remove_all(assets, ec);
       std::filesystem::remove(outside, ec);
+    }
+
+    // 11. Off-UI HTTP/1.1 fetch, NSURLCache disk cache, SSRF/HTML rejection, resize_multiplier & prefetch.
+    {
+      CHECK(std::fabs(nv_apple_image_clamp_resize_multiplier(NAN) - 1.0f) < 1e-5f);
+      CHECK(std::fabs(nv_apple_image_clamp_resize_multiplier(0.05f) - 0.25f) < 1e-5f);
+      CHECK(std::fabs(nv_apple_image_clamp_resize_multiplier(8.0f) - 4.0f) < 1e-5f);
+      CHECK(nv_apple_image_compute_target_bucket_scaled(CGSizeMake(4000, 2000), CGSizeMake(200, 200),
+                                                        NV_APPLE_IMAGE_FIT_CONTAIN, 2.0f) == 512u);
+
+      nv_apple_image_http_cache_clear();
+      NSData *png = make_test_png(600u, 400u, 0x10u, 0xA0u, 0xC8u);
+      CHECK(png != nil && png.length > 0u);
+
+      const int lfd = ::socket(AF_INET, SOCK_STREAM, 0);
+      CHECK(lfd >= 0);
+      int yes = 1;
+      ::setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+      sockaddr_in addr{};
+      addr.sin_family = AF_INET;
+      addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      addr.sin_port = 0;
+      CHECK(::bind(lfd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
+      socklen_t alen = sizeof(addr);
+      CHECK(::getsockname(lfd, reinterpret_cast<sockaddr *>(&addr), &alen) == 0);
+      const uint16_t port = ntohs(addr.sin_port);
+      CHECK(::listen(lfd, 8) == 0);
+
+      auto hits = std::make_shared<std::atomic<int>>(0);
+      std::vector<uint8_t> pngVec(static_cast<const uint8_t *>(png.bytes),
+                                  static_cast<const uint8_t *>(png.bytes) + png.length);
+      std::thread srv([lfd, hits, pngVec]() {
+        for (int i = 0; i < 4; ++i) {
+          const int cfd = ::accept(lfd, nullptr, nullptr);
+          if (cfd < 0) break;
+          char req[2048]{};
+          const ssize_t n = ::recv(cfd, req, sizeof(req) - 1, 0);
+          std::string s(req, n > 0 ? static_cast<size_t>(n) : 0u);
+          std::string path = "/";
+          if (const auto sp1 = s.find(' '); sp1 != std::string::npos) {
+            if (const auto sp2 = s.find(' ', sp1 + 1); sp2 != std::string::npos) {
+              path = s.substr(sp1 + 1, sp2 - sp1 - 1);
+            }
+          }
+          std::string resp;
+          if (path == "/redirect.png") {
+            resp = "HTTP/1.1 302 Found\r\nLocation: /photo.png\r\nCache-Control: public, max-age=3600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            (void)::send(cfd, resp.data(), resp.size(), 0);
+          } else if (path == "/photo.png") {
+            hits->fetch_add(1);
+            resp = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: public, max-age=3600\r\nContent-Length: " +
+                   std::to_string(pngVec.size()) + "\r\nConnection: close\r\n\r\n";
+            (void)::send(cfd, resp.data(), resp.size(), 0);
+            (void)::send(cfd, pngVec.data(), pngVec.size(), 0);
+          } else if (path == "/ssrf") {
+            resp = "HTTP/1.1 302 Found\r\nLocation: file:///etc/passwd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            (void)::send(cfd, resp.data(), resp.size(), 0);
+          } else {
+            resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html>no</html>";
+            (void)::send(cfd, resp.data(), resp.size(), 0);
+          }
+          ::close(cfd);
+        }
+        ::close(lfd);
+      });
+
+      nv::image::apple::AppleImageCache cache(8u, 8u * 1024u * 1024u);
+      const std::string base = "http://127.0.0.1:" + std::to_string(port);
+      CHECK(cache.lookup_or_load_source(base + "/ssrf", CGSizeMake(120, 80), NV_IMAGE_FIT_CONTAIN, false, nil) == nil);
+      CHECK(cache.lookup_or_load_source(base + "/error.html", CGSizeMake(120, 80), NV_IMAGE_FIT_CONTAIN, false, nil) == nil);
+
+      const std::string url = base + "/redirect.png";
+      cache.prefetch_source(url, CGSizeMake(120, 80), NV_IMAGE_FIT_CONTAIN, 1.0f);
+      cache.drain();
+      CHECK(hits->load() == 1);
+      NvPlatformImage *hit = cache.lookup_or_load_source_scaled(url, CGSizeMake(120, 80), NV_IMAGE_FIT_CONTAIN, 1.0f, false, nil);
+      CHECK(hit != nil);
+
+      // Cold second cache requesting 2.0x zoom hits NSURLCache with 0 extra HTTP requests.
+      nv::image::apple::AppleImageCache cache2(8u, 8u * 1024u * 1024u);
+      NvPlatformImage *zoomHit = cache2.lookup_or_load_source_scaled(url, CGSizeMake(120, 80), NV_IMAGE_FIT_CONTAIN, 2.0f, false, nil);
+      CHECK(zoomHit != nil);
+      CHECK(hits->load() == 1);
+      nv_apple_image_http_cache_clear();
+      srv.join();
     }
   }
 

@@ -266,4 +266,87 @@ class NvAndroidBitmapCacheTest {
         assertNull(binderRef.get())
         request.accept(null)
     }
+
+    @Test
+    fun httpFetchOffUiDiskCacheResizeMultiplierAndBucketAlignedPrefetch() {
+        val ctx = RuntimeEnvironment.getApplication()
+        NvDiskImageCache.shared(ctx)?.clear()
+
+        // 512x512 solid PNG (> SMALL_ICON_NATURAL_THRESHOLD_PX so bucket quantization activates).
+        val srcBmp = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF10A0C8.toInt())
+        }
+        val pngOut = java.io.ByteArrayOutputStream()
+        assertTrue(srcBmp.compress(Bitmap.CompressFormat.PNG, 100, pngOut))
+        val pngBytes = pngOut.toByteArray()
+
+        val hits = java.util.concurrent.atomic.AtomicInteger(0)
+        val server = java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
+        val port = server.localPort
+        val serverThread = Thread {
+            repeat(5) {
+                try {
+                    server.accept().use { sock ->
+                        val reader = sock.getInputStream().bufferedReader()
+                        val reqLine = reader.readLine() ?: return@use
+                        val path = reqLine.split(' ').getOrNull(1) ?: "/"
+                        while (true) {
+                            val hdr = reader.readLine() ?: break
+                            if (hdr.isEmpty()) break
+                        }
+                        val out = sock.getOutputStream()
+                        when (path) {
+                            "/redirect.png" -> {
+                                out.write("HTTP/1.1 302 Found\r\nLocation: /photo.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            }
+                            "/photo.png" -> {
+                                hits.incrementAndGet()
+                                out.write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${pngBytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                out.write(pngBytes)
+                            }
+                            "/ssrf" -> {
+                                out.write("HTTP/1.1 302 Found\r\nLocation: file:///etc/passwd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            }
+                            "/error.html" -> {
+                                out.write("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html>no</html>".toByteArray())
+                            }
+                            else -> {
+                                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            }
+                        }
+                        out.flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        serverThread.isDaemon = true
+        serverThread.start()
+
+        val directExec = java.util.concurrent.Executor { it.run() }
+        NvBitmapCache(8 * 1024 * 1024, directExec).use { cache ->
+            // SSRF file:// redirect and HTML error page are rejected cleanly.
+            assertNull(cache.lookupOrLoad(ctx, "http://127.0.0.1:$port/ssrf", null, "http://127.0.0.1:$port/ssrf", 120, 120, NvMediaFitValues.ImageFit.CONTAIN, false, null))
+            assertNull(cache.lookupOrLoad(ctx, "http://127.0.0.1:$port/error.html", null, "http://127.0.0.1:$port/error.html", 120, 120, NvMediaFitValues.ImageFit.CONTAIN, false, null))
+
+            val url = "http://127.0.0.1:$port/redirect.png"
+            cache.prefetch(ctx, url, 120, 120, NvMediaFitValues.ImageFit.CONTAIN, 1.0f)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals("network fetched exactly once via 302 redirect", 1, hits.get())
+            assertEquals("encoded PNG persisted to disk cache", 1, NvDiskImageCache.shared(ctx)!!.entryCount())
+
+            val hit = cache.lookupOrLoadScaled(ctx, url, null, url, 120, 120, NvMediaFitValues.ImageFit.CONTAIN, 1.0f, false, null)
+            assertNotNull("prefetched bucket must hit synchronously", hit)
+
+            // Cold second cache requesting 2.0x resizeMultiplier hits disk cache with 0 network calls.
+            NvBitmapCache(8 * 1024 * 1024, directExec).use { cache2 ->
+                val zoomBmp = cache2.lookupOrLoadScaled(ctx, url, null, url, 120, 120, NvMediaFitValues.ImageFit.CONTAIN, 2.0f, false, null)
+                assertNotNull("cold second cache must load 2x zoom bucket from disk cache", zoomBmp)
+                assertEquals("disk cache avoided network round-trip", 1, hits.get())
+            }
+        }
+
+        NvDiskImageCache.shared(ctx)?.clear()
+        server.close()
+    }
 }

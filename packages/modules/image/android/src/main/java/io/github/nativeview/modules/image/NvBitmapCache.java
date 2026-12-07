@@ -515,8 +515,40 @@ public final class NvBitmapCache implements AutoCloseable {
         clear();
     }
 
+    private static final Consumer<Bitmap> PREFETCH_NOOP = ignored -> {};
+
     /**
-     * Purges every bitmap and bumps the generation; in-flight decodes of older generations then
+     * Quantized lookup/load with an opt-in {@code resizeMultiplier} (clamped to {@code [0.25, 4.0]})
+     * for zoomable images requesting higher half-octave buckets than display bounds.
+     */
+    public Bitmap lookupOrLoadScaled(
+            Context context,
+            String srcKey,
+            byte[] inlineBytes,
+            String url,
+            int reqW,
+            int reqH,
+            int fit,
+            float resizeMultiplier,
+            boolean asyncAllowed,
+            Consumer<Bitmap> onReady) {
+        final float mult = NvBitmapDecoder.clampResizeMultiplier(resizeMultiplier);
+        final int scaledW = reqW > 0 ? Math.max(1, Math.round(reqW * mult)) : reqW;
+        final int scaledH = reqH > 0 ? Math.max(1, Math.round(reqH * mult)) : reqH;
+        return lookupOrLoad(context, srcKey, inlineBytes, url, scaledW, scaledH, fit, asyncAllowed, onReady);
+    }
+
+    /**
+     * Enqueues an off-UI prefetch of {@code url} aligned to the exact half-octave decode bucket
+     * that {@link #lookupOrLoadScaled} will query, warming both {@link NvDiskImageCache} and the
+     * in-memory bitmap LRU.
+     */
+    public void prefetch(Context context, String url, int reqW, int reqH, int fit, float resizeMultiplier) {
+        if (url == null || url.isEmpty()) return;
+        lookupOrLoadScaled(context, url, null, url, reqW, reqH, fit, resizeMultiplier, true, PREFETCH_NOOP);
+    }
+
+    /** Purges every bitmap and bumps the generation; in-flight decodes of older generations then
      * call their waiters with {@code null} ("request again") instead of a stale bitmap.
      */
     public void clear() {

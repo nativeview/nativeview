@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Network HTTP/HTTPS Image Fetch, Off-UI Disk Cache, `resize_multiplier` & Bucket-Aligned Prefetch (`packages/modules/image`)
+
+- **Rust core (`packages/modules/image/src/{disk_cache,http_source,policy,cache/lookup,cache/lru}.rs`)**:
+  - Added bounded, atomic, collision-safe `DiskImageCache` (`<xxh64>.nvimg` + `.tmp` -> `rename` + oldest-`mtime` eviction) and `CachingAssetSource` off-UI decorator.
+  - Added `HttpImageTransport`, zero-extra-dep `StdHttpTransport` (HTTP/1.1 `Content-Length` + `Transfer-Encoding: chunked`, 5-hop redirect cap, non-HTTP SSRF redirect & `text/html` rejection, streaming byte cap, timeouts, plus opt-in `rustls` TLS behind `--features https`), and `HttpImageAssetSource`.
+  - Added `clamp_resize_multiplier` (`[0.25, 4.0]`), `compute_decode_bucket_scaled`, `ImageCache::with_extra_sources`, `lookup_or_enqueue_for_draw_scaled`, and bucket-aligned `ImageCache::prefetch` (verified with live loopback HTTP/1.1 + 0-network 2.0x second-boot disk-cache tests).
+- **Apple (`packages/modules/image/apple/`)**:
+  - Wired off-UI `NSURLSession` + bounded `NSURLCache` (`128 MiB` disk / `8 MiB` memory, 5-hop HTTP/HTTPS-only redirect guard, `text/html` & size caps) into `nv_apple_image_decode_source`, plus `nv_apple_image_compute_target_bucket_scaled`, `nv_apple_image_cache_prefetch_source`, and `AppleImageCache::{lookup_or_load_source_scaled, prefetch_source}` (verified live under ASan/UBSan in `apple_image_cache_test`).
+- **Android (`packages/modules/image/android/`)**:
+  - Added bounded atomic `NvDiskImageCache.java`, off-UI `HttpURLConnection` fetch with 5-hop HTTP/HTTPS-only redirect guard and disk-cache lookup in `NvBitmapDecoder.java`, plus `NvBitmapCache::{lookupOrLoadScaled, prefetch}` (verified live in `NvAndroidBitmapCacheTest`, 22/22 passed).
+
+---
+
 ## Native Darwin & Android Rich Clipboard Flutter Plugin (`packages/modules/clipboard/flutter`)
 
 - **Single-source `CLIPBOARD_POLICY` (`packages/modules/clipboard/src/contract.rs`)**:
