@@ -201,7 +201,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     /// `also` (one cascade visit for callers that need more than the box). A forced-hidden node
     /// visits nothing: it generates no box, so nothing else about it is consulted.
     #[inline]
-    fn fold_box<'s>(
+    pub(crate) fn fold_box<'s>(
         &self,
         store: &'s NodeStore,
         id: NodeId,

@@ -11,14 +11,14 @@ use nativeview_abi::{
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeStore, Rgba, Span};
 use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
-use nativeview_tables::media::cascade_display;
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Direction, Display, Interaction, Layout, PointerCaptureMode,
-    TextContent, Typography, Visual, WhiteSpace, is_closed_overlay,
+    Accessibility, AriaRole, Direction, Interaction, Layout, PointerCaptureMode, TextContent,
+    Visual, WhiteSpace,
 };
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
-use crate::taffy_store::responsive::{is_node_show_on_hidden, visit_node_responsive_patches};
+use crate::scene::{NoResponsivePatches, ResponsivePatches, StyleCascade};
+use crate::taffy_store::responsive::PassPatches;
 use crate::taffy_store::responsive::text::{
     ResponsiveTextEnv, apply_patch_to_resolved_text_style, responsive_inherited_text,
 };
@@ -45,17 +45,7 @@ impl ParagraphStore {
         };
         // Inline runs resolve `@container` against the paragraph root's nearest container.
         let run_scope = responsive.map(|env| (env.container_scope_of)(pid));
-        let mut root_bg = Rgba::TRANSPARENT;
-        let mut root_hidden = false;
-        apply_interaction_state_rules(
-            store,
-            pid,
-            interaction,
-            &mut root_style,
-            &mut root_bg,
-            &mut root_hidden,
-            None,
-        );
+        apply_root_interaction_state_rules(store, pid, interaction, &mut root_style);
 
         let base_direction = match store.try_row::<Layout>(pid).map(|l| l.direction()) {
             Some(Direction::Ltr) => NV_BASE_DIR_LTR,
@@ -129,6 +119,20 @@ impl ParagraphStore {
 
             let mut any_interactive = false;
             let mut any_bg_or_dec = false;
+            let pass_patches = responsive.zip(run_scope).map(|(env, scope)| PassPatches {
+                media: env.media,
+                container_scope: scope,
+                container_records: env.container_records,
+            });
+            let cascade_resp: &dyn ResponsivePatches = match &pass_patches {
+                Some(p) => p,
+                None => &NoResponsivePatches,
+            };
+            let cascade = StyleCascade {
+                responsive: cascade_resp,
+                interaction,
+                inert: None,
+            };
 
             while let Some(mut frame) = self.dfs_stack.pop() {
                 let nid = frame.id;
@@ -140,10 +144,7 @@ impl ParagraphStore {
                     self.owner_paragraph[nidx] = pid;
                     self.was_inline[nidx] = true;
                 }
-                let forced_hidden = frame.display_none
-                    || is_closed_overlay(store, nid)
-                    || responsive.is_some_and(|env| is_node_show_on_hidden(store, nid, env.media));
-                if forced_hidden {
+                if frame.display_none {
                     for &child in store.children(nid).iter().rev() {
                         self.dfs_stack.push(InlineDfsFrame {
                             id: child,
@@ -154,10 +155,6 @@ impl ParagraphStore {
                     }
                     continue;
                 }
-
-                let mut resolved_display = store
-                    .try_row::<Layout>(nid)
-                    .map_or(Display::default(), |l| l.display());
 
                 frame.style = resolve_inherited_text(store, nid, frame.style);
                 if let Some(vis) = store.try_row::<Visual>(nid) {
@@ -170,38 +167,16 @@ impl ParagraphStore {
                 if is_inline_node_interactive(store, nid) {
                     frame.is_interactive = true;
                 }
-                if let (Some(env), Some(scope)) = (responsive, run_scope) {
-                    visit_node_responsive_patches(
-                        store,
-                        nid,
-                        env.media,
-                        scope,
-                        env.container_records,
-                        |tier, pv| {
-                            if let Some(d) = pv.get_prop(Layout::DISPLAY) {
-                                resolved_display =
-                                    cascade_display(store, nid, resolved_display, Some(tier), d);
-                            }
-                            apply_patch_to_resolved_text_style(pv, &mut frame.style);
-                            if let Some(bg) = pv.get_prop(Visual::BACKGROUND) {
-                                frame.background = bg;
-                            }
-                            if let Some(vis) = pv.get_prop(Visual::VISIBILITY) {
-                                frame.hidden = vis.resolve(frame.hidden);
-                            }
-                        },
-                    );
-                }
-                apply_interaction_state_rules(
-                    store,
-                    nid,
-                    interaction,
-                    &mut frame.style,
-                    &mut frame.background,
-                    &mut frame.hidden,
-                    Some(&mut resolved_display),
-                );
-                if resolved_display == Display::None {
+                let effective = cascade.fold_box(store, nid, |_, pv| {
+                    apply_patch_to_resolved_text_style(pv, &mut frame.style);
+                    if let Some(bg) = pv.get_prop(Visual::BACKGROUND) {
+                        frame.background = bg;
+                    }
+                    if let Some(vis) = pv.get_prop(Visual::VISIBILITY) {
+                        frame.hidden = vis.resolve(frame.hidden);
+                    }
+                });
+                if effective.is_none() {
                     for &child in store.children(nid).iter().rev() {
                         self.dfs_stack.push(InlineDfsFrame {
                             id: child,
@@ -386,14 +361,11 @@ fn is_inline_node_interactive(store: &NodeStore, id: NodeId) -> bool {
         .is_some_and(|a| a.role() == Some(AriaRole::Link))
 }
 
-fn apply_interaction_state_rules(
+fn apply_root_interaction_state_rules(
     store: &NodeStore,
     id: NodeId,
     interaction: Option<&InteractionTracker>,
     style: &mut ResolvedTextStyle,
-    background: &mut Rgba,
-    hidden: &mut bool,
-    mut inline_display: Option<&mut Display>,
 ) {
     let Some(tracker) = interaction else {
         return;
@@ -406,48 +378,7 @@ fn apply_interaction_state_rules(
         return;
     };
     visit_state_rules_in_cascade(rules, state, |patch| {
-        if let Some(c) = patch.get_prop(Typography::COLOR) {
-            style.color = c;
-        }
-        if let Some(fs) = patch.get_prop(Typography::FONT_SIZE)
-            && fs.is_finite()
-            && fs >= 0.0
-        {
-            style.font_size = fs;
-        }
-        if let Some(fw) = patch.get_prop(Typography::FONT_WEIGHT) {
-            style.font_weight = fw;
-        }
-        if let Some(st) = patch.get_prop(Typography::FONT_STYLE) {
-            style.font_style = st;
-        }
-        if let Some(td) = patch.get_prop(Typography::TEXT_DECORATION) {
-            style.text_decoration = td;
-        }
-        if let Some(va) = patch.get_prop(Typography::VERTICAL_ALIGN) {
-            style.vertical_align = va;
-        }
-        if let Some(ls) = patch.get_prop(Typography::LETTER_SPACING)
-            && ls.is_finite()
-        {
-            style.letter_spacing = ls;
-        }
-        if let Some(lh) = patch.get_prop(Typography::LINE_HEIGHT)
-            && (lh.is_auto() || (lh.value().is_finite() && lh.value() >= 0.0))
-        {
-            style.line_height = lh;
-        }
-        if let Some(disp) = inline_display.as_deref_mut() {
-            if let Some(d) = patch.get_prop(Layout::DISPLAY) {
-                *disp = cascade_display(store, id, *disp, None, d);
-            }
-            if let Some(bg) = patch.get_prop(Visual::BACKGROUND) {
-                *background = bg;
-            }
-            if let Some(vis) = patch.get_prop(Visual::VISIBILITY) {
-                *hidden = vis.resolve(*hidden);
-            }
-        }
+        apply_patch_to_resolved_text_style(patch, style);
     });
 }
 
