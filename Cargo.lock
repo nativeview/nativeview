@@ -6254,6 +6254,7 @@ dependencies = [
  "nativeview-runtime",
  "nativeview-scaffold",
  "nativeview-secure-store",
+ "nativeview-shader",
  "nativeview-slider",
  "nativeview-store",
  "nativeview-style",

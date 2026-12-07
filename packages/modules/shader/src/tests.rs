@@ -304,7 +304,7 @@ fn shader_table_and_view_builder_roundtrip_in_node_store() {
     let row = store.try_row::<Shader>(node).expect("shader row");
     assert_eq!(row.preset(), ShaderPreset::AuroraGlow);
     assert_eq!(row.time_s(), 1.25);
-    let flags = ShaderFlags(row.flags());
+    let flags = ShaderFlags(row.shader_flags());
     assert!(flags.animate());
     assert!(flags.clip_to_bounds());
     assert!(!flags.paused());

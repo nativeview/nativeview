@@ -149,7 +149,7 @@ pub struct Shader {
     /// Packed [`ShaderFlags`] (`animate`, `clip_to_bounds`, `paused`).
     #[effect(paint)]
     #[default(SHADER_DEFAULT_FLAGS)]
-    pub flags: u32,
+    pub shader_flags: u32,
 }
 
 /// Fluent builder for authoring a [`Shader`] node directly onto a `NodeStore` [`Transaction`]
@@ -301,7 +301,7 @@ impl ShaderView {
         let uniforms = (!self.uniform_buf.is_empty()).then_some(&self.uniform_buf);
         edit.uniforms(uniforms)
             .time_s(sanitize_f32(self.elapsed_s))
-            .flags(self.behavior.bits());
+            .shader_flags(self.behavior.bits());
     }
 
     /// Allocates a new node in `tx` and writes this shader view onto it.

@@ -483,7 +483,7 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
         .resource::<ShaderUniforms>(row.uniforms())
         .map(|u| u.words().to_vec());
     let base_time_s = sanitize_f32(row.time_s());
-    let flags = ShaderFlags(row.flags());
+    let flags = ShaderFlags(row.shader_flags());
     let now_ms = performance_now_ms();
     let dpr = current_clamped_dpr();
     let css_w = f64::from(canvas.client_width());

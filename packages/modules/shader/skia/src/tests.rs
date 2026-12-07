@@ -366,9 +366,9 @@ half4 main(float2 p) {
 
     // Pause animation: is_time_varying becomes false and further clock advances freeze output.
     {
-        let flags = ShaderFlags(store.try_row::<Shader>(node).unwrap().flags()).with_paused(true);
+        let flags = ShaderFlags(store.try_row::<Shader>(node).unwrap().shader_flags()).with_paused(true);
         let mut tx = store.tx();
-        tx.edit::<Shader>(node).flags(flags.bits());
+        tx.edit::<Shader>(node).shader_flags(flags.bits());
         tx.commit_into(&mut changes);
     }
     backend.commit(&store, &changes).expect("pause commit");

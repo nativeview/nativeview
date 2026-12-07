@@ -239,7 +239,7 @@ impl SkiaTableSystem for ShaderSkiaSystem {
     fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
         store
             .try_row::<Shader>(node)
-            .is_some_and(|row| ShaderFlags(row.flags()).is_running())
+            .is_some_and(|row| ShaderFlags(row.shader_flags()).is_running())
     }
 
     fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], detached: &[NodeId]) {
@@ -249,7 +249,7 @@ impl SkiaTableSystem for ShaderSkiaSystem {
         let mut any_running = false;
         for &node in dirty {
             if let Some(row) = store.try_row::<Shader>(node) {
-                let flags = ShaderFlags(row.flags());
+                let flags = ShaderFlags(row.shader_flags());
                 self.anim.sync_node(node, row.time_s(), flags);
                 if flags.is_running() {
                     any_running = true;
@@ -311,7 +311,7 @@ impl SkiaTableSystem for ShaderSkiaSystem {
         let Some(compiled) = self.cache().get_or_compile(sksl, preset) else {
             return false;
         };
-        let flags = ShaderFlags(row.flags());
+        let flags = ShaderFlags(row.shader_flags());
         let time_s = self.anim.resolve_time_s(node, row.time_s(), flags);
         let uniforms = store.resource::<ShaderUniforms>(row.uniforms());
         let mut stack_buf = [0u8; MAX_PACKED_UNIFORM_BYTES];

@@ -40,3 +40,8 @@ harness = false
 
 [lints]
 workspace = true
+
+[package.metadata.nativeview]
+swift_target = "NativeViewShaderApple"
+java_package = "io.github.nativeview.modules.shader"
+tables = ["Shader"]

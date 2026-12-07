@@ -102,7 +102,7 @@ impl WebTableSystem for ShaderWebSystem {
         decls.push_str("background:");
         row.preset().write_css_fallback(uniforms, &mut decls);
         decls.push(';');
-        if ShaderFlags(row.flags()).clip_to_bounds() {
+        if ShaderFlags(row.shader_flags()).clip_to_bounds() {
             decls.push_str("overflow:hidden;");
         }
         out.push_hashed_class_rule("nv-shader-", decls);
@@ -129,7 +129,7 @@ impl WebTableSystem for ShaderWebSystem {
             " data-nv-shader=\"{mode}\" data-nv-shader-preset=\"{}\"",
             preset.as_str()
         );
-        let flags = ShaderFlags(row.flags());
+        let flags = ShaderFlags(row.shader_flags());
         if flags.is_running() {
             out.push_str(" data-nv-shader-animate=\"true\"");
         }
@@ -171,7 +171,7 @@ impl WebTableSystem for ShaderWebSystem {
         );
         ctx.set_attr(node, "data-nv-shader-preset", preset.as_str());
 
-        let flags = ShaderFlags(row.flags());
+        let flags = ShaderFlags(row.shader_flags());
         if flags.is_running() {
             ctx.set_attr(node, "data-nv-shader-animate", "true");
         } else {

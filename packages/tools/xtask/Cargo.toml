@@ -52,6 +52,7 @@ nativeview-native-component = { workspace = true }
 nativeview-notifications = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-secure-store = { workspace = true }
+nativeview-shader = { workspace = true }
 nativeview-slider = { workspace = true }
 nativeview-svg = { workspace = true }
 nativeview-system-env = { workspace = true }

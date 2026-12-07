@@ -125,7 +125,7 @@ mod tests {
             .expect("reactive shader");
         assert_eq!(r0.preset(), ShaderPreset::MeshGradient);
         assert_eq!(r0.time_s(), 0.5);
-        assert!(ShaderFlags(r0.flags()).is_running());
+        assert!(ShaderFlags(r0.shader_flags()).is_running());
         let u0 = surface
             .store()
             .resource::<ShaderUniforms>(r0.uniforms())
@@ -154,8 +154,8 @@ mod tests {
             .try_row::<Shader>(reactive_node)
             .expect("updated shader");
         assert_eq!(r1.preset(), ShaderPreset::AuroraGlow);
-        assert!(ShaderFlags(r1.flags()).paused());
-        assert!(!ShaderFlags(r1.flags()).is_running());
+        assert!(ShaderFlags(r1.shader_flags()).paused());
+        assert!(!ShaderFlags(r1.shader_flags()).is_running());
         let u1 = surface
             .store()
             .resource::<ShaderUniforms>(r1.uniforms())
