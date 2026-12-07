@@ -72,7 +72,7 @@ fn poll_many_into(pollables: &[&Pollable]) -> native_poll::PollIndices {
 
 enum Slot {
     Vacant,
-    Waiting(Pollable),
+    Waiting(Pollable, Option<Waker>),
     Ready,
 }
 
@@ -83,26 +83,47 @@ thread_local! {
     static REACTOR_SLOTS: RefCell<Vec<Slot>> = const { RefCell::new(Vec::new()) };
 }
 
-fn register_pollable(pollable: Pollable) -> usize {
+#[inline]
+fn capture_custom_waker(waker: &Waker) -> Option<Waker> {
+    if core::ptr::eq(waker.vtable(), &WAKER_VTABLE) {
+        None
+    } else {
+        Some(waker.clone())
+    }
+}
+
+fn register_pollable(pollable: Pollable, waker: &Waker) -> usize {
+    let custom_waker = capture_custom_waker(waker);
     REACTOR_DIRTY.with(|d| d.set(true));
     REACTOR_SLOTS.with(|slots_cell| {
         let mut slots = slots_cell.borrow_mut();
         for (idx, slot) in slots.iter_mut().enumerate() {
             if matches!(slot, Slot::Vacant) {
-                *slot = Slot::Waiting(pollable);
+                *slot = Slot::Waiting(pollable, custom_waker);
                 return idx;
             }
         }
         let idx = slots.len();
-        slots.push(Slot::Waiting(pollable));
+        slots.push(Slot::Waiting(pollable, custom_waker));
         idx
     })
 }
 
-fn slot_is_ready(idx: usize) -> bool {
+fn slot_is_ready(idx: usize, waker: &Waker) -> bool {
     REACTOR_SLOTS.with(|slots_cell| {
-        let slots = slots_cell.borrow();
-        matches!(slots.get(idx), Some(Slot::Ready))
+        let mut slots = slots_cell.borrow_mut();
+        match slots.get_mut(idx) {
+            Some(Slot::Ready) => true,
+            Some(Slot::Waiting(_, stored)) => {
+                if !core::ptr::eq(waker.vtable(), &WAKER_VTABLE)
+                    && !stored.as_ref().is_some_and(|w| w.will_wake(waker))
+                {
+                    *stored = Some(waker.clone());
+                }
+                false
+            }
+            _ => false,
+        }
     })
 }
 
@@ -128,7 +149,7 @@ fn drive_reactor_once() -> Result<(), ExecutorError> {
         let mut waiting_overflow: Option<Vec<(usize, &Pollable)>> = None;
 
         for (idx, slot) in slots.iter().enumerate() {
-            if let Slot::Waiting(p) = slot {
+            if let Slot::Waiting(p, _) = slot {
                 if waiting_overflow.is_none() && waiting_count < INLINE_POLL_CAP {
                     waiting_inline[waiting_count] = (idx, Some(p));
                     waiting_count += 1;
@@ -213,22 +234,56 @@ fn drive_reactor_once() -> Result<(), ExecutorError> {
 
     outcome?;
 
+    let mut wakers_inline: [Option<Waker>; INLINE_POLL_CAP] = [const { None }; INLINE_POLL_CAP];
+    let mut wakers_count = 0usize;
+    let mut wakers_overflow: Option<Vec<Waker>> = None;
+
     REACTOR_SLOTS.with(|slots_cell| {
         let mut slots = slots_cell.borrow_mut();
+        let mut mark_ready = |idx: usize| {
+            if let Some(slot) = slots.get_mut(idx) {
+                let prev = core::mem::replace(slot, Slot::Ready);
+                if let Slot::Waiting(_, Some(waker)) = prev {
+                    if wakers_overflow.is_none() && wakers_count < INLINE_POLL_CAP {
+                        wakers_inline[wakers_count] = Some(waker);
+                        wakers_count += 1;
+                    } else {
+                        let vec = wakers_overflow.get_or_insert_with(|| {
+                            let mut v = Vec::with_capacity(wakers_count + 4);
+                            for slot_w in &mut wakers_inline[..wakers_count] {
+                                if let Some(prev_w) = slot_w.take() {
+                                    v.push(prev_w);
+                                }
+                            }
+                            v
+                        });
+                        vec.push(waker);
+                    }
+                }
+            }
+        };
         if let Some(vec) = ready_overflow {
             for idx in vec {
-                if let Some(slot) = slots.get_mut(idx) {
-                    *slot = Slot::Ready;
-                }
+                mark_ready(idx);
             }
         } else {
             for &idx in &ready_slots[..ready_count] {
-                if let Some(slot) = slots.get_mut(idx) {
-                    *slot = Slot::Ready;
-                }
+                mark_ready(idx);
             }
         }
     });
+
+    if let Some(vec) = wakers_overflow {
+        for waker in vec {
+            waker.wake();
+        }
+    } else {
+        for slot_w in &mut wakers_inline[..wakers_count] {
+            if let Some(waker) = slot_w.take() {
+                waker.wake();
+            }
+        }
+    }
     Ok(())
 }
 
@@ -346,7 +401,7 @@ pub struct WaitPollable {
 impl Future for WaitPollable {
     type Output = Result<(), ExecutorError>;
 
-    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         match &mut this.state {
             WaitOneState::Unregistered(slot) => {
@@ -364,12 +419,12 @@ impl Future for WaitPollable {
                     this.state = WaitOneState::Done;
                     return Poll::Ready(Ok(()));
                 }
-                let id = register_pollable(pollable);
+                let id = register_pollable(pollable, cx.waker());
                 this.state = WaitOneState::Registered(id);
                 Poll::Pending
             }
             WaitOneState::Registered(id) => {
-                if slot_is_ready(*id) {
+                if slot_is_ready(*id, cx.waker()) {
                     vacate_slot(*id);
                     this.state = WaitOneState::Done;
                     Poll::Ready(Ok(()))
@@ -428,7 +483,7 @@ pub struct WaitEitherPollable {
 impl Future for WaitEitherPollable {
     type Output = Result<PollRace, ExecutorError>;
 
-    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         match &mut this.state {
             WaitEitherState::Unregistered(pair) => {
@@ -462,35 +517,39 @@ impl Future for WaitEitherPollable {
                         Poll::Ready(Ok(PollRace::Second))
                     }
                     (false, false) => {
-                        let id1 = register_pollable(first);
-                        let id2 = register_pollable(second);
+                        let id1 = register_pollable(first, cx.waker());
+                        let id2 = register_pollable(second, cx.waker());
                         this.state = WaitEitherState::Registered(id1, id2);
                         Poll::Pending
                     }
                 }
             }
-            WaitEitherState::Registered(id1, id2) => match (slot_is_ready(*id1), slot_is_ready(*id2))
-            {
-                (false, false) => Poll::Pending,
-                (true, true) => {
-                    vacate_slot(*id1);
-                    vacate_slot(*id2);
-                    this.state = WaitEitherState::Done;
-                    Poll::Ready(Ok(PollRace::Both))
+            WaitEitherState::Registered(id1, id2) => {
+                match (
+                    slot_is_ready(*id1, cx.waker()),
+                    slot_is_ready(*id2, cx.waker()),
+                ) {
+                    (false, false) => Poll::Pending,
+                    (true, true) => {
+                        vacate_slot(*id1);
+                        vacate_slot(*id2);
+                        this.state = WaitEitherState::Done;
+                        Poll::Ready(Ok(PollRace::Both))
+                    }
+                    (true, false) => {
+                        vacate_slot(*id1);
+                        vacate_slot(*id2);
+                        this.state = WaitEitherState::Done;
+                        Poll::Ready(Ok(PollRace::First))
+                    }
+                    (false, true) => {
+                        vacate_slot(*id1);
+                        vacate_slot(*id2);
+                        this.state = WaitEitherState::Done;
+                        Poll::Ready(Ok(PollRace::Second))
+                    }
                 }
-                (true, false) => {
-                    vacate_slot(*id1);
-                    vacate_slot(*id2);
-                    this.state = WaitEitherState::Done;
-                    Poll::Ready(Ok(PollRace::First))
-                }
-                (false, true) => {
-                    vacate_slot(*id1);
-                    vacate_slot(*id2);
-                    this.state = WaitEitherState::Done;
-                    Poll::Ready(Ok(PollRace::Second))
-                }
-            },
+            }
             WaitEitherState::Done => Poll::Ready(Ok(PollRace::Both)),
         }
     }

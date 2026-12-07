@@ -671,3 +671,110 @@ fn mock_exchange_positive_probes_detect_every_wasi_violation_class() {
         "expected pending-flush violation, got {v:?}"
     );
 }
+
+#[test]
+fn reactor_wakes_nested_custom_waker_on_pollable_ready() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct CountWake(AtomicUsize);
+    impl Wake for CountWake {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::AcqRel);
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    let wakes = Arc::new(CountWake(AtomicUsize::new(0)));
+    let custom_waker = Waker::from(Arc::clone(&wakes));
+    let mut inner = Box::pin(wait_pollable(Pollable::after_polls(2)));
+
+    let res = block_on(core::future::poll_fn(|_outer_cx| {
+        let mut inner_cx = Context::from_waker(&custom_waker);
+        match inner.as_mut().poll(&mut inner_cx) {
+            Poll::Ready(out) => Poll::Ready(out),
+            Poll::Pending => Poll::Pending,
+        }
+    }))
+    .expect("reactor should complete");
+    res.expect("wait_pollable should succeed");
+    assert_eq!(
+        wakes.0.load(Ordering::Acquire),
+        1,
+        "reactor must wake the custom nested task waker once when its pollable becomes ready"
+    );
+}
+
+#[test]
+fn streaming_response_helpers_chunk_flush_and_deadline_respect_wasi_invariants() {
+    use http::StatusCode;
+    use nativeview_http_wasip2::testing::MockClock;
+    use nativeview_http_wasip2::{
+        open_streaming_response, write_stream_chunk_and_flush, write_stream_chunk_until_deadline,
+        WasiClock,
+    };
+
+    // 1. Multi-chunk write under tight 4-byte budget + flush backpressure.
+    let (ex, handle) = MockWasiExchange::new(WasiMethod::Standard(Method::GET), Some("/ssr"));
+    let mut ex = ex.with_write_budget(4, 1, 1);
+    let out = ex.take_response_outparam().unwrap();
+    let res = block_on(async {
+        let (out_body, out_stream) = open_streaming_response(
+            ResponseOutparamGuard::new(out),
+            &ex,
+            StatusCode::OK,
+            &[("Content-Type", "text/html; charset=utf-8")],
+        )?;
+        write_stream_chunk_and_flush(&out_stream, b"<html><body>").await?;
+        write_stream_chunk_and_flush(&out_stream, b"hello</body></html>").await?;
+        drop(out_stream);
+        out_body
+            .finish()
+            .map_err(nativeview_http_wasip2::ResponseWriteError::Finish)
+    })
+    .expect("reactor ok");
+    res.expect("streaming write ok");
+    let report = handle.report();
+    assert!(report.invariant_violations().is_empty(), "{:?}", report.invariant_violations());
+    assert_eq!(report.status, Some(200));
+    assert_eq!(report.body, b"<html><body>hello</body></html>");
+    assert!(report.flush_calls >= 2);
+
+    // 2. Deadline expires cleanly while waiting on stalled output stream, leaving 0 flush violations.
+    let clock = MockClock::new(100).with_timer_polls(1);
+    let (ex2, handle2) = MockWasiExchange::new(WasiMethod::Standard(Method::GET), Some("/ssr"));
+    let mut ex2 = ex2.with_write_budget(4, usize::MAX, 0);
+    let out2 = ex2.take_response_outparam().unwrap();
+    let timed_out = block_on(async {
+        let (out_body, out_stream) = open_streaming_response(
+            ResponseOutparamGuard::new(out2),
+            &ex2,
+            StatusCode::OK,
+            &[("Content-Type", "text/html; charset=utf-8")],
+        )?;
+        let wrote = write_stream_chunk_until_deadline(
+            &out_stream,
+            b"0123456789",
+            &clock,
+            Some(clock.now_ns() + 50),
+        )
+        .await?;
+        drop(out_stream);
+        out_body
+            .finish()
+            .map_err(nativeview_http_wasip2::ResponseWriteError::Finish)?;
+        Ok::<bool, nativeview_http_wasip2::ResponseWriteError>(wrote)
+    })
+    .expect("reactor ok")
+    .expect("deadline exit ok");
+    assert!(!timed_out, "write should return Ok(false) when deadline expires");
+    let report2 = handle2.report();
+    assert!(
+        report2.invariant_violations().is_empty(),
+        "{:?}",
+        report2.invariant_violations()
+    );
+}

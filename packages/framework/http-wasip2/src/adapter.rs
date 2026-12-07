@@ -15,8 +15,8 @@ use crate::config::WasiHttpConfig;
 use crate::error::{BodyReadError, RequestTranslationError, ResponseWriteError};
 use crate::exchange::{
     ResponseOutparamGuard, WasiClock, WasiFields, WasiHttpExchange, WasiIncomingBody,
-    WasiInputStream, WasiMethod, WasiOutgoingBody, WasiOutgoingResponse, WasiOutputStream,
-    WasiScheme, WasiStreamError,
+    WasiInputStream, WasiMethod, WasiOutgoingBody, WasiOutgoingResponse, WasiScheme,
+    WasiStreamError,
 };
 use crate::executor::{
     block_on_with_self_wake_limit, wait_either_pollable, wait_pollable, PollRace,
@@ -322,59 +322,10 @@ pub async fn emit_response_async<E: WasiHttpExchange>(
         return Err(ResponseWriteError::StreamUnavailable);
     };
 
-    let mut offset = 0usize;
-    while offset < body_bytes.len() {
-        let budget = match out_stream.check_write() {
-            Ok(n) => n,
-            Err(err) => {
-                drop(out_stream);
-                drop(out_body);
-                return Err(ResponseWriteError::Stream(err));
-            }
-        };
-        if budget == 0 {
-            let pollable = out_stream.subscribe();
-            if let Err(err) = wait_pollable(pollable).await {
-                drop(out_stream);
-                drop(out_body);
-                return Err(ResponseWriteError::Executor(err));
-            }
-            continue;
-        }
-        let step = usize::try_from(budget)
-            .unwrap_or(usize::MAX)
-            .min(body_bytes.len() - offset);
-        if let Err(err) = out_stream.write(&body_bytes[offset..offset + step]) {
-            drop(out_stream);
-            drop(out_body);
-            return Err(ResponseWriteError::Stream(err));
-        }
-        offset += step;
-    }
-
-    if let Err(err) = out_stream.flush() {
+    if let Err(err) = crate::stream_write::write_stream_chunk_and_flush(&out_stream, &body_bytes).await {
         drop(out_stream);
         drop(out_body);
-        return Err(ResponseWriteError::Stream(err));
-    }
-
-    loop {
-        match out_stream.check_write() {
-            Ok(0) => {
-                let pollable = out_stream.subscribe();
-                if let Err(err) = wait_pollable(pollable).await {
-                    drop(out_stream);
-                    drop(out_body);
-                    return Err(ResponseWriteError::Executor(err));
-                }
-            }
-            Ok(_) => break,
-            Err(err) => {
-                drop(out_stream);
-                drop(out_body);
-                return Err(ResponseWriteError::Stream(err));
-            }
-        }
+        return Err(err);
     }
 
     // CRITICAL: strictly drop child `OutputStream` BEFORE calling `OutgoingBody::finish`.

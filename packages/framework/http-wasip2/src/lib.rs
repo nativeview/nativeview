@@ -53,6 +53,7 @@ pub mod config;
 pub mod error;
 pub mod exchange;
 pub mod executor;
+pub mod stream_write;
 #[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
 pub mod testing;
 #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
@@ -79,6 +80,9 @@ pub use exchange::{
 pub use executor::{
     block_on, block_on_with_self_wake_limit, wait_either_pollable, wait_pollable, PollRace,
     Pollable, WaitEitherPollable, WaitPollable,
+};
+pub use stream_write::{
+    open_streaming_response, write_stream_chunk_and_flush, write_stream_chunk_until_deadline,
 };
 
 #[doc(hidden)]
