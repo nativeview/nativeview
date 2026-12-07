@@ -373,6 +373,12 @@ pub struct NvRuntimeApi {
     pub remove_tick_hook: unsafe extern "C" fn(handle: NvRuntimeHandle, hook_id: u64) -> i32,
 }
 
+impl NvRuntimeApi {
+    /// Minimum `struct_size` required for a host vtable to expose `add_tick_hook` safely.
+    pub const MIN_ADD_TICK_HOOK_SIZE: usize =
+        core::mem::offset_of!(Self, add_tick_hook) + core::mem::size_of::<usize>();
+}
+
 nativeview_abi_macros::abi_callbacks! {
     pub(super) const RUNTIME_ENTRY_CALLBACKS;
 

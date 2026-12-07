@@ -125,7 +125,7 @@ pub fn state_storage_key(app_slug: &str, schema_version: u32) -> String {
 }
 
 /// Returns the `localStorage` key tracking the active schema version for `app_slug`.
-pub fn schema_storage_key(app_slug: &str) -> String {
+pub fn schema_version_key(app_slug: &str) -> String {
     format!("{SCHEMA_KEY_PREFIX}{app_slug}")
 }
 
@@ -425,7 +425,7 @@ impl<S: SnapshotStorage> WebSnapshotStore<S> {
 
     /// Returns the storage key recording the active schema version for `app_slug`.
     pub fn schema_key(&self) -> String {
-        schema_storage_key(&self.app_slug)
+        schema_version_key(&self.app_slug)
     }
 
     /// Persists a Frame-0 [`WebSnapshotPayload`] with size and quota guards, pruning stale schema

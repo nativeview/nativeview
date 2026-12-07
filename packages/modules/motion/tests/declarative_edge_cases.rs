@@ -17,7 +17,7 @@ use common::{
     submit_delta, table_detached_owners,
 };
 use nativeview_abi::ColorRgba;
-use nativeview_engine::{AppBuildId, Frame0File, Frame0Meta};
+use nativeview_engine::{AppBuildId, Frame0File, Frame0Meta, Viewport};
 use nativeview_motion::{
     DeclarativeMotionTickHook, EasingCurve, Motion, MotionPose, SpringSpec, TransitionProperty,
     TransitionSpec, Transitions,
@@ -58,7 +58,7 @@ fn layout_move_during_animation_promotes_node_from_moved_to_dirty_disjointly() {
         tx.set_children(NodeId::ROOT, &[spacer, animated]);
         tx.edit::<Layout>(spacer)
             .width(Length::points(100.0))
-            .height(Length::points(20.0));
+            .height(Length::percent(10.0));
         tx.edit::<Layout>(animated)
             .width(Length::points(100.0))
             .height(Length::points(40.0));
@@ -81,13 +81,40 @@ fn layout_move_during_animation_promotes_node_from_moved_to_dirty_disjointly() {
     let out = rt.tick_ex(0.05, 50).expect("mid tick");
     assert_eq!(out.demand, TickDemand::NextFrame);
 
-    // Move `animated`'s layout rect by growing `spacer` height WITHOUT touching `animated`.
+    // 1. Move `animated`'s layout rect WITHOUT advancing the animation: because the published
+    //    override value (`opacity == 0.8`) is unchanged, shadow-row hash diffing keeps `animated`
+    //    in `moved_indices` (zero spurious dirty churn) while preserving its interpolated opacity.
     {
         let mut tx = src.tx();
-        tx.edit::<Layout>(spacer).height(Length::points(80.0));
+        tx.edit::<Layout>(spacer).height(Length::percent(25.0));
         tx.commit_into(&mut changes);
         submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
     }
+    {
+        let g = rt.acquire_scene().expect("acquire unchanged-override move");
+        let v = g.view();
+        let dirty = scene_dirty_indices(v);
+        let moved = scene_moved_indices(v);
+        let anim_idx = animated.index() as u32;
+        assert!(
+            moved.contains(&anim_idx) && !dirty.contains(&anim_idx),
+            "unchanged override on layout move must stay in moved_indices without dirty churn; dirty={dirty:?} moved={moved:?}"
+        );
+        let op = read_prop(v, animated, Visual::OPACITY).expect("opacity");
+        assert!((op - 0.8).abs() < 1e-3, "expected preserved 0.8 opacity, got {op}");
+    }
+
+    // 2. Move `animated`'s layout rect AND advance its animation in the SAME publish (`set_viewport`
+    //    dirties layout without publishing; `tick_ex` runs layout + motion together): `SceneDelta`
+    //    must promote `animated` from `moved_indices` into `dirty_indices` strictly disjointly.
+    rt.set_viewport(Viewport {
+        width: 320.0,
+        height: 400.0,
+        scale_factor: 1.0,
+    })
+    .expect("resize viewport");
+    let out2 = rt.tick_ex(0.05, 100).expect("layout + motion tick");
+    assert_eq!(out2.demand, TickDemand::NextFrame);
 
     let g = rt.acquire_scene().expect("acquire");
     let v = g.view();
@@ -96,12 +123,14 @@ fn layout_move_during_animation_promotes_node_from_moved_to_dirty_disjointly() {
     let anim_idx = animated.index() as u32;
     assert!(
         dirty.contains(&anim_idx),
-        "animating node whose layout rect also moved must be in dirty_indices; dirty={dirty:?} moved={moved:?}"
+        "animating node whose layout rect also moved in the same publish must be in dirty_indices; dirty={dirty:?} moved={moved:?}"
     );
     assert!(
         !moved.contains(&anim_idx),
         "promoted node must not remain in moved_indices (strictly disjoint); moved={moved:?}"
     );
+    let op2 = read_prop(v, animated, Visual::OPACITY).expect("opacity2");
+    assert!((op2 - 0.6).abs() < 1e-3, "expected advanced 0.6 opacity, got {op2}");
     drop(g);
 }
 

@@ -3,7 +3,6 @@
 //! `windows-shell`, `android-shell`, `swiftui`, `flutter`).
 
 use core::ffi::c_void;
-use core::mem::{offset_of, size_of};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use nativeview_abi::{
@@ -14,10 +13,6 @@ use nativeview_engine::{FrameTickHook, TickDemand, TickPriority};
 
 use crate::declarative::DeclarativeMotionTickHook;
 use crate::spring::MotionPreference;
-
-/// Minimum `NvRuntimeApi::struct_size` required to read `add_tick_hook` safely.
-const MIN_ADD_TICK_HOOK_API_SIZE: usize =
-    offset_of!(NvRuntimeApi, add_tick_hook) + size_of::<usize>();
 
 #[inline]
 fn encode_demand(demand: TickDemand, out_next_ms: *mut u32) -> u32 {
@@ -236,10 +231,10 @@ pub unsafe extern "C" fn nv_motion_install_declarative_hook(
         let abi_version = unsafe { header.read() };
         // SAFETY: Second `u32` of the 8-byte `(abi_version, struct_size)` header.
         let struct_size = unsafe { header.add(1).read() } as usize;
-        if abi_version < NV_RUNTIME_ABI_VERSION || struct_size < MIN_ADD_TICK_HOOK_API_SIZE {
+        if abi_version < NV_RUNTIME_ABI_VERSION || struct_size < NvRuntimeApi::MIN_ADD_TICK_HOOK_SIZE {
             return NvRuntimeStatus::Unsupported.as_i32();
         }
-        // SAFETY: `struct_size >= MIN_ADD_TICK_HOOK_API_SIZE` proves `add_tick_hook` lies in bounds.
+        // SAFETY: `struct_size >= NvRuntimeApi::MIN_ADD_TICK_HOOK_SIZE` proves `add_tick_hook` lies in bounds.
         let add_hook = unsafe { (*api).add_tick_hook };
         let vtable = nv_motion_declarative_hook_vtable();
         let ctx = nv_motion_declarative_hook_create(0);

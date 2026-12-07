@@ -132,15 +132,7 @@ pub(crate) fn plural_category(
             ascii[i] = u as u8;
         }
         let kw = std::str::from_utf8(&ascii[..len as usize]).ok()?;
-        match kw {
-            "zero" => Some(PluralCategory::Zero),
-            "one" => Some(PluralCategory::One),
-            "two" => Some(PluralCategory::Two),
-            "few" => Some(PluralCategory::Few),
-            "many" => Some(PluralCategory::Many),
-            "other" => Some(PluralCategory::Other),
-            _ => None,
-        }
+        PluralCategory::parse(kw)
     })
 }
 

@@ -9,7 +9,7 @@ use nativeview_backend_web::snapshot::{
     MemorySnapshotStorage, SNAPSHOT_BOOTSTRAP_MAX_BYTES, SNAPSHOT_ENVELOPE_MAGIC,
     STATE_ENVELOPE_MAGIC, SnapshotApp, SnapshotError, SnapshotStorage, WebSnapshotPayload,
     WebSnapshotStore, decode_state_envelope, encode_state_envelope, query_has_reset_param,
-    schema_storage_key, snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag,
+    schema_version_key, snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag,
     snapshot_storage_key, state_storage_key,
 };
 use nativeview_backend_web::ssg::{
@@ -330,17 +330,17 @@ fn snapshot_store_save_load_schema_invalidation_reset_and_quota_guards() {
     let mut v1 = WebSnapshotStore::new(mem.clone(), "studio", 1);
     let p1 = WebSnapshotPayload::from_ssr(&sample_ssr(), 1, vec![]);
     v1.save_all(&p1, b"v1-state").unwrap();
-    assert_eq!(v1.storage().get(&schema_storage_key("studio")).as_deref(), Some("1"));
+    assert_eq!(v1.storage().get(&schema_version_key("studio")).as_deref(), Some("1"));
     mem = v1.storage().clone();
     mem.set(&snapshot_storage_key("other", 1), "keep-other").unwrap();
     let mut v2 = WebSnapshotStore::new(mem, "studio", 2);
     v2.save_all(&payload, &state_bytes).unwrap();
-    assert_eq!(v2.storage().get(&schema_storage_key("studio")).as_deref(), Some("2"));
+    assert_eq!(v2.storage().get(&schema_version_key("studio")).as_deref(), Some("2"));
     assert!(v2.storage().get(&snapshot_storage_key("studio", 1)).is_none());
     assert!(v2.storage().get(&state_storage_key("studio", 1)).is_none());
     assert_eq!(v2.storage().get(&snapshot_storage_key("other", 1)).as_deref(), Some("keep-other"));
     v2.clear();
-    assert!(v2.storage().get(&schema_storage_key("studio")).is_none());
+    assert!(v2.storage().get(&schema_version_key("studio")).is_none());
 }
 
 #[test]
