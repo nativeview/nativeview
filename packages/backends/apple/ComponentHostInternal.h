@@ -93,6 +93,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface NvAppleComponentHost (SessionInternal)
 - (void)_syncIntrinsicSizeCallback;
+- (void)_cancelTickPacing;
+- (void)_syncTickPacing:(NvTickOutcome)outcome;
 @end
 
 /// OS memory pressure notifies registered component plugins (`+MemoryPressure`).

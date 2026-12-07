@@ -5,6 +5,7 @@
 
 #include <nv/generated/nv_abi.generated.h>
 #include <nv/generated/nv_jni_frame.generated.hpp>
+#include <nv/host/jni.hpp>
 #include <nv/host/jni_frame_packer.hpp>
 #include <nv/host/owned_events.hpp>
 #include <nv/host/runtime_session.hpp>
@@ -136,6 +137,24 @@ jstring java_string(JNIEnv* env, const uint8_t* utf8, size_t len);
 /// `true` (and the exception cleared) when a JNI call left an exception pending.
 inline bool clear_exception(JNIEnv* env) noexcept {
   return nv::host::jni::clear_exception(env);
+}
+
+/// Calls `callback(env)` on the current thread inside a bounded local reference frame (defense in
+/// depth for daemon threads that never return to Java). Any Java exception is logged and cleared.
+template <class Fn>
+inline void with_env(JavaVM* jvm, Fn&& callback) {
+  JNIEnv* env = nv::host::jni::thread_env(jvm);
+  if (env == nullptr) return;
+  if (env->PushLocalFrame(16) != JNI_OK) {
+    clear_exception(env);
+    return;
+  }
+  callback(env);
+  if (env->ExceptionCheck()) {
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+  }
+  env->PopLocalFrame(nullptr);
 }
 
 }  // namespace nv::android

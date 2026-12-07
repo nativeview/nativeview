@@ -1,7 +1,5 @@
 #include <nv/gtk/internal.hpp>
 
-#include <nv/host/drag_events.hpp>
-
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -486,121 +484,6 @@ void NvGtkHost::sync_views() {
     if (!alive->load(std::memory_order_acquire)) return;
   }
   settle_overlay_focus();
-}
-
-// --- Input -------------------------------------------------------------------------------------
-
-bool NvGtkHost::dispatch(const NvEvent& ev) {
-  if (syncing_) return false;
-  const auto alive = alive_;  // the event sink may destroy this host during the dispatch
-  const bool changed = session_->dispatch(ev);
-  if (!alive->load(std::memory_order_acquire)) return changed;
-  sync_views();
-  return changed;
-}
-
-bool NvGtkHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
-                                           std::string_view text, uint32_t flags) {
-  if (syncing_) return false;
-  const auto alive = alive_;  // the event sink may destroy this host during the dispatch
-  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags);
-  if (!alive->load(std::memory_order_acquire)) return changed;
-  sync_views();
-  return changed;
-}
-
-void NvGtkHost::defer_post_sync(std::function<void()> fn) {
-  if (!fn) return;
-  if (syncing_) {
-    post_sync_actions_.push_back(std::move(fn));
-  } else {
-    fn();
-  }
-}
-
-bool NvGtkHost::simulate_press(uint32_t node_id, float x, float y) {
-  return dispatch(session_->events().press(node_id, x, y));
-}
-
-bool NvGtkHost::dispatch_custom(uint32_t node_id, std::string_view name, std::span<const uint8_t> data, uint32_t flags) {
-  if (syncing_ || node_id == 0u || name.empty()) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_custom(node_id, name, data, flags);
-  if (!alive->load(std::memory_order_acquire)) return changed;
-  sync_views();
-  return changed;
-}
-
-bool NvGtkHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
-                              uint32_t flags, uint32_t key_code) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_key(node_id, kind, key, code, flags, key_code);
-  if (!alive->load(std::memory_order_acquire)) return changed;
-  sync_views();
-  return changed;
-}
-
-bool NvGtkHost::dispatch_focus(uint32_t node_id, bool focused) {
-  return dispatch(session_->events().focus(node_id, focused));
-}
-
-bool NvGtkHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width,
-                                 float content_height) {
-  // Adjustments GTK clamps while sync resizes content are not user scrolls: the runtime clamps
-  // its own offsets, and mutating it mid-sync would race the scene being applied.
-  if (syncing_) return false;
-  // Keep the runtime's scroll offset (hit testing, programmatic scroll clamping) in step with GTK.
-  (void)session_->runtime().scroll_to(node_id, offset_x, offset_y);
-  return dispatch(session_->events().scroll(node_id, offset_x, offset_y, content_width, content_height));
-}
-
-bool NvGtkHost::dispatch_external_drag(uint32_t node_id, NvDragDropEvent kind, float x, float y, uint32_t session_id,
-                                        uint8_t drop_effect, std::span<const std::string> file_paths,
-                                        std::string_view text) {
-  if (syncing_ || node_id == 0u) return false;
-  const uint64_t ts = host::EventFactory::now_us();
-  const auto alive = alive_;
-  bool ok = false;
-  if (host::drag_event_forbids_payload_bytes(kind) || (file_paths.empty() && text.empty())) {
-    const uint32_t count =
-        !file_paths.empty()
-            ? static_cast<uint32_t>(std::min<size_t>(file_paths.size(), size_t{NV_DRAG_MAX_FILES}))
-            : (!text.empty() ? 1u : 0u);
-    const NvEvent ev =
-        host::make_external_drag_event(config_.surface_id, node_id, ts, kind, x, y, session_id, drop_effect, count);
-    ok = session_->dispatch_ok(ev);
-  } else {
-    host::OwnedEvents evs;
-    if (!host::push_external_drag_event(evs, config_.surface_id, node_id, ts, kind, x, y, session_id, drop_effect,
-                                        file_paths, text)) {
-      return false;
-    }
-    ok = session_->dispatch_ok(evs.batch());
-  }
-  if (!alive->load(std::memory_order_acquire)) return ok;
-  sync_views();
-  return ok;
-}
-
-bool NvGtkHost::simulate_external_file_drop(uint32_t node_id, std::span<const std::string> file_paths, float x,
-                                             float y) {
-  GtkNodeView* const* found = tree_.find(node_id);
-  if (found == nullptr || *found == nullptr) return false;
-  const GtkNodeView& v = **found;
-  if (v.sem.disabled || !host::drag_accepts_external_drop(v.drag_accept, v.drag_events, !file_paths.empty(), false,
-                                                          !file_paths.empty())) {
-    return false;
-  }
-  const uint32_t sid = next_drag_session_id();
-  const uint8_t eff = host::effective_drop_effect(v.drop_effect);
-  const auto alive = alive_;
-  (void)dispatch_external_drag(node_id, NV_DRAG_DROP_EVENT_DRAG_ENTER, x, y, sid, eff, file_paths);
-  if (!alive->load(std::memory_order_acquire)) return true;
-  (void)dispatch_external_drag(node_id, NV_DRAG_DROP_EVENT_DRAG_OVER, x, y, sid, eff, {});
-  if (!alive->load(std::memory_order_acquire)) return true;
-  (void)dispatch_external_drag(node_id, NV_DRAG_DROP_EVENT_DROP, x, y, sid, eff, file_paths);
-  return true;
 }
 
 // --- Surface -----------------------------------------------------------------------------------

@@ -1,8 +1,12 @@
 #include <nv/qt/semantics.hpp>
 
+#include <nv/qt/host.hpp>
 #include <nv/qt/text.hpp>
 
+#include <nv/generated/nv_scene_facts.generated.hpp>
+
 #include <QAccessibleWidget>
+#include <QKeyEvent>
 #include <QWidget>
 
 #include <mutex>
@@ -339,6 +343,149 @@ void notify_semantics_change(QAccessibleInterface* target, const NodeSemantics& 
 void install_accessible_factory() {
   static std::once_flag once;
   std::call_once(once, [] { QAccessible::installFactory(&accessible_factory); });
+}
+
+MappedQtKey map_qt_key(const QKeyEvent& event, bool composing) {
+  MappedQtKey out;
+  out.key_code = static_cast<uint32_t>(event.key());
+  const Qt::KeyboardModifiers mods = event.modifiers();
+  if ((mods & Qt::MetaModifier) != 0) out.flags |= NV_EVENT_FLAG_MOD_META;
+  if ((mods & Qt::ControlModifier) != 0) out.flags |= NV_EVENT_FLAG_MOD_CTRL;
+  if ((mods & Qt::ShiftModifier) != 0) out.flags |= NV_EVENT_FLAG_MOD_SHIFT;
+  if ((mods & Qt::AltModifier) != 0) out.flags |= NV_EVENT_FLAG_MOD_ALT;
+  if (event.isAutoRepeat()) out.flags |= NV_EVENT_FLAG_MOD_REPEAT;
+  if (composing) out.flags |= NV_EVENT_FLAG_COMPOSING;
+
+  switch (event.key()) {
+    case Qt::Key_Tab:
+      out.key = "Tab";
+      out.code = "Tab";
+      return out;
+    case Qt::Key_Backtab:
+      out.key = "Tab";
+      out.code = "Tab";
+      out.flags |= NV_EVENT_FLAG_MOD_SHIFT;
+      return out;
+    case Qt::Key_Return:
+      out.key = "Enter";
+      out.code = "Enter";
+      return out;
+    case Qt::Key_Enter:
+      out.key = "Enter";
+      out.code = "NumpadEnter";
+      return out;
+    case Qt::Key_Escape:
+      out.key = nv::host::CLOSE_KEY_ESCAPE;
+      out.code = "Escape";
+      return out;
+    case Qt::Key_Backspace:
+      out.key = "Backspace";
+      out.code = "Backspace";
+      return out;
+    case Qt::Key_Delete:
+      out.key = "Delete";
+      out.code = "Delete";
+      return out;
+    case Qt::Key_Space:
+      out.key = " ";
+      out.code = "Space";
+      return out;
+    case Qt::Key_Left:
+      out.key = "ArrowLeft";
+      out.code = "ArrowLeft";
+      return out;
+    case Qt::Key_Right:
+      out.key = "ArrowRight";
+      out.code = "ArrowRight";
+      return out;
+    case Qt::Key_Up:
+      out.key = "ArrowUp";
+      out.code = "ArrowUp";
+      return out;
+    case Qt::Key_Down:
+      out.key = "ArrowDown";
+      out.code = "ArrowDown";
+      return out;
+    case Qt::Key_Home:
+      out.key = "Home";
+      out.code = "Home";
+      return out;
+    case Qt::Key_End:
+      out.key = "End";
+      out.code = "End";
+      return out;
+    case Qt::Key_PageUp:
+      out.key = "PageUp";
+      out.code = "PageUp";
+      return out;
+    case Qt::Key_PageDown:
+      out.key = "PageDown";
+      out.code = "PageDown";
+      return out;
+    case Qt::Key_Insert:
+      out.key = "Insert";
+      out.code = "Insert";
+      return out;
+    case Qt::Key_Shift:
+      out.key = "Shift";
+      out.code = "ShiftLeft";
+      return out;
+    case Qt::Key_Control:
+      out.key = "Control";
+      out.code = "ControlLeft";
+      return out;
+    case Qt::Key_Alt:
+      out.key = "Alt";
+      out.code = "AltLeft";
+      return out;
+    case Qt::Key_Meta:
+      out.key = "Meta";
+      out.code = "MetaLeft";
+      return out;
+    default: break;
+  }
+  if (event.key() >= Qt::Key_F1 && event.key() <= Qt::Key_F12) {
+    const std::string fn = "F" + std::to_string((event.key() - Qt::Key_F1) + 1);
+    out.key = fn;
+    out.code = fn;
+    return out;
+  }
+  if (event.key() >= Qt::Key_A && event.key() <= Qt::Key_Z) {
+    const char upper = static_cast<char>('A' + (event.key() - Qt::Key_A));
+    out.code = std::string("Key") + upper;
+  } else if (event.key() >= Qt::Key_0 && event.key() <= Qt::Key_9) {
+    const char digit = static_cast<char>('0' + (event.key() - Qt::Key_0));
+    out.code = std::string("Digit") + digit;
+  }
+  const QString text = event.text();
+  if (!text.isEmpty() && text[0].isPrint()) {
+    out.key = text.toStdString();
+  } else if (event.key() >= Qt::Key_A && event.key() <= Qt::Key_Z) {
+    const bool shift = (mods & Qt::ShiftModifier) != 0;
+    out.key.assign(1u, static_cast<char>((shift ? 'A' : 'a') + (event.key() - Qt::Key_A)));
+  } else if (event.key() >= Qt::Key_0 && event.key() <= Qt::Key_9) {
+    out.key.assign(1u, static_cast<char>('0' + (event.key() - Qt::Key_0)));
+  }
+  return out;
+}
+
+Qt::CursorShape qt_cursor_shape(uint8_t cursor) noexcept {
+  switch (cursor) {
+    case NV_CURSOR_KIND_POINTER: return Qt::PointingHandCursor;
+    case NV_CURSOR_KIND_TEXT: return Qt::IBeamCursor;
+    case NV_CURSOR_KIND_GRAB: return Qt::OpenHandCursor;
+    case NV_CURSOR_KIND_GRABBING: return Qt::ClosedHandCursor;
+    case NV_CURSOR_KIND_NOT_ALLOWED: return Qt::ForbiddenCursor;
+    case NV_CURSOR_KIND_COL_RESIZE: return Qt::SplitHCursor;
+    case NV_CURSOR_KIND_ROW_RESIZE: return Qt::SplitVCursor;
+    case NV_CURSOR_KIND_MOVE: return Qt::SizeAllCursor;
+    case NV_CURSOR_KIND_CROSSHAIR: return Qt::CrossCursor;
+    case NV_CURSOR_KIND_PROGRESS: return Qt::BusyCursor;
+    case NV_CURSOR_KIND_WAIT: return Qt::WaitCursor;
+    case NV_CURSOR_KIND_COPY: return Qt::DragCopyCursor;
+    case NV_CURSOR_KIND_ALIAS: return Qt::DragLinkCursor;
+    default: return Qt::ArrowCursor;
+  }
 }
 
 }  // namespace nv::qt
