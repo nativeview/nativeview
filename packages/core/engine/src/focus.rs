@@ -49,25 +49,42 @@ fn resolve_overlay_return_focus(store: &NodeStore, modal: NodeId) -> Option<Node
     } = store.table_storage(DebugId::slot())?;
     let mut test_id_fallback = None;
     for &nid in owners.iter().take(row_count) {
-        if nid.is_null()
-            || nid == modal
-            || !store.is_connected(nid)
-            || is_within_subtree(store, nid, modal)
-        {
+        if nid.is_null() || nid == modal {
             continue;
         }
-        if let Some(d) = store.try_row::<DebugId>(nid) {
-            if d.id() == target_id {
-                return Some(nid);
-            }
-            if test_id_fallback.is_none() && d.test_id() == target_id {
-                test_id_fallback = Some(nid);
-            }
+        let Some(d) = store.try_row::<DebugId>(nid) else {
+            continue;
+        };
+        let exact_id = d.id() == target_id;
+        let fallback_tid = !exact_id && test_id_fallback.is_none() && d.test_id() == target_id;
+        if !exact_id && !fallback_tid {
+            continue;
         }
+        if !store.is_connected(nid) || is_within_subtree(store, nid, modal) {
+            continue;
+        }
+        if exact_id {
+            return Some(nid);
+        }
+        test_id_fallback = Some(nid);
     }
     test_id_fallback
 }
 
+/// Resolves the authoritative explicit return-focus target for a closed modal stack entry:
+/// if the modal stayed mounted (`keep_mounted`), its live `Overlay::return_focus_id` wins (so
+/// clearing it on the close commit takes effect immediately); if unmounted, the target captured
+/// while it was open is used.
+#[inline]
+fn entry_explicit_return_focus(store: &NodeStore, entry: ModalStackEntry) -> Option<NodeId> {
+    if store.is_live(entry.modal) && store.has::<Overlay>(entry.modal) {
+        resolve_overlay_return_focus(store, entry.modal)
+    } else if !entry.explicit_return_focus.is_null() {
+        Some(entry.explicit_return_focus)
+    } else {
+        None
+    }
+}
 /// Snapshot of the currently focused node's structural context used to recover focus deterministically
 /// when the focused node (or any ancestor wrapper) unmounts, hides, disables, or exits a modal.
 #[derive(Debug, Clone, Default)]
@@ -160,11 +177,11 @@ impl FocusAnchor {
             }
             self.modal_stack[idx] = ModalStackEntry::default();
             if explicit.is_none()
-                && !entry.explicit_return_focus.is_null()
-                && is_focusable_node(store, oracle, entry.explicit_return_focus)
-                && is_within_subtree(store, entry.explicit_return_focus, scope_root)
+                && let Some(cand) = entry_explicit_return_focus(store, entry)
+                && is_focusable_node(store, oracle, cand)
+                && is_within_subtree(store, cand, scope_root)
             {
-                explicit = Some(entry.explicit_return_focus);
+                explicit = Some(cand);
             }
             if returned.is_none()
                 && !entry.return_focus.is_null()
@@ -195,7 +212,8 @@ impl FocusAnchor {
             }
             self.modal_stack[idx] = ModalStackEntry::default();
             if carried.is_none() {
-                for cand in [entry.explicit_return_focus, entry.return_focus] {
+                let explicit = entry_explicit_return_focus(store, entry).unwrap_or(NodeId::NULL);
+                for cand in [explicit, entry.return_focus] {
                     if !cand.is_null()
                         && is_focusable_node(store, oracle, cand)
                         && !is_within_subtree(store, cand, exclude_subtree)
@@ -380,17 +398,14 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
         let scope_root = new_modal.unwrap_or(NodeId::ROOT);
         let (popped_explicit, popped_return) =
             anchor.unwind_modals_above(new_modal, store, oracle, scope_root);
-        // If `closed_modal` stayed mounted (`keep_mounted`), prefer its current `Overlay::return_focus_id`
-        // (so clearing `previous_focus` on the close commit takes effect immediately); if unmounted,
-        // use the `explicit_return_focus` captured on the modal stack while it was open.
-        let overlay_explicit = if store.is_live(closed_modal) && store.has::<Overlay>(closed_modal)
-        {
-            resolve_overlay_return_focus(store, closed_modal).filter(|&id| {
-                is_focusable_node(store, oracle, id) && is_within_subtree(store, id, scope_root)
-            })
-        } else {
-            popped_explicit
-        };
+        let overlay_explicit = popped_explicit.or_else(|| {
+            (store.is_live(closed_modal) && store.has::<Overlay>(closed_modal))
+                .then(|| resolve_overlay_return_focus(store, closed_modal))
+                .flatten()
+                .filter(|&id| {
+                    is_focusable_node(store, oracle, id) && is_within_subtree(store, id, scope_root)
+                })
+        });
         let needs_return = prev_focus.is_none_or(|p| {
             !is_focusable_node(store, oracle, p)
                 || !is_within_subtree(store, p, scope_root)

@@ -18,7 +18,8 @@ use crate::id::ResourceId;
 pub(crate) mod ingress;
 mod wire;
 
-use ingress::ValidatedWords;
+pub use ingress::{words_as_le_bytes, FlatResource};
+use ingress::{PrevalidatedWords, ValidatedWords};
 use crate::span_pool::{Span, SpanPool, MAX_SPAN_LEN};
 
 const _: () = assert!(
@@ -40,66 +41,6 @@ const RES_RELEASED_THIS_FRAME: u16 = 1 << 4;
 const RES_OCCUPIED: u16 = 1 << 5;
 const RES_EPHEMERAL: u16 = 1 << 6;
 const RES_CHILDREN_HELD: u16 = 1 << 7;
-
-/// Zero-copy little-endian byte view of a `u32` word slice (used for `xxh64` hashing, wire copy,
-/// and length-prefixed byte/UTF-8 payloads).
-#[inline(always)]
-pub fn words_as_le_bytes(words: &[u32]) -> &[u8] {
-    // SAFETY: Compile-time assert guarantees little-endian; `u32` has no uninitialized padding
-    // bytes, `u8` has alignment 1, and `core::mem::size_of_val(words) <= isize::MAX`.
-    unsafe {
-        core::slice::from_raw_parts(words.as_ptr().cast::<u8>(), core::mem::size_of_val(words))
-    }
-}
-
-/// A 4-byte-aligned flat-word blob stored directly inside [`ResourceStore`]'s contiguous
-/// `SpanPool<u32>` slab.
-///
-/// # Soundness Contract
-///
-/// [`Self::view`] receives [`ValidatedWords<'a, Self>`], which can only be constructed after
-/// [`Self::validate`] returned `true`. Implementations may elide redundant per-read UTF-8 scans
-/// only on spans explicitly verified inside [`Self::validate`]. [`ResourceStore::get`] validates
-/// wire-origin entries once (caching the validated [`TypeId`] in an atomic [`OnceLock`]) and
-/// verifies every child [`ResourceId`] reported by [`Self::child_resources`] is tracked in the
-/// entry's refcounted child span before returning `Some(Self::view(words))`.
-pub trait FlatResource: 'static {
-    /// Stable kind identity (`Key64::of("nv.res.box_shadows")`).
-    const KIND: Key64;
-
-    /// Zero-copy borrowed view directly over the flat `u32` slab words.
-    type View<'a>;
-
-    /// Serializes `self` into flat `u32` words in `out` (returning `false` if an encode-side limit
-    /// is exceeded).
-    fn write_words(&self, out: &mut Vec<u32>) -> bool;
-
-    /// Validates tags, lengths, bounds, UTF-8, and nested payloads of `words`.
-    fn validate(words: &[u32]) -> bool;
-
-    /// Constructs a zero-copy typed view over ingress-validated `words`.
-    fn view<'a>(words: ValidatedWords<'a, Self>) -> Self::View<'a>;
-
-    /// Visits every non-none nested [`ResourceId`] embedded in `words` so [`ResourceStore`] can
-    /// retain/release transitive dependencies and topologically order `NV02` `DefineResources`.
-    #[inline]
-    fn child_resources(_words: &[u32], _visit: &mut dyn FnMut(ResourceId)) {}
-
-    /// Optional zero-encode, zero-validate, zero-rehash fast path for resources already backed by
-    /// canonical validated words and a precomputed [`ResourceStore`] dedup hash
-    /// (`nativeview_hash::xxh64(words_as_le_bytes(words), Self::KIND.0)`).
-    ///
-    /// # Soundness Contract
-    ///
-    /// When `Some((words, hash))` is returned:
-    /// - `Self::validate(words)` MUST be `true` and `words.len() <= MAX_RESOURCE_WORDS`.
-    /// - `hash` MUST equal `nativeview_hash::xxh64(words_as_le_bytes(words), Self::KIND.0)`.
-    /// - `Self::child_resources(words, ...)` MUST emit zero child resources.
-    #[inline]
-    fn validated_words_with_hash(&self) -> Option<(&[u32], u64)> {
-        None
-    }
-}
 
 pub(crate) struct Entry {
     kind: Key64,
@@ -229,24 +170,50 @@ impl ResourceStore {
         Some(ResourceId::new(next, 0))
     }
 
-    fn finish_intern_scratch<R: FlatResource>(&mut self) -> Option<ResourceId> {
-        if self.scratch.len() > MAX_RESOURCE_WORDS || !R::validate(&self.scratch) {
-            return None;
-        }
-        let hash = xxh64(words_as_le_bytes(&self.scratch), R::KIND.0);
+    /// Looks up a live non-ephemeral dedup match for `(R::KIND, hash, words)` and increments its
+    /// refcount. Returns `Some(Some(rid))` on hit, `Some(None)` on refcount saturation, or `None`
+    /// on miss.
+    #[inline]
+    fn dedup_hit_in<R: FlatResource>(
+        dedup: &FxHashMap<(u64, u64), ResourceId>,
+        entries: &mut [Entry],
+        pool: &SpanPool<u32>,
+        hash: u64,
+        words: &[u32],
+    ) -> Option<Option<ResourceId>> {
         let tid = TypeId::of::<R>();
-        if let Some(&rid) = self.dedup.get(&(R::KIND.0, hash))
-            && let Some(e) = self.entries.get_mut(rid.index())
+        if let Some(&rid) = dedup.get(&(R::KIND.0, hash))
+            && let Some(e) = entries.get_mut(rid.index())
             && (e.flags & (RES_OCCUPIED | RES_EPHEMERAL)) == RES_OCCUPIED
             && e.generation == rid.generation()
             && e.refs > 0
             && e.kind == R::KIND
             && e.validated_type.get() == Some(&tid)
-            && self.words.get(e.span) == self.scratch.as_slice()
+            && pool.get(e.span) == words
         {
-            e.refs = e.refs.checked_add(1)?;
-            return Some(rid);
+            return Some(e.refs.checked_add(1).map(|next| {
+                e.refs = next;
+                rid
+            }));
         }
+        None
+    }
+
+    fn finish_intern_scratch<R: FlatResource>(&mut self) -> Option<ResourceId> {
+        if self.scratch.len() > MAX_RESOURCE_WORDS || !R::validate(&self.scratch) {
+            return None;
+        }
+        let hash = xxh64(words_as_le_bytes(&self.scratch), R::KIND.0);
+        if let Some(hit) = Self::dedup_hit_in::<R>(
+            &self.dedup,
+            &mut self.entries,
+            &self.words,
+            hash,
+            &self.scratch,
+        ) {
+            return hit;
+        }
+        let tid = TypeId::of::<R>();
 
         // Collect, sort, dedup, and validate every child resource edge.
         let Self {
@@ -418,24 +385,25 @@ impl ResourceStore {
 
     fn finish_intern_prevalidated<R: FlatResource>(
         &mut self,
-        words: &[u32],
-        hash: u64,
+        pre: PrevalidatedWords<'_, R>,
     ) -> Option<ResourceId> {
-        debug_assert!(words.len() <= MAX_RESOURCE_WORDS && R::validate(words));
-        debug_assert_eq!(hash, xxh64(words_as_le_bytes(words), R::KIND.0));
-        let tid = TypeId::of::<R>();
-        if let Some(&rid) = self.dedup.get(&(R::KIND.0, hash))
-            && let Some(e) = self.entries.get_mut(rid.index())
-            && (e.flags & (RES_OCCUPIED | RES_EPHEMERAL)) == RES_OCCUPIED
-            && e.generation == rid.generation()
-            && e.refs > 0
-            && e.kind == R::KIND
-            && e.validated_type.get() == Some(&tid)
-            && self.words.get(e.span) == words
-        {
-            e.refs = e.refs.checked_add(1)?;
-            return Some(rid);
+        let words = pre.as_slice();
+        let hash = pre.hash();
+        if words.len() > MAX_RESOURCE_WORDS {
+            return None;
         }
+        debug_assert!(R::validate(words));
+        debug_assert_eq!(hash, xxh64(words_as_le_bytes(words), R::KIND.0));
+        if let Some(hit) = Self::dedup_hit_in::<R>(
+            &self.dedup,
+            &mut self.entries,
+            &self.words,
+            hash,
+            words,
+        ) {
+            return hit;
+        }
+        let tid = TypeId::of::<R>();
 
         let rid = self.slot()?;
         let span = self.words.replace(Span::EMPTY, words);
@@ -460,8 +428,8 @@ impl ResourceStore {
     /// Interns `value`, returning `None` if encoding exceeds limits, fails validation, or references
     /// a dead child resource.
     pub fn try_intern<R: FlatResource>(&mut self, value: &R) -> Option<ResourceId> {
-        if let Some((words, hash)) = value.validated_words_with_hash() {
-            return self.finish_intern_prevalidated::<R>(words, hash);
+        if let Some(pre) = value.validated_words_with_hash() {
+            return self.finish_intern_prevalidated::<R>(pre);
         }
         self.try_intern_with::<R>(|out| value.write_words(out))
     }

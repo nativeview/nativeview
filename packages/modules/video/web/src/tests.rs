@@ -84,6 +84,10 @@ fn commit_node_never_writes_src_attribute() {
     assert!(attrs
         .iter()
         .any(|(k, v)| k == VIDEO_SESSION_ATTR && v == "4"));
+    assert!(
+        !attrs.iter().any(|(k, _)| k == VIDEO_INITIAL_SRC_ATTR),
+        "session-bound video must not emit initial-src attr: {attrs:?}"
+    );
     assert!(attrs.iter().any(|(k, _)| k == "playsinline"));
     assert!(attrs.iter().any(|(k, _)| k == "controls"));
     let mut css = String::new();
@@ -91,6 +95,28 @@ fn commit_node_never_writes_src_attribute() {
     assert_eq!(css, "object-fit:contain;");
     let syncs = web.renderer_mut().drain_connected_sync_requests();
     assert_eq!(syncs, vec![(VideoPlayer::slot(), node)]);
+
+    // Unbound (session_id == 0) emits validated `data-nv-video-initial-src` (still never `src`).
+    let mut unbound_changes = ChangeSet::default();
+    let unbound = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[node, n]);
+        tx.edit::<VideoPlayer>(n)
+            .session_id(0)
+            .initial_src("https://cdn.nv.dev/csr.mp4");
+        tx.commit_into(&mut unbound_changes);
+        n
+    };
+    web.commit(&store, &unbound_changes).expect("commit unbound");
+    let uattrs = web.renderer().plugin_attrs(unbound);
+    assert!(!uattrs.iter().any(|(k, _)| k == "src"), "{uattrs:?}");
+    assert!(
+        uattrs
+            .iter()
+            .any(|(k, v)| k == VIDEO_INITIAL_SRC_ATTR && v == "https://cdn.nv.dev/csr.mp4"),
+        "unbound video must emit validated initial-src attr: {uattrs:?}"
+    );
 }
 
 #[test]

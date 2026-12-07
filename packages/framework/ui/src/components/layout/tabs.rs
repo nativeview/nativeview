@@ -15,8 +15,10 @@ use nativeview_reactive::{
 };
 use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
 use nativeview_style::TypedStyle;
+use nativeview_tables::semantics::{resolve_effective_visibility_hidden, StaticSemanticOracle};
 use nativeview_tables::tables::{
     Accessibility, AriaOrientation, AriaRole, AriaTriState, Display, FlexWrap, Layout, TextAlign,
+    Visibility, Visual,
 };
 use nativeview_view::{
     component, table_fn, use_controlled_signal, use_node_ref, AnyView, AriaProps, ChildrenFn,
@@ -60,37 +62,45 @@ impl TabsContext {
     /// Collects live, visible [`TabTrigger`] entries owned by this `TabsContext` in exact pre-order
     /// [`NodeStore`] tree order under the enclosing `tablist` (or `TabsRoot` fallback).
     fn collect_live_tabs(&self, store: &NodeStore, from: NodeId) -> Vec<FocusableEntry> {
+        let root_bound = self.root_node.get().filter(|&id| store.is_live(id));
         let mut scope_root = None;
-        let mut cur = store.parent(from);
-        for _ in 0..MAX_TREE_DEPTH {
-            let Some(p) = cur else {
-                break;
-            };
-            if store
-                .try_row::<Accessibility>(p)
-                .and_then(|a| a.role())
-                == Some(AriaRole::TabList)
-            {
-                scope_root = Some(p);
-                break;
+        if root_bound != Some(from) {
+            let mut cur = store.parent(from);
+            for _ in 0..MAX_TREE_DEPTH {
+                let Some(p) = cur else {
+                    break;
+                };
+                if store
+                    .try_row::<Accessibility>(p)
+                    .and_then(|a| a.role())
+                    == Some(AriaRole::TabList)
+                {
+                    scope_root = Some(p);
+                    break;
+                }
+                if root_bound == Some(p) {
+                    break;
+                }
+                let next = store.parent(p);
+                if next == Some(p) {
+                    break;
+                }
+                cur = next;
             }
-            let next = store.parent(p);
-            if next == Some(p) {
-                break;
-            }
-            cur = next;
         }
-        let root = scope_root
-            .or_else(|| self.root_node.get().filter(|&id| store.is_live(id)))
-            .unwrap_or(from);
+        let root = scope_root.or(root_bound).unwrap_or(from);
 
         let tabs = self.tabs.borrow();
         let mut items = Vec::with_capacity(tabs.len());
         let mut stack = Vec::with_capacity(16);
         if store.is_live(root) && store.is_connected(root) {
-            stack.push(root);
+            let parent_hidden = store
+                .parent(root)
+                .filter(|&p| p != root)
+                .is_some_and(|p| resolve_effective_visibility_hidden(store, &StaticSemanticOracle, p));
+            stack.push((root, parent_hidden));
         }
-        while let Some(node) = stack.pop() {
+        while let Some((node, parent_hidden)) = stack.pop() {
             if !store.is_live(node)
                 || store
                     .try_row::<Layout>(node)
@@ -98,16 +108,26 @@ impl TabsContext {
             {
                 continue;
             }
+            let node_hidden = match store
+                .try_row::<Visual>(node)
+                .map_or(Visibility::Inherit, |v| v.visibility())
+            {
+                Visibility::Hidden => true,
+                Visibility::Visible => false,
+                Visibility::Inherit => parent_hidden,
+            };
             if let Some(val) = tabs.get(&node) {
-                items.push(FocusableEntry::disabled(
-                    val.clone(),
-                    is_subtree_disabled(store, node),
-                ));
+                if !node_hidden {
+                    items.push(FocusableEntry::disabled(
+                        val.clone(),
+                        is_subtree_disabled(store, node),
+                    ));
+                }
                 continue;
             }
             let children = store.children(node);
             for &child in children.iter().rev() {
-                stack.push(child);
+                stack.push((child, node_hidden));
             }
         }
         items

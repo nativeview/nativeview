@@ -31,33 +31,6 @@ export const WEBVIEW_SESSION_ATTR = 'data-nv-webview-session';
 export const WEBVIEW_INITIAL_URL_ATTR = 'data-nv-webview-initial-url';
 
 /**
- * Exact UTF-8 byte length of a JS string without allocating a `Uint8Array`.
- * @param {string} s
- */
-function utf8ByteLen(s) {
-  let bytes = 0;
-  for (let i = 0; i < s.length; i += 1) {
-    const c = s.charCodeAt(i);
-    if (c <= 0x7f) {
-      bytes += 1;
-    } else if (c <= 0x7ff) {
-      bytes += 2;
-    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
-      const next = s.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        i += 1;
-      } else {
-        bytes += 3;
-      }
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-}
-
-/**
  * Clamps `s` to at most `maxBytes` UTF-8 bytes without splitting a surrogate pair.
  * @param {string} s
  * @param {number} maxBytes
@@ -96,9 +69,10 @@ function hasValidAuthority(rest) {
 /**
  * Mirrors `nativeview_webview::policy::validate_webview_url`.
  * @param {string} url
+ * @param {(s: string) => number} utf8ByteLen
  * @returns {string | null}
  */
-export function validateWebViewUrl(url) {
+export function validateWebViewUrl(url, utf8ByteLen) {
   if (utf8ByteLen(url) > NvWebviewPolicy.webviewMaxUrlBytes) return null;
   let i = 0;
   while (i < url.length && url.charCodeAt(i) === 0x20) i += 1;
@@ -322,7 +296,7 @@ class WebWebViewHost {
     if (sid === 0) {
       const initialUrl = el.getAttribute(WEBVIEW_INITIAL_URL_ATTR);
       if (initialUrl) {
-        const valid = validateWebViewUrl(initialUrl);
+        const valid = validateWebViewUrl(initialUrl, this.rt.utf8ByteLen);
         if (valid !== null) {
           const prev = this.initialWritten.get(el) ?? null;
           const res = applyIframeContent(el, prev, { kind: 'src', value: valid });
@@ -419,7 +393,7 @@ class WebWebViewHost {
   createSession(surface, config) {
     let desiredUrl = '';
     if (config.initialUrl.length > 0) {
-      const valid = validateWebViewUrl(config.initialUrl);
+      const valid = validateWebViewUrl(config.initialUrl, this.rt.utf8ByteLen);
       if (valid === null) throw this.invalidArg;
       desiredUrl = valid;
     }
@@ -456,7 +430,7 @@ class WebWebViewHost {
   /** @param {bigint} surface @param {number} sessionId @param {string} url */
   navigate(surface, sessionId, url) {
     const s = this.owned(surface, sessionId);
-    const valid = validateWebViewUrl(url);
+    const valid = validateWebViewUrl(url, this.rt.utf8ByteLen);
     if (valid === null) throw this.invalidArg;
     s.desiredUrl = valid;
     s.desiredSrcdoc = null;
@@ -475,7 +449,7 @@ class WebWebViewHost {
     const s = this.owned(surface, sessionId);
     let effectiveUrl = 'about:blank';
     if (baseUrl !== null && baseUrl.length > 0) {
-      const valid = validateWebViewUrl(baseUrl);
+      const valid = validateWebViewUrl(baseUrl, this.rt.utf8ByteLen);
       if (valid === null) throw this.invalidArg;
       effectiveUrl = valid;
     }
@@ -569,7 +543,7 @@ class WebWebViewHost {
   /** @param {bigint} surface @param {number} sessionId @param {string} message */
   postMessage(surface, sessionId, message) {
     const s = this.owned(surface, sessionId);
-    if (utf8ByteLen(message) > NvWebviewPolicy.webviewMaxMessageBytes) throw this.invalidArg;
+    if (this.rt.utf8ByteLen(message) > NvWebviewPolicy.webviewMaxMessageBytes) throw this.invalidArg;
     const win = s.mounted?.iframe.contentWindow;
     if (!win) throw this.noSession;
     try {

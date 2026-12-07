@@ -55,9 +55,6 @@ class SvgPaintState {
       }
       const uint32_t pic_id = table.resource(*row, NV_TABLE_SVG_PICTURE).value_or(0u);
       const auto raw_tint = table.color(*row, NV_TABLE_SVG_TINT);
-      const std::optional<uint32_t> effective_tint =
-          raw_tint ? std::optional<uint32_t>(raw_tint->packed)
-                   : std::optional<uint32_t>(host::resolve_inherited_text_color(scene, tables, idx));
       binder.set_one(nid, pic_id);
       auto [it, inserted] = entries_.try_emplace(nid);
       Entry& e = it->second;
@@ -75,7 +72,11 @@ class SvgPaintState {
           bytes_changed = true;
         }
       }
-      const std::optional<uint32_t> next_tint = e.has_current_color ? effective_tint : std::nullopt;
+      std::optional<uint32_t> next_tint;
+      if (e.has_current_color) {
+        next_tint = raw_tint ? std::optional<uint32_t>(raw_tint->packed)
+                             : std::optional<uint32_t>(host::resolve_inherited_text_color(scene, tables, idx));
+      }
       const bool retint = !inserted && e.tint != next_tint;
       e.tint = next_tint;
       if (inserted || bytes_changed || retint) {

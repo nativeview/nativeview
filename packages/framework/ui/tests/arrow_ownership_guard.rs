@@ -12,7 +12,7 @@
 mod common;
 
 use common::UiHarness;
-use nativeview_backend_web::{ArrowAxes, ArrowOwner, ArrowOwnerFacts};
+use nativeview_backend_web::{ArrowAxes, ArrowOwner, ArrowOwnerFacts, WebTableRegistry};
 use nativeview_i18n::CalendarDate;
 use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
@@ -35,23 +35,25 @@ fn spatial_nav_attr(store: &NodeStore, id: NodeId) -> Option<String> {
 }
 
 /// Computes [`ArrowAxes::of_ancestors`] from `target` up to `NodeId::ROOT` using the exact same
-/// ARIA/attribute inputs that the Web keydown listener gathers into [`ArrowOwnerFacts`].
+/// rendered tag and ARIA/attribute inputs that the Web keydown listener gathers into [`ArrowOwnerFacts`].
 fn owned_arrows_of(store: &NodeStore, target: NodeId) -> ArrowAxes {
+    let registry = WebTableRegistry::new();
     let mut owners = Vec::new();
     let mut cur = Some(target);
     for _ in 0..MAX_TREE_DEPTH {
         let Some(id) = cur else {
             break;
         };
+        let tag = registry.resolve_tag(store, id).0.to_ascii_uppercase();
         let a11y = store.try_row::<Accessibility>(id);
         let role = a11y.and_then(|a| a.role()).map(|r| r.as_aria_str());
         let orientation = a11y.and_then(|a| a.orientation()).map(|o| o.as_aria_str());
         let expanded = a11y.and_then(|a| a.expanded()).map(|e| e.as_aria_str());
         let spatial_nav = spatial_nav_attr(store, id);
 
-        if role.is_some() || spatial_nav.is_some() {
+        if role.is_some() || spatial_nav.is_some() || matches!(tag.as_str(), "SELECT" | "INPUT") {
             let facts = ArrowOwnerFacts {
-                tag: "DIV",
+                tag: &tag,
                 input_type: "",
                 role,
                 orientation,

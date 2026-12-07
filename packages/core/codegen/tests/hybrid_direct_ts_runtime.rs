@@ -372,6 +372,7 @@ const rt: _nv.HybridHostRuntime = {
   ..._nv.ModStatus,
   fail: (code, message) => Object.assign(new Error(message), { code }),
   fromDomError: (_err, fallback) => Object.assign(new Error('dom'), { code: fallback }),
+  utf8ByteLen: _nv.utf8ByteLen,
 };
 assert(createDialog(undefined, rt).pickFolder(null, 1) === null, 'host interface callable');
 assert(rt.fail(rt.NotFound, 'x').code === _nv.ModStatus.NotFound, 'runtime fail returns the error');

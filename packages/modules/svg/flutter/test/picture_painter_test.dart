@@ -366,4 +366,42 @@ void main() {
     expect(pixelAt(overriddenPx, 100, 50, 50), (0, 100, 255, 255), reason: 'explicit tint overrides inherited text color');
     scenePainter.dispose();
   });
+
+  test('NvSvgTablePainter caches hasCurrentColor across fresh Uint8List wrappers by (resourceId, version)', () async {
+    final raw = _picture();
+    final resources = _CopyingSceneResources(11, SvgTable.pictureResourceKind, raw);
+    final tablePainter = NvSvgTablePainter();
+    final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[tablePainter]);
+    final tree = _svgScene(resourceId: 11);
+
+    await rasterize(200, 100, (c) => scenePainter.paint(c, tree, Offset.zero, resources: resources));
+    expect(tablePainter.validateCount, 1);
+
+    // Second and third paints receive brand-new `Uint8List.fromList(...)` wrappers (just like
+    // live FFI `asTypedList`) and must hit the `(resourceId, version)` cache without re-validating.
+    await rasterize(200, 100, (c) => scenePainter.paint(c, tree, Offset.zero, resources: resources));
+    await rasterize(200, 100, (c) => scenePainter.paint(c, tree, Offset.zero, resources: resources));
+    expect(resources.calls, 3);
+    expect(tablePainter.validateCount, 1, reason: 'fresh Uint8List wrappers must hit (resourceId, version) cache');
+    scenePainter.dispose();
+  });
+}
+
+final class _CopyingSceneResources implements NvSceneResources {
+  _CopyingSceneResources(this.id, this.kind, this.bytes);
+
+  final int id;
+  final Key64 kind;
+  final Uint8List bytes;
+  int calls = 0;
+
+  @override
+  final ResourceVersions versions = ResourceVersions();
+
+  @override
+  Uint8List? payload(int resourceId, {required Key64 expectedKind}) {
+    calls++;
+    if (resourceId != id || expectedKind != kind) return null;
+    return Uint8List.fromList(bytes);
+  }
 }

@@ -727,3 +727,134 @@ fn overlay_return_focus_id_restores_across_unmount_and_keep_mounted_with_zero_al
         "clearing return_focus_id on close must fall back to saved pre-modal focus"
     );
 }
+
+#[test]
+fn simultaneous_nested_modal_close_preserves_outer_explicit_return_focus() {
+    use nativeview_tables::tables::DebugId;
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (other_btn, outer_target, modal_a, a_btn, modal_b, b_btn) = {
+        let mut tx = store.tx();
+        let other = tx.create();
+        tx.edit::<Interaction>(other).focusable(true).tab_index(Some(0));
+        let target = tx.create();
+        tx.edit::<DebugId>(target).id("outer-return-target");
+        tx.edit::<Interaction>(target).focusable(true).tab_index(Some(0));
+
+        let ma = tx.create();
+        tx.edit::<Overlay>(ma)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::EMPTY)
+            .return_focus_id("outer-return-target");
+        let ab = tx.create();
+        tx.edit::<Interaction>(ab).focusable(true).tab_index(Some(0));
+        tx.set_children(ma, &[ab]);
+
+        let mb = tx.create();
+        tx.edit::<Overlay>(mb)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::EMPTY);
+        let bb = tx.create();
+        tx.edit::<Interaction>(bb).focusable(true).tab_index(Some(0));
+        tx.set_children(mb, &[bb]);
+
+        tx.set_children(NodeId::ROOT, &[other, target, ma, mb]);
+        tx.commit_into(&mut changes);
+        (other, target, ma, ab, mb, bb)
+    };
+
+    let mut anchor = FocusAnchor::default();
+    let mut scratch = Vec::with_capacity(32);
+    snapshot_focus_anchor(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        Some(other_btn),
+        FocusModality::Keyboard,
+        &mut scratch,
+    );
+
+    // Open outer modal_A (with explicit `return_focus_id = "outer-return-target"`).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_a).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let r_open_a = resolve_focus_recovery(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        FocusModality::Keyboard,
+        Some(other_btn),
+        None,
+        &mut scratch,
+    );
+    assert_eq!(
+        r_open_a,
+        FocusRecoveryResult::Moved {
+            previous: Some(other_btn),
+            next: a_btn,
+            modality: FocusModality::Programmatic,
+            focus_visible: true,
+        }
+    );
+
+    // Open inner modal_B (`keep_mounted`, empty `return_focus_id`) atop modal_A.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_b).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let r_open_b = resolve_focus_recovery(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        FocusModality::Keyboard,
+        Some(a_btn),
+        None,
+        &mut scratch,
+    );
+    assert_eq!(
+        r_open_b,
+        FocusRecoveryResult::Moved {
+            previous: Some(a_btn),
+            next: b_btn,
+            modality: FocusModality::Programmatic,
+            focus_visible: true,
+        }
+    );
+
+    // Close BOTH modal_B (`keep_mounted`, empty `return_focus_id`) and modal_A (unmounted) in one commit.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_b).options(OverlayFlags::EMPTY);
+        tx.set_children(NodeId::ROOT, &[other_btn, outer_target, modal_b]);
+        tx.remove(a_btn);
+        tx.remove(modal_a);
+        tx.commit_into(&mut changes);
+    }
+    let (res, allocs) = count_allocs(|| {
+        resolve_focus_recovery(
+            &store,
+            &StaticSemanticOracle,
+            &mut anchor,
+            FocusModality::Keyboard,
+            Some(b_btn),
+            None,
+            &mut scratch,
+        )
+    });
+    assert_eq!(allocs, 0, "simultaneous nested modal close must allocate 0 bytes");
+    assert_eq!(
+        res,
+        FocusRecoveryResult::Moved {
+            previous: Some(b_btn),
+            next: outer_target,
+            modality: FocusModality::Programmatic,
+            focus_visible: true,
+        },
+        "outer modal_A's explicit return_focus_id must be preserved when inner keep_mounted modal_B closes simultaneously with empty return_focus_id"
+    );
+}

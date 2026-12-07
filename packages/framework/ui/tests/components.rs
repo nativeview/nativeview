@@ -917,3 +917,69 @@ fn nested_tabs_navigate_independently() {
     h.keydown("outer-tab-outer1", "ArrowRight", false);
     assert_eq!(h.raw_str(h.find("outer-tab-outer2"), "ariaSelected"), Some("true"));
 }
+
+#[test]
+fn tabs_stop_tablist_search_at_root_and_respect_visibility_hidden_with_visible_override() {
+    use nativeview_tables::tables::{Visibility, Visual};
+    use nativeview_view::{table_fn, ModifierList};
+
+    let mut h = UiHarness::new(|| {
+        let mut hide_tab = ModifierList::new();
+        hide_tab.push(table_fn(|tx, id| {
+            tx.edit::<Visual>(id).visibility(Visibility::Hidden);
+        }));
+        let hide_wrap = table_fn(|tx, id| {
+            tx.edit::<Visual>(id).visibility(Visibility::Hidden);
+        });
+        let mut show_vis = ModifierList::new();
+        show_vis.push(table_fn(|tx, id| {
+            tx.edit::<Visual>(id).visibility(Visibility::Visible);
+        }));
+        view! {
+            ThemeProvider(theme: Theme::DARK) {
+                // Outer TabList wrapping an inner TabsRoot that omits its own TabList:
+                // inner upward search must stop at inner `TabsRoot::root_node` and still
+                // navigate its own tabs without scanning the outer TabList.
+                TabsRoot(default_value: "o1", id_prefix: "o") {
+                    TabList {
+                        TabTrigger(value: "o1") { Text("O1") }
+                        TabsRoot(default_value: "i1", id_prefix: "i") {
+                            TabTrigger(value: "i1") { Text("I1") }
+                            TabTrigger(value: "i2") { Text("I2") }
+                        }
+                        TabTrigger(value: "o2") { Text("O2") }
+                    }
+                }
+
+                // Visibility::Hidden tabs are skipped, while an explicit Visibility::Visible
+                // descendant inside a Visibility::Hidden wrapper remains navigable.
+                TabsRoot(default_value: "v1", id_prefix: "vis") {
+                    TabList {
+                        TabTrigger(value: "v1") { Text("V1") }
+                        TabTrigger(value: "v2", with: hide_tab) { Text("V2 hidden") }
+                        Node(with: hide_wrap) {
+                            TabTrigger(value: "v3") { Text("V3 inherited hidden") }
+                            TabTrigger(value: "v4", with: show_vis) { Text("V4 visible override") }
+                        }
+                        TabTrigger(value: "v5") { Text("V5") }
+                    }
+                }
+            }
+        }
+    });
+
+    // Inner TabsRoot without TabList navigates its own tabs cleanly.
+    h.keydown("i-tab-i1", "ArrowRight", false);
+    assert_eq!(h.raw_str(h.find("i-tab-i2"), "ariaSelected"), Some("true"));
+    assert_eq!(h.raw_str(h.find("o-tab-o1"), "ariaSelected"), Some("true"));
+
+    // Visibility::Hidden tabs (v2 direct, v3 inherited) are skipped; v4 (explicit Visible) is kept!
+    h.keydown("vis-tab-v1", "ArrowRight", false);
+    assert_eq!(
+        h.raw_str(h.find("vis-tab-v4"), "ariaSelected"),
+        Some("true"),
+        "ArrowRight from v1 must skip v2 (hidden) and v3 (inherited hidden) and land on v4 (visible override)"
+    );
+    h.keydown("vis-tab-v4", "ArrowRight", false);
+    assert_eq!(h.raw_str(h.find("vis-tab-v5"), "ariaSelected"), Some("true"));
+}

@@ -24,7 +24,20 @@ export function nv_host_runtime(status) {
     const key = DOM_STATUS[name];
     return fail(key === undefined ? fallback : status[key], name ? name + ': ' + message : message);
   };
-  return Object.freeze({ ...status, fail, fromDomError });
+  const utf8ByteLen = (s) => {
+    let bytes = 0;
+    for (let i = 0; i < s.length; i += 1) {
+      const c = s.charCodeAt(i);
+      if (c <= 0x7f) bytes += 1;
+      else if (c <= 0x7ff) bytes += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        const next = s.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) { bytes += 4; i += 1; } else bytes += 3;
+      } else bytes += 3;
+    }
+    return bytes;
+  };
+  return Object.freeze({ ...status, fail, fromDomError, utf8ByteLen });
 }
 ")]
 extern "C" {

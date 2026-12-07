@@ -37,16 +37,11 @@ export { validateMediaUri };
 export const VIDEO_BIND_EVENT = 'nvvideoplayer';
 /** DOM attribute naming a `<video>` element's session id (`0` = unbound). */
 export const VIDEO_SESSION_ATTR = 'data-nv-video-session';
+/** DOM attribute carrying a validated initial URI for a session-less `<video>` element. */
+export const VIDEO_INITIAL_SRC_ATTR = 'data-nv-video-initial-src';
 
 const State = /** @type {const} */ ({
-  Idle: 0,
-  Loading: 1,
-  Ready: 2,
-  Playing: 3,
-  Paused: 4,
-  Buffering: 5,
-  Ended: 6,
-  Failed: 7,
+  Idle: 0, Loading: 1, Ready: 2, Playing: 3, Paused: 4, Buffering: 5, Ended: 6, Failed: 7,
 });
 
 /**
@@ -87,6 +82,8 @@ class WebVideoHost {
     this.elToSession = new Map();
     /** @type {Set<HTMLVideoElement>} */
     this.boundElements = new Set();
+    /** @type {WeakMap<HTMLVideoElement, string>} */
+    this.initialWritten = new WeakMap();
     /** @type {MutationObserver | null} */
     this.observer = null;
     this.noSession = rt.fail(rt.NotFound, 'no such video session');
@@ -353,7 +350,21 @@ class WebVideoHost {
     if (prevSid !== undefined && prevSid !== sid) {
       this.handleElementDetached(el);
     }
-    if (sid === 0) return;
+    if (sid === 0) {
+      const initialSrc = el.getAttribute(VIDEO_INITIAL_SRC_ATTR);
+      if (initialSrc) {
+        const valid = validateMediaUri(initialSrc, this.rt.utf8ByteLen);
+        if (valid !== null) {
+          const prev = this.initialWritten.get(el) ?? null;
+          const existingSrc = el.getAttribute('src');
+          const current = prev ?? (existingSrc !== null ? stripLeadingSpaces(existingSrc) : null);
+          if (current !== valid) el.src = valid;
+          this.initialWritten.set(el, valid);
+        }
+      }
+      return;
+    }
+    this.initialWritten.delete(el);
     const s = this.sessions.get(sid);
     if (!s) return;
 
@@ -415,31 +426,19 @@ class WebVideoHost {
     if (el instanceof HTMLVideoElement && el.isConnected) this.bindElement(el);
   }
 
-  /**
-   * @param {bigint} _surface
-   * @returns {VideoCapabilities}
-   */
+  /** @param {bigint} _surface @returns {VideoCapabilities} */
   capabilities(_surface) {
     return {
-      supported: true,
-      supportsHardwareDecode: true,
-      supportsExternalTexture: false,
-      supportsRateControl: true,
-      supportsPip: false,
-      reserved0: 0,
-      reserved1: 0,
-      reserved2: 0,
+      supported: true, supportsHardwareDecode: true, supportsExternalTexture: false,
+      supportsRateControl: true, supportsPip: false, reserved0: 0, reserved1: 0, reserved2: 0,
     };
   }
 
-  /**
-   * @param {bigint} surface
-   * @param {VideoPlayerConfig} config
-   */
+  /** @param {bigint} surface @param {VideoPlayerConfig} config */
   createSession(surface, config) {
     let sourceUri = '';
     if (config.sourceUri.length > 0) {
-      const valid = validateMediaUri(config.sourceUri);
+      const valid = validateMediaUri(config.sourceUri, this.rt.utf8ByteLen);
       if (valid === null) throw this.invalidArg;
       sourceUri = valid;
     }
@@ -499,7 +498,7 @@ class WebVideoHost {
   /** @param {bigint} surface @param {number} sessionId @param {string} uri */
   setSource(surface, sessionId, uri) {
     const s = this.owned(surface, sessionId);
-    const valid = validateMediaUri(uri);
+    const valid = validateMediaUri(uri, this.rt.utf8ByteLen);
     if (valid === null) throw this.invalidArg;
     s.sourceUri = valid;
     s.snapshot.positionMs = 0n;
@@ -578,6 +577,11 @@ class WebVideoHost {
   setAllowBackgroundAudio(surface, sessionId, allow) {
     const s = this.owned(surface, sessionId);
     s.snapshot.allowBackgroundAudio = allow;
+    if (!allow && s.detached && s.binding) {
+      s.snapshot.positionMs = secondsToMs(s.binding.el.currentTime);
+      this.teardownBinding(s);
+      if (s.snapshot.state === State.Playing) this.markState(s, State.Paused);
+    }
   }
 
   /** @param {bigint} surface @param {number} sessionId @param {number} intervalMs */

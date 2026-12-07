@@ -227,7 +227,7 @@ fn write_paint_attr(attr: &str, opacity_attr: &str, paint: Paint, out: &mut Stri
             out.push('"');
         }
         Paint::CurrentColor { alpha } => {
-            out.push_str("currentColor\"");
+            out.push_str("var(--nv-svg-tint,currentColor)\"");
             if alpha < 255 {
                 out.push(' ');
                 out.push_str(opacity_attr);

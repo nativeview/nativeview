@@ -44,14 +44,16 @@ export type HostError = Error & { readonly code: ModStatus };
 
 /**
  * The runtime `create<Cap>Host(events, rt)` receives (built by `nativeview-hybrid-web`): every
- * `ModStatus`, `fail(code, message)`, and `fromDomError(err, fallback)` mapping DOM exception
+ * `ModStatus`, `fail(code, message)`, `fromDomError(err, fallback)` mapping DOM exception
  * names (`NotAllowedError` / `SecurityError` / `PermissionDeniedError` -> `PermissionDenied`,
  * `NotFoundError` / `DevicesNotFoundError` -> `NotFound`, `OverconstrainedError` / `TypeError` ->
- * `InvalidArg`, `NotSupportedError` -> `Unsupported`, `AbortError` -> `Cancelled`, else `fallback`).
+ * `InvalidArg`, `NotSupportedError` -> `Unsupported`, `AbortError` -> `Cancelled`, else `fallback`),
+ * and zero-alloc `utf8ByteLen(s)`.
  */
 export type HybridHostRuntime = Readonly<typeof ModStatus> & {
   fail(code: ModStatus, message: string): HostError;
   fromDomError(err: unknown, fallback: ModStatus): HostError;
+  utf8ByteLen(s: string): number;
 };
 
 export function isValidModStatus(raw: number): raw is ModStatus {

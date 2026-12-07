@@ -38,9 +38,36 @@ pub fn take_pending_url(
     }
 }
 
+fn log_take_pending_url_error(err: &ServiceError) {
+    #[cfg(target_arch = "wasm32")]
+    web_sys::console::warn_1(&wasm_bindgen::JsValue::from_str(&format!(
+        "[nativeview-router] take_pending_url failed: {err}"
+    )));
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("[nativeview-router] take_pending_url failed: {err}");
+}
+
+/// Drains the host's pending deep-link queue in FIFO order, strictly bounded to
+/// [`MAX_PENDING_URLS`], returning `Err((drained, err))` if `take_pending_url` returns an
+/// unexpected error other than [`ServiceError::Unsupported`].
+pub fn try_drain_pending_urls(
+    host: Option<&DirectHostHandle>,
+    slots: Option<&ServiceSlots>,
+) -> Result<Vec<String>, (Vec<String>, ServiceError)> {
+    let mut urls = Vec::new();
+    while urls.len() < MAX_PENDING_URLS {
+        match take_pending_url(host, slots) {
+            Ok(Some(url)) => urls.push(url),
+            Ok(None) | Err(ServiceError::Unsupported) => break,
+            Err(err) => return Err((urls, err)),
+        }
+    }
+    Ok(urls)
+}
+
 /// Drains the host's pending deep-link queue in FIFO order, strictly bounded to
 /// [`MAX_PENDING_URLS`] (one queue's capacity, so a single drain empties it without looping
-/// indefinitely against a pathological host).
+/// indefinitely against a pathological host). Logs unexpected non-`Unsupported` errors.
 ///
 /// Called on mount/bind and on every payload-free [`EVENT_URL_RECEIVED`] wake-up: the queue is
 /// the single source of truth, so coalesced wake-ups and links queued while unbound or unmounted
@@ -49,15 +76,13 @@ pub fn drain_pending_urls(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Vec<String> {
-    let mut urls = Vec::new();
-    while urls.len() < MAX_PENDING_URLS {
-        match take_pending_url(host, slots) {
-            Ok(Some(url)) => urls.push(url),
-            Ok(None) | Err(ServiceError::Unsupported) => break,
-            Err(_) => break,
+    match try_drain_pending_urls(host, slots) {
+        Ok(urls) => urls,
+        Err((urls, err)) => {
+            log_take_pending_url_error(&err);
+            urls
         }
     }
-    urls
 }
 
 /// Per-surface record (root-scope context) of the Direct-FFI binding revision whose queued launch

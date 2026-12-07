@@ -84,3 +84,27 @@ export function encodeCodePointAt(s: string, i: number, out: Uint8Array, o: numb
 export function utf16UnitsAt(s: string, i: number): number {
   return s.codePointAt(i)! > 0xffff ? 2 : 1;
 }
+
+/** Exact UTF-8 byte length of a JS string without allocating a `Uint8Array`. */
+export function utf8ByteLen(s: string): number {
+  let bytes = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c <= 0x7f) {
+      bytes += 1;
+    } else if (c <= 0x7ff) {
+      bytes += 2;
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}

@@ -18,8 +18,13 @@ public final class NvSvgPaintComponent: NvSwiftUIPaintComponent, @unchecked Send
               res != 0,
               let bytes = paintContext.store.flatResource(res, kind: NvSvgPicture.kind, in: paintContext.tables.scene)
         else { return }
-        let tint = paintContext.table.color(paintContext.rowIndex, NvSvgTables.Svg.tint)?.packed
-            ?? paintContext.tables.textStyle(paintContext.nodeIndex).color?.packed
+        var seenFlags: UInt32 = 0
+        guard NvSvgPicture.validate(bytes, seenFlags: &seenFlags) == nil else { return }
+        let hasCurrentColor = (seenFlags & (NvSvgPicture.paintFillCurrentColor | NvSvgPicture.paintStrokeCurrentColor)) != 0
+        let tint: UInt32? = hasCurrentColor
+            ? (paintContext.table.color(paintContext.rowIndex, NvSvgTables.Svg.tint)?.packed
+                ?? paintContext.tables.textColor(paintContext.nodeIndex)?.packed)
+            : nil
         if paintContext.cornerRadius > 0 {
             var clipped = context
             clipped.clip(to: Path(roundedRect: paintContext.rect, cornerRadius: paintContext.cornerRadius))

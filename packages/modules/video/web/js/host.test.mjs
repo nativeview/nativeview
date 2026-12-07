@@ -5,17 +5,20 @@ import { afterEach, beforeEach, test } from 'node:test';
 
 import {
   VIDEO_BIND_EVENT,
+  VIDEO_INITIAL_SRC_ATTR,
   VIDEO_SESSION_ATTR,
   createVideoHost,
   validateMediaUri,
 } from './host.js';
 import { NvVideoPolicy } from './nv_video_policy.generated.js';
+import { utf8ByteLen } from '../../../../core/host-ts/src/utf8.ts';
 
 const S = Object.freeze({ Ok: 0, Unsupported: -2, PermissionDenied: -3, InvalidArg: -4, NotFound: -5 });
 const rt = Object.freeze({
   ...S,
   fail: (code, message) => Object.assign(new Error(message), { code }),
   fromDomError: (_err, fallback) => Object.assign(new Error('dom'), { code: fallback }),
+  utf8ByteLen,
 });
 const State = { Idle: 0, Loading: 1, Ready: 2, Playing: 3, Paused: 4, Buffering: 5, Ended: 6, Failed: 7 };
 const A = 1n | (1n << 32n);
@@ -130,14 +133,14 @@ const dispatchBind = (video) => {
 };
 
 test('URI, volume, and playback rate validation enforces single-sourced NvVideoPolicy', () => {
-  assert.equal(validateMediaUri('  HTTPS://example.com/v.mp4'), 'HTTPS://example.com/v.mp4');
-  assert.equal(validateMediaUri('blob:https://app.local/123'), 'blob:https://app.local/123');
-  assert.equal(validateMediaUri('file:///tmp/demo.mp4'), 'file:///tmp/demo.mp4');
+  assert.equal(validateMediaUri('  HTTPS://example.com/v.mp4', utf8ByteLen), 'HTTPS://example.com/v.mp4');
+  assert.equal(validateMediaUri('blob:https://app.local/123', utf8ByteLen), 'blob:https://app.local/123');
+  assert.equal(validateMediaUri('file:///tmp/demo.mp4', utf8ByteLen), 'file:///tmp/demo.mp4');
   for (const bad of ['', '   ', 'javascript:alert(1)', 'data:video/mp4;base64,AA', 'https://', 'https:///no-host', 'https://a.com/v 1.mp4', 'https://a.com/v\x01.mp4', 'blob:']) {
-    assert.equal(validateMediaUri(bad), null, `should reject ${JSON.stringify(bad)}`);
+    assert.equal(validateMediaUri(bad, utf8ByteLen), null, `should reject ${JSON.stringify(bad)}`);
   }
   const oversized = `https://example.com/${'a'.repeat(NvVideoPolicy.videoMaxUriBytes)}`;
-  assert.equal(validateMediaUri(oversized), null);
+  assert.equal(validateMediaUri(oversized, utf8ByteLen), null);
 
   const host = createVideoHost(recorder().events, rt);
   assert.equal(errCode(() => host.createSession(A, cfg({ sourceUri: 'javascript:alert(1)' }))), S.InvalidArg);
@@ -252,4 +255,58 @@ test('1-to-1 mount lock, allowBackgroundAudio detach/reattach, and lazy Mutation
 
   host.dispose();
   assert.equal(bgEl2.liveListeners, 0);
+});
+
+test('session-less initial src adopts matching SSR src without reload and populates CSR src', () => {
+  const { events } = recorder();
+  const host = createVideoHost(events, rt);
+
+  // CSR mount (sid === 0, no SSR src): sets el.src once and skips redundant writes.
+  const csrEl = new FakeVideoElement({ [VIDEO_INITIAL_SRC_ATTR]: 'https://cdn.nv.dev/csr.mp4' });
+  dispatchBind(csrEl);
+  assert.deepEqual(csrEl.srcWrites, ['https://cdn.nv.dev/csr.mp4']);
+  dispatchBind(csrEl);
+  assert.deepEqual(csrEl.srcWrites, ['https://cdn.nv.dev/csr.mp4'], 'repeat bind must not rewrite matching src');
+
+  // SSR hydration (sid === 0, matching src): zero reload until initial-src changes.
+  const ssrEl = new FakeVideoElement({
+    src: 'https://cdn.nv.dev/ssr.mp4',
+    [VIDEO_INITIAL_SRC_ATTR]: 'https://cdn.nv.dev/ssr.mp4',
+  });
+  dispatchBind(ssrEl);
+  assert.deepEqual(ssrEl.srcWrites, [], 'matching SSR src must not reload');
+
+  ssrEl.setAttribute(VIDEO_INITIAL_SRC_ATTR, 'https://cdn.nv.dev/next.mp4');
+  dispatchBind(ssrEl);
+  assert.deepEqual(ssrEl.srcWrites, ['https://cdn.nv.dev/next.mp4']);
+
+  // Unsafe schemes are rejected.
+  ssrEl.setAttribute(VIDEO_INITIAL_SRC_ATTR, 'javascript:alert(1)');
+  dispatchBind(ssrEl);
+  assert.deepEqual(ssrEl.srcWrites, ['https://cdn.nv.dev/next.mp4']);
+
+  host.dispose();
+});
+
+test('disabling allowBackgroundAudio while detached tears down binding and pauses session', () => {
+  const { events, log } = recorder();
+  const host = createVideoHost(events, rt);
+  const sid = host.createSession(A, cfg({ autoplay: true, allowBackgroundAudio: true }));
+
+  const el = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sid) });
+  dispatchBind(el);
+  el.currentTime = 6.5;
+  el.isConnected = false;
+  observers.at(-1).trigger();
+  assert.equal(el.pauses, 0, 'background audio stays playing while detached');
+  assert.equal(host.playbackState(A, sid).state, State.Playing);
+
+  host.setAllowBackgroundAudio(A, sid, false);
+  assert.equal(el.pauses, 1, 'disabling allowBackgroundAudio must pause detached element');
+  assert.equal(el.liveListeners, 0, 'detached element listeners must be torn down');
+  assert.equal(host.playbackState(A, sid).state, State.Paused);
+  assert.equal(host.playbackState(A, sid).positionMs, 6500n);
+  assert.deepEqual(log.at(-1), ['stateChanged', A, sid, State.Paused]);
+
+  host.dispose();
 });

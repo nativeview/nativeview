@@ -49,3 +49,11 @@ test('codecs subpath exports full web-pkg runtime without generated ABI files', 
   assert.deepEqual(readJsValue(r), decoded);
   r.requireEnd();
 });
+
+test('utf8ByteLen matches TextEncoder across ASCII, BMP, surrogate pairs, and lone surrogates', async () => {
+  const { utf8ByteLen } = await import('../src/utf8.ts');
+  const enc = new TextEncoder();
+  for (const s of ['', 'hello', 'café', '日本語', '😀🚀', 'a\uD800b', 'a\uDC00b', '\uD83D\uDE00\uD83D']) {
+    assert.equal(utf8ByteLen(s), enc.encode(s).byteLength, `mismatch for ${JSON.stringify(s)}`);
+  }
+});

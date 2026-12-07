@@ -167,18 +167,21 @@ impl SvgCache {
         let words = picture.words();
         {
             let mut inner = self.lock();
-            if inner.lru.peek(&exact_key).is_some_and(|e| *e.words == *words)
-                && let Some(hit) = inner.lru.get_mut(&exact_key).map(|e| e.picture.clone())
+            if let Some(hit) = inner
+                .lru
+                .get_mut(&exact_key)
+                .filter(|e| *e.words == *words)
+                .map(|e| e.picture.clone())
             {
                 inner.hits += 1;
                 return Some(hit);
             }
             if tint.is_some()
-                && inner
+                && let Some(hit) = inner
                     .lru
-                    .peek(&invariant_key)
-                    .is_some_and(|e| !e.has_current_color && *e.words == *words)
-                && let Some(hit) = inner.lru.get_mut(&invariant_key).map(|e| e.picture.clone())
+                    .get_mut(&invariant_key)
+                    .filter(|e| !e.has_current_color && *e.words == *words)
+                    .map(|e| e.picture.clone())
             {
                 inner.hits += 1;
                 return Some(hit);

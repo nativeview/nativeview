@@ -254,6 +254,27 @@ public struct NvRuntimeTables {
 
     // MARK: Typography (inherited)
 
+    /// Resolves only the inherited `Typography.color` for node `i`, avoiding full `textStyle` resolution.
+    public func textColor(_ i: Int) -> NvColor? {
+        let fallback = NvColor(Rgba(packed: NvTables.Typography.color.decodeBits(from: NvTables.Typography.defaults) ?? 0))
+        guard let typography else { return fallback }
+        let mask = NvTables.Typography.color.explicitMask
+        var current = i
+        var depth = 0
+        while scene.isLive(current), depth < scene.nodeCapacity {
+            if let r = scene.tableRow(typography, forNode: current),
+               (typography.explicitMask(r) & mask) != 0 {
+                return NvColor(typography.color(r, NvTables.Typography.color))
+            }
+            guard let parent = scene.row(current)?.parentId, let next = scene.index(of: parent), next != current else {
+                break
+            }
+            current = next
+            depth += 1
+        }
+        return fallback
+    }
+
     /// Resolves every typography field from the nearest ancestor that sets a valid value explicitly.
     public func textStyle(_ i: Int) -> NvTextStyle {
         let defaults = NvTables.Typography.defaults

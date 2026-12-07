@@ -15,8 +15,8 @@
 //!   into a bounded thread-local pool (trimmed on `MemoryPressureLevel::Moderate | Critical`) and
 //!   share a single module-level JS `stopPropagation` function (0 Wasm `Closure` allocs per node).
 //! - **Zero DOM read-back (`[INV:web-no-dom-readback]`)**: adds `.nv-haptic-host { position:relative }`
-//!   strictly from the Rust `NodeStore` (`Layout.position == Position::Static` and
-//!   `LayoutExt.position == PositionMode::Static`), never `getComputedStyle`.
+//!   strictly from the Rust `NodeStore` (`Layout.position == Position::Static`), never
+//!   `getComputedStyle`.
 //! - **SSR omits overlays**: attached post-hydration and on live commits via
 //!   `WebTableCaps::DECORATION` (`data-nv-decoration`).
 

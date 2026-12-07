@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Key64, Xxh64Hasher};
 use nativeview_codec::validate_flat_op_bit_flags;
-use nativeview_store::{FlatResource, ValidatedWords};
+use nativeview_store::{FlatResource, PrevalidatedWords, ValidatedWords, MAX_RESOURCE_WORDS};
 
 use crate::desc::{
     op_payload_words, OP_CLOSE, OP_CUBIC_TO, OP_LINE_TO, OP_MOVE_TO, OP_PAINT_PATH, OP_QUAD_TO,
@@ -484,13 +484,24 @@ pub fn compute_svg_content_hash(view_box: (f32, f32, f32, f32), shapes: &[Vector
     h.digest()
 }
 
+// Each SVG op encodes at most 7 words (`CubicTo`: 1 tag + 6 f32s); prove `validate_svg_words_const`
+// can never accept a stream exceeding `MAX_RESOURCE_WORDS`.
+const _: () = assert!(HEADER_WORDS + MAX_SVG_OPS * 7 <= MAX_RESOURCE_WORDS);
+
 impl FlatResource for SvgPicture {
     const KIND: Key64 = SVG_PICTURE_KIND;
     type View<'a> = SvgPictureView<'a>;
 
     #[inline]
-    fn validated_words_with_hash(&self) -> Option<(&[u32], u64)> {
-        self.prevalidated_words_and_hash()
+    fn validated_words_with_hash(&self) -> Option<PrevalidatedWords<'_, Self>> {
+        self.prevalidated_words_and_hash().map(|(words, hash)| {
+            // SAFETY: `Static` and `OwnedWords` representations are only constructed from words
+            // validated by `validate_svg_words_const` (whose `MAX_SVG_OPS` bound is statically
+            // proven `<= MAX_RESOURCE_WORDS` above), with `hash` computed via
+            // `compute_svg_resource_hash_const(words)` matching `xxh64(le_bytes, Self::KIND.0)`,
+            // and `SvgPicture` embeds zero child resources.
+            unsafe { PrevalidatedWords::new_unchecked(words, hash) }
+        })
     }
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

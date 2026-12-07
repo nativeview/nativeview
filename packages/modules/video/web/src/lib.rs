@@ -11,7 +11,7 @@
 
 pub mod system;
 
-pub use system::{VideoWebSystem, VIDEO_BIND_EVENT, VIDEO_SESSION_ATTR};
+pub use system::{VideoWebSystem, VIDEO_BIND_EVENT, VIDEO_INITIAL_SRC_ATTR, VIDEO_SESSION_ATTR};
 
 use std::sync::Arc;
 

@@ -203,26 +203,43 @@ struct NvPointerForwardingView: NSViewRepresentable {
     let forwarder: NvScenePointerForwarder
     func makeNSView(context: Context) -> View { View(forwarder) }
     func updateNSView(_ view: View, context: Context) { view.forwarder = forwarder }
-    static func dismantleNSView(_ view: View, coordinator: ()) { view.forwarder.cancelAll() }
+    static func dismantleNSView(_ view: View, coordinator: ()) {
+        view.resetButtons()
+        view.forwarder.cancelAll()
+    }
 
     final class View: NSView {
         var forwarder: NvScenePointerForwarder
+        private var pressedMask: UInt16 = 0
         init(_ forwarder: NvScenePointerForwarder) { self.forwarder = forwarder; super.init(frame: .zero) }
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
         override var isFlipped: Bool { true }
-        private func forward(_ e: NSEvent, ended: Bool = false) {
-            let button = e.buttonNumber == 1 ? 2 : (e.buttonNumber == 2 ? 1 : 0)
-            let mask = UInt16(NSEvent.pressedMouseButtons & 7)
-            forwarder.sample(0, kind: .mouse, at: convert(e.locationInWindow, from: nil),
-                             ended: ended && mask == 0, button: button, buttons: mask)
+        func resetButtons() { pressedMask = 0 }
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil && pressedMask != 0 {
+                pressedMask = 0
+                forwarder.cancelAll()
+            }
+            super.viewWillMove(toWindow: newWindow)
         }
-        override func mouseDown(with e: NSEvent) { forward(e) }
+        private func forward(_ e: NSEvent, down: Bool = false, ended: Bool = false) {
+            let button = e.buttonNumber == 1 ? 2 : (e.buttonNumber == 2 ? 1 : 0)
+            let bit = NvScenePointerForwarder.w3cButtons(for: button)
+            if down {
+                pressedMask |= bit
+            } else if ended {
+                pressedMask &= ~bit
+            }
+            forwarder.sample(0, kind: .mouse, at: convert(e.locationInWindow, from: nil),
+                             ended: ended && pressedMask == 0, button: button, buttons: pressedMask)
+        }
+        override func mouseDown(with e: NSEvent) { forward(e, down: true) }
         override func mouseDragged(with e: NSEvent) { forward(e) }
         override func mouseUp(with e: NSEvent) { forward(e, ended: true) }
-        override func rightMouseDown(with e: NSEvent) { forward(e) }
+        override func rightMouseDown(with e: NSEvent) { forward(e, down: true) }
         override func rightMouseDragged(with e: NSEvent) { forward(e) }
         override func rightMouseUp(with e: NSEvent) { forward(e, ended: true) }
-        override func otherMouseDown(with e: NSEvent) { forward(e) }
+        override func otherMouseDown(with e: NSEvent) { forward(e, down: true) }
         override func otherMouseDragged(with e: NSEvent) { forward(e) }
         override func otherMouseUp(with e: NSEvent) { forward(e, ended: true) }
     }

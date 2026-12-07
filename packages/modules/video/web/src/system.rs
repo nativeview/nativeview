@@ -16,6 +16,8 @@ use nativeview_video::{
 pub const VIDEO_BIND_EVENT: &str = "nvvideoplayer";
 /// DOM attribute naming a `<video>` element's session id (`0` = unbound).
 pub const VIDEO_SESSION_ATTR: &str = "data-nv-video-session";
+/// DOM attribute carrying a validated initial media URI for a session-less `<video>` element.
+pub const VIDEO_INITIAL_SRC_ATTR: &str = "data-nv-video-initial-src";
 
 const FIT_SAMPLING_INLINE_CSS: [[&str; 2]; 3] = [
     ["object-fit:contain;", "object-fit:contain;image-rendering:pixelated;"],
@@ -133,9 +135,15 @@ impl WebTableSystem for VideoWebSystem {
         let sid = row.session_id();
         if sid == 0 {
             ctx.remove_attr(node, VIDEO_SESSION_ATTR);
+            if let Ok(src) = validate_media_uri(row.initial_src(), MediaUriSchemePolicy::Web) {
+                ctx.set_attr(node, VIDEO_INITIAL_SRC_ATTR, src);
+            } else {
+                ctx.remove_attr(node, VIDEO_INITIAL_SRC_ATTR);
+            }
         } else {
             let mut buf = [0u8; 10];
             ctx.set_attr(node, VIDEO_SESSION_ATTR, format_u32_ascii(sid, &mut buf));
+            ctx.remove_attr(node, VIDEO_INITIAL_SRC_ATTR);
         }
         ctx.request_connected_sync(node);
     }

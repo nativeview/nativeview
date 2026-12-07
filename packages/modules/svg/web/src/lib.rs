@@ -42,7 +42,7 @@ impl SvgWebSystem {
         let Some(c) = tint else {
             return;
         };
-        out.push_str("color:");
+        out.push_str("--nv-svg-tint:");
         ColorRgba::from(c).write_css(out);
         out.push(';');
     }
@@ -185,16 +185,36 @@ mod tests {
         let light_ssr = web.render_ssr(&light);
         let untinted_ssr = web.render_ssr(&untinted);
 
-        // Inner `<path>` markup uses standard SVG `currentColor` + `fill-opacity`, keeping fixed colors literal.
-        assert!(dark_ssr.html.contains("fill=\"currentColor\""), "{}", dark_ssr.html);
+        // Inner `<path>` markup uses `var(--nv-svg-tint,currentColor)` + `fill-opacity`, keeping fixed colors literal.
+        assert!(
+            dark_ssr.html.contains("fill=\"var(--nv-svg-tint,currentColor)\""),
+            "{}",
+            dark_ssr.html
+        );
         assert!(dark_ssr.html.contains("fill-opacity=\"0.502\""), "{}", dark_ssr.html);
-        assert!(dark_ssr.html.contains("stroke=\"currentColor\""), "{}", dark_ssr.html);
+        assert!(
+            dark_ssr.html.contains("stroke=\"var(--nv-svg-tint,currentColor)\""),
+            "{}",
+            dark_ssr.html
+        );
         assert!(dark_ssr.html.contains("fill=\"#ef4444\""), "{}", dark_ssr.html);
 
-        // Class CSS drives `color` only when tinted; untinted omits the rule so `<svg>` inherits text color.
-        assert!(dark_ssr.style_css.contains("color:#f8fafc;"), "{}", dark_ssr.style_css);
-        assert!(light_ssr.style_css.contains("color:#0f172a;"), "{}", light_ssr.style_css);
-        assert!(!untinted_ssr.style_css.contains("color:"), "{}", untinted_ssr.style_css);
+        // Class CSS drives `--nv-svg-tint` only when tinted; untinted omits the rule so `<svg>` inherits `currentColor`.
+        assert!(
+            dark_ssr.style_css.contains("--nv-svg-tint:#f8fafc;"),
+            "{}",
+            dark_ssr.style_css
+        );
+        assert!(
+            light_ssr.style_css.contains("--nv-svg-tint:#0f172a;"),
+            "{}",
+            light_ssr.style_css
+        );
+        assert!(
+            !untinted_ssr.style_css.contains("--nv-svg-tint:"),
+            "{}",
+            untinted_ssr.style_css
+        );
 
         // 4-polarity SSR diffing recolors via class rule override without changing HTML.
         let mut reg = WebTableRegistry::new();
@@ -206,32 +226,69 @@ mod tests {
             nativeview_backend_web::CssClassNaming::Compact => "._p",
         };
         assert!(overrides[0].selector.starts_with(expected_prefix), "{overrides:?}");
-        assert_eq!(overrides[0].declarations, "color:#0f172a;");
+        assert_eq!(overrides[0].declarations, "--nv-svg-tint:#0f172a;");
 
         let to_untinted = ssr_style_overrides(&dark, &untinted, &reg).expect("same tree");
         assert_eq!(to_untinted.len(), 1, "{to_untinted:?}");
-        assert_eq!(to_untinted[0].declarations, "color:unset;");
+        assert_eq!(to_untinted[0].declarations, "--nv-svg-tint:unset;");
 
-        // Untinted `<svg>` inside an ancestor with `Typography::color` inherits it; explicit `Svg::tint` overrides it.
+        // Untinted `<svg>` inside an ancestor with `Typography::color` inherits it; explicit `Svg::tint` overrides it
+        // via `--nv-svg-tint` without colliding with `Typography::color` even when co-attached on the same node.
         let mut typo_svg = NodeStore::new();
         let mut tx = typo_svg.tx();
         let parent = tx.create();
         let inherited = tx.create();
         let overridden = tx.create();
+        let co_attached_tinted = tx.create();
         tx.set_children(NodeId::ROOT, &[parent]);
-        tx.set_children(parent, &[inherited, overridden]);
+        tx.set_children(parent, &[inherited, overridden, co_attached_tinted]);
         tx.edit::<Typography>(parent).color(Rgba::rgb(255, 0, 0));
         tx.edit::<Svg>(inherited).picture(Some(&pic)).tint(None);
         tx.edit::<Svg>(overridden)
             .picture(Some(&pic))
             .tint(Some(Rgba::rgb(15, 23, 42)));
+        tx.edit::<Typography>(co_attached_tinted).color(Rgba::rgb(0, 128, 0));
+        tx.edit::<Svg>(co_attached_tinted)
+            .picture(Some(&pic))
+            .tint(Some(Rgba::rgb(15, 23, 42)));
         tx.commit_into(&mut ChangeSet::default());
         let co_ssr = web.render_ssr(&typo_svg);
         assert!(co_ssr.style_css.contains("color:#ff0000;"), "{}", co_ssr.style_css);
-        assert!(co_ssr.style_css.contains("color:#0f172a;"), "{}", co_ssr.style_css);
+        assert!(co_ssr.style_css.contains("color:#008000;"), "{}", co_ssr.style_css);
+        assert!(co_ssr.style_css.contains("--nv-svg-tint:#0f172a;"), "{}", co_ssr.style_css);
+
+        // Removing `Svg::tint` on a node with co-attached `Typography::color` emits ONLY
+        // `--nv-svg-tint:unset;`, preserving the node's own `color:#008000;` so `currentColor` works.
+        let mut co_base = NodeStore::new();
+        {
+            let mut tx = co_base.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<Typography>(n).color(Rgba::rgb(0, 128, 0));
+            tx.edit::<Svg>(n)
+                .picture(Some(&pic))
+                .tint(Some(Rgba::rgb(15, 23, 42)));
+            tx.commit_into(&mut ChangeSet::default());
+        }
+        let mut co_variant = NodeStore::new();
+        {
+            let mut tx = co_variant.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<Typography>(n).color(Rgba::rgb(0, 128, 0));
+            tx.edit::<Svg>(n).picture(Some(&pic)).tint(None);
+            tx.commit_into(&mut ChangeSet::default());
+        }
+        let co_overrides = ssr_style_overrides(&co_base, &co_variant, &reg).expect("same tree");
+        assert_eq!(co_overrides.len(), 1, "{co_overrides:?}");
+        assert_eq!(co_overrides[0].declarations, "--nv-svg-tint:unset;");
+        assert!(
+            !co_overrides[0].declarations.contains("color:unset"),
+            "clearing Svg::tint must never unset co-attached Typography::color: {co_overrides:?}"
+        );
 
         // Live tint-only mutation does not dirty `Svg::PICTURE`, so `commit_node` skips
-        // re-serializing SVG inner HTML while CSS restyles `color:`.
+        // re-serializing SVG inner HTML while CSS restyles `--nv-svg-tint:`.
         let mut live_store = NodeStore::new();
         let mut initial = ChangeSet::default();
         let icon = {
@@ -266,8 +323,8 @@ mod tests {
         assert_ne!(retint_dirty, 0, "tint edit must dirty the Svg table");
         assert_eq!(retint_dirty & PICTURE_WORD_MASK, 0, "tint-only edit must not dirty Svg::PICTURE");
         let after_ssr = web.render_ssr(&live_store);
-        assert!(after_ssr.style_css.contains("color:#0f172a;"));
-        assert!(before_ssr.html.contains("fill=\"currentColor\""));
-        assert!(after_ssr.html.contains("fill=\"currentColor\""));
+        assert!(after_ssr.style_css.contains("--nv-svg-tint:#0f172a;"));
+        assert!(before_ssr.html.contains("fill=\"var(--nv-svg-tint,currentColor)\""));
+        assert!(after_ssr.html.contains("fill=\"var(--nv-svg-tint,currentColor)\""));
     }
 }

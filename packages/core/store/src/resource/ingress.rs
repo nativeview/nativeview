@@ -8,7 +8,66 @@
 use core::marker::PhantomData;
 use core::ops::Deref;
 
-use crate::resource::{words_as_le_bytes, FlatResource};
+use nativeview_abi::Key64;
+
+use crate::id::ResourceId;
+
+/// Zero-copy little-endian byte view of a `u32` word slice (used for `xxh64` hashing, wire copy,
+/// and length-prefixed byte/UTF-8 payloads).
+#[inline(always)]
+pub fn words_as_le_bytes(words: &[u32]) -> &[u8] {
+    // SAFETY: Compile-time assert guarantees little-endian; `u32` has no uninitialized padding
+    // bytes, `u8` has alignment 1, and `core::mem::size_of_val(words) <= isize::MAX`.
+    unsafe {
+        core::slice::from_raw_parts(words.as_ptr().cast::<u8>(), core::mem::size_of_val(words))
+    }
+}
+
+/// A 4-byte-aligned flat-word blob stored directly inside [`crate::ResourceStore`]'s contiguous
+/// `SpanPool<u32>` slab.
+///
+/// # Soundness Contract
+///
+/// [`Self::view`] receives [`ValidatedWords<'a, Self>`], which can only be constructed after
+/// [`Self::validate`] returned `true`. Implementations may elide redundant per-read UTF-8 scans
+/// only on spans explicitly verified inside [`Self::validate`]. [`crate::ResourceStore::get`]
+/// validates wire-origin entries once (caching the validated [`std::any::TypeId`] in an atomic
+/// [`std::sync::OnceLock`]) and verifies every child [`ResourceId`] reported by
+/// [`Self::child_resources`] is tracked in the entry's refcounted child span before returning
+/// `Some(Self::view(words))`.
+pub trait FlatResource: 'static {
+    /// Stable kind identity (`Key64::of("nv.res.box_shadows")`).
+    const KIND: Key64;
+
+    /// Zero-copy borrowed view directly over the flat `u32` slab words.
+    type View<'a>;
+
+    /// Serializes `self` into flat `u32` words in `out` (returning `false` if an encode-side limit
+    /// is exceeded).
+    fn write_words(&self, out: &mut Vec<u32>) -> bool;
+
+    /// Validates tags, lengths, bounds, UTF-8, and nested payloads of `words`.
+    fn validate(words: &[u32]) -> bool;
+
+    /// Constructs a zero-copy typed view over ingress-validated `words`.
+    fn view<'a>(words: ValidatedWords<'a, Self>) -> Self::View<'a>;
+
+    /// Visits every non-none nested [`ResourceId`] embedded in `words` so [`crate::ResourceStore`]
+    /// can retain/release transitive dependencies and topologically order `NV02` `DefineResources`.
+    #[inline]
+    fn child_resources(_words: &[u32], _visit: &mut dyn FnMut(ResourceId)) {}
+
+    /// Optional zero-encode, zero-validate, zero-rehash fast path for resources already backed by
+    /// canonical validated words and a precomputed [`crate::ResourceStore`] dedup hash
+    /// (`nativeview_hash::xxh64(words_as_le_bytes(words), Self::KIND.0)`).
+    ///
+    /// Implementors must construct [`PrevalidatedWords`] via its `unsafe fn new_unchecked`, proving
+    /// validation, length bounds, dedup hash equality, and zero child resources.
+    #[inline]
+    fn validated_words_with_hash(&self) -> Option<PrevalidatedWords<'_, Self>> {
+        None
+    }
+}
 
 /// Zero-cost proof wrapper guaranteeing `words` passed `R::validate(words)` at ingress.
 ///
@@ -76,6 +135,57 @@ impl<R: ?Sized> Deref for ValidatedWords<'_, R> {
     #[inline(always)]
     fn deref(&self) -> &Self::Target {
         self.words
+    }
+}
+
+/// Sealed proof token for [`FlatResource::validated_words_with_hash`] guaranteeing that `words`
+/// already passed `R::validate(words)`, `words.len() <= MAX_RESOURCE_WORDS`, `hash` equals
+/// `nativeview_hash::xxh64(words_as_le_bytes(words), R::KIND.0)`, and `R::child_resources` visits
+/// zero child resources.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PrevalidatedWords<'a, R: ?Sized> {
+    words: &'a [u32],
+    hash: u64,
+    _marker: PhantomData<fn() -> R>,
+}
+
+impl<R: ?Sized> Clone for PrevalidatedWords<'_, R> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R: ?Sized> Copy for PrevalidatedWords<'_, R> {}
+
+impl<'a, R: ?Sized> PrevalidatedWords<'a, R> {
+    /// Constructs a pre-validated flat-word proof for [`FlatResource::validated_words_with_hash`].
+    ///
+    /// # Safety
+    ///
+    /// Caller must guarantee:
+    /// - `R::validate(words)` returns `true` and `words.len() <= crate::MAX_RESOURCE_WORDS`,
+    /// - `hash == nativeview_hash::xxh64(words_as_le_bytes(words), R::KIND.0)`, and
+    /// - `R::child_resources(words, ...)` emits zero child resources.
+    #[inline(always)]
+    pub const unsafe fn new_unchecked(words: &'a [u32], hash: u64) -> Self {
+        Self {
+            words,
+            hash,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Underlying pre-validated `u32` word slice.
+    #[inline(always)]
+    pub const fn as_slice(self) -> &'a [u32] {
+        self.words
+    }
+
+    /// Precomputed `ResourceStore` dedup hash (`xxh64(words_as_le_bytes(words), R::KIND.0)`).
+    #[inline(always)]
+    pub const fn hash(self) -> u64 {
+        self.hash
     }
 }
 

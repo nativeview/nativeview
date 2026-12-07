@@ -12,12 +12,14 @@ import {
   validateWebViewUrl,
 } from './host.js';
 import { NvWebviewPolicy } from './nv_webview_policy.generated.js';
+import { utf8ByteLen } from '../../../../core/host-ts/src/utf8.ts';
 
 const S = Object.freeze({ Ok: 0, Unsupported: -2, PermissionDenied: -3, InvalidArg: -4, NotFound: -5, InternalError: -9 });
 const rt = Object.freeze({
   ...S,
   fail: (code, message) => Object.assign(new Error(message), { code }),
   fromDomError: (_err, fallback) => Object.assign(new Error('dom'), { code: fallback }),
+  utf8ByteLen,
 });
 const A = 1n | (1n << 32n);
 const B = 2n | (1n << 32n);
@@ -128,13 +130,13 @@ const dispatchBind = (iframe) => {
 };
 
 test('URL allowlist and UTF-8 message clamping enforce NvWebviewPolicy', () => {
-  assert.equal(validateWebViewUrl('  HTTPS://nv.dev/docs'), 'HTTPS://nv.dev/docs');
-  assert.equal(validateWebViewUrl('about:blank'), 'about:blank');
-  assert.equal(validateWebViewUrl('http://localhost:8080/a b'), 'http://localhost:8080/a b');
+  assert.equal(validateWebViewUrl('  HTTPS://nv.dev/docs', utf8ByteLen), 'HTTPS://nv.dev/docs');
+  assert.equal(validateWebViewUrl('about:blank', utf8ByteLen), 'about:blank');
+  assert.equal(validateWebViewUrl('http://localhost:8080/a b', utf8ByteLen), 'http://localhost:8080/a b');
   for (const bad of ['', '   ', 'javascript:alert(1)', 'data:text/html,hi', 'file:///etc/passwd', 'vbscript:1', '//evil.example/x', 'https://a b.com/', 'https://nv.dev/\n']) {
-    assert.equal(validateWebViewUrl(bad), null, `should reject ${JSON.stringify(bad)}`);
+    assert.equal(validateWebViewUrl(bad, utf8ByteLen), null, `should reject ${JSON.stringify(bad)}`);
   }
-  assert.equal(validateWebViewUrl(`https://nv.dev/${'a'.repeat(NvWebviewPolicy.webviewMaxUrlBytes)}`), null);
+  assert.equal(validateWebViewUrl(`https://nv.dev/${'a'.repeat(NvWebviewPolicy.webviewMaxUrlBytes)}`, utf8ByteLen), null);
   assert.equal(clampMessageBody('hello😀world', 7), 'hello', 'must not split 4-byte emoji');
   assert.equal(clampMessageBody('hello😀world', 9), 'hello😀');
 });
