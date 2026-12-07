@@ -99,28 +99,20 @@ pub trait SkiaFrameHook: Send + 'static {
     }
 
     /// Reconciles after layout (including in-tree anchor resolution) completes; `layout_of`
-    /// returns `Some(rect)` only for effectively visible laid-out box nodes (`None` for hidden
-    /// subtrees, closed overlays, `Display::Contents`, or unlaid nodes).
-    fn after_layout(
-        &mut self,
-        _store: &NodeStore,
-        _layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
-        _scroll_only: bool,
-    ) {
-    }
+    /// returns `Some(rect)` only for effectively visible laid-out box nodes.
+    fn after_layout(&mut self, _store: &NodeStore, _layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>, _scroll_only: bool) {}
+
+    /// Notifies the hook that `scroll_id`'s logical offset moved to `(scroll_x, scroll_y)` without
+    /// running layout, appending affected nodes to `composite_dirty` / `paint_dirty`.
+    fn on_scroll(&mut self, _store: &NodeStore, _scroll_id: NodeId, _scroll_x: f32, _scroll_y: f32, _composite_dirty: &mut Vec<NodeId>, _paint_dirty: &mut Vec<NodeId>) {}
 
     /// Returns `true` when this hook currently overrides at least one node's layout rect.
-    fn has_rect_overrides(&self) -> bool {
-        false
-    }
+    fn has_rect_overrides(&self) -> bool { false }
 
     /// Animated layout rect of `node`, given its canonical `base`.
-    fn resolve_rect(&self, _node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
-        base
-    }
+    fn resolve_rect(&self, _node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> { base }
 
-    /// Appends nodes whose animated layout rect changed (including translated descendants and
-    /// newly settled nodes) since the last drain.
+    /// Appends nodes whose animated layout rect changed since the last drain.
     fn take_rect_dirty(&mut self, _out: &mut Vec<NodeId>) {}
 
     /// Drops all animation state (backend reset).
@@ -228,22 +220,17 @@ impl SkiaFrameHooks {
         self.hooks.iter().fold(target, |tf, (_, h)| h.resolve_transform(node, tf))
     }
 
-    pub(crate) fn after_layout(
-        &mut self,
-        store: &NodeStore,
-        layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
-        scroll_only: bool,
-    ) {
-        for (_, h) in &mut self.hooks {
-            h.after_layout(store, layout_of, scroll_only);
-        }
+    pub(crate) fn after_layout(&mut self, store: &NodeStore, layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>, scroll_only: bool) {
+        for (_, h) in &mut self.hooks { h.after_layout(store, layout_of, scroll_only); }
+    }
+
+    pub(crate) fn on_scroll(&mut self, store: &NodeStore, scroll_id: NodeId, scroll_x: f32, scroll_y: f32, composite_dirty: &mut Vec<NodeId>, paint_dirty: &mut Vec<NodeId>) {
+        for (_, h) in &mut self.hooks { h.on_scroll(store, scroll_id, scroll_x, scroll_y, composite_dirty, paint_dirty); }
     }
 
     /// Returns `true` when any hook currently overrides at least one node's layout rect.
     #[inline]
-    pub fn has_rect_overrides(&self) -> bool {
-        self.hooks.iter().any(|(_, h)| h.has_rect_overrides())
-    }
+    pub fn has_rect_overrides(&self) -> bool { self.hooks.iter().any(|(_, h)| h.has_rect_overrides()) }
 
     /// Resolves `node`'s effective layout rect by folding all registered frame hooks over `base`.
     #[inline]
@@ -252,9 +239,7 @@ impl SkiaFrameHooks {
     }
 
     pub(crate) fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
-        for (_, h) in &mut self.hooks {
-            h.take_rect_dirty(out);
-        }
+        for (_, h) in &mut self.hooks { h.take_rect_dirty(out); }
     }
 
     pub(crate) fn reset(&mut self) {
@@ -292,35 +277,12 @@ impl StackingOverrides for &SkiaFrameHooks {
 }
 
 impl nativeview_compositor::CompositorFrameHooks for SkiaFrameHooks {
-    #[inline]
-    fn is_empty(&self) -> bool {
-        SkiaFrameHooks::is_empty(self)
-    }
-
-    #[inline]
-    fn watches_changes(&self, changes: &ChangeSet) -> bool {
-        SkiaFrameHooks::watches_changes(self, changes)
-    }
-
-    #[inline]
-    fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
-        SkiaFrameHooks::apply_visual(self, node, style);
-    }
-
-    #[inline]
-    fn overrides_text_color(&self, node: NodeId) -> bool {
-        SkiaFrameHooks::overrides_text_color(self, node)
-    }
-
-    #[inline]
-    fn has_rect_overrides(&self) -> bool {
-        SkiaFrameHooks::has_rect_overrides(self)
-    }
-
-    #[inline]
-    fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
-        SkiaFrameHooks::resolve_rect(self, node, base)
-    }
+    #[inline] fn is_empty(&self) -> bool { SkiaFrameHooks::is_empty(self) }
+    #[inline] fn watches_changes(&self, changes: &ChangeSet) -> bool { SkiaFrameHooks::watches_changes(self, changes) }
+    #[inline] fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) { SkiaFrameHooks::apply_visual(self, node, style); }
+    #[inline] fn overrides_text_color(&self, node: NodeId) -> bool { SkiaFrameHooks::overrides_text_color(self, node) }
+    #[inline] fn has_rect_overrides(&self) -> bool { SkiaFrameHooks::has_rect_overrides(self) }
+    #[inline] fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> { SkiaFrameHooks::resolve_rect(self, node, base) }
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {

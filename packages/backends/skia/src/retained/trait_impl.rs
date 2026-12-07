@@ -65,10 +65,21 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             &mut frame_hook::FrameCommitHooks(&mut self.frame_hooks),
         );
         let layout_ran = outcome.layout_ran;
-        if layout_ran && !self.frame_hooks.is_empty() {
+        if (layout_ran || self.frame_hooks.watches_changes(changes)) && !self.frame_hooks.is_empty() {
             self.notify_frame_hooks_after_layout(store, outcome.scroll_only_anchor_update);
         }
         let scroll_changed = self.layout_tree.scene().last_reconciled_scroll_nodes().len();
+        let mut scroll_comp = std::mem::take(&mut self.motion_scratch);
+        let mut scroll_paint = std::mem::take(&mut self.motion_paint_scratch);
+        scroll_comp.clear();
+        scroll_paint.clear();
+        if scroll_changed > 0 && !self.frame_hooks.is_empty() {
+            for i in 0..scroll_changed {
+                let sid = self.layout_tree.scene().last_reconciled_scroll_nodes()[i];
+                let (sx, sy) = self.layout_tree.scene().scroll_offset(sid);
+                self.frame_hooks.on_scroll(store, sid, sx, sy, &mut scroll_comp, &mut scroll_paint);
+            }
+        }
         let focus_out = self.apply_focus_recovery(store, outcome.focus);
         let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         plugin_dirty.clear();
@@ -138,14 +149,14 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             base_dirty,
         );
         if !self.frame_hooks.is_empty() {
-            let mut rect_dirty = std::mem::take(&mut self.motion_scratch);
-            rect_dirty.clear();
-            self.frame_hooks.take_rect_dirty(&mut rect_dirty);
-            if !rect_dirty.is_empty() {
-                self.update_scene_rect_override_nodes(store, &rect_dirty);
-            }
-            self.motion_scratch = rect_dirty;
+            if !scroll_comp.is_empty() { self.update_scene_composite_nodes(store, &scroll_comp); }
+            if !scroll_paint.is_empty() { self.update_scene_paint_nodes(store, &scroll_paint); }
+            scroll_comp.clear();
+            self.frame_hooks.take_rect_dirty(&mut scroll_comp);
+            if !scroll_comp.is_empty() { self.update_scene_rect_override_nodes(store, &scroll_comp); }
         }
+        self.motion_scratch = scroll_comp;
+        self.motion_paint_scratch = scroll_paint;
         let chunks_delta = self
             .scene
             .stats()

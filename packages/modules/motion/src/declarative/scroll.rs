@@ -109,9 +109,7 @@ impl DeclarativeMotionTickHook {
         if self.cached_scroller_extents.len() < rects.len() {
             self.cached_scroller_extents.resize(rects.len(), None);
         }
-        for slot in &mut self.cached_scroller_extents {
-            *slot = None;
-        }
+        self.cached_scroller_extents.fill(None);
         let count = self.scroll_driven_slots.len();
         for i in 0..count {
             let idx = self.scroll_driven_slots[i];

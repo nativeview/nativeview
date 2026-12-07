@@ -70,15 +70,18 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         )
     }
 
-    pub(crate) fn update_scene_scroll(
-        &mut self,
-        store: &NodeStore,
-        scroll_id: NodeId,
-        clamped_x: f32,
-        clamped_y: f32,
-    ) {
-        if !self.scene.is_initialized() {
-            return;
+    pub(crate) fn update_scene_scroll(&mut self, store: &NodeStore, scroll_id: NodeId, clamped_x: f32, clamped_y: f32) {
+        if !self.scene.is_initialized() { return; }
+        if !self.frame_hooks.is_empty() {
+            let mut comp = std::mem::take(&mut self.motion_scratch);
+            let mut paint = std::mem::take(&mut self.motion_paint_scratch);
+            comp.clear();
+            paint.clear();
+            self.frame_hooks.on_scroll(store, scroll_id, clamped_x, clamped_y, &mut comp, &mut paint);
+            if !comp.is_empty() { self.update_scene_composite_nodes(store, &comp); }
+            if !paint.is_empty() { self.update_scene_paint_nodes(store, &paint); }
+            self.motion_scratch = comp;
+            self.motion_paint_scratch = paint;
         }
         let env = sync_env!(self, store);
         let _ = self.scene.update_scroll(&env, scroll_id, clamped_x, clamped_y);

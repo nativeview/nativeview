@@ -17,12 +17,14 @@ use nativeview_motion::{
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
 
 mod layout_rect;
+mod scroll_anim;
 #[cfg(test)]
 mod anchor_glide_tests;
 #[cfg(test)]
 mod tests;
 
 use layout_rect::RectGlideStore;
+use scroll_anim::ScrollAnimStore;
 
 /// Animated visual channels, in [`NodeMotion::channels`] order.
 const VISUAL_PROPS: [TransitionProperty; 5] = [
@@ -184,6 +186,7 @@ pub struct MotionDriver {
     active: HashMap<NodeId, NodeMotion>,
     active_transform: HashMap<NodeId, TransformAnim>,
     rect_glides: RectGlideStore,
+    scroll_anims: ScrollAnimStore,
     changed: HashSet<NodeId>,
     scratch: Vec<NodeId>,
     seen_epoch_marks: Vec<u64>,
@@ -207,6 +210,7 @@ impl MotionDriver {
         self.active.remove(&id);
         self.active_transform.remove(&id);
         self.rect_glides.untrack(id);
+        self.scroll_anims.untrack(id);
     }
 
     fn retain_live(&mut self, store: &NodeStore) {
@@ -216,6 +220,7 @@ impl MotionDriver {
         self.active.retain(|&id, _| store.is_live(id));
         self.active_transform.retain(|&id, _| store.is_live(id));
         self.rect_glides.retain_live(store);
+        self.scroll_anims.retain_live(store);
     }
 
     /// `id` or one of its ancestors changed this frame.
@@ -240,7 +245,7 @@ impl MotionDriver {
     ) -> bool {
         if store
             .try_row::<Motion>(id)
-            .is_some_and(|m| res_changed(m.transitions()))
+            .is_some_and(|m| res_changed(m.transitions()) || res_changed(m.scroll_animations()))
         {
             return true;
         }
@@ -363,6 +368,7 @@ impl SkiaFrameHook for MotionDriver {
                     self.last_target.entry(id).or_insert(t.visual);
                     self.last_transform.entry(id).or_insert(t.transform);
                 }
+                self.scroll_anims.sync_commit(store, id, self.preference);
             } else if self.tracked.contains(&id) {
                 self.untrack(id);
             }
@@ -451,9 +457,11 @@ impl SkiaFrameHook for MotionDriver {
             return false;
         }
         self.preference = pref;
-        // A zero-length step under `Reduce` snaps exactly the transitions that opted into
-        // `reduced_motion_instant`; the others keep animating.
-        pref.is_reduced() && self.step_all_collecting(0.0, None, None)
+        let mut changed = self.scroll_anims.set_preference(pref, None, None);
+        if pref.is_reduced() {
+            changed |= self.step_all_collecting(0.0, None, None);
+        }
+        changed
     }
 
     fn set_reduce_animations_collecting(
@@ -467,8 +475,15 @@ impl SkiaFrameHook for MotionDriver {
             return false;
         }
         self.preference = pref;
-        pref.is_reduced()
-            && self.step_all_collecting(0.0, Some(composite_dirty), Some(paint_dirty))
+        let mut changed = self.scroll_anims.set_preference(
+            pref,
+            Some(composite_dirty),
+            Some(paint_dirty),
+        );
+        if pref.is_reduced() {
+            changed |= self.step_all_collecting(0.0, Some(composite_dirty), Some(paint_dirty));
+        }
+        changed
     }
 
     fn watches_changes(&self, changes: &ChangeSet) -> bool {
@@ -479,6 +494,9 @@ impl SkiaFrameHook for MotionDriver {
         if let Some(motion) = self.active.get(&node) {
             motion.apply_to(style);
         }
+        if !self.scroll_anims.is_empty() {
+            self.scroll_anims.apply_visual(node, style);
+        }
     }
 
     fn overrides_text_color(&self, node: NodeId) -> bool {
@@ -488,10 +506,16 @@ impl SkiaFrameHook for MotionDriver {
     }
 
     fn resolve_transform(&self, node: NodeId, target: Option<Transform2D>) -> Option<Transform2D> {
-        self.active_transform
+        let base = self
+            .active_transform
             .get(&node)
             .map(TransformAnim::current)
-            .or(target)
+            .or(target);
+        if self.scroll_anims.is_empty() {
+            base
+        } else {
+            self.scroll_anims.resolve_transform(node, base)
+        }
     }
 
     fn after_layout(
@@ -502,6 +526,29 @@ impl SkiaFrameHook for MotionDriver {
     ) {
         self.rect_glides
             .sync_layout(store, &self.tracked, layout_of, scroll_only, self.preference);
+        if !scroll_only {
+            self.scroll_anims
+                .sync_layout(store, &self.tracked, layout_of, self.preference);
+        }
+    }
+
+    fn on_scroll(
+        &mut self,
+        store: &NodeStore,
+        scroll_id: NodeId,
+        scroll_x: f32,
+        scroll_y: f32,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+    ) {
+        self.scroll_anims.on_scroll(
+            store,
+            scroll_id,
+            (scroll_x, scroll_y),
+            self.preference,
+            composite_dirty,
+            paint_dirty,
+        );
     }
 
     fn has_rect_overrides(&self) -> bool {
