@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `modules/linking` Showcase Example App
+
+- **`packages/modules/linking/example/` (`nativeview-example-linking-showcase`)**:
+  - Shipped standalone pure-spec `[workspace]` showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(760.0)`), and `nativeview-linking` (`DirectLinkingClient` `NV_MOD_LINKING_SERVICE_ID = 0x0013`, single-source URL & scheme validation, `take_pending_url` deep-link inbox draining, `LinkDragContributor`, and live `nv.link` `Link` table anchor rendering via `LinkWebSystem`).
+  - Desktop Skia runner (`src/main.rs` + `src/desktop.rs` with `--headless-smoke` and `--screenshot`) driven directly through `LinkingDesktopBridge` (`MemoryLinking` global Direct-FFI ops registration with post-drop unregistration check, zero `nativeview-linking/native` or `web-runtime` desktop dependency) plus Web/WASM mount (`src/web_mount.rs` + `web/index.html`) wiring real `WebLinking` Direct-FFI and `LinkWebSystem` (`<a href target rel>`).
+  - Verified across native `tests/headless.rs` (2/2 incl. `LinkWebSystem` SSR XSS stripping of `javascript:`), CPU-Skia `tests/skia.rs` (2/2) + `--headless-smoke`, 0-warning native + `wasm32` `clippy -D warnings`, and live headless-Chrome `tests/wasm_browser.rs` (real DOM `<a>` attrs, `window.open` invocation, `javascript:` & `nv://` blocking, and clean `Drop` unmount).
+
+---
+
 ## Wave 3.22: Standalone `modules/clipboard` & `modules/storage` Showcase Example Apps
 
 - **`packages/modules/clipboard/example/` (`nativeview-example-clipboard-showcase`)**:
