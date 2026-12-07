@@ -107,12 +107,14 @@ pub struct HostCallbackBridge<P: HostServiceProvider> {
 }
 
 impl<P: HostServiceProvider> HostCallbackBridge<P> {
+    /// Heap-pins `provider` so its C ABI callback pointer remains stable until dropped.
     pub fn new(provider: P) -> Self {
         Self {
             provider: Box::new(provider),
         }
     }
 
+    /// Borrows the pinned [`HostServiceProvider`].
     pub fn provider(&self) -> &P {
         &self.provider
     }

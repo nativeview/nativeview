@@ -1,69 +1,24 @@
 //! Lightweight zero-dependency Rust source lexer for `view!` syntax and `.rs` file scanning.
 
-/// 1-based `(line, column)` source position (UTF-8 scalar column).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-pub struct LineCol {
-    pub line: u32,
-    pub col: u32,
-}
+mod types;
 
-impl LineCol {
-    #[inline]
-    pub const fn new(line: u32, col: u32) -> Self {
-        Self { line, col }
-    }
-}
-
-/// Byte offset range `start..end` into the original UTF-8 source string.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct ByteSpan {
-    pub start: usize,
-    pub end: usize,
-}
-
-impl ByteSpan {
-    #[inline]
-    pub const fn new(start: usize, end: usize) -> Self {
-        Self { start, end }
-    }
-
-    #[inline]
-    pub fn slice(self, src: &str) -> &str {
-        &src[self.start..self.end]
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tok {
-    Ident,
-    Str,
-    RawStr,
-    Number,
-    OtherLit,
-    Punct,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Token {
-    pub kind: Tok,
-    pub start: usize,
-    pub end: usize,
-    /// Matching closing delimiter token index for `{`, `(`, `[` (`0` otherwise).
-    pub close: usize,
-}
-
-/// Lexer error with byte offset into the input source.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LexError {
-    UnterminatedComment { offset: usize },
-    UnterminatedString { offset: usize },
-    UnterminatedChar { offset: usize },
-    UnmatchedClose { offset: usize, found: char },
-    UnclosedDelimiter { offset: usize, open: char },
-}
+pub use types::{ByteSpan, LexError, LineCol, Tok, Token};
 
 /// Owned token and line-start tables of one lexed source, detached from the source borrow so
 /// callers can cache a lexed file (the `nv dev` baseline) and re-lex into the same buffers.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_view_syntax::LexTables;
+///
+/// let src = r#"Node(test_id: "root") { Text("hi") }"#;
+/// let tables = LexTables::tokenize(src).expect("valid tokens");
+/// let lex = tables.lex(src);
+/// assert_eq!(lex.ident(0), Some("Node"));
+/// assert!(lex.is_punct(1, b'('));
+/// assert!(lex.close(1) > 1);
+/// ```
 #[derive(Debug, Clone, Default)]
 pub struct LexTables {
     tokens: Vec<Token>,
@@ -373,39 +328,47 @@ impl LexTables {
 /// delimiter matching (see [`LexTables`]).
 #[derive(Debug, Clone, Copy)]
 pub struct Lex<'a> {
+    /// Original UTF-8 source text.
     pub src: &'a str,
+    /// Flat slice of lexed [`Token`]s in source order.
     pub tokens: &'a [Token],
     line_starts: &'a [usize],
 }
 
 impl<'a> Lex<'a> {
+    /// Returns the total number of tokens in this lexed view.
     #[inline]
     pub fn len(&self) -> usize {
         self.tokens.len()
     }
 
+    /// Returns `true` if the source produced zero tokens.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.tokens.is_empty()
     }
 
+    /// Returns the [`Tok`] category of token `idx`.
     #[inline]
     pub fn kind(&self, idx: usize) -> Tok {
         self.tokens[idx].kind
     }
 
+    /// Returns the original source slice for token `idx`.
     #[inline]
     pub fn text(&self, idx: usize) -> &'a str {
         let t = &self.tokens[idx];
         &self.src[t.start..t.end]
     }
 
+    /// Returns the [`ByteSpan`] of token `idx`.
     #[inline]
     pub fn span(&self, idx: usize) -> ByteSpan {
         let t = &self.tokens[idx];
         ByteSpan::new(t.start, t.end)
     }
 
+    /// Returns a [`ByteSpan`] covering tokens `start_tok..end_tok`.
     #[inline]
     pub fn range_span(&self, start_tok: usize, end_tok: usize) -> ByteSpan {
         if start_tok >= end_tok || start_tok >= self.tokens.len() {
@@ -419,38 +382,45 @@ impl<'a> Lex<'a> {
         ByteSpan::new(self.tokens[start_tok].start, self.tokens[last].end)
     }
 
+    /// Returns the identifier text at `idx` if it is a [`Tok::Ident`].
     #[inline]
     pub fn ident(&self, idx: usize) -> Option<&'a str> {
         (idx < self.tokens.len() && self.tokens[idx].kind == Tok::Ident)
             .then(|| self.text(idx))
     }
 
+    /// Returns `true` if token `idx` is an identifier equal to `expected`.
     #[inline]
     pub fn is_ident(&self, idx: usize, expected: &str) -> bool {
         self.ident(idx) == Some(expected)
     }
 
+    /// Returns the ASCII punctuation byte at `idx` if it is a [`Tok::Punct`].
     #[inline]
     pub fn punct_byte(&self, idx: usize) -> Option<u8> {
         (idx < self.tokens.len() && self.tokens[idx].kind == Tok::Punct)
             .then(|| self.src.as_bytes()[self.tokens[idx].start])
     }
 
+    /// Returns `true` if token `idx` is punctuation byte `ch`.
     #[inline]
     pub fn is_punct(&self, idx: usize, ch: u8) -> bool {
         self.punct_byte(idx) == Some(ch)
     }
 
+    /// Returns `true` if token `idx` is a normal or raw string literal.
     #[inline]
     pub fn is_string_lit(&self, idx: usize) -> bool {
         idx < self.tokens.len() && matches!(self.tokens[idx].kind, Tok::Str | Tok::RawStr)
     }
 
+    /// Returns the matching closing delimiter token index for opening delimiter `open`.
     #[inline]
     pub fn close(&self, open: usize) -> usize {
         self.tokens[open].close
     }
 
+    /// Advances past token `idx`, skipping an entire `{...}`, `(...)`, or `[...]` group in O(1).
     #[inline]
     pub fn step_over(&self, idx: usize) -> usize {
         if matches!(self.punct_byte(idx), Some(b'{' | b'(' | b'[')) {
@@ -460,6 +430,7 @@ impl<'a> Lex<'a> {
         }
     }
 
+    /// Maps a UTF-8 `byte_offset` to a 1-based [`LineCol`] using binary search.
     pub fn line_col(&self, byte_offset: usize) -> LineCol {
         let clamped = byte_offset.min(self.src.len());
         let line_idx = self

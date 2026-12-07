@@ -8,9 +8,15 @@ use nativeview_abi::{NvHostStatus, NvModStatus};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceError {
     /// Operation is pending async completion under `request_id`.
-    Pending { request_id: u64 },
+    Pending {
+        /// Monotonic host request ID tracking the pending completion.
+        request_id: u64,
+    },
     /// Host rejected output buffer capacity; caller needed `required` bytes.
-    BufferTooSmall { required: usize },
+    BufferTooSmall {
+        /// Minimum response buffer capacity in bytes required by the host.
+        required: usize,
+    },
     /// Capability is not supported on this platform/environment (e.g. headless or unbundled CLI).
     Unsupported,
     /// Host denied permission for the requested capability.

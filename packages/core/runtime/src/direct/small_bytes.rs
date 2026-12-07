@@ -51,6 +51,7 @@ impl<const N: usize> SmallBytes<N> {
         }
     }
 
+    /// Borrows the stored bytes as a contiguous slice.
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         match &self.inner {
@@ -59,6 +60,7 @@ impl<const N: usize> SmallBytes<N> {
         }
     }
 
+    /// Returns the number of stored bytes.
     #[inline]
     pub fn len(&self) -> usize {
         match &self.inner {
@@ -67,6 +69,7 @@ impl<const N: usize> SmallBytes<N> {
         }
     }
 
+    /// Returns `true` if zero bytes are stored.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0

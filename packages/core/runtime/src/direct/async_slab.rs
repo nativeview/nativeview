@@ -169,6 +169,7 @@ impl DirectAsyncSlab {
         GLOBAL.get_or_init(Self::new)
     }
 
+    /// Creates an empty, isolated [`DirectAsyncSlab`] (useful for unit tests).
     #[must_use]
     pub fn new() -> Self {
         let inner = Mutex::new(SlabInner::new());

@@ -34,11 +34,13 @@ impl<'a, T: FlatState> FlatSlice<'a, T> {
         }
     }
 
+    /// Returns the number of elements in this flat slice.
     #[inline]
     pub fn len(&self) -> usize {
         self.words.first().copied().unwrap_or(0) as usize
     }
 
+    /// Returns `true` if this flat slice contains zero elements.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -63,6 +65,7 @@ impl<'a, T: FlatState> FlatSlice<'a, T> {
         }
     }
 
+    /// Returns a zero-copy iterator yielding `T::View<'a>` for each element.
     #[inline]
     pub fn iter(&self) -> FlatSliceIter<'a, T> {
         FlatSliceIter {
@@ -241,14 +244,19 @@ impl<T: FlatStateOwned> FlatStateOwned for Vec<T> {
 /// Wrapper adapting any [`nativeview_store::FlatResource`] (`ImageSrc`, `ChartSpec`,
 /// `SvgPicture`, etc.) into a first-class [`FlatState`] without conflicting blanket impls.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FlatRes<R: FlatResource>(pub R);
+pub struct FlatRes<R: FlatResource>(
+    /// The wrapped [`FlatResource`] value.
+    pub R,
+);
 
 impl<R: FlatResource> FlatRes<R> {
+    /// Wraps `resource` as a [`FlatState`]-compatible [`FlatRes`].
     #[inline]
     pub const fn new(resource: R) -> Self {
         Self(resource)
     }
 
+    /// Unwraps and returns the inner [`FlatResource`].
     #[inline]
     pub fn into_inner(self) -> R {
         self.0

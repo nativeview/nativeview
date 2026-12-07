@@ -7,29 +7,37 @@
 /// Scheduling tier for the next async pump tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScheduleKind {
+    /// Run at the end of the current turn before painting.
     Microtask,
+    /// Yield to the host event loop and paint before resuming work.
     Macrotask,
 }
 
 /// Reason a synchronous direct pump window could not be entered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectPumpBlocked {
+    /// Another pump pass is currently executing on the stack.
     AlreadyPumping,
+    /// The scheduler has been shut down and ignores further pumps.
     Shutdown,
 }
 
 /// Action requested by an async/direct pump pass upon exiting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PumpNext {
+    /// All ready tasks completed; no follow-up tick is needed.
     Done,
     /// Early error or unwind exit: clear `pumping` without cancelling an already-armed
     /// pending token, promoting a mid-pump wake only when no token is already pending.
     KeepPending,
+    /// Schedule a follow-up microtask tick immediately.
     Microtask,
+    /// Yield via a macrotask tick to prevent starving paints or input.
     Macrotask,
 }
 
 impl PumpNext {
+    /// Maps a pump pass's `hit_cap` flag to [`Self::Macrotask`] (yield) or [`Self::Done`].
     #[inline]
     pub const fn from_hit_cap(hit_cap: bool) -> Self {
         if hit_cap {
@@ -42,6 +50,20 @@ impl PumpNext {
 
 /// Pure deterministic state machine coordinating `Waker::wake`, direct event/boot pumps, and
 /// cooperative microtask/macrotask ticks without re-entrancy or paint starvation.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_app::wake_sched::{PumpNext, ScheduleKind, WakeScheduler};
+///
+/// let mut sched = WakeScheduler::new();
+/// let (kind, token) = sched.on_wake().expect("first wake schedules a microtask");
+/// assert_eq!(kind, ScheduleKind::Microtask);
+/// // Coalesces duplicate wakes before the scheduled tick runs.
+/// assert!(sched.on_wake().is_none());
+/// assert!(sched.on_scheduled_tick_enter(token));
+/// assert!(sched.on_pump_exit(PumpNext::Done).is_none());
+/// ```
 #[derive(Debug)]
 pub struct WakeScheduler {
     alive: bool,
@@ -58,6 +80,7 @@ impl Default for WakeScheduler {
 }
 
 impl WakeScheduler {
+    /// Creates an active, idle [`WakeScheduler`].
     pub fn new() -> Self {
         Self {
             alive: true,
@@ -68,6 +91,7 @@ impl WakeScheduler {
         }
     }
 
+    /// Shuts down the scheduler, dropping any pending token and rejecting future wakes/pumps.
     pub fn shutdown(&mut self) {
         self.alive = false;
         self.pending = None;
@@ -96,6 +120,7 @@ impl WakeScheduler {
         Some((ScheduleKind::Microtask, token))
     }
 
+    /// Returns `true` while a direct or scheduled pump pass is actively executing.
     pub fn is_pumping(&self) -> bool {
         self.pumping
     }

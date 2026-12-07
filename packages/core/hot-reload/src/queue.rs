@@ -32,6 +32,29 @@ struct QueuedPatchMeta {
 ///
 /// Once warmed, pushing and draining patches performs **zero** heap allocations while capping
 /// queued entries/bytes (`256` entries / `256 KiB`) and shrinking post-burst spikes on [`Self::clear`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_engine::HotPatchMsg;
+/// use nativeview_hot_reload::PendingHotPatchQueue;
+///
+/// let mut queue = PendingHotPatchQueue::new();
+/// assert!(queue.is_empty());
+///
+/// let patch = HotPatchMsg::TemplatePatch {
+///     generation: 1,
+///     template_key: 1,
+///     node_path: Vec::new(),
+///     target_test_id: None,
+///     row_patch_words: Vec::new(),
+///     text_updates: vec![(0, "Updated".into())],
+///     text_replacements: Vec::new(),
+/// };
+/// assert!(queue.push(&patch));
+/// assert_eq!(queue.len(), 1);
+/// assert!(!queue.is_overflowed());
+/// ```
 #[derive(Debug, Default)]
 pub struct PendingHotPatchQueue {
     entries: Vec<QueuedPatchMeta>,
@@ -44,6 +67,7 @@ pub struct PendingHotPatchQueue {
 }
 
 impl PendingHotPatchQueue {
+    /// Creates an empty queue with zero eager heap allocations.
     #[inline]
     pub const fn new() -> Self {
         Self {
@@ -66,16 +90,19 @@ impl PendingHotPatchQueue {
         self.overflowed
     }
 
+    /// Returns `true` if no patches are currently queued.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Returns the number of currently queued `TemplatePatch` entries.
     #[inline]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns the total payload bytes currently stored across the queue's arenas.
     #[inline]
     pub fn arena_bytes(&self) -> usize {
         self.row_patch_words.len() * core::mem::size_of::<u32>()

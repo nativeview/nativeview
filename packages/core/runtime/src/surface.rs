@@ -1,5 +1,5 @@
 //! Core [`SurfaceRuntime`] facade: owner-thread affinity, panic/unwind invalidation,
-//! reader/writer [`SceneLock`] guards, and safe Rust / shared FFI operations.
+//! reader/writer scene lock guards, and safe Rust / shared FFI operations.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -35,6 +35,7 @@ pub struct SceneReadGuard<'a> {
 }
 
 impl<'a> SceneReadGuard<'a> {
+    /// Borrows the zero-copy [`NvSceneView`] locked for this guard's lifetime.
     #[inline]
     pub fn view(&self) -> &NvSceneView {
         &self.view
@@ -93,6 +94,7 @@ impl Drop for SurfaceRuntime {
 }
 
 impl SurfaceRuntime {
+    /// Creates a default [`SurfaceRuntime`] for `surface_id` and initial `viewport`.
     pub fn new(surface_id: SurfaceId, viewport: Viewport) -> Self {
         RuntimeBuilder::new()
             .surface_id(surface_id)
@@ -120,15 +122,18 @@ impl SurfaceRuntime {
         self.core.with_write(f)
     }
 
+    /// Borrows the cross-thread [`WakeBridge`] driving host redraw notifications.
     #[inline]
     pub fn wake_bridge(&self) -> &Arc<WakeBridge> {
         &self.core.wake
     }
 
+    /// Installs a coalesced wake callback invoked when the runtime schedules new work.
     pub fn set_wake_callback(&self, cb: WakeCallback) {
         self.core.wake.set_sink(cb);
     }
 
+    /// Clears the installed wake callback, synchronizing with any in-flight call.
     pub fn clear_wake_callback(&self) {
         self.core.wake.clear_sink();
     }
@@ -150,6 +155,7 @@ impl SurfaceRuntime {
         Ok(hub.notify(level))
     }
 
+    /// Attaches a [`RuntimeApp`] to this surface, replacing any prior app or pairing session.
     pub fn attach_app(&mut self, app: Box<dyn RuntimeApp>) -> Result<(), RuntimeError> {
         self.attach_app_shared(app)
     }
@@ -283,6 +289,7 @@ impl SurfaceRuntime {
         self.core.pair_connected.load(Ordering::Acquire)
     }
 
+    /// Detaches and drops the currently attached app, clearing its scene and direct bindings.
     pub fn detach_app(&mut self) -> Result<(), RuntimeError> {
         self.detach_app_shared()
     }
@@ -316,6 +323,7 @@ impl SurfaceRuntime {
         Ok(())
     }
 
+    /// Updates the surface [`Viewport`], returning `true` if dimensions or scale changed.
     pub fn set_viewport(&mut self, viewport: Viewport) -> Result<bool, RuntimeError> {
         self.set_viewport_shared(viewport)
     }
@@ -347,6 +355,7 @@ impl SurfaceRuntime {
         })
     }
 
+    /// Replaces the active [`DynLayoutEngine`] and republishes the laid-out scene.
     pub fn swap_layout_engine(&mut self, engine: DynLayoutEngine) -> Result<(), RuntimeError> {
         self.with_write(|inner| {
             let (store, resources, state) = inner.split_store_and_state();
@@ -371,6 +380,7 @@ impl SurfaceRuntime {
         Ok(())
     }
 
+    /// Returns the static name of the active layout engine (cross-thread safe).
     pub fn layout_engine_name(&self) -> Result<&'static str, RuntimeError> {
         self.check_not_poisoned()?;
         let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
@@ -379,6 +389,7 @@ impl SurfaceRuntime {
         Ok(unsafe { &*self.core.inner.get() }.state.layout_engine_name)
     }
 
+    /// Decodes and applies an `NV02` wire frame directly onto the runtime's scene store.
     pub fn submit_nv02(&mut self, bytes: &[u8]) -> Result<(), RuntimeError> {
         self.submit_nv02_shared(bytes)
     }
@@ -411,6 +422,7 @@ impl SurfaceRuntime {
         Ok(changed)
     }
 
+    /// Hit-tests the deepest pointer-eligible node at logical coordinates `(x, y)`.
     pub fn hit_test(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
@@ -439,6 +451,7 @@ impl SurfaceRuntime {
             .and_then(|s| s.hit_test_painted(inner.active_store(), x, y)))
     }
 
+    /// Hit-tests the deepest interactive node at logical coordinates `(x, y)`.
     pub fn hit_test_interaction(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
@@ -453,6 +466,7 @@ impl SurfaceRuntime {
             .and_then(|s| s.hit_test_interaction(inner.active_store(), x, y)))
     }
 
+    /// Scrolls `node_id` by logical delta `(dx, dy)` and returns the clamped `(scroll_x, scroll_y)`.
     pub fn scroll_by(
         &mut self,
         node_id: NodeId,
@@ -594,6 +608,7 @@ impl SurfaceRuntime {
         Some((resources.kind(id)?, resources.payload_bytes(id)?))
     }
 
+    /// Returns a snapshot of this runtime's [`NvRuntimeMetrics`] (cross-thread safe).
     pub fn metrics(&self) -> Result<NvRuntimeMetrics, RuntimeError> {
         self.check_not_poisoned()?;
         let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;

@@ -113,16 +113,19 @@ impl ReactiveRuntimeApp {
         self
     }
 
+    /// Returns the [`SurfaceId`] owned by this application adapter.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.surface.surface_id()
     }
 
+    /// Borrows the underlying [`ReactiveSurface`].
     #[inline]
     pub fn surface(&self) -> &ReactiveSurface {
         &self.surface
     }
 
+    /// Mutably borrows the underlying [`ReactiveSurface`].
     #[inline]
     pub fn surface_mut(&mut self) -> &mut ReactiveSurface {
         &mut self.surface
@@ -134,6 +137,7 @@ impl ReactiveRuntimeApp {
         self.surface.in_root_scope(f)
     }
 
+    /// Borrows the coalesced [`WakeBridge`] driving async wakeup notifications.
     #[inline]
     pub fn wake_bridge(&self) -> &Arc<WakeBridge> {
         self.wake.bridge()
@@ -173,41 +177,49 @@ impl ReactiveRuntimeApp {
         }
     }
 
+    /// Borrows the reactive [`HostProps`] store bound to this surface.
     #[inline]
     pub fn host_props(&self) -> &HostProps {
         &self.host_props
     }
 
+    /// Borrows the outbound [`HostEventEmitter`] queue bound to this surface.
     #[inline]
     pub fn event_emitter(&self) -> &HostEventEmitter {
         &self.event_emitter
     }
 
+    /// Borrows the inbound [`HostCommands`] FIFO queue bound to this surface.
     #[inline]
     pub fn host_commands(&self) -> &HostCommands {
         &self.host_commands
     }
 
+    /// Borrows the reactive [`ReactiveTraitStore`] holding window insets and text scale.
     #[inline]
     pub fn traits(&self) -> &ReactiveTraitStore {
         &self.traits
     }
 
+    /// Borrows the [`DirectHostHandle`] for synchronous direct host-service calls.
     #[inline]
     pub fn direct_host(&self) -> &DirectHostHandle {
         &self.direct_host
     }
 
+    /// Borrows the [`DirectEventBus`] delivering host service events to subscribers.
     #[inline]
     pub fn direct_events(&self) -> &DirectEventBus {
         &self.direct_events
     }
 
+    /// Returns the most recent [`SnapshotError`] recorded during state snapshot restore, if any.
     #[inline]
     pub fn last_state_error(&self) -> Option<SnapshotError> {
         self.last_state_error
     }
 
+    /// Returns the `StateSlab` [`HydrationReport`] summarizing adopted, mismatched, and missing slots.
     #[inline]
     pub fn hydration_report(&self) -> HydrationReport {
         self.surface.with_state_slab(nativeview_reactive::StateSlab::hydration_report)

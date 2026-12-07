@@ -30,18 +30,24 @@ pub const FFI_MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 /// Summary returned by [`FfiHostServices::ingest_batch`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BatchIngestStats {
+    /// Total async response records ingested (including cancellations).
     pub responses: usize,
+    /// Number of ingested response records carrying `NvHostStatus::Cancelled`.
     pub cancelled_responses: usize,
+    /// Unsolicited host-to-app push event records ingested.
     pub pushes: usize,
+    /// Inbound `NvChannelBus` message records ingested.
     pub channels: usize,
 }
 
 impl BatchIngestStats {
+    /// Returns the total number of records ingested across all kinds.
     #[inline]
     pub const fn total(&self) -> usize {
         self.responses + self.pushes + self.channels
     }
 
+    /// Returns the number of non-cancelled async response records ingested.
     #[inline]
     pub const fn non_cancelled_responses(&self) -> usize {
         self.responses.saturating_sub(self.cancelled_responses)
@@ -68,6 +74,7 @@ impl Default for FfiHostServices {
 }
 
 impl FfiHostServices {
+    /// Creates an unbound [`FfiHostServices`] client.
     pub fn new() -> Self {
         Self {
             typed_events: Arc::new(TypedEventBus::new()),
@@ -79,10 +86,12 @@ impl FfiHostServices {
         }
     }
 
+    /// Borrows the in-process [`TypedEventBus`] associated with this client.
     pub fn typed_events(&self) -> &Arc<TypedEventBus> {
         &self.typed_events
     }
 
+    /// Creates an [`FfiHostServices`] client immediately bound to `callbacks`.
     pub fn with_callbacks(callbacks: NvHostCallbacks) -> Self {
         let client = Self::new();
         client.bind(Some(callbacks));

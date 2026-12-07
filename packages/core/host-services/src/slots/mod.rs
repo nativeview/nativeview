@@ -18,7 +18,10 @@
 //! (where `TypeId` hashes, allocator instances, and trait vtables are not ABI-stable).
 //! Cross-dylib / foreign host calls must cross the C ABI (`NV_IFACE_HOST = 5` / `NvBytesSink`).
 
+mod builder;
 mod table;
+
+pub use builder::ServiceSlotsBuilder;
 
 use core::fmt;
 use core::ops::Deref;
@@ -99,12 +102,14 @@ impl ServiceSlotId {
         }
     }
 
+    /// Returns the raw `u16` slot index.
     #[must_use]
     #[inline(always)]
     pub const fn raw(self) -> u16 {
         self.0
     }
 
+    /// Returns the slot index widened to `usize` for array indexing.
     #[must_use]
     #[inline(always)]
     pub const fn as_usize(self) -> usize {
@@ -118,23 +123,35 @@ impl fmt::Display for ServiceSlotId {
     }
 }
 
-/// Built-in dense slot IDs for core host capabilities (`0..SLOT_USER_BASE`).
+/// Built-in dense slot ID for the clipboard capability (`0`).
 pub const SLOT_CLIPBOARD: ServiceSlotId = ServiceSlotId::from_const::<0>();
+/// Built-in dense slot ID for the filesystem capability (`1`).
 pub const SLOT_FILESYSTEM: ServiceSlotId = ServiceSlotId::from_const::<1>();
+/// Built-in dense slot ID for the secure-store / keychain capability (`2`).
 pub const SLOT_SECURE_STORE: ServiceSlotId = ServiceSlotId::from_const::<2>();
+/// Built-in dense slot ID for the URL linking / deep-link capability (`3`).
 pub const SLOT_LINKING: ServiceSlotId = ServiceSlotId::from_const::<3>();
+/// Built-in dense slot ID for the system environment (appearance/locale) capability (`4`).
 pub const SLOT_SYSTEM_ENV: ServiceSlotId = ServiceSlotId::from_const::<4>();
+/// Built-in dense slot ID for the notifications capability (`5`).
 pub const SLOT_NOTIFICATIONS: ServiceSlotId = ServiceSlotId::from_const::<5>();
+/// Built-in dense slot ID for the haptics capability (`6`).
 pub const SLOT_HAPTICS: ServiceSlotId = ServiceSlotId::from_const::<6>();
+/// Built-in dense slot ID for the desktop menu / tray capability (`7`).
 pub const SLOT_DESKTOP_MENU: ServiceSlotId = ServiceSlotId::from_const::<7>();
+/// Built-in dense slot ID for the camera capability (`8`).
 pub const SLOT_CAMERA: ServiceSlotId = ServiceSlotId::from_const::<8>();
+/// Built-in dense slot ID for the app scene / lifecycle capability (`9`).
 pub const SLOT_APP_SCENE: ServiceSlotId = ServiceSlotId::from_const::<9>();
+/// Built-in dense slot ID for the embedded webview capability (`10`).
 pub const SLOT_WEBVIEW: ServiceSlotId = ServiceSlotId::from_const::<10>();
+/// Built-in dense slot ID for the video playback capability (`11`).
 pub const SLOT_VIDEO: ServiceSlotId = ServiceSlotId::from_const::<11>();
 
 /// Associates a typed service interface (`dyn SomeBackend` or concrete `T`) with its compile-time
 /// dense [`ServiceSlotId`], enabling zero-argument `slots.get::<dyn SomeBackend>()` calls.
 pub trait ServiceSlot: Send + Sync + 'static {
+    /// Compile-time dense slot index assigned to this service interface.
     const SLOT: ServiceSlotId;
 }
 
@@ -150,12 +167,14 @@ pub struct ServiceHandle<T: ?Sized + Send + Sync + 'static> {
 }
 
 impl<T: ?Sized + Send + Sync + 'static> ServiceHandle<T> {
+    /// Wraps an `Arc<T>` into a cached [`ServiceHandle`].
     #[must_use]
     #[inline]
     pub fn new(service: Arc<T>) -> Self {
         Self { inner: service }
     }
 
+    /// Allocates a single `Arc<T>` around `service` and returns a [`ServiceHandle`].
     #[must_use]
     #[inline]
     pub fn from_value(service: T) -> Self
@@ -167,24 +186,28 @@ impl<T: ?Sized + Send + Sync + 'static> ServiceHandle<T> {
         }
     }
 
+    /// Borrows the underlying `Arc<T>`.
     #[must_use]
     #[inline]
     pub fn as_arc(&self) -> &Arc<T> {
         &self.inner
     }
 
+    /// Unwraps the underlying `Arc<T>`.
     #[must_use]
     #[inline]
     pub fn into_arc(self) -> Arc<T> {
         self.inner
     }
 
+    /// Returns the strong reference count of the underlying `Arc<T>`.
     #[must_use]
     #[inline]
     pub fn strong_count(&self) -> usize {
         Arc::strong_count(&self.inner)
     }
 
+    /// Returns `true` if `self` and `other` point to the same underlying service allocation.
     #[must_use]
     #[inline]
     pub fn ptr_eq(&self, other: &Self) -> bool {
@@ -287,7 +310,7 @@ impl ServiceSlots {
         table: None,
     };
 
-    fn from_staged(staged: StagedTable) -> Self {
+    pub(in crate::slots) fn from_staged(staged: StagedTable) -> Self {
         match staged.into_arc() {
             None => Self::EMPTY,
             Some(table) => {
@@ -300,12 +323,14 @@ impl ServiceSlots {
         }
     }
 
+    /// Returns an empty [`ServiceSlots`] snapshot with zero heap allocations.
     #[must_use]
     #[inline]
     pub const fn empty() -> Self {
         Self::EMPTY
     }
 
+    /// Creates a new [`ServiceSlotsBuilder`] for populating an immutable snapshot.
     #[must_use]
     #[inline]
     pub fn builder() -> ServiceSlotsBuilder {
@@ -500,134 +525,5 @@ impl ServiceSlots {
     #[inline(always)]
     pub fn slot_capacity(&self) -> usize {
         self.as_hot_slice().len()
-    }
-}
-
-/// Mutable builder producing an immutable [`ServiceSlots`] snapshot.
-#[derive(Default)]
-pub struct ServiceSlotsBuilder {
-    slots: Vec<Option<OwnedSlot>>,
-}
-
-impl ServiceSlotsBuilder {
-    #[must_use]
-    #[inline]
-    pub fn new() -> Self {
-        Self { slots: Vec::new() }
-    }
-
-    /// Registers `service` at `T::SLOT` (replacing any prior entry at that slot).
-    #[inline]
-    pub fn insert<T: ServiceSlot + ?Sized>(&mut self, service: Arc<T>) -> &mut Self {
-        self.insert_at::<T>(T::SLOT, service)
-    }
-
-    /// Registers `service` at an explicit dense [`ServiceSlotId`].
-    pub fn insert_at<T: ?Sized + Send + Sync + 'static>(
-        &mut self,
-        slot: ServiceSlotId,
-        service: Arc<T>,
-    ) -> &mut Self {
-        let idx = slot.as_usize();
-        if idx >= self.slots.len() {
-            self.slots.resize_with(idx + 1, || None);
-        }
-        self.slots[idx] = Some(OwnedSlot::new::<T>(service));
-        self
-    }
-
-    /// Wraps concrete `service` in a single `Arc<T>` and registers it at `T::SLOT`.
-    #[inline]
-    pub fn insert_value<T: ServiceSlot + Sized>(&mut self, service: T) -> &mut Self {
-        self.insert::<T>(Arc::new(service))
-    }
-
-    /// Wraps concrete `service` in a single `Arc<T>` and registers it at `slot`.
-    #[inline]
-    pub fn insert_value_at<T: Send + Sync + 'static>(
-        &mut self,
-        slot: ServiceSlotId,
-        service: T,
-    ) -> &mut Self {
-        self.insert_at::<T>(slot, Arc::new(service))
-    }
-
-    /// Builder-style variant of [`Self::insert`].
-    #[must_use]
-    #[inline]
-    pub fn set<T: ServiceSlot + ?Sized>(mut self, service: Arc<T>) -> Self {
-        self.insert::<T>(service);
-        self
-    }
-
-    /// Builder-style variant of [`Self::insert_at`].
-    #[must_use]
-    #[inline]
-    pub fn set_at<T: ?Sized + Send + Sync + 'static>(
-        mut self,
-        slot: ServiceSlotId,
-        service: Arc<T>,
-    ) -> Self {
-        self.insert_at::<T>(slot, service);
-        self
-    }
-
-    /// Builder-style variant of [`Self::insert_value`].
-    #[must_use]
-    #[inline]
-    pub fn set_value<T: ServiceSlot + Sized>(mut self, service: T) -> Self {
-        self.insert_value::<T>(service);
-        self
-    }
-
-    /// Builder-style variant of [`Self::insert_value_at`].
-    #[must_use]
-    #[inline]
-    pub fn set_value_at<T: Send + Sync + 'static>(
-        mut self,
-        slot: ServiceSlotId,
-        service: T,
-    ) -> Self {
-        self.insert_value_at::<T>(slot, service);
-        self
-    }
-
-    /// Clears `slot` if populated.
-    #[inline]
-    pub fn remove(&mut self, slot: ServiceSlotId) -> &mut Self {
-        if let Some(entry) = self.slots.get_mut(slot.as_usize()) {
-            *entry = None;
-        }
-        self
-    }
-
-    /// Builder-style variant of [`Self::remove`].
-    #[must_use]
-    #[inline]
-    pub fn without(mut self, slot: ServiceSlotId) -> Self {
-        self.remove(slot);
-        self
-    }
-
-    /// Freezes the registered slots into an immutable, lock-free [`ServiceSlots`] snapshot.
-    #[must_use]
-    pub fn build(mut self) -> ServiceSlots {
-        while self.slots.last().is_some_and(Option::is_none) {
-            let _ = self.slots.pop();
-        }
-        if self.slots.is_empty() {
-            return ServiceSlots::EMPTY;
-        }
-        let mut staged = StagedTable::with_capacity(self.slots.len());
-        for entry in self.slots {
-            match entry {
-                Some(owned) => {
-                    let (hot, vt) = owned.into_parts();
-                    staged.push_slot(hot, vt);
-                }
-                None => staged.push_empty(),
-            }
-        }
-        ServiceSlots::from_staged(staged)
     }
 }

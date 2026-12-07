@@ -1,16 +1,65 @@
-//! Thin C ABI and host-bridge application adapter (`nativeview-app`) over `nativeview-reactive`,
-//! `nativeview-view`, and `nativeview-engine` (`default-features = false`).
+//! Thin C ABI and host-bridge application adapter over `nativeview-reactive`, `nativeview-view`,
+//! and `nativeview-engine`.
 //!
-//! Bridges [`nativeview_view::ReactiveSurface`] to:
-//! - [`nativeview_engine::RuntimeApp`] via [`ReactiveRuntimeApp`] (zero-serialization in-process
-//!   direct mode with coalesced [`nativeview_engine::WakeBridge`] wakeups, `StateSlab`
-//!   snapshots/hot-reload 3-way merge, and `SERVICE_WINDOW` inset trait dispatch).
-//! - [`nativeview_engine::NvApp`] via [`ReactiveSurfaceApp`] and [`ReactiveMultiSurfaceNvApp`]
-//!   for `export_nv_app!` / `cdylib` / embedded host integration.
-//! - [`HostProps`], [`HostEventEmitter`], [`HostCommands`], [`DirectHostHandle`],
-//!   [`DirectEventBus`], [`MultiSurface`], and [`ReactiveStateFile`].
+//! `nativeview-app` bridges a reactive [`nativeview_view::ReactiveSurface`] to Native View
+//! Engine's host runtime traits ([`nativeview_engine::RuntimeApp`] and
+//! [`nativeview_engine::NvApp`]), wiring coalesced async wakeups, typed host props, outbound host
+//! events, imperative commands, direct host services, multi-surface routing, and atomic
+//! `StateSlab` persistence. Most applications access these types via the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`nativeview::app` /
+//! `nativeview::prelude::*`).
+//!
+//! ![Native View Engine Architecture](https://nativeview.org/assets/docs/arch-overview.svg)
+//!
+//! ## Quick Start
+//!
+//! Wrap any declarative `view!` root in [`ReactiveRuntimeApp`] to drive layout, events, and
+//! reactive updates through [`nativeview_engine::RuntimeApp`]:
+//!
+//! ```rust
+//! use nativeview_abi::{FrameId, SurfaceId};
+//! use nativeview_app::prelude::*;
+//! use nativeview_engine::RuntimeApp;
+//! use nativeview_tables::tables::TextContent;
+//!
+//! let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+//!     let props = use_host_props();
+//!     view! {
+//!         Node(test_id: "root") {
+//!             Text(move || props.get_str("title").unwrap_or_else(|| "Untitled".into()))
+//!         }
+//!     }
+//! });
+//!
+//! let _frame = app.render_frame(FrameId(1));
+//! assert!(app.surface().store().live_nodes().count() >= 2);
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :--- | :--- |
+//! | `hot-reload` | No | Enables live Tier-1 `AnchorKey` hot-patching through `nativeview-hot-reload` |
+//!
+//! ## Key Types & Modules
+//!
+//! - [`ReactiveRuntimeApp`] — zero-serialization in-process [`nativeview_engine::RuntimeApp`]
+//!   adapter with coalesced [`nativeview_engine::WakeBridge`] wakeups and state snapshots.
+//! - [`ReactiveSurfaceApp`] & [`ReactiveAppSpec`] — reusable [`nativeview_engine::NvApp`]
+//!   wrapper for `export_nv_app!` / `cdylib` and embedded hosts.
+//! - [`MultiSurface`], [`ReactiveMultiSurfaceApp`], & [`create_multi_surface`] — multi-window and
+//!   route-keyed surface coordination.
+//! - [`HostProps`], [`HostEventEmitter`], & [`HostCommands`] — reactive host-to-guest props,
+//!   outbound custom events, and imperative command queues.
+//! - [`DirectHostHandle`] & [`DirectEventBus`] — zero-copy `NV_IFACE_DIRECT_HOST` service calls
+//!   and retained host event subscriptions.
+//! - [`ReactiveStateFile`] — crash-atomic `StateSlab` snapshot persistence.
+//! - [`WakeScheduler`] — target-independent coalesced microtask/macrotask pump state machine.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod direct_host;
 pub mod host_bridge;

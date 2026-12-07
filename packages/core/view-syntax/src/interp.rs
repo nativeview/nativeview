@@ -121,7 +121,9 @@ fn is_rust_keyword(ident: &str) -> bool {
 /// Segment of an [`InterpolatedString`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterpPart {
+    /// Static unescaped text fragment.
     Literal(String),
+    /// Dynamic `{...}` interpolation slot.
     Expr(InterpSlot),
 }
 
@@ -248,11 +250,13 @@ pub enum StringAnalysis {
 }
 
 impl StringAnalysis {
+    /// Returns `true` when this literal contains no `{...}` interpolation slots.
     #[inline]
     pub fn is_static(&self) -> bool {
         matches!(self, Self::Static(_))
     }
 
+    /// Borrows the unescaped static string if this literal has no interpolations.
     #[inline]
     pub fn as_static(&self) -> Option<&str> {
         match self {
@@ -261,6 +265,7 @@ impl StringAnalysis {
         }
     }
 
+    /// Borrows the parsed [`InterpolatedString`] if this literal contains interpolations.
     #[inline]
     pub fn as_dynamic(&self) -> Option<&InterpolatedString> {
         match self {

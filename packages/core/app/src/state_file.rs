@@ -66,11 +66,13 @@ impl ReactiveStateFile {
         &mut self.file
     }
 
+    /// Returns recovery statistics from the most recent state-file load.
     #[inline]
     pub fn recovery_stats(&self) -> StateRecoveryStats {
         self.file.recovery_stats()
     }
 
+    /// Returns the monotonic generation counter of the underlying [`StateFile`].
     #[inline]
     pub fn generation(&self) -> u64 {
         self.file.generation()

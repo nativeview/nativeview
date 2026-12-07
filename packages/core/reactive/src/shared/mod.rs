@@ -216,6 +216,7 @@ pub struct SharedAtom<T: Send + Sync + 'static> {
 }
 
 impl<T: Send + Sync + 'static> SharedAtom<T> {
+    /// Declares a lazily initialized `static`-compatible [`SharedAtom`] using `init`.
     pub const fn new(init: fn() -> T) -> Self {
         Self {
             init: AtomInit::Fn(init),
@@ -223,6 +224,7 @@ impl<T: Send + Sync + 'static> SharedAtom<T> {
         }
     }
 
+    /// Creates an eagerly initialized [`SharedAtom`] holding `value`.
     pub fn from_value(value: T) -> Self {
         let cell = OnceLock::new();
         let _ = cell.set(AtomInner::new(value));
@@ -245,17 +247,20 @@ impl<T: Send + Sync + 'static> SharedAtom<T> {
         })
     }
 
+    /// Acquires a shared read guard borrowing the current value.
     #[inline]
     pub fn read(&self) -> SharedReadGuard<'_, T> {
         self.inner().read()
     }
 
+    /// Borrows `&T` under a shared read guard and runs `f`.
     #[inline]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         let g = self.read();
         f(&g)
     }
 
+    /// Returns a clone of the current value.
     #[inline]
     pub fn get(&self) -> T
     where
@@ -264,33 +269,38 @@ impl<T: Send + Sync + 'static> SharedAtom<T> {
         self.read().clone()
     }
 
+    /// Returns the monotonic write generation counter for this atom.
     #[inline]
     pub fn generation(&self) -> u64 {
         self.inner().generation()
     }
 
+    /// Returns the number of currently subscribed surface bridges.
     #[inline]
     pub fn subscriber_count(&self) -> usize {
         self.inner().subscriber_count()
     }
 
+    /// Replaces the atom's value, notifies all subscribed surfaces, and returns the new generation.
     #[inline]
     pub fn set(&self, next: T) -> u64 {
         self.inner().set(next)
     }
 
+    /// Mutates the atom's value in place under a write lock and notifies all subscribed surfaces.
     #[inline]
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         self.inner().with_mut(f)
     }
 
+    /// Mutates the value and notifies subscribers only if `f` returns `true`.
     #[inline]
     pub fn update_if(&self, f: impl FnOnce(&mut T) -> bool) -> bool {
         self.inner().update_if(f)
     }
 }
 
-/// Owned, `Clone + Send + Sync` cross-surface / cross-thread reactive signal sharing [`AtomInner<T>`].
+/// Owned, `Clone + Send + Sync` cross-surface / cross-thread reactive signal sharing atomic backing state.
 pub struct SharedSignal<T: Send + Sync + 'static> {
     pub(crate) inner: Arc<AtomInner<T>>,
 }
@@ -322,23 +332,27 @@ impl<T: Send + Sync + 'static> fmt::Debug for SharedSignal<T> {
 }
 
 impl<T: Send + Sync + 'static> SharedSignal<T> {
+    /// Creates a new cross-thread [`SharedSignal`] initialized to `initial`.
     pub fn new(initial: T) -> Self {
         Self {
             inner: Arc::new(AtomInner::new(initial)),
         }
     }
 
+    /// Acquires a shared read guard borrowing the current value.
     #[inline]
     pub fn read(&self) -> SharedReadGuard<'_, T> {
         self.inner.read()
     }
 
+    /// Borrows `&T` under a shared read guard and runs `f`.
     #[inline]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         let g = self.read();
         f(&g)
     }
 
+    /// Returns a clone of the current value.
     #[inline]
     pub fn get(&self) -> T
     where
@@ -347,26 +361,31 @@ impl<T: Send + Sync + 'static> SharedSignal<T> {
         self.read().clone()
     }
 
+    /// Returns the monotonic write generation counter for this signal.
     #[inline]
     pub fn generation(&self) -> u64 {
         self.inner.generation()
     }
 
+    /// Returns the number of currently subscribed surface bridges.
     #[inline]
     pub fn subscriber_count(&self) -> usize {
         self.inner.subscriber_count()
     }
 
+    /// Replaces the signal's value, notifies subscribed surfaces, and returns the new generation.
     #[inline]
     pub fn set(&self, next: T) -> u64 {
         self.inner.set(next)
     }
 
+    /// Mutates the value in place under a write lock and notifies subscribed surfaces.
     #[inline]
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         self.inner.with_mut(f)
     }
 
+    /// Mutates the value and notifies subscribers only if `f` returns `true`.
     #[inline]
     pub fn update_if(&self, f: impl FnOnce(&mut T) -> bool) -> bool {
         self.inner.update_if(f)

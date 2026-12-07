@@ -134,6 +134,7 @@ impl<T: 'static> From<FieldSignal<T>> for ReadSignal<T> {
 }
 
 impl<T: 'static> ReadSignal<T> {
+    /// Returns `true` if the underlying signal, memo, or field is still alive.
     #[inline]
     pub fn is_alive(self) -> bool {
         let (kind, idx) = unpack_tagged(self.tagged_index.0);
@@ -158,6 +159,7 @@ impl<T: 'static> ReadSignal<T> {
         }
     }
 
+    /// Tracks the underlying dependency and borrows `&T` inside `f`.
     #[track_caller]
     #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
@@ -203,6 +205,7 @@ impl<T: 'static> ReadSignal<T> {
         }
     }
 
+    /// Tracks the underlying dependency and borrows `&T` inside `f`, panicking if disposed.
     #[track_caller]
     #[inline]
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
@@ -210,6 +213,7 @@ impl<T: 'static> ReadSignal<T> {
             .expect("ReadSignal::with on disposed handle")
     }
 
+    /// Tracks the underlying dependency and returns a cloned `T`, panicking if disposed.
     #[track_caller]
     #[inline]
     pub fn get(self) -> T
@@ -219,6 +223,7 @@ impl<T: 'static> ReadSignal<T> {
         self.with(Clone::clone)
     }
 
+    /// Fallible variant of [`Self::get`].
     #[track_caller]
     #[inline]
     pub fn try_read(self) -> Result<T, ReactiveError>
@@ -228,6 +233,7 @@ impl<T: 'static> ReadSignal<T> {
         self.try_with(Clone::clone)
     }
 
+    /// Returns a cloned `T` without subscribing the active observer.
     #[inline]
     pub fn peek(self) -> T
     where
@@ -287,6 +293,7 @@ impl<T: 'static> From<LocalSignal<T>> for WriteSignal<T> {
 }
 
 impl<T: 'static> WriteSignal<T> {
+    /// Returns `true` if the underlying flat or local signal is still alive.
     #[inline]
     pub fn is_alive(self) -> bool {
         let (kind, idx) = unpack_tagged(self.tagged_index.0);
@@ -307,11 +314,13 @@ impl<T: 'static> WriteSignal<T> {
         }
     }
 
+    /// Writes `next` into the underlying signal and notifies subscribers (no-op if disposed).
     #[inline]
     pub fn set(self, next: T) {
         let _ = self.try_set(next);
     }
 
+    /// Fallibly writes `next` into the underlying signal and notifies subscribers.
     pub fn try_set(self, next: T) -> Result<(), ReactiveError> {
         let (kind, idx) = unpack_tagged(self.tagged_index.0);
         match kind {
@@ -419,6 +428,7 @@ impl<T: 'static> fmt::Debug for CopyProp<T> {
 }
 
 impl<T: 'static> CopyProp<T> {
+    /// Wraps a non-reactive static value into a [`CopyProp<T>`].
     #[inline]
     pub fn from_static(value: T) -> Self {
         let sv = StoredValue::new(value);
@@ -429,6 +439,7 @@ impl<T: 'static> CopyProp<T> {
         }
     }
 
+    /// Wraps a flat [`Signal<T>`] into a [`CopyProp<T>`].
     #[inline]
     pub fn from_signal(sig: Signal<T>) -> Self
     where
@@ -437,6 +448,7 @@ impl<T: 'static> CopyProp<T> {
         Self::from_read_signal(sig.read_only())
     }
 
+    /// Wraps a [`LocalSignal<T>`] into a [`CopyProp<T>`].
     #[inline]
     pub fn from_local(sig: LocalSignal<T>) -> Self {
         Self {
@@ -446,6 +458,7 @@ impl<T: 'static> CopyProp<T> {
         }
     }
 
+    /// Wraps a [`Memo<T>`] into a [`CopyProp<T>`].
     #[inline]
     pub fn from_memo(memo: Memo<T>) -> Self {
         Self {
@@ -474,6 +487,7 @@ impl<T: 'static> CopyProp<T> {
         }
     }
 
+    /// Wraps a scope-owned derived closure `Fn() -> T` into a [`CopyProp<T>`].
     pub fn from_derived(f: impl Fn() -> T + 'static) -> Self {
         with_runtime(|rt| {
             let scope = rt.current_scope.get();
@@ -518,6 +532,7 @@ impl<T: 'static> CopyProp<T> {
         unpack_copy_prop(self.tagged_index).0 != COPY_PROP_STORED
     }
 
+    /// Fallibly evaluates or reads the prop and passes `&T` into `f`.
     #[track_caller]
     #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
@@ -570,12 +585,14 @@ impl<T: 'static> CopyProp<T> {
         }
     }
 
+    /// Reads or evaluates the prop and passes `&T` into `f`, panicking if disposed.
     #[track_caller]
     #[inline]
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
         self.try_with(f).expect("CopyProp::with on disposed handle")
     }
 
+    /// Reads or evaluates the prop and returns a cloned `T`, panicking if disposed.
     #[track_caller]
     #[inline]
     pub fn get(self) -> T

@@ -24,7 +24,7 @@ pub struct TickOutcome {
 }
 
 impl SurfaceRuntime {
-    /// Returns a cross-thread-safe [`FrameWaker`] bound directly to this surface's [`WakeBridge`].
+    /// Returns a cross-thread-safe [`FrameWaker`] bound directly to this surface's [`crate::WakeBridge`].
     ///
     /// Waking a slot via this waker (or a derived [`SlotWaker`]) performs zero heap allocations
     /// and remains safe to call even after the runtime is dropped.

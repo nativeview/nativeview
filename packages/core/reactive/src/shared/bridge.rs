@@ -81,6 +81,7 @@ pub struct SharedAtomBridge {
 }
 
 impl SharedAtomBridge {
+    /// Creates a new per-surface [`SharedAtomBridge`] bound to `surface_id`.
     pub fn new(surface_id: SurfaceId) -> Self {
         Self {
             wake: Arc::new(SharedWakeInner::new(surface_id)),
@@ -88,26 +89,31 @@ impl SharedAtomBridge {
         }
     }
 
+    /// Returns the [`SurfaceId`] associated with this bridge.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.wake.surface_id
     }
 
+    /// Borrows the internal coalesced [`WakeBridge`] signaled on cross-thread writes.
     #[inline]
     pub fn wake_bridge(&self) -> &Arc<WakeBridge> {
         &self.wake.wake_bridge
     }
 
+    /// Installs a host wake callback triggered when background threads mutate subscribed atoms.
     #[inline]
     pub fn set_wake_sink(&self, cb: WakeCallback) {
         self.wake.wake_bridge.set_sink(cb);
     }
 
+    /// Clears the installed host wake callback.
     #[inline]
     pub fn clear_wake_sink(&self) {
         self.wake.wake_bridge.clear_sink();
     }
 
+    /// Attaches or clears the owning runtime's [`SurfaceWaker`].
     pub fn set_surface_waker(&self, waker: Option<SurfaceWaker>) {
         *self
             .wake
@@ -127,11 +133,13 @@ impl SharedAtomBridge {
         });
     }
 
+    /// Returns `true` if any subscribed shared atom has changed since the last [`Self::sync_dirty`].
     #[inline]
     pub fn has_dirty(&self) -> bool {
         self.wake.dirty.load(Ordering::Acquire)
     }
 
+    /// Returns the number of deduplicated subscribed atom/signal slots currently active.
     #[inline]
     pub fn active_slot_count(&self) -> usize {
         self.slots.borrow().len()
@@ -335,6 +343,7 @@ impl<T: Send + Sync + 'static> Clone for SharedAtomHandle<T> {
 impl<T: Send + Sync + 'static> Copy for SharedAtomHandle<T> {}
 
 impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
+    /// Tracks this atom on the active observer and returns a shared read guard.
     #[track_caller]
     #[inline]
     pub fn read(&self) -> SharedReadGuard<'_, T> {
@@ -342,6 +351,7 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
         self.atom.read()
     }
 
+    /// Tracks this atom and borrows `&T` inside `f`.
     #[track_caller]
     #[inline]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
@@ -349,6 +359,7 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
         self.atom.with(f)
     }
 
+    /// Tracks this atom and returns a clone of its current value.
     #[track_caller]
     #[inline]
     pub fn get(&self) -> T
@@ -359,6 +370,7 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
         self.atom.get()
     }
 
+    /// Updates the atom from the owner thread, notifying local triggers and sibling surfaces.
     #[inline]
     pub fn set(&self, value: T) -> u64 {
         let bridge = find_bridge_in_scope(self.bridge_scope);
@@ -373,6 +385,7 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
         next_gen
     }
 
+    /// Mutates the atom in place from the owner thread, notifying local triggers and sibling surfaces.
     #[inline]
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let bridge = find_bridge_in_scope(self.bridge_scope);
@@ -387,6 +400,7 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
         out
     }
 
+    /// Tracks this atom and returns its monotonic generation counter.
     #[track_caller]
     #[inline]
     pub fn generation(&self) -> u64 {
@@ -404,6 +418,7 @@ pub struct SharedSignalHandle<T: Send + Sync + 'static> {
 }
 
 impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
+    /// Tracks this signal on the active observer and returns a shared read guard.
     #[track_caller]
     #[inline]
     pub fn read(&self) -> SharedReadGuard<'_, T> {
@@ -411,6 +426,7 @@ impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
         self.signal.read()
     }
 
+    /// Tracks this signal and borrows `&T` inside `f`.
     #[track_caller]
     #[inline]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
@@ -418,6 +434,7 @@ impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
         self.signal.with(f)
     }
 
+    /// Tracks this signal and returns a clone of its current value.
     #[track_caller]
     #[inline]
     pub fn get(&self) -> T
@@ -428,6 +445,7 @@ impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
         self.signal.get()
     }
 
+    /// Updates the signal from the owner thread, notifying local triggers and sibling surfaces.
     #[inline]
     pub fn set(&self, value: T) -> u64 {
         let bridge = find_bridge_in_scope(self.bridge_scope);
@@ -442,6 +460,7 @@ impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
         next_gen
     }
 
+    /// Mutates the signal in place from the owner thread, notifying local triggers and sibling surfaces.
     #[inline]
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let bridge = find_bridge_in_scope(self.bridge_scope);
@@ -456,6 +475,7 @@ impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
         out
     }
 
+    /// Tracks this signal and returns its monotonic generation counter.
     #[track_caller]
     #[inline]
     pub fn generation(&self) -> u64 {

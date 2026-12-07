@@ -318,6 +318,7 @@ pub struct Task {
 }
 
 impl Task {
+    /// Returns the generational [`TaskId`] identifying this spawned task.
     #[inline]
     pub const fn id(self) -> TaskId {
         self.id

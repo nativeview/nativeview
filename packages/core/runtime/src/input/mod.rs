@@ -232,21 +232,25 @@ impl<'a> RuntimeInputCtx<'a> {
         }
     }
 
+    /// Returns the [`SurfaceId`] currently receiving input.
     #[inline]
     pub const fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Borrows the surface's active [`NodeStore`].
     #[inline]
     pub fn store(&self) -> &NodeStore {
         self.store
     }
 
+    /// Borrows the surface's [`LaidOutScene`] (`None` on headless surfaces).
     #[inline]
     pub fn scene(&self) -> Option<&LaidOutScene<DynLayoutEngine>> {
         self.scene.as_deref()
     }
 
+    /// Mutably borrows the surface's [`LaidOutScene`] (`None` on headless surfaces).
     #[inline]
     pub fn scene_mut(&mut self) -> Option<&mut LaidOutScene<DynLayoutEngine>> {
         self.scene.as_deref_mut()
@@ -353,6 +357,7 @@ impl<'a> RuntimeInputCtx<'a> {
 }
 
 impl SurfaceRuntime {
+    /// Registers an input interceptor for `kinds` at [`InputPriority::NORMAL`].
     pub fn add_input_interceptor(
         &mut self,
         kinds: InputKinds,
@@ -361,6 +366,7 @@ impl SurfaceRuntime {
         self.add_input_interceptor_with_priority(kinds, InputPriority::NORMAL, interceptor)
     }
 
+    /// Registers an input interceptor for `kinds` at `priority`.
     pub fn add_input_interceptor_with_priority(
         &mut self,
         kinds: InputKinds,
@@ -375,6 +381,7 @@ impl SurfaceRuntime {
         })
     }
 
+    /// Removes the previously registered input interceptor `id`, returning `true` if it existed.
     pub fn remove_input_interceptor(&mut self, id: InputHookId) -> Result<bool, RuntimeError> {
         let removed = self.with_write(|inner| Ok(inner.state.input_interceptors.remove(id)))?;
         let existed = removed.is_some();
@@ -382,6 +389,7 @@ impl SurfaceRuntime {
         Ok(existed)
     }
 
+    /// Registers a default-action handler for `kinds` at [`InputPriority::NORMAL`].
     pub fn add_default_action(
         &mut self,
         kinds: InputKinds,
@@ -390,6 +398,7 @@ impl SurfaceRuntime {
         self.add_default_action_with_priority(kinds, InputPriority::NORMAL, action)
     }
 
+    /// Registers a default-action handler for `kinds` at `priority`.
     pub fn add_default_action_with_priority(
         &mut self,
         kinds: InputKinds,
@@ -406,6 +415,7 @@ impl SurfaceRuntime {
         })
     }
 
+    /// Removes the previously registered default-action handler `id`, returning `true` if it existed.
     pub fn remove_default_action(&mut self, id: InputHookId) -> Result<bool, RuntimeError> {
         let removed = self.with_write(|inner| {
             let r = inner.state.default_actions.remove(id);
@@ -432,10 +442,12 @@ impl SurfaceRuntime {
         })
     }
 
+    /// Dispatches a validated event batch through interceptors, the attached app, and default actions.
     pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> Result<bool, RuntimeError> {
         self.dispatch_events_shared(events)
     }
 
+    /// Dispatches a validated event batch and returns the detailed [`InputDispatchOutcome`].
     pub fn dispatch_events_with_outcome(
         &mut self,
         events: ValidatedEvents<'_>,

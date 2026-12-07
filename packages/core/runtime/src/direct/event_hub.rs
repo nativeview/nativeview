@@ -99,6 +99,7 @@ impl DirectEventHub {
         GLOBAL.get_or_init(Self::new)
     }
 
+    /// Creates an empty, isolated [`DirectEventHub`] (useful for unit tests).
     #[must_use]
     pub fn new() -> Self {
         let surfaces = RwLock::new(Vec::with_capacity(8));

@@ -90,16 +90,19 @@ impl DirectSurfaceBinding {
         (binding, seeded)
     }
 
+    /// Returns the generation-stamped [`SurfaceToken`] identifying this direct binding.
     #[inline]
     pub fn token(&self) -> SurfaceToken {
         self.state.token
     }
 
+    /// Borrows the bounded per-surface [`DirectSurfaceQueue`].
     #[inline]
     pub fn queue(&self) -> &DirectSurfaceQueue {
         &self.state.queue
     }
 
+    /// Returns the C ABI [`NvDirectHostEnv`] vtable bound to this surface generation.
     #[inline]
     pub fn env(&self) -> NvDirectHostEnv {
         let env_ctx = (&*self.state as *const DirectEnvState)

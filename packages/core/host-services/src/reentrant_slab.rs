@@ -29,6 +29,7 @@ impl<K, V> Default for ReentrantSlotSlab<K, V> {
 }
 
 impl<K, V> ReentrantSlotSlab<K, V> {
+    /// Creates an empty [`ReentrantSlotSlab`] with zero eager allocations.
     pub const fn new() -> Self {
         Self {
             next_gen: 1,
@@ -44,6 +45,7 @@ impl<K, V> ReentrantSlotSlab<K, V> {
         self.slots.len()
     }
 
+    /// Returns `true` if no slots (active or retired) are stored.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()

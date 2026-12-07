@@ -57,6 +57,7 @@ impl Default for MultiSurface {
 }
 
 impl MultiSurface {
+    /// Creates an empty multi-surface coordinator with no managed surfaces.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -81,26 +82,31 @@ impl MultiSurface {
         self.retained_events.len()
     }
 
+    /// Returns the number of currently registered surfaces.
     #[inline]
     pub fn len(&self) -> usize {
         self.surfaces.len()
     }
 
+    /// Returns `true` if no surfaces are currently registered.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.surfaces.is_empty()
     }
 
+    /// Returns `true` if a surface with `surface_id` is currently registered.
     #[inline]
     pub fn contains(&self, surface_id: SurfaceId) -> bool {
         self.surfaces.iter().any(|(id, _)| *id == surface_id)
     }
 
+    /// Iterates over all registered [`SurfaceId`]s in insertion order.
     #[inline]
     pub fn surface_ids(&self) -> impl Iterator<Item = SurfaceId> + '_ {
         self.surfaces.iter().map(|(id, _)| *id)
     }
 
+    /// Borrows the [`ReactiveRuntimeApp`] registered under `surface_id`, if present.
     #[inline]
     pub fn get(&self, surface_id: SurfaceId) -> Option<&ReactiveRuntimeApp> {
         self.surfaces
@@ -109,6 +115,7 @@ impl MultiSurface {
             .map(|(_, app)| app)
     }
 
+    /// Mutably borrows the [`ReactiveRuntimeApp`] registered under `surface_id`, if present.
     #[inline]
     pub fn get_mut(&mut self, surface_id: SurfaceId) -> Option<&mut ReactiveRuntimeApp> {
         self.surfaces
@@ -152,7 +159,7 @@ impl MultiSurface {
     }
 
     /// Removes and returns the [`ReactiveRuntimeApp`] for `surface_id`, leaving sibling surfaces
-    /// and their shared [`DirectEventBus`] subscriptions intact.
+    /// and their shared [`crate::DirectEventBus`] subscriptions intact.
     pub fn remove_surface(&mut self, surface_id: SurfaceId) -> Option<ReactiveRuntimeApp> {
         let pos = self.surfaces.iter().position(|(id, _)| *id == surface_id)?;
         Some(self.surfaces.remove(pos).1)
@@ -313,6 +320,7 @@ pub struct SurfaceMountCtx {
 }
 
 impl SurfaceMountCtx {
+    /// Creates a mount context for `surface_id` with its route `surface_key` and `initial_props`.
     #[must_use]
     pub fn new(
         surface_id: SurfaceId,
@@ -326,16 +334,19 @@ impl SurfaceMountCtx {
         }
     }
 
+    /// Returns the target [`SurfaceId`] being mounted.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Returns the route key identifying which view to mount on this surface.
     #[inline]
     pub fn surface_key(&self) -> &str {
         &self.surface_key
     }
 
+    /// Returns the initial binary `NvBinValue` props payload passed by the host.
     #[inline]
     pub fn initial_props(&self) -> &[u8] {
         &self.initial_props
@@ -432,16 +443,19 @@ pub struct ReactiveMultiSurfaceNvApp<A: ReactiveMultiSurfaceApp> {
 }
 
 impl<A: ReactiveMultiSurfaceApp> ReactiveMultiSurfaceNvApp<A> {
+    /// Borrows the underlying [`ReactiveRuntimeApp`].
     #[inline]
     pub fn runtime_app(&self) -> &ReactiveRuntimeApp {
         &self.inner
     }
 
+    /// Borrows the underlying [`ReactiveSurface`].
     #[inline]
     pub fn surface(&self) -> &ReactiveSurface {
         self.inner.surface()
     }
 
+    /// Mutably borrows the underlying [`ReactiveSurface`].
     #[inline]
     pub fn surface_mut(&mut self) -> &mut ReactiveSurface {
         self.inner.surface_mut()

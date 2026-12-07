@@ -5,7 +5,8 @@
 //! multiple async `Pending` requests remain in flight, bounds outbound queue depth, and enforces
 //! [`NV_HOST_BATCH_MAX_BYTES`] per drained batch.
 
-use std::collections::{BTreeMap, VecDeque};
+mod state;
+
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
@@ -18,10 +19,9 @@ use crate::error::ServiceError;
 use crate::provider::{
     next_host_request_id, HostChannelEvent, HostEvent, HostPushEvent, ResponseBuf,
 };
-
-/// Number of inline in-flight slots kept off-heap so synchronous invocations stay 0-alloc even
-/// while several long-lived `Pending` requests are outstanding.
-const INLINE_IN_FLIGHT_SLOTS: usize = 8;
+use state::{
+    CompletionSinkState, PendingMeta, QueuedRecord, ReadyWakeFn, INLINE_IN_FLIGHT_SLOTS,
+};
 
 /// High-bit tag separating owner-scoped (`owner_tag != 0`) host request tokens from typical
 /// unscoped (`owner_tag == 0`) caller IDs so concurrent callers never collide.
@@ -42,194 +42,16 @@ pub enum HandlerReply {
 }
 
 impl HandlerReply {
+    /// Constructs a synchronous [`Self::Ready`] reply from any buffer convertible to [`ResponseBuf`].
     #[inline]
     pub fn ready(bytes: impl Into<ResponseBuf>) -> Self {
         Self::Ready(bytes.into())
     }
 
+    /// Constructs an empty synchronous [`Self::Ready`] reply with zero heap allocations.
     #[inline]
     pub const fn empty() -> Self {
         Self::Ready(ResponseBuf::empty())
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct PendingMeta {
-    owner_tag: u64,
-    caller_request_id: u64,
-    service_id: u32,
-    method_id: u32,
-}
-
-#[derive(Debug, Clone)]
-struct QueuedRecord {
-    owner_tag: u64,
-    host_request_id: u64,
-    kind: NvHostEventKind,
-    flags: u8,
-    status: NvHostStatus,
-    service_id: u32,
-    method_or_event_or_channel: u32,
-    request_id: u64,
-    payload: Vec<u8>,
-}
-
-impl QueuedRecord {
-    #[inline]
-    fn response(host_request_id: u64, meta: PendingMeta, status: NvHostStatus, payload: Vec<u8>) -> Self {
-        Self {
-            owner_tag: meta.owner_tag,
-            host_request_id,
-            kind: NvHostEventKind::Response,
-            flags: 0,
-            status,
-            service_id: meta.service_id,
-            method_or_event_or_channel: meta.method_id,
-            request_id: meta.caller_request_id,
-            payload,
-        }
-    }
-}
-
-type ReadyWakeFn = Arc<dyn Fn() + Send + Sync>;
-
-struct CompletionSinkState {
-    inline_in_flight: [Option<(u64, PendingMeta)>; INLINE_IN_FLIGHT_SLOTS],
-    overflow_in_flight: BTreeMap<u64, PendingMeta>,
-    records: VecDeque<QueuedRecord>,
-    max_queued_records: usize,
-    on_ready: Option<ReadyWakeFn>,
-    dropped_oversized_records: u64,
-    dropped_overflow_records: u64,
-}
-
-impl CompletionSinkState {
-    fn new(max_queued_records: usize) -> Self {
-        Self {
-            inline_in_flight: [None; INLINE_IN_FLIGHT_SLOTS],
-            overflow_in_flight: BTreeMap::new(),
-            records: VecDeque::new(),
-            max_queued_records: max_queued_records.max(1),
-            on_ready: None,
-            dropped_oversized_records: 0,
-            dropped_overflow_records: 0,
-        }
-    }
-
-    #[inline]
-    fn has_owner_caller_id(&self, owner_tag: u64, caller_request_id: u64) -> bool {
-        self.inline_in_flight.iter().any(|slot| {
-            matches!(
-                slot,
-                Some((_, m)) if m.owner_tag == owner_tag && m.caller_request_id == caller_request_id
-            )
-        }) || (!self.overflow_in_flight.is_empty()
-            && self.overflow_in_flight.values().any(|m| {
-                m.owner_tag == owner_tag && m.caller_request_id == caller_request_id
-            }))
-    }
-
-    #[inline]
-    fn has_host_id(&self, host_id: u64) -> bool {
-        self.inline_in_flight
-            .iter()
-            .any(|slot| matches!(slot, Some((id, _)) if *id == host_id))
-            || (!self.overflow_in_flight.is_empty()
-                && self.overflow_in_flight.contains_key(&host_id))
-            || self
-                .records
-                .iter()
-                .any(|r| r.kind == NvHostEventKind::Response && r.host_request_id == host_id)
-    }
-
-    #[inline]
-    fn owner_tag_for(&self, host_id: u64) -> Option<u64> {
-        for slot in &self.inline_in_flight {
-            if let Some((id, meta)) = slot
-                && *id == host_id
-            {
-                return Some(meta.owner_tag);
-            }
-        }
-        if self.overflow_in_flight.is_empty() {
-            return None;
-        }
-        self.overflow_in_flight.get(&host_id).map(|m| m.owner_tag)
-    }
-
-    #[inline]
-    fn insert_in_flight(&mut self, host_id: u64, meta: PendingMeta) -> bool {
-        let mut free_slot: Option<usize> = None;
-        for (idx, slot) in self.inline_in_flight.iter().enumerate() {
-            match slot {
-                Some((id, existing))
-                    if *id == host_id
-                        || (existing.owner_tag == meta.owner_tag
-                            && existing.caller_request_id == meta.caller_request_id) =>
-                {
-                    return false;
-                }
-                None if free_slot.is_none() => free_slot = Some(idx),
-                _ => {}
-            }
-        }
-        if !self.overflow_in_flight.is_empty()
-            && (self.overflow_in_flight.contains_key(&host_id)
-                || self.overflow_in_flight.values().any(|existing| {
-                    existing.owner_tag == meta.owner_tag
-                        && existing.caller_request_id == meta.caller_request_id
-                }))
-        {
-            return false;
-        }
-        if let Some(idx) = free_slot {
-            self.inline_in_flight[idx] = Some((host_id, meta));
-        } else {
-            self.overflow_in_flight.insert(host_id, meta);
-        }
-        true
-    }
-
-    #[inline]
-    fn remove_in_flight(&mut self, request_id: u64) -> Option<PendingMeta> {
-        for slot in &mut self.inline_in_flight {
-            if let Some((id, _)) = slot
-                && *id == request_id
-            {
-                return slot.take().map(|(_, m)| m);
-            }
-        }
-        if self.overflow_in_flight.is_empty() {
-            return None;
-        }
-        self.overflow_in_flight.remove(&request_id)
-    }
-
-    #[inline]
-    fn in_flight_len(&self) -> usize {
-        self.inline_in_flight
-            .iter()
-            .filter(|s| s.is_some())
-            .count()
-            + self.overflow_in_flight.len()
-    }
-
-    fn push_record_bounded(&mut self, record: QueuedRecord) {
-        if self.records.len() >= self.max_queued_records {
-            // Prefer dropping the oldest unsolicited Push/Channel record over an async Response
-            // so pending callers still resolve whenever possible.
-            if let Some(pos) = self
-                .records
-                .iter()
-                .position(|r| r.kind != NvHostEventKind::Response)
-            {
-                let _ = self.records.remove(pos);
-            } else {
-                let _ = self.records.pop_front();
-            }
-            self.dropped_overflow_records = self.dropped_overflow_records.saturating_add(1);
-        }
-        self.records.push_back(record);
     }
 }
 
@@ -259,10 +81,12 @@ impl std::fmt::Debug for CompletionSink {
 }
 
 impl CompletionSink {
+    /// Creates a [`CompletionSink`] with [`DEFAULT_COMPLETION_QUEUE_CAP`] capacity.
     pub fn new() -> Self {
         Self::with_max_queued_records(DEFAULT_COMPLETION_QUEUE_CAP)
     }
 
+    /// Creates a [`CompletionSink`] bounded to at most `max_queued_records` outbound records.
     pub fn with_max_queued_records(max_queued_records: usize) -> Self {
         let inner = Arc::new(Mutex::new(CompletionSinkState::new(max_queued_records)));
         // Eagerly prime OS mutex storage (e.g. Darwin lazy allocated `os_unfair_lock`)
@@ -271,6 +95,7 @@ impl CompletionSink {
         Self { inner }
     }
 
+    /// Installs or clears the wake callback invoked whenever new records become ready to drain.
     pub fn set_on_ready(&self, callback: Option<ReadyWakeFn>) {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         st.on_ready = callback;
@@ -285,13 +110,32 @@ impl CompletionSink {
 
     /// Registers an in-flight request tagged with `owner_tag` so sibling windows/generations are
     /// isolated across close and hot reload; returns `None` on duplicate `(owner_tag, caller_request_id)`.
-    pub fn register_in_flight_for_owner(&self, owner_tag: u64, caller_request_id: u64, service_id: u32, method_id: u32) -> Option<u64> {
-        self.register_in_flight_for_owner_with_id(owner_tag, caller_request_id, None, service_id, method_id)
+    pub fn register_in_flight_for_owner(
+        &self,
+        owner_tag: u64,
+        caller_request_id: u64,
+        service_id: u32,
+        method_id: u32,
+    ) -> Option<u64> {
+        self.register_in_flight_for_owner_with_id(
+            owner_tag,
+            caller_request_id,
+            None,
+            service_id,
+            method_id,
+        )
     }
 
     /// Like [`Self::register_in_flight_for_owner`], reusing `preferred_host_id` when provided and
     /// unused (preserves `host_request_id` across C-callback `BufferTooSmall` retries).
-    pub fn register_in_flight_for_owner_with_id(&self, owner_tag: u64, caller_request_id: u64, preferred_host_id: Option<u64>, service_id: u32, method_id: u32) -> Option<u64> {
+    pub fn register_in_flight_for_owner_with_id(
+        &self,
+        owner_tag: u64,
+        caller_request_id: u64,
+        preferred_host_id: Option<u64>,
+        service_id: u32,
+        method_id: u32,
+    ) -> Option<u64> {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if st.has_owner_caller_id(owner_tag, caller_request_id) {
             return None;
@@ -313,7 +157,16 @@ impl CompletionSink {
             }
             candidate
         };
-        st.insert_in_flight(host_id, PendingMeta { owner_tag, caller_request_id, service_id, method_id }).then_some(host_id)
+        st.insert_in_flight(
+            host_id,
+            PendingMeta {
+                owner_tag,
+                caller_request_id,
+                service_id,
+                method_id,
+            },
+        )
+        .then_some(host_id)
     }
 
     /// Returns the `owner_tag` associated with an in-flight `host_request_id`, if present.
@@ -347,7 +200,12 @@ impl CompletionSink {
             } else {
                 (status, payload)
             };
-            st.push_record_bounded(QueuedRecord::response(request_id, meta, final_status, final_payload));
+            st.push_record_bounded(QueuedRecord::response(
+                request_id,
+                meta,
+                final_status,
+                final_payload,
+            ));
             st.on_ready.clone()
         };
         if let Some(cb) = wake {
@@ -356,17 +214,26 @@ impl CompletionSink {
         true
     }
 
+    /// Resolves an in-flight `request_id` with `NvHostStatus::Ok` and `payload`.
     #[inline]
     pub fn complete_ok(&self, request_id: u64, payload: Vec<u8>) -> bool {
         self.complete(request_id, NvHostStatus::Ok, payload)
     }
 
+    /// Resolves an in-flight `request_id` with the status mapped from `err`.
     #[inline]
     pub fn complete_err(&self, request_id: u64, err: &ServiceError) -> bool {
         self.complete(request_id, err.to_status(), Vec::new())
     }
 
-    fn push_unscoped(&self, kind: NvHostEventKind, flags: u8, service_id: u32, event_or_chan: u32, payload: Vec<u8>) {
+    fn push_unscoped(
+        &self,
+        kind: NvHostEventKind,
+        flags: u8,
+        service_id: u32,
+        event_or_chan: u32,
+        payload: Vec<u8>,
+    ) {
         let wake = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if payload.len() > NV_HOST_BATCH_MAX_PAYLOAD {
@@ -399,7 +266,13 @@ impl CompletionSink {
     /// Enqueues an inbound `Channel` record into the next drained batch.
     pub fn push_channel(&self, channel_id: u32, retain: bool, payload: Vec<u8>) {
         let flags = if retain { NV_HOST_RECORD_FLAG_RETAIN } else { 0 };
-        self.push_unscoped(NvHostEventKind::Channel, flags, SERVICE_CHANNEL, channel_id, payload);
+        self.push_unscoped(
+            NvHostEventKind::Channel,
+            flags,
+            SERVICE_CHANNEL,
+            channel_id,
+            payload,
+        );
     }
 
     /// Drains all queued `Push` and `Channel` records as [`HostEvent`]s in-place, leaving
@@ -429,12 +302,20 @@ impl CompletionSink {
         events
     }
 
+    /// Returns the number of records dropped because their payload exceeded [`NV_HOST_BATCH_MAX_PAYLOAD`].
     pub fn dropped_oversized_count(&self) -> u64 {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).dropped_oversized_records
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dropped_oversized_records
     }
 
+    /// Returns the number of queued records evicted due to reaching `max_queued_records`.
     pub fn dropped_overflow_count(&self) -> u64 {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).dropped_overflow_records
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dropped_overflow_records
     }
 
     /// Flushes every currently in-flight `Pending` request as a [`NvHostStatus::Cancelled`]
@@ -445,13 +326,23 @@ impl CompletionSink {
             let mut count = 0usize;
             for idx in 0..INLINE_IN_FLIGHT_SLOTS {
                 if let Some((host_id, meta)) = st.inline_in_flight[idx].take() {
-                    st.push_record_bounded(QueuedRecord::response(host_id, meta, NvHostStatus::Cancelled, Vec::new()));
+                    st.push_record_bounded(QueuedRecord::response(
+                        host_id,
+                        meta,
+                        NvHostStatus::Cancelled,
+                        Vec::new(),
+                    ));
                     count += 1;
                 }
             }
             if !st.overflow_in_flight.is_empty() {
                 for (host_id, meta) in std::mem::take(&mut st.overflow_in_flight) {
-                    st.push_record_bounded(QueuedRecord::response(host_id, meta, NvHostStatus::Cancelled, Vec::new()));
+                    st.push_record_bounded(QueuedRecord::response(
+                        host_id,
+                        meta,
+                        NvHostStatus::Cancelled,
+                        Vec::new(),
+                    ));
                     count += 1;
                 }
             }
@@ -494,7 +385,8 @@ impl CompletionSink {
             }
         }
         let before = st.overflow_in_flight.len();
-        st.overflow_in_flight.retain(|_, meta| meta.owner_tag != owner_tag);
+        st.overflow_in_flight
+            .retain(|_, meta| meta.owner_tag != owner_tag);
         discarded += before - st.overflow_in_flight.len();
         st.records
             .retain(|r| !(r.kind == NvHostEventKind::Response && r.owner_tag == owner_tag));
@@ -522,7 +414,8 @@ impl CompletionSink {
                     st.records.push_back(rec);
                     continue;
                 }
-                let rec_bytes = host_batch_padded_record_len(rec.payload.len()).unwrap_or(usize::MAX);
+                let rec_bytes =
+                    host_batch_padded_record_len(rec.payload.len()).unwrap_or(usize::MAX);
                 if written > 0 && builder.as_bytes().len().saturating_add(rec_bytes) > max_bytes {
                     st.records.push_back(rec);
                     stopped_on_cap = true;
@@ -583,20 +476,34 @@ impl CompletionSink {
     }
 
     /// Drains unscoped `Push`/`Channel` records and `owner_tag`'s `Response` records in FIFO order.
-    pub fn drain_owner_and_broadcasts_into(&self, owner_tag: u64, builder: &mut NvHostEventBatchBuilder) -> Result<usize, NvHostBatchError> {
+    pub fn drain_owner_and_broadcasts_into(
+        &self,
+        owner_tag: u64,
+        builder: &mut NvHostEventBatchBuilder,
+    ) -> Result<usize, NvHostBatchError> {
         self.drain_filtered_into_with_budget(builder, NV_HOST_BATCH_MAX_BYTES, |r| {
             r.kind != NvHostEventKind::Response || r.owner_tag == owner_tag
         })
     }
 
+    /// Returns the number of currently in-flight pending async requests.
     pub fn in_flight_count(&self) -> usize {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).in_flight_len()
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .in_flight_len()
     }
 
+    /// Returns the number of queued outbound records awaiting drain.
     pub fn queued_count(&self) -> usize {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).records.len()
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .records
+            .len()
     }
 
+    /// Removes and returns a queued `Response` record matching `request_id`, if present.
     pub fn take_completed_response(
         &self,
         request_id: u64,

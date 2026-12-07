@@ -5,6 +5,7 @@ pub mod flat;
 pub mod flat_vec;
 pub mod merge;
 mod snapshot;
+mod types;
 
 use std::any::TypeId;
 use std::collections::VecDeque;
@@ -38,10 +39,15 @@ pub const SLOT_STORAGE_BYTES: u32 = 1 << 3;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlotHeader {
+    /// Deterministic 64-bit slot key (call-site hash or explicit `slot_key(name)`).
     pub key: u64,
+    /// Compile-time `XXH64` [`FlatState::TYPE_TAG`] identifying the slot's schema.
     pub type_tag: u64,
+    /// Starting offset in the word or byte span pool.
     pub offset: u32,
+    /// Payload length in `u32` words or `u8` bytes (depending on [`SLOT_STORAGE_BYTES`]).
     pub len: u32,
+    /// Bitmask of `SLOT_*` flags (`SLOT_LIVE`, `SLOT_PERSIST`, `SLOT_VOLATILE`, `SLOT_STORAGE_BYTES`).
     pub flags: u32,
 }
 
@@ -142,6 +148,7 @@ impl StateSlab {
         }
     }
 
+    /// Returns the number of currently live slots in the slab.
     #[inline]
     pub fn live_slot_count(&self) -> usize {
         self.headers
@@ -159,31 +166,37 @@ impl StateSlab {
             .count()
     }
 
+    /// Returns how many times the slab's span pools have been compacted.
     #[inline]
     pub fn compaction_count(&self) -> usize {
         self.compactions
     }
 
+    /// Borrows the flat slice of [`SlotHeader`] descriptors.
     #[inline]
     pub fn headers(&self) -> &[SlotHeader] {
         &self.headers
     }
 
+    /// Borrows the contiguous backing `u32` word pool.
     #[inline]
     pub fn words_data(&self) -> &[u32] {
         self.words.data()
     }
 
+    /// Borrows the contiguous backing `u8` byte pool (used by `FlatStr` slots).
     #[inline]
     pub fn bytes_data(&self) -> &[u8] {
         self.bytes.data()
     }
 
+    /// Returns the [`HydrationReport`] recorded by the most recent snapshot/hot-reload hydration.
     #[inline]
     pub fn hydration_report(&self) -> HydrationReport {
         self.hydration_report
     }
 
+    /// Returns `true` if a staged hot-reload archive is awaiting Frame-0 hydration.
     #[inline]
     pub fn has_pending_hot_reload(&self) -> bool {
         self.pending_hot_reload.is_some()

@@ -1,6 +1,6 @@
 //! Single-entry versioned C ABI (`nv_runtime_get_interface`) exporting [`NvRuntimeApi`].
 //!
-//! Every entry point runs through [`with_runtime`]: null-handle rejection, panic containment,
+//! Every entry point runs through a central runtime guard: null-handle rejection, panic containment,
 //! and `RuntimeError` → status / thread-local `last_error` mapping live in one place.
 
 mod app_files;

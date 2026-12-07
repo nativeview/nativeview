@@ -48,6 +48,7 @@ pub struct NvWindowManager {
 }
 
 impl NvWindowManager {
+    /// Creates a new thread-safe [`NvWindowManager`] handle.
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(WindowManager::new()),
@@ -61,6 +62,7 @@ impl Default for NvWindowManager {
     }
 }
 
+/// Allocates a new heap-boxed [`NvWindowManager`] for native hosts (free with [`nv_wm_destroy`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn nv_wm_create() -> *mut NvWindowManager {
     catch_unwind(AssertUnwindSafe(|| {

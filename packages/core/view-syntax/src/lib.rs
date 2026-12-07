@@ -1,10 +1,62 @@
 //! Canonical zero-bloat `view!` syntax AST, parser, deterministic `XXH64` [`AnchorKey`] hasher,
 //! Tier-1 direct-root allowlist, and string interpolation analyzer.
 //!
-//! Single-sourced between `packages/core/view-macros` and `packages/tools/cli/src/view_diff` with
-//! only `nativeview-hash` as a dependency (zero `syn`, zero full `wasm32` support).
+//! `nativeview-view-syntax` is single-sourced between `nativeview-view-macros` (compile-time macro
+//! expansion) and `nativeview-cli`'s `view_diff` (hot-reload patch generation) with only
+//! `nativeview-hash` as a dependency — no `syn` or `proc-macro2` required. Most applications use
+//! the `view!` macro through the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate rather than depending on this parser directly.
+//!
+//! ![Native View Engine View Syntax & Reactivity Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! Parse a `view!` body and assign deterministic [`AnchorKey`]s for hot-patching or tooling:
+//!
+//! ```rust
+//! use nativeview_view_syntax::{parse_view_with_anchors, ViewNode};
+//!
+//! let src = r#"
+//!     Node(test_id: "card") {
+//!         Text("Count: {count}")
+//!     }
+//! "#;
+//! let block = parse_view_with_anchors(src, "src/app.rs", 0).expect("valid view! syntax");
+//! assert_eq!(block.children.len(), 1);
+//!
+//! let ViewNode::Element(card) = &block.children[0] else {
+//!     panic!("expected Node element");
+//! };
+//! assert_eq!(card.tag_name(), "Node");
+//! assert!(card.is_direct_root_patchable());
+//! assert!(card.anchor.is_some());
+//! ```
+//!
+//! Analyze string literals for static vs reactive interpolation:
+//!
+//! ```rust
+//! use nativeview_view_syntax::{analyze_string_literal, InterpClassification};
+//!
+//! let analysis = analyze_string_literal(r#""Hello, {name}!""#, false).expect("valid string");
+//! assert!(!analysis.is_static());
+//! assert_eq!(
+//!     analysis.classify_with_reactive(|id| id == "name"),
+//!     InterpClassification::Reactive,
+//! );
+//! ```
+//!
+//! ## Key Types & Functions
+//!
+//! - [`parse_view_body`] & [`parse_view_with_anchors`] — parse a `view!` macro body into a [`ViewBlock`].
+//! - [`scan_file_views`] & [`scan_lex_views`] — discover and parse every `view!` invocation in a `.rs` file.
+//! - [`compute_anchor_key`] & [`assign_anchors`] — deterministic `XXH64` [`AnchorKey`] assignment.
+//! - [`analyze_string_literal`] & [`StringAnalysis`] — static vs reactive `{...}` string interpolation analysis.
+//! - [`LexTables`] & [`Lex`] — reusable zero-dependency Rust source lexer with O(1) delimiter matching.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 mod anchor;
 mod ast;
@@ -42,11 +94,14 @@ pub use workspace::{
 /// [`analyze_string_literal`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxError {
+    /// Zero-based UTF-8 byte offset where the syntax error occurred.
     pub offset: usize,
+    /// Human-readable description of the syntax error.
     pub message: String,
 }
 
 impl SyntaxError {
+    /// Creates a new [`SyntaxError`] at `offset` with the given diagnostic `message`.
     #[inline]
     pub fn new(offset: usize, message: impl Into<String>) -> Self {
         Self {

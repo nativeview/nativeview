@@ -10,11 +10,14 @@ const MAX_NESTED_STR_BYTES: usize = 64 * 1024 * 1024;
 /// Borrowed slice into a `StateSlab` slot's backing storage.
 #[derive(Clone, Copy, Debug)]
 pub enum SlabData<'a> {
+    /// Little-endian `u32` word slice from the slab's word pool.
     Words(&'a [u32]),
+    /// Raw UTF-8/binary byte slice from the slab's byte pool.
     Bytes(&'a [u8]),
 }
 
 impl<'a> SlabData<'a> {
+    /// Returns the borrowed word slice if this slot uses word storage.
     #[inline(always)]
     pub fn as_words(self) -> Option<&'a [u32]> {
         match self {
@@ -23,6 +26,7 @@ impl<'a> SlabData<'a> {
         }
     }
 
+    /// Returns the borrowed byte slice if this slot uses byte storage.
     #[inline(always)]
     pub fn as_bytes(self) -> Option<&'a [u8]> {
         match self {
@@ -55,13 +59,19 @@ pub const fn combine_type_tag(domain: &[u8], a: u64, b: u64, c: u64) -> u64 {
 /// A value whose live representation lives directly inside [`crate::StateSlab`]'s contiguous
 /// pointer-free little-endian `SpanPool<u32>` or `SpanPool<u8>`.
 pub trait FlatState: Sized + 'static {
+    /// Compile-time deterministic `XXH64` schema hash rejecting mismatched snapshot layouts.
     const TYPE_TAG: u64;
+    /// Set to `true` when this type stores its top-level payload in the byte pool (e.g. `String`).
     const USES_BYTE_SLAB: bool = false;
+    /// Fixed word width for zero-directory fast-path encoding (`None` for variable-width types).
     const FIXED_WORDS: Option<usize> = None;
 
+    /// Zero-copy borrowed view projected directly from slab words or bytes.
     type View<'a>;
 
+    /// Encodes `self` into the slab's word or byte scratch buffer.
     fn write_to_slab(&self, words_out: &mut Vec<u32>, bytes_out: &mut Vec<u8>);
+    /// Validates raw slab storage before projecting [`Self::View`] or materializing an owned value.
     #[inline]
     fn validate_slab_bytes(data: SlabData<'_>) -> bool {
         match data {
@@ -69,16 +79,22 @@ pub trait FlatState: Sized + 'static {
             SlabData::Bytes(_) => false,
         }
     }
+    /// Projects a zero-copy [`Self::View`] from previously validated [`SlabData`].
     fn view_from_slab<'a>(data: SlabData<'a>) -> Self::View<'a>;
 
+    /// Encodes `self` as little-endian `u32` words for nested composition inside structs/vecs/enums.
     fn encode_words(&self, out: &mut Vec<u32>);
+    /// Validates a nested word slice, returning the exact number of `u32` words consumed.
     fn validate_words(words: &[u32]) -> Option<usize>;
+    /// Projects a zero-copy [`Self::View`] and consumed word count from validated `words`.
     fn view_from_words<'a>(words: &'a [u32]) -> (Self::View<'a>, usize);
 }
 
 /// Extension of [`FlatState`] for types that can also be materialized into owned Rust values.
 pub trait FlatStateOwned: FlatState {
+    /// Materializes an owned `Self` from previously validated [`SlabData`].
     fn from_slab(data: SlabData<'_>) -> Self;
+    /// Decodes an owned `Self` and consumed word count from a nested `u32` word slice.
     fn decode_words(words: &[u32]) -> Option<(Self, usize)>;
 }
 

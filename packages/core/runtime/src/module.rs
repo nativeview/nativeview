@@ -426,6 +426,7 @@ fn apply_initial_surface_props(app: &mut dyn RuntimeApp, surface_key: &str, prop
 }
 
 impl SurfaceRuntime {
+    /// Returns the [`SurfaceId`] owned by this runtime.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.core.surface_id

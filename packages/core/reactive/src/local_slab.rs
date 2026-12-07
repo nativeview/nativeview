@@ -7,7 +7,7 @@
 //! - [`ReadGuard<T>`] holds an `Rc<Chunk<T>>`, checks `borrow_count < i32::MAX`, and on `Drop`
 //!   checks `borrow_count == 0 && pending_drop.replace(false)` -> `occupied.set(false)` FIRST ->
 //!   `assume_init_drop()` -> `Weak::upgrade()` free-list push.
-//! - Exclusive `with_mut` uses [`WriteBorrowGuard<T>`] (`borrow_count = -1`), catching
+//! - Exclusive `with_mut` uses an internal `WriteBorrowGuard<T>` (`borrow_count = -1`), catching
 //!   `dispose_scope` during `with_mut` (`borrow_count != 0` -> `pending_drop = true`) and running
 //!   the exact same safe deferred drop on exit or unwind!
 

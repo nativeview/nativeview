@@ -40,12 +40,14 @@ macro_rules! define_gen_id {
                 Self { index, generation }
             }
 
+            /// Returns the dense slot index of this generational handle.
             #[allow(dead_code)]
             #[inline(always)]
             pub const fn index(self) -> u32 {
                 self.index
             }
 
+            /// Returns the recycling generation counter of this handle.
             #[allow(dead_code)]
             #[inline(always)]
             pub const fn generation(self) -> u32 {

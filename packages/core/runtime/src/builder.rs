@@ -1,4 +1,4 @@
-//! [`RuntimeBuilder`], [`RuntimeError`], and platform-safe monotonic [`Timer`] for
+//! [`RuntimeBuilder`], [`RuntimeError`], and platform-safe monotonic timer for
 //! [`SurfaceRuntime`].
 
 use std::cell::UnsafeCell;
@@ -90,6 +90,7 @@ pub enum RuntimeError {
 }
 
 impl RuntimeError {
+    /// Maps this error variant to its wire-stable [`NvRuntimeStatus`] C ABI status code.
     pub const fn status(&self) -> NvRuntimeStatus {
         match self {
             Self::SceneBusy => NvRuntimeStatus::Busy,
@@ -149,6 +150,7 @@ impl Default for RuntimeBuilder {
 }
 
 impl RuntimeBuilder {
+    /// Creates a default [`RuntimeBuilder`] targeting [`SurfaceId::ROOT`].
     pub fn new() -> Self {
         Self {
             surface_id: SurfaceId::ROOT,
@@ -186,41 +188,49 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Sets the [`SurfaceId`] owned by the resulting [`SurfaceRuntime`].
     pub fn surface_id(mut self, id: SurfaceId) -> Self {
         self.surface_id = id;
         self
     }
 
+    /// Sets the initial [`Viewport`] dimensions and scale factor.
     pub fn viewport(mut self, viewport: Viewport) -> Self {
         self.viewport = viewport;
         self
     }
 
+    /// Supplies a custom [`DynLayoutEngine`] (defaults to `TaffyStoreLayout`).
     pub fn layout(mut self, engine: DynLayoutEngine) -> Self {
         self.layout = Some(engine);
         self
     }
 
+    /// Supplies a custom [`TextMeasurer`] for intrinsic text sizing.
     pub fn text_measurer(mut self, measurer: Arc<dyn TextMeasurer>) -> Self {
         self.text_measurer = Some(measurer);
         self
     }
 
+    /// Overrides the [`RealizationOrder`] used when publishing scene nodes.
     pub fn realization_order(mut self, order: RealizationOrder) -> Self {
         self.realization = Some(order);
         self
     }
 
+    /// Attaches an initial [`RuntimeApp`] to mount on build.
     pub fn app(mut self, app: Box<dyn RuntimeApp>) -> Self {
         self.app = Some(app);
         self
     }
 
+    /// Registers a [`FrameTickHook`] at [`TickPriority::NORMAL`].
     pub fn tick_hook(mut self, hook: Box<dyn FrameTickHook>) -> Self {
         self.tick_hooks.push((TickPriority::NORMAL, hook));
         self
     }
 
+    /// Registers a [`FrameTickHook`] at the specified [`TickPriority`].
     pub fn tick_hook_with_priority(
         mut self,
         priority: TickPriority,
@@ -230,16 +240,19 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Overrides the [`FocusTraversalPolicy`] used for keyboard and spatial focus movement.
     pub fn focus_traversal_policy(mut self, policy: Box<dyn FocusTraversalPolicy>) -> Self {
         self.focus_traversal_policy = Some(policy);
         self
     }
 
+    /// Installs a custom [`ScrollPhysicsEngine`] for momentum and overscroll stepping.
     pub fn scroll_physics(mut self, engine: Box<dyn ScrollPhysicsEngine>) -> Self {
         self.scroll_physics = Some(engine);
         self
     }
 
+    /// Registers a [`RuntimeInputInterceptor`] for `kinds` at [`InputPriority::NORMAL`].
     pub fn input_interceptor(
         mut self,
         kinds: InputKinds,
@@ -249,6 +262,7 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Registers a [`RuntimeInputInterceptor`] for `kinds` at the specified [`InputPriority`].
     pub fn input_interceptor_with_priority(
         mut self,
         kinds: InputKinds,
@@ -260,6 +274,7 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Registers a [`RuntimeDefaultAction`] handler for `kinds` at [`InputPriority::NORMAL`].
     pub fn default_action(
         mut self,
         kinds: InputKinds,
@@ -269,6 +284,7 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Registers a [`RuntimeDefaultAction`] handler for `kinds` at the specified [`InputPriority`].
     pub fn default_action_with_priority(
         mut self,
         kinds: InputKinds,
@@ -317,6 +333,7 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Builds and initializes the configured [`SurfaceRuntime`] on the current owner thread.
     pub fn build(self) -> SurfaceRuntime {
         register_core_tables();
         let scene = if self.headless {

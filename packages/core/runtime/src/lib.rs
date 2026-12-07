@@ -1,10 +1,75 @@
-//! Framework-agnostic host runtime for `native-view-engine`.
+//! Framework-agnostic host runtime for Native View Engine (`nv_runtime`).
 //!
-//! Coordinates `NodeStore`, `LaidOutScene<DynLayoutEngine>`, `WakeBridge`, generic
-//! [`FrameTickHook`]s, zero-copy [`nativeview_abi::NvSceneView`] publication, and the single
-//! versioned C ABI entry point [`nv_runtime_get_interface`].
+//! `nativeview-runtime` owns the per-surface scene lifecycle on native hosts: coordinating
+//! `NodeStore`, `LaidOutScene<DynLayoutEngine>`, coalesced [`WakeBridge`] notifications,
+//! [`FrameTickHook`] scheduling, input interception, zero-copy [`nativeview_abi::NvSceneView`]
+//! publication, optional `nativeview-wire` live pairing, and the single versioned C ABI entry
+//! point [`nv_runtime_get_interface`]. Most applications depend on the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`features = ["desktop"]`);
+//! embedders and native host shells use `nv_runtime` directly.
+//!
+//! ![Native View Engine Architecture](https://nativeview.org/assets/docs/arch-overview.svg)
+//!
+//! ## Quick Start
+//!
+//! Create a [`SurfaceRuntime`], submit an `NV02` frame, run a tick, and inspect the published
+//! zero-copy [`nativeview_abi::NvSceneView`] through [`SceneReadGuard`]:
+//!
+//! ```rust
+//! use nativeview_abi::SurfaceId;
+//! use nativeview_engine::Viewport;
+//! use nativeview_store::wire::WireEncoder;
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//! use nativeview_tables::tables::{register_core_tables, TextContent};
+//! use nv_runtime::SurfaceRuntime;
+//!
+//! # register_core_tables();
+//! let mut runtime = SurfaceRuntime::new(
+//!     SurfaceId::ROOT,
+//!     Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 },
+//! );
+//!
+//! // Encode a minimal NV02 frame and submit it into the runtime.
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//! {
+//!     let mut tx = store.tx();
+//!     let text = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[text]);
+//!     tx.edit::<TextContent>(text).text("Hello from nv_runtime");
+//!     tx.commit_into(&mut changes);
+//! }
+//! let mut wire_bytes = Vec::new();
+//! WireEncoder::default().encode(&store, &changes, &mut wire_bytes);
+//!
+//! runtime.submit_nv02(&wire_bytes).expect("submit frame");
+//! let outcome = runtime.tick_ex(0.016, 16).expect("tick");
+//! assert!(outcome.changed || runtime.acquire_scene().is_ok());
+//!
+//! let guard = runtime.acquire_scene().expect("acquire scene");
+//! assert!(guard.view().node_capacity >= 2);
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :--- | :--- |
+//! | `wire` | Yes | Enables remote `nv pair` thin-client pairing over `nativeview-wire` (non-`wasm32`) |
+//!
+//! ## Key Types & Modules
+//!
+//! - [`SurfaceRuntime`] & [`RuntimeBuilder`] — per-surface owner-thread runtime facade and builder.
+//! - [`SceneReadGuard`] — cross-thread RAII read guard over published [`nativeview_abi::NvSceneView`].
+//! - [`RuntimeApp`], [`NvAppAdapter`], & [`CAbiAppAdapter`] — in-process and C ABI guest adapters.
+//! - [`TickOutcome`], [`FrameTickHook`], & [`WakeBridge`] — frame pacing and coalesced wakeups.
+//! - [`RuntimeInputInterceptor`], [`RuntimeDefaultAction`], & [`InputDispatchOutcome`] — input pipeline hooks.
+//! - [`RuntimeModule`] & [`RuntimeHostRouter`] — hot-reloadable module lifecycle and host-service routing.
+//! - [`nv_runtime_get_interface`] — versioned single-entry C ABI table (`NvRuntimeApi`).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod app;
 mod app_files;

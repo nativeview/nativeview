@@ -46,10 +46,12 @@ impl<T: 'static> LocalSignal<T> {
         LocalId::new(self.index, self.generation)
     }
 
+    /// Creates a [`LocalSignal`] owned by the current reactive scope.
     pub fn new(initial: T) -> Self {
         with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), initial))
     }
 
+    /// Creates a [`LocalSignal`] owned by `scope`.
     pub fn new_in_scope(scope: ScopeId, initial: T) -> Self {
         with_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
@@ -91,6 +93,7 @@ impl<T: 'static> LocalSignal<T> {
         })
     }
 
+    /// Returns `true` if this local signal's owning scope is still alive.
     #[inline]
     pub fn is_alive(self) -> bool {
         try_with_runtime(|rt| {
@@ -119,6 +122,7 @@ impl<T: 'static> LocalSignal<T> {
         })?
     }
 
+    /// Tracks this signal and returns a shared [`ReadGuard<T>`], or `Err` if disposed/borrowed.
     #[track_caller]
     pub fn try_read(self) -> Result<ReadGuard<T>, ReactiveError> {
         self.try_read_at(Location::caller())
@@ -131,6 +135,7 @@ impl<T: 'static> LocalSignal<T> {
         chunk.try_read(off)
     }
 
+    /// Tracks this signal and returns a shared [`ReadGuard<T>`], panicking on failure.
     #[track_caller]
     #[inline]
     pub fn read(self) -> ReadGuard<T> {
@@ -138,6 +143,7 @@ impl<T: 'static> LocalSignal<T> {
             .expect("LocalSignal::read failed")
     }
 
+    /// Tracks this signal and borrows `&T` inside `f`, panicking on failure.
     #[track_caller]
     #[inline]
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
@@ -147,6 +153,7 @@ impl<T: 'static> LocalSignal<T> {
         f(&guard)
     }
 
+    /// Fallible variant of [`Self::with`].
     #[track_caller]
     #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
@@ -154,12 +161,14 @@ impl<T: 'static> LocalSignal<T> {
         Ok(f(&guard))
     }
 
+    /// Borrows `&T` inside `f` without subscribing the active observer, panicking on failure.
     #[inline]
     pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
         self.try_with_untracked(f)
             .expect("LocalSignal::with_untracked failed")
     }
 
+    /// Fallible untracked variant of [`Self::try_with`].
     #[inline]
     pub fn try_with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
         let (chunk, off) = self.resolve_chunk()?;
@@ -167,6 +176,7 @@ impl<T: 'static> LocalSignal<T> {
         Ok(f(&guard))
     }
 
+    /// Tracks this signal and returns a clone of `T`, panicking on failure.
     #[track_caller]
     #[inline]
     pub fn get(self) -> T
@@ -176,6 +186,7 @@ impl<T: 'static> LocalSignal<T> {
         self.with(Clone::clone)
     }
 
+    /// Returns a clone of `T` without subscribing the active observer.
     #[inline]
     pub fn peek(self) -> T
     where
@@ -184,11 +195,13 @@ impl<T: 'static> LocalSignal<T> {
         self.with_untracked(Clone::clone)
     }
 
+    /// Mutates `&mut T` in place and notifies subscribers, panicking on failure.
     #[inline]
     pub fn with_mut<R>(self, f: impl FnOnce(&mut T) -> R) -> R {
         self.try_write(f).expect("LocalSignal::with_mut failed")
     }
 
+    /// Fallibly mutates `&mut T` in place and notifies subscribers.
     pub fn try_write<R>(self, f: impl FnOnce(&mut T) -> R) -> Result<R, ReactiveError> {
         let (chunk, off) = self.resolve_chunk()?;
         let out = {
@@ -217,11 +230,13 @@ impl<T: 'static> LocalSignal<T> {
         Ok(out)
     }
 
+    /// Replaces the stored value and notifies subscribers (no-op if disposed).
     #[inline]
     pub fn set(self, next: T) {
         let _ = self.try_set(next);
     }
 
+    /// Fallibly replaces the stored value, drops the old value outside locks, and notifies subscribers.
     pub fn try_set(self, next: T) -> Result<(), ReactiveError> {
         let (chunk, off) = self.resolve_chunk()?;
         let old = {
@@ -251,6 +266,7 @@ impl<T: 'static> LocalSignal<T> {
         Ok(())
     }
 
+    /// Replaces the stored value only if `next != current`, returning `true` if updated.
     pub fn set_if_changed(self, next: T) -> bool
     where
         T: PartialEq,
@@ -264,6 +280,7 @@ impl<T: 'static> LocalSignal<T> {
         self.try_set(next).is_ok()
     }
 
+    /// Erases this signal into a read-only [`ReadSignal<T>`] handle.
     #[inline]
     pub fn read_only(self) -> ReadSignal<T> {
         ReadSignal {
@@ -273,6 +290,7 @@ impl<T: 'static> LocalSignal<T> {
         }
     }
 
+    /// Erases this signal into a write-only [`WriteSignal<T>`] handle.
     #[inline]
     pub fn write_only(self) -> WriteSignal<T> {
         WriteSignal {
@@ -282,6 +300,7 @@ impl<T: 'static> LocalSignal<T> {
         }
     }
 
+    /// Splits this signal into `(ReadSignal<T>, WriteSignal<T>)`.
     #[inline]
     pub fn split(self) -> (ReadSignal<T>, WriteSignal<T>) {
         (self.read_only(), self.write_only())
@@ -326,10 +345,12 @@ impl<T: 'static> fmt::Debug for StoredValue<T> {
 }
 
 impl<T: 'static> StoredValue<T> {
+    /// Stores `initial` in a non-reactive cell owned by the current scope.
     pub fn new(initial: T) -> Self {
         with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), initial))
     }
 
+    /// Stores `initial` in a non-reactive cell owned by `scope`.
     pub fn new_in_scope(scope: ScopeId, initial: T) -> Self {
         with_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
@@ -367,6 +388,7 @@ impl<T: 'static> StoredValue<T> {
         })
     }
 
+    /// Returns `true` if this stored value's owning scope is still alive.
     #[inline]
     pub fn is_alive(self) -> bool {
         try_with_runtime(|rt| {
@@ -395,29 +417,34 @@ impl<T: 'static> StoredValue<T> {
         })?
     }
 
+    /// Returns a shared [`ReadGuard<T>`] without dependency tracking, or `Err` if disposed/borrowed.
     #[inline]
     pub fn try_read(self) -> Result<ReadGuard<T>, ReactiveError> {
         let (chunk, off) = self.resolve_chunk()?;
         chunk.try_read(off)
     }
 
+    /// Returns a shared [`ReadGuard<T>`], panicking on failure.
     #[inline]
     pub fn read(self) -> ReadGuard<T> {
         self.try_read().expect("StoredValue::read failed")
     }
 
+    /// Borrows `&T` inside `f`, panicking on failure.
     #[inline]
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
         let g = self.read();
         f(&g)
     }
 
+    /// Fallible variant of [`Self::with`].
     #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
         let g = self.try_read()?;
         Ok(f(&g))
     }
 
+    /// Returns a clone of `T`, panicking on failure.
     #[inline]
     pub fn get(self) -> T
     where
@@ -426,11 +453,13 @@ impl<T: 'static> StoredValue<T> {
         self.with(Clone::clone)
     }
 
+    /// Mutates `&mut T` in place without reactive notifications, panicking on failure.
     #[inline]
     pub fn with_mut<R>(self, f: impl FnOnce(&mut T) -> R) -> R {
         self.try_write(f).expect("StoredValue::with_mut failed")
     }
 
+    /// Fallible variant of [`Self::with_mut`].
     #[inline]
     pub fn try_write<R>(self, f: impl FnOnce(&mut T) -> R) -> Result<R, ReactiveError> {
         let (chunk, off) = self.resolve_chunk()?;
@@ -438,11 +467,13 @@ impl<T: 'static> StoredValue<T> {
         Ok(f(g.get_mut()))
     }
 
+    /// Replaces the stored value (no-op if disposed).
     #[inline]
     pub fn set(self, next: T) {
         let _ = self.try_set(next);
     }
 
+    /// Fallibly replaces the stored value, dropping the previous value outside slab locks.
     #[inline]
     pub fn try_set(self, next: T) -> Result<(), ReactiveError> {
         let (chunk, off) = self.resolve_chunk()?;

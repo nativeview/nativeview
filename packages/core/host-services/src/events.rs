@@ -47,16 +47,19 @@ impl TypedHostEvent {
         }
     }
 
+    /// Returns the concrete [`TypeId`] of the wrapped event payload.
     #[inline]
     pub fn type_id(&self) -> TypeId {
         self.type_id
     }
 
+    /// Returns `true` if this event holds a payload of concrete type `E`.
     #[inline]
     pub fn is<E: 'static>(&self) -> bool {
         self.type_id == TypeId::of::<E>()
     }
 
+    /// Downcasts and borrows the payload as `&E` if its type matches.
     #[inline]
     #[expect(
         clippy::disallowed_methods,
@@ -66,6 +69,7 @@ impl TypedHostEvent {
         self.payload.downcast_ref::<E>()
     }
 
+    /// Clones the underlying `Arc<E>` if its type matches `E`.
     #[inline]
     pub fn downcast_arc<E: Send + Sync + 'static>(&self) -> Option<Arc<E>> {
         Arc::clone(&self.payload).downcast::<E>().ok()
@@ -121,10 +125,12 @@ impl Default for TypedEventBus {
 }
 
 impl TypedEventBus {
+    /// Creates a [`TypedEventBus`] with [`DEFAULT_TYPED_EVENT_QUEUE_CAP`] pull-queue capacity.
     pub fn new() -> Self {
         Self::with_queue_capacity(DEFAULT_TYPED_EVENT_QUEUE_CAP)
     }
 
+    /// Creates a [`TypedEventBus`] bounded to at most `max_queue_len` undrained pull events.
     pub fn with_queue_capacity(max_queue_len: usize) -> Self {
         Self {
             next_sub_id: AtomicU64::new(1),
@@ -381,15 +387,18 @@ pub struct TypedAsyncTable {
 }
 
 impl TypedAsyncTable {
+    /// Creates an empty [`TypedAsyncTable`].
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Marks `request_id` as pending without an immediate completion callback.
     pub fn register_pending(&mut self, request_id: u64) {
         self.slots
             .insert(request_id, TypedAsyncSlot::Pending { callback: None });
     }
 
+    /// Registers a one-shot typed completion callback for `request_id`.
     pub fn register_callback<R, F>(&mut self, request_id: u64, on_complete: F)
     where
         R: Send + Sync + 'static,
@@ -454,6 +463,7 @@ impl TypedAsyncTable {
         })
     }
 
+    /// Returns the number of currently pending async requests in the table.
     pub fn pending_count(&self) -> usize {
         self.slots
             .values()

@@ -21,8 +21,11 @@ pub(crate) use dispose::dispose_scope_inner;
 /// Lifecycle state of a scope.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScopeState {
+    /// Scope is active and may own signals, effects, tasks, and children.
     Alive,
+    /// Scope is currently running its 3-phase disposal sequence.
     Disposing,
+    /// Scope has finished disposal and its slot may be recycled with a new generation.
     Dead,
 }
 

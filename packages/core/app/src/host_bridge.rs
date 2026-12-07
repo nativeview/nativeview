@@ -184,30 +184,35 @@ impl HostProps {
         self.get_with(key, |v| v.as_bytes().map(f)).flatten()
     }
 
+    /// Reads a UTF-8 string prop as an owned `String`, subscribing the active observer.
     #[track_caller]
     #[inline]
     pub fn get_str(&self, key: &str) -> Option<String> {
         self.get_str_with(key, str::to_owned)
     }
 
+    /// Reads a signed 64-bit integer prop, subscribing the active observer.
     #[track_caller]
     #[inline]
     pub fn get_i64(&self, key: &str) -> Option<i64> {
         self.get_with(key, |v| v.as_i64()).flatten()
     }
 
+    /// Reads a 64-bit floating-point prop, subscribing the active observer.
     #[track_caller]
     #[inline]
     pub fn get_f64(&self, key: &str) -> Option<f64> {
         self.get_with(key, |v| v.as_f64()).flatten()
     }
 
+    /// Reads a boolean prop, subscribing the active observer.
     #[track_caller]
     #[inline]
     pub fn get_bool(&self, key: &str) -> Option<bool> {
         self.get_with(key, |v| v.as_bool()).flatten()
     }
 
+    /// Decodes a named prop using its [`HybridCodec`] implementation, subscribing the active observer.
     #[track_caller]
     #[inline]
     pub fn get_hybrid<T: HybridCodec>(&self, key: &str) -> Option<T> {
@@ -297,6 +302,7 @@ pub struct HostEventEmitter {
 }
 
 impl HostEventEmitter {
+    /// Creates an empty outbound event emitter bound to `surface_id`.
     #[must_use]
     pub fn new(surface_id: SurfaceId) -> Self {
         let buf = Arc::new(Mutex::new(EventBatchBuf::new()));
@@ -304,6 +310,7 @@ impl HostEventEmitter {
         Self { surface_id, buf }
     }
 
+    /// Returns the [`SurfaceId`] stamped onto emitted events.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
@@ -321,6 +328,7 @@ impl HostEventEmitter {
         f(&mut guard);
     }
 
+    /// Returns `true` if no outbound events are queued.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.buf
@@ -329,6 +337,7 @@ impl HostEventEmitter {
             .is_empty()
     }
 
+    /// Returns the number of queued outbound events awaiting host drain.
     #[inline]
     pub fn len(&self) -> usize {
         self.buf
@@ -366,6 +375,7 @@ impl Default for HostCommands {
 }
 
 impl HostCommands {
+    /// Creates an empty detached command queue with no reactive trigger attached.
     #[must_use]
     pub fn new_detached() -> Self {
         let queue = Arc::new(Mutex::new(VecDeque::new()));
@@ -406,6 +416,7 @@ impl HostCommands {
         self.revision.load(Ordering::Acquire)
     }
 
+    /// Returns the number of queued commands, subscribing the active observer.
     #[track_caller]
     #[inline]
     pub fn len(&self) -> usize {
@@ -416,6 +427,7 @@ impl HostCommands {
             .len()
     }
 
+    /// Returns `true` if no host commands are queued, subscribing the active observer.
     #[track_caller]
     #[inline]
     pub fn is_empty(&self) -> bool {

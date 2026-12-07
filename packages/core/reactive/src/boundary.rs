@@ -19,7 +19,9 @@ use crate::signal::{Callback, Trigger};
 /// Structured UI error carrying a message and optional `file:line:col` caller location.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiError {
+    /// Human-readable error message.
     pub message: String,
+    /// Optional `file:line:column` source location where the error was constructed.
     pub source_location: Option<String>,
 }
 
@@ -139,13 +141,18 @@ impl fmt::Debug for CapturedError {
 /// Structured diagnostic report passed to `ErrorBoundary` fallbacks and `on_error` hooks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiErrorReport {
+    /// Human-readable summary of the captured error or panic.
     pub message: String,
+    /// Optional `file:line:column` source location if the error was a [`UiError`].
     pub source_location: Option<String>,
+    /// Number of times this error boundary has been reset so far.
     pub reset_count: u32,
+    /// Whether the captured failure originated from a Rust unwind panic.
     pub is_panic: bool,
 }
 
 impl UiErrorReport {
+    /// Builds a [`UiErrorReport`] from a [`CapturedError`] and the current `reset_count`.
     pub fn from_captured(error: &CapturedError, reset_count: u32) -> Self {
         if let Some(ui_err) = error.downcast_ref::<UiError>() {
             return Self {
@@ -214,6 +221,7 @@ impl ErrorContext {
         ctx
     }
 
+    /// Returns the [`ScopeId`] that owns this error boundary.
     #[inline]
     pub fn boundary_scope(&self) -> ScopeId {
         self.inner.borrow().boundary_scope
@@ -299,6 +307,7 @@ impl PartialEq for ErrorBoundaryReset {
 }
 
 impl ErrorBoundaryReset {
+    /// Creates a reset handle for `context` with an optional callback invoked with the new reset count.
     pub fn new(context: ErrorContext, on_reset: Option<Callback<u32>>) -> Self {
         Self {
             context,
@@ -307,6 +316,7 @@ impl ErrorBoundaryReset {
         }
     }
 
+    /// Increments the reset counter, invokes `on_reset`, and clears errors on the boundary context.
     pub fn reset(&self) {
         let next = self.reset_count.get().saturating_add(1);
         self.reset_count.set(next);
@@ -316,6 +326,7 @@ impl ErrorBoundaryReset {
         self.context.clear_errors();
     }
 
+    /// Returns how many times [`Self::reset`] has been called on this boundary.
     #[inline]
     pub fn reset_count(&self) -> u32 {
         self.reset_count.get()
@@ -408,10 +419,12 @@ impl PartialEq for SuspenseContext {
 impl Eq for SuspenseContext {}
 
 impl SuspenseContext {
+    /// Creates a [`SuspenseContext`] owned by the current reactive scope.
     pub fn new() -> Self {
         Self::new_in_scope(crate::scope::current_scope_id())
     }
 
+    /// Creates a [`SuspenseContext`] owned by `scope`.
     pub fn new_in_scope(scope: ScopeId) -> Self {
         Self {
             inner: Rc::new(RefCell::new(SuspenseInner {
@@ -540,6 +553,7 @@ pub struct SuspenseRegistry {
 }
 
 impl SuspenseRegistry {
+    /// Creates an empty [`SuspenseRegistry`].
     #[inline]
     pub fn new() -> Self {
         Self::default()

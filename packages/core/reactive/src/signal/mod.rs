@@ -1,6 +1,7 @@
 //! 8-byte `Copy` reactive handles: `Signal<T: FlatState>`, `ReadSignal<T>`, `WriteSignal<T>`,
 //! `LocalSignal<T>`, `StoredValue<T>`, `Trigger`, `CopyProp<T>`, and `Callback<In, Out>`.
 
+mod collections;
 mod handles;
 mod local;
 mod views;
@@ -12,7 +13,7 @@ use core::panic::Location;
 use crate::ids::{pack_tagged, DepId, ReactiveError, ScopeId, SlotId};
 use crate::runtime::{try_with_runtime, with_runtime};
 use crate::state_slab::{
-    callsite_slot_key, slot_key, FlatSlice, FlatState, FlatStateOwned, SLOT_PERSIST, SLOT_VOLATILE,
+    callsite_slot_key, slot_key, FlatState, FlatStateOwned, SLOT_PERSIST, SLOT_VOLATILE,
 };
 
 pub use handles::{Callback, Trigger};
@@ -215,6 +216,7 @@ impl<T: FlatState> Signal<T> {
         self
     }
 
+    /// Returns `true` if this signal's backing slab slot is still alive.
     #[inline]
     pub fn is_alive(self) -> bool {
         try_with_runtime(|rt| {
@@ -225,6 +227,7 @@ impl<T: FlatState> Signal<T> {
         .unwrap_or(false)
     }
 
+    /// Tracks this signal and passes its zero-copy `T::View<'_>` into `f`, panicking if disposed.
     #[track_caller]
     #[inline]
     pub fn with_view<R>(self, f: impl FnOnce(T::View<'_>) -> R) -> R {
@@ -232,6 +235,7 @@ impl<T: FlatState> Signal<T> {
             .expect("Signal::with_view on disposed signal")
     }
 
+    /// Fallible variant of [`Self::with_view`] returning `Err(ReactiveError)` if disposed or busy.
     #[track_caller]
     #[inline]
     pub fn try_with_view<R>(self, f: impl FnOnce(T::View<'_>) -> R) -> Result<R, ReactiveError> {
@@ -268,12 +272,14 @@ impl<T: FlatState> Signal<T> {
         })?
     }
 
+    /// Borrows `T::View<'_>` without subscribing the active observer, panicking if disposed.
     #[inline]
     pub fn peek_view<R>(self, f: impl FnOnce(T::View<'_>) -> R) -> R {
         self.try_peek_view(f)
             .expect("Signal::peek_view on disposed signal")
     }
 
+    /// Fallible untracked variant of [`Self::try_with_view`].
     #[inline]
     pub fn try_peek_view<R>(self, f: impl FnOnce(T::View<'_>) -> R) -> Result<R, ReactiveError> {
         try_with_runtime(|rt| {
@@ -290,11 +296,13 @@ impl<T: FlatState> Signal<T> {
         })?
     }
 
+    /// Writes `value` into the slab slot and notifies subscribers if the encoded bytes changed.
     #[inline]
     pub fn set(self, value: T) {
         let _ = self.try_set(value);
     }
 
+    /// Fallibly writes `value`, returning `Ok(true)` if the stored bytes changed.
     #[inline]
     pub fn try_set(self, value: T) -> Result<bool, ReactiveError> {
         try_with_runtime(|rt| {
@@ -317,6 +325,7 @@ impl<T: FlatState> Signal<T> {
         })?
     }
 
+    /// Writes `value` and returns `true` iff the slot was live and its encoded bytes changed.
     #[inline]
     pub fn set_if_changed(self, value: T) -> bool {
         self.try_set(value).unwrap_or(false)
@@ -324,6 +333,7 @@ impl<T: FlatState> Signal<T> {
 }
 
 impl<T: FlatStateOwned> Signal<T> {
+    /// Tracks this signal and returns a materialized owned `T`, panicking if disposed.
     #[track_caller]
     #[inline]
     pub fn get(self) -> T {
@@ -331,12 +341,14 @@ impl<T: FlatStateOwned> Signal<T> {
             .expect("Signal::get on disposed signal")
     }
 
+    /// Fallible variant of [`Self::get`] returning `Err(ReactiveError)` if disposed or busy.
     #[track_caller]
     #[inline]
     pub fn try_read(self) -> Result<T, ReactiveError> {
         self.try_get_at(Location::caller())
     }
 
+    /// Tracks this signal, materializes `T`, and passes `&T` into `f`.
     #[track_caller]
     #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
@@ -344,11 +356,13 @@ impl<T: FlatStateOwned> Signal<T> {
         Ok(f(&val))
     }
 
+    /// Materializes `T` without subscribing the active observer, panicking if disposed.
     #[inline]
     pub fn peek(self) -> T {
         self.try_peek().expect("Signal::peek on disposed signal")
     }
 
+    /// Fallible untracked variant of [`Self::try_read`].
     #[inline]
     pub fn try_peek(self) -> Result<T, ReactiveError> {
         try_with_runtime(|rt| {
@@ -389,11 +403,13 @@ impl<T: FlatStateOwned> Signal<T> {
         })?
     }
 
+    /// Materializes `T`, mutates it via `f`, and writes back if changed (no-op if disposed).
     #[inline]
     pub fn update(self, f: impl FnOnce(&mut T)) {
         let _ = self.try_write(f);
     }
 
+    /// Fallibly materializes `T`, mutates it via `f`, and writes the result back to the slab.
     #[inline]
     pub fn try_write<R>(self, f: impl FnOnce(&mut T) -> R) -> Result<R, ReactiveError> {
         let mut val = self.try_peek()?;
@@ -416,6 +432,7 @@ impl<T: FlatStateOwned> Signal<T> {
         });
     }
 
+    /// Erases this signal into a read-only [`ReadSignal<T>`] handle.
     #[inline]
     pub fn read_only(self) -> ReadSignal<T> {
         self.ensure_materializer();
@@ -426,6 +443,7 @@ impl<T: FlatStateOwned> Signal<T> {
         }
     }
 
+    /// Erases this signal into a write-only [`WriteSignal<T>`] handle.
     #[inline]
     pub fn write_only(self) -> WriteSignal<T> {
         self.ensure_materializer();
@@ -436,6 +454,7 @@ impl<T: FlatStateOwned> Signal<T> {
         }
     }
 
+    /// Splits this signal into `(ReadSignal<T>, WriteSignal<T>)`.
     #[inline]
     pub fn split(self) -> (ReadSignal<T>, WriteSignal<T>) {
         (self.read_only(), self.write_only())
@@ -450,178 +469,6 @@ unsafe fn materialize_flat_owned<U: FlatStateOwned>(
     let val = U::from_slab(slab.slot_data(slot_idx));
     // SAFETY: Caller verified `rust_type_id == TypeId::of::<U>()` and `out` is aligned `MaybeUninit<U>`.
     unsafe { out.cast::<U>().write(val) };
-}
-
-impl Signal<String> {
-    #[inline]
-    pub fn set_str(self, text: &str) -> bool {
-        try_with_runtime(|rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.set_str_in_place(id.index, text)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
-    }
-
-    #[inline]
-    pub fn push_str(self, suffix: &str) -> bool {
-        try_with_runtime(|rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.push_str_in_place(id.index, suffix)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
-    }
-
-    #[inline]
-    pub fn clear(self) -> bool {
-        try_with_runtime(|rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.clear_str_in_place(id.index)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
-    }
-}
-
-impl<T: FlatState> Signal<Vec<T>> {
-    #[inline]
-    pub fn push(self, item: T) {
-        let _ = try_with_runtime(|rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return;
-                };
-                if !slab.is_alive(id) {
-                    return;
-                }
-                slab.vec_push(id.index, &item)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-        });
-    }
-
-    #[inline]
-    pub fn pop(self) -> Option<T>
-    where
-        T: FlatStateOwned,
-    {
-        try_with_runtime(|rt| {
-            let id = self.slot_id();
-            let popped = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return None;
-                };
-                if !slab.is_alive(id) {
-                    return None;
-                }
-                slab.vec_pop::<T>(id.index)
-            };
-            if popped.is_some() {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            popped
-        })
-        .ok()
-        .flatten()
-    }
-
-    #[inline]
-    pub fn set_at(self, index: usize, item: T) -> bool {
-        try_with_runtime(|rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.vec_set_at(id.index, index, &item)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
-    }
-
-    #[inline]
-    pub fn clear(self) -> bool {
-        try_with_runtime(|rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.vec_clear(id.index)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
-    }
-
-    #[track_caller]
-    #[inline]
-    pub fn len(self) -> usize {
-        self.with_view(|s: FlatSlice<'_, T>| s.len())
-    }
-
-    #[track_caller]
-    #[inline]
-    pub fn is_empty(self) -> bool {
-        self.len() == 0
-    }
 }
 
 impl<T: FlatStateOwned + fmt::Display> fmt::Display for Signal<T> {

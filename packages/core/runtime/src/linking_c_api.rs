@@ -63,12 +63,14 @@ pub struct NvLinkingQueue {
 }
 
 impl NvLinkingQueue {
+    /// Creates an empty bounded incoming deep-link FIFO queue.
     pub fn new() -> Self {
         Self {
             entries: Mutex::new(VecDeque::with_capacity(NV_LINKING_MAX_PENDING_URLS)),
         }
     }
 
+    /// Validates and enqueues a raw UTF-8 deep-link URL for `target` (evicting oldest on overflow).
     pub fn enqueue(&self, target: SurfaceId, raw: &[u8], is_launch: bool) -> bool {
         let target = SurfaceId::from_raw_or_null(target.raw());
         let Some((start, len)) = validate_url_range(raw) else {
@@ -89,6 +91,7 @@ impl NvLinkingQueue {
         true
     }
 
+    /// Pops the oldest pending URL matching `surface_id` (or broadcast), if any.
     pub fn take(&self, surface_id: SurfaceId) -> Option<Vec<u8>> {
         let surface_id = SurfaceId::from_raw_or_null(surface_id.raw());
         let mut q = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
@@ -98,6 +101,7 @@ impl NvLinkingQueue {
         q.remove(idx).map(|e| e.url)
     }
 
+    /// Discards all queued non-broadcast URLs targeting `surface_id`.
     pub fn discard_surface(&self, surface_id: SurfaceId) {
         let surface_id = SurfaceId::from_raw_or_null(surface_id.raw());
         if surface_id == NV_LINKING_BROADCAST_SURFACE {
@@ -107,14 +111,17 @@ impl NvLinkingQueue {
         q.retain(|e| e.target != surface_id);
     }
 
+    /// Returns the number of currently queued deep-link entries.
     pub fn len(&self) -> usize {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
+    /// Returns `true` if no deep-link URLs are currently queued.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// Removes all queued deep-link entries.
     pub fn clear(&self) {
         let mut q = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         q.clear();
@@ -139,6 +146,7 @@ unsafe fn byte_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     Some(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
+/// Allocates a new heap-boxed [`NvLinkingQueue`] for C/Swift/Kotlin hosts (free with [`nv_linking_queue_destroy`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn nv_linking_queue_create() -> *mut NvLinkingQueue {
     catch_unwind(AssertUnwindSafe(|| Box::into_raw(Box::new(NvLinkingQueue::new()))))

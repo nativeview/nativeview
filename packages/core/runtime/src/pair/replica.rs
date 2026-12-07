@@ -119,51 +119,61 @@ impl PairReplicaClient {
         }
     }
 
+    /// Returns the cumulative number of authentication rejections from the paired host.
     #[inline]
     pub fn auth_rejections(&self) -> u64 {
         self.client.auth_rejections()
     }
 
+    /// Returns the active [`NvWireTransportKind`] (QUIC, WebTransport, or WebSocket).
     #[inline]
     pub fn transport(&self) -> NvWireTransportKind {
         self.client.transport_kind()
     }
 
+    /// Returns the current wire session identifier.
     #[inline]
     pub fn session_id(&self) -> u32 {
         self.client.session_id()
     }
 
+    /// Returns `true` while the replica transport is connected to the paired host.
     #[inline]
     pub fn is_connected(&self) -> bool {
         self.client.is_connected()
     }
 
+    /// Returns the total command-delta and keyframe frames received across the session.
     #[inline]
     pub fn frames_received(&self) -> u64 {
         let m = self.client.metrics();
         m.command_deltas_received.saturating_add(m.keyframes_received)
     }
 
+    /// Returns the most recently received frame sequence number.
     #[inline]
     pub fn last_seq(&self) -> u32 {
         self.client.metrics().last_sequence
     }
 
+    /// Returns a snapshot of the underlying wire transport [`NvWireMetrics`].
     #[inline]
     pub fn metrics(&self) -> NvWireMetrics {
         self.client.metrics()
     }
 
+    /// Returns `true` if at least one remote wire frame is buffered or awaiting ingest.
     #[inline]
     pub fn has_pending_frame(&self) -> bool {
         !self.pending_frames.is_empty() || self.client.pending_items() != 0
     }
 
+    /// Installs or clears the wake callback invoked when inbound wire frames arrive.
     pub fn set_wake_callback(&mut self, wake: Option<WireWakeCallback>) {
         self.client.set_wake_callback(wake);
     }
 
+    /// Forwards a validated batch of user input events to the paired remote host.
     pub fn send_events(&self, events: ValidatedEvents<'_>) -> bool {
         send_validated_events(&self.client, events)
     }
@@ -231,6 +241,7 @@ impl PairReplicaClient {
         }
     }
 
+    /// Blocks up to `timeout` until a paired remote wire frame arrives and returns `(seq, bytes)`.
     pub fn wait_for_frame(&mut self, timeout: Duration) -> Result<(u32, Vec<u8>), RuntimeError> {
         let deadline = Instant::now() + timeout;
         let mut last_seq = self.client.metrics().last_sequence;
@@ -262,6 +273,7 @@ impl PairReplicaClient {
         Ok((last_seq, latest))
     }
 
+    /// Dequeues the next buffered remote wire frame as `(is_keyframe, payload)`, if any.
     pub fn take_queued_wire_frame(&mut self) -> Option<(bool, Vec<u8>)> {
         while let Some(item) = self.client.try_recv_item() {
             let _ = self.ingest_item(item);
@@ -273,6 +285,7 @@ impl PairReplicaClient {
         Some((q.is_keyframe, q.payload))
     }
 
+    /// Marks the most recently dequeued remote wire frame as successfully applied.
     pub fn on_queued_wire_frame_applied(&mut self, is_keyframe: bool) {
         if is_keyframe || self.last_dequeued_resets {
             self.resync.mark_keyframe_applied();
@@ -290,6 +303,7 @@ impl PairReplicaClient {
         }
     }
 
+    /// Handles a wire decode error by clearing stale frames, NACKing, and requesting a keyframe.
     pub fn on_queued_wire_frame_error(&mut self) {
         self.pending_frames.clear();
         self.pending_ack = None;
@@ -307,6 +321,7 @@ impl PairReplicaClient {
             .on_decode_error(sid, || client.request_keyframe().is_ok());
     }
 
+    /// Formats a concise human-readable connection status banner for host chrome/diagnostics.
     pub fn remote_status_banner(&self) -> String {
         let m = self.metrics();
         let transport = self.client.transport_kind();
@@ -331,6 +346,7 @@ impl PairReplicaClient {
         )
     }
 
+    /// Shuts down the host-RPC bridge and disconnects the underlying wire transport.
     pub fn disconnect(&mut self) {
         if let Some(mut rpc) = self.host_rpc.take() {
             rpc.shutdown();

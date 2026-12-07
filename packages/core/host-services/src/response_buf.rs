@@ -27,6 +27,7 @@ pub struct ResponseBuf {
 }
 
 impl ResponseBuf {
+    /// Creates an empty zero-allocation [`ResponseBuf`].
     #[inline]
     pub const fn empty() -> Self {
         Self {
@@ -34,12 +35,14 @@ impl ResponseBuf {
         }
     }
 
+    /// Constructs a [`ResponseBuf`] from `buf[..len]` of a stack-allocated FFI buffer.
     #[inline]
     pub fn from_inline(buf: [u8; FFI_STACK_BUF_SIZE], len: usize) -> Self {
         debug_assert!(len <= FFI_STACK_BUF_SIZE);
         Self::from_slice_or_vec(&buf[..len.min(FFI_STACK_BUF_SIZE)])
     }
 
+    /// Wraps an already heap-allocated `Vec<u8>` without copying.
     #[inline]
     pub const fn from_vec(bytes: Vec<u8>) -> Self {
         Self {
@@ -75,11 +78,13 @@ impl ResponseBuf {
         }
     }
 
+    /// Returns `true` if the payload is stored inline without a heap allocation.
     #[inline]
     pub const fn is_inline(&self) -> bool {
         matches!(self.inner, ResponseBufInner::Inline { .. })
     }
 
+    /// Borrows the response payload bytes as a slice.
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         match &self.inner {
@@ -91,6 +96,7 @@ impl ResponseBuf {
         }
     }
 
+    /// Converts this response buffer into an owned `Vec<u8>`.
     #[inline]
     pub fn into_vec(self) -> Vec<u8> {
         match self.inner {

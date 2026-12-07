@@ -44,9 +44,13 @@ pub enum FlushMode {
 /// outside any active `Effect`, `Memo`, or `untrack` scope.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct UntrackedReadWarning {
+    /// Source file path reported by `Location::caller()`.
     pub file: &'static str,
+    /// 1-based line number of the untracked signal read.
     pub line: u32,
+    /// 1-based column number of the untracked signal read.
     pub column: u32,
+    /// Diagnostic explanation of the untracked read.
     pub message: &'static str,
 }
 
@@ -199,11 +203,13 @@ impl ReactiveRuntime {
         }
     }
 
+    /// Returns the runtime's current [`FlushMode`] (`Manual` or `Auto`).
     #[inline]
     pub fn flush_mode(&self) -> FlushMode {
         self.inner.flush_mode.get()
     }
 
+    /// Updates the runtime's [`FlushMode`].
     #[inline]
     pub fn set_flush_mode(&self, mode: FlushMode) {
         self.inner.flush_mode.set(mode);
@@ -417,6 +423,7 @@ pub struct ScopeGuard {
 }
 
 impl ScopeGuard {
+    /// Sets `scope` as active on the current runtime and returns a guard restoring the prior scope.
     #[inline]
     pub fn enter(scope: ScopeId) -> Self {
         with_runtime(|rt| Self::enter_on(Rc::clone(rt), scope))
@@ -448,6 +455,7 @@ pub struct UntrackGuard {
 }
 
 impl UntrackGuard {
+    /// Enters an untracked read section until the returned guard is dropped.
     #[inline]
     pub fn enter() -> Self {
         with_runtime(|rt| {
@@ -471,6 +479,7 @@ pub struct BatchGuard {
 }
 
 impl BatchGuard {
+    /// Begins a write batch, deferring auto-flush until the outermost guard drops.
     #[inline]
     pub fn enter() -> Self {
         with_runtime(|rt| {
@@ -496,6 +505,7 @@ pub struct ComponentMountGuard {
 }
 
 impl ComponentMountGuard {
+    /// Marks entry into a component mount body for debug untracked-read diagnostics.
     #[inline]
     pub fn enter() -> Self {
         with_runtime(|rt| {

@@ -17,9 +17,13 @@ use crate::signal::ReadSignal;
 /// Evaluation state of a Push-Pull [`Memo<T>`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MemoState {
+    /// Cached value is up to date with all upstream dependencies.
     Clean,
+    /// An upstream dependency may have changed; verify before recomputing.
     Check,
+    /// At least one upstream dependency changed; recomputation is required on next read.
     Dirty,
+    /// Currently executing its compute closure (used to detect cyclic memo reads).
     Evaluating,
 }
 
@@ -373,6 +377,7 @@ impl<T: 'static> Memo<T> {
         })
     }
 
+    /// Returns `true` if this memo's owning scope is still alive.
     #[inline]
     pub fn is_alive(self) -> bool {
         try_with_runtime(|rt| {
@@ -433,12 +438,14 @@ impl<T: 'static> Memo<T> {
         Ok(f(val))
     }
 
+    /// Pulls the memo up to date, tracks it on the active observer, and borrows `&T` inside `f`.
     #[track_caller]
     #[inline]
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
         self.try_with(f).expect("Memo::with failed")
     }
 
+    /// Pulls the memo up to date, tracks it on the active observer, and returns a cloned `T`.
     #[track_caller]
     #[inline]
     pub fn get(self) -> T
@@ -448,6 +455,7 @@ impl<T: 'static> Memo<T> {
         self.with(Clone::clone)
     }
 
+    /// Fallible variant of [`Self::get`] returning `Err(ReactiveError)` if disposed or cyclic.
     #[track_caller]
     #[inline]
     pub fn try_read(self) -> Result<T, ReactiveError>
@@ -457,6 +465,7 @@ impl<T: 'static> Memo<T> {
         self.try_with(Clone::clone)
     }
 
+    /// Reads and clones the memo's value without subscribing the active observer.
     #[inline]
     pub fn peek(self) -> T
     where
@@ -465,6 +474,7 @@ impl<T: 'static> Memo<T> {
         crate::effect::untrack(|| self.get())
     }
 
+    /// Erases this memo into a read-only [`ReadSignal<T>`] handle.
     #[inline]
     pub fn read_only(self) -> ReadSignal<T> {
         ReadSignal::from(self)

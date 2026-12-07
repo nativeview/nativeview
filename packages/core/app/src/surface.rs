@@ -67,36 +67,43 @@ pub struct ReactiveSurfaceApp<S: ReactiveAppSpec> {
 }
 
 impl<S: ReactiveAppSpec> ReactiveSurfaceApp<S> {
+    /// Borrows the underlying [`ReactiveRuntimeApp`].
     #[inline]
     pub fn runtime_app(&self) -> &ReactiveRuntimeApp {
         &self.inner
     }
 
+    /// Mutably borrows the underlying [`ReactiveRuntimeApp`].
     #[inline]
     pub fn runtime_app_mut(&mut self) -> &mut ReactiveRuntimeApp {
         &mut self.inner
     }
 
+    /// Borrows the underlying [`ReactiveSurface`].
     #[inline]
     pub fn surface(&self) -> &ReactiveSurface {
         self.inner.surface()
     }
 
+    /// Mutably borrows the underlying [`ReactiveSurface`].
     #[inline]
     pub fn surface_mut(&mut self) -> &mut ReactiveSurface {
         self.inner.surface_mut()
     }
 
+    /// Borrows the reactive [`HostProps`] store bound to this surface.
     #[inline]
     pub fn host_props(&self) -> &HostProps {
         self.inner.host_props()
     }
 
+    /// Borrows the outbound [`HostEventEmitter`] queue bound to this surface.
     #[inline]
     pub fn event_emitter(&self) -> &HostEventEmitter {
         self.inner.event_emitter()
     }
 
+    /// Borrows the inbound [`HostCommands`] FIFO queue bound to this surface.
     #[inline]
     pub fn host_commands(&self) -> &HostCommands {
         self.inner.host_commands()

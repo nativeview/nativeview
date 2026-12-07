@@ -24,17 +24,23 @@ pub fn next_host_request_id() -> u64 {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum PermissionStatus {
+    /// User has not yet been prompted for permission.
     NotDetermined = 0,
+    /// User explicitly denied permission.
     Denied = 1,
+    /// Permission has been granted by the user or OS.
     Authorized = 2,
+    /// Access is restricted by OS policy or parental/enterprise controls.
     Restricted = 3,
 }
 
 impl PermissionStatus {
+    /// Encodes this permission status as its single-byte wire discriminant.
     pub fn encode(self) -> Vec<u8> {
         vec![self as u8]
     }
 
+    /// Decodes a [`PermissionStatus`] from its canonical binary wire representation.
     pub fn decode(bytes: &[u8]) -> Result<Self, ServiceError> {
         Ok(<Self as NvDecode>::decode_exact(bytes)?)
     }
@@ -47,13 +53,19 @@ pub enum InvokeResult {
     /// Host completed synchronously and returned the binary response payload.
     Ready(ResponseBuf),
     /// Host accepted the call asynchronously; completion arrives under `request_id`.
-    Pending { request_id: u64 },
+    Pending {
+        /// Request identifier correlating the eventual async response record.
+        request_id: u64,
+    },
 }
 
 /// Typed host-to-app push event identifier scoped to a [`nativeview_abi::HostServiceId`].
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-pub struct HostEventId(pub u32);
+pub struct HostEventId(
+    /// Raw 32-bit event identifier.
+    pub u32,
+);
 
 impl PartialEq<u32> for HostEventId {
     #[inline]
@@ -71,7 +83,10 @@ impl std::fmt::Display for HostEventId {
 /// Typed `NvChannelBus` numeric topic identifier delivered from the host.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-pub struct HostChannelId(pub u32);
+pub struct HostChannelId(
+    /// Raw 32-bit channel topic identifier.
+    pub u32,
+);
 
 impl PartialEq<u32> for HostChannelId {
     #[inline]
@@ -90,23 +105,31 @@ impl std::fmt::Display for HostChannelId {
 /// or live system theme/locale change).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostPushEvent {
+    /// Capability service ID that originated the event.
     pub service_id: nativeview_abi::HostServiceId,
+    /// Service-specific event identifier.
     pub event_id: HostEventId,
+    /// Binary event payload bytes.
     pub payload: Vec<u8>,
 }
 
 /// Binary channel message delivered from the host onto an `NvChannelBus` topic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostChannelEvent {
+    /// Target channel topic identifier.
     pub channel_id: HostChannelId,
+    /// Whether the message should be retained as the topic's latest snapshot.
     pub retain: bool,
+    /// Binary message payload bytes.
     pub payload: Vec<u8>,
 }
 
 /// Inbound event yielded by [`HostServiceProvider::poll_host_events`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostEvent {
+    /// Unsolicited host-to-app service push event.
     Push(HostPushEvent),
+    /// Binary channel bus message from the host.
     Channel(HostChannelEvent),
 }
 

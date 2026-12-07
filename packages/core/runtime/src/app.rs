@@ -28,6 +28,7 @@ pub struct NvAppAdapter<A: NvApp> {
 }
 
 impl<A: NvApp> NvAppAdapter<A> {
+    /// Wraps an already-constructed [`NvApp`] instance.
     pub fn new(app: A) -> Self {
         Self {
             wake: AppWake::new(),
@@ -35,15 +36,18 @@ impl<A: NvApp> NvAppAdapter<A> {
         }
     }
 
+    /// Creates and wraps a new `A` for `surface_id`.
     pub fn create(surface_id: SurfaceId) -> Self {
         Self::new(A::create(surface_id))
     }
 
+    /// Borrows the wrapped [`NvApp`] instance.
     #[inline]
     pub fn inner(&self) -> &A {
         &self.app
     }
 
+    /// Mutably borrows the wrapped [`NvApp`] instance.
     #[inline]
     pub fn inner_mut(&mut self) -> &mut A {
         &mut self.app

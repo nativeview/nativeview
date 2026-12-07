@@ -1,16 +1,76 @@
-//! Pure, `!Send`, `NodeStore`-native Push-Pull reactive kernel (`nativeview-reactive`).
+//! Pure, `!Send`, `NodeStore`-native Push-Pull reactive kernel for Native View Engine.
 //!
-//! - Flat-slab-first [`StateSlab`] (`Signal<T: FlatState>`) with verbatim snapshot dump,
-//!   XXH64 checksum validation, zero-copy adoption, and pre-mount 3-way hot-reload merge.
-//! - Opt-out chunked refcounted slabs (`LocalSignal<T>`, `StoredValue<T>`, [`ReadGuard<T>`],
-//!   [`Rehydrate`], [`use_local_from`]).
-//! - Glitch-free Push-Pull [`Memo<T>`] (`EvalGuard`), deterministic two-wave ping-pong
-//!   [`create_effect`] / [`flush`], [`ReactiveStore`] / [`FieldSignal<F>`].
-//! - Stack-local 3-phase panic-isolated [`dispose_scope`], [`Callback<In, Out>`], typed context.
-//! - Scope-owned `!Send` [`spawn`] / [`spawn_in_scope`] executor, race-free [`SurfaceWaker`],
-//!   [`ErrorContext`] / [`SuspenseContext`], and unified [`SharedAtom<T>`] / [`SharedSignal<T>`].
+//! `nativeview-reactive` powers Native View Engine's zero-VDOM reactivity with 8-byte `Copy`
+//! handles, glitch-free Push-Pull memos, deterministic two-wave effects, stack-local 3-phase
+//! scope disposal, a flat byte/word [`StateSlab`] with verbatim snapshots and 3-way hot-reload
+//! merging, and cross-thread [`SharedAtom`] / [`SharedSignal`] bridges. Most applications access
+//! these APIs through the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate
+//! (`nativeview::reactive` / `nativeview::prelude::*`).
+//!
+//! ![Native View Engine Reactivity Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! Create a [`ReactiveRuntime`], allocate fine-grained [`Signal`]s, derive glitch-free [`Memo`]s,
+//! and react to updates with [`create_effect`]:
+//!
+//! ```rust
+//! use std::cell::Cell;
+//! use std::rc::Rc;
+//! use nativeview_reactive::{create_effect, FlushMode, Memo, ReactiveRuntime, Signal};
+//!
+//! let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+//! rt.run(|| {
+//!     let count = Signal::new(2i32);
+//!     let doubled = Memo::new(move || count.get() * 2);
+//!
+//!     let seen = Rc::new(Cell::new(0i32));
+//!     let seen_cb = Rc::clone(&seen);
+//!     create_effect(move || {
+//!         seen_cb.set(doubled.get());
+//!     });
+//!     assert_eq!(seen.get(), 4);
+//!
+//!     count.set(21);
+//!     assert_eq!(seen.get(), 42);
+//! });
+//! ```
+//!
+//! Persist and restore [`StateSlab`] state verbatim across reloads or restarts:
+//!
+//! ```rust
+//! use nativeview_reactive::{FlushMode, ReactiveRuntime, Signal};
+//!
+//! let rt1 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+//! let snapshot = rt1.run(|| {
+//!     let theme = Signal::persisted("theme", String::from("light"));
+//!     theme.set(String::from("dark"));
+//!     rt1.dump_persisted_state()
+//! });
+//!
+//! let rt2 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+//! rt2.load_state_snapshot(&snapshot).expect("valid snapshot");
+//! rt2.run(|| {
+//!     let restored = Signal::persisted("theme", String::from("light"));
+//!     restored.with_view(|s| assert_eq!(s, "dark"));
+//! });
+//! ```
+//!
+//! ## Key Types & Modules
+//!
+//! - [`ReactiveRuntime`] & [`FlushMode`] — thread-local runtime owning scopes, signals, memos, effects, and async tasks.
+//! - [`Signal`], [`LocalSignal`], [`StoredValue`], [`ReadSignal`], [`WriteSignal`], & [`CopyProp`] — 8-byte `Copy` reactive handles.
+//! - [`Memo`], [`create_effect`], [`batch`], [`untrack`], & [`flush`] — glitch-free Push-Pull dependency graph and deterministic flushes.
+//! - [`StateSlab`], [`FlatState`], & [`FlatStateOwned`] — pointer-free flat word/byte state storage with `XXH64` snapshots and 3-way hot-reload merge.
+//! - [`ScopeId`], [`create_child_scope`], [`dispose_scope`], [`provide_context`], & [`on_cleanup`] — deterministic hierarchical ownership.
+//! - [`spawn`], [`SurfaceWaker`], & [`Task`] — scope-owned `!Send` async executor.
+//! - [`ErrorContext`], [`SuspenseContext`], & [`SuspendGuard`] — error and suspense boundaries.
+//! - [`SharedAtom`], [`SharedSignal`], & [`SharedAtomBridge`] — lock-free cross-thread / cross-surface reactive state.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod boundary;
 pub mod effect;

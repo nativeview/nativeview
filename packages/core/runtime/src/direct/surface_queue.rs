@@ -158,7 +158,7 @@ impl DirectSurfaceQueue {
         }
     }
 
-    /// Number of events evicted due to exceeding [`MAX_QUEUED_EVENTS`].
+    /// Number of events evicted due to exceeding the per-surface queue capacity (`MAX_QUEUED_EVENTS`).
     #[must_use]
     #[inline]
     pub fn dropped_events(&self) -> u64 {

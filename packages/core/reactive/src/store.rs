@@ -139,6 +139,7 @@ impl<F: 'static> FieldSignal<F> {
         })
     }
 
+    /// Returns `true` if this field handle and its trigger are still alive.
     #[inline]
     pub fn is_alive(self) -> bool {
         try_with_runtime(|rt| {
@@ -177,6 +178,7 @@ impl<F: 'static> FieldSignal<F> {
         out.ok_or(ReactiveError::Disposed)
     }
 
+    /// Tracks the field's trigger and borrows `&F` inside `f`, panicking if disposed.
     #[track_caller]
     #[inline]
     pub fn with<R>(self, f: impl FnOnce(&F) -> R) -> R {
@@ -184,6 +186,7 @@ impl<F: 'static> FieldSignal<F> {
             .expect("FieldSignal::with on disposed field")
     }
 
+    /// Tracks the field's trigger and returns a cloned `F`, panicking if disposed.
     #[track_caller]
     #[inline]
     pub fn get(self) -> F
@@ -193,6 +196,7 @@ impl<F: 'static> FieldSignal<F> {
         self.with(Clone::clone)
     }
 
+    /// Fallible variant of [`Self::get`] returning `Err(ReactiveError)` if disposed.
     #[track_caller]
     #[inline]
     pub fn try_read(self) -> Result<F, ReactiveError>
@@ -202,6 +206,7 @@ impl<F: 'static> FieldSignal<F> {
         self.try_with(Clone::clone)
     }
 
+    /// Reads and clones the field value without subscribing the active observer.
     #[inline]
     pub fn peek(self) -> F
     where
@@ -210,6 +215,7 @@ impl<F: 'static> FieldSignal<F> {
         crate::effect::untrack(|| self.get())
     }
 
+    /// Erases this field signal into a [`ReadSignal<F>`].
     #[inline]
     pub fn read_only(self) -> ReadSignal<F> {
         ReadSignal::from(self)

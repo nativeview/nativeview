@@ -56,10 +56,12 @@ impl Drop for HostServiceRegistry {
 }
 
 impl HostServiceRegistry {
+    /// Creates an empty [`HostServiceRegistry`] with a fresh [`NvChannelBus`].
     pub fn new() -> Self {
         Self::with_channel_bus(Arc::new(Mutex::new(NvChannelBus::new())))
     }
 
+    /// Creates an empty [`HostServiceRegistry`] sharing `channel_bus`.
     pub fn with_channel_bus(channel_bus: Arc<Mutex<NvChannelBus>>) -> Self {
         Self {
             handlers: RwLock::new(BTreeMap::new()),
@@ -141,22 +143,27 @@ impl HostServiceRegistry {
             .collect()
     }
 
+    /// Returns a cloned handle to the shared [`NvChannelBus`].
     pub fn channel_bus(&self) -> Arc<Mutex<NvChannelBus>> {
         Arc::clone(&self.channel_bus)
     }
 
+    /// Borrows the in-process [`TypedEventBus`] owned by this registry.
     pub fn typed_events(&self) -> &Arc<TypedEventBus> {
         &self.typed_events
     }
 
+    /// Publishes an in-process typed event, returning the number of notified subscribers.
     pub fn emit_typed<E: Send + Sync + 'static>(&self, event: E) -> usize {
         self.typed_events.publish(event)
     }
 
+    /// Publishes a retained in-process typed event snapshot, returning subscriber count.
     pub fn emit_typed_retained<E: Send + Sync + 'static>(&self, event: E) -> usize {
         self.typed_events.publish_retained(event)
     }
 
+    /// Subscribes `handler` to typed events of type `E` (optionally replaying retained state).
     pub fn subscribe_typed<E, F>(&self, replay_retained: bool, handler: F) -> TypedEventSubscription
     where
         E: Send + Sync + 'static,
@@ -165,14 +172,17 @@ impl HostServiceRegistry {
         self.typed_events.subscribe(replay_retained, handler)
     }
 
+    /// Drains queued typed events of concrete type `E`.
     pub fn drain_typed_events<E: Send + Sync + 'static>(&self) -> Vec<Arc<E>> {
         self.typed_events.drain_typed::<E>()
     }
 
+    /// Drains all queued type-erased [`TypedHostEvent`]s in FIFO order.
     pub fn poll_typed_events(&self) -> Vec<TypedHostEvent> {
         self.typed_events.poll_all()
     }
 
+    /// Enqueues an outbound [`HostEvent`] onto the registry's [`CompletionSink`].
     pub fn push_event(&self, event: HostEvent) {
         match event {
             HostEvent::Push(p) => {
@@ -186,6 +196,7 @@ impl HostServiceRegistry {
         }
     }
 
+    /// Enqueues an unsolicited host push event `(service_id, event_id, payload)` onto the sink.
     pub fn push_host_event(&self, service_id: u32, event_id: u32, payload: Vec<u8>) {
         self.completion_sink
             .push_event(service_id, event_id, payload);

@@ -46,6 +46,7 @@ impl Default for MemoryHostServices {
 }
 
 impl MemoryHostServices {
+    /// Creates an empty in-memory host service harness with a fresh [`NvChannelBus`].
     pub fn new() -> Self {
         Self {
             registry: HostServiceRegistry::new(),
@@ -53,6 +54,7 @@ impl MemoryHostServices {
         }
     }
 
+    /// Creates an in-memory host service harness sharing the given `channel_bus`.
     pub fn with_channel_bus(channel_bus: Arc<Mutex<NvChannelBus>>) -> Self {
         Self {
             registry: HostServiceRegistry::with_channel_bus(channel_bus),
@@ -60,46 +62,56 @@ impl MemoryHostServices {
         }
     }
 
+    /// Borrows the backing [`HostServiceRegistry`].
     pub fn registry(&self) -> &HostServiceRegistry {
         &self.registry
     }
 
+    /// Registers a capability [`HostServiceHandler`] on the backing registry.
     pub fn register<H: HostServiceHandler + 'static>(&self, handler: H) -> &Self {
         self.registry.register(handler);
         self
     }
 
+    /// Registers an `Arc`-wrapped [`HostServiceHandler`] on the backing registry.
     pub fn register_arc(&self, handler: Arc<dyn HostServiceHandler>) -> &Self {
         self.registry.register_arc(handler);
         self
     }
 
+    /// Builder-style variant of [`Self::register`].
     pub fn with_handler<H: HostServiceHandler + 'static>(self, handler: H) -> Self {
         self.registry.register(handler);
         self
     }
 
+    /// Builder-style variant of [`Self::register_arc`].
     pub fn with_handler_arc(self, handler: Arc<dyn HostServiceHandler>) -> Self {
         self.registry.register_arc(handler);
         self
     }
 
+    /// Returns a handle to the shared [`NvChannelBus`].
     pub fn channel_bus(&self) -> Arc<Mutex<NvChannelBus>> {
         self.registry.channel_bus()
     }
 
+    /// Borrows the backing in-process [`TypedEventBus`].
     pub fn typed_events(&self) -> &Arc<TypedEventBus> {
         self.registry.typed_events()
     }
 
+    /// Publishes an in-process typed event, returning the number of notified subscribers.
     pub fn emit_typed<E: Send + Sync + 'static>(&self, event: E) -> usize {
         self.registry.emit_typed(event)
     }
 
+    /// Publishes a retained in-process typed event snapshot, returning subscriber count.
     pub fn emit_typed_retained<E: Send + Sync + 'static>(&self, event: E) -> usize {
         self.registry.emit_typed_retained(event)
     }
 
+    /// Subscribes `handler` to typed events of type `E` (optionally replaying retained state).
     pub fn subscribe_typed<E, F>(&self, replay_retained: bool, handler: F) -> TypedEventSubscription
     where
         E: Send + Sync + 'static,
@@ -108,10 +120,12 @@ impl MemoryHostServices {
         self.registry.subscribe_typed(replay_retained, handler)
     }
 
+    /// Drains queued typed events of concrete type `E`.
     pub fn drain_typed_events<E: Send + Sync + 'static>(&self) -> Vec<Arc<E>> {
         self.registry.drain_typed_events::<E>()
     }
 
+    /// Drains all queued type-erased [`TypedHostEvent`]s in FIFO order.
     pub fn poll_typed_events(&self) -> Vec<TypedHostEvent> {
         self.registry.poll_typed_events()
     }

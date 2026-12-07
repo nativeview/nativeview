@@ -34,10 +34,12 @@ impl Trigger {
         TriggerId::new(self.index, self.generation)
     }
 
+    /// Creates a [`Trigger`] owned by the current reactive scope.
     pub fn new() -> Self {
         with_runtime(|rt| Self::new_in_scope(rt.current_scope.get()))
     }
 
+    /// Creates a [`Trigger`] owned by `scope`.
     pub fn new_in_scope(scope: ScopeId) -> Self {
         with_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
@@ -110,6 +112,7 @@ impl Trigger {
         });
     }
 
+    /// Returns `true` if this trigger slot has not been disposed.
     #[inline]
     pub fn is_alive(self) -> bool {
         try_with_runtime(|rt| {
@@ -121,6 +124,7 @@ impl Trigger {
         .unwrap_or(false)
     }
 
+    /// Subscribes the currently executing `Effect` or `Memo` to this trigger.
     #[track_caller]
     #[inline]
     pub fn track(self) {
@@ -143,6 +147,7 @@ impl Trigger {
         });
     }
 
+    /// Marks all subscribers of this trigger dirty and triggers auto-flush if enabled.
     #[inline]
     pub fn notify(self) {
         let _ = try_with_runtime(|rt| {
@@ -218,10 +223,12 @@ impl<In: 'static, Out: 'static, F: Fn(In) -> Out + 'static> From<F> for Callback
 }
 
 impl<In: 'static, Out: 'static> Callback<In, Out> {
+    /// Creates a scope-owned [`Callback`] anchored to the current reactive scope.
     pub fn new(f: impl Fn(In) -> Out + 'static) -> Self {
         with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), f))
     }
 
+    /// Creates a scope-owned [`Callback`] anchored to `scope`.
     pub fn new_in_scope(scope: ScopeId, f: impl Fn(In) -> Out + 'static) -> Self {
         with_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
@@ -259,6 +266,7 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
         })
     }
 
+    /// Returns `true` if this callback and its owning scope are still alive.
     #[inline]
     pub fn is_alive(self) -> bool {
         try_with_runtime(|rt| {
@@ -272,6 +280,7 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
         .unwrap_or(false)
     }
 
+    /// Invokes this callback inside its owning scope, returning `None` if already disposed.
     pub fn try_call(self, arg: In) -> Option<Out> {
         let (rt_rc, owner_scope, func) = try_with_runtime(|rt| {
             let core = rt.core.borrow();
@@ -295,6 +304,7 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
         Some(func(arg))
     }
 
+    /// Invokes this callback inside its owning scope, panicking if disposed.
     #[inline]
     pub fn call(self, arg: In) -> Out {
         self.try_call(arg)

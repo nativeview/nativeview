@@ -59,6 +59,7 @@ impl Default for RequestTable {
 }
 
 impl RequestTable {
+    /// Creates an empty [`RequestTable`] with inline fast-path slots.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -216,6 +217,7 @@ impl RequestTable {
         total
     }
 
+    /// Removes and returns the completed result for `request_id`, if ready.
     pub fn take_completed(&mut self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
         for slot in &mut self.inline {
             if let Some((id, RequestSlot::Completed(_))) = slot
@@ -235,6 +237,7 @@ impl RequestTable {
         None
     }
 
+    /// Returns the number of currently pending async requests.
     #[must_use]
     pub fn pending_count(&self) -> usize {
         let inline_pending = self
@@ -250,6 +253,7 @@ impl RequestTable {
                 .count()
     }
 
+    /// Returns the total number of occupied slots (both pending and uncollected completed).
     #[must_use]
     pub fn total_slot_count(&self) -> usize {
         self.inline.iter().filter(|s| s.is_some()).count() + self.overflow.len()

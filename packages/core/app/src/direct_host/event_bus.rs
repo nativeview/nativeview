@@ -205,6 +205,7 @@ impl DirectEventSubscription {
             .set(SessionFilter::from_session(session_id));
     }
 
+    /// Returns the unique subscription ID assigned by the owning [`DirectEventBus`].
     #[inline]
     pub fn id(&self) -> u64 {
         self.record.id
@@ -220,6 +221,7 @@ impl Drop for DirectEventSubscription {
 }
 
 impl DirectEventBus {
+    /// Creates an empty [`DirectEventBus`] with no active subscribers or retained events.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -461,6 +463,7 @@ impl DirectEventBus {
             .map(|e| f(&e.payload))
     }
 
+    /// Returns the number of currently active event subscriptions.
     #[inline]
     pub fn subscriber_count(&self) -> usize {
         let st = self.state.borrow();
@@ -471,6 +474,7 @@ impl DirectEventBus {
         }
     }
 
+    /// Returns the number of cached retained event snapshots.
     #[inline]
     pub fn retained_count(&self) -> usize {
         self.state.borrow().retained.len()

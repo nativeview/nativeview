@@ -1,7 +1,7 @@
 //! Snapshot encoding (`dump_all`, `dump_persisted`), XXH64 checksum validation,
 //! zero-copy adoption (`load_snapshot`), pre-mount 3-way hot-reload merge, and `StateFile` I/O.
 
-use nativeview_abi::codec::{ByteReader, CodecError};
+use nativeview_abi::codec::ByteReader;
 use nativeview_abi::xxh64;
 use nativeview_engine::{PersistenceError, StateFile, StateSaveOutcome};
 use nativeview_store::Span;
@@ -12,6 +12,7 @@ use crate::ids::SlotId;
 use super::flat::{FlatState, SlabData};
 use super::merge::{merge_three_way, MergeOutcome, SlabConflictPolicy};
 use super::{SlotHeader, StateSlab, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE};
+pub use super::types::{HydrationReport, SnapshotError};
 
 /// Magic bytes prefixing every `StateSlab` snapshot (`"NVSS"`).
 pub const SNAPSHOT_MAGIC: [u8; 4] = *b"NVSS";
@@ -21,66 +22,6 @@ pub const SNAPSHOT_VERSION: u32 = 1;
 pub const SNAPSHOT_HEADER_BYTES: usize = 28;
 /// Encoded size of one [`SlotHeader`] record in bytes.
 pub const SLOT_HEADER_BYTES: usize = 28;
-
-/// Errors produced when validating or loading a [`StateSlab`] snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SnapshotError {
-    TooShort,
-    BadMagic,
-    UnsupportedVersion(u32),
-    ChecksumMismatch,
-    BoundsOutOfRange,
-    CorruptSlotHeader,
-}
-
-impl SnapshotError {
-    #[inline]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::TooShort => "StateSlab snapshot truncated",
-            Self::BadMagic => "StateSlab snapshot bad magic",
-            Self::UnsupportedVersion(_) => "unsupported StateSlab snapshot version",
-            Self::ChecksumMismatch => "StateSlab snapshot XXH64 checksum mismatch",
-            Self::BoundsOutOfRange => "StateSlab snapshot slot offset/len out of range",
-            Self::CorruptSlotHeader => "StateSlab snapshot corrupt slot header",
-        }
-    }
-}
-
-impl core::fmt::Display for SnapshotError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::UnsupportedVersion(v) => write!(f, "unsupported StateSlab snapshot version {v}"),
-            _ => f.write_str(self.as_str()),
-        }
-    }
-}
-
-impl std::error::Error for SnapshotError {}
-
-impl From<CodecError> for SnapshotError {
-    #[inline]
-    fn from(e: CodecError) -> Self {
-        match e {
-            CodecError::Truncated { .. } => Self::TooShort,
-            CodecError::BadMagic => Self::BadMagic,
-            _ => Self::CorruptSlotHeader,
-        }
-    }
-}
-
-/// Telemetry summarizing how a snapshot or hot-reload archive hydrated mounted signals.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HydrationReport {
-    pub adopted: usize,
-    pub adopted_incoming: usize,
-    pub conflicts_local: usize,
-    pub conflicts_incoming: usize,
-    pub defaults_used: usize,
-    pub type_mismatches: usize,
-    pub validation_failures: usize,
-    pub unclaimed_snapshot_slots: usize,
-}
 
 /// Validated snapshot ready for O(1) key lookup during Frame-0 mount.
 pub(crate) struct ParsedSnapshot {
