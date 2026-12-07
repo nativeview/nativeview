@@ -80,6 +80,7 @@ public enum InteractionEventId: UInt32, Sendable, CaseIterable {
 /// Table-scoped event discriminant for `nv.scroll` (`NvScrollEvent`).
 public enum ScrollEventId: UInt32, Sendable, CaseIterable {
     case scroll = 0
+    case snap = 1
 
     /// Corresponding bit in `NvTables.Scroll.eventsWord` (`NvScrollEventSet`).
     public var eventBit: UInt32 { UInt32(1) << rawValue }

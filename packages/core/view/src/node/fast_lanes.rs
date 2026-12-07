@@ -538,11 +538,14 @@ macro_rules! impl_element_builders {
 
             /// Registers a scroll (`ScrollEvent::Scroll`) listener on this node.
             #[inline]
-            pub fn on_scroll(
-                self,
-                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
-            ) -> Self {
+            pub fn on_scroll(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
                 self.on_event::<Scroll>(ScrollEvent::Scroll, handler)
+            }
+
+            /// Registers a scroll-snap (`ScrollEvent::Snap`) listener on this node.
+            #[inline]
+            pub fn on_scroll_snap(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
+                self.on_event::<Scroll>(ScrollEvent::Snap, handler)
             }
 
             /// Registers a layout-change (`LayoutEvent::Layout`) listener on this node.

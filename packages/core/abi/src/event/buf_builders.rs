@@ -377,21 +377,46 @@ impl EventBatchBuf {
         content_width: f32,
         content_height: f32,
     ) {
+        self.push_scroll_event(surface, node, timestamp, ScrollEvent::Scroll, x, y, content_width, content_height);
+    }
+
+    /// Pushes a [`ScrollEvent::Snap`] event carrying the settled scroll offset and content dimensions.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub fn push_scroll_snap(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        x: f32,
+        y: f32,
+        content_width: f32,
+        content_height: f32,
+    ) {
+        self.push_scroll_event(surface, node, timestamp, ScrollEvent::Snap, x, y, content_width, content_height);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn push_scroll_event(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        event: ScrollEvent,
+        x: f32,
+        y: f32,
+        content_width: f32,
+        content_height: f32,
+    ) {
         self.push_event(
             NV_TABLE_SCROLL,
             surface,
             node,
             timestamp,
-            ScrollEvent::Scroll,
+            event,
             EventFlags::EMPTY,
-            [
-                x.to_bits(),
-                y.to_bits(),
-                content_width.to_bits(),
-                content_height.to_bits(),
-                0,
-                0,
-            ],
+            [x.to_bits(), y.to_bits(), content_width.to_bits(), content_height.to_bits(), 0, 0],
             &[],
         );
     }
