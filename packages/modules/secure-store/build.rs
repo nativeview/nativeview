@@ -23,6 +23,7 @@ fn main() {
         source: "windows/core.c",
         header: "windows/core.h",
         include_dir: "windows",
+        extra_files: &[],
         extra_includes: &[],
         defines: &[("NV_SECURE_STORE_WIN_RUST_BUILD", "1")],
         lib_name: "nv_secure_store_win_core",
@@ -34,6 +35,7 @@ fn main() {
         source: "linux/core.c",
         header: "linux/include/nv/secure_store/linux/core.h",
         include_dir: "linux/include",
+        extra_files: &[],
         extra_includes: &[],
         defines: &[
             ("NV_SECURE_STORE_LINUX_HAS_GIO", "1"),

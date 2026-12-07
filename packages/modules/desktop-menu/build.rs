@@ -9,7 +9,10 @@ fn main() {
     if !native_feature_enabled() {
         return;
     }
-    rerun_if_changed(&["cxx/include/nv/desktop_menu/helpers_c.h"]);
+    rerun_if_changed(&[
+        "cxx/include/nv/desktop_menu/helpers_c.h",
+        "cxx/include/nv/desktop_menu/accel_c.h",
+    ]);
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
         header: "apple/Sources/NativeViewDesktopMenuAppleCore/include/nv/desktop_menu/apple/core.h",
@@ -26,6 +29,7 @@ fn main() {
         source: "windows/core.c",
         header: "windows/core.h",
         include_dir: "windows",
+        extra_files: &[],
         extra_includes: &[Path::new("../../../cxx/include")],
         defines: &[("NV_DESKTOP_MENU_WIN_RUST_BUILD", "1")],
         lib_name: "nv_desktop_menu_win_core",
@@ -37,6 +41,7 @@ fn main() {
         source: "linux/sni_core.c",
         header: "linux/include/nv/desktop_menu/linux/sni_core.h",
         include_dir: "linux/include",
+        extra_files: &[],
         extra_includes: &[],
         defines: &[
             ("NV_DESKTOP_MENU_LINUX_HAS_GIO", "1"),

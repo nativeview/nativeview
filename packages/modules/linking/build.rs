@@ -46,6 +46,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         source: "windows/core.c",
         header: "windows/core.h",
         include_dir: "windows",
+        extra_files: &[],
         extra_includes: &extra_inc,
         defines: &[("NV_LINKING_WIN_RUST_BUILD", "1")],
         lib_name: "nv_linking_win_core",
@@ -57,6 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         source: "linux/core.c",
         header: "linux/include/nv/linking/linux/core.h",
         include_dir: "linux/include",
+        extra_files: &[],
         extra_includes: &extra_inc,
         defines: &[
             ("NV_LINKING_LINUX_HAS_GIO", "1"),

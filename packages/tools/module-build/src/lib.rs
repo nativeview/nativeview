@@ -30,6 +30,7 @@ pub struct WinCoreConfig<'a> {
     pub source: &'a str,
     pub header: &'a str,
     pub include_dir: &'a str,
+    pub extra_files: &'a [&'a str],
     pub extra_includes: &'a [&'a Path],
     pub defines: &'a [(&'a str, &'a str)],
     pub lib_name: &'a str,
@@ -42,6 +43,7 @@ pub struct LinuxCoreConfig<'a> {
     pub source: &'a str,
     pub header: &'a str,
     pub include_dir: &'a str,
+    pub extra_files: &'a [&'a str],
     pub extra_includes: &'a [&'a Path],
     pub defines: &'a [(&'a str, &'a str)],
     pub lib_name: &'a str,
@@ -55,6 +57,7 @@ pub struct LinuxPkgCoreConfig<'a> {
     pub source: &'a str,
     pub header: &'a str,
     pub include_dir: &'a str,
+    pub extra_files: &'a [&'a str],
     pub extra_includes: &'a [&'a Path],
     pub defines: &'a [(&'a str, &'a str)],
     pub lib_name: &'a str,
@@ -211,6 +214,10 @@ pub fn compile_win_core(cfg: &WinCoreConfig<'_>) -> bool {
     rerun_if_changed(&[cfg.source, cfg.header]);
     let mut build = cc::Build::new();
     build.file(cfg.source).include(cfg.include_dir);
+    for &file in cfg.extra_files {
+        println!("cargo:rerun-if-changed={file}");
+        build.file(file);
+    }
     for &dir in cfg.extra_includes {
         build.include(dir);
     }
@@ -250,6 +257,10 @@ pub fn compile_linux_core(cfg: &LinuxCoreConfig<'_>) -> bool {
         .flag("-Wall")
         .flag("-Wextra")
         .flag("-Werror");
+    for &file in cfg.extra_files {
+        println!("cargo:rerun-if-changed={file}");
+        build.file(file);
+    }
     for &dir in cfg.extra_includes {
         build.include(dir);
     }
@@ -286,6 +297,10 @@ pub fn compile_linux_pkg_core(cfg: &LinuxPkgCoreConfig<'_>) -> bool {
         .flag("-Wall")
         .flag("-Wextra")
         .flag("-Werror");
+    for &file in cfg.extra_files {
+        println!("cargo:rerun-if-changed={file}");
+        build.file(file);
+    }
     for &dir in cfg.extra_includes {
         build.include(dir);
     }

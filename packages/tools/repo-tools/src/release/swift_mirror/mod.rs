@@ -24,7 +24,11 @@ const EXCLUDED_COPY_NAMES: &[&str] = &[".DS_Store", ".git", ".build", ".swiftpm"
 
 /// Private C helper headers that AppleCore `.m` files include from the module's `cxx/include/`.
 const APPLE_CORE_PRIVATE_HEADERS: &[(&str, &str, &[&str])] = &[
-    ("NativeViewDesktopMenuAppleCore", "packages/modules/desktop-menu/cxx/include", &["nv/desktop_menu/helpers_c.h"]),
+    (
+        "NativeViewDesktopMenuAppleCore",
+        "packages/modules/desktop-menu/cxx/include",
+        &["nv/desktop_menu/helpers_c.h", "nv/desktop_menu/accel_c.h"],
+    ),
     ("NativeViewFilesystemAppleCore", "packages/modules/filesystem/cxx/include", &["nv/filesystem/helpers_c.h"]),
     (
         "NativeViewLinkingAppleCore",
