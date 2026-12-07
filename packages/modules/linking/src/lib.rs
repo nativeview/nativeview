@@ -35,7 +35,7 @@ use nativeview_host_services::{
 };
 
 #[cfg(feature = "native")]
-pub use native::{MacOsGetUrlHookGuard, NativeLinking};
+pub use native::{NativeLinking, OsDeepLinkHookGuard};
 
 pub const METHOD_OPEN_URL: u32 = spec::NV_MOD_LINKING_METHOD_OPEN_URL;
 pub const METHOD_CAN_OPEN_URL: u32 = spec::NV_MOD_LINKING_METHOD_CAN_OPEN_URL;

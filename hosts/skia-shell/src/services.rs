@@ -381,7 +381,7 @@ impl DesktopHostBridge for SkiaHostServices {
             // SAFETY: Guard drops inside `DesktopWindowHost::run` strictly before `event_loop`.
             Some(unsafe { NativeClipboard::bind_display_guard(cb, handle) })
         });
-        let linking_guard = self.native_linking.as_ref().map(NativeLinking::install_macos_get_url_guard);
+        let linking_guard = self.native_linking.as_ref().map(NativeLinking::install_os_deep_link_guard);
         Some(Box::new((clip_guard, linking_guard)))
     }
 

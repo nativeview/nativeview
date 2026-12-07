@@ -155,3 +155,238 @@ int32_t nv_linking_win_can_open_url(
   return NV_LINKING_WIN_UNSUPPORTED;
 #endif
 }
+
+uint8_t nv_linking_win_validate_copydata_payload(
+    uintptr_t dw_data,
+    const uint8_t* data,
+    size_t len,
+    size_t* out_start,
+    size_t* out_len) {
+  if (dw_data != NV_LINKING_WIN_COPYDATA_MAGIC || data == NULL || len == 0u ||
+      len > (size_t)NV_MAX_URL_BYTES + 1u) {
+    return 0u;
+  }
+  size_t eff_len = (data[len - 1u] == 0u) ? (len - 1u) : len;
+  return nv_linking_c_validate_url(data, eff_len, 0u, out_start, out_len, NULL);
+}
+
+#if defined(_WIN32)
+
+static const wchar_t kNvWinIpcClass[] = L"NvLinkingWinIpcClass";
+static const wchar_t kNvWinDefaultChannel[] = L"NativeView.Linking.Ipc";
+
+struct NvLinkingWinUrlHook {
+  nv_linking_win_bytes_cb on_url;
+  void* ctx;
+  wchar_t* channel_name;
+  HANDLE thread;
+  HANDLE ready_event;
+  HWND hwnd;
+  int started_ok;
+};
+
+static wchar_t* nv_win_resolve_channel_wide(const char* channel_name) {
+  if (channel_name != NULL && channel_name[0] != '\0') {
+    return nv_win_utf8_to_wide_nul((const uint8_t*)channel_name, strlen(channel_name));
+  }
+  DWORD env_len = GetEnvironmentVariableW(L"NV_LINKING_WIN_CHANNEL", NULL, 0u);
+  if (env_len > 1u && env_len <= 256u) {
+    wchar_t* env_buf = (wchar_t*)malloc((size_t)env_len * sizeof(wchar_t));
+    if (env_buf != NULL) {
+      DWORD got = GetEnvironmentVariableW(L"NV_LINKING_WIN_CHANNEL", env_buf, env_len);
+      if (got > 0u && got < env_len) return env_buf;
+      free(env_buf);
+    }
+  }
+  size_t def_chars = (sizeof(kNvWinDefaultChannel) / sizeof(kNvWinDefaultChannel[0]));
+  wchar_t* copy = (wchar_t*)malloc(def_chars * sizeof(wchar_t));
+  if (copy != NULL) memcpy(copy, kNvWinDefaultChannel, def_chars * sizeof(wchar_t));
+  return copy;
+}
+
+static LRESULT CALLBACK nv_win_ipc_wndproc(
+    HWND hwnd,
+    UINT msg,
+    WPARAM wparam,
+    LPARAM lparam) {
+  if (msg == WM_NCCREATE) {
+    const CREATESTRUCTW* cs = (const CREATESTRUCTW*)lparam;
+    if (cs != NULL) {
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+  }
+  if (msg == WM_COPYDATA) {
+    NvLinkingWinUrlHook* hook =
+        (NvLinkingWinUrlHook*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    const COPYDATASTRUCT* cds = (const COPYDATASTRUCT*)lparam;
+    if (hook == NULL || cds == NULL || cds->lpData == NULL) return FALSE;
+    size_t start = 0u;
+    size_t len = 0u;
+    const uint8_t* bytes = (const uint8_t*)cds->lpData;
+    if (!nv_linking_win_validate_copydata_payload(
+            (uintptr_t)cds->dwData, bytes, (size_t)cds->cbData, &start, &len)) {
+      return FALSE;
+    }
+    if (hook->on_url != NULL) {
+      hook->on_url(hook->ctx, bytes + start, len);
+    }
+    return TRUE;
+  }
+  if (msg == WM_CLOSE) {
+    DestroyWindow(hwnd);
+    return 0;
+  }
+  if (msg == WM_DESTROY) {
+    PostQuitMessage(0);
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static DWORD WINAPI nv_win_ipc_thread(LPVOID param) {
+  NvLinkingWinUrlHook* hook = (NvLinkingWinUrlHook*)param;
+  HINSTANCE hinst = GetModuleHandleW(NULL);
+
+  WNDCLASSEXW wc;
+  memset(&wc, 0, sizeof(wc));
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = nv_win_ipc_wndproc;
+  wc.hInstance = hinst;
+  wc.lpszClassName = kNvWinIpcClass;
+  if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+    hook->started_ok = 0;
+    SetEvent(hook->ready_event);
+    return 0u;
+  }
+
+  if (FindWindowExW(HWND_MESSAGE, NULL, kNvWinIpcClass, hook->channel_name) != NULL) {
+    hook->started_ok = 0;
+    SetEvent(hook->ready_event);
+    return 0u;
+  }
+
+  HWND hwnd = CreateWindowExW(
+      0u, kNvWinIpcClass, hook->channel_name, 0u, 0, 0, 0, 0, HWND_MESSAGE, NULL, hinst, hook);
+  hook->hwnd = hwnd;
+  hook->started_ok = (hwnd != NULL) ? 1 : 0;
+  SetEvent(hook->ready_event);
+  if (hwnd == NULL) return 0u;
+
+  MSG msg;
+  while (GetMessageW(&msg, NULL, 0u, 0u) > 0) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  return 0u;
+}
+
+NvLinkingWinUrlHook* nv_linking_win_install_inbound_hook(
+    const char* channel_name,
+    nv_linking_win_bytes_cb on_url,
+    void* ctx) {
+  if (on_url == NULL) return NULL;
+  NvLinkingWinUrlHook* hook = (NvLinkingWinUrlHook*)calloc(1u, sizeof(*hook));
+  if (hook == NULL) return NULL;
+  hook->on_url = on_url;
+  hook->ctx = ctx;
+  hook->channel_name = nv_win_resolve_channel_wide(channel_name);
+  if (hook->channel_name == NULL) {
+    free(hook);
+    return NULL;
+  }
+  hook->ready_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+  if (hook->ready_event == NULL) {
+    free(hook->channel_name);
+    free(hook);
+    return NULL;
+  }
+  hook->thread = CreateThread(NULL, 0u, nv_win_ipc_thread, hook, 0u, NULL);
+  if (hook->thread == NULL) {
+    CloseHandle(hook->ready_event);
+    free(hook->channel_name);
+    free(hook);
+    return NULL;
+  }
+  DWORD wait_rc = WaitForSingleObject(hook->ready_event, 5000u);
+  CloseHandle(hook->ready_event);
+  hook->ready_event = NULL;
+  if (wait_rc != WAIT_OBJECT_0 || !hook->started_ok) {
+    if (hook->hwnd != NULL) PostMessageW(hook->hwnd, WM_CLOSE, 0u, 0);
+    WaitForSingleObject(hook->thread, INFINITE);
+    CloseHandle(hook->thread);
+    free(hook->channel_name);
+    free(hook);
+    return NULL;
+  }
+  return hook;
+}
+
+void nv_linking_win_uninstall_inbound_hook(NvLinkingWinUrlHook* hook) {
+  if (hook == NULL) return;
+  if (hook->hwnd != NULL) {
+    PostMessageW(hook->hwnd, WM_CLOSE, 0u, 0);
+  }
+  if (hook->thread != NULL) {
+    WaitForSingleObject(hook->thread, INFINITE);
+    CloseHandle(hook->thread);
+  }
+  free(hook->channel_name);
+  free(hook);
+}
+
+int32_t nv_linking_win_forward_url(
+    const char* channel_name,
+    const uint8_t* url,
+    size_t url_len) {
+  size_t start = 0u;
+  size_t len = 0u;
+  if (!nv_linking_c_validate_url(url, url_len, 0u, &start, &len, NULL)) {
+    return NV_LINKING_WIN_INVALID_ARG;
+  }
+  wchar_t* wchannel = nv_win_resolve_channel_wide(channel_name);
+  if (wchannel == NULL) return NV_LINKING_WIN_INVALID_ARG;
+  HWND target = FindWindowExW(HWND_MESSAGE, NULL, kNvWinIpcClass, wchannel);
+  free(wchannel);
+  if (target == NULL) return NV_LINKING_WIN_NOT_FOUND;
+
+  COPYDATASTRUCT cds;
+  cds.dwData = (ULONG_PTR)NV_LINKING_WIN_COPYDATA_MAGIC;
+  cds.cbData = (DWORD)len;
+  cds.lpData = (PVOID)(uintptr_t)(url + start);
+  DWORD_PTR result = 0u;
+  LRESULT ok = SendMessageTimeoutW(
+      target, WM_COPYDATA, 0u, (LPARAM)&cds, SMTO_ABORTIFHUNG, 2000u, &result);
+  return (ok != 0 && result != 0u) ? NV_LINKING_WIN_OK : NV_LINKING_WIN_IO_ERROR;
+}
+
+#else
+
+NvLinkingWinUrlHook* nv_linking_win_install_inbound_hook(
+    const char* channel_name,
+    nv_linking_win_bytes_cb on_url,
+    void* ctx) {
+  (void)channel_name;
+  (void)on_url;
+  (void)ctx;
+  return NULL;
+}
+
+void nv_linking_win_uninstall_inbound_hook(NvLinkingWinUrlHook* hook) {
+  (void)hook;
+}
+
+int32_t nv_linking_win_forward_url(
+    const char* channel_name,
+    const uint8_t* url,
+    size_t url_len) {
+  (void)channel_name;
+  size_t start = 0u;
+  size_t len = 0u;
+  if (!nv_linking_c_validate_url(url, url_len, 0u, &start, &len, NULL)) {
+    return NV_LINKING_WIN_INVALID_ARG;
+  }
+  return NV_LINKING_WIN_UNSUPPORTED;
+}
+
+#endif

@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 use nativeview_host_services::ServiceError;
 
-use crate::{emit_linking_url_received, LinkingBackend, PendingUrlQueue, BROADCAST_SURFACE};
+use crate::{
+    emit_linking_url_received, validate_linking_url, LinkingBackend, PendingUrlQueue,
+    BROADCAST_SURFACE,
+};
 
 type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
@@ -43,21 +46,22 @@ impl NativeLinkingInner {
     }
 }
 
-/// RAII guard for the explicit opt-in macOS `NSAppleEventManager` (`kAEGetURL`) inbound deep-link
-/// hook (used strictly by standalone shells such as `skia-shell`). Uninstalls automatically on drop.
-pub struct MacOsGetUrlHookGuard {
-    #[cfg(target_os = "macos")]
-    _inner: Option<platform::RawGetUrlHook>,
+/// RAII guard for the opt-in OS inbound deep-link hook (`kAEGetURL` on macOS, POSIX `AF_UNIX`
+/// single-instance listener on Linux, Win32 `WM_COPYDATA` `HWND_MESSAGE` listener on Windows),
+/// used by standalone shells such as `skia-shell`. Uninstalls automatically on drop.
+pub struct OsDeepLinkHookGuard {
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    _inner: Option<platform::RawInboundHook>,
 }
 
-impl fmt::Debug for MacOsGetUrlHookGuard {
+impl fmt::Debug for OsDeepLinkHookGuard {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MacOsGetUrlHookGuard").finish()
+        f.debug_struct("OsDeepLinkHookGuard").finish()
     }
 }
 
 /// Native OS [`LinkingBackend`] backed by canonical Apple, Win32, and Linux C/ObjC cores plus an
-/// in-process [`PendingUrlQueue`] and optional opt-in macOS `kAEGetURL` hook for `skia-shell`.
+/// in-process [`PendingUrlQueue`] and opt-in inbound OS deep-link hooks for standalone shells.
 #[derive(Clone)]
 pub struct NativeLinking {
     inner: Arc<NativeLinkingInner>,
@@ -114,20 +118,79 @@ impl NativeLinking {
         self.inner.deliver(url, true)
     }
 
-    /// Installs the explicit opt-in macOS `kAEGetURL` Apple Event hook forwarding OS deep links
-    /// directly into `self`. No-op on non-macOS platforms; uninstalls when the returned guard drops.
-    pub fn install_macos_get_url_guard(linking: &Arc<Self>) -> MacOsGetUrlHookGuard {
-        #[cfg(target_os = "macos")]
-        {
-            MacOsGetUrlHookGuard {
-                _inner: platform::install_get_url_hook(Arc::downgrade(&linking.inner)),
+    /// Extracts validated deep-link URIs from a process argument list (skipping `argv[0]`, flags
+    /// starting with `-`, and bare/Windows-drive filesystem paths with single-letter prefixes).
+    pub fn extract_deep_link_urls_from_args<I, S>(args: I) -> Vec<String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        args.into_iter()
+            .skip(1)
+            .filter_map(|raw| {
+                let s = raw.as_ref().trim();
+                if s.is_empty() || s.starts_with('-') {
+                    return None;
+                }
+                let valid = validate_linking_url(s).ok()?;
+                let colon = valid.find(':')?;
+                // Exclude Windows drive prefixes (`C:\...`, `D:/...`).
+                (colon >= 2).then(|| valid.to_owned())
+            })
+            .collect()
+    }
+
+    /// Captures and delivers every validated launch URI found in `args`. Returns delivered count.
+    pub fn deliver_launch_urls_from_args<I, S>(&self, args: I) -> usize
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut delivered = 0usize;
+        for url in Self::extract_deep_link_urls_from_args(args) {
+            if self.deliver_launch_url(&url).is_ok() {
+                delivered += 1;
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        delivered
+    }
+
+    /// Installs the opt-in OS inbound deep-link hook (`kAEGetURL` on macOS, POSIX `AF_UNIX`
+    /// listener on Linux, Win32 `WM_COPYDATA` `HWND_MESSAGE` window on Windows) and captures any
+    /// validated launch URIs passed on `std::env::args()`. Uninstalls on drop.
+    pub fn install_os_deep_link_guard(linking: &Arc<Self>) -> OsDeepLinkHookGuard {
+        Self::install_os_deep_link_guard_with_channel(linking, None)
+    }
+
+    /// Same as [`Self::install_os_deep_link_guard`] with an explicit IPC channel override (Unix
+    /// socket path on Linux, `HWND_MESSAGE` channel name on Windows; ignored on macOS).
+    pub fn install_os_deep_link_guard_with_channel(
+        linking: &Arc<Self>,
+        channel: Option<&str>,
+    ) -> OsDeepLinkHookGuard {
+        let _ = linking.deliver_launch_urls_from_args(std::env::args());
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         {
-            let _ = linking;
-            MacOsGetUrlHookGuard {}
+            OsDeepLinkHookGuard {
+                _inner: platform::install_inbound_hook(Arc::downgrade(&linking.inner), channel),
+            }
         }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        {
+            let _ = (linking, channel);
+            OsDeepLinkHookGuard {}
+        }
+    }
+
+    /// Attempts to forward `url` to an already-running single-instance listener on `channel` (or
+    /// the platform default). Returns `Ok(true)` if delivered, `Ok(false)` if no listener exists
+    /// or forwarding is not applicable on this OS.
+    pub fn try_forward_url_to_running_instance(
+        channel: Option<&str>,
+        url: &str,
+    ) -> Result<bool, ServiceError> {
+        let valid = validate_linking_url(url)?;
+        platform::forward_url(channel, valid)
     }
 }
 
@@ -154,16 +217,41 @@ impl LinkingBackend for NativeLinking {
     target_os = "macos",
     target_os = "ios",
     target_os = "windows",
-    all(target_os = "linux", nv_linux_gio)
+    target_os = "linux"
 ))]
 fn map_status(code: i32, op: &str) -> ServiceError {
     match code {
         -2 => ServiceError::Unsupported,
         -3 => ServiceError::PermissionDenied,
         -4 => ServiceError::InvalidArg(format!("{op} rejected invalid URL")),
+        -5 => ServiceError::NotFound,
         -7 => ServiceError::IoError(format!("{op} failed")),
         other => ServiceError::IoError(format!("{op} failed with status {other}")),
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+type UrlCallback = unsafe extern "C" fn(ctx: *mut std::ffi::c_void, ptr: *const u8, len: usize);
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+unsafe extern "C" fn on_inbound_url(ctx: *mut std::ffi::c_void, ptr: *const u8, len: usize) {
+    if ctx.is_null() || ptr.is_null() || len == 0 {
+        return;
+    }
+    // SAFETY: `ctx` is a valid `Weak<NativeLinkingInner>` alive until uninstall completes.
+    let weak = unsafe { &*(ctx as *const std::sync::Weak<NativeLinkingInner>) };
+    // SAFETY: `ptr..ptr+len` is a valid byte slice for the duration of this synchronous callback.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if let (Some(inner), Ok(url)) = (weak.upgrade(), std::str::from_utf8(bytes)) {
+        let _ = inner.deliver(url, false);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn channel_to_cstr(channel: Option<&str>) -> Option<std::ffi::CString> {
+    channel
+        .filter(|s| !s.is_empty())
+        .and_then(|s| std::ffi::CString::new(s).ok())
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -175,18 +263,15 @@ mod platform {
     #[cfg(target_os = "macos")]
     use std::sync::Weak;
 
-    #[cfg(target_os = "macos")]
-    use super::NativeLinkingInner;
     use super::map_status;
+    #[cfg(target_os = "macos")]
+    use super::{on_inbound_url, NativeLinkingInner, UrlCallback};
 
     #[cfg(target_os = "macos")]
     #[repr(C)]
     pub struct NvLinkingAppleUrlHook {
         _private: [u8; 0],
     }
-
-    #[cfg(target_os = "macos")]
-    type UrlCallback = unsafe extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
 
     unsafe extern "C" {
         fn nv_linking_apple_rs_open_url(url: *const u8, url_len: usize) -> i32;
@@ -225,8 +310,12 @@ mod platform {
         }
     }
 
+    pub fn forward_url(_channel: Option<&str>, _url: &str) -> Result<bool, ServiceError> {
+        Ok(false)
+    }
+
     #[cfg(target_os = "macos")]
-    pub struct RawGetUrlHook {
+    pub struct RawInboundHook {
         hook: *mut NvLinkingAppleUrlHook,
         ctx: *mut Weak<NativeLinkingInner>,
     }
@@ -234,13 +323,13 @@ mod platform {
     // SAFETY: `NvLinkingAppleUrlHook` synchronizes handler access internally with a mutex and
     // `Weak<NativeLinkingInner>` is `Send + Sync`.
     #[cfg(target_os = "macos")]
-    unsafe impl Send for RawGetUrlHook {}
-    // SAFETY: `RawGetUrlHook` is immutable after construction and only mutates `hook`/`ctx` in `Drop`.
+    unsafe impl Send for RawInboundHook {}
+    // SAFETY: `RawInboundHook` is immutable after construction and only mutates `hook`/`ctx` in `Drop`.
     #[cfg(target_os = "macos")]
-    unsafe impl Sync for RawGetUrlHook {}
+    unsafe impl Sync for RawInboundHook {}
 
     #[cfg(target_os = "macos")]
-    impl Drop for RawGetUrlHook {
+    impl Drop for RawInboundHook {
         fn drop(&mut self) {
             // SAFETY: uninstall detaches the ObjC handler before freeing the heap-allocated `Weak`.
             unsafe {
@@ -254,42 +343,39 @@ mod platform {
     }
 
     #[cfg(target_os = "macos")]
-    unsafe extern "C" fn on_apple_get_url(ctx: *mut c_void, ptr: *const u8, len: usize) {
-        if ctx.is_null() || ptr.is_null() || len == 0 {
-            return;
-        }
-        // SAFETY: `ctx` is a valid `Weak<NativeLinkingInner>` alive until uninstall completes.
-        let weak = unsafe { &*(ctx as *const Weak<NativeLinkingInner>) };
-        // SAFETY: `ptr..ptr+len` is a valid byte slice from `NSData` for this synchronous callback.
-        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-        if let (Some(inner), Ok(url)) = (weak.upgrade(), std::str::from_utf8(bytes)) {
-            let _ = inner.deliver(url, false);
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn install_get_url_hook(weak: Weak<NativeLinkingInner>) -> Option<RawGetUrlHook> {
+    pub fn install_inbound_hook(
+        weak: Weak<NativeLinkingInner>,
+        _channel: Option<&str>,
+    ) -> Option<RawInboundHook> {
         let ctx = Box::into_raw(Box::new(weak));
-        // SAFETY: `ctx` remains valid until `RawGetUrlHook::drop` uninstalls the hook first.
-        let hook = unsafe { nv_linking_apple_rs_install_get_url_hook(on_apple_get_url, ctx.cast()) };
+        // SAFETY: `ctx` remains valid until `RawInboundHook::drop` uninstalls the hook first.
+        let hook = unsafe { nv_linking_apple_rs_install_get_url_hook(on_inbound_url, ctx.cast()) };
         if hook.is_null() {
             // SAFETY: install failed so no handler holds `ctx`.
             unsafe { drop(Box::from_raw(ctx)) };
             return None;
         }
-        Some(RawGetUrlHook { hook, ctx })
+        Some(RawInboundHook { hook, ctx })
     }
 }
 
 #[cfg(target_os = "windows")]
 mod platform {
+    use std::ffi::{c_char, c_void};
+    use std::sync::Weak;
+
     use nativeview_host_services::ServiceError;
 
-    use super::map_status;
+    use super::{channel_to_cstr, map_status, on_inbound_url, NativeLinkingInner, UrlCallback};
+
+    #[repr(C)]
+    pub struct NvLinkingWinUrlHook {
+        _private: [u8; 0],
+    }
 
     unsafe extern "C" {
         fn nv_linking_win_rs_open_url(
-            owner_hwnd: *mut std::ffi::c_void,
+            owner_hwnd: *mut c_void,
             url: *const u8,
             url_len: usize,
             out_shell_rc: *mut isize,
@@ -298,6 +384,17 @@ mod platform {
             url: *const u8,
             url_len: usize,
             out_can: *mut u8,
+        ) -> i32;
+        fn nv_linking_win_rs_install_inbound_hook(
+            channel_name: *const c_char,
+            on_url: UrlCallback,
+            ctx: *mut c_void,
+        ) -> *mut NvLinkingWinUrlHook;
+        fn nv_linking_win_rs_uninstall_inbound_hook(hook: *mut NvLinkingWinUrlHook);
+        fn nv_linking_win_rs_forward_url(
+            channel_name: *const c_char,
+            url: *const u8,
+            url_len: usize,
         ) -> i32;
     }
 
@@ -333,13 +430,75 @@ mod platform {
             Err(map_status(rc, "Win32 linking can_open_url"))
         }
     }
+
+    pub fn forward_url(channel: Option<&str>, url: &str) -> Result<bool, ServiceError> {
+        let c_ch = channel_to_cstr(channel);
+        let ch_ptr = c_ch.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        // SAFETY: `ch_ptr` (NULL or NUL-terminated) and `url` bytes remain valid during the call.
+        let rc = unsafe { nv_linking_win_rs_forward_url(ch_ptr, url.as_ptr(), url.len()) };
+        match rc {
+            0 => Ok(true),
+            -5 => Ok(false),
+            other => Err(map_status(other, "Win32 linking forward_url")),
+        }
+    }
+
+    pub struct RawInboundHook {
+        hook: *mut NvLinkingWinUrlHook,
+        ctx: *mut Weak<NativeLinkingInner>,
+    }
+
+    // SAFETY: `NvLinkingWinUrlHook` owns its message thread and joins it before drop frees `ctx`.
+    unsafe impl Send for RawInboundHook {}
+    // SAFETY: `RawInboundHook` is immutable after construction and only mutates `hook`/`ctx` in `Drop`.
+    unsafe impl Sync for RawInboundHook {}
+
+    impl Drop for RawInboundHook {
+        fn drop(&mut self) {
+            // SAFETY: uninstall posts WM_CLOSE and joins the thread before freeing `ctx`.
+            unsafe {
+                nv_linking_win_rs_uninstall_inbound_hook(self.hook);
+                if !self.ctx.is_null() {
+                    drop(Box::from_raw(self.ctx));
+                    self.ctx = std::ptr::null_mut();
+                }
+            }
+        }
+    }
+
+    pub fn install_inbound_hook(
+        weak: Weak<NativeLinkingInner>,
+        channel: Option<&str>,
+    ) -> Option<RawInboundHook> {
+        let c_ch = channel_to_cstr(channel);
+        let ch_ptr = c_ch.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        let ctx = Box::into_raw(Box::new(weak));
+        // SAFETY: `ctx` remains valid until `RawInboundHook::drop` joins the listener thread.
+        let hook = unsafe {
+            nv_linking_win_rs_install_inbound_hook(ch_ptr, on_inbound_url, ctx.cast())
+        };
+        if hook.is_null() {
+            // SAFETY: install failed so no listener holds `ctx`.
+            unsafe { drop(Box::from_raw(ctx)) };
+            return None;
+        }
+        Some(RawInboundHook { hook, ctx })
+    }
 }
 
-#[cfg(all(target_os = "linux", nv_linux_gio))]
+#[cfg(target_os = "linux")]
 mod platform {
+    use std::ffi::{c_char, c_void};
+    use std::sync::Weak;
+
     use nativeview_host_services::ServiceError;
 
-    use super::map_status;
+    use super::{channel_to_cstr, map_status, on_inbound_url, NativeLinkingInner, UrlCallback};
+
+    #[repr(C)]
+    pub struct NvLinkingLinuxUrlHook {
+        _private: [u8; 0],
+    }
 
     unsafe extern "C" {
         fn nv_linking_linux_rs_open_url(url: *const u8, url_len: usize) -> i32;
@@ -347,6 +506,17 @@ mod platform {
             url: *const u8,
             url_len: usize,
             out_can: *mut u8,
+        ) -> i32;
+        fn nv_linking_linux_rs_install_inbound_hook(
+            socket_path: *const c_char,
+            on_url: UrlCallback,
+            ctx: *mut c_void,
+        ) -> *mut NvLinkingLinuxUrlHook;
+        fn nv_linking_linux_rs_uninstall_inbound_hook(hook: *mut NvLinkingLinuxUrlHook);
+        fn nv_linking_linux_rs_forward_url(
+            socket_path: *const c_char,
+            url: *const u8,
+            url_len: usize,
         ) -> i32;
     }
 
@@ -370,48 +540,68 @@ mod platform {
             Err(map_status(rc, "Linux linking can_open_url"))
         }
     }
-}
 
-#[cfg(all(
-    not(any(target_os = "macos", target_os = "ios", target_os = "windows")),
-    not(target_arch = "wasm32"),
-    not(all(target_os = "linux", nv_linux_gio))
-))]
-mod platform {
-    use std::process::Command;
+    pub fn forward_url(channel: Option<&str>, url: &str) -> Result<bool, ServiceError> {
+        let c_ch = channel_to_cstr(channel);
+        let ch_ptr = c_ch.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        // SAFETY: `ch_ptr` (NULL or NUL-terminated) and `url` bytes remain valid during the call.
+        let rc = unsafe { nv_linking_linux_rs_forward_url(ch_ptr, url.as_ptr(), url.len()) };
+        match rc {
+            0 => Ok(true),
+            -5 => Ok(false),
+            other => Err(map_status(other, "Linux linking forward_url")),
+        }
+    }
 
-    use nativeview_host_services::ServiceError;
+    pub struct RawInboundHook {
+        hook: *mut NvLinkingLinuxUrlHook,
+        ctx: *mut Weak<NativeLinkingInner>,
+    }
 
-    fn has_xdg_open() -> bool {
-        let Some(paths) = std::env::var_os("PATH") else {
-            return false;
+    // SAFETY: `NvLinkingLinuxUrlHook` owns its POSIX pthread and joins it before drop frees `ctx`.
+    unsafe impl Send for RawInboundHook {}
+    // SAFETY: `RawInboundHook` is immutable after construction and only mutates `hook`/`ctx` in `Drop`.
+    unsafe impl Sync for RawInboundHook {}
+
+    impl Drop for RawInboundHook {
+        fn drop(&mut self) {
+            // SAFETY: uninstall wakes and joins the listener thread before freeing `ctx`.
+            unsafe {
+                nv_linking_linux_rs_uninstall_inbound_hook(self.hook);
+                if !self.ctx.is_null() {
+                    drop(Box::from_raw(self.ctx));
+                    self.ctx = std::ptr::null_mut();
+                }
+            }
+        }
+    }
+
+    pub fn install_inbound_hook(
+        weak: Weak<NativeLinkingInner>,
+        channel: Option<&str>,
+    ) -> Option<RawInboundHook> {
+        let c_ch = channel_to_cstr(channel);
+        let ch_ptr = c_ch.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        let ctx = Box::into_raw(Box::new(weak));
+        // SAFETY: `ctx` remains valid until `RawInboundHook::drop` joins the listener thread.
+        let hook = unsafe {
+            nv_linking_linux_rs_install_inbound_hook(ch_ptr, on_inbound_url, ctx.cast())
         };
-        std::env::split_paths(&paths).any(|dir| dir.join("xdg-open").is_file())
-    }
-
-    pub fn open_url(url: &str) -> Result<(), ServiceError> {
-        if !has_xdg_open() {
-            return Err(ServiceError::Unsupported);
+        if hook.is_null() {
+            // SAFETY: install failed so no listener holds `ctx`.
+            unsafe { drop(Box::from_raw(ctx)) };
+            return None;
         }
-        let status = Command::new("xdg-open")
-            .arg(url)
-            .status()
-            .map_err(|e| ServiceError::IoError(e.to_string()))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(ServiceError::IoError(format!(
-                "xdg-open exited with {status}"
-            )))
-        }
-    }
-
-    pub fn can_open_url(_url: &str) -> Result<bool, ServiceError> {
-        Ok(has_xdg_open())
+        Some(RawInboundHook { hook, ctx })
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    target_os = "linux"
+)))]
 mod platform {
     use nativeview_host_services::ServiceError;
 
@@ -420,6 +610,10 @@ mod platform {
     }
 
     pub fn can_open_url(_url: &str) -> Result<bool, ServiceError> {
+        Ok(false)
+    }
+
+    pub fn forward_url(_channel: Option<&str>, _url: &str) -> Result<bool, ServiceError> {
         Ok(false)
     }
 }

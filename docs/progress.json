@@ -863,10 +863,9 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Canonical per-OS Direct-FFI URL launching and deep-link queue cores sharing one URL validation contract: Apple ARC ObjC (with opt-in kAEGetURL for skia-shell), C11 Win32 ShellExecuteW/AssocQueryStringW, C11 Linux GIO GAppInfo + xdg-open, thin Qt QFileOpenEvent adapter, Android JNI, Dart/Flutter dart:ffi, and web leaf.",
+        "summary": "Canonical per-OS Direct-FFI URL launching and inbound deep-link cores sharing one URL validation contract: Apple ARC ObjC (kAEGetURL), C11 Win32 ShellExecuteW/AssocQueryStringW + WM_COPYDATA HWND_MESSAGE IPC, C11 Linux GIO GAppInfo/xdg-open + POSIX AF_UNIX single-instance IPC, unified CLI URI capture + OsDeepLinkHookGuard for skia-shell, thin Qt QFileOpenEvent adapter, Android JNI, Dart/Flutter dart:ffi, and web leaf.",
         "gaps": [
-          "Windows and Linux skia-shell lack inbound OS deep-link delivery hooks.",
-          "Live Win32, Linux GIO, and Android APK runs pending off-machine."
+          "Live off-machine Win32 WM_COPYDATA, Linux GIO/desktop, and Android APK runs pending."
         ]
       },
       {

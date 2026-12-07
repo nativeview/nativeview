@@ -162,7 +162,7 @@ fn native_linking_enforces_validate_url_on_service_slots_and_direct_c_abi() {
 }
 
 #[test]
-fn native_linking_inbound_queue_sink_and_macos_hook_guard() {
+fn native_linking_inbound_queue_sink_and_os_hook_guard() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let native = Arc::new(NativeLinking::new());
@@ -172,8 +172,9 @@ fn native_linking_inbound_queue_sink_and_macos_hook_guard() {
         wake_clone.fetch_add(1, Ordering::Relaxed);
     })));
 
-    // Explicit opt-in macOS `kAEGetURL` hook installs & drops cleanly without panicking.
-    let _hook = NativeLinking::install_macos_get_url_guard(&native);
+    // Explicit opt-in OS inbound hook (`kAEGetURL` on macOS, POSIX `AF_UNIX` on Linux,
+    // Win32 `WM_COPYDATA` on Windows) installs & drops cleanly without panicking.
+    let _hook = NativeLinking::install_os_deep_link_guard(&native);
 
     assert!(native.deliver_incoming_url("not a url").is_err());
     assert_eq!(wake_hits.load(Ordering::Relaxed), 0);
@@ -193,11 +194,112 @@ fn native_linking_inbound_queue_sink_and_macos_hook_guard() {
     );
     assert_eq!(native.take_pending_url().unwrap(), None);
 
+    // Forwarding rejects invalid URLs everywhere; valid URL returns Ok(false) when no IPC target.
+    assert!(matches!(
+        NativeLinking::try_forward_url_to_running_instance(None, "not a url"),
+        Err(ServiceError::InvalidArg(_))
+    ));
     #[cfg(target_os = "macos")]
     {
+        assert!(
+            !NativeLinking::try_forward_url_to_running_instance(None, "nv://skia/open").unwrap()
+        );
         assert!(native.can_open_url("https://example.com").unwrap());
         assert!(!native.can_open_url("nv-bogus-scheme-rs-xyz://open").unwrap());
     }
+}
+
+#[test]
+fn native_linking_extracts_and_delivers_launch_uris_from_cli_args() {
+    let args = [
+        "C:\\Program Files\\NativeView\\skia-shell.exe",
+        "--verbose",
+        "-w",
+        "C:\\Users\\dev\\notes.txt",
+        "D:/projects/app",
+        "/tmp/not-a-uri",
+        "plain-positional-arg",
+        "  nv://workspace/item/42?tab=edit \n",
+        "https://nativeview.dev/docs#linking",
+        "bad://has space",
+        "mailto:team@nativeview.dev",
+    ];
+    let extracted = NativeLinking::extract_deep_link_urls_from_args(args);
+    assert_eq!(
+        extracted,
+        vec![
+            "nv://workspace/item/42?tab=edit".to_string(),
+            "https://nativeview.dev/docs#linking".to_string(),
+            "mailto:team@nativeview.dev".to_string(),
+        ]
+    );
+
+    let native = Arc::new(NativeLinking::new());
+    assert_eq!(native.deliver_launch_urls_from_args(args), 3);
+    assert_eq!(
+        native.take_pending_url().unwrap().as_deref(),
+        Some("nv://workspace/item/42?tab=edit")
+    );
+    assert_eq!(
+        native.take_pending_url().unwrap().as_deref(),
+        Some("https://nativeview.dev/docs#linking")
+    );
+    assert_eq!(
+        native.take_pending_url().unwrap().as_deref(),
+        Some("mailto:team@nativeview.dev")
+    );
+    assert_eq!(native.take_pending_url().unwrap(), None);
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+fn native_linking_live_os_ipc_single_instance_roundtrip() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    let pid = std::process::id();
+    #[cfg(target_os = "linux")]
+    let channel = format!("/tmp/nv-linking-rs-test-{pid}.sock");
+    #[cfg(target_os = "windows")]
+    let channel = format!("NativeView.Linking.Test.{pid}");
+
+    let native = Arc::new(NativeLinking::new());
+    let wake_hits = Arc::new(AtomicUsize::new(0));
+    let wake_clone = Arc::clone(&wake_hits);
+    native.set_wake_callback(Some(Arc::new(move || {
+        wake_clone.fetch_add(1, Ordering::SeqCst);
+    })));
+
+    assert!(
+        !NativeLinking::try_forward_url_to_running_instance(Some(&channel), "nv://none").unwrap()
+    );
+
+    let guard = NativeLinking::install_os_deep_link_guard_with_channel(&native, Some(&channel));
+    assert!(
+        NativeLinking::try_forward_url_to_running_instance(
+            Some(&channel),
+            "  nv://ipc/live?from=second-instance \n",
+        )
+        .unwrap()
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut got = None;
+    while Instant::now() < deadline {
+        if let Some(url) = native.take_pending_url().unwrap() {
+            got = Some(url);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(got.as_deref(), Some("nv://ipc/live?from=second-instance"));
+    assert!(wake_hits.load(Ordering::SeqCst) >= 1);
+
+    drop(guard);
+    assert!(
+        !NativeLinking::try_forward_url_to_running_instance(Some(&channel), "nv://after-drop")
+            .unwrap()
+    );
 }
 
 #[test]

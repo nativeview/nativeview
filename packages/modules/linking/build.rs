@@ -4,8 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_module_build::{
-    AppleCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
-    compile_linux_pkg_core, compile_win_core, native_feature_enabled, rerun_if_changed,
+    AppleCoreConfig, LinuxCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
+    compile_linux_core, compile_linux_pkg_core, compile_win_core, native_feature_enabled,
+    rerun_if_changed,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -50,9 +51,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         extra_includes: &extra_inc,
         defines: &[("NV_LINKING_WIN_RUST_BUILD", "1")],
         lib_name: "nv_linking_win_core",
-        link_libs: &["shell32", "shlwapi", "ole32"],
+        link_libs: &["shell32", "shlwapi", "ole32", "user32"],
     });
-    compile_linux_pkg_core(&LinuxPkgCoreConfig {
+    let compiled_gio = compile_linux_pkg_core(&LinuxPkgCoreConfig {
         pkg: "gio-2.0",
         rustc_cfg: "nv_linux_gio",
         source: "linux/core.c",
@@ -66,6 +67,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         ],
         lib_name: "nv_linking_linux_core",
     });
+    if !compiled_gio {
+        compile_linux_core(&LinuxCoreConfig {
+            source: "linux/core.c",
+            header: "linux/include/nv/linking/linux/core.h",
+            include_dir: "linux/include",
+            extra_files: &[],
+            extra_includes: &extra_inc,
+            defines: &[("NV_LINKING_LINUX_RUST_BUILD", "1")],
+            lib_name: "nv_linking_linux_core",
+        });
+    }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-lib=pthread");
+    }
 
     Ok(())
 }

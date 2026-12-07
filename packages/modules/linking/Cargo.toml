@@ -14,8 +14,8 @@ include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches
 [features]
 default = ["spec"]
 spec = []
-# Opt-in native OS deep linking & external URL cores (AppKit/UIKit, Win32, Linux GIO) and Rust
-# FFI wrapper (`NativeLinking`, `MacOsGetUrlHookGuard`). Leave disabled on pure-spec clients and
+# Opt-in native OS deep linking & external URL cores (AppKit/UIKit, Win32, Linux GIO/POSIX) and
+# Rust FFI wrapper (`NativeLinking`, `OsDeepLinkHookGuard`). Leave disabled on pure-spec clients and
 # dynamically loaded app dylibs so only the host process links the OS core.
 native = []
 
