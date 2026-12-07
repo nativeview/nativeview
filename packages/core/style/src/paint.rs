@@ -2,6 +2,7 @@
 //! scroll fading-edge builders on [`TypedStyle`].
 
 use nativeview_tables::clip::ClipShape;
+use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nativeview_tables::tables::{CornerCurve, Overflow};
 use nativeview_tables::wide_color::WideColor;
@@ -30,6 +31,26 @@ impl TypedStyle {
     #[inline]
     pub fn background_display_p3(self, r: f32, g: f32, b: f32, a: f32) -> Self {
         self.background_wide(WideColor::display_p3_alpha(r, g, b, a))
+    }
+
+    /// Sets OpenType variable-font axis settings (`font-variation-settings`).
+    #[inline]
+    pub fn font_variations(mut self, variations: FontVariations) -> Self {
+        self.font_variations = Some(variations);
+        self
+    }
+
+    /// Sets or updates a single OpenType variable-font axis (e.g. `FontAxisTag::WGHT`, `650.0`).
+    #[inline]
+    pub fn font_variation(mut self, tag: FontAxisTag, value: f32) -> Self {
+        if let Some(axis) = FontVariationAxis::new(tag, value) {
+            let next = match &self.font_variations {
+                Some(prev) => prev.with_axis(axis),
+                None => FontVariations::from_axes([axis]),
+            };
+            self.font_variations = Some(next);
+        }
+        self
     }
 
     /// Sets a typed CSS-aligned [`LinearGradient`] (`0°` = bottom->top, `90°` = left->right,

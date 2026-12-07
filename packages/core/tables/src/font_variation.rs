@@ -6,7 +6,7 @@
 //! HarfBuzz (`hb_variation_t`), CoreText (`kCTFontVariationAttribute`), and DirectWrite
 //! (`DWRITE_FONT_AXIS_VALUE`).
 
-use core::fmt::{self, Write as _};
+use core::fmt;
 use std::sync::Arc;
 
 use nativeview_abi::Key64;
@@ -160,38 +160,66 @@ impl FontVariations {
         &self.0
     }
 
+    /// Returns `true` when no variation axes are set.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Returns a new [`FontVariations`] with `axis` inserted or updated (preserving canonical order).
+    pub fn with_axis(&self, axis: FontVariationAxis) -> Self {
+        Self::from_axes(self.0.iter().copied().chain(core::iter::once(axis)))
+    }
+
+    /// Writes a CSS `font-variation-settings` value into `out` (`"normal"` when empty) with zero
+    /// intermediate allocations.
+    pub fn write_css(&self, out: &mut impl fmt::Write) -> fmt::Result {
+        write_axes_css(self.0.iter().copied(), out)
+    }
+
     /// Formats a CSS `font-variation-settings` value (`"normal"` when empty).
     pub fn to_css_string(&self) -> String {
         format_axes_css(self.0.iter().copied())
     }
 }
 
-/// Formats an iterator of [`FontVariationAxis`] values as a CSS `font-variation-settings` string,
-/// escaping `\` and `"` inside quoted tags per CSS Syntax Level 3.
-pub fn format_axes_css(axes: impl IntoIterator<Item = FontVariationAxis>) -> String {
-    let mut out = String::new();
+/// Writes an iterator of [`FontVariationAxis`] values as a CSS `font-variation-settings` value
+/// (`"normal"` when empty), escaping `\` and `"` inside quoted tags per CSS Syntax Level 3.
+pub fn write_axes_css(
+    axes: impl IntoIterator<Item = FontVariationAxis>,
+    out: &mut impl fmt::Write,
+) -> fmt::Result {
+    let mut wrote = false;
     for axis in axes {
         if !axis.value.is_finite() {
             continue;
         }
-        if !out.is_empty() {
-            out.push_str(", ");
+        if wrote {
+            out.write_str(", ")?;
         }
+        wrote = true;
         let v = canonical_f32(axis.value);
-        out.push('"');
+        out.write_char('"')?;
         for &b in &axis.tag.bytes() {
             match b {
-                b'\\' => out.push_str("\\\\"),
-                b'"' => out.push_str("\\\""),
-                _ => out.push(b as char),
+                b'\\' => out.write_str("\\\\")?,
+                b'"' => out.write_str("\\\"")?,
+                _ => out.write_char(b as char)?,
             }
         }
-        out.push_str("\" ");
-        let _ = write!(out, "{v}");
+        write!(out, "\" {v}")?;
     }
-    if out.is_empty() {
-        out.push_str("normal");
+    if !wrote {
+        out.write_str("normal")?;
     }
+    Ok(())
+}
+
+/// Formats an iterator of [`FontVariationAxis`] values as a CSS `font-variation-settings` string,
+/// escaping `\` and `"` inside quoted tags per CSS Syntax Level 3.
+pub fn format_axes_css(axes: impl IntoIterator<Item = FontVariationAxis>) -> String {
+    let mut out = String::new();
+    let _ = write_axes_css(axes, &mut out);
     out
 }
 
@@ -240,6 +268,11 @@ impl<'a> FontVariationsView<'a> {
                 value: canonical_f32(f32::from_bits(self.0[base + 1])),
             }
         })
+    }
+
+    /// Writes this view directly as CSS `font-variation-settings` into `out` with zero allocs.
+    pub fn write_css(self, out: &mut impl fmt::Write) -> fmt::Result {
+        write_axes_css(self.iter(), out)
     }
 
     /// Formats this view directly into a CSS `font-variation-settings` string.

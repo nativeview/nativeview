@@ -32,7 +32,8 @@ use crate::mask::{
 use crate::override_mask::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
     OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
-    OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT,
+    OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS,
+    OVERRIDE_FONT_WEIGHT,
     OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP,
     OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
     OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN,
@@ -285,6 +286,13 @@ impl TypedStyle {
         let write_ow = self.overflow_wrap.filter(|_| ov_extra & OVERRIDE_OVERFLOW_WRAP == 0);
         let write_td = self.text_decoration.filter(|_| ov_extra & OVERRIDE_TEXT_DECORATION == 0);
         let write_us = self.user_select.filter(|_| ov_extra & OVERRIDE_USER_SELECT == 0);
+        let write_fv = (ov_extra & OVERRIDE_FONT_VARIATIONS == 0)
+            .then_some(self.font_variations.as_ref())
+            .flatten()
+            .filter(|fv| {
+                (prev_ov_extra & OVERRIDE_FONT_VARIATIONS != 0)
+                    || !prev.is_some_and(|p| p.font_variations.as_ref() == Some(*fv))
+            });
         if tm == 0
             && write_ff.is_none()
             && write_lh.is_none()
@@ -296,6 +304,7 @@ impl TypedStyle {
             && write_ow.is_none()
             && write_td.is_none()
             && write_us.is_none()
+            && write_fv.is_none()
         {
             return;
         }
@@ -312,6 +321,9 @@ impl TypedStyle {
         if let Some(ow) = write_ow { typo = typo.overflow_wrap(ow); }
         if let Some(td) = write_td { typo = typo.text_decoration(td); }
         if let Some(us) = write_us { typo = typo.user_select(us); }
+        if let Some(fv) = write_fv {
+            typo = typo.font_variations((!fv.is_empty()).then_some(fv));
+        }
         let _ = typo;
     }
 

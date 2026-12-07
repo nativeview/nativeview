@@ -4,6 +4,7 @@ use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, WordEnum};
 
 use super::resources::{BackgroundFillRes, BoxShadows};
 use crate::clip::ClipShapeRes;
+use crate::font_variation::FontVariations;
 
 /// Content clipping and scrolling behavior along a single axis (CSS `overflow-x` / `overflow-y`).
 #[repr(u8)]
@@ -470,10 +471,14 @@ pub struct Typography {
     /// Inherited text selectability for non-editable text (`auto` | `none` | `text` | `all`).
     #[effect(paint)]
     pub user_select: UserSelect,
+    /// Inherited OpenType variable-font axis settings (`nv.res.font_variations`; CSS
+    /// `font-variation-settings`).
+    #[effect(measure)]
+    pub font_variations: Res<FontVariations>,
 }
 
 const _: () = {
-    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 10);
+    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 11);
 };
 
 /// Resolves explicitly set inherited `(font_size, font_weight)` for `id` by walking [`Typography`]

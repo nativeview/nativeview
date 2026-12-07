@@ -308,6 +308,12 @@ pub trait StylePatchExt: Sized {
         self.row_patch_mut().set_res_id(Visual::CLIP_PATH, id);
         self
     }
+    /// Sets `Typography::font_variations` to a pre-interned [`crate::FontVariations`] [`ResourceId`].
+    #[inline]
+    fn font_variations_id(mut self, id: ResourceId) -> Self {
+        self.row_patch_mut().set_res_id(Typography::FONT_VARIATIONS, id);
+        self
+    }
     /// Sets `Visual::opacity` clamped to `0.0..=1.0`.
     #[inline]
     fn opacity(mut self, o: f32) -> Self {

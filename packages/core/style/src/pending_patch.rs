@@ -6,6 +6,7 @@ use std::sync::Arc;
 use nativeview_store::RowPatch;
 use nativeview_tables::clip::ClipShape;
 use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::layout_ext::GridTrack;
 use nativeview_tables::media::MediaQuery;
@@ -26,6 +27,8 @@ pub struct PendingStylePatch {
     pub background_fill: Option<BackgroundFill>,
     /// Optional uninterned CSS `clip-path` shape interned on apply.
     pub clip_path: Option<ClipShape>,
+    /// Optional uninterned OpenType variable-font axis settings interned on apply.
+    pub font_variations: Option<FontVariations>,
     /// Optional uninterned CSS Grid column tracks interned on apply.
     pub grid_template_columns: Option<Arc<[GridTrack]>>,
     /// Optional uninterned CSS Grid row tracks interned on apply.
@@ -40,6 +43,7 @@ impl PendingStylePatch {
             patch: RowPatch::new(),
             background_fill: None,
             clip_path: None,
+            font_variations: None,
             grid_template_columns: None,
             grid_template_rows: None,
         }
@@ -50,6 +54,7 @@ impl PendingStylePatch {
     pub fn has_pending_resources(&self) -> bool {
         self.background_fill.is_some()
             || self.clip_path.is_some()
+            || self.font_variations.is_some()
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
     }
@@ -115,6 +120,26 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages OpenType variable-font axis settings (`font-variation-settings`) on this patch.
+    #[inline]
+    pub fn font_variations(mut self, variations: FontVariations) -> Self {
+        self.font_variations = Some(variations);
+        self
+    }
+
+    /// Stages or updates one OpenType variable-font axis on this patch.
+    #[inline]
+    pub fn font_variation(mut self, tag: FontAxisTag, value: f32) -> Self {
+        if let Some(axis) = FontVariationAxis::new(tag, value) {
+            let next = match &self.font_variations {
+                Some(prev) => prev.with_axis(axis),
+                None => FontVariations::from_axes([axis]),
+            };
+            self.font_variations = Some(next);
+        }
+        self
+    }
+
     /// Stages CSS Grid column track definitions.
     #[inline]
     pub fn grid_cols(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
@@ -131,7 +156,9 @@ impl PendingStylePatch {
 
     pub(crate) fn lower_into(&self, scope: &mut nativeview_store::TempResources<'_>) -> RowPatch {
         use nativeview_tables::clip::ClipShapeRes;
-        use nativeview_tables::tables::{BackgroundFillRes, GridLayout, GridTracks, Visual};
+        use nativeview_tables::tables::{
+            BackgroundFillRes, GridLayout, GridTracks, Typography, Visual,
+        };
         let mut patch = self.patch.clone();
         if let Some(ref fill) = self.background_fill {
             patch.set_res_id(Visual::BACKGROUND_FILL, scope.intern(&BackgroundFillRes(fill.clone())));
@@ -143,6 +170,14 @@ impl PendingStylePatch {
                 scope.intern(&ClipShapeRes(shape.clone()))
             };
             patch.set_res_id(Visual::CLIP_PATH, id);
+        }
+        if let Some(ref vars) = self.font_variations {
+            let id = if vars.is_empty() {
+                nativeview_store::ResourceId::NONE
+            } else {
+                scope.intern(vars)
+            };
+            patch.set_res_id(Typography::FONT_VARIATIONS, id);
         }
         if let Some(ref cols) = self.grid_template_columns {
             patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, scope.intern(&GridTracks(Arc::clone(cols))));
@@ -161,6 +196,7 @@ impl From<RowPatch> for PendingStylePatch {
             patch,
             background_fill: None,
             clip_path: None,
+            font_variations: None,
             grid_template_columns: None,
             grid_template_rows: None,
         }

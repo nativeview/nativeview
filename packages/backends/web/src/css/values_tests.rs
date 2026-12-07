@@ -143,3 +143,66 @@ fn ssr_emits_inset_and_multiple_shadows_and_rejects_non_finite_geometry() {
     assert!(BoxShadows::new(vec![sanitized]).write_words(&mut Vec::new()));
 }
 
+#[test]
+fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, ResolvedRow, RowPatch};
+    use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{Interaction, StateRules, Typography};
+    use nativeview_tables::StylePatchExt;
+
+    let base_vars = FontVariations::from_axes([
+        FontVariationAxis::new(FontAxisTag::OPSZ, 24.0).unwrap(),
+        FontVariationAxis::new(FontAxisTag::WGHT, 650.0).unwrap(),
+    ]);
+    let hover_vars = FontVariations::from_axes([
+        FontVariationAxis::new(FontAxisTag::WGHT, 800.0).unwrap(),
+    ]);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let n = tx.create();
+    let child = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    tx.set_children(n, &[child]);
+    tx.edit::<Typography>(n).font_variations(Some(&base_vars));
+    tx.with_temp_resources(|scope| {
+        let hover_id = scope.intern(&hover_vars);
+        let hover_rule = StateStyleRule::new(
+            InteractionState::HOVER,
+            RowPatch::new().font_variations_id(hover_id),
+        );
+        scope
+            .tx()
+            .edit::<Interaction>(n)
+            .state_rules(Some(&StateRules::new(vec![hover_rule])));
+    });
+    tx.commit_into(&mut changes);
+
+    // Inherited typography resolves ancestor `font_variations` on `child` with zero manual walk.
+    let root_row = ResolvedRow::<Typography>::root(&store);
+    let n_row = ResolvedRow::<Typography>::resolve(&store, n, &root_row);
+    let child_row = ResolvedRow::<Typography>::resolve(&store, child, &n_row);
+    let child_fv = child_row.get().font_variations();
+    assert_eq!(
+        store.resource::<FontVariations>(child_fv).unwrap().to_css_string(),
+        "\"opsz\" 24, \"wght\" 650"
+    );
+
+    let mut web = crate::WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    assert!(
+        ssr.style_css.contains("font-variation-settings:\"opsz\" 24, \"wght\" 650;"),
+        "base CSS missing font-variation-settings: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("font-variation-settings:\"wght\" 800;"),
+        "hover CSS missing font-variation-settings: {}",
+        ssr.style_css
+    );
+}
+

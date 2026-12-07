@@ -4,6 +4,7 @@ use crate::css::{Keyword, WriteCss};
 use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_abi::ColorRgba;
 use nativeview_tables::clip::ClipShapeRes;
+use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes, BoxShadows, CornerCurve, FontStyle, Interaction,
     InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
@@ -72,7 +73,13 @@ pub(super) fn write_patch_scroll_css(
     }
 }
 
-pub(super) fn write_patch_typography_css(tw: &[nativeview_store::Word], tm: &[u32], out: &mut String) {
+pub(super) fn write_patch_typography_css(
+    tw: &[nativeview_store::Word],
+    tm: &[u32],
+    fv_id: Option<nativeview_store::ResourceId>,
+    store: Option<&NodeStore>,
+    out: &mut String,
+) {
     if nativeview_store::prop_written(tm, Typography::COLOR) {
         out.push_str("color:");
         ColorRgba::from(Typography::COLOR.get(tw)).write_css(out);
@@ -113,6 +120,15 @@ pub(super) fn write_patch_typography_css(tw: &[nativeview_store::Word], tm: &[u3
     }
     if nativeview_store::prop_written(tm, Typography::USER_SELECT) {
         write_user_select_css(Typography::USER_SELECT.get(tw), out);
+    }
+    if let Some(id) = fv_id {
+        out.push_str("font-variation-settings:");
+        if let Some(v) = store.and_then(|s| (!id.is_none()).then(|| s.resource::<FontVariations>(id)).flatten()) {
+            let _ = v.write_css(out);
+        } else {
+            out.push_str("normal");
+        }
+        out.push(';');
     }
 }
 
@@ -371,6 +387,15 @@ pub(super) fn write_visual_and_typography_css(
         }
         if t.is_user_select_explicit() {
             write_user_select_css(t.user_select(), out);
+        }
+        if t.is_font_variations_explicit() {
+            out.push_str("font-variation-settings:");
+            if let Some(v) = store.resource::<FontVariations>(t.font_variations()) {
+                let _ = v.write_css(out);
+            } else {
+                out.push_str("normal");
+            }
+            out.push(';');
         }
     }
 

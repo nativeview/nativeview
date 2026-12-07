@@ -99,7 +99,8 @@ pub use override_mask::{
     OVERRIDE_ANCHOR, OVERRIDE_ANCHOR_DECL, OVERRIDE_ANCHOR_POS, OVERRIDE_BACKGROUND_FILL,
     OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES,
     OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
-    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_INTERACTION_EXTRA_BITS,
+    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT,
+    OVERRIDE_INTERACTION_EXTRA_BITS,
     OVERRIDE_LAYOUT_EXTRA_BITS, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
     OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X,
     OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
@@ -115,6 +116,7 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, Dimension};
 use nativeview_store::Length;
 use nativeview_tables::clip::ClipShape;
+use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::LayoutExt;
 use nativeview_tables::media::MediaQuery;
@@ -201,6 +203,8 @@ pub struct TypedStyle {
     pub text_decoration: Option<TextDecoration>,
     /// Text selection policy (`Auto`, `None`, `Text`, `All`).
     pub user_select: Option<UserSelect>,
+    /// OpenType variable-font axis settings (`font-variation-settings`).
+    pub font_variations: Option<FontVariations>,
     /// `Some(empty)` explicitly clears shadows; `None` leaves them untouched.
     pub box_shadows: Option<Arc<[BoxShadow]>>,
     pub(crate) overflow: Option<(Overflow, Overflow)>,
@@ -272,6 +276,7 @@ impl TypedStyle {
             overflow_wrap: None,
             text_decoration: None,
             user_select: None,
+            font_variations: None,
             box_shadows: None,
             overflow: None,
             overscroll_behavior_x: None,

@@ -72,6 +72,8 @@ pub const OVERRIDE_ANCHOR: u32 = OVERRIDE_ANCHOR_DECL | OVERRIDE_ANCHOR_POS;
 pub const OVERRIDE_CLIP_PATH: u32 = 1 << 29;
 /// Standalone modifier override bit for `Scroll::fading_edge_length`.
 pub const OVERRIDE_FADING_EDGE_LENGTH: u32 = 1 << 30;
+/// Standalone modifier override bit for `Typography::font_variations`.
+pub const OVERRIDE_FONT_VARIATIONS: u32 = 1 << 31;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u32 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -93,7 +95,8 @@ pub const OVERRIDE_TYPO_EXTRA_BITS: u32 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_WHITE_SPACE
     | OVERRIDE_OVERFLOW_WRAP
     | OVERRIDE_TEXT_DECORATION
-    | OVERRIDE_USER_SELECT;
+    | OVERRIDE_USER_SELECT
+    | OVERRIDE_FONT_VARIATIONS;
 /// Combined extra override bits affecting the `Scroll` table.
 pub const OVERRIDE_SCROLL_EXTRA_BITS: u32 = OVERRIDE_OVERSCROLL_X
     | OVERRIDE_OVERSCROLL_Y

@@ -67,6 +67,7 @@ struct PatchedTables<'a> {
     has_sc: bool,
     bg_fill_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
+    font_variations_id: Option<ResourceId>,
     cols_id: Option<ResourceId>,
     rows_id: Option<ResourceId>,
 }
@@ -454,8 +455,8 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
     super::paint::write_patch_corner_and_clip_css(t.vw, t.vm, t.has_v, t.clip_path_id, store, out);
     super::paint::write_patch_scroll_css(t.scw, t.scm, t.has_sc, out);
 
-    if t.has_t {
-        super::paint::write_patch_typography_css(t.tw, t.tm, out);
+    if t.has_t || t.font_variations_id.is_some() {
+        super::paint::write_patch_typography_css(t.tw, t.tm, t.font_variations_id, store, out);
     }
 
     if let (Some(store), Some(cid)) = (store, t.cols_id)
@@ -619,6 +620,7 @@ fn write_patch_decls(
                 has_sc,
                 bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
                 clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
+                font_variations_id: patch.get_res_id(Typography::FONT_VARIATIONS),
                 cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),
                 rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),
             },
