@@ -414,4 +414,53 @@ mod tests {
         assert!(reg.any_in_mask(s2.bit(), |e| e.1 == "b"));
         assert!(!reg.any_in_mask(TableSlot(99).bit(), |_| true));
     }
+
+    #[test]
+    fn unregister_clears_watchers_compacts_order_and_allows_reregister() {
+        let mut reg = SlotRegistry::new();
+        let s1 = TableSlot(1);
+        let s2 = TableSlot(2);
+        let s3 = TableSlot(3);
+        let w_shared = TableSlot(20);
+        let w_only_s1 = TableSlot(21);
+
+        // Out-of-range and empty unregister are safe no-ops.
+        assert_eq!(reg.unregister(TableSlot::NONE), None);
+        assert_eq!(reg.unregister(TableSlot(MAX_TABLE_SLOTS as u8)), None);
+        assert_eq!(reg.unregister(s1), None);
+
+        reg.register(s1, "one", TableSet(w_shared.bit() | w_only_s1.bit()));
+        reg.register(s2, "two", TableSet(w_shared.bit()));
+        reg.register(s3, "three", TableSet::EMPTY);
+        assert_eq!(reg.order_slots(), &[s1, s2, s3]);
+        assert_eq!(reg.watchers_of(w_shared), s1.bit() | s2.bit());
+        assert_eq!(reg.watchers_of(w_only_s1), s1.bit());
+
+        // Unregistering s1 clears its exclusive watcher, preserves s2's shared watcher, compacts order.
+        assert_eq!(reg.unregister(s1), Some("one"));
+        assert_eq!(reg.unregister(s1), None);
+        assert_eq!(reg.len(), 2);
+        assert_eq!(reg.get(s1), None);
+        assert_eq!(reg.order_slots(), &[s2, s3]);
+        assert_eq!(reg.registered_mask(), s2.bit() | s3.bit());
+        assert_eq!(reg.watchers_of(w_only_s1), 0);
+        assert_eq!(reg.watchers_of(w_shared), s2.bit());
+
+        // Re-registering s1 restores membership, watchers, and order.
+        assert!(!reg.register(s1, "one-again", TableSet(w_only_s1.bit())));
+        assert_eq!(reg.len(), 3);
+        assert_eq!(reg.order_slots(), &[s2, s3, s1]);
+        assert_eq!(reg.get(s1), Some(&"one-again"));
+        assert_eq!(reg.watchers_of(w_only_s1), s1.bit());
+
+        // Removing all remaining slots leaves registry empty.
+        assert_eq!(reg.unregister(s2), Some("two"));
+        assert_eq!(reg.unregister(s3), Some("three"));
+        assert_eq!(reg.unregister(s1), Some("one-again"));
+        assert!(reg.is_empty());
+        assert_eq!(reg.len(), 0);
+        assert!(reg.order_slots().is_empty());
+        assert_eq!(reg.watchers_of(w_shared), 0);
+        assert_eq!(reg.watchers_of(w_only_s1), 0);
+    }
 }

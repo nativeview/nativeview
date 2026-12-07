@@ -30,8 +30,7 @@ use skia_safe::{
 pub use cache::{ImageCacheStats, ImagePresenterCache, MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES};
 pub use codec::{register_skia_image_decoder, SkiaImageResourceDecoder};
 pub use nativeview_image::{
-    register_image_drag_contributor, Image, ImageDragContributor, ImageHitTestHook,
-    ImageMeasureHook,
+    register_image_drag_contributor, Image, ImageDragContributor, ImageMeasureHook,
 };
 
 /// Direct-paint [`SkiaTableSystem`] for [`Image`] (`nv.image`).

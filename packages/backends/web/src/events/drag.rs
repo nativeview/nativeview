@@ -6,16 +6,16 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragSessionId, DragSourceKind, EventFlags,
-    NodeId,
+    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
+    EventFlags, NodeId,
 };
 use nativeview_tables::tables::{DragDrop, DropEffect};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use nativeview_engine::drag::{
-    build_internal_drag_payload, data_transfer_matches_accept, drag_enter_leave_metas,
-    effect_allowed_web_str, plan_drag_hover_transition, DroppedFileLru, NV_INTERNAL_DRAG_MIME,
+    data_transfer_matches_accept, drag_enter_leave_metas, effect_allowed_web_str,
+    plan_drag_hover_transition, DroppedFileLru, NV_INTERNAL_DRAG_MIME,
 };
 use crate::events::{
     collect_ancestors, owned_target, target_to_element, DomListenerGuard, WebEventState,
@@ -30,8 +30,7 @@ pub(crate) const DRAG_OVER_ATTR: &str = "data-nv-drag-over";
 pub(crate) struct ActiveWebDrag {
     pub(crate) session_id: DragSessionId,
     pub(crate) source_node: NodeId,
-    pub(crate) mime: String,
-    pub(crate) data: String,
+    pub(crate) payload: DragPayload,
     pub(crate) drop_effect: DropEffect,
     pub(crate) dropped_inside: bool,
 }
@@ -348,12 +347,12 @@ fn attach_dragstart(
             let found = chain.iter().find_map(|(id, _)| {
                 let meta = st.drag_meta(*id);
                 if meta.is_draggable() || st.listens::<DragDrop>(*id, DragDropEvent::DragStart) {
-                    let (mime, data) = st.drag_payload(*id);
+                    let payload = st.resolve_drag_payload(*id);
                     let effect = match meta.drop_effect() {
                         DropEffect::None => DropEffect::Move,
                         other => other,
                     };
-                    Some((*id, mime.to_owned(), data.to_owned(), effect))
+                    Some((*id, payload, effect))
                 } else {
                     None
                 }
@@ -368,7 +367,7 @@ fn attach_dragstart(
             ev.prevent_default();
             return;
         }
-        let Some((source_node, mime, data, drop_effect)) = picked else {
+        let Some((source_node, payload, drop_effect)) = picked else {
             return;
         };
 
@@ -377,33 +376,41 @@ fn attach_dragstart(
             dt.set_effect_allowed(effect_allowed_web_str(drop_effect));
             let _ = dt.set_data(
                 NV_INTERNAL_DRAG_MIME,
-                &format!("{}:{}", source_node.raw(), mime),
+                &format!("{}:{}", source_node.raw(), payload.mime),
             );
-            if !mime.is_empty() && !mime.eq_ignore_ascii_case("text/plain") {
-                let _ = dt.set_data(&mime, &data);
+            if !payload.uris.is_empty() {
+                let _ = dt.set_data("text/uri-list", &payload.uris.join("\r\n"));
             }
-            let _ = dt.set_data("text/plain", &data);
+            if !payload.custom.is_empty()
+                && !payload.mime.is_empty()
+                && !payload.mime.eq_ignore_ascii_case("text/plain")
+                && !payload.mime.eq_ignore_ascii_case("text/uri-list")
+            {
+                let _ = dt.set_data(&payload.mime, &String::from_utf8_lossy(&payload.custom));
+            }
+            let _ = dt.set_data("text/plain", payload.text.as_deref().unwrap_or(""));
         }
-
-        *drag.active.borrow_mut() = Some(ActiveWebDrag {
-            session_id,
-            source_node,
-            mime: mime.clone(),
-            data: data.clone(),
-            drop_effect,
-            dropped_inside: false,
-        });
 
         let listens = sinks
             .find(&chain, |st, id| {
                 st.listens::<DragDrop>(id, DragDropEvent::DragStart)
             })
             .is_some();
+        let encoded = if listens {
+            payload.encode_to_vec_bounded().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        *drag.active.borrow_mut() = Some(ActiveWebDrag {
+            session_id,
+            source_node,
+            payload,
+            drop_effect,
+            dropped_inside: false,
+        });
         if !listens {
             return;
         }
-        let payload = build_internal_drag_payload(&mime, &data);
-        let encoded = payload.encode_to_vec_bounded().unwrap_or_default();
         let (x, y) = (de.client_x() as f32, de.client_y() as f32);
         let meta = DragEventMeta {
             session_id,

@@ -151,6 +151,18 @@ impl SurfaceRuntime {
         })
     }
 
+    /// Removes any [`DragPayloadContributor`] registered at `slot` on this surface.
+    pub fn unregister_drag_contributor(&mut self, slot: TableSlot) -> Result<bool, RuntimeError> {
+        self.with_write(|inner| {
+            let Some(scene) = inner.state.scene.as_mut() else {
+                return Err(RuntimeError::Unsupported(
+                    "headless surface has no scene drag registry",
+                ));
+            };
+            Ok(scene.unregister_drag_contributor(slot))
+        })
+    }
+
     /// Resolves an internal drag-start [`DragPayload`] for `node` against this surface's
     /// registered [`DragPayloadContributor`]s (explicit non-empty `explicit_data` wins).
     pub fn resolve_internal_drag_payload(

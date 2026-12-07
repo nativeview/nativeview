@@ -125,7 +125,8 @@ impl PartialEq for StyleExtensionBox {
 ///
 /// Keeps the 0- and 1-extension cases completely free of container allocations and clones all
 /// variants in O(1) with 0 heap allocations (`Arc::clone`). Invariant: `Many` always holds at
-/// least 2 entries with distinct concrete `TypeId`s.
+/// least 2 entries sorted strictly ascending by concrete `TypeId` (unique keys, O(N) equality,
+/// deterministic order-independent apply/clear).
 #[derive(Debug, Default)]
 pub(crate) enum StyleExtensions {
     #[default]
@@ -159,10 +160,9 @@ impl PartialEq for StyleExtensions {
             (Self::Many(a), Self::Many(b)) => {
                 Arc::ptr_eq(a, b)
                     || (a.len() == b.len()
-                        && a.iter().all(|x| {
-                            let tid = x.ext_type_id();
-                            b.iter().any(|y| y.ext_type_id() == tid && x == y)
-                        }))
+                        && a.iter()
+                            .zip(b.iter())
+                            .all(|(x, y)| x.ext_type_id() == y.ext_type_id() && x == y))
             }
             _ => false,
         }
@@ -198,7 +198,10 @@ impl StyleExtensions {
         match self {
             Self::Empty => None,
             Self::One(b) => (b.ext_type_id() == tid).then_some(b),
-            Self::Many(v) => v.iter().find(|b| b.ext_type_id() == tid),
+            Self::Many(v) => v
+                .binary_search_by_key(&tid, StyleExtensionBox::ext_type_id)
+                .ok()
+                .map(|idx| &v[idx]),
         }
     }
 
@@ -212,19 +215,27 @@ impl StyleExtensions {
         match v.len() {
             0 => Self::Empty,
             1 => Self::One(v.pop().unwrap_or_else(|| unreachable!())),
-            _ => Self::Many(Arc::new(v)),
+            _ => {
+                v.sort_unstable_by_key(StyleExtensionBox::ext_type_id);
+                Self::Many(Arc::new(v))
+            }
         }
     }
 
     #[inline]
     fn normalize_many(&mut self) {
-        if let Self::Many(arc_v) = self {
-            if arc_v.is_empty() {
-                *self = Self::Empty;
-            } else if arc_v.len() == 1 {
-                let single = arc_v[0].clone();
-                *self = Self::One(single);
-            }
+        let needs_collapse = matches!(self, Self::Many(arc_v) if arc_v.len() <= 1);
+        if !needs_collapse {
+            return;
+        }
+        if let Self::Many(arc_v) = core::mem::take(self)
+            && arc_v.len() == 1
+        {
+            let single = match Arc::try_unwrap(arc_v) {
+                Ok(mut v) => v.pop().unwrap_or_else(|| unreachable!()),
+                Err(arc) => arc[0].clone(),
+            };
+            *self = Self::One(single);
         }
     }
 }
@@ -270,10 +281,13 @@ impl TypedStyle {
                     StyleExtensions::One(b) => b,
                     _ => unreachable!(),
                 };
-                self.extension = StyleExtensions::Many(Arc::new(vec![
-                    prev,
-                    StyleExtensionBox(Arc::new(T::default())),
-                ]));
+                let next = StyleExtensionBox(Arc::new(T::default()));
+                let pair = if prev.ext_type_id() < tid {
+                    vec![prev, next]
+                } else {
+                    vec![next, prev]
+                };
+                self.extension = StyleExtensions::Many(Arc::new(pair));
             }
             StyleExtensions::One(_) | StyleExtensions::Many(_) => {}
         }
@@ -285,11 +299,11 @@ impl TypedStyle {
                 .unwrap_or_else(|| unreachable!()),
             StyleExtensions::Many(arc_v) => {
                 let v = Arc::make_mut(arc_v);
-                let pos = match v.iter().position(|b| b.ext_type_id() == tid) {
-                    Some(i) => i,
-                    None => {
-                        v.push(StyleExtensionBox(Arc::new(T::default())));
-                        v.len() - 1
+                let pos = match v.binary_search_by_key(&tid, StyleExtensionBox::ext_type_id) {
+                    Ok(i) => i,
+                    Err(i) => {
+                        v.insert(i, StyleExtensionBox(Arc::new(T::default())));
+                        i
                     }
                 };
                 v[pos]
@@ -316,12 +330,26 @@ impl TypedStyle {
                 }
             }
             StyleExtensions::Many(arc_v) => {
-                let Some(pos) = arc_v.iter().position(|b| b.ext_type_id() == tid) else {
+                let Ok(pos) = arc_v.binary_search_by_key(&tid, StyleExtensionBox::ext_type_id)
+                else {
                     return false;
                 };
-                let v = Arc::make_mut(arc_v);
-                v.remove(pos);
-                self.extension.normalize_many();
+                if arc_v.len() == 2 {
+                    // Collapse directly to `One` without cloning the `Vec` only to drop it.
+                    let remaining = match core::mem::take(&mut self.extension) {
+                        StyleExtensions::Many(arc) => match Arc::try_unwrap(arc) {
+                            Ok(mut v) => {
+                                v.remove(pos);
+                                v.pop().unwrap_or_else(|| unreachable!())
+                            }
+                            Err(arc) => arc[1 - pos].clone(),
+                        },
+                        _ => unreachable!(),
+                    };
+                    self.extension = StyleExtensions::One(remaining);
+                    return true;
+                }
+                Arc::make_mut(arc_v).remove(pos);
                 true
             }
         }
@@ -399,17 +427,31 @@ impl TypedStyle {
                 Err(arc) => (*arc).clone(),
             },
         };
+        let mut pruned_inline = [const { None::<TypeId> }; 8];
+        let mut pruned_len = 0usize;
+        let mut pruned_overflow = Vec::new();
         merged.retain_mut(|dst| {
             let tid = dst.ext_type_id();
             let other_match = other.extension.find_by_type_id(tid).map(|b| b.0.as_ref());
             if other_match.is_none() && channels == 0 {
                 return true;
             }
-            dst.make_mut().merge_from(other_match, channels)
+            let keep = dst.make_mut().merge_from(other_match, channels);
+            if !keep {
+                if pruned_len < pruned_inline.len() {
+                    pruned_inline[pruned_len] = Some(tid);
+                    pruned_len += 1;
+                } else {
+                    pruned_overflow.push(tid);
+                }
+            }
+            keep
         });
         for src in other.extension.as_slice() {
             let tid = src.ext_type_id();
-            if !merged.iter().any(|dst| dst.ext_type_id() == tid) {
+            let was_pruned = pruned_inline[..pruned_len].contains(&Some(tid))
+                || pruned_overflow.contains(&tid);
+            if !was_pruned && !merged.iter().any(|dst| dst.ext_type_id() == tid) {
                 merged.push(src.clone());
             }
         }

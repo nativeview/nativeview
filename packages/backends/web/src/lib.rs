@@ -160,6 +160,7 @@ pub struct WebBackend {
     pub(crate) stylesheet: StyleSheetCache,
     pub(crate) pending_events: Rc<RefCell<EventBatchBuf>>,
     pub(crate) event_state: Rc<RefCell<WebEventState>>,
+    pub(crate) drag_contributors: nativeview_engine::drag::DragPayloadRegistry,
     pub(crate) keyboard_insets: Rc<Cell<KeyboardInsets>>,
     pub(crate) on_keyboard_insets: Rc<RefCell<Option<visual_viewport::KeyboardInsetsCallback>>>,
     pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
@@ -275,6 +276,7 @@ impl WebBackend {
             stylesheet: StyleSheetCache::new(),
             pending_events: Rc::new(RefCell::new(EventBatchBuf::new())),
             event_state: Rc::new(RefCell::new(WebEventState::new())),
+            drag_contributors: nativeview_engine::drag::DragPayloadRegistry::new(),
             keyboard_insets: Rc::new(Cell::new(KeyboardInsets::default())),
             on_keyboard_insets: Rc::new(RefCell::new(None)),
             on_event: Rc::new(RefCell::new(None)),
@@ -374,6 +376,11 @@ impl WebBackend {
         self.renderer.registry_mut().register(system);
         self
     }
+
+    #[inline] pub fn register_drag_contributor(&mut self, slot: nativeview_store::TableSlot, contributor: std::sync::Arc<dyn nativeview_engine::drag::DragPayloadContributor>) -> bool { self.drag_contributors.register(slot, contributor) }
+    #[inline] pub fn unregister_drag_contributor(&mut self, slot: nativeview_store::TableSlot) -> bool { self.drag_contributors.unregister(slot) }
+    #[inline] pub fn drag_contributors(&self) -> &nativeview_engine::drag::DragPayloadRegistry { &self.drag_contributors }
+    #[inline] pub fn resolve_internal_drag_payload(&self, id: nativeview_abi::NodeId) -> nativeview_abi::DragPayload { self.event_state.borrow().resolve_drag_payload(id) }
 
     /// Shared event-queue handles for listeners pushing into this backend.
     pub(crate) fn event_sinks(&self) -> events::EventSinks {
@@ -486,7 +493,7 @@ impl WebBackend {
                 }
             });
         }
-        st.sync_with_controls(store, changes, control_mask, |_, _, _| {});
+        st.sync_with_controls_and_drag(store, changes, control_mask, Some(&self.drag_contributors), |_, _, _| {});
     }
 
     /// Re-attaches / detaches lazily delegated DOM listeners against the current subscriptions

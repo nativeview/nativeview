@@ -106,6 +106,7 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) focus_policy: Box<dyn FocusTraversalPolicy>,
     pub(crate) focus_scratch: FocusTraversalScratch,
     pub(crate) last_focus_transition: Option<(Option<NodeId>, Option<NodeId>, bool)>,
+    pub(crate) measure_hooks: SlotRegistry<Arc<dyn LeafMeasureHook>>,
     pub(crate) drag_contributors: DragPayloadRegistry,
     pub(crate) hit_test_hooks: SlotRegistry<Arc<dyn LeafHitTestHook>>,
 }
@@ -172,6 +173,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             focus_policy: Box::new(TabOrderPolicy),
             focus_scratch: FocusTraversalScratch::default(),
             last_focus_transition: None,
+            measure_hooks: SlotRegistry::new(),
             drag_contributors: DragPayloadRegistry::new(),
             hit_test_hooks: SlotRegistry::new(),
         }
@@ -222,12 +224,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot` on the active layout
-    /// engine, returning `true` when an existing hook at `slot` was replaced.
+    /// engine (and mirrors it so [`Self::swap_layout_engine`] / [`Self::replace_layout_engine`]
+    /// replay it onto replacement engines), returning `true` when an existing hook at `slot` was
+    /// replaced.
     pub fn register_measure_hook(
         &mut self,
         slot: TableSlot,
         hook: Arc<dyn LeafMeasureHook>,
     ) -> bool {
+        self.measure_hooks.register(slot, Arc::clone(&hook), TableSet::EMPTY);
         self.layout.register_measure_hook(slot, hook)
     }
 
@@ -239,6 +244,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         contributor: Arc<dyn DragPayloadContributor>,
     ) -> bool {
         self.drag_contributors.register(slot, contributor)
+    }
+
+    /// Removes any [`DragPayloadContributor`] registered at `slot`, returning `true` if removed.
+    pub fn unregister_drag_contributor(&mut self, slot: TableSlot) -> bool {
+        self.drag_contributors.unregister(slot)
     }
 
     /// Borrows this scene's [`DragPayloadRegistry`].
@@ -336,6 +346,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// with [`Self::commit_frame`] (empty or full `ChangeSet`) to lay out and re-resolve them.
     pub fn swap_layout_engine<L2: StoreLayoutEngine>(mut self, mut next: L2) -> LaidOutScene<L2> {
         next.set_text_measurer(Arc::clone(&self.text_measurer));
+        for &slot in self.measure_hooks.order_slots() {
+            if let Some(hook) = self.measure_hooks.get(slot) {
+                next.register_measure_hook(slot, Arc::clone(hook));
+            }
+        }
         self.overlays.clear();
         LaidOutScene {
             layout: next,
@@ -360,6 +375,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             focus_policy: self.focus_policy,
             focus_scratch: self.focus_scratch,
             last_focus_transition: self.last_focus_transition,
+            measure_hooks: self.measure_hooks,
             drag_contributors: self.drag_contributors,
             hit_test_hooks: self.hit_test_hooks,
         }
@@ -375,6 +391,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// `DynLayoutEngine`), avoiding any intermediate allocation.
     pub fn replace_layout_engine(&mut self, mut next: L) {
         next.set_text_measurer(Arc::clone(&self.text_measurer));
+        for &slot in self.measure_hooks.order_slots() {
+            if let Some(hook) = self.measure_hooks.get(slot) {
+                next.register_measure_hook(slot, Arc::clone(hook));
+            }
+        }
         self.layout = next;
         self.overlays.clear();
         self.commit_changed_override = None;

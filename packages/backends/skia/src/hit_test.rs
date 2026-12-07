@@ -267,3 +267,95 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.layout_tree.scene().gesture_settings()
     }
 }
+
+#[cfg(test)]
+mod hook_ownership_tests {
+    use std::sync::Arc;
+
+    use nativeview_layout::{LeafHitOutcome, LeafHitTestContext, LeafHitTestHook};
+    use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+
+    use crate::{PluginCanvas, SkiaBackend, SkiaPaintPhase, SkiaTableSystem};
+
+    #[derive(NvTable)]
+    #[nv_table(name = "test.skia.hit_owner", storage = "sparse")]
+    struct CustomFgTable {
+        #[effect(paint)]
+        pub v: u32,
+    }
+
+    struct FgSys;
+    impl SkiaTableSystem for FgSys {
+        fn slot(&self) -> TableSlot {
+            CustomFgTable::slot()
+        }
+        fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
+            true
+        }
+    }
+
+    struct BgSys;
+    impl SkiaTableSystem for BgSys {
+        fn slot(&self) -> TableSlot {
+            CustomFgTable::slot()
+        }
+        fn paint_phase(&self) -> SkiaPaintPhase {
+            SkiaPaintPhase::BeforeBorders
+        }
+        fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
+            true
+        }
+    }
+
+    struct AlwaysMissHook;
+    impl LeafHitTestHook for AlwaysMissHook {
+        fn hit_test(&self, _ctx: &LeafHitTestContext<'_>) -> LeafHitOutcome {
+            LeafHitOutcome::Miss
+        }
+    }
+
+    #[test]
+    fn sync_table_hit_test_hooks_never_clobbers_or_removes_custom_hooks() {
+        let mut store = NodeStore::new();
+        let node = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<CustomFgTable>(n).v(1);
+            tx.commit_into(&mut nativeview_store::ChangeSet::default());
+            n
+        };
+        let slot = CustomFgTable::slot();
+
+        // Case 1: custom hook registered BEFORE foreground plugin; plugin later replaced by BeforeBorders.
+        let mut b1 = SkiaBackend::new();
+        b1.register_hit_test_hook(slot, Arc::new(AlwaysMissHook));
+        b1.register_table_system(FgSys);
+        assert!(!b1.layout_tree.scene().leaf_hit_test(&store, node, 1.0, 1.0, 10.0, 10.0));
+        b1.register_table_system(BgSys);
+        assert!(
+            !b1.layout_tree.scene().leaf_hit_test(&store, node, 1.0, 1.0, 10.0, 10.0),
+            "replacing foreground plugin with BeforeBorders must NOT remove pre-existing custom hook"
+        );
+
+        // Case 2: custom hook registered AFTER foreground plugin; plugin later replaced by BeforeBorders.
+        let mut b2 = SkiaBackend::new();
+        b2.register_table_system(FgSys);
+        assert!(b2.layout_tree.scene().leaf_hit_test(&store, node, 1.0, 1.0, 10.0, 10.0));
+        b2.register_hit_test_hook(slot, Arc::new(AlwaysMissHook));
+        assert!(!b2.layout_tree.scene().leaf_hit_test(&store, node, 1.0, 1.0, 10.0, 10.0));
+        b2.register_table_system(BgSys);
+        assert!(
+            !b2.layout_tree.scene().leaf_hit_test(&store, node, 1.0, 1.0, 10.0, 10.0),
+            "removing foreground plugin must NOT remove user-registered custom hook"
+        );
+
+        // Case 3: default SkiaTableHitHook IS auto-removed when no custom hook took ownership.
+        let mut b3 = SkiaBackend::new();
+        b3.register_table_system(FgSys);
+        assert!(b3.layout_tree.scene().has_hit_test_hook(slot));
+        b3.register_table_system(BgSys);
+        assert!(!b3.layout_tree.scene().has_hit_test_hook(slot));
+        assert_eq!(CustomFgTable { v: 1 }.v, 1);
+    }
+}

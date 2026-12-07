@@ -66,7 +66,9 @@ pub fn replaced_intrinsic_size(
     let ratio = explicit_aspect_ratio
         .filter(|r| r.is_finite() && *r > 0.0)
         .unwrap_or(intrinsic_w / intrinsic_h);
-    let (width, height) = match (known.width, known.height) {
+    let known_w = known.width.filter(|v| v.is_finite());
+    let known_h = known.height.filter(|v| v.is_finite());
+    let (width, height) = match (known_w, known_h) {
         (Some(w), Some(h)) => (w.max(0.0), h.max(0.0)),
         (Some(w), None) => {
             let w = w.max(0.0);

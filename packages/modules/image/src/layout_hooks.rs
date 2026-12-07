@@ -1,9 +1,6 @@
-//! Opt-in [`LeafMeasureHook`] and [`LeafHitTestHook`] implementations for [`Image`] (`nv.image`).
+//! Opt-in [`LeafMeasureHook`] implementation for [`Image`] (`nv.image`).
 
-use nativeview_layout::{
-    replaced_intrinsic_size, LeafHitTestHook, LeafMeasureContext, LeafMeasureHook, Size,
-};
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_layout::{replaced_intrinsic_size, LeafMeasureContext, LeafMeasureHook, Size};
 
 use crate::table::Image;
 
@@ -21,18 +18,6 @@ impl LeafMeasureHook for ImageMeasureHook {
         let w = f32::from(row.intrinsic_width()?);
         let h = f32::from(row.intrinsic_height()?);
         replaced_intrinsic_size(w, h, ctx.known_dimensions, ctx.aspect_ratio)
-    }
-}
-
-/// [`LeafHitTestHook`] for [`Image`] (`nv.image`) nodes (images paint in `BeforeBorders`, not
-/// Step 7 foreground above negative-z-index children).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ImageHitTestHook;
-
-impl LeafHitTestHook for ImageHitTestHook {
-    #[inline]
-    fn has_foreground(&self, _store: &NodeStore, _node: NodeId) -> bool {
-        false
     }
 }
 

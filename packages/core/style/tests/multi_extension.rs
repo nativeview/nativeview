@@ -271,7 +271,18 @@ fn multi_extension_coexistence_order_independent_eq_merge_and_diff_clear() {
         s1.apply_to_tx_with_prev(None, &mut tx, node, None);
         tx.commit_into(&mut changes);
     }
-    assert_eq!(log.lock().expect("log").applied, vec![("alpha", 10), ("beta", 42)]);
+    let applied_s1 = core::mem::take(&mut log.lock().expect("log").applied);
+    assert_eq!(applied_s1.len(), 2);
+    assert!(applied_s1.contains(&("alpha", 10)));
+    assert!(applied_s1.contains(&("beta", 42)));
+    // Order-independent deterministic apply: `s2` (inserted in reverse order) applies in the exact
+    // same TypeId-sorted order as `s1`.
+    {
+        let mut tx = store.tx();
+        s2.apply_to_tx_with_prev(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(log.lock().expect("log").applied, applied_s1);
 
     let mut only_alpha = s1.clone();
     assert!(only_alpha.remove_extension::<ExtBeta>());
@@ -345,4 +356,62 @@ fn multi_extension_clone_lookup_and_steady_apply_are_zero_alloc() {
         stats_multi.allocs, 0,
         "steady-state multi-extension clone/lookup/apply allocated {stats_multi:?}"
     );
+
+    // P1-1: removing one extension from a 2-extension style (both shared and unique) collapses
+    // straight to `One` with 0 heap allocations.
+    let mut shared_copy = multi.clone();
+    let (removed_shared, stats_rm_shared) = measure_allocs(|| shared_copy.remove_extension::<ExtAlpha>());
+    assert!(removed_shared);
+    assert_eq!(shared_copy.extension_count(), 1);
+    assert_eq!(
+        stats_rm_shared.allocs, 0,
+        "removing from shared 2-extension Many allocated {stats_rm_shared:?}"
+    );
+
+    let (removed_unique, stats_rm_unique) = measure_allocs(|| multi.remove_extension::<ExtAlpha>());
+    assert!(removed_unique);
+    assert_eq!(multi.extension_count(), 1);
+    assert_eq!(
+        stats_rm_unique.allocs, 0,
+        "removing from unique 2-extension Many allocated {stats_rm_unique:?}"
+    );
+}
+
+#[test]
+fn multi_extension_merge_does_not_resurrect_pruned_extensions() {
+    // P0-1 regression: when `dst.merge_from(Some(src), channels)` returns `false` (pruning
+    // `ExtAlpha`), the multi-extension merge path must NOT re-append `other`'s `ExtAlpha`.
+    let mut base = TypedStyle::new();
+    {
+        let a = base.extension_mut::<ExtAlpha>();
+        a.value = 0;
+        a.has_bg = true;
+    }
+    base.extension_mut::<ExtBeta>().tag = 7;
+
+    let mut overlay = TypedStyle::new();
+    {
+        // `ExtAlpha` with value=0 and has_bg=false -> `merge_from` returns `false` (prune!).
+        let a = overlay.extension_mut::<ExtAlpha>();
+        a.value = 0;
+        a.has_bg = false;
+    }
+    overlay.extension_mut::<ExtGamma>().0 = 55;
+
+    let merged = base.merged(&overlay);
+    assert!(
+        merged.extension::<ExtAlpha>().is_none(),
+        "pruned ExtAlpha must not be resurrected from overlay"
+    );
+    assert_eq!(merged.extension::<ExtBeta>().map(|b| b.tag), Some(7));
+    assert_eq!(merged.extension::<ExtGamma>().map(|g| g.0), Some(55));
+    assert_eq!(merged.extension_count(), 2);
+
+    // Also test One(ExtAlpha) merged with Many(ExtAlpha-pruned, ExtGamma): collapses to One(ExtGamma).
+    let mut one_base = TypedStyle::new();
+    one_base.extension_mut::<ExtAlpha>().has_bg = true;
+    let merged_one = one_base.merged(&overlay);
+    assert!(merged_one.extension::<ExtAlpha>().is_none());
+    assert_eq!(merged_one.extension::<ExtGamma>().map(|g| g.0), Some(55));
+    assert_eq!(merged_one.extension_count(), 1);
 }

@@ -48,6 +48,11 @@ impl DragPayloadRegistry {
         self.slots.register(slot, contributor, TableSet::EMPTY)
     }
 
+    /// Removes any contributor registered at `slot`, returning `true` if one was removed.
+    pub fn unregister(&mut self, slot: TableSlot) -> bool {
+        self.slots.unregister(slot).is_some()
+    }
+
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()

@@ -136,8 +136,41 @@ fn leaf_measure_hook_and_warm_relayout_zero_alloc() {
     assert_eq!(hook_sz, Some(Size { width: 100.0, height: 25.0 }));
     assert_eq!(hook_stats.allocs, 0, "LeafMeasureHook::measure allocated {hook_stats:?}");
 
-    // 2. Warm `sync_changes` + clean-frame `commit_frame` allocate 0 times, and repeated
-    //    relayout passes add 0 extra allocations over Taffy's fixed per-pass scratch.
+    // 2. Warm `sync_changes` + clean-frame `commit_frame` allocate 0 times, and the hook adds
+    //    0 extra allocations compared to an identical hook-free Taffy relayout pass.
+    let mut base_store = NodeStore::new();
+    let mut base_changes = ChangeSet::default();
+    let base_leaf = {
+        let mut tx = base_store.tx();
+        let l = tx.create();
+        tx.set_children(NodeId::ROOT, &[l]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0));
+        tx.edit::<Layout>(l).width(Length::points(100.0)).height(Length::points(50.0));
+        tx.commit_into(&mut base_changes);
+        l
+    };
+    let mut base_scene = LaidOutScene::default();
+    base_scene.set_viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 });
+    base_scene.commit_frame(&base_store, &base_changes);
+    {
+        let mut tx = base_store.tx();
+        tx.edit::<Layout>(base_leaf).height(Length::points(25.0));
+        tx.commit_into(&mut base_changes);
+    }
+    base_scene.commit_frame(&base_store, &base_changes);
+    {
+        let mut tx = base_store.tx();
+        tx.edit::<Layout>(base_leaf).height(Length::points(50.0));
+        tx.commit_into(&mut base_changes);
+    }
+    base_scene.layout_engine_mut().sync_changes(&base_store, &base_changes);
+    let (_, base_pass_stats) = measure_allocs(|| {
+        base_scene.recompute_layout(&base_store);
+    });
+
     let mut step = |w: f32, h: f32| {
         let mut tx = store.tx();
         tx.edit::<TestReplaced>(leaf).w(w).h(h);
@@ -154,10 +187,33 @@ fn leaf_measure_hook_and_warm_relayout_zero_alloc() {
     let r1 = step(200.0, 100.0);
     let r2 = step(200.0, 50.0);
     let r3_allocs = step(200.0, 100.0);
-    assert_eq!(r1, r2, "LeafMeasureHook relayout allocations drifted across warm passes");
-    assert_eq!(r2, r3_allocs, "LeafMeasureHook relayout allocations drifted across warm passes");
+    assert!(
+        r1 <= base_pass_stats.allocs && r2 <= base_pass_stats.allocs && r3_allocs <= base_pass_stats.allocs,
+        "LeafMeasureHook relayout allocated more than hook-free Taffy baseline: hook=[{r1}, {r2}, {r3_allocs}], baseline={}",
+        base_pass_stats.allocs
+    );
     let r3 = scene.layout_of(leaf).expect("third rect");
     assert!((r3.height - 50.0).abs() < 0.01, "r3={r3:?}");
+
+    // Non-finite `known` axes fall back cleanly to intrinsic dimensions without propagating NaN/Inf.
+    assert_eq!(
+        replaced_intrinsic_size(
+            160.0,
+            80.0,
+            Size { width: Some(f32::NAN), height: Some(f32::INFINITY) },
+            None
+        ),
+        Some(Size { width: 160.0, height: 80.0 })
+    );
+    assert_eq!(
+        replaced_intrinsic_size(
+            160.0,
+            80.0,
+            Size { width: Some(100.0), height: Some(f32::NAN) },
+            None
+        ),
+        Some(Size { width: 100.0, height: 50.0 })
+    );
     let schema = TestReplaced { w: 1.0, h: 1.0 };
     let shaped_schema = TestShaped { radius: 1.0 };
     assert!(schema.w > 0.0 && schema.h > 0.0 && shaped_schema.radius > 0.0);
@@ -285,4 +341,48 @@ fn drag_payload_contributor_on_scene_and_zero_alloc_miss() {
     let (miss, stats) = measure_allocs(|| scene.drag_contributors().contribute(&store, plain));
     assert!(miss.is_none());
     assert_eq!(stats.allocs, 0, "DragPayloadRegistry miss allocated {stats:?}");
+
+    // Unregistering restores empty fallback.
+    assert!(scene.unregister_drag_contributor(TestReplaced::slot()));
+    assert!(!scene.unregister_drag_contributor(TestReplaced::slot()));
+    assert!(scene.drag_contributors().contribute(&store, replaced_node).is_none());
+}
+
+#[test]
+fn swap_and_replace_layout_engine_preserve_measure_hooks() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let leaf = {
+        let mut tx = store.tx();
+        let leaf = tx.create();
+        tx.set_children(NodeId::ROOT, &[leaf]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0));
+        tx.edit::<Layout>(leaf).width(Length::points(120.0));
+        tx.edit::<TestReplaced>(leaf).w(240.0).h(60.0);
+        tx.commit_into(&mut changes);
+        leaf
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 });
+    scene.register_measure_hook(TestReplaced::slot(), Arc::new(TestReplacedMeasure));
+    scene.commit_frame(&store, &changes);
+    let before = scene.layout_of(leaf).expect("before swap");
+    assert!((before.width - 120.0).abs() < 0.01 && (before.height - 30.0).abs() < 0.01);
+
+    // P0-4: `swap_layout_engine` must replay all registered `LeafMeasureHook`s into the new engine.
+    let mut swapped = scene.swap_layout_engine(nativeview_layout::TaffyStoreLayout::new());
+    swapped.commit_frame(&store, &ChangeSet::default());
+    let after_swap = swapped.layout_of(leaf).expect("after swap");
+    assert!((after_swap.width - 120.0).abs() < 0.01 && (after_swap.height - 30.0).abs() < 0.01);
+
+    // P0-4: `replace_layout_engine` must also replay all registered `LeafMeasureHook`s.
+    swapped.replace_layout_engine(nativeview_layout::TaffyStoreLayout::new());
+    swapped.commit_frame(&store, &ChangeSet::default());
+    let after_replace = swapped.layout_of(leaf).expect("after replace");
+    assert!((after_replace.width - 120.0).abs() < 0.01 && (after_replace.height - 30.0).abs() < 0.01);
 }

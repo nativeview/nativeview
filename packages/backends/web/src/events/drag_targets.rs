@@ -14,8 +14,7 @@ use crate::drag_dom::{
     DragDomState, DRAG_OVER_ATTR,
 };
 use nativeview_engine::drag::{
-    build_internal_drag_payload, drop_effect_web_str, parse_uri_list, resolve_matched_drop_effect,
-    NV_INTERNAL_DRAG_MIME,
+    drop_effect_web_str, parse_uri_list, resolve_matched_drop_effect, NV_INTERNAL_DRAG_MIME,
 };
 use crate::events::{collect_ancestors, owned_target, target_to_element, DomListenerGuard};
 use crate::events_dom::EventSinks;
@@ -86,9 +85,7 @@ fn attach_dragenter(
         let (session_id, source_kind, source_node, encoded) = match active_snap {
             Some(ref a) => {
                 let bytes = if accepted {
-                    build_internal_drag_payload(&a.mime, &a.data)
-                        .encode_to_vec_bounded()
-                        .unwrap_or_default()
+                    a.payload.encode_to_vec_bounded().unwrap_or_default()
                 } else {
                     Vec::new()
                 };
@@ -383,7 +380,7 @@ fn attach_drop(
         }
 
         let mut payload = match active_snap {
-            Some(ref a) => build_internal_drag_payload(&a.mime, &a.data),
+            Some(ref a) => a.payload.clone(),
             None => DragPayload::default(),
         };
         if let Some(dt) = de.data_transfer() {
