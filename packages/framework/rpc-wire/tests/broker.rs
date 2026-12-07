@@ -363,3 +363,92 @@ async fn live_two_node_tcp_broker_invalidates_remote_quic_client_and_resyncs_on_
     wire_a.shutdown();
     wire_b.shutdown();
 }
+
+#[tokio::test]
+async fn tcp_relay_bidirectional_burst_malformed_eviction_and_max_peers_cap() {
+    use tokio::io::AsyncWriteExt as _;
+
+    let relay = TcpInvalidationRelay::bind_with_config(
+        "127.0.0.1:0".parse().unwrap(),
+        nativeview_rpc_wire::broker::tcp::TcpRelayConfig {
+            max_peers: 2,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("bind bounded tcp relay");
+    let addr = relay.local_addr();
+
+    let broker_a = Arc::new(TcpInvalidationBroker::connect(addr));
+    let broker_b = Arc::new(TcpInvalidationBroker::connect(addr));
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            broker_a.is_connected() && broker_b.is_connected() && relay.peer_count() == 2
+        })
+        .await
+    );
+
+    // 1. Third connection beyond `max_peers = 2` is rejected cleanly without inflating peer_count.
+    let extra = tokio::net::TcpStream::connect(addr).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(relay.peer_count(), 2);
+    drop(extra);
+
+    // 2. Simultaneous bidirectional burst across Node A <-> Node B proves cancel-safe split
+    //    read/write framing (zero TCP stream desynchronization under concurrent traffic).
+    let hub_a = Arc::new(TagInvalidationHub::new(TagInvalidationHubConfig::default()));
+    let hub_b = Arc::new(TagInvalidationHub::new(TagInvalidationHubConfig::default()));
+    let _ga = hub_a.attach_broker(Arc::clone(&broker_a) as Arc<dyn InvalidationBroker>);
+    let _gb = hub_b.attach_broker(Arc::clone(&broker_b) as Arc<dyn InvalidationBroker>);
+
+    const BURST: u64 = 64;
+    let ta = tokio::spawn({
+        let hub_a = Arc::clone(&hub_a);
+        async move {
+            for i in 0..BURST {
+                hub_a.publish(&[Tag64::keyed("from_a", i)], false, None);
+                tokio::task::yield_now().await;
+            }
+        }
+    });
+    let tb = tokio::spawn({
+        let hub_b = Arc::clone(&hub_b);
+        async move {
+            for i in 0..BURST {
+                hub_b.publish(&[Tag64::keyed("from_b", i)], false, None);
+                tokio::task::yield_now().await;
+            }
+        }
+    });
+    ta.await.unwrap();
+    tb.await.unwrap();
+
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            hub_a.current_seq() >= BURST * 2 && hub_b.current_seq() >= BURST * 2
+        })
+        .await,
+        "bidirectional burst must deliver all {} invalidations to both hubs without desync (a={}, b={})",
+        BURST * 2,
+        hub_a.current_seq(),
+        hub_b.current_seq()
+    );
+
+    // 3. Malformed NVIB peer is evicted cleanly by the relay.
+    drop(_gb);
+    drop(broker_b);
+    assert!(wait_until(Duration::from_secs(2), || relay.peer_count() == 1).await);
+
+    let mut bad_peer = tokio::net::TcpStream::connect(addr).await.unwrap();
+    assert!(wait_until(Duration::from_secs(2), || relay.peer_count() == 2).await);
+    // Send valid 4-byte length prefix (24) followed by invalid NVIB magic bytes.
+    bad_peer.write_all(&24u32.to_le_bytes()).await.unwrap();
+    bad_peer.write_all(b"NOPE01234567890123456789").await.unwrap();
+    assert!(
+        wait_until(Duration::from_secs(2), || relay.peer_count() == 1).await,
+        "relay must evict peer sending malformed NVIB frame"
+    );
+
+    relay.shutdown();
+    assert_eq!(relay.peer_count(), 0);
+}
