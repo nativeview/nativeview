@@ -421,16 +421,11 @@ object NvSceneCapture {
         val a = t.accessibility!!
         val hidden = a.bool(r, NvTables.Accessibility.HIDDEN)
         val role = if (a.isPresent(r, NvTables.Accessibility.ROLE)) a.u32(r, NvTables.Accessibility.ROLE) else null
-        if (hidden || SceneSemantics.displayNone(s, i) || role == NvTables.Values.AriaRole.PRESENTATION) {
+        if (hidden || SceneSemantics.displayNone(s, i) || role == NvTables.Values.AriaRole.PRESENTATION)
             return NvSemantics(role = role, testId = testId, hidden = hidden, disabled = disabled)
-        }
         return NvSemantics(
-            role = role,
-            label = s.text(a, r, NvTables.Accessibility.LABEL),
-            hint = s.text(a, r, NvTables.Accessibility.HINT),
-            testId = testId,
-            hidden = false,
-            disabled = disabled,
+            role = role, label = s.text(a, r, NvTables.Accessibility.LABEL), hint = s.text(a, r, NvTables.Accessibility.HINT),
+            testId = testId, hidden = false, disabled = disabled,
             current = if (a.isPresent(r, NvTables.Accessibility.CURRENT)) a.u32(r, NvTables.Accessibility.CURRENT) else null,
             valueText = s.text(a, r, NvTables.Accessibility.VALUE_TEXT),
             selected = if (a.isPresent(r, NvTables.Accessibility.SELECTED)) a.u32(r, NvTables.Accessibility.SELECTED) else null,

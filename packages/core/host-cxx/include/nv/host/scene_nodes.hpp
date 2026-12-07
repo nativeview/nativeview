@@ -247,13 +247,9 @@ struct NodeData : NodeGeometry {
 /// Accessible name of `node`: its explicit label, else its text (Text / paragraph).
 /// Skips hidden (`display: none`, `aria-hidden`) and decorative (`role="presentation"`) nodes.
 [[nodiscard]] inline std::string_view accessible_label(const NodeData& node) noexcept {
-  if (node.display_none || node.a11y.hidden ||
-      (node.a11y.present && node.a11y.role == static_cast<uint8_t>(NV_ARIA_ROLE_PRESENTATION))) {
-    return {};
-  }
+  if (node.display_none || node.a11y.hidden || (node.a11y.present && node.a11y.role == static_cast<uint8_t>(NV_ARIA_ROLE_PRESENTATION))) return {};
   if (!node.a11y.label.empty()) return node.a11y.label;
-  if (node.kind == NodeKind::Text || node.paragraph.has_value()) return node.text;
-  return {};
+  return (node.kind == NodeKind::Text || node.paragraph.has_value()) ? node.text : std::string_view{};
 }
 
 /// Every core table a retained-view host renders, bound to one scene.

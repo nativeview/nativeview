@@ -543,25 +543,16 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   }
   const bool hasModal = [_reconciler topLayer].topmost_modal() != 0u;
   NSView *start = [self _focusedView];
-  if (!hasModal && start != nil && ![start isDescendantOf:root] &&
-      (overlay == nil || ![start isDescendantOf:overlay])) {
-    return NO;
-  }
+  if (!hasModal && start != nil && ![start isDescendantOf:root] && (overlay == nil || ![start isDescendantOf:overlay])) return NO;
   const bool back = (event.modifierFlags & NSEventModifierFlagShift) != 0u;
-  uint32_t targetId = 0u;
-  uint32_t outFlags = 0u;
+  uint32_t targetId = 0u, outFlags = 0u;
   const uint8_t dir = back ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT;
-  const uint32_t travFlags =
-      NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW | (hasModal ? 0u : NV_FOCUS_TRAVERSE_NO_WRAP);
+  const uint32_t travFlags = NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW | (hasModal ? 0u : NV_FOCUS_TRAVERSE_NO_WRAP);
   if (_session.focus_traverse([self _focusedNodeId], dir, travFlags, &targetId, &outFlags) == NV_RUNTIME_OK) {
-    if ((outFlags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) {
-      [self renderFrame];
-    }
+    if ((outFlags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) [self renderFrame];
     if (targetId != 0u) {
       NSView *mapped = [_reconciler nativeViewForNodeId:targetId];
-      if (mapped != nil && mapped != start && [self _focusView:mapped]) {
-        return YES;
-      }
+      if (mapped != nil && mapped != start && [self _focusView:mapped]) return YES;
     }
   }
   if (!hasModal || overlay == nil) return NO;

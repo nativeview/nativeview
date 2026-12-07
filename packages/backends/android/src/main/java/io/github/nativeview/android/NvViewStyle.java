@@ -11,6 +11,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.text.SpannableStringBuilder;
 import android.util.TypedValue;
@@ -43,6 +44,8 @@ final class NvViewStyle {
     static final class ViewState {
         GradientDrawable background;
         OutlineDrawable outline;
+        RippleDrawable ripple;
+        GradientDrawable rippleMask;
         final NvViewA11y.Delegate a11y = new NvViewA11y.Delegate();
         /** Non-editable text selectability last applied to a {@link TextView}. */
         boolean textSelectable;
@@ -50,8 +53,8 @@ final class NvViewStyle {
         boolean hasA11yLabel;
         /** True when {@link NvSceneRenderer#bindFocus} has installed an {@link View.OnFocusChangeListener}. */
         boolean focusBound;
-        boolean boxStyled, hasBoxDrawable, lastClipToOutline;
-        int lastBgArgb, lastBorderArgb, lastBorderPx, lastRadiusBits, lastPaintBorderBits;
+        boolean boxStyled, hasBoxDrawable, lastClipToOutline, hasRipple;
+        int lastBgArgb, lastBorderArgb, lastBorderPx, lastRadiusBits, lastPaintBorderBits, lastRippleRadiusBits;
     }
 
     /**
@@ -64,15 +67,11 @@ final class NvViewStyle {
             boolean preserveDefaultBackground) {
         final boolean displayNone = SceneSemantics.displayNone(s, index);
         final int row = s.rowOf(t.visual, index);
-        final boolean paintView = view instanceof NvAndroidPaintView;
-        final boolean boxView = view instanceof NvBoxViews.BoxFrameLayout;
+        final boolean paintView = view instanceof NvAndroidPaintView, boxView = view instanceof NvBoxViews.BoxFrameLayout;
         if (row < 0) {
-            if (boxView) {
-                final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view;
-                bf.setClipOverflow(false, 0f, 0f);
-                bf.setPointerEventsNone(SceneSemantics.pointerEventsNone(s, t, index));
-            }
+            if (boxView) { final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view; bf.setClipOverflow(false, 0f, 0f); bf.setPointerEventsNone(SceneSemantics.pointerEventsNone(s, t, index)); }
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
+            st.lastRadiusBits = 0;
             clearBoxOutline(view, st);
             if (view.getAlpha() != 1f) view.setAlpha(1f);
             if (view.getTranslationZ() != 0f) view.setTranslationZ(0f);
@@ -130,41 +129,28 @@ final class NvViewStyle {
             }
         } else {
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
+            st.lastRadiusBits = 0;
         }
         applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, radius, density);
         if (boxView) {
-            final float clipBorderPx = stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f;
             final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view;
-            bf.setClipOverflow(clipsOverflow, radiusPx, clipBorderPx);
+            bf.setClipOverflow(clipsOverflow, radiusPx, stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f);
             bf.setPointerEventsNone(SceneSemantics.pointerEventsNone(s, t, index));
         }
         final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
         if (view.getAlpha() != alpha) view.setAlpha(alpha);
         final float z = v.i32(row, NvTables.Visual.Z_INDEX) * density;
         if (view.getTranslationZ() != z) view.setTranslationZ(z);
-        // GONE for display:none / closed Overlay; INVISIBLE keeps space for visibility:hidden.
-        final int vis = displayNone
-                ? View.GONE
-                : (v.u32(row, NvTables.Visual.VISIBILITY) == NvTables.Values.Visibility.HIDDEN
-                        ? View.INVISIBLE
-                        : View.VISIBLE);
+        final int vis = displayNone ? View.GONE : (v.u32(row, NvTables.Visual.VISIBILITY) == NvTables.Values.Visibility.HIDDEN ? View.INVISIBLE : View.VISIBLE);
         if (view.getVisibility() != vis) view.setVisibility(vis);
         st.boxStyled = true;
     }
 
     private static void clearBoxBackground(View view, ViewState st, boolean paintView, boolean preserveDefaultBackground) {
-        if ((!preserveDefaultBackground && view.getBackground() != null)
-                || (st.background != null && view.getBackground() == st.background)) {
-            view.setBackground(null);
-        }
-        if (!st.boxStyled || st.lastClipToOutline) {
-            view.setClipToOutline(false);
-            st.lastClipToOutline = false;
-        }
+        if ((!preserveDefaultBackground && view.getBackground() != null) || (st.background != null && view.getBackground() == st.background)) view.setBackground(null);
+        if (!st.boxStyled || st.lastClipToOutline) { view.setClipToOutline(false); st.lastClipToOutline = false; }
         if (paintView && (!st.boxStyled || st.lastBorderArgb != 0 || st.lastPaintBorderBits != 0)) {
-            ((NvAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
-            st.lastBorderArgb = 0;
-            st.lastPaintBorderBits = 0;
+            ((NvAndroidPaintView) view).setBoxBorder(0, 0f, 0f); st.lastBorderArgb = 0; st.lastPaintBorderBits = 0;
         }
         st.hasBoxDrawable = false;
     }
@@ -233,19 +219,10 @@ final class NvViewStyle {
 
         void syncBounds(int w, int h) {
             final float extent = offsetPx + widthPx;
-            final int pad = Float.isFinite(extent) && extent > 0f
-                    ? Math.min(16384, (int) Math.ceil(extent))
-                    : 0;
-            final int bw = w > 0 ? w : 0;
-            final int bh = h > 0 ? h : 0;
+            final int pad = Float.isFinite(extent) && extent > 0f ? Math.min(16384, (int) Math.ceil(extent)) : 0;
+            final int right = Math.max(0, w) + pad, bottom = Math.max(0, h) + pad;
             final Rect b = getBounds();
-            final int left = -pad;
-            final int top = -pad;
-            final int right = bw + pad;
-            final int bottom = bh + pad;
-            if (b.left != left || b.top != top || b.right != right || b.bottom != bottom) {
-                setBounds(left, top, right, bottom);
-            }
+            if (b.left != -pad || b.top != -pad || b.right != right || b.bottom != bottom) setBounds(-pad, -pad, right, bottom);
         }
 
         @Override
@@ -354,44 +331,24 @@ final class NvViewStyle {
     }
 
     static void applyParagraphLayout(TextView tv, int align, int baseDirection) {
-        if (tv instanceof NvTextView) {
-            ((NvTextView) tv).applyParagraphLayoutIfChanged(align, baseDirection);
-            return;
-        }
-        applyParagraphLayoutRaw(tv, align, baseDirection);
+        if (tv instanceof NvTextView) ((NvTextView) tv).applyParagraphLayoutIfChanged(align, baseDirection);
+        else applyParagraphLayoutRaw(tv, align, baseDirection);
     }
 
     static void applyParagraphLayoutRaw(TextView tv, int align, int baseDirection) {
-        if (baseDirection == NvRuntimeAbi.BASE_DIR_RTL) {
-            tv.setTextDirection(View.TEXT_DIRECTION_RTL);
-        } else if (baseDirection == NvRuntimeAbi.BASE_DIR_LTR) {
-            tv.setTextDirection(View.TEXT_DIRECTION_LTR);
-        } else {
-            tv.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-        }
-        final int h;
-        final int ta;
+        tv.setTextDirection(baseDirection == NvRuntimeAbi.BASE_DIR_RTL ? View.TEXT_DIRECTION_RTL
+                : baseDirection == NvRuntimeAbi.BASE_DIR_LTR ? View.TEXT_DIRECTION_LTR : View.TEXT_DIRECTION_FIRST_STRONG);
+        final int h, ta;
         switch (align) {
-            case NvTables.Values.TextAlign.CENTER:
-                h = Gravity.CENTER_HORIZONTAL;
-                ta = View.TEXT_ALIGNMENT_CENTER;
-                break;
-            case NvTables.Values.TextAlign.LEFT:
-                h = Gravity.LEFT;
-                ta = View.TEXT_ALIGNMENT_GRAVITY;
-                break;
-            case NvTables.Values.TextAlign.RIGHT:
-                h = Gravity.RIGHT;
-                ta = View.TEXT_ALIGNMENT_GRAVITY;
-                break;
+            case NvTables.Values.TextAlign.CENTER: h = Gravity.CENTER_HORIZONTAL; ta = View.TEXT_ALIGNMENT_CENTER; break;
+            case NvTables.Values.TextAlign.LEFT: h = Gravity.LEFT; ta = View.TEXT_ALIGNMENT_GRAVITY; break;
+            case NvTables.Values.TextAlign.RIGHT: h = Gravity.RIGHT; ta = View.TEXT_ALIGNMENT_GRAVITY; break;
             case NvTables.Values.TextAlign.END:
                 h = baseDirection == NvRuntimeAbi.BASE_DIR_RTL ? Gravity.LEFT : Gravity.RIGHT;
-                ta = View.TEXT_ALIGNMENT_TEXT_END;
-                break;
+                ta = View.TEXT_ALIGNMENT_TEXT_END; break;
             default:
                 h = baseDirection == NvRuntimeAbi.BASE_DIR_RTL ? Gravity.RIGHT : Gravity.LEFT;
-                ta = View.TEXT_ALIGNMENT_TEXT_START;
-                break;
+                ta = View.TEXT_ALIGNMENT_TEXT_START; break;
         }
         tv.setGravity(Gravity.TOP | h);
         tv.setTextAlignment(ta);
@@ -403,17 +360,11 @@ final class NvViewStyle {
         return NvTextView.buildParagraphSpannable(ps, pSlot, rOff, rLen, density);
     }
 
-    /** Applies non-editable native selection handles strictly for {@code UserSelect.TEXT | ALL}. */
     static void applyTextSelectable(TextView tv, ViewState st, int userSelect) {
-        final boolean selectable = userSelect == NvTables.Values.UserSelect.TEXT
-                || userSelect == NvTables.Values.UserSelect.ALL;
-        if (st.textSelectable != selectable) {
-            tv.setTextIsSelectable(selectable);
-            st.textSelectable = selectable;
-        }
+        final boolean selectable = userSelect == NvTables.Values.UserSelect.TEXT || userSelect == NvTables.Values.UserSelect.ALL;
+        if (st.textSelectable != selectable) { tv.setTextIsSelectable(selectable); st.textSelectable = selectable; }
     }
 
-    /** Syncs native focusability flags, preserving {@link ViewState#textSelectable} on text views. */
     static void applyFocusable(View view, ViewState st, boolean focusable) {
         if (focusable) {
             if (!view.isFocusable()) view.setFocusable(true);

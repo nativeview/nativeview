@@ -1,9 +1,13 @@
 package io.github.nativeview.android;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -18,7 +22,41 @@ import java.util.function.Consumer;
  * focus rings) unclipped and avoids per-frame {@code getClipBounds} allocations.
  */
 final class NvBoxViews {
+    private static final ColorStateList PRESS_RIPPLE_COLOR = ColorStateList.valueOf(0x20000000);
+
     private NvBoxViews() {}
+
+    private static void ensurePressRipple(View view, NvViewStyle.ViewState st) {
+        if (st.ripple == null) {
+            st.rippleMask = new GradientDrawable();
+            st.rippleMask.setShape(GradientDrawable.RECTANGLE);
+            st.rippleMask.setColor(Color.WHITE);
+            st.ripple = new RippleDrawable(PRESS_RIPPLE_COLOR, null, st.rippleMask);
+            st.lastRippleRadiusBits = Integer.MIN_VALUE;
+        }
+        if (!st.hasRipple || view.getForeground() != st.ripple) { view.setForeground(st.ripple); st.hasRipple = true; }
+    }
+
+    /** Attaches or updates a reused foreground {@link RippleDrawable} clipped to uniform {@code radiusPx} (RN #58945). */
+    static void syncPressRipple(View view, NvViewStyle.ViewState st, float radiusPx) {
+        final float r = Float.isFinite(radiusPx) && radiusPx > 0f ? radiusPx : 0f;
+        final int rBits = Float.floatToRawIntBits(r);
+        ensurePressRipple(view, st);
+        if (st.lastRippleRadiusBits != rBits) { st.rippleMask.setCornerRadius(r); st.lastRippleRadiusBits = rBits; }
+    }
+
+    /** Updates the press {@link RippleDrawable} mask with explicit 8-element per-corner radii. */
+    static void syncPressRipple(View view, NvViewStyle.ViewState st, float[] cornerRadiiPx) {
+        if (cornerRadiiPx == null || cornerRadiiPx.length != 8) { syncPressRipple(view, st, 0f); return; }
+        ensurePressRipple(view, st);
+        st.rippleMask.setCornerRadii(cornerRadiiPx);
+        st.lastRippleRadiusBits = Integer.MIN_VALUE;
+    }
+
+    static void clearPressRipple(View view, NvViewStyle.ViewState st) {
+        if (st.hasRipple && st.ripple != null && view.getForeground() == st.ripple) view.setForeground(null);
+        st.hasRipple = false;
+    }
 
     private static void drawViewportClipped(View v, Canvas c, Consumer<Canvas> drawSuper) {
         final int s = c.save();

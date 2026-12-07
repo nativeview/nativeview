@@ -121,30 +121,14 @@ void encode_safe_area_insets_le(
       view.keyboardLayoutGuide.followsUndockedKeyboard = NO;
     }
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-    [nc addObserver:self
-           selector:@selector(_handleKeyboardNotification:)
-               name:UIKeyboardWillShowNotification
-             object:nil];
-    [nc addObserver:self
-           selector:@selector(_handleKeyboardNotification:)
-               name:UIKeyboardDidShowNotification
-             object:nil];
-    [nc addObserver:self
-           selector:@selector(_handleKeyboardNotification:)
-               name:UIKeyboardWillChangeFrameNotification
-             object:nil];
-    [nc addObserver:self
-           selector:@selector(_handleKeyboardNotification:)
-               name:UIKeyboardDidChangeFrameNotification
-             object:nil];
-    [nc addObserver:self
-           selector:@selector(_handleKeyboardHideNotification:)
-               name:UIKeyboardWillHideNotification
-             object:nil];
-    [nc addObserver:self
-           selector:@selector(_handleKeyboardHideNotification:)
-               name:UIKeyboardDidHideNotification
-             object:nil];
+    for (NSNotificationName name in @[
+           UIKeyboardWillShowNotification, UIKeyboardDidShowNotification,
+           UIKeyboardWillChangeFrameNotification, UIKeyboardDidChangeFrameNotification]) {
+      [nc addObserver:self selector:@selector(_handleKeyboardNotification:) name:name object:nil];
+    }
+    for (NSNotificationName name in @[UIKeyboardWillHideNotification, UIKeyboardDidHideNotification]) {
+      [nc addObserver:self selector:@selector(_handleKeyboardHideNotification:) name:name object:nil];
+    }
   }
   return self;
 }
@@ -191,27 +175,14 @@ void encode_safe_area_insets_le(
   bool effectiveHide = isHide;
   if (!isHide) {
     NSValue *endVal = info[UIKeyboardFrameEndUserInfoKey];
-    if (endVal == nil) {
-      // Treat missing/empty-frame keyboard show notifications as hide (RN #59559).
+    const CGRect screenEnd = endVal != nil ? endVal.CGRectValue : CGRectZero;
+    if (CGRectIsNull(screenEnd) || CGRectIsEmpty(screenEnd) || screenEnd.size.width <= 0.0 || screenEnd.size.height <= 0.0) {
       effectiveHide = true;
     } else {
-      const CGRect screenEnd = endVal.CGRectValue;
-      if (CGRectIsNull(screenEnd) || CGRectIsEmpty(screenEnd) ||
-          screenEnd.size.width <= 0.0 || screenEnd.size.height <= 0.0) {
-        effectiveHide = true;
-      } else {
-        const CGRect windowEnd = [view.window convertRect:screenEnd fromWindow:nil];
-        localEnd = [view convertRect:windowEnd fromView:view.window];
-      }
+      localEnd = [view convertRect:[view.window convertRect:screenEnd fromWindow:nil] fromView:view.window];
     }
   }
-
-  nv::apple::KeyboardGeometryInput input{};
-  input.view_bounds = view.bounds;
-  input.kb_frame_in_view = localEnd;
-  input.is_hide = effectiveHide;
-  input.animation_duration_s = durNum != nil ? durNum.doubleValue : 0.0;
-  input.interactive_dismiss = true;
+  nv::apple::KeyboardGeometryInput input{view.bounds, localEnd, durNum != nil ? durNum.doubleValue : 0.0, effectiveHide, true};
   [self _pushKeyboardResult:nv::apple::compute_keyboard_geometry(input)];
 }
 
@@ -222,21 +193,11 @@ void encode_safe_area_insets_le(
     const CGRect guideFrame = view.keyboardLayoutGuide.layoutFrame;
     if (CGRectIsNull(guideFrame) || CGRectIsEmpty(guideFrame)) {
       if (_hasLastKb && _lastKeyboardHeight > 0.0f) {
-        nv::apple::KeyboardGeometryResult hide{};
-        hide.flags = static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS);
-        [self _pushKeyboardResult:hide];
+        [self _pushKeyboardResult:nv::apple::KeyboardGeometryResult{0.0f, 0u, static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS)}];
       }
       return;
     }
-    nv::apple::KeyboardGeometryInput input{};
-    input.view_bounds = view.bounds;
-    input.kb_frame_in_view = guideFrame;
-    input.is_hide = false;
-    input.animation_duration_s = 0.0;
-    input.interactive_dismiss = true;
-    const auto res = nv::apple::compute_keyboard_geometry(input);
-    // Only forward interactive drag height changes beyond the resting bottom safe-area inset so
-    // `layoutSubviews` never clobbers an animated show's `animation_duration_ms` with `0`.
+    const auto res = nv::apple::compute_keyboard_geometry(nv::apple::KeyboardGeometryInput{view.bounds, guideFrame, 0.0, false, true});
     const CGFloat bottomSafe = view.safeAreaInsets.bottom;
     if (res.height > static_cast<float>(bottomSafe) + 1.0f &&
         (!_hasLastKb || std::fabs(res.height - _lastKeyboardHeight) > 0.5f)) {

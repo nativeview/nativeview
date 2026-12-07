@@ -51,6 +51,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Accessibility & Input Traversal Polish (`RN #51988, #59748, #59524, #59073/#59074/#59052, #59392, #59559, #58945`)
+
+- **Motion-transformed hit-testing (`packages/core/{engine,layout,runtime}`, `packages/backends/skia`, `packages/modules/motion`)**:
+  - Added `ScenePublishOverrides::resolve_transform` and wired live publish-time `nv.motion` transform overrides into `LaidOutScene::resolve_pointer_with_transform`, `probe_scrollbar_hit_with_transform`, `traverse_focus_with_transform`, `SurfaceRuntime::hit_test*`, `prepare_pointer_batch`, and `SkiaBackend`.
+  - Added mid-animation translate/scale/rotate hit-test and raw pointer press tests in `packages/modules/motion/tests/suite/hit_test_motion.rs`.
+- **Zero-alloc accessibility label skipping (`packages/modules/accessibility`, `packages/core/host-cxx`, `packages/backends/{apple,swiftui,android,compose,gtk,qt}`)**:
+  - Replaced allocating inline text fallback helpers with reusable scratch-buffer resolution (`collect_inline_text_into` / `resolve_inline_or_paragraph_text_into`), skipped descendant text concatenation on `Role::GenericContainer`, `AriaRole::Presentation`, and explicit-label nodes via `node_derives_inline_text`, and added `is_subtree_excluded` to avoid full-tree diffs when text mutates inside `aria-hidden` or `display: none` subtrees (guarded by `CountingAlloc`).
+  - Short-circuited native accessibility label/hint/value decoding on hidden, `display: none`, `visibility: hidden`, and `Presentation` nodes across `host-cxx`, Apple, SwiftUI, Android, Compose, GTK, and Qt.
+- **Hidden-child hit-test skipping & clipped-scroll keyboard focus reachability (`packages/core/{layout,host-java}`, `packages/backends/{apple,qt,android}`)**:
+  - Extracted `LaidOutScene::resolve_box_and_target_rect` so `FocusTraverseFlags::SCROLL_INTO_VIEW` scrolls both box and inline focusable children clipped inside scroll containers into view.
+  - Updated macOS `NvAppleContainerView::hitTest:` to skip `visibility: hidden` / `opacity: 0` views, routed non-modal macOS and Qt Widgets Tab/Shift+Tab through `focus_traverse(..., NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW | NV_FOCUS_TRAVERSE_NO_WRAP)`, and wired CSS-inherited `SceneSemantics.pointerEventsNone` into Android `BoxFrameLayout`.
+- **Empty-frame keyboard show normalization (`packages/core/{tables,runtime}`, `packages/backends/{apple,swiftui,android,compose}`)**:
+  - Normalized `height <= 0` / empty-rect / missing-frame keyboard show events to hide (`height = 0`, `VISIBLE` cleared) across `KeyboardInsets::new`, `WindowInsetsLatch::try_intercept`, Apple `KeyboardObserver.mm`, SwiftUI `WindowInsetsBridge.swift`, Android `NvWindowInsetsBridge.java`, and Compose `NvWindowInsetsBridge.kt`.
+- **Android press ripple mask clipping (`packages/backends/android`)**:
+  - Added reused foreground `RippleDrawable` with rounded `GradientDrawable` masks matching `border_radius` (plus per-corner radii support) in `NvBoxViews` / `NvViewStyle` / `NvSceneRenderer`, verified in `NvPressRippleTest.kt`.
+
+---
+
 ## General Element Anchoring — Slice 2: Interruptible `anchor-fill` Geometry Glide/Morph
 
 - **Publish-time layout-rect overrides & C-ABI v18 (`packages/core/{abi,engine,layout,runtime}`)**:

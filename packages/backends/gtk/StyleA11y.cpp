@@ -90,19 +90,13 @@ GtkAccessibleTristate tristate(uint8_t v) noexcept {
 }
 
 void set_or_reset_string(GtkAccessible* acc, GtkAccessibleProperty prop, const std::string& v) {
-  if (!v.empty()) {
-    gtk_accessible_update_property(acc, prop, v.c_str(), -1);
-  } else {
-    gtk_accessible_reset_property(acc, prop);
-  }
+  if (!v.empty()) gtk_accessible_update_property(acc, prop, v.c_str(), -1);
+  else gtk_accessible_reset_property(acc, prop);
 }
 
 void set_or_reset_double(GtkAccessible* acc, GtkAccessibleProperty prop, float v) {
-  if (std::isfinite(v)) {
-    gtk_accessible_update_property(acc, prop, static_cast<double>(v), -1);
-  } else {
-    gtk_accessible_reset_property(acc, prop);
-  }
+  if (std::isfinite(v)) gtk_accessible_update_property(acc, prop, static_cast<double>(v), -1);
+  else gtk_accessible_reset_property(acc, prop);
 }
 
 }  // namespace

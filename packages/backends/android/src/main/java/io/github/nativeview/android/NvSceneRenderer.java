@@ -483,14 +483,17 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n.kind == Kind.SCROLL) return;
         if (n.component instanceof NvAndroidNativeViewComponent && !pressable) return;
         if (!pressable) {
+            NvBoxViews.clearPressRipple(n.view, n.style);
             n.view.setOnClickListener(null);
             if (!n.style.textSelectable) n.view.setClickable(false);
             return;
         }
+        if (!(n.component instanceof NvAndroidNativeViewComponent)) {
+            NvBoxViews.syncPressRipple(n.view, n.style, Float.intBitsToFloat(n.style.lastRadiusBits));
+        }
         n.view.setOnClickListener(v -> {
-            if (!overlayLayer.consumeRawPointerRelease() && !isSubtreeDisabled(v)) {
+            if (!overlayLayer.consumeRawPointerRelease() && !isSubtreeDisabled(v))
                 surface.send(r -> r.press(n.id, now(), n.w * 0.5f, n.h * 0.5f));
-            }
         });
     }
 

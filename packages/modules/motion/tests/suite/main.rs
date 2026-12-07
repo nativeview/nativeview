@@ -8,6 +8,6 @@ mod anchor_glide;
 mod c_abi_declarative_runtime;
 mod declarative_edge_cases;
 mod declarative_runtime;
-mod hit_test_motion;
+mod hit_test;
 mod runtime_waker;
 mod zero_alloc;

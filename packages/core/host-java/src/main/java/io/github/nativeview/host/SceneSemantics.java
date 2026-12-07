@@ -137,21 +137,17 @@ public final class SceneSemantics {
     }
 
     /** Subscribed to presses ({@code InteractionEventSet.PRESS}) and not in a disabled subtree. */
-    public static boolean pressable(SceneReader s, Tables t, int index) {
-        return hasPressEvent(s, t, index) && !disabled(s, t, index);
-    }
+    public static boolean pressable(SceneReader s, Tables t, int index) { return hasPressEvent(s, t, index) && !disabled(s, t, index); }
 
     /** True when CSS-inherited {@code Interaction.POINTER_EVENTS} resolves to {@code PointerEvents.NONE}. */
     public static boolean pointerEventsNone(SceneReader s, Tables t, int index) {
         if (s == null || t == null || t.interaction == null || index <= 0) return false;
         for (int i = index, steps = 0; i > 0 && steps < s.nodeCapacity(); steps++) {
             final int r = s.rowOf(t.interaction, i);
-            if (r >= 0) {
-                final int pe = t.interaction.u32Or(r, NvTables.Interaction.POINTER_EVENTS, -1);
-                if (pe >= 0) return pe == NvTables.Values.PointerEvents.NONE;
-            }
-            final int parent = s.parent(i);
-            i = parent == 0 ? 0 : s.resolve(parent);
+            final int pe = r >= 0 ? t.interaction.u32Or(r, NvTables.Interaction.POINTER_EVENTS, -1) : -1;
+            if (pe >= 0) return pe == NvTables.Values.PointerEvents.NONE;
+            final int p = s.parent(i);
+            i = p == 0 ? 0 : s.resolve(p);
         }
         return false;
     }
@@ -169,31 +165,18 @@ public final class SceneSemantics {
         }
     }
 
-    /**
-     * Combines {@code nv.accessibility.value_text} and {@code nv.accessibility.current} into one
-     * Android/Compose {@code stateDescription} without discarding either when both are present.
-     */
+    /** Combines {@code value_text} and {@code current} into one Android/Compose {@code stateDescription}. */
     public static String stateDescription(String valueText, int current) {
         final boolean hasVal = valueText != null && !valueText.isEmpty();
         final String cur = ariaCurrentLabel(current);
-        if (hasVal && !cur.isEmpty()) return valueText + ", " + cur;
-        return hasVal ? valueText : cur;
+        return hasVal && !cur.isEmpty() ? valueText + ", " + cur : (hasVal ? valueText : cur);
     }
 
     /** {@code v} when finite, else {@code fallback} (hostile / corrupt rows never reach the UI as NaN). */
-    public static float finite(float v, float fallback) {
-        return Float.isFinite(v) ? v : fallback;
-    }
+    public static float finite(float v, float fallback) { return Float.isFinite(v) ? v : fallback; }
 
     /** Centerline stroke geometry for a layout-neutral CSS {@code outline} + {@code outline-offset}. */
-    public static final class OutlineShape {
-        public float x;
-        public float y;
-        public float width;
-        public float height;
-        public float radius;
-        public float strokeWidth;
-    }
+    public static final class OutlineShape { public float x, y, width, height, radius, strokeWidth; }
 
     /**
      * Computes centerline stroke geometry for a layout-neutral CSS {@code outline} +

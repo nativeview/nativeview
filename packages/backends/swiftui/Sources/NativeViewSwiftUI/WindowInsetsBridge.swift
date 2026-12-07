@@ -143,12 +143,13 @@ private final class NvUIKitWindowInsetsHostView: UIView {
         guard !observersInstalled else { return }
         observersInstalled = true
         let nc = NotificationCenter.default
-        nc.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
-        nc.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
-        nc.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-        nc.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
-        nc.addObserver(self, selector: #selector(onKeyboardHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
-        nc.addObserver(self, selector: #selector(onKeyboardHide(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
+        for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification,
+                     UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidChangeFrameNotification] {
+            nc.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: name, object: nil)
+        }
+        for name in [UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification] {
+            nc.addObserver(self, selector: #selector(onKeyboardHide(_:)), name: name, object: nil)
+        }
     }
 
     func removeObservers() {
@@ -188,28 +189,18 @@ private final class NvUIKitWindowInsetsHostView: UIView {
         let info = note.userInfo
         let localEnd: CGRect
         let effectiveHide: Bool
-        if isHide {
-            localEnd = .zero
-            effectiveHide = true
-        } else if let screenEnd = (info?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
-                  !screenEnd.isNull, !screenEnd.isEmpty, screenEnd.width > 0, screenEnd.height > 0 {
-            let windowEnd = window.convert(screenEnd, from: nil)
-            localEnd = convert(windowEnd, from: window)
+        if !isHide, let screenEnd = (info?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+           !screenEnd.isNull, !screenEnd.isEmpty, screenEnd.width > 0, screenEnd.height > 0 {
+            localEnd = convert(window.convert(screenEnd, from: nil), from: window)
             effectiveHide = false
         } else {
-            // Treat missing/empty-frame keyboard show notifications as hide (RN #59559).
             localEnd = .zero
             effectiveHide = true
         }
         let dur = (info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
-        let payload = NvWindowInsetsGeometry.computeKeyboard(
-            viewBounds: bounds,
-            keyboardFrameInView: localEnd,
-            isHide: effectiveHide,
-            animationDurationSeconds: dur,
-            interactiveDismiss: true
-        )
-        pushKeyboard(payload)
+        pushKeyboard(NvWindowInsetsGeometry.computeKeyboard(
+            viewBounds: bounds, keyboardFrameInView: localEnd, isHide: effectiveHide,
+            animationDurationSeconds: dur, interactiveDismiss: true))
     }
 
     private func syncInteractiveGuide() {
@@ -217,11 +208,7 @@ private final class NvUIKitWindowInsetsHostView: UIView {
         let guideFrame = keyboardLayoutGuide.layoutFrame
         guard !guideFrame.isNull, !guideFrame.isEmpty else {
             if lastKeyboardHeight > 0 {
-                pushKeyboard(NvKeyboardInsetsPayload(
-                    height: 0,
-                    animationDurationMs: 0,
-                    flags: UInt16(nvKeyboardInsetFlagInteractiveDismiss)
-                ))
+                pushKeyboard(NvKeyboardInsetsPayload(height: 0, animationDurationMs: 0, flags: UInt16(nvKeyboardInsetFlagInteractiveDismiss)))
             }
             return
         }
