@@ -5,7 +5,7 @@ use std::rc::Rc;
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_reactive::Callback;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, Interaction, TextAlign};
+use nativeview_tables::tables::{AriaCurrent, AriaRole, CursorKind, Interaction, TextAlign};
 use nativeview_tables::StylePatchExt;
 use nativeview_ui::{use_theme, Badge, BadgeVariant};
 use nativeview_view::{component, table_fn, view, AriaProps, Prop, TypedEventModifier, View};
@@ -50,14 +50,8 @@ pub(crate) fn SidebarNavItem(
                     .tab_index(Some(0));
             }),
             aria: AriaProps::new()
-                .role(AriaRole::Tab)
-                .selected(move || {
-                    if active.get() {
-                        Some(AriaTriState::True)
-                    } else {
-                        Some(AriaTriState::False)
-                    }
-                }),
+                .role(AriaRole::Button)
+                .current(move || active.get().then_some(AriaCurrent::Page)),
             with: tv_hint,
             style: move || {
                 let theme = use_theme();

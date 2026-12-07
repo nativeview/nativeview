@@ -153,7 +153,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     fn resolve_scroll_target(&mut self, x: f32, y: f32, kind: ScrollInputKind) -> Option<NodeId> {
         let is_live_scroll = |id: NodeId| {
             let store = self.replica.store();
-            store.is_live(id) && store.has::<Scroll>(id)
+            store.is_live(id) && self.replica.backend().layout_tree().scene().is_scroll_container(store, id)
         };
         match kind {
             ScrollInputKind::SmoothPixels {

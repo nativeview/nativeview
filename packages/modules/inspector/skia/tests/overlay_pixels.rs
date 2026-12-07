@@ -14,12 +14,7 @@ use nativeview_inspector_skia::{InspectorFlags, InspectorOverlayList, InspectorR
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{DebugId, FlexDirection, Layout, Position, Visual};
-
-fn rgb_l1(a: (u8, u8, u8), b: (u8, u8, u8)) -> i32 {
-    (a.0 as i32 - b.0 as i32).abs()
-        + (a.1 as i32 - b.1 as i32).abs()
-        + (a.2 as i32 - b.2 as i32).abs()
-}
+use nativeview_test_support::rgb_l1;
 
 fn region_changed_pixels(
     base: &PixelBuffer,

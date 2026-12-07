@@ -68,7 +68,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// Hit-tests the topmost scrollable container under `(x, y)`.
     pub fn hit_test_scroll_container(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_impl(store, x, y, |id| {
-            LaidOutScene::<L>::is_scroll_container(store, id)
+            self.layout_tree.scene().is_scroll_container(store, id)
         })
     }
 

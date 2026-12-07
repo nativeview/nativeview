@@ -70,6 +70,8 @@ nativeview-image-web = { workspace = true }
 nativeview-linking-web = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-svg-web = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-text-input = { workspace = true }
 nativeview-text-input-skia = { workspace = true }
 nativeview-text-input-web = { workspace = true }
 nativeview-web-html-web = { workspace = true }

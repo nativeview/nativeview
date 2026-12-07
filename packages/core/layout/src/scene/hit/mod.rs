@@ -8,9 +8,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::layout_ext::compute_sticky_offset;
 use nativeview_tables::semantics::SemanticStyleOracle;
-use nativeview_tables::tables::{
-    Interaction, Layout as NvLayout, Overflow, Position, Scroll,
-};
+use nativeview_tables::tables::{Interaction, Layout as NvLayout, Position};
 use nativeview_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -85,13 +83,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             steps += 1;
             let raw = anc;
             let has_offset = self.scroll.contains(raw);
-            let is_scroll = store.has::<Scroll>(anc) || {
-                let style = self.style_cascade().stacking_style(store, anc);
-                let scrolls = |o: Option<Overflow>| {
-                    matches!(o, Some(Overflow::Scroll | Overflow::Auto))
-                };
-                scrolls(style.overflow_x) || scrolls(style.overflow_y)
-            };
+            let is_scroll = self.is_scroll_container(store, anc);
             if has_offset || is_scroll {
                 scroller = anc;
                 scroll = self.compositor_scroll_offset(raw);
@@ -159,11 +151,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .hit_test_paragraph(&para, content_w, local_x, local_y)
     }
 
-    /// Returns `true` when `id` is a scroll container (it owns a `Scroll` row, which also carries
-    /// its `ScrollEvent` listeners).
+    /// Returns `true` when `id` is a scroll container: either its `Scroll` row permits scrolling
+    /// on at least one axis or its cascaded `Visual` overflow resolves to `Overflow::Auto` or
+    /// `Overflow::Scroll` (matching [`Self::scroll_axes_allow`]).
     #[inline]
-    pub fn is_scroll_container(store: &NodeStore, id: NodeId) -> bool {
-        store.has::<Scroll>(id)
+    pub fn is_scroll_container(&self, store: &NodeStore, id: NodeId) -> bool {
+        let (ax, ay) = self.scroll_axes_allow(store, id);
+        ax || ay
     }
 
     /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest node
@@ -178,14 +172,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest scroll
-    /// container (`Scroll` row).
+    /// container (`Scroll` row or cascaded `Overflow::{Auto, Scroll}`).
     pub fn hit_test_scroll_container(
         &self,
         store: &NodeStore,
         x: f32,
         y: f32,
     ) -> Option<NodeId> {
-        self.hit_test_where(store, x, y, |id| Self::is_scroll_container(store, id))
+        self.hit_test_where(store, x, y, |id| self.is_scroll_container(store, id))
     }
 
     /// The cache key of the stacking plan for `store`'s current commit, interaction state,

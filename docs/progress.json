@@ -1407,7 +1407,7 @@
         "id": "kitchen-sink",
         "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Hardened multi-section view! dogfood gallery on nativeview-ui (100% use_theme() tokens, zero Yoga/Taffy desktop+mobile parity drift) covering full-page mobile scroll & responsive forms (FormState blur/submit validation, mobile autofill, core controls, vertical Slider & anchored Select popover flip/scroll), overlays & opener focus restore, live Skia + Web layout inspector (F12, picker click-to-pin, Escape unpin), SVG/Canvas, Dynamic Type reflow, Forced Colors, @container queries, TV D-Pad/Gamepad, and camera showcase — verified across native headless, Skia DesktopSession E2E, and 8 live Chrome CDP desktop + mobile suites."
+        "summary": "Multi-section view! dogfood gallery on nativeview-ui (100% use_theme() tokens, Yoga/Taffy desktop+mobile parity across Overview, Forms, Overlays & Layout) covering full-page mobile & Dynamic Type scroll/reset, responsive forms (FormState blur/submit validation, mobile autofill, core controls, explicit-height vertical Slider & anchored Select/Combobox popover flip/scroll), Dialog/Modal/BottomSheet opener focus restore, live Skia + Web layout inspector (F12, picker click-to-pin, Escape unpin), SVG/Canvas, Dynamic Type reflow, Forced Colors, @container queries, TV D-Pad/Gamepad, and camera showcase — verified across native headless, Skia DesktopSession E2E, and live Chrome CDP desktop + mobile suites."
       },
       {
         "id": "nativeview-docs-site",

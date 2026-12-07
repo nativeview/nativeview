@@ -118,15 +118,40 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
     let pseudo_memo = Memo::new(move || handle.with_state(|st| st.pseudo_locale));
     let active_section = Memo::new(move || handle.with_state(|st| st.active_section));
     let scroll_reset_seq = LocalSignal::new(0u32);
-    let last_scrolled_section = LocalSignal::new(untrack(|| active_section.get()));
+    let bump_scroll_reset = move || {
+        let next = scroll_reset_seq.peek().wrapping_add(1);
+        scroll_reset_seq.set(if next == 0 { 1 } else { next });
+    };
+    let search_active = Memo::new(move || search_query.with(|q| !q.trim().is_empty()));
+    let last_scroll_key =
+        LocalSignal::new(untrack(|| (active_section.get(), search_active.get())));
     create_effect(move || {
-        let cur = active_section.get();
-        if last_scrolled_section.peek() != cur {
-            last_scrolled_section.set(cur);
-            let next = scroll_reset_seq.peek().wrapping_add(1);
-            scroll_reset_seq.set(if next == 0 { 1 } else { next });
+        let key = (active_section.get(), search_active.get());
+        if last_scroll_key.peek() != key {
+            last_scroll_key.set(key);
+            bump_scroll_reset();
         }
     });
+    let select_section = move |sec: GallerySection| {
+        let same_unfiltered = !search_active.peek() && active_section.peek() == sec;
+        search_query.set(String::new());
+        handle.update(|st| st.active_section = sec);
+        if same_unfiltered {
+            bump_scroll_reset();
+        }
+    };
+    let reset_scroll_mod = move || {
+        table_effect(
+            move || scroll_reset_seq.get(),
+            |tx, node, &seq| {
+                if seq != 0 {
+                    tx.edit::<Scroll>(node)
+                        .requested_scroll_y(Some(0.0))
+                        .requested_scroll_seq(seq);
+                }
+            },
+        )
+    };
 
     let matching_sections = Memo::new(move || {
         let query_owned = search_query.get();
@@ -171,6 +196,8 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
     view! {
         Node(
             test_id: "kitchen-sink-root",
+            with: ScrollProps::new(),
+            with: reset_scroll_mod(),
             style: move || {
                 let theme = use_theme();
                 let large_text = theme.text_scale >= 1.5;
@@ -223,10 +250,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                             }
                         },
                         size: ButtonSize::Sm,
-                        on_press: move |()| {
-                            search_query.set(String::new());
-                            handle.update(|st| st.active_section = sec);
-                        },
+                        on_press: move |()| select_section(sec),
                     ) {
                         Text(move || copy(sec.short_label(), pseudo_memo.get()))
                     }
@@ -313,10 +337,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                         && active_section.get() == sec
                                 },
                                 pseudo: pseudo_memo,
-                                on_select: move |()| {
-                                    search_query.set(String::new());
-                                    handle.update(|st| st.active_section = sec);
-                                },
+                                on_select: move |()| select_section(sec),
                             )
                         }
                     }
@@ -394,16 +415,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                 Node(
                     test_id: "ks-main-scroll",
                     with: ScrollProps::new(),
-                    with: table_effect(
-                        move || scroll_reset_seq.get(),
-                        |tx, node, &seq| {
-                            if seq != 0 {
-                                tx.edit::<Scroll>(node)
-                                    .requested_scroll_y(Some(0.0))
-                                    .requested_scroll_seq(seq);
-                            }
-                        },
-                    ),
+                    with: reset_scroll_mod(),
                     style: move || {
                         let large_text = use_theme().text_scale >= 1.5;
                         if large_text {
