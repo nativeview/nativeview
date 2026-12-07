@@ -27,13 +27,13 @@
     "core": [
       {
         "id": "abi",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Single-source #[derive(NvAbi)] + abi_{consts,aliases,callbacks}! C ABI, unified Core+Runtime XXH64 schema hashes, nv_get_interface(1..=5) with lean NV_IFACE_HOST = 5 (SERVICE_CHANNEL/SERVICE_WINDOW), TableDesc (NV_TABLE_V5), uniform 64 B NvEvent + NV0V v2 EventRing, NvRuntimeApi v14, DirectHostRegistry + Phase 5 #[batchable] runtime, unified #[repr(transparent)] handles, single NvSceneView, and cross-arch offset_of! layout locks."
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Single-source #[derive(NvAbi)] + abi_{consts,aliases,callbacks}! C ABI, unified Core+Runtime XXH64 schema hashes, nv_get_interface(1..=6) with lean NV_IFACE_HOST = 5 (SERVICE_CHANNEL/SERVICE_WINDOW), TableDesc (NV_TABLE_V5), uniform 64 B NvEvent + NV0V v2 EventRing, NvRuntimeApi v15, DirectHostRegistry + Phase 5 #[batchable] runtime, unified #[repr(transparent)] handles, single NvSceneView, cross-arch offset_of! layout locks, trybuild compile-fail UI tests, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
         "id": "abi-macros",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Proc-macro derives #[derive(NvAbi)], #[derive(ReprEnum)], #[derive(NvTable)] (compile-time first-fit packing, OptWord/WideOpt/Option<T>, inherited tables, EventSet, GridLine), #[derive(WordEnum)], word_flags!, and cross-platform trybuild UI tests."
       },
@@ -45,9 +45,9 @@
       },
       {
         "id": "codec",
-        "level": "L2",
+        "level": "L4",
         "disposition": "keep",
-        "summary": "Zero-dependency, zero-unsafe ByteReader/ByteWriter/SliceWriter/StackWriter/ByteTransport (with cancellable async hooks), #[derive(NvCodec)], and schema-driven FlatOpStreamDesc with strict validation and CountingAlloc 0-alloc guards."
+        "summary": "Zero-dependency, zero-unsafe ByteReader/ByteWriter/SliceWriter/StackWriter/ByteTransport (with cancellable async hooks), #[derive(NvCodec)], and schema-driven FlatOpStreamDesc with 110 compile-fail/runtime doctests, deterministic fuzz/lying-length DoS hardening, 6-language parity, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
         "id": "codegen",
@@ -69,9 +69,9 @@
       },
       {
         "id": "hash",
-        "level": "L2",
+        "level": "L4",
         "disposition": "keep",
-        "summary": "no_std zero-dependency compile-time and streaming XXH64 (xxh64, const_id, Key64, Xxh64Hasher) locked against official reference vectors and mirrored across all static host packages."
+        "summary": "no_std zero-dependency compile-time and streaming XXH64 (xxh64, const_id, Key64, Xxh64Hasher) locked against official reference vectors, mirrored with bit-exact parity across all 6 host languages, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
         "id": "host-cxx",
@@ -96,7 +96,7 @@
       },
       {
         "id": "host-services",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Lock-free single-binary ServiceSlots, lean NV_IFACE_HOST = 5 client (SERVICE_CHANNEL/SERVICE_WINDOW), canonical 8-byte-aligned NvHostEventBatch (NVHB v1), async CompletionSink + RequestTable + ReentrantSlotSlab, MemoryHostServices, CountingAlloc 0-alloc guards, and Criterion benches."
       },
@@ -117,19 +117,19 @@
       },
       {
         "id": "hot-reload",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Zero-allocation Tier-1 hot-patch registry (AnchorIndex, NodeStore anchor bindings, live text/style patch application) with CountingAlloc guards and Criterion benches."
       },
       {
         "id": "hybrid-macros",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Proc-macro attribute #[nativeview_hybrid_spec] expanding inline packages/modules/*/src/spec.rs Direct-FFI specs directly in-crate via nativeview-hybrid-spec with exact span diagnostics and zero nativeview-codegen module build dependency."
       },
       {
         "id": "hybrid-spec",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Lean Direct-FFI / Hybrid FFI specification IR (HybridFileSpec), syn 2 frontend with hardened AST attribute detection, shared DirectBatchSpec R1-R13 validation, Rust bindings emitter, and Criterion hybrid_spec_bench."
       },
@@ -153,13 +153,13 @@
       },
       {
         "id": "physics",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Zero-dependency, zero-allocation closed-form f64/f32 physics and timing-curve solvers (SpringSpec/SpringState, DecaySpec/DecayState, RubberBandSpec, SmoothWheelSpec, VelocityTracker, CubicBezier/EasingCurve) shared across layout, motion, and UI with CountingAlloc 0-alloc guards and Criterion benches."
       },
       {
         "id": "reactive",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "NodeStore-native fine-grained reactive kernel (ReactiveRuntime, Signal, ReadSignal, WriteSignal, CopyProp, Memo, Effect, Scope, and zero-alloc StateSlab) with CountingAlloc guards and Criterion benches."
       },
@@ -177,9 +177,9 @@
       },
       {
         "id": "store",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Data-oriented first-fit bit-packed word-table NodeStore, inherited tables, per-table EventSet, OptWord/WideOpt/GridLine, StrArena, SpanPool, FlatResource ResourceStore, RowPatch, RealizationOrder, branchless Transaction/ChangeSet, NV02 v3 codec, TableEventBus, and CountingAlloc + Criterion guards."
+        "summary": "Data-oriented first-fit bit-packed word-table NodeStore, inherited tables, per-table EventSet, OptWord/WideOpt/GridLine, StrArena, SpanPool, FlatResource ResourceStore, RowPatch, RealizationOrder, branchless Transaction/ChangeSet, NV02 v3 codec, TableEventBus, compile-fail UI tests, DoS/budget hardening, and CountingAlloc + Criterion guards."
       },
       {
         "id": "style",
@@ -189,9 +189,9 @@
       },
       {
         "id": "tables",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Pure platform-agnostic #[derive(NvTable)] core tables and FlatResource specs (Layout, LayoutExt, Visual, Typography, Text, Interaction, Scroll, TextInput, Accessibility, Transform2D, BackgroundFill, BoxShadows, GridTracks, StateRules, ResponsiveRules, AriaRelations, AutofillHint, InputMode) plus single-source WAI-ARIA SemanticTree role/AccName 1.2 queries shared with nativeview-accessibility."
+        "summary": "Pure platform-agnostic #[derive(NvTable)] core tables and FlatResource specs (Layout, LayoutExt, Visual, Typography, Text, Interaction, Scroll, TextInput, Accessibility, Transform2D, BackgroundFill, BoxShadows, GridTracks, StateRules, ResponsiveRules, AriaRelations, AutofillHint, InputMode, AriaCurrent) plus single-source WAI-ARIA SemanticTree role/AccName 1.2 queries shared with nativeview-accessibility, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
         "id": "view",
@@ -201,15 +201,15 @@
       },
       {
         "id": "view-macros",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Proc-macros (`view!`, `#[component]`, `#[derive(FlatState)]`, `#[derive(ReactiveStore)]`) built directly on `nativeview-view-syntax` for `nativeview-view` and `nativeview-reactive`."
       },
       {
         "id": "view-syntax",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Canonical lexer, parser, AST, and AnchorKey path normalizer for the nativeview view! DSL shared between compile-time macros and nv dev Tier-1 hot-patch diffing with Criterion benches."
+        "summary": "Canonical lexer, parser, AST, and AnchorKey path normalizer for the nativeview view! DSL shared between compile-time macros and nv dev Tier-1 hot-patch diffing with CountingAlloc 0-alloc guards and Criterion benches."
       },
       {
         "id": "wire",
@@ -222,9 +222,9 @@
       },
       {
         "id": "wire-core",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Sans-I/O NvWireFrame v2 framing (Rpc/Push channels, capability flags), canonical LE HostRpcMsg remote host-capability sub-protocol, NvTimelineArchive, NV02 v3 keyframe framing, and XXH64 integrity unified on nativeview-codec."
+        "summary": "Sans-I/O NvWireFrame v2 framing (Rpc/Push channels, capability flags), canonical LE HostRpcMsg remote host-capability sub-protocol, NvTimelineArchive, NV02 v3 keyframe framing, XXH64 integrity unified on nativeview-codec, CountingAlloc 0-alloc guards, and Criterion benches."
       }
     ],
     "backends": [
