@@ -108,11 +108,33 @@ impl PresenceTable {
         epoch_ms: u32,
         scratch: &mut PresenceTickScratch,
     ) -> Result<usize, SyncError> {
+        self.encode_filtered_snapshot_frames_into(room_id, epoch_ms, scratch, false)
+    }
+
+    /// Packs only locally-bound active peers (`slot.session_id.is_some()`) into one or more
+    /// MTU-bounded `PresenceOp::BatchSnapshot` frames (used for multi-node broker resync without
+    /// resurrecting remote peers that disconnected during a partition).
+    pub fn encode_local_snapshot_frames_into(
+        &self,
+        room_id: RoomId,
+        epoch_ms: u32,
+        scratch: &mut PresenceTickScratch,
+    ) -> Result<usize, SyncError> {
+        self.encode_filtered_snapshot_frames_into(room_id, epoch_ms, scratch, true)
+    }
+
+    fn encode_filtered_snapshot_frames_into(
+        &self,
+        room_id: RoomId,
+        epoch_ms: u32,
+        scratch: &mut PresenceTickScratch,
+        local_sessions_only: bool,
+    ) -> Result<usize, SyncError> {
         scratch.dirty_indices.clear();
         scratch.wire_buf.clear();
         scratch.frame_ranges.clear();
         for (idx, slot) in self.slots.iter().enumerate() {
-            if slot.is_active() {
+            if slot.is_active() && (!local_sessions_only || slot.session_id.is_some()) {
                 scratch.dirty_indices.push(idx);
             }
         }

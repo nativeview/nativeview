@@ -71,10 +71,12 @@ assert_eq!(frames, 0);
 
 ## Key Types & Architecture
 
-- **Multi-Room Registry**: [`RoomRegistry`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=RoomRegistry), [`UiRoomSubscription`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=UiRoomSubscription),
-  [`PresenceSubscription`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=PresenceSubscription), [`RoomUiEvent`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=RoomUiEvent), and [`SyncPresenceTickScratch`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=SyncPresenceTickScratch)
-  route CRDT deltas, zero-allocation presence ticks, and overflow-safe UI
-  subscriptions.
+- **Multi-Room Registry & Horizontal Broker**: [`RoomRegistry`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=RoomRegistry), [`UiRoomSubscription`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=UiRoomSubscription),
+  [`PresenceSubscription`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=PresenceSubscription), [`RoomUiEvent`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=RoomUiEvent), [`SyncPresenceTickScratch`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=SyncPresenceTickScratch), and the pluggable
+  [`RoomBroker`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=RoomBroker) subsystem ([`MemoryRoomBroker`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=MemoryRoomBroker), [`TcpRoomRelay`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=TcpRoomRelay), [`TcpRoomBroker`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=TcpRoomBroker), and the
+  binary `NVSB` v1 codec) route CRDT deltas, zero-allocation presence ticks, partition-resilient
+  anti-entropy resync, and overflow-safe UI subscriptions across single-node or multi-node
+  clusters.
 - **UI Host Pool & Projections**: [`UiHostPool`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=UiHostPool) drives `!Send`
   `ReactiveSurface` sessions on dedicated Tokio `LocalSet` workers for both
   [`NvWireProjection`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=NvWireProjection) (`NV02` binary wire) and [`HtmlDsdProjection`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=HtmlDsdProjection)

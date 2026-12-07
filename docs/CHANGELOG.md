@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.21: `framework/sync-server` (`L2` → `L3`) — Horizontal Multi-Node Pub/Sub Room Broker
+
+- **`packages/framework/sync-server`**:
+  - Added binary `NVSB` v1 room broker framing codec (`src/broker/codec.rs`) carrying existing `nativeview-sync` `SyncFrame` / `PresenceFrame` payloads with zero-copy `RoomBrokerPacketView<'a>` validation, strict bounds/reserved-flags/trailing-bytes/zero-node rejection, and 512 B stack-buffered `with_encoded_room_packet` (0 heap allocations for `<= 256` B presence/delta packets, heap spill for large snapshots).
+  - Added sans-I/O `RoomBroker` trait, `RoomBrokerNotification::{Packet, ResyncRequired}`, RAII `RoomBrokerSubscription` and weak-backed `RoomBrokerBridgeGuard`, and deterministic `MemoryRoomBroker` (0-alloc stack-inline fanout for `<= 8` subscribers, mutex dropped before callbacks, `trigger_resync_all()` and `set_partitioned()` for partition tests).
+  - Added zero-dependency async `TcpRoomRelay` (`src/broker/relay.rs`: 4-byte LE length-prefixed validated `NVSB` v1 fanout over bounded per-peer channels with slow-consumer eviction and clean `shutdown()` / `shutdown_and_wait()`) and auto-reconnecting `TcpRoomBroker` (`src/broker/tcp.rs`: exponential backoff, bounded outbound queue, automatic `ResyncRequired` on reconnect/overflow, clean `Drop` abort).
+  - Integrated `RoomBroker` into `RoomRegistry` (`src/registry/broker_bridge.rs`) and `SyncWireServer` (`attach_broker` / `SyncWireServerConfig::with_broker`) with a single relaxed atomic fast-path check (`0` overhead when unattached), strict `origin_node_id` self-echo suppression, local-only remote ingestion preventing broadcast loops, immediate wire-server outbound flush hooks, and `ResyncRequired` / `ResyncRequest` / `StateSnapshot` + local-only presence anti-entropy convergence.
+  - Added comprehensive unit/E2E suite (`tests/broker.rs` including live loopback 2-node QUIC `SyncWireServer` + `TcpRoomRelay` kill/restart partition recovery), `CountingAlloc` zero-alloc guards (`tests/zero_alloc.rs`), and Criterion microbenchmarks (`benches/perf.rs`).
+- **`packages/framework/sync`**:
+  - Added `RoomConfig::with_server_peer_id`, `PresenceTable::encode_local_snapshot_frames_into`, and `Room::{apply_remote_sync_frame, apply_remote_presence_bytes}` (`src/room/remote.rs`) protecting active local sessions from stale remote `PeerLeft` events.
+
+---
+
 ## `framework/rpc-wire` (`L2` → `L3`): Horizontal Multi-Node Pub/Sub Invalidation Broker (`NVIB` v1 + TCP Relay)
 
 - **`packages/framework/rpc-wire` (`L2` → `L3`)**:

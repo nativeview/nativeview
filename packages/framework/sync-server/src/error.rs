@@ -7,6 +7,8 @@ use nativeview_sync::{RoomId, SyncError};
 use nativeview_wire::NvWireTransportError;
 use nativeview_wire_core::NvWireError;
 
+use crate::broker::RoomBrokerCodecError;
+
 /// Unified error type returned by `nativeview-sync-server` registry, transport, and projection APIs.
 #[derive(Debug)]
 pub enum SyncServerError {
@@ -18,6 +20,10 @@ pub enum SyncServerError {
     Wire(NvWireTransportError),
     /// Declarative Shadow DOM streaming error from `nativeview-backend-web`.
     Streaming(StreamingError),
+    /// Binary `NVSB` v1 room broker framing codec error.
+    BrokerCodec(RoomBrokerCodecError),
+    /// Horizontal multi-node room broker transport or relay error.
+    Broker(String),
     /// Target [`RoomId`] is not registered in [`crate::RoomRegistry`].
     RoomNotFound(RoomId),
     /// Single-consumer wire event lane was already claimed by another driver.
@@ -64,6 +70,13 @@ impl From<StreamingError> for SyncServerError {
     }
 }
 
+impl From<RoomBrokerCodecError> for SyncServerError {
+    #[inline]
+    fn from(err: RoomBrokerCodecError) -> Self {
+        Self::BrokerCodec(err)
+    }
+}
+
 impl fmt::Display for SyncServerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -71,6 +84,8 @@ impl fmt::Display for SyncServerError {
             Self::WireCore(e) => write!(f, "wire framing error: {e}"),
             Self::Wire(e) => write!(f, "wire transport error: {e}"),
             Self::Streaming(e) => write!(f, "HTML DSD streaming error: {e}"),
+            Self::BrokerCodec(e) => write!(f, "room broker codec error: {e}"),
+            Self::Broker(msg) => write!(f, "room broker error: {msg}"),
             Self::RoomNotFound(id) => write!(f, "room not found: {id:?}"),
             Self::LaneAlreadyTaken(lane) => write!(f, "wire event lane already taken: {lane}"),
             Self::PoolInit(msg) => write!(f, "UI host pool init failed: {msg}"),

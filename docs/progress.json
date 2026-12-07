@@ -418,12 +418,9 @@
       },
       {
         "id": "sync-server",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Unified SDUI and multiplayer server (zero runtime axum/serde_json): RoomRegistry, SyncWireServer (30 Hz 0-alloc presence ticks, abrupt PeerLeft eviction, O(1)-memory catch-up), SyncWsUpgradePolicy CSWSH rejection, and !Send UiHostPool driving NvWireProjection and HtmlDsdProjection verified via loopback 3-tier QUIC/HTTP2 and live Chrome CDP E2E.",
-        "gaps": [
-          "Horizontal multi-node pub/sub room broker remains deferred."
-        ]
+        "summary": "Unified SDUI and multiplayer server (zero runtime axum/serde_json): RoomRegistry, pluggable horizontal multi-node RoomBroker (`NVSB` v1 binary codec, 0-alloc MemoryRoomBroker, zero-dep TcpRoomRelay, and auto-reconnecting TcpRoomBroker with ResyncRequired CRDT anti-entropy), SyncWireServer (30 Hz 0-alloc presence ticks, abrupt PeerLeft eviction, O(1)-memory catch-up), SyncWsUpgradePolicy CSWSH rejection, and !Send UiHostPool driving NvWireProjection and HtmlDsdProjection verified via loopback 2-node broker partition E2E, 3-tier QUIC/HTTP2, live Chrome CDP E2E, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
         "id": "sync-view",

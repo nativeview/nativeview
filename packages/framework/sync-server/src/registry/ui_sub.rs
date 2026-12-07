@@ -4,14 +4,37 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use nativeview_interop::crdt::{CrdtRecord, PeerId};
+use bytes::Bytes;
+use nativeview_interop::crdt::{CrdtRecord, PeerId, VersionVector};
 use nativeview_sync::{
-    AllowAllPolicy, OutboundPacket, PresenceFrameView, RoomHandle, RoomId, RoomPolicy, SessionId,
+    AllowAllPolicy, OutboundPacket, PresenceFrameView, PresenceTable, RoomHandle, RoomId,
+    RoomPolicy, SessionId, SyncBody, SyncDoc, SyncFrame, RESERVED_SERVER_PEER_MIN,
+    SYNC_FLAG_FULL_SNAPSHOT,
 };
 use tokio::sync::mpsc;
 
+use super::encode::{
+    encode_presence_snapshot_bytes, snapshot_presence_into_table, UiSubscriber,
+};
 use super::{PresenceSubscription, RoomRegistry, RoomUiEvent};
 use crate::SyncServerError;
+
+/// Bounded per-UI-session room notification queue capacity.
+const UI_SUBSCRIPTION_CAP: usize = 128;
+
+/// Span of reserved server-side UI host peer IDs (`RESERVED_SERVER_PEER_MIN..u64::MAX`,
+/// strictly disjoint from `RoomConfig::server_peer_id == u64::MAX` and all client peer IDs).
+const HOST_PEER_RANGE_LEN: u64 = u64::MAX - RESERVED_SERVER_PEER_MIN;
+
+pub(crate) struct RawUiSubscription {
+    pub(crate) sub_id: u64,
+    pub(crate) host_peer: PeerId,
+    pub(crate) host_doc: SyncDoc,
+    pub(crate) host_presence: PresenceTable,
+    pub(crate) rx: mpsc::Receiver<RoomUiEvent>,
+    pub(crate) needs_sync_resync: Arc<AtomicBool>,
+    pub(crate) needs_presence_resync: Arc<AtomicBool>,
+}
 
 /// Live UI-session subscription into a room, pairing a pre-seeded in-process [`RoomHandle`]
 /// with its bounded [`RoomUiEvent`] receiver, overflow catch-up flags, and automatic unsubscribe
@@ -116,5 +139,109 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             needs_presence_resync: raw.needs_presence_resync,
             registry: self.clone(),
         })
+    }
+
+    pub(crate) fn open_ui_subscription_raw(
+        &self,
+        room_id: RoomId,
+        presence_sub: PresenceSubscription,
+        now_ms: u64,
+    ) -> Result<RawUiSubscription, SyncServerError> {
+        let sub_id = self.shared.next_sub_id.fetch_add(1, Ordering::Relaxed);
+        let offset = self
+            .shared
+            .next_host_peer_offset
+            .fetch_add(1, Ordering::Relaxed)
+            % HOST_PEER_RANGE_LEN;
+        let host_peer = PeerId::new(RESERVED_SERVER_PEER_MIN + offset);
+        let (tx, rx) = mpsc::channel(UI_SUBSCRIPTION_CAP);
+        let needs_sync_resync = Arc::new(AtomicBool::new(false));
+        let needs_presence_resync = Arc::new(AtomicBool::new(false));
+
+        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard
+            .rooms
+            .get_mut(&room_id)
+            .ok_or(SyncServerError::RoomNotFound(room_id))?;
+
+        let cfg = *entry.room.config();
+        let mut host_doc =
+            SyncDoc::with_limits(host_peer, cfg.max_slots, cfg.max_out_of_order_gaps);
+        host_doc.set_room_epoch(entry.room.room_epoch());
+        let initial_delta = entry.room.doc().delta_since(&VersionVector::new());
+        if !initial_delta.records.is_empty() || !entry.room.doc().version_vector().is_empty() {
+            let _ = host_doc.apply_delta_with_frontier(&initial_delta, now_ms, true)?;
+        }
+
+        let mut host_presence = PresenceTable::new(cfg.max_peers, cfg.presence_ttl_ms);
+        snapshot_presence_into_table(
+            room_id,
+            entry.room.presence(),
+            &mut host_presence,
+            now_ms,
+            false,
+        )?;
+        let _ = host_presence.take_ui_dirty();
+
+        entry.ui_subs.push(UiSubscriber {
+            sub_id,
+            presence_sub,
+            tx,
+            needs_sync_resync: Arc::clone(&needs_sync_resync),
+            needs_presence_resync: Arc::clone(&needs_presence_resync),
+        });
+
+        Ok(RawUiSubscription {
+            sub_id,
+            host_peer,
+            host_doc,
+            host_presence,
+            rx,
+            needs_sync_resync,
+            needs_presence_resync,
+        })
+    }
+
+    pub(crate) fn collect_resync_frames(
+        &self,
+        room_id: RoomId,
+        local_vv: Option<&VersionVector>,
+        need_presence: bool,
+        now_ms: u64,
+    ) -> Result<(Option<SyncFrame>, Vec<Bytes>), SyncServerError> {
+        let mut sync_frame = None;
+        let mut presence_frames: Vec<Bytes> = Vec::new();
+        let guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard
+            .rooms
+            .get(&room_id)
+            .ok_or(SyncServerError::RoomNotFound(room_id))?;
+        if let Some(vv) = local_vv {
+            let catchup = entry.room.doc().delta_since(vv);
+            if !catchup.records.is_empty() || !vv.dominates(entry.room.doc().version_vector()) {
+                sync_frame = Some(
+                    SyncFrame::new(
+                        room_id,
+                        SyncBody::SyncDelta {
+                            room_epoch: entry.room.room_epoch(),
+                            delta: catchup,
+                        },
+                    )
+                    .with_flags(SYNC_FLAG_FULL_SNAPSHOT),
+                );
+            }
+        }
+        if need_presence {
+            presence_frames =
+                encode_presence_snapshot_bytes(room_id, entry.room.presence(), now_ms)?;
+        }
+        Ok((sync_frame, presence_frames))
+    }
+
+    pub(crate) fn unsubscribe_ui(&self, room_id: RoomId, sub_id: u64) {
+        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.rooms.get_mut(&room_id) {
+            entry.ui_subs.retain(|s| s.sub_id != sub_id);
+        }
     }
 }

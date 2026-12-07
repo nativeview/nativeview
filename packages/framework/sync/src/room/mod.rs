@@ -5,6 +5,7 @@
 
 mod config;
 mod handlers;
+mod remote;
 mod security;
 
 use std::collections::{HashMap, VecDeque};

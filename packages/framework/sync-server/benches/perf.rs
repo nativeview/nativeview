@@ -3,6 +3,8 @@
 //! zero-alloc presence ticks.
 
 use std::hint::black_box;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use nativeview_backend_web::WebBackend;
@@ -12,8 +14,9 @@ use nativeview_sync::{
     PresenceOp, RoomConfig, RoomId, SessionId, SyncBody, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nativeview_sync_server::{
-    HtmlDsdConfig, HtmlDsdProjection, NvWireProjection, RoomRegistry, SyncPresenceTickScratch,
-    UiProjection,
+    with_encoded_room_packet, HtmlDsdConfig, HtmlDsdProjection, MemoryRoomBroker,
+    NvWireProjection, RoomBroker, RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView,
+    RoomRegistry, SyncPresenceTickScratch, UiProjection,
 };
 use nativeview_tables::tables::TextContent;
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
@@ -262,9 +265,88 @@ fn bench_presence_tick_64_peers(c: &mut Criterion) {
     });
 }
 
+fn bench_nvsb_codec_and_memory_broker_fanout(c: &mut Criterion) {
+    let mut group = c.benchmark_group("room_broker");
+    let room_id = RoomId::of("bench-nvsb-room");
+    let payload_64 = [0x42u8; 64];
+    let payload_256 = [0x42u8; 256];
+
+    group.bench_function("nvsb_encode_decode_64b", |b| {
+        b.iter(|| {
+            let n = with_encoded_room_packet(
+                RoomBrokerKind::PresenceUpdate,
+                1,
+                room_id,
+                black_box(&payload_64),
+                |wire| {
+                    let view = RoomBrokerPacketView::decode(wire).expect("decode");
+                    black_box(view.payload.len())
+                },
+            )
+            .expect("encode");
+            black_box(n)
+        });
+    });
+
+    group.bench_function("nvsb_encode_decode_256b", |b| {
+        b.iter(|| {
+            let n = with_encoded_room_packet(
+                RoomBrokerKind::CrdtDelta,
+                1,
+                room_id,
+                black_box(&payload_256),
+                |wire| {
+                    let view = RoomBrokerPacketView::decode(wire).expect("decode");
+                    black_box(view.payload.len())
+                },
+            )
+            .expect("encode");
+            black_box(n)
+        });
+    });
+
+    let broker = Arc::new(MemoryRoomBroker::new());
+    let sink = Arc::new(AtomicUsize::new(0));
+    let s1 = Arc::clone(&sink);
+    let _sub1 = broker.subscribe(Arc::new(move |note| {
+        if let RoomBrokerNotification::Packet(view) = note
+            && view.origin_node_id != 1
+        {
+            s1.fetch_add(view.payload.len(), Ordering::Relaxed);
+        }
+    }));
+    let s2 = Arc::clone(&sink);
+    let _sub2 = broker.subscribe(Arc::new(move |note| {
+        if let RoomBrokerNotification::Packet(view) = note
+            && view.origin_node_id != 2
+        {
+            s2.fetch_add(view.payload.len(), Ordering::Relaxed);
+        }
+    }));
+
+    group.bench_function("memory_room_broker_2node_fanout_64b", |b| {
+        b.iter(|| {
+            with_encoded_room_packet(
+                RoomBrokerKind::PresenceUpdate,
+                1,
+                room_id,
+                black_box(&payload_64),
+                |wire| {
+                    broker.publish_packet(wire);
+                },
+            )
+            .expect("publish");
+            black_box(sink.load(Ordering::Relaxed))
+        });
+    });
+
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_projections_500_nodes,
-    bench_presence_tick_64_peers
+    bench_presence_tick_64_peers,
+    bench_nvsb_codec_and_memory_broker_fanout
 );
 criterion_main!(benches);

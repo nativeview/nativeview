@@ -19,9 +19,12 @@ use tokio::sync::{mpsc, watch};
 use super::dispatch::WireDispatchCtx;
 use super::thin_client::attach_thin_client_session;
 use super::thin_client::{retry_thin_client_keyframes, ThinSessionsState};
+use crate::broker::{RoomBroker, RoomBrokerBridgeGuard};
 use crate::host_session::UiHostAppFactory;
 use crate::host_session::{UiHostControl, UiHostPool, DEFAULT_UI_HOST_CHANNEL_CAP};
-use crate::registry::{current_epoch_ms, RoomRegistry, SyncPresenceTickScratch};
+use crate::registry::{
+    current_epoch_ms, RoomRegistry, SyncPresenceTickScratch, WireOutboundHookGuard,
+};
 use crate::SyncServerError;
 
 /// Default presence broadcast tick interval (`33 ms` ≈ 30 Hz).
@@ -58,6 +61,10 @@ pub struct SyncWireServerConfig {
     pub ui_session_output_cap: usize,
     /// Optional selector spawning server-side `NV02` thin-client sessions on peer connect.
     pub thin_client_selector: Option<ThinClientSelector>,
+    /// Optional horizontal multi-node [`RoomBroker`] attached automatically by [`SyncWireServer::attach`].
+    pub broker: Option<Arc<dyn RoomBroker>>,
+    /// Optional explicit non-zero broker node ID paired with [`Self::broker`].
+    pub broker_node_id: Option<u64>,
 }
 
 impl Default for SyncWireServerConfig {
@@ -67,6 +74,8 @@ impl Default for SyncWireServerConfig {
             presence_scratch_peers: 256,
             ui_session_output_cap: DEFAULT_UI_HOST_CHANNEL_CAP,
             thin_client_selector: None,
+            broker: None,
+            broker_node_id: None,
         }
     }
 }
@@ -80,7 +89,9 @@ impl core::fmt::Debug for SyncWireServerConfig {
         s.field(
             "has_view_thin_client_selector",
             &self.thin_client_selector.is_some(),
-        );
+        )
+        .field("has_broker", &self.broker.is_some())
+        .field("broker_node_id", &self.broker_node_id);
         s.finish()
     }
 }
@@ -95,6 +106,18 @@ impl SyncWireServerConfig {
     /// Configures a [`ThinClientSelector`] to attach `NV02` UI host sessions on peer connect.
     pub fn with_thin_client_selector(mut self, selector: ThinClientSelector) -> Self {
         self.thin_client_selector = Some(selector);
+        self
+    }
+
+    /// Configures a horizontal multi-node [`RoomBroker`] attached automatically on server start.
+    pub fn with_broker(mut self, broker: Arc<dyn RoomBroker>) -> Self {
+        self.broker = Some(broker);
+        self
+    }
+
+    /// Sets an explicit non-zero node ID for [`Self::broker`] self-echo suppression.
+    pub fn with_broker_node_id(mut self, node_id: u64) -> Self {
+        self.broker_node_id = Some(node_id);
         self
     }
 
@@ -113,6 +136,8 @@ pub struct SyncWireServer<P: RoomPolicy + Send + 'static = AllowAllPolicy> {
     ctx: WireDispatchCtx<P>,
     ui_pool: Option<UiHostPool>,
     shutdown_tx: watch::Sender<bool>,
+    _broker_guard: Option<RoomBrokerBridgeGuard>,
+    _wire_hook_guard: WireOutboundHookGuard,
 }
 
 impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
@@ -124,10 +149,27 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
         ui_pool: Option<UiHostPool>,
         config: SyncWireServerConfig,
     ) -> Result<Self, SyncServerError> {
+        if config.broker.is_some() && config.broker_node_id == Some(0) {
+            return Err(SyncServerError::InvalidConfig(
+                "room broker node_id must be non-zero",
+            ));
+        }
         let events_rx = wire
             .take_server_events()
             .ok_or(SyncServerError::LaneAlreadyTaken("server_events"))?;
         let ctx = WireDispatchCtx::new(Arc::clone(&wire), registry);
+        let hook_ctx = ctx.clone();
+        let wire_hook_guard = ctx.registry.install_wire_outbound_hook(Arc::new(move |out| {
+            hook_ctx.flush_outbound(out);
+        }));
+        let broker_guard = match (&config.broker, config.broker_node_id) {
+            (Some(broker), Some(node_id)) => Some(
+                ctx.registry
+                    .attach_broker_with_node_id(node_id, Arc::clone(broker))?,
+            ),
+            (Some(broker), None) => Some(ctx.registry.attach_broker(Arc::clone(broker))),
+            (None, _) => None,
+        };
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
         let loop_ctx = ctx.clone();
@@ -140,7 +182,26 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
             ctx,
             ui_pool,
             shutdown_tx,
+            _broker_guard: broker_guard,
+            _wire_hook_guard: wire_hook_guard,
         })
+    }
+
+    /// Attaches a horizontal multi-node [`RoomBroker`] to this server's [`RoomRegistry`] with an
+    /// auto-assigned non-zero node ID. Dropping the returned [`RoomBrokerBridgeGuard`] detaches it.
+    pub fn attach_broker(&self, broker: Arc<dyn RoomBroker>) -> RoomBrokerBridgeGuard {
+        self.ctx.registry.attach_broker(broker)
+    }
+
+    /// Attaches a horizontal multi-node [`RoomBroker`] using an explicit non-zero `node_id`.
+    pub fn attach_broker_with_node_id(
+        &self,
+        node_id: u64,
+        broker: Arc<dyn RoomBroker>,
+    ) -> Result<RoomBrokerBridgeGuard, SyncServerError> {
+        self.ctx
+            .registry
+            .attach_broker_with_node_id(node_id, broker)
     }
 
     /// Returns a shared handle to the underlying [`NvWireServer`].

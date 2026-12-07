@@ -1,0 +1,142 @@
+//! Remote peer-node (room broker) ingestion helpers for [`Room`].
+//!
+//! Applies already-validated CRDT deltas, anti-entropy state snapshots, presence updates, and
+//! peer-leave notifications received from a sibling server node without attributing them to a
+//! local transport session and without re-broadcasting back upstream.
+
+use bytes::Bytes;
+
+use super::{OutboundChannel, Room, RoomPolicy};
+use crate::error::SyncError;
+use crate::presence::PresenceIngestOutcome;
+use crate::wire::{
+    PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
+    SYNC_FLAG_FULL_SNAPSHOT,
+};
+
+impl<P: RoomPolicy> Room<P> {
+    /// Merges a CRDT `SyncDelta` or `StateSnapshot` [`SyncFrame`] received from a peer server node
+    /// into `self.doc` idempotently and fans `raw_bytes` out to all locally connected wire peers
+    /// iff at least one CRDT record changed logical state.
+    ///
+    /// Returns `Ok(true)` when logical document state changed (and local peers were enqueued), or
+    /// `Ok(false)` when the incoming delta/snapshot was already fully observed.
+    pub fn apply_remote_sync_frame(
+        &mut self,
+        frame: SyncFrame,
+        raw_bytes: Bytes,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        if frame.room_id != self.config.room_id {
+            return Err(SyncError::RoomMismatch {
+                expected: self.config.room_id,
+                actual: frame.room_id,
+            });
+        }
+        let flags = frame.flags;
+        let SyncBody::SyncDelta { room_epoch, delta } = frame.body else {
+            return Ok(false);
+        };
+        if room_epoch != self.room_epoch {
+            return Err(SyncError::EpochMismatch {
+                expected: self.room_epoch,
+                actual: room_epoch,
+            });
+        }
+        let is_catchup = (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0;
+        let applied = self
+            .doc
+            .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
+        if applied == 0 {
+            return Ok(false);
+        }
+        let is_override = (flags & SYNC_FLAG_AUTHORITATIVE_OVERRIDE) != 0;
+        let cap = self.config.per_peer_outbox_cap;
+        for session in self.peers.values_mut() {
+            if is_override {
+                session.push_reliable_control(OutboundChannel::ReliableSync, raw_bytes.clone());
+            } else {
+                session.push_reliable_delta(raw_bytes.clone(), cap);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Applies a `PresenceFrame` (`Update`, `BatchSnapshot`, or `PeerLeft`) received from a peer
+    /// server node into `self.presence` without binding a local [`crate::SessionId`].
+    ///
+    /// Entries whose `peer_id` is currently owned by a locally connected session on this node are
+    /// skipped so a stale remote `PeerLeft` or delayed update after peer migration never clobbers
+    /// an active local session.
+    pub fn apply_remote_presence_bytes(
+        &mut self,
+        bytes: &[u8],
+        now_ms: u64,
+    ) -> Result<usize, SyncError> {
+        let view = PresenceFrameView::decode(bytes)?;
+        if view.header.room_id != self.config.room_id {
+            return Err(SyncError::RoomMismatch {
+                expected: self.config.room_id,
+                actual: view.header.room_id,
+            });
+        }
+
+        let max_meta = usize::from(self.config.max_presence_bytes);
+        for entry in view.entries() {
+            if entry.meta.len() > max_meta {
+                return Err(SyncError::PayloadTooLarge {
+                    kind: "presence_meta",
+                    len: entry.meta.len(),
+                    max: max_meta,
+                });
+            }
+        }
+
+        let mut accepted = 0usize;
+        for entry in view.entries() {
+            let peer_id = entry.header.peer_id;
+            if self.peer_id_to_session.contains_key(&peer_id) {
+                continue;
+            }
+            match view.header.op {
+                PresenceOp::PeerLeft => {
+                    if self.presence.remove_peer_at(peer_id, now_ms) {
+                        accepted += 1;
+                        self.broadcast_peer_left(peer_id, None, now_ms);
+                    }
+                }
+                PresenceOp::BatchSnapshot => {
+                    match self.presence.ingest_snapshot_entry(entry, now_ms)? {
+                        PresenceIngestOutcome::Joined => {
+                            accepted += 1;
+                            self.broadcast_peer_joined_snapshot(entry, None, now_ms);
+                        }
+                        PresenceIngestOutcome::Updated { .. } => {
+                            accepted += 1;
+                        }
+                        PresenceIngestOutcome::PeerLeft => {
+                            accepted += 1;
+                            self.broadcast_peer_left(peer_id, None, now_ms);
+                        }
+                        PresenceIngestOutcome::StaleIgnored => {}
+                    }
+                }
+                PresenceOp::Update => match self.presence.ingest_update(None, entry, now_ms)? {
+                    PresenceIngestOutcome::Joined => {
+                        accepted += 1;
+                        self.broadcast_peer_joined_snapshot(entry, None, now_ms);
+                    }
+                    PresenceIngestOutcome::Updated { .. } => {
+                        accepted += 1;
+                    }
+                    PresenceIngestOutcome::PeerLeft => {
+                        accepted += 1;
+                        self.broadcast_peer_left(peer_id, None, now_ms);
+                    }
+                    PresenceIngestOutcome::StaleIgnored => {}
+                },
+            }
+        }
+        Ok(accepted)
+    }
+}

@@ -84,10 +84,33 @@ pub(crate) fn encode_presence_snapshot_bytes(
     src: &PresenceTable,
     now_ms: u64,
 ) -> Result<Vec<Bytes>, SyncError> {
+    encode_presence_snapshot_bytes_filtered(room_id, src, now_ms, false)
+}
+
+/// Encodes only locally-connected active presence entries (`session_id.is_some()`) into standalone
+/// `PresenceOp::BatchSnapshot` `Bytes` buffers for multi-node broker resync.
+pub(crate) fn encode_local_presence_snapshot_bytes(
+    room_id: RoomId,
+    src: &PresenceTable,
+    now_ms: u64,
+) -> Result<Vec<Bytes>, SyncError> {
+    encode_presence_snapshot_bytes_filtered(room_id, src, now_ms, true)
+}
+
+fn encode_presence_snapshot_bytes_filtered(
+    room_id: RoomId,
+    src: &PresenceTable,
+    now_ms: u64,
+    local_only: bool,
+) -> Result<Vec<Bytes>, SyncError> {
     let mut out = Vec::new();
     if src.active_count() > 0 {
         let mut snap = PresenceTickScratch::with_capacity(src.active_count());
-        let count = src.encode_snapshot_frames_into(room_id, now_ms as u32, &mut snap)?;
+        let count = if local_only {
+            src.encode_local_snapshot_frames_into(room_id, now_ms as u32, &mut snap)?
+        } else {
+            src.encode_snapshot_frames_into(room_id, now_ms as u32, &mut snap)?
+        };
         for i in 0..count {
             if let Some(slice) = snap.frame_slice(i) {
                 out.push(Bytes::copy_from_slice(slice));
@@ -110,7 +133,12 @@ pub(crate) fn encode_ui_delta_bytes(
     SyncFrame::new(room_id, SyncBody::SyncDelta { room_epoch, delta }).encode_bytes()
 }
 
-pub(crate) fn encode_peer_left_bytes(room_id: RoomId, peer_id: PeerId, now_ms: u64) -> Option<Bytes> {
+pub(crate) fn encode_peer_left_into_stack(
+    room_id: RoomId,
+    peer_id: PeerId,
+    now_ms: u64,
+    stack: &mut [u8; PRESENCE_SINGLE_UPDATE_BUF_LEN],
+) -> Option<usize> {
     let entry = PresenceEntryRef {
         header: PresenceEntryHeader {
             peer_id,
@@ -122,15 +150,12 @@ pub(crate) fn encode_peer_left_bytes(room_id: RoomId, peer_id: PeerId, now_ms: u
         },
         meta: &[],
     };
+    encode_single_presence_into(room_id, PresenceOp::PeerLeft, now_ms as u32, entry, stack).ok()
+}
+
+pub(crate) fn encode_peer_left_bytes(room_id: RoomId, peer_id: PeerId, now_ms: u64) -> Option<Bytes> {
     let mut stack = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
-    let written = encode_single_presence_into(
-        room_id,
-        PresenceOp::PeerLeft,
-        now_ms as u32,
-        entry,
-        &mut stack,
-    )
-    .ok()?;
+    let written = encode_peer_left_into_stack(room_id, peer_id, now_ms, &mut stack)?;
     Some(Bytes::copy_from_slice(&stack[..written]))
 }
 

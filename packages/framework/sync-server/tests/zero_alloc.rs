@@ -3,6 +3,9 @@
 //! Run with `cargo test --locked -p nativeview-sync-server --test zero_alloc -- --test-threads=1`.
 
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
 use nativeview_backend_web::WebBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_sync::{
@@ -10,7 +13,9 @@ use nativeview_sync::{
     PresenceOp, RoomConfig, RoomId, SessionId, SyncBody, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nativeview_sync_server::{
-    HtmlDsdConfig, HtmlDsdProjection, RoomRegistry, SyncPresenceTickScratch, UiProjection,
+    with_encoded_room_packet, HtmlDsdConfig, HtmlDsdProjection, MemoryRoomBroker, RoomBroker,
+    RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView, RoomRegistry,
+    SyncPresenceTickScratch, UiProjection,
 };
 use nativeview_tables::tables::TextContent;
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
@@ -219,5 +224,165 @@ fn html_dsd_projection_clean_frame_and_dirty_slot_scan_are_zero_alloc() {
     assert_eq!(
         scan_allocs, 0,
         "HtmlDsdProjection::scan_dirty_output_slots must perform 0 heap allocations"
+    );
+}
+
+#[test]
+fn nvsb_v1_stack_encode_and_decode_is_zero_alloc() {
+    let room_id = RoomId::of("zero-alloc-nvsb");
+    let payloads: [&[u8]; 3] = [&[], &[0x5Au8; 64], &[0xA5u8; 256]];
+
+    for payload in payloads {
+        let (decoded_len, allocs) = count_allocs(|| {
+            with_encoded_room_packet(
+                RoomBrokerKind::PresenceUpdate,
+                7,
+                room_id,
+                payload,
+                |wire| {
+                    let view = RoomBrokerPacketView::decode(wire).expect("decode");
+                    std::hint::black_box(view.payload.len())
+                },
+            )
+            .expect("encode")
+        });
+        assert_eq!(decoded_len, payload.len());
+        assert_eq!(
+            allocs,
+            0,
+            "NVSB v1 stack encode/decode for {}B payload must perform 0 heap allocations",
+            payload.len()
+        );
+    }
+}
+
+#[test]
+fn memory_room_broker_steady_state_fanout_is_zero_alloc() {
+    let room_id = RoomId::of("zero-alloc-broker-fanout");
+    let broker = Arc::new(MemoryRoomBroker::new());
+    let received_bytes = Arc::new(AtomicUsize::new(0));
+    let mut subs = Vec::new();
+
+    // Register 8 subscribers (exact inline fanout capacity).
+    for node_id in 1..=8u64 {
+        let counter = Arc::clone(&received_bytes);
+        subs.push(broker.subscribe(Arc::new(move |note| {
+            if let RoomBrokerNotification::Packet(view) = note
+                && view.origin_node_id != node_id
+            {
+                counter.fetch_add(view.payload.len(), Ordering::Relaxed);
+            }
+        })));
+    }
+
+    let payload = [0x3Cu8; 128];
+    // Warm pass.
+    with_encoded_room_packet(RoomBrokerKind::CrdtDelta, 1, room_id, &payload, |wire| {
+        broker.publish_packet(wire);
+    })
+    .expect("warm publish");
+    received_bytes.store(0, Ordering::Relaxed);
+
+    let (_, allocs) = count_allocs(|| {
+        with_encoded_room_packet(RoomBrokerKind::CrdtDelta, 1, room_id, &payload, |wire| {
+            broker.publish_packet(wire);
+        })
+        .expect("steady publish")
+    });
+    assert_eq!(received_bytes.load(Ordering::Relaxed), 7 * payload.len());
+    assert_eq!(
+        allocs, 0,
+        "MemoryRoomBroker steady-state fanout (<= 8 subscribers, <= 256B payload) must perform 0 heap allocations"
+    );
+    drop(subs);
+}
+
+#[test]
+fn room_registry_presence_tick_with_broker_attached_is_zero_alloc() {
+    let room_id = RoomId::of("zero-alloc-tick-with-broker");
+    let broker = Arc::new(MemoryRoomBroker::new());
+    let registry = RoomRegistry::new();
+    registry.create_default_room(RoomConfig::new(room_id).with_max_peers(32));
+    let _guard = registry.attach_broker(broker);
+
+    let mut outbound = Vec::with_capacity(64);
+    let mut stack = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
+    let sid = SessionId::new(1).unwrap();
+    let pid = PeerId::new(1);
+    let join = SyncFrame::new(
+        room_id,
+        SyncBody::JoinRoom {
+            peer_id: pid,
+            role: PeerRole::CrdtPeer,
+            token: String::new(),
+            version_vector: Default::default(),
+        },
+    )
+    .encode_bytes()
+    .expect("join");
+    registry
+        .handle_sync_frame_bytes(sid, &join, 1_000, &mut outbound)
+        .expect("join room");
+
+    let mut scratch = SyncPresenceTickScratch::with_capacity(32);
+    for round in 1..=2u32 {
+        let ts = 2_000 + u64::from(round) * 33;
+        let entry = PresenceEntryRef {
+            header: PresenceEntryHeader {
+                peer_id: pid,
+                seq: round,
+                cursor_x_bits: (round as f32).to_bits(),
+                cursor_y_bits: (round as f32 * 2.0).to_bits(),
+                flags: 0,
+                meta_len: 0,
+            },
+            meta: &[],
+        };
+        let len = encode_single_presence_into(
+            room_id,
+            PresenceOp::Update,
+            ts as u32,
+            entry,
+            &mut stack,
+        )
+        .expect("encode");
+        outbound.clear();
+        registry
+            .handle_presence_bytes(sid, &stack[..len], ts, &mut outbound)
+            .expect("ingest");
+        let _ = registry
+            .tick_presence_into(ts, &mut scratch, |_, _, _| {})
+            .expect("warm tick");
+    }
+
+    let entry = PresenceEntryRef {
+        header: PresenceEntryHeader {
+            peer_id: pid,
+            seq: 10,
+            cursor_x_bits: 50.0f32.to_bits(),
+            cursor_y_bits: 60.0f32.to_bits(),
+            flags: 0,
+            meta_len: 0,
+        },
+        meta: &[],
+    };
+    let len = encode_single_presence_into(room_id, PresenceOp::Update, 3_000, entry, &mut stack)
+        .expect("encode");
+    outbound.clear();
+    registry
+        .handle_presence_bytes(sid, &stack[..len], 3_000, &mut outbound)
+        .expect("ingest");
+
+    let (res, allocs) = count_allocs(|| {
+        registry.tick_presence_into(3_000, &mut scratch, |_, _, raw| {
+            std::hint::black_box(raw.len());
+        })
+    });
+    let (frames, expired) = res.expect("tick");
+    assert_eq!(frames, 1);
+    assert!(!expired);
+    assert_eq!(
+        allocs, 0,
+        "RoomRegistry::tick_presence_into must remain 0-alloc even when a RoomBroker is attached"
     );
 }

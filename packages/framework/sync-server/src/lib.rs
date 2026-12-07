@@ -55,10 +55,12 @@
 //!
 //! ## Key Types & Architecture
 //!
-//! - **Multi-Room Registry**: [`RoomRegistry`], [`UiRoomSubscription`],
-//!   [`PresenceSubscription`], [`RoomUiEvent`], and [`SyncPresenceTickScratch`]
-//!   route CRDT deltas, zero-allocation presence ticks, and overflow-safe UI
-//!   subscriptions.
+//! - **Multi-Room Registry & Horizontal Broker**: [`RoomRegistry`], [`UiRoomSubscription`],
+//!   [`PresenceSubscription`], [`RoomUiEvent`], [`SyncPresenceTickScratch`], and the pluggable
+//!   [`RoomBroker`] subsystem ([`MemoryRoomBroker`], [`TcpRoomRelay`], [`TcpRoomBroker`], and the
+//!   binary `NVSB` v1 codec) route CRDT deltas, zero-allocation presence ticks, partition-resilient
+//!   anti-entropy resync, and overflow-safe UI subscriptions across single-node or multi-node
+//!   clusters.
 //! - **UI Host Pool & Projections**: [`UiHostPool`] drives `!Send`
 //!   `ReactiveSurface` sessions on dedicated Tokio `LocalSet` workers for both
 //!   [`NvWireProjection`] (`NV02` binary wire) and [`HtmlDsdProjection`]
@@ -73,6 +75,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+pub mod broker;
 pub mod error;
 pub mod host_session;
 pub mod http_live;
@@ -83,6 +86,14 @@ pub use wire::server as wire_server;
 pub use wire::transport as wire_transport;
 pub mod ws_policy;
 
+pub use broker::{
+    encode_room_packet, encode_room_packet_into, next_broker_node_id, with_encoded_room_packet,
+    MemoryRoomBroker, RoomBroker, RoomBrokerBridgeGuard, RoomBrokerCallback, RoomBrokerCodecError,
+    RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView, RoomBrokerSubscription,
+    TcpRoomBroker, TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig,
+    MAX_ROOM_BROKER_FRAME_BYTES, MAX_ROOM_BROKER_PAYLOAD_BYTES, ROOM_BROKER_HEADER_LEN,
+    ROOM_BROKER_MAGIC, ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION,
+};
 pub use error::SyncServerError;
 pub use host_session::{reconcile_surface_quiescent, UiHostAppFactory};
 pub use host_session::{

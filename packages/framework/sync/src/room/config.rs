@@ -95,6 +95,17 @@ impl RoomConfig {
         self
     }
 
+    /// Sets the reserved server [`PeerId`] attributed to server-originated mutations on this node.
+    ///
+    /// Multi-node deployments sharing a room broker should assign each node a distinct reserved
+    /// `server_peer_id` inside `RESERVED_SERVER_PEER_MIN..=u64::MAX` so concurrent server-side
+    /// CRDT mutations produce globally unique `OpId`s.
+    #[inline]
+    pub const fn with_server_peer_id(mut self, server_peer_id: PeerId) -> Self {
+        self.server_peer_id = server_peer_id;
+        self
+    }
+
     /// Sets the maximum peer capacity (clamped to `1..=HARD_MAX_PRESENCE_PEERS`).
     #[inline]
     pub const fn with_max_peers(mut self, max_peers: usize) -> Self {
