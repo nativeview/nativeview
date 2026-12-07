@@ -1,5 +1,5 @@
 //! Zero-allocation primary-pointer pan helper ([`PanNodeExt::on_pan`]) backed by the shared
-//! [`VelocityTracker`](nativeview_physics::VelocityTracker).
+//! [`VelocityTracker`].
 //!
 //! Eliminates per-component `PointerDown` / `PointerMove` / `PointerUp` / `PointerCancel` /
 //! `LostPointerCapture` boilerplate across `Slider`, `RangeSlider`, `SplitPane`, `BottomSheet`,

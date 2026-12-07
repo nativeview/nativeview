@@ -85,7 +85,7 @@
 //!
 //! | Feature | Default | Description |
 //! | --- | --- | --- |
-//! | `virtual-list` | Yes | O(viewport) [`VirtualList`](components::virtual_list::VirtualList), [`RowHeights`](components::virtual_list::RowHeights), and [`FenwickHeightTree`](components::virtual_list::FenwickHeightTree) |
+//! | `virtual-list` | Yes | O(viewport) [`VirtualList`], [`RowHeights`], and [`FenwickHeightTree`] |
 //! | `overlays` | Yes | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, combobox, and date pickers |
 //! | `motion` | Yes | Spring-driven disclosure and accordion components |
 //! | `web-html` | Yes | Semantic HTML5 `<form>`, `<dialog>`, `<details>`, `<table>`, and `popover` attributes on Web |
