@@ -915,7 +915,7 @@
         "disposition": "keep-and-harden",
         "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings, and a name -> factory registry in every host leaf (web Custom Elements, Skia painters, C++ GTK/Qt/Windows, AppKit/UIKit, Android Views/Compose, Dart/Flutter) with a visible placeholder for unregistered names.",
         "gaps": [
-          "Live OS-host run not yet executed on Windows (Win32 HWND on `samuel-pc`); live-host verified on Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), macOS AppKit (ASan/UBSan), iOS Simulator UIKit (`hosts/ios-shell/e2e/probe_native_component.mm`), Android Emulator `Pixel_10` Views (`hosts/android-shell/e2e/run-android.sh`) + Jetpack Compose (`connectedDebugAndroidTest`), GTK4 (ASan/UBSan), and Qt 6 Widgets + Quick (ASan/UBSan), with portable C++ core (ASan/UBSan), Dart VM, and Flutter widget suites verified."
+          "Live OS-host run not yet executed on Windows (Win32 HWND on `samuel-pc`); live-host verified on Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), macOS AppKit (ASan/UBSan), iOS Simulator UIKit (`hosts/ios-shell/e2e/probe_native_component.mm`), Android Emulator `Pixel_10` Views (`hosts/android-shell/e2e/run.sh`) + Jetpack Compose (`connectedDebugAndroidTest`), GTK4 (ASan/UBSan), and Qt 6 Widgets + Quick (ASan/UBSan), with portable C++ core (ASan/UBSan), Dart VM, and Flutter widget suites verified."
         ]
       },
       {
@@ -1304,7 +1304,7 @@
         "id": "android-shell",
         "level": "L3",
         "disposition": "keep",
-        "summary": "JNI native shell for io.github.nativeview.host.NativeRuntime over libnv_runtime ABI v17: RuntimeSession, Frame-0 save/boot, measure_surface, Direct-FFI bridges (incl. app-scene and camera 4/4 -Xcheck:jni CTest), packed NvJniFrame, NV0V v2 EventRing, Java text measurer, pairing, hot reload, deep links, mixed text-with-child-elements rendering in NvSceneRenderer/SceneSemantics, NDK arm64 build, and live Pixel_10 (arm64-v8a) Android Emulator instrumentation (`hosts/android-shell/e2e/run-android.sh`) verifying real libnv_android_shell.so JNI, leaf + mixed text-with-children, pointer click dispatch, scroll offset, modal overlay Back close-request, and NvNativeComponentAndroidComponent lifecycle."
+        "summary": "JNI native shell for io.github.nativeview.host.NativeRuntime over libnv_runtime ABI v17: RuntimeSession, Frame-0 save/boot, measure_surface, Direct-FFI bridges (incl. app-scene and camera 4/4 -Xcheck:jni CTest), packed NvJniFrame, NV0V v2 EventRing, Java text measurer, pairing, hot reload, deep links, mixed text-with-child-elements rendering in NvSceneRenderer/SceneSemantics, NDK arm64 build, and live Pixel_10 (arm64-v8a) Android Emulator instrumentation (`hosts/android-shell/e2e/run.sh`) verifying real libnv_android_shell.so JNI, leaf + mixed text-with-children, pointer click dispatch, scroll offset, modal overlay Back close-request, and NvNativeComponentAndroidComponent lifecycle."
       },
       {
         "id": "gtk-shell",
