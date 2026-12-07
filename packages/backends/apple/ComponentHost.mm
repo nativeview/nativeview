@@ -82,9 +82,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   [self _cancelTickPacing];
   [self _removeMemoryPressureObservers];
   [self _removeTopLayerInput];
-  if (_pairRequested) {
-    [self disconnectPaired];
-  }
+  if (_pairRequested) [self disconnectPaired];
   // Tear down all mounted views (including opt-in plugin observers/delegates) BEFORE resetting `_session`.
   [self clearNativeNodeViews];
   // Clearing both callbacks drains in-flight workers referencing `_wakeCtx`; only when BOTH clear
@@ -301,6 +299,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   }
   [self _dispatchEvent:nv::host::EventFactory{_surfaceId}.press(nodeId, x, y)];
 }
+
+- (BOOL)consumeRawPointerRelease { return [self _consumeRawPointerRelease]; }
 
 - (void)dispatchFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused {
   if (_reconciling) {

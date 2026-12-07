@@ -13,7 +13,13 @@
 @property (nonatomic, assign) uint32_t nvNodeId;
 @property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
 @property (nonatomic, assign) BOOL nvLoading;
+@property (nonatomic, assign) CGFloat nvDefaultCornerRadius;
 @property (nonatomic, strong, readonly, nullable) NSProgressIndicator *nvSpinner;
+@end
+#else
+/// Native `UIButton` subclass re-clamping custom `UIButtonConfiguration` corner radii on layout.
+@interface NvIosButton : UIButton
+@property (nonatomic, assign) CGFloat nvCustomCornerRadius;
 @end
 #endif
 
@@ -42,7 +48,7 @@ void apply_mac_button(NvMacButton *_Nonnull button,
                       const TypographyExplicitFlags &typo_flags,
                       const nv::apple::NodeSemantics *_Nullable sem);
 #else
-void apply_ios_button(UIButton *_Nonnull button,
+void apply_ios_button(NvIosButton *_Nonnull button,
                       const ButtonProps &props,
                       const nv::apple::NodeStyle *_Nullable style,
                       const TypographyExplicitFlags &typo_flags,

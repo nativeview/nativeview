@@ -92,6 +92,8 @@ final class NativeViewButtonSwiftUITests: XCTestCase {
         XCTAssertEqual(buttons[1].model.size, .lg)
         XCTAssertTrue(buttons[1].model.loading)
         XCTAssertTrue(buttons[1].isDisabled)
+        XCTAssertEqual(buttons[1].accessibilityValue, "busy")
+        XCTAssertFalse(buttons[1].accessibilityHidden)
         XCTAssertNil(buttons[1].style.textColor, "unstyled button must not override native label color")
         XCTAssertNil(buttons[1].style.fontSize)
 
@@ -109,12 +111,13 @@ final class NativeViewButtonSwiftUITests: XCTestCase {
             let r = ImageRenderer(content: canvas)
             r.scale = 1
             let cg = try XCTUnwrap(r.cgImage)
-            return nvCountPixels(cg, in: CGRect(x: 12, y: 12, width: 116, height: 34)) { red, green, blue, _ in
+            return nvCountPixels(cg, in: CGRect(x: 10, y: 10, width: 120, height: 38)) { red, green, blue, _ in
                 red > 80 && green < 110 && blue > 180
             }
         }
         XCTAssertGreaterThan(try countPurplePixels(skip: []), 500, "passive paintFallback draws when not mounted")
-        // Note: Visual background still paints in canvas; check yellow glyph pixels inside button!
+        XCTAssertEqual(try countPurplePixels(skip: [primary]), 0, "mounted chrome-owning overlay skips canvas background and border")
+
         func countYellowTextPixels(skip: Set<NodeId>) throws -> Int {
             let canvas = Canvas { ctx, _ in
                 NvSceneRenderer.draw(store: controller.store, into: &ctx, skipOverlayIds: skip)
@@ -279,14 +282,18 @@ final class NativeViewButtonSwiftUITests: XCTestCase {
         XCTAssertTrue(d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }.isEmpty)
         win2.contentView = nil
 
-        // Verify ImageRenderer renders every variant, size, loading, and custom-style combination.
+        // Verify ImageRenderer renders every variant, size, loading, disabled, italic custom font, and custom-style combination.
         for variant in NvButtonVariant.allCases {
             for size in NvButtonSize.allCases {
-                let model = NvButtonModel(label: "Go", variant: variant, size: size, role: .button, disabled: false, loading: variant == .ghost, tint: nil)
+                let model = NvButtonModel(label: "Go", variant: variant, size: size, role: .button, disabled: variant == .outline, loading: variant == .ghost, tint: nil)
+                let style = variant == .secondary
+                    ? NvButtonStyleOverrides(borderColor: NvColor(Rgba(packed: Rgba.pack(30, 64, 175))), borderWidth: 2, borderRadius: 10, italic: true, fontFamily: "Helvetica")
+                    : NvButtonStyleOverrides()
                 let desc = NvButtonDescriptor(
                     id: enabledBtn, frame: CGRect(x: 0, y: 0, width: 110, height: 38), visibleClip: nil,
-                    model: model, coreDisabled: false, style: NvButtonStyleOverrides(), opacity: 1.0,
-                    accessibilityLabel: "Go", accessibilityHint: nil
+                    model: model, coreDisabled: false, style: style, opacity: 1.0,
+                    accessibilityLabel: "Go", accessibilityHint: nil,
+                    accessibilityValue: model.loading ? "busy" : nil, accessibilityHidden: false
                 )
                 let renderer = ImageRenderer(content: NvSwiftUIButtonView(descriptor: desc, controller: controller))
                 renderer.scale = 1

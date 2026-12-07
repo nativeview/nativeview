@@ -89,9 +89,10 @@ public enum NvSceneRenderer {
         let component = t.registeredPaintComponent(at: i)
         let overlay = component == nil ? t.registeredOverlayComponent(at: i) : nil
         let overlayOwnsChildren = visible && overlay != nil && skipOverlayIds.contains(id) && overlay!.component.rendersChildrenInOverlay
+        let overlayOwnsChrome = visible && overlay != nil && overlay!.component.paintsOwnChrome && !t.hasVisualChildren(i)
 
         if visible && hasArea {
-            if let bg = color(t.background(i)) { ctx.fill(shape, with: .color(bg)) }
+            if !overlayOwnsChrome, let bg = color(t.background(i)) { ctx.fill(shape, with: .color(bg)) }
             if let comp = component {
                 if comp.component.phase == .beforeBorders {
                     comp.component.paint(NvSwiftUIPaintContext(
@@ -111,7 +112,7 @@ public enum NvSceneRenderer {
             } else if let text = t.text(i), !text.isEmpty {
                 if !skipTextIds.contains(id) { drawText(text, style: t.textStyle(i), in: rect, into: &ctx) }
             }
-            if !overlayOwnsChildren { strokeBorder(t, i, rect: rect, radius: radius, into: &ctx) }
+            if !overlayOwnsChildren && !overlayOwnsChrome { strokeBorder(t, i, rect: rect, radius: radius, into: &ctx) }
         }
 
         let children = overlayOwnsChildren ? [] : t.paintOrderedChildren(i)
@@ -299,9 +300,7 @@ public struct NvSceneCanvasView: View {
     @Environment(\.displayScale) private var displayScale
 
     public init(controller: NvSurfaceController, backgroundColor: Color? = nil) {
-        self.controller = controller
-        self.store = controller.store
-        self.backgroundColor = backgroundColor
+        self.controller = controller; self.store = controller.store; self.backgroundColor = backgroundColor
     }
 
     public var body: some View {

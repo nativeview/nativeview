@@ -7,20 +7,11 @@ using nv::host::TopLayerPolicy;
 @implementation NvAppleContentContainerView
 #if TARGET_OS_OSX
 - (BOOL)isFlipped { return YES; }
-
-- (NSView *)hitTest:(NSPoint)point {
-  return self.nvInert ? nil : [super hitTest:point];
-}
-
-- (void)scrollWheel:(NSEvent *)event {
-  if (!self.nvInert) [super scrollWheel:event];
-}
-
+- (NSView *)hitTest:(NSPoint)point { return self.nvInert ? nil : [super hitTest:point]; }
+- (void)scrollWheel:(NSEvent *)event { if (!self.nvInert) [super scrollWheel:event]; }
+- (BOOL)performKeyEquivalent:(NSEvent *)event { return self.nvInert ? NO : [super performKeyEquivalent:event]; }
 - (BOOL)isAccessibilityElement { return NO; }
-
-- (NSArray *)accessibilityChildren {
-  return self.nvInert ? @[] : [super accessibilityChildren];
-}
+- (NSArray *)accessibilityChildren { return self.nvInert ? @[] : [super accessibilityChildren]; }
 #else
 - (void)setNvInert:(BOOL)nvInert {
   if (_nvInert == nvInert) return;

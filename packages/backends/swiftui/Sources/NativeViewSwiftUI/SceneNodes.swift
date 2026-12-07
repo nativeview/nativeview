@@ -390,9 +390,9 @@ public struct NvRuntimeTables {
 
     // MARK: Tree
 
-    /// `true` when node `i` has at least one live child that is not `display: none`.
+    /// `true` when node `i` has at least one live non-inline, non-hoisted child that is not `display: none`.
     public func hasVisualChildren(_ i: Int) -> Bool {
-        scene.children(of: i)?.contains { scene.index(of: NodeId(raw: $0)).map { !isDisplayNone($0) } == true } == true
+        scene.children(of: i)?.contains { scene.index(of: NodeId(raw: $0)).map { !isDisplayNone($0) && !scene.isInline($0) && !isHoisted($0) } == true } == true
     }
 
     /// Live non-inline child slots of `i` in paint order (stable by `z_index`).

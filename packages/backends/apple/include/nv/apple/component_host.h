@@ -52,6 +52,7 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 - (void)renderFrame;
 - (void)drainEmittedEvents;
 - (void)dispatchPressOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y;
+- (BOOL)consumeRawPointerRelease;
 - (void)dispatchFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused;
 /// Dispatches a non-bubbling (`NV_EVENT_FLAG_NO_BUBBLE`) custom event (e.g. `"close"`).
 - (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId;

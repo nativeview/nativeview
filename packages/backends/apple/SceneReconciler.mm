@@ -48,6 +48,7 @@ struct AppleView {
   float last_applied_scroll_x = 0.0f;
   float last_applied_scroll_y = 0.0f;
   uint32_t last_requested_scroll_seq = 0u;
+  uint8_t last_subtag = 0u;
   bool scroll_seek_pending = false;
 };
 
@@ -68,6 +69,7 @@ struct NvAppleAdapter {
   uint32_t last_paint_epoch = 0u;
   bool has_paint_epoch = false;
   bool current_sync_full = false;
+  bool resync_subtag_needed = false;
   std::unordered_map<const void *, uint32_t> ids;
   std::unordered_set<uint32_t> chrome_synced_nodes;
   std::unordered_set<uint32_t> batch_extra_dirty;
@@ -88,7 +90,11 @@ struct NvAppleAdapter {
   void ensure_containers() { top_layer.ensure([views nvHostRootView]); }
   void note_parent_children_changed(uint32_t pid) {
     if (pid == 0u || tree == nullptr) return;
-    if (AppleView *p = tree->find(pid); p && p->paint_plugin && p->paint_plugin->invalidates_on_children()) extra_paint_dirty.push_back(pid);
+    if (AppleView *p = tree->find(pid)) {
+      if (p->paint_plugin && p->paint_plugin->invalidates_on_children()) extra_paint_dirty.push_back(pid);
+      if (p->native_plugin && p->native_plugin->invalidates_on_children() &&
+          p->native_plugin->subtag(nv::host::node_index(pid)) != p->last_subtag) resync_subtag_needed = true;
+    }
   }
   void note_superview_children_changed(NvPlatformView *v) {
     if (v == nil || v.superview == nil) return;
@@ -103,10 +109,8 @@ struct NvAppleAdapter {
     ensure_containers();
     scene = &s;
     current_sync_full = !incremental;
-    chrome_synced_nodes.clear();
-    batch_extra_dirty.clear();
-    extra_paint_dirty.clear();
-    prepared_paint_nodes.clear();
+    resync_subtag_needed = false;
+    chrome_synced_nodes.clear(); batch_extra_dirty.clear(); extra_paint_dirty.clear(); prepared_paint_nodes.clear();
     if (++sync_epoch == 0u) { view_updated_stamp.assign(view_updated_stamp.size(), 0u); sync_epoch = 1u; }
     if (view_updated_stamp.size() < s.node_capacity()) view_updated_stamp.resize(s.node_capacity(), 0u);
     if (!has_paint_epoch || last_paint_epoch != s.scene_epoch()) {
@@ -200,6 +204,7 @@ struct NvAppleAdapter {
       h.kind = NodeKind::Container;
       h.node_id = m.id;
       h.native_plugin = nv;
+      h.last_subtag = nv->subtag(m.index);
       h.batch_mounted = true;
       ids[(__bridge const void *)h.view] = m.id;
       *m.handle = std::move(h);
@@ -342,6 +347,7 @@ struct NvAppleAdapter {
         h.view = nv->create_view(ctx) ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
         h.kind = NodeKind::Container;
         h.node_id = n.id;
+        h.last_subtag = nv->subtag(n.index);
         h.native_plugin = std::move(nv);
         ids[(__bridge const void *)h.view] = n.id;
         return h;
@@ -363,6 +369,7 @@ struct NvAppleAdapter {
       apply_z_and_place(h, v.style.z_index, n);
       const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables};
       h.native_plugin->update_view(h.view, ctx);
+      note_parent_children_changed(n.parent);
       return;
     }
     if (h.kind == NodeKind::Scroll) {
@@ -595,7 +602,8 @@ struct NvAppleAdapter {
 
 - (void)syncFromScene:(const SceneReader &)scene {
   if (_adapter.views == nil) return;
-  const size_t updated = _tree.sync(scene, _tables, _adapter);
+  size_t updated = _tree.sync(scene, _tables, _adapter);
+  if (_adapter.resync_subtag_needed) { _tree.force_resync(); updated += _tree.sync(scene, _tables, _adapter); }
   _lastReconciledDirtyCount = static_cast<uint32_t>(updated + _adapter.batch_extra_dirty.size());
   _lastReconciledMovedCount = static_cast<uint32_t>(_tree.moved());
   _lastReconciledRemovedCount = static_cast<uint32_t>(scene.removed_ids().size());

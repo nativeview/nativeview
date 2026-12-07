@@ -65,18 +65,8 @@ public struct NvOverlayAccessibilityInfo: Equatable, Sendable {
     public let hint: String?
     public let isSecure: Bool
 
-    public init(
-        role: NvAccessibilityRole,
-        label: String,
-        value: String? = nil,
-        hint: String? = nil,
-        isSecure: Bool = false
-    ) {
-        self.role = role
-        self.label = label
-        self.value = value
-        self.hint = hint
-        self.isSecure = isSecure
+    public init(role: NvAccessibilityRole, label: String, value: String? = nil, hint: String? = nil, isSecure: Bool = false) {
+        self.role = role; self.label = label; self.value = value; self.hint = hint; self.isSecure = isSecure
     }
 }
 
@@ -134,6 +124,8 @@ public protocol NvSwiftUIOverlayComponent: AnyObject, Sendable {
     var mountsNativeOverlays: Bool { get }
     /// Whether this overlay paints its own border and children above the native overlay view (e.g. backdrop blur).
     var rendersChildrenInOverlay: Bool { get }
+    /// Whether this overlay owns its `Visual` background and border chrome (skipping canvas bg/border in mounted and fallback paths).
+    var paintsOwnChrome: Bool { get }
     func makeDescriptor(
         tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
         nodeId: NodeId, borderBox: CGRect, visibleClip: CGRect?, opacity: Double
@@ -153,6 +145,7 @@ public protocol NvSwiftUIOverlayComponent: AnyObject, Sendable {
 public extension NvSwiftUIOverlayComponent {
     var mountsNativeOverlays: Bool { true }
     var rendersChildrenInOverlay: Bool { false }
+    var paintsOwnChrome: Bool { false }
     func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {}
     func onMemoryPressure(_ level: NvMemoryPressureLevel) {}
     func accessibilityInfo(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> NvOverlayAccessibilityInfo? { nil }

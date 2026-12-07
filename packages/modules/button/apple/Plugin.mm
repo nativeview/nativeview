@@ -52,24 +52,26 @@
 
 #if TARGET_OS_OSX
 - (void)handleButtonAction:(id)sender {
+  if ([self.host consumeRawPointerRelease]) return;
   NSView *view = [sender isKindOfClass:[NSView class]] ? (NSView *)sender : nil;
   const CGPoint mid = view != nil ? CGPointMake(NSMidX(view.bounds), NSMidY(view.bounds)) : CGPointZero;
   [self _dispatchPressAtPoint:mid];
 }
 
 - (void)handleContainerClick:(NvAppleNodePressRecognizer *)recognizer {
-  if (recognizer.view == nil) return;
+  if (recognizer.view == nil || [self.host consumeRawPointerRelease]) return;
   const NSPoint pt = [recognizer locationInView:recognizer.view];
   [self _dispatchPressAtPoint:CGPointMake(pt.x, pt.y)];
 }
 #else
 - (void)handleButtonAction:(UIButton *)sender {
+  if ([self.host consumeRawPointerRelease]) return;
   const CGPoint mid = sender != nil ? CGPointMake(CGRectGetMidX(sender.bounds), CGRectGetMidY(sender.bounds)) : CGPointZero;
   [self _dispatchPressAtPoint:mid];
 }
 
 - (void)handleContainerTap:(NvAppleNodePressRecognizer *)recognizer {
-  if (recognizer.view == nil) return;
+  if (recognizer.view == nil || [self.host consumeRawPointerRelease]) return;
   [self _dispatchPressAtPoint:[recognizer locationInView:recognizer.view]];
 }
 #endif
@@ -132,6 +134,7 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
  public:
   uint64_t table_key() const noexcept override { return NV_TABLE_BUTTON_KEY; }
   bool needs_view_data() const noexcept override { return true; }
+  bool invalidates_on_children() const noexcept override { return true; }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
     scene_ = &scene;
@@ -169,7 +172,7 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
     button.wantsLayer = YES;
     return button;
 #else
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    NvIosButton *button = [NvIosButton buttonWithType:UIButtonTypeSystem];
     button.frame = CGRectZero;
     button.tag = static_cast<NSInteger>(ctx.node_id);
     button.userInteractionEnabled = YES;
@@ -208,7 +211,7 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
       NvAppleContainerView *container = (NvAppleContainerView *)view;
       container.nvNodeId = ctx.node_id;
       container.nvFocusHost = ctx.host;
-      container.nvFocusable = !props.effectively_disabled();
+      container.nvFocusable = (sem == nullptr || sem->focusable) && !props.effectively_disabled();
 #if !TARGET_OS_OSX
       container.tag = static_cast<NSInteger>(ctx.node_id);
       container.userInteractionEnabled = YES;
@@ -227,8 +230,8 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
       apply_mac_button(button, props, style, typo_flags, sem);
     }
 #else
-    if ([view isKindOfClass:[UIButton class]]) {
-      UIButton *button = (UIButton *)view;
+    if ([view isKindOfClass:[NvIosButton class]]) {
+      NvIosButton *button = (NvIosButton *)view;
       button.tag = static_cast<NSInteger>(ctx.node_id);
       apply_ios_button(button, props, style, typo_flags, sem);
     }
@@ -280,91 +283,10 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
   std::unordered_map<uint32_t, NvAppleButtonTarget *> targets_;
 };
 
-class PressableViewComponent final : public nv::apple::NativeViewComponent {
- public:
-  uint64_t table_key() const noexcept override { return NV_TABLE_PRESSABLE_KEY; }
-  bool needs_view_data() const noexcept override { return true; }
-
-  void bind(const nv::host::SceneReader &scene) noexcept override {
-    table_.bind(scene, NV_TABLE_PRESSABLE_DESC);
-  }
-
-  NvPlatformView *_Nullable create_view(const nv::apple::TablePluginContext &ctx) override {
-    NvAppleButtonTarget *target = [[NvAppleButtonTarget alloc] initWithHost:ctx.host nodeId:ctx.node_id];
-    targets_[ctx.node_id] = target;
-    NvAppleContainerView *container = [[NvAppleContainerView alloc] initWithFrame:CGRectZero];
-    container.nvNodeId = ctx.node_id;
-    container.nvFocusHost = ctx.host;
-#if TARGET_OS_OSX
-    container.wantsLayer = YES;
-#else
-    container.tag = static_cast<NSInteger>(ctx.node_id);
-    container.userInteractionEnabled = YES;
-#endif
-    return container;
-  }
-
-  void update_view(NvPlatformView *_Nonnull view, const nv::apple::TablePluginContext &ctx) override {
-    if (ctx.scene == nullptr || ![view isKindOfClass:[NvAppleContainerView class]]) return;
-    const nv::host::RowRef row = table_.at(ctx.node_index);
-    if (!row.present()) return;
-
-    PressableProps props{};
-    props.role = static_cast<uint8_t>(row.bits(NV_TABLE_PRESSABLE_ROLE));
-    const bool core_disabled = ctx.view_data != nullptr && ctx.view_data->semantics.disabled;
-    props.disabled = row.boolean(NV_TABLE_PRESSABLE_DISABLED) || core_disabled;
-    props.loading = row.boolean(NV_TABLE_PRESSABLE_LOADING);
-
-    NvAppleContainerView *container = (NvAppleContainerView *)view;
-    container.nvNodeId = ctx.node_id;
-    container.nvFocusHost = ctx.host;
-    container.nvFocusable = !props.effectively_disabled();
-#if !TARGET_OS_OSX
-    container.tag = static_cast<NSInteger>(ctx.node_id);
-    container.userInteractionEnabled = YES;
-#endif
-    if (const auto it = targets_.find(ctx.node_id); it != targets_.end()) {
-      it->second.host = ctx.host;
-      it->second.nodeId = ctx.node_id;
-      sync_container_press_recognizer(container, it->second, !props.effectively_disabled());
-    }
-    const nv::apple::NodeSemantics *sem = ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr;
-    apply_button_accessibility(container, sem, {}, props.effectively_disabled(), props.loading);
-  }
-
-  void destroy_view(NvPlatformView *_Nonnull view, uint32_t node_id) override {
-    if ([view isKindOfClass:[NvAppleContainerView class]]) {
-      ((NvAppleContainerView *)view).nvFocusHost = nil;
-    }
-    remove_container_press_recognizers(view);
-    if (const auto it = targets_.find(node_id); it != targets_.end()) {
-      [it->second invalidate];
-      targets_.erase(it);
-    }
-  }
-
-  bool focus_view(NvPlatformView *_Nonnull view) override { return nv::apple::focus_platform_view(view); }
-  bool blur_view(NvPlatformView *_Nonnull view) override { return blur_platform_view(view); }
-  bool is_view_focused(NvPlatformView *_Nonnull view) const override { return is_platform_view_focused(view); }
-
-  void clear() noexcept override {
-    for (auto &[_, target] : targets_) [target invalidate];
-    targets_.clear();
-  }
-
- private:
-  nv::host::BoundTable table_;
-  std::unordered_map<uint32_t, NvAppleButtonTarget *> targets_;
-};
-
 }  // namespace
 
 std::shared_ptr<nv::apple::NativeViewComponent> make_button_view_component() {
   return std::make_shared<ButtonViewComponent>();
-}
-
-std::shared_ptr<nv::apple::NativeViewComponent> make_pressable_view_component() {
-  return std::make_shared<PressableViewComponent>();
 }
 
 }  // namespace nv::button::apple

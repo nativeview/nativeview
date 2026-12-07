@@ -66,6 +66,8 @@ class ComponentPlugin {
 
   /// Tie-break priority when multiple priority-0 modifier plugins attach to the same node.
   [[nodiscard]] virtual int32_t priority() const noexcept { return 0; }
+  /// `true` when child visibility/list mutations require re-evaluating this component's paint or subtag.
+  [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
 
   /// Rebinds the component's `BoundTable` handles to `scene` at the start of every sync pass.
   virtual void bind(const nv::host::SceneReader &scene) noexcept = 0;
@@ -102,7 +104,6 @@ class PaintComponent : public ComponentPlugin {
  public:
   [[nodiscard]] ComponentKind kind() const noexcept final { return ComponentKind::Paint; }
   [[nodiscard]] virtual PaintPhase phase() const noexcept { return PaintPhase::BeforeBorders; }
-  [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
   [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
   virtual void prepare_batch(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
                              const nv::host::TableReader &table, std::span<const uint32_t> dirty_owners,

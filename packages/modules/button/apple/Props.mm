@@ -32,27 +32,44 @@
 - (void)setNvLoading:(BOOL)nvLoading {
   if (_nvLoading == nvLoading) return;
   _nvLoading = nvLoading;
-  if (nvLoading) {
-    if (_spinner == nil) {
-      _spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0.0, 0.0, 16.0, 16.0)];
-      _spinner.style = NSProgressIndicatorStyleSpinning;
-      _spinner.controlSize = NSControlSizeSmall;
-      _spinner.displayedWhenStopped = NO;
-      _spinner.indeterminate = YES;
-      [self addSubview:_spinner];
-    }
-    _spinner.hidden = NO;
+  if (nvLoading && _spinner == nil) {
+    _spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0.0, 0.0, 16.0, 16.0)];
+    _spinner.style = NSProgressIndicatorStyleSpinning;
+    _spinner.controlSize = NSControlSizeSmall;
+    _spinner.displayedWhenStopped = YES;
+    _spinner.indeterminate = YES;
+    [self addSubview:_spinner];
+  }
+  [self _syncSpinnerAnimation];
+}
+
+- (void)setHidden:(BOOL)hidden {
+  [super setHidden:hidden];
+  [self _syncSpinnerAnimation];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [self _syncSpinnerAnimation];
+}
+
+- (void)_syncSpinnerAnimation {
+  if (_spinner == nil) return;
+  _spinner.hidden = !_nvLoading;
+  if (_nvLoading && !self.hidden && self.window != nil) {
     [_spinner startAnimation:nil];
     [self _layoutSpinner];
-  } else if (_spinner != nil) {
+  } else {
     [_spinner stopAnimation:nil];
-    _spinner.hidden = YES;
   }
 }
 
 - (void)layout {
   [super layout];
   [self _layoutSpinner];
+  if (self.nvDefaultCornerRadius > 0.0 && self.layer != nil) {
+    nv::apple::apply_corner_radius(self.layer, static_cast<float>(self.nvDefaultCornerRadius), self.bounds.size);
+  }
 }
 
 - (void)_layoutSpinner {
@@ -61,6 +78,26 @@
   const CGFloat x = std::floor((self.bounds.size.width - side) * 0.5);
   const CGFloat y = std::floor((self.bounds.size.height - side) * 0.5);
   _spinner.frame = NSMakeRect(x, y, side, side);
+}
+
+@end
+#else
+@implementation NvIosButton
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  if (self.nvCustomCornerRadius > 0.0) {
+    self.layer.cornerRadius = 0.0;
+    UIButtonConfiguration *cfg = self.configuration;
+    if (cfg != nil) {
+      const CGFloat max_r = std::min(self.bounds.size.width, self.bounds.size.height) * 0.5;
+      const CGFloat clamped = max_r > 0.0 ? std::min(self.nvCustomCornerRadius, max_r) : self.nvCustomCornerRadius;
+      if (std::abs(cfg.background.cornerRadius - clamped) > 0.25) {
+        cfg.background.cornerRadius = clamped;
+        self.configuration = cfg;
+      }
+    }
+  }
 }
 
 @end
@@ -102,13 +139,16 @@ void apply_button_accessibility(NvPlatformView *view,
     view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(fallback_label);
   }
   view.accessibilityEnabled = !disabled;
-  if (!explicit_value && loading) {
-    view.accessibilityValue = @"busy";
+  if (!explicit_value) {
+    view.accessibilityValue = loading ? @"busy" : nil;
   }
 #else
   if (!hidden && !explicit_role && default_role) {
     view.isAccessibilityElement = YES;
-    UIAccessibilityTraits traits = view.accessibilityTraits | UIAccessibilityTraitButton;
+    view.accessibilityTraits |= UIAccessibilityTraitButton;
+  }
+  if (!hidden) {
+    UIAccessibilityTraits traits = view.accessibilityTraits;
     if (disabled) traits |= UIAccessibilityTraitNotEnabled;
     else traits &= ~UIAccessibilityTraitNotEnabled;
     view.accessibilityTraits = traits;
@@ -116,8 +156,8 @@ void apply_button_accessibility(NvPlatformView *view,
   if (!explicit_label && !fallback_label.empty()) {
     view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(fallback_label);
   }
-  if (!explicit_value && loading) {
-    view.accessibilityValue = @"busy";
+  if (!explicit_value) {
+    view.accessibilityValue = loading ? @"busy" : nil;
   }
 #endif
 }
@@ -155,30 +195,30 @@ void apply_mac_button(NvMacButton *button,
   button.buttonType = NSButtonTypeMomentaryPushIn;
   button.controlSize = mac_control_size(props.size);
   button.enabled = !disabled;
+  button.refusesFirstResponder = (sem != nullptr && !sem->focusable) ? YES : NO;
   button.nvLoading = props.loading ? YES : NO;
-  button.keyEquivalent = (props.role == NV_BUTTON_ROLE_SUBMIT) ? @"\r" : @"";
+  button.keyEquivalent = @"";
   if (@available(macOS 11.0, *)) {
     button.hasDestructiveAction = is_destructive ? YES : NO;
   }
 
-  if (is_ghost && !has_custom_bg && !has_custom_border) {
-    button.bordered = NO;
-  } else {
-    button.bordered = !(has_custom_bg && (has_custom_radius || has_custom_border));
-    if (button.bordered) {
+  const bool default_ghost = is_ghost && !has_custom_bg && !has_custom_border;
+  const bool default_outline = is_outline && !has_custom_bg && !has_custom_border;
+  const bool custom_chrome = has_custom_border || (has_custom_bg && has_custom_radius);
+  button.bordered = !(default_ghost || default_outline || custom_chrome);
+  if (button.bordered) {
 #if defined(__MAC_14_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_14_0
-      if (@available(macOS 14.0, *)) {
-        button.bezelStyle = NSBezelStylePush;
-      } else {
+    if (@available(macOS 14.0, *)) {
+      button.bezelStyle = NSBezelStylePush;
+    } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        button.bezelStyle = NSBezelStyleRounded;
-#pragma clang diagnostic pop
-      }
-#else
       button.bezelStyle = NSBezelStyleRounded;
-#endif
+#pragma clang diagnostic pop
     }
+#else
+    button.bezelStyle = NSBezelStyleRounded;
+#endif
   }
 
   NSColor *bezel_color = nil;
@@ -193,14 +233,30 @@ void apply_mac_button(NvMacButton *button,
   }
   button.bezelColor = bezel_color;
 
+  button.nvDefaultCornerRadius = (default_outline && !has_custom_radius) ? static_cast<CGFloat>(metrics.corner_radius_px) : 0.0;
   button.wantsLayer = YES;
   if (button.layer != nil) {
-    if (button.bordered && !has_custom_radius && !has_custom_border) {
-      button.layer.backgroundColor = nil;
-      button.layer.masksToBounds = NO;
-    } else if (has_custom_bg || has_custom_radius || has_custom_border) {
-      if (has_custom_bg) button.layer.backgroundColor = nv::apple::color_from_rgba(style->background_rgba).CGColor;
-      if (has_custom_radius) button.layer.masksToBounds = YES;
+    button.layer.masksToBounds = ((style != nullptr && style->clips_children) || has_custom_radius) ? YES : NO;
+    button.layer.backgroundColor = (!button.bordered && has_custom_bg)
+                                       ? nv::apple::color_from_rgba(style->background_rgba).CGColor
+                                       : nil;
+    if (has_custom_border) {
+      button.layer.borderWidth = static_cast<CGFloat>(style->border_width);
+      button.layer.borderColor = nv::apple::color_from_rgba(style->border_rgba).CGColor;
+    } else if (default_outline) {
+      const nv::button::ButtonPalette palette = nv::button::palette_for_variant(props.variant);
+      button.layer.borderWidth = static_cast<CGFloat>(metrics.border_width_px);
+      button.layer.borderColor = nv::apple::color_from_rgba(props.tint.value_or(palette.border_rgba)).CGColor;
+    } else {
+      button.layer.borderWidth = 0.0;
+      button.layer.borderColor = nil;
+    }
+    if (has_custom_radius) {
+      nv::apple::apply_corner_radius(button.layer, style->border_radius, button.bounds.size);
+    } else if (default_outline) {
+      nv::apple::apply_corner_radius(button.layer, metrics.corner_radius_px, button.bounds.size);
+    } else {
+      button.layer.cornerRadius = 0.0;
     }
   }
 
@@ -210,7 +266,7 @@ void apply_mac_button(NvMacButton *button,
   NSFont *font = has_custom_font
                      ? nv::apple::platform_font(
                            typo_flags.font_size ? style->font_size : metrics.font_size_px,
-                           typo_flags.font_weight ? style->font_weight : 500u,
+                           typo_flags.font_weight ? style->font_weight : 600u,
                            typo_flags.font_style ? style->italic : false,
                            typo_flags.font_family ? std::string_view(style->font_family) : std::string_view{})
                      : [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:button.controlSize]];
@@ -255,7 +311,7 @@ UIButtonConfigurationSize ios_button_size(uint8_t size) noexcept {
 
 }  // namespace
 
-void apply_ios_button(UIButton *button,
+void apply_ios_button(NvIosButton *button,
                       const ButtonProps &props,
                       const nv::apple::NodeStyle *style,
                       const TypographyExplicitFlags &typo_flags,
@@ -323,11 +379,13 @@ void apply_ios_button(UIButton *button,
     button.layer.borderColor = nil;
   }
   if (has_custom_radius) {
+    button.nvCustomCornerRadius = static_cast<CGFloat>(style->border_radius);
     cfg.cornerStyle = UIButtonConfigurationCornerStyleFixed;
     const CGFloat max_r = std::min(button.bounds.size.width, button.bounds.size.height) * 0.5;
     cfg.background.cornerRadius = max_r > 0.0 ? std::min<CGFloat>(style->border_radius, max_r) : style->border_radius;
     button.layer.cornerRadius = 0.0;
   } else {
+    button.nvCustomCornerRadius = 0.0;
     cfg.cornerStyle = UIButtonConfigurationCornerStyleDynamic;
   }
 
@@ -359,9 +417,6 @@ void apply_ios_button(UIButton *button,
   button.configuration = cfg;
   button.enabled = !disabled;
   button.userInteractionEnabled = YES;
-  if (style != nullptr) {
-    button.alpha = style->visible ? static_cast<CGFloat>(style->opacity) : 0.0;
-  }
   apply_button_accessibility(button, sem, props.label, disabled, props.loading);
 }
 #endif

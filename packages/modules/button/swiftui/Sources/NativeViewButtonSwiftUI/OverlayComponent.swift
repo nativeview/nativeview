@@ -100,6 +100,8 @@ public struct NvButtonDescriptor: Identifiable, Equatable, Sendable {
     public let opacity: Double
     public let accessibilityLabel: String
     public let accessibilityHint: String?
+    public let accessibilityValue: String?
+    public let accessibilityHidden: Bool
 
     public init(
         id: NodeId,
@@ -110,7 +112,9 @@ public struct NvButtonDescriptor: Identifiable, Equatable, Sendable {
         style: NvButtonStyleOverrides,
         opacity: Double,
         accessibilityLabel: String,
-        accessibilityHint: String?
+        accessibilityHint: String?,
+        accessibilityValue: String? = nil,
+        accessibilityHidden: Bool = false
     ) {
         self.id = id
         self.frame = frame
@@ -121,6 +125,8 @@ public struct NvButtonDescriptor: Identifiable, Equatable, Sendable {
         self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityHint = accessibilityHint
+        self.accessibilityValue = accessibilityValue
+        self.accessibilityHidden = accessibilityHidden
     }
 
     public var isDisabled: Bool { model.isEffectivelyDisabled || coreDisabled }
@@ -141,8 +147,10 @@ private extension View {
             switch descriptor.model.variant {
             case .primary, .destructive:
                 self.buttonStyle(.borderedProminent)
-            case .secondary, .outline:
+            case .secondary:
                 self.buttonStyle(.bordered)
+            case .outline:
+                self.buttonStyle(.plain)
             case .ghost:
                 self.buttonStyle(.borderless)
             }
@@ -170,12 +178,10 @@ private extension View {
         if style.fontSize != nil || style.fontWeight != nil || style.italic || !style.fontFamily.isEmpty {
             let size = style.fontSize ?? CGFloat(metrics.fontSizePx)
             let weight = NvSceneRenderer.swiftUIWeight(style.fontWeight ?? 600)
-            if !style.fontFamily.isEmpty {
-                self.font(.custom(style.fontFamily, size: size).weight(weight))
-            } else {
-                let base = Font.system(size: size, weight: weight)
-                self.font(style.italic ? base.italic() : base)
-            }
+            let base = !style.fontFamily.isEmpty
+                ? Font.custom(style.fontFamily, size: size).weight(weight)
+                : Font.system(size: size, weight: weight)
+            self.font(style.italic ? base.italic() : base)
         } else {
             self
         }
@@ -204,7 +210,7 @@ private extension View {
         if let color, width > 0 {
             self.overlay(
                 RoundedRectangle(cornerRadius: radius)
-                    .stroke(color, lineWidth: width)
+                    .strokeBorder(color, lineWidth: width)
             )
         } else {
             self
@@ -212,15 +218,28 @@ private extension View {
     }
 
     @ViewBuilder
-    func applyButtonRoleShortcut(_ role: NvButtonRole) -> some View {
-        #if os(macOS) || os(iOS) || os(visionOS)
-        if role == .submit {
-            self.keyboardShortcut(.defaultAction)
+    func applyAccessibilityValue(_ value: String?) -> some View {
+        if let value, !value.isEmpty {
+            self.accessibilityValue(Text(value))
         } else {
             self
         }
+    }
+
+    @ViewBuilder
+    func absorbDisabledHits(width: CGFloat, height: CGFloat) -> some View {
+        #if os(tvOS)
+        self
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+            .onTapGesture {}
+            .accessibilityHidden(true)
         #else
         self
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+            .highPriorityGesture(DragGesture(minimumDistance: 0))
+            .accessibilityHidden(true)
         #endif
     }
 
@@ -315,21 +334,29 @@ internal struct NvSwiftUIButtonView: View {
             .applyButtonForeground(resolvedForeground)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(width: frame.width, height: frame.height)
         .applyButtonStyle(for: descriptor, cornerRadius: clampedRadius)
         .applyButtonControlSize(descriptor.model.size)
         .tint(resolvedTint)
         .applyButtonCornerClip(clampedRadius, apply: descriptor.style.borderRadius > 0)
         .applyButtonBorderOverlay(color: border.color, width: border.width, radius: clampedRadius)
         .disabled(descriptor.isDisabled)
-        .applyButtonRoleShortcut(descriptor.model.role)
         .accessibilityLabel(Text(descriptor.accessibilityLabel))
+        .applyAccessibilityValue(descriptor.accessibilityValue)
         .applyAccessibilityHint(descriptor.accessibilityHint)
-        .frame(width: frame.width, height: frame.height)
+        .accessibilityHidden(descriptor.accessibilityHidden)
+
+        let buttonContent = ZStack {
+            nativeButton
+            if descriptor.isDisabled {
+                Color.clear.absorbDisabledHits(width: frame.width, height: frame.height)
+            }
+        }
 
         Color.clear
             .frame(width: outer.width, height: outer.height)
             .overlay(alignment: .topLeading) {
-                nativeButton
+                buttonContent
                     .offset(x: frame.minX - outer.minX, y: frame.minY - outer.minY)
             }
             .clipped()
@@ -348,6 +375,8 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
     public var tableKey: Key64 { NvButtonTables.Button.key }
 
     public var mountsNativeOverlays: Bool { true }
+
+    public var paintsOwnChrome: Bool { true }
 
     public func makeDescriptor(
         tables: NvRuntimeTables,
@@ -373,6 +402,7 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         let a11y = tables.accessibility(nodeIndex)
         let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
         let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
+        let explicitValue = a11y?.value?.isEmpty == false ? a11y?.value : nil
         let payload = NvButtonDescriptor(
             id: nodeId,
             frame: borderBox,
@@ -382,7 +412,9 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             style: NvButtonStyleOverrides.decode(tables: tables, nodeIndex: nodeIndex),
             opacity: opacity,
             accessibilityLabel: a11yLabel ?? model.label,
-            accessibilityHint: hint
+            accessibilityHint: hint,
+            accessibilityValue: explicitValue ?? (model.loading ? "busy" : nil),
+            accessibilityHidden: a11y?.hidden == true
         )
         return NvAnyOverlayDescriptor(
             id: nodeId,
@@ -410,7 +442,8 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         let palette = model.palette
         let metrics = model.metrics
         let disabled = model.isEffectivelyDisabled || paintContext.tables.isDisabled(paintContext.nodeIndex)
-        let effOpacity = disabled ? 0.5 : 1.0
+        let nodeOpacity = paintContext.tables.opacity(paintContext.nodeIndex)
+        let effOpacity = (disabled && nodeOpacity >= 1.0) ? 0.5 : 1.0
 
         var ctx = context
         if effOpacity < 1.0 { ctx.opacity *= effOpacity }
@@ -423,7 +456,7 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
 
         let fillRgba: Rgba = {
             if let explicit = style.background { return Rgba(packed: explicit.packed) }
-            if model.variant == .primary, let tint = model.tint { return tint }
+            if (model.variant == .primary || model.variant == .destructive), let tint = model.tint { return tint }
             return palette.fill
         }()
         if let fill = NvSceneRenderer.color(NvColor(fillRgba)) {
