@@ -68,6 +68,8 @@ data class NvTextRun(
     val decoration: Int,
     val hidden: Boolean,
     val fontFamily: String = "",
+    val fontVariations: FontVariations? = null,
+    val fontVariationsResId: Int = 0,
 )
 
 /** Published ABI v9 top-layer overlay descriptor in viewport dp coordinates. */
@@ -278,27 +280,23 @@ class NvSceneState {
     }
 
     private fun rebindResources(old: NvNode?, next: NvNode?, id: Int) {
-        val o1 = old?.component?.resourceId ?: 0
-        val o2 = old?.component?.secondaryResourceId ?: 0
-        val o3 = old?.box?.clipPathResId ?: 0
-        val o4 = old?.box?.backgroundFillResId ?: 0
-        val o5 = old?.textStyle?.fontVariationsResId ?: 0
-        val n1 = next?.component?.resourceId ?: 0
-        val n2 = next?.component?.secondaryResourceId ?: 0
-        val n3 = next?.box?.clipPathResId ?: 0
-        val n4 = next?.box?.backgroundFillResId ?: 0
-        val n5 = next?.textStyle?.fontVariationsResId ?: 0
-        if (o1 == n1 && o2 == n2 && o3 == n3 && o4 == n4 && o5 == n5) return
-        if (o1 != 0 && o1 != n1 && o1 != n2 && o1 != n3 && o1 != n4 && o1 != n5) dropUser(o1, id)
-        if (o2 != 0 && o2 != n1 && o2 != n2 && o2 != n3 && o2 != n4 && o2 != n5) dropUser(o2, id)
-        if (o3 != 0 && o3 != n1 && o3 != n2 && o3 != n3 && o3 != n4 && o3 != n5) dropUser(o3, id)
-        if (o4 != 0 && o4 != n1 && o4 != n2 && o4 != n3 && o4 != n4 && o4 != n5) dropUser(o4, id)
-        if (o5 != 0 && o5 != n1 && o5 != n2 && o5 != n3 && o5 != n4 && o5 != n5) dropUser(o5, id)
-        if (n1 != 0) users.getOrPut(n1) { HashSet(2) }.add(id)
-        if (n2 != 0) users.getOrPut(n2) { HashSet(2) }.add(id)
-        if (n3 != 0) users.getOrPut(n3) { HashSet(2) }.add(id)
-        if (n4 != 0) users.getOrPut(n4) { HashSet(2) }.add(id)
-        if (n5 != 0) users.getOrPut(n5) { HashSet(2) }.add(id)
+        val prevIds = collectResourceIds(old)
+        val nextIds = collectResourceIds(next)
+        if (prevIds == nextIds) return
+        for (resId in prevIds) if (resId !in nextIds) dropUser(resId, id)
+        for (resId in nextIds) if (resId !in prevIds) users.getOrPut(resId) { HashSet(2) }.add(id)
+    }
+
+    private fun collectResourceIds(n: NvNode?): Set<Int> {
+        if (n == null) return emptySet()
+        val set = HashSet<Int>(6)
+        n.component?.resourceId?.takeIf { it != 0 }?.let { set.add(it) }
+        n.component?.secondaryResourceId?.takeIf { it != 0 }?.let { set.add(it) }
+        if (n.box.clipPathResId != 0) set.add(n.box.clipPathResId)
+        if (n.box.backgroundFillResId != 0) set.add(n.box.backgroundFillResId)
+        if (n.textStyle.fontVariationsResId != 0) set.add(n.textStyle.fontVariationsResId)
+        for (r in n.runs) if (r.fontVariationsResId != 0) set.add(r.fontVariationsResId)
+        return set
     }
 
     private fun dropUser(resId: Int, id: Int) {

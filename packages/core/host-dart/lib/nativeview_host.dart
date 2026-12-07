@@ -15,7 +15,7 @@ export 'src/generated/nv_gesture_policy.generated.dart';
 export 'src/generated/nv_tables.generated.dart';
 export 'src/generated/scene_facts.generated.dart';
 export 'src/hybrid_runtime.dart';
-export 'src/key64.dart' show Key64;
+export 'src/key64.dart' show Key64, read32LE, write32LE;
 export 'src/overlay_focus_restore.dart';
 export 'src/press_focus.dart';
 export 'src/scene_reader.dart';

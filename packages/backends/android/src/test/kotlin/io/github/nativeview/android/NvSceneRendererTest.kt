@@ -767,20 +767,26 @@ class NvSceneRendererTest : RendererTestBase() {
             measurer.takePlainHandoff("مرحبا بالعالم", 16f, 400, false, "", 0f, NvTables.Values.TextAlign.START, 0, 120),
         )
 
-        // 5. Paragraph measure + hit-test shares cached StaticLayout cleanly.
+        // 5. Paragraph measure + hit-test shares cached StaticLayout cleanly and distinguishes fontVariations.
         val paraOut = FloatArray(2)
         measurer.measureParagraph(
             "Hello world", intArrayOf(0), intArrayOf(11), floatArrayOf(16f), intArrayOf(400),
-            intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""), floatArrayOf(0f),
+            intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""), arrayOf("\"wght\" 700"), floatArrayOf(0f),
             floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START, 0, 0, 0, 0, 0, 120f, paraOut,
         )
         assertEquals(1, measurer.paragraphCacheMisses.get())
         measurer.hitTestParagraph(
             "Hello world", intArrayOf(0), intArrayOf(11), intArrayOf(42), intArrayOf(0),
             floatArrayOf(16f), intArrayOf(400), intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""),
-            floatArrayOf(0f), floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START,
+            arrayOf("\"wght\" 700"), floatArrayOf(0f), floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START,
             0, 0, 0, 0, 0, 120f, 4f, 4f,
         )
         assertEquals("hitTestParagraph reuses measured paragraph StaticLayout", 1, measurer.paragraphCacheHits.get())
+        measurer.measureParagraph(
+            "Hello world", intArrayOf(0), intArrayOf(11), floatArrayOf(16f), intArrayOf(400),
+            intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""), arrayOf("\"wght\" 300"), floatArrayOf(0f),
+            floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START, 0, 0, 0, 0, 0, 120f, paraOut,
+        )
+        assertEquals("distinct fontVariations misses paragraph cache", 2, measurer.paragraphCacheMisses.get())
     }
 }

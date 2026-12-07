@@ -14,7 +14,7 @@ public enum NvShaderLanguage: UInt8, Hashable, Sendable, CaseIterable {
 /// Binary layout matching Rust `ShaderSource::write_words` / `ShaderSource::validate`:
 /// `[content_hash_lo, content_hash_hi, mask, len_sksl, len_glsl, len_wgsl, len_msl, utf8_padded...]`.
 public struct NvShaderSourceView {
-    public static let maxSourceBytes = 64 * 1024
+    public static let maxSourceBytes = NvShaderPolicy.maxShaderSourceBytes
 
     public static let bitSksl: UInt32 = 1 << 0
     public static let bitGlslEs300: UInt32 = 1 << 1
@@ -211,13 +211,16 @@ public struct NvShaderSourceView {
         let langMask = Self.loadWord(bytes, 2)
         guard langMask != 0, (langMask & ~Self.allLangMask) == 0 else { return nil }
 
-        let l0 = Int(Self.loadWord(bytes, 3))
-        let l1 = Int(Self.loadWord(bytes, 4))
-        let l2 = Int(Self.loadWord(bytes, 5))
-        let l3 = Int(Self.loadWord(bytes, 6))
-        guard l0 <= Self.maxSourceBytes, l1 <= Self.maxSourceBytes,
-              l2 <= Self.maxSourceBytes, l3 <= Self.maxSourceBytes
-        else { return nil }
+        let maxSourceU32 = UInt32(Self.maxSourceBytes)
+        let w0 = Self.loadWord(bytes, 3)
+        let w1 = Self.loadWord(bytes, 4)
+        let w2 = Self.loadWord(bytes, 5)
+        let w3 = Self.loadWord(bytes, 6)
+        guard w0 <= maxSourceU32, w1 <= maxSourceU32, w2 <= maxSourceU32, w3 <= maxSourceU32 else { return nil }
+        let l0 = Int(w0)
+        let l1 = Int(w1)
+        let l2 = Int(w2)
+        let l3 = Int(w3)
 
         let totalBytes = l0 + l1 + l2 + l3
         let payloadWords = (totalBytes + 3) >> 2

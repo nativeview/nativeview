@@ -6,13 +6,14 @@ import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'nv_shader_policy.generated.dart';
 import 'nv_shader_tables.generated.dart';
 
 /// Maximum number of typed uniform entries permitted in one `nv.res.shader_uniforms` buffer.
-const int nvMaxShaderUniforms = 32;
+const int nvMaxShaderUniforms = NvShaderPolicy.maxShaderUniforms;
 
 /// Maximum UTF-8 byte length of one shader uniform identifier.
-const int nvMaxUniformNameBytes = 64;
+const int nvMaxUniformNameBytes = NvShaderPolicy.maxUniformNameBytes;
 
 /// Discriminant tags stored in `nv.res.shader_uniforms` wire entries.
 abstract final class NvShaderUniformTag {
@@ -82,16 +83,6 @@ bool _isValidUniformNameBytes(Uint8List bytes, int start, int len) {
 
 bool _isAsciiAlpha(int c) => (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A);
 bool _isAsciiDigit(int c) => c >= 0x30 && c <= 0x39;
-
-int _readU32(Uint8List b, int offset) =>
-    b[offset] + (b[offset + 1] << 8) + (b[offset + 2] << 16) + b[offset + 3] * 0x1000000;
-
-void _writeU32(Uint8List b, int offset, int v) {
-  b[offset] = v & 0xFF;
-  b[offset + 1] = (v >>> 8) & 0xFF;
-  b[offset + 2] = (v >>> 16) & 0xFF;
-  b[offset + 3] = (v >>> 24) & 0xFF;
-}
 
 int _u32ToI32(int raw) {
   final u = raw & 0xFFFFFFFF;
@@ -290,7 +281,7 @@ final class NvShaderUniformsView {
       return false;
     }
     final wordCount = byteLen >>> 2;
-    final count = _readU32(bytes, 8);
+    final count = read32LE(bytes, 8);
     if (count > nvMaxShaderUniforms) {
       return false;
     }
@@ -304,8 +295,8 @@ final class NvShaderUniformsView {
         return false;
       }
       final base = pos << 2;
-      final hash = Key64(_readU32(bytes, base), _readU32(bytes, base + 4));
-      final tag = _readU32(bytes, base + 8);
+      final hash = Key64(read32LE(bytes, base), read32LE(bytes, base + 4));
+      final tag = read32LE(bytes, base + 8);
       pos += 3;
 
       final int valWords;
@@ -335,7 +326,7 @@ final class NvShaderUniformsView {
       }
       if (isFloatTag) {
         for (var k = 0; k < valWords; k++) {
-          if (!_isValidWireF32Bits(_readU32(bytes, (pos + k) << 2))) {
+          if (!_isValidWireF32Bits(read32LE(bytes, (pos + k) << 2))) {
             return false;
           }
         }
@@ -346,7 +337,7 @@ final class NvShaderUniformsView {
       if (pos >= wordCount) {
         return false;
       }
-      final nameLen = _readU32(bytes, pos << 2);
+      final nameLen = read32LE(bytes, pos << 2);
       if (nameLen == 0 || nameLen > nvMaxUniformNameBytes) {
         return false;
       }
@@ -388,7 +379,7 @@ final class NvShaderUniformsView {
     if (pos != wordCount) {
       return false;
     }
-    final storedHash = Key64(_readU32(bytes, 0), _readU32(bytes, 4));
+    final storedHash = Key64(read32LE(bytes, 0), read32LE(bytes, 4));
     final expectedHash =
         (Xxh64Hasher(ShaderTable.uniformsResourceKind)..update(bytes, 8, byteLen)).digest();
     return storedHash == expectedHash;
@@ -403,14 +394,14 @@ final class NvShaderUniformsView {
     return aLen - bLen;
   }
 
-  /// Underlying validated flat bytes.
-  Uint8List get bytes => _bytes;
+  /// Unmodifiable view over the underlying validated flat bytes.
+  Uint8List get bytes => _bytes.asUnmodifiableView();
 
   /// Deterministic 64-bit `xxh64` content hash from words 0..1.
-  Key64 get contentHash => Key64(_readU32(_bytes, 0), _readU32(_bytes, 4));
+  Key64 get contentHash => Key64(read32LE(_bytes, 0), read32LE(_bytes, 4));
 
   /// Number of uniform entries (`0..=32`).
-  int get length => _readU32(_bytes, 8);
+  int get length => read32LE(_bytes, 8);
 
   /// `true` when the uniform buffer contains zero entries.
   bool get isEmpty => length == 0;
@@ -424,12 +415,12 @@ final class NvShaderUniformsView {
     var pos = 3;
     for (var i = 0; i < count; i++) {
       final base = pos << 2;
-      final hash = Key64(_readU32(_bytes, base), _readU32(_bytes, base + 4));
-      final tag = _readU32(_bytes, base + 8);
+      final hash = Key64(read32LE(_bytes, base), read32LE(_bytes, base + 4));
+      final tag = read32LE(_bytes, base + 8);
       final valPos = pos + 3;
       final valWords = _valWordCount(tag);
       final nameLenPos = valPos + valWords;
-      final nameLen = _readU32(_bytes, nameLenPos << 2);
+      final nameLen = read32LE(_bytes, nameLenPos << 2);
       final nameOff = (nameLenPos + 1) << 2;
       pos = nameLenPos + 1 + ((nameLen + 3) >>> 2);
 
@@ -449,12 +440,12 @@ final class NvShaderUniformsView {
     var pos = 3;
     for (var i = 0; i < count; i++) {
       final base = pos << 2;
-      final hash = Key64(_readU32(_bytes, base), _readU32(_bytes, base + 4));
-      final tag = _readU32(_bytes, base + 8);
+      final hash = Key64(read32LE(_bytes, base), read32LE(_bytes, base + 4));
+      final tag = read32LE(_bytes, base + 8);
       final valPos = pos + 3;
       final valWords = _valWordCount(tag);
       final nameLenPos = valPos + valWords;
-      final nameLen = _readU32(_bytes, nameLenPos << 2);
+      final nameLen = read32LE(_bytes, nameLenPos << 2);
       pos = nameLenPos + 1 + ((nameLen + 3) >>> 2);
 
       final cmp = hash.compareTo(targetHash);
@@ -492,12 +483,12 @@ final class NvShaderUniformsView {
     var pos = 3;
     for (var i = 0; i < count; i++) {
       final base = pos << 2;
-      final hash = Key64(_readU32(_bytes, base), _readU32(_bytes, base + 4));
-      final tag = _readU32(_bytes, base + 8);
+      final hash = Key64(read32LE(_bytes, base), read32LE(_bytes, base + 4));
+      final tag = read32LE(_bytes, base + 8);
       final valPos = pos + 3;
       final valWords = _valWordCount(tag);
       final nameLenPos = valPos + valWords;
-      final nameLen = _readU32(_bytes, nameLenPos << 2);
+      final nameLen = read32LE(_bytes, nameLenPos << 2);
       final nameOff = (nameLenPos + 1) << 2;
       final name = String.fromCharCodes(_bytes, nameOff, nameOff + nameLen);
       final value = _readValue(tag, valPos << 2);
@@ -522,24 +513,24 @@ final class NvShaderUniformsView {
   }
 
   NvShaderUniformValue _readValue(int tag, int byteOff) => switch (tag) {
-        NvShaderUniformTag.float => NvShaderFloat(f32FromBits(_readU32(_bytes, byteOff))),
+        NvShaderUniformTag.float => NvShaderFloat(f32FromBits(read32LE(_bytes, byteOff))),
         NvShaderUniformTag.vec2 => NvShaderVec2(
-            f32FromBits(_readU32(_bytes, byteOff)),
-            f32FromBits(_readU32(_bytes, byteOff + 4)),
+            f32FromBits(read32LE(_bytes, byteOff)),
+            f32FromBits(read32LE(_bytes, byteOff + 4)),
           ),
         NvShaderUniformTag.vec3 => NvShaderVec3(
-            f32FromBits(_readU32(_bytes, byteOff)),
-            f32FromBits(_readU32(_bytes, byteOff + 4)),
-            f32FromBits(_readU32(_bytes, byteOff + 8)),
+            f32FromBits(read32LE(_bytes, byteOff)),
+            f32FromBits(read32LE(_bytes, byteOff + 4)),
+            f32FromBits(read32LE(_bytes, byteOff + 8)),
           ),
         NvShaderUniformTag.vec4 => NvShaderVec4(
-            f32FromBits(_readU32(_bytes, byteOff)),
-            f32FromBits(_readU32(_bytes, byteOff + 4)),
-            f32FromBits(_readU32(_bytes, byteOff + 8)),
-            f32FromBits(_readU32(_bytes, byteOff + 12)),
+            f32FromBits(read32LE(_bytes, byteOff)),
+            f32FromBits(read32LE(_bytes, byteOff + 4)),
+            f32FromBits(read32LE(_bytes, byteOff + 8)),
+            f32FromBits(read32LE(_bytes, byteOff + 12)),
           ),
-        NvShaderUniformTag.color => NvShaderColor(_readU32(_bytes, byteOff)),
-        NvShaderUniformTag.int32 => NvShaderInt(_u32ToI32(_readU32(_bytes, byteOff))),
+        NvShaderUniformTag.color => NvShaderColor(read32LE(_bytes, byteOff)),
+        NvShaderUniformTag.int32 => NvShaderInt(_u32ToI32(read32LE(_bytes, byteOff))),
         _ => const NvShaderFloat(0.0),
       };
 }
@@ -569,42 +560,42 @@ Uint8List? encodeShaderUniforms(Map<String, NvShaderUniformValue> uniforms) {
     totalWords += 3 + NvShaderUniformsView._valWordCount(e.value.tag) + 1 + ((e.name.length + 3) >>> 2);
   }
   final out = Uint8List(totalWords << 2);
-  _writeU32(out, 8, list.length);
+  write32LE(out, 8, list.length);
   var pos = 3;
   for (final e in list) {
     final base = pos << 2;
-    _writeU32(out, base, e.nameHash.lo);
-    _writeU32(out, base + 4, e.nameHash.hi);
-    _writeU32(out, base + 8, e.value.tag);
+    write32LE(out, base, e.nameHash.lo);
+    write32LE(out, base + 4, e.nameHash.hi);
+    write32LE(out, base + 8, e.value.tag);
     pos += 3;
     switch (e.value) {
       case NvShaderFloat(:final value):
-        _writeU32(out, pos << 2, f32ToBits(sanitizeShaderF32(value)));
+        write32LE(out, pos << 2, f32ToBits(sanitizeShaderF32(value)));
         pos += 1;
       case NvShaderVec2(:final x, :final y):
-        _writeU32(out, pos << 2, f32ToBits(sanitizeShaderF32(x)));
-        _writeU32(out, (pos + 1) << 2, f32ToBits(sanitizeShaderF32(y)));
+        write32LE(out, pos << 2, f32ToBits(sanitizeShaderF32(x)));
+        write32LE(out, (pos + 1) << 2, f32ToBits(sanitizeShaderF32(y)));
         pos += 2;
       case NvShaderVec3(:final x, :final y, :final z):
-        _writeU32(out, pos << 2, f32ToBits(sanitizeShaderF32(x)));
-        _writeU32(out, (pos + 1) << 2, f32ToBits(sanitizeShaderF32(y)));
-        _writeU32(out, (pos + 2) << 2, f32ToBits(sanitizeShaderF32(z)));
+        write32LE(out, pos << 2, f32ToBits(sanitizeShaderF32(x)));
+        write32LE(out, (pos + 1) << 2, f32ToBits(sanitizeShaderF32(y)));
+        write32LE(out, (pos + 2) << 2, f32ToBits(sanitizeShaderF32(z)));
         pos += 3;
       case NvShaderVec4(:final x, :final y, :final z, :final w):
-        _writeU32(out, pos << 2, f32ToBits(sanitizeShaderF32(x)));
-        _writeU32(out, (pos + 1) << 2, f32ToBits(sanitizeShaderF32(y)));
-        _writeU32(out, (pos + 2) << 2, f32ToBits(sanitizeShaderF32(z)));
-        _writeU32(out, (pos + 3) << 2, f32ToBits(sanitizeShaderF32(w)));
+        write32LE(out, pos << 2, f32ToBits(sanitizeShaderF32(x)));
+        write32LE(out, (pos + 1) << 2, f32ToBits(sanitizeShaderF32(y)));
+        write32LE(out, (pos + 2) << 2, f32ToBits(sanitizeShaderF32(z)));
+        write32LE(out, (pos + 3) << 2, f32ToBits(sanitizeShaderF32(w)));
         pos += 4;
       case NvShaderColor(:final rgba):
-        _writeU32(out, pos << 2, rgba & 0xFFFFFFFF);
+        write32LE(out, pos << 2, rgba & 0xFFFFFFFF);
         pos += 1;
       case NvShaderInt(:final value):
-        _writeU32(out, pos << 2, value & 0xFFFFFFFF);
+        write32LE(out, pos << 2, value & 0xFFFFFFFF);
         pos += 1;
     }
     final nameLen = e.name.length;
-    _writeU32(out, pos << 2, nameLen);
+    write32LE(out, pos << 2, nameLen);
     pos += 1;
     final nameOff = pos << 2;
     for (var i = 0; i < nameLen; i++) {
@@ -614,7 +605,7 @@ Uint8List? encodeShaderUniforms(Map<String, NvShaderUniformValue> uniforms) {
   }
 
   final hash = (Xxh64Hasher(ShaderTable.uniformsResourceKind)..update(out, 8, out.length)).digest();
-  _writeU32(out, 0, hash.lo);
-  _writeU32(out, 4, hash.hi);
+  write32LE(out, 0, hash.lo);
+  write32LE(out, 4, hash.hi);
   return out;
 }

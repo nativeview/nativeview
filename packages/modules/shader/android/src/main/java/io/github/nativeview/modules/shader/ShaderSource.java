@@ -3,6 +3,7 @@ package io.github.nativeview.modules.shader;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.Utf8;
 import io.github.nativeview.host.Xxh64;
+import io.github.nativeview.modules.shader.generated.NvShaderPolicy;
 import io.github.nativeview.modules.shader.generated.NvShaderTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -14,7 +15,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class ShaderSource {
     public static final Key64 KIND = NvShaderTables.Shader.SOURCE_RESOURCE_KIND;
-    public static final int MAX_SOURCE_BYTES = 64 * 1024;
+    public static final int MAX_SOURCE_BYTES = NvShaderPolicy.MAX_SHADER_SOURCE_BYTES;
 
     public static final int LANG_SKSL = 1;
     public static final int LANG_GLSL_ES300 = 2;
@@ -44,7 +45,7 @@ public final class ShaderSource {
 
     /** Validates custom shader source text matching Rust {@code validate_shader_text}; returns {@code null} when valid. */
     public static ValidationError validateText(int lang, String src) {
-        if (src == null || src.trim().isEmpty()) {
+        if (src == null || src.isEmpty()) {
             return ValidationError.EMPTY;
         }
         final int byteLen;

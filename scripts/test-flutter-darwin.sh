@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Compiles all Darwin Flutter Swift plugins (`webview`, `video`, and `clipboard` under
-# `flutter/darwin`) with `-warnings-as-errors` against the official macOS and iOS Simulator SDKs
-# + Flutter xcframeworks, and executes the live macOS `WKWebView`, `AVPlayer`, and `NSPasteboard`
-# runtime test binaries.
+# Compiles all Darwin Flutter plugins (`webview`, `video`, `clipboard`, and `notifications` under
+# `flutter/darwin`) with `-warnings-as-errors` / `-Werror` against the official macOS and iOS Simulator SDKs
+# + Flutter xcframeworks, and executes the live macOS `WKWebView`, `AVPlayer`, `NSPasteboard`, and
+# `Notifications` runtime test binaries.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,11 +40,16 @@ VIDEO_CLASSES="$REPO_ROOT/packages/modules/video/flutter/darwin/Classes"
 VIDEO_TESTS="$REPO_ROOT/packages/modules/video/flutter/darwin/Tests"
 CLIPBOARD_CLASSES="$REPO_ROOT/packages/modules/clipboard/flutter/darwin/Classes"
 CLIPBOARD_TESTS="$REPO_ROOT/packages/modules/clipboard/flutter/darwin/Tests"
+NOTIFICATIONS_CLASSES="$REPO_ROOT/packages/modules/notifications/flutter/darwin/Classes"
+NOTIFICATIONS_TESTS="$REPO_ROOT/packages/modules/notifications/flutter/darwin/Tests"
+NOTIFICATIONS_CORE_INC="$REPO_ROOT/packages/modules/notifications/apple/Sources/NativeViewNotificationsAppleCore/include"
+NOTIFICATIONS_POLICY_INC="$REPO_ROOT/packages/modules/notifications/cxx/include"
 
 for generated in \
   "$WEBVIEW_CLASSES/NvWebviewPolicy.generated.swift" \
   "$VIDEO_CLASSES/NvVideoPolicy.generated.swift" \
-  "$CLIPBOARD_CLASSES/NvClipboardPolicy.generated.swift"; do
+  "$CLIPBOARD_CLASSES/NvClipboardPolicy.generated.swift" \
+  "$NOTIFICATIONS_POLICY_INC/nv/notifications/nv_notifications_policy.generated.h"; do
   if [ ! -f "$generated" ]; then
     echo "[flutter-darwin] error: missing generated policy file $generated (run \`cargo xtask codegen abi\`)" >&2
     exit 1
@@ -131,3 +136,27 @@ xcrun swiftc -warnings-as-errors -parse-as-library \
   "$CLIPBOARD_TESTS/Runtime.swift" \
   -o "$WORK_DIR/clipboard_darwin_tests"
 "$WORK_DIR/clipboard_darwin_tests"
+
+echo "[flutter-darwin] compiling notifications plugin (iOS Simulator $IOS_SIM_TARGET)..."
+xcrun clang -c -fobjc-arc -Wall -Wextra -Werror \
+  -isysroot "$IOS_SIM_SDK" -target "$IOS_SIM_TARGET" \
+  -F "$IOS_SIM_FW_DIR" \
+  -I "$NOTIFICATIONS_CLASSES" -I "$NOTIFICATIONS_CORE_INC" -I "$NOTIFICATIONS_POLICY_INC" \
+  "$NOTIFICATIONS_CLASSES/Core.m" -o "$WORK_DIR/notifications_core_ios.o"
+xcrun clang -c -fobjc-arc -Wall -Wextra -Werror \
+  -isysroot "$IOS_SIM_SDK" -target "$IOS_SIM_TARGET" \
+  -F "$IOS_SIM_FW_DIR" \
+  -I "$NOTIFICATIONS_CLASSES" -I "$NOTIFICATIONS_CORE_INC" -I "$NOTIFICATIONS_POLICY_INC" \
+  "$NOTIFICATIONS_CLASSES/Plugin.m" -o "$WORK_DIR/notifications_plugin_ios.o"
+
+echo "[flutter-darwin] building & running live macOS Notifications runtime tests..."
+xcrun clang -fobjc-arc -Wall -Wextra -Werror \
+  -isysroot "$MACOS_SDK" -target "$MACOS_TARGET" \
+  -F "$MACOS_FW_DIR" -Wl,-rpath,"$MACOS_FW_DIR" \
+  -I "$NOTIFICATIONS_CLASSES" -I "$NOTIFICATIONS_CORE_INC" -I "$NOTIFICATIONS_POLICY_INC" \
+  -framework FlutterMacOS -framework AppKit -framework Foundation -framework UserNotifications \
+  "$NOTIFICATIONS_CLASSES/Core.m" \
+  "$NOTIFICATIONS_CLASSES/Plugin.m" \
+  "$NOTIFICATIONS_TESTS/Runtime.m" \
+  -o "$WORK_DIR/notifications_darwin_tests"
+"$WORK_DIR/notifications_darwin_tests"

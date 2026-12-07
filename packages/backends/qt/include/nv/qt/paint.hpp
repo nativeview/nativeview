@@ -24,8 +24,11 @@ namespace nv::qt {
 
 /// Packed RGBA8888 (`r` in the low byte) as a `QColor`.
 [[nodiscard]] QColor qcolor(uint32_t rgba) noexcept;
-/// Converts a decoded `WideColor` into a `QColor` via `QColorSpace` / OKLab gamut mapping.
+/// Converts a decoded `WideColor` into an OKLab gamut-mapped sRGB `QColor`.
 [[nodiscard]] QColor qcolor_from_wide(const host::WideColor& c) noexcept;
+/// Decodes solid / wide-solid `nv.res.background_fill` bytes into an override `QColor`, or `nullopt`
+/// for non-solid fills (gradients) / malformed payloads so callers keep live `Visual::background`.
+[[nodiscard]] std::optional<QColor> resolve_background_fill_color(std::span<const uint8_t> fill_bytes) noexcept;
 /// Resolves a node's effective background `QColor` from optional `nv.res.background_fill` bytes.
 [[nodiscard]] QColor resolve_background_color(uint32_t fallback_rgba,
                                               std::span<const uint8_t> fill_bytes) noexcept;

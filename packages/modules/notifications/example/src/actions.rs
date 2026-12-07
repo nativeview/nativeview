@@ -176,6 +176,7 @@ pub fn trigger_poll_events(
             for ev in &events {
                 cur.active_ids.retain(|id| id != &ev.id);
             }
+            cur.last_delivered_id = cur.active_ids.last().cloned();
             cur.polled_events = events;
             cur.last_op = "Polled Events".to_owned();
             cur.last_error = None;

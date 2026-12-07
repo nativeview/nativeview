@@ -307,6 +307,10 @@ public final class ParagraphSlabs {
         return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS)) & 0xFF;
     }
 
+    public int runFontVariations(int runIndex) {
+        return runs.getInt(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VARIATIONS));
+    }
+
     private int spanAt(int slot, int offset) {
         if (slot < 0 || slot >= spanCount) throw new IndexOutOfBoundsException("paragraph " + slot + " of " + spanCount);
         return spansBase + slot * SPAN_SIZE + offset;

@@ -613,8 +613,8 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
         return;
       }
       _controller.withTree((tree) => useLayers
-          ? _painter.paintWithContext(ctx, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes)
-          : _painter.paint(ctx.canvas, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes));
+          ? _painter.paintWithContext(ctx, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes, devicePixelRatio: _dpr)
+          : _painter.paint(ctx.canvas, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes, devicePixelRatio: _dpr));
     });
   }
 

@@ -1,4 +1,4 @@
-//! Thin desktop shell capability bridge ([`SkiaHostServices`]) wiring the 9 native OS modules,
+//! Thin desktop shell capability bridge ([`SkiaHostServices`]) wiring the 10 native OS modules,
 //! 7 Skia component table systems, `SkiaInspector`, `AccessKit`, and optional `Yoga` into
 //! [`nativeview_backend_skia_desktop::DesktopHostBridge`].
 
@@ -29,6 +29,7 @@ use nativeview_filesystem::{
     register_standard_path_assets, FilesystemService, NativeFilesystem,
 };
 use nativeview_haptics::{HapticsService, NativeHaptics};
+use nativeview_notifications::{NativeNotifications, NotificationsService};
 use nativeview_image_skia::{Image, ImageDragContributor, ImageMeasureHook, ImageSkiaSystem};
 use nativeview_host_services::ServiceSlots;
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
@@ -65,12 +66,14 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
         .register_table_system(nativeview_gauge_skia::GaugeSkiaSystem).register_table_system(SvgSkiaSystem)
         .register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new()).register_table_system(nativeview_button_skia::ButtonSkiaSystem)
         .register_table_system(nativeview_checkbox_skia::CheckboxSkiaSystem).register_table_system(nativeview_slider_skia::SliderSkiaSystem)
-        .register_table_system(nativeview_toggle_skia::ToggleSkiaSystem);
+        .register_table_system(nativeview_select_skia::SelectSkiaSystem).register_table_system(nativeview_date_picker_skia::DatePickerSkiaSystem).register_table_system(nativeview_toggle_skia::ToggleSkiaSystem);
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(SvgTable::slot(), Arc::new(SvgMeasureHook));
     backend.register_measure_hook(nativeview_button::Button::slot(), Arc::new(nativeview_button::ButtonMeasureHook));
     backend.register_measure_hook(nativeview_checkbox::Checkbox::slot(), Arc::new(nativeview_checkbox::CheckboxMeasureHook));
     backend.register_measure_hook(nativeview_slider::Slider::slot(), Arc::new(nativeview_slider::SliderMeasureHook));
+    backend.register_measure_hook(nativeview_select::Select::slot(), Arc::new(nativeview_select::SelectMeasureHook));
+    backend.register_measure_hook(nativeview_date_picker::DatePicker::slot(), Arc::new(nativeview_date_picker::DatePickerMeasureHook));
     backend.register_measure_hook(nativeview_toggle::Toggle::slot(), Arc::new(nativeview_toggle::ToggleMeasureHook));
     backend.register_measure_hook(nativeview_progress::Progress::slot(), Arc::new(nativeview_progress::ProgressMeasureHook));
     backend.register_hit_test_hook(SvgTable::slot(), Arc::new(SvgHitTestHook));
@@ -124,13 +127,14 @@ fn register_guard<T: Send + Sync + 'static>(ops: OwnedHostOps<T>) -> Box<dyn Any
 }
 
 fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera>) -> Vec<Box<dyn Any + Send + Sync>> {
-    let mut guards = Vec::with_capacity(9);
+    let mut guards = Vec::with_capacity(10);
     if let Some(s) = slots.get::<ClipboardService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<FilesystemService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<SecureStoreService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<LinkingService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<SystemEnvService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<HapticsService>() { guards.push(register_guard(s.host_ops())); }
+    if let Some(s) = slots.get::<NotificationsService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<DesktopMenuService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(cam) = native_camera {
         register_camera_wire_bridge();
@@ -140,7 +144,7 @@ fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera
     guards
 }
 
-/// Composite host-capability bridge wiring all 9 native OS modules and 7 Skia component systems.
+/// Composite host-capability bridge wiring all 10 native OS modules and 7 Skia component systems.
 pub struct SkiaHostServices {
     pub(crate) core: Arc<CoreHostServices>,
     #[cfg(test)]
@@ -151,6 +155,7 @@ pub struct SkiaHostServices {
     native_clipboard: Option<Arc<NativeClipboard>>,
     native_linking: Option<Arc<NativeLinking>>,
     linking_channel: Mutex<Option<String>>,
+    native_notifications: Option<Arc<NativeNotifications>>,
     native_camera: Option<NativeCamera>,
     camera_frame_hub: Arc<CameraFrameHub>,
     pending_external_frame_wake: Arc<AtomicBool>,
@@ -158,6 +163,7 @@ pub struct SkiaHostServices {
 
 impl Drop for SkiaHostServices {
     fn drop(&mut self) {
+        if let Some(notif) = &self.native_notifications { notif.set_event_sink(None); }
         if let Some(cam) = &self.native_camera {
             cam.set_frame_handler(None);
             cam.set_session_closed_handler(None);
@@ -223,6 +229,7 @@ impl SkiaHostServices {
             eprintln!("nv-path:// disabled: app directory '{app_dir}': {err}");
         }
         let _ = nativeview_assets::register_bundle_assets();
+        let native_notifications = Arc::new(NativeNotifications::with_event_sink(sink));
         let slots = ServiceSlots::builder()
             .set_value(ClipboardService::new(Arc::clone(&native_clipboard)))
             .set::<FilesystemService>(Arc::new(FilesystemService::new(native_fs)))
@@ -230,13 +237,14 @@ impl SkiaHostServices {
             .set_value(LinkingService::new(Arc::clone(&native_linking)))
             .set_value(SystemEnvService::new(Arc::clone(&cached_env)))
             .set::<HapticsService>(Arc::new(HapticsService::new(Arc::new(NativeHaptics::new()))))
+            .set::<NotificationsService>(Arc::new(NotificationsService::new(Arc::clone(&native_notifications))))
             .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(Arc::clone(&native_menu))))
             .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .build();
         let svc = Self::assemble(
             CoreHostServices::new(), slots, app_scene, cached_env,
-            Some(native_clipboard), Some(native_linking), Some(native_camera),
-            camera_frame_hub, true,
+            Some(native_clipboard), Some(native_linking), Some(native_notifications),
+            Some(native_camera), camera_frame_hub, true,
         );
         if let Some(ch) = linking_channel { *svc.linking_channel.lock().unwrap_or_else(|e| e.into_inner()) = Some(ch); }
         svc
@@ -246,7 +254,8 @@ impl SkiaHostServices {
     pub(crate) fn assemble(
         core: Arc<CoreHostServices>, slots: ServiceSlots, app_scene: Arc<HostAppScene>,
         cached_env: Arc<SkiaSystemEnvBackend>, native_clipboard: Option<Arc<NativeClipboard>>,
-        native_linking: Option<Arc<NativeLinking>>, native_camera: Option<NativeCamera>,
+        native_linking: Option<Arc<NativeLinking>>,
+        native_notifications: Option<Arc<NativeNotifications>>, native_camera: Option<NativeCamera>,
         camera_frame_hub: Arc<CameraFrameHub>, register_ops: bool,
     ) -> Arc<Self> {
         let initial_theme = *cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
@@ -261,8 +270,9 @@ impl SkiaHostServices {
         } else { Vec::new() };
         Arc::new(Self {
             core, #[cfg(test)] slots, _direct_ops: direct_ops, app_scene, cached_env,
-            native_clipboard, native_linking, linking_channel: Mutex::new(None), native_camera,
-            camera_frame_hub, pending_external_frame_wake: Arc::new(AtomicBool::new(false)),
+            native_clipboard, native_linking, linking_channel: Mutex::new(None),
+            native_notifications, native_camera, camera_frame_hub,
+            pending_external_frame_wake: Arc::new(AtomicBool::new(false)),
         })
     }
 

@@ -55,6 +55,8 @@ typedef struct NvAppleTextRun {
   uint32_t font_family_off, font_family_len;
   uint16_t font_weight;
   uint8_t line_height_unit, font_style, text_decoration, vertical_align, run_flags, _reserved;
+  uint32_t font_variations;
+  uint16_t font_var_off, font_var_len;
 } NvAppleTextRun;
 
 typedef struct NvAppleTextParagraph {
@@ -63,6 +65,9 @@ typedef struct NvAppleTextParagraph {
   uint16_t _reserved;
   NvAppleStrSlice text, font_families_slab;
   const NvAppleTextRun * _Nullable runs;
+  const NvAppleFontVariationAxis * _Nullable variations;
+  uint32_t variation_count;
+  uint32_t _var_pad;
 } NvAppleTextParagraph;
 
 typedef struct NvAppleRunUtf16Range {

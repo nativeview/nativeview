@@ -33,7 +33,8 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
                                                  bool for_paint,
                                                  std::span<const host::FontVariationAxis> variations) const {
   const PangoFontDescription* base = ctx != nullptr ? pango_context_get_font_description(ctx) : nullptr;
-  const std::string pango_vars = host::format_font_variations_pango(variations);
+  const std::string fallback_pango_vars =
+      para.variations == nullptr ? host::format_font_variations_pango(variations) : std::string{};
   const auto make_desc = [&](const NvTextRun& run) {
     PangoFontDescription* d =
         base != nullptr ? pango_font_description_copy(base) : pango_font_description_from_string("Sans");
@@ -47,6 +48,9 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
     if (const std::string family = gtk_internal::font_family_list(fam_sv); !family.empty()) {
       pango_font_description_set_family(d, family.c_str());
     }
+    const std::string pango_vars = para.variations != nullptr
+                                       ? host::format_font_variations_pango(host::run_variations(para, run))
+                                       : fallback_pango_vars;
     if (!pango_vars.empty()) {
       pango_font_description_set_variations(d, pango_vars.c_str());
     }
@@ -150,6 +154,10 @@ bool NvGtkHost::configure_measure_layout(const NvTextParagraphView& para, float 
                                                                                            : PANGO_STYLE_NORMAL);
   if (const std::string family = gtk_internal::font_family_list(host::run_font_family_view(para, first)); !family.empty()) {
     pango_font_description_set_family(root_desc, family.c_str());
+  }
+  if (const std::string first_vars = host::format_font_variations_pango(host::run_variations(para, first));
+      !first_vars.empty()) {
+    pango_font_description_set_variations(root_desc, first_vars.c_str());
   }
   pango_layout_set_font_description(layout, root_desc);
   pango_font_description_free(root_desc);

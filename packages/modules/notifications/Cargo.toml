@@ -41,4 +41,41 @@ workspace = true
 # `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nativeview]
 swift_target = "NativeViewNotificationsApple"
+host_module = "notifications"
 java_package = "io.github.nativeview.notifications"
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "notifications"
+guard_target = "nv_notifications_cxx"
+target = "nv::notifications_apple"
+raw_targets = ["nv_notifications_apple"]
+include = "<nv/notifications/apple/host.h>"
+members = "  nv::notifications::apple::AppleNotificationsHost notifications_;\n  nv::hybrid::NotificationsHostRegistration notifications_reg_{notifications_};\n"
+set_sink = "    notifications_.set_event_sink(sink);\n"
+register = "    rc = notifications_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    notifications_.set_event_sink(NvDirectEventSink{nullptr, nullptr});\n    notifications_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "notifications"
+guard_target = "nv_notifications_cxx"
+target = "nv::notifications_linux"
+raw_targets = ["nv_notifications_linux"]
+include = "<nv/notifications/linux/host.h>"
+members = "  nv::notifications::linux_host::LinuxNotificationsHost notifications_;\n  nv::hybrid::NotificationsHostRegistration notifications_reg_{notifications_};\n"
+set_sink = "    notifications_.set_event_sink(sink);\n"
+register = "    rc = notifications_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    notifications_.set_event_sink(NvDirectEventSink{nullptr, nullptr});\n    notifications_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "notifications"
+guard_target = "nv_notifications_cxx"
+target = "nv::notifications_win"
+raw_targets = ["nv_notifications_win"]
+include = "<nv/notifications/windows/host.h>"
+members = "  nv::notifications::windows::WindowsNotificationsHost notifications_;\n  nv::hybrid::NotificationsHostRegistration notifications_reg_{notifications_};\n"
+set_sink = "    notifications_.set_event_sink(sink);\n"
+register = "    rc = notifications_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    notifications_.set_event_sink(NvDirectEventSink{nullptr, nullptr});\n    notifications_reg_.unregister();\n"

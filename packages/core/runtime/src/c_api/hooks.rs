@@ -63,6 +63,9 @@ impl TextMeasurer for HostParagraphMeasurer {
                 TextRunFlags::NOWRAP
             },
             _reserved: 0,
+            font_variations: style.font_variations.raw(),
+            font_var_off: 0,
+            font_var_len: 0,
         };
         let view = NvTextParagraphView {
             max_lines: style.max_lines,
@@ -77,6 +80,9 @@ impl TextMeasurer for HostParagraphMeasurer {
             text: NvStrSlice::from_str(text),
             font_families_slab: NvStrSlice::from_str(style.font_family),
             runs: &raw const run,
+            variations: core::ptr::null(),
+            variation_count: 0,
+            _var_pad: 0,
         };
         self.measure_paragraph(&view, max_width)
     }

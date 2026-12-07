@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slider" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;notifications" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;notifications;camera;blur;video;webview)")
 
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
@@ -143,7 +143,7 @@ target_compile_definitions(nv_macos_os_modules_test PRIVATE
   NV_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nv_test_dylib_direct_ffi>"
 )
 target_link_libraries(nv_macos_os_modules_test PRIVATE nv_test_macos_shell ${NV_APPLE_OS_MODULE_TARGETS})
-nv_configure_host_modules(TARGET nv_macos_os_modules_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "camera")
+nv_configure_host_modules(TARGET nv_macos_os_modules_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "camera;notifications")
 add_dependencies(nv_macos_os_modules_test nv_test_dylib_direct_ffi)
 add_test(NAME macos_os_modules_test COMMAND nv_macos_os_modules_test)
 

@@ -82,7 +82,7 @@ public func nvCountPixels(
 /// Renders `store` via `NvSceneRenderer.draw` into a `CGImage` at `scale` (default `1`).
 @MainActor
 public func nvRenderScene(_ store: NvSceneStore, width: CGFloat, height: CGFloat, scale: CGFloat = 1) -> CGImage? {
-    let view = Canvas { ctx, _ in NvSceneRenderer.draw(store: store, into: &ctx) }
+    let view = Canvas { ctx, _ in NvSceneRenderer.draw(store: store, into: &ctx, displayScale: scale) }
         .frame(width: width, height: height)
     let renderer = ImageRenderer(content: view)
     renderer.scale = scale

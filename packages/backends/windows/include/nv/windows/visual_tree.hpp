@@ -96,6 +96,7 @@ struct WinTextRun {
   uint8_t text_decoration = 0u;
   uint8_t flags = 0u;
   std::string font_family;
+  std::vector<host::FontVariationAxis> font_variations;
 
   friend bool operator==(const WinTextRun&, const WinTextRun&) = default;
 };

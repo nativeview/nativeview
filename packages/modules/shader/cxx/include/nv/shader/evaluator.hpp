@@ -18,17 +18,18 @@
 #include <nv/host/bound_table.hpp>
 #include <nv/host/scene_reader.hpp>
 
+#include "nv_shader_policy.generated.h"
 #include "nv_shader_tables.generated.h"
 #include "uniforms.hpp"
 
 namespace nv::shader_cxx {
 
 /// Flag bit requesting continuous animation (`iTime` advances each frame when not paused).
-inline constexpr uint32_t kShaderFlagAnimate = 1u << 0u;
+inline constexpr uint32_t kShaderFlagAnimate = NV_SHADER_FLAG_ANIMATE;
 /// Flag bit clipping shader output to the node's bounds and `Visual::border_radius`.
-inline constexpr uint32_t kShaderFlagClipToBounds = 1u << 1u;
+inline constexpr uint32_t kShaderFlagClipToBounds = NV_SHADER_FLAG_CLIP_TO_BOUNDS;
 /// Flag bit freezing `iTime` animation while preserving the last rendered timestamp.
-inline constexpr uint32_t kShaderFlagPaused = 1u << 2u;
+inline constexpr uint32_t kShaderFlagPaused = NV_SHADER_FLAG_PAUSED;
 /// Default `Shader::shader_flags` value: clipped to node bounds, static (`animate = false`).
 inline constexpr uint32_t kShaderDefaultFlags = kShaderFlagClipToBounds;
 

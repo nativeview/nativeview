@@ -22,6 +22,8 @@ class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHos
   WindowsNotificationsHost(const WindowsNotificationsHost&) = delete;
   WindowsNotificationsHost& operator=(const WindowsNotificationsHost&) = delete;
 
+  void set_event_sink(NvDirectEventSink sink) noexcept { events_.set_event_sink(sink); }
+
   nv::hybrid::NotificationPermission checkPermission(NvSurfaceToken surface) override;
   void requestPermission(
       NvSurfaceToken surface,

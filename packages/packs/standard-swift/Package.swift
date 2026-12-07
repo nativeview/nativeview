@@ -3,7 +3,7 @@ import PackageDescription
 
 let osModules = [
     "clipboard", "filesystem", "secure-store", "linking", "system-env",
-    "haptics", "desktop-menu", "camera", "app-scene",
+    "haptics", "notifications", "desktop-menu", "camera", "app-scene",
 ]
 let visualModules = [
     "media-fit", "svg", "image", "toggle", "gauge", "progress", "checkbox", "slider",
@@ -27,6 +27,7 @@ let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewLinkingApple", package: "linking"),
     .product(name: "NativeViewSystemEnvApple", package: "system-env"),
     .product(name: "NativeViewHapticsApple", package: "haptics"),
+    .product(name: "NativeViewNotificationsApple", package: "notifications"),
     .product(name: "DesktopMenuHybridAbi", package: "desktop-menu"),
     .product(name: "NativeViewDesktopMenuApple", package: "desktop-menu"),
     .product(name: "CameraHybridAbi", package: "camera"),

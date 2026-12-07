@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.52 Slice 1 — Zero-Allocation `TextInputSpans` (`nv.res.text_input_spans`), Skia/Web Rich Spans & Live `<MarkdownInput>` Highlighting (`packages/modules/text-input`, `nativeview-ui`, `nativeview-docs`)
+
+- **Core FlatResource & C++20 Decoder (`packages/modules/text-input`, `packages/tools/xtask`)**:
+  - Added canonical sorted non-overlapping `TextInputSpans` (`nv.res.text_input_spans`, `[count, hash_lo, hash_hi]` + 5-word fixed-stride entries `[start_byte, end_byte, color_rgba, background_rgba, font_weight | (flags << 16)]`), `TEXT_INPUT_SPANS_POLICY` (`MAX_TEXT_INPUT_SPANS = 2_048`, `ITALIC`, `UNDERLINE`, `STRIKETHROUGH`, `MONOSPACE`), zero-allocation `TextInputSpansView` + `clamp_span_to_text` (`CountingAlloc == 0`), `TextInput::spans: Res<TextInputSpans>` field, and shared header-only C++20 `nv/text_input/spans.hpp` decoder.
+- **Skia & Web Leaves (`packages/modules/text-input/{skia,web}`)**:
+  - **Skia**: Multi-span `cosmic_text` rich shaping (`spans_paint.rs`) painting rounded background highlights, colored/weighted/italic/monospace glyph runs, and underline/strikethrough decorations across single-line and multiline inputs while preserving caret/selection geometry, picture-cache invalidation (`spans_hash`), and strict password-input suppression.
+  - **Web**: Synchronized `aria-hidden="true"` backdrop `<div>` aligned 1:1 behind transparent-text `<input>`/`<textarea>` with visible inherited `caret-color`, scroll mirroring, HTML-escaped span markup (zero XSS), zero overhead when spans are absent, and strict password-input suppression.
+- **`nativeview-ui` & `<MarkdownInput>` (`packages/framework/ui`, `packages/framework/docs`)**:
+  - Exposed optional `spans: OptProp<TextInputSpans>` on `nativeview-ui::{TextInput, Input}`, added single-pass O(N) `highlight_markdown_spans(text, theme)` covering ATX headings, fenced code blocks, inline code, bold, italic, strikethrough, links/images, `@mentions`, blockquotes, and list/task markers, and wired it reactively into `MarkdownInput` `Write` and `Split` modes.
+
+---
+
 ## Native `checkbox` (`nv.checkbox`) & `slider` (`nv.slider`) Modules Across All Platforms + `NativeCheckbox`/`NativeSlider` (`packages/modules/checkbox`, `packages/modules/slider`, `nativeview-ui`)
 
 - **Core Specs, Policies & Measure Hooks (`nativeview-checkbox`, `nativeview-slider`, `nativeview-ui`)**:

@@ -185,24 +185,66 @@ public final class BackgroundFill {
         }
     }
 
-    /** Converts to 8-bit sRGB {@code ARGB8888} (fallback for API &lt; 26 and non-wide drawables). */
+    /**
+     * Converts to 8-bit sRGB {@code ARGB8888} via CSS Color 4 §13.2 OKLab chroma bisection
+     * (matching {@code nativeview_tables::wide_color::WideColor::to_srgb_gamut_mapped}).
+     */
     public int toSrgbArgb() {
         if (tag == TAG_SOLID) return Rgba.toArgb(solidRgba);
-        final double sr, sg, sb;
-        if (colorSpace == ColorSpace.SRGB) {
-            sr = r; sg = g; sb = b;
-        } else {
-            final float[] lin = new float[3];
-            toLinearSrgb(lin);
-            sr = linearToSrgb(clamp01(lin[0]));
-            sg = linearToSrgb(clamp01(lin[1]));
-            sb = linearToSrgb(clamp01(lin[2]));
+        final float[] linF = new float[3];
+        toLinearSrgb(linF);
+        final double r0 = linF[0], g0 = linF[1], b0 = linF[2];
+        double mr = r0, mg = g0, mb = b0;
+        if (!inUnitGamut(r0, g0, b0)) {
+            final double lC = Math.cbrt(0.4122214708 * r0 + 0.5363325363 * g0 + 0.0514459929 * b0);
+            final double mC = Math.cbrt(0.2119034982 * r0 + 0.6806995451 * g0 + 0.1073969566 * b0);
+            final double sC = Math.cbrt(0.0883024619 * r0 + 0.2817188376 * g0 + 0.6299787005 * b0);
+            final double okL = 0.2104542553 * lC + 0.7936177850 * mC - 0.0040720468 * sC;
+            final double okA = 1.9779984951 * lC - 2.4285922050 * mC + 0.4505937099 * sC;
+            final double okB = 0.0259040371 * lC + 0.7827717662 * mC - 0.8086757660 * sC;
+            if (okL <= 0.0) {
+                mr = 0.0; mg = 0.0; mb = 0.0;
+            } else if (okL >= 1.0) {
+                mr = 1.0; mg = 1.0; mb = 1.0;
+            } else {
+                final double[] cand = new double[3];
+                oklabToLinSrgb(okL, 0.0, 0.0, cand);
+                mr = cand[0]; mg = cand[1]; mb = cand[2];
+                double lo = 0.0, hi = 1.0;
+                for (int step = 0; step < 18; step++) {
+                    final double mid = 0.5 * (lo + hi);
+                    oklabToLinSrgb(okL, okA * mid, okB * mid, cand);
+                    if (inUnitGamut(cand[0], cand[1], cand[2])) {
+                        lo = mid;
+                        mr = cand[0]; mg = cand[1]; mb = cand[2];
+                    } else {
+                        hi = mid;
+                    }
+                }
+            }
         }
         final int a8 = toU8(a);
-        final int r8 = toU8(sr);
-        final int g8 = toU8(sg);
-        final int b8 = toU8(sb);
+        final int r8 = toU8(linearToSrgb(clamp01(mr)));
+        final int g8 = toU8(linearToSrgb(clamp01(mg)));
+        final int b8 = toU8(linearToSrgb(clamp01(mb)));
         return (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+    }
+
+    private static boolean inUnitGamut(double r, double g, double b) {
+        final double eps = 1e-6;
+        return r >= -eps && r <= 1.0 + eps && g >= -eps && g <= 1.0 + eps && b >= -eps && b <= 1.0 + eps;
+    }
+
+    private static void oklabToLinSrgb(double okL, double okA, double okB, double[] out) {
+        final double l = okL + 0.3963377774 * okA + 0.2158037573 * okB;
+        final double m = okL - 0.1055613458 * okA - 0.0638541728 * okB;
+        final double s = okL - 0.0894841775 * okA - 1.2914855480 * okB;
+        final double l3 = l * l * l;
+        final double m3 = m * m * m;
+        final double s3 = s * s * s;
+        out[0] = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
+        out[1] = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
+        out[2] = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
     }
 
     private static void mulXyzToLinSrgb(double[][] toXyz, double lr, double lg, double lb, float[] out) {

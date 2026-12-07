@@ -4,10 +4,11 @@ use nativeview_abi::{
     ArenaOffset, ByteLen, ColorRgba, NodeId, NvParagraphSpan, NvStrSlice, NvTextParagraphView,
     NvTextRun, Xxh64Hasher,
 };
-use nativeview_layout::{paragraph_runs, paragraph_text_str, run_font_family};
-use nativeview_store::NodeStore;
-use nativeview_tables::font_variation::{FontVariationAxis, FontVariations};
-use nativeview_tables::tables::resolve_inherited_font_variations;
+use nativeview_layout::{
+    paragraph_run_variations, paragraph_runs, paragraph_text_str, run_font_family,
+};
+use nativeview_store::{NodeStore, ResourceId};
+use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
 
 use super::compute_focused_runs;
 
@@ -33,7 +34,7 @@ pub struct SceneParagraph {
     /// zero-capacity when no run sets `Typography::font_variations`).
     pub variations: Vec<FontVariationAxis>,
     /// Per-run `(start, len)` slices into `variations` (empty when no run has variations).
-    pub run_variations: Vec<(u16, u16)>,
+    pub run_variations: Vec<(u32, u16)>,
     /// Content + styling + focus hash used as a fast Skia `TextBlob` / software-paint cache key.
     pub paint_hash: u64,
 }
@@ -82,20 +83,38 @@ impl SceneParagraph {
                 run.font_family_off = ArenaOffset::ZERO;
                 run.font_family_len = ByteLen::ZERO;
             }
-            let fv_id = resolve_inherited_font_variations(store, run.node_id);
-            if !fv_id.is_none()
-                && let Some(fv) = store.resource::<FontVariations>(fv_id)
-                && !fv.is_empty()
-            {
+            let view_axes = paragraph_run_variations(view, &src_run);
+            if !view_axes.is_empty() {
                 if self.run_variations.is_empty() {
                     self.run_variations.resize(self.runs.len(), (0, 0));
                 }
-                let start = self.variations.len() as u16;
-                let len = fv.len().min(u16::MAX as usize) as u16;
-                self.variations.extend(fv.iter().take(len as usize));
+                let start = u32::try_from(self.variations.len()).unwrap_or(u32::MAX);
+                let mut len = 0u16;
+                for ax in view_axes.iter().take(usize::from(u16::MAX)) {
+                    if let Some(tag) = FontAxisTag::from_be_u32(ax.tag)
+                        && let Some(axis) = FontVariationAxis::new(tag, ax.value)
+                    {
+                        self.variations.push(axis);
+                        len = len.saturating_add(1);
+                    }
+                }
                 self.run_variations.push((start, len));
-            } else if !self.run_variations.is_empty() {
-                self.run_variations.push((0, 0));
+            } else {
+                let fv_id = ResourceId(run.font_variations);
+                if !fv_id.is_none()
+                    && let Some(fv) = store.resource::<FontVariations>(fv_id)
+                    && !fv.is_empty()
+                {
+                    if self.run_variations.is_empty() {
+                        self.run_variations.resize(self.runs.len(), (0, 0));
+                    }
+                    let start = u32::try_from(self.variations.len()).unwrap_or(u32::MAX);
+                    let len = fv.len().min(usize::from(u16::MAX)) as u16;
+                    self.variations.extend(fv.iter().take(usize::from(len)));
+                    self.run_variations.push((start, len));
+                } else if !self.run_variations.is_empty() {
+                    self.run_variations.push((0, 0));
+                }
             }
             self.runs.push(run);
         }
@@ -136,6 +155,9 @@ impl SceneParagraph {
                 len: self.families.len(),
             },
             runs: nativeview_abi::slab_ptr(&self.runs),
+            variations: core::ptr::null(),
+            variation_count: 0,
+            _var_pad: 0,
         }
     }
 
@@ -170,7 +192,7 @@ pub(crate) fn compute_scene_paragraph_hash(
     focused_run_bits: u128,
     focused_run_extra: &[u32],
     variations: &[FontVariationAxis],
-    run_variations: &[(u16, u16)],
+    run_variations: &[(u32, u16)],
 ) -> u64 {
     let mut h = Xxh64Hasher::new(0x5041_5241);
     h.update(text.as_bytes());
@@ -213,7 +235,8 @@ pub(crate) fn compute_scene_paragraph_hash(
     if !variations.is_empty() {
         h.update_u32(run_variations.len() as u32);
         for &(s, l) in run_variations {
-            h.update_u32((u32::from(s) << 16) | u32::from(l));
+            h.update_u32(s);
+            h.update(&l.to_le_bytes());
         }
         for ax in variations {
             h.update_u32(ax.tag.to_be_u32());

@@ -82,9 +82,11 @@ dev = [
     "dep:nativeview-canvas",
     "dep:nativeview-canvas-web",
     "dep:nativeview-checkbox-web",
+    "dep:nativeview-date-picker-web",
     "dep:nativeview-date-text-web",
     "dep:nativeview-image-web",
     "dep:nativeview-progress-web",
+    "dep:nativeview-select-web",
     "dep:nativeview-slider-web",
     "dep:nativeview-svg-web",
     "dep:nativeview-text-input-web",
@@ -109,9 +111,11 @@ nativeview-canvas-web = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }
 nativeview-charts-web = { workspace = true, optional = true }
 nativeview-checkbox-web = { workspace = true, optional = true }
+nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-date-text-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
+nativeview-select-web = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
 nativeview-svg-web = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }

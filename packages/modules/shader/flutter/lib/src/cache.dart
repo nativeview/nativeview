@@ -1,6 +1,6 @@
 /// Bounded LRU cache of rasterized `ui.Image` shader preset frames keyed by
-/// `(preset, uniformVersion, quantizedTime, width, height)` with clean `ui.Image.dispose()` on
-/// eviction, retirement, memory pressure, and disposal.
+/// `(preset, uniformVersion, quantizedTime, width, height)` with deferred post-frame
+/// `ui.Image.dispose()` so in-frame recorded `Picture`s never observe a disposed image.
 library;
 
 import 'dart:async';
@@ -8,6 +8,7 @@ import 'dart:collection';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show VoidCallback;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_shader_dart/nativeview_shader_dart.dart';
 
@@ -18,12 +19,12 @@ typedef NvShaderImageKey = (int preset, int uniformVersion, int quantizedTime, i
 final class NvShaderImageCache {
   NvShaderImageCache({
     this.maxEntries = 64,
-    this.maxPendingJobs = 16,
+    this.maxInFlightRenders = 16,
   })  : assert(maxEntries > 0, 'maxEntries must be positive'),
-        assert(maxPendingJobs > 0, 'maxPendingJobs must be positive');
+        assert(maxInFlightRenders > 0, 'maxInFlightRenders must be positive');
 
   final int maxEntries;
-  final int maxPendingJobs;
+  final int maxInFlightRenders;
 
   final LinkedHashMap<NvShaderImageKey, ui.Image> _entries =
       LinkedHashMap<NvShaderImageKey, ui.Image>();
@@ -39,6 +40,18 @@ final class NvShaderImageCache {
   int get renderCount => _renderCount;
   bool get isDisposed => _disposed;
 
+  /// Defers `img.dispose()` until after the current Flutter frame finishes rasterizing (falling
+  /// back to `scheduleMicrotask` in headless `dart:ui` unit tests with no initialized binding).
+  static void deferDisposeImage(ui.Image img) {
+    try {
+      SchedulerBinding.instance.addPostFrameCallback((_) => img.dispose());
+      return;
+    } catch (_) {
+      // Headless `dart:ui` tests run without `SchedulerBinding`.
+    }
+    scheduleMicrotask(img.dispose);
+  }
+
   /// Returns a cached [ui.Image] synchronously and promotes it to MRU, or `null` on miss.
   ui.Image? getCached(NvShaderImageKey key) {
     final existing = _entries.remove(key);
@@ -48,9 +61,9 @@ final class NvShaderImageCache {
     return existing;
   }
 
-  /// Synchronously fetches the cached [ui.Image] for [key] or starts one deduplicated async
-  /// pixel render + `ui.decodeImageFromPixels` decode. Invokes [onReady] once when the image
-  /// lands in cache.
+  /// Synchronously fetches the cached [ui.Image] for [key] or starts (or joins) a deduplicated
+  /// async pixel render + `ui.decodeImageFromPixels` decode. Invokes [onReady] once when the image
+  /// lands in cache — even when attaching to an already in-flight decode.
   ui.Image? resolveOrRequest(
     NvShaderImageKey key, {
     required double timeS,
@@ -60,7 +73,19 @@ final class NvShaderImageCache {
     if (_disposed) return null;
     final cached = getCached(key);
     if (cached != null) return cached;
-    if (_inFlight.containsKey(key) || _inFlight.length >= maxPendingJobs) {
+
+    final pending = _inFlight[key];
+    if (pending != null) {
+      if (onReady != null) {
+        pending.future.then((ui.Image? img) {
+          if (img != null && !_disposed && identical(_entries[key], img)) {
+            onReady();
+          }
+        });
+      }
+      return null;
+    }
+    if (_inFlight.length >= maxInFlightRenders) {
       return null;
     }
     final future = renderAndCache(key, timeS: timeS, uniforms: uniforms);
@@ -145,16 +170,19 @@ final class NvShaderImageCache {
   void _insert(NvShaderImageKey key, ui.Image image) {
     final prev = _entries.remove(key);
     if (prev != null && !identical(prev, image)) {
-      prev.dispose();
+      deferDisposeImage(prev);
     }
     while (_entries.length >= maxEntries) {
       final oldest = _entries.keys.first;
-      _entries.remove(oldest)?.dispose();
+      final evicted = _entries.remove(oldest);
+      if (evicted != null) {
+        deferDisposeImage(evicted);
+      }
     }
     _entries[key] = image;
   }
 
-  /// Evicts all cached images associated with a retired [uniformVersion].
+  /// Evicts all cached images associated with a retired [uniformVersion] (deferred post-frame disposal).
   void evictUniformVersion(int uniformVersion) {
     if (uniformVersion == 0) return;
     _generation++;
@@ -165,7 +193,10 @@ final class NvShaderImageCache {
       }
     }
     for (final k in toRemove) {
-      _entries.remove(k)?.dispose();
+      final evicted = _entries.remove(k);
+      if (evicted != null) {
+        deferDisposeImage(evicted);
+      }
     }
     _inFlight.removeWhere((k, _) => k.$2 == uniformVersion);
   }
@@ -186,21 +217,25 @@ final class NvShaderImageCache {
   void _evictDownTo(int target) {
     while (_entries.length > target) {
       final oldest = _entries.keys.first;
-      _entries.remove(oldest)?.dispose();
+      final evicted = _entries.remove(oldest);
+      if (evicted != null) {
+        deferDisposeImage(evicted);
+      }
     }
   }
 
-  /// Clears every cached [ui.Image], disposes its handle, and fences in-flight decodes.
+  /// Clears every cached [ui.Image] (deferring handle disposal past the active frame) and fences
+  /// in-flight decodes.
   void clear() {
     _generation++;
     for (final img in _entries.values) {
-      img.dispose();
+      deferDisposeImage(img);
     }
     _entries.clear();
     _inFlight.clear();
   }
 
-  /// Permanently disposes this cache and every retained [ui.Image].
+  /// Permanently disposes this cache and schedules disposal of every retained [ui.Image].
   void dispose() {
     if (_disposed) return;
     _disposed = true;

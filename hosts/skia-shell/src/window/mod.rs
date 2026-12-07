@@ -234,7 +234,7 @@ impl SkiaHostServices {
         }
         Self::assemble(
             CoreHostServices::with_provider(inner),
-            slots, app_scene, cached_env, None, None, None, Arc::new(CameraFrameHub::new()), true,
+            slots, app_scene, cached_env, None, None, None, None, Arc::new(CameraFrameHub::new()), true,
         )
     }
 
@@ -252,7 +252,7 @@ impl SkiaHostServices {
             .build();
         Self::assemble(
             CoreHostServices::with_provider(inner),
-            slots, app_scene, cached_env, None, None, None, Arc::new(CameraFrameHub::new()), false,
+            slots, app_scene, cached_env, None, None, None, None, Arc::new(CameraFrameHub::new()), false,
         )
     }
 

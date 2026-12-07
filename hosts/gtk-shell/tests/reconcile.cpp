@@ -46,8 +46,8 @@ void test_moves_skip_update_and_refresh_scroll_extents() {
   NvGtkHost host(GtkHostConfig{.width = 320.0f, .height = 400.0f});
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* scroll = host.widget_for_node_id(kScroll);
-  GtkWidget* content = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scroll));
-  if (GTK_IS_VIEWPORT(content)) content = gtk_viewport_get_child(GTK_VIEWPORT(content));
+  GtkWidget* content = scroll_content(scroll);
+  NV_CHECK(content != nullptr && GTK_IS_FIXED(content));
   GtkWidget* b = host.widget_for_node_id(kB);
   NV_CHECK(request_height(content) == 120);
   NV_CHECK(approx(child_position(content, b).second, 30.0, 0.1));

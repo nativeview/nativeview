@@ -219,21 +219,22 @@ class NvSurfaceInstrumentedTest {
         val rWeights = intArrayOf(400, 700)
         val rStyles = intArrayOf(0, 0)
         val rFamilies = arrayOf("", "sans-serif")
+        val rVariations = arrayOf("", "")
         val rLs = floatArrayOf(0f, 0f)
         val rLh = floatArrayOf(0f, 0f)
         val rLhU = intArrayOf(0, 0)
         measurer.measureParagraph(
-            textRuns, rStarts, rEnds, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU,
+            textRuns, rStarts, rEnds, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU,
             NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 320f, paraOut,
         )
         assertTrue("paragraph metrics ${paraOut.toList()}", paraOut[0] > 40f && paraOut[1] > 14f)
         val hitFirst = measurer.hitTestParagraph(
-            textRuns, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU,
+            textRuns, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU,
             NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 320f, 4f, paraOut[1] * 0.5f,
         )
         assertEquals(101, hitFirst)
         val hitSecond = measurer.hitTestParagraph(
-            textRuns, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU,
+            textRuns, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU,
             NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 320f, paraOut[0] - 4f, paraOut[1] * 0.5f,
         )
         assertEquals(102, hitSecond)

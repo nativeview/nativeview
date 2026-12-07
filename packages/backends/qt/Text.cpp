@@ -122,8 +122,9 @@ QtTextStyle text_style(const host::TextStyle& s, std::span<const host::FontVaria
 QtTextStyle text_style(const NvTextParagraphView& para, const NvTextRun& run) {
   QtTextStyle out = paragraph(run.font_size, host::text_wrap(para.white_space, para.word_break, para.overflow_wrap),
                               para.max_lines, run.line_height_unit, run.line_height);
+  const auto run_vars = host::run_variations(para, run);
   out.font = make_font(run.font_size, run.font_weight, run.font_style, host::run_font_family_view(para, run),
-                       run.letter_spacing, run.text_decoration);
+                       run.letter_spacing, run.text_decoration, run_vars);
   out.align = alignment(para.text_align);
   out.justify = para.text_align == NV_TEXT_ALIGN_JUSTIFY;
   return out;
@@ -268,9 +269,12 @@ void build_paragraph_formats(const NvTextParagraphView& para, bool for_paint, QS
     QTextLayout::FormatRange fr;
     fr.start = static_cast<int>(out_text.size());
     fr.length = static_cast<int>(piece.size());
+    const auto run_vars = host::run_variations(para, run);
+    const std::span<const host::FontVariationAxis> eff_vars =
+        para.variations != nullptr ? std::span<const host::FontVariationAxis>(run_vars) : variations;
     fr.format.setFont(make_font(run.font_size, run.font_weight, run.font_style,
                                 host::run_font_family_view(para, run), run.letter_spacing, run.text_decoration,
-                                variations));
+                                eff_vars));
     if (for_paint) {
       const bool hidden = (run.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
       fr.format.setForeground(QBrush(hidden ? QColor(Qt::transparent) : qcolor(run.color)));
@@ -351,8 +355,10 @@ uint32_t hit_test_paragraph(const NvTextParagraphView& para, float box_width, fl
     QTextLayout::FormatRange fr;
     fr.start = start;
     fr.length = len;
+    const auto run_vars = host::run_variations(para, run);
     fr.format.setFont(make_font(run.font_size, run.font_weight, run.font_style,
-                                host::run_font_family_view(para, run), run.letter_spacing, run.text_decoration));
+                                host::run_font_family_view(para, run), run.letter_spacing, run.text_decoration,
+                                run_vars));
     formats.push_back(std::move(fr));
     ranges.push_back(RunRange{start, start + len, run.node_id, (run.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u});
     full.append(piece);

@@ -21,10 +21,10 @@ static_assert(NV_NOTIFICATIONS_APPLE_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
 
 namespace {
 
-using nv::notifications_detail::ActionSlicePack;
 using nv::notifications_detail::bytes_or_null;
 using nv::notifications_detail::PendingEventRing;
 using nv::notifications_detail::PermCancelTracker;
+using nv::notifications_detail::sanitize_show_request;
 using nv::notifications_detail::throw_if_status_error;
 using nv::notifications_detail::validate_id;
 
@@ -67,6 +67,7 @@ AppleNotificationsHost::AppleNotificationsHost()
 }
 
 AppleNotificationsHost::~AppleNotificationsHost() {
+  events_.set_event_sink(NvDirectEventSink{nullptr, nullptr});
   cancel_tracker_->mark_destroyed();
   if (raw_ != nullptr) {
     // Blocks until all in-flight delegate callbacks return before `events_` is destroyed.
@@ -103,30 +104,28 @@ void AppleNotificationsHost::requestPermission(
 
 void AppleNotificationsHost::scheduleOrShow(NvSurfaceToken /*surface*/,
                                             const nv::hybrid::NotificationRequest& request) {
-  validate_id(request.id);
-  const auto actions = ActionSlicePack::pack(request.actionLabels);
-
+  const auto clean = sanitize_show_request(request);
   const std::string_view subtitle_sv =
-      request.subtitle.has_value() ? std::string_view(*request.subtitle) : std::string_view{};
+      clean.subtitle.has_value() ? std::string_view(*clean.subtitle) : std::string_view{};
   const std::string_view tag_sv =
-      request.tag.has_value() ? std::string_view(*request.tag) : std::string_view{};
+      clean.tag.has_value() ? std::string_view(*clean.tag) : std::string_view{};
 
   NvNotificationsAppleShowRequest c_req{};
-  c_req.id = bytes_or_null(request.id);
-  c_req.id_len = request.id.size();
-  c_req.title = bytes_or_null(request.title);
-  c_req.title_len = request.title.size();
-  c_req.body = bytes_or_null(request.body);
-  c_req.body_len = request.body.size();
+  c_req.id = bytes_or_null(clean.id);
+  c_req.id_len = clean.id.size();
+  c_req.title = bytes_or_null(clean.title);
+  c_req.title_len = clean.title.size();
+  c_req.body = bytes_or_null(clean.body);
+  c_req.body_len = clean.body.size();
   c_req.subtitle = bytes_or_null(subtitle_sv);
   c_req.subtitle_len = subtitle_sv.size();
   c_req.tag = bytes_or_null(tag_sv);
   c_req.tag_len = tag_sv.size();
   c_req.urgency = static_cast<uint8_t>(request.urgency);
   c_req.silent = request.silent ? 1u : 0u;
-  c_req.action_ptrs = actions.count > 0u ? actions.ptrs.data() : nullptr;
-  c_req.action_lens = actions.count > 0u ? actions.lens.data() : nullptr;
-  c_req.action_count = actions.count;
+  c_req.action_ptrs = clean.actions.count > 0u ? clean.actions.ptrs.data() : nullptr;
+  c_req.action_lens = clean.actions.count > 0u ? clean.actions.lens.data() : nullptr;
+  c_req.action_count = clean.actions.count;
 
   const int32_t rc = nv_notifications_apple_show(raw_, &c_req);
   throw_if_status_error(rc, "Apple notifications schedule_or_show failed");

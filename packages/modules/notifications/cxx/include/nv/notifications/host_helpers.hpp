@@ -2,14 +2,18 @@
 
 #include <nv/notifications/NotificationsHybridSpec.generated.hpp>
 #include <nv/notifications/nv_notifications_policy.generated.h>
+#include <nv/notifications/validation.h>
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -25,14 +29,48 @@ inline void throw_if_status_error(int32_t rc, const char* context) {
   }
 }
 
+[[nodiscard]] inline const uint8_t* bytes_or_null(std::string_view s) noexcept {
+  return s.empty() ? nullptr : reinterpret_cast<const uint8_t*>(s.data());
+}
+
 inline void validate_id(std::string_view id) {
-  if (id.empty() || id.size() > NV_MAX_NOTIFICATION_ID_BYTES) {
-    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "notification id must be 1..=128 UTF-8 bytes");
+  if (!nv_notif_validate_id(bytes_or_null(id), id.size())) {
+    throw nv::host::DirectError(
+        NV_MOD_INVALID_ARG,
+        "notification id must be 1..=128 valid UTF-8 bytes without whitespace/control/bidi");
   }
 }
 
-[[nodiscard]] inline const uint8_t* bytes_or_null(std::string_view s) noexcept {
-  return s.empty() ? nullptr : reinterpret_cast<const uint8_t*>(s.data());
+inline void validate_tag(std::string_view tag) {
+  if (!nv_notif_validate_tag(bytes_or_null(tag), tag.size())) {
+    throw nv::host::DirectError(
+        NV_MOD_INVALID_ARG,
+        "notification tag must be 1..=128 valid UTF-8 bytes without whitespace/control/bidi");
+  }
+}
+
+[[nodiscard]] inline std::string sanitize_single_line_str(std::string_view input) {
+  std::string out(input.size(), '\0');
+  size_t out_len = 0u;
+  if (!nv_notif_sanitize_single_line(
+          bytes_or_null(input), input.size(), reinterpret_cast<uint8_t*>(out.data()), out.size(),
+          &out_len)) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid UTF-8 notification text");
+  }
+  out.resize(out_len);
+  return out;
+}
+
+[[nodiscard]] inline std::string sanitize_body_str(std::string_view input) {
+  std::string out(input.size(), '\0');
+  size_t out_len = 0u;
+  if (!nv_notif_sanitize_body(
+          bytes_or_null(input), input.size(), reinterpret_cast<uint8_t*>(out.data()), out.size(),
+          &out_len)) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid UTF-8 notification body");
+  }
+  out.resize(out_len);
+  return out;
 }
 
 /// Zero-allocation stack-backed view of `NotificationRequest::actionLabels`.
@@ -48,6 +86,11 @@ struct ActionSlicePack {
     ActionSlicePack out{};
     out.count = labels.size();
     for (size_t i = 0u; i < out.count; ++i) {
+      if (!nv_notif_validate_text(
+              bytes_or_null(labels[i]), labels[i].size(),
+              NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, 1)) {
+        throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification action label");
+      }
       out.ptrs[i] = bytes_or_null(labels[i]);
       out.lens[i] = labels[i].size();
     }
@@ -55,25 +98,122 @@ struct ActionSlicePack {
   }
 };
 
-/// Thread-safe bounded FIFO event ring shared by Apple, Linux, and Windows C++ notification hosts.
+/// Validated & sanitized notification request owned by C++ host wrappers before calling C cores.
+struct SanitizedShowRequest {
+  std::string id;
+  std::string title;
+  std::string body;
+  std::optional<std::string> subtitle;
+  std::optional<std::string> tag;
+  std::vector<std::string> action_labels;
+  ActionSlicePack actions{};
+};
+
+[[nodiscard]] inline SanitizedShowRequest sanitize_show_request(
+    const nv::hybrid::NotificationRequest& request) {
+  validate_id(request.id);
+  if (!nv_notif_validate_text(
+          bytes_or_null(request.title), request.title.size(), NV_MAX_NOTIFICATION_TITLE_BYTES, 1)) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification title");
+  }
+  if (!nv_notif_validate_text(
+          bytes_or_null(request.body), request.body.size(), NV_MAX_NOTIFICATION_BODY_BYTES, 0)) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification body");
+  }
+  if (request.subtitle.has_value() &&
+      !nv_notif_validate_text(
+          bytes_or_null(*request.subtitle), request.subtitle->size(),
+          NV_MAX_NOTIFICATION_SUBTITLE_BYTES, 0)) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification subtitle");
+  }
+  if (request.tag.has_value()) {
+    validate_tag(*request.tag);
+  }
+  if (request.actionLabels.size() > NV_MAX_NOTIFICATION_ACTION_LABELS) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "too many notification action labels");
+  }
+
+  SanitizedShowRequest out{};
+  out.id = request.id;
+  out.title = sanitize_single_line_str(request.title);
+  out.body = sanitize_body_str(request.body);
+  if (request.subtitle.has_value()) {
+    std::string clean_sub = sanitize_single_line_str(*request.subtitle);
+    if (nv_notif_has_visible_content(bytes_or_null(clean_sub), clean_sub.size())) {
+      out.subtitle = std::move(clean_sub);
+    }
+  }
+  if (request.tag.has_value()) {
+    out.tag = *request.tag;
+  }
+  out.action_labels.reserve(request.actionLabels.size());
+  for (const auto& label : request.actionLabels) {
+    if (!nv_notif_validate_text(
+            bytes_or_null(label), label.size(), NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, 1)) {
+      throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification action label");
+    }
+    out.action_labels.push_back(sanitize_single_line_str(label));
+  }
+  out.actions = ActionSlicePack::pack(out.action_labels);
+  return out;
+}
+
+/// Thread-safe bounded FIFO event ring + optional Direct-FFI push event sink shared by Apple,
+/// Linux, and Windows C++ notification hosts.
+///
+/// `set_event_sink` blocks until all in-flight emits on other threads return (while allowing
+/// re-entrant clears from inside `emit_fn` without self-deadlock).
 class PendingEventRing final {
  public:
+  void set_event_sink(NvDirectEventSink sink) noexcept {
+    const size_t self_depth = (tls_owner() == this) ? tls_depth() : 0u;
+    std::unique_lock<std::mutex> lock(mu_);
+    const bool had_prev = (sink_.emit_fn != nullptr);
+    sink_ = sink;
+    if (had_prev) {
+      cv_.wait(lock, [this, self_depth]() noexcept { return in_flight_emits_ <= self_depth; });
+    }
+  }
+
   void push(uint8_t kind_raw, const uint8_t* id_ptr, size_t id_len, uint32_t action_index_raw,
             uint32_t no_action_sentinel) noexcept {
-    if (id_ptr == nullptr || id_len == 0u) return;
+    if (!nv_notif_validate_id(id_ptr, id_len)) return;
     if (!nv::hybrid::is_valid_NotificationEventKind(kind_raw)) return;
     try {
-      nv::hybrid::NotificationEventRecord rec{};
-      rec.kind = static_cast<nv::hybrid::NotificationEventKind>(kind_raw);
-      rec.id.assign(reinterpret_cast<const char*>(id_ptr), id_len);
-      if (action_index_raw != no_action_sentinel) {
-        rec.actionIndex = action_index_raw;
+      const auto kind = static_cast<nv::hybrid::NotificationEventKind>(kind_raw);
+      std::string id_str(reinterpret_cast<const char*>(id_ptr), id_len);
+      std::optional<uint32_t> action_idx;
+      if (kind == nv::hybrid::NotificationEventKind::Clicked &&
+          action_index_raw != no_action_sentinel &&
+          action_index_raw < static_cast<uint32_t>(NV_MAX_NOTIFICATION_ACTION_LABELS)) {
+        action_idx = action_index_raw;
       }
-      std::lock_guard<std::mutex> lock(mu_);
-      while (queue_.size() >= NV_MAX_NOTIFICATION_PENDING_EVENTS) {
-        queue_.pop_front();
+      NvDirectEventSink sink{nullptr, nullptr};
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        nv::hybrid::NotificationEventRecord rec{};
+        rec.kind = kind;
+        rec.id = id_str;
+        rec.actionIndex = action_idx;
+        while (queue_.size() >= NV_MAX_NOTIFICATION_PENDING_EVENTS) {
+          queue_.pop_front();
+        }
+        queue_.push_back(std::move(rec));
+        sink = sink_;
+        if (sink.emit_fn != nullptr) {
+          in_flight_emits_ += 1u;
+        }
       }
-      queue_.push_back(std::move(rec));
+      if (sink.emit_fn != nullptr) {
+        EmitGuard guard(*this);
+        constexpr NvSurfaceToken kBroadcast{0u, 0u};
+        if (kind == nv::hybrid::NotificationEventKind::Clicked) {
+          (void)nv::hybrid::NotificationsHostRegistration::pushClicked(
+              sink, kBroadcast, id_str, action_idx);
+        } else if (kind == nv::hybrid::NotificationEventKind::Dismissed) {
+          (void)nv::hybrid::NotificationsHostRegistration::pushDismissed(sink, kBroadcast, id_str);
+        }
+      }
     } catch (...) {
       // Never propagate C++ exceptions across C callback boundaries.
     }
@@ -95,7 +235,40 @@ class PendingEventRing final {
   }
 
  private:
+  static const PendingEventRing*& tls_owner() noexcept {
+    static thread_local const PendingEventRing* owner = nullptr;
+    return owner;
+  }
+
+  static size_t& tls_depth() noexcept {
+    static thread_local size_t depth = 0u;
+    return depth;
+  }
+
+  struct EmitGuard final {
+    PendingEventRing& ring;
+    const PendingEventRing* prev_owner;
+    size_t prev_depth;
+
+    explicit EmitGuard(PendingEventRing& r) noexcept
+        : ring(r), prev_owner(tls_owner()), prev_depth(tls_depth()) {
+      tls_owner() = &ring;
+      tls_depth() = (prev_owner == &ring) ? (prev_depth + 1u) : 1u;
+    }
+
+    ~EmitGuard() noexcept {
+      tls_owner() = prev_owner;
+      tls_depth() = prev_depth;
+      std::lock_guard<std::mutex> lock(ring.mu_);
+      ring.in_flight_emits_ -= 1u;
+      ring.cv_.notify_all();
+    }
+  };
+
   std::mutex mu_;
+  std::condition_variable cv_;
+  NvDirectEventSink sink_{nullptr, nullptr};
+  size_t in_flight_emits_ = 0u;
   std::deque<nv::hybrid::NotificationEventRecord> queue_;
 };
 
@@ -105,21 +278,17 @@ class PermCancelTracker final {
   static constexpr size_t kMaxTombstones = 256u;
 
   /// Registers `request_id` and returns a cancellation token, or `nullptr` if already cancelled or
-  /// the host is being destroyed.
+  /// the host is being destroyed. Superseding a duplicate active `request_id` cancels the prior token.
   [[nodiscard]] std::shared_ptr<std::atomic<bool>> register_or_suppress(uint64_t request_id) {
     std::lock_guard<std::mutex> lock(mu_);
     if (destroyed_) return nullptr;
     if (tombstones_.erase(request_id) > 0u) return nullptr;
+    if (auto existing = active_.find(request_id); existing != active_.end()) {
+      existing->second->store(true, std::memory_order_release);
+    }
     auto flag = std::make_shared<std::atomic<bool>>(false);
     active_[request_id] = flag;
     return flag;
-  }
-
-  /// Consumes a pre-cancellation tombstone for synchronous permission backends.
-  [[nodiscard]] bool consume_if_cancelled_or_destroyed(uint64_t request_id) {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (destroyed_) return true;
-    return tombstones_.erase(request_id) > 0u;
   }
 
   /// Removes an active request token on completion and returns `true` if suppressed.
@@ -170,6 +339,8 @@ class PermCancelTracker final {
 };
 
 /// Shared synchronous permission-request helper for OS backends whose permission check is sync.
+/// Registers `request_id` before invoking `checkPermission` so an in-flight `cancel()` suppresses
+/// `on_done`.
 template <typename Host>
 inline void run_sync_request_permission(
     Host& host,
@@ -177,16 +348,19 @@ inline void run_sync_request_permission(
     NvSurfaceToken surface,
     uint64_t request_id,
     std::function<void(int32_t, nv::hybrid::NotificationPermission)> on_done) {
-  if (tracker.consume_if_cancelled_or_destroyed(request_id)) return;
-  if (!on_done) return;
+  auto flag = tracker.register_or_suppress(request_id);
+  if (!flag || !on_done) return;
+  int32_t status = NV_MOD_OK;
+  auto perm = nv::hybrid::NotificationPermission::NotDetermined;
   try {
-    const auto perm = host.checkPermission(surface);
-    on_done(NV_MOD_OK, perm);
+    perm = host.checkPermission(surface);
   } catch (const nv::host::DirectError& err) {
-    on_done(err.code(), nv::hybrid::NotificationPermission::NotDetermined);
+    status = err.code();
   } catch (...) {
-    on_done(NV_MOD_INTERNAL_ERROR, nv::hybrid::NotificationPermission::NotDetermined);
+    status = NV_MOD_INTERNAL_ERROR;
   }
+  if (tracker.finish_and_check_suppressed(request_id, flag)) return;
+  on_done(status, perm);
 }
 
 }  // namespace nv::notifications_detail

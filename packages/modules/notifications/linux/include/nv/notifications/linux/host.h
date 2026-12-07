@@ -22,6 +22,8 @@ class LinuxNotificationsHost final : public nv::hybrid::HybridNotificationsHost 
   LinuxNotificationsHost(const LinuxNotificationsHost&) = delete;
   LinuxNotificationsHost& operator=(const LinuxNotificationsHost&) = delete;
 
+  void set_event_sink(NvDirectEventSink sink) noexcept { events_.set_event_sink(sink); }
+
   nv::hybrid::NotificationPermission checkPermission(NvSurfaceToken surface) override;
   void requestPermission(
       NvSurfaceToken surface,

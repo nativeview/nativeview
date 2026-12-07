@@ -1,15 +1,17 @@
 package io.github.nativeview.modules.shader;
 
+import io.github.nativeview.modules.shader.generated.NvShaderPolicy;
+
 /** Bitflags carried by {@code nv.shader.shader_flags} (matching {@code packages/modules/shader/src/lib.rs}). */
 public final class ShaderFlags {
     private ShaderFlags() {}
 
     /** Requests continuous {@code iTime} animation when not paused. */
-    public static final int ANIMATE = 1 << 0;
+    public static final int ANIMATE = NvShaderPolicy.SHADER_FLAG_ANIMATE;
     /** Clips shader output to the node's bounds and {@code Visual.border_radius}. */
-    public static final int CLIP_TO_BOUNDS = 1 << 1;
+    public static final int CLIP_TO_BOUNDS = NvShaderPolicy.SHADER_FLAG_CLIP_TO_BOUNDS;
     /** Freezes {@code iTime} animation while preserving the last rendered timestamp. */
-    public static final int PAUSED = 1 << 2;
+    public static final int PAUSED = NvShaderPolicy.SHADER_FLAG_PAUSED;
     /** Default {@code Shader.shader_flags}: clipped to bounds, static. */
     public static final int DEFAULT = CLIP_TO_BOUNDS;
 

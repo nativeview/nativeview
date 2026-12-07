@@ -30,7 +30,7 @@ public protocol ScrollOffsetABI {
     var y: Float { get }
 }
 
-/// Shape of the generated C `NvTextRun` (48 bytes): one styled UTF-8 run inside a compiled paragraph.
+/// Shape of the generated C `NvTextRun` (56 bytes): one styled UTF-8 run inside a compiled paragraph.
 public protocol TextRunABI {
     var text_off: UInt32 { get }
     var text_len: UInt32 { get }
@@ -48,6 +48,9 @@ public protocol TextRunABI {
     var text_decoration: UInt8 { get }
     var vertical_align: UInt8 { get }
     var run_flags: UInt8 { get }
+    var font_variations: UInt32 { get }
+    var font_var_off: UInt16 { get }
+    var font_var_len: UInt16 { get }
 }
 
 /// Shape of the generated C `NvOverlayItem` (32 bytes): one open top-layer overlay in viewport coordinates.

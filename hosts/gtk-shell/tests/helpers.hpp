@@ -96,4 +96,18 @@ inline void text_node(host::Nv02Writer& w, uint32_t id, std::string_view text) {
   (void)w.set_str(id, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, text);
 }
 
+/// Unwraps a `GtkScrolledWindow` (through its implicit `GtkViewport` and fading-edge bin) to its
+/// inner `GtkFixed` content container.
+inline GtkWidget* scroll_content(GtkWidget* scroll) noexcept {
+  if (scroll == nullptr || !GTK_IS_SCROLLED_WINDOW(scroll)) return nullptr;
+  GtkWidget* content = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scroll));
+  if (content != nullptr && GTK_IS_VIEWPORT(content)) {
+    content = gtk_viewport_get_child(GTK_VIEWPORT(content));
+  }
+  if (content != nullptr && !GTK_IS_FIXED(content)) {
+    content = gtk_widget_get_first_child(content);
+  }
+  return content;
+}
+
 }  // namespace nv::gtk::test

@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-hash = { workspace = true }
 nativeview-store = { workspace = true }
 
 [dev-dependencies]

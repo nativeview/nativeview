@@ -14,4 +14,18 @@ if(NOT TARGET nv_shader_qt)
     TARGET nv_shader_qt ALIAS nv::shader_qt TOOLKIT QT
     SOURCES PaintComponent.cpp LIBS nv::shader_cxx
   )
+
+  option(NV_SHADER_QT_BUILD_TESTS "Build nv_shader_qt unit tests" ${PROJECT_IS_TOP_LEVEL})
+  if(NV_SHADER_QT_BUILD_TESTS)
+    enable_testing()
+    add_executable(nv_shader_qt_test tests/paint_component.cpp)
+    set_target_properties(nv_shader_qt_test PROPERTIES
+      CXX_STANDARD 20
+      CXX_STANDARD_REQUIRED ON
+      CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(nv_shader_qt_test PRIVATE nv::shader_qt)
+    nv_set_desktop_warnings(nv_shader_qt_test QT_MSVC)
+    add_test(NAME nv_shader_qt COMMAND nv_shader_qt_test)
+  endif()
 endif()

@@ -11,8 +11,8 @@ use nativeview_backend_skia::{
 };
 use nativeview_engine::editing::{clamp_grapheme_boundary, grapheme_count, TextFocusState};
 use nativeview_engine::LayoutRect;
-use nativeview_store::{NodeId, NodeStore, Rgba};
-use nativeview_text_input::{InputKind, TextInput};
+use nativeview_store::{NodeId, NodeStore, ResourceId, Rgba};
+use nativeview_text_input::{InputKind, TextInput, TextInputSpans, TextInputSpansView};
 use skia_safe::{ClipOp, Paint, PaintStyle, Picture, RRect, Rect};
 
 use crate::geometry::{
@@ -20,6 +20,23 @@ use crate::geometry::{
     is_multiline_node, is_secure_node, measure_caret_advance, raw_text_input_value,
     resolved_font_family, sanitize_scale, selection_rects_for_range, snap_caret_rect,
 };
+use crate::spans_paint::draw_spanned_text;
+
+#[inline]
+fn resolve_active_spans<'a>(
+    store: &'a NodeStore,
+    ti: nativeview_text_input::TextInputRef<'a>,
+    is_secure: bool,
+) -> Option<TextInputSpansView<'a>> {
+    if is_secure {
+        return None;
+    }
+    let handle = ti.spans();
+    if handle == ResourceId::NONE {
+        return None;
+    }
+    store.resource::<TextInputSpans>(handle).filter(|v| !v.is_empty())
+}
 
 const PLACEHOLDER_FALLBACK_COLOR: Rgba = Rgba::new(148, 163, 184, 180);
 
@@ -109,6 +126,7 @@ struct InputPicKey {
     font_size_bits: u32,
     font_weight: u16,
     font_family_hash: u64,
+    spans_hash: u64,
     plugin_epoch: u64,
     focus_key: u64,
 }
@@ -169,6 +187,7 @@ pub(crate) fn draw_text_input_cached(
     }
     let rect = ctx.rect();
     let font_family = resolved_font_family(store, id);
+    let spans_hash = resolve_active_spans(store, ti, false).map_or(0, TextInputSpansView::content_hash);
     let key = InputPicKey {
         x_bits: rect.x.to_bits(),
         y_bits: rect.y.to_bits(),
@@ -180,6 +199,7 @@ pub(crate) fn draw_text_input_cached(
         font_size_bits: ctx.font_size().to_bits(),
         font_weight: ctx.font_weight(),
         font_family_hash: hash_font_family(font_family),
+        spans_hash,
         plugin_epoch: ctx.plugin_epoch(),
         focus_key,
     };
@@ -328,6 +348,7 @@ fn draw_text_input_direct(
             color: text_color,
             monospace: false,
         };
+        let active_spans = resolve_active_spans(store, ti, is_secure);
         if is_secure {
             let mut s = "•".repeat(grapheme_count(committed));
             if let Some(p) = preedit {
@@ -339,7 +360,24 @@ fn draw_text_input_direct(
             s.push_str(&committed[..caret_byte]);
             s.push_str(p);
             s.push_str(&committed[caret_byte..]);
-            ctx.draw_text_styled(&s, text_rect.x - scroll_x, text_rect.y, style, font_family, wrap_width);
+            let painted_spans = active_spans.is_some_and(|sv| {
+                draw_spanned_text(
+                    ctx,
+                    &s,
+                    Some((caret_byte, caret_byte + p.len())),
+                    sv,
+                    text_rect.x - scroll_x,
+                    text_rect.y,
+                    wrap_width,
+                    font_size,
+                    font_weight,
+                    font_family,
+                    text_color,
+                )
+            });
+            if !painted_spans {
+                ctx.draw_text_styled(&s, text_rect.x - scroll_x, text_rect.y, style, font_family, wrap_width);
+            }
 
             let x0 =
                 measure_caret_advance(ctx.text_engine(), committed, caret_byte, font_size, font_weight);
@@ -365,6 +403,22 @@ fn draw_text_input_direct(
                 0.0,
                 IME_PREEDIT_UNDERLINE_COLOR,
             );
+        } else if let Some(sv) = active_spans
+            && draw_spanned_text(
+                ctx,
+                committed,
+                None,
+                sv,
+                if is_multiline { text_rect.x } else { text_rect.x - scroll_x },
+                text_rect.y,
+                wrap_width,
+                font_size,
+                font_weight,
+                font_family,
+                text_color,
+            )
+        {
+            // Styled spans painted directly into the clipped text rect.
         } else if is_multiline {
             // Multiline (`TextArea`): wrap cleanly within `text_rect.width` and preserve explicit `\n`.
             ctx.draw_text_styled(

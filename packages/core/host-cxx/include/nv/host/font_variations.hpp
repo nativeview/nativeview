@@ -12,12 +12,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "../generated/nv_runtime_abi.generated.h"
 #include "../generated/nv_tables.generated.h"
 #include "api.h"
 #include "xxh64.hpp"
@@ -166,25 +168,25 @@ inline void append_axis_float(std::string& out, float raw) {
 }
 
 /// Formats `axes` for Pango `pango_font_description_set_variations` (`TAG=VAL,TAG2=VAL2`; empty
-/// string when no finite axes are set). Quotes tags containing `,`, `=`, or spaces for HarfBuzz.
+/// string when no finite axes are set). Quotes tags containing `=`, spaces, or one quote char;
+/// skips tags containing `,` or both `'` and `"` (which Pango cannot represent uncorrupted).
 [[nodiscard]] inline std::string format_font_variations_pango(std::span<const FontVariationAxis> axes) {
   std::string out;
   bool wrote = false;
   for (const FontVariationAxis& a : axes) {
     if (!FontVariationAxis::is_valid_tag(a.tag_be_u32) || !std::isfinite(a.value)) continue;
     const auto chars = a.tag_chars();
-    // Pango splits variation lists on `,`, so a tag containing `,` cannot be represented safely.
-    if (std::find(chars.begin(), chars.end(), ',') != chars.end()) continue;
+    const bool has_sq = std::find(chars.begin(), chars.end(), '\'') != chars.end();
+    const bool has_dq = std::find(chars.begin(), chars.end(), '"') != chars.end();
+    if (std::find(chars.begin(), chars.end(), ',') != chars.end() || (has_sq && has_dq)) continue;
     if (wrote) out.push_back(',');
     wrote = true;
     const bool needs_quote =
-        std::any_of(chars.begin(), chars.end(), [](char c) { return c == ' ' || c == '=' || c == '\'' || c == '"'; });
+        has_sq || has_dq || std::any_of(chars.begin(), chars.end(), [](char c) { return c == ' ' || c == '='; });
     if (needs_quote) {
-      const char q = std::find(chars.begin(), chars.end(), '\'') == chars.end() ? '\'' : '"';
+      const char q = has_sq ? '"' : '\'';
       out.push_back(q);
-      for (const char c : chars) {
-        if (c != q) out.push_back(c);
-      }
+      out.append(chars.data(), 4u);
       out.push_back(q);
     } else {
       out.append(chars.data(), 4u);
@@ -192,6 +194,61 @@ inline void append_axis_float(std::string& out, float raw) {
     out.push_back('=');
     detail::append_axis_float(out, a.value);
   }
+  return out;
+}
+
+/// Copies `run`'s compiled variation axes from `paragraph` into validated `FontVariationAxis` records.
+[[nodiscard]] inline std::vector<FontVariationAxis> run_variations(const NvTextParagraphView& p,
+                                                                   const NvTextRun& r) {
+  std::vector<FontVariationAxis> out;
+  if (p.variations == nullptr || r.font_var_len == 0u) return out;
+  const size_t off = r.font_var_off;
+  const size_t len = r.font_var_len;
+  if (off > p.variation_count || len > p.variation_count - off) return out;
+  out.reserve(len);
+  for (size_t i = 0u; i < len; ++i) {
+    const NvFontVariationAxis& a = p.variations[off + i];
+    if (FontVariationAxis::is_valid_tag(a.tag) && std::isfinite(a.value)) {
+      out.push_back(FontVariationAxis{a.tag, a.value == 0.0f ? 0.0f : a.value});
+    }
+  }
+  return out;
+}
+
+/// Owned paragraph view with per-run `NvTextRun::font_variations` resource IDs resolved into a
+/// flat `NvFontVariationAxis` pool (`view.variations` / `run.font_var_{off,len}`).
+struct ResolvedParagraphVariations {
+  NvTextParagraphView view{};
+  std::vector<NvTextRun> runs;
+  std::vector<NvFontVariationAxis> axes;
+  bool any_variations = false;
+};
+
+template <class LookupFn>
+[[nodiscard]] inline ResolvedParagraphVariations resolve_paragraph_variations(
+    const NvTextParagraphView& para, LookupFn&& lookup_bytes) {
+  ResolvedParagraphVariations out;
+  out.view = para;
+  if (para.runs == nullptr || para.run_count == 0u) return out;
+  out.runs.assign(para.runs, para.runs + para.run_count);
+  for (NvTextRun& r : out.runs) {
+    r.font_var_off = 0u;
+    r.font_var_len = 0u;
+    if (r.font_variations == 0u) continue;
+    if (auto dec = decode_font_variations(lookup_bytes(r.font_variations)); dec && !dec->empty()) {
+      if (out.axes.size() + dec->size() <= std::numeric_limits<uint16_t>::max()) {
+        r.font_var_off = static_cast<uint16_t>(out.axes.size());
+        r.font_var_len = static_cast<uint16_t>(dec->size());
+        for (const FontVariationAxis& a : *dec) {
+          out.axes.push_back(NvFontVariationAxis{a.tag_be_u32, a.value});
+        }
+        out.any_variations = true;
+      }
+    }
+  }
+  out.view.runs = out.runs.data();
+  out.view.variations = out.axes.empty() ? nullptr : out.axes.data();
+  out.view.variation_count = static_cast<uint32_t>(out.axes.size());
   return out;
 }
 

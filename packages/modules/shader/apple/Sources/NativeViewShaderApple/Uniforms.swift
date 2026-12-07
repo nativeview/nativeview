@@ -20,9 +20,9 @@ public extension NvShaderPreset {
 
 /// Bitflag wrapper over `NvShaderTables.Shader.shaderFlags` matching Rust `ShaderFlags`.
 public struct NvShaderFlags: Hashable, Sendable {
-    public static let animateBit: UInt32 = 1 << 0
-    public static let clipToBoundsBit: UInt32 = 1 << 1
-    public static let pausedBit: UInt32 = 1 << 2
+    public static let animateBit: UInt32 = UInt32(NvShaderPolicy.shaderFlagAnimate)
+    public static let clipToBoundsBit: UInt32 = UInt32(NvShaderPolicy.shaderFlagClipToBounds)
+    public static let pausedBit: UInt32 = UInt32(NvShaderPolicy.shaderFlagPaused)
     public static let defaultRawValue: UInt32 = clipToBoundsBit
 
     public let rawValue: UInt32
@@ -143,8 +143,8 @@ public enum NvShaderUniformValue: Equatable, Sendable {
 ///   `xxh64(name, 0)` and strictly ascending `(hash, name)` canonical order.
 /// - Trailing content digest matches `xxh64_words(&words[2..], uniformsResourceKind)`.
 public struct NvShaderUniformsView {
-    public static let maxUniforms = 32
-    public static let maxNameBytes = 64
+    public static let maxUniforms = NvShaderPolicy.maxShaderUniforms
+    public static let maxNameBytes = NvShaderPolicy.maxUniformNameBytes
 
     internal static let tagFloat: UInt32 = 1
     internal static let tagVec2: UInt32 = 2
@@ -213,8 +213,9 @@ public struct NvShaderUniformsView {
     public init?(bytes: UnsafeRawBufferPointer) {
         guard bytes.count >= 12, (bytes.count & 3) == 0 else { return nil }
         let wordCount = bytes.count >> 2
-        let entryCount = Int(Self.loadWord(bytes, 2))
-        guard entryCount <= Self.maxUniforms else { return nil }
+        let rawEntryCount = Self.loadWord(bytes, 2)
+        guard rawEntryCount <= UInt32(Self.maxUniforms) else { return nil }
+        let entryCount = Int(rawEntryCount)
 
         var pos = 3
         var hasPrev = false
@@ -244,8 +245,9 @@ public struct NvShaderUniformsView {
             pos += valWords
 
             guard pos < wordCount else { return nil }
-            let nameLen = Int(Self.loadWord(bytes, pos))
-            guard nameLen > 0, nameLen <= Self.maxNameBytes else { return nil }
+            let rawNameLen = Self.loadWord(bytes, pos)
+            guard rawNameLen > 0, rawNameLen <= UInt32(Self.maxNameBytes) else { return nil }
+            let nameLen = Int(rawNameLen)
             let strWords = (nameLen + 3) >> 2
             guard pos + 1 + strWords <= wordCount else { return nil }
 

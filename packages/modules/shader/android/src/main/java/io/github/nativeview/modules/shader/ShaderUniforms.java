@@ -2,11 +2,13 @@ package io.github.nativeview.modules.shader;
 
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.Xxh64;
+import io.github.nativeview.modules.shader.generated.NvShaderPolicy;
 import io.github.nativeview.modules.shader.generated.NvShaderTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,8 +19,8 @@ import java.util.Map;
  */
 public final class ShaderUniforms {
     public static final Key64 KIND = NvShaderTables.Shader.UNIFORMS_RESOURCE_KIND;
-    public static final int MAX_UNIFORMS = 32;
-    public static final int MAX_NAME_BYTES = 64;
+    public static final int MAX_UNIFORMS = NvShaderPolicy.MAX_SHADER_UNIFORMS;
+    public static final int MAX_NAME_BYTES = NvShaderPolicy.MAX_UNIFORM_NAME_BYTES;
 
     public static final int TAG_FLOAT = 1;
     public static final int TAG_VEC2 = 2;
@@ -119,10 +121,7 @@ public final class ShaderUniforms {
         }
 
         public byte[] bytes() {
-            if (offset == 0 && length == bytes.length) return bytes;
-            final byte[] copy = new byte[length];
-            System.arraycopy(bytes, offset, copy, 0, length);
-            return copy;
+            return Arrays.copyOfRange(bytes, offset, offset + length);
         }
 
         /** Iterates every entry in canonical sorted order. */

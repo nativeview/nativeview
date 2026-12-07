@@ -1,0 +1,37 @@
+[package]
+name = "nativeview-date-picker-skia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Skia SkiaTableSystem leaf adapter painting standalone nv.date_picker controls natively with zero hot-path allocations."
+keywords = ["nativeview", "skia", "date-picker", "gui"]
+categories = ["rendering", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-backend-skia = { workspace = true }
+nativeview-date-picker = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+skia-safe = { workspace = true }
+
+[dev-dependencies]
+nativeview-abi = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

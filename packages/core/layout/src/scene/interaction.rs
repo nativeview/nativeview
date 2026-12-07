@@ -359,27 +359,34 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
-    /// Resolves inherited `(font_weight, text_align, text_color, font_size)` for `id` using
-    /// branchless `ResolvedRow<Typography>` over `parent_text`, layered with responsive/state
-    /// patches and an optional animated text color override.
+    /// Resolves inherited `(font_weight, text_align, text_color, font_size, font_variations)` for
+    /// `id` using branchless `ResolvedRow<Typography>` over `parent_text`, layered with
+    /// responsive/state patches and an optional animated text color override.
     #[inline]
     pub fn resolve_text_style_fields(
         &self,
         store: &NodeStore,
         id: NodeId,
         style: &VisualSnapshot,
-        parent_text: Option<(u16, TextAlign, Rgba, f32)>,
+        parent_text: Option<(u16, TextAlign, Rgba, f32, ResourceId)>,
         color_hooked: bool,
-    ) -> (u16, TextAlign, Rgba, f32) {
+    ) -> (u16, TextAlign, Rgba, f32, ResourceId) {
         let mut parent_row = ResolvedRow::<Typography>::root(store);
-        if let Some((w, align, color, size)) = parent_text {
+        let parent_fv = if let Some((w, align, color, size, fv)) = parent_text {
             parent_row.override_prop(Typography::COLOR, color);
             parent_row.override_prop(Typography::FONT_SIZE, size);
             parent_row.override_prop(Typography::FONT_WEIGHT, w);
             parent_row.override_prop(Typography::TEXT_ALIGN, align);
-        }
+            fv
+        } else {
+            ResourceId::NONE
+        };
         let resolved_typo = ResolvedRow::<Typography>::resolve(store, id, &parent_row);
         let typo = resolved_typo.get();
+        let mut fv = store
+            .try_row::<Typography>(id)
+            .filter(|t| t.is_font_variations_explicit())
+            .map_or(parent_fv, |t| t.font_variations());
         let (mut color_ov, mut size_ov, mut weight_ov, mut align_ov) =
             (color_hooked, false, None, None);
         self.visit_effective_patches(store, id, |pv| {
@@ -395,12 +402,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if let Some(a) = pv.get_prop(Typography::TEXT_ALIGN) {
                 align_ov = Some(a);
             }
+            if let Some(rid) = pv.get_res_id(Typography::FONT_VARIATIONS) {
+                fv = rid;
+            }
         });
         (
             weight_ov.unwrap_or_else(|| typo.font_weight()),
             align_ov.unwrap_or_else(|| typo.text_align()),
             if color_ov { Rgba::from(style.text_color) } else { typo.color() },
             if size_ov { style.font_size } else { typo.font_size() },
+            fv,
         )
     }
 

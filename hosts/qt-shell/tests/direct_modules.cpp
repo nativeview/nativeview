@@ -485,6 +485,33 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
                               sizeof(NvModClipboardHostOps)) != nullptr);
   NV_CHECK(api->get_host_ops(NV_MOD_SYSTEM_ENV_SERVICE_ID, NV_MOD_SYSTEM_ENV_SCHEMA_HASH,
                               sizeof(NvModSystemEnvHostOps)) != nullptr);
+#if defined(NV_MOD_NOTIFICATIONS) && NV_MOD_NOTIFICATIONS
+  {
+    const auto* notif_ops = static_cast<const NvModNotificationsHostOps*>(
+        api->get_host_ops(NV_MOD_NOTIFICATIONS_SERVICE_ID, NV_MOD_NOTIFICATIONS_SCHEMA_HASH,
+                          sizeof(NvModNotificationsHostOps)));
+    NV_CHECK(notif_ops != nullptr);
+    if (notif_ops != nullptr) {
+      NvHybridNotificationPermission perm = 99u;
+      const int32_t perm_rc = notif_ops->check_permission(notif_ops->host_ctx, kSurf, &perm);
+#if defined(__APPLE__)
+      NV_CHECK(perm_rc == NV_MOD_OK);
+      NV_CHECK(perm == NV_HYBRID_NOTIFICATION_PERMISSION_NOT_DETERMINED);
+#else
+      NV_CHECK(perm_rc == NV_MOD_OK || perm_rc == NV_MOD_UNSUPPORTED);
+      if (perm_rc == NV_MOD_OK) {
+        NV_CHECK(hy::is_valid_NotificationPermission(perm));
+      }
+#endif
+      h::BytesSinkCollector ev_sink;
+      NV_CHECK(notif_ops->poll_events(notif_ops->host_ctx, kSurf,
+                                      &h::BytesSinkCollector::callback, &ev_sink) == NV_MOD_OK);
+      NV_CHECK(ev_sink.called() && !ev_sink.violated());
+      h::WireReader ev_reader(ev_sink.bytes());
+      NV_CHECK(ev_reader.read_u32() == 0u && ev_reader.require_end());
+    }
+  }
+#endif
 
   test_qt_clipboard_leaf(mods.clipboard());
   test_qt_filesystem_and_cancel(mods.filesystem());

@@ -15,6 +15,7 @@ if(PROJECT_IS_TOP_LEVEL)
   add_executable(nv_text_input_cxx_test
     tests/behavior.cpp
     tests/core_first.cpp
+    tests/spans.cpp
   )
   if(MSVC)
     target_compile_options(nv_text_input_cxx_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)

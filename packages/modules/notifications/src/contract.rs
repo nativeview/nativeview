@@ -50,18 +50,18 @@ nativeview_abi::nv_policy! {
     pub const MAX_NOTIFICATION_ACTION_LABELS: usize = 4;
     /// Maximum UTF-8 byte length of a notification identifier (`id`).
     pub const MAX_NOTIFICATION_ID_BYTES: usize = 128;
+    /// Maximum UTF-8 byte length of a notification title (`title`).
+    pub const MAX_NOTIFICATION_TITLE_BYTES: usize = 256;
+    /// Maximum UTF-8 byte length of a notification body (`body`).
+    pub const MAX_NOTIFICATION_BODY_BYTES: usize = 2_048;
+    /// Maximum UTF-8 byte length of an optional notification subtitle (`subtitle`).
+    pub const MAX_NOTIFICATION_SUBTITLE_BYTES: usize = 256;
+    /// Maximum UTF-8 byte length of an optional grouping tag (`tag`).
+    pub const MAX_NOTIFICATION_TAG_BYTES: usize = 128;
+    /// Maximum UTF-8 byte length of a single action button label.
+    pub const MAX_NOTIFICATION_ACTION_LABEL_BYTES: usize = 64;
 }
 
-/// Maximum UTF-8 byte length of a notification title (`title`).
-pub const MAX_NOTIFICATION_TITLE_BYTES: usize = 256;
-/// Maximum UTF-8 byte length of a notification body (`body`).
-pub const MAX_NOTIFICATION_BODY_BYTES: usize = 2_048;
-/// Maximum UTF-8 byte length of an optional notification subtitle (`subtitle`).
-pub const MAX_NOTIFICATION_SUBTITLE_BYTES: usize = 256;
-/// Maximum UTF-8 byte length of an optional grouping tag (`tag`).
-pub const MAX_NOTIFICATION_TAG_BYTES: usize = 128;
-/// Maximum UTF-8 byte length of a single action button label.
-pub const MAX_NOTIFICATION_ACTION_LABEL_BYTES: usize = 64;
 /// Maximum number of queued click/dismiss events retained in [`PendingNotificationEventQueue`].
 pub const MAX_PENDING_EVENTS: usize = MAX_NOTIFICATION_PENDING_EVENTS;
 
@@ -458,6 +458,14 @@ mod tests {
             ("NV_MAX_NOTIFICATION_PENDING_EVENTS", MAX_NOTIFICATION_PENDING_EVENTS),
             ("NV_MAX_NOTIFICATION_ACTION_LABELS", MAX_NOTIFICATION_ACTION_LABELS),
             ("NV_MAX_NOTIFICATION_ID_BYTES", MAX_NOTIFICATION_ID_BYTES),
+            ("NV_MAX_NOTIFICATION_TITLE_BYTES", MAX_NOTIFICATION_TITLE_BYTES),
+            ("NV_MAX_NOTIFICATION_BODY_BYTES", MAX_NOTIFICATION_BODY_BYTES),
+            ("NV_MAX_NOTIFICATION_SUBTITLE_BYTES", MAX_NOTIFICATION_SUBTITLE_BYTES),
+            ("NV_MAX_NOTIFICATION_TAG_BYTES", MAX_NOTIFICATION_TAG_BYTES),
+            (
+                "NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES",
+                MAX_NOTIFICATION_ACTION_LABEL_BYTES,
+            ),
         ] {
             let expected = format!("#define {name} {val}u");
             assert!(

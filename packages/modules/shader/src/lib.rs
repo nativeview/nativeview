@@ -15,6 +15,7 @@
 
 mod cpu;
 mod lower;
+pub mod policy;
 mod presets;
 mod source;
 mod uniforms;
@@ -27,6 +28,9 @@ pub use lower::{
     preset_wgsl_uniform_size,
 };
 pub use nativeview_abi::ColorRgba;
+pub use policy::{
+    MAX_SHADER_RASTER_DIM, SHADER_FLAG_ANIMATE, SHADER_FLAG_CLIP_TO_BOUNDS, SHADER_FLAG_PAUSED,
+};
 pub use presets::{
     PortableShader, PresetUniformDefault, ShaderPreset, ShaderProgram, U_AMPLITUDE, U_AMOUNT,
     U_BACKGROUND, U_CENTER, U_COLOR_A, U_COLOR_B, U_COLOR_C, U_COLOR_D, U_DISPERSION, U_FREQUENCY,
@@ -46,12 +50,6 @@ pub use view_ext::{NodeShaderExt, ShaderModifier, shader_modifier};
 
 use nativeview_store::{NodeId, NvTable, Res, Transaction};
 
-/// Flag bit requesting continuous animation (`iTime` advances each frame when not paused).
-pub const SHADER_FLAG_ANIMATE: u32 = 1 << 0;
-/// Flag bit clipping shader output to the node's bounds and `Visual::border_radius`.
-pub const SHADER_FLAG_CLIP_TO_BOUNDS: u32 = 1 << 1;
-/// Flag bit freezing `iTime` animation while preserving the last rendered timestamp.
-pub const SHADER_FLAG_PAUSED: u32 = 1 << 2;
 /// Default [`Shader::flags`] value: clipped to node bounds, static (`animate = false`).
 pub const SHADER_DEFAULT_FLAGS: u32 = SHADER_FLAG_CLIP_TO_BOUNDS;
 

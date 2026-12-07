@@ -211,4 +211,139 @@ class NvRendererTextStyleTest : RendererTestBase() {
         )
         assertEquals(0.8f, AndroidColor.alpha(bg.fillColorLong), 1e-2f)
     }
+
+    @Test
+    fun transparentWideSolidDoesNotFallThroughToOpaqueVisualBackground() {
+        val clearWide = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.DISPLAY_P3, 1f, 0f, 0f, 0f)
+        host.resources[21] = ByteBuffer.wrap(clearWide.encode())
+        host.resourceKinds[21] = BackgroundFill.KIND
+
+        val s = scene(1).also {
+            val vis = it.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            it.set(vis, 8, NvTables.Visual.BACKGROUND, 0xFF0000FF.toInt())
+            it.set(vis, 8, NvTables.Visual.BACKGROUND_FILL, 21)
+        }
+        apply(s)
+        val box = view(s, 8)
+        assertNull("transparent WideSolid(a=0) must suppress opaque Visual.background", box.background)
+    }
+
+    @Test
+    fun typefaceUpdatePreservesFontVariationSettingsAndResetClearsCache() {
+        val fv = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(650f))
+        host.resources[30] = ByteBuffer.wrap(fv.encode())
+        host.resourceKinds[30] = FontVariations.KIND
+
+        val s1 = scene(1).also {
+            val typo = it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            it.set(typo, 3, NvTables.Typography.FONT_WEIGHT, 400)
+            it.set(typo, 3, NvTables.Typography.FONT_VARIATIONS, 30)
+        }
+        apply(s1)
+        val tv = view(s1, 3) as NvTextView
+        assertEquals("'wght' 650", tv.fontVariationSettings)
+
+        // Update weight without touching font_variations: setTypeface must not wipe variation settings (#7).
+        val s2 = scene(2).also {
+            val typo = it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            it.set(typo, 3, NvTables.Typography.FONT_WEIGHT, 700)
+            it.set(typo, 3, NvTables.Typography.FONT_VARIATIONS, 30)
+            it.dirty = intArrayOf(3)
+        }
+        apply(s2)
+        assertEquals("'wght' 650", tv.fontVariationSettings)
+
+        // Recycling via resetStyleCache() must clear cached variation settings on the view (#7).
+        tv.resetStyleCache()
+        assertNull("resetStyleCache clears fontVariationSettings on recycled view", tv.fontVariationSettings)
+    }
+
+    @Test
+    fun multiRunParagraphAppliesPerRunFontVariationsAndResets() {
+        val fvA = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(300f))
+        val fvB = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ), floatArrayOf(850f, 24f))
+        host.resources[40] = ByteBuffer.wrap(fvA.encode())
+        host.resourceKinds[40] = FontVariations.KIND
+        host.resources[41] = ByteBuffer.wrap(fvB.encode())
+        host.resourceKinds[41] = FontVariations.KIND
+
+        val s = TestScene(frameId = 1, epoch = 9)
+            .node(2, 1, 0f, 0f, 240f, 36f)
+            .node(3, 2, 0f, 0f, 0f, 0f).inline(3)
+            .node(4, 2, 0f, 0f, 0f, 0f).inline(4)
+            .node(5, 2, 0f, 0f, 0f, 0f).inline(5)
+            .paragraph(
+                2,
+                io.github.nativeview.host.PackedSceneBuilder.RunSpec.simple("Base ", 3, 0xFF000000.toInt(), 16f, 400).withFontVariations(40),
+                io.github.nativeview.host.PackedSceneBuilder.RunSpec.simple("Bold ", 4, 0xFF000000.toInt(), 16f, 400).withFontVariations(41),
+                io.github.nativeview.host.PackedSceneBuilder.RunSpec.simple("Plain", 5, 0xFF000000.toInt(), 16f, 400).withFontVariations(0),
+            )
+        apply(s)
+        val tv = view(s, 2) as TextView
+        val sp = tv.text as android.text.Spanned
+        val spans = sp.getSpans(0, sp.length, NvTextView.RunMetricSpan::class.java)
+        assertEquals(3, spans.size)
+        assertEquals("'wght' 300", spans[0].fontVariations)
+        assertEquals("'opsz' 24, 'wght' 850", spans[1].fontVariations)
+        assertNull("explicit 0 resets inline span fontVariations", spans[2].fontVariations)
+    }
+
+    @Test
+    fun syncDirtyCoreResourcesPreservesNativeViewOwnedVisualStyle() {
+        val tableKey = io.github.nativeview.host.Key64.of("nv.test.native_owned_style")
+        val tagField = io.github.nativeview.host.FieldSpec(
+            0, 0, 32, io.github.nativeview.host.FieldKind.U32,
+            io.github.nativeview.host.OptEncoding.REQUIRED,
+            io.github.nativeview.host.FieldSpec.NO_WORD,
+            io.github.nativeview.host.FieldSpec.NO_WORD, false,
+        )
+        val sentinelBg = android.graphics.drawable.ColorDrawable(AndroidColor.MAGENTA)
+        val comp = object : NvAndroidNativeViewComponent {
+            override fun tableKey() = tableKey
+            override fun ownsVisualStyle() = true
+            override fun mount(
+                context: android.content.Context, nodeId: Int, subtag: Int,
+                s: io.github.nativeview.host.SceneReader, table: io.github.nativeview.host.TableReader,
+                surface: io.github.nativeview.host.FrameHost, density: Float,
+            ): View = View(context).apply {
+                background = sentinelBg
+                alpha = 0.42f
+            }
+            override fun sync(
+                view: View, nodeId: Int, s: io.github.nativeview.host.SceneReader,
+                table: io.github.nativeview.host.TableReader, surface: io.github.nativeview.host.FrameHost,
+                density: Float, full: Boolean,
+            ) {}
+            override fun unmount(view: View, nodeId: Int) {}
+            override fun clear() {}
+        }
+        val r = NvSceneRenderer(context, android.widget.FrameLayout(context), 1f, NvAndroidComponentRegistry().register(comp))
+        val p3 = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.DISPLAY_P3, 1f, 0f, 0f, 1f)
+        host.resources[50] = ByteBuffer.wrap(p3.encode())
+        host.resourceKinds[50] = BackgroundFill.KIND
+
+        val s1 = TestScene(frameId = 1, epoch = 11).node(2, 1, 0f, 0f, 100f, 40f).also {
+            val ct = it.table(tableKey, 1)
+            it.set(ct, 2, tagField, 1)
+            val vis = it.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            it.set(vis, 2, NvTables.Visual.BACKGROUND_FILL, 50)
+        }
+        r.apply(s1.reader(), host)
+        val nativeView = r.viewOf(s1.id(2))!!
+        assertTrue("mount preserves native-owned background", nativeView.background === sentinelBg)
+        assertEquals(0.42f, nativeView.alpha, 1e-4f)
+
+        // Now dirty resource 50 in place without dirtying node 2: syncDirtyCoreResources must preserve ownsVisualStyle (#8).
+        val s2 = TestScene(frameId = 2, epoch = 11).node(2, 1, 0f, 0f, 100f, 40f).also {
+            val ct = it.table(tableKey, 1)
+            it.set(ct, 2, tagField, 1)
+            val vis = it.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            it.set(vis, 2, NvTables.Visual.BACKGROUND_FILL, 50)
+            it.dirty = IntArray(0)
+            it.dirtyResources.add(50)
+        }
+        r.apply(s2.reader(), host)
+        assertTrue("syncDirtyCoreResources must not overwrite native-owned background (#8)", nativeView.background === sentinelBg)
+        assertEquals("syncDirtyCoreResources must not overwrite native-owned alpha (#8)", 0.42f, nativeView.alpha, 1e-4f)
+    }
 }

@@ -27,6 +27,7 @@ nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
 nativeview-timer = { workspace = true }
 nativeview-ui = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }

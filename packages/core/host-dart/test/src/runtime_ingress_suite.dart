@@ -61,9 +61,13 @@ void runRuntimeIngress(Check c) {
   // 72 B of scalars + 16 pointers + `fact_count`, tail-padded to `align(8)` on every data model.
   c.eq(viewSize, 72 + 16 * _ptr + 8, 'NvSceneView size (208 on 64-bit, 144 on 32-bit)');
   c.eq(ffi.sizeOf<NvOverlayItem>(), nvOverlayItemSize, 'NvOverlayItem size (32 B)');
-  c.eq(ffi.sizeOf<NvTextRun>(), nvTextRunSize, 'NvTextRun size (48 B)');
+  c.eq(ffi.sizeOf<NvTextRun>(), nvTextRunSize, 'NvTextRun size (56 B)');
   c.eq(ffi.sizeOf<NvParagraphSpan>(), nvParagraphSpanSize, 'NvParagraphSpan size (32 B)');
-  c.eq(ffi.sizeOf<NvTextParagraphView>(), 16 + 2 * ffi.sizeOf<NvStrSlice>() + _ptr, 'NvTextParagraphView size');
+  c.eq(
+    ffi.sizeOf<NvTextParagraphView>(),
+    16 + 2 * ffi.sizeOf<NvStrSlice>() + 2 * _ptr + 8,
+    'NvTextParagraphView size',
+  );
   int viewOffset(void Function(NvSceneView v) write, [int width = 4]) =>
       _offsetOf<NvSceneView>(viewSize, (p) => write(p.ref), width);
   c.eq(viewOffset((v) => v.schemaHash = 1, 8), 0, 'schema_hash @0');

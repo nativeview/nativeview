@@ -21,7 +21,7 @@ pub enum BlurMaterial {
 }
 
 impl BlurMaterial {
-    /// Approximate CSS blur radius in logical px for web fallback.
+    /// Approximate CSS blur radius in logical px for web fallback and Skia/Flutter Gaussian sigma.
     #[inline]
     pub const fn css_blur_px(self) -> f32 {
         match self {
@@ -32,6 +32,23 @@ impl BlurMaterial {
             Self::Chrome => 20.0,
             Self::SystemMaterial => 18.0,
         }
+    }
+
+    /// Resolves the effective logical blur radius in px for `intensity` (`[0.0, 1.0]`, non-finite
+    /// values default to `1.0`).
+    #[inline]
+    pub fn blur_radius_px(self, intensity: f32) -> f32 {
+        (self.css_blur_px() * sanitize_blur_intensity(intensity)).max(0.0)
+    }
+}
+
+/// Clamps `intensity` into `[0.0, 1.0]`, defaulting non-finite values to `1.0`.
+#[inline]
+pub fn sanitize_blur_intensity(intensity: f32) -> f32 {
+    if intensity.is_finite() {
+        intensity.clamp(0.0, 1.0)
+    } else {
+        1.0
     }
 }
 

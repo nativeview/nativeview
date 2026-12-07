@@ -497,6 +497,11 @@ int main(int argc, char** argv) {
     std::cout << "nv_gtk_shell_test (--only components): ok\n";
     return 0;
   }
+  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "direct_modules") {
+    nv_test_gtk_direct_modules();
+    std::cout << "nv_gtk_shell_test (--only direct_modules): ok\n";
+    return 0;
+  }
   test_counter_widgets_measurement_and_events();
   test_runtime_measures_labels_with_their_typography();
   test_modules_hot_reload_and_state();

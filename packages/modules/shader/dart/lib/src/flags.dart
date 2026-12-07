@@ -1,16 +1,18 @@
 /// Bitflags carried by `ShaderTable.shaderFlags` (matching `packages/modules/shader/src/lib.rs`).
 library;
 
+import 'nv_shader_policy.generated.dart';
+
 /// Packed flag bits and helpers for `nv.shader`.
 abstract final class NvShaderFlags {
   /// Requests continuous `iTime` animation when not paused.
-  static const int animate = 1 << 0;
+  static const int animate = NvShaderPolicy.shaderFlagAnimate;
 
   /// Clips shader output to the node's bounds and `Visual.borderRadius`.
-  static const int clipToBounds = 1 << 1;
+  static const int clipToBounds = NvShaderPolicy.shaderFlagClipToBounds;
 
   /// Freezes `iTime` animation while preserving the last rendered timestamp.
-  static const int paused = 1 << 2;
+  static const int paused = NvShaderPolicy.shaderFlagPaused;
 
   /// Default `Shader.shaderFlags` value: clipped to bounds, static.
   static const int defaultFlags = clipToBounds;

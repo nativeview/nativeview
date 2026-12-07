@@ -564,14 +564,12 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
   else if (cp_id != 0u) clip_path = host::decode_clip_path(scene_resource(cp_id, host::kClipPathKind));
   applied.clip_path = cp_id;
   const uint32_t bf_id = node.visual.background_fill;
-  std::optional<QColor> bg;
-  if (bf_id != 0u) {
-    bg = resource_unchanged(bf_id, applied.background_fill)
-             ? previous.background
-             : resolve_background_color(node.visual.background, scene_resource(bf_id, host::kBackgroundFillKind));
+  if (bf_id == 0u) applied.background_fill_override.reset();
+  else if (!resource_unchanged(bf_id, applied.background_fill)) {
+    applied.background_fill_override = resolve_background_fill_color(scene_resource(bf_id, host::kBackgroundFillKind));
   }
   applied.background_fill = bf_id;
-  return box_visual(node, std::move(shadows), std::move(clip_path), bg);
+  return box_visual(node, std::move(shadows), std::move(clip_path), applied.background_fill_override);
 }
 
 bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {
@@ -606,13 +604,19 @@ bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::No
         (node.paragraph->run_count > 1u ||
          (node.paragraph->run_count == 1u &&
           ((node.paragraph->runs[0].run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u ||
-           (node.paragraph->runs[0].background >> 24u) != 0u)));
+           (node.paragraph->runs[0].background >> 24u) != 0u ||
+           node.paragraph->runs[0].font_variations != node.text_style.font_variations)));
     std::vector<host::FontVariationAxis> variations;
     if (const uint32_t fv_id = node.text_style.font_variations; fv_id != 0u) {
       if (auto dec = host::decode_font_variations(scene_resource(fv_id, host::kFontVariationsKind))) variations = std::move(*dec);
     }
-    if (rich_para) build_paragraph_formats(*node.paragraph, true, text, formats, variations);
-    else text = display_text(node.text);
+    if (rich_para) {
+      const auto resolved_para = host::resolve_paragraph_variations(
+          *node.paragraph, [&](uint32_t id) { return scene_resource(id, host::kFontVariationsKind); });
+      build_paragraph_formats(resolved_para.view, true, text, formats);
+    } else {
+      text = display_text(node.text);
+    }
     QtTextStyle style = text_style(node.text_style, variations);
     if (paint.content == NodeContent::Text && text == paint.text && style == paint.style &&
         formats_equal(formats, paint.text_formats)) return component_changed;

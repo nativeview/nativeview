@@ -270,8 +270,8 @@ void test_scroll_views() {
   GtkWidget* window = present(host, 320, 240);
   GtkWidget* scroll = host.widget_for_node_id(kScroll);
   NV_CHECK(GTK_IS_SCROLLED_WINDOW(scroll) && GTK_IS_SCROLLED_WINDOW(host.widget_for_node_id(kOverflow)));
-  GtkWidget* content = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scroll));
-  if (GTK_IS_VIEWPORT(content)) content = gtk_viewport_get_child(GTK_VIEWPORT(content));
+  GtkWidget* content = scroll_content(scroll);
+  NV_CHECK(content != nullptr && GTK_IS_FIXED(content));
   NV_CHECK(gtk_widget_get_parent(host.widget_for_node_id(kTall)) == content);
   NV_CHECK(request_height(content) == 300);  // content extent = tallest child
   GtkPolicyType hp, vp;

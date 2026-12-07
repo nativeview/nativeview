@@ -63,8 +63,8 @@ pub use scene_facts::{
 };
 pub use scene_view::NvSceneView;
 pub use paragraph::{
-    NvParagraphSpan, NvTextParagraphView, NvTextRun, ParagraphRunCount, ParagraphRunIndex,
-    TextRunFlags,
+    NvFontVariationAxis, NvParagraphSpan, NvTextParagraphView, NvTextRun, ParagraphRunCount,
+    ParagraphRunIndex, TextRunFlags,
 };
 pub use tick::{
     NvCommitResourcePayloadFn, NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn,
@@ -100,8 +100,10 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NvNodeRow` record (32 bytes, matching `nativeview_store::NodeRow`).
     pub const NV_NODE_ROW_SIZE: usize = 32;
-    /// Exact byte size of one `NvTextRun` record (48 bytes).
-    pub const NV_TEXT_RUN_SIZE: usize = 48;
+    /// Exact byte size of one `NvFontVariationAxis` record (8 bytes).
+    pub const NV_FONT_VARIATION_AXIS_SIZE: usize = 8;
+    /// Exact byte size of one `NvTextRun` record (56 bytes).
+    pub const NV_TEXT_RUN_SIZE: usize = 56;
     /// Exact byte size of one `NvParagraphSpan` record (32 bytes).
     pub const NV_PARAGRAPH_SPAN_SIZE: usize = 32;
     /// Exact byte size of one `NvOverlayItem` record (32 bytes).
@@ -511,6 +513,8 @@ const _: () = {
     assert!(align_of::<NvScrollOffset>() == 4);
     assert!(size_of::<NvNodeRow>() == NV_NODE_ROW_SIZE);
     assert!(align_of::<NvNodeRow>() == 4);
+    assert!(size_of::<NvFontVariationAxis>() == NV_FONT_VARIATION_AXIS_SIZE);
+    assert!(align_of::<NvFontVariationAxis>() == 4);
     assert!(size_of::<NvTextRun>() == NV_TEXT_RUN_SIZE);
     assert!(align_of::<NvTextRun>() == 4);
     assert!(size_of::<NvParagraphSpan>() == NV_PARAGRAPH_SPAN_SIZE);
@@ -519,8 +523,16 @@ const _: () = {
     assert!(offset_of!(NvTextParagraphView, font_families_slab) == 16 + size_of::<NvStrSlice>());
     assert!(offset_of!(NvTextParagraphView, runs) == 16 + 2 * size_of::<NvStrSlice>());
     assert!(
-        size_of::<NvTextParagraphView>()
+        offset_of!(NvTextParagraphView, variations)
             == 16 + 2 * size_of::<NvStrSlice>() + size_of::<*const NvTextRun>()
+    );
+    assert!(
+        size_of::<NvTextParagraphView>()
+            == 16
+                + 2 * size_of::<NvStrSlice>()
+                + size_of::<*const NvTextRun>()
+                + size_of::<*const NvFontVariationAxis>()
+                + 8
     );
     assert!(size_of::<NvOverlayItem>() == NV_OVERLAY_ITEM_SIZE);
     assert!(offset_of!(NvSceneView, rows) == 72);
@@ -561,6 +573,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvOverlayItem as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvSceneFact as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvNodeRow as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvFontVariationAxis as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTextRun as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvParagraphSpan as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTextParagraphView as NvStructSchema>::SCHEMA),

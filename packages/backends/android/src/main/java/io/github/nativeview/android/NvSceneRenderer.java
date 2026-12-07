@@ -427,7 +427,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         bindPress(n, pressable && !SceneSemantics.disabled(s, tables, i), surface);
         bindFocus(n, focusable, surface);
         if (kind == Kind.TEXT) {
-            NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density, fontScale);
+            NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density, fontScale, surface);
         } else {
             NvViewStyle.syncOwnText(context, prealloc, n, s, tables, i, textStyle, pressable, fontScale, surface);
         }

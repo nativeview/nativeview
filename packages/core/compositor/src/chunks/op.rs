@@ -3,7 +3,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
-use nativeview_store::{NodeId, Rgba};
+use nativeview_store::{NodeId, ResourceId, Rgba};
 use nativeview_tables::tables::{CornerCurve, TextAlign};
 
 use crate::hooks::PluginPaintPhase;
@@ -19,6 +19,8 @@ pub struct ResolvedChunkText {
     pub text_color: ColorRgba,
     /// Font size in logical pixels.
     pub font_size: f32,
+    /// Inherited `nv.res.font_variations` resource id (`ResourceId::NONE` = normal).
+    pub font_variations: ResourceId,
 }
 
 impl Default for ResolvedChunkText {
@@ -28,6 +30,7 @@ impl Default for ResolvedChunkText {
             text_align: TextAlign::Left,
             text_color: ColorRgba::BLACK,
             font_size: 16.0,
+            font_variations: ResourceId::NONE,
         }
     }
 }

@@ -402,17 +402,12 @@ void NvGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
           (node.paragraph->run_count > 1u ||
            (node.paragraph->run_count == 1u &&
             ((node.paragraph->runs[0].run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u ||
-             (node.paragraph->runs[0].background >> 24u) != 0u)));
+             (node.paragraph->runs[0].background >> 24u) != 0u ||
+             node.paragraph->runs[0].font_variations != node.text_style.font_variations)));
       if (rich_para) {
-        std::vector<host::FontVariationAxis> variations;
-        if (node.text_style.font_variations != 0u) {
-          if (auto decoded = host::decode_font_variations(
-                  host->scene_resource(node.text_style.font_variations, host::kFontVariationsKind))) {
-            variations = std::move(*decoded);
-          }
-        }
-        PangoAttrList* attrs =
-            host->build_paragraph_attrs(gtk_widget_get_pango_context(w), *node.paragraph, true, variations);
+        const auto resolved = host::resolve_paragraph_variations(
+            *node.paragraph, [&](uint32_t id) { return host->scene_resource(id, host::kFontVariationsKind); });
+        PangoAttrList* attrs = host->build_paragraph_attrs(gtk_widget_get_pango_context(w), resolved.view, true);
         gtk_label_set_attributes(GTK_LABEL(w), attrs);
         pango_attr_list_unref(attrs);
       } else {

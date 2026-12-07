@@ -322,6 +322,12 @@ impl StyleOverrideMask {
         self.mark_extra(OVERRIDE_BACKGROUND_FILL)
     }
 
+    /// Marks `font_variations` as overridden.
+    #[inline]
+    pub fn mark_font_variations(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_FONT_VARIATIONS)
+    }
+
     /// Marks `cursor` as overridden.
     #[inline]
     pub fn mark_cursor(&mut self) -> &mut Self {

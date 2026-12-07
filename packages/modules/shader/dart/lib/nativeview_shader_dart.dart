@@ -4,6 +4,7 @@
 library;
 
 export 'src/flags.dart';
+export 'src/nv_shader_policy.generated.dart';
 export 'src/nv_shader_tables.generated.dart';
 export 'src/presets.dart';
 export 'src/source.dart';

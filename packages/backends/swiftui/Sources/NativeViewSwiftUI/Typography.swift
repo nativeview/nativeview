@@ -62,7 +62,7 @@ public struct NvTypographySpec: Equatable, Sendable {
     public var whiteSpace: NvWhiteSpace
     public var wordBreak: NvWordBreak
     public var overflowWrap: NvOverflowWrap
-    public var fontVariations: [NvFontVariationAxis]
+    public var fontVariations: [NativeViewHost.NvFontVariationAxis]
 
     public init(
         fontFamily: String = "",
@@ -79,7 +79,7 @@ public struct NvTypographySpec: Equatable, Sendable {
         whiteSpace: NvWhiteSpace = .normal,
         wordBreak: NvWordBreak = .normal,
         overflowWrap: NvOverflowWrap = .normal,
-        fontVariations: [NvFontVariationAxis] = []
+        fontVariations: [NativeViewHost.NvFontVariationAxis] = []
     ) {
         self.fontFamily = fontFamily
         self.fontSize = fontSize
@@ -106,6 +106,19 @@ public struct NvTypographySpec: Equatable, Sendable {
                 family = String(decoding: UnsafeBufferPointer(start: fptr.advanced(by: off), count: len), as: UTF8.self)
             }
         }
+        var runVariations: [NativeViewHost.NvFontVariationAxis] = []
+        if let vptr = p.variations, run.font_var_len > 0 {
+            let off = Int(run.font_var_off), len = Int(run.font_var_len)
+            if off + len <= Int(p.variation_count) {
+                runVariations.reserveCapacity(len)
+                for idx in off..<(off + len) {
+                    let a = vptr[idx]
+                    if let axis = NativeViewHost.NvFontVariationAxis(tagBeU32: a.tag, value: a.value == 0 ? 0 : a.value) {
+                        runVariations.append(axis)
+                    }
+                }
+            }
+        }
         let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
         case NV_LINE_HEIGHT_POINTS: .points
         case NV_LINE_HEIGHT_PERCENT: .percent
@@ -125,11 +138,12 @@ public struct NvTypographySpec: Equatable, Sendable {
             decoration: UInt32(run.text_decoration),
             whiteSpace: NvWhiteSpace(rawValue: UInt32(p.white_space)) ?? .normal,
             wordBreak: NvWordBreak(rawValue: UInt32(p.word_break)) ?? .normal,
-            overflowWrap: NvOverflowWrap(rawValue: UInt32(p.overflow_wrap)) ?? .normal
+            overflowWrap: NvOverflowWrap(rawValue: UInt32(p.overflow_wrap)) ?? .normal,
+            fontVariations: runVariations
         )
     }
 
-    public init(textStyle s: NvTextStyle, fontVariations: [NvFontVariationAxis] = []) {
+    public init(textStyle s: NvTextStyle, fontVariations: [NativeViewHost.NvFontVariationAxis] = []) {
         self.init(
             fontFamily: s.fontFamily, fontSize: s.fontSize, fontWeight: s.fontWeight, italic: s.italic,
             letterSpacing: s.letterSpacing, lineHeightUnit: s.lineHeight.unit, lineHeight: s.lineHeight.value,
@@ -215,7 +229,7 @@ public final class NvTypographyEngine: @unchecked Sendable {
     }
 
     public func font(
-        size: CGFloat, weight: UInt16, italic: Bool, family: String = "", variations: [NvFontVariationAxis] = []
+        size: CGFloat, weight: UInt16, italic: Bool, family: String = "", variations: [NativeViewHost.NvFontVariationAxis] = []
     ) -> CTFont? {
         if variations.isEmpty {
             return family.utf8CString.withUnsafeBufferPointer { buf in

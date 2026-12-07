@@ -12,6 +12,7 @@ import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,5 +62,32 @@ class NvFontVariationsAndWideColorComposeTest {
         assertNotNull(textNode)
         assertEquals(ColorSpaces.DisplayP3, nvResolveBoxFill(boxNode!!.box)!!.colorSpace)
         assertEquals(fv, textNode!!.textStyle.fontVariations)
+    }
+
+    @Test
+    fun cachesVariableFontFamilyAndPreservesPerRunBoldItalicAndVariationResets() {
+        val fvA = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(350f))
+        val fvB = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ), floatArrayOf(800f, 20f))
+        val settingsA = composeFontVariationSettings(fvA)
+        val f1 = composeFontFamily("sans-serif", androidx.compose.ui.text.font.FontWeight.Normal, androidx.compose.ui.text.font.FontStyle.Normal, settingsA)
+        val f2 = composeFontFamily("sans-serif", androidx.compose.ui.text.font.FontWeight.Normal, androidx.compose.ui.text.font.FontStyle.Normal, settingsA)
+        assertTrue("identical variable FontFamily hits cache", f1 === f2)
+
+        val runs = listOf(
+            NvTextRun("Base ", 0xFF000000.toInt(), 0, 16f, 400, false, 0f, 0, false, "", fvA, 10),
+            NvTextRun("Bold ", 0xFF000000.toInt(), 0, 16f, 700, true, 0f, 0, false, "", fvA, 10),
+            NvTextRun("Heavy ", 0xFF000000.toInt(), 0, 16f, 400, false, 0f, 0, false, "", fvB, 11),
+            NvTextRun("Reset", 0xFF000000.toInt(), 0, 16f, 400, false, 0f, 0, false, "", null, 0),
+        )
+        val annotated = runs.toAnnotatedString(androidx.compose.ui.unit.Density(1f), 1f, "sans-serif", fvA)
+        assertEquals(4, annotated.spanStyles.size)
+        val baseFam = annotated.spanStyles[0].item.fontFamily
+        val boldItalicFam = annotated.spanStyles[1].item.fontFamily
+        val heavyFam = annotated.spanStyles[2].item.fontFamily
+        val resetFam = annotated.spanStyles[3].item.fontFamily
+        assertNotNull("inline bold+italic run inside variable paragraph gets matching FontFamily (#9)", boldItalicFam)
+        assertTrue("bold+italic run uses distinct FontFamily from normal run", baseFam !== boldItalicFam)
+        assertTrue("override run uses distinct FontFamily from base run (#12)", baseFam !== heavyFam)
+        assertTrue("explicit reset run drops variable FontFamily (#12)", resetFam !== baseFam && resetFam != null)
     }
 }

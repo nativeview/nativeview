@@ -47,6 +47,7 @@
 pub mod edit;
 pub mod geometry;
 mod paint;
+mod spans_paint;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 

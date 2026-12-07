@@ -1,20 +1,28 @@
 // Shared `nv.text_input` scene-table decoder for desktop C++ leaves (GTK4, Qt Widgets/Quick,
 // Windows Win32/D2D). Reads the generated `nv.text_input` table directly from `SceneReader` +
-// `TableReader`.
+// `TableReader`, including `nv.res.text_input_spans` resource resolution and caching.
 #pragma once
 
 #include "nv/text_input/controlled.hpp"
-#include "nv/text_input/nv_text_input_tables.generated.h"
 #include "nv/text_input/hints.hpp"
+#include "nv/text_input/nv_text_input_tables.generated.h"
+#include "nv/text_input/spans.hpp"
 
+#include <nv/host/component_registry.hpp>
 #include <nv/host/scene_nodes.hpp>
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace nv::text_input {
+
+/// Resource kind `Key64` for `nv.res.text_input_spans` (single-sourced from generated table header).
+inline constexpr host::Key64 kTextInputSpansKind{NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND};
 
 /// Owned snapshot of one node's `nv.text_input` row.
 struct TextInputSnapshot {
@@ -32,6 +40,7 @@ struct TextInputSnapshot {
   uint32_t min_length = 0u;
   uint32_t max_length = 0u;
   uint32_t value_gen = 0u;
+  uint32_t spans_res = 0u;  // `nv.res.text_input_spans` resource ID (`0` = none)
 
   [[nodiscard]] constexpr bool wants(NvTextInputEvent ev) const noexcept {
     return (events & event_set_bit(ev)) != 0u;
@@ -81,8 +90,99 @@ struct TextInputSnapshot {
   out.min_length = r.opt_u32(NV_TABLE_TEXT_INPUT_MIN_LENGTH).value_or(0u);
   out.max_length = r.opt_u32(NV_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u);
   out.value_gen = r.bits(NV_TABLE_TEXT_INPUT_VALUE_GEN);
+  out.spans_res = r.bits(NV_TABLE_TEXT_INPUT_SPANS);
   return true;
 }
+
+/// Resolves & decodes `nv.res.text_input_spans` for `snap` via `host::ResourceLookup`.
+/// Strictly suppresses styled spans (returning `std::nullopt`) when `spans_res == 0` or
+/// `snap.effective_secure()` is true.
+[[nodiscard]] inline std::optional<DecodedTextInputSpans> resolve_text_input_spans(
+    const TextInputSnapshot& snap, host::ResourceLookup resources) {
+  if (snap.spans_res == 0u || snap.effective_secure()) return std::nullopt;
+  const std::span<const uint8_t> bytes = resources.get(snap.spans_res, kTextInputSpansKind);
+  if (bytes.empty()) return std::nullopt;
+  return decode_text_input_spans(bytes);
+}
+
+/// Resolves & decodes `nv.res.text_input_spans` for `snap` from any scene guard exposing
+/// `.resource(uint32_t)` (e.g. `host::RuntimeSceneGuard`), strictly suppressing password fields.
+template <class Guard>
+[[nodiscard]] inline std::optional<DecodedTextInputSpans> resolve_text_input_spans(
+    const TextInputSnapshot& snap, const Guard* guard) {
+  if (guard == nullptr || snap.spans_res == 0u || snap.effective_secure()) return std::nullopt;
+  const std::span<const uint8_t> bytes = host::scene_resource_bytes(guard, snap.spans_res, kTextInputSpansKind);
+  if (bytes.empty()) return std::nullopt;
+  return decode_text_input_spans(bytes);
+}
+
+/// Shared per-node `nv.res.text_input_spans` resource-binding and decode cache for C++ leaves.
+/// Subscribes `ResourceBinder` to `spans_res` during `prepare_batch`, strictly suppresses spans on
+/// secure/password inputs, and skips re-decoding when `(spans_res, dirty)` is unchanged.
+class TextInputSpansCache {
+ public:
+  struct Entry {
+    uint32_t resource_id = 0u;
+    std::optional<DecodedTextInputSpans> decoded;
+  };
+
+  void prepare_batch(const host::SceneReader& scene, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, bool full) {
+    const auto drop_owner = [&](uint32_t nid) {
+      binder.clear(nid);
+      entries_.erase(nid);
+    };
+    const auto is_live_owner = [&](uint32_t nid) noexcept {
+      const uint32_t idx = host::node_index(nid);
+      return scene.is_live(idx) && scene.node_id(idx) == nid && table.row_of_node(idx).has_value();
+    };
+    for (const uint32_t nid : detached_owners) drop_owner(nid);
+    if (full && !entries_.empty()) {
+      std::vector<uint32_t> stale;
+      for (const auto& [nid, _] : entries_) {
+        if (!is_live_owner(nid)) stale.push_back(nid);
+      }
+      for (const uint32_t nid : stale) drop_owner(nid);
+    }
+    const auto sync_owner = [&](uint32_t nid, bool force_reread) {
+      const uint32_t idx = host::node_index(nid);
+      const auto row = (scene.is_live(idx) && scene.node_id(idx) == nid) ? table.row_of_node(idx) : std::nullopt;
+      if (!row) {
+        drop_owner(nid);
+        return;
+      }
+      const host::RowRef r(&table, *row, &NV_TABLE_TEXT_INPUT_DESC);
+      const bool secure = is_secure_input(r.boolean(NV_TABLE_TEXT_INPUT_SECURE),
+                                          static_cast<uint8_t>(r.bits(NV_TABLE_TEXT_INPUT_INPUT_KIND)));
+      const uint32_t res_id = secure ? 0u : r.bits(NV_TABLE_TEXT_INPUT_SPANS);
+      if (res_id == 0u) {
+        drop_owner(nid);
+        return;
+      }
+      binder.set_one(nid, res_id);
+      auto [it, inserted] = entries_.try_emplace(nid);
+      Entry& e = it->second;
+      if (!inserted && !force_reread && e.resource_id == res_id) return;
+      e.resource_id = res_id;
+      const std::span<const uint8_t> bytes = resources.get(res_id, kTextInputSpansKind);
+      e.decoded = bytes.empty() ? std::nullopt : decode_text_input_spans(bytes);
+    };
+    host::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_owner);
+  }
+
+  [[nodiscard]] const DecodedTextInputSpans* find(uint32_t node_id) const noexcept {
+    const auto it = entries_.find(node_id);
+    return (it != entries_.end() && it->second.decoded.has_value()) ? &*it->second.decoded : nullptr;
+  }
+
+  void erase(uint32_t node_id) noexcept { entries_.erase(node_id); }
+  void clear() noexcept { entries_.clear(); }
+
+ private:
+  std::unordered_map<uint32_t, Entry> entries_;
+};
 
 /// Computes `NativeViewComponent::subtag` for a node carrying `nv.text_input`:
 /// bit 0 = effective multiline (single-line <-> multiline forces native control recreation).

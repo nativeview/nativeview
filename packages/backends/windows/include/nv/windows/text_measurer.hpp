@@ -92,6 +92,8 @@ class DirectWriteTextMeasurer {
     if (layout == nullptr || para.run_count <= 1u || para.runs == nullptr) return;
     IDWriteTextLayout1* l1 = nullptr;
     (void)layout->QueryInterface(__uuidof(IDWriteTextLayout1), reinterpret_cast<void**>(&l1));
+    IDWriteTextLayout4* l4 = nullptr;
+    (void)layout->QueryInterface(__uuidof(IDWriteTextLayout4), reinterpret_cast<void**>(&l4));
     UINT32 u16_pos = 0u;
     for (uint32_t i = 0u; i < para.run_count; ++i) {
       const NvTextRun& run = para.runs[i];
@@ -111,9 +113,11 @@ class DirectWriteTextMeasurer {
         (void)layout->SetStrikethrough((run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
                                        range);
         if (l1 != nullptr && run.letter_spacing != 0.0f) (void)l1->SetCharacterSpacing(0.0f, run.letter_spacing, 0.0f, range);
+        if (l4 != nullptr && para.variations != nullptr) apply_run_variations(l4, host::run_variations(para, run), range);
       }
       u16_pos += len;
     }
+    if (l4 != nullptr) l4->Release();
     if (l1 != nullptr) l1->Release();
   }
 
@@ -122,6 +126,8 @@ class DirectWriteTextMeasurer {
     if (layout == nullptr || runs.empty()) return;
     IDWriteTextLayout1* l1 = nullptr;
     (void)layout->QueryInterface(__uuidof(IDWriteTextLayout1), reinterpret_cast<void**>(&l1));
+    IDWriteTextLayout4* l4 = nullptr;
+    (void)layout->QueryInterface(__uuidof(IDWriteTextLayout4), reinterpret_cast<void**>(&l4));
     UINT32 u16_pos = 0u;
     for (const WinTextRun& run : runs) {
       if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > text.size()) continue;
@@ -141,9 +147,11 @@ class DirectWriteTextMeasurer {
         (void)layout->SetStrikethrough((run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
                                        range);
         if (l1 != nullptr && run.letter_spacing != 0.0f) (void)l1->SetCharacterSpacing(0.0f, run.letter_spacing, 0.0f, range);
+        if (l4 != nullptr) apply_run_variations(l4, run.font_variations, range);
       }
       u16_pos += len;
     }
+    if (l4 != nullptr) l4->Release();
     if (l1 != nullptr) l1->Release();
   }
 
@@ -252,6 +260,21 @@ class DirectWriteTextMeasurer {
   }
 
  private:
+  static void apply_run_variations(IDWriteTextLayout4* l4, std::span<const host::FontVariationAxis> axes,
+                                   DWRITE_TEXT_RANGE range) {
+    if (axes.empty()) {
+      (void)l4->SetFontAxisValues(nullptr, 0u, range);
+      return;
+    }
+    std::vector<DWRITE_FONT_AXIS_VALUE> dw_axes;
+    dw_axes.reserve(axes.size());
+    for (const host::FontVariationAxis& a : axes) {
+      const auto ch = a.tag_chars();
+      dw_axes.push_back(DWRITE_FONT_AXIS_VALUE{DWRITE_MAKE_FONT_AXIS_TAG(ch[0], ch[1], ch[2], ch[3]), a.value});
+    }
+    (void)l4->SetFontAxisValues(dw_axes.data(), static_cast<UINT32>(dw_axes.size()), range);
+  }
+
   /// Windows' face of a CSS generic family (Chromium's defaults); null for a named family.
   static const wchar_t* generic_face(host::GenericFamily generic) noexcept {
     switch (generic) {

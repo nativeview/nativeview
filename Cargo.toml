@@ -78,6 +78,7 @@ members = [
     "packages/modules/app-scene/web",
     "packages/modules/assets",
     "packages/modules/blur",
+    "packages/modules/blur/skia",
     "packages/modules/blur/web",
     "packages/modules/button",
     "packages/modules/button/skia",
@@ -96,6 +97,9 @@ members = [
     "packages/modules/checkbox/web",
     "packages/modules/clipboard",
     "packages/modules/clipboard/web",
+    "packages/modules/date-picker",
+    "packages/modules/date-picker/skia",
+    "packages/modules/date-picker/web",
     "packages/modules/date-text",
     "packages/modules/date-text/skia",
     "packages/modules/date-text/web",
@@ -139,6 +143,9 @@ members = [
     "packages/modules/progress/web",
     "packages/modules/scroll-physics",
     "packages/modules/secure-store",
+    "packages/modules/select",
+    "packages/modules/select/skia",
+    "packages/modules/select/web",
     "packages/modules/shader",
     "packages/modules/shader/skia",
     "packages/modules/shader/web",
@@ -279,6 +286,7 @@ nativeview-app-scene = { path = "packages/modules/app-scene" }
 nativeview-app-scene-web = { path = "packages/modules/app-scene/web" }
 nativeview-assets = { path = "packages/modules/assets" }
 nativeview-blur = { path = "packages/modules/blur" }
+nativeview-blur-skia = { path = "packages/modules/blur/skia" }
 nativeview-blur-web = { path = "packages/modules/blur/web" }
 nativeview-button = { version = "0.1.0-rc.1", path = "packages/modules/button" }
 nativeview-button-skia = { version = "0.1.0-rc.1", path = "packages/modules/button/skia" }
@@ -297,6 +305,9 @@ nativeview-checkbox-skia = { version = "0.1.0-rc.1", path = "packages/modules/ch
 nativeview-checkbox-web = { version = "0.1.0-rc.1", path = "packages/modules/checkbox/web" }
 nativeview-clipboard = { version = "0.1.0-rc.1", path = "packages/modules/clipboard" }
 nativeview-clipboard-web = { path = "packages/modules/clipboard/web" }
+nativeview-date-picker = { version = "0.1.0-rc.1", path = "packages/modules/date-picker" }
+nativeview-date-picker-skia = { version = "0.1.0-rc.1", path = "packages/modules/date-picker/skia" }
+nativeview-date-picker-web = { version = "0.1.0-rc.1", path = "packages/modules/date-picker/web" }
 nativeview-date-text = { version = "0.1.0-rc.1", path = "packages/modules/date-text" }
 nativeview-date-text-skia = { path = "packages/modules/date-text/skia" }
 nativeview-date-text-web = { path = "packages/modules/date-text/web" }
@@ -339,6 +350,9 @@ nativeview-progress-skia = { version = "0.1.0-rc.1", path = "packages/modules/pr
 nativeview-progress-web = { version = "0.1.0-rc.1", path = "packages/modules/progress/web" }
 nativeview-scroll-physics = { version = "0.1.0-rc.1", path = "packages/modules/scroll-physics" }
 nativeview-secure-store = { path = "packages/modules/secure-store" }
+nativeview-select = { version = "0.1.0-rc.1", path = "packages/modules/select" }
+nativeview-select-skia = { version = "0.1.0-rc.1", path = "packages/modules/select/skia" }
+nativeview-select-web = { version = "0.1.0-rc.1", path = "packages/modules/select/web" }
 nativeview-shader = { version = "0.1.0-rc.1", path = "packages/modules/shader" }
 nativeview-shader-skia = { path = "packages/modules/shader/skia" }
 nativeview-shader-web = { path = "packages/modules/shader/web" }

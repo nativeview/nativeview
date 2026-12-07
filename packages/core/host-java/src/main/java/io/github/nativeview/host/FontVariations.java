@@ -129,6 +129,46 @@ public final class FontVariations {
                 len == bufVals.length ? bufVals : Arrays.copyOf(bufVals, len));
     }
 
+    /** Parses a CSS/Android {@code font-variation-settings} string (e.g. {@code "wght" 700, 'opsz' 24}) into canonical {@link FontVariations}. */
+    public static FontVariations parseSettings(String settings) {
+        if (settings == null || settings.isEmpty() || "normal".equalsIgnoreCase(settings.trim())) return EMPTY;
+        final int[] rawTags = new int[MAX_AXES];
+        final float[] rawVals = new float[MAX_AXES];
+        int count = 0;
+        final int len = settings.length();
+        int i = 0;
+        while (i < len && count < MAX_AXES) {
+            while (i < len && (settings.charAt(i) == ' ' || settings.charAt(i) == '\t' || settings.charAt(i) == ',')) i++;
+            if (i >= len) break;
+            final char q = settings.charAt(i);
+            if (q != '"' && q != '\'') break;
+            i++;
+            final StringBuilder tagBuf = new StringBuilder(4);
+            while (i < len && settings.charAt(i) != q) {
+                if (settings.charAt(i) == '\\' && i + 1 < len) i++;
+                tagBuf.append(settings.charAt(i++));
+            }
+            if (i >= len || settings.charAt(i) != q) break;
+            i++;
+            while (i < len && (settings.charAt(i) == ' ' || settings.charAt(i) == '\t')) i++;
+            final int numStart = i;
+            while (i < len && settings.charAt(i) != ',' && settings.charAt(i) != ' ' && settings.charAt(i) != '\t') i++;
+            final int t = parseTag(tagBuf.toString());
+            if (t != 0 && i > numStart) {
+                try {
+                    final float v = Float.parseFloat(settings.substring(numStart, i));
+                    if (Float.isFinite(v)) {
+                        rawTags[count] = t;
+                        rawVals[count] = v;
+                        count++;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return count == 0 ? EMPTY : of(Arrays.copyOf(rawTags, count), Arrays.copyOf(rawVals, count));
+    }
+
     /** Strictly decodes canonical {@code nv.res.font_variations} bytes, or {@code null} if malformed. */
     public static FontVariations decode(ByteBuffer raw) {
         if (raw == null) return null;

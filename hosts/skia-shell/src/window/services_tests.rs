@@ -28,6 +28,10 @@ use nativeview_haptics::{
     DirectHapticsClient, HapticsBackend, HapticsService, ImpactStyle, MemoryHaptics,
     NotificationHaptic,
 };
+use nativeview_notifications::{
+    DirectNotificationsClient, MemoryNotifications, NotificationEventKind, NotificationPermission,
+    NotificationRequest, NotificationUrgency, NotificationsBackend, NotificationsService,
+};
 use nativeview_host_services::{
     FfiHostServices, HostServiceProvider, MemoryHostServices, ServiceError, ServiceSlots,
 };
@@ -61,6 +65,7 @@ pub(super) static DIRECT_REGISTRY_TEST_LOCK: Mutex<()> = Mutex::new(());
 pub(super) struct TestMemoryHandles {
     pub(super) linking: Arc<MemoryLinking>,
     pub(super) haptics: Arc<MemoryHaptics>,
+    pub(super) notifications: Arc<MemoryNotifications>,
     pub(super) desktop_menu: Arc<MemoryDesktopMenu>,
     pub(super) channel_bus: Arc<Mutex<NvChannelBus>>,
 }
@@ -71,6 +76,9 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
     fs.set_standard_path(StandardPathKind::Cache, "/tmp/nv-test-cache");
     let linking = Arc::new(MemoryLinking::new());
     let haptics = Arc::new(MemoryHaptics::new());
+    let notifications = Arc::new(MemoryNotifications::with_permission(
+        NotificationPermission::Granted,
+    ));
     let desktop_menu = Arc::new(MemoryDesktopMenu::new());
     let sys_env = Arc::new(MemorySystemEnv::with_initial(
         ThemeSnapshot {
@@ -98,6 +106,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
         .set_value(LinkingService::new(Arc::clone(&linking)))
         .set_value(SystemEnvService::new(sys_env))
         .set::<HapticsService>(Arc::new(HapticsService::new(Arc::clone(&haptics))))
+        .set::<NotificationsService>(Arc::new(NotificationsService::new(Arc::clone(&notifications))))
         .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(Arc::clone(&desktop_menu))))
         .build();
 
@@ -107,6 +116,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
         TestMemoryHandles {
             linking,
             haptics,
+            notifications,
             desktop_menu,
             channel_bus,
         },
@@ -128,7 +138,16 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
     let local_async = Arc::new(LocalAsyncTable::new());
 
     // SAFETY: `direct_binding` stays alive and registered for the entire scope of this test.
-    let (clipboard, filesystem, secure_store, linking, system_env, haptics, desktop_menu) = unsafe {
+    let (
+        clipboard,
+        filesystem,
+        secure_store,
+        linking,
+        system_env,
+        haptics,
+        notifications,
+        desktop_menu,
+    ) = unsafe {
         (
             DirectClipboardClient::from_env(env, Arc::clone(&local_async))
                 .expect("direct clipboard ops"),
@@ -142,6 +161,8 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
                 .expect("direct system-env ops"),
             DirectHapticsClient::from_env(env, Arc::clone(&local_async))
                 .expect("direct haptics ops"),
+            DirectNotificationsClient::from_env(env, Arc::clone(&local_async))
+                .expect("direct notifications ops"),
             DirectDesktopMenuClient::from_env(env, Arc::clone(&local_async))
                 .expect("direct desktop-menu ops"),
         )
@@ -200,6 +221,33 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
     haptics.notification(NotificationHaptic::Success).unwrap();
     haptics.selection().unwrap();
     assert_eq!(handles.haptics.log().len(), 3);
+
+    // 6a. Direct typed Notifications (`interface_id = 0x0015`)
+    assert_eq!(
+        notifications.check_permission().unwrap(),
+        NotificationPermission::Granted
+    );
+    notifications
+        .schedule_or_show(NotificationRequest {
+            id: "skia-test-1".into(),
+            title: "Build Complete".into(),
+            body: "All checks green".into(),
+            subtitle: Some("Skia".into()),
+            tag: Some("ci".into()),
+            urgency: NotificationUrgency::Normal,
+            silent: false,
+            action_labels: vec!["Open".into()],
+        })
+        .unwrap();
+    assert_eq!(handles.notifications.active_notifications().len(), 1);
+    handles.notifications.simulate_click("skia-test-1", Some(0)).unwrap();
+    let polled = notifications.poll_events().unwrap();
+    assert_eq!(polled.len(), 1);
+    assert_eq!(polled[0].kind, NotificationEventKind::Clicked);
+    assert_eq!(polled[0].id, "skia-test-1");
+    assert_eq!(polled[0].action_index, Some(0));
+    assert!(notifications.poll_events().unwrap().is_empty());
+    notifications.cancel_all().unwrap();
 
     // 6b. Direct typed DesktopMenu (`interface_id = 0x0017`)
     assert_eq!(
@@ -758,6 +806,42 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
         services.typed_events().queued_len(),
         0,
         "SkiaHostServices theme/scale updates must be notify-only with 0 pull-queue buildup"
+    );
+
+    // Verify native `NotificationsService` is wired into both `ServiceSlots` and Direct-FFI ops.
+    let notifications_slot = services
+        .slots()
+        .get::<NotificationsService>()
+        .expect("notifications slot");
+    let (direct_binding, _) = DirectSurfaceBinding::new(
+        SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen()),
+        Arc::new(WakeBridge::new()),
+    );
+    let local_async = Arc::new(LocalAsyncTable::new());
+    // SAFETY: `direct_binding` stays alive for the scope of this check.
+    let direct_notifications =
+        unsafe { DirectNotificationsClient::from_env(direct_binding.env(), local_async) }
+            .expect("direct native notifications ops");
+    let slot_perm = notifications_slot.check_permission();
+    let direct_perm = direct_notifications.check_permission();
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(slot_perm, Ok(NotificationPermission::NotDetermined));
+        assert_eq!(direct_perm, Ok(NotificationPermission::NotDetermined));
+        assert_eq!(
+            direct_notifications.cancel_all(),
+            Err(nativeview_abi::NvModStatus::Unsupported)
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(slot_perm, direct_perm);
+    }
+    assert!(notifications_slot.poll_events().unwrap().is_empty());
+    assert!(direct_notifications.poll_events().unwrap().is_empty());
+    assert_eq!(
+        direct_notifications.cancel_notification(""),
+        Err(nativeview_abi::NvModStatus::InvalidArg)
     );
 }
 

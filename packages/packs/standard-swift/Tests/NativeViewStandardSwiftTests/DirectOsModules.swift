@@ -12,10 +12,12 @@ import NativeViewFilesystemApple
 import NativeViewHapticsApple
 import NativeViewHost
 import NativeViewLinkingApple
+import NativeViewNotificationsApple
 import NativeViewSecureStoreApple
 import NativeViewStandardSwift
 import NativeViewSwiftUI
 import NativeViewSystemEnvApple
+import NotificationsHybridAbi
 import SecureStoreHybridAbi
 import SystemEnvHybridAbi
 import XCTest
@@ -173,6 +175,16 @@ final class NvDirectOsModulesTests: XCTestCase {
         try haptics.notification(surface: emptySurface, kind: .success)
         try haptics.selection(surface: emptySurface)
         #endif
+
+        // 7. Notifications (safe unbundled UNUserNotificationCenter guard)
+        let notifications = AppleNotificationsHost()
+        XCTAssertFalse(AppleNotificationsHost.isBundled)
+        XCTAssertEqual(try notifications.checkPermission(surface: emptySurface), .notDetermined)
+        XCTAssertTrue(try notifications.pollEvents(surface: emptySurface).isEmpty)
+        XCTAssertThrowsError(try notifications.cancelAll(surface: emptySurface))
+        let notifModules = NvDirectOsModules(applyMenuToNSApp: false)
+        XCTAssertEqual(try notifModules.notifications.checkPermission(surface: emptySurface), .notDetermined)
+        XCTAssertTrue(try notifModules.notifications.pollEvents(surface: emptySurface).isEmpty)
     }
 
     /// `NvDirectOsModules.handleIncomingUrl` (SwiftUI `.onOpenURL`) feeds the one Linking queue;
@@ -291,6 +303,16 @@ final class NvDirectOsModulesTests: XCTestCase {
             schemaHash: HapticsDirectConstants.schemaHash,
             expectedSize: MemoryLayout<NvModHapticsHostOps>.stride
         ))
+        let rawNotif = try XCTUnwrap(session.getHostOps(
+            interfaceId: NotificationsDirectConstants.serviceId,
+            schemaHash: NotificationsDirectConstants.schemaHash,
+            expectedSize: MemoryLayout<NvModNotificationsHostOps>.stride
+        ))
+        let notifOps = rawNotif.assumingMemoryBound(to: NvModNotificationsHostOps.self).pointee
+        var notifPerm: UInt8 = 99
+        XCTAssertEqual(notifOps.check_permission!(notifOps.host_ctx, emptySurface, &notifPerm), ModStatus.ok.rawValue)
+        XCTAssertEqual(notifPerm, NotificationPermission.notDetermined.rawValue)
+        XCTAssertEqual(notifOps.cancel_all!(notifOps.host_ctx, emptySurface), ModStatus.unsupported.rawValue)
         let rawCam = try XCTUnwrap(session.getHostOps(
             interfaceId: CameraDirectConstants.serviceId,
             schemaHash: CameraDirectConstants.schemaHash,
@@ -318,6 +340,11 @@ final class NvDirectOsModulesTests: XCTestCase {
             interfaceId: HapticsDirectConstants.serviceId,
             schemaHash: HapticsDirectConstants.schemaHash,
             expectedSize: MemoryLayout<NvModHapticsHostOps>.stride
+        ))
+        XCTAssertNil(session.getHostOps(
+            interfaceId: NotificationsDirectConstants.serviceId,
+            schemaHash: NotificationsDirectConstants.schemaHash,
+            expectedSize: MemoryLayout<NvModNotificationsHostOps>.stride
         ))
         XCTAssertNil(session.getHostOps(
             interfaceId: CameraDirectConstants.serviceId,

@@ -134,19 +134,20 @@ class NvSurfaceComposeTest {
         val rWeights = intArrayOf(400, 400, 700)
         val rStyles = intArrayOf(0, 0, 0)
         val rFamilies = arrayOf("", "monospace", "serif")
+        val rVariations = arrayOf("", "", "")
         val rLs = floatArrayOf(0f, 0f, 0f)
         val rLh = floatArrayOf(0f, 0f, 0f)
         val rLhU = intArrayOf(0, 0, 0)
         measurer.measureParagraph(
-            multiText, rStarts, rEnds, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU,
+            multiText, rStarts, rEnds, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU,
             NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut,
         )
         assertTrue("multi-run measured ${multiOut.toList()}", multiOut[0] > 0f && multiOut[1] > 0f)
         val midY = multiOut[1] * 0.5f
-        assertEquals(10, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 4f, midY))
-        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] * 0.45f, midY))
-        assertEquals(12, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] - 4f, midY))
-        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] + 40f, midY))
+        assertEquals(10, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 4f, midY))
+        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] * 0.45f, midY))
+        assertEquals(12, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] - 4f, midY))
+        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rVariations, rLs, rLh, rLhU, NvTables.Values.TextAlign.START, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] + 40f, midY))
         // Right-aligned single run inside 400dp box: left edge misses, right edge hits!
         val rightStarts = intArrayOf(0)
         val rightEnds = intArrayOf(5)
@@ -156,11 +157,12 @@ class NvSurfaceComposeTest {
         val rightWeights = intArrayOf(400)
         val rightStyles = intArrayOf(0)
         val rightFamilies = arrayOf("monospace")
+        val rightVariations = arrayOf("")
         val rightLs = floatArrayOf(0f)
         val rightLh = floatArrayOf(0f)
         val rightLhU = intArrayOf(0)
-        assertEquals(0, measurer.hitTestParagraph("Hello", rightStarts, rightEnds, rightNodes, rightFlags, rightSizes, rightWeights, rightStyles, rightFamilies, rightLs, rightLh, rightLhU, NvTables.Values.TextAlign.RIGHT, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 4f, midY))
-        assertEquals(42, measurer.hitTestParagraph("Hello", rightStarts, rightEnds, rightNodes, rightFlags, rightSizes, rightWeights, rightStyles, rightFamilies, rightLs, rightLh, rightLhU, NvTables.Values.TextAlign.RIGHT, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 396f, midY))
+        assertEquals(0, measurer.hitTestParagraph("Hello", rightStarts, rightEnds, rightNodes, rightFlags, rightSizes, rightWeights, rightStyles, rightFamilies, rightVariations, rightLs, rightLh, rightLhU, NvTables.Values.TextAlign.RIGHT, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 4f, midY))
+        assertEquals(42, measurer.hitTestParagraph("Hello", rightStarts, rightEnds, rightNodes, rightFlags, rightSizes, rightWeights, rightStyles, rightFamilies, rightVariations, rightLs, rightLh, rightLhU, NvTables.Values.TextAlign.RIGHT, NvRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 396f, midY))
 
         // Capture skips inline descendants and populates multi-run paragraph runs (incl. fontFamily) on the paragraph root.
         val ps = TestScene()

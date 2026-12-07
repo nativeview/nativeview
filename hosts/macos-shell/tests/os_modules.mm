@@ -64,6 +64,25 @@ int main() {
         CHECK(caps.supports_video_recording == caps.has_camera);
         CHECK((caps.max_concurrent_sessions >= 1u) == caps.has_camera);
       }
+      static_assert(NV_MOD_NOTIFICATIONS == 1,
+                    "macos_os_modules_test expects notifications enabled");
+      const auto *notif_ops = static_cast<const NvModNotificationsHostOps *>(
+          api->get_host_ops(NV_MOD_NOTIFICATIONS_SERVICE_ID, NV_MOD_NOTIFICATIONS_SCHEMA_HASH,
+                            sizeof(NvModNotificationsHostOps)));
+      CHECK(notif_ops != nullptr);
+      if (notif_ops != nullptr) {
+        NvHybridNotificationPermission perm = 99u;
+        CHECK(notif_ops->check_permission(notif_ops->host_ctx, root_tok, &perm) == NV_MOD_OK);
+        CHECK(perm == NV_HYBRID_NOTIFICATION_PERMISSION_NOT_DETERMINED);
+        nv::host::BytesSinkCollector ev_sink;
+        CHECK(notif_ops->poll_events(notif_ops->host_ctx, root_tok,
+                                     &nv::host::BytesSinkCollector::callback,
+                                     &ev_sink) == NV_MOD_OK);
+        CHECK(ev_sink.called() && !ev_sink.violated());
+        nv::host::WireReader ev_reader(ev_sink.bytes());
+        CHECK(ev_reader.read_u32() == 0u && ev_reader.require_end());
+        CHECK(notif_ops->cancel_all(notif_ops->host_ctx, root_tok) == NV_MOD_UNSUPPORTED);
+      }
       modules.clipboard().clear(root_tok);
       CHECK(!modules.clipboard().hasText(root_tok));
       CHECK(!modules.clipboard().readText(root_tok).has_value());

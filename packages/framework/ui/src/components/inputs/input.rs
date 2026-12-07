@@ -11,7 +11,7 @@ use nativeview_view::{
     View,
 };
 
-use crate::components::inputs::text::{AutofillHint, InputMode, TextInput};
+use crate::components::inputs::text::{AutofillHint, InputMode, TextInput, TextInputSpans};
 use crate::components::interactive::{use_instance_id, with_input_states};
 use crate::components::roles::{error_indicator, error_text};
 use crate::components::tooltip::{
@@ -28,6 +28,7 @@ use crate::theme::use_theme;
 pub fn Input(
     #[prop(default)] value: TextProp,
     #[prop(default = 0)] value_gen: Prop<u32>,
+    #[prop(default)] spans: OptProp<TextInputSpans>,
     #[prop(default)] name: OptTextProp,
     #[prop(default)] input_type: OptTextProp,
     #[prop(default = false)] required: Prop<bool>,
@@ -112,6 +113,7 @@ pub fn Input(
         .required(required)
         .value(value)
         .value_gen(value_gen)
+        .spans(spans)
         .placeholder(placeholder)
         .multiline(multiline_copy)
         .secure(secure)

@@ -10,8 +10,9 @@ use nativeview_abi::{
 };
 use nativeview_backend_skia_desktop::physical_size::{apply_physical_size, Extent};
 use nativeview_backend_skia_desktop::{
-    chrome_hit_to_resize_direction, scale_to_x100, CoreHostServices, DesktopApp,
-    DesktopHostBridge, DesktopHostError, DesktopHostEvent, DesktopSession, LayoutEngineChoice,
+    chrome_hit_to_resize_direction, chrome_hit_to_scene_command, scale_to_x100, CoreHostServices,
+    DesktopApp, DesktopHostBridge, DesktopHostError, DesktopHostEvent, DesktopSceneCommand,
+    DesktopSession, LayoutEngineChoice,
 };
 use nativeview_engine::Viewport;
 use nativeview_interop::{
@@ -330,4 +331,22 @@ fn frameless_chrome_hit_maps_exhaustively_to_winit_resize_directions() {
         classify_window_chrome_hit(920.0, 16.0, &input).to_win32_nchittest(),
         9 // HTMAXBUTTON for Windows 11 Snap Layouts
     );
+
+    assert!(matches!(
+        chrome_hit_to_scene_command(SurfaceId::ROOT, WindowChromeHit::Caption),
+        Some(DesktopSceneCommand::StartDragWindow { surface_id }) if surface_id == SurfaceId::ROOT
+    ));
+    assert!(matches!(
+        chrome_hit_to_scene_command(SurfaceId::ROOT, WindowChromeHit::ResizeBottomRight),
+        Some(DesktopSceneCommand::StartDragResizeWindow { surface_id, hit })
+            if surface_id == SurfaceId::ROOT && hit == WindowChromeHit::ResizeBottomRight
+    ));
+    for ignored in [
+        WindowChromeHit::Client,
+        WindowChromeHit::MinimizeButton,
+        WindowChromeHit::MaximizeButton,
+        WindowChromeHit::CloseButton,
+    ] {
+        assert!(chrome_hit_to_scene_command(SurfaceId::ROOT, ignored).is_none());
+    }
 }

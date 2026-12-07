@@ -18,7 +18,7 @@ export 'src/canvas_semantics.dart';
 export 'src/canvas_controller.dart';
 export 'src/canvas_view.dart';
 export 'src/paired_surface.dart';
-export 'src/scene_effects.dart' show NvAffine2D;
+export 'src/scene_effects.dart' show NvAffine2D, nvBoxPath;
 export 'src/scene_painter.dart';
 export 'src/scene_style.dart';
 export 'src/scene_tree.dart';

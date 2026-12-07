@@ -141,10 +141,10 @@ impl BlurTint {
     }
 }
 
-/// Computes the CSS blur radius in logical px for the given material and intensity preset.
+/// Computes the effective blur radius in logical px for the given material and intensity preset.
 #[must_use]
 pub fn effective_blur_px(material: BlurMaterial, intensity: BlurIntensity) -> f32 {
-    (material.css_blur_px() * intensity.factor()).max(0.0)
+    material.blur_radius_px(intensity.factor())
 }
 
 /// Vivid geometric backdrop layer specification placed behind the `<BlurSurface>` card.

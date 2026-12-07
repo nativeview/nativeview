@@ -8,6 +8,7 @@ import NativeViewFilesystemApple
 import NativeViewHapticsApple
 import NativeViewHost
 import NativeViewLinkingApple
+import NativeViewNotificationsApple
 import NativeViewSecureStoreApple
 import NativeViewSwiftUI
 import NativeViewSystemEnvApple
@@ -20,6 +21,7 @@ public final class NvDirectOsModules: @unchecked Sendable {
     public let linking = AppleLinkingHost()
     public let systemEnv = AppleSystemEnvHost()
     public let haptics = AppleHapticsHost()
+    public let notifications = AppleNotificationsHost()
     public let desktopMenu: NvDesktopMenuAppleHost
     public let appScene = NvAppSceneAppleHost()
     public let camera = AppleCameraHost()
@@ -30,6 +32,7 @@ public final class NvDirectOsModules: @unchecked Sendable {
     private let linkingReg: LinkingHostRegistration
     private let systemEnvReg: SystemEnvHostRegistration
     private let hapticsReg: HapticsHostRegistration
+    private let notificationsReg: NotificationsHostRegistration
     private let desktopMenuReg: DesktopMenuHostRegistration
     private let appSceneReg: AppSceneHostRegistration
 
@@ -39,6 +42,7 @@ public final class NvDirectOsModules: @unchecked Sendable {
         self.clipboardReg = ClipboardHostRegistration(clipboard); self.filesystemReg = FilesystemHostRegistration(filesystem)
         self.secureStoreReg = SecureStoreHostRegistration(secureStore); self.linkingReg = LinkingHostRegistration(linking)
         self.systemEnvReg = SystemEnvHostRegistration(systemEnv); self.hapticsReg = HapticsHostRegistration(haptics)
+        self.notificationsReg = NotificationsHostRegistration(notifications)
         self.desktopMenuReg = DesktopMenuHostRegistration(desktopMenu); self.appSceneReg = AppSceneHostRegistration(appScene)
     }
 
@@ -55,7 +59,7 @@ public final class NvDirectOsModules: @unchecked Sendable {
         registerFn: NvDirectRegisterOpsFn, unregisterFn: NvDirectUnregisterOpsFn?, eventSink: NvDirectEventSink,
         wireRegisterFn: NvDirectRegisterWireBridgeFn? = NvRuntimeSession.linkedWireBridgeRegisterFn()
     ) -> Int32 {
-        desktopMenu.setEventSink(eventSink); appScene.setEventSink(eventSink); camera.setEventSink(eventSink)
+        notifications.setEventSink(eventSink); desktopMenu.setEventSink(eventSink); appScene.setEventSink(eventSink); camera.setEventSink(eventSink)
         let codes: [Int32] = [
             clipboardReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             filesystemReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
@@ -63,6 +67,7 @@ public final class NvDirectOsModules: @unchecked Sendable {
             linkingReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             systemEnvReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             hapticsReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
+            notificationsReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             desktopMenuReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             appSceneReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             camera.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
@@ -75,9 +80,9 @@ public final class NvDirectOsModules: @unchecked Sendable {
 
     public func unregisterAll() {
         let nullSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
-        systemEnv.stopObserving(); linking.setEventSink(nullSink); desktopMenu.setEventSink(nullSink)
+        systemEnv.stopObserving(); linking.setEventSink(nullSink); notifications.setEventSink(nullSink); desktopMenu.setEventSink(nullSink)
         appScene.setEventSink(nullSink); camera.setEventSink(nullSink)
-        camera.unregister(); appSceneReg.unregister(); desktopMenuReg.unregister()
+        camera.unregister(); appSceneReg.unregister(); desktopMenuReg.unregister(); notificationsReg.unregister()
         hapticsReg.unregister(); systemEnvReg.unregister(); linkingReg.unregister(); secureStoreReg.unregister()
         filesystemReg.unregister(); clipboardReg.unregister()
     }

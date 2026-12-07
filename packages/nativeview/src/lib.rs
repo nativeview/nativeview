@@ -302,6 +302,15 @@ pub mod modules {
     /// Cross-platform OS clipboard Direct-FFI capability module.
     #[cfg(feature = "docs")]
     pub use nativeview_clipboard as clipboard;
+    /// Native date picker (`nv.date_picker`) schema, calendar helpers, policy, and layout hook module.
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    pub use nativeview_date_picker as date_picker;
+    /// Skia leaf adapter painting standalone `nv.date_picker` controls (`DatePickerSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_date_picker_skia as date_picker_skia;
+    /// Web DOM & SSR leaf adapter for `nv.date_picker` (`DatePickerWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_date_picker_web as date_picker_web;
     /// OS-native live countdown/relative date text formatting module.
     #[cfg(feature = "ui")]
     pub use nativeview_date_text as date_text;
@@ -344,6 +353,15 @@ pub mod modules {
     /// Configurable deceleration, rubber-band, and snap scroll-physics module.
     #[cfg(any(feature = "ui", feature = "desktop"))]
     pub use nativeview_scroll_physics as scroll_physics;
+    /// Native select (`nv.select`) schema, `SelectOptions` resource, `SelectEvent` ABI, policy, and layout hook module.
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    pub use nativeview_select as select;
+    /// Skia leaf adapter painting standalone `nv.select` controls (`SelectSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_select_skia as select_skia;
+    /// Web DOM & SSR leaf adapter for `nv.select` (`SelectWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_select_web as select_web;
     /// Platform-aware keyboard shortcut registration and chord matching module.
     #[cfg(feature = "ui")]
     pub use nativeview_shortcuts as shortcuts;

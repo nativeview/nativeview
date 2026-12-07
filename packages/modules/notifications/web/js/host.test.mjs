@@ -225,4 +225,35 @@ test('policy bounds for id bytes and action labels are enforced', () => {
     () => host.scheduleOrShow(sampleReq('act-over', { actionLabels: tooManyActions })),
     (err) => err.code === rt.InvalidArg,
   );
+
+  assert.throws(
+    () => host.scheduleOrShow(sampleReq('title-over', {
+      title: 't'.repeat(NvNotificationsPolicy.maxNotificationTitleBytes + 1),
+    })),
+    (err) => err.code === rt.InvalidArg,
+  );
+  assert.throws(
+    () => host.scheduleOrShow(sampleReq('body-over', {
+      body: 'b'.repeat(NvNotificationsPolicy.maxNotificationBodyBytes + 1),
+    })),
+    (err) => err.code === rt.InvalidArg,
+  );
+  assert.throws(
+    () => host.scheduleOrShow(sampleReq('sub-over', {
+      subtitle: 's'.repeat(NvNotificationsPolicy.maxNotificationSubtitleBytes + 1),
+    })),
+    (err) => err.code === rt.InvalidArg,
+  );
+  assert.throws(
+    () => host.scheduleOrShow(sampleReq('tag-over', {
+      tag: 'g'.repeat(NvNotificationsPolicy.maxNotificationTagBytes + 1),
+    })),
+    (err) => err.code === rt.InvalidArg,
+  );
+  assert.throws(
+    () => host.scheduleOrShow(sampleReq('label-over', {
+      actionLabels: ['l'.repeat(NvNotificationsPolicy.maxNotificationActionLabelBytes + 1)],
+    })),
+    (err) => err.code === rt.InvalidArg,
+  );
 });
