@@ -4,17 +4,15 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use nativeview_hash::xxh64;
 use nativeview_rpc::Tag64;
 use nativeview_wire::{NvWireRpcHandle, NvWireTransportError};
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
 use crate::hub_index::{
-    run_backpressure_flusher, HubShared, HubState, PeerSubState, NONE_IDX,
+    generate_epoch, run_backpressure_flusher, HubShared, HubState, PeerSubState, NONE_IDX,
 };
 use crate::codec::{MAX_PUSH_INVALIDATE_TAGS, MAX_PUSH_SYNC_TAGS};
 
@@ -22,9 +20,6 @@ use crate::codec::{MAX_PUSH_INVALIDATE_TAGS, MAX_PUSH_SYNC_TAGS};
 pub const CATCHUP_RING_LEN: usize = 1024;
 /// Default hard cap on subscribed tags retained per peer session.
 pub const DEFAULT_MAX_SUBSCRIBED_TAGS_PER_PEER: usize = MAX_PUSH_SYNC_TAGS;
-
-const EPOCH_SEED: u64 = 0x4E56_455F_5055_5348; // "NV_PUSH"
-static NEXT_EPOCH_SALT: AtomicU64 = AtomicU64::new(1);
 
 /// Optional per-peer authorization hook restricting which [`Tag64`] keys a peer may subscribe to.
 ///
@@ -138,7 +133,7 @@ pub struct PublishTargets {
 /// assert_eq!(stats.matched_peers, 1);
 /// ```
 pub struct TagInvalidationHub {
-    shared: Arc<HubShared>,
+    pub(crate) shared: Arc<HubShared>,
     flusher_abort: Mutex<Option<AbortHandle>>,
 }
 
@@ -170,6 +165,9 @@ impl TagInvalidationHub {
                 next_wire_seq: AtomicU32::new(1),
                 has_backpressured: AtomicBool::new(false),
                 backpressure_notify: Arc::new(Notify::new()),
+                has_broker: AtomicBool::new(false),
+                next_broker_token: AtomicU64::new(1),
+                broker: Mutex::new(None),
             }),
             flusher_abort: Mutex::new(None),
         }
@@ -436,109 +434,8 @@ impl TagInvalidationHub {
                 backpressured: 0,
             };
         }
-        let eff_all = invalidate_all || tags.len() > MAX_PUSH_INVALIDATE_TAGS;
-        let mut wake_flusher = false;
-        let summary = {
-            let mut st = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            st.current_seq = st.current_seq.saturating_add(1);
-            let seq = st.current_seq;
-            let ring_slot = &mut st.ring[((seq - 1) as usize) % CATCHUP_RING_LEN];
-            ring_slot.seq = seq;
-            ring_slot.invalidate_all = eff_all;
-            ring_slot.tags.set(if eff_all { &[] } else { tags });
-
-            st.collect_targets_into_scratch(tags, eff_all, exclude_session);
-            let matched_peers = st.scratch_targets.len();
-
-            let Some(wire) = self.shared.wire.get() else {
-                return PublishTargets {
-                    seq,
-                    matched_peers,
-                    delivered: 0,
-                    backpressured: 0,
-                };
-            };
-
-            let mut tags_frame: Option<Bytes> = None;
-            let mut all_frame: Option<Bytes> = None;
-            let mut delivered = 0usize;
-            let mut backpressured = 0usize;
-
-            for i in 0..matched_peers {
-                let sid = st.scratch_targets[i];
-                let send_all = eff_all
-                    || st
-                        .peers
-                        .get(&sid)
-                        .is_some_and(|p| p.pending_invalidate_all);
-                let frame = if send_all {
-                    if all_frame.is_none() {
-                        let HubState {
-                            ref mut scratch_payload,
-                            ref mut scratch_frame,
-                            ..
-                        } = *st;
-                        all_frame = self.shared.encode_invalidate_frame_with(
-                            seq,
-                            true,
-                            &[],
-                            scratch_payload,
-                            scratch_frame,
-                        );
-                    }
-                    all_frame.clone()
-                } else {
-                    if tags_frame.is_none() {
-                        let HubState {
-                            ref mut scratch_payload,
-                            ref mut scratch_frame,
-                            ..
-                        } = *st;
-                        tags_frame = self.shared.encode_invalidate_frame_with(
-                            seq,
-                            false,
-                            tags,
-                            scratch_payload,
-                            scratch_frame,
-                        );
-                    }
-                    tags_frame.clone()
-                };
-                let Some(frame) = frame else {
-                    continue;
-                };
-                match wire.try_send_to_peer(sid, frame) {
-                    Ok(()) => {
-                        delivered += 1;
-                        if send_all {
-                            st.clear_backpressured(sid, seq);
-                        }
-                    }
-                    Err(NvWireTransportError::Backpressure(_)) => {
-                        backpressured += 1;
-                        if st.mark_backpressured(sid, seq) {
-                            wake_flusher = true;
-                        }
-                    }
-                    Err(_) => {}
-                }
-            }
-
-            self.shared
-                .has_backpressured
-                .store(!st.backpressured_peers.is_empty(), Ordering::Release);
-
-            PublishTargets {
-                seq,
-                matched_peers,
-                delivered,
-                backpressured,
-            }
-        };
-
-        if wake_flusher {
-            self.shared.backpressure_notify.notify_one();
-        }
+        let summary = self.shared.publish_local(tags, invalidate_all, exclude_session);
+        crate::broker::broadcast_local_publish(&self.shared, summary.seq, invalidate_all, tags);
         summary
     }
 
@@ -624,14 +521,117 @@ impl TagInvalidationHub {
     }
 }
 
-fn generate_epoch() -> u64 {
-    let salt = NEXT_EPOCH_SALT.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let mut seed_bytes = [0u8; 16];
-    seed_bytes[..8].copy_from_slice(&salt.to_le_bytes());
-    seed_bytes[8..].copy_from_slice(&nanos.to_le_bytes());
-    xxh64(&seed_bytes, EPOCH_SEED).max(1)
+impl HubShared {
+    /// Applies an invalidation locally (advancing catch-up ring + pushing to local peers) without
+    /// publishing to any attached horizontal broker.
+    pub(crate) fn publish_local(
+        &self,
+        tags: &[Tag64],
+        invalidate_all: bool,
+        exclude_session: Option<u32>,
+    ) -> PublishTargets {
+        let eff_all = invalidate_all || tags.len() > MAX_PUSH_INVALIDATE_TAGS;
+        let mut wake_flusher = false;
+        let summary = {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            st.current_seq = st.current_seq.saturating_add(1);
+            let seq = st.current_seq;
+            let ring_slot = &mut st.ring[((seq - 1) as usize) % CATCHUP_RING_LEN];
+            ring_slot.seq = seq;
+            ring_slot.invalidate_all = eff_all;
+            ring_slot.tags.set(if eff_all { &[] } else { tags });
+
+            st.collect_targets_into_scratch(tags, eff_all, exclude_session);
+            let matched_peers = st.scratch_targets.len();
+
+            let Some(wire) = self.wire.get() else {
+                return PublishTargets {
+                    seq,
+                    matched_peers,
+                    delivered: 0,
+                    backpressured: 0,
+                };
+            };
+
+            let mut tags_frame: Option<Bytes> = None;
+            let mut all_frame: Option<Bytes> = None;
+            let mut delivered = 0usize;
+            let mut backpressured = 0usize;
+
+            for i in 0..matched_peers {
+                let sid = st.scratch_targets[i];
+                let send_all = eff_all
+                    || st
+                        .peers
+                        .get(&sid)
+                        .is_some_and(|p| p.pending_invalidate_all);
+                let frame = if send_all {
+                    if all_frame.is_none() {
+                        let HubState {
+                            ref mut scratch_payload,
+                            ref mut scratch_frame,
+                            ..
+                        } = *st;
+                        all_frame = self.encode_invalidate_frame_with(
+                            seq,
+                            true,
+                            &[],
+                            scratch_payload,
+                            scratch_frame,
+                        );
+                    }
+                    all_frame.clone()
+                } else {
+                    if tags_frame.is_none() {
+                        let HubState {
+                            ref mut scratch_payload,
+                            ref mut scratch_frame,
+                            ..
+                        } = *st;
+                        tags_frame = self.encode_invalidate_frame_with(
+                            seq,
+                            false,
+                            tags,
+                            scratch_payload,
+                            scratch_frame,
+                        );
+                    }
+                    tags_frame.clone()
+                };
+                let Some(frame) = frame else {
+                    continue;
+                };
+                match wire.try_send_to_peer(sid, frame) {
+                    Ok(()) => {
+                        delivered += 1;
+                        if send_all {
+                            st.clear_backpressured(sid, seq);
+                        }
+                    }
+                    Err(NvWireTransportError::Backpressure(_)) => {
+                        backpressured += 1;
+                        if st.mark_backpressured(sid, seq) {
+                            wake_flusher = true;
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+
+            self.has_backpressured
+                .store(!st.backpressured_peers.is_empty(), Ordering::Release);
+
+            PublishTargets {
+                seq,
+                matched_peers,
+                delivered,
+                backpressured,
+            }
+        };
+
+        if wake_flusher {
+            self.backpressure_notify.notify_one();
+        }
+        summary
+    }
 }

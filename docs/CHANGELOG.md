@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `framework/rpc-wire` (`L2` → `L3`): Horizontal Multi-Node Pub/Sub Invalidation Broker (`NVIB` v1 + TCP Relay)
+
+- **`packages/framework/rpc-wire` (`L2` → `L3`)**:
+  - Added zero-copy, `wasm32`-clean binary `NVIB` v1 broker codec (`src/broker/codec.rs`: `BrokerEventView`, `encode_broker_event_into`, stack-buffered `with_encoded_broker_event` with 0 heap allocations for `<= 29` tags and automatic `INVALIDATE_ALL` degradation above `MAX_PUSH_INVALIDATE_TAGS`).
+  - Added pluggable `InvalidationBroker` trait, RAII `BrokerSubscription` / `BrokerBridgeGuard` (`Weak` hub back-ref + superseded-token safety), lock-free-callback `MemoryInvalidationBroker` (stack-inline `<= 8` subscribers), and zero-dependency `TcpInvalidationRelay` + auto-reconnecting `TcpInvalidationBroker` (`src/broker/tcp.rs`) with fail-closed `BrokerNotification::ResyncRequired` -> local `INVALIDATE_ALL` recovery on cluster partition/reconnect.
+  - Wired `TagInvalidationHub::attach_broker` with single-atomic unattached fast path, `origin_node_id` self-echo suppression, and local-only remote application (`HubShared::publish_local`).
+  - Verified across 20 native tests (`broker` 3/3 incl. live 2-node QUIC + TCP relay invalidation & relay-restart fail-closed recovery, `live` 11/11, `zero_alloc` 6/6 incl. 0-alloc `NVIB` codec & 0-alloc 2-hub `MemoryInvalidationBroker` fanout), 2 doctests, Criterion benches, and 0-warning `clippy -D warnings` across native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
+
+---
+
 ## Wave 3.20: Zero-Alloc `SIMPLE_FLEX_1D` Layout Kernel (`packages/core/layout` `L2` → `L3`)
 
 - **`packages/core/layout` (`nativeview-layout` `L2` → `L3`) — zero-alloc monomorphic `SIMPLE_FLEX_1D` kernel**:

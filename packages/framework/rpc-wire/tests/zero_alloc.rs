@@ -239,3 +239,63 @@ fn hub_collect_targets_into_is_zero_alloc_in_steady_state() {
     );
     assert_eq!(pub_summary.matched_peers, 255);
 }
+
+#[test]
+fn nvib_broker_codec_stack_fast_path_is_zero_alloc() {
+    use nativeview_rpc_wire::{with_encoded_broker_event, BrokerEventView};
+
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let tags: [Tag64; 8] = core::array::from_fn(|i| Tag64::keyed("broker.tag", i as u64));
+
+    let (sum, allocs) = count_allocs(|| {
+        with_encoded_broker_event(black_box(42), black_box(7), false, black_box(&tags), |pkt| {
+            let view = BrokerEventView::decode(pkt).expect("decode nvib");
+            let mut acc = view.origin_node_id ^ view.origin_seq;
+            for t in view.tags() {
+                acc = acc.wrapping_add(t.raw());
+            }
+            acc
+        })
+        .expect("encode nvib")
+    });
+    assert_eq!(
+        allocs, 0,
+        "NVIB v1 stack-buffered encode+decode (<= 29 tags) must perform 0 heap allocs, did {allocs}"
+    );
+    assert_ne!(sum, 0);
+}
+
+#[cfg(feature = "server")]
+#[test]
+fn memory_invalidation_broker_two_hub_fanout_is_zero_alloc() {
+    use std::sync::Arc;
+    use nativeview_rpc_wire::{
+        InvalidationBroker, MemoryInvalidationBroker, TagInvalidationHub, TagInvalidationHubConfig,
+    };
+
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let broker = Arc::new(MemoryInvalidationBroker::new());
+    let hub_a = TagInvalidationHub::new(TagInvalidationHubConfig::default());
+    let hub_b = TagInvalidationHub::new(TagInvalidationHubConfig::default());
+    let tags: [Tag64; 4] = core::array::from_fn(|i| Tag64::keyed("cluster.shard", i as u64));
+    for hub in [&hub_a, &hub_b] {
+        for sid in 1..=32u32 {
+            hub.on_peer_connected(sid, format!("tok-{sid}"));
+            hub.subscribe(sid, [tags[(sid as usize) % 4]]);
+        }
+    }
+    let _ga = hub_a.attach_broker(Arc::clone(&broker) as Arc<dyn InvalidationBroker>);
+    let _gb = hub_b.attach_broker(Arc::clone(&broker) as Arc<dyn InvalidationBroker>);
+
+    // Warm both hubs' scratch buffers once.
+    let _ = hub_a.publish(&tags, false, None);
+    assert_eq!(hub_b.current_seq(), 1);
+
+    let (summary, allocs) = count_allocs(|| hub_a.publish(black_box(&tags), false, None));
+    assert_eq!(
+        allocs, 0,
+        "Steady-state 2-hub MemoryInvalidationBroker fanout (<= 8 tags) must perform 0 heap allocs, did {allocs}"
+    );
+    assert_eq!(summary.seq, 2);
+    assert_eq!(hub_b.current_seq(), 2);
+}

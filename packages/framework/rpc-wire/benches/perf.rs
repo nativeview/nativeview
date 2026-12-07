@@ -193,6 +193,39 @@ fn bench_live_loopback_transports(c: &mut Criterion) {
         });
     });
 
+    c.bench_function("nv_rpc_wire_broker_nvib_encode_decode_8tags", |b| {
+        use nativeview_rpc_wire::{with_encoded_broker_event, BrokerEventView};
+        let tags: [Tag64; 8] = core::array::from_fn(|i| Tag64::keyed("broker.tag", i as u64));
+        b.iter(|| {
+            with_encoded_broker_event(black_box(42), black_box(7), false, black_box(&tags), |pkt| {
+                let view = BrokerEventView::decode(pkt).expect("decode nvib");
+                black_box(view.tag_count())
+            })
+            .expect("encode nvib")
+        });
+    });
+
+    c.bench_function("nv_rpc_wire_broker_memory_2hub_fanout", |b| {
+        use std::sync::Arc;
+        use nativeview_rpc_wire::{
+            InvalidationBroker, MemoryInvalidationBroker, TagInvalidationHub,
+            TagInvalidationHubConfig,
+        };
+        let broker = Arc::new(MemoryInvalidationBroker::new());
+        let hub_a = TagInvalidationHub::new(TagInvalidationHubConfig::default());
+        let hub_b = TagInvalidationHub::new(TagInvalidationHubConfig::default());
+        let tags: [Tag64; 4] = core::array::from_fn(|i| Tag64::keyed("cluster.shard", i as u64));
+        for hub in [&hub_a, &hub_b] {
+            for sid in 1..=64u32 {
+                hub.on_peer_connected(sid, format!("tok-{sid}"));
+                hub.subscribe(sid, [tags[(sid as usize) % 4]]);
+            }
+        }
+        let _ga = hub_a.attach_broker(Arc::clone(&broker) as Arc<dyn InvalidationBroker>);
+        let _gb = hub_b.attach_broker(Arc::clone(&broker) as Arc<dyn InvalidationBroker>);
+        b.iter(|| black_box(hub_a.publish(black_box(&tags), false, None).seq));
+    });
+
     drop(quic_transport);
     drop(wss_transport);
     wire_server.shutdown();

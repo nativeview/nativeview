@@ -3,14 +3,17 @@
 use core::hash::{BuildHasher, Hasher};
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
+use nativeview_hash::xxh64;
 use nativeview_rpc::Tag64;
 use nativeview_wire::{NvWireRpcHandle, NvWireTransportError};
 use tokio::sync::Notify;
+
+use crate::broker::InvalidationBroker;
 
 use crate::hub::{TagAuthorizer, TagInvalidationHubConfig, CATCHUP_RING_LEN};
 use crate::codec::{
@@ -454,6 +457,9 @@ pub(crate) struct HubShared {
     pub(crate) next_wire_seq: AtomicU32,
     pub(crate) has_backpressured: AtomicBool,
     pub(crate) backpressure_notify: Arc<Notify>,
+    pub(crate) has_broker: AtomicBool,
+    pub(crate) next_broker_token: AtomicU64,
+    pub(crate) broker: Mutex<Option<(u64, Arc<dyn InvalidationBroker>)>>,
 }
 
 impl HubShared {
@@ -566,4 +572,19 @@ pub(crate) async fn run_backpressure_flusher(weak: Weak<HubShared>, notify: Arc<
             _ = tokio::time::sleep(wait) => {}
         }
     }
+}
+
+const EPOCH_SEED: u64 = 0x4E56_455F_5055_5348; // "NV_PUSH"
+static NEXT_EPOCH_SALT: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn generate_epoch() -> u64 {
+    let salt = NEXT_EPOCH_SALT.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut seed_bytes = [0u8; 16];
+    seed_bytes[..8].copy_from_slice(&salt.to_le_bytes());
+    seed_bytes[8..].copy_from_slice(&nanos.to_le_bytes());
+    xxh64(&seed_bytes, EPOCH_SEED).max(1)
 }

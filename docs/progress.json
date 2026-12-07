@@ -394,12 +394,9 @@
       },
       {
         "id": "rpc-wire",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Multiplexed nativeview-wire QUIC/WebTransport/WSS RPC transport and server-push tag invalidation: fail-closed TagAuthorizer, coalescing PushMailbox, 0-alloc TagInvalidationHub, ActiveTagTracker, dedicated lossless RpcLane, wasm32/wasip2 clean, live QUIC/WT/WSS E2E, CountingAlloc guards, and Criterion benches.",
-        "gaps": [
-          "Multi-node horizontal pub/sub invalidation broker remains deferred."
-        ]
+        "summary": "Multiplexed nativeview-wire QUIC/WebTransport/WSS RPC transport, server-push tag invalidation, and horizontal multi-node pub/sub invalidation broker: fail-closed TagAuthorizer, coalescing PushMailbox, 0-alloc TagInvalidationHub, ActiveTagTracker, dedicated lossless RpcLane, zero-alloc NVIB v1 broker codec + InvalidationBroker trait + MemoryInvalidationBroker + zero-dep TcpInvalidationRelay / auto-reconnecting fail-closed TcpInvalidationBroker, wasm32/wasip2 clean, live 1-node & 2-node QUIC/WT/WSS E2E, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
         "id": "server",

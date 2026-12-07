@@ -43,6 +43,10 @@ nativeview-http-hyper = { workspace = true }
 name = "live"
 required-features = ["client", "server"]
 
+[[test]]
+name = "broker"
+required-features = ["client", "server"]
+
 [[bench]]
 name = "perf"
 harness = false

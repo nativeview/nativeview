@@ -43,21 +43,24 @@
 //!
 //! | Feature | Default | Enables |
 //! | :--- | :---: | :--- |
-//! | *(none)* | — | Sans-I/O [`codec`] (`wasm32-unknown-unknown` and `wasm32-wasip2` clean) |
+//! | *(none)* | — | Sans-I/O [`codec`] & [`broker::codec`] (`wasm32-unknown-unknown` and `wasm32-wasip2` clean) |
 //! | `client` | yes | `WireTransport`, `WireTransportConfig`, and `attach_query_client` |
-//! | `server` | yes | `TagInvalidationHub`, `TagAuthorizer`, and `WireRpcServer` |
+//! | `server` | yes | `TagInvalidationHub`, `TagAuthorizer`, `WireRpcServer`, and horizontal [`broker`] (`InvalidationBroker`, `MemoryInvalidationBroker`, `TcpInvalidationRelay`, `TcpInvalidationBroker`) |
 //!
 //! ## Key Types & Architecture
 //!
-//! - [`codec`]: Zero-allocation borrowed views ([`RpcCallView`], [`RpcReplyView`],
-//!   [`PushInvalidateView`]) and reusable-buffer encoders for `RpcOp` and `PushOp`.
+//! - [`codec`] & [`broker::codec`]: Zero-allocation borrowed views ([`RpcCallView`], [`RpcReplyView`],
+//!   [`PushInvalidateView`], [`BrokerEventView`]) and reusable/stack-buffered encoders for `RpcOp`,
+//!   `PushOp`, and `NVIB` v1 horizontal broker packets.
 //! - `WireTransport` (`client` feature): Implements [`nativeview_rpc::Transport`] over an
 //!   attached or standalone `ReconnectingWireClient` with per-call timeouts and drop cancellation.
 //! - `attach_query_client` (`client` feature): Streams active `QueryClient` tag deltas and applies
 //!   pushed `Tag64` invalidations plus reconnect catch-up watermarks.
-//! - `WireRpcServer` & `TagInvalidationHub` (`server` feature): Executes `Server::execute_raw_rpc`
-//!   directly, enforces per-peer call limits, suppresses self-echo invalidations, and maintains a
-//!   1,024-entry `(server_epoch, seq)` catch-up ring.
+//! - `WireRpcServer`, `TagInvalidationHub`, & `broker` (`server` feature): Executes
+//!   `Server::execute_raw_rpc` directly, enforces per-peer call limits, suppresses self-echo
+//!   invalidations, maintains a 1,024-entry `(server_epoch, seq)` catch-up ring, and fans out
+//!   cluster-wide invalidations horizontally via `TagInvalidationHub::attach_broker` with
+//!   fail-closed `ResyncRequired` reconnect recovery.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -67,6 +70,7 @@
 
 use core::fmt;
 
+pub mod broker;
 pub mod codec;
 mod codec_calls;
 
@@ -103,6 +107,16 @@ pub use client::{WireTransport, WireTransportConfig};
 #[cfg(feature = "client")]
 pub use invalidation_bridge::{attach_query_client, InvalidationBridgeGuard};
 
+pub use broker::{
+    encode_broker_event_into, with_encoded_broker_event, BrokerEventView, MAX_BROKER_FRAME_BYTES,
+    NVIB_FLAG_INVALIDATE_ALL, NVIB_HEADER_SIZE, NVIB_MAGIC, NVIB_VERSION,
+};
+#[cfg(feature = "server")]
+pub use broker::{
+    BrokerBridgeGuard, BrokerCallback, BrokerNotification, BrokerSubscription, InvalidationBroker,
+    MemoryInvalidationBroker, TcpBrokerConfig, TcpInvalidationBroker, TcpInvalidationRelay,
+    TcpRelayConfig, DEFAULT_BROKER_OUTBOUND_CAPACITY,
+};
 #[cfg(feature = "server")]
 pub use hub::{
     CatchUpOutcome, PublishTargets, TagAuthorizer, TagInvalidationHub, TagInvalidationHubConfig,

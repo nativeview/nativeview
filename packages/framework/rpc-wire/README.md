@@ -59,21 +59,24 @@ assert_eq!(reply.body, b"ok");
 
 | Feature | Default | Enables |
 | :--- | :---: | :--- |
-| *(none)* | — | Sans-I/O [`codec`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=codec) (`wasm32-unknown-unknown` and `wasm32-wasip2` clean) |
+| *(none)* | — | Sans-I/O [`codec`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=codec) & [`broker::codec`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=broker%3A%3Acodec) (`wasm32-unknown-unknown` and `wasm32-wasip2` clean) |
 | `client` | yes | `WireTransport`, `WireTransportConfig`, and `attach_query_client` |
-| `server` | yes | `TagInvalidationHub`, `TagAuthorizer`, and `WireRpcServer` |
+| `server` | yes | `TagInvalidationHub`, `TagAuthorizer`, `WireRpcServer`, and horizontal [`broker`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=broker) (`InvalidationBroker`, `MemoryInvalidationBroker`, `TcpInvalidationRelay`, `TcpInvalidationBroker`) |
 
 ## Key Types & Architecture
 
-- [`codec`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=codec): Zero-allocation borrowed views ([`RpcCallView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=RpcCallView), [`RpcReplyView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=RpcReplyView),
-  [`PushInvalidateView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=PushInvalidateView)) and reusable-buffer encoders for `RpcOp` and `PushOp`.
+- [`codec`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=codec) & [`broker::codec`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=broker%3A%3Acodec): Zero-allocation borrowed views ([`RpcCallView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=RpcCallView), [`RpcReplyView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=RpcReplyView),
+  [`PushInvalidateView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=PushInvalidateView), [`BrokerEventView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=BrokerEventView)) and reusable/stack-buffered encoders for `RpcOp`,
+  `PushOp`, and `NVIB` v1 horizontal broker packets.
 - `WireTransport` (`client` feature): Implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport) over an
   attached or standalone `ReconnectingWireClient` with per-call timeouts and drop cancellation.
 - `attach_query_client` (`client` feature): Streams active `QueryClient` tag deltas and applies
   pushed `Tag64` invalidations plus reconnect catch-up watermarks.
-- `WireRpcServer` & `TagInvalidationHub` (`server` feature): Executes `Server::execute_raw_rpc`
-  directly, enforces per-peer call limits, suppresses self-echo invalidations, and maintains a
-  1,024-entry `(server_epoch, seq)` catch-up ring.
+- `WireRpcServer`, `TagInvalidationHub`, & `broker` (`server` feature): Executes
+  `Server::execute_raw_rpc` directly, enforces per-peer call limits, suppresses self-echo
+  invalidations, maintains a 1,024-entry `(server_epoch, seq)` catch-up ring, and fans out
+  cluster-wide invalidations horizontally via `TagInvalidationHub::attach_broker` with
+  fail-closed `ResyncRequired` reconnect recovery.
 
 ## License
 
