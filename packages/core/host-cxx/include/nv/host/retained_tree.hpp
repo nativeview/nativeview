@@ -366,13 +366,13 @@ class RetainedTree {
 
   void set_node_resources(uint32_t i, Adapter& adapter, const NodeData& node) {
     users_.set(i, core_node_resources(node));
+    const uint32_t fv = node.text_style.font_variations;
+    if (fv != 0u) users_.set_extra(i, std::span<const uint32_t>(&fv, 1u), ResourceUsers::kCoreSlot);
+    else users_.clear_slot(i, ResourceUsers::kCoreSlot);
     if constexpr (ModuleResourceAdapter<Adapter>) {
       const uint32_t mod = adapter.module_resource(node);
-      if (mod != 0u) {
-        users_.set_extra(i, std::span<const uint32_t>(&mod, 1u), ResourceUsers::kLegacyModuleSlot);
-      } else {
-        users_.clear_slot(i, ResourceUsers::kLegacyModuleSlot);
-      }
+      if (mod != 0u) users_.set_extra(i, std::span<const uint32_t>(&mod, 1u), ResourceUsers::kLegacyModuleSlot);
+      else users_.clear_slot(i, ResourceUsers::kLegacyModuleSlot);
     }
   }
 

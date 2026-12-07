@@ -56,6 +56,7 @@ struct TextStyle {
   uint8_t text_decoration = 0u;
   uint8_t vertical_align = NV_VERTICAL_ALIGN_BASELINE;
   uint8_t user_select = NV_USER_SELECT_AUTO;
+  uint32_t font_variations = 0u;  // `ResourceId` (`nv.res.font_variations`), 0 = none
 
   [[nodiscard]] constexpr TextWrap wrap() const noexcept { return text_wrap(white_space, word_break, overflow_wrap); }
 
@@ -103,6 +104,7 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
   take(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION, [&]() noexcept { s.text_decoration = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION)); return true; });
   take(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN, [&]() noexcept { s.vertical_align = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN)); return true; });
   take(NV_TABLE_TYPOGRAPHY_USER_SELECT, [&]() noexcept { s.user_select = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_USER_SELECT)); return true; });
+  take(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS, [&]() noexcept { s.font_variations = r.bits(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS); return true; });
 }
 
 /// `parent` with node `index`'s explicit typography applied.
@@ -132,7 +134,8 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_ALIGN.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_DECORATION.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN.explicit_bit) |
-      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_USER_SELECT.explicit_bit);
+      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_USER_SELECT.explicit_bit) |
+      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS.explicit_bit);
   uint32_t resolved = 0u;
   for (uint32_t cur = idx, depth = 0u; depth < scene.node_capacity() && scene.is_live(cur) && resolved != kAllFields;
        ++depth) {
