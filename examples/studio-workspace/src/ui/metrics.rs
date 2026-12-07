@@ -88,7 +88,7 @@ pub(crate) fn MetricsView() -> impl View {
                 Node(style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_row().gap(8.0)) {
                     KpiCard(
                         label: "ACTIVE TASKS",
-                        value: move || store.metrics.with(|m| m.active_tasks.to_string()),
+                        value: move || store.metrics.with(|m| m.active_tasks().to_string()),
                         color: move || use_studio_style().t.status.success.text,
                     )
                     KpiCard(

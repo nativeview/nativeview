@@ -162,7 +162,7 @@ pub fn LandingHero() -> impl View {
                                             .padding_xy(18.0, 11.0)
                                             .radius(9.0)
                                             .bg(fill)
-                                            .border(1.0, fill),
+                                            .border(1.0, ColorRgba::TRANSPARENT),
                                         &theme,
                                         fill,
                                         false,

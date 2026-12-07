@@ -163,11 +163,17 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
                 rep.text(&ctx, c.fg, composite(c.bg, on), bar.readable);
                 rep.non_text(&format!("{ctx} border"), c.border, on, bar.non_text);
             }
-            for (endpoint, in_range, today) in [(true, false, false), (false, true, false), (false, false, true), (false, false, false)] {
+            for (endpoint, in_range, today, muted) in [
+                (true, false, false, false),
+                (false, true, false, false),
+                (false, false, true, false),
+                (false, false, false, false),
+                (false, false, false, true),
+            ] {
                 for focused in [false, true] {
-                    let ctx = format!("{name} Calendar end={endpoint} range={in_range} today={today} focus={focused}@{sn}");
-                    let c = calendar_day_colors(&t, endpoint, in_range, today, focused, false);
-                    rep.text(&ctx, c.fg, composite(c.bg, on), bar.readable);
+                    let ctx = format!("{name} Calendar end={endpoint} range={in_range} today={today} muted={muted} focus={focused}@{sn}");
+                    let c = calendar_day_colors(&t, endpoint, in_range, today, focused, muted);
+                    rep.text(&ctx, c.fg, composite(c.bg, on), if muted { bar.tertiary } else { bar.readable });
                     if endpoint || today {
                         rep.non_text(&format!("{ctx} boundary"), c.border, on, bar.non_text);
                     }

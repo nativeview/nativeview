@@ -85,20 +85,20 @@ export async function runThemeScenarios({ createPageCdp, debugPort, origin, shot
   await hydrated(cdp, "live OS");
   const darkRoot = (await cdp.eval(PAINT_EXPR)).root;
   await emulate(cdp, "light", "no-preference");
-  await cdp.waitFor(`window.__NV_DOCS__.dark_mode === false`, 4000, "live OS -> light");
+  await cdp.waitFor(`window.__NV_DOCS__.dark_mode === false && document.documentElement.getAttribute("data-nv-appearance") === "light"`, 4000, "live OS -> light");
   const lightRoot = (await cdp.eval(PAINT_EXPR)).root;
   assert(lightRoot === "rgb(246, 246, 248)", `live light canvas, got ${lightRoot}`);
   await emulate(cdp, "light", "more");
-  await cdp.waitFor(`${PAINT_EXPR}.root !== ${JSON.stringify(lightRoot)}`, 4000, "live prefers-contrast: more");
+  await cdp.waitFor(`${PAINT_EXPR}.root !== ${JSON.stringify(lightRoot)} && document.documentElement.getAttribute("data-nv-appearance") === "light-hc"`, 4000, "live prefers-contrast: more");
   await emulate(cdp, "dark", "no-preference");
-  await cdp.waitFor(`${PAINT_EXPR}.root === ${JSON.stringify(darkRoot)}`, 4000, "live OS -> dark");
+  await cdp.waitFor(`${PAINT_EXPR}.root === ${JSON.stringify(darkRoot)} && document.documentElement.getAttribute("data-nv-appearance") === "dark"`, 4000, "live OS -> dark");
   console.log("    ✓ Live OS appearance changes re-theme mid-session (light, increased contrast, dark)");
 
   // 3. Pinned user mode: SPA popstate + reload keep it; System clears it.
   await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-light"]').click()`);
   await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false`, 4000, "pin light");
-  const stored = await cdp.eval(`({ ls: localStorage.getItem("nv-docs-theme-mode"), attr: document.documentElement.getAttribute("data-theme-mode") })`);
-  assert(stored.ls === "light" && stored.attr === "light", `pinned mode persisted: ${JSON.stringify(stored)}`);
+  const stored = await cdp.eval(`({ ls: localStorage.getItem("nv-docs-theme-mode"), attr: document.documentElement.getAttribute("data-theme-mode"), appearance: document.documentElement.getAttribute("data-nv-appearance") })`);
+  assert(stored.ls === "light" && stored.attr === "light" && stored.appearance === "light", `pinned mode persisted: ${JSON.stringify(stored)}`);
   await cdp.eval(`window.__THEME_ALIVE__ = 1; document.querySelector('[data-testid="docs-section-docs"]').click()`);
   await cdp.waitFor(`location.pathname.endsWith("/docs")`, 5000, "SPA nav to /docs");
   await cdp.eval(`history.back()`);

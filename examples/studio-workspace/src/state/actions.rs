@@ -454,10 +454,11 @@ impl WorkspaceState {
     }
 
     pub fn record_telemetry_sample(&mut self, sample_us: u32) {
-        self.current.telemetry_samples_us.push(sample_us);
-        if self.current.telemetry_samples_us.len() > MAX_TELEMETRY_SAMPLES {
-            let extra = self.current.telemetry_samples_us.len() - MAX_TELEMETRY_SAMPLES;
-            self.current.telemetry_samples_us.drain(0..extra);
+        let samples = self.current.telemetry_samples_us.make_mut();
+        samples.push(sample_us);
+        if samples.len() > MAX_TELEMETRY_SAMPLES {
+            let extra = samples.len() - MAX_TELEMETRY_SAMPLES;
+            samples.drain(0..extra);
         }
     }
 

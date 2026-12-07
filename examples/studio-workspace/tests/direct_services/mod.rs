@@ -264,6 +264,28 @@ impl ClipboardBackend for ControllableClipboard {
     fn has_format(&self, format: nativeview_clipboard::ClipboardFormat) -> Result<bool, NvModStatus> {
         self.inner.has_format(format)
     }
+
+    fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus> {
+        self.inner.read_image_png()
+    }
+
+    fn write_image_png(&self, png: &[u8]) -> Result<(), NvModStatus> {
+        if self.fail_write.load(Ordering::Acquire) {
+            return Err(NvModStatus::Unsupported);
+        }
+        self.inner.write_image_png(png)
+    }
+
+    fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus> {
+        self.inner.read_files()
+    }
+
+    fn write_files(&self, paths: Vec<String>) -> Result<(), NvModStatus> {
+        if self.fail_write.load(Ordering::Acquire) {
+            return Err(NvModStatus::Unsupported);
+        }
+        self.inner.write_files(paths)
+    }
 }
 
 impl ClipboardAsyncBackend for ControllableClipboard {}

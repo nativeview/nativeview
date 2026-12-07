@@ -376,3 +376,258 @@ fn nested_css_blocks_never_leak_or_corrupt_ssr_style_overrides() {
         unset[0].declarations
     );
 }
+
+#[test]
+fn round_trip_base_plus_overrides_equals_variant_for_every_node() {
+    use std::collections::BTreeMap;
+
+    use nativeview_backend_web::ssr_variants::{
+        ssr_style_overrides_with_naming, SsrStyleOverride,
+    };
+    use nativeview_backend_web::CssClassNaming;
+
+    struct TintPlugin;
+    impl WebTableSystem for TintPlugin {
+        fn slot(&self) -> TableSlot {
+            DebugId::slot()
+        }
+        fn resolve_style(
+            &self,
+            store: &NodeStore,
+            node: NodeId,
+            _id_scope: Option<&str>,
+            out: &mut ResolvedNodeStyle,
+        ) {
+            let Some(row) = store.try_row::<DebugId>(node) else { return };
+            let val = row.slot();
+            if !val.is_empty() {
+                out.push_hashed_class_rule(
+                    "nv-rt-",
+                    format!("--nv-rt-tint:{val};& .nested{{opacity:0;}}"),
+                );
+            }
+        }
+    }
+
+    fn parse_top_decls(css: &str) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        let bytes = css.as_bytes();
+        let (mut depth, mut start, mut quote) = (0usize, 0usize, 0u8);
+        for (i, &b) in bytes.iter().enumerate() {
+            if quote != 0 {
+                if b == quote && bytes.get(i.wrapping_sub(1)) != Some(&b'\\') {
+                    quote = 0;
+                }
+                continue;
+            }
+            match b {
+                b'"' | b'\'' => quote = b,
+                b'{' => depth += 1,
+                b'}' if depth > 0 => {
+                    depth -= 1;
+                    if depth == 0 {
+                        start = i + 1;
+                    }
+                }
+                b';' if depth == 0 => {
+                    if let Some((p, v)) = css[start..i].split_once(':') {
+                        let p = p.trim();
+                        if !p.is_empty() {
+                            out.insert(p.to_owned(), v.trim().to_owned());
+                        }
+                    }
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        if depth == 0 && start < bytes.len()
+            && let Some((p, v)) = css[start..].split_once(':')
+        {
+            let p = p.trim();
+            if !p.is_empty() {
+                out.insert(p.to_owned(), v.trim().to_owned());
+            }
+        }
+        out
+    }
+
+    fn extract_node_classes_and_decls(
+        store: &NodeStore,
+        naming: CssClassNaming,
+    ) -> BTreeMap<NodeId, (Vec<String>, BTreeMap<String, String>)> {
+        let mut rules_by_class: BTreeMap<String, String> = BTreeMap::new();
+        let mut html_by_node: BTreeMap<NodeId, Vec<String>> = BTreeMap::new();
+
+        // Use the public SSR output to read every class stylesheet rule and every node's classes.
+        let mut backend = WebBackend::new();
+        backend.set_css_class_naming(naming);
+        backend.table_registry_mut().register(TintPlugin);
+        let ssr = backend.render_ssr(store);
+        // Parse `@layer nv-s{ .cls{decls} ... }` class rules emitted by SSR.
+        let mut rest = ssr.style_css.as_str();
+        while let Some(dot) = rest.find('.') {
+            rest = &rest[dot + 1..];
+            let Some(brace) = rest.find('{') else { break };
+            let cls = rest[..brace].trim();
+            if cls.is_empty() || cls.contains([' ', '>', ',', ':', '@', '{', '}']) {
+                rest = &rest[brace + 1..];
+                continue;
+            }
+            let body = &rest[brace + 1..];
+            let (mut depth, mut end) = (1usize, None);
+            for (idx, b) in body.bytes().enumerate() {
+                match b {
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(idx);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some(end) = end else { break };
+            rules_by_class.insert(cls.to_owned(), body[..end].to_owned());
+            rest = &body[end + 1..];
+        }
+
+        // Parse each element's `data-nv-id="N"` and `class="..."` from the rendered HTML.
+        let mut h = ssr.html.as_str();
+        while let Some(pos) = h.find("data-nv-id=\"") {
+            h = &h[pos + "data-nv-id=\"".len()..];
+            let Some(id_end) = h.find('"') else { break };
+            let raw_id: u32 = h[..id_end].parse().expect("numeric data-nv-id");
+            let tag_end = h.find('>').unwrap_or(h.len());
+            let tag_tail = &h[id_end + 1..tag_end];
+            let classes = if let Some(cpos) = tag_tail.find("class=\"") {
+                let after = &tag_tail[cpos + "class=\"".len()..];
+                let cend = after.find('"').unwrap_or(after.len());
+                after[..cend]
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            html_by_node.insert(NodeId::from_raw(raw_id).expect("valid node id"), classes);
+            h = &h[tag_end..];
+        }
+
+        let mut out = BTreeMap::new();
+        for (node, classes) in html_by_node {
+            let mut decls = BTreeMap::new();
+            for cls in &classes {
+                if let Some(body) = rules_by_class.get(cls) {
+                    decls.extend(parse_top_decls(body));
+                }
+            }
+            out.insert(node, (classes, decls));
+        }
+        out
+    }
+
+    fn selector_matches(sel: &str, node: NodeId, classes: &[String]) -> bool {
+        if let Some(rest) = sel.strip_prefix("[data-nv-id=\"")
+            && let Some(id_str) = rest.strip_suffix("\"]")
+        {
+            return id_str.parse::<u32>().ok() == Some(node.raw());
+        }
+        if let Some(cls_chain) = sel.strip_prefix('.') {
+            return cls_chain
+                .split('.')
+                .all(|c| classes.iter().any(|present| present == c));
+        }
+        false
+    }
+
+    fn apply_overrides(
+        base_map: &BTreeMap<NodeId, (Vec<String>, BTreeMap<String, String>)>,
+        rules: &[SsrStyleOverride],
+    ) -> BTreeMap<NodeId, BTreeMap<String, String>> {
+        let mut out = BTreeMap::new();
+        for (&node, (classes, decls)) in base_map {
+            let mut merged = decls.clone();
+            // Apply class rules first, then `[data-nv-id]` fallbacks (mirroring CSS cascade order).
+            for is_id_pass in [false, true] {
+                for rule in rules {
+                    let is_id = rule.selector.starts_with("[data-nv-id=");
+                    if is_id != is_id_pass {
+                        continue;
+                    }
+                    if selector_matches(&rule.selector, node, classes) {
+                        for (prop, val) in parse_top_decls(&rule.declarations) {
+                            if val == "unset" {
+                                merged.remove(&prop);
+                            } else {
+                                merged.insert(prop, val);
+                            }
+                        }
+                    }
+                }
+            }
+            out.insert(node, merged);
+        }
+        out
+    }
+
+    // Build base + variant exercising:
+    //  n0, n1: shared base class, uniform change -> class override
+    //  n2, n3: shared base class, diverging change + property dropped -> `[data-nv-id]` + `:unset;`
+    //  n4:     subset class + plugin class collision
+    //  n5:     classless in base, gains style + plugin in variant -> `[data-nv-id]`
+    let build = |variant: bool| {
+        let mut s = NodeStore::new();
+        let mut tx = s.tx();
+        let nodes: Vec<NodeId> = (0..6).map(|_| tx.create()).collect();
+        tx.set_children(NodeId::ROOT, &nodes);
+        if !variant {
+            for &n in &[nodes[0], nodes[1]] {
+                tx.edit::<Visual>(n).background(Rgba::rgb(DARK.0, DARK.1, DARK.2)).border_radius(4.0);
+            }
+            tx.edit::<Visual>(nodes[2]).background(Rgba::rgb(ACCENT.0, ACCENT.1, ACCENT.2)).border_radius(8.0);
+            tx.edit::<Visual>(nodes[3]).background(Rgba::rgb(ACCENT.0, ACCENT.1, ACCENT.2)).border_radius(8.0);
+            tx.edit::<Visual>(nodes[4]).background(Rgba::rgb(DARK.0, DARK.1, DARK.2)).border_radius(4.0);
+            tx.edit::<DebugId>(nodes[4]).slot("#38bdf8");
+            // nodes[5]: intentionally classless in base
+        } else {
+            for &n in &[nodes[0], nodes[1]] {
+                tx.edit::<Visual>(n).background(Rgba::rgb(LIGHT.0, LIGHT.1, LIGHT.2)).border_radius(4.0);
+            }
+            // n2 drops border_radius & switches bg; n3 stays identical to base
+            tx.edit::<Visual>(nodes[2]).background(Rgba::rgb(LIGHT.0, LIGHT.1, LIGHT.2));
+            tx.edit::<Visual>(nodes[3]).background(Rgba::rgb(ACCENT.0, ACCENT.1, ACCENT.2)).border_radius(8.0);
+            // n4 keeps DARK bg (collides with n0/n1 base class!) and changes plugin tint
+            tx.edit::<Visual>(nodes[4]).background(Rgba::rgb(DARK.0, DARK.1, DARK.2)).border_radius(4.0);
+            tx.edit::<DebugId>(nodes[4]).slot("#0284c7");
+            // n5 gains both visual and plugin declarations
+            tx.edit::<Visual>(nodes[5]).background(Rgba::rgb(LIGHT.0, LIGHT.1, LIGHT.2));
+            tx.edit::<DebugId>(nodes[5]).slot("#16a34a");
+        }
+        tx.commit_into(&mut ChangeSet::default());
+        s
+    };
+
+    let mut reg = WebTableRegistry::new();
+    reg.register(TintPlugin);
+    let base = build(false);
+    let variant = build(true);
+
+    for naming in [CssClassNaming::Readable, CssClassNaming::Compact] {
+        let rules = ssr_style_overrides_with_naming(&base, &variant, &reg, naming)
+            .expect("matching trees");
+        let base_map = extract_node_classes_and_decls(&base, naming);
+        let variant_map: BTreeMap<NodeId, BTreeMap<String, String>> =
+            extract_node_classes_and_decls(&variant, naming)
+                .into_iter()
+                .map(|(id, (_, d))| (id, d))
+                .collect();
+        let applied = apply_overrides(&base_map, &rules);
+        assert_eq!(
+            applied, variant_map,
+            "base + overrides must equal variant for every node ({naming:?}), rules={rules:?}"
+        );
+    }
+}

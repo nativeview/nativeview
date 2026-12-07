@@ -39,8 +39,9 @@ fn segment_style(s: &StudioStyle, selected: bool) -> TypedStyle {
     s.compact_control(flex_dims(20.0), 2, s.m.pill_radius, Some(selected))
 }
 
-/// One radio group of mutually exclusive Studio options (the checked one exposes `aria-checked`
-/// and its >=3:1 accent boundary); pressing one updates the workspace and fires a selection haptic.
+/// One group of mutually exclusive Studio toggle buttons (the active one exposes
+/// `aria-pressed="true"` and its >=3:1 accent boundary); pressing one updates the workspace and
+/// fires a selection haptic.
 fn option_row<T: Copy + PartialEq + 'static>(
     choices: &'static [(T, &'static str, &'static str)],
     current: impl Fn() -> T + Copy + 'static,
@@ -49,7 +50,7 @@ fn option_row<T: Copy + PartialEq + 'static>(
     set: fn(&mut WorkspaceState, T),
 ) -> impl View {
     let mut group = Node::new()
-        .aria(AriaProps::new().role(AriaRole::RadioGroup))
+        .aria(AriaProps::new().role(AriaRole::Group))
         .style(TypedStyle::new().width_pct(100.0).flex_row().gap(4.0));
 
     for &(value, tid, label) in choices {
@@ -60,8 +61,8 @@ fn option_row<T: Copy + PartialEq + 'static>(
                 .with(pressable_mod())
                 .aria(
                     AriaProps::new()
-                        .role(AriaRole::Radio)
-                        .checked(move || {
+                        .role(AriaRole::Button)
+                        .pressed(move || {
                             if current() == value {
                                 AriaTriState::True
                             } else {

@@ -95,6 +95,7 @@ pub struct IslandSandboxRuntime {
     pub rail_id: SurfaceId,
     pub islands: Vec<(IslandHostKind, SurfaceId, &'static str)>,
     delivery_log: Arc<Mutex<Vec<DeliveryLogEntry>>>,
+    boot_error: Option<String>,
 }
 
 /// `ThemeContext::accent_rgba` (big-endian RGBA) of a workspace accent choice.
@@ -195,21 +196,37 @@ impl IslandSandboxRuntime {
             rail_id,
             islands,
             delivery_log,
+            boot_error: None,
         })
     }
 
-    /// [`Self::new`], or where it cannot boot a runtime with no registered surfaces anchored at
-    /// `root_id` / `rail_id`: every lookup misses, so toggles are no-ops, broadcasts reach nobody,
-    /// and the snapshot lists no cards.
-    fn boot(root_id: SurfaceId, rail_id: SurfaceId) -> Self {
-        Self::new().unwrap_or_else(|_| Self {
+    /// Wraps a boot result, retaining any failure message so snapshots surface
+    /// `"Islands unavailable: …"` instead of silently claiming an idle bus.
+    fn from_boot_result(
+        result: Result<Self, InteropError>,
+        root_id: SurfaceId,
+        rail_id: SurfaceId,
+    ) -> Self {
+        result.unwrap_or_else(|err| Self {
             orchestrator: SurfaceOrchestrator::new(),
             bus: NvChannelBus::new(),
             root_id,
             rail_id,
             islands: Vec::new(),
             delivery_log: Arc::new(Mutex::new(Vec::new())),
+            boot_error: Some(err.to_string()),
         })
+    }
+
+    /// [`Self::new`], or where it cannot boot a runtime with no registered surfaces anchored at
+    /// `root_id` / `rail_id` whose snapshot surfaces `"Islands unavailable: …"`.
+    fn boot(root_id: SurfaceId, rail_id: SurfaceId) -> Self {
+        Self::from_boot_result(Self::new(), root_id, rail_id)
+    }
+
+    /// Boot error message when [`Self::new`] failed, if any.
+    pub fn boot_error(&self) -> Option<&str> {
+        self.boot_error.as_deref()
     }
 
     /// Reconstructs a live `IslandSandboxRuntime` hydrated to match a persisted [`IslandsSnapshot`].
@@ -270,6 +287,11 @@ impl IslandSandboxRuntime {
             })
             .collect();
 
+        let last_bus_summary = match &self.boot_error {
+            Some(err) => format!("Islands unavailable: {err}"),
+            None => format!("Bus idle ({live_islands} islands subscribed)"),
+        };
+
         IslandsSnapshot {
             root_surface_id: self.root_id,
             rail_surface_id: self.rail_id,
@@ -277,7 +299,7 @@ impl IslandSandboxRuntime {
             cards,
             bus_broadcast_count: 0,
             bus_total_deliveries: 0,
-            last_bus_summary: format!("Bus idle ({live_islands} islands subscribed)"),
+            last_bus_summary,
         }
     }
 
@@ -381,5 +403,23 @@ mod tests {
         assert_eq!(flutter_card.lifecycle, "Destroyed");
         assert_eq!(flutter_card.component_name, "RevenueSparkChart");
         assert!(rt.toggle_island_lifecycle("rn").is_none());
+    }
+
+    #[test]
+    fn failed_boot_surfaces_error_in_snapshot_summary() {
+        let rt = IslandSandboxRuntime::from_boot_result(
+            Err(InteropError::SurfaceNotFound(SurfaceId::ROOT)),
+            SurfaceId::NULL,
+            SurfaceId::NULL,
+        );
+        assert!(rt.boot_error().is_some());
+        let snap = rt.initial_snapshot();
+        assert!(snap.cards.is_empty());
+        assert_eq!(snap.active_surface_count, 0);
+        assert!(
+            snap.last_bus_summary.starts_with("Islands unavailable: "),
+            "expected surfaced boot error, got {:?}",
+            snap.last_bus_summary
+        );
     }
 }

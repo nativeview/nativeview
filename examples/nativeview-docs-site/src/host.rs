@@ -110,6 +110,26 @@ impl ClipboardBackend for DirectOrMemoryClipboard {
         self.with_direct(|c| c.has_format(format))
             .unwrap_or_else(|| self.fallback.has_format(format))
     }
+
+    fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus> {
+        self.with_direct(|c| c.read_image_png())
+            .unwrap_or_else(|| self.fallback.read_image_png())
+    }
+
+    fn write_image_png(&self, png: &[u8]) -> Result<(), NvModStatus> {
+        self.with_direct(|c| c.write_image_png(png))
+            .unwrap_or_else(|| self.fallback.write_image_png(png))
+    }
+
+    fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus> {
+        self.with_direct(|c| c.read_files())
+            .unwrap_or_else(|| self.fallback.read_files())
+    }
+
+    fn write_files(&self, paths: Vec<String>) -> Result<(), NvModStatus> {
+        self.with_direct(|c| c.write_files(paths.clone()))
+            .unwrap_or_else(|| self.fallback.write_files(paths))
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -332,7 +352,6 @@ impl DocsHost {
     ) -> ReactiveSurface {
         let mut initial_state = DocsAppState::new_with_pages(
             nv_docs_site_config_with_theme(base_path, self.default_dark)
-                .with_theme_mode(self.theme_mode.clone())
                 .with_state_handle(self.state_handle.clone()),
             site,
             nv_docs_playground_registry(),
@@ -340,7 +359,8 @@ impl DocsHost {
             self.services.clone(),
             DocsRoute::new(route),
             viewport,
-        );
+        )
+        .with_theme_mode(self.theme_mode.clone());
         if let Some(cached) = self
             .cached_search_index
             .lock()

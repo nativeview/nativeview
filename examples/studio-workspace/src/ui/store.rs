@@ -21,7 +21,7 @@ use crate::routes::StudioRoute;
 use crate::sdk::StudioHostServices;
 use crate::state::{
     ActiveView, BoardFilter, ChatMessage, DocBlockKind, Shared, Stream100kState, StudioConfig,
-    SyncTelemetryState, TaskItem, WorkbenchState, WorkspaceDoc, WorkspaceState,
+    SyncTelemetryState, TaskItem, TaskStatus, WorkbenchState, WorkspaceDoc, WorkspaceState,
 };
 use crate::traits::{StudioCompactModeTrait, sync_reactive_trait_store};
 
@@ -235,11 +235,12 @@ studio_domains! {
     islands: IslandsDomain [ISLANDS] {
         snapshot: IslandsSnapshot = |s| &s.current.islands,
     }
-    /// Live metrics view.
+    /// Live metrics view (O(1) projection via copy-on-write `Shared` handles; active task count
+    /// is computed lazily in [`MetricsDomain::active_tasks`] on render).
     metrics: MetricsDomain [METRICS] {
         stress_rows: usize = |s| &s.current.stress_rows,
-        telemetry_samples_us: Vec<u32> = |s| &s.current.telemetry_samples_us,
-        active_tasks: usize = |s| &s.active_task_count(),
+        telemetry_samples_us: Shared<u32> = |s| &s.current.telemetry_samples_us,
+        tasks: Shared<TaskItem> = |s| &s.current.tasks,
         total_messages: usize = |s| &s.total_message_count(),
     }
     /// Meta workbench presets and host selection, plus the content its previews summarize.
@@ -276,6 +277,15 @@ studio_domains! {
         state: CommandPaletteState = |s| &s.palette,
         tasks: Shared<TaskItem> = |s| &s.current.tasks,
         commit_seq: u64 = |s| &s.commit_seq,
+    }
+}
+
+impl MetricsDomain {
+    pub fn active_tasks(&self) -> usize {
+        self.tasks
+            .iter()
+            .filter(|t| t.status != TaskStatus::Done)
+            .count()
     }
 }
 
@@ -376,4 +386,24 @@ impl StudioStore {
 #[allow(clippy::expect_used)]
 pub fn use_studio() -> StudioStore {
     try_use_context::<StudioStore>().expect("use_studio called outside StudioWorkspaceApp")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metrics_domain_shares_tasks_and_telemetry_in_o1_across_unrelated_updates() {
+        let state = WorkspaceState::default();
+        let before = MetricsDomain::project(&state);
+        assert_eq!(before.active_tasks(), state.active_task_count());
+
+        let mut next = state.clone();
+        next.set_channel_draft(crate::state::ChannelKind::Engineering, "typing in channel");
+        let after = MetricsDomain::project(&next);
+
+        assert_eq!(before, after);
+        assert!(before.tasks.ptr_eq(&after.tasks));
+        assert!(before.telemetry_samples_us.ptr_eq(&after.telemetry_samples_us));
+    }
 }

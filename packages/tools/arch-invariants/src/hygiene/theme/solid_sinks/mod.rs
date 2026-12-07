@@ -103,14 +103,45 @@ fn is_transparent_wrapper(name: &str) -> bool {
     )
 }
 
-fn has_cfg_test(attrs: &[Attribute]) -> bool {
+fn cfg_meta_mentions_test(meta: &syn::meta::ParseNestedMeta<'_>) -> bool {
+    if meta.path.is_ident("test") {
+        return true;
+    }
+    if meta.path.is_ident("all") || meta.path.is_ident("any") {
+        let mut found = false;
+        let _ = meta.parse_nested_meta(|inner| {
+            if cfg_meta_mentions_test(&inner) {
+                found = true;
+            }
+            Ok(())
+        });
+        return found;
+    }
+    false
+}
+
+pub(super) fn item_has_cfg_test(item: &Item) -> bool {
+    let attrs: &[Attribute] = match item {
+        Item::Const(i) => &i.attrs,
+        Item::Enum(i) => &i.attrs,
+        Item::Fn(i) => &i.attrs,
+        Item::Impl(i) => &i.attrs,
+        Item::Macro(i) => &i.attrs,
+        Item::Mod(i) => &i.attrs,
+        Item::Static(i) => &i.attrs,
+        Item::Struct(i) => &i.attrs,
+        Item::Trait(i) => &i.attrs,
+        Item::Type(i) => &i.attrs,
+        Item::Use(i) => &i.attrs,
+        _ => &[],
+    };
     attrs.iter().any(|a| {
         if !a.path().is_ident("cfg") {
             return false;
         }
         let mut found = false;
         let _ = a.parse_nested_meta(|meta| {
-            if meta.path.is_ident("test") {
+            if cfg_meta_mentions_test(&meta) {
                 found = true;
             }
             Ok(())
@@ -420,21 +451,7 @@ impl SolidVisitor {
 
 impl<'ast> Visit<'ast> for SolidVisitor {
     fn visit_item(&mut self, item: &'ast Item) {
-        let attrs = match item {
-            Item::Const(i) => i.attrs.as_slice(),
-            Item::Enum(i) => i.attrs.as_slice(),
-            Item::Fn(i) => i.attrs.as_slice(),
-            Item::Impl(i) => i.attrs.as_slice(),
-            Item::Macro(i) => i.attrs.as_slice(),
-            Item::Mod(i) => i.attrs.as_slice(),
-            Item::Static(i) => i.attrs.as_slice(),
-            Item::Struct(i) => i.attrs.as_slice(),
-            Item::Trait(i) => i.attrs.as_slice(),
-            Item::Type(i) => i.attrs.as_slice(),
-            Item::Use(i) => i.attrs.as_slice(),
-            _ => &[],
-        };
-        if has_cfg_test(attrs) {
+        if item_has_cfg_test(item) {
             return;
         }
         visit::visit_item(self, item);

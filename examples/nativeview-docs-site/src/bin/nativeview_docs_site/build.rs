@@ -21,7 +21,7 @@ use nativeview_docs::DocsViewport;
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use nativeview_island_web::IslandFrame0;
 use nativeview_mdx::{CompiledSite, SEARCH_INDEX_FILE_NAME};
-use nativeview_ui::{AppBrand, ColorHex, Polarity, Theme};
+use nativeview_ui::{AppBrand, Polarity, Theme};
 
 use crate::check::validate_content_dir;
 use crate::examples::{ExamplesStageSummary, stage_example_apps};
@@ -54,20 +54,14 @@ pub(crate) struct BuildSummary {
 }
 
 /// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
+/// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
+/// `nativeview_docs_site::ssr` keyed on `html[data-nv-appearance]` and OS media queries.
 fn docs_head_chrome() -> String {
-    let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
-    let light = Theme::preset(Polarity::Light, AppBrand::Docs);
-    let dark_glow = nativeview_abi::ColorRgba {
-        a: 28,
-        ..dark.status.accent.text
-    }
-    .hex();
-    let light_glow = nativeview_abi::ColorRgba {
-        a: 20,
-        ..light.status.accent.text
-    }
-    .hex();
-    let code_font = dark.typography.code.family.css();
+    let code_font = Theme::preset(Polarity::Dark, AppBrand::Docs)
+        .typography
+        .code
+        .family
+        .css();
     format!(
         concat!(
             "<style data-nv-docs-chrome>",
@@ -86,8 +80,6 @@ fn docs_head_chrome() -> String {
             "[data-testid=\"docs-custom-scroll\"]{{min-height:0;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;align-items:center;scrollbar-width:thin;}}",
             "[data-testid=\"docs-article-container\"]{{flex-shrink:0;padding-bottom:64px;}}",
             "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"],[data-testid=\"progress-page\"],[data-testid=\"benchmarks-page\"]{{flex-shrink:0;}}",
-            "[data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{dark_glow},transparent 72%);}}",
-            "[data-theme=\"light\"] [data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{light_glow},transparent 72%);}}",
             "[data-testid=\"landing-hero-h1\"] span,[data-testid=\"examples-hero-h1\"] span{{letter-spacing:-0.03em;line-height:1.1;}}",
             "[data-testid=\"docs-inlines\"] a{{text-underline-offset:3px;}}",
             "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"hero-tab-ir\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"],[data-testid^=\"hero-host-\"]{{white-space:nowrap;}}",
@@ -96,8 +88,6 @@ fn docs_head_chrome() -> String {
             "code,pre{{font-family:{code_font};}}",
             "</style>"
         ),
-        dark_glow = dark_glow,
-        light_glow = light_glow,
         code_font = code_font,
     )
 }

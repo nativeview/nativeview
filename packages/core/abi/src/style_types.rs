@@ -155,6 +155,10 @@ impl ColorRgba {
         Self { r, g, b, a }
     }
 
+    pub const fn with_alpha(self, a: u8) -> Self {
+        Self { a, ..self }
+    }
+
     pub const fn to_u32(self) -> u32 {
         u32::from_le_bytes([self.r, self.g, self.b, self.a])
     }

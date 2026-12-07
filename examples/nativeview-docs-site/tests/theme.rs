@@ -290,8 +290,25 @@ fn static_ssr_ships_overrides_for_every_appearance() {
         assert!(ssr.head.contains(THEME_MODE_BOOT_SCRIPT), "{route}");
         assert!(ssr.head.contains(&format!("<style {APPEARANCE_STYLE_ATTR}>")), "{route}");
         for polarity in Polarity::ALL {
-            let canvas = Theme::preset(polarity, AppBrand::Docs).surface.canvas.hex().to_string();
+            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let canvas = theme.surface.canvas.hex().to_string();
+            let focus = theme.border.focus.hex().to_string();
+            let glow = theme
+                .status
+                .accent
+                .text
+                .with_alpha(if theme.is_dark() { 28 } else { 20 })
+                .hex()
+                .to_string();
             assert!(ssr.head.contains(&canvas), "{route}: chrome for {polarity:?} ({canvas})");
+            assert!(
+                ssr.head.contains(&format!(":focus-visible{{outline:2px solid {focus};outline-offset:2px;}}")),
+                "{route}: focus ring for {polarity:?} ({focus})"
+            );
+            assert!(
+                ssr.head.contains(&format!("[data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{glow},transparent 72%);}}")),
+                "{route}: hero glow for {polarity:?} ({glow})"
+            );
         }
         for appearance in [
             Appearance { scheme: ColorScheme::Light, contrast: ContrastLevel::Standard },

@@ -16,7 +16,7 @@ pub use crate::hooks::{
 };
 use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
 use crate::route::DocsRoute;
-use crate::theme::{DocsHostServices, docs_theme_config, system_appearance};
+use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme_config, system_appearance};
 
 /// Viewport width threshold (pt) below which the sidebar collapses into a slide-over drawer.
 pub const MOBILE_BREAKPOINT_PT: f32 = 960.0;
@@ -110,6 +110,9 @@ pub struct DocsAppState {
     pub custom_pages: Arc<CustomPageRegistry>,
     pub host_services: DocsHostServices,
     pub active_route: DocsRoute,
+    /// The user's color-scheme preference (`ThemeMode::System` follows the OS), shared with the
+    /// host across surface rebuilds via [`Self::with_theme_mode`].
+    pub theme_mode: ThemeModeCell,
     /// Last known host appearance (`nativeview-system-env`).
     pub appearance: Appearance,
     /// Last known sanitized host Dynamic Type multiplier (`nativeview-system-env`).
@@ -192,6 +195,7 @@ impl DocsAppState {
             custom_pages,
             host_services,
             active_route: resolved_route,
+            theme_mode: ThemeModeCell::default(),
             appearance,
             text_scale,
             viewport,
@@ -206,6 +210,13 @@ impl DocsAppState {
             active_anchor,
             anchor_nav_seq: 0,
         }
+    }
+
+    /// Builder that attaches a host-shared [`ThemeModeCell`] so surface rebuilds preserve the
+    /// user's chosen theme mode.
+    pub fn with_theme_mode(mut self, theme_mode: ThemeModeCell) -> Self {
+        self.theme_mode = theme_mode;
+        self
     }
 
     /// Builder that replaces the search index with a caller-supplied [`SearchIndex`].
@@ -246,7 +257,7 @@ impl DocsAppState {
 
     /// The user's color-scheme preference ([`ThemeMode::System`] follows the OS).
     pub fn theme_mode(&self) -> ThemeMode {
-        self.config.theme_mode.get()
+        self.theme_mode.get()
     }
 
     /// Resolve the active compiled page, falling back to the first page if not found.
@@ -303,7 +314,7 @@ impl DocsAppState {
 
     /// Sets the user's color-scheme preference.
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
-        self.config.theme_mode.set(mode);
+        self.theme_mode.set(mode);
     }
 
     /// Toggle the mobile slide-over sidebar drawer.

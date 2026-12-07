@@ -129,6 +129,10 @@ pub fn render_docs_ssr_with_island(
         write_scoped_overrides(&rules, &scope, &mut nodes);
         write_variant(&mut chrome, appearance, |scope, out| write_chrome(out, scope, appearance));
     }
+    for appearance in [BASE, VARIANTS[0], VARIANTS[1], VARIANTS[2]] {
+        let scope = format!("html[data-nv-appearance=\"{}\"]", appearance_token(appearance));
+        write_chrome(&mut chrome, &scope, appearance);
+    }
     let head = format!(
         "{metas}{THEME_MODE_BOOT_SCRIPT}<style data-nv-docs-chrome-theme>{chrome}</style><style {APPEARANCE_STYLE_ATTR}>{nodes}</style>",
         metas = theme_color_metas(),
@@ -170,14 +174,24 @@ fn write_variant(out: &mut String, appearance: Appearance, body: impl Fn(&str, &
     }
 }
 
-/// Document canvas, ink, and native control scheme for `appearance` on `scope` and its body.
+/// Document canvas, ink, native control scheme, focus ring, and landing hero glow for
+/// `appearance` on `scope` and its body.
 fn write_chrome(out: &mut String, scope: &str, appearance: Appearance) {
     let theme = docs_theme_config(ThemeMode::System).resolve(appearance);
     let scheme = if theme.is_dark() { "dark" } else { "light" };
+    let glow = theme
+        .status
+        .accent
+        .text
+        .with_alpha(if theme.is_dark() { 28 } else { 20 })
+        .hex();
     out.push_str(&format!(
-        "{scope},{scope} body{{background:{};color:{};color-scheme:{scheme};}}",
+        "{scope},{scope} body{{background:{};color:{};color-scheme:{scheme};}}\
+         {scope} :focus-visible{{outline:2px solid {};outline-offset:2px;}}\
+         {scope} [data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{glow},transparent 72%);}}",
         theme.surface.canvas.hex(),
         theme.text.primary.hex(),
+        theme.border.focus.hex(),
     ));
 }
 

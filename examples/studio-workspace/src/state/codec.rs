@@ -213,7 +213,7 @@ fn decode_snapshot(r: &mut BinReader<'_>) -> Option<WorkspaceSnapshot> {
         design_draft,
         next_msg_id,
         stress_rows,
-        telemetry_samples_us,
+        telemetry_samples_us: telemetry_samples_us.into(),
         stream,
         islands,
         docs: docs.into(),

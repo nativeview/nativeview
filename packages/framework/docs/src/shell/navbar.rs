@@ -1,5 +1,5 @@
-//! Sticky top navbar (`AriaRole::Banner`) with brand, sections, `⌘K` search, roving-focus 3-state
-//! theme control, and compact `< 640px` mobile spacing.
+//! Sticky top navbar (`AriaRole::Banner`) with brand, sections, `⌘K` search, 3-state
+//! theme toggle group, and compact `< 640px` mobile spacing.
 
 use nativeview_abi::{ColorRgba, EdgeInsets, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_style::TypedStyle;
@@ -8,17 +8,17 @@ use nativeview_tables::tables::{AriaRole, AriaTriState, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
     accent_indicator, external_link_modifier, link_href_modifier, tab_colors, use_theme,
-    with_pressable_states, with_subtle_nav_states, FocusableEntry, ModFlags, Orientation,
-    PhysicalKeyCode, RovingFocus, ShortcutHint, ShortcutSpec, ThemeMode,
+    with_pressable_states, with_subtle_nav_states, ModFlags, PhysicalKeyCode, ShortcutHint,
+    ShortcutSpec, ThemeMode,
 };
 use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
 
-use crate::render::{focusable_mod, tab_index_mod};
+use crate::render::focusable_mod;
 use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
 
-/// One segment of the System / Light / Dark theme control (`role="radio"`) with WAI-ARIA roving
-/// focus (`ArrowLeft`/`ArrowRight`/`Home`/`End`) and declarative hover/active/focus-visible rules.
+/// One segment of the System / Light / Dark theme toggle group (`role="button"` + `aria-pressed`)
+/// with natural tab order and declarative hover/active/focus-visible rules.
 #[component]
 fn ThemeModeOption(mode: ThemeMode) -> impl View {
     let state = use_docs_state();
@@ -78,9 +78,9 @@ fn ThemeModeOption(mode: ThemeMode) -> impl View {
         .test_id(format!("docs-theme-mode-{}", mode.as_str()))
         .aria(
             AriaProps::new()
-                .role(AriaRole::Radio)
+                .role(AriaRole::Button)
                 .label(hint)
-                .checked(move || {
+                .pressed(move || {
                     Some(if state.theme_mode() == mode {
                         AriaTriState::True
                     } else {
@@ -88,9 +88,7 @@ fn ThemeModeOption(mode: ThemeMode) -> impl View {
                     })
                 }),
         )
-        .with(tab_index_mod(move || {
-            Some(if state.theme_mode() == mode { 0i16 } else { -1i16 })
-        }))
+        .with(focusable_mod())
         .style(move || {
             let theme = use_theme();
             let selected = state.theme_mode() == mode;
@@ -112,28 +110,10 @@ fn ThemeModeOption(mode: ThemeMode) -> impl View {
         })
         .on_press(move |_| state.set_theme_mode(mode))
         .on_key(InteractionEvent::KeyDown, move |cx| {
-            let key = cx.event().key().to_owned();
-            match key.as_str() {
-                "Enter" | " " | "Space" => {
-                    cx.stop_propagation();
-                    state.set_theme_mode(mode);
-                }
-                "ArrowLeft" | "ArrowRight" | "Home" | "End" => {
-                    let items: Vec<FocusableEntry> = ThemeMode::ALL
-                        .iter()
-                        .map(|m| FocusableEntry::new(m.as_str()))
-                        .collect();
-                    let mut roving = RovingFocus::with_items(Orientation::Horizontal, items);
-                    let current_mode = state.with_untracked(|s| s.theme_mode());
-                    let _ = roving.set_active_id(current_mode.as_str());
-                    if let Some(next_idx) = roving.handle_key(&key)
-                        && let Some(&next_mode) = ThemeMode::ALL.get(next_idx)
-                    {
-                        cx.stop_propagation();
-                        state.set_theme_mode(next_mode);
-                    }
-                }
-                _ => {}
+            let key = cx.event().key();
+            if matches!(key, "Enter" | " " | "Space") {
+                cx.stop_propagation();
+                state.set_theme_mode(mode);
             }
         })
         .child(label_view)
@@ -467,7 +447,7 @@ pub fn DocsNavbar() -> impl View {
                 )
                 .child(sections_view),
         )
-        // Right cluster: ⌘K search trigger pill, System/Light/Dark radiogroup, GitHub link
+        // Right cluster: ⌘K search trigger pill, System/Light/Dark toggle group, GitHub link
         .child(
             Node::new()
                 .style(right_cluster_style)
@@ -559,7 +539,7 @@ pub fn DocsNavbar() -> impl View {
                         .test_id("docs-theme-mode")
                         .aria(
                             AriaProps::new()
-                                .role(AriaRole::RadioGroup)
+                                .role(AriaRole::Group)
                                 .label("Color theme"),
                         )
                         .style(move || {

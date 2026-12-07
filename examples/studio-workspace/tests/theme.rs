@@ -139,6 +139,7 @@ fn audit(sc: Scenario, totals: &mut AuditTotals) {
             store.try_row::<Accessibility>(id).is_some_and(|a| {
                 matches!(a.checked(), Some(AriaTriState::True | AriaTriState::Mixed))
                     || a.selected() == Some(AriaTriState::True)
+                    || matches!(a.pressed(), Some(AriaTriState::True | AriaTriState::Mixed))
             })
         })
         .count();

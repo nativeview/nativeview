@@ -395,15 +395,14 @@ mod imp {
                 }
             }
             let backend = BrowserStorage::new();
-            if reset_requested {
-                if let Err(err) = backend
+            if reset_requested
+                && let Err(err) = backend
                     .open(STUDIO_BROWSER_STORAGE_NAMESPACE)
                     .and_then(|_| {
                         backend.commit_batch(STUDIO_BROWSER_STORAGE_NAMESPACE, &reset_write_ops())
                     })
-                {
-                    return Some(Err(PersistError::Storage(err)));
-                }
+            {
+                return Some(Err(PersistError::Storage(err)));
             }
             Some(
                 KvWorkspaceStore::open_with_backend(

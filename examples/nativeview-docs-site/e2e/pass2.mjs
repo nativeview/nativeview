@@ -376,30 +376,45 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     ":::tabs ArrowLeft"
   );
 
-  // Theme roving: 2x ArrowRight (system -> light -> dark) + ArrowLeft (-> light) without manual refocus
-  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-system"]').focus()`);
-  await realKey(cdp, { key: "ArrowRight", code: "ArrowRight", keyCode: 39 });
-  await cdp.waitFor(
-    `window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false && document.activeElement === document.querySelector('[data-testid="docs-theme-mode-light"]')`,
-    3000,
-    "Theme 1st ArrowRight -> Light + DOM focus"
+  // Theme toggle group: role="group" + role="button" + aria-pressed + Enter/Space activation
+  const themeGroupAria = await cdp.eval(`(() => {
+    const group = document.querySelector('[data-testid="docs-theme-mode"]');
+    const btns = ["system", "light", "dark"].map((m) => {
+      const el = document.querySelector('[data-testid="docs-theme-mode-' + m + '"]');
+      return el ? { role: el.getAttribute("role"), pressed: el.getAttribute("aria-pressed"), tabIndex: el.tabIndex } : null;
+    });
+    return { role: group?.getAttribute("role"), btns };
+  })()`);
+  assert(
+    themeGroupAria.role === "group"
+      && themeGroupAria.btns.every((b) => b && b.role === "button" && b.tabIndex === 0)
+      && themeGroupAria.btns[0].pressed === "true",
+    `Expected theme toggle group with role=button + aria-pressed: ${JSON.stringify(themeGroupAria)}`
   );
-  await realKey(cdp, { key: "ArrowRight", code: "ArrowRight", keyCode: 39 });
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-light"]').focus()`);
+  await realKey(cdp, { key: "Enter", code: "Enter", keyCode: 13 });
   await cdp.waitFor(
-    `window.__NV_DOCS__.theme_mode === "dark" && window.__NV_DOCS__.dark_mode === true && document.activeElement === document.querySelector('[data-testid="docs-theme-mode-dark"]')`,
+    `window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false && document.documentElement.getAttribute("data-nv-appearance") === "light" && document.querySelector('[data-testid="docs-theme-mode-light"]')?.getAttribute("aria-pressed") === "true"`,
     3000,
-    "Theme 2nd ArrowRight -> Dark + DOM focus"
+    "Theme Enter -> Light + data-nv-appearance + aria-pressed"
   );
-  await realKey(cdp, { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 });
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-dark"]').focus()`);
+  await realKey(cdp, { key: " ", code: "Space", keyCode: 32 });
   await cdp.waitFor(
-    `window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false && document.activeElement === document.querySelector('[data-testid="docs-theme-mode-light"]')`,
+    `window.__NV_DOCS__.theme_mode === "dark" && window.__NV_DOCS__.dark_mode === true && document.documentElement.getAttribute("data-nv-appearance") === "dark" && document.querySelector('[data-testid="docs-theme-mode-dark"]')?.getAttribute("aria-pressed") === "true"`,
     3000,
-    "Theme ArrowLeft -> Light + DOM focus"
+    "Theme Space -> Dark + data-nv-appearance + aria-pressed"
+  );
+  await realClick(cdp, '[data-testid="docs-theme-mode-light"]');
+  await cdp.waitFor(
+    `window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false`,
+    3000,
+    "Theme Click -> Light"
   );
   await cdp.eval(`document.activeElement?.blur()`);
   await cdp.capturePng(path.join(shotsDir, "desktop-1280-docs-light.png"));
   await realClick(cdp, '[data-testid="docs-theme-mode-system"]');
-  await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "system" && window.__NV_DOCS__.dark_mode === true`, 3000, "Theme restore System");
+  await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "system" && window.__NV_DOCS__.dark_mode === true && document.documentElement.getAttribute("data-nv-appearance") === "dark"`, 3000, "Theme restore System");
 
   // Prev/Next navigation + history.back() (popstate) preserves binary search.nv-idx
   const beforeNext = await cdp.eval(`location.pathname`);
@@ -467,7 +482,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     extResult && extResult.seen && extResult.preventedByApp === false,
     `External link click was swallowed (defaultPrevented=true): ${JSON.stringify(extResult)}`
   );
-  console.log("    ✓ Folder chevron, :::tabs arrows, Theme 2x roving focus, popstate search, external link, and landing-cli-copy verified");
+  console.log("    ✓ Folder chevron, :::tabs arrows, Theme toggle group, popstate search, external link, and landing-cli-copy verified");
 
   assert(cdp.consoleErrors.length === 0, `Pass-2 desktop console errors: ${cdp.consoleErrors.join(" | ")}`);
   assert(cdp.pageErrors.length === 0, `Pass-2 desktop page errors: ${cdp.pageErrors.join(" | ")}`);

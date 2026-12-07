@@ -264,10 +264,10 @@ impl DocsHarness {
             .collect()
     }
 
-    /// `aria-checked` of a node (`None` when the node does not declare it).
-    pub fn aria_checked(&self, id: NodeId) -> Option<bool> {
+    /// `aria-pressed` of a node (`None` when the node does not declare it).
+    pub fn aria_pressed(&self, id: NodeId) -> Option<bool> {
         use nativeview_tables::tables::AriaTriState;
-        match self.surface.store().try_row::<Accessibility>(id)?.checked()? {
+        match self.surface.store().try_row::<Accessibility>(id)?.pressed()? {
             AriaTriState::True => Some(true),
             AriaTriState::False => Some(false),
             AriaTriState::Mixed => None,

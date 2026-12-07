@@ -44,16 +44,38 @@ pub(super) fn persist_theme_mode(mode: ThemeMode) {
     }
 }
 
-/// Mirrors the mounted theme onto the document: `<html data-theme-mode>` (absent for System, the
-/// attribute the SSR chrome rules key on), `<html data-theme>`, and the body colors.
+/// Mirrors the mounted theme onto the document: `<html data-theme-mode>` (absent for System),
+/// `<html data-nv-appearance>` (the authoritative attribute for themed chrome rules after
+/// hydration), `<html data-theme>`, and the body colors.
 pub(super) fn sync_document_theme(mode: ThemeMode, theme: &Theme) {
     let Some(doc) = document() else { return };
+    let color_scheme = if theme.is_dark() {
+        nativeview_system_env::ColorScheme::Dark
+    } else {
+        nativeview_system_env::ColorScheme::Light
+    };
+    let contrast = if matches!(
+        theme.polarity,
+        nativeview_ui::Polarity::HighContrastDark | nativeview_ui::Polarity::HighContrastLight
+    ) {
+        nativeview_system_env::ContrastLevel::High
+    } else {
+        nativeview_system_env::ContrastLevel::Standard
+    };
+    let appearance = nativeview_ui::Appearance {
+        scheme: color_scheme,
+        contrast,
+    };
     if let Some(root) = doc.document_element() {
         let _ = match mode {
             ThemeMode::System => root.remove_attribute("data-theme-mode"),
             pinned => root.set_attribute("data-theme-mode", pinned.as_str()),
         };
         let _ = root.set_attribute("data-theme", if theme.is_dark() { "dark" } else { "light" });
+        let _ = root.set_attribute(
+            "data-nv-appearance",
+            crate::ssr::appearance_token(appearance),
+        );
     }
     if let Some(body) = doc.body() {
         let style = format!(
@@ -64,19 +86,8 @@ pub(super) fn sync_document_theme(mode: ThemeMode, theme: &Theme) {
         let _ = body.set_attribute("style", &style);
     }
     let snap = nativeview_system_env::ThemeSnapshot {
-        color_scheme: Some(if theme.is_dark() {
-            nativeview_system_env::ColorScheme::Dark
-        } else {
-            nativeview_system_env::ColorScheme::Light
-        }),
-        contrast: if matches!(
-            theme.polarity,
-            nativeview_ui::Polarity::HighContrastDark | nativeview_ui::Polarity::HighContrastLight
-        ) {
-            nativeview_system_env::ContrastLevel::High
-        } else {
-            nativeview_system_env::ContrastLevel::Standard
-        },
+        color_scheme: Some(color_scheme),
+        contrast,
         ..nativeview_system_env::ThemeSnapshot::default()
     };
     let wire = snap.to_repr_c_bytes();

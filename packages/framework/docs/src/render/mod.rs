@@ -22,8 +22,8 @@ use nativeview_tables::tables::{AriaRole, FlexWrap, Interaction, ScrollAxes};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Separator};
 use nativeview_view::{
-    component, table_effect, table_fn, AnyModifier, AriaProps, IntoOptProp, IntoProp, Node,
-    ScrollProps, Text, View,
+    component, table_effect, table_fn, AnyModifier, AriaProps, IntoProp, Node, ScrollProps, Text,
+    View,
 };
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement};
 
@@ -80,20 +80,6 @@ pub(crate) fn focusable_mod() -> AnyModifier {
     AnyModifier::new(table_fn(|tx, node| {
         tx.edit::<Interaction>(node).focusable(true);
     }))
-}
-
-/// Writes an optional reactive `Interaction::tab_index` onto a focusable control.
-#[inline]
-pub(crate) fn tab_index_mod<M>(tab_index: impl IntoOptProp<i16, M>) -> AnyModifier {
-    let prop = tab_index.into_opt_prop().into_copy();
-    AnyModifier::new(table_effect(
-        move || prop.get(),
-        |tx, node, ti| {
-            tx.edit::<Interaction>(node)
-                .focusable(true)
-                .tab_index(*ti);
-        },
-    ))
 }
 
 /// Standard vertical scroll container modifier.
