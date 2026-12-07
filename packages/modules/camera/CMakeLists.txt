@@ -96,6 +96,7 @@ if(WIN32 AND NOT TARGET nv_camera_win_core)
     windowscodecs
     strmiids
     advapi32
+    user32
   )
 endif()
 
