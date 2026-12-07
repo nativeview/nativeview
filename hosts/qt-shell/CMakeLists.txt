@@ -43,6 +43,7 @@ add_executable(nv_qt_shell_test
   tests/window_manager.cpp
   tests/direct_modules.cpp
   tests/desktop_menu.cpp
+  tests/conformance.cpp
 )
 nv_set_desktop_warnings(nv_qt_shell_test QT_MSVC)
 nv_use_app_module_fixtures(nv_qt_shell_test nv_qt_fixture)

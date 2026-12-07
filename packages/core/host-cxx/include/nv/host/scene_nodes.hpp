@@ -284,6 +284,32 @@ struct SceneTables {
   return scene.box_kind(index) == NV_BOX_KIND_NONE;
 }
 
+/// True when `index` or any live ancestor carries `Interaction::disabled == true`.
+[[nodiscard]] inline bool is_subtree_disabled(const SceneReader& scene, const BoundTable& interaction,
+                                              uint32_t index) noexcept {
+  const uint32_t cap = scene.node_capacity();
+  uint32_t cur = index;
+  for (uint32_t hops = 0u; hops < cap && scene.is_live(cur); ++hops) {
+    const NvNodeRow* row = scene.row(cur);
+    if (row == nullptr) break;
+    if (const RowRef r = interaction.at(cur, *row); r.present() && r.boolean(NV_TABLE_INTERACTION_DISABLED)) {
+      return true;
+    }
+    if (row->parent == 0u) break;
+    const uint32_t parent = node_index(row->parent);
+    if (parent == cur) break;
+    cur = parent;
+  }
+  return false;
+}
+
+/// Convenience overload binding only `NV_TABLE_INTERACTION_DESC` on the stack.
+[[nodiscard]] inline bool is_subtree_disabled(const SceneReader& scene, uint32_t index) noexcept {
+  BoundTable interaction;
+  interaction.bind(scene, NV_TABLE_INTERACTION_DESC);
+  return is_subtree_disabled(scene, interaction, index);
+}
+
 /// Non-root node `index` is effectively `display: contents` (`box_kinds` fact `CONTENTS`): it
 /// generates no box and gets no native view; its children are laid out, painted, hit-tested and
 /// attached as children of its nearest box-generating ancestor. The root always generates the

@@ -196,7 +196,7 @@ using nv::apple::NodeView;
                                                                      : NSScrollElasticityAutomatic;
   }
 
-  if (node.interactive) {
+  if (node.interactive && !node.semantics.disabled) {
     if (!nv::apple::takes_node_presses(view)) {
       [view addGestureRecognizer:[[NvAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeClick:)]];
     }
@@ -332,7 +332,7 @@ using nv::apple::NodeView;
   const uint32_t nodeId = [recognizer.view isKindOfClass:[NvAppleContainerView class]]
                               ? ((NvAppleContainerView *)recognizer.view).nvNodeId
                               : [self.nvHost nodeIdForNativeView:recognizer.view];
-  if (nodeId == 0u) return;
+  if (nodeId == 0u || _disabledNodes.contains(nodeId)) return;
   [self simulatePressOnNodeId:nodeId atPoint:[recognizer locationInView:recognizer.view]];
 }
 

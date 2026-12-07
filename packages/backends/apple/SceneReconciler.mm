@@ -234,6 +234,7 @@ struct NvAppleAdapter {
 #if TARGET_OS_OSX
     h.view.wantsLayer = YES;
 #endif
+    h.view.hidden = v.style.display_none ? YES : NO;
     h.border_radius = v.style.border_radius;
     apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size);
     apple::apply_node_accessibility(h.view, v.kind, v.semantics);

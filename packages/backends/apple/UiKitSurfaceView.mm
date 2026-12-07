@@ -225,7 +225,7 @@ using nv::apple::NodeView;
 
   view.userInteractionEnabled = node.interactive || node.kind == NodeKind::Scroll ||
                                 node.kind == NodeKind::Container || [view isKindOfClass:[NvIosSelectableTextView class]];
-  if (node.interactive) {
+  if (node.interactive && !node.semantics.disabled) {
     if (!nv::apple::takes_node_presses(view)) {
       [view addGestureRecognizer:[[NvAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeTap:)]];
     }

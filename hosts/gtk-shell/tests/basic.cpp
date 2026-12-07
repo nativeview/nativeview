@@ -482,6 +482,7 @@ void nv_test_gtk_window_manager();
 void nv_test_gtk_reconcile();
 void nv_test_gtk_direct_modules();
 void nv_test_gtk_desktop_menu();
+void nv_test_gtk_conformance();
 
 int main() {
   gtk_init();
@@ -500,6 +501,7 @@ int main() {
   nv_test_gtk_reconcile();
   nv_test_gtk_direct_modules();
   nv_test_gtk_desktop_menu();
+  nv_test_gtk_conformance();
   std::cout << "nv_gtk_shell_test: ok\n";
   return 0;
 }

@@ -1251,11 +1251,11 @@
       },
       {
         "id": "host-conformance",
-        "level": "L1",
-        "disposition": "keep-and-wire",
-        "summary": "Single host conformance spec ([INV:host-conformance-single-source]): NV02 scene cases built with the production NodeStore, input steps and reference-layout observations; Rust hosts run it through a Probe, nv codegen abi renders the probe interface and runner for the C++ and Java hosts; skips are data with ratcheted ceilings.",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Single host conformance spec ([INV:host-conformance-single-source]): NV02 scene cases built with the production NodeStore, input steps and reference-layout observations; Rust hosts run it through a Probe, nv codegen abi renders the probe interface and runner for C++ and Java hosts; live 10/10 0-skip ASan+UBSan runners on skia-shell, macOS AppKit, GTK4, and Qt 6 Widgets with ratcheted ceilings (PENDING_RUNNER_CEILING = 3).",
         "gaps": [
-          "Only skia-shell runs the spec live; the other hosts' runners are pending (PENDING_RUNNER_CEILING)."
+          "Windows (Win32/UIA), Android JVM (Robolectric), and Web (CDP) runners remain pending (PENDING_RUNNER_CEILING = 3)."
         ]
       },
       {

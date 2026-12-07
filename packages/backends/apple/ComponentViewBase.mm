@@ -492,6 +492,7 @@ static uint32_t NvKeyFlags(NSEvent *event) {
 #if TARGET_OS_OSX
   view.wantsLayer = YES;
 #endif
+  view.hidden = node.style.display_none ? YES : NO;
   nv::apple::apply_common_layer_style(view.layer, node.style, node.frame.size);
   nv::apple::apply_node_accessibility(view, node.kind, node.semantics);
 }

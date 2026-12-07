@@ -77,7 +77,7 @@ inline constexpr Event kC{{ ci }}E{{ loop.index0 }}[] = { {%- for (n, e) in k.c.
 {%- endif %}{% endfor %}
 inline constexpr Check kC{{ ci }}Checks[] = {
 {%- for k in c.checks %}
-    {Kind::{{ k.camel }}, {{ k.c.node }}u, {{ k.x.c() }}, {{ k.y.c() }}, { {{- k.rect[0].c() }}, {{ k.rect[1].c() }}, {{ k.rect[2].c() }}, {{ k.rect[3].c() }}}, {{ k.c.value }}u, "{{ k.c.text }}", {% if k.c.events.is_empty() %}{}{% else %}kC{{ ci }}E{{ loop.index0 }}{% endif %}},
+    {Kind::{{ k.camel }}, {{ k.c.node.raw() }}u, {{ k.x.c() }}, {{ k.y.c() }}, { {{- k.rect[0].c() }}, {{ k.rect[1].c() }}, {{ k.rect[2].c() }}, {{ k.rect[3].c() }}}, {{ k.c.value }}u, "{{ k.c.text }}", {% if k.c.events.is_empty() %}{}{% else %}kC{{ ci }}E{{ loop.index0 }}{% endif %}},
 {%- endfor %}
 };
 {% endfor %}

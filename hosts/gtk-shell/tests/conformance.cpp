@@ -135,6 +135,6 @@ class GtkProbe final : public conf::Probe {
 }  // namespace
 
 void nv_test_gtk_conformance() {
-  const conf::Report report = conf::run("gtk", [](const conf::Case& c) { return std::make_unique<GtkProbe>(c); });
+  const conf::Report report = nv::host::conformance::run("gtk", [](const conf::Case& c) { return std::make_unique<GtkProbe>(c); });
   NV_CHECK(report.print("gtk"));
 }

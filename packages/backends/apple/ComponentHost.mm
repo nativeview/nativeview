@@ -280,6 +280,15 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [self _deferToNextTurn:^(NvAppleComponentHost *host) { [host dispatchPressOnNodeId:nodeId x:x y:y]; }];
     return;
   }
+  if (auto guard = _session.acquire_scene()) {
+    const nv::host::SceneReader &scene = guard->reader();
+    const uint32_t idx = nv::host::node_index(nodeId);
+    const NvNodeRow *row = scene.row(idx);
+    if (row != nullptr && row->generation == nv::host::node_generation(nodeId) &&
+        nv::host::is_subtree_disabled(scene, idx)) {
+      return;
+    }
+  }
   [self _dispatchEvent:nv::host::EventFactory{_surfaceId}.press(nodeId, x, y)];
 }
 

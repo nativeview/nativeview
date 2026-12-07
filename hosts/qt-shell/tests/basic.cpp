@@ -623,6 +623,7 @@ void test_shadow_alignment_and_fast_paths() {
 
 void nv_test_qt_direct_modules();
 void nv_test_qt_components();
+void nv_test_qt_conformance();
 
 int main(int argc, char** argv) {
   QApplication qapp(argc, argv);
@@ -644,6 +645,7 @@ int main(int argc, char** argv) {
   nv_test_qt_window_manager();
   nv_test_qt_direct_modules();
   nv_test_qt_desktop_menu();
+  nv_test_qt_conformance();
   std::cout << "nv_qt_shell_test: ok\n";
   return 0;
 }

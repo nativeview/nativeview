@@ -58,6 +58,7 @@ NodeView node_view(const NodeData &n) {
   s.clips_children = n.has_scroll || n.kind == nv::host::NodeKind::Scroll ||
                      n.visual.overflow_x != NV_OVERFLOW_VISIBLE || n.visual.overflow_y != NV_OVERFLOW_VISIBLE;
   s.visible = n.visual.visibility != NV_VISIBILITY_HIDDEN;
+  s.display_none = n.display_none;
   s.text_rgba = n.text_style.color;
   s.font_family.assign(n.text_style.font_family);
   if (std::isfinite(n.text_style.font_size) && n.text_style.font_size > 0.0f) s.font_size = n.text_style.font_size;

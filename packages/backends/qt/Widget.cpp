@@ -311,7 +311,9 @@ void NvQtWidget::keyPressEvent(QKeyEvent* event) {
   QWidget::keyPressEvent(event);
 }
 
-bool NvQtWidget::focusNextPrevChild(bool next) { return impl_->trap_tab(next) || QWidget::focusNextPrevChild(next); }
+bool NvQtWidget::focusNextPrevChild(bool next) {
+  return (impl_ != nullptr && impl_->trap_tab(next)) || QWidget::focusNextPrevChild(next);
+}
 
 uint16_t NvQtWidget::Impl::Adapter::subtag(const host::SceneReader& scene, const host::SceneTables& tables,
                                             uint32_t index) const noexcept {

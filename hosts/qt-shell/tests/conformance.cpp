@@ -127,6 +127,6 @@ class QtProbe final : public conf::Probe {
 }  // namespace
 
 void nv_test_qt_conformance() {
-  const conf::Report report = conf::run("qt", [](const conf::Case& c) { return std::make_unique<QtProbe>(c); });
+  const conf::Report report = nv::host::conformance::run("qt", [](const conf::Case& c) { return std::make_unique<QtProbe>(c); });
   NV_CHECK(report.print("qt"));
 }

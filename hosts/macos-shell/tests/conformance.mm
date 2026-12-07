@@ -73,13 +73,14 @@ uint8_t aria_role(NSAccessibilityRole role) {
 
 class MacProbe final : public conf::Probe {
  public:
-  explicit MacProbe(const conf::Case &c) : width_(c.width), height_(c.height) {
+  explicit MacProbe(const conf::Case &c) {
     root_ = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, c.width, c.height)];
     window_ = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, c.width, c.height)
                                           styleMask:NSWindowStyleMaskBorderless
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
     window_.releasedWhenClosed = NO;
+    window_.colorSpace = NSColorSpace.sRGBColorSpace;
     window_.contentView = root_;
     [window_ setFrameOrigin:NSMakePoint(-20000, -20000)];  // on screen for event delivery, out of sight
     [window_ orderFrontRegardless];
@@ -107,7 +108,7 @@ class MacProbe final : public conf::Probe {
 
   std::optional<conf::Rect> frame(uint32_t node) override {
     NSView *v = [root_ nativeViewForNodeId:node];
-    if (v == nil || v == root_ || v.isHiddenOrHasHiddenAncestor) return std::nullopt;
+    if (v == nil || v == root_ || ![v isDescendantOf:root_] || v.isHiddenOrHasHiddenAncestor) return std::nullopt;
     const NSRect r = [v convertRect:v.bounds toView:root_];
     return conf::Rect{float(r.origin.x), float(r.origin.y), float(r.size.width), float(r.size.height)};
   }
@@ -166,17 +167,26 @@ class MacProbe final : public conf::Probe {
   }
 
   std::optional<uint32_t> pixel(float x, float y) override {
-    NSBitmapImageRep *rep = [root_ bitmapImageRepForCachingDisplayInRect:root_.bounds];
+    const NSSize size = root_.bounds.size;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                    pixelsWide:static_cast<NSInteger>(size.width)
+                                                                    pixelsHigh:static_cast<NSInteger>(size.height)
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSDeviceRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:0];
+    rep.size = size;
     [root_ cacheDisplayInRect:root_.bounds toBitmapImageRep:rep];
-    const CGFloat scale = rep.pixelsWide / root_.bounds.size.width;
-    NSColor *c = [[rep colorAtX:NSInteger(x * scale) y:NSInteger(y * scale)] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColor *c = [[rep colorAtX:NSInteger(x) y:NSInteger(y)] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     if (c == nil) return std::nullopt;
     const auto byte = [](CGFloat f) { return uint32_t(std::lround(std::clamp(f, 0.0, 1.0) * 255.0)); };
     return byte(c.redComponent) << 24u | byte(c.greenComponent) << 16u | byte(c.blueComponent) << 8u | byte(c.alphaComponent);
   }
 
  private:
-  float width_, height_;
   ScriptedApp app_;  // outlives the view's runtime surface
   RCTNvMacComponentView *root_ = nil;
   NSWindow *window_ = nil;
@@ -189,7 +199,7 @@ int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
     const conf::Report report =
-        conf::run("macos", [](const conf::Case &c) { return std::make_unique<MacProbe>(c); });
+        nv::host::conformance::run("macos", [](const conf::Case &c) { return std::make_unique<MacProbe>(c); });
     return report.print("macos") ? 0 : 1;
   }
 }

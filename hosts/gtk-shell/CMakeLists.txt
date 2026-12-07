@@ -42,6 +42,7 @@ add_executable(nv_gtk_shell_test
   tests/window_manager.cpp
   tests/direct_modules.cpp
   tests/desktop_menu.cpp
+  tests/conformance.cpp
 )
 nv_set_desktop_warnings(nv_gtk_shell_test)
 nv_use_app_module_fixtures(nv_gtk_shell_test nv_gtk_fixture)

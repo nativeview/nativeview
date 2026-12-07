@@ -176,7 +176,7 @@ pub fn generate_host_conformance_files(v: &HostConformanceVectors) -> Result<Vec
     Ok(vec![
         render_with_cap(
             &CxxConformance { v, cases, kinds, frame_tolerance },
-            format!("{CXX}/tests/support/nv/host/testing/host_conformance.generated.hpp"),
+            format!("{CXX}/tests/support/include/nv/host/testing/host_conformance.generated.hpp"),
             CAP,
         )?,
         render_with_cap(
