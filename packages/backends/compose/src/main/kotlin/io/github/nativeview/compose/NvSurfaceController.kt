@@ -291,6 +291,12 @@ class NvSurfaceController(
         host.send { it.press(nodeId, now(), xDp, yDp) }
     }
 
+    /** Dispatches a module-defined table event with up to 6 inline payload words and optional binary [data]. */
+    fun sendTableEvent(
+        tableKey: Key64, eventId: Int, nodeId: Int, flags: Int = 0,
+        p0: Int = 0, p1: Int = 0, p2: Int = 0, p3: Int = 0, p4: Int = 0, p5: Int = 0, data: ByteArray? = null,
+    ): Int = host.send { it.tableEvent(tableKey, eventId, nodeId, now(), flags, p0, p1, p2, p3, p4, p5, data) }
+
     /** Dispatches a module-defined table event carrying a validated UTF-8 text payload. */
     fun sendTableEventText(
         tableKey: Key64,

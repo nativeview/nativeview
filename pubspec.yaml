@@ -13,6 +13,7 @@ workspace:
   - packages/modules/button/dart
   - packages/modules/camera/dart
   - packages/modules/charts/dart
+  - packages/modules/checkbox/dart
   - packages/modules/clipboard/dart
   - packages/modules/date-text/dart
   - packages/modules/filesystem/dart
@@ -23,6 +24,7 @@ workspace:
   - packages/modules/media-fit/dart
   - packages/modules/progress/dart
   - packages/modules/secure-store/dart
+  - packages/modules/slider/dart
   - packages/modules/svg/dart
   - packages/modules/system-env/dart
   - packages/modules/text-input/dart
@@ -32,11 +34,13 @@ workspace:
   - packages/modules/button/flutter
   - packages/modules/camera/flutter
   - packages/modules/charts/flutter
+  - packages/modules/checkbox/flutter
   - packages/modules/clipboard/flutter
   - packages/modules/date-text/flutter
   - packages/modules/gauge/flutter
   - packages/modules/image/flutter
   - packages/modules/progress/flutter
+  - packages/modules/slider/flutter
   - packages/modules/svg/flutter
   - packages/modules/text-input/flutter
   - packages/modules/toggle/flutter

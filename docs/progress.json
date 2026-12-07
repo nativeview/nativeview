@@ -641,8 +641,12 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "android": "verified",
           "apple": "verified",
+          "compose": "verified",
           "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
@@ -650,9 +654,9 @@
           "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Tri-state native checkbox (`nv.checkbox`) schema, `CheckboxState` WordEnum, `CHECKBOX_POLICY`, zero-alloc `CheckboxMeasureHook`, Web (`CheckboxWebSystem`), Skia (`CheckboxSkiaSystem`), Apple UIKit/AppKit (`nv::checkbox_apple` `NSButton`/`UIButton`) + SwiftUI (`NvCheckboxOverlayComponent`), C++20 shared core (`nv::checkbox_cxx`), GTK4 (`GtkCheckButton`), Qt 6 (`QCheckBox` tristate + Qt Quick `QQuickPaintedItem`), Windows (`BUTTON` `BS_3STATE` + Direct2D fallback), and `nativeview-ui` `NativeCheckbox`.",
+        "summary": "Tri-state native checkbox (`nv.checkbox`) schema, `CheckboxState` WordEnum, `CHECKBOX_POLICY`, zero-alloc `CheckboxMeasureHook`, Web (`CheckboxWebSystem`), Skia (`CheckboxSkiaSystem`), Apple UIKit/AppKit (`nv::checkbox_apple` `NSButton`/`UIButton`) + SwiftUI (`NvCheckboxOverlayComponent`), C++20 shared core (`nv::checkbox_cxx`), GTK4 (`GtkCheckButton`), Qt 6 (`QCheckBox` tristate + Qt Quick `QQuickPaintedItem`), Windows (`BUTTON` `BS_3STATE` + Direct2D fallback), Android Views (`CheckBox`), Jetpack Compose (`TriStateCheckbox`), Dart, Flutter (`Checkbox` overlay + canvas fallback), and `nativeview-ui` `NativeCheckbox`.",
         "gaps": [
-          "Native OS leaves for Android/Compose and Dart/Flutter plus live Windows HWND run remain open in Slice S2."
+          "Live Windows HWND run remains open on Windows hardware."
         ]
       },
       {
@@ -1079,8 +1083,12 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "android": "verified",
           "apple": "verified",
+          "compose": "verified",
           "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
@@ -1088,9 +1096,9 @@
           "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Native slider (`nv.slider`) schema, `SliderEvent` (`Change`, `Commit`), zero-alloc `f32` payload codec and range math, `SLIDER_POLICY`, zero-alloc `SliderMeasureHook`, Web (`SliderWebSystem`), Skia (`SliderSkiaSystem`), Apple UIKit/AppKit (`nv::slider_apple` `NSSlider`/`UISlider`) + SwiftUI (`NvSliderOverlayComponent`), C++20 shared core (`nv::slider_cxx`), GTK4 (`GtkScale`), Qt 6 (`QSlider` + Qt Quick `QQuickPaintedItem`), Windows (`TRACKBAR_CLASSW` + Direct2D fallback), and `nativeview-ui` `NativeSlider`.",
+        "summary": "Native slider (`nv.slider`) schema, `SliderEvent` (`Change`, `Commit`), zero-alloc `f32` payload codec and range math, `SLIDER_POLICY`, zero-alloc `SliderMeasureHook`, Web (`SliderWebSystem`), Skia (`SliderSkiaSystem`), Apple UIKit/AppKit (`nv::slider_apple` `NSSlider`/`UISlider`) + SwiftUI (`NvSliderOverlayComponent`), C++20 shared core (`nv::slider_cxx`), GTK4 (`GtkScale`), Qt 6 (`QSlider` + Qt Quick `QQuickPaintedItem`), Windows (`TRACKBAR_CLASSW` + Direct2D fallback), Android Views (`SeekBar`), Jetpack Compose (`Slider`), Dart, Flutter (`Slider.adaptive` overlay + canvas fallback), and `nativeview-ui` `NativeSlider`.",
         "gaps": [
-          "Native OS leaves for Android/Compose and Dart/Flutter plus live Windows HWND run remain open in Slice S2."
+          "Live Windows HWND run remains open on Windows hardware."
         ]
       },
       {

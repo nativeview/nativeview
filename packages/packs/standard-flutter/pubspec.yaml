@@ -23,6 +23,7 @@ dependencies:
     sdk: flutter
   nativeview_button_flutter: ^0.1.0-rc.1
   nativeview_charts_flutter: ^0.1.0-rc.1
+  nativeview_checkbox_flutter: ^0.1.0-rc.1
   nativeview_clipboard_dart: ^0.1.0-rc.1
   nativeview_clipboard_flutter: ^0.1.0-rc.1
   nativeview_date_text_flutter: ^0.1.0-rc.1
@@ -35,6 +36,7 @@ dependencies:
   nativeview_linking_dart: ^0.1.0-rc.1
   nativeview_progress_flutter: ^0.1.0-rc.1
   nativeview_secure_store_dart: ^0.1.0-rc.1
+  nativeview_slider_flutter: ^0.1.0-rc.1
   nativeview_svg_flutter: ^0.1.0-rc.1
   nativeview_system_env_dart: ^0.1.0-rc.1
   nativeview_text_input_flutter: ^0.1.0-rc.1

@@ -30,6 +30,8 @@ if (gradle.parent == null) {
     includeBuild("../../modules/button/compose") { name = "nativeview-button-compose" }
     includeBuild("../../modules/charts/android") { name = "nativeview-charts-android" }
     includeBuild("../../modules/charts/compose") { name = "nativeview-charts-compose" }
+    includeBuild("../../modules/checkbox/android") { name = "nativeview-checkbox-android" }
+    includeBuild("../../modules/checkbox/compose") { name = "nativeview-checkbox-compose" }
     includeBuild("../../modules/clipboard/android") { name = "nativeview-clipboard-android" }
     includeBuild("../../modules/date-text/android") { name = "nativeview-date-text-android" }
     includeBuild("../../modules/date-text/compose") { name = "nativeview-date-text-compose" }
@@ -45,6 +47,8 @@ if (gradle.parent == null) {
     includeBuild("../../modules/progress/android") { name = "nativeview-progress-android" }
     includeBuild("../../modules/progress/compose") { name = "nativeview-progress-compose" }
     includeBuild("../../modules/secure-store/android") { name = "nativeview-secure-store-android" }
+    includeBuild("../../modules/slider/android") { name = "nativeview-slider-android" }
+    includeBuild("../../modules/slider/compose") { name = "nativeview-slider-compose" }
     includeBuild("../../modules/svg/android") { name = "nativeview-svg-android" }
     includeBuild("../../modules/svg/compose") { name = "nativeview-svg-compose" }
     includeBuild("../../modules/system-env/android") { name = "nativeview-system-env-android" }

@@ -54,7 +54,7 @@ public final class NvMainActivity extends Activity {
         surfaceView.registerComponent(new NvSvgAndroidComponent());
         surfaceView.registerComponent(new NvCanvasAndroidComponent());
         surfaceView.registerComponent(new NvTextInputAndroidComponent());
-        surfaceView.registerComponent(new io.github.nativeview.modules.button.NvButtonAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.button.NvPressableAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.toggle.NvToggleAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.progress.NvProgressAndroidComponent());
+        surfaceView.registerComponent(new io.github.nativeview.modules.button.NvButtonAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.button.NvPressableAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.checkbox.NvCheckboxAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.slider.NvSliderAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.toggle.NvToggleAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.progress.NvProgressAndroidComponent());
         surfaceView.setBackgroundColor(Color.rgb(15, 23, 42));
         surfaceView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(surfaceView);

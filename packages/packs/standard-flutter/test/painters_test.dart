@@ -104,6 +104,8 @@ void main() {
       ChartTable.key,
       TextInputTable.key,
       ButtonTable.key,
+      CheckboxTable.key,
+      SliderTable.key,
     ]);
     final layerKeys = standardFlutterLayerPainters().map((p) => p.tableKey).toList();
     expect(layerKeys, isEmpty);
@@ -114,6 +116,8 @@ void main() {
       PressableTable.key,
       ToggleTable.key,
       ProgressTable.key,
+      CheckboxTable.key,
+      SliderTable.key,
     ]);
 
     final svgBytes = File('../../modules/svg/tests/fixtures/native_paint.svgpic').readAsBytesSync();

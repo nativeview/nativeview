@@ -4,10 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.Switch
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
@@ -33,6 +35,10 @@ import io.github.nativeview.modules.charts.ChartTestFixtures
 import io.github.nativeview.modules.charts.NvChartsAndroidComponent
 import io.github.nativeview.modules.charts.compose.NvChartsComposeComponent
 import io.github.nativeview.modules.charts.generated.NvChartsTables
+import io.github.nativeview.modules.checkbox.compose.NvCheckboxComposeComponent
+import io.github.nativeview.modules.checkbox.compose.NvCheckboxSnapshot
+import io.github.nativeview.modules.checkbox.generated.NvCheckboxTables
+import io.github.nativeview.modules.checkbox.generated.NvCheckboxValues.CheckboxState
 import io.github.nativeview.modules.datetext.NvDateTextAndroidComponent
 import io.github.nativeview.modules.datetext.compose.NvDateTextComposeComponent
 import io.github.nativeview.modules.datetext.generated.NvDateTextTables
@@ -51,6 +57,9 @@ import io.github.nativeview.modules.progress.NvProgressAndroidComponent
 import io.github.nativeview.modules.progress.compose.NvProgressComposeComponent
 import io.github.nativeview.modules.progress.compose.NvProgressSnapshot
 import io.github.nativeview.modules.progress.generated.NvProgressTables
+import io.github.nativeview.modules.slider.compose.NvSliderComposeComponent
+import io.github.nativeview.modules.slider.compose.NvSliderSnapshot
+import io.github.nativeview.modules.slider.generated.NvSliderTables
 import io.github.nativeview.modules.svg.NvSvgAndroidComponent
 import io.github.nativeview.modules.svg.SvgFixture
 import io.github.nativeview.modules.svg.SvgPicture
@@ -141,8 +150,8 @@ class NvStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(10, compose.size)
-        assertEquals(10, android.size())
+        assertEquals(12, compose.size)
+        assertEquals(12, android.size())
 
         val svgBytes = SvgFixture.picture
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
@@ -160,6 +169,8 @@ class NvStandardAndroidComponentsTest {
             .node(9, 1, 210f, 150f, 40f, 40f) // image
             .node(10, 1, 0f, 250f, 200f, 40f) // text-input
             .node(11, 1, 210f, 250f, 120f, 38f) // button
+            .node(12, 1, 0f, 300f, 28f, 28f) // checkbox
+            .node(13, 1, 40f, 300f, 160f, 28f) // slider
 
         scene.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
             .set(1, NvTables.Typography.COLOR, packRgba(240, 240, 245, 255))
@@ -173,6 +184,8 @@ class NvStandardAndroidComponentsTest {
         val imageTbl = scene.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
         val inputTbl = scene.table(NvTextInputTables.TextInput.KEY, NvTextInputTables.TextInput.WORDS)
         val buttonTbl = scene.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
+        val checkboxTbl = scene.table(NvCheckboxTables.Checkbox.KEY, NvCheckboxTables.Checkbox.WORDS)
+        val sliderTbl = scene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS)
 
         svgTbl.set(2, NvSvgTables.Svg.PICTURE, 10)
         toggleTbl.set(4, NvToggleTables.Toggle.CHECKED, true)
@@ -193,6 +206,8 @@ class NvStandardAndroidComponentsTest {
         inputTbl.set(10, NvTextInputTables.TextInput.VALUE, "hello pack")
             .set(10, NvTextInputTables.TextInput.PLACEHOLDER, "Enter text")
         buttonTbl.set(11, NvButtonTables.Button.LABEL, "Pack Save")
+        checkboxTbl.set(12, NvCheckboxTables.Checkbox.STATE, CheckboxState.CHECKED)
+        sliderTbl.set(13, NvSliderTables.Slider.VALUE, 40f).set(13, NvSliderTables.Slider.MAX, 100f)
 
         scene.primary(2, 1)
             .primary(4, 2)
@@ -203,6 +218,8 @@ class NvStandardAndroidComponentsTest {
             .primary(9, 7)
             .primary(10, 8)
             .primary(11, 9)
+            .primary(12, 10)
+            .primary(13, 11)
 
         val imgColor = 0xFF0EA5E9.toInt()
         val imgPng = pngBytes(imgColor)
@@ -290,6 +307,14 @@ class NvStandardAndroidComponentsTest {
         assertEquals(60f, progressSnap.value, 0.001f)
         assertEquals(100f, progressSnap.total, 0.001f)
 
+        val cbNode = state[scene.id(12)]!!
+        assertTrue(compose.componentAtSlot(cbNode.componentSlot) is NvCheckboxComposeComponent)
+        assertEquals(CheckboxState.CHECKED, (cbNode.component as NvCheckboxSnapshot).state)
+
+        val slNode = state[scene.id(13)]!!
+        assertTrue(compose.componentAtSlot(slNode.componentSlot) is NvSliderComposeComponent)
+        assertEquals(40f, (slNode.component as NvSliderSnapshot).value, 0.001f)
+
         // 2. Android Views: paint leaves + native widgets (ImageView, EditText, Button, Switch, ProgressBar).
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
@@ -337,6 +362,12 @@ class NvStandardAndroidComponentsTest {
 
         val pb = renderer.viewOf(scene.id(6)) as ProgressBar
         assertEquals(600, pb.progress)
+
+        val cb = renderer.viewOf(scene.id(12)) as CheckBox
+        assertTrue(cb.isChecked)
+
+        val sb = renderer.viewOf(scene.id(13)) as SeekBar
+        assertEquals(4000, sb.progress)
     }
 
     @Test

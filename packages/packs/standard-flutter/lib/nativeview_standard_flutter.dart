@@ -7,6 +7,7 @@ library;
 
 export 'package:nativeview_button_flutter/nativeview_button_flutter.dart';
 export 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
+export 'package:nativeview_checkbox_flutter/nativeview_checkbox_flutter.dart';
 export 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
 export 'package:nativeview_clipboard_flutter/nativeview_clipboard_flutter.dart';
 export 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
@@ -18,6 +19,7 @@ export 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
 export 'package:nativeview_linking_dart/nativeview_linking_dart.dart';
 export 'package:nativeview_progress_flutter/nativeview_progress_flutter.dart';
 export 'package:nativeview_secure_store_dart/nativeview_secure_store_dart.dart';
+export 'package:nativeview_slider_flutter/nativeview_slider_flutter.dart';
 export 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
 export 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' hide TextDirection;
 export 'package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart';

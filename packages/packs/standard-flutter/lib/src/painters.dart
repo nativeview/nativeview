@@ -5,11 +5,13 @@ library;
 
 import 'package:nativeview_button_flutter/nativeview_button_flutter.dart';
 import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
+import 'package:nativeview_checkbox_flutter/nativeview_checkbox_flutter.dart';
 import 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart';
 import 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
 import 'package:nativeview_progress_flutter/nativeview_progress_flutter.dart';
+import 'package:nativeview_slider_flutter/nativeview_slider_flutter.dart';
 import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
 import 'package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart';
 import 'package:nativeview_toggle_flutter/nativeview_toggle_flutter.dart';
@@ -32,6 +34,8 @@ void registerStandardFlutterPainters(
     NvChartTablePainter(chartPainter),
     NvTextInputTablePainter(),
     NvButtonTablePainter(),
+    NvCheckboxTablePainter(),
+    NvSliderTablePainter(),
   ]);
 }
 
@@ -52,6 +56,8 @@ void registerStandardFlutterOverlays(
     const NvPressableFlutterOverlay(),
     const NvToggleFlutterOverlay(),
     NvProgressFlutterOverlay(nowEpochSeconds: nowEpochSeconds),
+    const NvCheckboxFlutterOverlay(),
+    const NvSliderFlutterOverlay(),
   ]);
 }
 
