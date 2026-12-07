@@ -28,6 +28,7 @@ nativeview-codec = { workspace = true }
 nativeview-date-text = { workspace = true }
 nativeview-gauge = { workspace = true }
 nativeview-haptics = { workspace = true, features = ["view"] }
+nativeview-icons = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-linking = { workspace = true }
@@ -36,6 +37,7 @@ nativeview-progress = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-style = { workspace = true }
+nativeview-svg = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-toggle = { workspace = true }
@@ -64,6 +66,7 @@ nativeview-linking = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-svg-web = { workspace = true }
 nativeview-text-input-web = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 

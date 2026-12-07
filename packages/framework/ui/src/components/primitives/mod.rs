@@ -6,6 +6,7 @@
 //! [`ModifierList`]s via `.with(with)` with zero extra wrapper nodes.
 
 pub mod attributed_text;
+pub mod icon;
 pub mod indicators;
 
 use std::borrow::Cow;
@@ -40,6 +41,10 @@ use nativeview_view::{
 
 pub use self::attributed_text::{
     AttributedText, DiffSpan, DiffSpanKind, SpanIndicator, TextSpan, TextSpanTone,
+};
+pub use self::icon::{
+    icon_modifier, provide_icon_registry, Icon, IconDef, IconFlags, IconPack, IconRegistry,
+    IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
 };
 pub use self::indicators::{DateText, DateTextMode, Gauge, GaugeStyle, Progress};
 use crate::components::interactive::InteractionProps;

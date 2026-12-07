@@ -803,7 +803,7 @@
         "direct_spec": false,
         "leaves": {},
         "disposition": "keep-and-harden",
-        "summary": "Zero-cost Iconify-compatible vector icon definitions (32 B Copy IconDef over compile-time baked nv.svg SvgPicture), 4-byte-aligned NVIP v1 binary icon packs (sorted Key64 O(log N) lookup, alias dedup, SPDX license metadata), IconRegistry with lazy AssetSourceChain loading and MemoryPressureHub trimming, and nativeview-icons-macros."
+        "summary": "Zero-cost Iconify-compatible vector icon definitions (32 B Copy IconDef over compile-time baked nv.svg SvgPicture), 4-byte-aligned NVIP v1 binary icon packs (sorted Key64 O(log N) lookup, alias dedup, SPDX license metadata), IconRegistry with lazy AssetSourceChain loading and MemoryPressureHub trimming, nativeview-icons-macros (icon!/icon_pack!), `nv icons` Iconify JSON/SVG CLI compiler, and zero-wrapper `nativeview-ui` `<Icon>` primitive."
       },
       {
         "id": "image",

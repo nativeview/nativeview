@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Zero-Cost Iconify-Compatible Icon Library & Zero-Tessellation Icon Rendering (`nv.svg`, `nativeview-icons`, `nv icons`, `nativeview-ui`)
+
+- **`nv.svg` Iconify vector subset across all 10 platforms (`34d134774`)**: added 4 zero-overhead `PaintPath.flags` bits (`PAINT_STROKE_CAP_{BUTT,SQUARE}`, `PAINT_STROKE_JOIN_{MITER,BEVEL}`, requiring `PAINT_STROKE`) in `SVG_PICTURE_CODEC_DESC` regenerated across all 6 languages and wired into Web, Skia, C++, Apple CoreGraphics, SwiftUI, Android Views, Jetpack Compose, Dart/Flutter, GTK/Cairo, Qt, and Windows Direct2D; extended `SvgPicture::from_markup` with all 3 stroke caps/joins, unambiguous duotone `opacity` folding, and bounded local `<defs>` + `<use href="#id"/>` inlining.
+- **Zero-cost `nativeview-icons` + `nativeview-icons-macros` (`e5ba57b48`)**: 32 B `Copy` `IconDef` borrowing compile-time baked `&'static SvgPicture`, 4-byte-aligned `NVIP` v1 binary packs (`IconPack`, `OwnedIconPack`, `const fn`-validated `StaticIconPack` with sorted `Key64` O(log N) lookup and alias blob deduplication), `IconRegistry` with `AssetSourceChain` + `MemoryPressureHub` integration, and `icon!()` / `icon_pack!()` proc-macros with Levenshtein typo suggestions — verified 0 heap allocations / 0 bytes under `CountingAlloc`.
+- **Zero-cost Skia & Web icon rendering caches (`bf31fb64c`)**: added a byte-budgeted O(1) `SlabLru` device-pixel icon `Image` cache (`<= 128` dev px, single-quad `draw_image_rect` blit with zero per-frame path tessellation) inside `SvgCache` on Skia and an O(1) formatted-markup cache inside `SvgWebSystem` on Web.
+- **`nv icons` CLI (`8fe63b94b`)**: added `nv icons pack|fetch|inspect|search|licenses` compiling `@iconify/json` collections (with chained `aliases` and `rotate`/`hFlip`/`vFlip` transform baking) and `.svg` directories into binary `.nvpack` files while keeping `serde_json` and XML parsing strictly in CLI tooling.
+- **`nativeview-ui` `<Icon>` primitive**: added zero-wrapper `<Icon>`, `IconSize`, `IconSource`, `provide_icon_registry`, and `icon_modifier` built directly on `SvgValue` (`nv.svg`) with decorative-by-default `aria-hidden` vs labeled `AriaRole::Image` and automatic directional RTL mirroring.
+
+---
+
 ## Multi-Language `[INV:max-650-lines]` Enforcement & Monolith Splitting
 
 - **Multi-language mechanical guard (`packages/tools/arch-invariants/src/hygiene/mod.rs`)**: extended `check_production_file_sizes` from `.rs`-only to every production language in `CODE_EXTS` (`.rs`, `.c`/`.cpp`/`.h`/`.hpp`, `.m`/`.mm`, `.swift`, `.kt`/`.kts`, `.java`, `.dart`, `.ts`/`.tsx`/`.js`/`.mjs`/`.cjs`/`.jsx`, `.qml`, `.cs`) across `packages/`, `hosts/`, and `examples/` with an empty `EXISTING_OVERSIZE_ALLOWLIST` (`&[]`), reusing `RepoIndex::is_production_source` (test/bench/e2e/`*.generated.*`/generated Java/`.gradle.kts` exemptions) and backed by unit & `RepoIndex::overlaid` tests in `tests/suite/unit_tests/file_sizes.rs`.

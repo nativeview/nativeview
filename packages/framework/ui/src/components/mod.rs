@@ -90,11 +90,12 @@ pub use overlays::{
     Dialog, HoverCard, Modal, Popover, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
 };
 pub use primitives::{
-    external_link_modifier, link_href_modifier, link_modifier, open_external_url,
-    provide_linking_backend, AttributedText, ChartSelection, ChartView, DateText, DateTextMode,
-    DiffSpan, DiffSpanKind, Gauge, GaugeStyle, Image, ImageFit, ImageSampling, ImageSrc, Link,
-    LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService, Progress, SpanIndicator,
-    TextSpan, TextSpanTone,
+    external_link_modifier, icon_modifier, link_href_modifier, link_modifier, open_external_url,
+    provide_icon_registry, provide_linking_backend, AttributedText, ChartSelection, ChartView,
+    DateText, DateTextMode, DiffSpan, DiffSpanKind, Gauge, GaugeStyle, Icon, IconDef, IconFlags,
+    IconPack, IconRegistry, IconSize, IconSource, Image, ImageFit, ImageSampling, ImageSrc, Link,
+    LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService, OwnedIconPack, Progress,
+    ResolvedIcon, SpanIndicator, StaticIconPack, TextSpan, TextSpanTone,
 };
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};
 #[cfg(feature = "overlays")]
