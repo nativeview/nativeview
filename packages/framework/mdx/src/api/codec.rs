@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, NvDecode, NvEncode};
 use nativeview_hash::xxh64;
 
 use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind};
@@ -55,6 +55,7 @@ pub enum ApiIndexError {
 impl From<CodecError> for ApiIndexError {
     fn from(err: CodecError) -> Self {
         match err {
+            CodecError::BadEnum { raw, .. } => Self::InvalidKind(raw as u8),
             CodecError::InvalidUtf8 => Self::InvalidUtf8,
             CodecError::NonZeroReserved(v) => Self::NonZeroReserved(v as u16),
             CodecError::TrailingBytes(n) => Self::TrailingBytes(n),
@@ -111,7 +112,7 @@ pub(crate) fn encode_api_index(index: &ApiIndex) -> Result<Vec<u8>, ApiIndexErro
 
     for item in &index.items {
         w.write_u16(item.crate_idx);
-        w.write_u8(item.kind as u8);
+        item.kind.encode(&mut w)?;
         w.write_str(&item.name)?;
         w.write_str(&item.module_path)?;
         w.write_str(&item.signature)?;
@@ -121,7 +122,7 @@ pub(crate) fn encode_api_index(index: &ApiIndex) -> Result<Vec<u8>, ApiIndexErro
         w.write_u32(item.source_line);
         w.write_len(item.members.len())?;
         for member in &item.members {
-            w.write_u8(member.kind as u8);
+            member.kind.encode(&mut w)?;
             w.write_str(&member.name)?;
             w.write_str(&member.signature)?;
             w.write_str(&member.summary)?;
@@ -187,8 +188,7 @@ pub(crate) fn decode_api_index(bytes: &[u8]) -> Result<ApiIndex, ApiIndexError> 
                 crate_count: crates.len(),
             });
         }
-        let kind_raw = r.read_u8()?;
-        let kind = ApiItemKind::from_u8(kind_raw).ok_or(ApiIndexError::InvalidKind(kind_raw))?;
+        let kind = ApiItemKind::decode(&mut r)?;
         let name = r.read_string(DEFAULT_MAX_BYTES)?;
         let module_path = r.read_string(DEFAULT_MAX_BYTES)?;
         let signature = r.read_string(DEFAULT_MAX_BYTES)?;
@@ -199,9 +199,7 @@ pub(crate) fn decode_api_index(bytes: &[u8]) -> Result<ApiIndex, ApiIndexError> 
         let member_count = r.read_u32()? as usize;
         let mut members = Vec::with_capacity(member_count.min(128));
         for _ in 0..member_count {
-            let mk_raw = r.read_u8()?;
-            let mkind =
-                ApiMemberKind::from_u8(mk_raw).ok_or(ApiIndexError::InvalidKind(mk_raw))?;
+            let mkind = ApiMemberKind::decode(&mut r)?;
             let mname = r.read_string(DEFAULT_MAX_BYTES)?;
             let msig = r.read_string(DEFAULT_MAX_BYTES)?;
             let msum = r.read_string(DEFAULT_MAX_BYTES)?;

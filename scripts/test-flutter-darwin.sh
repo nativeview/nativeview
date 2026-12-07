@@ -86,7 +86,7 @@ xcrun swiftc -warnings-as-errors -parse-as-library \
   -Xlinker -rpath -Xlinker "$MACOS_FW_DIR" \
   -framework FlutterMacOS -framework WebKit -framework AppKit -framework Foundation \
   "$WEBVIEW_CLASSES"/*.swift \
-  "$WEBVIEW_TESTS/RuntimeTests.swift" \
+  "$WEBVIEW_TESTS/Runtime.swift" \
   -o "$WORK_DIR/webview_darwin_tests"
 "$WORK_DIR/webview_darwin_tests"
 
@@ -98,6 +98,6 @@ xcrun swiftc -warnings-as-errors -parse-as-library \
   -Xlinker -rpath -Xlinker "$MACOS_FW_DIR" \
   -framework FlutterMacOS -framework AVFoundation -framework CoreMedia -framework QuartzCore -framework AppKit -framework Foundation \
   "$VIDEO_CLASSES"/*.swift \
-  "$VIDEO_TESTS/RuntimeTests.swift" \
+  "$VIDEO_TESTS/Runtime.swift" \
   -o "$WORK_DIR/video_darwin_tests"
 "$WORK_DIR/video_darwin_tests"

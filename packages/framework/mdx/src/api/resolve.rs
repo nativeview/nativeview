@@ -265,25 +265,31 @@ impl ApiIndex {
         if q.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let q_lower = q.to_ascii_lowercase();
         let mut hits: Vec<ApiSearchHit<'_>> = Vec::new();
+        let qualified_q = q.split_once("::");
 
         for item in &self.items {
             let krate = &self.crates[usize::from(item.crate_idx)];
-            let name_lower = item.name.to_ascii_lowercase();
-            let full_lower = format!("{}::{}", krate.lib_name, name_lower);
-            let mut score = 0u32;
-            if name_lower == q_lower || full_lower == q_lower {
-                score = 1000;
-            } else if name_lower.starts_with(&q_lower) {
-                score = 700;
-            } else if name_lower.contains(&q_lower) {
-                score = 450;
-            } else if full_lower.contains(&q_lower) {
-                score = 300;
-            } else if item.summary.to_ascii_lowercase().contains(&q_lower) {
-                score = 120;
-            }
+            let full_exact = qualified_q.is_some_and(|(lhs, rhs)| {
+                krate.lib_name.eq_ignore_ascii_case(lhs) && item.name.eq_ignore_ascii_case(rhs)
+            });
+            let full_contains = qualified_q.is_some_and(|(lhs, rhs)| {
+                ends_with_ascii_ci(&krate.lib_name, lhs)
+                    && matches!(match_ascii_ci(&item.name, rhs), AsciiMatch::Exact | AsciiMatch::Prefix)
+            }) || match_ascii_ci(&krate.lib_name, q) != AsciiMatch::None;
+
+            let mut score = if full_exact {
+                1000
+            } else {
+                match match_ascii_ci(&item.name, q) {
+                    AsciiMatch::Exact => 1000,
+                    AsciiMatch::Prefix => 700,
+                    AsciiMatch::Contains => 450,
+                    AsciiMatch::None if full_contains => 300,
+                    AsciiMatch::None if match_ascii_ci(&item.summary, q) != AsciiMatch::None => 120,
+                    AsciiMatch::None => 0,
+                }
+            };
 
             if score > 0 {
                 if item.module_path.is_empty() {
@@ -305,17 +311,13 @@ impl ApiIndex {
                 });
             }
 
-            if q_lower.len() >= 3 {
+            if q.len() >= 3 {
                 for member in &item.members {
-                    let m_lower = member.name.to_ascii_lowercase();
-                    let m_score = if m_lower == q_lower {
-                        650
-                    } else if m_lower.starts_with(&q_lower) {
-                        420
-                    } else if m_lower.contains(&q_lower) {
-                        220
-                    } else {
-                        0
+                    let m_score = match match_ascii_ci(&member.name, q) {
+                        AsciiMatch::Exact => 650,
+                        AsciiMatch::Prefix => 420,
+                        AsciiMatch::Contains => 220,
+                        AsciiMatch::None => 0,
                     };
                     if m_score > 0 {
                         hits.push(ApiSearchHit {
@@ -491,6 +493,44 @@ fn item_rank(item: &ApiItem, prefer_fn: bool) -> (u8, u8, usize) {
         }
     };
     (root_prio, kind_prio, item.module_path.len())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AsciiMatch {
+    Exact,
+    Prefix,
+    Contains,
+    None,
+}
+
+#[inline]
+fn match_ascii_ci(haystack: &str, needle: &str) -> AsciiMatch {
+    let hb = haystack.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() || nb.len() > hb.len() {
+        return AsciiMatch::None;
+    }
+    if hb[..nb.len()].eq_ignore_ascii_case(nb) {
+        return if hb.len() == nb.len() {
+            AsciiMatch::Exact
+        } else {
+            AsciiMatch::Prefix
+        };
+    }
+    if hb[1..].windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb)) {
+        AsciiMatch::Contains
+    } else {
+        AsciiMatch::None
+    }
+}
+
+#[inline]
+fn ends_with_ascii_ci(haystack: &str, suffix: &str) -> bool {
+    haystack
+        .len()
+        .checked_sub(suffix.len())
+        .and_then(|start| haystack.as_bytes().get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix.as_bytes()))
 }
 
 fn is_rust_ident(s: &str) -> bool {

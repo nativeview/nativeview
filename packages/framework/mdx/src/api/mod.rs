@@ -2,6 +2,8 @@
 //! rustdoc JSON extractor (`cargo nv docs api`) and `nativeview-docs` native API pages + inline
 //! code auto-linking.
 
+use nativeview_codec::NvCodec;
+
 mod codec;
 mod resolve;
 
@@ -10,7 +12,7 @@ pub use resolve::{ApiSearchHit, ResolvedApiLink};
 
 /// Kind of top-level public Rust API item in an [`ApiIndex`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, NvCodec)]
 pub enum ApiItemKind {
     /// Rust `mod` item.
     Module = 0,
@@ -43,85 +45,46 @@ impl ApiItemKind {
         Self::Module,
     ];
 
+    /// Single-source metadata `(slug, singular label, plural label)` indexed by discriminant.
+    const META: [(&'static str, &'static str, &'static str); 8] = [
+        ("mod", "Module", "Modules"),
+        ("struct", "Struct", "Structs"),
+        ("enum", "Enum", "Enums"),
+        ("trait", "Trait", "Traits"),
+        ("fn", "Function", "Functions"),
+        ("macro", "Macro", "Macros"),
+        ("type", "Type Alias", "Type Aliases"),
+        ("const", "Constant", "Constants"),
+    ];
+
     /// URL filename prefix matching docs.rs conventions (`"struct"`, `"fn"`, `"macro"`, ...).
     #[must_use]
     pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Module => "mod",
-            Self::Struct => "struct",
-            Self::Enum => "enum",
-            Self::Trait => "trait",
-            Self::Function => "fn",
-            Self::Macro => "macro",
-            Self::TypeAlias => "type",
-            Self::Constant => "const",
-        }
+        Self::META[self as usize].0
     }
 
     /// Parse an [`ApiItemKind`] from its URL slug (`"struct"`, `"fn"`, `"macro"`, ...).
     #[must_use]
     pub fn from_slug(slug: &str) -> Option<Self> {
-        match slug {
-            "mod" => Some(Self::Module),
-            "struct" => Some(Self::Struct),
-            "enum" => Some(Self::Enum),
-            "trait" => Some(Self::Trait),
-            "fn" => Some(Self::Function),
-            "macro" => Some(Self::Macro),
-            "type" => Some(Self::TypeAlias),
-            "const" => Some(Self::Constant),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|k| k.slug() == slug)
     }
 
     /// Singular human-readable label (e.g. `"Struct"`, `"Function"`, `"Macro"`).
     #[must_use]
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::Module => "Module",
-            Self::Struct => "Struct",
-            Self::Enum => "Enum",
-            Self::Trait => "Trait",
-            Self::Function => "Function",
-            Self::Macro => "Macro",
-            Self::TypeAlias => "Type Alias",
-            Self::Constant => "Constant",
-        }
+        Self::META[self as usize].1
     }
 
     /// Plural section heading used on crate overview pages and the API sidebar.
     #[must_use]
     pub const fn plural_label(self) -> &'static str {
-        match self {
-            Self::Module => "Modules",
-            Self::Struct => "Structs",
-            Self::Enum => "Enums",
-            Self::Trait => "Traits",
-            Self::Function => "Functions",
-            Self::Macro => "Macros",
-            Self::TypeAlias => "Type Aliases",
-            Self::Constant => "Constants",
-        }
-    }
-
-    pub(crate) const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Module),
-            1 => Some(Self::Struct),
-            2 => Some(Self::Enum),
-            3 => Some(Self::Trait),
-            4 => Some(Self::Function),
-            5 => Some(Self::Macro),
-            6 => Some(Self::TypeAlias),
-            7 => Some(Self::Constant),
-            _ => None,
-        }
+        Self::META[self as usize].2
     }
 }
 
 /// Kind of child member documented under an [`ApiItem`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, NvCodec)]
 pub enum ApiMemberKind {
     /// Public struct field.
     Field = 0,
@@ -157,17 +120,6 @@ impl ApiMemberKind {
             Self::Method => "Methods",
             Self::AssocType => "Associated Types",
             Self::AssocConst => "Associated Constants",
-        }
-    }
-
-    pub(crate) const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Field),
-            1 => Some(Self::Variant),
-            2 => Some(Self::Method),
-            3 => Some(Self::AssocType),
-            4 => Some(Self::AssocConst),
-            _ => None,
         }
     }
 }
@@ -435,27 +387,27 @@ fn clean_inline_summary(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'[' {
-            if let Some(close_b) = s[i + 1..].find(']') {
-                let label = &s[i + 1..i + 1 + close_b];
-                let after = i + 1 + close_b + 1;
-                if after < bytes.len() && bytes[after] == b'(' {
-                    if let Some(close_p) = s[after + 1..].find(')') {
-                        out.push_str(label.trim_matches('`'));
-                        i = after + 1 + close_p + 1;
-                        continue;
-                    }
-                } else if after < bytes.len() && bytes[after] == b'[' {
-                    if let Some(close_r) = s[after + 1..].find(']') {
-                        out.push_str(label.trim_matches('`'));
-                        i = after + 1 + close_r + 1;
-                        continue;
-                    }
-                } else if label.starts_with('`') && label.ends_with('`') {
+        if bytes[i] == b'['
+            && let Some(close_b) = s[i + 1..].find(']')
+        {
+            let label = &s[i + 1..i + 1 + close_b];
+            let after = i + 1 + close_b + 1;
+            if after < bytes.len() && bytes[after] == b'(' {
+                if let Some(close_p) = s[after + 1..].find(')') {
                     out.push_str(label.trim_matches('`'));
-                    i = after;
+                    i = after + 1 + close_p + 1;
                     continue;
                 }
+            } else if after < bytes.len() && bytes[after] == b'[' {
+                if let Some(close_r) = s[after + 1..].find(']') {
+                    out.push_str(label.trim_matches('`'));
+                    i = after + 1 + close_r + 1;
+                    continue;
+                }
+            } else if label.starts_with('`') && label.ends_with('`') {
+                out.push_str(label.trim_matches('`'));
+                i = after;
+                continue;
             }
         }
         let ch = s[i..].chars().next().unwrap_or(' ');

@@ -10,8 +10,6 @@
 #import <nv/apple/text_core.h>
 #import <objc/runtime.h>
 
-#include <nv/host/clock.hpp>
-#include <nv/host/owned_events.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/session.hpp>
