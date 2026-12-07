@@ -5,7 +5,7 @@
 use nativeview_abi::table::{
     NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
-use nativeview_abi::{NvNodeRow, NvSceneView};
+use nativeview_abi::{NvLayoutRect, NvNodeRow, NvSceneView};
 use nativeview_engine::Viewport;
 use nativeview_motion::Motion;
 use nativeview_store::wire::WireEncoder;
@@ -35,6 +35,15 @@ pub fn scene_moved_indices(v: &NvSceneView) -> &[u32] {
     }
     // SAFETY: `v` is borrowed from a live `SceneReadGuard` locking published slabs.
     unsafe { core::slice::from_raw_parts(v.moved_indices, v.moved_count as usize) }
+}
+
+pub fn scene_rect(v: &NvSceneView, node: NodeId) -> Option<NvLayoutRect> {
+    if v.node_capacity == 0 || v.rects.is_null() || node.index() >= v.node_capacity as usize {
+        return None;
+    }
+    // SAFETY: `v` is borrowed from a live `SceneReadGuard` locking `rects` for `node_capacity`.
+    let rects = unsafe { core::slice::from_raw_parts(v.rects, v.node_capacity as usize) };
+    Some(rects[node.index()])
 }
 
 pub fn find_table<T: NvTable>(v: &NvSceneView) -> Option<&NvTableView> {

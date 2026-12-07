@@ -116,6 +116,7 @@ impl DeclarativeMotionTickHook {
                                 hold.has_visual(),
                                 hold.has_text_color(),
                                 hold.has_transform(),
+                                false,
                             );
                         } else if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
                         {
@@ -225,7 +226,7 @@ impl DeclarativeMotionTickHook {
                     .1;
         }
         let has_active = state.has_active();
-        self.emit_settled(id, visual_cancelled, text_cancelled, tf_cancelled);
+        self.emit_settled(id, visual_cancelled, text_cancelled, tf_cancelled, false);
         if has_active {
             self.publish_dirty = true;
             self.mark_active_slot(idx);
@@ -356,6 +357,7 @@ impl DeclarativeMotionTickHook {
             had_vis && !now_vis,
             had_text && !now_text,
             had_tf && !now_tf,
+            false,
         );
         if has_active {
             self.publish_dirty = true;

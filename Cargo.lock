@@ -4567,6 +4567,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-motion",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-workspace-hack",
 ]
 

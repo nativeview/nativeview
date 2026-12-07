@@ -6,7 +6,7 @@ use nativeview_abi::table::{
 };
 use nativeview_abi::{ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvNodeRow, NvRuntimeStatus};
 use nativeview_store::{FlatResource, NodeStore, NvTable};
-use nativeview_tables::tables::{Transform, Typography, Visual};
+use nativeview_tables::tables::{Responsive, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
 use crate::table::{
@@ -19,6 +19,7 @@ use super::state::TrackedVisual;
 pub(super) trait MotionSource {
     fn is_live(&self, id: NodeId) -> bool;
     fn has_motion(&self, id: NodeId) -> bool;
+    fn is_anchored(&self, id: NodeId) -> bool;
     fn read_visual(&self, id: NodeId) -> TrackedVisual;
     fn read_transform(&self, id: NodeId) -> Transform2D;
     fn resolve_spec(&self, id: NodeId, prop: TransitionProperty) -> Option<TransitionSpec>;
@@ -33,6 +34,12 @@ impl MotionSource for NodeStore {
     #[inline]
     fn has_motion(&self, id: NodeId) -> bool {
         self.has::<Motion>(id)
+    }
+
+    #[inline]
+    fn is_anchored(&self, id: NodeId) -> bool {
+        self.try_row::<Responsive>(id)
+            .is_some_and(|r| r.has_anchor_target())
     }
 
     fn read_visual(&self, id: NodeId) -> TrackedVisual {
@@ -79,6 +86,7 @@ pub(super) struct CommitViewSource<'a> {
     visual: Option<&'a NvTableView>,
     typography: Option<&'a NvTableView>,
     transform: Option<&'a NvTableView>,
+    responsive: Option<&'a NvTableView>,
     motion: Option<&'a NvTableView>,
 }
 
@@ -116,10 +124,12 @@ impl<'a> CommitViewSource<'a> {
         let visual_key = Visual::DESC.key.0;
         let typo_key = Typography::DESC.key.0;
         let tf_key = Transform::DESC.key.0;
+        let resp_key = Responsive::DESC.key.0;
         let motion_key = Motion::DESC.key.0;
         let mut visual = None;
         let mut typography = None;
         let mut transform = None;
+        let mut responsive = None;
         let mut motion = None;
         for t in tables {
             let k = table_key_of(t);
@@ -129,6 +139,8 @@ impl<'a> CommitViewSource<'a> {
                 typography = Some(t);
             } else if k == tf_key {
                 transform = Some(t);
+            } else if k == resp_key {
+                responsive = Some(t);
             } else if k == motion_key {
                 motion = Some(t);
             }
@@ -139,6 +151,7 @@ impl<'a> CommitViewSource<'a> {
             visual,
             typography,
             transform,
+            responsive,
             motion,
         }
     }
@@ -180,6 +193,14 @@ impl<'a> CommitViewSource<'a> {
     #[inline]
     pub(super) fn typography_detached(&self) -> &'a [NodeId] {
         self.typography.map_or(&[], |v| {
+            // SAFETY: `v.detached_owners` is valid for `detached_count` entries for `'a`.
+            unsafe { slice_from_raw(v.detached_owners, v.detached_count) }
+        })
+    }
+
+    #[inline]
+    pub(super) fn responsive_detached(&self) -> &'a [NodeId] {
+        self.responsive.map_or(&[], |v| {
             // SAFETY: `v.detached_owners` is valid for `detached_count` entries for `'a`.
             unsafe { slice_from_raw(v.detached_owners, v.detached_count) }
         })
@@ -275,6 +296,18 @@ impl MotionSource for CommitViewSource<'_> {
             return false;
         };
         row_has_slot(row, view.slot)
+    }
+
+    #[inline]
+    fn is_anchored(&self, id: NodeId) -> bool {
+        let Some(view) = self.responsive else {
+            return false;
+        };
+        let Some(w) = self.table_row_words(view, id, Responsive::DESC.words()) else {
+            return false;
+        };
+        // `Str` fields occupy two consecutive words: `{ offset, len }`.
+        w[Responsive::ANCHOR_TARGET.word() as usize + 1] != 0
     }
 
     fn read_visual(&self, id: NodeId) -> TrackedVisual {

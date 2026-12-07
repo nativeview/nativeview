@@ -12,7 +12,7 @@ use crate::ffi::NvBufferSlice;
 use crate::id::NodeId;
 use crate::table::NvTableView;
 
-use super::NvNodeRow;
+use super::{NvLayoutRect, NvNodeRow};
 
 abi_consts! {
     pub(super) const TICK_CONSTS;
@@ -38,6 +38,9 @@ abi_consts! {
     pub const NV_OVERRIDE_TEXT_COLOR: u32 = 1 << 4;
     /// `NvPublishOverride::mask`: override `Transform` (`Transform2D`).
     pub const NV_OVERRIDE_TRANSFORM: u32 = 1 << 5;
+    /// `NvPublishOverride::mask`: override published layout rect `(x, y, width, height)` without
+    /// mutating `NodeStore` or running per-frame layout.
+    pub const NV_OVERRIDE_RECT: u32 = 1 << 6;
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
     pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x0F;
 
@@ -47,6 +50,8 @@ abi_consts! {
     pub const NV_SETTLED_TRANSFORM: u32 = 1 << 1;
     /// `NvEmitSettledOverrideFn` settled-channel bit: `Typography` override settled/cancelled.
     pub const NV_SETTLED_TYPOGRAPHY: u32 = 1 << 2;
+    /// `NvEmitSettledOverrideFn` settled-channel bit: published layout rect override settled/cancelled.
+    pub const NV_SETTLED_RECT: u32 = 1 << 3;
 }
 
 /// 16-byte outcome returned by [`super::NvRuntimeApi::tick_ex`].
@@ -69,10 +74,10 @@ pub struct NvTickOutcome {
     pub flags: u32,
 }
 
-/// 64-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
+/// 80-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 64)]
+#[nativeview_abi(size = 80)]
 pub struct NvPublishOverride {
     /// Target node whose published visual/transform fields are overridden.
     #[nativeview_abi(offset = 0)]
@@ -116,11 +121,23 @@ pub struct NvPublishOverride {
     /// Normalized vertical transform origin (`0.5` = center) when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 52)]
     pub origin_y: f32,
-    /// Reserved for future expansion (`0`).
+    /// Absolute viewport-space X coordinate when [`NV_OVERRIDE_RECT`] is set.
     #[nativeview_abi(offset = 56)]
+    pub rect_x: f32,
+    /// Absolute viewport-space Y coordinate when [`NV_OVERRIDE_RECT`] is set.
+    #[nativeview_abi(offset = 60)]
+    pub rect_y: f32,
+    /// Layout box width in logical pixels when [`NV_OVERRIDE_RECT`] is set.
+    #[nativeview_abi(offset = 64)]
+    pub rect_width: f32,
+    /// Layout box height in logical pixels when [`NV_OVERRIDE_RECT`] is set.
+    #[nativeview_abi(offset = 68)]
+    pub rect_height: f32,
+    /// Reserved for future expansion (`0`).
+    #[nativeview_abi(offset = 72)]
     pub _reserved0: u32,
     /// Reserved for future expansion (`0`).
-    #[nativeview_abi(offset = 60)]
+    #[nativeview_abi(offset = 76)]
     pub _reserved1: u32,
 }
 
@@ -152,6 +169,16 @@ abi_callbacks! {
     pub type NvTickHookCommitFn = unsafe extern "C" fn(
         ctx: *mut c_void,
         commit: *const NvCommitView,
+        out_next_ms: *mut u32,
+    ) -> u32;
+
+    /// Delivers post-layout absolute rects and effective `box_kinds` (`node_capacity` entries each)
+    /// to a C-ABI tick hook after layout and before `collect_publish_overrides`.
+    pub type NvTickHookLayoutFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        rects: *const NvLayoutRect,
+        box_kinds: *const u8,
+        node_capacity: u32,
         out_next_ms: *mut u32,
     ) -> u32;
 
@@ -235,7 +262,7 @@ pub struct NvCommitView {
 /// Module-free C-ABI `FrameTickHook` vtable registered via [`super::NvRuntimeApi::add_tick_hook`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size_64 = 80)]
+#[nativeview_abi(size_64 = 88)]
 pub struct NvTickHookVtable {
     /// Must equal `sizeof(NvTickHookVtable)`.
     #[nativeview_abi(offset64 = 0)]
@@ -270,6 +297,9 @@ pub struct NvTickHookVtable {
     /// Optional destructor invoked when the runtime drops the hook registration.
     #[nativeview_abi(offset64 = 72)]
     pub destroy: Option<NvTickHookVoidFn>,
+    /// Optional post-layout observer invoked after layout and before `collect_publish_overrides`.
+    #[nativeview_abi(offset64 = 80)]
+    pub on_layout: Option<NvTickHookLayoutFn>,
 }
 
 const _: () = {
@@ -280,14 +310,16 @@ const _: () = {
     assert!(offset_of!(NvTickOutcome, next_tick_ms) == 8);
     assert!(offset_of!(NvTickOutcome, flags) == 12);
 
-    assert!(size_of::<NvPublishOverride>() == 64);
+    assert!(size_of::<NvPublishOverride>() == 80);
     assert!(align_of::<NvPublishOverride>() == 4);
     assert!(offset_of!(NvPublishOverride, node_id) == 0);
     assert!(offset_of!(NvPublishOverride, mask) == 4);
     assert!(offset_of!(NvPublishOverride, opacity) == 20);
     assert!(offset_of!(NvPublishOverride, translate_x) == 28);
     assert!(offset_of!(NvPublishOverride, origin_y) == 52);
+    assert!(offset_of!(NvPublishOverride, rect_x) == 56);
+    assert!(offset_of!(NvPublishOverride, rect_height) == 68);
 
     assert!(size_of::<NvCommitView>() == 24 + 7 * size_of::<*const u8>());
-    assert!(size_of::<NvTickHookVtable>() == 8 + 9 * size_of::<*const u8>());
+    assert!(size_of::<NvTickHookVtable>() == 8 + 10 * size_of::<*const u8>());
 };

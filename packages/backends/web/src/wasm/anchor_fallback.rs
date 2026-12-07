@@ -336,7 +336,7 @@ fn reposition_entries(
         let style = html_el.style();
         let _ = style.set_property("position-area", "none");
         let _ = style.set_property("margin", "0");
-        for prop in ["left", "top"] {
+        for prop in ["left", "top"].into_iter().filter(|_| !entry.inset_over) {
             let _ = style.remove_property(prop);
         }
         if entry.opts.auto_size {

@@ -6,8 +6,9 @@ use core::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use nativeview_abi::{
-    NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvRuntimeApi, NvRuntimeHandle,
-    NvRuntimeStatus, NvTickHookVtable, NV_RUNTIME_ABI_VERSION, NV_TICK_DEMAND_IDLE,
+    NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvRuntimeApi,
+    NvRuntimeHandle, NvRuntimeStatus, NvTickHookVtable, NV_RUNTIME_ABI_VERSION,
+    NV_TICK_DEMAND_IDLE,
 };
 use nativeview_engine::{FrameTickHook, TickDemand, TickPriority};
 
@@ -62,6 +63,26 @@ unsafe extern "C" fn hook_on_commit(
         let view = unsafe { &*commit };
         // SAFETY: All non-null pointers inside `view` are valid for the duration of `on_commit`.
         let demand = unsafe { hook.on_commit_view(view) };
+        encode_demand(demand, out_next_ms)
+    }))
+    .unwrap_or_else(|_| write_idle_ms(out_next_ms))
+}
+
+unsafe extern "C" fn hook_on_layout(
+    ctx: *mut c_void,
+    rects: *const NvLayoutRect,
+    box_kinds: *const u8,
+    node_capacity: u32,
+    out_next_ms: *mut u32,
+) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if ctx.is_null() {
+            return encode_demand(TickDemand::Idle, out_next_ms);
+        }
+        // SAFETY: `ctx` is uniquely owned by the runtime for this synchronous `on_layout` callback.
+        let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
+        // SAFETY: Runtime guarantees `rects` and `box_kinds` cover `node_capacity` entries for this call.
+        let demand = unsafe { hook.on_layout_view(rects, box_kinds, node_capacity) };
         encode_demand(demand, out_next_ms)
     }))
     .unwrap_or_else(|_| write_idle_ms(out_next_ms))
@@ -178,6 +199,7 @@ pub extern "C" fn nv_motion_declarative_hook_vtable() -> NvTickHookVtable {
         collect_publish_overrides: Some(hook_collect_publish_overrides),
         on_scene_reset: Some(hook_on_scene_reset),
         destroy: Some(hook_destroy),
+        on_layout: Some(hook_on_layout),
     }))
     .unwrap_or(NvTickHookVtable {
         struct_size: size_of::<NvTickHookVtable>() as u32,
@@ -191,6 +213,7 @@ pub extern "C" fn nv_motion_declarative_hook_vtable() -> NvTickHookVtable {
         collect_publish_overrides: None,
         on_scene_reset: None,
         destroy: None,
+        on_layout: None,
     })
 }
 
@@ -224,7 +247,7 @@ pub unsafe extern "C" fn nv_motion_install_declarative_hook(
         if api.is_null() || !api.is_aligned() || handle.is_null() {
             return NvRuntimeStatus::InvalidArg.as_i32();
         }
-        // Read only the 8-byte `(abi_version, struct_size)` header first so pre-v17 vtables never
+        // Read only the 8-byte `(abi_version, struct_size)` header first so pre-v18 vtables never
         // trigger an out-of-bounds read at `add_tick_hook`.
         let header = api.cast::<u32>();
         // SAFETY: Caller guarantees `api` points to at least the 8-byte `(abi_version, struct_size)` header.

@@ -4,14 +4,16 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_abi::{ColorRgba, NodeId, NvLayoutRect};
 use nativeview_engine::{
     NodePublishOverride, SlotWaker, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
-    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM,
+    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_TEXT_COLOR,
+    OVERRIDE_TRANSFORM,
 };
 use nativeview_tables::transform::Transform2D;
 
 use crate::spring::MotionPreference;
+use crate::table::TransitionSpec;
 use super::channels::{ColorAnim, ScalarAnim, TransformAnim};
 
 /// Optional per-channel pose used by [`DeclarativeMotionHandle::trigger_enter`] and
@@ -227,35 +229,56 @@ pub(super) struct NodeMotionState {
     pub(super) id: NodeId,
     pub(super) target_visual: TrackedVisual,
     pub(super) target_transform: Transform2D,
+    pub(super) target_rect: Option<NvLayoutRect>,
+    pub(super) is_anchored: bool,
+    pub(super) rect_specs: [Option<TransitionSpec>; 3],
     pub(super) background: Option<ColorAnim>,
     pub(super) border_color: Option<ColorAnim>,
     pub(super) border_radius: Option<ScalarAnim>,
     pub(super) opacity: Option<ScalarAnim>,
     pub(super) text_color: Option<ColorAnim>,
     pub(super) transform: Option<TransformAnim>,
+    pub(super) rect: [Option<ScalarAnim>; 4],
     pub(super) exit_hold: Option<NodePublishOverride>,
     pub(super) pending_exit_hold: Option<MotionPose>,
     pub(super) in_active_list: bool,
+    pub(super) in_anchored_list: bool,
     pub(super) in_exit_hold_list: bool,
 }
 
 impl NodeMotionState {
-    pub(super) fn new(id: NodeId, visual: TrackedVisual, transform: Transform2D) -> Self {
+    pub(super) fn new(
+        id: NodeId,
+        visual: TrackedVisual,
+        transform: Transform2D,
+        is_anchored: bool,
+        rect_specs: [Option<TransitionSpec>; 3],
+    ) -> Self {
         Self {
             id,
             target_visual: visual,
             target_transform: transform,
+            target_rect: None,
+            is_anchored,
+            rect_specs,
             background: None,
             border_color: None,
             border_radius: None,
             opacity: None,
             text_color: None,
             transform: None,
+            rect: [None; 4],
             exit_hold: None,
             pending_exit_hold: None,
             in_active_list: false,
+            in_anchored_list: false,
             in_exit_hold_list: false,
         }
+    }
+
+    #[inline]
+    pub(super) fn has_rect_anim(&self) -> bool {
+        self.rect.iter().any(Option::is_some)
     }
 
     #[inline]
@@ -266,6 +289,7 @@ impl NodeMotionState {
             || self.opacity.is_some()
             || self.text_color.is_some()
             || self.transform.is_some()
+            || self.has_rect_anim()
     }
 
     #[inline]
@@ -325,6 +349,23 @@ impl NodeMotionState {
         self.target_transform
     }
 
+    pub(super) fn current_rect(&self) -> Option<NvLayoutRect> {
+        let mut r = self.target_rect?;
+        if let Some(ref a) = self.rect[0] {
+            r.x = a.value();
+        }
+        if let Some(ref a) = self.rect[1] {
+            r.y = a.value();
+        }
+        if let Some(ref a) = self.rect[2] {
+            r.width = a.value().max(0.0);
+        }
+        if let Some(ref a) = self.rect[3] {
+            r.height = a.value().max(0.0);
+        }
+        Some(r)
+    }
+
     pub(super) fn build_publish_override_and_clear_just_started(&mut self) -> Option<NodePublishOverride> {
         let mut ov = self.exit_hold.unwrap_or_else(|| NodePublishOverride::new(self.id));
         if let Some(ref mut a) = self.background {
@@ -357,15 +398,27 @@ impl NodeMotionState {
             ov.mask |= OVERRIDE_TRANSFORM;
             a.clear_just_started();
         }
+        if self.has_rect_anim()
+            && let Some(cur) = self.current_rect()
+        {
+            ov.rect = cur;
+            ov.mask |= OVERRIDE_RECT;
+            for axis in &mut self.rect {
+                if let Some(a) = axis.as_mut() {
+                    a.clear_just_started();
+                }
+            }
+        }
         (ov.mask != 0).then_some(ov)
     }
 
-    /// Steps every active channel; returns `(any_moved, visual_settled, text_settled, tf_settled)`.
-    pub(super) fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, bool, bool, bool) {
+    /// Steps every active channel; returns `(any_moved, visual_settled, text_settled, tf_settled, rect_settled)`.
+    pub(super) fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, bool, bool, bool, bool) {
         let mut any_moved = false;
         let mut visual_settled = false;
         let mut text_settled = false;
         let mut tf_settled = false;
+        let mut any_rect_finished = false;
 
         if let Some(ref mut a) = self.background {
             let (done, moved) = a.step(dt_s, pref);
@@ -415,6 +468,17 @@ impl NodeMotionState {
                 tf_settled = true;
             }
         }
+        for axis in &mut self.rect {
+            if let Some(a) = axis.as_mut() {
+                let (done, moved) = a.step(dt_s, pref);
+                any_moved |= moved;
+                if done {
+                    *axis = None;
+                    any_rect_finished = true;
+                }
+            }
+        }
+        let mut rect_settled = any_rect_finished && !self.has_rect_anim();
 
         if let Some(exit_pose) = self.pending_exit_hold
             && !self.has_active()
@@ -424,10 +488,11 @@ impl NodeMotionState {
             visual_settled = false;
             text_settled = false;
             tf_settled = false;
+            rect_settled = false;
             any_moved = true;
         }
 
-        (any_moved, visual_settled, text_settled, tf_settled)
+        (any_moved, visual_settled, text_settled, tf_settled, rect_settled)
     }
 }
 

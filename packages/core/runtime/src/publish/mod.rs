@@ -3,6 +3,7 @@
 
 mod cascade;
 mod overrides;
+mod rect_shadow;
 mod shadow;
 pub(crate) use overrides::PublishOverrideBuffers;
 
@@ -139,10 +140,13 @@ impl SurfaceState {
         let rows_ok = (v.node_capacity as usize == rows.len()
             && v.rows == slab_ptr(rows).cast::<NvNodeRow>())
             || self.override_buffers.matches_rows(v.rows, v.node_capacity);
+        let rects_ok = (v.node_capacity as usize == self.delta.rects.len()
+            && v.rects == slab_ptr(&self.delta.rects))
+            || self.override_buffers.matches_rects(v.rects, v.node_capacity);
         let text_ok = v.text_slab_len as usize == text.len() && v.text_slab == slab_ptr(text);
         let children_ok = v.children_slab_len as usize == children.len()
             && v.children_slab == slab_ptr(children).cast::<u32>();
-        if !(rows_ok && text_ok && children_ok) {
+        if !(rows_ok && rects_ok && text_ok && children_ok) {
             return false;
         }
         let (node_to_para, para_spans, para_runs, para_text) = match scene.paragraphs() {
@@ -228,16 +232,21 @@ impl SurfaceState {
             return;
         };
         let t_pub = Timer::start();
+        self.delta.record(store, changes, scene, laid_out);
+        if laid_out {
+            let now_ms = self.tick_hooks.last_now_ms().unwrap_or(0);
+            self.tick_hooks
+                .notify_layout(store, &self.delta.rects, &self.delta.box_kinds, now_ms);
+        }
         self.tick_hooks
             .collect_publish_overrides(&mut self.publish_overrides);
-        self.delta.record(store, changes, scene, laid_out);
 
         store.publish_table_views(
             changes,
             &mut self.published_tables,
             &mut self.published_dirty_buf,
         );
-        let published_rows_ptr = self.override_buffers.apply(
+        let (published_rows_ptr, published_rects_ptr) = self.override_buffers.apply(
             store,
             scene,
             &self.publish_overrides,
@@ -322,7 +331,7 @@ impl SurfaceState {
             overlay_count: self.published_overlays.len() as u32,
             // `NodeRow` and `NvNodeRow` are locked bit-for-bit identical in `nativeview_store::node_row`.
             rows: published_rows_ptr,
-            rects: slab_ptr(&self.delta.rects),
+            rects: published_rects_ptr,
             text_slab: slab_ptr(text_slab),
             // `NodeId` is `#[repr(transparent)]` over `u32`.
             children_slab: slab_ptr(children_slab).cast::<u32>(),

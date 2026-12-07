@@ -49,6 +49,7 @@ pub const fn property_css(prop: TransitionProperty) -> &'static str {
         TransitionProperty::Height => "height",
         TransitionProperty::Padding => "padding",
         TransitionProperty::Gap => "gap",
+        TransitionProperty::Inset => "inset",
     }
 }
 

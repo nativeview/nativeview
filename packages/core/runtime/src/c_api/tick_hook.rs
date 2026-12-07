@@ -5,9 +5,9 @@ use core::ffi::c_void;
 
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
-    slab_ptr, ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvNodeRow, NvPublishOverride,
-    NvRuntimeHandle, NvRuntimeStatus, NvTickHookVtable, NvTickOutcome, NV_SETTLED_TRANSFORM,
-    NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    slab_ptr, ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvLayoutRect, NvNodeRow,
+    NvPublishOverride, NvRuntimeHandle, NvRuntimeStatus, NvTickHookVtable, NvTickOutcome,
+    NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
     FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, TickHookId, TickPriority,
@@ -60,7 +60,7 @@ unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvP
     let out = unsafe { &mut *(sink_ctx.cast::<ScenePublishOverrides>()) };
     // SAFETY: Non-null `ov` points to a readable `NvPublishOverride`.
     let raw = unsafe { *ov };
-    let mask = (raw.mask & 0x3F) as u8;
+    let mask = (raw.mask & 0x7F) as u8;
     if raw.node_id.is_null() || mask == 0 {
         return;
     }
@@ -80,6 +80,12 @@ unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvP
             rotate_deg: raw.rotate_deg,
             origin_x: raw.origin_x,
             origin_y: raw.origin_y,
+        },
+        rect: NvLayoutRect {
+            x: raw.rect_x,
+            y: raw.rect_y,
+            width: raw.rect_width,
+            height: raw.rect_height,
         },
     });
 }
@@ -102,6 +108,9 @@ unsafe extern "C" fn emit_settled_override(
     }
     if (settled_mask & NV_SETTLED_TYPOGRAPHY) != 0 {
         out.settled_typography.push(node_id);
+    }
+    if (settled_mask & NV_SETTLED_RECT) != 0 {
+        out.settled_rect.push(node_id);
     }
 }
 
@@ -171,6 +180,30 @@ impl FrameTickHook for CAbiTickHook {
         // SAFETY: `commit` and its borrowed slices/resource_ctx live for the duration of this call.
         let raw = unsafe { f(self.ctx.as_ptr(), &raw const commit, &raw mut next_ms) };
         self.tables.clear();
+        demand_from_abi(raw, next_ms)
+    }
+
+    fn on_layout(
+        &mut self,
+        _store: &NodeStore,
+        rects: &[NvLayoutRect],
+        box_kinds: &[u8],
+    ) -> TickDemand {
+        let Some(f) = self.vtable.on_layout else {
+            return TickDemand::Idle;
+        };
+        let cap = rects.len().min(box_kinds.len()) as u32;
+        let mut next_ms = 0u32;
+        // SAFETY: `rects` and `box_kinds` remain valid for `cap` entries during this synchronous call.
+        let raw = unsafe {
+            f(
+                self.ctx.as_ptr(),
+                slab_ptr(rects),
+                slab_ptr(box_kinds),
+                cap,
+                &raw mut next_ms,
+            )
+        };
         demand_from_abi(raw, next_ms)
     }
 

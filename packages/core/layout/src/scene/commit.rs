@@ -72,6 +72,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         // Offsets moved by layout clamping above or by wheel / physics input since the last
         // reconcile: anchored overlays and in-tree anchors follow them here, once.
         let scrolled = self.scroll.take_moved();
+        let mut in_tree_anchors_ran = false;
         if self.layout.has_in_tree_anchors()
             && (ran
                 || scrolled
@@ -83,6 +84,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.reconcile_in_tree_anchors_with_transform(store, |id, b| {
                 hooks.resolve_transform(id, b)
             });
+            in_tree_anchors_ran = true;
         }
         self.reconcile_overlays_if_needed(
             store,
@@ -120,7 +122,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         self.focus_policy.on_scene_commit(store);
         CommitOutcome {
-            layout_ran: ran || fallback_layout_ran || focus_layout_ran,
+            layout_ran: ran || in_tree_anchors_ran || fallback_layout_ran || focus_layout_ran,
             focus,
             focus_layout_ran,
         }

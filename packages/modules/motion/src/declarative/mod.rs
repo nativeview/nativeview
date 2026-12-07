@@ -7,28 +7,27 @@
 //! live spring velocity on mid-flight interruption/retargeting, honors `prefers-reduced-motion`,
 //! sleeps at `TickDemand::Idle` once settled, and performs zero heap allocations in steady state.
 
+mod c_abi_bridge;
 mod channels;
 mod commands;
+mod layout;
 mod source;
 mod state;
 
-use core::ffi::c_void;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nativeview_abi::{
-    NodeId, NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvPublishOverride,
-    NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
-};
+use nativeview_abi::{NodeId, NvLayoutRect};
 use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
-use nativeview_tables::tables::{Transform, Typography};
+use nativeview_tables::tables::{Responsive, Transform, Typography};
 
 use crate::spring::MotionPreference;
 use crate::table::{Motion, TransitionProperty};
 use channels::transform_differs;
 use commands::{update_color_channel, update_scalar_channel, update_transform_channel};
-use source::{CommitViewSource, MotionSource};
+use layout::read_rect_specs;
+use source::MotionSource;
 use state::{MotionCommand, NodeMotionState, SharedMotionControl};
 
 pub use state::{DeclarativeMotionHandle, MotionPose};
@@ -41,10 +40,12 @@ pub struct DeclarativeMotionTickHook {
     slots: Vec<Option<NodeMotionState>>,
     tracked_slots: Vec<usize>,
     active_slots: Vec<usize>,
+    anchored_slots: Vec<usize>,
     exit_hold_slots: Vec<usize>,
     settled_visual: Vec<NodeId>,
     settled_transform: Vec<NodeId>,
     settled_typography: Vec<NodeId>,
+    settled_rect: Vec<NodeId>,
     command_scratch: Vec<MotionCommand>,
     publish_dirty: bool,
 }
@@ -69,10 +70,12 @@ impl DeclarativeMotionTickHook {
             slots: Vec::new(),
             tracked_slots: Vec::new(),
             active_slots: Vec::new(),
+            anchored_slots: Vec::new(),
             exit_hold_slots: Vec::new(),
             settled_visual: Vec::new(),
             settled_transform: Vec::new(),
             settled_typography: Vec::new(),
+            settled_rect: Vec::new(),
             command_scratch: Vec::new(),
             publish_dirty: false,
         }
@@ -141,7 +144,14 @@ impl DeclarativeMotionTickHook {
         Some(hold)
     }
 
-    pub(super) fn emit_settled(&mut self, id: NodeId, visual: bool, text: bool, tf: bool) {
+    pub(super) fn emit_settled(
+        &mut self,
+        id: NodeId,
+        visual: bool,
+        text: bool,
+        tf: bool,
+        rect: bool,
+    ) {
         if visual {
             self.settled_visual.push(id);
             self.publish_dirty = true;
@@ -152,6 +162,10 @@ impl DeclarativeMotionTickHook {
         }
         if tf {
             self.settled_transform.push(id);
+            self.publish_dirty = true;
+        }
+        if rect {
+            self.settled_rect.push(id);
             self.publish_dirty = true;
         }
     }
@@ -167,12 +181,18 @@ impl DeclarativeMotionTickHook {
                 state.has_visual_anim() || hold.is_some_and(|h| h.has_visual()),
                 state.text_color.is_some() || hold.is_some_and(|h| h.has_text_color()),
                 state.transform.is_some() || hold.is_some_and(|h| h.has_transform()),
+                state.has_rect_anim(),
             );
         }
         if state.in_active_list
             && let Some(pos) = self.active_slots.iter().position(|&s| s == idx)
         {
             self.active_slots.swap_remove(pos);
+        }
+        if state.in_anchored_list
+            && let Some(pos) = self.anchored_slots.iter().position(|&s| s == idx)
+        {
+            self.anchored_slots.swap_remove(pos);
         }
         if state.in_exit_hold_list
             && let Some(pos) = self.exit_hold_slots.iter().position(|&s| s == idx)
@@ -211,12 +231,19 @@ impl DeclarativeMotionTickHook {
             }
             self.untrack_slot(idx, false);
         }
+        let is_anchored = src.is_anchored(id);
+        let rect_specs = if is_anchored { read_rect_specs(src, id) } else { [None; 3] };
         self.slots[idx] = Some(NodeMotionState::new(
             id,
             src.read_visual(id),
             src.read_transform(id),
+            is_anchored,
+            rect_specs,
         ));
         self.tracked_slots.push(idx);
+        if is_anchored {
+            self.mark_anchored_slot(idx);
+        }
         Some(idx)
     }
 
@@ -341,7 +368,7 @@ impl DeclarativeMotionTickHook {
         }
 
         let has_active = state.has_active();
-        self.emit_settled(id, visual_cancelled, text_cancelled, tf_cancelled);
+        self.emit_settled(id, visual_cancelled, text_cancelled, tf_cancelled, false);
         if started_or_changed {
             self.publish_dirty = true;
         }
@@ -376,6 +403,7 @@ impl DeclarativeMotionTickHook {
                     self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id);
                 if tracked {
                     self.sync_node(src, idx);
+                    self.sync_anchor_metadata(src, idx);
                 } else {
                     let _ = self.ensure_tracked(src, id);
                 }
@@ -392,6 +420,12 @@ impl DeclarativeMotionTickHook {
                 if self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id) {
                     self.sync_node(src, idx);
                 }
+            }
+        }
+        for &id in delta.responsive_detached {
+            let idx = id.index();
+            if self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id) {
+                self.sync_anchor_metadata(src, idx);
             }
         }
         self.drain_commands(src);
@@ -415,7 +449,8 @@ impl DeclarativeMotionTickHook {
                 continue;
             }
             let id = state.id;
-            let (moved, vis_settled, text_settled, tf_settled) = state.step(dt_s, pref);
+            let (moved, vis_settled, text_settled, tf_settled, rect_settled) =
+                state.step(dt_s, pref);
             if moved {
                 self.publish_dirty = true;
             }
@@ -427,97 +462,12 @@ impl DeclarativeMotionTickHook {
             } else {
                 i += 1;
             }
-            self.emit_settled(id, vis_settled, text_settled, tf_settled);
+            self.emit_settled(id, vis_settled, text_settled, tf_settled, rect_settled);
             if now_holding_exit {
                 self.mark_exit_hold_slot(idx);
             }
         }
         self.demand()
-    }
-
-    /// C-ABI `on_commit` entry point backed by [`NvCommitView`] (0-alloc once warm).
-    ///
-    /// # Safety
-    /// All non-null pointers inside `view` must be valid for the duration of this call.
-    pub(crate) unsafe fn on_commit_view(&mut self, view: &NvCommitView) -> TickDemand {
-        // SAFETY: Caller guarantees all non-null pointers inside `view` are valid for this call.
-        let src = unsafe { CommitViewSource::new(view) };
-        let delta = CommitChangeSlices {
-            created: src.created(),
-            touched: src.touched(),
-            removed: src.removed(),
-            motion_detached: src.motion_detached(),
-            transform_detached: src.transform_detached(),
-            typography_detached: src.typography_detached(),
-        };
-        self.sync_commit_changes(&src, delta)
-    }
-
-    /// C-ABI `tick` entry point: advances active animation slots without needing a `NodeStore`.
-    pub(crate) fn tick_detached(&mut self, dt_s: f32) -> TickDemand {
-        self.step_active_slots(dt_s, |_| true)
-    }
-
-    /// C-ABI `collect_publish_overrides` entry point emitting directly to the runtime's sinks.
-    ///
-    /// # Safety
-    /// `emit_override` and `emit_settled` must be valid callbacks accepting `sink_ctx`.
-    pub(crate) unsafe fn collect_publish_overrides_c(
-        &mut self,
-        sink_ctx: *mut c_void,
-        emit_override: NvEmitPublishOverrideFn,
-        emit_settled: NvEmitSettledOverrideFn,
-    ) {
-        self.publish_dirty = false;
-        let emit_one = |ov: NodePublishOverride| {
-            let raw = NvPublishOverride {
-                node_id: ov.node,
-                mask: u32::from(ov.mask),
-                background: ov.background.to_u32(),
-                border_color: ov.border_color.to_u32(),
-                border_radius: ov.border_radius,
-                opacity: ov.opacity,
-                text_color: ov.text_color.to_u32(),
-                translate_x: ov.transform.translate_x,
-                translate_y: ov.transform.translate_y,
-                scale_x: ov.transform.scale_x,
-                scale_y: ov.transform.scale_y,
-                rotate_deg: ov.transform.rotate_deg,
-                origin_x: ov.transform.origin_x,
-                origin_y: ov.transform.origin_y,
-                _reserved0: 0,
-                _reserved1: 0,
-            };
-            // SAFETY: Valid C sink for the synchronous collect call.
-            unsafe { emit_override(sink_ctx, &raw const raw) };
-        };
-        for &idx in &self.active_slots {
-            if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
-                && let Some(ov) = state.build_publish_override_and_clear_just_started()
-            {
-                emit_one(ov);
-            }
-        }
-        for &idx in &self.exit_hold_slots {
-            if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
-                && !state.in_active_list
-                && let Some(ov) = state.exit_hold
-            {
-                emit_one(ov);
-            }
-        }
-        for id in self.settled_visual.drain(..) {
-            // SAFETY: Valid C sink for the synchronous collect call.
-            unsafe { emit_settled(sink_ctx, id, NV_SETTLED_VISUAL) };
-        }
-        for id in self.settled_transform.drain(..) {
-            // SAFETY: Valid C sink for the synchronous collect call.
-            unsafe { emit_settled(sink_ctx, id, NV_SETTLED_TRANSFORM) };
-        }
-        for id in self.settled_typography.drain(..) {
-            // SAFETY: Valid C sink for the synchronous collect call.
-            unsafe { emit_settled(sink_ctx, id, NV_SETTLED_TYPOGRAPHY) };
-        }
     }
 }
 
@@ -529,6 +479,7 @@ struct CommitChangeSlices<'a> {
     motion_detached: &'a [NodeId],
     transform_detached: &'a [NodeId],
     typography_detached: &'a [NodeId],
+    responsive_detached: &'a [NodeId],
 }
 
 impl FrameTickHook for DeclarativeMotionTickHook {
@@ -556,6 +507,9 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         let typo_det = changes
             .table(Typography::slot())
             .map_or(&[][..], |tc| tc.detached.as_slice());
+        let resp_det = changes
+            .table(Responsive::slot())
+            .map_or(&[][..], |tc| tc.detached.as_slice());
         self.sync_commit_changes(
             store,
             CommitChangeSlices {
@@ -565,8 +519,18 @@ impl FrameTickHook for DeclarativeMotionTickHook {
                 motion_detached: motion_det,
                 transform_detached: tf_det,
                 typography_detached: typo_det,
+                responsive_detached: resp_det,
             },
         )
+    }
+
+    fn on_layout(
+        &mut self,
+        _store: &NodeStore,
+        rects: &[NvLayoutRect],
+        box_kinds: &[u8],
+    ) -> TickDemand {
+        self.sync_layout_rects(rects, box_kinds)
     }
 
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
@@ -582,6 +546,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
             || !self.settled_visual.is_empty()
             || !self.settled_transform.is_empty()
             || !self.settled_typography.is_empty()
+            || !self.settled_rect.is_empty()
     }
 
     #[inline]
@@ -609,6 +574,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         out.settled_visual.append(&mut self.settled_visual);
         out.settled_transform.append(&mut self.settled_transform);
         out.settled_typography.append(&mut self.settled_typography);
+        out.settled_rect.append(&mut self.settled_rect);
     }
 
     fn on_scene_reset(&mut self) {
@@ -619,10 +585,12 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         }
         self.tracked_slots.clear();
         self.active_slots.clear();
+        self.anchored_slots.clear();
         self.exit_hold_slots.clear();
         self.settled_visual.clear();
         self.settled_transform.clear();
         self.settled_typography.clear();
+        self.settled_rect.clear();
         self.publish_dirty = false;
     }
 }

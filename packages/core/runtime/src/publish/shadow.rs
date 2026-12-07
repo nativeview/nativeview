@@ -435,3 +435,9 @@ pub(super) fn diff_channel(
     core::mem::swap(prev, cur);
     cur.clear();
 }
+
+#[inline]
+pub(super) fn find_table_idx(tables: &[NvTableView], slot: nativeview_store::TableSlot) -> Option<usize> {
+    let raw = slot.0 as u32;
+    tables.iter().position(|tv| tv.slot == raw)
+}

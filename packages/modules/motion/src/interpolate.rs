@@ -99,7 +99,8 @@ pub fn lerp_style_property(
         | TransitionProperty::Width
         | TransitionProperty::Height
         | TransitionProperty::Padding
-        | TransitionProperty::Gap => {}
+        | TransitionProperty::Gap
+        | TransitionProperty::Inset => {}
     }
 }
 

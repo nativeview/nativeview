@@ -22,14 +22,15 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use nativeview_abi::{
-    NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
+    NvLayoutRect, NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE,
+    NV_TICK_DEMAND_NEXT_FRAME,
 };
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
 pub use overrides::{
     NodePublishOverride, ScenePublishOverrides, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
-    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM,
-    OVERRIDE_VISUAL_MASK,
+    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_TEXT_COLOR,
+    OVERRIDE_TRANSFORM, OVERRIDE_VISUAL_MASK,
 };
 pub use registry::FrameTickRegistry;
 
@@ -198,6 +199,23 @@ pub trait FrameTickHook: Send {
     #[inline]
     fn on_commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> TickDemand {
         self.demand_on_commit(store, changes)
+    }
+
+    /// Post-layout notification invoked after `LaidOutScene::commit_frame` computes fresh layout
+    /// rects (including in-tree anchor resolution) and immediately before
+    /// [`Self::collect_publish_overrides`].
+    ///
+    /// `rects` and `box_kinds` are indexed by node slot (`0..store.capacity()`), matching
+    /// `NvSceneView::rects` and the `box_kinds` scene fact. Returning a non-idle [`TickDemand`]
+    /// arms the hook for subsequent frames without running per-frame layout.
+    #[inline]
+    fn on_layout(
+        &mut self,
+        _store: &NodeStore,
+        _rects: &[NvLayoutRect],
+        _box_kinds: &[u8],
+    ) -> TickDemand {
+        TickDemand::Idle
     }
 
     /// Advances time by `dt_s` seconds (clamped to [`MAX_DT_S`] = 100 ms) at monotonic clock

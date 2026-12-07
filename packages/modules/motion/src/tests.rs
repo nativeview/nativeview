@@ -309,7 +309,7 @@ fn transitions_resource_roundtrips_and_rejects_hostile_words() {
         assert!(!Transitions::validate(&words[..cut]), "cut {cut}");
     }
     let hostile: [(usize, u32); 10] = [
-        (1, 11),                         // unknown property
+        (1, 12),                         // unknown property
         (1, 8 << 8),                     // unknown easing tag
         (1, 2 << 16),                    // reduced-motion flag out of range
         (12, f32::NAN.to_bits()),        // cubic-bezier y1 = NaN
@@ -361,6 +361,21 @@ fn transitions_resource_roundtrips_and_rejects_hostile_words() {
         decode(step_jump_none_one).map(|s| s.easing),
         Some(EasingCurve::steps(2, crate::StepPosition::JumpNone))
     );
+
+    // Geometry shorthand helpers (`Inset` + `Width` + `Height`) roundtrip cleanly.
+    let mut geom_words = Vec::new();
+    let geom = Transitions::geometry_spring(SpringSpec::snappy());
+    assert!(geom.write_words(&mut geom_words));
+    let geom_view = Transitions::view(ValidatedWords::try_new(&geom_words).expect("valid geom"));
+    assert_eq!(geom_view.len(), 3);
+    assert!(resolve_transition_for(geom_view.iter(), TransitionProperty::Inset).is_some());
+    assert!(resolve_transition_for(geom_view.iter(), TransitionProperty::Width).is_some());
+    assert!(resolve_transition_for(geom_view.iter(), TransitionProperty::Height).is_some());
+    assert!(resolve_transition_for(geom_view.iter(), TransitionProperty::Opacity).is_none());
+    let timed_geom = TransitionSpec::geometry(240);
+    assert_eq!(timed_geom[0], TransitionSpec::inset(240));
+    assert_eq!(timed_geom[1].property, TransitionProperty::Width);
+    assert_eq!(timed_geom[2].property, TransitionProperty::Height);
 }
 
 #[test]

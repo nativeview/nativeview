@@ -73,6 +73,8 @@ pub(crate) struct SceneDelta {
     inherit_stack: Vec<NodeId>,
     /// Count of O(changed) incremental rect passes taken (diagnostic/test assertion).
     pub(crate) incremental_rect_passes: u64,
+    /// Monotonic counter bumped whenever canonical `rects` change (keys `RectShadow` cache).
+    pub(crate) rects_epoch: u64,
 }
 
 impl SceneDelta {
@@ -91,6 +93,7 @@ impl SceneDelta {
         self.box_kinds.clear();
         self.kind_epochs = None;
         self.rects_hydrated = false;
+        self.rects_epoch = self.rects_epoch.wrapping_add(1).max(1);
         self.hoisted.clear();
         self.top_layer_changed.clear();
     }
@@ -162,6 +165,7 @@ impl SceneDelta {
         if !laid_out {
             return;
         }
+        self.rects_epoch = self.rects_epoch.wrapping_add(1).max(1);
         let Some(changed_rects) = self.rects_hydrated.then(|| scene.changed_rects()).flatten()
         else {
             for idx in 1..cap {
@@ -486,6 +490,15 @@ impl SceneDelta {
         let idx = id.index();
         if idx < self.stamp.len() && store.is_live(id) && !store.is_inline(id) {
             self.mark(idx, true);
+        }
+    }
+
+    /// Marks live non-inline node `id` geometry-moved on the current frame (zero allocations).
+    #[inline]
+    pub(crate) fn mark_moved_node(&mut self, store: &NodeStore, id: NodeId) {
+        let idx = id.index();
+        if idx < self.stamp.len() && store.is_live(id) && !store.is_inline(id) {
+            self.mark(idx, false);
         }
     }
 

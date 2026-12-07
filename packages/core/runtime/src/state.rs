@@ -428,21 +428,21 @@ impl RuntimeInner {
         }
         let mut has_changes = false;
         self.apply_wire_bytes(bytes, false, true, &mut has_changes)?;
-        let mut needs_wake = false;
+        let now_ms = self.state.tick_hooks.last_now_ms().unwrap_or(0);
         if has_changes {
-            let now_ms = self.state.tick_hooks.last_now_ms().unwrap_or(0);
             self.state.tick_hooks.refresh_active_with_store(
                 &self.replica_store,
                 &self.state.merged_changes,
                 now_ms,
             );
-            needs_wake = !self.state.tick_hooks.next_demand(now_ms).is_idle()
-                || self.state.tick_hooks.has_pending_wakes();
         }
         let layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
         self.state.intrinsic_size_dirty = false;
         self.commit_and_publish(has_changes);
+        let needs_wake = has_changes
+            && (!self.state.tick_hooks.next_demand(now_ms).is_idle()
+                || self.state.tick_hooks.has_pending_wakes());
         Ok((layout_invalidated, needs_wake))
     }
 

@@ -2,8 +2,9 @@
 //! [`super::FrameTickHook`]s to `SurfaceRuntime::publish_scene` without mutating `NodeStore`.
 
 use nativeview_abi::{
-    ColorRgba, NodeId, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS,
-    NV_OVERRIDE_OPACITY, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_VISUAL_MASK,
+    ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
+    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_TEXT_COLOR,
+    NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_VISUAL_MASK,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -19,6 +20,8 @@ pub const OVERRIDE_OPACITY: u8 = NV_OVERRIDE_OPACITY as u8;
 pub const OVERRIDE_TEXT_COLOR: u8 = NV_OVERRIDE_TEXT_COLOR as u8;
 /// Override `Transform` (`Transform2D`).
 pub const OVERRIDE_TRANSFORM: u8 = NV_OVERRIDE_TRANSFORM as u8;
+/// Override published layout rect `(x, y, width, height)` in `NvSceneView::rects`.
+pub const OVERRIDE_RECT: u8 = NV_OVERRIDE_RECT as u8;
 /// Bitmask of every `Visual` table override channel.
 pub const OVERRIDE_VISUAL_MASK: u8 = NV_OVERRIDE_VISUAL_MASK as u8;
 
@@ -44,6 +47,8 @@ pub struct NodePublishOverride {
     pub text_color: ColorRgba,
     /// Override 2D transform when [`OVERRIDE_TRANSFORM`] is set.
     pub transform: Transform2D,
+    /// Override absolute viewport-space layout rect when [`OVERRIDE_RECT`] is set.
+    pub rect: NvLayoutRect,
 }
 
 impl NodePublishOverride {
@@ -59,6 +64,12 @@ impl NodePublishOverride {
             opacity: 1.0,
             text_color: ColorRgba::BLACK,
             transform: Transform2D::IDENTITY,
+            rect: NvLayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            },
         }
     }
 
@@ -79,6 +90,12 @@ impl NodePublishOverride {
     pub const fn has_transform(&self) -> bool {
         (self.mask & OVERRIDE_TRANSFORM) != 0
     }
+
+    /// Returns `true` when the published layout rect `(x, y, width, height)` is overridden.
+    #[inline]
+    pub const fn has_rect(&self) -> bool {
+        (self.mask & OVERRIDE_RECT) != 0
+    }
 }
 
 /// Reusable grow-only buffer populated by [`super::FrameTickHook::collect_publish_overrides`]
@@ -86,7 +103,7 @@ impl NodePublishOverride {
 #[derive(Debug, Default)]
 pub struct ScenePublishOverrides {
     /// Active per-node overrides patched into published `Visual` / `Transform` / `Typography`
-    /// slabs on this frame.
+    /// slabs or `NvSceneView::rects` on this frame.
     pub entries: Vec<NodePublishOverride>,
     /// Nodes whose `Visual` override settled or cancelled since the previous publish, so hosts
     /// receive one final dirty notification restoring the store's authored `Visual` row.
@@ -98,6 +115,9 @@ pub struct ScenePublishOverrides {
     /// (emitted as `detached_owners` if the node no longer carries a `Typography` row in
     /// `NodeStore`).
     pub settled_typography: Vec<NodeId>,
+    /// Nodes whose published layout rect override settled or cancelled since the previous publish,
+    /// so hosts receive one final geometry-moved notification restoring canonical layout rects.
+    pub settled_rect: Vec<NodeId>,
 }
 
 impl ScenePublishOverrides {
@@ -108,6 +128,7 @@ impl ScenePublishOverrides {
         self.settled_visual.clear();
         self.settled_transform.clear();
         self.settled_typography.clear();
+        self.settled_rect.clear();
     }
 
     /// Returns `true` when neither active overrides nor settled-dirty notifications are queued.
@@ -117,6 +138,7 @@ impl ScenePublishOverrides {
             && self.settled_visual.is_empty()
             && self.settled_transform.is_empty()
             && self.settled_typography.is_empty()
+            && self.settled_rect.is_empty()
     }
 
     /// Returns `true` when at least one active publish-time override carries a `Transform` channel.

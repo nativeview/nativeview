@@ -184,7 +184,8 @@ impl FrameTickHook for MotionRuntimeTickHook {
                     | TransitionProperty::BackgroundColor
                     | TransitionProperty::Color
                     | TransitionProperty::BorderColor
-                    | TransitionProperty::Transform => {}
+                    | TransitionProperty::Transform
+                    | TransitionProperty::Inset => {}
                 }
             },
         );

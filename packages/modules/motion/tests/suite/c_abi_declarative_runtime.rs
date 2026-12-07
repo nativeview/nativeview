@@ -2,7 +2,7 @@
 //! `nv_runtime_get_interface` (`NvRuntimeApi::add_tick_hook`, `set_reduced_motion`,
 //! `remove_tick_hook`), including a `CountingAlloc` zero-allocation steady-state proof.
 
-use super::common::{read_prop, scene_dirty_indices, table_dirty_owners};
+use super::common::{read_prop, scene_dirty_indices, scene_moved_indices, scene_rect, table_dirty_owners};
 use nativeview_abi::{
     NvBufferSlice, NvCommitView, NvRuntimeApi, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeStatus,
     NvSceneView, NvTickHookVtable, NvTickOutcome, NV_RUNTIME_ABI_VERSION, NV_TICK_DEMAND_IDLE,
@@ -14,7 +14,9 @@ use nativeview_motion::{
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{Layout, Transform, Typography, Visual};
+use nativeview_tables::tables::{
+    AnchorPlacement, AnchorSizeMatch, Layout, Position, Responsive, Transform, Typography, Visual,
+};
 use nativeview_test_support::count_allocs;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -371,6 +373,7 @@ fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
         collect_publish_overrides: None,
         on_scene_reset: None,
         destroy: Some(count_destroy),
+        on_layout: None,
     };
     let mut out_id = 0u64;
     // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.
@@ -541,6 +544,7 @@ fn c_abi_late_install_extra_demand_schedules_tick_without_demand_callback() {
         collect_publish_overrides: None,
         on_scene_reset: None,
         destroy: None,
+        on_layout: None,
     };
     let mut hook_id = 0u64;
     // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.
@@ -555,4 +559,89 @@ fn c_abi_late_install_extra_demand_schedules_tick_without_demand_callback() {
         1,
         "extra_demand returned by seed on_commit must schedule the hook in FrameTickRegistry"
     );
+}
+
+#[test]
+fn c_abi_anchor_fill_retarget_glides_across_ffi_and_allocates_zero() {
+    let rt = CAbiRuntime::new();
+    let _hook_id = rt.install_motion();
+
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut enc = WireEncoder::default();
+    let mut buf = Vec::new();
+
+    let (tab0, tab1, pill) = {
+        let mut tx = src.tx();
+        let bar = tx.create();
+        let t0 = tx.create();
+        let t1 = tx.create();
+        let pill = tx.create();
+        tx.set_children(NodeId::ROOT, &[bar, pill]);
+        tx.set_children(bar, &[t0, t1]);
+        tx.edit::<Layout>(bar)
+            .flex_direction(nativeview_abi::FlexDirection::Row)
+            .width(Length::points(300.0))
+            .height(Length::points(40.0));
+        tx.edit::<Layout>(t0).width(Length::points(80.0)).height(Length::points(36.0));
+        tx.edit::<Responsive>(t0).anchor_name("c0");
+        tx.edit::<Layout>(t1).width(Length::points(140.0)).height(Length::points(40.0));
+        tx.edit::<Responsive>(t1).anchor_name("c1");
+        tx.edit::<Layout>(pill).position(Position::Absolute);
+        tx.edit::<Responsive>(pill)
+            .anchor_target("c0")
+            .anchor_placement(AnchorPlacement::Inset)
+            .anchor_size_match(AnchorSizeMatch::Both);
+        tx.edit::<Motion>(pill)
+            .transitions(Some(&Transitions::geometry_spring(SpringSpec::snappy())));
+        tx.commit_into(&mut changes);
+        (t0, t1, pill)
+    };
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    assert_eq!(rt.tick_ex(1.0 / 60.0, 0).demand, NV_TICK_DEMAND_IDLE);
+    let (r0, r1) = rt.with_scene(|v| (scene_rect(v, tab0).unwrap(), scene_rect(v, tab1).unwrap()));
+
+    // Retarget across C-ABI wire submit: commit frame holds `r0` (no 1-frame flash).
+    {
+        let mut tx = src.tx();
+        tx.edit::<Responsive>(pill).anchor_target("c1");
+        tx.commit_into(&mut changes);
+    }
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    let r_commit = rt.with_scene(|v| scene_rect(v, pill).unwrap());
+    assert!((r_commit.x - r0.x).abs() < 1e-3 && (r_commit.width - r0.width).abs() < 1e-3);
+
+    // Warm 2 ticks, then prove 0 allocations across C-ABI steady-state ticks.
+    assert_eq!(rt.tick_ex(1.0 / 60.0, 16).demand, NV_TICK_DEMAND_NEXT_FRAME);
+    assert_eq!(rt.tick_ex(1.0 / 60.0, 32).demand, NV_TICK_DEMAND_NEXT_FRAME);
+    let (saw_glide, allocs) = count_allocs(|| {
+        let mut saw = false;
+        for i in 1u64..=15 {
+            let o = rt.tick_ex(1.0 / 60.0, 32 + i * 16);
+            rt.with_scene(|v| {
+                let r = scene_rect(v, pill).unwrap();
+                if r.x > 5.0 && r.x < r1.x && scene_moved_indices(v).contains(&(pill.index() as u32)) {
+                    saw = true;
+                }
+            });
+            if o.demand == NV_TICK_DEMAND_IDLE {
+                break;
+            }
+        }
+        saw
+    });
+    assert!(saw_glide, "C-ABI anchor glide must interpolate published rects and moved_indices");
+    assert_eq!(allocs, 0, "C-ABI anchor glide steady-state ticks must perform 0 allocations");
+
+    // Settle cleanly to `r1` and Idle.
+    let mut settled = false;
+    for i in 1u64..=240 {
+        if rt.tick_ex(1.0 / 60.0, 300 + i * 16).demand == NV_TICK_DEMAND_IDLE {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled);
+    let r_end = rt.with_scene(|v| scene_rect(v, pill).unwrap());
+    assert!((r_end.x - r1.x).abs() < 1e-3 && (r_end.width - r1.width).abs() < 1e-3);
 }

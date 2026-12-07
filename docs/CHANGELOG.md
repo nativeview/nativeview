@@ -4,6 +4,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## General Element Anchoring — Slice 2: Interruptible `anchor-fill` Geometry Glide/Morph
+
+- **Publish-time layout-rect overrides & C-ABI v18 (`packages/core/{abi,engine,layout,runtime}`)**:
+  - Extended `NV_RUNTIME_ABI_VERSION` (`17` -> `18`) with `NV_OVERRIDE_RECT`, `NV_SETTLED_RECT`, 80-byte `NvPublishOverride` (`rect_x`, `rect_y`, `rect_width`, `rect_height`), and `NvTickHookVtable::on_layout` (`NvTickHookLayoutFn`), regenerated via `cargo xtask codegen abi`.
+  - Added `FrameTickHook::on_layout` and `FrameTickRegistry::notify_layout`, invoked in `SurfaceRuntime::publish_scene` immediately after `SceneDelta::record` on layout frames (and during late hook seeding) so hooks observe post-layout, post-`resolve_in_tree_anchors` rects before `collect_publish_overrides`.
+  - Added reusable `RectShadow` (`packages/core/runtime/src/publish/rect_shadow.rs`) in `PublishOverrideBuffers` with a single-branch zero-copy fast path when no rect overrides are active, O(active) steady-state restore, non-hoisted descendant translation so both absolute-rect hosts (Skia/Dart) and parent-relative native-view hosts (Apple/Android/Compose/GTK/Qt/Windows) move subtrees in lockstep with zero per-frame Taffy relayout, and `SceneDelta::mark_moved_node` dirtying.
+  - Included `in_tree_anchors_ran` in `LaidOutScene::commit_frame_with`'s `CommitOutcome::layout_ran` so scroll/transform-triggered in-tree anchor moves always publish updated rects.
+- **Declarative anchored geometry motion (`packages/modules/motion`)**:
+  - Added `TransitionProperty::Inset = 11` plus stack-allocated `TransitionSpec::{inset, geometry, geometry_spring}` and `Transitions::{geometry, geometry_spring}` helpers.
+  - Added post-layout 4-axis `(x, y, width, height)` interpolation in `DeclarativeMotionTickHook` (`src/declarative/layout.rs`, `src/declarative/c_abi_bridge.rs`) reusing `ScalarAnim` for independent `Inset`/`Width`/`Height` specs, velocity-preserving spring interruption on mid-flight anchor retargets, grid↔list morphing on untouched anchored cards, `prefers-reduced-motion` instant snap & opt-out, hide/detach cancellation, and full C-ABI parity (`nv_motion_install_declarative_hook`).
+- **Web CSS parity (`packages/modules/motion/web`, `packages/backends/web`)**:
+  - Mapped `TransitionProperty::Inset` to CSS `"inset"` in `MotionWebSystem` so `Transitions::geometry` / `Transitions::geometry_spring` emit `transition: inset ..., width ..., height ...` (with sampled `linear()` springs, `cubic-bezier` fallback, and `@media (prefers-reduced-motion:reduce)` instant snap) alongside Slice 1's `top:anchor(top);left:anchor(left);width:anchor-size(width);height:anchor-size(height);`.
+  - Preserved inline `left`/`top` in `OverlayAnchorFallbackManager::reposition_entries` Phase 0 for `AnchorPlacement::Inset` entries so CSS `inset` transitions remain smooth on browsers using the JS fallback path with zero DOM readback.
+
+---
+
 ## 120 Hz ProMotion `CAFrameRateRange` & Android ADPF Performance Hints (`RN #60525, #51775`)
 
 - **Core `VsyncPacer` & Skia Desktop (`packages/core/engine/src/ext/vsync.rs`, `packages/backends/skia-desktop`)**:

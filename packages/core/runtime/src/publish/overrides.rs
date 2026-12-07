@@ -14,7 +14,7 @@
 //!   slab without spuriously re-entering `SceneDelta::dirty` or `NvTableView::dirty_owners`.
 
 use nativeview_abi::table::NvTableView;
-use nativeview_abi::{slab_ptr, xxh64_words, NodeId, NvNodeRow};
+use nativeview_abi::{slab_ptr, xxh64_words, NodeId, NvLayoutRect, NvNodeRow};
 use nativeview_engine::{NodePublishOverride, ScenePublishOverrides};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{NodeStore, NvTable, TableSlot};
@@ -25,8 +25,9 @@ use super::cascade::{
     collect_cascade_nodes, patch_transform_motion, patch_typography_motion, patch_visual_motion,
     MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL,
 };
+use super::rect_shadow::RectShadow;
 use super::shadow::{
-    advance_epoch, diff_channel, empty_table_view, sort_and_dedup_tail,
+    advance_epoch, diff_channel, empty_table_view, find_table_idx, sort_and_dedup_tail,
     DenseShadowMode, DenseVisualShadow, SparseTableShadow,
 };
 use crate::delta::SceneDelta;
@@ -48,6 +49,7 @@ pub(crate) struct PublishOverrideBuffers {
     visual: DenseVisualShadow,
     transform: SparseTableShadow,
     typography: SparseTableShadow,
+    rects: RectShadow,
     dirty_buf: Vec<NodeId>,
     override_stamp: Vec<u32>,
     override_epoch: u32,
@@ -80,6 +82,7 @@ impl PublishOverrideBuffers {
         self.visual.clear_published();
         self.transform.clear_published();
         self.typography.clear_published();
+        self.rects.clear_published();
         self.dirty_buf.clear();
     }
 
@@ -93,6 +96,7 @@ impl PublishOverrideBuffers {
         self.visual.reset_cache();
         self.transform.reset_cache();
         self.typography.reset_cache();
+        self.rects.reset_cache();
         self.prev_visual.clear();
         self.prev_transform.clear();
         self.prev_typography.clear();
@@ -104,6 +108,7 @@ impl PublishOverrideBuffers {
         !self.prev_visual.is_empty()
             || !self.prev_transform.is_empty()
             || !self.prev_typography.is_empty()
+            || self.rects.has_prev()
     }
 
     #[inline]
@@ -114,6 +119,11 @@ impl PublishOverrideBuffers {
     #[inline]
     pub(crate) fn matches_rows(&self, ptr: *const NvNodeRow, cap: u32) -> bool {
         self.rows_active && cap as usize == self.rows.len() && ptr == slab_ptr(&self.rows)
+    }
+
+    #[inline]
+    pub(crate) fn matches_rects(&self, ptr: *const NvLayoutRect, cap: u32) -> bool {
+        self.rects.matches_rects(ptr, cap)
     }
 
     /// Returns `Some(matches)` when `tv` points at one of our active shadow tables, or `None` if
@@ -161,8 +171,8 @@ impl PublishOverrideBuffers {
     }
 
     /// Applies `StyleCascade` overrides first and motion `overrides` on top onto `published_tables`
-    /// and `delta`, returning the published `rows` pointer (raw `store.node_rows()` unless a
-    /// synthetic table row needed a `table_set` bit).
+    /// and `delta`, returning `(published_rows_ptr, published_rects_ptr)` (raw `NodeStore` /
+    /// `SceneDelta` pointers unless a synthetic table row or rect override is active).
     pub(crate) fn apply(
         &mut self,
         store: &NodeStore,
@@ -170,8 +180,9 @@ impl PublishOverrideBuffers {
         overrides: &ScenePublishOverrides,
         published_tables: &mut Vec<NvTableView>,
         delta: &mut SceneDelta,
-    ) -> *const NvNodeRow {
+    ) -> (*const NvNodeRow, *const NvLayoutRect) {
         let raw_rows = slab_ptr(store.node_rows()).cast::<NvNodeRow>();
+        let raw_rects = slab_ptr(&delta.rects);
         self.clear_published();
 
         let resp_owners = store.row_owners::<Responsive>();
@@ -181,7 +192,7 @@ impl PublishOverrideBuffers {
             && overrides.is_empty()
             && !self.has_prev_overrides()
         {
-            return raw_rows;
+            return (raw_rows, raw_rects);
         }
 
         let cascade_mask = collect_cascade_nodes(
@@ -195,6 +206,7 @@ impl PublishOverrideBuffers {
             &mut self.cascade_nodes,
         );
         let mut motion_mask = 0u8;
+        let mut any_rect = false;
         for entry in &overrides.entries {
             if !store.is_live(entry.node) {
                 continue;
@@ -208,24 +220,23 @@ impl PublishOverrideBuffers {
             if entry.has_text_color() {
                 motion_mask |= MASK_TYPOGRAPHY;
             }
+            if entry.has_rect() {
+                any_rect = true;
+            }
         }
         let active_mask = cascade_mask | motion_mask;
         if active_mask == 0
+            && !any_rect
             && !self.has_prev_overrides()
             && overrides.settled_visual.is_empty()
             && overrides.settled_transform.is_empty()
             && overrides.settled_typography.is_empty()
+            && overrides.settled_rect.is_empty()
         {
-            return raw_rows;
+            return (raw_rows, raw_rects);
         }
 
-        let mut patches = [DirtyPatch {
-            table_idx: 0,
-            dirty_start: 0,
-            dirty_len: 0,
-            detached_start: 0,
-            detached_len: 0,
-        }; 3];
+        let mut patches = [DirtyPatch { table_idx: 0, dirty_start: 0, dirty_len: 0, detached_start: 0, detached_len: 0 }; 3];
         let mut patch_count = 0usize;
 
         let any_visual = (active_mask & MASK_VISUAL) != 0;
@@ -290,11 +301,13 @@ impl PublishOverrideBuffers {
                 slab_ptr(&self.dirty_buf[p.detached_start..p.detached_start + p.detached_len]);
         }
 
-        if self.rows_active {
-            slab_ptr(&self.rows)
-        } else {
-            raw_rows
-        }
+        let published_rects_ptr = self.rects.apply(
+            store, scene, overrides, delta, any_rect,
+            &mut self.override_stamp, &mut self.override_epoch,
+            &mut self.active_scratch, &mut self.cur_scratch,
+            &mut self.changed_scratch, &mut self.settled_scratch,
+        );
+        (if self.rows_active { slab_ptr(&self.rows) } else { raw_rows }, published_rects_ptr)
     }
 
     fn apply_visual(
@@ -601,18 +614,6 @@ impl PublishOverrideBuffers {
         }
         let detached_len = sort_and_dedup_tail(&mut self.dirty_buf, detached_start);
 
-        DirtyPatch {
-            table_idx,
-            dirty_start,
-            dirty_len,
-            detached_start,
-            detached_len,
-        }
+        DirtyPatch { table_idx, dirty_start, dirty_len, detached_start, detached_len }
     }
-}
-
-#[inline]
-fn find_table_idx(tables: &[NvTableView], slot: TableSlot) -> Option<usize> {
-    let raw = slot.0 as u32;
-    tables.iter().position(|tv| tv.slot == raw)
 }

@@ -35,6 +35,8 @@ pub enum TransitionProperty {
     Padding = 9,
     /// Layout flex/grid gap (`Layout::row_gap` / `column_gap`).
     Gap = 10,
+    /// Positioned/anchored box inset (`inset` on Web; published `(x, y)` on native hosts).
+    Inset = 11,
 }
 
 impl TransitionProperty {
@@ -104,6 +106,33 @@ impl TransitionSpec {
     pub fn spring(property: TransitionProperty, spring: SpringSpec) -> Self {
         let duration_ms = (spring.settle_duration_s() * 1000.0).round() as u32;
         Self::new(property, duration_ms).easing(EasingCurve::Spring(spring))
+    }
+
+    /// Shorthand for `TransitionSpec::new(TransitionProperty::Inset, duration_ms)`.
+    #[inline]
+    pub const fn inset(duration_ms: u32) -> Self {
+        Self::new(TransitionProperty::Inset, duration_ms)
+    }
+
+    /// Stack-allocated `[Inset, Width, Height]` timed transition bundle for `anchor-fill`
+    /// geometry glide/morph without animating unrelated style properties.
+    #[inline]
+    pub const fn geometry(duration_ms: u32) -> [Self; 3] {
+        [
+            Self::new(TransitionProperty::Inset, duration_ms),
+            Self::new(TransitionProperty::Width, duration_ms),
+            Self::new(TransitionProperty::Height, duration_ms),
+        ]
+    }
+
+    /// Stack-allocated `[Inset, Width, Height]` spring transition bundle for interruptible
+    /// `anchor-fill` geometry glide/morph (`matchedGeometryEffect` / `layoutId`).
+    pub fn geometry_spring(spring: SpringSpec) -> [Self; 3] {
+        [
+            Self::spring(TransitionProperty::Inset, spring),
+            Self::spring(TransitionProperty::Width, spring),
+            Self::spring(TransitionProperty::Height, spring),
+        ]
     }
 
     /// Sets the start delay in milliseconds.
@@ -192,6 +221,16 @@ impl Transitions {
     /// Wraps `specs` into an immutable [`Transitions`] resource.
     pub fn new(specs: impl Into<Arc<[TransitionSpec]>>) -> Self {
         Self(specs.into())
+    }
+
+    /// Timed `[Inset, Width, Height]` geometry glide/morph transition bundle.
+    pub fn geometry(duration_ms: u32) -> Self {
+        Self::new(TransitionSpec::geometry(duration_ms))
+    }
+
+    /// Interruptible spring `[Inset, Width, Height]` geometry glide/morph transition bundle.
+    pub fn geometry_spring(spring: SpringSpec) -> Self {
+        Self::new(TransitionSpec::geometry_spring(spring))
     }
 }
 

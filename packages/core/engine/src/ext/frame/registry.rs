@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
+use nativeview_abi::NvLayoutRect;
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
 use super::slots::{HookSlot, MonotonicMs, OverflowState, SlotBitMask};
@@ -474,59 +475,11 @@ impl FrameTickRegistry {
             || (self.overflow_live_count > 0 && self.woken_overflow.load(Ordering::Acquire))
     }
 
-    /// Notifies every live hook of an OS `prefers-reduced-motion` change and merges any resulting
-    /// scheduling demand sticky into the schedule (zero allocations).
     #[inline]
-    pub fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) {
-        self.last_now_ms = Some(MonotonicMs(now_ms));
-        if self.order.is_empty() {
-            return;
-        }
-        let mut timed_changed = false;
-        for i in 0..self.order.len() {
-            let slot = self.order[i];
-            let Some(entry) = self.slots[slot].as_mut() else {
-                continue;
-            };
-            let demand = entry.hook.set_reduced_motion(reduced).normalize();
-            timed_changed |= self.merge_slot_demand_sticky(slot, demand, now_ms);
-        }
-        if timed_changed {
-            self.recompute_earliest_deadline();
-        }
-    }
-
-    /// Queries every live hook's [`FrameTickHook::demand`] after a store commit and merges any
-    /// newly active/timed demands into the schedule (sticky: never clears woken slots or pushes
-    /// existing deadlines forward).
-    #[inline]
-    pub fn refresh_active(&mut self, now_ms: u64) {
-        self.last_now_ms = Some(MonotonicMs(now_ms));
-        if self.order.is_empty() {
-            return;
-        }
-        let mut timed_changed = false;
-        for i in 0..self.order.len() {
-            let slot = self.order[i];
-            let Some(entry) = self.slots[slot].as_ref() else {
-                continue;
-            };
-            let demand = entry.hook.demand().normalize();
-            timed_changed |= self.merge_slot_demand_sticky(slot, demand, now_ms);
-        }
-        if timed_changed {
-            self.recompute_earliest_deadline();
-        }
-    }
-
-    /// Store-aware variant of [`Self::refresh_active`] calling [`FrameTickHook::on_commit`]
-    /// so stateful and store-scanning hooks skip unrelated commits with zero allocations.
-    #[inline]
-    pub fn refresh_active_with_store(
+    fn notify_all_sticky(
         &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
         now_ms: u64,
+        mut f: impl FnMut(&mut dyn FrameTickHook) -> TickDemand,
     ) {
         self.last_now_ms = Some(MonotonicMs(now_ms));
         if self.order.is_empty() {
@@ -538,12 +491,52 @@ impl FrameTickRegistry {
             let Some(entry) = self.slots[slot].as_mut() else {
                 continue;
             };
-            let demand = entry.hook.on_commit(store, changes).normalize();
+            let demand = f(entry.hook.as_mut()).normalize();
             timed_changed |= self.merge_slot_demand_sticky(slot, demand, now_ms);
         }
         if timed_changed {
             self.recompute_earliest_deadline();
         }
+    }
+
+    /// Notifies every live hook of an OS `prefers-reduced-motion` change and merges any resulting
+    /// scheduling demand sticky into the schedule (zero allocations).
+    #[inline]
+    pub fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) {
+        self.notify_all_sticky(now_ms, |h| h.set_reduced_motion(reduced));
+    }
+
+    /// Queries every live hook's [`FrameTickHook::demand`] after a store commit and merges any
+    /// newly active/timed demands into the schedule (sticky: never clears woken slots or pushes
+    /// existing deadlines forward).
+    #[inline]
+    pub fn refresh_active(&mut self, now_ms: u64) {
+        self.notify_all_sticky(now_ms, |h| h.demand());
+    }
+
+    /// Store-aware variant of [`Self::refresh_active`] calling [`FrameTickHook::on_commit`]
+    /// so stateful and store-scanning hooks skip unrelated commits with zero allocations.
+    #[inline]
+    pub fn refresh_active_with_store(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        now_ms: u64,
+    ) {
+        self.notify_all_sticky(now_ms, |h| h.on_commit(store, changes));
+    }
+
+    /// Notifies every live hook of fresh post-layout `rects` and `box_kinds` immediately before
+    /// `collect_publish_overrides`, merging any resulting demand sticky into the schedule (0-alloc).
+    #[inline]
+    pub fn notify_layout(
+        &mut self,
+        store: &NodeStore,
+        rects: &[NvLayoutRect],
+        box_kinds: &[u8],
+        now_ms: u64,
+    ) {
+        self.notify_all_sticky(now_ms, |h| h.on_layout(store, rects, box_kinds));
     }
 
     /// Returns `true` if any live hook is due at `now_ms` (O(1) fast path when idle or waiting

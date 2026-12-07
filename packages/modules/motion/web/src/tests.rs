@@ -153,3 +153,56 @@ fn registered_system_emits_transition_class_rule_through_ssr() {
     let bare = WebBackend::new().render_ssr(&store);
     assert!(!bare.style_css.contains("transition:"));
 }
+
+#[test]
+fn inset_and_geometry_spring_compile_for_anchored_ssr_with_reduced_motion() {
+    use nativeview_tables::tables::{AnchorPlacement, AnchorSizeMatch, Layout, Position, Responsive};
+
+    assert_eq!(crate::property_css(TransitionProperty::Inset), "inset");
+    let timed = compile_transitions(TransitionSpec::geometry(220).into_iter()).expect("rule");
+    assert_eq!(
+        timed.decls,
+        "transition:inset 220ms ease-out,width 220ms ease-out,height 220ms ease-out;"
+    );
+    assert_eq!(
+        timed.reduced_motion_rule.as_ref().expect("rm").decls,
+        "transition-duration:0ms!important;transition-delay:0ms!important;"
+    );
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let tab = tx.create();
+        let pill = tx.create();
+        tx.set_children(NodeId::ROOT, &[tab, pill]);
+        tx.edit::<Responsive>(tab).anchor_name("tab-0");
+        tx.edit::<Layout>(pill).position(Position::Absolute);
+        tx.edit::<Responsive>(pill)
+            .anchor_target("tab-0")
+            .anchor_placement(AnchorPlacement::Inset)
+            .anchor_size_match(AnchorSizeMatch::Both);
+        tx.edit::<Motion>(pill)
+            .transitions(Some(&Transitions::geometry_spring(SpringSpec::snappy())));
+        tx.commit_into(&mut changes);
+    }
+
+    let mut web = WebBackend::new();
+    web.register_table_system(MotionWebSystem::new());
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+
+    assert!(ssr.style_css.contains("anchor-name:--nv-a-tab-0;"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("position-anchor:--nv-a-tab-0;"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("top:anchor(top);left:anchor(left);"), "{}", ssr.style_css);
+    assert!(
+        ssr.style_css.contains("width:anchor-size(width);height:anchor-size(height);"),
+        "{}",
+        ssr.style_css
+    );
+    assert!(ssr.style_css.contains("transition:inset "), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains(",width "), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains(",height "), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("linear(0,"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("(prefers-reduced-motion:reduce)"), "{}", ssr.style_css);
+}

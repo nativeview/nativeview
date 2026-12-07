@@ -56,20 +56,15 @@ impl SurfaceRuntime {
         self.add_tick_hook_with_priority_shared(priority, hook)
     }
 
-    fn push_hook_locked(
+    fn seed_hook_locked(
         inner: &mut crate::state::RuntimeInner,
-        priority: TickPriority,
-        mut hook: Box<dyn FrameTickHook>,
-    ) -> (TickHookId, usize, bool) {
-        let reduced = inner.state.reduced_motion;
-        let mut extra_demand = if reduced {
+        hook: &mut dyn FrameTickHook,
+    ) -> (TickDemand, bool) {
+        let mut extra_demand = if inner.state.reduced_motion {
             hook.set_reduced_motion(true).normalize()
         } else {
             TickDemand::Idle
         };
-        // If this surface already committed nodes before the hook was installed, seed the
-        // hook with a one-shot snapshot of all currently live nodes so stateful declarative
-        // hooks track pre-existing nodes immediately without waiting for another commit.
         let mut seed_dirty = false;
         if inner.state.committed_store != 0 {
             let (store, _, state) = inner.split_store_and_state();
@@ -83,12 +78,27 @@ impl SurfaceRuntime {
             }
             if !seed.created.is_empty() {
                 extra_demand = extra_demand.merge(hook.on_commit(store, &seed).normalize());
+                if !state.delta.rects.is_empty() {
+                    extra_demand = extra_demand.merge(
+                        hook.on_layout(store, &state.delta.rects, &state.delta.box_kinds)
+                            .normalize(),
+                    );
+                }
                 if hook.take_publish_dirty() {
                     state.needs_publish = true;
                     seed_dirty = true;
                 }
             }
         }
+        (extra_demand, seed_dirty)
+    }
+
+    fn push_hook_locked(
+        inner: &mut crate::state::RuntimeInner,
+        priority: TickPriority,
+        mut hook: Box<dyn FrameTickHook>,
+    ) -> (TickHookId, usize, bool) {
+        let (extra_demand, seed_dirty) = Self::seed_hook_locked(inner, hook.as_mut());
         let (id, slot, demand) = inner.state.tick_hooks.push_with_priority(priority, hook);
         if !extra_demand.is_idle() {
             inner.state.tick_hooks.merge_slot_demand(slot, extra_demand);
@@ -121,31 +131,7 @@ impl SurfaceRuntime {
     ) -> Result<(TickHookId, SlotWaker), RuntimeError> {
         let (id, slot, should_wake) = self.with_write(|inner| {
             let mut hook = build();
-            let reduced = inner.state.reduced_motion;
-            let mut extra_demand = if reduced {
-                hook.set_reduced_motion(true).normalize()
-            } else {
-                TickDemand::Idle
-            };
-            let mut seed_dirty = false;
-            if inner.state.committed_store != 0 {
-                let (store, _, state) = inner.split_store_and_state();
-                let mut seed = nativeview_store::ChangeSet::default();
-                for (idx, row) in store.node_rows().iter().enumerate() {
-                    if row.is_live()
-                        && let Some(id) = nativeview_abi::NodeId::try_new(idx as u32, row.generation)
-                    {
-                        seed.created.push(id);
-                    }
-                }
-                if !seed.created.is_empty() {
-                    extra_demand = extra_demand.merge(hook.on_commit(store, &seed).normalize());
-                    if hook.take_publish_dirty() {
-                        state.needs_publish = true;
-                        seed_dirty = true;
-                    }
-                }
-            }
+            let (extra_demand, seed_dirty) = Self::seed_hook_locked(inner, hook.as_mut());
             arm_ownership(&mut hook);
             let (id, slot, demand) = inner.state.tick_hooks.push_with_priority(priority, hook);
             if !extra_demand.is_idle() {
