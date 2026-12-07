@@ -303,6 +303,26 @@ class HostConformanceTest {
             renderer.focusNode(node)
         }
 
+        override fun focus(c: HostConformance.Case, node: Int, packedFrame: Int) {
+            renderer.focusNode(node)
+            if (packedFrame > 0) {
+                var sawFocus = false
+                for (ring in host.rings) {
+                    for (i in 0 until ring.count()) {
+                        if (ring.table(i) == NvAbi.TABLE_INTERACTION
+                            && ring.event(i) == NvAbi.INTERACTION_EVENT_FOCUS
+                            && ring.node(i) == node
+                        ) {
+                            sawFocus = true
+                        }
+                    }
+                }
+                assertTrue("expected NV0V Focus event for node 0x${Integer.toHexString(node)}", sawFocus)
+                drainRings()
+                deliverFrame(c, packedFrame - 1)
+            }
+        }
+
         override fun focused(): Int = renderer.nodeIdOf(surface.findFocus())
 
         override fun takeCloseEvents(): IntArray {

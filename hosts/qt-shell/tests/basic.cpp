@@ -621,8 +621,9 @@ int main(int argc, char** argv) {
       const std::string_view only(argv[2]);
       if (only == "canvas") { nv_test_qt_canvas_and_pair(); std::cout << "nv_qt_shell_test (--only canvas): ok\n"; return 0; }
       if (only == "components") { nv_test_qt_components(); std::cout << "nv_qt_shell_test (--only components): ok\n"; return 0; }
+      if (only == "conformance") { nv_test_qt_conformance(); std::cout << "nv_qt_shell_test (--only conformance): ok\n"; return 0; }
     }
-    std::cerr << "nv_qt_shell_test: unrecognized arguments (expected no args or --only <canvas|components>)\n";
+    std::cerr << "nv_qt_shell_test: unrecognized arguments (expected no args or --only <canvas|components|conformance>)\n";
     return 2;
   }
   test_counter_widgets_measurement_and_events();

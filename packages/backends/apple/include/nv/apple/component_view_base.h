@@ -45,6 +45,8 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 #if TARGET_OS_OSX
 /// Node of this view, for views the reconciler does not key by node (scroll document views).
 @property (nonatomic, assign) uint32_t nvNodeId;
+/// Owning component host notified on `becomeFirstResponder` / `resignFirstResponder`.
+@property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
 #endif
 /// The node takes keyboard focus (an enabled focusable, tab stop or press target): on macOS the
 /// view accepts first responder and joins the key-view loop, so its keys reach the runtime.

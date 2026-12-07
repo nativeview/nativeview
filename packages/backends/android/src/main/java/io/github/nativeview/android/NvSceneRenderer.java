@@ -410,6 +410,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             }
         }
         bindPress(n, pressable, surface);
+        bindFocus(n, s.facts().focusableAt(i) != 0, surface);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;
             final int pSlot = s.paragraphSlot(i);
@@ -511,6 +512,16 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (!overlayLayer.consumeRawPointerRelease() && !isSubtreeDisabled(v)) {
                 surface.send(r -> r.press(n.id, now(), n.w * 0.5f, n.h * 0.5f));
             }
+        });
+    }
+
+    void bindFocus(NvViewNode n, boolean focusable, FrameHost surface) {
+        if (n.kind == Kind.SCROLL || n.component instanceof NvAndroidNativeViewComponent) return;
+        if (!focusable) { n.view.setOnFocusChangeListener(null); return; }
+        n.view.setOnFocusChangeListener((v, hasFocus) -> {
+            if (reconciling) return;
+            if (hasFocus && !isSubtreeDisabled(v)) surface.send(r -> r.focus(n.id, now()));
+            else if (!hasFocus) surface.send(r -> r.blur(n.id, now()));
         });
     }
 

@@ -3,7 +3,7 @@
 use nativeview_abi::table::{
     NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
-use nativeview_abi::{slab_ptr, NodeId, Xxh64Hasher};
+use nativeview_abi::{slab_ptr, NodeId};
 use nativeview_store::{NodeStore, NvTable, Prop, ScalarField};
 use nativeview_tables::tables::Visual;
 
@@ -349,16 +349,6 @@ pub(super) fn sort_and_dedup_tail(buf: &mut Vec<NodeId>, start: usize) -> usize 
     }
     buf.truncate(start + write);
     write
-}
-
-/// Canonical `xxh64` digest over raw table row words (`[INV:zero-fnv1a]`, 0 allocs).
-#[inline]
-pub(super) fn hash_words(words: &[u32]) -> u64 {
-    let mut h = Xxh64Hasher::new(0);
-    for &w in words {
-        h.update_u32(w);
-    }
-    h.digest()
 }
 
 /// Ensures `stamp` covers `cap` slots and advances `epoch` to a fresh non-zero generation.

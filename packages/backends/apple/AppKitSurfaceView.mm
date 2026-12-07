@@ -131,6 +131,7 @@ using nv::apple::NodeView;
     case NodeKind::Container: {
       NvAppleContainerView *container = [[NvAppleContainerView alloc] initWithFrame:NSZeroRect];
       container.nvNodeId = node.node_id;
+      container.nvFocusHost = self.nvHost;
       container.wantsLayer = YES;
       return container;
     }
@@ -140,7 +141,11 @@ using nv::apple::NodeView;
 
 - (void)nvUpdateNativeView:(NSView *)view forNode:(const NodeView &)node {
   [super nvUpdateNativeView:view forNode:node];
-  if ([view isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)view).nvNodeId = node.node_id;
+  if ([view isKindOfClass:[NvAppleContainerView class]]) {
+    NvAppleContainerView *c = (NvAppleContainerView *)view;
+    c.nvNodeId = node.node_id;
+    c.nvFocusHost = self.nvHost;
+  }
   if ([view isKindOfClass:[NvLabelTextField class]]) {
     NvLabelTextField *lbl = (NvLabelTextField *)view;
     NSColor *color = nv::apple::color_from_rgba(node.style.text_rgba);

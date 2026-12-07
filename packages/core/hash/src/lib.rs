@@ -130,6 +130,18 @@ pub const fn xxh64(bytes: &[u8], seed: u64) -> u64 {
     finalize(h.wrapping_add(len as u64), bytes, i, len)
 }
 
+/// Canonical 64-bit **XXH64** digest over a slice of little-endian `u32` words (zero allocations).
+#[inline]
+pub const fn xxh64_words(words: &[u32], seed: u64) -> u64 {
+    let mut h = Xxh64Hasher::new(seed);
+    let mut i = 0;
+    while i < words.len() {
+        h.update_u32(words[i]);
+        i += 1;
+    }
+    h.digest()
+}
+
 /// Compile-time identity of a UTF-8 name: `xxh64(name, 0)`.
 #[inline]
 pub const fn const_id(name: &str) -> u64 {

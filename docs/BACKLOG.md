@@ -60,7 +60,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ---
 
-- [ ] **Host conformance single spec ([docs/design/host-conformance.md](./design/host-conformance.md), [INV:host-conformance-single-source])**: spec crate, C++/Java/JS codegen, and live 13/13 0-skip runners (core layout, hit-test, input, a11y, paint, top-layer light-dismiss / modal Escape + focus restore, and vertical scroll offset + overflow clipping) for `skia-shell`, macOS AppKit, GTK4, Qt 6 Widgets, Android Views (Robolectric `@GraphicsMode(NATIVE)`), and Web (real Chrome CDP) landed (`PENDING_RUNNER_CEILING = 1`). Remaining:
+- [ ] **Host conformance single spec ([docs/design/host-conformance.md](./design/host-conformance.md), [INV:host-conformance-single-source])**: spec crate, C++/Java/JS codegen, and live 15/15 0-skip runners (core layout, hit-test, input, a11y, paint, top-layer light-dismiss / modal Escape + focus restore, vertical scroll offset + overflow clipping, `@container` visual override, and `:focus` `StateRules` visual override) for `skia-shell`, macOS AppKit, GTK4, Qt 6 Widgets, Android Views (Robolectric `@GraphicsMode(NATIVE)`), and Web (real Chrome CDP) landed (`PENDING_RUNNER_CEILING = 1`). Remaining:
   - Runner for Windows (implement the a11y probe through `IUIAutomation` in the test target, not a skip).
   - Grow the spec for remaining families (components paint, desktop-menu dump, Direct-FFI module calls) and delete each host's hand-written duplicates, mapping every deleted assertion in the design doc's §6.
 
@@ -87,8 +87,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Deep-Link Delivery Follow-Ups**
   - `hosts/skia-shell` now ships unified opt-in inbound OS deep-link hooks across macOS (`kAEGetURL`), Linux (CLI URI capture + POSIX `AF_UNIX` single-instance IPC listener/forwarder in `linux/core.c`), and Windows (CLI URI capture + Win32 `WM_COPYDATA` `HWND_MESSAGE` listener/forwarder in `windows/core.c`) via `NativeLinking::install_os_deep_link_guard`; remaining work is live off-machine Win32, Linux GIO/desktop, and Android APK runtime verification (macOS live `AF_UNIX` + `kAEGetURL`, desktop JNI + Robolectric, and MinGW-w64/C11 `-Werror` cross-checks verified).
 
-- [ ] **CSS `@container` Query Follow-Ups (size queries, named containers, & container-relative units landed)**
-  - Native OS-widget hosts (UIKit/AppKit/Android Views/GTK/Qt/Compose) read `nv.visual` rows straight from the zero-copy published table slabs, so `@media` / `@container` / state visual overrides never reach them (layout rects already do). Publish resolved responsive overrides once per frame in the scene export (a sparse override table in `NvSceneView`, runtime ABI bump + all five `SceneReader`s), then guard host parity.
+- [ ] **CSS `@container` Query Follow-Ups (size queries, named containers, container-relative units, & zero-ABI-bump native OS-widget visual/transform/typography overrides landed)**
   - The opt-in Yoga engine evaluates neither `@media` nor `@container` (debug builds warn once per engine).
   - Writing modes: `ContainerEnv` treats inline-size as width; it needs logical axes once NV gains vertical writing modes.
 

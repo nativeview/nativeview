@@ -2,11 +2,16 @@
 //! the whole case with a reason (`crate::SKIPS`) and keeps every other family. Every asserted node
 //! is explicitly sized: hosts measure text with OS fonts, so intrinsic text sizes are never asserted.
 
+use nativeview_abi::ColorRgba;
 use nativeview_abi::InteractionEvent::{KeyDown, KeyUp, Press};
-use nativeview_store::{Length, NodeId, Rgba, Transaction};
+use nativeview_store::{Length, NodeId, Rgba, RowPatch, Transaction};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
 use nativeview_tables::tables::{
-    Accessibility, AlignItems, AriaRole, Display, FlexDirection, Interaction, JustifyContent, Layout, Overflow,
-    Overlay, OverlayFlags, OverlayLayer, Position, Scroll, ScrollAxes, TextContent, Visual,
+    Accessibility, AlignItems, AriaRole, ContainerType, Display, FlexDirection, Interaction, JustifyContent, Layout,
+    Overflow, Overlay, OverlayFlags, OverlayLayer, Position, Responsive, Scroll, ScrollAxes, StateRules, TextContent,
+    Visual,
 };
 use nativeview_web_html::{ClosedBy, HtmlSemantics, PopoverMode, SemanticElement};
 
@@ -37,6 +42,8 @@ pub fn cases() -> Vec<CaseVector> {
         top_layer_popover_light_dismiss(),
         top_layer_modal_escape_and_focus(),
         scroll_vertical_offset_and_clip(),
+        responsive_container_query_visual_override(),
+        state_focus_visual_override(),
     ]
 }
 
@@ -403,5 +410,67 @@ fn scroll_vertical_offset_and_clip() -> CaseVector {
     c.scroll(scroller, 0.0, -500.0)
         .expect_scroll_offset(scroller, 0.0, 0.0)
         .expect_pixel(120.0, 70.0, RED);
+    c.finish()
+}
+
+fn responsive_container_query_visual_override() -> CaseVector {
+    let mut c = CaseBuilder::new("responsive/container_query_visual_override", W, H);
+    let (container, child) = c.frame(|tx| {
+        let container = sized(tx, 240.0, 120.0);
+        tx.edit::<Layout>(container).container_type(ContainerType::InlineSize);
+        let child = sized(tx, 120.0, 60.0);
+        tx.edit::<Visual>(child).background(BLUE);
+        tx.edit::<Responsive>(child).container_rules(Some(&ContainerRules::new(vec![ContainerRule {
+            name: None,
+            query: ContainerQuery::max_width(160),
+            patch: RowPatch::new().bg(ColorRgba::from(RED)),
+        }])));
+        tx.set_children(container, &[child]);
+        background(tx, &[container]);
+        (container, child)
+    });
+    // Wide container (240px > 160px): base BLUE stands.
+    c.expect_pixel_at(child, BLUE);
+    // Shrink container (140px <= 160px): @container visual override paints child RED.
+    c.frame(|tx| {
+        tx.edit::<Layout>(container).width(Length::points(140.0));
+    });
+    c.expect_pixel_at(child, RED);
+    // Grow container back (240px > 160px): settles cleanly back to base BLUE.
+    c.frame(|tx| {
+        tx.edit::<Layout>(container).width(Length::points(240.0));
+    });
+    c.expect_pixel_at(child, BLUE);
+    c.finish()
+}
+
+fn state_focus_visual_override() -> CaseVector {
+    let mut c = CaseBuilder::new("state/focus_visual_override", W, H);
+    let (field, other) = c.frame(|tx| {
+        let field = sized(tx, 120.0, 44.0);
+        tx.edit::<Visual>(field).background(BLUE);
+        tx.edit::<Interaction>(field).focusable(true);
+        tx.set_resource(
+            field,
+            Interaction::STATE_RULES,
+            Some(&StateRules::new(vec![StateStyleRule::new(
+                InteractionState::FOCUS,
+                RowPatch::new().bg(ColorRgba::from(GREEN)),
+            )])),
+        );
+        let other = sized(tx, 120.0, 44.0);
+        tx.edit::<Visual>(other).background(RED);
+        tx.edit::<Interaction>(other).focusable(true);
+        // Place `other` first so toolkits that auto-focus the first focusable widget on window
+        // show leave `field` unfocused (`BLUE`) until explicitly focused below.
+        background(tx, &[other, field]);
+        (field, other)
+    });
+    // Unfocused: base BLUE + RED.
+    c.expect_pixel_at(field, BLUE).expect_pixel_at(other, RED);
+    // Focusing `field` activates its `:focus` StateRules visual override (GREEN).
+    c.focus(field).expect_focus(field).expect_pixel_at(field, GREEN);
+    // Moving focus to `other` blurs `field`, settling it cleanly back to base BLUE.
+    c.focus(other).expect_focus(other).expect_pixel_at(field, BLUE);
     c.finish()
 }

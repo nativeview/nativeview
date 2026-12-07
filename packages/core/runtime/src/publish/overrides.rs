@@ -14,7 +14,7 @@
 //!   slab without spuriously re-entering `SceneDelta::dirty` or `NvTableView::dirty_owners`.
 
 use nativeview_abi::table::NvTableView;
-use nativeview_abi::{slab_ptr, NodeId, NvNodeRow};
+use nativeview_abi::{slab_ptr, xxh64_words, NodeId, NvNodeRow};
 use nativeview_engine::{NodePublishOverride, ScenePublishOverrides};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{NodeStore, NvTable, TableSlot};
@@ -26,7 +26,7 @@ use super::cascade::{
     MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL,
 };
 use super::shadow::{
-    advance_epoch, diff_channel, empty_table_view, hash_words, sort_and_dedup_tail,
+    advance_epoch, diff_channel, empty_table_view, sort_and_dedup_tail,
     DenseShadowMode, DenseVisualShadow, SparseTableShadow,
 };
 use crate::delta::SceneDelta;
@@ -362,7 +362,7 @@ impl PublishOverrideBuffers {
             for &id in &self.active_scratch {
                 let idx = id.index();
                 self.cur_scratch
-                    .push((id, hash_words(&self.visual.rows[idx * w..(idx + 1) * w])));
+                    .push((id, xxh64_words(&self.visual.rows[idx * w..(idx + 1) * w], 0)));
             }
         }
 
@@ -481,7 +481,7 @@ impl PublishOverrideBuffers {
             };
             for &id in &self.active_scratch {
                 if let Some(words) = shadow.row_words::<T>(id) {
-                    self.cur_scratch.push((id, hash_words(words)));
+                    self.cur_scratch.push((id, xxh64_words(words, 0)));
                 }
             }
         }

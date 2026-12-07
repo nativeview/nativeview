@@ -41,6 +41,18 @@ static NSString *NvEscapeCode() {
   return self.nvFocusable && !self.isHiddenOrHasHiddenAncestor;
 }
 
+- (BOOL)becomeFirstResponder {
+  if (![super becomeFirstResponder]) return NO;
+  if (self.nvNodeId != 0u) [self.nvFocusHost dispatchFocusOnNodeId:self.nvNodeId focused:YES];
+  return YES;
+}
+
+- (BOOL)resignFirstResponder {
+  if (![super resignFirstResponder]) return NO;
+  if (self.nvNodeId != 0u) [self.nvFocusHost dispatchFocusOnNodeId:self.nvNodeId focused:NO];
+  return YES;
+}
+
 - (NSView *)hitTest:(NSPoint)point {
   NSView *superview = self.superview;
   if (self.hidden || superview == nil) return nil;

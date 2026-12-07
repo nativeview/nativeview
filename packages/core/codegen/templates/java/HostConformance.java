@@ -137,6 +137,13 @@ public final class HostConformance {
         Integer pixel(float x, float y);
         /** Moves native focus to {@code node} without synthesizing a key press. */
         void focus(int node);
+        /**
+         * Moves native focus to {@code node}; when {@code packedFrame > 0}, {@code packedFrame - 1}
+         * indexes the post-focus {@code SurfaceRuntime} packed scene frame.
+         */
+        default void focus(Case c, int node, int packedFrame) {
+            focus(node);
+        }
         /** Currently focused raw node id ({@code 0}: none). */
         int focused();
         /** Custom {@code "close"} events received since the last call, as raw node ids in order. */
@@ -250,7 +257,7 @@ public final class HostConformance {
                 return pixelNear(px, k.value) ? null : "pixel (" + k.x + ", " + k.y + ") = " + Integer.toHexString(px) + ", want " + Integer.toHexString(k.value);
             }
             case FOCUS:
-                p.focus(k.node);
+                p.focus(c, k.node, k.value);
                 return null;
             case EXPECT_FOCUS: {
                 final int got = p.focused();

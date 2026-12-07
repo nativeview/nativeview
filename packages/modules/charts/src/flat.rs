@@ -1,7 +1,7 @@
 //! Flat word-stream `FlatResource` encoder, validator, and view for [`ChartSpec`], matching
 //! [`crate::CHART_SPEC_CODEC_DESC`] word-for-word.
 
-use nativeview_abi::{Key64, Xxh64Hasher};
+use nativeview_abi::{xxh64_words, Key64, Xxh64Hasher};
 use nativeview_codec::{
     for_each_padded_le_word, FloatConstraint, read_flat_op_str_words, validate_flat_op_str_words, write_flat_op_str_words,
 };
@@ -26,14 +26,6 @@ use crate::treemap::TreemapWeighting;
 
 /// Header length in `u32` words: `op_count` + 9 header scalars.
 const HEADER_WORDS: usize = 10;
-
-fn hash_payload_words(words: &[u32]) -> u64 {
-    let mut h = Xxh64Hasher::new(0);
-    for &w in words {
-        h.update_u32(w);
-    }
-    h.digest()
-}
 
 /// Zero-copy validated view over a flat `ChartSpec` resource in `NodeStore`.
 #[derive(Clone, Copy)]
@@ -462,7 +454,7 @@ impl FlatResource for ChartSpec {
             return false;
         };
         out[start] = op_count as u32;
-        let hash = hash_payload_words(&out[start + 3..]);
+        let hash = xxh64_words(&out[start + 3..], 0);
         out[start + 1] = hash as u32;
         out[start + 2] = (hash >> 32) as u32;
         true
@@ -477,7 +469,7 @@ impl FlatResource for ChartSpec {
             return false;
         }
         let expected_hash = u64::from(words[1]) | (u64::from(words[2]) << 32);
-        if hash_payload_words(&words[3..]) != expected_hash {
+        if xxh64_words(&words[3..], 0) != expected_hash {
             return false;
         }
         if words[3] > u8::MAX as u32 || ChartKind::try_from_u8(words[3] as u8).is_none() {

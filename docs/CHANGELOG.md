@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.14: Zero-ABI-Bump Responsive & State Visual Overrides on All Native OS-Widget Hosts + 6-Host Pixel Parity
+
+- **`packages/core/runtime` — `StyleCascade` folded into `PublishOverrideBuffers` (zero ABI bump, zero `SceneReader` changes)**:
+  - Folded `@media`, `@container`, and `StateRules` `Visual`, `Transform`, and `Typography` overrides from `LaidOutScene::style_cascade()` (`[INV:single-style-cascade]`) directly into `PublishOverrideBuffers` (`packages/core/runtime/src/publish/{cascade.rs,overrides.rs,shadow.rs}`), layering `FrameTickHook` motion overrides on top (`base -> @media -> @container -> StateRules -> motion`) so animations beat static rules and settle cleanly back to active cascade rules, and solid `Visual::BACKGROUND` overrides clear base `Visual::BACKGROUND_FILL` gradients.
+  - Added per-channel sorted `(NodeId, xxh64)` shadow-row hash diffing (`diff_channel`, canonical `xxh64_words`) so unchanged active cascade overrides stay patched in shadow slabs across unrelated frames with zero spurious `SceneDelta::dirty` / `dirty_owners` churn, while typography transitions mark inheriting text subtrees dirty and synthetic rows cleanly set `table_set` bits and emit `detached_owners` on settle.
+  - Added `SurfaceRuntime::set_media_env` / `media_env` synchronized with `reduced_motion`, scroll physics, tick hooks, and `needs_publish`; proved 0 heap allocations (`CountingAlloc`) on the inactive fast path, warm active cascade steady-state publish, and warm `:focus` exit+enter toggle (`tests/style_cascade_publish.rs`, `tests/style_cascade_zero_alloc.rs`).
+- **Single-source `host-conformance` (13 → 15 cases, 0 skips) & native host focus-dispatch root-cause fixes**:
+  - Added `responsive/container_query_visual_override` and `state/focus_visual_override` to `packages/tools/host-conformance/src/cases.rs`, extended `packages/tools/xtask/src/codegen/host_conformance.rs` + `HostConformance.java` to pack post-focus `SurfaceRuntime` `NvJniFrame` snapshots when focus dirties the scene, and regenerated all C++/Java/JS conformance vectors (`cargo xtask codegen abi`).
+  - Fixed Apple AppKit `NvAppleContainerView` (`packages/backends/apple/{ComponentViewBase.mm,AppKitSurfaceView.mm}`) to dispatch `NV_INTERACTION_EVENT_FOCUS`/`BLUR` via `NvAppleComponentHost::dispatchFocusOnNodeId:focused:` on `becomeFirstResponder` / `resignFirstResponder`, and fixed Android Views `NvSceneRenderer` (`packages/backends/android/.../NvSceneRenderer.java`) to bind `OnFocusChangeListener` on `SceneFact::Focusable` plain views so native focus transitions reach `SurfaceRuntime`.
+  - Verified live pixel parity on `skia-shell`, macOS AppKit, GTK4, Qt6, Android Views Robolectric (`@GraphicsMode(NATIVE)`), and Web Chrome CDP.
+
+---
+
 ## Wave 3.16: `packages/core/wire` Real-Network UDP/TCP Soak Suite (`L3`) & Standalone `modules/svg` Example App
 
 - **`packages/core/wire` (`L2` → `L3`) — real UDP packet-loss, NAT-rebinding, & hard-blackhole soak suite + root-cause fixes**:

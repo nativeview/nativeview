@@ -57,7 +57,7 @@ pub use num::{
 };
 pub use nativeview_codec as codec;
 pub use nativeview_codec::hex_nibble;
-pub use nativeview_hash::{const_id, xxh64, Key64, Xxh64Hasher};
+pub use nativeview_hash::{const_id, xxh64, xxh64_words, Key64, Xxh64Hasher};
 
 pub use external_frame::{
     ExternalFrameError, ExternalTextureId, FrameBackingKind, FrameColorRange, FrameColorSpace,

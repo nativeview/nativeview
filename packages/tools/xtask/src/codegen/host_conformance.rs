@@ -2,31 +2,35 @@
 //! [INV:host-conformance-single-source]) into the plain data `nativeview-codegen` renders for the C++,
 //! Java, and JS host runners. Nothing here decides a verdict.
 
+use std::cell::RefCell;
 use std::mem::size_of;
+use std::rc::Rc;
 
 use nativeview_abi::table::{NV_ROW_INDEX_PAGE_LEN, NvTableView};
 use nativeview_abi::{
-    Key64, NodeId, NvLayoutRect, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvSceneFact,
-    NvSceneView, NvScrollOffset, NvTextRun, SceneFact, SurfaceId,
+    EventBatchBuf, FrameId, Key64, NodeId, NvLayoutRect, NvNodeRow, NvOverlayItem,
+    NvParagraphSpan, NvSceneFact, NvSceneView, NvScrollOffset, NvTextRun, SceneFact, SurfaceId,
+    TimestampUs, ValidatedEvents,
 };
 use nativeview_codec::ByteWriter;
 use nativeview_codegen::abi::jni_frame;
 use nativeview_codegen::{ConformanceCase, ConformanceCheck, HostConformanceVectors};
 use nativeview_engine::Viewport;
 use nativeview_host_conformance::{Check, FRAME_TOLERANCE, Host, PIXEL_TOLERANCE, SKIPS, WATCHED_EVENTS, cases};
-use nv_runtime::SurfaceRuntime;
+use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 
 pub(crate) fn host_conformance_vectors() -> HostConformanceVectors {
     HostConformanceVectors {
         cases: cases()
             .into_iter()
             .map(|c| {
-                let packed_jni_frames = pack_case_jni_frames(c.viewport.0, c.viewport.1, &c.frames);
+                let (packed_jni_frames, checks) =
+                    pack_case_jni_frames(c.viewport.0, c.viewport.1, &c.frames, &c.checks);
                 ConformanceCase {
                     name: c.name,
                     width: c.viewport.0,
                     height: c.viewport.1,
-                    checks: c.checks.iter().map(flatten).collect(),
+                    checks,
                     frames: c.frames,
                     packed_jni_frames,
                 }
@@ -40,18 +44,87 @@ pub(crate) fn host_conformance_vectors() -> HostConformanceVectors {
     }
 }
 
-/// Runs `frames` through a real `SurfaceRuntime` and packs each acquired `NvSceneView` into the
-/// exact `NvJniFrame` `(header, slabs)` order using `nativeview-codec::ByteWriter`.
-fn pack_case_jni_frames(width: f32, height: f32, frames: &[Vec<u8>]) -> Vec<Vec<u8>> {
-    let mut rt = SurfaceRuntime::new(SurfaceId::ROOT, Viewport { width, height, scale_factor: 1.0 });
-    frames
-        .iter()
-        .map(|frame| {
-            rt.submit_nv02(frame).expect("conformance NV02 frame submits cleanly to SurfaceRuntime");
-            let guard = rt.acquire_scene().expect("conformance SurfaceRuntime scene acquires cleanly");
-            encode_jni_scene_view(guard.view())
-        })
-        .collect()
+struct WireReplayApp {
+    pending: Rc<RefCell<Option<Vec<u8>>>>,
+    current: Vec<u8>,
+}
+
+impl RuntimeApp for WireReplayApp {
+    fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+        let Some(bytes) = self.pending.borrow_mut().take() else {
+            return AppFrame::Clean;
+        };
+        self.current = bytes;
+        AppFrame::Wire(&self.current)
+    }
+
+    fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+        self.pending.borrow().is_some()
+    }
+}
+
+/// Runs `frames` and `Check::Focus` transitions through a real `SurfaceRuntime` and packs each
+/// published `NvSceneView` into the exact `NvJniFrame` `(header, slabs)` order.
+///
+/// Indices `0..frames.len()` hold each `Check::Frame(i)` snapshot; any `Check::Focus` that
+/// dirties the published scene (e.g. `:focus` `StateRules` visual overrides) appends its
+/// post-focus snapshot at `frames.len()..` and stores `packed_index + 1` in `check.value`.
+fn pack_case_jni_frames(
+    width: f32,
+    height: f32,
+    frames: &[Vec<u8>],
+    checks: &[Check],
+) -> (Vec<Vec<u8>>, Vec<ConformanceCheck>) {
+    let pending = Rc::new(RefCell::new(None));
+    let app = WireReplayApp { pending: Rc::clone(&pending), current: Vec::new() };
+    let mut rt = RuntimeBuilder::new()
+        .surface_id(SurfaceId::ROOT)
+        .viewport(Viewport { width, height, scale_factor: 1.0 })
+        .app(Box::new(app))
+        .build();
+    let mut packed: Vec<Vec<u8>> = vec![Vec::new(); frames.len()];
+    let mut out_checks = Vec::with_capacity(checks.len());
+    let mut ts_us = 1u64;
+    let mut evs = EventBatchBuf::new();
+
+    for check in checks {
+        let mut flat = flatten(check);
+        match *check {
+            Check::Frame(i) => {
+                *pending.borrow_mut() = Some(frames[i as usize].clone());
+                if i > 0 {
+                    evs.clear();
+                    evs.push_custom(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(ts_us), "flush", &[]);
+                    ts_us += 1;
+                    let _ = rt.dispatch_events(evs.as_validated()).expect("flush dispatch");
+                }
+                let _ = rt.tick(0.0).expect("conformance frame ticks cleanly");
+                let guard = rt.acquire_scene().expect("conformance SurfaceRuntime scene acquires cleanly");
+                packed[i as usize] = encode_jni_scene_view(guard.view());
+            }
+            Check::Focus { node } => {
+                let target = NodeId::from_raw_or_null(node);
+                if !target.is_null() {
+                    evs.clear();
+                    evs.push_focus(SurfaceId::ROOT, target, TimestampUs(ts_us));
+                    ts_us += 1;
+                    let _ = rt.dispatch_events(evs.as_validated()).expect("focus dispatch");
+                    if rt.tick(0.0).expect("post-focus tick") {
+                        let guard = rt.acquire_scene().expect("post-focus acquire");
+                        if guard.view().dirty_count > 0 {
+                            let idx = packed.len();
+                            packed.push(encode_jni_scene_view(guard.view()));
+                            flat.value = u32::try_from(idx + 1).expect("packed frame idx fits u32");
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        out_checks.push(flat);
+    }
+
+    (packed, out_checks)
 }
 
 /// # Safety
