@@ -354,6 +354,19 @@ impl TextMeasurer for CosmicTextEngine {
     ) -> Option<nativeview_abi::NodeId> {
         self.hit_test_paragraph_view(view, box_width, local_x, local_y)
     }
+
+    fn paragraph_run_bounds(
+        &self,
+        view: &nativeview_abi::NvTextParagraphView,
+        box_width: f32,
+        target: nativeview_abi::NodeId,
+        store: &nativeview_store::NodeStore,
+    ) -> Option<(f32, f32, f32, f32)> {
+        if let Some(r) = self.inline_node_bounds(view, box_width, target, store) {
+            return Some((r.x, r.y, r.width, r.height));
+        }
+        nativeview_layout::heuristic_paragraph_run_bounds(view, box_width, target, store)
+    }
 }
 
 use cosmic_text::{Buffer, Metrics, Shaping, Wrap};

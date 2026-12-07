@@ -263,3 +263,44 @@ fn outline_state_rules_cascade_with_positive_and_negative_offsets() {
     assert_eq!(fv_snap.outline_color, ColorRgba::rgb(37, 99, 235));
     assert_eq!(fv_snap.outline_offset, 2.0);
 }
+
+#[test]
+fn typography_text_decoration_and_font_style_cascade_in_state_rules() {
+    use nativeview_tables::tables::{FontStyle, TextDecoration, Typography};
+
+    let rules = [
+        StateStyleRule::new(
+            InteractionState::HOVER,
+            RowPatch::new()
+                .text_decoration(TextDecoration::UNDERLINE)
+                .font_style(FontStyle::Italic),
+        ),
+        StateStyleRule::new(
+            InteractionState::ACTIVE,
+            RowPatch::new().text_decoration(TextDecoration::EMPTY),
+        ),
+    ];
+    let rules_words = flat(&rules);
+    let rv = view(&rules_words);
+
+    let hover_patch = cascaded(rv, InteractionState::HOVER);
+    assert_eq!(
+        hover_patch.get_prop(Typography::TEXT_DECORATION),
+        Some(TextDecoration::UNDERLINE)
+    );
+    assert_eq!(
+        hover_patch.get_prop(Typography::FONT_STYLE),
+        Some(FontStyle::Italic)
+    );
+
+    // Active overrides hover's underline with explicit EMPTY (text-decoration-line: none).
+    let active_patch = cascaded(rv, InteractionState::HOVER | InteractionState::ACTIVE);
+    assert_eq!(
+        active_patch.get_prop(Typography::TEXT_DECORATION),
+        Some(TextDecoration::EMPTY)
+    );
+    assert_eq!(
+        active_patch.get_prop(Typography::FONT_STYLE),
+        Some(FontStyle::Italic)
+    );
+}

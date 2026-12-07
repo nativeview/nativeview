@@ -180,11 +180,7 @@ pub(super) fn write_visual_and_typography_css(
             }
         }
         if t.is_font_style_explicit() {
-            out.push_str(match t.font_style() {
-                FontStyle::Normal => "font-style:normal;",
-                FontStyle::Italic => "font-style:italic;",
-                FontStyle::Oblique => "font-style:oblique;",
-            });
+            write_font_style_css(t.font_style(), out);
         }
         if t.is_text_align_explicit() {
             match t.text_align() {
@@ -197,27 +193,7 @@ pub(super) fn write_visual_and_typography_css(
             }
         }
         if t.is_text_decoration_explicit() {
-            let deco = t.text_decoration();
-            if deco.is_empty() {
-                out.push_str("text-decoration-line:none;");
-            } else {
-                out.push_str("text-decoration-line:");
-                let mut first = true;
-                for (flag, kw) in [
-                    (TextDecoration::UNDERLINE, "underline"),
-                    (TextDecoration::OVERLINE, "overline"),
-                    (TextDecoration::LINE_THROUGH, "line-through"),
-                ] {
-                    if deco.contains(flag) {
-                        if !first {
-                            out.push(' ');
-                        }
-                        out.push_str(kw);
-                        first = false;
-                    }
-                }
-                out.push(';');
-            }
+            write_text_decoration_css(t.text_decoration(), out);
         }
         // `Typography::max_lines` is `Option<NonZeroU16>`, guaranteeing `>= 1` by type.
         if t.is_max_lines_explicit()
@@ -239,6 +215,42 @@ pub(super) fn write_visual_and_typography_css(
     }
 
     let _ = TextContent::KEY;
+}
+
+/// Emits CSS `font-style` declaration for `style`.
+#[inline]
+pub fn write_font_style_css(style: FontStyle, out: &mut String) {
+    out.push_str(match style {
+        FontStyle::Normal => "font-style:normal;",
+        FontStyle::Italic => "font-style:italic;",
+        FontStyle::Oblique => "font-style:oblique;",
+    });
+}
+
+/// Emits CSS `text-decoration-line` declaration for `deco` (`none` when empty so `:hover` /
+/// responsive patches can clear a base underline or strikethrough).
+#[inline]
+pub fn write_text_decoration_css(deco: TextDecoration, out: &mut String) {
+    if deco.is_empty() {
+        out.push_str("text-decoration-line:none;");
+        return;
+    }
+    out.push_str("text-decoration-line:");
+    let mut first = true;
+    for (flag, kw) in [
+        (TextDecoration::UNDERLINE, "underline"),
+        (TextDecoration::OVERLINE, "overline"),
+        (TextDecoration::LINE_THROUGH, "line-through"),
+    ] {
+        if deco.contains(flag) {
+            if !first {
+                out.push(' ');
+            }
+            out.push_str(kw);
+            first = false;
+        }
+    }
+    out.push(';');
 }
 
 #[inline]

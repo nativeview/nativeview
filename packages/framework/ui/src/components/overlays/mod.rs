@@ -138,7 +138,10 @@ pub(crate) fn apply_anchored_viewport_bounds(
 }
 
 /// Accessible anchored popover (`aria-expanded`, `aria-controls`, `Escape` dismiss) with
-/// optional collision-flipping positioning via [`compute_overlay_position`].
+/// automatic runtime anchor resolution via `Overlay::anchor_id` (CSS Anchor Positioning / JS
+/// fallback on Web; `LaidOutScene::compute_resolved_overlay` across Skia and all native hosts,
+/// including inline [`crate::TextSpan`] anchors). Pass `anchor_id` to anchor to an external node
+/// instead of the built-in trigger; `anchor_rect` and `viewport` are optional overrides.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Popover(
@@ -147,6 +150,8 @@ pub fn Popover(
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = false)] keep_mounted: bool,
+    #[prop(default)] anchor_id: OptTextProp,
+    #[prop(default)] placement: OptProp<Placement>,
     #[prop(default)] anchor_rect: OptProp<Rect>,
     #[prop(default)] overlay_size: OptProp<Size>,
     #[prop(default)] viewport: OptProp<Viewport>,
@@ -158,6 +163,8 @@ pub fn Popover(
 ) -> impl View {
     let open_copy = open.into_copy();
     let close_esc_copy = close_on_escape.into_copy();
+    let anchor_id_copy = anchor_id.into_copy();
+    let placement_copy = placement.into_copy();
     let anchor_rect = anchor_rect.into_copy();
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
@@ -192,7 +199,12 @@ pub fn Popover(
 
             let compute_pos = move || {
                 let theme = use_theme();
-                let opts = position_options.get().unwrap_or_default();
+                let opts = position_options.get().unwrap_or_else(|| {
+                    placement_copy
+                        .get()
+                        .map(PositionOptions::new)
+                        .unwrap_or_default()
+                });
                 let est_scale = theme.text_scale.clamp(1.0, 2.5);
                 let computed = resolve_anchored_position(
                     anchor_rect.get(),
@@ -208,11 +220,16 @@ pub fn Popover(
                 let is_open = open_copy.get();
                 let (opts, computed) = compute_pos();
                 let data = anchored_position_data(opts.placement, computed);
+                let effective_anchor = anchor_id_copy
+                    .get()
+                    .filter(|s| !s.is_empty())
+                    .map(Cow::into_owned)
+                    .unwrap_or_else(|| tid_inner.clone());
                 (
                     is_open,
                     OverlaySpec::anchored(
                         OverlayLayer::Popover,
-                        tid_inner.clone(),
+                        effective_anchor,
                         is_open,
                         opts,
                     )

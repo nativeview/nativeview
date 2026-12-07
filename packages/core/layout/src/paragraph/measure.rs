@@ -5,7 +5,7 @@ use nativeview_abi::{
     NodeId, NvTextParagraphView, NvTextRun, TextRunFlags, NV_LINE_HEIGHT_AUTO,
     NV_LINE_HEIGHT_PERCENT,
 };
-use nativeview_store::{Length, Rgba};
+use nativeview_store::{Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
     FontStyle, OverflowWrap, TextAlign, TextDecoration, VerticalAlign, WhiteSpace, WordBreak,
 };
@@ -418,4 +418,136 @@ pub fn heuristic_hit_test_paragraph(
         }
     }
     None
+}
+
+#[inline]
+fn is_same_or_inline_descendant(store: &NodeStore, run_node: NodeId, target: NodeId) -> bool {
+    let mut cur = run_node;
+    for _ in 0..crate::MAX_TREE_DEPTH {
+        if cur == target {
+            return true;
+        }
+        let Some(p) = store.parent(cur) else {
+            return false;
+        };
+        if p == cur || !store.is_inline(cur) {
+            return false;
+        }
+        cur = p;
+    }
+    false
+}
+
+/// Deterministic heuristic content-box local union bounding rectangle `(x, y, width, height)` of
+/// all visible runs belonging to inline `target` (or its inline descendants) inside `view`.
+pub fn heuristic_paragraph_run_bounds(
+    view: &NvTextParagraphView,
+    box_width: f32,
+    target: NodeId,
+    store: &NodeStore,
+) -> Option<(f32, f32, f32, f32)> {
+    if !box_width.is_finite() || target.is_null() {
+        return None;
+    }
+    let text = paragraph_text_str(view);
+    let runs = paragraph_runs(view);
+    if text.is_empty() || runs.is_empty() {
+        return None;
+    }
+
+    let para_wraps = paragraph_wraps(view.white_space);
+    let wrap_mw = if para_wraps && box_width > 0.0 {
+        Some((box_width, (box_width * 1e-5).max(1e-5)))
+    } else {
+        None
+    };
+    let align = TextAlign::from_word(u32::from(view.text_align));
+    let max_lines = view.max_lines;
+    let align_offset = |line_w: f32| -> f32 {
+        if box_width <= 0.0 || line_w >= box_width {
+            return 0.0;
+        }
+        match align {
+            TextAlign::Center => (box_width - line_w) * 0.5,
+            TextAlign::Right | TextAlign::End => box_width - line_w,
+            TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0.0,
+        }
+    };
+
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut found = false;
+
+    let mut line_match_x0 = f32::INFINITY;
+    let mut line_match_x1 = f32::NEG_INFINITY;
+    let mut cur_x = 0.0f32;
+    let mut cur_h = 0.0f32;
+    let mut cur_y = 0.0f32;
+    let mut lines_done = 0u32;
+
+    let mut commit_line = |line_w: f32, y_top: f32, line_h: f32, lx0: &mut f32, lx1: &mut f32| {
+        if *lx0 <= *lx1 {
+            let ox = align_offset(line_w);
+            min_x = min_x.min(ox + *lx0);
+            max_x = max_x.max(ox + *lx1);
+            min_y = min_y.min(y_top);
+            max_y = max_y.max(y_top + line_h);
+            found = true;
+            *lx0 = f32::INFINITY;
+            *lx1 = f32::NEG_INFINITY;
+        }
+    };
+
+    for run in runs {
+        let (char_w, lh) = run_metrics(run);
+        let run_hidden = run.run_flags.contains(TextRunFlags::HIDDEN);
+        let run_wraps = para_wraps && !run.run_flags.contains(TextRunFlags::NOWRAP);
+        let matches = !run_hidden && is_same_or_inline_descendant(store, run.node_id, target);
+        let slice = run_text_slice(text, run);
+        for ch in slice.chars() {
+            if ch == '\n' {
+                let line_h = cur_h.max(lh);
+                if max_lines == 0 || lines_done < max_lines {
+                    commit_line(cur_x, cur_y, line_h, &mut line_match_x0, &mut line_match_x1);
+                    cur_y += line_h;
+                    lines_done += 1;
+                }
+                cur_x = 0.0;
+                cur_h = 0.0;
+                continue;
+            }
+            if run_wraps
+                && let Some((mw, eps)) = wrap_mw
+                && cur_x > 0.0
+                && cur_x + char_w > mw + eps
+            {
+                let line_h = cur_h.max(lh);
+                if max_lines == 0 || lines_done < max_lines {
+                    commit_line(cur_x, cur_y, line_h, &mut line_match_x0, &mut line_match_x1);
+                    cur_y += line_h;
+                    lines_done += 1;
+                }
+                cur_x = 0.0;
+                cur_h = 0.0;
+            }
+            if char_w > 0.0 {
+                if matches {
+                    line_match_x0 = line_match_x0.min(cur_x);
+                    line_match_x1 = line_match_x1.max(cur_x + char_w);
+                }
+                cur_x += char_w;
+            }
+            cur_h = cur_h.max(lh);
+        }
+    }
+
+    if max_lines == 0 || lines_done < max_lines {
+        let fallback_h = runs.first().map_or(0.0, |r| run_metrics(r).1);
+        let line_h = if cur_h > 0.0 { cur_h } else { fallback_h };
+        commit_line(cur_x, cur_y, line_h, &mut line_match_x0, &mut line_match_x1);
+    }
+
+    found.then_some((min_x, min_y, (max_x - min_x).max(0.0), (max_y - min_y).max(0.0)))
 }

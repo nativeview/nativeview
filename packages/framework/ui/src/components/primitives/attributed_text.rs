@@ -72,7 +72,7 @@ pub enum SpanIndicator {
     /// attached, and no extra decoration on static spans.
     #[default]
     Auto,
-    /// Subtle tinted highlight background + hover emphasis.
+    /// Subtle tinted highlight background + `:hover` underline and background emphasis.
     Subtle,
     /// Persistent underline + accent link color + hover background tint.
     Underline,
@@ -152,6 +152,7 @@ pub fn TextSpan(
     #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
     #[prop(optional, strip_option, into)] on_hover: Option<Callback<bool>>,
     #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] anchor_id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
@@ -170,6 +171,7 @@ pub fn TextSpan(
     let is_interactive = is_pressable || on_hover.is_some();
 
     let mut view = Text(text)
+        .debug_id(anchor_id)
         .test_id(test_id)
         .with(with)
         .aria(
@@ -238,9 +240,18 @@ pub fn TextSpan(
             if is_interactive {
                 let hover = hover_bg(&theme, base_bg);
                 let active = active_bg(&theme, base_bg);
+                let hover_dec = (effective_indicator != SpanIndicator::None)
+                    .then(|| dec.union(TextDecoration::UNDERLINE));
                 sb = sb
                     .cursor(CursorKind::Pointer)
-                    .on_hover_with(|p| p.bg(hover))
+                    .on_hover_with(|p| {
+                        let p = p.bg(hover);
+                        if let Some(hd) = hover_dec {
+                            p.text_decoration(hd)
+                        } else {
+                            p
+                        }
+                    })
                     .on_active_with(|p| p.bg(active));
             }
 
@@ -289,6 +300,7 @@ pub fn DiffSpan(
     #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
     #[prop(optional, strip_option, into)] on_hover: Option<Callback<bool>>,
     #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] anchor_id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
@@ -309,6 +321,7 @@ pub fn DiffSpan(
     });
 
     let mut view = Text(text)
+        .debug_id(anchor_id)
         .test_id(test_id)
         .with(data_mod)
         .with(with)
@@ -324,15 +337,18 @@ pub fn DiffSpan(
         .style(move || {
             let theme = use_theme();
             let mut sb = TypedStyle::new();
-            let base_bg = match kind.get() {
-                DiffSpanKind::Unchanged => ColorRgba::TRANSPARENT,
+            let (base_bg, base_dec) = match kind.get() {
+                DiffSpanKind::Unchanged => (ColorRgba::TRANSPARENT, TextDecoration::EMPTY),
                 DiffSpanKind::Inserted => {
                     let bg = theme.status.success.subtle;
                     sb = sb.bg(bg).color(theme.status.success.text);
-                    if underline_inserted.get() {
+                    let d = if underline_inserted.get() {
                         sb = sb.text_decoration(TextDecoration::UNDERLINE);
-                    }
-                    bg
+                        TextDecoration::UNDERLINE
+                    } else {
+                        TextDecoration::EMPTY
+                    };
+                    (bg, d)
                 }
                 DiffSpanKind::Deleted => {
                     let bg = theme.status.danger.subtle;
@@ -340,16 +356,17 @@ pub fn DiffSpan(
                         .bg(bg)
                         .color(theme.status.danger.text)
                         .text_decoration(TextDecoration::LINE_THROUGH);
-                    bg
+                    (bg, TextDecoration::LINE_THROUGH)
                 }
             };
 
             if is_interactive {
                 let hover = hover_bg(&theme, base_bg);
                 let active = active_bg(&theme, base_bg);
+                let hover_dec = base_dec.union(TextDecoration::UNDERLINE);
                 sb = sb
                     .cursor(CursorKind::Pointer)
-                    .on_hover_with(|p| p.bg(hover))
+                    .on_hover_with(|p| p.bg(hover).text_decoration(hover_dec))
                     .on_active_with(|p| p.bg(active));
             }
 

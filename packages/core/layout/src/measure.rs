@@ -13,6 +13,7 @@ use nativeview_tables::tables::{
 
 use crate::paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
+    heuristic_paragraph_run_bounds,
 };
 
 /// Fully resolved, inherited typography of one node: everything a host needs to measure text
@@ -274,6 +275,18 @@ pub trait TextMeasurer: Send + Sync {
     ) -> Option<NodeId> {
         heuristic_hit_test_paragraph(paragraph, box_width, local_x, local_y)
     }
+
+    /// Computes the content-box local union bounding rectangle `(x, y, width, height)` of all
+    /// visible runs belonging to inline `target` (or its inline descendants) inside `paragraph`.
+    fn paragraph_run_bounds(
+        &self,
+        paragraph: &NvTextParagraphView,
+        box_width: f32,
+        target: NodeId,
+        store: &NodeStore,
+    ) -> Option<(f32, f32, f32, f32)> {
+        heuristic_paragraph_run_bounds(paragraph, box_width, target, store)
+    }
 }
 
 /// Default deterministic text measurer matching NV's cross-platform heuristic
@@ -356,6 +369,18 @@ impl TextMeasurer for HeuristicTextMeasurer {
     ) -> Option<NodeId> {
         heuristic_hit_test_paragraph(paragraph, box_width, local_x, local_y)
     }
+
+    /// Computes the content-box local union bounding rectangle `(x, y, width, height)` of all
+    /// visible runs belonging to inline `target` (or its inline descendants) inside `paragraph`.
+    fn paragraph_run_bounds(
+        &self,
+        paragraph: &NvTextParagraphView,
+        box_width: f32,
+        target: NodeId,
+        store: &NodeStore,
+    ) -> Option<(f32, f32, f32, f32)> {
+        heuristic_paragraph_run_bounds(paragraph, box_width, target, store)
+    }
 }
 
 impl<F> TextMeasurer for F
@@ -388,6 +413,16 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
         local_y: f32,
     ) -> Option<NodeId> {
         (**self).hit_test_paragraph(paragraph, box_width, local_x, local_y)
+    }
+
+    fn paragraph_run_bounds(
+        &self,
+        paragraph: &NvTextParagraphView,
+        box_width: f32,
+        target: NodeId,
+        store: &NodeStore,
+    ) -> Option<(f32, f32, f32, f32)> {
+        (**self).paragraph_run_bounds(paragraph, box_width, target, store)
     }
 }
 

@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `StylePatchExt` `:hover` `text_decoration` Parity & Live Inline-Span Overlay Anchoring
+
+- **`StylePatchExt` & Web CSS patch parity (`tables/src/style/ext.rs`, `backends/web/src/css/`)**: added `.text_decoration(TextDecoration)` and `.font_style(FontStyle)` to `StylePatchExt` (targeting core `Typography` word columns with zero ABI changes); extracted shared `write_text_decoration_css` and `write_font_style_css` in `backends/web/src/css/paint.rs` and wired them into `css/patch.rs` so `:hover` / `:active` / `:focus-visible` / `@media` / `@container` and SSR rules emit `text-decoration-line` (including `none` overrides) and `font-style` in parity with `ParagraphStore` (`packages/core/layout/src/paragraph/compile.rs`) across Skia and all native hosts.
+- **Zero-jitter `:hover` underline on `TextSpan` & `DiffSpan` (`ui/src/components/primitives/attributed_text.rs`)**: wired interactive `TextSpan` (`SpanIndicator::{Auto, Subtle, Underline}`) and `DiffSpan` `:hover` underline via `StylePatchExt::text_decoration`, preserving existing `LINE_THROUGH` flags, updating only `NvTextRun::text_decoration` / `paint_hash` with identical `layout_hash`, and exposing `anchor_id` (`DebugId::id`) on `TextSpan` / `DiffSpan`.
+- **Live inline-span anchor resolution & `HoverCard` / `Popover` ergonomics (`layout`, `backend-skia`, `ui/src/components/overlays/`)**: added `TextMeasurer::paragraph_run_bounds` (with `heuristic_paragraph_run_bounds` fallback and `CosmicTextEngine::inline_node_bounds` Skia implementation), wired inline node lookup into `LaidOutScene::visual_rect_of_with_transform` so `Overlay::anchor_id` resolves exact inline `TextSpan` bounding rects (including scroll, sticky, and parent transform origin) alongside block anchors, and added `anchor_id` + `placement` props to `HoverCard` and `Popover` so runtime anchoring works cleanly without manual `anchor_rect` / `viewport` boilerplate.
+
+---
+
 ## Instanced SDF/Bitmap Glyph Label Pass (`packages/modules/gpu-canvas`)
 
 - **On-demand R8/SDF glyph atlas & pluggable rasterizer (`font.rs`, `atlas.rs`)**: added `GlyphRasterizer` trait, zero-dependency `BuiltinSdfFont` (2× exact SDF covering printable ASCII plus Latin-1/German/typographic characters `äöüßÄÖÜ§°€–—•…`), and lazy shelf-packing `GlyphAtlas` (auto-growing up to 2048×2048 with dirty `generation()` tracking so GPU texture uploads happen only when new glyphs pack).

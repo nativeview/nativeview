@@ -37,6 +37,12 @@ pub const HOVER_CARD_CLOSE_DELAY_MS: u32 = 160;
 /// Unlike [`crate::Tooltip`] (plain text only, `role="tooltip"`), `HoverCard` hosts arbitrary
 /// interactive `children` (links, actions, metadata previews) with hover-grace bridging and optional
 /// click toggle (`open_on_click`).
+///
+/// Positioning is resolved automatically at runtime via `Overlay::anchor_id` (CSS Anchor
+/// Positioning / JS fallback on Web; `LaidOutScene::compute_resolved_overlay` across Skia and all
+/// native hosts, including inline [`crate::TextSpan`] anchors). Pass `anchor_id` to anchor to an
+/// external node instead of the wrapped trigger; `anchor_rect` and `viewport` are purely optional
+/// overrides for deterministic SSR/headless clamping.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn HoverCard(
@@ -48,6 +54,8 @@ pub fn HoverCard(
     #[prop(default = false)] open_on_click: Prop<bool>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = false)] keep_mounted: bool,
+    #[prop(default)] anchor_id: OptTextProp,
+    #[prop(default)] placement: OptProp<Placement>,
     #[prop(default)] anchor_rect: OptProp<Rect>,
     #[prop(default)] overlay_size: OptProp<Size>,
     #[prop(default)] viewport: OptProp<Viewport>,
@@ -67,6 +75,8 @@ pub fn HoverCard(
     let close_delay_copy = close_delay_ms.into_copy();
     let open_on_click_copy = open_on_click.into_copy();
     let close_esc_copy = close_on_escape.into_copy();
+    let anchor_id_copy = anchor_id.into_copy();
+    let placement_copy = placement.into_copy();
     let anchor_rect = anchor_rect.into_copy();
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
@@ -168,9 +178,10 @@ pub fn HoverCard(
 
             let compute_pos = move || {
                 let theme = use_theme();
-                let opts = position_options
-                    .get()
-                    .unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(8.0));
+                let opts = position_options.get().unwrap_or_else(|| {
+                    PositionOptions::new(placement_copy.get().unwrap_or(Placement::BottomStart))
+                        .with_offset(8.0)
+                });
                 let est_scale = theme.text_scale.clamp(1.0, 2.5);
                 let computed = resolve_anchored_position(
                     anchor_rect.get(),
@@ -186,11 +197,16 @@ pub fn HoverCard(
                 let open_now = is_open();
                 let (opts, computed) = compute_pos();
                 let data = anchored_position_data(opts.placement, computed);
+                let effective_anchor = anchor_id_copy
+                    .get()
+                    .filter(|s| !s.is_empty())
+                    .map(std::borrow::Cow::into_owned)
+                    .unwrap_or_else(|| tid_inner.clone());
                 (
                     open_now,
                     OverlaySpec::anchored(
                         OverlayLayer::Popover,
-                        tid_inner.clone(),
+                        effective_anchor,
                         open_now,
                         opts,
                     )

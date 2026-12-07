@@ -16,9 +16,9 @@ use crate::snapshots::{
     VisualSnapshot,
 };
 use crate::tables::{
-    AlignItems, ContainerType, Direction, Display, FlexWrap, GridItem, GridLayout, Interaction,
-    Isolation, JustifyContent, Layout, Overflow, TextAlign, Transform, Typography, UserSelect,
-    Visual,
+    AlignItems, ContainerType, Direction, Display, FlexWrap, FontStyle, GridItem, GridLayout,
+    Interaction, Isolation, JustifyContent, Layout, Overflow, TextAlign, TextDecoration,
+    Transform, Typography, UserSelect, Visual,
 };
 use crate::transform::Transform2D;
 
@@ -291,6 +291,16 @@ pub trait StylePatchExt: Sized {
     #[inline]
     fn font_weight(mut self, weight: u16) -> Self {
         self.row_patch_mut().set(Typography::FONT_WEIGHT, weight.clamp(1, 1000));
+        self
+    }
+    #[inline]
+    fn font_style(mut self, style: FontStyle) -> Self {
+        self.row_patch_mut().set(Typography::FONT_STYLE, style);
+        self
+    }
+    #[inline]
+    fn text_decoration(mut self, decoration: TextDecoration) -> Self {
+        self.row_patch_mut().set(Typography::TEXT_DECORATION, decoration);
         self
     }
     #[inline]

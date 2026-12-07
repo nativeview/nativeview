@@ -1430,3 +1430,59 @@ fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
         "explicit tab_index(-1) must be preserved: {prog_tag}"
     );
 }
+
+#[test]
+fn state_rules_emit_hover_text_decoration_and_font_style_css() {
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{FontStyle, Interaction, StateRules, TextContent, TextDecoration};
+    use nativeview_tables::{RowPatch, StylePatchExt};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let _span = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<TextContent>(n).text("Link");
+        tx.edit::<Interaction>(n).state_rules(Some(&StateRules::new(vec![
+            StateStyleRule::new(
+                InteractionState::HOVER,
+                RowPatch::new()
+                    .text_decoration(TextDecoration::UNDERLINE)
+                    .font_style(FontStyle::Italic),
+            ),
+            StateStyleRule::new(
+                InteractionState::ACTIVE,
+                RowPatch::new().text_decoration(TextDecoration::EMPTY),
+            ),
+            StateStyleRule::new(
+                InteractionState::FOCUS_VISIBLE,
+                RowPatch::new()
+                    .text_decoration(TextDecoration::UNDERLINE.union(TextDecoration::LINE_THROUGH)),
+            ),
+        ])));
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).unwrap();
+    let _html = web.render_html(&store);
+    let (css, _) = web.stylesheet().serialize_css();
+    assert!(
+        css.contains(":hover") && css.contains("text-decoration-line:underline;"),
+        "Web CSS must emit hover text-decoration-line:underline: {css}"
+    );
+    assert!(
+        css.contains("font-style:italic;"),
+        "Web CSS must emit hover font-style:italic: {css}"
+    );
+    assert!(
+        css.contains(":active") && css.contains("text-decoration-line:none;"),
+        "Web CSS must emit active text-decoration-line:none: {css}"
+    );
+    assert!(
+        css.contains(":focus-visible") && css.contains("text-decoration-line:underline line-through;"),
+        "Web CSS must emit combined text-decoration flags: {css}"
+    );
+}
