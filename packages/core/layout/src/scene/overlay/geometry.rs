@@ -58,6 +58,37 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.visual_rect_of_with_transform(store, node_id, |_, base| base)
     }
 
+    /// Resolves `(box_node, target_rect, transform_origin_rect)` for either a box node or an
+    /// inline descendant inside a paragraph (0 heap allocations).
+    pub(crate) fn resolve_box_and_target_rect(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+    ) -> Option<(NodeId, LayoutRect, LayoutRect)> {
+        if let Some(rect) = self.layout.layout_of(node_id) {
+            return Some((node_id, rect, rect));
+        }
+        if !store.is_inline(node_id) {
+            return None;
+        }
+        let paras = self.paragraphs()?;
+        let pid = paras.owner_paragraph(node_id)?;
+        let p_rect = self.layout.layout_of(pid)?;
+        let para = paras.paragraph_view(store, pid)?;
+        let (cl, ct, cr, _) = self.paragraph_content_insets(store, pid, p_rect.width);
+        let cw = (p_rect.width - cl - cr).max(0.0);
+        let (rx, ry, rw, rh) =
+            self.text_measurer()
+                .paragraph_run_bounds(&para, cw, node_id, store)?;
+        let inline_rect = LayoutRect {
+            x: p_rect.x + cl + rx,
+            y: p_rect.y + ct + ry,
+            width: rw,
+            height: rh,
+        };
+        Some((pid, inline_rect, p_rect))
+    }
+
     /// Like [`Self::visual_rect_of`], allowing backends with live animated transforms (such as
     /// `SkiaBackend`'s `MotionDriver`) to supply the effective [`Transform2D`] per node.
     pub fn visual_rect_of_with_transform(
@@ -82,30 +113,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 height: (y1 - y0).max(0.0),
             });
         }
-        let (box_node, base_rect, tf_origin_rect) =
-            if let Some(rect) = self.layout.layout_of(node_id) {
-                (node_id, rect, rect)
-            } else if store.is_inline(node_id) {
-                let paras = self.paragraphs()?;
-                let pid = paras.owner_paragraph(node_id)?;
-                let p_rect = self.layout.layout_of(pid)?;
-                let para = paras.paragraph_view(store, pid)?;
-                let (cl, ct, cr, _) =
-                    self.paragraph_content_insets(store, pid, p_rect.width);
-                let cw = (p_rect.width - cl - cr).max(0.0);
-                let (rx, ry, rw, rh) =
-                    self.text_measurer()
-                        .paragraph_run_bounds(&para, cw, node_id, store)?;
-                let inline_rect = LayoutRect {
-                    x: p_rect.x + cl + rx,
-                    y: p_rect.y + ct + ry,
-                    width: rw,
-                    height: rh,
-                };
-                (pid, inline_rect, p_rect)
-            } else {
-                return None;
-            };
+        let (box_node, base_rect, tf_origin_rect) = self.resolve_box_and_target_rect(store, node_id)?;
         let (own_sx, own_sy) = self.compute_sticky_delta(store, box_node);
         let mut x0 = base_rect.x + own_sx;
         let mut y0 = base_rect.y + own_sy;

@@ -75,7 +75,11 @@ final class NvViewStyle {
         final boolean paintView = view instanceof NvAndroidPaintView;
         final boolean boxView = view instanceof NvBoxViews.BoxFrameLayout;
         if (row < 0) {
-            if (boxView) ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f, 0f);
+            if (boxView) {
+                final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view;
+                bf.setClipOverflow(false, 0f, 0f);
+                bf.setPointerEventsNone(SceneSemantics.pointerEventsNone(s, t, index));
+            }
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
             clearBoxOutline(view, st);
             if (view.getAlpha() != 1f) view.setAlpha(1f);
@@ -138,7 +142,9 @@ final class NvViewStyle {
         applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, radius, density);
         if (boxView) {
             final float clipBorderPx = stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f;
-            ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(clipsOverflow, radiusPx, clipBorderPx);
+            final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view;
+            bf.setClipOverflow(clipsOverflow, radiusPx, clipBorderPx);
+            bf.setPointerEventsNone(SceneSemantics.pointerEventsNone(s, t, index));
         }
         final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
         if (view.getAlpha() != alpha) view.setAlpha(alpha);

@@ -528,9 +528,9 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   return (outcome & kSwallow) != 0u ? YES : NO;
 }
 
-/// Tab / Shift-Tab while a modal is open: queries the runtime's unified `focus_traverse` policy
-/// and focuses the mapped native `NSView` (falling back to AppKit key-view order only for native
-/// subviews without a scene focusable); never escapes beneath the modal.
+/// Tab / Shift-Tab traversal: queries the runtime's unified `focus_traverse` policy (including
+/// `SCROLL_INTO_VIEW` so clipped scroll children are reachable and scrolled into view), wrapping
+/// and trapping when a modal is open and yielding cleanly at boundaries outside modals.
 - (BOOL)_trapTabForEvent:(NSEvent *)event {
   constexpr unsigned short kTabKeyCode = 48u;  // kVK_Tab
   constexpr NSEventModifierFlags kDisallowedModifiers =
@@ -538,17 +538,22 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   NSView *root = [_adapter nvHostRootView];
   NvAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
   if (event.keyCode != kTabKeyCode || (event.modifierFlags & kDisallowedModifiers) != 0u ||
-      overlay == nil || event.window != root.window ||
-      [_reconciler topLayer].topmost_modal() == 0u) {
+      root == nil || event.window != root.window) {
+    return NO;
+  }
+  const bool hasModal = [_reconciler topLayer].topmost_modal() != 0u;
+  NSView *start = [self _focusedView];
+  if (!hasModal && start != nil && ![start isDescendantOf:root] &&
+      (overlay == nil || ![start isDescendantOf:overlay])) {
     return NO;
   }
   const bool back = (event.modifierFlags & NSEventModifierFlagShift) != 0u;
-  NSView *start = [self _focusedView];
   uint32_t targetId = 0u;
   uint32_t outFlags = 0u;
   const uint8_t dir = back ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT;
-  if (_session.focus_traverse([self _focusedNodeId], dir, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
-                              &targetId, &outFlags) == NV_RUNTIME_OK) {
+  const uint32_t travFlags =
+      NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW | (hasModal ? 0u : NV_FOCUS_TRAVERSE_NO_WRAP);
+  if (_session.focus_traverse([self _focusedNodeId], dir, travFlags, &targetId, &outFlags) == NV_RUNTIME_OK) {
     if ((outFlags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) {
       [self renderFrame];
     }
@@ -559,6 +564,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
       }
     }
   }
+  if (!hasModal || overlay == nil) return NO;
   NSView *first = nil, *last = nil, *before = nil, *after = nil;
   bool seen = false;
   NSArray<NSView *> *layers = overlay.subviews;

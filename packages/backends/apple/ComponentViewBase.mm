@@ -58,7 +58,10 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 
 - (NSView *)hitTest:(NSPoint)point {
   NSView *superview = self.superview;
-  if (self.hidden || superview == nil) return nil;
+  if (self.hidden || superview == nil || self.alphaValue < 0.01 ||
+      (self.layer != nil && self.layer.opacity < 0.01f)) {
+    return nil;
+  }
   const BOOL inside = NSPointInRect(point, self.frame);  // both in the superview's coordinates
   if (!inside && nv::apple::clips_overflow(self)) return nil;
   const NSPoint local = [self convertPoint:point fromView:superview];

@@ -329,11 +329,13 @@ uint32_t NvQtWidget::Impl::focused_node() const noexcept {
 }
 
 bool NvQtWidget::Impl::trap_tab(bool next) {
-  if (tree_.top_layer().topmost_modal() == 0u) return false;
+  const bool has_modal = tree_.top_layer().topmost_modal() != 0u;
   uint32_t target_id = 0u;
   uint32_t out_flags = 0u;
   const uint8_t dir = next ? NV_FOCUS_DIR_NEXT : NV_FOCUS_DIR_PREV;
-  if (session().runtime().focus_traverse(focused_node(), dir, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+  const uint32_t trav_flags =
+      NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW | (has_modal ? 0u : NV_FOCUS_TRAVERSE_NO_WRAP);
+  if (session().runtime().focus_traverse(focused_node(), dir, trav_flags,
                                          &target_id, &out_flags) == NV_RUNTIME_OK) {
     if ((out_flags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) {
       const auto alive = alive_token();
@@ -354,6 +356,7 @@ bool NvQtWidget::Impl::trap_tab(bool next) {
       }
     }
   }
+  if (!has_modal) return false;
   // Fallback for embedded native Qt widgets inside a modal that have no scene-level focusable node.
   const QWidget* current = owner_->focusWidget();
   QWidget *first = nullptr, *last = nullptr, *before = nullptr, *after = nullptr;

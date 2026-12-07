@@ -141,6 +141,21 @@ public final class SceneSemantics {
         return hasPressEvent(s, t, index) && !disabled(s, t, index);
     }
 
+    /** True when CSS-inherited {@code Interaction.POINTER_EVENTS} resolves to {@code PointerEvents.NONE}. */
+    public static boolean pointerEventsNone(SceneReader s, Tables t, int index) {
+        if (s == null || t == null || t.interaction == null || index <= 0) return false;
+        for (int i = index, steps = 0; i > 0 && steps < s.nodeCapacity(); steps++) {
+            final int r = s.rowOf(t.interaction, i);
+            if (r >= 0) {
+                final int pe = t.interaction.u32Or(r, NvTables.Interaction.POINTER_EVENTS, -1);
+                if (pe >= 0) return pe == NvTables.Values.PointerEvents.NONE;
+            }
+            final int parent = s.parent(i);
+            i = parent == 0 ? 0 : s.resolve(parent);
+        }
+        return false;
+    }
+
     /** Human-readable screen-reader phrase for {@code NvTables.Values.AriaCurrent} ({@code < 0} = none). */
     public static String ariaCurrentLabel(int current) {
         if (current < 0) return "";

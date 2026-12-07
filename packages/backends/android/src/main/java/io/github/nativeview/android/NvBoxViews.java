@@ -31,6 +31,7 @@ final class NvBoxViews {
         private Path clipPath;
         private RectF clipRect;
         private boolean clipOverflow;
+        private boolean pointerEventsNone;
         private float clipRadiusPx;
         private float clipBorderPx;
         private boolean clipPathValid;
@@ -60,6 +61,8 @@ final class NvBoxViews {
 
         boolean clipsOverflow() { return clipOverflow; }
 
+        void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+
         @Override
         public void setOnTouchListener(OnTouchListener l) {
             selfTouchListener = l;
@@ -78,7 +81,7 @@ final class NvBoxViews {
                 final boolean inSelf = x >= 0f && y >= 0f && x < getWidth() && y < getHeight();
                 if (clipOverflow && !inSelf) return false;
                 if (dispatchDownToChildren(ev, x, y)) return true;
-                if (!inSelf) return false;
+                if (!inSelf || pointerEventsNone) return false;
                 final boolean handled = dispatchToSelf(ev);
                 touchSelf = handled;
                 return handled;

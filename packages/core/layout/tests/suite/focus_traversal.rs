@@ -1,6 +1,7 @@
 //! In-depth + zero-allocation tests for `FocusTraversalPolicy` and `TabOrderPolicy` on
 //! `LaidOutScene`.
 
+use nativeview_abi::InteractionEvent;
 use nativeview_engine::Viewport;
 use nativeview_layout::{
     FocusMove, FocusTraversalOutcome, FocusTraverseFlags, LaidOutScene, TaffyStoreLayout,
@@ -8,7 +9,8 @@ use nativeview_layout::{
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
     core_realization_order, register_core_tables, Display, FlexDirection, Interaction, Layout,
-    Overflow, Overlay, OverlayFlags, OverlayLayer, Scroll, Visibility, Visual,
+    Overflow, Overlay, OverlayFlags, OverlayLayer, PointerEvents, Position, Scroll, TextContent,
+    Visibility, Visual,
 };
 
 use nativeview_test_support::count_allocs;
@@ -499,4 +501,202 @@ fn tab_order_positive_stability_display_contents_stale_current_and_empty_scene()
     });
     assert_eq!(hits, 64);
     assert_eq!(allocs, 0, "warm modal traversal must perform 0 heap allocations");
+}
+
+#[test]
+fn tab_reaches_and_scrolls_clipped_box_and_inline_children_into_view() {
+    let mut store = new_store();
+    let mut changes = ChangeSet::default();
+    let (scroller, first_btn, inline_link, bottom_btn) = {
+        let mut tx = store.tx();
+        let scroller = tx.create();
+        tx.edit::<Layout>(scroller)
+            .width(Length::points(220.0))
+            .height(Length::points(100.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(scroller).overflow_y(Overflow::Scroll);
+        tx.edit::<Scroll>(scroller);
+
+        let first_btn = make_button(&mut tx, None, false);
+
+        let spacer = tx.create();
+        tx.edit::<Layout>(spacer)
+            .width(Length::points(200.0))
+            .height(Length::points(220.0))
+            .flex_shrink(0.0);
+
+        let para = tx.create();
+        tx.edit::<Layout>(para)
+            .width(Length::points(200.0))
+            .flex_shrink(0.0);
+        tx.edit::<TextContent>(para).text("");
+        let pre = tx.create();
+        tx.edit::<TextContent>(pre).text("Read ");
+        let inline_link = tx.create();
+        tx.edit::<Interaction>(inline_link).focusable(true);
+        tx.edit::<TextContent>(inline_link).text("more");
+        tx.set_children(para, &[pre, inline_link]);
+
+        let spacer2 = tx.create();
+        tx.edit::<Layout>(spacer2)
+            .width(Length::points(200.0))
+            .height(Length::points(200.0))
+            .flex_shrink(0.0);
+
+        let bottom_btn = make_button(&mut tx, None, false);
+        tx.set_children(scroller, &[first_btn, spacer, para, spacer2, bottom_btn]);
+        tx.set_children(NodeId::ROOT, &[scroller]);
+        tx.commit_into(&mut changes);
+        (scroller, first_btn, inline_link, bottom_btn)
+    };
+
+    let mut scene = make_scene();
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.scroll_offset(scroller), (0.0, 0.0));
+
+    // Tab from first_btn -> inline_link scrolled outside clip viewport: reachable and scrolled into view.
+    let to_link = scene.traverse_focus(
+        &store,
+        Some(first_btn),
+        FocusMove::Next,
+        FocusTraverseFlags::SCROLL_INTO_VIEW | FocusTraverseFlags::NO_WRAP,
+    );
+    assert_eq!(to_link.target, Some(inline_link));
+    assert!(to_link.scrolled, "inline focusable link scrolled outside clip must auto-scroll");
+    let (_, sy_link) = scene.scroll_offset(scroller);
+    assert!(sy_link > 100.0, "scroll_y should advance to reveal clipped inline link, got {sy_link}");
+
+    // Tab from inline_link -> bottom_btn further down: reachable and scrolled further.
+    let to_bottom = scene.traverse_focus(
+        &store,
+        Some(inline_link),
+        FocusMove::Next,
+        FocusTraverseFlags::SCROLL_INTO_VIEW | FocusTraverseFlags::NO_WRAP,
+    );
+    assert_eq!(to_bottom.target, Some(bottom_btn));
+    assert!(to_bottom.scrolled);
+    let (_, sy_bottom) = scene.scroll_offset(scroller);
+    assert!(sy_bottom > sy_link, "scroll_y should advance to bottom_btn, got {sy_bottom}");
+
+    // Shift+Tab back to first_btn scrolls container back to the top.
+    let back_to_link = scene.traverse_focus(
+        &store,
+        Some(bottom_btn),
+        FocusMove::Prev,
+        FocusTraverseFlags::SCROLL_INTO_VIEW | FocusTraverseFlags::NO_WRAP,
+    );
+    assert_eq!(back_to_link.target, Some(inline_link));
+    let back_to_first = scene.traverse_focus(
+        &store,
+        Some(inline_link),
+        FocusMove::Prev,
+        FocusTraverseFlags::SCROLL_INTO_VIEW | FocusTraverseFlags::NO_WRAP,
+    );
+    assert_eq!(back_to_first.target, Some(first_btn));
+    assert!(back_to_first.scrolled);
+    assert!(scene.scroll_offset(scroller).1 < 1.0, "Shift+Tab back to first_btn scrolls to top");
+}
+
+#[test]
+fn hidden_and_pointer_events_none_children_never_intercept_hit_tests() {
+    let mut store = new_store();
+    let mut changes = ChangeSet::default();
+    let (behind, vis_restored, pe_auto_child) = {
+        let mut tx = store.tx();
+        let stage = tx.create();
+        tx.edit::<Layout>(stage)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0));
+
+        // Underlying target covering (0,0)-(300,200).
+        let behind = tx.create();
+        tx.edit::<Layout>(behind)
+            .position(Position::Absolute)
+            .inset_left(Length::points(0.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(300.0))
+            .height(Length::points(200.0));
+        tx.edit::<Interaction>(behind).listen(InteractionEvent::Press);
+
+        // 1. display: none overlay child covering (0,0)-(100,100) with a pressable child inside.
+        let disp_none = tx.create();
+        tx.edit::<Layout>(disp_none)
+            .display(Display::None)
+            .position(Position::Absolute)
+            .inset_left(Length::points(0.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Interaction>(disp_none).listen(InteractionEvent::Press);
+        let disp_none_child = tx.create();
+        tx.edit::<Layout>(disp_none_child)
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Interaction>(disp_none_child).listen(InteractionEvent::Press);
+        tx.set_children(disp_none, &[disp_none_child]);
+
+        // 2. visibility: hidden overlay child covering (100,0)-(200,100) with a visible sub-child on right half.
+        let vis_hidden = tx.create();
+        tx.edit::<Layout>(vis_hidden)
+            .position(Position::Absolute)
+            .inset_left(Length::points(100.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Visual>(vis_hidden).visibility(Visibility::Hidden);
+        tx.edit::<Interaction>(vis_hidden).listen(InteractionEvent::Press);
+        let vis_restored = tx.create();
+        tx.edit::<Layout>(vis_restored)
+            .position(Position::Absolute)
+            .inset_left(Length::points(50.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(50.0))
+            .height(Length::points(100.0));
+        tx.edit::<Visual>(vis_restored).visibility(Visibility::Visible);
+        tx.edit::<Interaction>(vis_restored).listen(InteractionEvent::Press);
+        tx.set_children(vis_hidden, &[vis_restored]);
+
+        // 3. pointer_events: none overlay child covering (200,0)-(300,100) with a pointer_events: auto child on right half.
+        let pe_none = tx.create();
+        tx.edit::<Layout>(pe_none)
+            .position(Position::Absolute)
+            .inset_left(Length::points(200.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Interaction>(pe_none)
+            .listen(InteractionEvent::Press)
+            .pointer_events(Some(PointerEvents::None));
+        let pe_auto_child = tx.create();
+        tx.edit::<Layout>(pe_auto_child)
+            .position(Position::Absolute)
+            .inset_left(Length::points(50.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(50.0))
+            .height(Length::points(100.0));
+        tx.edit::<Interaction>(pe_auto_child)
+            .listen(InteractionEvent::Press)
+            .pointer_events(Some(PointerEvents::Auto));
+        tx.set_children(pe_none, &[pe_auto_child]);
+
+        tx.set_children(stage, &[behind, disp_none, vis_hidden, pe_none]);
+        tx.set_children(NodeId::ROOT, &[stage]);
+        tx.commit_into(&mut changes);
+        (behind, vis_restored, pe_auto_child)
+    };
+
+    let mut scene = make_scene();
+    scene.commit_frame(&store, &changes);
+
+    // display: none subtree passes through to `behind`.
+    assert_eq!(scene.hit_test(&store, 50.0, 50.0), Some(behind));
+    assert_eq!(scene.hit_test_painted(&store, 50.0, 50.0), Some(behind));
+    // visibility: hidden parent passes through to `behind`, while visibility: visible child still hits.
+    assert_eq!(scene.hit_test(&store, 120.0, 50.0), Some(behind));
+    assert_eq!(scene.hit_test_painted(&store, 120.0, 50.0), Some(behind));
+    assert_eq!(scene.hit_test(&store, 175.0, 50.0), Some(vis_restored));
+    // pointer_events: none parent passes through to `behind`, while pointer_events: auto child still hits.
+    assert_eq!(scene.hit_test(&store, 220.0, 50.0), Some(behind));
+    assert_eq!(scene.hit_test_painted(&store, 220.0, 50.0), Some(behind));
+    assert_eq!(scene.hit_test(&store, 275.0, 50.0), Some(pe_auto_child));
 }

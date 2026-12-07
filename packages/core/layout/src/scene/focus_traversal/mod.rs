@@ -536,14 +536,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
         if flags.contains(FocusTraverseFlags::SCROLL_INTO_VIEW)
             && let Some(target) = outcome.target
-            && let Some(rect) = self.layout_of(target)
+            && let Some((box_node, target_rect, box_rect)) =
+                self.resolve_box_and_target_rect(store, target)
         {
             let mut dirty = std::mem::take(&mut self.focus_scratch.scroll_dirty);
             let scrolled = self.scroll_into_view_box_with_transform(
                 store,
-                target,
-                rect,
-                rect,
+                box_node,
+                box_rect,
+                target_rect,
                 &resolve_transform,
                 |scene, sid, tx, ty| {
                     let (cx, cy, _) = scene.set_scroll_offset_clamped(store, sid, tx, ty);
