@@ -215,6 +215,93 @@ fn select_web_dynamic_visual_child_retag_and_dom_index_mapping() {
 }
 
 #[test]
+fn select_web_retag_guard_non_option_commit_and_hidden_child_hydration() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let standalone = tx.create();
+    let with_hidden = tx.create();
+    let hidden_child = tx.create();
+    let composite = tx.create();
+    let visual_child = tx.create();
+
+    let opts = SelectOptions::new(vec![
+        SelectOptionItem::new("a", "Alpha"),
+        SelectOptionItem::new("b", "Beta"),
+    ]);
+    SelectValue {
+        options: Some(opts.clone()),
+        selected_index: 0,
+        placeholder: "Pick".to_owned(),
+        disabled: false,
+        label: "Standalone".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, standalone);
+
+    SelectValue {
+        options: Some(opts.clone()),
+        selected_index: 1,
+        placeholder: "Pick".to_owned(),
+        disabled: false,
+        label: "Hidden".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, with_hidden);
+    tx.edit::<Layout>(hidden_child).display(Display::None);
+    tx.set_children(with_hidden, &[hidden_child]);
+
+    SelectValue {
+        options: Some(opts),
+        selected_index: 0,
+        placeholder: String::new(),
+        disabled: false,
+        label: "Composite".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, composite);
+    tx.edit::<TextContent>(visual_child).text("trigger");
+    tx.set_children(composite, &[visual_child]);
+
+    tx.set_children(NodeId::ROOT, &[standalone, with_hidden, composite]);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    // Retag guard rejects non-<select> tags and composite selects with visual children.
+    assert!(should_sync_retagged_select(&store, standalone, "select"));
+    assert!(should_sync_retagged_select(&store, standalone, "SELECT"));
+    assert!(should_sync_retagged_select(&store, with_hidden, "select"));
+    assert!(!should_sync_retagged_select(&store, standalone, "div"));
+    assert!(!should_sync_retagged_select(&store, composite, "select"));
+    assert!(!should_sync_retagged_select(&store, composite, "div"));
+
+    // SSR + native hydration of standalone `<select>` with a `Display::None` child must be clean.
+    let mut ssr_web = WebBackend::new();
+    register(ssr_web.table_registry_mut());
+    let ssr = ssr_web.render_ssr(&store);
+    let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
+    register(hydrated.table_registry_mut());
+    hydrated.commit(&store, &changes).expect("hydrate commit");
+    let report = hydrated.hydration_report();
+    assert!(
+        report.is_clean(),
+        "standalone <select> with Display::None child must hydrate cleanly: {report:?}"
+    );
+
+    // Non-option commit (e.g. toggling disabled) keeps innerHTML mirror intact.
+    let before = hydrated
+        .renderer()
+        .plugin_inner_html(standalone)
+        .expect("options innerHTML")
+        .to_owned();
+    let mut tx2 = store.tx();
+    tx2.edit::<Select>(standalone).disabled(true);
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    hydrated.commit(&store, &changes2).expect("disabled commit");
+    assert_eq!(hydrated.renderer().plugin_inner_html(standalone), Some(before.as_str()));
+}
+
+#[test]
 fn select_base_layer_diffs_polarities_and_preserves_compact_hydration() {
     use nativeview_backend_web::ssr_variants::ssr_style_overrides;
 

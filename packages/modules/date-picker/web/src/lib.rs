@@ -80,6 +80,13 @@ impl CoreDatePickerAttrs {
     }
 }
 
+/// Returns `true` when `sync_retagged_element` should sync `HtmlInputElement` IDL state for
+/// `node` (only standalone `<input>` elements with no visual children).
+#[inline]
+pub fn should_sync_retagged_date_picker(store: &NodeStore, node: NodeId, tag: &str) -> bool {
+    tag.eq_ignore_ascii_case("input") && !has_visual_children(store, node)
+}
+
 /// Parses a browser `<input type="date">` `.value` string against normalized `[min, max]` bounds:
 /// - `""` -> `Some(DATE_NONE)` (cleared),
 /// - valid `"YYYY-MM-DD"` -> `Some(clamp_date(packed, min, max))`,
@@ -476,6 +483,13 @@ impl WebTableSystem for DatePickerWebSystem {
 
     #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        if !should_sync_retagged_date_picker(store, node, &el.tag_name()) {
+            self.committed_states
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&node);
+            return;
+        }
         if let Some(row) = store.try_row::<DatePicker>(node) {
             let (lo, hi, val) = resolve_dates(&row);
             let mut val_buf = [0u8; 10];

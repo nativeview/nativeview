@@ -19,7 +19,9 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
     let mut store = NodeStore::new();
     let mut tx = store.tx();
     let ltr = tx.create();
+    let explicit_ltr = tx.create();
     let rtl = tx.create();
+    let rtl_overflow = tx.create();
     let square = tx.create();
     let disabled_node = tx.create();
     let explicit_op = tx.create();
@@ -48,11 +50,36 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
         selected_index: -1,
         placeholder: String::new(),
         disabled: false,
+        label: "ExplicitLTR".to_owned(),
+        tint: Some(Rgba::rgb(0, 180, 0)),
+    }
+    .write(&mut tx, explicit_ltr);
+    tx.edit::<Layout>(explicit_ltr).direction(Direction::Ltr);
+
+    SelectValue {
+        options: Some(opts.clone()),
+        selected_index: -1,
+        placeholder: String::new(),
+        disabled: false,
         label: "RTL".to_owned(),
         tint: Some(Rgba::rgb(0, 180, 0)),
     }
     .write(&mut tx, rtl);
     tx.edit::<Layout>(rtl).direction(Direction::Rtl);
+
+    SelectValue {
+        options: Some(SelectOptions::new(vec![SelectOptionItem::new(
+            "long",
+            "                                        WWWW",
+        )])),
+        selected_index: 0,
+        placeholder: String::new(),
+        disabled: false,
+        label: "RTLOverflow".to_owned(),
+        tint: Some(Rgba::rgb(0, 180, 0)),
+    }
+    .write(&mut tx, rtl_overflow);
+    tx.edit::<Layout>(rtl_overflow).direction(Direction::Rtl);
 
     SelectValue {
         options: Some(opts.clone()),
@@ -111,7 +138,17 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
 
     tx.set_children(
         NodeId::ROOT,
-        &[ltr, rtl, square, disabled_node, explicit_op, with_child, with_hidden],
+        &[
+            ltr,
+            explicit_ltr,
+            rtl,
+            rtl_overflow,
+            square,
+            disabled_node,
+            explicit_op,
+            with_child,
+            with_hidden,
+        ],
     );
     tx.commit_into(&mut ChangeSet::default());
 
@@ -166,6 +203,47 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
     surf.copy_to_pixel_buffer(&mut buf).expect("readback");
     assert!(has_green_in(&buf, 8..28), "RTL chevron must mirror to left edge");
     assert!(!has_green_in(&buf, 154..174), "RTL right edge must not have chevron");
+
+    // Inherited `target.with_rtl(true)` mirrors chevron when `Layout::direction` is unset/Inherit.
+    surf.canvas().clear(Color::BLACK);
+    let rtl_target = PluginCanvas::new(surf.canvas(), 180.0, 36.0, Rgba::WHITE).with_rtl(true);
+    let (drew_inherited_rtl, inherited_allocs) =
+        nativeview_test_support::count_allocs(|| SelectSkiaSystem.paint(&store, ltr, &rtl_target));
+    assert!(drew_inherited_rtl);
+    assert_eq!(inherited_allocs, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert!(has_green_in(&buf, 8..28), "target.is_rtl() must mirror chevron to left edge");
+    assert!(!has_green_in(&buf, 154..174), "target.is_rtl() right edge must not have chevron");
+
+    // Explicit `Direction::Ltr` overrides inherited `target.with_rtl(true)`.
+    surf.canvas().clear(Color::BLACK);
+    let rtl_target = PluginCanvas::new(surf.canvas(), 180.0, 36.0, Rgba::WHITE).with_rtl(true);
+    let (drew_exp_ltr, exp_ltr_allocs) = nativeview_test_support::count_allocs(|| {
+        SelectSkiaSystem.paint(&store, explicit_ltr, &rtl_target)
+    });
+    assert!(drew_exp_ltr);
+    assert_eq!(exp_ltr_allocs, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert!(has_green_in(&buf, 154..174), "explicit Direction::Ltr must override target.is_rtl()");
+    assert!(!has_green_in(&buf, 8..28), "explicit Direction::Ltr left edge must not have chevron");
+
+    // Overflowing RTL label anchors its trailing/right edge (`tx = text_right - tw`) instead of
+    // snapping to `text_left` and clipping the RTL start off the right edge.
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 180.0, 36.0, Rgba::WHITE);
+    assert!(SelectSkiaSystem.paint(&store, rtl_overflow, &target));
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let right_ink = (6..30)
+        .flat_map(|y| (120..170).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let (r, g, b) = buf.get_rgb(x, y).unwrap();
+            r < 150 && g < 150 && b < 150
+        })
+        .count();
+    assert!(
+        right_ink > 10,
+        "overflowing RTL text must anchor at right edge (found {right_ink} dark pixels)"
+    );
 
     // Explicit border_radius(0.0) fills corner pixel (0, 0).
     surf.canvas().clear(Color::BLACK);

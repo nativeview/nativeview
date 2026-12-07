@@ -112,19 +112,43 @@ pub const fn map_dom_select_index(
     }
 }
 
-fn write_options_html(store: &NodeStore, row: &SelectRef<'_>, out: &mut String) -> CommittedSelectState {
+/// Returns `true` when `sync_retagged_element` should populate `<option>` HTML and sync
+/// `HtmlSelectElement` IDL state for `node` (only standalone `<select>` elements with no visual
+/// children).
+#[inline]
+pub fn should_sync_retagged_select(store: &NodeStore, node: NodeId, tag: &str) -> bool {
+    tag.eq_ignore_ascii_case("select") && !has_visual_children(store, node)
+}
+
+#[inline]
+fn resolve_select_state(store: &NodeStore, row: &SelectRef<'_>) -> (CommittedSelectState, Option<usize>) {
     let opts = read_select_options(store, row.options());
     let option_count = opts.map_or(0, |v| v.len());
     let raw_sel = row.selected_index();
-    let selected_opt = (raw_sel >= 0 && (raw_sel as usize) < option_count).then_some(raw_sel as usize);
+    let selected_opt =
+        (raw_sel >= 0 && (raw_sel as usize) < option_count).then_some(raw_sel as usize);
     let has_placeholder = selected_opt.is_none();
+    (
+        CommittedSelectState {
+            dom_selected_index: match selected_opt {
+                Some(i) => i as i32,
+                None => 0,
+            },
+            has_placeholder,
+            option_count,
+        },
+        selected_opt,
+    )
+}
 
-    if has_placeholder {
+fn write_options_html(store: &NodeStore, row: &SelectRef<'_>, out: &mut String) -> CommittedSelectState {
+    let (state, selected_opt) = resolve_select_state(store, row);
+    if state.has_placeholder {
         out.push_str("<option value=\"\" disabled hidden selected>");
         push_text_escaped(row.placeholder(), out);
         out.push_str("</option>");
     }
-    if let Some(view) = opts {
+    if let Some(view) = read_select_options(store, row.options()) {
         for (i, opt) in view.iter().enumerate() {
             out.push_str("<option");
             write_attr("value", opt.value, out);
@@ -139,15 +163,7 @@ fn write_options_html(store: &NodeStore, row: &SelectRef<'_>, out: &mut String) 
             out.push_str("</option>");
         }
     }
-
-    CommittedSelectState {
-        dom_selected_index: match selected_opt {
-            Some(i) => i as i32,
-            None => 0,
-        },
-        has_placeholder,
-        option_count,
-    }
+    state
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -325,12 +341,7 @@ impl WebTableSystem for SelectWebSystem {
         let core = CoreSelectAttrs::resolve(store, node, disabled);
         let is_select = ctx.resolved_tag(store, node).eq_ignore_ascii_case("select");
 
-        let mut options_html = String::new();
-        let committed = if is_select {
-            Some(write_options_html(store, &row, &mut options_html))
-        } else {
-            None
-        };
+        let committed = is_select.then(|| resolve_select_state(store, &row).0);
         let is_new_select = match committed {
             Some(st) => self.record_committed_state(node, st),
             None => {
@@ -355,6 +366,8 @@ impl WebTableSystem for SelectWebSystem {
         }
 
         if is_select && (sync_all || watched_only || (dirty_words & SELECT_OPTIONS_MASK) != 0) {
+            let mut options_html = String::new();
+            let _ = write_options_html(store, &row, &mut options_html);
             ctx.set_inner_html(node, options_html);
         }
 
@@ -487,6 +500,13 @@ impl WebTableSystem for SelectWebSystem {
 
     #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        if !should_sync_retagged_select(store, node, &el.tag_name()) {
+            self.committed_states
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&node);
+            return;
+        }
         if let Some(row) = store.try_row::<Select>(node) {
             let mut html = String::new();
             let st = write_options_html(store, &row, &mut html);

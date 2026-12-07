@@ -17,29 +17,27 @@ use nativeview_date_picker::policy::{
     date_picker_disabled_alpha, date_picker_icon_size, date_picker_padding_x,
     date_picker_placeholder_color, date_picker_text_color,
 };
-use nativeview_date_picker::{DatePicker, format_iso_date};
+use nativeview_date_picker::{DatePicker, clamp_date, format_iso_date};
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
     Direction, Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
 };
 use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
 
-/// Resolves whether `node` has effective RTL direction from its own or ancestor `Layout::direction`.
+/// Resolves explicit `Layout::direction` from `node` or its ancestors (`None` if all inherit).
 #[inline]
-fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> bool {
+fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> Option<bool> {
     loop {
         if let Some(layout) = store.try_row::<Layout>(node) {
             match layout.direction() {
-                Direction::Rtl => return true,
-                Direction::Ltr => return false,
+                Direction::Rtl => return Some(true),
+                Direction::Ltr => return Some(false),
                 Direction::Inherit => {}
             }
         }
-        let Some(parent) = store.parent(node) else {
-            return false;
-        };
+        let parent = store.parent(node)?;
         if parent == node {
-            return false;
+            return None;
         }
         node = parent;
     }
@@ -197,7 +195,7 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
         let use_disabled_layer = disabled && !has_explicit_opacity;
-        let is_rtl = is_effective_rtl(store, node);
+        let is_rtl = is_effective_rtl(store, node).unwrap_or_else(|| target.is_rtl());
         let tint = row.tint();
 
         let canvas = target.canvas();
@@ -269,7 +267,8 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
         }
 
         let mut iso_buf = [0u8; 10];
-        let (display_text, is_placeholder) = match format_iso_date(row.value(), &mut iso_buf) {
+        let clamped_val = clamp_date(row.value(), row.min(), row.max());
+        let (display_text, is_placeholder) = match format_iso_date(clamped_val, &mut iso_buf) {
             Some(iso) => (iso, false),
             None => (row.placeholder(), true),
         };
@@ -304,11 +303,7 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
                     monospace: false,
                 };
                 let (tw, th) = target.measure_text(display_text, text_style);
-                let tx = if is_rtl {
-                    (text_right - tw).max(text_left)
-                } else {
-                    text_left
-                };
+                let tx = if is_rtl { text_right - tw } else { text_left };
                 let ty = ((h - th) * 0.5).max(0.0);
                 canvas.save();
                 canvas.clip_rect(

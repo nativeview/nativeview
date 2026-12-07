@@ -14,10 +14,11 @@ use nativeview_select::decode_select_index;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Interaction};
 use nativeview_view::{
-    AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TypedEventModifier, View,
-    component, table_value,
+    AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp, TypedEventModifier,
+    View, component, table_value,
 };
 
+use crate::components::inputs::form_view::use_form_value;
 use crate::components::interactive::InteractionProps;
 use crate::components::listbox::ListOption;
 #[cfg(not(target_arch = "wasm32"))]
@@ -39,7 +40,11 @@ pub fn NativeSelect(
     #[prop(default)] placeholder: OptTextProp,
     #[prop(default = false)] disabled: Prop<bool>,
     #[prop(default)] tint: OptProp<ColorRgba>,
+    #[prop(default = true)] focusable: Prop<bool>,
+    #[prop(default)] tab_index: OptProp<i16>,
+    #[prop(optional, strip_option, into)] name: Option<String>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
+    #[prop(default)] id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] aria_describedby: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
@@ -52,6 +57,8 @@ pub fn NativeSelect(
     let placeholder_copy = placeholder.into_copy();
     let disabled_copy = disabled.into_copy();
     let tint_copy = tint.into_copy();
+    let focusable_copy = focusable.into_copy();
+    let tab_index_copy = tab_index.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let aria_desc_copy = aria_describedby.into_copy();
     let nv_style_copy = nv_style.into_copy();
@@ -85,6 +92,41 @@ pub fn NativeSelect(
         }
     }));
     mods.push(table_value::<SelectValue, _>(select_row));
+
+    if let Some(field_name) = name {
+        let submitted = TextProp::Derived(Box::new(move || {
+            if disabled_copy.get() {
+                Cow::Borrowed("")
+            } else {
+                value_copy.get().unwrap_or(Cow::Borrowed(""))
+            }
+        }));
+        use_form_value(Some(field_name.clone()), submitted, true, move |draft| {
+            let matched = untrack(|| {
+                options_copy.with(|opts| {
+                    opts.iter()
+                        .find(|o| !o.disabled && o.value == draft)
+                        .map(|o| o.value.clone())
+                })
+            });
+            if let Some(v) = matched
+                && let Some(handler) = on_change
+            {
+                let _ = handler.try_call(v);
+            }
+        });
+        let form_mods = crate::components::html_tables::html_invoker_mod(
+            OptTextProp::default(),
+            OptTextProp::Static(Some(Cow::Owned(field_name))),
+            OptTextProp::default(),
+            OptTextProp::default(),
+            OptTextProp::default(),
+            OptTextProp::default(),
+            OptTextProp::default(),
+        );
+        mods.extend_list(form_mods);
+    }
+
     mods.extend_list(with);
 
     let merged_desc = OptTextProp::Derived(Box::new(move || {
@@ -92,6 +134,7 @@ pub fn NativeSelect(
     }));
 
     let mut node = LeafNode::new()
+        .debug_id(id)
         .test_id(test_id)
         .aria(
             AriaProps::new()
@@ -102,8 +145,8 @@ pub fn NativeSelect(
         .with(
             InteractionProps::new()
                 .disabled(disabled_copy)
-                .focusable(true)
-                .tab_index(move || disabled_copy.get().then_some(-1i16)),
+                .focusable(focusable_copy)
+                .tab_index(move || tab_index_copy.get()),
         );
 
     if nv_style_copy.is_reactive() || nv_style_copy.get().is_some() || tip_ctx.is_some() {

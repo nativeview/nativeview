@@ -199,6 +199,47 @@ fn date_picker_web_dynamic_visual_child_retag_and_dom_parse() {
     tx4.commit_into(&mut changes4);
     web.commit(&store, &changes4).expect("detach date picker");
     assert_eq!(sys.active_input_count(), 0);
+
+    // Retag guard rejects non-<input> tags and composite date pickers with visual children.
+    let mut store2 = NodeStore::new();
+    let mut tx5 = store2.tx();
+    let standalone = tx5.create();
+    let composite = tx5.create();
+    let vis_child = tx5.create();
+    tx5.edit::<DatePicker>(standalone).value(20261207);
+    tx5.edit::<DatePicker>(composite).value(20261207);
+    tx5.edit::<TextContent>(vis_child).text("c");
+    tx5.set_children(composite, &[vis_child]);
+    tx5.set_children(NodeId::ROOT, &[standalone, composite]);
+    tx5.commit_into(&mut ChangeSet::default());
+    assert!(should_sync_retagged_date_picker(&store2, standalone, "input"));
+    assert!(should_sync_retagged_date_picker(&store2, standalone, "INPUT"));
+    assert!(!should_sync_retagged_date_picker(&store2, standalone, "div"));
+    assert!(!should_sync_retagged_date_picker(&store2, composite, "input"));
+    assert!(!should_sync_retagged_date_picker(&store2, composite, "div"));
+
+    // Standalone `<input type="date">` with a `Display::None` child must hydrate cleanly.
+    let mut store3 = NodeStore::new();
+    let mut tx6 = store3.tx();
+    let dp_hid = tx6.create();
+    let hid = tx6.create();
+    tx6.edit::<DatePicker>(dp_hid).value(20261207);
+    tx6.edit::<Layout>(hid).display(Display::None);
+    tx6.set_children(dp_hid, &[hid]);
+    tx6.set_children(NodeId::ROOT, &[dp_hid]);
+    let mut ch6 = ChangeSet::default();
+    tx6.commit_into(&mut ch6);
+    let mut ssr_web = WebBackend::new();
+    register(ssr_web.table_registry_mut());
+    let ssr = ssr_web.render_ssr(&store3);
+    let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
+    register(hydrated.table_registry_mut());
+    hydrated.commit(&store3, &ch6).expect("hydrate date picker commit");
+    assert!(
+        hydrated.hydration_report().is_clean(),
+        "standalone <input type=\"date\"> with Display::None child must hydrate cleanly: {:?}",
+        hydrated.hydration_report()
+    );
 }
 
 #[test]

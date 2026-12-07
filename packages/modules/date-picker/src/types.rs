@@ -111,7 +111,7 @@ pub const fn clamp_date(val: i32, min: i32, max: i32) -> i32 {
 
 /// Converts a Gregorian civil date `(year, month, day)` to signed days since `1970-01-01`.
 #[inline]
-pub const fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
+pub(crate) const fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     let y = year as i64 - if month <= 2 { 1 } else { 0 };
     let era = y.div_euclid(400);
     let yoe = y.rem_euclid(400) as u64;
@@ -124,7 +124,7 @@ pub const fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
 
 /// Converts signed days since `1970-01-01` to Gregorian `(year, month, day)`.
 #[inline]
-pub const fn civil_from_days(days: i64) -> (i32, u8, u8) {
+pub(crate) const fn civil_from_days(days: i64) -> (i32, u8, u8) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097) as u64;

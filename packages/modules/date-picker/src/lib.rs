@@ -25,10 +25,9 @@ use nativeview_store::{NvTable, Rgba, Str};
 #[cfg(feature = "layout")]
 pub use layout_hooks::DatePickerMeasureHook;
 pub use types::{
-    DATE_NONE, DatePickerEvent, MAX_YEAR, MIN_YEAR, add_days_packed, add_months_packed,
-    civil_from_days, clamp_date, days_from_civil, days_in_month, decode_date_payload,
-    encode_date_payload, format_iso_date, is_leap_year, normalize_date_bounds, pack_date,
-    parse_iso_date, unpack_date,
+    DATE_NONE, DatePickerEvent, MAX_YEAR, MIN_YEAR, add_days_packed, add_months_packed, clamp_date,
+    days_in_month, decode_date_payload, encode_date_payload, format_iso_date, is_leap_year,
+    normalize_date_bounds, pack_date, parse_iso_date, unpack_date,
 };
 
 /// Semantic native date picker node table (`nv.date_picker`).
@@ -46,11 +45,11 @@ pub struct DatePicker {
     #[default(0)]
     pub value: i32,
     /// Minimum selectable civil date packed as `YYYYMMDD` (`0` = unbounded).
-    #[effect(semantics)]
+    #[effect(paint, semantics)]
     #[default(0)]
     pub min: i32,
     /// Maximum selectable civil date packed as `YYYYMMDD` (`0` = unbounded).
-    #[effect(semantics)]
+    #[effect(paint, semantics)]
     #[default(0)]
     pub max: i32,
     /// Whether user interaction is disabled.
