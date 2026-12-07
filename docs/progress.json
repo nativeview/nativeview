@@ -254,9 +254,12 @@
       },
       {
         "id": "flutter",
-        "level": "L3",
+        "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Flutter backend (package:nativeview_flutter) over package:nativeview_host RuntimeSession (libnv_runtime v15): NvCanvasView RenderBox with outer/inset box shadows (nv.res.box_shadows), linear/radial gradient background fills (nv.res.background_fill), transform-aware S*R painting and inverse-matrix hit testing, W3C hardware keyboard forwarding + focus-synced pluggable NvTableOverlay (interactive TextInput/IME via packages/modules/text-input/flutter + standard-flutter), 128-slot dense bitmask NvTablePainter/NvTableLayerPainter/TextureLayer dispatch, pointer/wheel/drag input, Accessibility semantics, and live FFI tests."
+        "summary": "Module-free Flutter backend (package:nativeview_flutter) over package:nativeview_host RuntimeSession (libnv_runtime v15): NvCanvasView RenderBox with outer/inset box shadows (nv.res.box_shadows), linear/radial gradient background fills (nv.res.background_fill), transform-aware S*R painting and inverse-matrix hit testing, W3C hardware keyboard forwarding + focus-synced pluggable NvTableOverlay (interactive TextInput/IME via packages/modules/text-input/flutter + standard-flutter), 128-slot dense bitmask NvTablePainter/NvTableLayerPainter/TextureLayer dispatch, pointer/wheel/drag input, Accessibility semantics, and live FFI tests.",
+        "gaps": [
+          "Live libnv_runtime keyboard/IME E2E test and Flutter paint/sync benchmark harness remain open for L3."
+        ]
       },
       {
         "id": "gtk",

@@ -29,6 +29,10 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
     notifyListeners();
   }
 
+  void setFocusedNodeForTest(int nodeId) {
+    _focused.value = nodeId;
+  }
+
   @override
   bool get isDisposed => _disposed;
   @override
@@ -394,6 +398,58 @@ void main() {
     expect(dirtyCount, 0, reason: '0-input frames must not call setState on NvCanvasView');
     expect(overlayBuilds, 0);
   });
+
+  testWidgets('unmount after focus moved emits no duplicate Blur and disabled/hidden transition immediately blurs',
+      (tester) async {
+    SceneReader sceneWith({required int frameId, bool includeInput = true, bool disabled = false, bool hidden = false}) {
+      final b = SceneBuilder();
+      final r = b.node(const Rect.fromLTWH(0, 0, 300, 120));
+      if (includeInput) {
+        final id = _addInput(b, r, const Rect.fromLTWH(10, 10, 200, 40), value: '', disabled: disabled);
+        if (hidden) b.bits(visualShape, id, VisualTable.visibility, NvVisibility.hidden);
+      }
+      return b.build(frameId: Key64(frameId, 0));
+    }
+
+    final c = _FakeController(sceneWith(frameId: 1), synchronous: false);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_wrapCanvas(c));
+    await tester.pump();
+
+    await tester.tap(find.byType(EditableText));
+    await tester.pump();
+    final inputNodeId = c.focusedNodeId;
+    expect(inputNodeId, isNot(0));
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+
+    // Transition disabled false -> true while focused: overlay must immediately blur & report Blur.
+    c.dispatched.clear();
+    c.publish(sceneWith(frameId: 2, disabled: true));
+    await tester.pump();
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isFalse);
+    expect(
+      c.dispatched.where((e) => e.interaction == NvInteractionEvent.blur && e.nodeId == inputNodeId).length,
+      1,
+      reason: 'disabling a focused input must emit exactly one Blur',
+    );
+
+    // Re-enable and re-focus, then move controller focus elsewhere before unmounting: zero duplicate Blur!
+    c.publish(sceneWith(frameId: 3, disabled: false));
+    await tester.pump();
+    tester.widget<EditableText>(find.byType(EditableText)).focusNode.requestFocus();
+    await tester.pump();
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+
+    c.setFocusedNodeForTest(999);
+    c.dispatched.clear();
+    c.publish(sceneWith(frameId: 4, includeInput: false));
+    await tester.pump();
+    expect(
+      c.dispatched.where((e) => e.interaction == NvInteractionEvent.blur && e.nodeId == inputNodeId),
+      isEmpty,
+      reason: 'unmounting an input after focus already moved must not emit a duplicate Blur',
+    );
+  });
 }
 
 final class _CountingOverlay extends NvTableOverlay<NvTextInputOverlaySnapshot> {
@@ -416,10 +472,11 @@ final class _CountingOverlay extends NvTableOverlay<NvTextInputOverlaySnapshot> 
     required bool disabled,
     required int zOrder,
     Rect? clipRect,
+    NvAffine2D? transform,
     NvSceneResources? resources,
   }) =>
       _inner.capture(tree, table, row, index, visualRect, textStyle,
-          visible: visible, disabled: disabled, zOrder: zOrder, clipRect: clipRect, resources: resources);
+          visible: visible, disabled: disabled, zOrder: zOrder, clipRect: clipRect, transform: transform, resources: resources);
 
   @override
   Widget buildOverlay(BuildContext context, NvCanvasController controller, NvTextInputOverlaySnapshot snapshot) {

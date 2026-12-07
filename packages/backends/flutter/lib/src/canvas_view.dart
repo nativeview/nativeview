@@ -52,6 +52,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   NvOverlayCapture _captured = NvOverlayCapture.empty;
   bool _listening = false;
   bool _inBackground = false;
+  bool _tabHandled = false;
 
   bool get _hasOverlays => widget.overlays != null && widget.overlays!.isNotEmpty;
 
@@ -154,32 +155,35 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final c = widget.controller;
-    if (event.logicalKey == LogicalKeyboardKey.tab && event is! KeyUpEvent) {
+    if (event.logicalKey == LogicalKeyboardKey.tab) {
+      if (event is KeyUpEvent) {
+        final was = _tabHandled;
+        _tabHandled = false;
+        return was ? KeyEventResult.handled : KeyEventResult.ignored;
+      }
       final kb = HardwareKeyboard.instance;
       if (kb.isControlPressed || kb.isAltPressed || kb.isMetaPressed) {
+        _tabHandled = false;
         return KeyEventResult.ignored;
       }
-      final handled = c.traverseFocus(
-        reverse: kb.isShiftPressed,
-        flags: nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView,
-      );
+      final handled = c.traverseFocus(reverse: kb.isShiftPressed, flags: nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView);
+      _tabHandled = handled;
       return handled ? KeyEventResult.handled : KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.escape) {
-      final consumed = c.forwardCloseKey(closeKeyEscape,
-          code: 'Escape', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
+      final consumed = c.forwardCloseKey(closeKeyEscape, code: 'Escape', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
       return consumed ? KeyEventResult.handled : KeyEventResult.ignored;
     }
-    if (!_focus.hasPrimaryFocus) {
-      return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.goBack) {
+      final consumed = c.forwardCloseKey(closeKeyGoBack, code: 'BrowserBack', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
+      return consumed ? KeyEventResult.handled : KeyEventResult.ignored;
     }
+    if (!_focus.hasPrimaryFocus) return KeyEventResult.ignored;
     final mapped = nvKeyFromFlutterEvent(event);
-    if (mapped == null) {
-      return KeyEventResult.ignored;
-    }
-    final consumed = c.forwardKey(mapped.key, mapped.code,
-        down: event is! KeyUpEvent, modifiers: mapped.modifiers);
-    return consumed ? KeyEventResult.handled : KeyEventResult.ignored;
+    if (mapped == null) return KeyEventResult.ignored;
+    return c.forwardKey(mapped.key, mapped.code, down: event is! KeyUpEvent, modifiers: mapped.modifiers)
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
   }
 
   Widget _buildSurfaceWithOverlays(BuildContext context, NvCanvasController c) {
@@ -208,7 +212,12 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   Widget _buildPositionedOverlay(BuildContext context, NvCanvasController c, int epoch, NvCapturedOverlay entry) {
     final snap = entry.snapshot;
     final key = ValueKey<(Key64, int, int)>((entry.overlay.tableKey, epoch, snap.nodeId));
-    final built = entry.overlay.buildErased(context, c, snap);
+    var built = entry.overlay.buildErased(context, c, snap);
+    if (snap.transform case final m?) {
+      final rx = snap.rect.left, ry = snap.rect.top;
+      final localM = (a: m.a, b: m.b, c: m.c, d: m.d, tx: m.a * rx + m.c * ry + m.tx - rx, ty: m.b * rx + m.d * ry + m.ty - ry);
+      built = Transform(transform: Matrix4.fromFloat64List(nvMatrix4FromAffine(localM)), child: built);
+    }
     final clip = snap.clipRect;
     if (clip == null) return Positioned.fromRect(key: key, rect: snap.rect, child: built);
     return Positioned.fromRect(

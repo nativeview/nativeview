@@ -9,7 +9,7 @@ final Map<LogicalKeyboardKey, String> _specialKeys = <LogicalKeyboardKey, String
   LogicalKeyboardKey.enter: 'Enter',
   LogicalKeyboardKey.numpadEnter: 'Enter',
   LogicalKeyboardKey.tab: 'Tab',
-  LogicalKeyboardKey.escape: 'Escape',
+  LogicalKeyboardKey.escape: closeKeyEscape,
   LogicalKeyboardKey.backspace: 'Backspace',
   LogicalKeyboardKey.delete: 'Delete',
   LogicalKeyboardKey.space: ' ',
@@ -31,7 +31,7 @@ final Map<LogicalKeyboardKey, String> _specialKeys = <LogicalKeyboardKey, String
   LogicalKeyboardKey.altRight: 'Alt',
   LogicalKeyboardKey.metaLeft: 'Meta',
   LogicalKeyboardKey.metaRight: 'Meta',
-  LogicalKeyboardKey.goBack: 'GoBack',
+  LogicalKeyboardKey.goBack: closeKeyGoBack,
   LogicalKeyboardKey.f1: 'F1',
   LogicalKeyboardKey.f2: 'F2',
   LogicalKeyboardKey.f3: 'F3',
@@ -46,47 +46,33 @@ final Map<LogicalKeyboardKey, String> _specialKeys = <LogicalKeyboardKey, String
   LogicalKeyboardKey.f12: 'F12',
 };
 
-final Map<PhysicalKeyboardKey, String> _specialCodes = <PhysicalKeyboardKey, String>{
-  PhysicalKeyboardKey.enter: 'Enter',
-  PhysicalKeyboardKey.numpadEnter: 'NumpadEnter',
-  PhysicalKeyboardKey.tab: 'Tab',
-  PhysicalKeyboardKey.escape: 'Escape',
-  PhysicalKeyboardKey.backspace: 'Backspace',
-  PhysicalKeyboardKey.delete: 'Delete',
-  PhysicalKeyboardKey.space: 'Space',
-  PhysicalKeyboardKey.arrowUp: 'ArrowUp',
-  PhysicalKeyboardKey.arrowDown: 'ArrowDown',
-  PhysicalKeyboardKey.arrowLeft: 'ArrowLeft',
-  PhysicalKeyboardKey.arrowRight: 'ArrowRight',
-  PhysicalKeyboardKey.home: 'Home',
-  PhysicalKeyboardKey.end: 'End',
-  PhysicalKeyboardKey.pageUp: 'PageUp',
-  PhysicalKeyboardKey.pageDown: 'PageDown',
-  PhysicalKeyboardKey.insert: 'Insert',
-  PhysicalKeyboardKey.shiftLeft: 'ShiftLeft',
-  PhysicalKeyboardKey.shiftRight: 'ShiftRight',
-  PhysicalKeyboardKey.controlLeft: 'ControlLeft',
-  PhysicalKeyboardKey.controlRight: 'ControlRight',
-  PhysicalKeyboardKey.altLeft: 'AltLeft',
-  PhysicalKeyboardKey.altRight: 'AltRight',
-  PhysicalKeyboardKey.metaLeft: 'MetaLeft',
-  PhysicalKeyboardKey.metaRight: 'MetaRight',
+const Map<int, String> _hidCodes = <int, String>{
+  0x00070027: 'Digit0', 0x00070028: 'Enter', 0x00070029: closeKeyEscape, 0x0007002A: 'Backspace',
+  0x0007002B: 'Tab', 0x0007002C: 'Space', 0x0007002D: 'Minus', 0x0007002E: 'Equal',
+  0x0007002F: 'BracketLeft', 0x00070030: 'BracketRight', 0x00070031: 'Backslash', 0x00070032: 'Backslash',
+  0x00070033: 'Semicolon', 0x00070034: 'Quote', 0x00070035: 'Backquote', 0x00070036: 'Comma',
+  0x00070037: 'Period', 0x00070038: 'Slash', 0x00070039: 'CapsLock', 0x00070046: 'PrintScreen',
+  0x00070047: 'ScrollLock', 0x00070048: 'Pause', 0x00070049: 'Insert', 0x0007004A: 'Home',
+  0x0007004B: 'PageUp', 0x0007004C: 'Delete', 0x0007004D: 'End', 0x0007004E: 'PageDown',
+  0x0007004F: 'ArrowRight', 0x00070050: 'ArrowLeft', 0x00070051: 'ArrowDown', 0x00070052: 'ArrowUp',
+  0x00070053: 'NumLock', 0x00070054: 'NumpadDivide', 0x00070055: 'NumpadMultiply',
+  0x00070056: 'NumpadSubtract', 0x00070057: 'NumpadAdd', 0x00070058: 'NumpadEnter',
+  0x00070062: 'Numpad0', 0x00070063: 'NumpadDecimal', 0x00070064: 'IntlBackslash',
+  0x00070065: 'ContextMenu', 0x00070067: 'NumpadEqual', 0x00070085: 'NumpadComma',
+  0x000700E0: 'ControlLeft', 0x000700E1: 'ShiftLeft', 0x000700E2: 'AltLeft', 0x000700E3: 'MetaLeft',
+  0x000700E4: 'ControlRight', 0x000700E5: 'ShiftRight', 0x000700E6: 'AltRight', 0x000700E7: 'MetaRight',
+  0x000C0224: 'BrowserBack',
 };
 
 String _w3cCode(PhysicalKeyboardKey physical) {
-  if (_specialCodes[physical] case final c?) return c;
-  final usage = physical.usbHidUsage;
-  if (usage >= 0x00070004 && usage <= 0x0007001D) {
-    return 'Key${String.fromCharCode(0x41 + (usage - 0x00070004))}';
-  }
-  if (usage >= 0x0007001E && usage <= 0x00070026) {
-    return 'Digit${usage - 0x0007001D}';
-  }
-  if (usage == 0x00070027) return 'Digit0';
-  if (usage >= 0x0007003A && usage <= 0x00070045) {
-    return 'F${usage - 0x00070039}';
-  }
-  return physical.debugName ?? '';
+  final u = physical.usbHidUsage;
+  if (_hidCodes[u] case final c?) return c;
+  if (u >= 0x00070004 && u <= 0x0007001D) return 'Key${String.fromCharCode(0x41 + (u - 0x00070004))}';
+  if (u >= 0x0007001E && u <= 0x00070026) return 'Digit${u - 0x0007001D}';
+  if (u >= 0x0007003A && u <= 0x00070045) return 'F${u - 0x00070039}';
+  if (u >= 0x00070059 && u <= 0x00070061) return 'Numpad${u - 0x00070058}';
+  if (u >= 0x00070068 && u <= 0x00070073) return 'F${13 + (u - 0x00070068)}';
+  return '';
 }
 
 /// Translates [event] to W3C `(key, code, modifiers)` for `RuntimeEvent.key`, or `null` if unmapped.

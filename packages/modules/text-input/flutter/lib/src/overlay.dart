@@ -22,6 +22,7 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
     required super.disabled,
     required super.zOrder,
     super.clipRect,
+    super.transform,
     required this.value,
     required this.placeholder,
     required this.secure,
@@ -59,6 +60,7 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.disabled == disabled &&
       other.zOrder == zOrder &&
       other.clipRect == clipRect &&
+      other.transform == transform &&
       other.value == value &&
       other.placeholder == placeholder &&
       other.secure == secure &&
@@ -81,6 +83,7 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
         disabled,
         zOrder,
         clipRect,
+        transform,
         value,
         placeholder,
         secure,
@@ -115,6 +118,7 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
     required bool disabled,
     required int zOrder,
     Rect? clipRect,
+    NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
     final s = tree.s;
@@ -126,6 +130,7 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
       disabled: disabled,
       zOrder: zOrder,
       clipRect: clipRect,
+      transform: transform,
       value: s.str(table, row, TextInputTable.value),
       placeholder: s.str(table, row, TextInputTable.placeholder),
       secure: table.boolean(row, TextInputTable.secure),
@@ -183,7 +188,8 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
   @override
   void didUpdateWidget(covariant _NvTextInputOverlayWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.controller, widget.controller)) {
+    final controllerChanged = !identical(oldWidget.controller, widget.controller);
+    if (controllerChanged) {
       oldWidget.controller.focusedNode.removeListener(_onControllerFocusChanged);
       widget.controller.focusedNode.addListener(_onControllerFocusChanged);
     }
@@ -194,6 +200,9 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
       _controlled.deferAppValue(snap.value, valueGen: snap.valueGen);
     } else if (_controlled.appPublished(snap.value, val.text, valueGen: snap.valueGen)) {
       _applyHostText(snap.value);
+    }
+    if (controllerChanged || oldWidget.snapshot.visible != snap.visible || oldWidget.snapshot.disabled != snap.disabled) {
+      _onControllerFocusChanged();
     }
   }
 
@@ -208,7 +217,7 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
       if (val.composing.isValid && !val.composing.isCollapsed) {
         _reconcileEditingValue(val, forceEndComposition: true);
       }
-      if (widget.controller.focusedNodeId == 0) {
+      if (!snap.visible || snap.disabled || widget.controller.focusedNodeId == 0) {
         _focusNode.unfocus();
       } else {
         Future<void>.microtask(() {
@@ -223,7 +232,7 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
   @override
   void dispose() {
     widget.controller.focusedNode.removeListener(_onControllerFocusChanged);
-    if (_wasFocused && !widget.controller.isDisposed) {
+    if (_wasFocused && !widget.controller.isDisposed && widget.controller.focusedNodeId == widget.snapshot.nodeId) {
       _wasFocused = false;
       widget.controller.reportFocus(widget.snapshot.nodeId, focused: false);
     }

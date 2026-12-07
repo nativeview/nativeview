@@ -11,56 +11,31 @@ import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_style.dart';
 
-const double _eps = 1e-6;
-const double _detEps = 1e-8;
-
-double _fin(double v, double fallback) => v.isFinite ? v : fallback;
-
-/// 2D affine surface matrix `[a, b, c, d, tx, ty]` (`x' = a*x + c*y + tx`, `y' = b*x + d*y + ty`).
-typedef NvAffine2D = ({double a, double b, double c, double d, double tx, double ty});
-
 /// Computes `M = T(origin) * T(tx, ty) * S(sx, sy) * R(deg) * T(-origin)` for [rect].
-NvAffine2D nvSurfaceTransformMatrix(TableReader tf, int row, Rect rect) {
-  final tx = _fin(tf.f32(row, TransformTable.translateX), 0.0);
-  final ty = _fin(tf.f32(row, TransformTable.translateY), 0.0);
-  final sx = _fin(tf.f32(row, TransformTable.scaleX), 1.0);
-  final sy = _fin(tf.f32(row, TransformTable.scaleY), 1.0);
-  final deg = _fin(tf.f32(row, TransformTable.rotateDeg), 0.0);
-  final ox = _fin(tf.f32(row, TransformTable.originX), 0.5).clamp(0.0, 1.0).toDouble();
-  final oy = _fin(tf.f32(row, TransformTable.originY), 0.5).clamp(0.0, 1.0).toDouble();
-  final w = math.max(0.0, _fin(rect.width, 0.0)), h = math.max(0.0, _fin(rect.height, 0.0));
-  final rx = _fin(rect.left, 0.0), ry = _fin(rect.top, 0.0);
-  final double sinR, cosR;
-  if (deg.abs() <= _eps) {
-    sinR = 0.0;
-    cosR = 1.0;
-  } else {
-    final rad = deg * math.pi / 180.0;
-    sinR = math.sin(rad);
-    cosR = math.cos(rad);
-  }
-  final a = sx * cosR, b = sy * sinR, c = -sx * sinR, d = sy * cosR;
-  final oxPx = rx + ox * w, oyPx = ry + oy * h;
-  return (a: a, b: b, c: c, d: d, tx: oxPx + tx - (a * oxPx + c * oyPx), ty: oyPx + ty - (b * oxPx + d * oyPx));
-}
+NvAffine2D nvSurfaceTransformMatrix(TableReader tf, int row, Rect rect) => nvAffineFromTransform(
+      translateX: tf.f32(row, TransformTable.translateX),
+      translateY: tf.f32(row, TransformTable.translateY),
+      scaleX: tf.f32(row, TransformTable.scaleX),
+      scaleY: tf.f32(row, TransformTable.scaleY),
+      rotateDeg: tf.f32(row, TransformTable.rotateDeg),
+      originX: tf.f32(row, TransformTable.originX),
+      originY: tf.f32(row, TransformTable.originY),
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    );
 
-/// Column-major 4×4 matrix for `Canvas.transform` / `Matrix4.fromFloat64List`.
-Float64List nvMatrix4FromAffine(NvAffine2D m) => Float64List.fromList(<double>[
-      m.a, m.b, 0, 0, //
-      m.c, m.d, 0, 0, //
-      0, 0, 1, 0, //
-      m.tx, m.ty, 0, 1,
-    ]);
+/// Axis-aligned bounding box of [r] mapped by [m].
+Rect nvTransformRectBounds(NvAffine2D m, Rect r) {
+  final (l, t, rt, b) = nvTransformBounds(m, r.left, r.top, r.right, r.bottom);
+  return Rect.fromLTRB(l, t, rt, b);
+}
 
 /// Inverse-maps [point] through node [row]'s transform for [rect], or `null` when singular.
 Offset? nvInverseTransformPoint(TableReader tf, int row, Rect rect, Offset point) {
-  final m = nvSurfaceTransformMatrix(tf, row, rect);
-  final det = m.a * m.d - m.b * m.c;
-  if (!det.isFinite || det.abs() < _detEps) return null;
-  final dx = point.dx - m.tx, dy = point.dy - m.ty;
-  final ix = (m.d * dx - m.c * dy) / det;
-  final iy = (-m.b * dx + m.a * dy) / det;
-  return ix.isFinite && iy.isFinite ? Offset(ix, iy) : null;
+  final inv = nvInverseAffinePoint(nvSurfaceTransformMatrix(tf, row, rect), point.dx, point.dy);
+  return inv == null ? null : Offset(inv.$1, inv.$2);
 }
 
 /// Reusable zero-per-node-`Paint` helper for outer/inset box shadows and gradient fills.

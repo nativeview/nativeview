@@ -348,18 +348,134 @@ void main() {
       expect(arrow.code, 'ArrowDown');
 
       expect(controller.traverseCount, 1, reason: 'Tab still routes through focus traversal');
-      expect(controller.dispatched.any((e) => e.key == 'Escape'), isTrue, reason: 'Escape routes through close key');
+      expect(controller.dispatched.any((e) => e.key == 'Tab'), isFalse,
+          reason: 'Tab KeyUp must not leak as orphan forwardKey after handled Tab traversal');
+      expect(controller.dispatched.any((e) => e.key == closeKeyEscape), isTrue, reason: 'Escape routes through close key');
+
+      // GoBack routes through forwardCloseKey (not forwardKey), with BrowserBack code.
+      final focusWidget = tester.widget<Focus>(
+        find.descendant(of: find.byType(NvCanvasView), matching: find.byType(Focus)).first,
+      );
+      focusWidget.onKeyEvent!(
+        focusWidget.focusNode!,
+        const KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey.browserBack,
+          logicalKey: LogicalKeyboardKey.goBack,
+          timeStamp: Duration.zero,
+        ),
+      );
+      focusWidget.onKeyEvent!(
+        focusWidget.focusNode!,
+        const KeyUpEvent(
+          physicalKey: PhysicalKeyboardKey.browserBack,
+          logicalKey: LogicalKeyboardKey.goBack,
+          timeStamp: Duration(milliseconds: 10),
+        ),
+      );
+      await tester.pump();
+      final goBackEvents = controller.dispatched.where((e) => e.key == closeKeyGoBack).toList();
+      expect(goBackEvents.length, 2, reason: 'GoBack sends DOWN + UP through forwardCloseKey');
+      expect(goBackEvents.every((e) => e.code == 'BrowserBack'), isTrue);
     });
 
-    test('nvKeyFromFlutterEvent maps special keys cleanly', () {
-      final ev = KeyDownEvent(
-        physicalKey: PhysicalKeyboardKey.enter,
-        logicalKey: LogicalKeyboardKey.enter,
-        timeStamp: Duration.zero,
-      );
-      final mapped = nvKeyFromFlutterEvent(ev);
-      expect(mapped?.key, 'Enter');
-      expect(mapped?.code, 'Enter');
+    test('nvKeyFromFlutterEvent maps punctuation, numpad, CapsLock, and close keys without debugName', () {
+      const cases = <(int, LogicalKeyboardKey, String, String)>[
+        (0x00070028, LogicalKeyboardKey.enter, 'Enter', 'Enter'),
+        (0x0007002D, LogicalKeyboardKey.minus, '-', 'Minus'),
+        (0x00070036, LogicalKeyboardKey.comma, ',', 'Comma'),
+        (0x00070038, LogicalKeyboardKey.slash, '/', 'Slash'),
+        (0x00070039, LogicalKeyboardKey.capsLock, 'CapsLock', 'CapsLock'),
+        (0x00070058, LogicalKeyboardKey.numpadEnter, 'Enter', 'NumpadEnter'),
+        (0x0007005D, LogicalKeyboardKey.numpad5, '5', 'Numpad5'),
+        (0x000C0224, LogicalKeyboardKey.goBack, closeKeyGoBack, 'BrowserBack'),
+      ];
+      for (final (usage, logical, wantKey, wantCode) in cases) {
+        final ev = KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey(usage),
+          logicalKey: logical,
+          character: wantKey.length == 1 ? wantKey : null,
+          timeStamp: Duration.zero,
+        );
+        final mapped = nvKeyFromFlutterEvent(ev);
+        expect(mapped?.key, wantKey, reason: 'key for usage 0x${usage.toRadixString(16)}');
+        expect(mapped?.code, wantCode, reason: 'code for usage 0x${usage.toRadixString(16)}');
+      }
+    });
+
+    test('captureTableOverlays accumulates ancestor translate and scale/rotate transforms', () {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
+      final translatedGroup = b.node(const Rect.fromLTWH(0, 0, 200, 200), parent: root);
+      final child1 = b.node(const Rect.fromLTWH(10, 20, 80, 30), parent: translatedGroup);
+      final scaledGroup = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: root);
+      final child2 = b.node(const Rect.fromLTWH(10, 10, 40, 20), parent: scaledGroup);
+      b
+        ..f32(transformShape, translatedGroup, TransformTable.translateX, 40)
+        ..f32(transformShape, translatedGroup, TransformTable.translateY, 15)
+        ..f32(transformShape, scaledGroup, TransformTable.scaleX, 2)
+        ..f32(transformShape, scaledGroup, TransformTable.scaleY, 2)
+        ..f32(transformShape, scaledGroup, TransformTable.originX, 0)
+        ..f32(transformShape, scaledGroup, TransformTable.originY, 0)
+        ..bits(visualShape, child1, VisualTable.background, packRgba(255, 0, 0))
+        ..bits(visualShape, child2, VisualTable.background, packRgba(0, 255, 0));
+
+      final capture = captureTableOverlays(b.tree(), <NvTableOverlay<NvOverlayNodeSnapshot>>[_ProbeOverlay()]);
+      final s1 = capture.entries.firstWhere((e) => e.snapshot.nodeId == child1).snapshot;
+      expect(s1.rect, const Rect.fromLTWH(50, 35, 80, 30), reason: 'pure ancestor translation shifts snapshot rect');
+      expect(s1.transform, isNull);
+
+      final s2 = capture.entries.firstWhere((e) => e.snapshot.nodeId == child2).snapshot;
+      expect(s2.transform, isNotNull, reason: 'ancestor scale attaches affine transform to snapshot');
+      expect(s2.transform!.a, closeTo(2.0, 1e-5));
+      expect(s2.transform!.d, closeTo(2.0, 1e-5));
     });
   });
+}
+
+final class _ProbeSnapshot extends NvOverlayNodeSnapshot {
+  const _ProbeSnapshot({
+    required super.nodeId,
+    required super.rect,
+    required super.textStyle,
+    required super.visible,
+    required super.disabled,
+    required super.zOrder,
+    super.clipRect,
+    super.transform,
+  });
+}
+
+final class _ProbeOverlay extends NvTableOverlay<_ProbeSnapshot> {
+  @override
+  Key64 get tableKey => VisualTable.key;
+
+  @override
+  _ProbeSnapshot? capture(
+    NvSceneTree tree,
+    TableReader table,
+    int row,
+    int index,
+    Rect visualRect,
+    NvTextStyle textStyle, {
+    required bool visible,
+    required bool disabled,
+    required int zOrder,
+    Rect? clipRect,
+    NvAffine2D? transform,
+    NvSceneResources? resources,
+  }) =>
+      _ProbeSnapshot(
+        nodeId: tree.s.nodeId(index),
+        rect: visualRect,
+        textStyle: textStyle,
+        visible: visible,
+        disabled: disabled,
+        zOrder: zOrder,
+        clipRect: clipRect,
+        transform: transform,
+      );
+
+  @override
+  Widget buildOverlay(BuildContext context, NvCanvasController controller, _ProbeSnapshot snapshot) =>
+      const SizedBox.shrink();
 }

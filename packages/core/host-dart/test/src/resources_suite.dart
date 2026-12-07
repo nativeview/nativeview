@@ -91,4 +91,19 @@ void runCoreResources(Check c) {
   c.that(NvBackgroundFillView.tryDecode(negRadius) == null, 'background_fill rejects negative radial radius');
   final nanStop = encodeLinearBackgroundFill(0, const [(double.nan, 0xFF000000)]);
   c.that(NvBackgroundFillView.tryDecode(nanStop) == null, 'background_fill rejects NaN stop offset');
+
+  // Stability of NvGradientStopsView.normalized() for >32 stops (where Dart Dual-Pivot Quicksort is unstable).
+  final manyStops = <(double, int)>[
+    (1.0, 0xFF999999), // forces unsorted path
+    for (var i = 0; i < 48; i++) (0.5, 0xFF000000 | i),
+    (0.0, 0xFF888888),
+  ];
+  final manyLinear = NvBackgroundFillView.tryDecode(encodeLinearBackgroundFill(0, manyStops))!;
+  final normMany = manyLinear.stops.normalized();
+  c.eq(normMany.length, 50, 'normalized length');
+  c.eq(normMany.first.$2, 0xFF888888, '0.0 stop first');
+  c.eq(normMany.last.$2, 0xFF999999, '1.0 stop last');
+  for (var i = 0; i < 48; i++) {
+    c.eq(normMany[i + 1].$2, 0xFF000000 | i, 'equal-offset stop $i preserves original order');
+  }
 }

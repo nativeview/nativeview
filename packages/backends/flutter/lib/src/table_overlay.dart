@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'canvas_controller.dart';
+import 'scene_effects.dart';
 import 'scene_painter.dart' show NvSceneResources;
 import 'scene_style.dart';
 import 'scene_tree.dart';
@@ -22,6 +23,7 @@ abstract class NvOverlayNodeSnapshot {
     required this.disabled,
     required this.zOrder,
     this.clipRect,
+    this.transform,
   });
 
   /// Stable raw `NodeId` of this node (used to key overlay widget state across frames).
@@ -44,6 +46,9 @@ abstract class NvOverlayNodeSnapshot {
 
   /// Optional ancestor clip rect in surface coordinates (from scroll/overflow clipping).
   final Rect? clipRect;
+
+  /// Optional non-translation 2D affine surface transform accumulated from this node & ancestors.
+  final NvAffine2D? transform;
 }
 
 /// Pluggable interactive Flutter widget overlay for nodes carrying a module table [tableKey].
@@ -71,6 +76,7 @@ abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> {
     required bool disabled,
     required int zOrder,
     Rect? clipRect,
+    NvAffine2D? transform,
     NvSceneResources? resources,
   });
 
@@ -152,7 +158,7 @@ NvOverlayCapture captureTableOverlays(
   final suppressed = <int>{};
   var zOrder = 0;
 
-  void visit(int index, Offset shift, bool parentHidden, NvTextStyle inherited, Rect? clip) {
+  void visit(int index, Offset shift, bool parentHidden, NvTextStyle inherited, Rect? clip, NvAffine2D? parentTf) {
     if (!w.enter(index) || tree.isDisplayNone(index)) return;
     final v = tree.visual;
     final vr = s.rowOf(v, index);
@@ -165,16 +171,30 @@ NvOverlayCapture captureTableOverlays(
           };
     if (vr >= 0 && v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0) <= 0.001) return;
 
-    final rect = tree.rectOf(index).shift(-shift);
+    final localRect = tree.rectOf(index).shift(-shift);
+    final tr = s.rowOf(tree.transform, index);
+    final effTf = tr >= 0
+        ? (parentTf == null
+            ? nvSurfaceTransformMatrix(tree.transform!, tr, localRect)
+            : nvComposeAffine(parentTf, nvSurfaceTransformMatrix(tree.transform!, tr, localRect)))
+        : parentTf;
+    final pureTranslate = effTf != null &&
+        (effTf.a - 1.0).abs() <= 1e-6 &&
+        effTf.b.abs() <= 1e-6 &&
+        effTf.c.abs() <= 1e-6 &&
+        (effTf.d - 1.0).abs() <= 1e-6;
+    final rect = pureTranslate ? localRect.shift(Offset(effTf.tx, effTf.ty)) : localRect;
+    final bounds = effTf == null ? rect : (pureTranslate ? rect : nvTransformRectBounds(effTf, localRect));
+    final overlayTf = (effTf == null || pureTranslate) ? null : effTf;
     final style = inherited.resolve(s, typo, index);
-    if (!hidden && rect.width > 0 && rect.height > 0 && (clip == null || !rect.intersect(clip).isEmpty)) {
+    if (!hidden && bounds.width > 0 && bounds.height > 0 && (clip == null || !bounds.intersect(clip).isEmpty)) {
       final ir = s.rowOf(tree.interaction, index);
       final disabled = ir >= 0 && tree.interaction!.boolean(ir, InteractionTable.disabled);
       for (final (overlay, table) in bound!) {
         final row = s.rowOf(table, index);
         if (row < 0) continue;
         final snap = overlay.capture(tree, table, row, index, rect, style,
-            visible: !hidden, disabled: disabled, zOrder: zOrder++, clipRect: clip, resources: resources);
+            visible: !hidden, disabled: disabled, zOrder: zOrder++, clipRect: clip, transform: overlayTf, resources: resources);
         if (snap != null) {
           entries.add(NvCapturedOverlay(overlay, snap));
           if (overlay.suppressesTablePainter) suppressed.add(snap.nodeId);
@@ -182,21 +202,21 @@ NvOverlayCapture captureTableOverlays(
       }
     }
 
-    final childClip = tree.clipsChildren(index) ? (clip == null ? rect : clip.intersect(rect)) : clip;
+    final childClip = tree.clipsChildren(index) ? (clip == null ? bounds : clip.intersect(bounds)) : clip;
     final childShift = shift + tree.scrollShift(index);
     for (final kid in tree.paintOrder(index)) {
-      visit(kid, childShift, hidden, style, childClip);
+      visit(kid, childShift, hidden, style, childClip, effTf);
     }
   }
 
   final baseStyle = NvTextStyle(fontFamily: defaultFontFamily);
   final ov = s.overlays;
   final modal = ov.find(s.facts.topmostModal);
-  if (modal < 0) visit(root, Offset.zero, false, baseStyle, null);
+  if (modal < 0) visit(root, Offset.zero, false, baseStyle, null, null);
   for (var k = modal < 0 ? 0 : modal; k < ov.count; k++) {
     final ovIdx = s.indexOf(ov.nodeId(k));
     if (ovIdx < 0) continue;
-    visit(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, baseStyle, null);
+    visit(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, baseStyle, null, null);
   }
   return entries.isEmpty && suppressed.isEmpty ? NvOverlayCapture.empty : NvOverlayCapture(s.sceneEpoch, entries, suppressed);
 }

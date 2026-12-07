@@ -372,9 +372,10 @@ class NvCanvasController extends ChangeNotifier {
       ]);
       return;
     }
-    if (prev == nodeId) {
-      _focusedNode.value = 0;
+    if (prev != nodeId) {
+      return;
     }
+    _focusedNode.value = 0;
     dispatch([RuntimeEvent.focus(nodeId, focused: false, timestampUs: ts)]);
   }
 

@@ -128,7 +128,14 @@ final class NvGradientStopsView {
     final list = <(double, int)>[
       for (var i = 0; i < length; i++) (offset(i).isFinite ? offset(i).clamp(0.0, 1.0).toDouble() : 0.0, color(i)),
     ];
-    if (!isNormalized) list.sort((a, b) => a.$1.compareTo(b.$1));
+    if (!isNormalized) {
+      final order = List<int>.generate(length, (i) => i);
+      order.sort((a, b) {
+        final cmp = list[a].$1.compareTo(list[b].$1);
+        return cmp != 0 ? cmp : a.compareTo(b);
+      });
+      return [for (final i in order) list[i]];
+    }
     return list;
   }
 }
@@ -245,4 +252,83 @@ Uint8List encodeRadialBackgroundFill(double centerX, double centerY, double radi
       ..setUint32(24 + i * 8, stops[i].$2 & 0xFFFFFFFF, Endian.little);
   }
   return out;
+}
+
+/// 2D affine surface matrix `[a, b, c, d, tx, ty]` (`x' = a*x + c*y + tx`, `y' = b*x + d*y + ty`).
+typedef NvAffine2D = ({double a, double b, double c, double d, double tx, double ty});
+
+double _finVal(double v, double fallback) => v.isFinite ? v : fallback;
+
+/// Computes `M = T(origin) * T(tx, ty) * S(sx, sy) * R(deg) * T(-origin)` matching `Transform2D`.
+NvAffine2D nvAffineFromTransform({
+  required double translateX,
+  required double translateY,
+  required double scaleX,
+  required double scaleY,
+  required double rotateDeg,
+  required double originX,
+  required double originY,
+  required double left,
+  required double top,
+  required double width,
+  required double height,
+}) {
+  final tx = _finVal(translateX, 0.0), ty = _finVal(translateY, 0.0);
+  final sx = _finVal(scaleX, 1.0), sy = _finVal(scaleY, 1.0);
+  final deg = _finVal(rotateDeg, 0.0);
+  final ox = _finVal(originX, 0.5).clamp(0.0, 1.0).toDouble();
+  final oy = _finVal(originY, 0.5).clamp(0.0, 1.0).toDouble();
+  final w = math.max(0.0, _finVal(width, 0.0)), h = math.max(0.0, _finVal(height, 0.0));
+  final rx = _finVal(left, 0.0), ry = _finVal(top, 0.0);
+  final double sinR, cosR;
+  if (deg.abs() <= 1e-6) {
+    sinR = 0.0;
+    cosR = 1.0;
+  } else {
+    final rad = deg * math.pi / 180.0;
+    sinR = math.sin(rad);
+    cosR = math.cos(rad);
+  }
+  final a = sx * cosR, b = sy * sinR, c = -sx * sinR, d = sy * cosR;
+  final oxPx = rx + ox * w, oyPx = ry + oy * h;
+  return (a: a, b: b, c: c, d: d, tx: oxPx + tx - (a * oxPx + c * oyPx), ty: oyPx + ty - (b * oxPx + d * oyPx));
+}
+
+/// Column-major 4×4 matrix for `Canvas.transform` / `Matrix4.fromFloat64List`.
+Float64List nvMatrix4FromAffine(NvAffine2D m) => Float64List.fromList(<double>[
+      m.a, m.b, 0, 0, m.c, m.d, 0, 0, 0, 0, 1, 0, m.tx, m.ty, 0, 1,
+    ]);
+
+/// Composes two 2D affine transforms (`outer * inner`).
+NvAffine2D nvComposeAffine(NvAffine2D o, NvAffine2D i) => (
+      a: o.a * i.a + o.c * i.b,
+      b: o.b * i.a + o.d * i.b,
+      c: o.a * i.c + o.c * i.d,
+      d: o.b * i.c + o.d * i.d,
+      tx: o.a * i.tx + o.c * i.ty + o.tx,
+      ty: o.b * i.tx + o.d * i.ty + o.ty,
+    );
+
+/// Inverse-maps `(px, py)` through [m], returning `null` when singular.
+(double, double)? nvInverseAffinePoint(NvAffine2D m, double px, double py) {
+  final det = m.a * m.d - m.b * m.c;
+  if (!det.isFinite || det.abs() < 1e-8) return null;
+  final dx = px - m.tx, dy = py - m.ty;
+  final ix = (m.d * dx - m.c * dy) / det;
+  final iy = (-m.b * dx + m.a * dy) / det;
+  return ix.isFinite && iy.isFinite ? (ix, iy) : null;
+}
+
+/// Axis-aligned bounding box `(left, top, right, bottom)` of `(l, t, r, b)` mapped by [m].
+(double, double, double, double) nvTransformBounds(NvAffine2D m, double l, double t, double r, double b) {
+  double x(double px, double py) => m.a * px + m.c * py + m.tx;
+  double y(double px, double py) => m.b * px + m.d * py + m.ty;
+  final x0 = x(l, t), y0 = y(l, t), x1 = x(r, t), y1 = y(r, t);
+  final x2 = x(l, b), y2 = y(l, b), x3 = x(r, b), y3 = y(r, b);
+  return (
+    math.min(math.min(x0, x1), math.min(x2, x3)),
+    math.min(math.min(y0, y1), math.min(y2, y3)),
+    math.max(math.max(x0, x1), math.max(x2, x3)),
+    math.max(math.max(y0, y1), math.max(y2, y3)),
+  );
 }

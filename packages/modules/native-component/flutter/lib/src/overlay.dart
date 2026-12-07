@@ -32,6 +32,7 @@ final class NvNativeComponentOverlaySnapshot extends NvOverlayNodeSnapshot {
     required super.disabled,
     required super.zOrder,
     super.clipRect,
+    super.transform,
     required this.name,
     required this.props,
   });
@@ -52,11 +53,12 @@ final class NvNativeComponentOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.disabled == disabled &&
       other.zOrder == zOrder &&
       other.clipRect == clipRect &&
+      other.transform == transform &&
       other.name == name &&
       (identical(other.props, props) || listEquals(other.props, props));
 
   @override
-  int get hashCode => Object.hash(nodeId, rect, textStyle, visible, disabled, zOrder, clipRect, name, props.length);
+  int get hashCode => Object.hash(nodeId, rect, textStyle, visible, disabled, zOrder, clipRect, transform, name, props.length);
 }
 
 /// Interactive `nv.native_component` overlay, mounted via [NvCanvasView.overlays].
@@ -84,6 +86,7 @@ final class NvNativeComponentFlutterOverlay extends NvTableOverlay<NvNativeCompo
     required bool disabled,
     required int zOrder,
     Rect? clipRect,
+    NvAffine2D? transform,
     NvSceneResources? resources,
   }) {
     final s = tree.s;
@@ -97,6 +100,7 @@ final class NvNativeComponentFlutterOverlay extends NvTableOverlay<NvNativeCompo
       disabled: disabled,
       zOrder: zOrder,
       clipRect: clipRect,
+      transform: transform,
       name: s.str(table, row, NativeComponentTable.component),
       props: nvNativeComponentProps(payload),
     );
