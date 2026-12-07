@@ -38,7 +38,12 @@ pub use feedback::{error_boundary, tooltip};
 pub use feedback::{toast, tooltip_state};
 #[cfg(feature = "motion")]
 pub use layout::disclosure;
-pub use layout::{collapsible, keyboard_avoiding, navbar, split_pane, split_pane_state, tabs};
+pub use layout::{collapsible, dock, keyboard_avoiding, navbar, split_pane, split_pane_state, tabs};
+pub use dock::{
+    hit_test_drop_zone, use_dock_state, DockAction, DockGroupId, DockHandle, DockLayout, DockNode,
+    DockPanel, DockPanelRenderer, DockSplitId, DockTreeState, DockZone, MAX_DOCK_DEPTH,
+    MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
+};
 
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 pub use command_palette::CommandPalette;

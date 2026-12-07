@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Recursive `DockLayout` (`nativeview-ui`) & Shared-Element `Hero` Transitions (`nativeview-router`)
+
+- **Recursive Docking Workspace (`packages/framework/ui/src/components/layout/dock/`)**:
+  - Added pure binary docking tree state machine `DockTreeState<K>` (`DockNode::{Group, Split}`, `DockPanel`, `DockZone`, `DockAction`, zero-alloc geometric `hit_test_drop_zone`, automatic empty-group/split collapsing, tab reorder, panel move/close, group maximize/restore) and zero-serde `nativeview-codec` binary persistence (`encode_binary`/`decode_binary` with magic, version, depth, duplicate-ID, and bounds checks).
+  - Added `Copy` reactive `DockHandle<K>` (`use_dock_state`) with three-tier fine-grained revision signals (`structure_rev`, `ratio_rev`, `tab_rev`) so divider resizing and tab switching never remount sibling panels, paired with accessible `DockLayout` (`AriaRole::Separator`, `AriaRole::TabList`/`Tab`/`TabPanel` with resolved `debug_id` `aria-controls`/`aria-labelledby` across AccessKit and Web SSR, pointer-captured `on_pan` + keyboard resizing).
+  - Marked `docking-splitpane-treeview` done in `docs/progress.json`.
+- **Declarative Shared-Element `Hero` Transitions (`packages/framework/router/src/{hero.rs,view_ui/hero.rs}`)**:
+  - Added zero-allocation steady-state `HeroStore`, `Copy` reactive `HeroRegistry` (`use_hero_registry`, `try_use_hero_registry`, `HeroRegistry::provide`, automatically provided by `RouterProvider` and `Tabs`), and declarative `Hero` `View` built on `nativeview_physics::{HeroFlight, FlipTransform, HeroRect}` with mid-flight interruption snapshotting, live destination retargeting, velocity-preserving reversal, interactive back-gesture return scrubbing, corner-radius morphing, and `prefers-reduced-motion` instant snap.
+- **Verification**: `cargo test -p nativeview-router` (36/36 + 4 doctests, `CountingAlloc == 0`), `cargo test -p nativeview-ui --test suite -- dock_layout` (4/4, `CountingAlloc == 0`, no-remount-on-resize, Web SSR + AccessKit IDREF resolution), `wasm32-unknown-unknown`, 0-warning `clippy`, `arch-invariants` `file_size`, and `cargo xtask progress check`.
+
+---
+
 ## Skia Unicode Shaping, CJK Han Unification, Color Emoji & Background Text-Stack Warmup (`RN #60085, #60095`)
 
 - **BCP-47 CJK Han Unification & Cross-OS Script Fallback (`packages/backends/skia/src/text/{fallback,mod}.rs`)**:

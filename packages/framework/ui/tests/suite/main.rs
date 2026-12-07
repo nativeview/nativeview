@@ -22,6 +22,7 @@ mod core_controls;
 mod core_controls_alloc;
 #[cfg(feature = "overlays")]
 mod date_picker;
+mod dock_layout;
 #[cfg(all(feature = "overlays", feature = "motion"))]
 mod dynamic_type_reflow;
 #[cfg(all(feature = "overlays", not(target_arch = "wasm32")))]

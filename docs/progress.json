@@ -1941,8 +1941,8 @@
               {
                 "id": "docking-splitpane-treeview",
                 "name": "Docking Layouts, Nested SplitPane & Virtualized TreeView",
-                "status": "partial",
-                "evidence": "SplitPane and virtualized TreeView (O(viewport) 100k-node rendering, WAI-ARIA APG Tree/TreeItem + SetSemantics posinset/setsize, 0-alloc navigation) shipped in nativeview-ui; docking layouts remain open."
+                "status": "done",
+                "evidence": "SplitPane, virtualized TreeView (O(viewport) 100k-node rendering, WAI-ARIA APG Tree/TreeItem + SetSemantics posinset/setsize, 0-alloc navigation), and recursive DockLayout (DockTreeState/DockHandle with 3-tier no-remount signals, tab groups, maximize/restore, 0-alloc drop-zone hit-test/resize, and nativeview-codec binary persistence) shipped in nativeview-ui."
               },
               {
                 "id": "undo-redo-command-palette",
