@@ -20,10 +20,11 @@ use nativeview_haptics::{
 use nativeview_host_services::{ServiceError, ServiceSlots};
 use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
 use nativeview_linking::{
-    DirectLinkingClient, EVENT_URL_RECEIVED, LinkingService, MAX_PENDING_URLS,
-    NV_MOD_LINKING_SERVICE_ID, validate_linking_url,
+    DirectLinkingClient, EVENT_URL_RECEIVED, LinkingService, NV_MOD_LINKING_SERVICE_ID,
+    validate_linking_url,
 };
-use nativeview_reactive::{ScopeId, create_effect, provide_context_in_scope, try_use_context};
+use nativeview_reactive::{ScopeId, create_effect, provide_context_in_scope};
+pub use nativeview_router::{LaunchUrlSync, drain_pending_urls, take_pending_url};
 #[cfg(feature = "secure-store")]
 use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend, SecureStoreService};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
@@ -212,33 +213,6 @@ pub fn open_external_url(
 ) -> Result<(), ServiceError> {
     let clean = validate_safe_external_url(url)?;
     direct_or_slots!(host, slots, DirectLinkingClient => value LinkingService, |b| b.open_url(clean))
-}
-
-/// Atomically pops the oldest queued deep-link URL from Direct-FFI or `ServiceSlots`.
-pub fn take_pending_url(
-    host: Option<&DirectHostHandle>,
-    slots: Option<&ServiceSlots>,
-) -> Result<Option<String>, ServiceError> {
-    direct_or_slots!(host, slots, DirectLinkingClient => value LinkingService, |b| b.take_pending_url())
-}
-
-/// Drains the host's deep-link queue in FIFO order, bounded to [`MAX_PENDING_URLS`] (one queue's
-/// capacity, so a single drain empties it). Called on bind and on every payload-free
-/// `url_received` wake-up: the queue is the single source of truth, so coalesced wake-ups and
-/// links queued while unbound or unmounted route exactly once.
-pub fn drain_pending_urls(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) -> Vec<String> {
-    let mut urls = Vec::new();
-    while urls.len() < MAX_PENDING_URLS {
-        match take_pending_url(host, slots) {
-            Ok(Some(url)) => urls.push(url),
-            Ok(None) | Err(ServiceError::Unsupported) => break,
-            Err(e) => {
-                eprintln!("[nativeview-studio-workspace] Warning: take_pending_url failed: {e}");
-                break;
-            }
-        }
-    }
-    urls
 }
 
 #[inline]
@@ -462,35 +436,6 @@ pub(crate) fn run_palette_host_effect(
                 let _ = ctrl.start_save_markdown(FsOpOwner::Bridge, store, host, services);
             }
         }
-    }
-}
-
-/// Per-surface record (root-scope context of the surface's `VirtualDom`) of the Direct binding
-/// revision whose queued launch deep links (`take_pending_url()`) were already drained, so the
-/// module's synchronous bind and [`StudioDirectHostBridge`] never drain them twice on bind.
-/// `None` while unbound.
-#[derive(Clone, Default)]
-pub(crate) struct LaunchUrlSync(Rc<Cell<Option<u64>>>);
-
-impl LaunchUrlSync {
-    /// The current surface's record, provided at its root on first use (call inside any scope of
-    /// the surface; a rebuilt surface starts with a fresh record).
-    pub(crate) fn from_root() -> Self {
-        try_use_context::<Self>().unwrap_or_else(|| {
-            let v = Self::default();
-            provide_context_in_scope(ScopeId::ROOT, v.clone());
-            v
-        })
-    }
-
-    /// Records `rev` (or the unbound state) as already synced.
-    pub(crate) fn record(&self, rev: Option<u64>) {
-        self.0.set(rev);
-    }
-
-    /// Marks `rev` synced, returning `true` only if it was NOT already synced.
-    fn mark(&self, rev: u64) -> bool {
-        self.0.replace(Some(rev)) != Some(rev)
     }
 }
 

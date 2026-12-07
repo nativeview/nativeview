@@ -17,10 +17,14 @@ mod elements;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use nativeview_app::DirectHostHandle;
+use nativeview_host_services::ServiceSlots;
 use nativeview_reactive::{batch, try_use_context, FlatStr, LocalSignal, Memo, Signal};
 use nativeview_view::{AnyView, View};
 
+use crate::deeplink::DeepLinkConfig;
 use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
+use crate::linking_drain::drain_matching_routes;
 use crate::query::QueryParams;
 use crate::route::Routable;
 use crate::stack::{NavigationError, NavigationTransition};
@@ -188,6 +192,19 @@ impl<R: Routable> Navigator<R> {
         res
     }
 
+    /// Drains up to [`crate::MAX_PENDING_URLS`] pending URLs from Direct-FFI or `ServiceSlots`,
+    /// matches each against `config`, and applies every matched route via [`Self::apply_deep_link`].
+    pub fn drain_pending_deep_links(
+        &self,
+        config: &DeepLinkConfig,
+        host: Option<&DirectHostHandle>,
+        slots: Option<&ServiceSlots>,
+    ) -> usize {
+        drain_matching_routes::<R>(config, host, slots, |route| {
+            let _ = self.apply_deep_link(route);
+        })
+    }
+
     pub fn open_modal(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(|d| d.open_modal(route));
         if res.is_ok() {
@@ -306,6 +323,30 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
         }
         res
     }
+
+    /// Applies a deep-link route onto the active tab's stack and syncs `route_uri`,
+    /// `active_tab_index`, and `rev`.
+    pub fn apply_deep_link(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        let rc = self.state.with_untracked(Rc::clone);
+        let res = rc.borrow_mut().apply_deep_link(route);
+        if res.is_ok() {
+            self.notify_transition();
+        }
+        res
+    }
+
+    /// Drains up to [`crate::MAX_PENDING_URLS`] pending URLs from Direct-FFI or `ServiceSlots`,
+    /// matches each against `config`, and applies every matched route via [`Self::apply_deep_link`].
+    pub fn drain_pending_deep_links(
+        &self,
+        config: &DeepLinkConfig,
+        host: Option<&DirectHostHandle>,
+        slots: Option<&ServiceSlots>,
+    ) -> usize {
+        drain_matching_routes::<R>(config, host, slots, |route| {
+            let _ = self.apply_deep_link(route);
+        })
+    }
 }
 
 /// Returns the [`Navigator<R>`] from the nearest enclosing [`RouterProvider`] or [`Tabs`].
@@ -385,6 +426,10 @@ pub mod prelude {
         Tabs, WebHistoryNavDriver,
     };
     pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
+    pub use crate::linking_drain::{
+        drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
+        NV_MOD_LINKING_SERVICE_ID,
+    };
     pub use crate::define_routes;
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;

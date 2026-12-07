@@ -7,6 +7,7 @@
 pub mod channel;
 pub mod deeplink;
 pub mod guard;
+pub mod linking_drain;
 pub mod nav_codec;
 pub mod query;
 pub mod route;
@@ -23,6 +24,10 @@ pub use channel::{
     NAV_FLAG_IS_MODAL, NAV_PACKET_MAGIC, NAV_PACKET_MIN_BYTES, NAV_PACKET_VERSION,
 };
 pub use deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
+pub use linking_drain::{
+    drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
+    NV_MOD_LINKING_SERVICE_ID,
+};
 pub use view_ui::{
     try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
     use_params, use_query, use_route, use_router, use_tab_navigator, Link,
@@ -52,6 +57,10 @@ pub use web::{
 pub mod prelude {
     pub use crate::channel::{NavPacket, RouterChannelBridge};
     pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
+    pub use crate::linking_drain::{
+        drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
+        NV_MOD_LINKING_SERVICE_ID,
+    };
     pub use crate::define_routes;
         pub use crate::view_ui::{
         try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,

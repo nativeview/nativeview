@@ -11,8 +11,12 @@ keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
 [dependencies]
+nativeview-abi = { workspace = true }
+nativeview-app = { workspace = true }
 nativeview-codec = { workspace = true }
+nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }
+nativeview-linking = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
@@ -20,8 +24,8 @@ nativeview-view = { version = "0.1.0-rc.1", path = "../../core/view", default-fe
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
-nativeview-abi = { workspace = true }
 nativeview-backend-headless = { workspace = true }
+nativeview-engine = { workspace = true }
 nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

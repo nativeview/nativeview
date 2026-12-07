@@ -4467,9 +4467,13 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-host-services",
  "nativeview-interop",
+ "nativeview-linking",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-style",

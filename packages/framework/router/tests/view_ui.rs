@@ -434,3 +434,237 @@ fn surface_push(surface: &mut ReactiveSurface, nav: Navigator<ViewRoute>, route:
     });
     let _ = surface.reconcile(FrameId(2));
 }
+
+#[test]
+fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind() {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use nativeview_abi::{
+        InterfaceId, NvDirectHostEnv, NvModStatus, OwnedHostOps, SurfaceToken,
+        NV_DIRECT_ABI_VERSION,
+    };
+    use nativeview_app::ReactiveRuntimeApp;
+    use nativeview_engine::RuntimeApp;
+    use nativeview_host_services::ServiceSlots;
+    use nativeview_linking::{
+        box_linking_host_ops, LinkingBackend, LinkingService, MemoryLinking, NvModLinkingHostOps,
+        NV_MOD_LINKING_SCHEMA_HASH,
+    };
+
+    // 1. Bounded drain guard against a pathological infinite queue: MUST cap at MAX_PENDING_URLS.
+    struct InfiniteLinking {
+        calls: AtomicUsize,
+    }
+    impl LinkingBackend for InfiniteLinking {
+        fn open_url(&self, _url: &str) -> Result<(), NvModStatus> {
+            Ok(())
+        }
+        fn can_open_url(&self, _url: &str) -> Result<bool, NvModStatus> {
+            Ok(true)
+        }
+        fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
+            let n = self.calls.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(format!("nv://app/issues/{n}")))
+        }
+    }
+    let inf = Arc::new(InfiniteLinking {
+        calls: AtomicUsize::new(0),
+    });
+    let inf_slots = ServiceSlots::builder()
+        .set_value(LinkingService::new(Arc::clone(&inf)))
+        .build();
+    let drained = drain_pending_urls(None, Some(&inf_slots));
+    assert_eq!(drained.len(), MAX_PENDING_URLS);
+    assert_eq!(inf.calls.load(Ordering::Relaxed), MAX_PENDING_URLS);
+
+    // 2. ServiceSlots-backed RouterProvider drains queued launch URLs on mount FIFO and ignores
+    //    unmatched URLs silently.
+    let mem = Arc::new(MemoryLinking::new());
+    mem.enqueue_launch_url("https://untrusted.example/ignored")
+        .expect("enqueue ignored");
+    mem.enqueue_url("nv://app/settings/profile")
+        .expect("enqueue profile");
+    mem.enqueue_url("nv://app/issues/77?tab=diff")
+        .expect("enqueue issue");
+    let slots = Arc::new(
+        ServiceSlots::builder()
+            .set_value(LinkingService::new(Arc::clone(&mem)))
+            .build(),
+    );
+
+    let cfg = DeepLinkConfig::new()
+        .with_scheme("nv")
+        .with_scheme_host("app");
+    let slots_for_view = Arc::clone(&slots);
+    let mut slots_surface = ReactiveSurface::new(SurfaceId::new(20, 0), move || {
+        RouterProvider::new(ViewRoute::Home, |r| Text(format!("DL:{}", r.to_path())))
+            .with_deep_links(cfg.clone())
+            .with_linking_slots(Arc::clone(&slots_for_view))
+    });
+    let _ = slots_surface.reconcile(FrameId(1));
+    assert!(
+        collect_texts(slots_surface.store())
+            .iter()
+            .any(|t| t == "DL:/issues/77?tab=diff"),
+        "RouterProvider must drain queued ServiceSlots deep links FIFO on mount: {:?}",
+        collect_texts(slots_surface.store())
+    );
+    assert_eq!(mem.take_pending_url().unwrap(), None);
+
+    // 3. Direct-FFI ReactiveRuntimeApp + RouterProvider: mount/bind drain, live `url_received`,
+    //    coalesced wake-ups, and rebind drain of URLs queued while unbound.
+    struct MockDirectLinkingHost {
+        linking: Arc<MemoryLinking>,
+        ops: OwnedHostOps<NvModLinkingHostOps>,
+    }
+    unsafe extern "C" fn get_ops(
+        ctx: *mut c_void,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        expected_size: usize,
+    ) -> *const c_void {
+        if ctx.is_null() {
+            return std::ptr::null();
+        }
+        let host = unsafe { &*(ctx as *const MockDirectLinkingHost) };
+        if interface_id == InterfaceId(NV_MOD_LINKING_SERVICE_ID.raw())
+            && schema_hash == NV_MOD_LINKING_SCHEMA_HASH
+            && std::mem::size_of::<NvModLinkingHostOps>() >= expected_size
+        {
+            return host.ops.as_ptr().cast();
+        }
+        std::ptr::null()
+    }
+    impl MockDirectLinkingHost {
+        fn new() -> Box<Self> {
+            let linking = Arc::new(MemoryLinking::new());
+            let ops = box_linking_host_ops(Arc::clone(&linking));
+            Box::new(Self { linking, ops })
+        }
+        fn env(&self) -> NvDirectHostEnv {
+            NvDirectHostEnv {
+                abi_version: NV_DIRECT_ABI_VERSION,
+                struct_size: std::mem::size_of::<NvDirectHostEnv>() as u32,
+                surface: SurfaceToken::new(SurfaceId::ROOT, 1),
+                env_ctx: (self as *const Self).cast_mut().cast(),
+                get_host_ops: Some(get_ops),
+                alloc_async_slot: None,
+                cancel_async_slot: None,
+                async_done: None,
+                wake: None,
+            }
+        }
+    }
+
+    let host = MockDirectLinkingHost::new();
+    host.linking
+        .enqueue_launch_url("nv://app/docs/getting-started")
+        .expect("enqueue launch");
+
+    let cfg_direct = DeepLinkConfig::new()
+        .with_scheme("nv")
+        .with_scheme_host("app");
+    let mut app = ReactiveRuntimeApp::new(ReactiveSurface::new(SurfaceId::ROOT, move || {
+        RouterProvider::new(ViewRoute::Home, |r| Text(format!("DIRECT:{}", r.to_path())))
+            .with_deep_links(cfg_direct.clone())
+    }));
+    app.bind_direct_host_sync(Some(host.env()));
+    let _ = app.surface_mut().reconcile(FrameId(1));
+    assert!(
+        collect_texts(app.surface().store())
+            .iter()
+            .any(|t| t == "DIRECT:/docs/getting-started"),
+        "RouterProvider must drain launch URL on bind/mount: {:?}",
+        collect_texts(app.surface().store())
+    );
+    assert_eq!(host.linking.take_pending_url().unwrap(), None);
+
+    // Live `EVENT_URL_RECEIVED` drains multiple coalesced URLs FIFO.
+    host.linking
+        .enqueue_url("nv://app/settings/profile")
+        .expect("enqueue profile");
+    host.linking
+        .enqueue_url("nv://app/issues/404")
+        .expect("enqueue 404");
+    app.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]);
+    let _ = app.surface_mut().reconcile(FrameId(2));
+    assert!(
+        collect_texts(app.surface().store())
+            .iter()
+            .any(|t| t == "DIRECT:/issues/404"),
+        "live EVENT_URL_RECEIVED must drain queued URLs: {:?}",
+        collect_texts(app.surface().store())
+    );
+    // Coalesced follow-up wake-up with empty queue is a clean no-op.
+    app.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]);
+    let _ = app.surface_mut().reconcile(FrameId(3));
+    assert!(
+        collect_texts(app.surface().store())
+            .iter()
+            .any(|t| t == "DIRECT:/issues/404")
+    );
+
+    // URL queued while unbound drains once on rebind.
+    app.bind_direct_host_sync(None);
+    let _ = app.surface_mut().reconcile(FrameId(4));
+    host.linking
+        .enqueue_url("nv://app/settings/profile")
+        .expect("enqueue while unbound");
+    app.bind_direct_host_sync(Some(host.env()));
+    let _ = app.surface_mut().reconcile(FrameId(5));
+    assert!(
+        collect_texts(app.surface().store())
+            .iter()
+            .any(|t| t == "DIRECT:/settings/profile"),
+        "rebind must drain URL queued while unbound: {:?}",
+        collect_texts(app.surface().store())
+    );
+    assert_eq!(host.linking.take_pending_url().unwrap(), None);
+
+    // 4. `Tabs::with_deep_links` drains on mount and on live `EVENT_URL_RECEIVED`.
+    let tabs_host = MockDirectLinkingHost::new();
+    tabs_host
+        .linking
+        .enqueue_launch_url("nv://app/issues/88")
+        .expect("enqueue tabs launch");
+    let cfg_tabs = DeepLinkConfig::new()
+        .with_scheme("nv")
+        .with_scheme_host("app");
+    let mut tabs_app = ReactiveRuntimeApp::new(ReactiveSurface::new(SurfaceId::ROOT, move || {
+        Tabs::new(
+            vec![
+                TabSpec::new(AppTab::Home, "home", ViewRoute::Home),
+                TabSpec::new(AppTab::Docs, "docs", ViewRoute::Docs { slug: "intro".into() }),
+            ],
+            AppTab::Home,
+            |r| Text(format!("TABS:{}", r.to_path())),
+        )
+        .with_deep_links(cfg_tabs.clone())
+    }));
+    tabs_app.bind_direct_host_sync(Some(tabs_host.env()));
+    let _ = tabs_app.surface_mut().reconcile(FrameId(1));
+    assert!(
+        collect_texts(tabs_app.surface().store())
+            .iter()
+            .any(|t| t == "TABS:/issues/88"),
+        "Tabs must drain launch URL on mount: {:?}",
+        collect_texts(tabs_app.surface().store())
+    );
+
+    tabs_host
+        .linking
+        .enqueue_url("nv://app/docs/mobile-nav")
+        .expect("enqueue live tab url");
+    tabs_app.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]);
+    let _ = tabs_app.surface_mut().reconcile(FrameId(2));
+    assert!(
+        collect_texts(tabs_app.surface().store())
+            .iter()
+            .any(|t| t == "TABS:/docs/mobile-nav"),
+        "Tabs must drain live EVENT_URL_RECEIVED: {:?}",
+        collect_texts(tabs_app.surface().store())
+    );
+    assert_eq!(tabs_host.linking.take_pending_url().unwrap(), None);
+}
