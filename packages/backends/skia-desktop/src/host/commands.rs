@@ -11,7 +11,8 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use crate::host_bridge::{
-    DesktopHostBridge, DesktopSceneCommand, DesktopSurfaceRole, SurfaceOpenRequest,
+    chrome_hit_to_resize_direction, DesktopHostBridge, DesktopSceneCommand, DesktopSurfaceRole,
+    SurfaceOpenRequest,
 };
 use crate::multi_window::{apply_window_state, HostWakeEvent, SurfaceWindow};
 use crate::session::DesktopSession;
@@ -119,6 +120,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             max_h,
         })?;
         bridge.compute_flyout_bounds_for_size(surface_id, measured.width, measured.height)
+    }
+
+    fn window_for_surface(&self, surface_id: SurfaceId) -> Option<&SurfaceWindow<A>> {
+        self.window_id_for_surface(surface_id)
+            .and_then(|wid| self.windows.get(&wid))
     }
 
     fn reposition_window(&self, window: &Window, is_flyout: bool, bounds: WindowRect) {
@@ -267,9 +273,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     .host_services
                     .active_modal_blocker(surface_id)
                     .unwrap_or(surface_id);
-                if let Some(wid) = self.window_id_for_surface(target)
-                    && let Some(sw) = self.windows.get(&wid)
-                {
+                if let Some(sw) = self.window_for_surface(target) {
                     sw.window.focus_window();
                 }
             }
@@ -283,9 +287,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             DesktopSceneCommand::SetBounds { surface_id, bounds } => {
-                if let Some(wid) = self.window_id_for_surface(surface_id)
-                    && let Some(sw) = self.windows.get(&wid)
-                {
+                if let Some(sw) = self.window_for_surface(surface_id) {
                     self.reposition_window(
                         &sw.window,
                         self.flyout_specs.contains_key(&surface_id),
@@ -307,15 +309,24 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             DesktopSceneCommand::ReanchorFlyout { surface_id, bounds } => {
-                if let Some(wid) = self.window_id_for_surface(surface_id)
-                    && let Some(sw) = self.windows.get(&wid)
-                {
+                if let Some(sw) = self.window_for_surface(surface_id) {
                     self.reposition_window(&sw.window, true, bounds);
                 }
             }
             DesktopSceneCommand::RespondCloseRequest { allow, closed_ids } => {
                 if allow {
                     self.finalize_closed_surfaces(event_loop, &closed_ids);
+                }
+            }
+            DesktopSceneCommand::SetDecorations { surface_id, decorated } => {
+                if let Some(sw) = self.window_for_surface(surface_id) { sw.window.set_decorations(decorated); }
+            }
+            DesktopSceneCommand::StartDragWindow { surface_id } => {
+                if let Some(sw) = self.window_for_surface(surface_id) { let _ = sw.window.drag_window(); }
+            }
+            DesktopSceneCommand::StartDragResizeWindow { surface_id, hit } => {
+                if let Some(dir) = chrome_hit_to_resize_direction(hit) && let Some(sw) = self.window_for_surface(surface_id) {
+                    let _ = sw.window.drag_resize_window(dir);
                 }
             }
         }

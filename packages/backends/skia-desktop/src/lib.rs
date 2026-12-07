@@ -141,9 +141,9 @@ pub use app_headless::{
 };
 pub use debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
 pub use host_bridge::{
-    resolve_surface_token, scale_to_x100, CoreHostServices, DesktopCloseAction, DesktopHostBridge,
-    DesktopHostEvent, DesktopSceneCommand, DesktopSurfaceRole, MinimalDesktopHostBridge,
-    SlotHostBinding, SurfaceOpenRequest,
+    chrome_hit_to_resize_direction, resolve_surface_token, scale_to_x100, CoreHostServices,
+    DesktopCloseAction, DesktopHostBridge, DesktopHostEvent, DesktopSceneCommand,
+    DesktopSurfaceRole, MinimalDesktopHostBridge, SlotHostBinding, SurfaceOpenRequest,
 };
 pub use hot_app_slot::HotAppSlot;
 pub use hot_reload_client::HotReloadClient;

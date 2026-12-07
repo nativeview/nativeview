@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(view.to_css_string(), "\"opsz\" 24, \"wght\" 650");
 
         // CSS escaping for `"` and `\` prevents CSS/HTML attribute breakout.
-        let tricky = FontAxisTag::new([b'a', b'"', b'\\', b'z']).unwrap();
+        let tricky = FontAxisTag::new(*b"a\"\\z").unwrap();
         let tricky_vars = FontVariations::from_axes([FontVariationAxis::new(tricky, 1.0).unwrap()]);
         assert_eq!(tricky_vars.to_css_string(), "\"a\\\"\\\\z\" 1");
 

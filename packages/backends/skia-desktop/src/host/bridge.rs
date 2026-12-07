@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{HostServiceId, NvHostEventBatchBuilder, SurfaceId, SurfaceToken};
 use nativeview_interop::{
     AppPresence, DismissPolicy, FlyoutSizing, SurfaceMaterial, SurfacePresentation,
-    WindowLifecycleEvent, WindowManager, WindowRect, WindowState,
+    WindowChromeHit, WindowLifecycleEvent, WindowManager, WindowRect, WindowState,
 };
 use nativeview_layout::DynLayoutEngine;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::window::{Theme as WinitTheme, Window};
+use winit::window::{ResizeDirection, Theme as WinitTheme, Window};
 
 use crate::a11y::{A11yWindowAdapter, NoopA11yAdapter};
 pub use crate::core_services::{CoreHostServices, SlotHostBinding};
@@ -20,6 +20,23 @@ use crate::multi_window::HostWakeEvent;
 use crate::session::ShellSkiaBackend;
 use crate::text_exchange::{default_text_exchange, TextExchange};
 use crate::DesktopHostError;
+
+/// Maps a frameless resize-border [`WindowChromeHit`] onto `winit`'s [`ResizeDirection`].
+#[inline]
+#[must_use]
+pub const fn chrome_hit_to_resize_direction(hit: WindowChromeHit) -> Option<ResizeDirection> {
+    match hit {
+        WindowChromeHit::ResizeLeft => Some(ResizeDirection::West),
+        WindowChromeHit::ResizeRight => Some(ResizeDirection::East),
+        WindowChromeHit::ResizeTop => Some(ResizeDirection::North),
+        WindowChromeHit::ResizeBottom => Some(ResizeDirection::South),
+        WindowChromeHit::ResizeTopLeft => Some(ResizeDirection::NorthWest),
+        WindowChromeHit::ResizeTopRight => Some(ResizeDirection::NorthEast),
+        WindowChromeHit::ResizeBottomLeft => Some(ResizeDirection::SouthWest),
+        WindowChromeHit::ResizeBottomRight => Some(ResizeDirection::SouthEast),
+        _ => None,
+    }
+}
 
 /// Converts a logical HiDPI scale factor to fixed-point `x100` (`u16`), defaulting to `100`.
 pub fn scale_to_x100(scale_factor: f32) -> u16 {
@@ -182,6 +199,25 @@ pub enum DesktopSceneCommand {
         allow: bool,
         /// Surfaces to close when `allow` is `true`.
         closed_ids: Vec<SurfaceId>,
+    },
+    /// Toggles OS window chrome / titlebar decorations on `surface_id`.
+    SetDecorations {
+        /// Target [`SurfaceId`].
+        surface_id: SurfaceId,
+        /// `true` for OS frame, `false` for frameless borderless chrome.
+        decorated: bool,
+    },
+    /// Initiates a native OS window move drag on `surface_id`.
+    StartDragWindow {
+        /// Target [`SurfaceId`].
+        surface_id: SurfaceId,
+    },
+    /// Initiates a native OS edge/corner resize drag for a frameless [`WindowChromeHit`].
+    StartDragResizeWindow {
+        /// Target [`SurfaceId`].
+        surface_id: SurfaceId,
+        /// Frameless resize-border hit.
+        hit: WindowChromeHit,
     },
 }
 
