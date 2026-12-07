@@ -72,7 +72,7 @@ pub fn should_prevent_default_widget_key(
                     )
                 )
         }
-        "Enter" => nearest_summary_matches_key_el,
+        "Enter" => nearest_summary_matches_key_el || (target_tag.eq_ignore_ascii_case("INPUT") && target_role == Some("switch")),
         "ArrowLeft" | "ArrowRight" => owned_arrows.owns_horizontal(),
         "ArrowUp" | "ArrowDown" => owned_arrows.owns_vertical(),
         "Home" | "End" => owned_arrows != ArrowAxes::NONE,

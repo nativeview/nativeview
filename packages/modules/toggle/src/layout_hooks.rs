@@ -1,8 +1,8 @@
 //! Opt-in zero-allocation [`LeafMeasureHook`] for standalone [`Toggle`] (`nv.toggle`) nodes.
 
-use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size};
+use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size};
 use nativeview_store::Length;
-use nativeview_tables::tables::{Layout, Typography, Visual, has_visual_children};
+use nativeview_tables::tables::{Layout, Visual, has_visual_children};
 
 use crate::Toggle;
 
@@ -10,10 +10,6 @@ use crate::Toggle;
 pub const TOGGLE_CAPSULE_WIDTH: f32 = 44.0;
 /// Default switch capsule track height in logical points.
 pub const TOGGLE_CAPSULE_HEIGHT: f32 = 24.0;
-/// Horizontal gap between the switch capsule and a non-empty inline label in logical points.
-pub const TOGGLE_LABEL_GAP: f32 = 8.0;
-/// Fallback label font size in logical points when `Typography::font_size` is not explicitly set.
-pub const TOGGLE_DEFAULT_FONT_SIZE: f32 = 14.0;
 
 #[inline]
 fn clamp_non_neg(v: f32) -> f32 {
@@ -35,10 +31,12 @@ fn positive_points(len: Length) -> f32 {
 
 /// Zero-allocation intrinsic [`LeafMeasureHook`] for standalone [`Toggle`] (`nv.toggle`) nodes.
 ///
-/// Returns the standard `44x24` switch capsule dimensions when `label` is empty, or
-/// `capsule + gap + label` when `label` is non-empty, honoring `known_dimensions`,
-/// `available_space`, and explicit `Layout` padding / `Visual` border without double-padding.
-/// Defers (`None`) whenever the node owns visual children (ignoring `Display::None` children).
+/// Every native platform leaf (Web `<input type="checkbox" role="switch">`, Apple `NSSwitch`/
+/// `UISwitch`, Android/Compose `Switch`, Flutter, Skia) renders standalone `nv.toggle` as a
+/// capsule-only switch (`44x24` default) with `Toggle::label` serving as fallback accessibility
+/// text. Honors `known_dimensions`, subtracts explicit `Layout` padding + `Visual` border so
+/// callers never hit double-padding, and defers (`None`) when visual children exist (ignoring
+/// `Display::None` children).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ToggleMeasureHook;
 
@@ -48,10 +46,10 @@ impl LeafMeasureHook for ToggleMeasureHook {
         if has_visual_children(ctx.store, ctx.node) {
             return None;
         }
-        let row = ctx.store.try_row::<Toggle>(ctx.node)?;
+        let _row = ctx.store.try_row::<Toggle>(ctx.node)?;
 
         // `LeafMeasureHook` returns content-box dimensions (Taffy adds `Layout` padding + border),
-        // so subtract explicit padding/border from the minimum outer capsule floor to avoid
+        // so subtract explicit padding/border from the default `44x24` capsule floor to avoid
         // double-padding when callers style the switch container directly.
         let (exp_px, exp_py) = ctx.store.try_row::<Layout>(ctx.node).map_or((0.0, 0.0), |l| {
             (
@@ -65,61 +63,17 @@ impl LeafMeasureHook for ToggleMeasureHook {
             .map(|v| v.border_width())
             .filter(|bw| bw.is_finite() && *bw > 0.0)
             .unwrap_or(0.0);
-        let min_content_w = (TOGGLE_CAPSULE_WIDTH - exp_px - exp_bw * 2.0).max(0.0);
-        let min_content_h = (TOGGLE_CAPSULE_HEIGHT - exp_py - exp_bw * 2.0).max(0.0);
-
-        let label = row.label();
-        let (intrinsic_w, intrinsic_h) = if label.is_empty() {
-            (min_content_w, min_content_h)
-        } else {
-            let typo = ctx.store.try_row::<Typography>(ctx.node);
-            let font_size = typo
-                .as_ref()
-                .filter(|t| {
-                    t.is_font_size_explicit() && t.font_size().is_finite() && t.font_size() > 0.0
-                })
-                .map(|t| t.font_size())
-                .unwrap_or(TOGGLE_DEFAULT_FONT_SIZE);
-            let font_weight = typo
-                .as_ref()
-                .filter(|t| t.is_font_weight_explicit() && t.font_weight() > 0)
-                .map(|t| t.font_weight())
-                .unwrap_or(400);
-
-            let content_max_w = ctx
-                .known_dimensions
-                .width
-                .map(clamp_non_neg)
-                .or(match ctx.available_space.width {
-                    AvailableSpace::Definite(w) => Some(clamp_non_neg(w)),
-                    AvailableSpace::MinContent => Some(0.0),
-                    AvailableSpace::MaxContent => None,
-                });
-            let max_text_w =
-                content_max_w.map(|w| (w - TOGGLE_CAPSULE_WIDTH - TOGGLE_LABEL_GAP).max(0.0));
-
-            let mut style = ctx.resolved_text.in_store(ctx.store);
-            style.font_size = font_size;
-            style.font_weight = font_weight;
-
-            let (tw, th) = ctx.text_measurer.measure(label, &style, max_text_w);
-            let text_w = clamp_non_neg(tw);
-            let text_h = clamp_non_neg(th);
-
-            (
-                (TOGGLE_CAPSULE_WIDTH + TOGGLE_LABEL_GAP + text_w).max(min_content_w),
-                text_h.max(min_content_h),
-            )
-        };
+        let default_content_w = (TOGGLE_CAPSULE_WIDTH - exp_px - exp_bw * 2.0).max(0.0);
+        let default_content_h = (TOGGLE_CAPSULE_HEIGHT - exp_py - exp_bw * 2.0).max(0.0);
 
         let width = ctx
             .known_dimensions
             .width
-            .map_or(intrinsic_w, clamp_non_neg);
+            .map_or(default_content_w, clamp_non_neg);
         let height = ctx
             .known_dimensions
             .height
-            .map_or(intrinsic_h, clamp_non_neg);
+            .map_or(default_content_h, clamp_non_neg);
         Some(Size { width, height })
     }
 }
@@ -132,21 +86,21 @@ mod tests {
     use nativeview_layout::LaidOutScene;
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
     use nativeview_tables::tables::{
-        AlignItems, Display, Layout, TextContent, Typography, register_core_tables,
+        AlignItems, Display, Layout, TextContent, Visual, register_core_tables,
     };
 
     use super::*;
 
     #[test]
-    fn toggle_measure_hook_handles_capsule_label_padding_hidden_and_visual_children() {
+    fn toggle_measure_hook_measures_capsule_only_honors_known_dims_padding_and_children() {
         register_core_tables();
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
-        let (bare, labeled, custom_typo, padded, with_hidden, with_visual) = {
+        let (bare, labeled, explicit_sz, padded, with_hidden, with_visual) = {
             let mut tx = store.tx();
             let bare = tx.create();
             let labeled = tx.create();
-            let custom_typo = tx.create();
+            let explicit_sz = tx.create();
             let padded = tx.create();
             let with_hidden = tx.create();
             let hidden_child = tx.create();
@@ -155,7 +109,7 @@ mod tests {
 
             tx.set_children(
                 NodeId::ROOT,
-                &[bare, labeled, custom_typo, padded, with_hidden, with_visual],
+                &[bare, labeled, explicit_sz, padded, with_hidden, with_visual],
             );
             tx.edit::<Layout>(NodeId::ROOT)
                 .width(Length::points(400.0))
@@ -164,8 +118,11 @@ mod tests {
 
             tx.edit::<Toggle>(bare).checked(true);
             tx.edit::<Toggle>(labeled).checked(false).label("Wi-Fi");
-            tx.edit::<Toggle>(custom_typo).label("Wi-Fi");
-            tx.edit::<Typography>(custom_typo).font_size(24.0);
+
+            tx.edit::<Toggle>(explicit_sz).checked(true);
+            tx.edit::<Layout>(explicit_sz)
+                .width(Length::points(60.0))
+                .height(Length::points(32.0));
 
             tx.edit::<Toggle>(padded).checked(true);
             tx.edit::<Layout>(padded)
@@ -173,6 +130,7 @@ mod tests {
                 .padding_right(Length::points(4.0))
                 .padding_top(Length::points(2.0))
                 .padding_bottom(Length::points(2.0));
+            tx.edit::<Visual>(padded).border_width(1.0);
 
             tx.edit::<Toggle>(with_hidden).checked(true);
             tx.edit::<Layout>(hidden_child).display(Display::None);
@@ -186,7 +144,7 @@ mod tests {
             tx.set_children(with_visual, &[visual_child]);
 
             tx.commit_into(&mut changes);
-            (bare, labeled, custom_typo, padded, with_hidden, with_visual)
+            (bare, labeled, explicit_sz, padded, with_hidden, with_visual)
         };
 
         let mut scene = LaidOutScene::default();
@@ -200,7 +158,7 @@ mod tests {
 
         let r_bare = scene.layout_of(bare).expect("bare rect");
         let r_labeled = scene.layout_of(labeled).expect("labeled rect");
-        let r_custom = scene.layout_of(custom_typo).expect("custom typo rect");
+        let r_explicit = scene.layout_of(explicit_sz).expect("explicit rect");
         let r_padded = scene.layout_of(padded).expect("padded rect");
         let r_hidden = scene.layout_of(with_hidden).expect("hidden rect");
         let r_visual = scene.layout_of(with_visual).expect("visual rect");
@@ -211,17 +169,18 @@ mod tests {
             "bare switch must measure 44x24: {r_bare:?}"
         );
         assert!(
-            r_labeled.width > TOGGLE_CAPSULE_WIDTH + TOGGLE_LABEL_GAP,
-            "labeled switch must include capsule + gap + label: {r_labeled:?}"
+            (r_labeled.width - TOGGLE_CAPSULE_WIDTH).abs() < 0.01
+                && (r_labeled.height - TOGGLE_CAPSULE_HEIGHT).abs() < 0.01,
+            "capsule-only switch with accessibility label must stay 44x24 (no phantom width): {r_labeled:?}"
         );
         assert!(
-            r_custom.width > r_labeled.width,
-            "explicit Typography::font_size must widen labeled switch: custom={r_custom:?} labeled={r_labeled:?}"
+            (r_explicit.width - 60.0).abs() < 0.01 && (r_explicit.height - 32.0).abs() < 0.01,
+            "explicit known_dimensions must be honored: {r_explicit:?}"
         );
         assert!(
             (r_padded.width - TOGGLE_CAPSULE_WIDTH).abs() < 0.01
                 && (r_padded.height - TOGGLE_CAPSULE_HEIGHT).abs() < 0.01,
-            "explicit padding within capsule floor must not double-pad: {r_padded:?}"
+            "explicit padding + border within capsule floor must not double-pad: {r_padded:?}"
         );
         assert!(
             (r_hidden.width - TOGGLE_CAPSULE_WIDTH).abs() < 0.01
@@ -231,40 +190,6 @@ mod tests {
         assert!(
             (r_visual.width - 18.0).abs() < 0.01 && (r_visual.height - 10.0).abs() < 0.01,
             "ToggleMeasureHook must defer when visual children exist: {r_visual:?}"
-        );
-
-        // Mutating label marks layout dirty (`#[effect(measure, paint, semantics)]`) and relayouts.
-        {
-            let mut tx = store.tx();
-            tx.edit::<Toggle>(bare).label("Bluetooth audio");
-            tx.commit_into(&mut changes);
-        }
-        let outcome = scene.commit_frame(&store, &changes);
-        assert!(outcome.layout_ran, "label change must re-run layout");
-        let r_bare_after = scene.layout_of(bare).expect("bare after label");
-        assert!(
-            r_bare_after.width > r_labeled.width,
-            "longer label must widen toggle: before={r_labeled:?} after={r_bare_after:?}"
-        );
-
-        // Narrow Definite available_space wraps long labels taller than the 24px capsule.
-        let narrow = {
-            let mut tx = store.tx();
-            let container = tx.create();
-            let t = tx.create();
-            tx.edit::<Layout>(container)
-                .width(Length::points(110.0))
-                .align_items(AlignItems::FlexStart);
-            tx.edit::<Toggle>(t).label("Enable automatic background synchronization");
-            tx.set_children(container, &[t]);
-            tx.set_children(NodeId::ROOT, &[container]);
-            tx.commit_into(&mut changes);
-            scene.commit_frame(&store, &changes);
-            scene.layout_of(t).expect("narrow rect")
-        };
-        assert!(
-            narrow.height > TOGGLE_CAPSULE_HEIGHT,
-            "narrow available_space must wrap long label taller than capsule: {narrow:?}"
         );
     }
 }

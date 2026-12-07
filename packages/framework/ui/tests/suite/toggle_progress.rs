@@ -136,23 +136,29 @@ fn native_switch_emits_zero_child_leaf_handles_keys_repeat_haptics_tooltip_and_r
     assert_eq!((changes.get(), action_hits.get()), (3, 3));
     assert!(h.surface.store().try_row::<ToggleTable>(sw_id).unwrap().checked());
 
-    let mut rep_batch = EventBatchBuf::new();
-    for key in [" ", "Enter"] {
-        rep_batch.push_key_down(
+    // Repeat AND Shift-modified keydowns must NOT toggle NativeSwitch.
+    let mut ignored_batch = EventBatchBuf::new();
+    for (key, flags) in [
+        (" ", nativeview_abi::EventFlags::from_modifiers(false, false, false, false, true)),
+        ("Enter", nativeview_abi::EventFlags::from_modifiers(false, false, false, false, true)),
+        (" ", nativeview_abi::EventFlags::from_modifiers(true, false, false, false, false)),
+        ("Enter", nativeview_abi::EventFlags::from_modifiers(true, false, false, false, false)),
+    ] {
+        ignored_batch.push_key_down(
             nativeview_abi::SurfaceId::ROOT,
             sw_id,
             nativeview_abi::TimestampUs(999_999),
             key,
             "",
-            nativeview_abi::EventFlags::from_modifiers(false, false, false, false, true),
+            flags,
             0,
         );
     }
-    let _ = h.dispatch_events(rep_batch.as_validated());
+    let _ = h.dispatch_events(ignored_batch.as_validated());
     assert_eq!(
         (changes.get(), action_hits.get()),
         (3, 3),
-        "repeat keydown must not toggle NativeSwitch"
+        "repeat and Shift-modified keydowns must not toggle NativeSwitch"
     );
 
     // Web SSR check: NativeSwitch -> `<input type="checkbox" role="switch" checked ...>` without
@@ -165,7 +171,6 @@ fn native_switch_emits_zero_child_leaf_handles_keys_repeat_haptics_tooltip_and_r
     assert!(ssr.html.contains("type=\"checkbox\""), "{}", ssr.html);
     assert!(ssr.html.contains("role=\"switch\""), "{}", ssr.html);
     assert!(ssr.html.contains(" checked"), "{}", ssr.html);
-    assert!(ssr.html.contains("--nv-toggle-tint:#34c759;"), "{}", ssr.html);
     assert!(ssr.html.contains("name=\"airplane\""), "{}", ssr.html);
     assert!(ssr.html.contains(">Custom switch<"), "{}", ssr.html);
     let input_open = ssr
@@ -178,9 +183,15 @@ fn native_switch_emits_zero_child_leaf_handles_keys_repeat_haptics_tooltip_and_r
         !input_open.contains("tabindex=\"0\""),
         "native <input> must not emit redundant tabindex=0: {input_open}"
     );
-    let base_pos = ssr.style_css.find("@layer nv-base{.nv-toggle{").expect("nv-base toggle");
+    assert!(
+        !input_open.contains("style=\""),
+        "tint must live in @layer nv-base class rule, not inline style: {input_open}"
+    );
+    let base_pos = ssr.style_css.find("@layer nv-base{").expect("nv-base toggle");
     let struct_pos = ssr.style_css.find("@layer nv-s{").expect("nv-s");
     assert!(base_pos < struct_pos, "{}", ssr.style_css);
+    assert!(ssr.style_css[base_pos..struct_pos].contains("--nv-toggle-tint:#34c759;"));
+    assert!(ssr.style_css[base_pos..struct_pos].contains(".nv-toggle{"));
     assert!(ssr.style_css[struct_pos..].contains("width:56px;height:28px;"));
 
     // Skia render check: ToggleSkiaSystem paints the checked green capsule for NativeSwitch.
@@ -238,7 +249,7 @@ fn native_switch_emits_zero_child_leaf_handles_keys_repeat_haptics_tooltip_and_r
 
 #[test]
 fn progress_and_native_progress_render_cleanly_across_headless_web_ssr_and_skia() {
-    let mut h = UiHarness::new(|| {
+    let h = UiHarness::new(|| {
         view! {
             ThemeProvider(theme: Theme::LIGHT) {
                 Progress(
@@ -337,4 +348,90 @@ fn progress_and_native_progress_render_cleanly_across_headless_web_ssr_and_skia(
         assert!(filled.2 > 200, "determinate bar filled blue on left: {filled:?}");
         assert!(track.2 < 100, "determinate bar unfilled track on right: {track:?}");
     }
+}
+
+#[test]
+fn native_switch_form_draft_restores_both_callbacks_and_omits_disabled_value() {
+    use std::cell::RefCell;
+
+    use nativeview_ui::{
+        Form, FormController, FormDraftStorage, MemoryFormDraftStorage, encode_form_draft,
+    };
+
+    let restored_log: Rc<RefCell<Vec<(&'static str, bool)>>> = Rc::new(RefCell::new(Vec::new()));
+    let submitted: Rc<RefCell<Option<std::collections::BTreeMap<String, String>>>> =
+        Rc::new(RefCell::new(None));
+
+    let log_in = Rc::clone(&restored_log);
+    let sub_in = Rc::clone(&submitted);
+    let mut h = UiHarness::new(move || {
+        let alerts = LocalSignal::new(false);
+        let locked = LocalSignal::new(true);
+        let ctrl = LocalSignal::new({
+            let mut storage = MemoryFormDraftStorage::new();
+            let fields = [("alerts".to_owned(), "on".to_owned())].into_iter().collect();
+            let bytes = encode_form_draft(&fields).expect("encode draft");
+            storage.save_draft("nsw-draft", &bytes).expect("save draft");
+            let mut c = FormController::with_persistence("nsw-draft", storage);
+            assert!(c.restore_draft());
+            c
+        });
+        let l1 = Rc::clone(&log_in);
+        let l2 = Rc::clone(&log_in);
+        let s1 = Rc::clone(&sub_in);
+
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Form(
+                    test_id: "nsw-form",
+                    controller: ctrl,
+                    on_submit: move |payload: nativeview_ui::FormSubmitPayload| {
+                        *s1.borrow_mut() = Some(payload.values);
+                    },
+                ) {
+                    NativeSwitch(
+                        test_id: "nsw-alerts",
+                        name: "alerts",
+                        checked: alerts,
+                        on_change: move |v: bool| {
+                            l1.borrow_mut().push(("on_change", v));
+                            alerts.set(v);
+                        },
+                        action: ToggleAction::on_invoke(move |v: bool| {
+                            l2.borrow_mut().push(("action", v));
+                        }),
+                    )
+                    NativeSwitch(
+                        test_id: "nsw-locked",
+                        name: "locked",
+                        checked: locked,
+                        disabled: true,
+                    )
+                    nativeview_ui::FormSubmitButton(test_id: "nsw-submit") {
+                        "Save"
+                    }
+                }
+            }
+        }
+    });
+
+    // Effects queued during initial mount run on next render cycle.
+    h.render();
+    assert_eq!(
+        *restored_log.borrow(),
+        vec![("on_change", true), ("action", true)],
+        "draft restore must invoke both on_change and action_invoke"
+    );
+
+    h.press("nsw-submit");
+    let vals = submitted
+        .borrow()
+        .clone()
+        .expect("FormSubmitButton must deliver FormSubmitPayload");
+    assert_eq!(vals.get("alerts").map(String::as_str), Some("on"));
+    assert_eq!(
+        vals.get("locked").map(String::as_str).unwrap_or(""),
+        "",
+        "disabled NativeSwitch must not submit a checked value: {vals:?}"
+    );
 }

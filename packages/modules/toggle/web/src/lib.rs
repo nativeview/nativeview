@@ -2,29 +2,34 @@
 //!
 //! - For standalone `nv.toggle` nodes (`!has_visual_children`), renders a native
 //!   `<input type="checkbox" role="switch">` with `checked`, `disabled`, `aria-checked`,
-//!   `aria-label`, `data-nv-toggle-checked`, `--nv-toggle-tint`, live DOM IDL property sync on
-//!   `wasm32`, and zero-allocation `@layer nv-base` styles strictly below user `TypedStyle`
-//!   (`@layer nv-s`).
+//!   `aria-label`, `data-nv-toggle-checked`, live DOM `.checked`/`.disabled` IDL sync plus
+//!   controlled click `preventDefault()` on `wasm32`, and `@layer nv-base` styles (static base
+//!   classes + hashed `--nv-toggle-tint` / `accent-color` rules that diff across dark/light SSR
+//!   polarities) strictly below user `TypedStyle` (`@layer nv-s`).
 //! - For composite switches that own visual children (such as `nativeview-ui::Switch`), leaves
 //!   the element tag and children untouched while syncing ARIA and `data-nv-toggle-*` attributes.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
+use std::sync::{Arc, Mutex};
+
 use nativeview_abi::ColorRgba;
+use nativeview_abi::hash::HashSet;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
     ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
 use nativeview_toggle::Toggle;
 
 /// Static `@layer nv-base` class name for standalone `<input type="checkbox" role="switch">`.
 pub const TOGGLE_BASE_CLASS: &str = "nv-toggle";
 /// Static `@layer nv-base` CSS declarations for standalone switches (strictly below `@layer nv-s`).
-pub const TOGGLE_BASE_CSS: &str = "appearance:auto;display:inline-block;width:44px;height:24px;margin:0;cursor:pointer;accent-color:var(--nv-toggle-tint,auto);";
+pub const TOGGLE_BASE_CSS: &str =
+    "appearance:auto;display:inline-block;width:44px;height:24px;margin:0;cursor:pointer;";
 /// Static `@layer nv-base` class name applied when a standalone switch is disabled.
 pub const TOGGLE_DISABLED_CLASS: &str = "nv-toggle-dis";
 /// Static `@layer nv-base` CSS declarations for disabled standalone switches.
@@ -71,17 +76,29 @@ fn sync_input_idl_props(el: &web_sys::Element, checked: bool, disabled: bool) {
     }
 }
 
-fn write_tint_var(tint: Option<Rgba>, out: &mut String) {
-    if let Some(c) = tint {
-        out.push_str("--nv-toggle-tint:");
-        ColorRgba::from(c).write_css(out);
-        out.push(';');
-    }
+/// [`WebTableSystem`] plugin for [`Toggle`] (`nv.toggle`).
+#[derive(Debug, Default, Clone)]
+pub struct ToggleWebSystem {
+    active_inputs: Arc<Mutex<HashSet<NodeId>>>,
 }
 
-/// [`WebTableSystem`] plugin for [`Toggle`] (`nv.toggle`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ToggleWebSystem;
+impl ToggleWebSystem {
+    /// Creates a new [`ToggleWebSystem`] instance.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of currently mounted standalone `<input type="checkbox">` toggle nodes tracked for
+    /// lazy `wasm32` root click listener attachment.
+    #[inline]
+    pub fn active_input_count(&self) -> usize {
+        self.active_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+}
 
 impl WebTableSystem for ToggleWebSystem {
     #[inline]
@@ -98,8 +115,9 @@ impl WebTableSystem for ToggleWebSystem {
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps::TAG
             | WebTableCaps::SSR_ATTRS
-            | WebTableCaps::INLINE_CSS
             | WebTableCaps::STYLE
+            | WebTableCaps::REMOVE_NODE
+            | WebTableCaps::ROOT_LISTENERS
     }
 
     #[inline]
@@ -155,12 +173,6 @@ impl WebTableSystem for ToggleWebSystem {
         }
     }
 
-    fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
-        if let Some(row) = store.try_row::<Toggle>(node) {
-            write_tint_var(row.tint(), out);
-        }
-    }
-
     fn resolve_style(
         &self,
         store: &NodeStore,
@@ -174,6 +186,13 @@ impl WebTableSystem for ToggleWebSystem {
         let Some(row) = store.try_row::<Toggle>(node) else {
             return;
         };
+        if let Some(tint) = row.tint() {
+            let mut decls = String::with_capacity(64);
+            decls.push_str("--nv-toggle-tint:");
+            ColorRgba::from(tint).write_css(&mut decls);
+            decls.push_str(";accent-color:var(--nv-toggle-tint);");
+            out.push_hashed_base_class_rule("nv-t-", decls);
+        }
         out.push_base_class_rule(TOGGLE_BASE_CLASS, TOGGLE_BASE_CSS);
         if row.disabled()
             || store
@@ -194,16 +213,27 @@ impl WebTableSystem for ToggleWebSystem {
         let Some(row) = store.try_row::<Toggle>(node) else {
             return;
         };
-        let watched_only = dirty_words == 0 && !ctx.is_retagged();
-        let sync_all = ctx.is_retagged() || dirty_words == u32::MAX;
         let core = CoreToggleAttrs::resolve(store, node);
         let is_input = ctx.resolved_tag(store, node).eq_ignore_ascii_case("input");
         let checked = row.checked();
         let disabled = row.disabled();
         let checked_str = if checked { "true" } else { "false" };
+        let is_new_input = {
+            let mut active = self.active_inputs.lock().unwrap_or_else(|e| e.into_inner());
+            if is_input {
+                active.insert(node)
+            } else {
+                active.remove(&node);
+                false
+            }
+        };
+        let watched_only = dirty_words == 0 && !ctx.is_retagged();
+        let sync_all = ctx.is_retagged() || dirty_words == u32::MAX || is_new_input;
 
-        if sync_all || watched_only {
+        if sync_all || watched_only || !is_input {
             ctx.sync_fallback_attr(node, "role", core.role, Some("switch"));
+        }
+        if sync_all || watched_only {
             if is_input {
                 ctx.set_attr(node, "type", "checkbox");
             } else {
@@ -213,7 +243,6 @@ impl WebTableSystem for ToggleWebSystem {
 
         if sync_all || watched_only || (dirty_words & TOGGLE_CHECKED_MASK) != 0 {
             if is_input {
-                ctx.set_attr(node, "type", "checkbox");
                 if checked {
                     ctx.set_attr(node, "checked", "");
                 } else {
@@ -266,6 +295,56 @@ impl WebTableSystem for ToggleWebSystem {
         }
     }
 
+    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
+        self.active_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&node);
+    }
+
+    fn reset(&self) {
+        self.active_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
+        let has_active = !self
+            .active_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty();
+        if !has_active {
+            ctx.detach();
+            return;
+        }
+        if ctx.is_attached() {
+            return;
+        }
+        let r = ctx.root.clone();
+        // Prevent browser default checkbox mutation so Rust commits remain the single writer of
+        // `el.checked` (preventing desync on rejected toggles or read-only `NativeSwitch` nodes),
+        // without stopping propagation so `attach_click` still fires `InteractionEvent::Press`.
+        ctx.on_root("click", false, move |ev| {
+            use wasm_bindgen::JsCast;
+            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                return;
+            };
+            if nativeview_backend_web::collect_ancestors(&el, &r).is_empty() {
+                return;
+            }
+            if el.has_attribute("data-nv-toggle-checked")
+                && el
+                    .dyn_ref::<web_sys::HtmlInputElement>()
+                    .is_some_and(|inp| inp.type_().eq_ignore_ascii_case("checkbox"))
+            {
+                ev.prevent_default();
+            }
+        });
+    }
+
     #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
         if let Some(row) = store.try_row::<Toggle>(node) {
@@ -277,7 +356,7 @@ impl WebTableSystem for ToggleWebSystem {
 
 /// Registers [`ToggleWebSystem`] on `registry`.
 pub fn register(registry: &mut WebTableRegistry) {
-    registry.register(ToggleWebSystem);
+    registry.register(ToggleWebSystem::new());
 }
 
 #[cfg(test)]

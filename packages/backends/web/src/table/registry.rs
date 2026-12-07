@@ -51,6 +51,8 @@ impl WebTableCaps {
     /// Plugin attaches a trailing DOM decoration child via [`WebSystemCommitCtx`] (skipped by
     /// child reconciliation and hydration; never emitted in SSR).
     pub const DECORATION: Self = Self(1 << 11);
+    /// Plugin manages lazy root DOM listeners via [`WebTableSystem::sync_root_listeners`].
+    pub const ROOT_LISTENERS: Self = Self(1 << 12);
     /// Conservative mask enabling every non-control capability flag (`VALUE_CONTROL`,
     /// `SUBMIT_TARGET`, and `DECORATION` are opt-in).
     pub const ALL: Self = Self(0x01FF);
@@ -252,6 +254,7 @@ pub struct WebTableRegistry {
     value_control: u128,
     tracked_events: u128,
     submit_target: u128,
+    root_listeners: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u32,
 }
@@ -278,6 +281,7 @@ impl WebTableRegistry {
             value_control: 0,
             tracked_events: 0,
             submit_target: 0,
+            root_listeners: 0,
             revision: 0,
         }
     }
@@ -306,6 +310,7 @@ impl WebTableRegistry {
         self.value_control = (self.value_control & !bit) | if caps.contains(WebTableCaps::VALUE_CONTROL) { bit } else { 0 };
         self.tracked_events = (self.tracked_events & !bit) | if tracked_events { bit } else { 0 };
         self.submit_target = (self.submit_target & !bit) | if caps.contains(WebTableCaps::SUBMIT_TARGET) { bit } else { 0 };
+        self.root_listeners = (self.root_listeners & !bit) | if caps.contains(WebTableCaps::ROOT_LISTENERS) { bit } else { 0 };
         self.revision = self.revision.wrapping_add(1);
         self
     }
@@ -340,6 +345,8 @@ impl WebTableRegistry {
     #[inline] pub fn tracked_events_mask(&self) -> u128 { self.tracked_events }
     /// Bitmask of registered plugins implementing [`WebTableCaps::SUBMIT_TARGET`].
     #[inline] pub fn submit_target_mask(&self) -> u128 { self.submit_target }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::ROOT_LISTENERS`].
+    #[inline] pub fn root_listeners_mask(&self) -> u128 { self.root_listeners }
 
     /// Returns `true` when `node` carries any registered [`WebTableCaps::VALUE_CONTROL`] table.
     #[inline]

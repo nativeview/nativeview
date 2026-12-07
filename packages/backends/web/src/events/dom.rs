@@ -312,8 +312,7 @@ impl RootEventDelegator {
         }
         let mut any_control_active = st.value_control_count > 0;
         let control_mask = registry.value_control_mask();
-        let root_listener_mask =
-            control_mask | registry.submit_target_mask() | registry.tracked_events_mask();
+        let root_listener_mask = control_mask | registry.submit_target_mask() | registry.tracked_events_mask() | registry.root_listeners_mask();
         if root_listener_mask != 0 {
             registry.for_each_in_mask(root_listener_mask, |sys| {
                 let slot = sys.slot();

@@ -1,13 +1,15 @@
 # `nativeview-toggle-skia`
 
-Thin Skia (`nativeview-backend-skia`) leaf adapter painting standalone `nativeview-toggle` `Toggle` switches
-directly onto Skia canvases while deferring to fallback children when present.
+Thin Skia (`nativeview-backend-skia`) leaf adapter painting standalone `nativeview-toggle` (`nv.toggle`)
+switches directly onto Skia canvases while deferring to visual children when present.
 
 ## Role & API
 
-- Exports `ToggleSkiaSystem` implementing `SkiaTableSystem` for `Toggle` (`nv.toggle`).
-- Paints a rounded capsule track and thumb when the node has no children; returns `false`
-  immediately when children exist so `nativeview-ui::Switch` renders its own visual subtree cleanly.
+- Exports `ToggleSkiaSystem` (and `register`) implementing `SkiaTableSystem` for `Toggle` (`nv.toggle`).
+- Paints a rounded capsule track and thumb inset by explicit `Layout` padding and `Visual::border_width`
+  when the node has no visual children (ignoring `Display::None` children), honors `Interaction::disabled`
+  without double-applying explicit `Visual::opacity`, and returns `false` when visual children exist so
+  `nativeview-ui::Switch` renders its own subtree cleanly.
 
 ## Invariants
 

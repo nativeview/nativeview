@@ -27,6 +27,7 @@ fn is_toggle_key(ev: &nativeview_abi::ValidatedEvent<'_>) -> bool {
         && !ev.meta()
         && !ev.ctrl()
         && !ev.alt()
+        && !ev.shift()
         && matches!(ev.key(), " " | "Space" | "Enter")
 }
 
@@ -97,7 +98,7 @@ pub fn NativeSwitch(
 
     if let Some(field_name) = name {
         let submitted = TextProp::Derived(Box::new(move || {
-            if checked.get() {
+            if checked.get() && !disabled.get() {
                 value_copy.get().unwrap_or(Cow::Borrowed("on"))
             } else {
                 Cow::Borrowed("")
@@ -107,7 +108,8 @@ pub fn NativeSwitch(
             let restored = !draft.is_empty();
             if let Some(handler) = on_change {
                 let _ = handler.try_call(restored);
-            } else if let Some(invoke) = action_invoke {
+            }
+            if let Some(invoke) = action_invoke {
                 let _ = invoke.try_call(restored);
             }
         });
