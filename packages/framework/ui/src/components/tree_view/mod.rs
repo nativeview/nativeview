@@ -6,9 +6,11 @@
 //! `AriaRole::Tree` / `AriaRole::TreeItem` + `aria-expanded` + `aria-level` + `SetSemantics`
 //! (`aria-posinset` / `aria-setsize`) semantics.
 
+mod model;
 mod state;
 
-pub use state::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
+pub use model::{TreeKeyAction, TreeNode, VisibleTreeRow};
+pub use state::TreeViewState;
 
 #[cfg(feature = "virtual-list")]
 use std::borrow::Cow;
@@ -21,7 +23,7 @@ use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_accessibility::SetSemantics;
 #[cfg(feature = "virtual-list")]
 use nativeview_reactive::{
-    batch, create_effect, untrack, Callback, LocalSignal, Memo, ReadSignal, Signal,
+    batch, create_effect, untrack, Callback, LocalSignal, Memo, ReadSignal, Signal, StoredValue,
 };
 #[cfg(feature = "virtual-list")]
 use nativeview_style::TypedStyle;
@@ -100,16 +102,38 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
         roots_copy.with(|r| s.rebuild(r));
         s
     }));
-    let state_rev = Signal::new(0u64);
+    let structure_rev = Signal::new(0u64);
+    let selection_rev = Signal::new(0u64);
+    let focus_index = LocalSignal::new(state.with_untracked(TreeViewState::focused_index));
     let scroll_offset = Signal::new(0.0f64);
     let requested_scroll = LocalSignal::new((None::<f32>, 0u32));
+    let first_sync = StoredValue::new(true);
 
-    // Re-flatten whenever `roots` changes.
+    // Re-flatten whenever `roots` changes; skips redundant full rebuild on initial mount.
     create_effect(move || {
+        let is_first = first_sync.with_mut(|f| {
+            let was = *f;
+            *f = false;
+            was
+        });
         roots_copy.with(|r| {
-            state.with_mut(|s| s.rebuild(r));
-            let next_rev = state_rev.peek().wrapping_add(1);
-            state_rev.set(next_rev);
+            if is_first {
+                return;
+            }
+            let (next_focus, sel_changed) = state.with_mut(|s| {
+                let prev_sel_len = s.selected_keys().len();
+                s.rebuild(r);
+                (s.focused_index(), s.selected_keys().len() != prev_sel_len)
+            });
+            batch(|| {
+                structure_rev.set(structure_rev.peek().wrapping_add(1));
+                if untrack(|| focus_index.get()) != next_focus {
+                    focus_index.set(next_focus);
+                }
+                if sel_changed {
+                    selection_rev.set(selection_rev.peek().wrapping_add(1));
+                }
+            });
         });
     });
 
@@ -120,7 +144,7 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
     });
 
     let heights = Memo::new(move || {
-        let _ = state_rev.get();
+        let _ = structure_rev.get();
         let len = state.with_untracked(TreeViewState::visible_len);
         RowHeights::uniform(len, effective_row_height.get())
     });
@@ -143,9 +167,25 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
         heights.with(|h| h.slice(off, vp, ov))
     });
 
-    let bump_rev = Callback::new(move |()| {
-        let next = state_rev.peek().wrapping_add(1);
-        state_rev.set(next);
+    let bump_structure = Callback::new(move |()| {
+        let next_focus = state.with_untracked(TreeViewState::focused_index);
+        batch(|| {
+            structure_rev.set(structure_rev.peek().wrapping_add(1));
+            if focus_index.peek() != next_focus {
+                focus_index.set(next_focus);
+            }
+        });
+    });
+
+    let sync_focus = Callback::new(move |()| {
+        let next_focus = state.with_untracked(TreeViewState::focused_index);
+        if untrack(|| focus_index.get()) != next_focus {
+            focus_index.set(next_focus);
+        }
+    });
+
+    let bump_selection = Callback::new(move |()| {
+        selection_rev.set(selection_rev.peek().wrapping_add(1));
     });
 
     let scroll_row_into_view = Callback::new(move |row_idx: usize| {
@@ -178,21 +218,19 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
         },
         move |idx| {
             let row_meta = Memo::new(move || {
-                let _ = state_rev.get();
+                let _ = structure_rev.get();
                 state.with_untracked(|s| s.visible_rows().get(idx).cloned())
             });
             let is_selected = Memo::new(move || {
-                let _ = state_rev.get();
+                let _ = structure_rev.get();
+                let _ = selection_rev.get();
                 state.with_untracked(|s| {
                     s.visible_rows()
                         .get(idx)
                         .is_some_and(|r| s.is_selected(&r.key))
                 })
             });
-            let is_focused = Memo::new(move || {
-                let _ = state_rev.get();
-                state.with_untracked(|s| s.focused_index() == Some(idx))
-            });
+            let is_focused = Memo::new(move || focus_index.get() == Some(idx));
             let is_disabled = Memo::new(move || {
                 row_meta.with(|m| m.as_ref().is_some_and(|r| r.disabled))
             });
@@ -242,7 +280,7 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                                 })
                             });
                             if let Some((k, now_exp)) = toggled {
-                                let _ = bump_rev.try_call(());
+                                let _ = bump_structure.try_call(());
                                 if let Some(cb) = on_toggle_expand {
                                     let _ = cb.try_call((k, now_exp));
                                 }
@@ -279,6 +317,7 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
             });
 
             Node::new()
+                .debug_id(row_tid.clone())
                 .test_id(row_tid)
                 .aria(
                     AriaProps::new()
@@ -315,11 +354,7 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                         }
                     },
                 ))
-                .with(
-                    InteractionProps::new()
-                        .tab_index(move || Some(if is_focused.get() { 0i16 } else { -1i16 }))
-                        .disabled(move || is_disabled.get()),
-                )
+                .with(InteractionProps::new().disabled(move || is_disabled.get()))
                 .style(move || {
                     let theme = use_theme();
                     let sel = is_selected.get();
@@ -358,13 +393,26 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                     )
                 })
                 .on_press(move |cx| {
+                    if untrack(|| is_disabled.get()) {
+                        return;
+                    }
                     let ev = cx.event();
                     let shift = ev.shift();
                     let ctrl_or_meta = ev.ctrl() || ev.meta();
-                    let changed = untrack(|| {
-                        state.with_mut(|s| s.select_index(idx, shift, ctrl_or_meta))
+                    let (changed, next_focus) = untrack(|| {
+                        state.with_mut(|s| {
+                            let c = s.select_index(idx, shift, ctrl_or_meta);
+                            (c, s.focused_index())
+                        })
                     });
-                    let _ = bump_rev.try_call(());
+                    batch(|| {
+                        if focus_index.peek() != next_focus {
+                            focus_index.set(next_focus);
+                        }
+                        if changed {
+                            selection_rev.set(selection_rev.peek().wrapping_add(1));
+                        }
+                    });
                     if changed {
                         let _ = emit_selection.try_call(());
                     }
@@ -381,14 +429,21 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
         slice_memo.with(|s| s.bottom_spacer_px as f32)
     });
 
+    let active_prefix = base_id.clone();
     Node::new()
+        .debug_id(base_id.to_string())
         .test_id(base_id.to_string())
         .with(InteractionProps::new().tab_index(Some(0i16)))
         .aria(
             AriaProps::new()
                 .role(AriaRole::Tree)
                 .multiselectable(multi_select)
-                .label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get())))),
+                .label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get()))))
+                .active_descendant(OptTextProp::Derived(Box::new(move || {
+                    let fidx = focus_index.get()?;
+                    let mounted = slice_memo.with(|s| fidx >= s.start && fidx < s.end);
+                    mounted.then(|| Cow::Owned(format!("{active_prefix}-row-{fidx}")))
+                }))),
         )
         .with(
             ScrollProps::new()
@@ -431,26 +486,35 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                 TreeKeyAction::None => {}
                 TreeKeyAction::FocusChanged(next_idx) => {
                     cx.stop_propagation();
-                    let _ = bump_rev.try_call(());
+                    let _ = sync_focus.try_call(());
                     let _ = scroll_row_into_view.try_call(next_idx);
                 }
                 TreeKeyAction::Expanded(k) => {
                     cx.stop_propagation();
-                    let _ = bump_rev.try_call(());
+                    let _ = bump_structure.try_call(());
+                    if let Some(fidx) = state.with_untracked(TreeViewState::focused_index) {
+                        let _ = scroll_row_into_view.try_call(fidx);
+                    }
                     if let Some(cb) = on_toggle_expand {
                         let _ = cb.try_call((k, true));
                     }
                 }
                 TreeKeyAction::Collapsed(k) => {
                     cx.stop_propagation();
-                    let _ = bump_rev.try_call(());
+                    let _ = bump_structure.try_call(());
+                    if let Some(fidx) = state.with_untracked(TreeViewState::focused_index) {
+                        let _ = scroll_row_into_view.try_call(fidx);
+                    }
                     if let Some(cb) = on_toggle_expand {
                         let _ = cb.try_call((k, false));
                     }
                 }
                 TreeKeyAction::ExpandedSiblings(keys) => {
                     cx.stop_propagation();
-                    let _ = bump_rev.try_call(());
+                    let _ = bump_structure.try_call(());
+                    if let Some(fidx) = state.with_untracked(TreeViewState::focused_index) {
+                        let _ = scroll_row_into_view.try_call(fidx);
+                    }
                     if let Some(cb) = on_toggle_expand {
                         for k in keys {
                             let _ = cb.try_call((k, true));
@@ -459,13 +523,20 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                 }
                 TreeKeyAction::SelectionChanged => {
                     cx.stop_propagation();
-                    let _ = bump_rev.try_call(());
+                    let _ = sync_focus.try_call(());
+                    let _ = bump_selection.try_call(());
+                    if let Some(fidx) = state.with_untracked(TreeViewState::focused_index) {
+                        let _ = scroll_row_into_view.try_call(fidx);
+                    }
                     let _ = emit_selection.try_call(());
                 }
-                TreeKeyAction::Activated(k) => {
+                TreeKeyAction::Activated(k, sel_changed) => {
                     cx.stop_propagation();
-                    let _ = bump_rev.try_call(());
-                    let _ = emit_selection.try_call(());
+                    let _ = sync_focus.try_call(());
+                    if sel_changed {
+                        let _ = bump_selection.try_call(());
+                        let _ = emit_selection.try_call(());
+                    }
                     if let Some(cb) = on_activate {
                         let _ = cb.try_call(k);
                     }

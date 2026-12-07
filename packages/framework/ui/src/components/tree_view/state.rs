@@ -1,115 +1,11 @@
-//! Pure flat-projection state machine ([`TreeNode`], [`VisibleTreeRow`], [`TreeKeyAction`],
-//! [`TreeViewState`]) implementing WAI-ARIA APG TreeView projection and keyboard navigation.
+//! Pure flat-projection state machine ([`TreeViewState`]) implementing WAI-ARIA APG TreeView
+//! projection and keyboard navigation.
 
 use std::hash::Hash;
 
 use nativeview_abi::hash::HashSet;
 
-/// Hierarchical node input for [`TreeViewState`] and [`super::TreeView`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeNode<K> {
-    /// Stable unique node identifier.
-    pub key: K,
-    /// Direct child nodes (empty for leaves or lazy-loadable collapsed folders).
-    pub children: Vec<TreeNode<K>>,
-    /// Whether this node can expand/collapse (automatically `true` when `children` is non-empty,
-    /// or set explicitly for lazy-loaded branches).
-    pub has_children: bool,
-    /// When `true`, the row is skipped during keyboard navigation and cannot be selected.
-    pub disabled: bool,
-}
-
-impl<K> TreeNode<K> {
-    /// Creates an enabled leaf node with no children.
-    pub fn leaf(key: K) -> Self {
-        Self {
-            key,
-            children: Vec::new(),
-            has_children: false,
-            disabled: false,
-        }
-    }
-
-    /// Creates an enabled branch node with the given child list.
-    pub fn branch(key: K, children: Vec<TreeNode<K>>) -> Self {
-        let has_children = !children.is_empty();
-        Self {
-            key,
-            children,
-            has_children,
-            disabled: false,
-        }
-    }
-
-    /// Creates an enabled expandable branch whose children may be populated lazily on expand.
-    pub fn lazy_branch(key: K) -> Self {
-        Self {
-            key,
-            children: Vec::new(),
-            has_children: true,
-            disabled: false,
-        }
-    }
-
-    /// Marks this node disabled.
-    #[inline]
-    pub fn with_disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-}
-
-/// One flattened visible row produced by [`TreeViewState::rebuild`] carrying full WAI-ARIA tree
-/// metadata (`aria-level`, `aria-expanded`, `aria-posinset`, `aria-setsize`) and parent linkage.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VisibleTreeRow<K> {
-    /// Stable unique key of this node.
-    pub key: K,
-    /// Zero-based nesting depth (`0` for root items; WAI-ARIA `aria-level` is `depth + 1`).
-    pub depth: u16,
-    /// Whether this node has expandable children.
-    pub has_children: bool,
-    /// Whether this branch is currently expanded.
-    pub is_expanded: bool,
-    /// Whether this node is the last sibling under its parent.
-    pub is_last_sibling: bool,
-    /// Whether this row is disabled.
-    pub disabled: bool,
-    /// Index into [`TreeViewState::visible_rows`] of this row's parent (`None` for root rows).
-    pub parent_index: Option<usize>,
-    /// 1-based position within the sibling set (`aria-posinset`).
-    pub pos_in_set: u32,
-    /// Total number of siblings at this parent (`aria-setsize`).
-    pub set_size: u32,
-}
-
-impl<K> VisibleTreeRow<K> {
-    /// 1-based WAI-ARIA `aria-level` clamped to `u8` (`1..=255`).
-    #[inline]
-    pub const fn aria_level(&self) -> u8 {
-        let lvl = self.depth.saturating_add(1);
-        if lvl > 255 { 255 } else { lvl as u8 }
-    }
-}
-
-/// Outcome returned by [`TreeViewState::handle_key`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TreeKeyAction<K> {
-    /// Key was ignored or produced no state change.
-    None,
-    /// Keyboard focus moved to the given visible row index.
-    FocusChanged(usize),
-    /// Focused closed branch was expanded.
-    Expanded(K),
-    /// Focused open branch was collapsed.
-    Collapsed(K),
-    /// `*` expanded all collapsed expandable siblings at the focused row's level.
-    ExpandedSiblings(Vec<K>),
-    /// Selection set changed (`Space` or click).
-    SelectionChanged,
-    /// Focused item was activated (`Enter`).
-    Activated(K),
-}
+use super::model::{TreeKeyAction, TreeNode, VisibleTreeRow};
 
 /// Pure flat-projection state machine for virtualized trees.
 ///
@@ -123,7 +19,7 @@ pub struct TreeViewState<K> {
     selected: HashSet<K>,
     visible: Vec<VisibleTreeRow<K>>,
     focused_index: Option<usize>,
-    anchor_index: Option<usize>,
+    anchor_key: Option<K>,
     multi_select: bool,
 }
 
@@ -135,7 +31,7 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
             selected: HashSet::default(),
             visible: Vec::new(),
             focused_index: None,
-            anchor_index: None,
+            anchor_key: None,
             multi_select,
         }
     }
@@ -221,6 +117,7 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
             }
         }
 
+        self.prune_stale_keys(roots);
         self.focused_index = prev_focus_key
             .and_then(|k| {
                 self.visible
@@ -228,10 +125,35 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
                     .position(|r| r.key == k && !r.disabled)
             })
             .or_else(|| self.first_enabled_index());
-        if let Some(a) = self.anchor_index
-            && a >= self.visible.len()
-        {
-            self.anchor_index = self.focused_index;
+    }
+
+    /// Removes stale keys from `selected` and `anchor_key` that no longer exist anywhere in
+    /// `roots`, stopping as soon as every tracked key is accounted for.
+    fn prune_stale_keys(&mut self, roots: &[TreeNode<K>]) {
+        if self.selected.is_empty() && self.anchor_key.is_none() {
+            return;
+        }
+        let mut need_anchor = self.anchor_key.is_some();
+        let target_selected = self.selected.len();
+        let mut found_selected: HashSet<K> = HashSet::default();
+        let mut stack: Vec<&TreeNode<K>> = roots.iter().collect();
+        while let Some(node) = stack.pop() {
+            if self.selected.contains(&node.key) {
+                found_selected.insert(node.key.clone());
+            }
+            if need_anchor && self.anchor_key.as_ref() == Some(&node.key) {
+                need_anchor = false;
+            }
+            if !need_anchor && found_selected.len() == target_selected {
+                return;
+            }
+            stack.extend(node.children.iter());
+        }
+        if need_anchor {
+            self.anchor_key = None;
+        }
+        if found_selected.len() != target_selected {
+            self.selected = found_selected;
         }
     }
 
@@ -353,6 +275,13 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
         self.rebuild(roots);
     }
 
+    fn resolve_anchor_index(&self, fallback: usize) -> usize {
+        self.anchor_key
+            .as_ref()
+            .and_then(|ak| self.visible.iter().position(|r| &r.key == ak))
+            .unwrap_or(fallback)
+    }
+
     /// Selects/toggles the visible row at `visible_idx` respecting `multi_select`, `shift` range
     /// selection, and `ctrl_or_meta` additive toggling. Returns `true` if selection changed.
     pub fn select_index(&mut self, visible_idx: usize, shift: bool, ctrl_or_meta: bool) -> bool {
@@ -366,7 +295,7 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
         let key = row.key.clone();
 
         if !self.multi_select {
-            self.anchor_index = Some(visible_idx);
+            self.anchor_key = Some(key.clone());
             if self.selected.len() == 1 && self.selected.contains(&key) {
                 return false;
             }
@@ -376,24 +305,47 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
         }
 
         if shift {
-            let anchor = self.anchor_index.unwrap_or(visible_idx);
+            let anchor = self.resolve_anchor_index(visible_idx);
+            if self.anchor_key.is_none() {
+                self.anchor_key = Some(self.visible[anchor].key.clone());
+            }
             let (lo, hi) = if anchor <= visible_idx {
                 (anchor, visible_idx)
             } else {
                 (visible_idx, anchor)
             };
             if !ctrl_or_meta {
+                let mut desired_count = 0usize;
+                let mut all_present = true;
+                for r in &self.visible[lo..=hi] {
+                    if !r.disabled {
+                        desired_count += 1;
+                        if !self.selected.contains(&r.key) {
+                            all_present = false;
+                        }
+                    }
+                }
+                if all_present && self.selected.len() == desired_count {
+                    return false;
+                }
                 self.selected.clear();
+                for r in &self.visible[lo..=hi] {
+                    if !r.disabled {
+                        self.selected.insert(r.key.clone());
+                    }
+                }
+                return true;
             }
+            let mut changed = false;
             for r in &self.visible[lo..=hi] {
-                if !r.disabled {
-                    self.selected.insert(r.key.clone());
+                if !r.disabled && self.selected.insert(r.key.clone()) {
+                    changed = true;
                 }
             }
-            return true;
+            return changed;
         }
 
-        self.anchor_index = Some(visible_idx);
+        self.anchor_key = Some(key.clone());
         if ctrl_or_meta {
             if !self.selected.remove(&key) {
                 self.selected.insert(key);
@@ -410,12 +362,13 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
     }
 
     /// Processes a WAI-ARIA APG TreeView key press:
-    /// - `ArrowDown` / `ArrowUp`: move focus across visible non-disabled rows (0 alloc)
+    /// - `ArrowDown` / `ArrowUp`: move focus across visible non-disabled rows (0 alloc), or extend
+    ///   contiguous range selection when `shift && multi_select`
     /// - `ArrowRight`: expand closed branch, or move to first child of open branch (0 alloc on move)
-    /// - `ArrowLeft`: collapse open branch, or move to parent row (0 alloc on move)
+    /// - `ArrowLeft`: collapse open branch, or move to nearest non-disabled ancestor (0 alloc on move)
     /// - `Home` / `End`: jump to first / last visible non-disabled row (0 alloc)
     /// - `*`: expand all collapsed expandable siblings at the focused row's level
-    /// - `Enter`: select and activate the focused row
+    /// - `Enter`: select and activate the focused row (`Activated(key, selection_changed)`)
     /// - `" "` / `"Space"`: select or toggle selection of the focused row
     pub fn handle_key(
         &mut self,
@@ -428,8 +381,20 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
             return TreeKeyAction::None;
         }
         match key {
-            "ArrowDown" => self.move_focus_delta(1),
-            "ArrowUp" => self.move_focus_delta(-1),
+            "ArrowDown" => {
+                if shift && self.multi_select {
+                    self.shift_move_select(1, ctrl_or_meta)
+                } else {
+                    self.move_focus_delta(1)
+                }
+            }
+            "ArrowUp" => {
+                if shift && self.multi_select {
+                    self.shift_move_select(-1, ctrl_or_meta)
+                } else {
+                    self.move_focus_delta(-1)
+                }
+            }
             "Home" => self.move_focus_to(self.first_enabled_index()),
             "End" => self.move_focus_to(self.last_enabled_index()),
             "ArrowRight" => self.handle_arrow_right(roots),
@@ -442,8 +407,8 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
                 if self.visible.get(idx).is_none_or(|r| r.disabled) {
                     return TreeKeyAction::None;
                 }
-                let _ = self.select_index(idx, shift, ctrl_or_meta);
-                TreeKeyAction::Activated(self.visible[idx].key.clone())
+                let sel_changed = self.select_index(idx, shift, ctrl_or_meta);
+                TreeKeyAction::Activated(self.visible[idx].key.clone(), sel_changed)
             }
             " " | "Space" => {
                 let Some(idx) = self.focused_index else {
@@ -456,6 +421,19 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
                 }
             }
             _ => TreeKeyAction::None,
+        }
+    }
+
+    fn shift_move_select(&mut self, delta: isize, ctrl_or_meta: bool) -> TreeKeyAction<K> {
+        if self.anchor_key.is_none() {
+            self.anchor_key = self.focused_key().cloned();
+        }
+        match self.move_focus_delta(delta) {
+            TreeKeyAction::FocusChanged(next_idx) => {
+                let _ = self.select_index(next_idx, true, ctrl_or_meta);
+                TreeKeyAction::SelectionChanged
+            }
+            other => other,
         }
     }
 
@@ -474,6 +452,9 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
         let Some(idx) = target else {
             return TreeKeyAction::None;
         };
+        if self.visible.get(idx).is_none_or(|r| r.disabled) {
+            return TreeKeyAction::None;
+        }
         if self.focused_index == Some(idx) {
             TreeKeyAction::None
         } else {
@@ -534,9 +515,16 @@ impl<K: Clone + Eq + Hash> TreeViewState<K> {
             self.rebuild(roots);
             return TreeKeyAction::Collapsed(key);
         }
-        // Closed or leaf node: move focus to parent row (0 alloc).
-        if let Some(parent_idx) = row.parent_index {
-            return self.move_focus_to(Some(parent_idx));
+        // Closed or leaf node: walk ancestors to find nearest non-disabled parent (0 alloc).
+        let mut cur_parent = row.parent_index;
+        while let Some(parent_idx) = cur_parent {
+            let Some(parent_row) = self.visible.get(parent_idx) else {
+                break;
+            };
+            if !parent_row.disabled {
+                return self.move_focus_to(Some(parent_idx));
+            }
+            cur_parent = parent_row.parent_index;
         }
         TreeKeyAction::None
     }
