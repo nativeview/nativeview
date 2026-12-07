@@ -5,6 +5,8 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+export 'font_variations.dart';
+
 const int _maxItems = 4096;
 const int _shadowStrideWords = 6;
 const double nvBoxShadowSigmaPerBlur = 0.5;

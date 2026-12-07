@@ -8,10 +8,10 @@ import 'scene_style.dart';
 
 typedef NvRunKey = (String, int, int, double, int, bool, String?, double, double, int, int, bool);
 
-typedef NvTextKey = (String, NvTextStyle, double, int?, int?);
+typedef NvTextKey = (String, NvTextStyle, double, int?, int?, int);
 
 extension NvRunKeySpan on NvRunKey {
-  TextSpan toSpan() {
+  TextSpan toSpan({List<FontVariation>? fontVariations}) {
     final (text, color, bg, size, weight, italic, family, letter, lh, lhUnit, dec, hidden) = this;
     final lhPts = switch (lhUnit) {
       lineHeightPoints when lh > 0 => lh,
@@ -27,6 +27,7 @@ extension NvRunKeySpan on NvRunKey {
         fontWeight: FontWeight.values[((weight.clamp(100, 900) + 50) ~/ 100) - 1],
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
         fontFamily: family,
+        fontVariations: fontVariations,
         letterSpacing: letter != 0.0 ? letter : null,
         height: lhPts != null && size > 0 ? lhPts / size : null,
         decoration: TextDecoration.combine([
@@ -40,17 +41,19 @@ extension NvRunKeySpan on NvRunKey {
 }
 
 final class NvParagraphKey {
-  NvParagraphKey(this.runs, this.align, this.textDirection, this.maxLines, this.width);
+  NvParagraphKey(this.runs, this.align, this.textDirection, this.maxLines, this.width, this.fontVariationsVersion);
   final List<NvRunKey> runs;
   final TextAlign align;
   final TextDirection textDirection;
   final int? maxLines;
   final double width;
+  final int fontVariationsVersion;
 
   @override
   bool operator ==(Object other) {
     if (other is! NvParagraphKey || other.align != align || other.textDirection != textDirection ||
-        other.maxLines != maxLines || other.width != width || other.runs.length != runs.length) {
+        other.maxLines != maxLines || other.width != width || other.fontVariationsVersion != fontVariationsVersion ||
+        other.runs.length != runs.length) {
       return false;
     }
     for (var i = 0; i < runs.length; i++) {
@@ -62,5 +65,6 @@ final class NvParagraphKey {
   }
 
   @override
-  int get hashCode => Object.hash(Object.hashAll(runs), align, textDirection, maxLines, width);
+  int get hashCode =>
+      Object.hash(Object.hashAll(runs), align, textDirection, maxLines, width, fontVariationsVersion);
 }

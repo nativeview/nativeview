@@ -7,6 +7,21 @@ library;
 import 'package:flutter/painting.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'scene_tree.dart' show NvSceneResources;
+
+/// Cache version of [resourceId] in [resources], or `0` when unset/unavailable.
+int nvFontVariationsVersion(int resourceId, NvSceneResources? resources) =>
+    resourceId != 0 && resources != null ? resources.versions.versionOf(resourceId) : 0;
+
+/// Decodes `nv.res.font_variations` [resourceId] into Flutter [FontVariation] axes, or `null`.
+List<FontVariation>? nvDecodeFontVariations(int resourceId, NvSceneResources? resources) {
+  if (resourceId == 0 || resources == null) return null;
+  final bytes = resources.payload(resourceId, expectedKind: TypographyTable.fontVariationsResourceKind);
+  final view = bytes == null ? null : NvFontVariationsView.tryDecode(bytes);
+  if (view == null || view.isEmpty) return null;
+  return List<FontVariation>.generate(view.length, (i) => FontVariation(view.tag(i), view.value(i)), growable: false);
+}
+
 /// Opaque black: the default text color of every backend.
 const int nvDefaultTextColor = 0xFF000000;
 
@@ -37,6 +52,7 @@ final class NvTextStyle {
     this.lineHeight,
     this.maxLines,
     this.decoration = 0,
+    this.fontVariations = 0,
   });
 
   /// Packed RGBA.
@@ -56,6 +72,9 @@ final class NvTextStyle {
 
   /// `NvTextDecoration` bits.
   final int decoration;
+
+  /// `nv.res.font_variations` resource ID (`0` = normal / none).
+  final int fontVariations;
 
   /// This style overridden by node [index]'s `Typography` row in [table] (if any).
   NvTextStyle resolve(SceneReader s, TableReader? table, int index) {
@@ -90,6 +109,7 @@ final class NvTextStyle {
           : lineHeight,
       maxLines: has(TypographyTable.maxLines) ? t.optU32(row, TypographyTable.maxLines) : maxLines,
       decoration: has(TypographyTable.textDecoration) ? t.u32(row, TypographyTable.textDecoration) : decoration,
+      fontVariations: has(TypographyTable.fontVariations) ? t.resource(row, TypographyTable.fontVariations) : fontVariations,
     );
   }
 
@@ -113,13 +133,14 @@ final class NvTextStyle {
                 : null,
       };
 
-  /// Flutter text style (optionally with another [colorOverride]).
-  TextStyle toTextStyle({int? colorOverride}) => TextStyle(
+  /// Flutter text style (optionally with [colorOverride] and [resources] for variable-font axes).
+  TextStyle toTextStyle({int? colorOverride, NvSceneResources? resources}) => TextStyle(
         color: nvColor(colorOverride ?? color),
         fontSize: fontSize,
         fontWeight: FontWeight.values[((fontWeight.clamp(100, 900) + 50) ~/ 100) - 1],
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
         fontFamily: fontFamily,
+        fontVariations: nvDecodeFontVariations(fontVariations, resources),
         letterSpacing: letterSpacing,
         height: lineHeight != null && fontSize > 0 ? lineHeight! / fontSize : null,
         decoration: TextDecoration.combine([
@@ -141,18 +162,22 @@ final class NvTextStyle {
       other.letterSpacing == letterSpacing &&
       other.lineHeight == lineHeight &&
       other.maxLines == maxLines &&
-      other.decoration == decoration;
+      other.decoration == decoration &&
+      other.fontVariations == fontVariations;
 
   @override
-  int get hashCode => Object.hash(
-      color, fontSize, fontWeight, italic, textAlign, fontFamily, letterSpacing, lineHeight, maxLines, decoration);
+  int get hashCode => Object.hash(color, fontSize, fontWeight, italic, textAlign, fontFamily, letterSpacing,
+      lineHeight, maxLines, decoration, fontVariations);
 
-  TextAlign get flutterAlign => switch (textAlign) {
-        NvTextAlign.end => TextAlign.end,
-        NvTextAlign.left => TextAlign.left,
-        NvTextAlign.right => TextAlign.right,
-        NvTextAlign.center => TextAlign.center,
-        NvTextAlign.justify => TextAlign.justify,
-        _ => TextAlign.start,
-      };
+  TextAlign get flutterAlign => nvTextAlign(textAlign);
 }
+
+/// Maps an `NvTextAlign` wire word to Flutter [TextAlign].
+TextAlign nvTextAlign(int textAlign) => switch (textAlign) {
+      NvTextAlign.end => TextAlign.end,
+      NvTextAlign.left => TextAlign.left,
+      NvTextAlign.right => TextAlign.right,
+      NvTextAlign.center => TextAlign.center,
+      NvTextAlign.justify => TextAlign.justify,
+      _ => TextAlign.start,
+    };

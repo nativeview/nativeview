@@ -6,6 +6,7 @@ library;
 
 export 'src/bin_codec.dart';
 export 'src/close_key_press.dart';
+export 'src/font_variations.dart';
 export 'src/resources.dart';
 export 'src/direct_hybrid.dart';
 export 'src/event_batch.dart';

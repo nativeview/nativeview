@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:ui' show PictureRecorder;
 
 import 'package:flutter/painting.dart';
@@ -264,6 +265,43 @@ void main() {
       expect(const NvTextStyle(fontWeight: 450).toTextStyle().fontWeight, FontWeight.w500);
       expect(const NvTextStyle(fontWeight: 1000).toTextStyle().fontWeight, FontWeight.w900);
       expect(nvColor(packRgba(1, 2, 3, 4)), const Color.fromARGB(4, 1, 2, 3));
+    });
+
+    test('fontVariations inherits, overrides, resets to 0, and decodes to Flutter FontVariation', () {
+      final b = SceneBuilder();
+      final parent = b.node(const Rect.fromLTWH(0, 0, 100, 40));
+      final inheritChild = b.node(const Rect.fromLTWH(0, 0, 100, 20), parent: parent);
+      final overrideChild = b.node(const Rect.fromLTWH(0, 20, 100, 20), parent: parent);
+      final resetChild = b.node(const Rect.fromLTWH(0, 40, 100, 20), parent: parent);
+      b
+        ..explicit(typographyShape, parent, [TypographyTable.fontVariations])
+        ..bits(typographyShape, parent, TypographyTable.fontVariations, 41)
+        ..explicit(typographyShape, overrideChild, [TypographyTable.fontVariations])
+        ..bits(typographyShape, overrideChild, TypographyTable.fontVariations, 42)
+        ..explicit(typographyShape, resetChild, [TypographyTable.fontVariations])
+        ..bits(typographyShape, resetChild, TypographyTable.fontVariations, 0);
+      final s = b.build();
+      final typo = s.findTable(TypographyTable.key);
+      final res = InMemorySceneResources(<int, (Key64, Uint8List)>{
+        41: (TypographyTable.fontVariationsResourceKind, encodeFontVariations(const [('wght', 650.0), ('opsz', 24.0)])),
+        42: (TypographyTable.fontVariationsResourceKind, Uint8List.fromList(const [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
+      });
+
+      final p = const NvTextStyle().resolve(s, typo, parent);
+      final inh = p.resolve(s, typo, inheritChild);
+      final ovr = p.resolve(s, typo, overrideChild);
+      final rst = p.resolve(s, typo, resetChild);
+      expect(p.fontVariations, 41);
+      expect(inh.fontVariations, 41, reason: 'unset child inherits parent fontVariations resource ID');
+      expect(ovr.fontVariations, 42);
+      expect(rst.fontVariations, 0, reason: 'explicit 0 resets fontVariations to normal');
+      expect(p == rst, isFalse);
+
+      final ts = inh.toTextStyle(resources: res);
+      expect(ts.fontVariations, const [FontVariation('opsz', 24.0), FontVariation('wght', 650.0)]);
+      expect(inh.toTextStyle().fontVariations, isNull, reason: 'null resources degrades cleanly');
+      expect(ovr.toTextStyle(resources: res).fontVariations, isNull, reason: 'corrupt payload degrades cleanly');
+      expect(rst.toTextStyle(resources: res).fontVariations, isNull, reason: 'resource 0 produces null');
     });
   });
 }

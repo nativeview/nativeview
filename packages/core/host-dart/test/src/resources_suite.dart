@@ -117,4 +117,72 @@ void runCoreResources(Check c) {
   for (var i = 0; i < 48; i++) {
     c.eq(normMany[i + 1].$2, 0xFF000000 | i, 'equal-offset stop $i preserves original order');
   }
+
+  // FontVariations round-trip, canonical sorting, last-wins dedup, escaping, and strict validation.
+  final fvBytes = encodeFontVariations(const [
+    ('wght', 400.0),
+    ('opsz', 24.0),
+    ('wght', 650.0),
+    ('slnt', -0.0),
+    ('wdth', double.nan),
+  ]);
+  final fv = NvFontVariationsView.tryDecode(fvBytes);
+  c.that(fv != null, 'font_variations decodes valid payload');
+  if (fv != null) {
+    c.eq(fv.length, 3, 'font_variations dedup + skip NaN');
+    c.eq(fv.tag(0), 'opsz', 'sorted axis 0');
+    c.eq(fv.value(0), 24.0, 'axis 0 value');
+    c.eq(fv.tag(1), 'slnt', 'sorted axis 1');
+    c.eq(fv.value(1), 0.0, '-0.0 canonicalized to +0.0');
+    c.eq(fv.tag(2), 'wght', 'sorted axis 2');
+    c.eq(fv.value(2), 650.0, 'duplicate axis keeps last value');
+    c.eq(fv.toCssString(), '"opsz" 24, "slnt" 0, "wght" 650', 'CSS formatting');
+  }
+  final emptyFv = NvFontVariationsView.tryDecode(encodeFontVariations(const []));
+  c.that(emptyFv != null && emptyFv.isEmpty && emptyFv.toCssString() == 'normal', 'empty font_variations -> normal');
+  final trickyFv = NvFontVariationsView.tryDecode(encodeFontVariations(const [(r'a"\z', 1.0)]))!;
+  c.eq(trickyFv.toCssString(), r'"a\"\\z" 1', 'CSS escapes quotes and backslashes');
+
+  // >32 unique axes cap at nvMaxFontVariationAxes (32).
+  final manyAxes = <(String, double)>[
+    for (var i = 0; i < 33; i++)
+      (String.fromCharCodes([0x61, 0x61, 0x61 + (i ~/ 26), 0x61 + (i % 26)]), i.toDouble()),
+  ];
+  final cappedFv = NvFontVariationsView.tryDecode(encodeFontVariations(manyAxes));
+  c.that(cappedFv != null && cappedFv.length == nvMaxFontVariationAxes, 'caps at 32 unique axes');
+
+  // Strict rejection of malformed font_variations wire payloads.
+  c.that(NvFontVariationsView.tryDecode(Uint8List(0)) == null, 'font_variations rejects empty bytes');
+  c.that(NvFontVariationsView.tryDecode(Uint8List(6)) == null, 'font_variations rejects unaligned bytes');
+  final negZeroFv = Uint8List.fromList(encodeFontVariations(const [('slnt', 0.0)]));
+  ByteData.sublistView(negZeroFv).setUint32(8, 0x80000000, Endian.little);
+  c.that(NvFontVariationsView.tryDecode(negZeroFv) == null, 'font_variations rejects -0.0');
+  final dupFv = Uint8List(20);
+  ByteData.sublistView(dupFv)
+    ..setUint32(0, 2, Endian.little)
+    ..setUint32(4, 0x77676874, Endian.little)
+    ..setFloat32(8, 400.0, Endian.little)
+    ..setUint32(12, 0x77676874, Endian.little)
+    ..setFloat32(16, 700.0, Endian.little);
+  c.that(NvFontVariationsView.tryDecode(dupFv) == null, 'font_variations rejects duplicate tags');
+  final unsortedFv = Uint8List(20);
+  ByteData.sublistView(unsortedFv)
+    ..setUint32(0, 2, Endian.little)
+    ..setUint32(4, 0x77676874, Endian.little)
+    ..setFloat32(8, 400.0, Endian.little)
+    ..setUint32(12, 0x6F70737A, Endian.little)
+    ..setFloat32(16, 16.0, Endian.little);
+  c.that(NvFontVariationsView.tryDecode(unsortedFv) == null, 'font_variations rejects unsorted tags');
+  final nonAsciiFv = Uint8List(12);
+  ByteData.sublistView(nonAsciiFv)
+    ..setUint32(0, 1, Endian.little)
+    ..setUint32(4, 0x1F616263, Endian.little)
+    ..setFloat32(8, 1.0, Endian.little);
+  c.that(NvFontVariationsView.tryDecode(nonAsciiFv) == null, 'font_variations rejects non-ASCII tag');
+  final nanFv = Uint8List(12);
+  ByteData.sublistView(nanFv)
+    ..setUint32(0, 1, Endian.little)
+    ..setUint32(4, 0x77676874, Endian.little)
+    ..setFloat32(8, double.nan, Endian.little);
+  c.that(NvFontVariationsView.tryDecode(nanFv) == null, 'font_variations rejects NaN value');
 }
