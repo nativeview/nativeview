@@ -128,6 +128,7 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     assert!(tmp.join("packages/modules/image/apple/Sources/NativeViewImageApple/NvImageCachePolicy.generated.swift").exists());
     assert!(tmp.join("packages/modules/image/cxx/include/nv/image/nv_image_cache_policy.generated.h").exists());
     assert!(tmp.join("packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageCachePolicy.java").exists());
+    assert!(tmp.join("packages/modules/image/dart/lib/src/nv_image_cache_policy.generated.dart").exists());
     assert!(!tmp.join("packages/core/host-swift/Sources/NativeViewHost/NvImageCachePolicy.generated.swift").exists());
     assert!(!tmp.join("packages/core/host-cxx/include/nv/generated/nv_image_cache_policy.generated.h").exists());
     assert!(!tmp.join("packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvImageCachePolicy.java").exists());
@@ -136,7 +137,7 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     let layouts = discovered_module_layouts(&tmp, &specs).expect("discover module layouts");
     let img_policy_files = nativeview_codegen::generate_policy_files(&[&nativeview_image::policy::IMAGE_CACHE_POLICY], &layouts)
         .expect("table-only nativeview-image policy resolves via PolicyHome::Module");
-    assert_eq!(img_policy_files.len(), 3);
+    assert_eq!(img_policy_files.len(), 4);
     assert!(tmp.join("packages/modules/linking/cxx/include/nv/linking/nv_deep_link_policy.generated.h").exists());
     assert!(tmp.join("packages/modules/linking/apple/Sources/NativeViewLinkingApple/NvDeepLinkPolicy.generated.swift").exists());
     assert!(tmp.join("packages/modules/linking/dart/lib/src/nv_deep_link_policy.generated.dart").exists());

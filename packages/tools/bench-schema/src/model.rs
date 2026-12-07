@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::str::FromStr;
 

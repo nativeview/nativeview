@@ -28,7 +28,8 @@
     {
       "match": [
         "packages/modules/*/web/js/**", "packages/modules/*/web/src/**", "packages/modules/*/src/spec.rs",
-        "packages/core/codegen/src/targets/typescript/**", "packages/core/hybrid-spec/src/rust_emit/direct/host/**",
+        "packages/core/codegen/src/targets/typescript/**", "packages/core/codegen/templates/js/**",
+        "packages/core/hybrid-spec/src/rust_emit/direct/host/**",
         "packages/core/hybrid-macros/**", "packages/core/host-ts/src/**", "packages/framework/hybrid-web/**",
         "packages/core/codegen/tests/fixtures/web_host_glue/**", "packages/core/codegen/tests/hybrid_web_host_glue.rs",
         "packages/core/codegen/tests/web_host_js_typecheck.rs"
@@ -41,8 +42,9 @@
     },
     { "match": ["Cargo.lock", "deny.toml"], "run": ["cargo deny check"] },
     { "match": ["packages/core/host-{rt}/**"], "exclude": ["packages/core/host-services/**"], "run": ["scripts/check-all.sh --only host-{rt}"] },
-    { "match": ["packages/core/codegen/templates/{rt}/**"], "exclude": ["packages/core/codegen/templates/{c,java,kotlin,export_pkg}/**"], "run": ["scripts/check-all.sh --only host-{rt}"] },
+    { "match": ["packages/core/codegen/templates/{rt}/**"], "exclude": ["packages/core/codegen/templates/{c,java,kotlin,js,export_pkg}/**"], "run": ["scripts/check-all.sh --only host-{rt}"] },
     { "match": ["packages/core/codegen/templates/c/**"], "run": ["scripts/check-all.sh --only host-cxx"] },
+    { "match": ["packages/core/codegen/templates/js/**"], "run": ["scripts/check-all.sh --only host-ts"] },
     { "match": ["packages/core/codegen/templates/{java,kotlin}/**"], "run": ["scripts/check-all.sh --only host-java"] },
     { "match": ["benchmarks/**", "**/benches/**"], "run": ["scripts/check-all.sh --only bench"] },
     { "match": ["packages/backends/skia*/**", "hosts/skia-shell/**", "packages/modules/*/skia/**"], "run": ["scripts/check-all.sh --only skia"] },

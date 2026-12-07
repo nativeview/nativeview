@@ -75,7 +75,7 @@
       },
       {
         "id": "host-cxx",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
         "summary": "Static C++20 host runtime package: XXH64, canonical SceneReader over NvSceneView v14, RetainedTree, NvRuntimeApi wrappers (AppModule, WindowManagerHost over nv_wm_*, DirectHybridHost, RuntimeSession), core/module table readers, NvBinValue, WireCodec, Phase 5 #[batchable] runtime, and nv_host_cxx_bench."
       },
@@ -171,7 +171,7 @@
       },
       {
         "id": "runtime",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
         "summary": "Framework-agnostic SurfaceRuntime, shared-module C ABI (NvModuleHandle, atomic rt_module_reload, NV_RUNTIME_FLAG_HEADLESS), single-source nv_wm_* C ABI, zero-alloc scene-fact table publisher, WakeBridge, FrameTickHook, lean RuntimeHostRouter, DirectEventHub, PairHostRpcBridge, Model A measure_surface, Frame0File save/boot, zero-copy NvSceneView v15 publisher, embedded ReconnectingWireClient, and 0-alloc steady-state tick guards."
       },
@@ -1076,7 +1076,7 @@
       {
         "id": "text-input",
         "category": "ui-primitive",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -1218,7 +1218,7 @@
     "tools": [
       {
         "id": "arch-invariants",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Standalone syn + guppy + target-spec architectural invariant suite enforcing workspace DAG purity, [INV:<id>] spec-to-test coverage, placement LOC/allowlist ratchets, ABI/Direct-FFI/batch parity, 650-line file limits, duplicate-function/enum guards, README doctest hooks, benchmark/CountingAlloc coverage, and docs/progress.json parity."
       },
@@ -1233,19 +1233,19 @@
       },
       {
         "id": "bench-schema",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Shared v2 serde/serde_json benchmark snapshot schema, machine_id-safe regression comparison engine, and JSONL history validator for benchmarks/baseline.json and benchmarks/history.jsonl consumed by nativeview-cli and nativeview-docs-site build scripts."
       },
       {
         "id": "cli",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
         "summary": "Slim pure-Rust developer CLI (nv, zero skia-safe): new app/init, dev hot-reload daemon + standalone web PWA + wait/status, pair remote streaming + Wave 1 host RPC, build/run/xcframework via nativeview.toml & read-only sdk-manifest.json cache, sdk install/path/verify, docs validate/build/serve, codegen hybrid/import-rn/export, and doctor."
       },
       {
         "id": "cli-npm",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Node/npm launcher package (@nativeview/cli) dispatching the `nv` CLI to platform-specific prebuilt native binary optionalDependencies."
       },
@@ -1266,31 +1266,31 @@
       },
       {
         "id": "host-fixtures",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Deterministic NV02 v3/NV0V v2/resource fixture generator plus EchoApp and DirectOsProbeApp exercising Direct-FFI OS modules end-to-end across libnv_runtime v15 for all native host test suites."
       },
       {
         "id": "import-rn-tests",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Test-only crate whose build.rs runs `nv codegen import-rn` over Flow and TypeScript React Native Fabric spec fixtures; its tests mount the generated typed view! components (children, signals, typed callbacks, enum / keyword / reserved-name edge cases) and a bench measures them."
       },
       {
         "id": "module-build",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Shared cc-only build.rs helper consolidating Apple ObjC, Win32 C, plain Linux C, and pkg-config-probed Linux C core compilation across native OS capability modules and scaffold templates, with CountingAlloc guards and Criterion bench."
       },
       {
         "id": "progress-schema",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Shared serde/serde_json schema, canonical pretty serializer, derived rollup engine, and tracked-tree validator for docs/progress.json and docs/progress-history.jsonl consumed by nativeview-scaffold, nativeview-arch-invariants, nativeview-cli, and docs build scripts."
       },
       {
         "id": "repo-tools",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "`nv-repo`, the Rust repository tool behind scripts/: affected-package selection for test-affected.sh (owners, reverse dependencies, readers), worktree target-dir seeding, wasm sorting, WASI P2 E2E, flock, and the release tooling (version bump, crates.io / npm / pub.dev / Homebrew / Swift mirror manifests, SDK bundles)."
       },
@@ -1305,19 +1305,19 @@
       },
       {
         "id": "test-support",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Dev-only shared test tooling providing the workspace's single CountingAlloc global allocator (install_counting_allocator!, per-thread and process measurement helpers) and shared web control fixtures."
       },
       {
         "id": "web-dom-bench",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Headless-Chrome CDP benchmark and edge-case probe of the web backend's live DOM sync: commit time, JS<->wasm string crossings and JS calls per frame (instrumented wasm-bindgen glue) over 1k/10k-row scenarios, plus `--check` edge cases run by the land rules."
       },
       {
         "id": "xtask",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Monorepo-only contributor CLI (cargo xtask, publish = false): codegen abi [--check] across all workspace modules, inspect, progress status/set/snapshot/check, bench capture/compare/record/check, new module/scene-fact, prerender, and docs-site."
       }

@@ -9,7 +9,7 @@ use nativeview_layout::{
 use nativeview_store::{NodeStore, Rgba};
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{
-    BackgroundFillRes, BoxShadows, OutlineOuterBox, Position, Scroll, TextContent, Visual,
+    BackgroundFillRes, BoxShadows, OutlineOuterBox, Position, Scroll, TextContent,
 };
 use nativeview_tables::transform::Transform2D;
 

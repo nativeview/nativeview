@@ -365,6 +365,7 @@ fn c_abi_asymmetric_optional_surface_slots_behave_cleanly() {
         Box::into_raw(Box::new(PollOnlyApp { polls })).cast()
     }
     unsafe extern "C" fn poll_only_destroy(h: *mut c_void) {
+        // SAFETY: `h` was allocated via `Box::into_raw` in `poll_only_create` and destroyed once.
         drop(unsafe { Box::from_raw(h.cast::<PollOnlyApp>()) });
     }
     unsafe extern "C" fn noop_render(_: *mut c_void, _: FrameId) -> NvBufferSlice {
@@ -374,6 +375,7 @@ fn c_abi_asymmetric_optional_surface_slots_behave_cleanly() {
         0
     }
     unsafe extern "C" fn poll_only_work(h: *mut c_void) -> u32 {
+        // SAFETY: `h` is a live `PollOnlyApp` pointer owned by `CAbiAppAdapter`.
         let app = unsafe { &mut *h.cast::<PollOnlyApp>() };
         u32::from(app.polls.fetch_add(1, Ordering::Relaxed) == 0)
     }
@@ -391,6 +393,7 @@ fn c_abi_asymmetric_optional_surface_slots_behave_cleanly() {
 
     let polls = Arc::new(AtomicU32::new(0));
     POLL_COUNTER.with(|c| *c.borrow_mut() = Some(Arc::clone(&polls)));
+    // SAFETY: `poll_only_get_iface` returns a valid static `NvSurfaceApi` table.
     let adapter = unsafe { CAbiAppAdapter::from_get_interface(poll_only_get_iface, SurfaceId::ROOT) }
         .expect("poll-only C ABI app");
     let mut rt = RuntimeBuilder::new().app(Box::new(adapter)).build();
@@ -415,6 +418,7 @@ fn c_abi_asymmetric_optional_surface_slots_behave_cleanly() {
         Box::into_raw(Box::new(st)).cast()
     }
     unsafe extern "C" fn wake_only_destroy(h: *mut c_void) {
+        // SAFETY: `h` was allocated via `Box::into_raw` in `wake_only_create` and destroyed once.
         let st = unsafe { Box::from_raw(h.cast::<Arc<WakeOnlyState>>()) };
         assert!(st.cb.lock().unwrap().is_none(), "wake callback must be cleared before destroy");
     }
@@ -423,6 +427,7 @@ fn c_abi_asymmetric_optional_surface_slots_behave_cleanly() {
         cb: Option<NvSurfaceWakeFn>,
         ctx: *mut c_void,
     ) {
+        // SAFETY: `h` is a live `Arc<WakeOnlyState>` pointer owned by `CAbiAppAdapter`.
         let st = unsafe { &*h.cast::<Arc<WakeOnlyState>>() };
         let mut guard = st.cb.lock().unwrap();
         match cb {
@@ -450,6 +455,7 @@ fn c_abi_asymmetric_optional_surface_slots_behave_cleanly() {
         clears: Arc::new(AtomicU32::new(0)),
     });
     WAKE_STATE.with(|s| *s.borrow_mut() = Some(Arc::clone(&wake_state)));
+    // SAFETY: `wake_only_get_iface` returns a valid static `NvSurfaceApi` table.
     let adapter2 = unsafe { CAbiAppAdapter::from_get_interface(wake_only_get_iface, SurfaceId::ROOT) }
         .expect("wake-only C ABI app");
     let mut rt2 = RuntimeBuilder::new().app(Box::new(adapter2)).build();

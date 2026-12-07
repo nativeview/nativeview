@@ -164,12 +164,12 @@ fn resolve_raw_decls(
             }
             RawModDecl::Implicit { sub_prefix, name, test } => {
                 let anchor = join(&base, sub_prefix);
-                let flat = join(&anchor, &format!("{name}.rs"));
-                let nested = join(&anchor, &format!("{name}/mod.rs"));
+                let flat = normalize(&join(&anchor, &format!("{name}.rs")));
+                let nested = normalize(&join(&anchor, &format!("{name}/mod.rs")));
                 if !exists(&flat) && exists(&nested) {
-                    out.push(DeclaredFile { rel: normalize(&nested), test: *test, mod_rs: true });
+                    out.push(DeclaredFile { rel: nested, test: *test, mod_rs: true });
                 } else {
-                    out.push(DeclaredFile { rel: normalize(&flat), test: *test, mod_rs: false });
+                    out.push(DeclaredFile { rel: flat, test: *test, mod_rs: false });
                 }
             }
         }
@@ -194,7 +194,13 @@ fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
 }
 
 fn join(dir: &str, rest: &str) -> String {
-    if dir.is_empty() { rest.to_string() } else { format!("{dir}/{rest}") }
+    if dir.is_empty() {
+        rest.to_string()
+    } else if rest.is_empty() {
+        dir.to_string()
+    } else {
+        format!("{dir}/{rest}")
+    }
 }
 
 /// Resolves `.` and `..` components.

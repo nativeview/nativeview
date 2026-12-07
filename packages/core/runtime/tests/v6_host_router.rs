@@ -160,9 +160,9 @@ static HOST: NvHostApi = NvHostApi { bind_host, dispatch_host_events };
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
     match id {
-        1 => (&raw const SURFACE).cast(),
-        4 => (&raw const DEV).cast(),
-        5 => (&raw const HOST).cast(),
+        NV_IFACE_SURFACE => (&raw const SURFACE).cast(),
+        NV_IFACE_DEV => (&raw const DEV).cast(),
+        NV_IFACE_HOST => (&raw const HOST).cast(),
         _ => std::ptr::null(),
     }
 }
