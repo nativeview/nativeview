@@ -1,16 +1,16 @@
 //! Native end-to-end verification of `ClipboardShowcaseApp` driving real `ReactiveRuntimeApp` +
-//! bound `DirectHostEnv` (`MemoryClipboard`) and `HeadlessBackend`.
+//! bound `DirectHostEnv` (`MemoryClipboard` and error-injecting backends) and `HeadlessBackend`.
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::Arc;
 
-use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
+use nativeview_abi::{EventBatchBuf, FrameId, NvModStatus, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
 use nativeview_clipboard::{
-    box_clipboard_host_ops, ClipboardBackend, ClipboardFormat, MemoryClipboard,
-    RichClipboardPayload,
+    box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, ClipboardFormat,
+    MemoryClipboard, RichClipboardPayload,
 };
 use nativeview_clipboard_showcase::create_clipboard_surface;
 use nativeview_clipboard_showcase::state::{
@@ -21,9 +21,59 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 
+struct DeniedClipboard;
+
+impl ClipboardBackend for DeniedClipboard {
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn write_text(&self, _text: &str) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn has_text(&self) -> Result<bool, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn clear(&self) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn read_rich(&self) -> Result<Option<RichClipboardPayload>, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn write_rich(&self, _payload: RichClipboardPayload) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn has_format(&self, _format: ClipboardFormat) -> Result<bool, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn write_image_png(&self, _png: &[u8]) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn write_files(&self, _paths: Vec<String>) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+}
+
+impl ClipboardAsyncBackend for DeniedClipboard {}
+
 struct ClipboardHarness {
     app: ReactiveRuntimeApp,
-    _direct: Option<Arc<WebDirectState>>,
+    direct: Option<Arc<WebDirectState>>,
     clipboard: Arc<MemoryClipboard>,
     headless: HeadlessBackend,
     changes_scratch: ChangeSet,
@@ -33,16 +83,31 @@ struct ClipboardHarness {
 impl ClipboardHarness {
     fn new(bind_host: bool) -> Self {
         let clipboard = Arc::new(MemoryClipboard::new());
-        let mut app = ReactiveRuntimeApp::new(create_clipboard_surface());
-        let direct = if bind_host {
-            let ops: Vec<Box<dyn DirectOpsEntry>> =
-                vec![Box::new(box_clipboard_host_ops(Arc::clone(&clipboard)))];
-            let state = WebDirectState::new(SurfaceToken::new(SurfaceId::ROOT, 1), ops);
-            app.bind_direct_host(Some(state.direct_env()));
-            Some(state)
+        let ops = if bind_host {
+            Some(vec![Box::new(box_clipboard_host_ops(Arc::clone(
+                &clipboard,
+            ))) as Box<dyn DirectOpsEntry>])
         } else {
             None
         };
+        Self::with_ops(clipboard, ops)
+    }
+
+    fn with_backend<B: ClipboardAsyncBackend + Send + Sync + 'static>(backend: Arc<B>) -> Self {
+        let ops: Vec<Box<dyn DirectOpsEntry>> = vec![Box::new(box_clipboard_host_ops(backend))];
+        Self::with_ops(Arc::new(MemoryClipboard::new()), Some(ops))
+    }
+
+    fn with_ops(
+        clipboard: Arc<MemoryClipboard>,
+        ops: Option<Vec<Box<dyn DirectOpsEntry>>>,
+    ) -> Self {
+        let mut app = ReactiveRuntimeApp::new(create_clipboard_surface());
+        let direct = ops.map(|entries| {
+            let state = WebDirectState::new(SurfaceToken::new(SurfaceId::ROOT, 1), entries);
+            app.bind_direct_host(Some(state.direct_env()));
+            state
+        });
 
         let mut headless = HeadlessBackend::new();
         headless.set_viewport(
@@ -56,7 +121,7 @@ impl ClipboardHarness {
 
         let mut harness = Self {
             app,
-            _direct: direct,
+            direct,
             clipboard,
             headless,
             changes_scratch: ChangeSet::default(),
@@ -67,7 +132,7 @@ impl ClipboardHarness {
     }
 
     fn commit(&mut self) {
-        if let Some(direct) = self._direct.as_ref() {
+        if let Some(direct) = self.direct.as_ref() {
             let mut completions = Vec::new();
             let mut events = Vec::new();
             if direct.drain_into(&mut completions, &mut events) > 0 {
@@ -206,31 +271,28 @@ fn plain_text_counter_rich_async_probe_and_clear_roundtrip() {
         format!("RTF: {}", full_preset.rtf.unwrap())
     );
 
-    // 4. External mutation is observed by Read Text, Read Rich, Read Async, Read Rich Async, and Probe.
-    h.clipboard
-        .write_rich(RichClipboardPayload {
-            plain_text: Some("External Paste".to_owned()),
-            html: Some("<b>External</b>".to_owned()),
-            rtf: None,
-        })
-        .unwrap();
-    h.press("action-probe-formats");
-    assert_eq!(h.text_of("badge-last-op"), "Probed Formats");
-    assert_eq!(h.text_of("badge-formats"), "Formats: Plain, HTML");
-
-    h.press("action-read-rich");
-    assert_eq!(h.text_of("clipboard-plain-readout"), "Plain: External Paste");
-    assert_eq!(h.text_of("clipboard-html-readout"), "HTML: <b>External</b>");
-
-    h.clipboard.write_text("Async External Value").unwrap();
+    // 4. Async plain-text read clears stale HTML/RTF fields and format badges from prior rich write.
+    h.clipboard.write_text("Async Plain Only").unwrap();
     h.press("action-read-async");
-    // Native inline completion updates SharedSignal; commit once more to sync bridge if queued.
     h.commit();
     assert_eq!(h.text_of("badge-last-op"), "Read Async");
     assert_eq!(
         h.text_of("clipboard-plain-readout"),
-        "Plain: Async External Value"
+        "Plain: Async Plain Only"
     );
+    assert_eq!(h.text_of("clipboard-html-readout"), "HTML: (none)");
+    assert_eq!(h.text_of("clipboard-rtf-readout"), "RTF: (none)");
+    assert_eq!(h.text_of("fmt-html"), "HTML: no");
+    assert_eq!(h.text_of("fmt-rtf"), "RTF: no");
+    assert_eq!(h.text_of("badge-formats"), "Formats: Plain");
+
+    // 5. External PNG + rich mutation probed cleanly; async rich read clears stale PNG badge.
+    let mut png = nativeview_clipboard::PNG_SIGNATURE.to_vec();
+    png.extend_from_slice(&[0u8; 16]);
+    h.clipboard.write_image_png(&png).unwrap();
+    h.press("action-probe-formats");
+    assert_eq!(h.text_of("fmt-png"), "PNG: yes");
+    assert_eq!(h.text_of("badge-formats"), "Formats: PNG");
 
     h.clipboard
         .write_rich(RichClipboardPayload {
@@ -247,8 +309,10 @@ fn plain_text_counter_rich_async_probe_and_clear_roundtrip() {
         "Plain: Async Rich Plain"
     );
     assert_eq!(h.text_of("clipboard-html-readout"), "HTML: <i>Async Rich</i>");
+    assert_eq!(h.text_of("fmt-png"), "PNG: no");
+    assert_eq!(h.text_of("badge-formats"), "Formats: Plain, HTML");
 
-    // 5. Clear empties clipboard and resets badges & readouts.
+    // 6. Clear empties clipboard and resets badges & readouts.
     h.press("action-clear");
     assert!(!h.clipboard.has_text().unwrap());
     assert_eq!(h.clipboard.read_text().unwrap(), None);
@@ -261,12 +325,49 @@ fn plain_text_counter_rich_async_probe_and_clear_roundtrip() {
 }
 
 #[test]
-fn unbound_host_reports_error_gracefully_without_panicking() {
+fn unbound_host_reports_error_and_does_not_advance_counter() {
     let mut h = ClipboardHarness::new(false);
-    h.press("preset-hello");
+    assert_eq!(h.text_of("action-write-counter"), "Write Counter #1");
+
+    h.press("action-write-counter");
     assert_eq!(
         h.text_of("clipboard-status-readout"),
         "Status: Clipboard Direct-FFI host not bound"
     );
+    assert_eq!(
+        h.text_of("action-write-counter"),
+        "Write Counter #1",
+        "failed/unbound write must not advance counter"
+    );
     assert_eq!(h.text_of("badge-has-text"), "Empty");
+}
+
+#[test]
+fn denied_backend_preserves_exact_permission_denied_status_on_async_reads_and_counter() {
+    let mut h = ClipboardHarness::with_backend(Arc::new(DeniedClipboard));
+
+    // Counter write failing with PermissionDenied must NOT advance counter.
+    h.press("action-write-counter");
+    assert_eq!(
+        h.text_of("clipboard-status-readout"),
+        "Status: PermissionDenied"
+    );
+    assert_eq!(h.text_of("action-write-counter"), "Write Counter #1");
+
+    // Async read must preserve exact PermissionDenied status (never overwritten with Unsupported).
+    h.press("action-read-async");
+    h.commit();
+    assert_eq!(h.text_of("badge-last-op"), "Read Async");
+    assert_eq!(
+        h.text_of("clipboard-status-readout"),
+        "Status: PermissionDenied"
+    );
+
+    h.press("action-read-rich-async");
+    h.commit();
+    assert_eq!(h.text_of("badge-last-op"), "Read Rich Async");
+    assert_eq!(
+        h.text_of("clipboard-status-readout"),
+        "Status: PermissionDenied"
+    );
 }

@@ -1,10 +1,16 @@
 //! Live headless-Chrome `wasm-bindgen-test` verifying `WebClipboard` Direct-FFI
 //! (`OwnedHostBridge`, `WebDirectState`, and `WebHostDrainGuard`) against stubbed
-//! `navigator.clipboard` (`writeText`, `readText`, `write`, `read`) with RAII `Drop` cleanup and
-//! clean DOM unmount.
+//! `navigator.clipboard` (`writeText`, `readText`, `write`, `read`), proving automatic microtask
+//! drain completion, stale-format clearing, `NotAllowedError` -> `PermissionDenied` rejection,
+//! `ImagePng` / `FileList` format checks + Web `writeFiles` `Unsupported`, RAII `Drop` cleanup,
+//! and clean DOM unmount.
 
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_clipboard::spec::ClipboardBackend as _;
+use nativeview_clipboard::{ClipboardFormat, DirectClipboardClient, PNG_SIGNATURE};
+use nativeview_clipboard_web::{web_clipboard, web_clipboard_host_ops};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -41,6 +47,7 @@ fn install_clipboard_stub() {
         globalThis.__nvClipState = {
           plain: '',
           html: null,
+          rejectReadWith: null,
           writeTextCalls: [],
           writeRichCalls: [],
           readTextCalls: 0,
@@ -55,6 +62,9 @@ fn install_clipboard_stub() {
           },
           readText: async () => {
             globalThis.__nvClipState.readTextCalls += 1;
+            if (globalThis.__nvClipState.rejectReadWith) {
+              throw new DOMException('clipboard permission denied', globalThis.__nvClipState.rejectReadWith);
+            }
             return globalThis.__nvClipState.plain;
           },
           write: async (items) => {
@@ -74,6 +84,9 @@ fn install_clipboard_stub() {
           },
           read: async () => {
             globalThis.__nvClipState.readCalls += 1;
+            if (globalThis.__nvClipState.rejectReadWith) {
+              throw new DOMException('clipboard permission denied', globalThis.__nvClipState.rejectReadWith);
+            }
             const types = [];
             const map = {};
             if (globalThis.__nvClipState.plain !== null && globalThis.__nvClipState.plain !== '') {
@@ -132,6 +145,18 @@ fn set_stub_external(plain: &str, html: Option<&str>) {
     let _ = f.call2(&JsValue::UNDEFINED, &JsValue::from_str(plain), &html_val);
 }
 
+fn set_stub_read_rejection(dom_error_name: Option<&str>) {
+    let f = js_sys::Function::new_with_args(
+        "name",
+        "globalThis.__nvClipState.rejectReadWith = name === undefined ? null : name;",
+    );
+    let arg = match dom_error_name {
+        Some(n) => JsValue::from_str(n),
+        None => JsValue::NULL,
+    };
+    let _ = f.call1(&JsValue::UNDEFINED, &arg);
+}
+
 fn read_stub_json() -> String {
     let f = js_sys::Function::new_no_args(
         "return JSON.stringify(globalThis.__nvClipState || {});",
@@ -142,10 +167,19 @@ fn read_stub_json() -> String {
         .unwrap_or_default()
 }
 
+fn computed_bg_color(window: &web_sys::Window, el: &web_sys::HtmlElement) -> String {
+    window
+        .get_computed_style(el)
+        .ok()
+        .flatten()
+        .and_then(|s| s.get_property_value("background-color").ok())
+        .unwrap_or_default()
+}
+
 async fn yield_browser_turn() {
     let promise = js_sys::Promise::new(&mut |resolve, _| {
         let win = web_sys::window().expect("window");
-        let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 15);
+        let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 25);
     });
     let _ = JsFuture::from(promise).await;
 }
@@ -165,7 +199,7 @@ fn click_control(document: &web_sys::Document, test_id: &str) {
 }
 
 #[wasm_bindgen_test]
-async fn web_clipboard_direct_ffi_roundtrips_plain_rich_async_and_clear() {
+async fn web_clipboard_direct_ffi_roundtrips_plain_rich_async_errors_and_formats() {
     let window = web_sys::window().expect("window");
     let document = window.document().expect("document");
     let guard = ClipboardBrowserGuard::new(&document, "clipboard-test-root");
@@ -178,6 +212,7 @@ async fn web_clipboard_direct_ffi_roundtrips_plain_rich_async_and_clear() {
         query_el(&document, "badge-has-text").text_content().as_deref(),
         Some("Empty")
     );
+    let neutral_op_bg = computed_bg_color(&window, &query_el(&document, "badge-last-op"));
 
     // 1. Plain UTF-8 preset writes to navigator.clipboard.writeText & updates DOM.
     click_control(&document, "preset-hello");
@@ -223,6 +258,10 @@ async fn web_clipboard_direct_ffi_roundtrips_plain_rich_async_and_clear() {
         Some("Formats: Plain, HTML")
     );
     assert_eq!(
+        query_el(&document, "fmt-html").text_content().as_deref(),
+        Some("HTML: yes")
+    );
+    assert_eq!(
         query_el(&document, "clipboard-html-readout")
             .text_content()
             .as_deref(),
@@ -234,12 +273,13 @@ async fn web_clipboard_direct_ffi_roundtrips_plain_rich_async_and_clear() {
         "expected navigator.clipboard.write HTML blob, got: {snap_after_rich}"
     );
 
-    // 4. Async readText() pulls external value from stubbed navigator.clipboard.readText().
+    // 4. Async readText() pulls external value via WebHostDrainGuard (asserted BEFORE flush!)
+    //    and clears stale HTML readout & HTML format badge from step 3.
     set_stub_external("From Browser Async Read", None);
     click_control(&document, "action-read-async");
-    handle.flush();
+    handle.flush(); // dispatches the click event; async promise resolves in later browser turn
     yield_browser_turn().await;
-    handle.flush();
+    // Intentionally NO handle.flush() here: WebHostDrainGuard must have drained & re-rendered DOM!
     assert_eq!(
         query_el(&document, "badge-last-op").text_content().as_deref(),
         Some("Read Async")
@@ -250,13 +290,26 @@ async fn web_clipboard_direct_ffi_roundtrips_plain_rich_async_and_clear() {
             .as_deref(),
         Some("Plain: From Browser Async Read")
     );
+    assert_eq!(
+        query_el(&document, "clipboard-html-readout")
+            .text_content()
+            .as_deref(),
+        Some("HTML: (none)")
+    );
+    assert_eq!(
+        query_el(&document, "fmt-html").text_content().as_deref(),
+        Some("HTML: no")
+    );
+    assert_eq!(
+        query_el(&document, "badge-formats").text_content().as_deref(),
+        Some("Formats: Plain")
+    );
 
-    // 5. Async read() pulls external rich item from stubbed navigator.clipboard.read().
+    // 5. Async read() pulls external rich item via WebHostDrainGuard (asserted BEFORE flush!).
     set_stub_external("Browser Rich Plain", Some("<em>Browser Rich HTML</em>"));
     click_control(&document, "action-read-rich-async");
     handle.flush();
     yield_browser_turn().await;
-    handle.flush();
     assert_eq!(
         query_el(&document, "badge-last-op").text_content().as_deref(),
         Some("Read Rich Async")
@@ -280,7 +333,57 @@ async fn web_clipboard_direct_ffi_roundtrips_plain_rich_async_and_clear() {
         "expected navigator.clipboard.readText and read calls, got: {snap_after_async}"
     );
 
-    // 6. Clear empties shadow buffer, calls navigator.clipboard.writeText(''), and resets DOM.
+    // 6. NotAllowedError rejection maps to PermissionDenied (never Unsupported) & switches badge
+    //    to Warning styling via WebHostDrainGuard (no flush after yield).
+    set_stub_read_rejection(Some("NotAllowedError"));
+    click_control(&document, "action-read-async");
+    handle.flush();
+    yield_browser_turn().await;
+    assert_eq!(
+        query_el(&document, "clipboard-status-readout")
+            .text_content()
+            .as_deref(),
+        Some("Status: PermissionDenied")
+    );
+    let warning_op_bg = computed_bg_color(&window, &query_el(&document, "badge-last-op"));
+    assert_ne!(
+        warning_op_bg, neutral_op_bg,
+        "PermissionDenied must flip badge-last-op to BadgeVariant::Warning styling"
+    );
+    set_stub_read_rejection(None);
+
+    // 7. ImagePng & FileList formats + Web writeFiles Unsupported over real WebClipboard ops.
+    let ops = web_clipboard_host_ops(web_clipboard());
+    let direct_client = DirectClipboardClient::from_owned_ops(&ops, SurfaceToken::NULL)
+        .expect("DirectClipboardClient over WebClipboard");
+    let mut png = PNG_SIGNATURE.to_vec();
+    png.extend_from_slice(&[0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R']);
+    direct_client.write_image_png(&png).expect("write_image_png");
+    assert_eq!(
+        direct_client.has_format(ClipboardFormat::ImagePng),
+        Ok(true)
+    );
+    assert_eq!(
+        direct_client.has_format(ClipboardFormat::FileList),
+        Ok(false)
+    );
+    assert_eq!(direct_client.read_image_png(), Ok(Some(png)));
+    assert_eq!(
+        direct_client.write_files(vec!["/tmp/sample.txt".to_owned()]),
+        Err(NvModStatus::Unsupported)
+    );
+    click_control(&document, "action-probe-formats");
+    handle.flush();
+    assert_eq!(
+        query_el(&document, "fmt-png").text_content().as_deref(),
+        Some("PNG: yes")
+    );
+    assert_eq!(
+        query_el(&document, "fmt-files").text_content().as_deref(),
+        Some("Files: no")
+    );
+
+    // 8. Clear empties shadow buffer, calls navigator.clipboard.writeText(''), and resets DOM.
     click_control(&document, "action-clear");
     handle.flush();
     yield_browser_turn().await;
@@ -302,8 +405,14 @@ async fn web_clipboard_direct_ffi_roundtrips_plain_rich_async_and_clear() {
             .as_deref(),
         Some("Plain: (empty)")
     );
+    assert_eq!(
+        query_el(&document, "clipboard-status-readout")
+            .text_content()
+            .as_deref(),
+        Some("Status: OK")
+    );
 
-    // 7. Clean DOM unmount on Drop.
+    // 9. Clean DOM unmount on Drop.
     drop(handle);
     assert_eq!(guard.mount.child_element_count(), 0);
 }

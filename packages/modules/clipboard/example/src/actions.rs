@@ -81,6 +81,10 @@ pub fn record_unbound(snap: &SharedSignalHandle<ClipboardSnapshot>, op_label: &s
 }
 
 /// Starts `read_text_async` and applies its completion to `shared`.
+///
+/// Generated `DirectClipboardClient::read_text_async` invokes `on_done(Err(exact_status))`
+/// synchronously whenever dispatching fails before returning `None`, so we preserve the exact
+/// status delivered to `on_done` rather than overwriting it.
 pub fn trigger_read_text_async(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<ClipboardSnapshot>,
@@ -91,12 +95,17 @@ pub fn trigger_read_text_async(
         return;
     };
     let shared_cb = shared.clone();
-    let started = client.read_text_async(Box::new(move |res| {
+    let _ = client.read_text_async(Box::new(move |res| {
         shared_cb.with_mut(|cur| match res {
             Ok(text) => {
                 cur.has_text = text.as_deref().is_some_and(|s| !s.is_empty());
-                cur.formats.plain_text = cur.has_text;
                 cur.plain_text = text;
+                cur.html = None;
+                cur.rtf = None;
+                cur.formats = ClipboardFormatProbe {
+                    plain_text: cur.has_text,
+                    ..ClipboardFormatProbe::default()
+                };
                 cur.last_op = "Read Async".to_owned();
                 cur.last_error = None;
             }
@@ -106,9 +115,6 @@ pub fn trigger_read_text_async(
             }
         });
     }));
-    if started.is_none() {
-        record_status_error(snap, "Read Async", NvModStatus::Unsupported);
-    }
 }
 
 /// Starts `read_rich_async` and applies its completion to `shared`.
@@ -122,7 +128,7 @@ pub fn trigger_read_rich_async(
         return;
     };
     let shared_cb = shared.clone();
-    let started = client.read_rich_async(Box::new(move |res| {
+    let _ = client.read_rich_async(Box::new(move |res| {
         shared_cb.with_mut(|cur| match res {
             Ok(Some(RichClipboardPayload {
                 plain_text,
@@ -130,9 +136,12 @@ pub fn trigger_read_rich_async(
                 rtf,
             })) => {
                 cur.has_text = plain_text.as_deref().is_some_and(|s| !s.is_empty());
-                cur.formats.plain_text = cur.has_text;
-                cur.formats.html = html.as_deref().is_some_and(|s| !s.is_empty());
-                cur.formats.rtf = rtf.as_deref().is_some_and(|s| !s.is_empty());
+                cur.formats = ClipboardFormatProbe {
+                    plain_text: cur.has_text,
+                    html: html.as_deref().is_some_and(|s| !s.is_empty()),
+                    rtf: rtf.as_deref().is_some_and(|s| !s.is_empty()),
+                    ..ClipboardFormatProbe::default()
+                };
                 cur.plain_text = plain_text;
                 cur.html = html;
                 cur.rtf = rtf;
@@ -154,7 +163,4 @@ pub fn trigger_read_rich_async(
             }
         });
     }));
-    if started.is_none() {
-        record_status_error(snap, "Read Rich Async", NvModStatus::Unsupported);
-    }
 }

@@ -1,5 +1,6 @@
 //! Real CPU-Skia verification of `packages/modules/storage/example` (`NativeStorage` WAL
-//! persistence across reopen, cropped inspector card pixel checks, and headless smoke).
+//! persistence across reopen, cropped inspector card pixel checks across seed -> delete -> clear,
+//! and headless smoke).
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::Arc;
@@ -59,8 +60,9 @@ fn skia_cropped_inspector_card_changes_pixels_across_batch_seed_delete_and_clear
         "cropped storage inspector card must change pixels after batch seed"
     );
 
-    press_test_id(&mut surface, "action-clear-all").expect("press action-clear-all");
-    let cleared_card = render_node_interior(
+    press_test_id(&mut surface, "inspect-draft-note").expect("press inspect-draft-note");
+    press_test_id(&mut surface, "action-delete-selected").expect("press action-delete-selected");
+    let deleted_card = render_node_interior(
         &mut surface,
         &mut backend,
         FrameId(3),
@@ -70,9 +72,26 @@ fn skia_cropped_inspector_card_changes_pixels_across_batch_seed_delete_and_clear
         "storage-inspector-card",
         2,
     )
+    .expect("render post-delete inspector card");
+    assert_ne!(
+        deleted_card.rgba, seeded_card.rgba,
+        "cropped storage inspector card must change pixels after deleting draft_note"
+    );
+
+    press_test_id(&mut surface, "action-clear-all").expect("press action-clear-all");
+    let cleared_card = render_node_interior(
+        &mut surface,
+        &mut backend,
+        FrameId(4),
+        WINDOW_WIDTH,
+        WINDOW_HEIGHT,
+        clear,
+        "storage-inspector-card",
+        2,
+    )
     .expect("render cleared inspector card");
     assert_ne!(
-        cleared_card.rgba, seeded_card.rgba,
+        cleared_card.rgba, deleted_card.rgba,
         "cropped storage inspector card must change pixels after clearing namespace"
     );
 }

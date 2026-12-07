@@ -258,19 +258,21 @@ pub fn ClipboardShowcaseApp() -> impl View {
                             variant: ButtonVariant::Outline,
                             on_press: move |()| {
                                 let next = counter.peek().saturating_add(1);
-                                counter.set(next);
                                 let payload = format_counter_payload(next);
                                 let Some(client) = resolve_clipboard_client(&host_counter) else {
                                     record_unbound(&snap_counter, "Write Counter");
                                     return;
                                 };
                                 match client.write_text(&payload) {
-                                    Ok(()) => apply_sync_snapshot(
-                                        &client,
-                                        &snap_counter,
-                                        "Wrote Counter",
-                                        false,
-                                    ),
+                                    Ok(()) => {
+                                        counter.set(next);
+                                        apply_sync_snapshot(
+                                            &client,
+                                            &snap_counter,
+                                            "Wrote Counter",
+                                            false,
+                                        );
+                                    }
                                     Err(err) => {
                                         record_status_error(&snap_counter, "Write Counter", err);
                                     }

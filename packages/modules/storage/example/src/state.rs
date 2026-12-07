@@ -160,7 +160,8 @@ impl StorageSnapshot {
     }
 }
 
-/// Reads the live state of [`STORAGE_NAMESPACE`] directly from `backend`.
+/// Reads the live state of [`STORAGE_NAMESPACE`] directly from `backend` in a single
+/// `scan_prefix` pass (zero redundant `get` calls and zero swallowed errors).
 pub fn load_storage_snapshot(
     backend: &dyn StorageBackend,
     op_label: &str,
@@ -173,26 +174,27 @@ pub fn load_storage_snapshot(
         Ok(list) => list,
         Err(err) => return snapshot_error(op_label, &err),
     };
-    let mut keys: Vec<String> = entries
-        .iter()
-        .map(|e| String::from_utf8_lossy(&e.key).into_owned())
-        .collect();
-    keys.sort();
+    let mut keys: Vec<String> = Vec::with_capacity(entries.len());
+    let mut theme_pref: Option<String> = None;
+    let mut draft_note: Option<String> = None;
+    let mut counter_raw: Option<Vec<u8>> = None;
 
-    let theme_pref = backend
-        .get(STORAGE_NAMESPACE, KEY_THEME_PREF.as_bytes())
-        .ok()
-        .flatten()
-        .map(|b| String::from_utf8_lossy(&b).into_owned());
-    let draft_note = backend
-        .get(STORAGE_NAMESPACE, KEY_DRAFT_NOTE.as_bytes())
-        .ok()
-        .flatten()
-        .map(|b| String::from_utf8_lossy(&b).into_owned());
-    let counter_raw = backend
-        .get(STORAGE_NAMESPACE, KEY_COUNTER_BYTES.as_bytes())
-        .ok()
-        .flatten();
+    for entry in entries {
+        match entry.key.as_slice() {
+            k if k == KEY_THEME_PREF.as_bytes() => {
+                theme_pref = Some(String::from_utf8_lossy(&entry.value).into_owned());
+            }
+            k if k == KEY_DRAFT_NOTE.as_bytes() => {
+                draft_note = Some(String::from_utf8_lossy(&entry.value).into_owned());
+            }
+            k if k == KEY_COUNTER_BYTES.as_bytes() => {
+                counter_raw = Some(entry.value);
+            }
+            _ => {}
+        }
+        keys.push(String::from_utf8_lossy(&entry.key).into_owned());
+    }
+    keys.sort();
 
     StorageSnapshot {
         key_count: keys.len(),
@@ -206,19 +208,24 @@ pub fn load_storage_snapshot(
     }
 }
 
-/// Atomically deletes every key in [`STORAGE_NAMESPACE`] via `scan_prefix` + `commit_batch`.
+/// Atomically deletes every key in [`STORAGE_NAMESPACE`] by looping `scan_prefix` + `commit_batch`
+/// until the namespace is completely empty (no silent 256-key cap).
 pub fn clear_storage_namespace(backend: &dyn StorageBackend) -> Result<usize, StorageError> {
-    let entries = backend.scan_prefix(STORAGE_NAMESPACE, b"", 256)?;
-    if entries.is_empty() {
-        return Ok(0);
+    let mut total_deleted = 0usize;
+    loop {
+        let entries = backend.scan_prefix(STORAGE_NAMESPACE, b"", 256)?;
+        if entries.is_empty() {
+            break;
+        }
+        let batch_len = entries.len();
+        let ops: Vec<StorageWriteOp> = entries
+            .into_iter()
+            .map(|e| StorageWriteOp::Delete { key: e.key })
+            .collect();
+        backend.commit_batch(STORAGE_NAMESPACE, &ops)?;
+        total_deleted = total_deleted.saturating_add(batch_len);
     }
-    let count = entries.len();
-    let ops: Vec<StorageWriteOp> = entries
-        .into_iter()
-        .map(|e| StorageWriteOp::Delete { key: e.key })
-        .collect();
-    backend.commit_batch(STORAGE_NAMESPACE, &ops)?;
-    Ok(count)
+    Ok(total_deleted)
 }
 
 fn snapshot_error(op_label: &str, err: &StorageError) -> StorageSnapshot {

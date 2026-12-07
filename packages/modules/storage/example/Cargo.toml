@@ -54,7 +54,7 @@ nativeview-store = { path = "../../../core/store" }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = "0.3.107"
 wasm-bindgen-test = "0.3.80"
-web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Storage", "Window"] }
+web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "Element", "HtmlElement", "Storage", "Window"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
