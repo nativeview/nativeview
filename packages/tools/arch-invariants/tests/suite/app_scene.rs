@@ -490,9 +490,13 @@ fn popover_geometry_debounce_and_escape_dismiss_are_deterministic() {
         "nativeview-interop window/flyout.rs must own compute_flyout_rect and ToggleDebounce",
     );
     check.require_tokens(
-        "packages/core/interop/tests/flyout_zero_alloc.rs",
+        "packages/core/interop/tests/suite/main.rs",
+        &["install_counting_allocator!()", "mod flyout_zero_alloc;"],
+        "nativeview-interop consolidated test suite must install CountingAlloc and mount flyout_zero_alloc",
+    );
+    check.require_tokens(
+        "packages/core/interop/tests/suite/flyout_zero_alloc.rs",
         &[
-            "install_counting_allocator!()",
             "count_allocs(",
             "compute_flyout_rect(",
             "ToggleDebounce",

@@ -58,32 +58,5 @@ name = "flyout"
 harness = false
 required-features = ["window"]
 
-[[test]]
-name = "crdt_property"
-required-features = ["crdt"]
-
-[[test]]
-name = "traits"
-required-features = ["traits"]
-
-[[test]]
-name = "window_manager"
-required-features = ["window"]
-
-[[test]]
-name = "flyout_geometry"
-required-features = ["window"]
-
-[[test]]
-name = "flyout_zero_alloc"
-required-features = ["window"]
-
-[[test]]
-name = "zero_alloc"
-
-[[test]]
-name = "reactive_traits"
-required-features = ["reactive"]
-
 [lints]
 workspace = true

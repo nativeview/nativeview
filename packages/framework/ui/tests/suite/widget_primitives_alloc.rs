@@ -1,0 +1,140 @@
+//! Allocation guards for Slice 1C primitives ([INV:bench-and-alloc-guards]):
+//! - fixed `ColorRgba` in `TypedSurfaceStyle`/`TypedTextStyle` allocates zero heap memory,
+//! - `AdaptiveColor` merge & fixed-override transitions behave cleanly,
+//! - `ModifierList` (`SmallVec<[AnyModifier; 2]>`) allocates 0 times when empty and avoids heap
+//!   backing spills for up to 2 inline modifiers.
+
+use std::hint::black_box;
+
+use nativeview_abi::ColorRgba;
+use nativeview_linking::Link;
+use nativeview_store::{NodeId, Transaction};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{TextAlign, Visual};
+use nativeview_test_support::count_allocs;
+use nativeview_ui::{
+    AdaptiveColor, AdaptiveStyleExt, SurfaceStyleExt, SystemColor, TypedSurfaceStyle,
+    TypedTextStyle,
+};
+use nativeview_view::{table_fn, Modifier, ModifierList};
+
+fn link_mod(href: &'static str) -> impl Modifier + 'static {
+    table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
+        tx.edit::<Link>(node).href(href);
+    })
+}
+
+fn z_mod(z: i32) -> impl Modifier + 'static {
+    table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
+        tx.edit::<Visual>(node).z_index(Some(z));
+    })
+}
+
+#[test]
+fn counting_allocator_self_check() {
+    let (b, allocs) = count_allocs(|| black_box(Box::new(42u8)));
+    drop(b);
+    assert!(allocs > 0, "CountingAlloc self-check failed");
+}
+
+#[test]
+fn fixed_surface_and_text_style_allocate_zero() {
+    let bg = ColorRgba::rgb(255, 255, 255);
+    let border = ColorRgba::rgb(226, 232, 240);
+    let fg = ColorRgba::rgb(15, 23, 42);
+
+    // Warm the process-global empty `box_shadows` sentinel once before measuring steady state.
+    let _ = black_box(TypedStyle::new().box_shadows(None));
+
+    let (count, allocs) = count_allocs(|| {
+        let mut adaptive_hits = 0usize;
+        for _ in 0..200 {
+            let st = TypedStyle::new()
+                .surface(TypedSurfaceStyle {
+                    background: black_box(bg),
+                    border_width: 1.0,
+                    border_color: black_box(border),
+                    border_radius: 8.0,
+                    opacity: 1.0,
+                    box_shadow: None,
+                })
+                .text_style(TypedTextStyle {
+                    color: black_box(fg),
+                    font_size: 14.0,
+                    font_weight: 500,
+                    text_align: TextAlign::Left,
+                    opacity: 1.0,
+                });
+            if black_box(st.adaptive_paint().is_some()) {
+                adaptive_hits += 1;
+            }
+        }
+        adaptive_hits
+    });
+    assert_eq!(count, 0);
+    assert_eq!(
+        allocs, 0,
+        "fixed ColorRgba TypedSurfaceStyle/TypedTextStyle must not allocate"
+    );
+}
+
+#[test]
+fn adaptive_color_merge_and_fixed_override_transitions() {
+    let mut adaptive = TypedStyle::new()
+        .surface(
+            TypedSurfaceStyle::<AdaptiveColor>::default()
+                .background(SystemColor::SurfaceBase)
+                .border_width(1.0)
+                .border_color(SystemColor::BorderSubtle)
+                .border_radius(8.0),
+        )
+        .text_style(TypedTextStyle::adaptive(SystemColor::LabelPrimary, 14.0).font_size(15.0));
+    assert!(adaptive.adaptive_paint().is_some());
+
+    // Merging a fixed surface/text override replaces every channel with fixed ColorRgba.
+    let fixed_override = TypedStyle::new()
+        .surface(TypedSurfaceStyle {
+            background: ColorRgba::rgb(250, 250, 250),
+            border_width: 1.0,
+            border_color: ColorRgba::rgb(200, 200, 200),
+            border_radius: 8.0,
+            opacity: 1.0,
+            box_shadow: None,
+        })
+        .text_style(TypedTextStyle {
+            color: ColorRgba::rgb(10, 10, 10),
+            font_size: 15.0,
+            font_weight: 400,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
+    adaptive.merge(&fixed_override);
+    let cleared = adaptive.adaptive_paint();
+    assert!(
+        cleared.is_none()
+            || cleared.is_some_and(|a| a.bg_system == SystemColor::None
+                && a.fg_system == SystemColor::None),
+        "fixed override must clear adaptive system channels"
+    );
+}
+
+#[test]
+fn modifier_list_allocates_zero_when_empty_and_stays_inline_up_to_two() {
+    let (empty, empty_allocs) = count_allocs(|| black_box(ModifierList::new()));
+    assert!(empty.is_empty());
+    assert_eq!(empty_allocs, 0, "empty ModifierList must not allocate");
+
+    let (two, two_allocs) = count_allocs(|| {
+        black_box(
+            ModifierList::new()
+                .with(link_mod("nv://a"))
+                .with(z_mod(1)),
+        )
+    });
+    assert_eq!(two.len(), 2);
+    assert_eq!(
+        two_allocs, 2,
+        "2 modifiers fit inline in SmallVec<[AnyModifier; 2]> (1 box per AnyModifier, 0 vec spill)"
+    );
+    drop(two);
+}

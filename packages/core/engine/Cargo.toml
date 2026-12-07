@@ -40,14 +40,6 @@ serde_json = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 
-[[test]]
-name = "loader"
-required-features = ["dynamic-loader"]
-
-[[test]]
-name = "loader_host"
-required-features = ["dynamic-loader"]
-
 [[bench]]
 name = "bench"
 harness = false
