@@ -11,7 +11,7 @@ use crate::tables::{ContainerType, Display};
 pub use crate::tables::Position as PositionMode;
 
 #[inline]
-fn sanitize(v: f32) -> f32 {
+pub(crate) fn sanitize(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
 

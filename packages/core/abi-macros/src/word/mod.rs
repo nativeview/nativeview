@@ -20,31 +20,19 @@
 //! - any variant named `Unset` (model optionality with `Option<T>` instead)
 //! - non-contiguous or non-zero-based discriminants
 
-use proc_macro::TokenStream;
-
 use crate::parse::{parse_i128_literal, parse_string_literal};
-use crate::tok::{attr_name, expect_ident, from_stream, is_ident, is_punct, skip_vis, Delim, Tok};
+use crate::tok::{attr_name, expect_ident, is_ident, is_punct, skip_vis, Delim, Tok};
 
 #[cfg(test)]
 mod tests;
 
 const DEFAULT_CRATE_PATH: &str = "::nativeview_store";
 
-struct ParsedWordEnum {
+pub(crate) struct ParsedWordEnum {
     ident: String,
     crate_path: String,
     variants: Vec<String>,
     default_idx: usize,
-}
-
-pub(crate) fn derive(input: TokenStream) -> Result<String, String> {
-    let tokens = from_stream(input);
-    derive_tokens(&tokens)
-}
-
-pub(crate) fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
-    let parsed = parse(tokens)?;
-    Ok(emit(&parsed))
 }
 
 const fn bits_for_count(n: usize) -> u8 {
@@ -55,7 +43,7 @@ const fn bits_for_count(n: usize) -> u8 {
     }
 }
 
-fn parse(tokens: &[Tok]) -> Result<ParsedWordEnum, String> {
+pub(crate) fn parse(tokens: &[Tok]) -> Result<ParsedWordEnum, String> {
     let mut pos = 0usize;
     let mut crate_path: Option<String> = None;
     let mut repr_ok = false;
@@ -240,7 +228,7 @@ fn parse_variants(body: &[Tok], enum_name: &str) -> Result<(Vec<String>, usize),
     Ok((variants, default_idx.unwrap_or(0)))
 }
 
-fn emit(e: &ParsedWordEnum) -> String {
+pub(crate) fn emit(e: &ParsedWordEnum) -> String {
     let id = &e.ident;
     let s = &e.crate_path;
     let count = e.variants.len();

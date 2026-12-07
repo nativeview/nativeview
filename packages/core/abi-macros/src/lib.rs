@@ -102,11 +102,7 @@ pub(crate) struct ParsedAlias {
 /// enums.
 #[proc_macro_derive(NvAbi, attributes(nativeview_abi))]
 pub fn derive_nv_abi(input: TokenStream) -> TokenStream {
-    match parse::parse_item(input) {
-        Ok(item) => parse_at_call_site(&emit::emit_item(&item))
-            .unwrap_or_else(|e| compile_error(&format!("nativeview-abi-macros emit error: {e}"))),
-        Err(msg) => compile_error(&msg),
-    }
+    run_derive_parsed(input, "nativeview-abi-macros", parse::parse_item_tokens, emit::emit_item)
 }
 
 /// Declares ABI constants verbatim alongside a `const` `&[AbiConstDescriptor]` slice.
@@ -140,16 +136,37 @@ pub fn abi_callbacks(input: TokenStream) -> TokenStream {
     }
 }
 
+fn run_derive(
+    input: TokenStream,
+    name: &str,
+    expand: fn(&[tok::Tok]) -> Result<String, String>,
+) -> TokenStream {
+    match expand(&tok::from_stream(input)) {
+        Ok(code) => parse_at_call_site(&code)
+            .unwrap_or_else(|e| compile_error(&format!("{name} emit error: {e}"))),
+        Err(msg) => compile_error(&msg),
+    }
+}
+
+fn run_derive_parsed<T>(
+    input: TokenStream,
+    name: &str,
+    parse: fn(&[tok::Tok]) -> Result<T, String>,
+    emit: fn(&T) -> String,
+) -> TokenStream {
+    match parse(&tok::from_stream(input)) {
+        Ok(parsed) => parse_at_call_site(&emit(&parsed))
+            .unwrap_or_else(|e| compile_error(&format!("{name} emit error: {e}"))),
+        Err(msg) => compile_error(&msg),
+    }
+}
+
 /// Zero-dependency derive for unit-only `#[repr(u8|u16|u32|u64|i8|i16|i32|i64)]` enums emitting
 /// `COUNT`, `ALL`, `as_<repr>`, `try_from_<repr>`, and (only with `#[repr_enum(fallback = V)]`)
 /// `from_<repr>`.
 #[proc_macro_derive(ReprEnum, attributes(repr_enum))]
 pub fn derive_repr_enum(input: TokenStream) -> TokenStream {
-    match repr::derive(input) {
-        Ok(code) => parse_at_call_site(&code)
-            .unwrap_or_else(|e| compile_error(&format!("ReprEnum emit error: {e}"))),
-        Err(msg) => compile_error(&msg),
-    }
+    run_derive_parsed(input, "ReprEnum", repr::parse, repr::emit)
 }
 
 fn compile_error(msg: &str) -> TokenStream {
@@ -183,41 +200,25 @@ fn respan(stream: TokenStream, span: Span) -> TokenStream {
 /// Derives `nativeview_store::NvTable` for a word-table schema struct (see `table.rs` docs).
 #[proc_macro_derive(NvTable, attributes(nv_table, effect, default, bits, no_inherit))]
 pub fn derive_nv_table(input: TokenStream) -> TokenStream {
-    match table::derive(input) {
-        Ok(code) => parse_at_call_site(&code)
-            .unwrap_or_else(|e| compile_error(&format!("NvTable emit error: {e}"))),
-        Err(msg) => compile_error(&msg),
-    }
+    run_derive(input, "NvTable", table::derive_tokens)
 }
 
 /// Derives `nativeview_codec::{NvEncode, NvDecode}` for Tier-2 little-endian binary structs and enums.
 #[proc_macro_derive(NvCodec, attributes(nativeview_codec))]
 pub fn derive_nv_codec(input: TokenStream) -> TokenStream {
-    match codec::derive(input) {
-        Ok(code) => parse_at_call_site(&code)
-            .unwrap_or_else(|e| compile_error(&format!("NvCodec emit error: {e}"))),
-        Err(msg) => compile_error(&msg),
-    }
+    run_derive(input, "NvCodec", codec::derive_tokens)
 }
 
 /// Derives `nativeview_store::{WordValue, OptWord}` + `COUNT`/`BITS`/`ALL`/`to_word`/`from_word`
 /// for fieldless `#[repr(u8)]` contiguous `0..N` enums.
 #[proc_macro_derive(WordEnum, attributes(word_enum))]
 pub fn derive_word_enum(input: TokenStream) -> TokenStream {
-    match word::derive(input) {
-        Ok(code) => parse_at_call_site(&code)
-            .unwrap_or_else(|e| compile_error(&format!("WordEnum emit error: {e}"))),
-        Err(msg) => compile_error(&msg),
-    }
+    run_derive_parsed(input, "WordEnum", word::parse, word::emit)
 }
 
 /// Derives `nativeview_abi::EventEnum` + `COUNT`/`ALL`/`event_id`/`bit`/`set`/`from_event_id`/`BitOr`
 /// for table-scoped `#[repr(u8)]` contiguous `0..N` (`1 <= N <= 32`) event enums.
 #[proc_macro_derive(EventEnum, attributes(event_enum))]
 pub fn derive_event_enum(input: TokenStream) -> TokenStream {
-    match event_enum::derive(input) {
-        Ok(code) => parse_at_call_site(&code)
-            .unwrap_or_else(|e| compile_error(&format!("EventEnum emit error: {e}"))),
-        Err(msg) => compile_error(&msg),
-    }
+    run_derive_parsed(input, "EventEnum", event_enum::parse, event_enum::emit)
 }

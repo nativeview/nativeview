@@ -1,7 +1,11 @@
 //! Exact diagnostic and code-emission unit tests for `#[derive(WordEnum)]`.
 
-use super::derive_tokens;
-use crate::tok::lex;
+use super::{emit, parse};
+use crate::tok::{lex, Tok};
+
+fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
+    Ok(emit(&parse(tokens)?))
+}
 
 #[test]
 fn derive_word_enum_computes_exact_bit_widths_and_respects_default_fallback() {

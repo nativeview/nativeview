@@ -1,30 +1,18 @@
 //! Zero-dependency `#[derive(EventEnum)]` for table-scoped `#[repr(u8)]` contiguous `0..N`
 //! (`1 <= N <= 32`) event enums paired with `EventSet<E>` and `#[nv_table(events = E)]`.
 
-use proc_macro::TokenStream;
-
 use crate::parse::{parse_i128_literal, parse_string_literal};
-use crate::tok::{attr_name, expect_ident, from_stream, is_ident, is_punct, skip_vis, Delim, Tok};
+use crate::tok::{attr_name, expect_ident, is_ident, is_punct, skip_vis, Delim, Tok};
 
 const DEFAULT_CRATE_PATH: &str = "::nativeview_abi";
 
-struct ParsedEventEnum {
+pub(crate) struct ParsedEventEnum {
     ident: String,
     crate_path: String,
     variants: Vec<String>,
 }
 
-pub(crate) fn derive(input: TokenStream) -> Result<String, String> {
-    let tokens = from_stream(input);
-    derive_tokens(&tokens)
-}
-
-pub(crate) fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
-    let parsed = parse(tokens)?;
-    Ok(emit(&parsed))
-}
-
-fn parse(tokens: &[Tok]) -> Result<ParsedEventEnum, String> {
+pub(crate) fn parse(tokens: &[Tok]) -> Result<ParsedEventEnum, String> {
     let mut pos = 0usize;
     let mut crate_path: Option<String> = None;
     let mut repr_ok = false;
@@ -209,7 +197,7 @@ fn parse_variants(body: &[Tok], enum_name: &str) -> Result<Vec<String>, String> 
     Ok(variants)
 }
 
-fn emit(e: &ParsedEventEnum) -> String {
+pub(crate) fn emit(e: &ParsedEventEnum) -> String {
     let id = &e.ident;
     let cp = &e.crate_path;
     let count = e.variants.len();
@@ -315,8 +303,12 @@ impl ::core::ops::BitOr<{cp}::EventSet<Self>> for {id} {{
 
 #[cfg(test)]
 mod tests {
-    use super::derive_tokens;
-    use crate::tok::lex;
+    use super::{emit, parse};
+    use crate::tok::{lex, Tok};
+
+    fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
+        Ok(emit(&parse(tokens)?))
+    }
 
     #[test]
     fn derive_event_enum_emits_trait_and_bitor_and_rejects_invalid_inputs() {

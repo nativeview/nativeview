@@ -308,8 +308,38 @@ const _: () = {
     assert!(Transform::DESC.words() <= 8);
 };
 
-/// Applies all present visual + typography overrides from `patch` onto `style`.
-pub fn apply_patch_view_to_visual(patch: RowPatchView<'_>, style: &mut VisualSnapshot) {
+/// Zero-cost abstraction over owned [`RowPatch`] and borrowed [`RowPatchView`] so every
+/// snapshot-application helper is implemented once and monomorphized inline.
+trait PatchSource {
+    fn apply_table<T: NvTable>(&self, words: &mut [Word]) -> bool;
+    fn apply_table_with_mask<T: NvTable>(&self, words: &mut [Word], mask: &mut [u32]) -> bool;
+}
+
+impl PatchSource for RowPatch {
+    #[inline(always)]
+    fn apply_table<T: NvTable>(&self, words: &mut [Word]) -> bool {
+        RowPatch::apply_table::<T>(self, words)
+    }
+
+    #[inline(always)]
+    fn apply_table_with_mask<T: NvTable>(&self, words: &mut [Word], mask: &mut [u32]) -> bool {
+        RowPatch::apply_table_with_mask::<T>(self, words, mask)
+    }
+}
+
+impl PatchSource for RowPatchView<'_> {
+    #[inline(always)]
+    fn apply_table<T: NvTable>(&self, words: &mut [Word]) -> bool {
+        RowPatchView::apply_table::<T>(*self, words)
+    }
+
+    #[inline(always)]
+    fn apply_table_with_mask<T: NvTable>(&self, words: &mut [Word], mask: &mut [u32]) -> bool {
+        RowPatchView::apply_table_with_mask::<T>(*self, words, mask)
+    }
+}
+
+fn apply_to_visual<P: PatchSource>(patch: &P, style: &mut VisualSnapshot) {
     let vn = Visual::DESC.words();
     let tn = Typography::DESC.words();
     let mut vw = [0u32; 16];
@@ -321,109 +351,94 @@ pub fn apply_patch_view_to_visual(patch: RowPatchView<'_>, style: &mut VisualSna
     tw[..tn].copy_from_slice(Typography::DESC.defaults);
     let has_t = patch.apply_table_with_mask::<Typography>(&mut tw[..tn], &mut tm[..tn]);
     apply_visual_and_typo_words(&vw[..vn], &vm[..vn], has_v, &tw[..tn], &tm[..tn], has_t, style);
+}
+
+fn apply_to_layout<P: PatchSource>(patch: &P, layout: &mut LayoutSnapshot) {
+    let ln = Layout::DESC.words();
+    let mut lw = [0u32; 32];
+    let mut lm = [0u32; 32];
+    lw[..ln].copy_from_slice(Layout::DESC.defaults);
+    if patch.apply_table_with_mask::<Layout>(&mut lw[..ln], &mut lm[..ln]) {
+        apply_layout_words(&lw[..ln], &lm[..ln], layout);
+    }
+}
+
+fn apply_to_layout_ext<P: PatchSource>(patch: &P, ext: &mut LayoutExt) {
+    let ln = Layout::DESC.words();
+    let gin = GridItem::DESC.words();
+    let mut lw = [0u32; 32];
+    let mut lm = [0u32; 32];
+    lw[..ln].copy_from_slice(Layout::DESC.defaults);
+    let has_l = patch.apply_table_with_mask::<Layout>(&mut lw[..ln], &mut lm[..ln]);
+    let mut giw = [0u32; 8];
+    let mut gim = [0u32; 8];
+    giw[..gin].copy_from_slice(GridItem::DESC.defaults);
+    let has_gi = patch.apply_table_with_mask::<GridItem>(&mut giw[..gin], &mut gim[..gin]);
+    apply_layout_ext_words(&lw[..ln], &lm[..ln], has_l, &giw[..gin], &gim[..gin], has_gi, ext);
+}
+
+fn transform_from<P: PatchSource>(patch: &P) -> Option<Transform2D> {
+    let n = Transform::DESC.words();
+    let mut w = [0u32; 8];
+    w[..n].copy_from_slice(Transform::DESC.defaults);
+    if !patch.apply_table::<Transform>(&mut w[..n]) {
+        return None;
+    }
+    Some(Transform2D {
+        translate_x: Transform::TRANSLATE_X.get(&w[..n]),
+        translate_y: Transform::TRANSLATE_Y.get(&w[..n]),
+        scale_x: Transform::SCALE_X.get(&w[..n]),
+        scale_y: Transform::SCALE_Y.get(&w[..n]),
+        rotate_deg: Transform::ROTATE_DEG.get(&w[..n]),
+        origin_x: Transform::ORIGIN_X.get(&w[..n]),
+        origin_y: Transform::ORIGIN_Y.get(&w[..n]),
+    })
+}
+
+/// Applies all present visual + typography overrides from `patch` onto `style`.
+#[inline]
+pub fn apply_patch_view_to_visual(patch: RowPatchView<'_>, style: &mut VisualSnapshot) {
+    apply_to_visual(&patch, style);
 }
 
 /// Applies all present layout overrides from `patch` onto `layout`.
+#[inline]
 pub fn apply_patch_view_to_layout(patch: RowPatchView<'_>, layout: &mut LayoutSnapshot) {
-    let ln = Layout::DESC.words();
-    let mut lw = [0u32; 32];
-    let mut lm = [0u32; 32];
-    lw[..ln].copy_from_slice(Layout::DESC.defaults);
-    if patch.apply_table_with_mask::<Layout>(&mut lw[..ln], &mut lm[..ln]) {
-        apply_layout_words(&lw[..ln], &lm[..ln], layout);
-    }
+    apply_to_layout(&patch, layout);
 }
 
 /// Applies all present extended-layout overrides from `patch` onto `ext`.
+#[inline]
 pub fn apply_patch_view_to_layout_ext(patch: RowPatchView<'_>, ext: &mut LayoutExt) {
-    let ln = Layout::DESC.words();
-    let gin = GridItem::DESC.words();
-    let mut lw = [0u32; 32];
-    let mut lm = [0u32; 32];
-    lw[..ln].copy_from_slice(Layout::DESC.defaults);
-    let has_l = patch.apply_table_with_mask::<Layout>(&mut lw[..ln], &mut lm[..ln]);
-    let mut giw = [0u32; 8];
-    let mut gim = [0u32; 8];
-    giw[..gin].copy_from_slice(GridItem::DESC.defaults);
-    let has_gi = patch.apply_table_with_mask::<GridItem>(&mut giw[..gin], &mut gim[..gin]);
-    apply_layout_ext_words(&lw[..ln], &lm[..ln], has_l, &giw[..gin], &gim[..gin], has_gi, ext);
+    apply_to_layout_ext(&patch, ext);
 }
 
 /// Extracts a [`Transform2D`] override from a [`RowPatchView`], if any transform field was patched.
+#[inline]
 pub fn transform_from_patch_view(patch: RowPatchView<'_>) -> Option<Transform2D> {
-    let n = Transform::DESC.words();
-    let mut w = [0u32; 8];
-    w[..n].copy_from_slice(Transform::DESC.defaults);
-    if !patch.apply_table::<Transform>(&mut w[..n]) {
-        return None;
-    }
-    Some(Transform2D {
-        translate_x: Transform::TRANSLATE_X.get(&w[..n]),
-        translate_y: Transform::TRANSLATE_Y.get(&w[..n]),
-        scale_x: Transform::SCALE_X.get(&w[..n]),
-        scale_y: Transform::SCALE_Y.get(&w[..n]),
-        rotate_deg: Transform::ROTATE_DEG.get(&w[..n]),
-        origin_x: Transform::ORIGIN_X.get(&w[..n]),
-        origin_y: Transform::ORIGIN_Y.get(&w[..n]),
-    })
+    transform_from(&patch)
 }
 
 /// Applies all present visual + typography overrides from owned `patch` onto `style`.
+#[inline]
 pub fn apply_patch_to_visual(patch: &RowPatch, style: &mut VisualSnapshot) {
-    let vn = Visual::DESC.words();
-    let tn = Typography::DESC.words();
-    let mut vw = [0u32; 16];
-    let mut vm = [0u32; 16];
-    vw[..vn].copy_from_slice(Visual::DESC.defaults);
-    let has_v = patch.apply_table_with_mask::<Visual>(&mut vw[..vn], &mut vm[..vn]);
-    let mut tw = [0u32; 16];
-    let mut tm = [0u32; 16];
-    tw[..tn].copy_from_slice(Typography::DESC.defaults);
-    let has_t = patch.apply_table_with_mask::<Typography>(&mut tw[..tn], &mut tm[..tn]);
-    apply_visual_and_typo_words(&vw[..vn], &vm[..vn], has_v, &tw[..tn], &tm[..tn], has_t, style);
+    apply_to_visual(patch, style);
 }
 
 /// Applies all present layout overrides from owned `patch` onto `layout`.
+#[inline]
 pub fn apply_patch_to_layout(patch: &RowPatch, layout: &mut LayoutSnapshot) {
-    let ln = Layout::DESC.words();
-    let mut lw = [0u32; 32];
-    let mut lm = [0u32; 32];
-    lw[..ln].copy_from_slice(Layout::DESC.defaults);
-    if patch.apply_table_with_mask::<Layout>(&mut lw[..ln], &mut lm[..ln]) {
-        apply_layout_words(&lw[..ln], &lm[..ln], layout);
-    }
+    apply_to_layout(patch, layout);
 }
 
 /// Applies all present extended-layout overrides from owned `patch` onto `ext`.
+#[inline]
 pub fn apply_patch_to_layout_ext(patch: &RowPatch, ext: &mut LayoutExt) {
-    let ln = Layout::DESC.words();
-    let gin = GridItem::DESC.words();
-    let mut lw = [0u32; 32];
-    let mut lm = [0u32; 32];
-    lw[..ln].copy_from_slice(Layout::DESC.defaults);
-    let has_l = patch.apply_table_with_mask::<Layout>(&mut lw[..ln], &mut lm[..ln]);
-    let mut giw = [0u32; 8];
-    let mut gim = [0u32; 8];
-    giw[..gin].copy_from_slice(GridItem::DESC.defaults);
-    let has_gi = patch.apply_table_with_mask::<GridItem>(&mut giw[..gin], &mut gim[..gin]);
-    apply_layout_ext_words(&lw[..ln], &lm[..ln], has_l, &giw[..gin], &gim[..gin], has_gi, ext);
+    apply_to_layout_ext(patch, ext);
 }
 
 /// Extracts a [`Transform2D`] override from an owned [`RowPatch`], if any transform field was patched.
+#[inline]
 pub fn transform_from_patch(patch: &RowPatch) -> Option<Transform2D> {
-    let n = Transform::DESC.words();
-    let mut w = [0u32; 8];
-    w[..n].copy_from_slice(Transform::DESC.defaults);
-    if !patch.apply_table::<Transform>(&mut w[..n]) {
-        return None;
-    }
-    Some(Transform2D {
-        translate_x: Transform::TRANSLATE_X.get(&w[..n]),
-        translate_y: Transform::TRANSLATE_Y.get(&w[..n]),
-        scale_x: Transform::SCALE_X.get(&w[..n]),
-        scale_y: Transform::SCALE_Y.get(&w[..n]),
-        rotate_deg: Transform::ROTATE_DEG.get(&w[..n]),
-        origin_x: Transform::ORIGIN_X.get(&w[..n]),
-        origin_y: Transform::ORIGIN_Y.get(&w[..n]),
-    })
+    transform_from(patch)
 }

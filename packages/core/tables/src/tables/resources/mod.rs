@@ -28,6 +28,50 @@ use nativeview_store::{
 pub(crate) const MAX_ITEMS: usize = 4096;
 const MAX_STRING_BYTES: usize = 256 * 1024;
 
+/// Zero-cost indexed view protocol shared by flat resource slice iterators.
+pub trait IndexedView: Copy {
+    type Item;
+    fn view_len(self) -> usize;
+    fn view_get(self, index: usize) -> Option<Self::Item>;
+}
+
+/// Zero-alloc `ExactSizeIterator` over any [`IndexedView`] flat resource slice.
+#[derive(Debug, Clone)]
+pub struct IndexedViewIter<V> {
+    view: V,
+    idx: usize,
+    end: usize,
+}
+
+impl<V: IndexedView> IndexedViewIter<V> {
+    #[inline]
+    pub(crate) fn new(view: V) -> Self {
+        Self { view, idx: 0, end: view.view_len() }
+    }
+}
+
+impl<V: IndexedView> Iterator for IndexedViewIter<V> {
+    type Item = V::Item;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.idx >= self.end {
+            return None;
+        }
+        let item = self.view.view_get(self.idx);
+        self.idx += 1;
+        item
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let rem = self.end - self.idx;
+        (rem, Some(rem))
+    }
+}
+
+impl<V: IndexedView> ExactSizeIterator for IndexedViewIter<V> {}
+
 // ---------------------------------------------------------------------------------------------
 // AriaRelations
 // ---------------------------------------------------------------------------------------------

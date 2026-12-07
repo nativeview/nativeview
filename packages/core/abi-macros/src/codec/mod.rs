@@ -1,12 +1,10 @@
 //! Zero-dependency `#[derive(NvCodec)]` implementing `nativeview_codec::{NvEncode, NvDecode}`
 //! for Tier-2 little-endian binary structs and enums (unit-only and data-carrying).
 
-use proc_macro::TokenStream;
-
 use crate::emit::quote_str;
 use crate::parse::parse_i128_literal;
 use crate::parse::parse_string_literal;
-pub(crate) use crate::tok::{from_stream, Delim, Tok};
+pub(crate) use crate::tok::{Delim, Tok};
 use crate::tok::{expect_ident, is_ident, is_punct, paren_inner, skip_vis};
 
 #[cfg(test)]
@@ -40,14 +38,8 @@ struct ParsedCodec {
     kind: ItemKind,
 }
 
-pub(crate) fn derive(input: TokenStream) -> Result<String, String> {
-    let tokens = from_stream(input);
-    derive_tokens(&tokens)
-}
-
 pub(crate) fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
-    let parsed = parse(tokens)?;
-    Ok(emit(&parsed))
+    parse(tokens).map(|parsed| emit(&parsed))
 }
 
 fn format_toks(tokens: &[Tok]) -> String {

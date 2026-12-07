@@ -42,8 +42,7 @@ struct HelperAttrs {
 
 impl HelperAttrs {
     fn doc(self) -> Option<String> {
-        self.doc_override
-            .or_else(|| (!self.doc_lines.is_empty()).then(|| self.doc_lines.join("\n")))
+        crate::parse::attrs::resolve_doc(self.doc_override, &self.doc_lines)
     }
 }
 

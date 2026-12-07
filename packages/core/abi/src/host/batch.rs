@@ -208,33 +208,9 @@ pub const fn single_record_batch_len(payload_len: usize) -> Option<usize> {
     (NV_HOST_BATCH_HEADER_LEN + NV_HOST_RECORD_HEADER_LEN).checked_add(padded)
 }
 
-#[inline]
-fn read_u16_le(bytes: &[u8], off: usize) -> u16 {
-    u16::from_le_bytes([bytes[off], bytes[off + 1]])
-}
-
-#[inline]
-fn read_u32_le(bytes: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
-}
-
-#[inline]
-fn read_i32_le(bytes: &[u8], off: usize) -> i32 {
-    i32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
-}
-
-#[inline]
-fn read_u64_le(bytes: &[u8], off: usize) -> u64 {
-    u64::from_le_bytes([
-        bytes[off],
-        bytes[off + 1],
-        bytes[off + 2],
-        bytes[off + 3],
-        bytes[off + 4],
-        bytes[off + 5],
-        bytes[off + 6],
-        bytes[off + 7],
-    ])
+#[inline(always)]
+fn read_le<const N: usize>(bytes: &[u8], off: usize) -> [u8; N] {
+    core::array::from_fn(|i| bytes[off + i])
 }
 
 /// Validated zero-allocation view over a canonical `NvHostEventBatch` byte slice.
@@ -253,11 +229,11 @@ impl<'a> NvHostEventBatchRef<'a> {
         if bytes[0..4] != NV_HOST_BATCH_MAGIC {
             return Err(NvHostBatchError::BadMagic);
         }
-        let version = read_u16_le(bytes, 4);
+        let version = u16::from_le_bytes(read_le(bytes, 4));
         if version != NV_HOST_BATCH_VERSION {
             return Err(NvHostBatchError::UnsupportedVersion(version));
         }
-        let count = read_u16_le(bytes, 6);
+        let count = u16::from_le_bytes(read_le(bytes, 6));
         let mut cursor = NV_HOST_BATCH_HEADER_LEN;
         for index in 0..count {
             let Some(rec_end) = cursor.checked_add(NV_HOST_RECORD_HEADER_LEN) else {
@@ -273,7 +249,7 @@ impl<'a> NvHostEventBatchRef<'a> {
                     raw: raw_kind,
                 });
             }
-            let len = read_u32_le(bytes, cursor + 24) as usize;
+            let len = u32::from_le_bytes(read_le(bytes, cursor + 24)) as usize;
             if len > NV_HOST_BATCH_MAX_PAYLOAD {
                 return Err(NvHostBatchError::PayloadTooLarge(len));
             }
@@ -348,11 +324,11 @@ impl<'a> Iterator for NvHostEventBatchIter<'a> {
         let base = self.cursor;
         let kind = NvHostEventKind::try_from_u8(self.bytes[base])?;
         let flags = self.bytes[base + 1];
-        let status = NvHostStatus::from_i32(read_i32_le(self.bytes, base + 4));
-        let service_id = HostServiceId(read_u32_le(self.bytes, base + 8));
-        let method_or_event_or_channel = read_u32_le(self.bytes, base + 12);
-        let request_id = HostRequestId(read_u64_le(self.bytes, base + 16));
-        let len = read_u32_le(self.bytes, base + 24) as usize;
+        let status = NvHostStatus::from_i32(i32::from_le_bytes(read_le(self.bytes, base + 4)));
+        let service_id = HostServiceId(u32::from_le_bytes(read_le(self.bytes, base + 8)));
+        let method_or_event_or_channel = u32::from_le_bytes(read_le(self.bytes, base + 12));
+        let request_id = HostRequestId(u64::from_le_bytes(read_le(self.bytes, base + 16)));
+        let len = u32::from_le_bytes(read_le(self.bytes, base + 24)) as usize;
         let payload_start = base + NV_HOST_RECORD_HEADER_LEN;
         let payload_end = payload_start + len;
         let padded = align8_payload_len(len)?;

@@ -183,14 +183,24 @@ pub(super) struct SlotTable {
     pub(super) cold: Box<[Option<&'static SlotVtable>]>,
 }
 
+/// Drops every populated slot entry paired with its [`SlotVtable`].
+///
+/// # Safety
+/// Every `Some(vt)` in `cold` must match the live `T` currently owned by the corresponding `hot`
+/// entry, and `drop_slots` must be called at most once per populated slot.
+unsafe fn drop_slots(hot: &mut [HotSlotEntry], cold: &[Option<&'static SlotVtable>]) {
+    for (entry, vtable) in hot.iter_mut().zip(cold.iter()) {
+        if let Some(vt) = vtable {
+            // SAFETY: Caller guarantees `vt` matches the live owned `entry` and runs once.
+            unsafe { (vt.drop_fn)(entry) };
+        }
+    }
+}
+
 impl Drop for SlotTable {
     fn drop(&mut self) {
-        for (hot, cold) in self.hot.iter_mut().zip(self.cold.iter()) {
-            if let Some(vt) = cold {
-                // SAFETY: `vt` was paired with `hot` at construction and runs once on drop.
-                unsafe { (vt.drop_fn)(hot) };
-            }
-        }
+        // SAFETY: Every `cold` entry was paired with `hot` at construction and drops once here.
+        unsafe { drop_slots(&mut self.hot, &self.cold) };
     }
 }
 
@@ -236,11 +246,7 @@ impl StagedTable {
 
 impl Drop for StagedTable {
     fn drop(&mut self) {
-        for (hot, cold) in self.hot.iter_mut().zip(self.cold.iter()) {
-            if let Some(vt) = cold {
-                // SAFETY: Every pushed populated slot owns one strong `Arc` reference.
-                unsafe { (vt.drop_fn)(hot) };
-            }
-        }
+        // SAFETY: Every pushed populated slot owns one strong `Arc` reference and drops once here.
+        unsafe { drop_slots(&mut self.hot, &self.cold) };
     }
 }

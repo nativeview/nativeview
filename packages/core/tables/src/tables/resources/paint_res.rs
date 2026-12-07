@@ -65,42 +65,19 @@ impl<'a> BoxShadowsView<'a> {
 
     #[inline]
     pub fn iter(self) -> BoxShadowsIter<'a> {
-        BoxShadowsIter {
-            view: self,
-            idx: 0,
-            end: self.len(),
-        }
+        super::IndexedViewIter::new(self)
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct BoxShadowsIter<'a> {
-    view: BoxShadowsView<'a>,
-    idx: usize,
-    end: usize,
-}
-
-impl Iterator for BoxShadowsIter<'_> {
+impl super::IndexedView for BoxShadowsView<'_> {
     type Item = BoxShadow;
-
     #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.idx >= self.end {
-            return None;
-        }
-        let item = self.view.get(self.idx);
-        self.idx += 1;
-        item
-    }
-
+    fn view_len(self) -> usize { self.len() }
     #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let rem = self.end - self.idx;
-        (rem, Some(rem))
-    }
+    fn view_get(self, index: usize) -> Option<Self::Item> { self.get(index) }
 }
 
-impl ExactSizeIterator for BoxShadowsIter<'_> {}
+pub type BoxShadowsIter<'a> = super::IndexedViewIter<BoxShadowsView<'a>>;
 
 impl FlatResource for BoxShadows {
     const KIND: Key64 = Key64::of("nv.res.box_shadows");
@@ -195,11 +172,7 @@ impl<'a> GradientStopsView<'a> {
 
     #[inline]
     pub fn iter(self) -> GradientStopsIter<'a> {
-        GradientStopsIter {
-            view: self,
-            idx: 0,
-            end: self.len(),
-        }
+        super::IndexedViewIter::new(self)
     }
 
     pub fn to_vec(self) -> Vec<GradientStop> {
@@ -207,34 +180,15 @@ impl<'a> GradientStopsView<'a> {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct GradientStopsIter<'a> {
-    view: GradientStopsView<'a>,
-    idx: usize,
-    end: usize,
-}
-
-impl Iterator for GradientStopsIter<'_> {
+impl super::IndexedView for GradientStopsView<'_> {
     type Item = GradientStop;
-
     #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.idx >= self.end {
-            return None;
-        }
-        let item = self.view.get(self.idx);
-        self.idx += 1;
-        item
-    }
-
+    fn view_len(self) -> usize { self.len() }
     #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let rem = self.end - self.idx;
-        (rem, Some(rem))
-    }
+    fn view_get(self, index: usize) -> Option<Self::Item> { self.get(index) }
 }
 
-impl ExactSizeIterator for GradientStopsIter<'_> {}
+pub type GradientStopsIter<'a> = super::IndexedViewIter<GradientStopsView<'a>>;
 
 /// Zero-copy borrowed view over flat [`BackgroundFillRes`] words.
 #[derive(Debug, Clone, Copy, PartialEq)]

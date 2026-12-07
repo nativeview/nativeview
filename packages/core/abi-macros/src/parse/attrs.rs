@@ -16,10 +16,13 @@ pub(crate) struct Attrs {
     pub kvs: Vec<(String, Kv)>,
 }
 
+pub(crate) fn resolve_doc(doc_override: Option<String>, doc_lines: &[String]) -> Option<String> {
+    doc_override.or_else(|| (!doc_lines.is_empty()).then(|| doc_lines.join("\n")))
+}
+
 impl Attrs {
     pub(crate) fn doc(self) -> Option<String> {
-        self.doc_override
-            .or_else(|| (!self.doc_lines.is_empty()).then(|| self.doc_lines.join("\n")))
+        resolve_doc(self.doc_override, &self.doc_lines)
     }
 }
 

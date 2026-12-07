@@ -11,32 +11,21 @@
 
 use std::fmt::Write as _;
 
-use proc_macro::TokenStream;
-
 use crate::fn_sig::{strip_raw, unwrap_none};
 use crate::parse::parse_i128_literal;
 use crate::tok::{
-    attr_name, check_no_cfg_attr, expect_ident, from_stream, is_ident, is_punct, paren_inner,
-    skip_vis, Delim, Tok,
+    attr_name, check_no_cfg_attr, expect_ident, is_ident, is_punct, paren_inner, skip_vis, Delim,
+    Tok,
 };
 
 #[cfg(test)]
 mod tests;
 
-struct ParsedReprEnum {
+pub(crate) struct ParsedReprEnum {
     ident: String,
     repr: String,
     variants: Vec<(String, i128)>,
     fallback: Option<String>,
-}
-
-pub(crate) fn derive(input: TokenStream) -> Result<String, String> {
-    derive_tokens(&from_stream(input))
-}
-
-pub(crate) fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
-    let parsed = parse(tokens)?;
-    Ok(emit(&parsed))
 }
 
 fn repr_bounds(repr: &str) -> Option<(i128, i128)> {
@@ -53,7 +42,7 @@ fn repr_bounds(repr: &str) -> Option<(i128, i128)> {
     })
 }
 
-fn parse(tokens: &[Tok]) -> Result<ParsedReprEnum, String> {
+pub(crate) fn parse(tokens: &[Tok]) -> Result<ParsedReprEnum, String> {
     let mut pos = 0usize;
     let mut repr: Option<String> = None;
     let mut bad_repr: Option<String> = None;
@@ -293,7 +282,7 @@ fn parse_variants(
     Ok(variants)
 }
 
-fn emit(e: &ParsedReprEnum) -> String {
+pub(crate) fn emit(e: &ParsedReprEnum) -> String {
     let id = &e.ident;
     let r = &e.repr;
     let count = e.variants.len();

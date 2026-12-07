@@ -22,10 +22,7 @@ use crate::tables::{
 };
 use crate::transform::Transform2D;
 
-#[inline]
-fn sanitize(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
+use crate::layout_ext::sanitize;
 
 /// Fluent core-table style & layout builders implemented directly on [`RowPatch`].
 pub trait StylePatchExt: Sized {

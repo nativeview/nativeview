@@ -214,13 +214,16 @@ impl<'a> GridTracksView<'a> {
 
     #[inline]
     pub fn iter(self) -> GridTracksIter<'a> {
-        GridTracksIter {
-            view: self,
-            idx: 0,
-            end: self.len(),
-        }
+        super::IndexedViewIter::new(self)
     }
+}
 
+impl super::IndexedView for GridTracksView<'_> {
+    type Item = GridTrack;
+    #[inline]
+    fn view_len(self) -> usize { self.len() }
+    #[inline]
+    fn view_get(self, index: usize) -> Option<Self::Item> { self.get(index) }
 }
 
 impl<'a> IntoIterator for GridTracksView<'a> {
@@ -234,34 +237,7 @@ impl<'a> IntoIterator for GridTracksView<'a> {
 }
 
 /// Zero-alloc `ExactSizeIterator` over [`GridTrack`]s in a [`GridTracksView`].
-#[derive(Debug, Clone)]
-pub struct GridTracksIter<'a> {
-    view: GridTracksView<'a>,
-    idx: usize,
-    end: usize,
-}
-
-impl Iterator for GridTracksIter<'_> {
-    type Item = GridTrack;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.idx >= self.end {
-            return None;
-        }
-        let item = self.view.get(self.idx);
-        self.idx += 1;
-        item
-    }
-
-    #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let rem = self.end - self.idx;
-        (rem, Some(rem))
-    }
-}
-
-impl ExactSizeIterator for GridTracksIter<'_> {}
+pub type GridTracksIter<'a> = super::IndexedViewIter<GridTracksView<'a>>;
 
 impl FlatResource for GridTracks {
     const KIND: Key64 = Key64::of("nv.res.grid_tracks");

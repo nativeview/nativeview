@@ -1,5 +1,9 @@
-use super::derive_tokens;
-use crate::tok::lex;
+use super::{emit, parse};
+use crate::tok::{lex, Tok};
+
+fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
+    Ok(emit(&parse(tokens)?))
+}
 
 #[test]
 fn emits_fallible_by_default_even_with_default_attr() {

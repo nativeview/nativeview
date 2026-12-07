@@ -2,15 +2,13 @@
 //! unions, vtables (`#[nativeview_abi(interface = ...)]` / `#[nativeview_abi(vtable)]`), `#[repr(transparent)]`
 //! handle newtypes, and `#[repr(u8|u16|u32|i32)]` enums.
 
-use proc_macro::TokenStream;
-
 use crate::fn_sig::{format_type, is_fn_ptr_type, parse_fn_ptr_sig, strip_raw, unwrap_option_type};
 pub(crate) use crate::lit::{parse_i128_literal, parse_string_literal, parse_usize_literal};
-mod attrs;
+pub(crate) mod attrs;
 
 use attrs::collect_attrs;
 use crate::tok::{
-    expect_ident, from_stream, is_arrow, is_ident, is_punct, render_tokens, skip_vis, Delim, Tok,
+    expect_ident, is_arrow, is_ident, is_punct, render_tokens, skip_vis, Delim, Tok,
 };
 use crate::{
     ParsedAlias, ParsedEnum, ParsedField, ParsedItem, ParsedRecord, ParsedVariant, ParsedVtable,
@@ -18,10 +16,6 @@ use crate::{
 };
 
 const DEFAULT_CRATE_PATH: &str = "::nativeview_abi::schema";
-
-pub(crate) fn parse_item(input: TokenStream) -> Result<ParsedItem, String> {
-    parse_item_tokens(&from_stream(input))
-}
 
 pub(crate) fn parse_item_tokens(tokens: &[Tok]) -> Result<ParsedItem, String> {
     let mut pos = 0usize;

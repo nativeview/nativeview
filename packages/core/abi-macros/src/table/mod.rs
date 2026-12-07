@@ -4,11 +4,9 @@
 //! words, supporting narrow scalars (`WordValue`), narrow `Option<T: OptWord>`, wide
 //! `Option<f32|u32|i32|Rgba>`, 64-bit scalars, `Str`, and `Res<R>`.
 
-use proc_macro::TokenStream;
-
 use crate::parse::{parse_string_literal, parse_usize_literal};
 use crate::tok::{
-    expect_ident, from_stream, is_ident, is_punct, paren_inner, render_tokens, skip_vis, Delim, Tok,
+    expect_ident, is_ident, is_punct, paren_inner, render_tokens, skip_vis, Delim, Tok,
 };
 
 mod emit;
@@ -51,11 +49,6 @@ struct Table {
     inherited: bool,
     events_ty: Option<String>,
     fields: Vec<Field>,
-}
-
-pub(crate) fn derive(input: TokenStream) -> Result<String, String> {
-    let tokens = from_stream(input);
-    derive_tokens(&tokens)
 }
 
 pub(crate) fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
