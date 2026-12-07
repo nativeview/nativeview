@@ -23,6 +23,7 @@ pub const IME_PROCESS_KEY_CODE: u32 = 229;
 
 pub use super::arrow_owner::{
     ARROW_OWNER_SELECTOR, ArrowAxes, ArrowOwner, ArrowOwnerFacts, ArrowOwnership,
+    ControlArrowOwner, SpatialNavBoundary,
 };
 
 /// Pure decision determining whether the Web host should call synchronous `ev.prevent_default()`

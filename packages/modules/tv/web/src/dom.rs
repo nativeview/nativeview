@@ -76,10 +76,19 @@ impl DomFocusables {
 
     /// The highest-[`TrapFacts::rank`]ed active trap in the surface (ties: the later one in
     /// document order), else the surface root.
+    ///
+    /// Returns `None` when DOM focus is inside a foreign element outside `root` or an active
+    /// foreign modal `<dialog>` is open outside `root`, so host/third-party modals keep
+    /// browser-native arrow handling without `preventDefault()`.
     fn scope(&self) -> Option<web_sys::Element> {
         let root = self.root.clone()?;
-        let traps = root.query_selector_all(TRAP_SELECTOR).ok();
         let (window, focused) = (web_sys::window(), focused_element());
+        if focused.as_ref().is_some_and(|f| !root.contains(Some(f)))
+            || has_foreign_modal(&root, window.as_ref())
+        {
+            return None;
+        }
+        let traps = root.query_selector_all(TRAP_SELECTOR).ok();
         let mut best: Option<(u8, web_sys::Element)> = None;
         for i in 0..traps.as_ref().map_or(0, web_sys::NodeList::length) {
             let Some(el) = traps
@@ -167,6 +176,20 @@ fn viewport() -> Option<SpatialRect> {
         root.client_width() as f32,
         root.client_height() as f32,
     ))
+}
+
+/// True when an active modal `<dialog>` sits outside `root` (e.g. a host consent dialog).
+fn has_foreign_modal(root: &web_sys::Element, window: Option<&web_sys::Window>) -> bool {
+    let Some(list) = document().and_then(|d| d.query_selector_all(DIALOG_TRAP_SELECTOR).ok())
+    else {
+        return false;
+    };
+    (0..list.length()).any(|i| {
+        let Some(el) = list.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok()) else {
+            return false;
+        };
+        !root.contains(Some(&el)) && active_trap_rank(&el, window, None).is_some()
+    })
 }
 
 /// Last active trap of `list` in document order (Back overlay dismissal).

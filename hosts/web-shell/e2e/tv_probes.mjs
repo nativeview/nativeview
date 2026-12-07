@@ -97,6 +97,14 @@ export async function runTvLiveProbesSuite({ cdp, evalJs, pressKey }) {
     // -----------------------------------------------------------------------
     // 2. ARIA bottom-sheet (`role="dialog" aria-modal="true"`) trap
     // -----------------------------------------------------------------------
+    const sheetHiddenDisplay = await evalJs(
+      cdp,
+      `getComputedStyle(document.getElementById("tv-bottom-sheet")).display`
+    );
+    assert(
+      sheetHiddenDisplay === "none",
+      `Expected hidden #tv-bottom-sheet to have display:none, got ${sheetHiddenDisplay}`
+    );
     await evalJs(
       cdp,
       `(() => {
@@ -142,9 +150,12 @@ export async function runTvLiveProbesSuite({ cdp, evalJs, pressKey }) {
         foreign.innerHTML = '<input id="tv-foreign-input" value="hello"><button id="tv-foreign-btn">OK</button>';
         document.body.appendChild(foreign);
         window.__tvForeignEvents = [];
-        foreign.addEventListener("keydown", (ev) => {
-          window.__tvForeignEvents.push({ key: ev.key, prevented: ev.defaultPrevented });
-        });
+        window.__tvForeignObserver = (ev) => {
+          if (foreign.contains(ev.target)) {
+            window.__tvForeignEvents.push({ key: ev.key, prevented: ev.defaultPrevented });
+          }
+        };
+        window.addEventListener("keydown", window.__tvForeignObserver);
         foreign.showModal();
         document.getElementById("tv-foreign-btn").focus();
       })()`
@@ -172,7 +183,9 @@ export async function runTvLiveProbesSuite({ cdp, evalJs, pressKey }) {
       `(() => {
         const foreign = document.getElementById("tv-foreign-dialog");
         const open = Boolean(foreign?.open);
+        window.removeEventListener("keydown", window.__tvForeignObserver);
         foreign?.remove();
+        delete window.__tvForeignObserver;
         delete window.__tvForeignEvents;
         return !open;
       })()`
@@ -266,7 +279,9 @@ export async function runTvLiveProbesSuite({ cdp, evalJs, pressKey }) {
             prevented: ev.defaultPrevented,
           });
         };
-        document.addEventListener("keydown", window.__tvObserveNative);
+        // Registered on window in bubble phase after nv_probe_tv_mount(), so DOM FIFO
+        // guarantees it runs strictly after document_host/keys.rs window keydown listener.
+        window.addEventListener("keydown", window.__tvObserveNative);
       })()`
     );
     await pressKey(cdp, { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
@@ -317,7 +332,7 @@ export async function runTvLiveProbesSuite({ cdp, evalJs, pressKey }) {
     await evalJs(
       cdp,
       `(() => {
-        document.removeEventListener("keydown", window.__tvObserveNative);
+        window.removeEventListener("keydown", window.__tvObserveNative);
         delete window.__tvObserveNative;
         delete window.__tvNativeKeyEvents;
       })()`

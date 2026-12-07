@@ -34,7 +34,7 @@ fn report(res: Result<String, String>) -> String {
 /// without `should_prevent_default_widget_key` cancelling native arrows under an active `KeyDown`
 /// listener), a single-column form, and a hidden focus trap that must not shadow the page.
 const FIXTURE: &str = r#"<div data-nv-id="100" style="padding:8px">
-<style>#nv-tv-probe button,#nv-tv-probe select,#nv-tv-probe input:not([type=radio]),#nv-tv-probe [role=combobox]{box-sizing:border-box;width:90px;height:36px;margin:4px}#nv-tv-probe input[type=radio]{width:24px;height:24px;margin:6px}</style>
+<style>#nv-tv-probe [hidden]{display:none !important}#tv-bottom-sheet:not([hidden]){display:flex}#nv-tv-probe button,#nv-tv-probe select,#nv-tv-probe input:not([type=radio]),#nv-tv-probe [role=combobox]{box-sizing:border-box;width:90px;height:36px;margin:4px}#nv-tv-probe input[type=radio]{width:24px;height:24px;margin:6px}</style>
 <div data-nv-focus-group="row1" style="display:flex">
   <button data-nv-id="101" id="tv-a">A</button>
   <button data-nv-id="102" id="tv-b" data-nv-next-down="tv-f">B</button>
@@ -63,7 +63,7 @@ const FIXTURE: &str = r#"<div data-nv-id="100" style="padding:8px">
   <button data-nv-id="156" id="tv-nm-1">NM1</button>
   <button data-nv-id="157" id="tv-nm-2">NM2</button>
 </dialog>
-<div data-nv-id="158" id="tv-bottom-sheet" role="dialog" aria-modal="true" hidden style="position:fixed;left:40px;bottom:20px;display:flex;background:#222;padding:8px">
+<div data-nv-id="158" id="tv-bottom-sheet" role="dialog" aria-modal="true" hidden style="position:fixed;left:40px;bottom:20px;background:#222;padding:8px">
   <button data-nv-id="159" id="tv-sheet-a">Sheet A</button>
   <button data-nv-id="161" id="tv-sheet-b">Sheet B</button>
 </div>

@@ -4,6 +4,7 @@
 
 use nativeview_backend_web::{
     ARROW_OWNER_SELECTOR, ArrowAxes as A, ArrowOwner, ArrowOwnerFacts, ArrowOwnership,
+    ControlArrowOwner, SpatialNavBoundary,
 };
 
 fn role(role: &str) -> ArrowOwnerFacts<'_> {
@@ -134,9 +135,36 @@ fn native_inputs_own_their_arrows_and_roles_win_over_tags() {
         }),
         A::HORIZONTAL
     );
-    assert_eq!(ArrowOwner::of(&input("radio")), ArrowOwner::NativeControl(A::BOTH));
-    assert_eq!(ArrowOwner::of(&input("range")), ArrowOwner::NativeControl(A::HORIZONTAL));
-    assert_eq!(ArrowOwner::of(&select(true)), ArrowOwner::NativeControl(A::VERTICAL));
+    assert_eq!(
+        ArrowOwner::of(&input("radio")),
+        ArrowOwner {
+            spatial_nav: SpatialNavBoundary::None,
+            control: ControlArrowOwner::NativeControl {
+                tv: A::BOTH,
+                native_shield: A::BOTH,
+            },
+        }
+    );
+    assert_eq!(
+        ArrowOwner::of(&input("range")),
+        ArrowOwner {
+            spatial_nav: SpatialNavBoundary::None,
+            control: ControlArrowOwner::NativeControl {
+                tv: A::HORIZONTAL,
+                native_shield: A::BOTH,
+            },
+        }
+    );
+    assert_eq!(
+        ArrowOwner::of(&select(true)),
+        ArrowOwner {
+            spatial_nav: SpatialNavBoundary::None,
+            control: ControlArrowOwner::NativeControl {
+                tv: A::VERTICAL,
+                native_shield: A::VERTICAL,
+            },
+        }
+    );
     // `<input role=combobox>` collapsed: the role decides (the caret keeps Left / Right via
     // the text-input context, not via ownership).
     assert_eq!(
@@ -173,11 +201,26 @@ fn ownership_unions_widgets_up_to_the_spatial_nav_boundary() {
         assert_eq!(of(&[role("slider"), nav(on), role("grid")]), A::HORIZONTAL);
     }
     assert_eq!(of(&[role("slider"), nav("off")]), A::BOTH);
-    assert_eq!(ArrowOwner::of(&nav("off")), ArrowOwner::SpatialNavOff);
-    assert_eq!(ArrowOwner::of(&nav("on")), ArrowOwner::SpatialNavOn);
+    assert_eq!(
+        ArrowOwner::of(&nav("off")),
+        ArrowOwner {
+            spatial_nav: SpatialNavBoundary::Off,
+            control: ControlArrowOwner::Widget(A::BOTH),
+        }
+    );
+    assert_eq!(
+        ArrowOwner::of(&nav("on")),
+        ArrowOwner {
+            spatial_nav: SpatialNavBoundary::On,
+            control: ControlArrowOwner::Widget(A::BOTH),
+        }
+    );
     assert_eq!(
         ArrowOwner::of(&role("menu")),
-        ArrowOwner::Widget(A::VERTICAL)
+        ArrowOwner {
+            spatial_nav: SpatialNavBoundary::None,
+            control: ControlArrowOwner::Widget(A::VERTICAL),
+        }
     );
 
     // Split ownership: native controls & spatial-nav="off" own TV axes WITHOUT triggering
@@ -185,23 +228,58 @@ fn ownership_unions_widgets_up_to_the_spatial_nav_boundary() {
     let split = |chain: &[ArrowOwnerFacts<'_>]| {
         ArrowOwnership::of_ancestors(chain.iter().map(ArrowOwner::of))
     };
+    let plain_nav = |mode: &'static str| ArrowOwnerFacts {
+        tag: "DIV",
+        spatial_nav: Some(mode),
+        ..ArrowOwnerFacts::default()
+    };
     assert_eq!(split(&[input("radio")]), ArrowOwnership { widget: A::NONE, tv: A::BOTH });
     assert_eq!(
         split(&[input("radio"), role("radiogroup")]),
         ArrowOwnership { widget: A::NONE, tv: A::BOTH },
         "enclosing radiogroup must not cause preventDefault on native <input type=radio>"
     );
+    assert_eq!(
+        split(&[
+            ArrowOwnerFacts { orientation: Some("horizontal"), ..input("radio") },
+            role("radiogroup"),
+        ]),
+        ArrowOwnership { widget: A::NONE, tv: A::BOTH },
+        "oriented native <input type=radio> must still shield BOTH browser-native axes from radiogroup"
+    );
     assert_eq!(split(&[input("range")]), ArrowOwnership { widget: A::NONE, tv: A::HORIZONTAL });
     assert_eq!(
         split(&[input("range"), role("listbox")]),
-        ArrowOwnership { widget: A::VERTICAL, tv: A::BOTH },
-        "native range keeps horizontal native while enclosing listbox only owns vertical widget preventDefault"
+        ArrowOwnership { widget: A::NONE, tv: A::BOTH },
+        "native <input type=range> shields BOTH browser-native axes from enclosing listbox while keeping standalone vertical TV escape"
     );
     assert_eq!(split(&[select(true)]), ArrowOwnership { widget: A::NONE, tv: A::VERTICAL });
     assert_eq!(
-        split(&[role("button"), nav("off")]),
+        split(&[select(true), role("tablist")]),
+        ArrowOwnership { widget: A::HORIZONTAL, tv: A::BOTH },
+        "<select multiple|size>1> shields only vertical, leaving horizontal tablist widget arrows intact"
+    );
+    assert_eq!(
+        split(&[role("button"), plain_nav("off")]),
         ArrowOwnership { widget: A::NONE, tv: A::BOTH },
-        "data-nv-spatial-nav=off pauses TV nav without forcing widget preventDefault"
+        "plain data-nv-spatial-nav=off pauses TV nav without forcing widget preventDefault"
+    );
+    // `data-nv-spatial-nav` is strictly orthogonal to ARIA widget ownership: it stops TV axis
+    // accumulation without dropping widget_arrows on the same element or enclosing ARIA ancestors.
+    assert_eq!(
+        split(&[nav("on")]),
+        ArrowOwnership { widget: A::BOTH, tv: A::NONE },
+        "same-element role=grid + data-nv-spatial-nav=on keeps widget=BOTH while opting TV back in"
+    );
+    assert_eq!(
+        split(&[plain_nav("on"), role("tablist")]),
+        ArrowOwnership { widget: A::HORIZONTAL, tv: A::NONE },
+        "data-nv-spatial-nav=on must not drop enclosing tablist widget_arrows"
+    );
+    assert_eq!(
+        split(&[plain_nav("off"), role("tablist")]),
+        ArrowOwnership { widget: A::HORIZONTAL, tv: A::BOTH },
+        "data-nv-spatial-nav=off must not drop enclosing tablist widget_arrows"
     );
     assert_eq!(
         split(&[role("radio"), role("radiogroup")]),
