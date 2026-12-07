@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Opt-In `BlurSurfaceCard` & `CameraHuddleStage` Native Media Leaves in `examples/studio-workspace`
+
+- **`examples/studio-workspace` (`nativeview-studio-workspace-app`)**:
+  - Split `src/ui/native_views.rs` into `src/ui/native_views/{mod,media}.rs` (keeping `ui/` below the 16-file ceiling) and added zero-default-cost opt-in features `blur`, `camera`, `web-blur`, and `web-camera` in `examples/studio-workspace/Cargo.toml` (pure-spec only, zero OS-native linkage).
+  - Implemented `BlurSurfaceCard` (`nv.blur_surface` `BlurSurface` table writer with interactive `BlurMaterial` cycling and intensity toggle) and `CameraHuddleStage` (live `DirectCameraClient` session open/close + `CameraPreviewTable` `nv.camera.preview` binding, `Cover`/`Contain` resize toggle, host-rebind reset, and `on_cleanup` cancel/close teardown).
+  - Registered `BlurWebSystem` (`web-blur`) and `CameraWebSystem` (`web-camera`) in `register_web_systems`.
+  - Verified default build + `--features blur,camera` + `--features web,web-blur,web-camera` (`cargo test`, 0-warning `clippy --all-targets -- -D warnings`, `wasm32`, and `arch-invariants`).
+
+---
+
 ## Standalone `<MarkdownView>` & Incremental `<StreamingMarkdownView>` (`nativeview-docs`)
 
 - **`packages/framework/docs/src/render/markdown.rs` & shared renderer decoupling**:

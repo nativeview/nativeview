@@ -14,12 +14,20 @@ name = "nativeview_studio_workspace_app"
 default = ["filesystem", "secure-store"]
 filesystem = ["dep:nativeview-filesystem"]
 secure-store = ["dep:nativeview-secure-store"]
+blur = ["dep:nativeview-blur"]
+camera = ["dep:nativeview-camera"]
 # Studio's web table plugins (`register_web_systems`) for every web host and prerenderer.
 web = ["dep:nativeview-accessibility-web", "dep:nativeview-backend-web", "dep:nativeview-canvas-web", "dep:nativeview-image-web", "dep:nativeview-linking-web", "dep:nativeview-text-input-web", "dep:nativeview-web-html-web"]
+web-blur = ["web", "blur", "dep:nativeview-blur-web"]
+web-camera = ["web", "camera", "dep:nativeview-camera-web"]
 
 [dependencies]
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-backend-web = { workspace = true, optional = true }
+nativeview-blur = { workspace = true, optional = true }
+nativeview-blur-web = { workspace = true, optional = true }
+nativeview-camera = { workspace = true, optional = true }
+nativeview-camera-web = { workspace = true, optional = true }
 nativeview-canvas-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-linking-web = { workspace = true, optional = true }

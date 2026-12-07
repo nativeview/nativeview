@@ -34,6 +34,10 @@ pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegis
         .register(nativeview_image_web::ImageWebSystem)
         .register(nativeview_canvas_web::CanvasWebSystem::new())
         .register(nativeview_text_input_web::TextInputWebSystem::new());
+    #[cfg(feature = "web-blur")]
+    registry.register(nativeview_blur_web::BlurWebSystem);
+    #[cfg(feature = "web-camera")]
+    registry.register(nativeview_camera_web::CameraWebSystem);
 }
 pub mod ui;
 pub mod virtual_list;

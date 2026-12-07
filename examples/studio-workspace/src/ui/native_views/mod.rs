@@ -1,5 +1,26 @@
-//! Native host UI leaves for **Aether Studio Workspace** (`KeychainSyncRow`, and Slice 2
-//! `BlurSurfaceWriter` / `CameraHuddleStage`).
+//! Native host UI leaves for **Aether Studio Workspace** (`KeychainSyncRow`, and opt-in Slice 2
+//! `BlurSurfaceCard` / `CameraHuddleStage`).
+
+#[cfg(any(feature = "blur", feature = "camera"))]
+pub(crate) mod media;
+
+/// Zero-wrapper sibling mount for opt-in Slice 2 native surface leaves (`BlurSurfaceCard` /
+/// `CameraHuddleStage`). Compiles to `()` when neither feature is enabled so default builds keep a
+/// byte-identical DOM shape.
+#[component]
+pub(crate) fn OptionalMediaCards() -> impl View {
+    #[cfg(feature = "blur")]
+    let blur = view! { media::BlurSurfaceCard() };
+    #[cfg(not(feature = "blur"))]
+    let blur = ();
+
+    #[cfg(feature = "camera")]
+    let camera = view! { media::CameraHuddleStage() };
+    #[cfg(not(feature = "camera"))]
+    let camera = ();
+
+    (blur, camera)
+}
 
 use nativeview_app::{DirectHostHandle, use_direct_host};
 use nativeview_host_services::ServiceError;
