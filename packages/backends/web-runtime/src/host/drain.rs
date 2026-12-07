@@ -84,13 +84,14 @@ impl WebHostDrainBackend for Arc<WebDirectState> {
     }
 
     fn install_wakes(&self, schedule: Arc<dyn Fn() + Send + Sync>) {
-        self.set_on_ready(Some(schedule));
+        self.set_on_ready(Some(Arc::clone(&schedule)));
+        if self.has_queued() {
+            schedule();
+        }
     }
 
     fn clear_wakes_and_cancel(&self) {
-        self.set_on_ready(None);
-        let _ = self.cancel_pending();
-        self.notify_surface_teardown();
+        self.teardown();
     }
 }
 

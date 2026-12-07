@@ -40,19 +40,30 @@ impl WebSurfaceController {
 
     /// Pumps queued DOM events and drains ready Direct-FFI completions and push events from `direct`.
     pub fn pump_direct_events(&self, direct: &WebDirectState) -> bool {
+        const MAX_ROUNDS: usize = 8;
         let mut changed = self.pump_events();
-        if direct.has_queued()
-            && let Ok(mut session) = self.session.try_borrow_mut()
-        {
-            let mut completions = Vec::new();
-            let mut events = Vec::new();
-            if direct.drain_into(&mut completions, &mut events) > 0 {
-                changed |= session
-                    .dispatch_direct_items(&completions, &events)
-                    .ok()
-                    .flatten()
-                    .is_some();
+        if !direct.has_queued() {
+            return changed;
+        }
+        let Ok(mut session) = self.session.try_borrow_mut() else {
+            return changed;
+        };
+        let mut completions = Vec::new();
+        let mut events = Vec::new();
+        for _ in 0..MAX_ROUNDS {
+            if !direct.has_queued() {
+                break;
             }
+            completions.clear();
+            events.clear();
+            if direct.drain_into(&mut completions, &mut events) == 0 {
+                break;
+            }
+            changed |= session
+                .dispatch_direct_items(&completions, &events)
+                .ok()
+                .flatten()
+                .is_some();
         }
         changed
     }

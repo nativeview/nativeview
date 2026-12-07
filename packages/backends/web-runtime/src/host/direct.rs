@@ -277,6 +277,13 @@ impl WebDirectState {
         }
     }
 
+    /// Clears ready wakes, cancels pending async calls, and notifies surface teardown.
+    pub fn teardown(&self) {
+        self.set_on_ready(None);
+        let _ = self.cancel_pending();
+        self.notify_surface_teardown();
+    }
+
     fn push_completion(&self, item: WebDirectCompletion) {
         let wake = {
             let mut guard = lock_unpoisoned(&self.queues);

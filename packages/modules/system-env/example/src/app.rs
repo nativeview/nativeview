@@ -8,7 +8,7 @@ use nativeview_reactive::{create_effect, try_use_context, untrack, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_system_env::{
     decode_system_env_locale_changed, decode_system_env_theme_changed, MemorySystemEnv,
-    EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
+    TextDirection, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
@@ -52,15 +52,22 @@ pub fn system_env_showcase_with_memory(memory: Option<Arc<MemorySystemEnv>>) -> 
         NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
         move |payload| {
-            if let Ok(ev) = decode_system_env_theme_changed(payload) {
-                let mut cur = state.peek();
-                cur.raw_theme = Some(ev.snapshot);
-                cur.event_updates = cur.event_updates.saturating_add(1);
-                cur.last_op = "Theme Event".to_owned();
-                cur.status_line = "Status: OK".to_owned();
-                cur.has_error = false;
-                state.set(cur);
+            let mut cur = state.peek();
+            match decode_system_env_theme_changed(payload) {
+                Ok(ev) => {
+                    cur.raw_theme = Some(ev.snapshot);
+                    cur.event_updates = cur.event_updates.saturating_add(1);
+                    cur.last_op = "Theme Event".to_owned();
+                    cur.status_line = "Status: OK".to_owned();
+                    cur.has_error = false;
+                }
+                Err(err) => {
+                    cur.last_op = "Theme Event Error".to_owned();
+                    cur.status_line = format!("Status: decode theme event failed ({err})");
+                    cur.has_error = true;
+                }
             }
+            state.set(cur);
         },
     );
 
@@ -68,15 +75,22 @@ pub fn system_env_showcase_with_memory(memory: Option<Arc<MemorySystemEnv>>) -> 
         NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_LOCALE_CHANGED,
         move |payload| {
-            if let Ok(ev) = decode_system_env_locale_changed(payload) {
-                let mut cur = state.peek();
-                cur.locale = Some(ev.locale);
-                cur.event_updates = cur.event_updates.saturating_add(1);
-                cur.last_op = "Locale Event".to_owned();
-                cur.status_line = "Status: OK".to_owned();
-                cur.has_error = false;
-                state.set(cur);
+            let mut cur = state.peek();
+            match decode_system_env_locale_changed(payload) {
+                Ok(ev) => {
+                    cur.locale = Some(ev.locale);
+                    cur.event_updates = cur.event_updates.saturating_add(1);
+                    cur.last_op = "Locale Event".to_owned();
+                    cur.status_line = "Status: OK".to_owned();
+                    cur.has_error = false;
+                }
+                Err(err) => {
+                    cur.last_op = "Locale Event Error".to_owned();
+                    cur.status_line = format!("Status: decode locale event failed ({err})");
+                    cur.has_error = true;
+                }
             }
+            state.set(cur);
         },
     );
 
@@ -213,7 +227,7 @@ pub fn system_env_showcase_with_memory(memory: Option<Arc<MemorySystemEnv>>) -> 
                         Badge(
                             test_id: "badge-direction",
                             variant: move || match state.get().locale {
-                                Some(loc) if direction_label(loc.text_direction) == "RTL" => BadgeVariant::Success,
+                                Some(loc) if loc.text_direction == TextDirection::Rtl => BadgeVariant::Success,
                                 _ => BadgeVariant::Neutral,
                             },
                             label: move || match state.get().locale {

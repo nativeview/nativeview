@@ -7,7 +7,7 @@
 
 use std::sync::Mutex;
 
-use nativeview_abi::{get_direct_host_ops, FrameId, InterfaceId, NvModStatus};
+use nativeview_abi::{get_direct_host_ops, FrameId, InterfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_skia_desktop::{
@@ -38,8 +38,7 @@ fn skia_headless_smoke_renders_and_exercises_menu_and_tray_lifecycle() {
 #[test]
 fn skia_cropped_inspector_card_updates_pixels_across_menu_and_tray_actions() {
     let _guard = BRIDGE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let bridge = DesktopMenuDesktopBridge::new();
-    assert_eq!(bridge.registration_status(), NvModStatus::Ok);
+    let bridge = DesktopMenuDesktopBridge::try_new().expect("register desktop-menu Direct-FFI ops");
 
     let mut app = ReactiveRuntimeApp::new(create_desktop_menu_surface());
     let _ = app.bind_direct_host_sync(Some(global_direct_host_env()));
@@ -105,12 +104,8 @@ fn skia_cropped_inspector_card_updates_pixels_across_menu_and_tray_actions() {
 #[test]
 fn desktop_menu_bridge_registers_and_unregisters_direct_ffi_ops() {
     let _guard = BRIDGE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let bridge = DesktopMenuDesktopBridge::new();
-    assert_eq!(
-        bridge.registration_status(),
-        NvModStatus::Ok,
-        "DesktopMenuDesktopBridge::register_global must return NvModStatus::Ok"
-    );
+    let bridge = DesktopMenuDesktopBridge::try_new()
+        .expect("DesktopMenuDesktopBridge::try_new must register global Direct-FFI ops");
 
     let ptr = get_direct_host_ops(
         core::ptr::null_mut(),

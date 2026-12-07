@@ -44,40 +44,29 @@ pub fn global_direct_host_env() -> NvDirectHostEnv {
 pub struct DesktopMenuDesktopBridge {
     core: Arc<CoreHostServices>,
     backend: Arc<MemoryDesktopMenu>,
-    registration_status: NvModStatus,
     _menu_ops: OwnedHostOps<NvModDesktopMenuHostOps>,
 }
 
-impl Default for DesktopMenuDesktopBridge {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl DesktopMenuDesktopBridge {
-    /// Creates a pure-spec bridge backed by a fresh [`MemoryDesktopMenu`].
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_backend(Arc::new(MemoryDesktopMenu::new()))
+    /// Creates a pure-spec bridge backed by a fresh [`MemoryDesktopMenu`], returning the exact
+    /// [`NvModStatus`] if global Direct-FFI ops registration fails.
+    pub fn try_new() -> Result<Self, NvModStatus> {
+        Self::try_with_backend(Arc::new(MemoryDesktopMenu::new()))
     }
 
-    /// Creates a bridge backed by an explicit [`MemoryDesktopMenu`] instance.
-    #[must_use]
-    pub fn with_backend(backend: Arc<MemoryDesktopMenu>) -> Self {
+    /// Creates a bridge backed by an explicit [`MemoryDesktopMenu`] instance, returning the exact
+    /// [`NvModStatus`] if global Direct-FFI ops registration fails.
+    pub fn try_with_backend(backend: Arc<MemoryDesktopMenu>) -> Result<Self, NvModStatus> {
         let ops = box_desktop_menu_host_ops(Arc::clone(&backend));
-        let registration_status = ops.register_global();
-        Self {
+        let status = ops.register_global();
+        if !status.is_ok() {
+            return Err(status);
+        }
+        Ok(Self {
             core: CoreHostServices::new(),
             backend,
-            registration_status,
             _menu_ops: ops,
-        }
-    }
-
-    /// Returns the status returned by `OwnedHostOps::register_global()`.
-    #[must_use]
-    pub const fn registration_status(&self) -> NvModStatus {
-        self.registration_status
+        })
     }
 
     /// Returns the underlying [`MemoryDesktopMenu`] backend.
@@ -117,13 +106,8 @@ pub fn run_desktop_menu_smoke(
 ) -> Result<DesktopMenuSmokeReport, String> {
     let clear = theme_clear_color();
     {
-        let bridge = DesktopMenuDesktopBridge::new();
-        if bridge.registration_status() != NvModStatus::Ok {
-            return Err(format!(
-                "DesktopMenuDesktopBridge register_global failed: {:?}",
-                bridge.registration_status()
-            ));
-        }
+        let bridge = DesktopMenuDesktopBridge::try_new()
+            .map_err(|st| format!("DesktopMenuDesktopBridge register_global failed: {st:?}"))?;
 
         let mut app = ReactiveRuntimeApp::new(create_desktop_menu_surface());
         let _ = app.bind_direct_host_sync(Some(global_direct_host_env()));
@@ -210,10 +194,12 @@ pub fn run_desktop_menu_smoke(
     }
 
     if let Some(path) = screenshot_path {
+        let bridge = DesktopMenuDesktopBridge::try_new()
+            .map_err(|st| format!("register screenshot desktop-menu Direct-FFI ops: {st:?}"))?;
         render_reactive_headless_screenshot_with_bridge(
             desktop_menu_window_options(),
             path.to_path_buf(),
-            Arc::new(DesktopMenuDesktopBridge::new()),
+            Arc::new(bridge),
             DesktopMenuShowcaseApp::new,
         )
         .map_err(|err| format!("write screenshot {}: {err}", path.display()))?;
@@ -242,9 +228,12 @@ pub fn desktop_menu_window_options() -> DesktopPreviewOptions {
 
 /// Launches the live interactive Skia desktop window backed by [`DesktopMenuDesktopBridge`].
 pub fn run_desktop_menu_desktop() -> Result<(), DesktopHostError> {
+    let bridge = DesktopMenuDesktopBridge::try_new().map_err(|st| {
+        DesktopHostError::Surface(format!("register desktop-menu Direct-FFI ops: {st:?}"))
+    })?;
     run_reactive_app_with_bridge(
         desktop_menu_window_options(),
-        Arc::new(DesktopMenuDesktopBridge::new()),
+        Arc::new(bridge),
         DesktopMenuShowcaseApp::new,
     )
 }

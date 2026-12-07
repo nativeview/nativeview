@@ -1,7 +1,10 @@
 //! Desktop Skia window runner and headless CPU-Skia smoke verifier wiring pure-spec
-//! `MemorySystemEnv` into Direct-FFI (`OwnedHostOps<NvModSystemEnvHostOps>`).
+//! `MemorySystemEnv` into Direct-FFI (`OwnedHostOps<NvModSystemEnvHostOps>`) and forwarding
+//! live `EVENT_THEME_CHANGED` / `EVENT_LOCALE_CHANGED` push events onto
+//! `nv_runtime::nv_runtime_direct_event_sink()`.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nativeview_abi::{
@@ -16,9 +19,11 @@ use nativeview_backend_skia_desktop::{
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
 };
 use nativeview_system_env::{
-    box_system_env_host_ops, MemorySystemEnv, NvModSystemEnvHostOps, TextDirection,
+    box_system_env_host_ops, emit_system_env_locale_changed, emit_system_env_theme_changed,
+    MemorySystemEnv, NvModSystemEnvHostOps, RawThemeSnapshot, SystemEnvEvent, TextDirection,
 };
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nv_runtime::nv_runtime_direct_event_sink;
 
 use crate::app::system_env_showcase_with_memory;
 use crate::create_system_env_surface_with_memory;
@@ -39,44 +44,66 @@ pub fn system_env_direct_host_env() -> NvDirectHostEnv {
 }
 
 /// Pure-spec [`DesktopHostBridge`] registering [`MemorySystemEnv`] into the process Direct-FFI
-/// ops table (`NV_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014`) and unregistering cleanly on drop.
+/// ops table (`NV_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014`), forwarding live theme/locale mutations
+/// onto `nv_runtime_direct_event_sink()`, and unregistering/silencing cleanly on drop.
 pub struct SystemEnvDesktopBridge {
     core: Arc<CoreHostServices>,
     backend: Arc<MemorySystemEnv>,
-    registration_status: NvModStatus,
+    active: Arc<AtomicBool>,
     _env_ops: OwnedHostOps<NvModSystemEnvHostOps>,
 }
 
-impl Default for SystemEnvDesktopBridge {
-    fn default() -> Self {
-        Self::new()
+impl Drop for SystemEnvDesktopBridge {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
     }
 }
 
 impl SystemEnvDesktopBridge {
-    /// Creates a pure-spec bridge backed by a fresh [`MemorySystemEnv`].
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_backend(Arc::new(MemorySystemEnv::new()))
+    /// Creates a pure-spec bridge backed by a fresh [`MemorySystemEnv`], returning the exact
+    /// [`NvModStatus`] if global Direct-FFI ops registration fails.
+    pub fn try_new() -> Result<Self, NvModStatus> {
+        Self::try_with_backend(Arc::new(MemorySystemEnv::new()))
     }
 
-    /// Creates a bridge backed by an explicit [`MemorySystemEnv`] instance.
-    #[must_use]
-    pub fn with_backend(backend: Arc<MemorySystemEnv>) -> Self {
+    /// Creates a bridge backed by an explicit [`MemorySystemEnv`] instance, returning the exact
+    /// [`NvModStatus`] if global Direct-FFI ops registration fails.
+    pub fn try_with_backend(backend: Arc<MemorySystemEnv>) -> Result<Self, NvModStatus> {
         let ops = box_system_env_host_ops(Arc::clone(&backend));
-        let registration_status = ops.register_global();
-        Self {
+        let status = ops.register_global();
+        if !status.is_ok() {
+            return Err(status);
+        }
+        let active = Arc::new(AtomicBool::new(true));
+        let active_gate = Arc::clone(&active);
+        backend.add_listener(move |ev| {
+            if !active_gate.load(Ordering::Acquire) {
+                return;
+            }
+            let sink = nv_runtime_direct_event_sink();
+            match ev {
+                SystemEnvEvent::ThemeChanged(snap) => {
+                    let _ = emit_system_env_theme_changed(
+                        sink,
+                        SurfaceToken::NULL,
+                        RawThemeSnapshot::from(*snap),
+                    );
+                }
+                SystemEnvEvent::LocaleChanged(locale) => {
+                    let _ = emit_system_env_locale_changed(
+                        sink,
+                        SurfaceToken::NULL,
+                        locale.clone(),
+                    );
+                }
+            }
+        });
+        Ok(Self {
             core: CoreHostServices::new(),
             backend,
-            registration_status,
+            active,
             _env_ops: ops,
-        }
-    }
-
-    /// Returns the status returned by `OwnedHostOps::register_global()`.
-    #[must_use]
-    pub const fn registration_status(&self) -> NvModStatus {
-        self.registration_status
+        })
     }
 
     /// Returns the underlying [`MemorySystemEnv`] backend.
@@ -111,13 +138,8 @@ pub fn run_system_env_smoke(
         .surface
         .base;
     {
-        let bridge = SystemEnvDesktopBridge::new();
-        if bridge.registration_status() != NvModStatus::Ok {
-            return Err(format!(
-                "SystemEnvDesktopBridge register_global failed: {:?}",
-                bridge.registration_status()
-            ));
-        }
+        let bridge = SystemEnvDesktopBridge::try_new()
+            .map_err(|st| format!("SystemEnvDesktopBridge register_global failed: {st:?}"))?;
 
         let mut app = ReactiveRuntimeApp::new(create_system_env_surface_with_memory(Arc::clone(
             bridge.backend(),
@@ -182,7 +204,9 @@ pub fn run_system_env_smoke(
     }
 
     if let Some(path) = screenshot_path {
-        let shot_bridge = Arc::new(SystemEnvDesktopBridge::new());
+        let shot_bridge = SystemEnvDesktopBridge::try_new()
+            .map_err(|st| format!("register screenshot system-env Direct-FFI ops: {st:?}"))?;
+        let shot_bridge = Arc::new(shot_bridge);
         let shot_memory = Arc::clone(shot_bridge.backend());
         render_reactive_headless_screenshot_with_bridge(
             system_env_window_options(),
@@ -215,7 +239,10 @@ pub fn system_env_window_options() -> DesktopPreviewOptions {
 
 /// Launches the live interactive Skia desktop window backed by [`SystemEnvDesktopBridge`].
 pub fn run_system_env_desktop() -> Result<(), DesktopHostError> {
-    let bridge = Arc::new(SystemEnvDesktopBridge::new());
+    let bridge = SystemEnvDesktopBridge::try_new().map_err(|st| {
+        DesktopHostError::Surface(format!("register system-env Direct-FFI ops: {st:?}"))
+    })?;
+    let bridge = Arc::new(bridge);
     let memory = Arc::clone(bridge.backend());
     run_reactive_app_with_bridge(system_env_window_options(), bridge, move || {
         system_env_showcase_with_memory(Some(memory))

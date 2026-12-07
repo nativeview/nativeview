@@ -22,9 +22,7 @@ struct ClipboardWebBridge {
 
 impl OwnedHostBridge for ClipboardWebBridge {
     fn cancel_before_drop(&mut self) {
-        self.direct.set_on_ready(None);
-        let _ = self.direct.cancel_pending();
-        self.direct.notify_surface_teardown();
+        self.direct.teardown();
     }
 }
 

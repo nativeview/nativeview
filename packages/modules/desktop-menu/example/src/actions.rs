@@ -11,9 +11,9 @@ use nativeview_reactive::LocalSignal;
 
 use crate::state::{
     build_app_menu_tree, build_context_menu_request, build_tray_icon_spec, build_window_menu_tree,
-    next_accelerator_platform, AcceleratorProbe, DesktopMenuShowcaseState, ACCELERATOR_PRESETS,
-    ITEM_FILE_AUTOSAVE, ITEM_FILE_SAVE, SHOWCASE_TRAY_ID, SHOWCASE_WINDOW_SURFACE_ID,
-    TRAY_TITLE_CYCLE,
+    next_accelerator_platform, platform_name, AcceleratorProbe, DesktopMenuShowcaseState,
+    ACCELERATOR_PRESETS, ITEM_FILE_AUTOSAVE, ITEM_FILE_SAVE, SHOWCASE_TRAY_ID,
+    SHOWCASE_WINDOW_SURFACE_ID, TRAY_TITLE_CYCLE,
 };
 
 /// Resolves a live [`DirectDesktopMenuClient`] from `host` without subscribing.
@@ -248,17 +248,25 @@ pub fn install_tray_icon(
     let title = spec.title.clone();
     match client.set_tray_icon(spec) {
         Ok(()) => {
-            let anchor = client.get_tray_anchor_rect(SHOWCASE_TRAY_ID).ok().flatten();
             let mut next = state.peek();
             next.tray_installed = true;
             next.tray_visible = true;
             next.tray_title = title;
             next.tray_cycle_idx = 0;
-            next.tray_anchor = anchor;
-            next.last_op = "Tray Installed".to_owned();
-            next.status_line = format!("Status: tray #{SHOWCASE_TRAY_ID} installed");
-            next.has_error = false;
-            state.set(next);
+            match client.get_tray_anchor_rect(SHOWCASE_TRAY_ID) {
+                Ok(anchor) => {
+                    next.tray_anchor = anchor;
+                    next.last_op = "Tray Installed".to_owned();
+                    next.status_line = format!("Status: tray #{SHOWCASE_TRAY_ID} installed");
+                    next.has_error = false;
+                    state.set(next);
+                }
+                Err(status) => {
+                    next.tray_anchor = None;
+                    state.set(next);
+                    record_status(state, "Set Tray Icon", status);
+                }
+            }
         }
         Err(status) => record_status(state, "Set Tray Icon", status),
     }
@@ -284,17 +292,26 @@ pub fn cycle_tray_patch(
     };
     match client.update_tray_icon(patch) {
         Ok(()) => {
-            let anchor = client.get_tray_anchor_rect(SHOWCASE_TRAY_ID).ok().flatten();
             let mut next = cur;
             next.tray_visible = visible;
             next.tray_title = title.to_owned();
             next.tray_cycle_idx = (idx + 1) % TRAY_TITLE_CYCLE.len();
-            next.tray_anchor = anchor;
-            next.last_op = "Tray Patched".to_owned();
-            next.status_line =
-                format!("Status: tray #{SHOWCASE_TRAY_ID} title=\"{title}\" visible={visible}");
-            next.has_error = false;
-            state.set(next);
+            match client.get_tray_anchor_rect(SHOWCASE_TRAY_ID) {
+                Ok(anchor) => {
+                    next.tray_anchor = anchor;
+                    next.last_op = "Tray Patched".to_owned();
+                    next.status_line = format!(
+                        "Status: tray #{SHOWCASE_TRAY_ID} title=\"{title}\" visible={visible}"
+                    );
+                    next.has_error = false;
+                    state.set(next);
+                }
+                Err(status) => {
+                    next.tray_anchor = None;
+                    state.set(next);
+                    record_status(state, "Update Tray Icon", status);
+                }
+            }
         }
         Err(status) => record_status(state, "Update Tray Icon", status),
     }
@@ -376,7 +393,7 @@ pub fn cycle_accelerator_platform(state: LocalSignal<DesktopMenuShowcaseState>) 
     next.accel_platform = platform;
     next.accel_probe = AcceleratorProbe::evaluate(ACCELERATOR_PRESETS[idx], platform);
     next.last_op = "Switched Platform".to_owned();
-    next.status_line = format!("Status: formatted accelerator for {:?}", platform);
+    next.status_line = format!("Status: formatted accelerator for {}", platform_name(platform));
     next.has_error = false;
     state.set(next);
 }

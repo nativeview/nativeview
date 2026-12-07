@@ -27,9 +27,7 @@ struct SystemEnvWebBridge {
 impl OwnedHostBridge for SystemEnvWebBridge {
     fn cancel_before_drop(&mut self) {
         self.event_subscription = None;
-        self.direct.set_on_ready(None);
-        let _ = self.direct.cancel_pending();
-        self.direct.notify_surface_teardown();
+        self.direct.teardown();
     }
 }
 
@@ -64,9 +62,10 @@ pub fn mount_system_env_showcase(
     let env_host = Arc::new(WebSystemEnv::default());
     let ops: Vec<Box<dyn DirectOpsEntry>> = vec![Box::new(web_system_env_host_ops(env_host))];
     let direct = WebDirectState::new(surface, ops);
-    let event_subscription = WebSystemEnvHost::subscribe(direct.event_sink(), surface)
-        .ok()
-        .map(|sub| Box::new(sub) as Box<dyn Any>);
+    let subscription = WebSystemEnvHost::subscribe(direct.event_sink(), surface).map_err(|status| {
+        JsValue::from_str(&format!("WebSystemEnvHost::subscribe failed: {status:?}"))
+    })?;
+    let event_subscription = Some(Box::new(subscription) as Box<dyn Any>);
 
     let direct_pre = Arc::clone(&direct);
     let direct_guard = Arc::clone(&direct);

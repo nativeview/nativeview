@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{EventBatchBuf, FrameId, NvModStatus, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_desktop_menu::{BarEdge, MemoryDesktopMenu, TrayAnchorRect};
@@ -35,12 +35,8 @@ impl DesktopMenuHarness {
         let memory = Arc::new(MemoryDesktopMenu::new());
         let mut app = ReactiveRuntimeApp::new(create_desktop_menu_surface());
         let bridge = if bind_host {
-            let b = DesktopMenuDesktopBridge::with_backend(Arc::clone(&memory));
-            assert_eq!(
-                b.registration_status(),
-                NvModStatus::Ok,
-                "DesktopMenuDesktopBridge must register global Direct-FFI ops cleanly"
-            );
+            let b = DesktopMenuDesktopBridge::try_with_backend(Arc::clone(&memory))
+                .expect("DesktopMenuDesktopBridge must register global Direct-FFI ops cleanly");
             app.bind_direct_host(Some(global_direct_host_env()));
             Some(b)
         } else {
@@ -270,4 +266,34 @@ fn unbound_host_reports_error_gracefully_without_panicking() {
         "Status: DesktopMenu Direct-FFI host not bound"
     );
     assert_eq!(h.text_of("badge-app-menu"), "Menu Items: 0");
+}
+
+#[test]
+fn patching_absent_menu_item_or_tray_surfaces_not_found_status() {
+    let _guard = HEADLESS_GLOBAL_OPS_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut h = DesktopMenuHarness::new(true);
+
+    // Patching Auto-Save before any app menu is installed returns NvModStatus::NotFound.
+    h.press("action-toggle-autosave");
+    assert_eq!(h.text_of("badge-last-op"), "Patch Auto-Save");
+    assert_eq!(h.text_of("menu-status-readout"), "Status: NotFound");
+
+    // Patching tray status before installing a tray icon returns NvModStatus::NotFound.
+    h.press("action-update-tray");
+    assert_eq!(h.text_of("badge-last-op"), "Update Tray Icon");
+    assert_eq!(h.text_of("menu-status-readout"), "Status: NotFound");
+
+    // Removing an uninstalled tray icon also surfaces NvModStatus::NotFound cleanly.
+    h.press("action-remove-tray");
+    assert_eq!(h.text_of("badge-last-op"), "Remove Tray");
+    assert_eq!(h.text_of("menu-status-readout"), "Status: NotFound");
+
+    // Cycling platform uses human-readable platform name in status readout.
+    h.press("accel-platform-cycle");
+    assert_eq!(
+        h.text_of("menu-status-readout"),
+        "Status: formatted accelerator for Windows"
+    );
 }

@@ -1,32 +1,37 @@
 //! Native headless verification of `SystemEnvShowcaseApp` driving real `ReactiveRuntimeApp` +
-//! `DirectSystemEnvClient` over `SystemEnvDesktopBridge` (`MemorySystemEnv`) and `HeadlessBackend`.
+//! `DirectSystemEnvClient` and live `EVENT_THEME_CHANGED` / `EVENT_LOCALE_CHANGED` push events
+//! over `SystemEnvDesktopBridge` (`MemorySystemEnv`), `DirectSurfaceBinding`, and `HeadlessBackend`.
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    ColorScheme, ContrastLevel, EventBatchBuf, FrameId, NvModStatus, SurfaceId, TimestampUs,
+    ColorScheme, ContrastLevel, EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs,
 };
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_engine::{AppFrame, RuntimeApp, StoreBackend, Viewport};
+use nativeview_engine::{AppFrame, RuntimeApp, StoreBackend, Viewport, WakeBridge};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_system_env::{parse_locale_tag, MemorySystemEnv, ThemeSnapshot};
-use nativeview_system_env_showcase::create_system_env_surface;
-use nativeview_system_env_showcase::desktop::{
-    system_env_direct_host_env, SystemEnvDesktopBridge,
+use nativeview_system_env::{
+    parse_locale_tag, MemorySystemEnv, ThemeSnapshot, EVENT_THEME_CHANGED,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
+use nativeview_system_env_showcase::create_system_env_surface;
+use nativeview_system_env_showcase::desktop::SystemEnvDesktopBridge;
 use nativeview_system_env_showcase::state::MemorySystemEnvHandle;
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nv_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
 
 static HEADLESS_GLOBAL_OPS_LOCK: Mutex<()> = Mutex::new(());
 
 struct SystemEnvHarness {
     app: ReactiveRuntimeApp,
-    _bridge: Option<SystemEnvDesktopBridge>,
+    binding: Option<DirectSurfaceBinding>,
+    bridge: Option<SystemEnvDesktopBridge>,
     memory: Arc<MemorySystemEnv>,
     headless: HeadlessBackend,
+    drain_scratch: DirectDrainScratch,
     changes_scratch: ChangeSet,
     frame: FrameId,
 }
@@ -36,17 +41,16 @@ impl SystemEnvHarness {
         let memory = Arc::new(MemorySystemEnv::new());
         let mut app = ReactiveRuntimeApp::new(create_system_env_surface())
             .with_context(MemorySystemEnvHandle::new(Arc::clone(&memory)));
-        let bridge = if bind_host {
-            let b = SystemEnvDesktopBridge::with_backend(Arc::clone(&memory));
-            assert_eq!(
-                b.registration_status(),
-                NvModStatus::Ok,
-                "SystemEnvDesktopBridge must register global Direct-FFI ops cleanly"
-            );
-            app.bind_direct_host(Some(system_env_direct_host_env()));
-            Some(b)
+        let (bridge, binding) = if bind_host {
+            let b = SystemEnvDesktopBridge::try_with_backend(Arc::clone(&memory))
+                .expect("SystemEnvDesktopBridge must register global Direct-FFI ops cleanly");
+            let surface_token = SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen());
+            let (surf_binding, _) =
+                DirectSurfaceBinding::new(surface_token, Arc::new(WakeBridge::new()));
+            app.bind_direct_host(Some(surf_binding.env()));
+            (Some(b), Some(surf_binding))
         } else {
-            None
+            (None, None)
         };
 
         let mut headless = HeadlessBackend::new();
@@ -54,21 +58,41 @@ impl SystemEnvHarness {
             SurfaceId::ROOT,
             Viewport {
                 width: 800.0,
-                height: 620.0,
+                height: 700.0,
                 scale_factor: 1.0,
             },
         );
 
         let mut harness = Self {
             app,
-            _bridge: bridge,
+            binding,
+            bridge,
             memory,
             headless,
+            drain_scratch: DirectDrainScratch::default(),
             changes_scratch: ChangeSet::default(),
             frame: FrameId::ZERO,
         };
         harness.commit();
         harness
+    }
+
+    fn drain_push_events(&mut self) -> bool {
+        let Some(binding) = self.binding.as_ref() else {
+            return false;
+        };
+        let (drained, dirty) = binding.queue().drain_with(
+            &mut self.drain_scratch,
+            &mut self.app,
+            |a, req_id, status, payload| a.dispatch_direct_completion(req_id, status, payload),
+            |a, svc_id, ev_id, flags, payload| {
+                a.dispatch_direct_event(svc_id, ev_id, flags, payload)
+            },
+        );
+        if drained || dirty {
+            self.commit();
+        }
+        drained || dirty
     }
 
     fn commit(&mut self) {
@@ -212,6 +236,90 @@ fn theme_and_locale_mutations_roundtrip_through_direct_system_env_client() {
         "Locale: tag=de-DE | lang=de | region=DE"
     );
     assert_eq!(h.text_of("env-locale-tz"), "Timezone: Europe/Berlin");
+}
+
+#[test]
+fn push_events_from_memory_system_env_update_ui_without_pressing_refresh() {
+    let _guard = HEADLESS_GLOBAL_OPS_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut h = SystemEnvHarness::new(true);
+    // Drain any retained events emitted before this test started.
+    let _ = h.drain_push_events();
+    let base_events_text = h.text_of("env-events-count");
+    let base_count: u32 = base_events_text
+        .strip_prefix("Push Events Received: ")
+        .and_then(|s| s.parse().ok())
+        .expect("numeric push event count");
+
+    // 1. Mutate theme in MemorySystemEnv -> bridge listener pushes EVENT_THEME_CHANGED -> UI updates without Refresh.
+    h.memory.set_theme(ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Dark),
+        contrast: ContrastLevel::High,
+        reduced_motion: true,
+        reduced_transparency: false,
+        accent_rgba: 0xFF33_66FF,
+        font_scale_x1000: 1400,
+        scale_factor_x100: 200,
+    });
+    assert!(
+        h.drain_push_events(),
+        "MemorySystemEnv::set_theme must push EVENT_THEME_CHANGED through SystemEnvDesktopBridge"
+    );
+    assert_eq!(h.text_of("badge-last-op"), "Theme Event");
+    assert_eq!(h.text_of("badge-scheme"), "Scheme: Dark");
+    assert_eq!(h.text_of("env-theme-scheme"), "Theme: Dark | Contrast: High");
+    assert_eq!(h.text_of("env-theme-accent"), "Accent RGBA: #FF3366FF");
+    assert_eq!(
+        h.text_of("env-events-count"),
+        format!("Push Events Received: {}", base_count + 1)
+    );
+
+    // 2. Mutate locale in MemorySystemEnv -> bridge listener pushes EVENT_LOCALE_CHANGED -> UI updates without Refresh.
+    h.memory.set_locale(parse_locale_tag(
+        "he_IL.UTF-8",
+        Some("Asia/Jerusalem".to_owned()),
+        true,
+    ));
+    assert!(
+        h.drain_push_events(),
+        "MemorySystemEnv::set_locale must push EVENT_LOCALE_CHANGED through SystemEnvDesktopBridge"
+    );
+    assert_eq!(h.text_of("badge-last-op"), "Locale Event");
+    assert_eq!(h.text_of("badge-direction"), "Dir: RTL");
+    assert_eq!(
+        h.text_of("env-locale-tag"),
+        "Locale: tag=he-IL | lang=he | region=IL"
+    );
+    assert_eq!(h.text_of("env-locale-tz"), "Timezone: Asia/Jerusalem");
+    assert_eq!(
+        h.text_of("env-events-count"),
+        format!("Push Events Received: {}", base_count + 2)
+    );
+
+    // 3. Malformed push payload surfaces decode error rather than silently ignoring it.
+    let _ = h.app.dispatch_direct_event(
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        0,
+        &[0xFF, 0x00],
+    );
+    h.commit();
+    assert_eq!(h.text_of("badge-last-op"), "Theme Event Error");
+    assert!(
+        h.text_of("env-status-readout")
+            .starts_with("Status: decode theme event failed"),
+        "expected decode error status, got: {}",
+        h.text_of("env-status-readout")
+    );
+
+    // 4. Dropping SystemEnvDesktopBridge clears its active gate so subsequent mutations emit zero stale events.
+    drop(h.bridge.take());
+    h.memory.set_theme(ThemeSnapshot::default());
+    assert!(
+        !h.drain_push_events(),
+        "dropped SystemEnvDesktopBridge must not emit stale events"
+    );
 }
 
 #[test]
