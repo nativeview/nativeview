@@ -33,7 +33,6 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("packages/core/abi-macros/src/abi/mod.rs", "HelperAttrs::doc"), ("packages/core/abi-macros/src/parse/attrs.rs", "Attrs::doc")],
     &[("packages/core/abi-macros/src/codec/mod.rs", "derive"), ("packages/core/abi-macros/src/event_enum.rs", "derive"), ("packages/core/abi-macros/src/table/mod.rs", "derive"), ("packages/core/abi-macros/src/word/mod.rs", "derive")],
     &[("packages/core/abi-macros/src/codec/mod.rs", "derive_tokens"), ("packages/core/abi-macros/src/event_enum.rs", "derive_tokens"), ("packages/core/abi-macros/src/repr/mod.rs", "derive_tokens"), ("packages/core/abi-macros/src/word/mod.rs", "derive_tokens")],
-    &[("packages/core/abi-macros/src/lib.rs", "respan"), ("packages/modules/svg/macros/src/lib.rs", "respan")],
     &[("packages/core/abi/src/host/batch.rs", "read_u32_le"), ("packages/core/hash/src/lib.rs", "read_u32")],
     &[("packages/core/abi/src/host/batch.rs", "read_u64_le"), ("packages/core/hash/src/lib.rs", "read_u64")],
     &[("packages/core/abi/src/hybrid/codec.rs", "Vec::encode_bin"), ("packages/core/abi/src/hybrid/codec.rs", "impl::encode_bin")],

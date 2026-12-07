@@ -16,6 +16,8 @@ mod emit;
 mod flat;
 #[cfg(feature = "layout")]
 pub mod layout_hooks;
+#[cfg(all(feature = "proc-macro", not(target_family = "wasm")))]
+pub mod macro_support;
 #[cfg(feature = "markup")]
 mod markup;
 pub mod path_parser;

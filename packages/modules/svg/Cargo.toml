@@ -17,6 +17,8 @@ categories = ["gui"]
 markup = ["dep:roxmltree"]
 # Opt-in layout/hit-test hooks (`SvgMeasureHook`, `SvgHitTestHook`) for `LaidOutScene` / Taffy / Yoga.
 layout = ["dep:nativeview-layout"]
+# Host-only zero-dep `proc_macro` token builders shared by `nativeview-svg-macros` and `nativeview-icons-macros`.
+proc-macro = []
 
 [dependencies]
 nativeview-abi = { workspace = true }

@@ -7,11 +7,14 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use nativeview_icons::{split_icon_id, IconPack};
-use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
+use nativeview_svg::macro_support::{
+    compile_error, group, ident, parse_plain_string, path, punct, single_string_arg,
+    static_words_block, svg_picture_const_tokens,
+};
+use proc_macro::{Delimiter, Literal, TokenStream, TokenTree};
 
 /// `icon!("lucide:search")` or `icon!("lucide:search", pack = "assets/icons/lucide.nvpack")`:
 /// resolves a single icon from an `NVIP` `.nvpack` file at compile time and expands to a `const`
@@ -31,11 +34,7 @@ pub fn icon(input: TokenStream) -> TokenStream {
                 .ok_or("CARGO_MANIFEST_DIR is not set")?;
             bake_icon(&id, explicit_pack.as_deref(), &manifest_dir)
         })
-        .and_then(|code| {
-            code.parse::<TokenStream>()
-                .map_err(|e| format!("icon! emitted invalid tokens: {e}"))
-        })
-        .map_or_else(|e| compile_error(&e), |ts| respan(ts, Span::call_site()))
+        .map_or_else(|e| compile_error(&e), emit_baked_icon)
 }
 
 /// `icon_pack!("assets/icons/lucide.nvpack")`: validates an `NVIP` v1 pack at compile time and
@@ -50,58 +49,79 @@ pub fn icon_pack(input: TokenStream) -> TokenStream {
                 .ok_or("CARGO_MANIFEST_DIR is not set")?;
             bake_pack(&manifest_dir.join(rel))
         })
-        .and_then(|code| {
-            code.parse::<TokenStream>()
-                .map_err(|e| format!("icon_pack! emitted invalid tokens: {e}"))
-        })
-        .map_or_else(|e| compile_error(&e), |ts| respan(ts, Span::call_site()))
+        .map_or_else(|e| compile_error(&e), emit_baked_pack)
 }
 
-fn compile_error(msg: &str) -> TokenStream {
-    let args = TokenStream::from(TokenTree::Literal(Literal::string(msg)));
-    [
-        TokenTree::Ident(Ident::new("compile_error", Span::call_site())),
-        TokenTree::Punct(Punct::new('!', Spacing::Alone)),
-        TokenTree::Group(Group::new(Delimiter::Parenthesis, args)),
+#[derive(Debug, PartialEq, Eq)]
+struct BakedIcon {
+    path: String,
+    full_id: String,
+    flags: u32,
+    words: Vec<u32>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct BakedPack {
+    path: String,
+    prefix: String,
+    words: Vec<u32>,
+}
+
+fn emit_baked_icon(baked: BakedIcon) -> TokenStream {
+    let mut tail = svg_picture_const_tokens();
+    tail.push(ident("const"));
+    tail.push(ident("ICON"));
+    tail.push(punct(':'));
+    tail.extend(path(&["nativeview_icons", "IconDef"]));
+    tail.push(punct('='));
+    tail.extend(path(&["nativeview_icons", "IconDef", "new"]));
+
+    let mut flags_expr = path(&["nativeview_icons", "IconFlags"]);
+    flags_expr.push(group(
+        Delimiter::Parenthesis,
+        TokenStream::from(TokenTree::Literal(Literal::u32_unsuffixed(baked.flags))),
+    ));
+
+    let mut args = vec![
+        TokenTree::Literal(Literal::string(&baked.full_id)),
+        punct(','),
+        punct('&'),
+        ident("PIC"),
+        punct(','),
+    ];
+    args.extend(flags_expr);
+    tail.push(group(Delimiter::Parenthesis, args.into_iter().collect()));
+    tail.push(punct(';'));
+    tail.push(ident("ICON"));
+
+    static_words_block(&baked.path, &baked.words, tail)
+}
+
+fn emit_baked_pack(baked: BakedPack) -> TokenStream {
+    let mut tail = Vec::with_capacity(32);
+    tail.push(ident("const"));
+    tail.push(ident("PACK"));
+    tail.push(punct(':'));
+    tail.extend(path(&["nativeview_icons", "StaticIconPack"]));
+    tail.push(punct('='));
+    tail.extend(path(&[
+        "nativeview_icons",
+        "StaticIconPack",
+        "from_static_words_const",
+    ]));
+    let args: TokenStream = [
+        punct('&'),
+        ident("WORDS"),
+        punct(','),
+        TokenTree::Literal(Literal::string(&baked.prefix)),
     ]
     .into_iter()
-    .collect()
-}
+    .collect();
+    tail.push(group(Delimiter::Parenthesis, args));
+    tail.push(punct(';'));
+    tail.push(ident("PACK"));
 
-fn respan(stream: TokenStream, span: Span) -> TokenStream {
-    stream
-        .into_iter()
-        .map(|mut tt| {
-            if let TokenTree::Group(g) = &tt {
-                tt = TokenTree::Group(Group::new(g.delimiter(), respan(g.stream(), span)));
-            }
-            tt.set_span(span);
-            tt
-        })
-        .collect()
-}
-
-fn parse_plain_string(tt: TokenTree, macro_name: &str) -> Result<String, String> {
-    let TokenTree::Literal(lit) = tt else {
-        return Err(format!("{macro_name} expects a plain string literal"));
-    };
-    let text = lit.to_string();
-    text.strip_prefix('"')
-        .and_then(|t| t.strip_suffix('"'))
-        .filter(|t| !t.contains('\\'))
-        .map(str::to_owned)
-        .ok_or_else(|| format!("{macro_name} expects a plain string literal, got {text}"))
-}
-
-fn single_string_arg(input: TokenStream, macro_name: &str) -> Result<String, String> {
-    let mut tokens = input.into_iter();
-    let Some(first) = tokens.next() else {
-        return Err(format!("{macro_name} takes one string literal path"));
-    };
-    if tokens.next().is_some() {
-        return Err(format!("{macro_name} takes exactly one argument"));
-    }
-    parse_plain_string(first, macro_name)
+    static_words_block(&baked.path, &baked.words, tail)
 }
 
 fn parse_icon_args(input: TokenStream) -> Result<(String, Option<String>), String> {
@@ -180,7 +200,7 @@ fn bake_icon(
     full_id: &str,
     explicit_pack: Option<&str>,
     manifest_dir: &Path,
-) -> Result<String, String> {
+) -> Result<BakedIcon, String> {
     let Some((prefix, name)) = split_icon_id(full_id) else {
         return Err(format!(
             "invalid icon id {full_id:?}: expected lowercase `\"<prefix>:<name>\"` (e.g. \"lucide:search\")"
@@ -213,59 +233,38 @@ fn bake_icon(
     if !pack.read_words_into(entry, &mut words) {
         return Err(format!("{shown}: failed to read icon {full_id:?} blob words"));
     }
-    let path_lit = format!(
-        "{:?}",
-        pack_path
-            .to_str()
-            .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
-    );
-    let mut code = String::with_capacity(256 + words.len() * 12);
-    let _ = write!(
-        code,
-        "{{ const _: &[u8] = ::core::include_bytes!({path_lit}); const WORDS: [u32; {}] = [",
-        words.len()
-    );
-    for w in &words {
-        let _ = write!(code, "{w:#x},");
-    }
-    let _ = write!(
-        code,
-        "]; const PIC: ::nativeview_svg::SvgPicture = \
-         ::nativeview_svg::SvgPicture::from_static_words_const(&WORDS); \
-         const ICON: ::nativeview_icons::IconDef = ::nativeview_icons::IconDef::new(\
-         {full_id:?}, &PIC, ::nativeview_icons::IconFlags({:#x})); ICON }}",
-        entry.flags.0
-    );
-    Ok(code)
+    let path_str = pack_path
+        .to_str()
+        .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
+        .to_owned();
+    Ok(BakedIcon {
+        path: path_str,
+        full_id: full_id.to_owned(),
+        flags: entry.flags.0,
+        words,
+    })
 }
 
-fn bake_pack(pack_path: &Path) -> Result<String, String> {
+fn bake_pack(pack_path: &Path) -> Result<BakedPack, String> {
     let shown = pack_path.display();
     let bytes = std::fs::read(pack_path).map_err(|e| format!("{shown}: {e}"))?;
     let pack = IconPack::parse(&bytes).map_err(|e| format!("{shown}: {e}"))?;
-    let prefix = pack.prefix();
-    let word_count = bytes.len() / 4;
-    let path_lit = format!(
-        "{:?}",
-        pack_path
-            .to_str()
-            .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
-    );
-    let mut code = String::with_capacity(256 + word_count * 12);
-    let _ = write!(
-        code,
-        "{{ const _: &[u8] = ::core::include_bytes!({path_lit}); const WORDS: [u32; {word_count}] = ["
-    );
-    for chunk in bytes.as_chunks::<4>().0 {
-        let w = u32::from_le_bytes(*chunk);
-        let _ = write!(code, "{w:#x},");
-    }
-    let _ = write!(
-        code,
-        "]; const PACK: ::nativeview_icons::StaticIconPack = \
-         ::nativeview_icons::StaticIconPack::from_static_words_const(&WORDS, {prefix:?}); PACK }}"
-    );
-    Ok(code)
+    let prefix = pack.prefix().to_owned();
+    let path_str = pack_path
+        .to_str()
+        .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
+        .to_owned();
+    let words: Vec<u32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| u32::from_le_bytes(*chunk))
+        .collect();
+    Ok(BakedPack {
+        path: path_str,
+        prefix,
+        words,
+    })
 }
 
 #[cfg(test)]
@@ -295,18 +294,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nv-icons-macros-{}", std::process::id()));
         let pack_path = write_test_pack(&dir);
 
-        let code = bake_icon("lucide:search", None, &dir).expect("bake icon");
-        assert!(code.contains("from_static_words_const(&WORDS)"), "{code}");
-        assert!(code.contains("IconDef::new(\"lucide:search\""), "{code}");
-        assert!(code.contains("include_bytes!"), "{code}");
+        let baked = bake_icon("lucide:search", None, &dir).expect("bake icon");
+        assert_eq!(baked.full_id, "lucide:search");
+        assert_eq!(baked.flags, IconFlags::NONE.0);
+        assert!(!baked.words.is_empty());
+        assert_eq!(baked.path, pack_path.to_str().expect("utf-8"));
+
+        let rtl = bake_icon("lucide:arrow-right", None, &dir).expect("bake rtl icon");
+        assert_eq!(rtl.flags, IconFlags::MIRROR_RTL.0);
 
         let err = bake_icon("lucide:serch", None, &dir).expect_err("typo");
         assert!(err.contains("did you mean \"lucide:search\"?"), "{err}");
 
-        let pack_code = bake_pack(&pack_path).expect("bake pack");
-        assert!(
-            pack_code.contains("StaticIconPack::from_static_words_const(&WORDS, \"lucide\")"),
-            "{pack_code}"
-        );
+        let pack_baked = bake_pack(&pack_path).expect("bake pack");
+        assert_eq!(pack_baked.prefix, "lucide");
+        assert!(!pack_baked.words.is_empty());
+        assert_eq!(pack_baked.path, pack_path.to_str().expect("utf-8"));
     }
 }

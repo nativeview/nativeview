@@ -15,6 +15,7 @@ proc-macro = true
 
 [dependencies]
 nativeview-icons = { workspace = true }
+nativeview-svg = { workspace = true, features = ["proc-macro"] }
 
 [dev-dependencies]
 nativeview-icons = { workspace = true }
