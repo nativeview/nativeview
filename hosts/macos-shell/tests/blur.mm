@@ -173,8 +173,13 @@ int main() {
       CHECK(zeroTintChild != nil && zeroTintChild.greenComponent > 0.70 && zeroTintChild.redComponent < 0.30);
 
       // 3b. Semi-transparent blue tint (alpha=0x80 = 50%: r=20, g=60, b=240, a=128 -> 0x80F03C14)
-      //     must shift the blur surface blue relative to zero-tint without going opaque solid blue.
+      //     plus protruding yellow CSS outline (width=4, offset=6, r=240, g=240, b=20 -> 0xFF14F0F0)
+      //     with clips_children=false: blur rounds via maskImage without forcing layer.masksToBounds,
+      //     so the protruding outline renders unclipped outside blur bounds!
       CHECK(w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_TINT, 0x80F03C14u));
+      CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OUTLINE_WIDTH, 4.0f));
+      CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OUTLINE_OFFSET, 6.0f));
+      CHECK(w.set(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OUTLINE_COLOR, 0xFF14F0F0u));
       CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
       CHECK(blur.nvHasTint && blur.nvTintRgba == 0x80F03C14u);
       CGColorRef semiTintCg = blur.nvTintOverlayView.layer.backgroundColor;
@@ -182,24 +187,54 @@ int main() {
 
       NSBitmapImageRep *repSemiTint = render_offscreen(rootView);
       NSColor *insideSemi = [[repSemiTint colorAtX:60 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      NSColor *outsideBlur = [[repSemiTint colorAtX:10 y:10] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      NSColor *outsideBlur = [[repSemiTint colorAtX:5 y:5] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       NSColor *insideChild = [[repSemiTint colorAtX:140 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       // Top-left corner pixel (21, 21) lies inside blur bounds (20,20,240,110) but outside the
       // r=20 rounded corner circle (distance from (40,40) is ~26.9 > 20): must show red backdrop.
       NSColor *clippedCorner = [[repSemiTint colorAtX:21 y:21] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      // Protruding yellow outline sits 6..10pt outside top edge y=20 -> y=12 at x=120.
+      NSColor *outlinePx = [[repSemiTint colorAtX:120 y:12] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       CHECK(near(blur.nvBlurCornerRadius, 20.0));
-      CHECK(blur.layer.masksToBounds);
+      CHECK(!blur.layer.masksToBounds);
+      CHECK(blur.maskImage != nil);
       CHECK(near(blur.nvTintOverlayView.layer.cornerRadius, 20.0));
+      CHECK(blur.nvTintOverlayView.layer.masksToBounds);
       CHECK(insideSemi != nil && insideSemi.blueComponent > zeroTintInside.blueComponent + 0.15);
       CHECK(insideSemi.blueComponent < 0.95);  // semi-transparent blend, not opaque solid fill
       CHECK(outsideBlur != nil && outsideBlur.redComponent > 0.70 && outsideBlur.blueComponent < 0.30);
       CHECK(clippedCorner != nil && clippedCorner.redComponent > 0.70 && clippedCorner.blueComponent < 0.30);
+      CHECK(outlinePx != nil && outlinePx.redComponent > 0.75 && outlinePx.greenComponent > 0.75 && outlinePx.blueComponent < 0.30);
       CHECK(insideChild != nil && insideChild.greenComponent > 0.70 && insideChild.redComponent < 0.30);
+
+      // 3b2. Shrinking layout bounds clamps nvBlurCornerRadius synchronously via -setFrameSize: without manual layout.
+      set_box(w, kBlur, 20.0f, 20.0f, 20.0f, 20.0f);
+      CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
+      CHECK(near(blur.frame.size.width, 20.0) && near(blur.frame.size.height, 20.0));
+      CHECK(near(blur.nvBlurCornerRadius, 10.0));
+      CHECK(near(blur.nvTintOverlayView.frame.size.width, 20.0));
+
+      // Zero bounds + huge border-radius must clamp to 0 and release maskImage (no OOM).
+      set_box(w, kBlur, 20.0f, 20.0f, 0.0f, 0.0f);
+      CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 9999.0f));
+      CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
+      CHECK(near(blur.nvBlurCornerRadius, 0.0));
+      CHECK(blur.maskImage == nil);
+
+      // Restore box and clear outline; test fractional 0 < r < 1, then r = 0 restore.
+      set_box(w, kBlur, 20.0f, 20.0f, 240.0f, 110.0f);
+      CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OUTLINE_WIDTH, 0.0f));
+      CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 0.5f));
+      CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
+      CHECK(near(blur.nvBlurCornerRadius, 0.5));
+      CHECK(blur.maskImage != nil && near(blur.maskImage.size.width, 3.0));
 
       // 3c. Clearing border_radius to 0 removes the corner clip so (21, 21) renders tinted blur.
       CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 0.0f));
       CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
       CHECK(near(blur.nvBlurCornerRadius, 0.0));
+      CHECK(blur.maskImage == nil);
+      CHECK(!blur.layer.masksToBounds);
+      CHECK(!blur.nvTintOverlayView.layer.masksToBounds);
       NSBitmapImageRep *repSquare = render_offscreen(rootView);
       NSColor *squareCorner = [[repSquare colorAtX:21 y:21] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       CHECK(squareCorner != nil && squareCorner.blueComponent > zeroTintInside.blueComponent + 0.15);

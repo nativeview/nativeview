@@ -88,6 +88,43 @@ final class NvStandardComponentsTests: XCTestCase {
     }
 
     @MainActor
+    func testStandardComponentsMountsAndPaintsBlurEndToEnd() throws {
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let blur = d.addNode(parent: root, rect: CGRect(x: 20, y: 20, width: 160, height: 60))
+        d.setChildren(root, [blur])
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, root) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.background, Rgba.pack(220, 30, 30))
+        }
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, blur) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderRadius, Float(14).bitPattern)
+        }
+        d.edit(
+            NvBlurTables.BlurSurface.key, words: NvBlurTables.BlurSurface.words,
+            sparse: true, defaults: NvBlurTables.BlurSurface.defaults, blur, primary: true
+        ) {
+            NvSwiftUISceneDouble.put(&$0, NvBlurTables.BlurSurface.material, NvBlurMaterial.thick.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvBlurTables.BlurSurface.intensity, Float(0.85).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvBlurTables.BlurSurface.tint, Rgba.pack(20, 80, 240, 160))
+        }
+        let controller = try d.makeController(surfaceId: 55, components: NvStandardComponents.makeRegistry())
+        controller.store.sync()
+
+        let blurs = controller.store.blurSurfaces()
+        XCTAssertEqual(blurs.count, 1)
+        XCTAssertEqual(blurs[0].id, blur)
+        XCTAssertEqual(blurs[0].props.material, .thick)
+        XCTAssertEqual(blurs[0].props.intensity, 0.85, accuracy: 1e-4)
+        XCTAssertEqual(blurs[0].cornerRadius, 14, accuracy: 1e-4)
+
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 200, height: 100))
+        let blueTinted = nvCountPixels(cg, in: CGRect(x: 40, y: 30, width: 100, height: 40)) { _, _, b, _ in b > 100 }
+        XCTAssertGreaterThan(blueTinted, 1000, "standard-swift blur passive fallback renders tinted blur")
+        let redOutside = nvCountPixels(cg, in: CGRect(x: 2, y: 2, width: 12, height: 12)) { r, _, b, _ in r > 180 && b < 60 }
+        XCTAssertGreaterThan(redOutside, 100, "backdrop outside blur bounds stays red")
+    }
+
+    @MainActor
     func testStandardComponentsEndToEndSvgRenderingAndPostInitRegistration() throws {
         let d = NvSwiftUISceneDouble.shared
         let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 50, height: 50))

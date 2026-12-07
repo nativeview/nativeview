@@ -566,7 +566,7 @@
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nv.blur_surface NvTable spec with CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) with stretchable maskImage/cornerRadius clipping verified live on AppKit (macos_blur_test), UIKit iOS Simulator (hosts/ios-shell/e2e/run.sh), and SwiftUI (NativeViewBlurSwiftUI wired in standard-swift with live NSHostingView pixel, material, corner-clip, and ARC detach tests), plus verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
+        "summary": "Standalone nv.blur_surface NvTable spec with CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) with zero-bounds/fractional radius clamping, non-sticky masksToBounds/clipsToBounds, cached UIBlurEffect styles, and single-pass updates verified live on AppKit (macos_blur_test with unclipped protruding outlines), UIKit iOS Simulator (hosts/ios-shell/e2e/run.sh via BlurTablePlugin + live rendered pixel checks), and SwiftUI (NvBlurOverlayComponent in NativeViewBlurSwiftUI wired in standard-swift with visibleClip clipping, crisp unblurred child rendering above NSVisualEffectView, and ARC detach tests), plus verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
         "gaps": [
           "Windows blur leaf (M5 component plugin) remains open off-machine."
         ]

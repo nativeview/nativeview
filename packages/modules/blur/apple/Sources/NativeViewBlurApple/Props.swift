@@ -18,14 +18,12 @@ public extension NvBlurMaterial {
         return min(1.0, max(0.0, raw))
     }
 
-    /// Clamps corner radius into `[0, min(w, h) / 2]` for positive bounds (matching CSS Backgrounds 3 §5.5).
+    /// Clamps corner radius into `[0, min(w, h) / 2]` for positive bounds, returning `0` on empty/non-positive bounds (CSS Backgrounds 3 §5.5).
     static func clampCornerRadius(_ raw: CGFloat, in size: CGSize) -> CGFloat {
         guard raw.isFinite, raw > 0 else { return 0 }
         let minSide = min(size.width, size.height)
-        if minSide > 0 {
-            return min(raw, minSide * 0.5)
-        }
-        return raw
+        guard minSide.isFinite, minSide > 0 else { return 0 }
+        return min(raw, minSide * 0.5)
     }
 }
 

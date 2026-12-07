@@ -20,7 +20,7 @@ public enum NvStandardComponents {
             NvTogglePaintComponent(), NvGaugePaintComponent(), NvProgressPaintComponent(),
             NvDateTextPaintComponent(), NvChartPaintComponent(),
         ])
-        registry.registerOverlays([NvTextInputOverlayComponent(), NvBlurSurfaceOverlayComponent()])
+        registry.registerOverlays([NvTextInputOverlayComponent(), NvBlurOverlayComponent()])
     }
 
     /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 9 standard components.

@@ -5,13 +5,21 @@
 #import "../RCTNvComponentView.h"
 #import "nv_host_modules.generated.h"
 #import <UIKit/UIKit.h>
+#import <nv/apple/component_host.h>
 #import <nv/apple/demo_app.hpp>
 #import <nv/apple/node_press.h>
 
+#if defined(NV_MOD_BLUR) && NV_MOD_BLUR
+#include <nv/blur/nv_blur_tables.generated.h>
+#include <nv/host/nv02_writer.hpp>
+#endif
+
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -55,11 +63,64 @@ void pump_main_runloop(double seconds) {
   [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
 
+#if defined(NV_MOD_BLUR) && NV_MOD_BLUR
+struct RgbaF {
+  double r{0.0}, g{0.0}, b{0.0}, a{0.0};
+};
+
+bool render_view_rgba(UIView *view, std::vector<uint8_t> &outRgba, size_t &outW, size_t &outH) {
+  const CGSize size = view.bounds.size;
+  if (size.width <= 0.0 || size.height <= 0.0) return false;
+  outW = static_cast<size_t>(std::lround(size.width));
+  outH = static_cast<size_t>(std::lround(size.height));
+  UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+  fmt.scale = 1.0;
+  fmt.opaque = NO;
+  UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+  UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    (void)ctx;
+    [view drawViewHierarchyInRect:view.bounds afterScreenUpdates:YES];
+  }];
+  CGImageRef cg = img.CGImage;
+  if (cg == nullptr) return false;
+  outRgba.assign(outW * outH * 4u, 0u);
+  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef bctx = CGBitmapContextCreate(
+      outRgba.data(), outW, outH, 8, outW * 4u, cs,
+      static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrder32Big));
+  CGColorSpaceRelease(cs);
+  if (bctx == nullptr) return false;
+  CGContextDrawImage(bctx, CGRectMake(0, 0, static_cast<CGFloat>(outW), static_cast<CGFloat>(outH)), cg);
+  CGContextRelease(bctx);
+  return true;
+}
+
+RgbaF sample_rgba(const std::vector<uint8_t> &rgba, size_t w, size_t h, size_t x, size_t y) {
+  if (x >= w || y >= h) return {};
+  const size_t idx = (y * w + x) * 4u;
+  return RgbaF{
+      static_cast<double>(rgba[idx]) / 255.0,
+      static_cast<double>(rgba[idx + 1u]) / 255.0,
+      static_cast<double>(rgba[idx + 2u]) / 255.0,
+      static_cast<double>(rgba[idx + 3u]) / 255.0,
+  };
+}
+
+void set_box(nv::host::Nv02Writer &w, uint32_t node, float left, float top, float width, float height) {
+  w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_POSITION, NV_POSITION_ABSOLUTE);
+  w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_LEFT, nv::host::length_points(left));
+  w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_TOP, nv::host::length_points(top));
+  w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(width));
+  w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(height));
+}
+#endif
+
 void write_marker_and_exit(bool passed,
                            const std::string &detail,
                            uint32_t nodeCount,
                            CGRect buttonFrame,
                            bool hitTestPassed,
+                           bool blurUiKitEnabled,
                            bool blurUiKitPassed,
                            NSString *initialLabel,
                            NSString *postPropsTitle,
@@ -70,6 +131,7 @@ void write_marker_and_exit(bool passed,
     @"detail" : @(detail.c_str()),
     @"node_count" : @(nodeCount),
     @"hit_test_passed" : @(hitTestPassed),
+    @"blur_uikit_enabled" : @(blurUiKitEnabled),
     @"blur_uikit_passed" : @(blurUiKitPassed),
     @"button_frame" : @[
       @(finite_or_zero(buttonFrame.origin.x)),
@@ -137,6 +199,11 @@ void run_probe(RCTNvComponentView *componentView,
     uint32_t nodeCount = 0;
     CGRect buttonFrame = CGRectZero;
     bool hitTestPassed = false;
+#if defined(NV_MOD_BLUR) && NV_MOD_BLUR
+    const bool blurUiKitEnabled = true;
+#else
+    const bool blurUiKitEnabled = false;
+#endif
     bool blurUiKitPassed = false;
     NSString *initialLabel = @"";
     NSString *postPropsTitle = @"";
@@ -145,7 +212,8 @@ void run_probe(RCTNvComponentView *componentView,
 
     auto fail = [&](const std::string &reason) {
       if (teardownBlock != nil) teardownBlock();
-      write_marker_and_exit(false, reason, nodeCount, buttonFrame, hitTestPassed, blurUiKitPassed,
+      write_marker_and_exit(false, reason, nodeCount, buttonFrame, hitTestPassed,
+                            blurUiKitEnabled, blurUiKitPassed,
                             initialLabel, postPropsTitle, postTapLabel,
                             emittedCount->load(std::memory_order_relaxed));
     };
@@ -286,78 +354,221 @@ void run_probe(RCTNvComponentView *componentView,
     }
 
 #if defined(NV_MOD_BLUR) && NV_MOD_BLUR
-    // Live UIKit `UIVisualEffectView` verification for `packages/modules/blur/apple`.
+    // Live UIKit `BlurTablePlugin` + `Nv02Writer` + `NvAppleComponentHost` + `UIVisualEffectView`
+    // verification (material equality, zero-realloc steady-state, child container, zero-bounds &
+    // radius clamping, r->0 clip restore, live rendered pixels, and leak-free ARC teardown).
     __weak NvAppleBlurSurfaceView *weakBlur = nil;
     @autoreleasepool {
-      NvAppleBlurSurfaceView *blurView =
-          [[NvAppleBlurSurfaceView alloc] initWithFrame:CGRectMake(12.0, 12.0, 180.0, 90.0)];
+      // Zero-bounds + huge radius must clamp to 0 and never force clipsToBounds.
+      NvAppleBlurSurfaceView *zeroBlur = [[NvAppleBlurSurfaceView alloc] initWithFrame:CGRectZero];
+      [zeroBlur applyBlurCornerRadius:9999.0];
+      if (std::fabs(static_cast<double>(zeroBlur.nvBlurCornerRadius)) > 1e-6 || zeroBlur.clipsToBounds) {
+        fail("UIVisualEffectView zero-bounds blur radius clamp failed");
+        return;
+      }
+
+      RCTNvComponentView *blurRoot =
+          [[RCTNvComponentView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)];
+      [blurRoot registerTablePlugin:nv::blur::apple::make_blur_table_plugin()];
+      [componentView.window addSubview:blurRoot];
+      NvAppleComponentHost *blurHost = blurRoot.nvHost;
+      [blurHost updateSurfaceWidth:300.0f height:200.0f scaleFactor:1.0f];
+
+      constexpr uint32_t kBlurRoot = 1u;
+      constexpr uint32_t kBackdrop = 2u;
+      constexpr uint32_t kBlur = 3u;
+      constexpr uint32_t kChild = 4u;
+      nv::host::Nv02Writer w;
+      w.create(kBlurRoot);
+      w.create(kBackdrop);
+      w.create(kBlur);
+      w.create(kChild);
+      w.set_children(kBlurRoot, std::array<uint32_t, 2>{kBackdrop, kBlur});
+      w.set_children(kBlur, std::array<uint32_t, 1>{kChild});
+      w.set(kBlurRoot, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(300.0f));
+      w.set(kBlurRoot, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(200.0f));
+      set_box(w, kBackdrop, 0.0f, 0.0f, 260.0f, 180.0f);
+      w.set(kBackdrop, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, 0xFF1E1EE6u);
+      set_box(w, kBlur, 20.0f, 20.0f, 200.0f, 100.0f);
+      w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 20.0f);
+      w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 0.8f);
+      w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_MATERIAL, NV_BLUR_MATERIAL_ULTRA_THIN);
+      w.set_f32(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_INTENSITY, 0.75f);
+      w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_TINT, 0x80F03C14u);
+      set_box(w, kChild, 120.0f, 20.0f, 40.0f, 40.0f);
+      w.set(kChild, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, 0xFF28DC14u);
+
+      auto submit = [&](uint64_t rev) -> bool {
+        const auto bytes = w.finish(rev);
+        NSData *data = [NSData dataWithBytes:bytes.data() length:bytes.size()];
+        return [blurHost submitNv02Frame:data];
+      };
+      uint64_t rev = 1u;
+      if (!submit(rev++)) {
+        fail("BlurTablePlugin initial NV02 frame submit failed");
+        return;
+      }
+
+      UIView *rawBlur = [blurHost nativeViewForNodeId:kBlur];
+      UIView *childView = [blurHost nativeViewForNodeId:kChild];
+      if (![rawBlur isKindOfClass:[NvAppleBlurSurfaceView class]] ||
+          ![rawBlur isKindOfClass:[UIVisualEffectView class]]) {
+        fail("BlurTablePlugin did not realize NvAppleBlurSurfaceView");
+        return;
+      }
+      NvAppleBlurSurfaceView *blurView = (NvAppleBlurSurfaceView *)rawBlur;
       weakBlur = blurView;
-      [componentView addSubview:blurView];
-      [blurView applyBlurCornerRadius:18.0];
-      for (uint32_t mat = NV_APPLE_BLUR_MATERIAL_ULTRA_THIN;
-           mat <= NV_APPLE_BLUR_MATERIAL_SYSTEM_MATERIAL; ++mat) {
-        [blurView applyBlurMaterialRaw:mat
-                             intensity:0.75f
-                               hasTint:YES
-                              tintRgba:0x80F03C14u
-                           baseOpacity:0.8f
-                               visible:YES];
-        if (![blurView isKindOfClass:[UIVisualEffectView class]] ||
-            ![blurView.effect isKindOfClass:[UIBlurEffect class]] ||
-            blurView.nvBlurMaterialRaw != mat) {
-          fail("UIVisualEffectView blur material mismatch for raw=" + std::to_string(mat));
+      if (childView == nil || childView.superview != blurView.contentView) {
+        fail("BlurTablePlugin child was not mounted inside UIVisualEffectView.contentView");
+        return;
+      }
+
+      // Sweep all 6 BlurMaterial variants and compare actual UIBlurEffectStyle via isEqual:.
+      struct IosMatCase {
+        uint32_t raw;
+        UIBlurEffectStyle style;
+      };
+      const IosMatCase matCases[] = {
+          {NV_BLUR_MATERIAL_ULTRA_THIN, UIBlurEffectStyleSystemUltraThinMaterial},
+          {NV_BLUR_MATERIAL_THIN, UIBlurEffectStyleSystemThinMaterial},
+          {NV_BLUR_MATERIAL_REGULAR, UIBlurEffectStyleSystemMaterial},
+          {NV_BLUR_MATERIAL_THICK, UIBlurEffectStyleSystemThickMaterial},
+          {NV_BLUR_MATERIAL_CHROME, UIBlurEffectStyleSystemChromeMaterial},
+          {NV_BLUR_MATERIAL_SYSTEM_MATERIAL, UIBlurEffectStyleSystemMaterial},
+      };
+      for (const auto &mc : matCases) {
+        w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_MATERIAL, mc.raw);
+        if (!submit(rev++)) {
+          fail("BlurTablePlugin material sweep submit failed");
+          return;
+        }
+        UIBlurEffect *expectedEffect = [UIBlurEffect effectWithStyle:mc.style];
+        if (blurView.nvBlurMaterialRaw != mc.raw || blurView.effect == nil ||
+            ![blurView.effect isEqual:expectedEffect]) {
+          fail("UIVisualEffectView effect style mismatch for raw=" + std::to_string(mc.raw));
           return;
         }
       }
-      // Invalid material clamps to regular; corner radius + tint + effective alpha verified.
-      [blurView applyBlurMaterialRaw:7u
-                           intensity:0.75f
-                             hasTint:YES
-                            tintRgba:0x80F03C14u
-                         baseOpacity:0.8f
-                             visible:YES];
-      [blurView layoutIfNeeded];
-      CGFloat tintAlpha = 0.0;
-      [blurView.contentView.backgroundColor getRed:nil green:nil blue:nil alpha:&tintAlpha];
-      if (blurView.nvBlurMaterialRaw != NV_APPLE_BLUR_MATERIAL_REGULAR ||
-          std::fabs(blurView.nvEffectiveAlpha - 0.6f) > 1e-4f ||
-          std::fabs(static_cast<float>(blurView.alpha) - 0.6f) > 1e-4f ||
-          std::fabs(static_cast<double>(blurView.nvBlurCornerRadius) - 18.0) > 1e-3 ||
-          !blurView.clipsToBounds ||
-          std::fabs(static_cast<double>(blurView.contentView.layer.cornerRadius) - 18.0) > 1e-3 ||
-          !blurView.contentView.clipsToBounds ||
-          std::fabs(static_cast<double>(tintAlpha) - (128.0 / 255.0)) > 0.02) {
-        fail("UIVisualEffectView blur properties/radius/tint invariants failed");
+
+      // Steady-state repeated frame with identical style must NOT reallocate UIBlurEffect.
+      UIVisualEffect *cachedEffect = blurView.effect;
+      w.set_f32(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_INTENSITY, 0.75f);
+      if (!submit(rev++) || blurView.effect != cachedEffect) {
+        fail("UIVisualEffectView needlessly reallocated UIBlurEffect on unchanged style");
         return;
       }
-      [blurView applyBlurMaterialRaw:NV_APPLE_BLUR_MATERIAL_REGULAR
-                           intensity:1.0f
-                             hasTint:NO
-                            tintRgba:0u
-                         baseOpacity:1.0f
-                             visible:YES];
-      CGFloat clearedAlpha = 1.0;
-      [blurView.contentView.backgroundColor getRed:nil green:nil blue:nil alpha:&clearedAlpha];
-      if (blurView.nvHasTint || clearedAlpha > 0.01) {
-        fail("UIVisualEffectView tint clear failed");
+
+      // Invalid material (7u) + NaN intensity clamps to REGULAR + 1.0.
+      w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_MATERIAL, 7u);
+      w.set_f32(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_INTENSITY,
+                std::numeric_limits<float>::quiet_NaN());
+      if (!submit(rev++) || blurView.nvBlurMaterialRaw != NV_APPLE_BLUR_MATERIAL_REGULAR ||
+          ![blurView.effect isEqual:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]] ||
+          std::fabs(blurView.nvBlurIntensity - 1.0f) > 1e-4f ||
+          std::fabs(blurView.nvEffectiveAlpha - 0.8f) > 1e-4f) {
+        fail("UIVisualEffectView invalid material / NaN intensity clamp failed");
         return;
       }
-      [blurView removeFromSuperview];
+
+      // Bounds shrink clamps corner radius; clearing radius to 0 restores clipsToBounds=NO.
+      set_box(w, kBlur, 20.0f, 20.0f, 20.0f, 20.0f);
+      if (!submit(rev++) || std::fabs(static_cast<double>(blurView.nvBlurCornerRadius) - 10.0) > 1e-3) {
+        fail("UIVisualEffectView bounds shrink did not clamp cornerRadius to 10");
+        return;
+      }
+      set_box(w, kBlur, 20.0f, 20.0f, 200.0f, 100.0f);
+      w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 0.0f);
+      if (!submit(rev++) || std::fabs(static_cast<double>(blurView.nvBlurCornerRadius)) > 1e-3 ||
+          blurView.clipsToBounds || blurView.contentView.clipsToBounds) {
+        fail("UIVisualEffectView r=0 reset did not restore clipsToBounds=NO");
+        return;
+      }
+
+      // Render live pixels via drawViewHierarchyInRect: zero tint vs semi-transparent blue tint + r=20 corner + green child.
+      w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 20.0f);
+      w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 1.0f);
+      w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_MATERIAL, NV_BLUR_MATERIAL_REGULAR);
+      w.set_f32(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_INTENSITY, 1.0f);
+      w.set_none(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_TINT);
+      if (!submit(rev++)) {
+        fail("BlurTablePlugin zero-tint frame submit failed");
+        return;
+      }
+      [blurRoot layoutIfNeeded];
+      pump_main_runloop(0.05);
+      std::vector<uint8_t> zeroRgba, tintedRgba;
+      size_t imgW = 0, imgH = 0;
+      if (!render_view_rgba(blurRoot, zeroRgba, imgW, imgH)) {
+        fail("UIGraphicsImageRenderer failed for zero-tint blur scene");
+        return;
+      }
+      const RgbaF zeroInside = sample_rgba(zeroRgba, imgW, imgH, 60, 60);
+
+      w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_TINT, 0x80F03C14u);
+      if (!submit(rev++)) {
+        fail("BlurTablePlugin tinted frame submit failed");
+        return;
+      }
+      [blurRoot layoutIfNeeded];
+      pump_main_runloop(0.05);
+      if (!render_view_rgba(blurRoot, tintedRgba, imgW, imgH)) {
+        fail("UIGraphicsImageRenderer failed for tinted blur scene");
+        return;
+      }
+      const RgbaF outsidePx = sample_rgba(tintedRgba, imgW, imgH, 10, 10);
+      const RgbaF tintedInside = sample_rgba(tintedRgba, imgW, imgH, 60, 60);
+      const RgbaF cornerPx = sample_rgba(tintedRgba, imgW, imgH, 21, 21);
+      const RgbaF childPx = sample_rgba(tintedRgba, imgW, imgH, 160, 60);
+      const bool frosted = (zeroInside.g > outsidePx.g + 0.15) || (zeroInside.r < outsidePx.r - 0.15);
+      const bool tinted = tintedInside.b > tintedInside.r + 0.20 &&
+                          tintedInside.r < zeroInside.r - 0.20 &&
+                          tintedInside.b > zeroInside.b + 0.05 &&
+                          tintedInside.b < 0.98;
+      if (!(outsidePx.r > 0.70 && outsidePx.b < 0.30) || !frosted || !tinted ||
+          !(cornerPx.r > 0.70 && cornerPx.b < 0.30) ||
+          !(childPx.g > 0.70 && childPx.r < 0.25 && childPx.b < 0.25)) {
+        char buf[384];
+        std::snprintf(buf, sizeof(buf),
+                      "UIVisualEffectView pixel check failed: out=(%.2f,%.2f,%.2f) zero=(%.2f,%.2f,%.2f) "
+                      "tint=(%.2f,%.2f,%.2f) corner=(%.2f,%.2f,%.2f) child=(%.2f,%.2f,%.2f)",
+                      outsidePx.r, outsidePx.g, outsidePx.b,
+                      zeroInside.r, zeroInside.g, zeroInside.b,
+                      tintedInside.r, tintedInside.g, tintedInside.b,
+                      cornerPx.r, cornerPx.g, cornerPx.b,
+                      childPx.r, childPx.g, childPx.b);
+        fail(buf);
+        return;
+      }
+
+      // Clean node removal & ARC teardown.
+      w.set_children(kBlurRoot, std::array<uint32_t, 1>{kBackdrop});
+      w.remove(kChild);
+      w.remove(kBlur);
+      if (!submit(rev++) || [blurHost nativeViewForNodeId:kBlur] != nil || blurView.superview != nil) {
+        fail("BlurTablePlugin node removal failed");
+        return;
+      }
+      [blurRoot teardownNvSession];
+      [blurRoot removeFromSuperview];
     }
     if (weakBlur != nil) {
-      fail("UIVisualEffectView blur surface leaked after removeFromSuperview");
+      fail("UIVisualEffectView blur surface leaked after BlurTablePlugin teardown");
       return;
     }
     blurUiKitPassed = true;
 #else
-    blurUiKitPassed = true;
+    blurUiKitPassed = false;
 #endif
 
     if (teardownBlock != nil) {
       teardownBlock();
     }
-    write_marker_and_exit(true, "all UIKit + hitTest + recognizer + blur + libnv_runtime + DemoApp assertions passed",
-                          nodeCount, buttonFrame, hitTestPassed, blurUiKitPassed, initialLabel,
+    const std::string detail = blurUiKitEnabled
+        ? "all UIKit + hitTest + recognizer + blur + libnv_runtime + DemoApp assertions passed"
+        : "all UIKit + hitTest + recognizer + libnv_runtime + DemoApp assertions passed (NV_MOD_BLUR disabled)";
+    write_marker_and_exit(true, detail,
+                          nodeCount, buttonFrame, hitTestPassed,
+                          blurUiKitEnabled, blurUiKitPassed, initialLabel,
                           postPropsTitle, postTapLabel, totalEmitted);
   });
 }

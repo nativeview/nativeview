@@ -18,10 +18,8 @@ static float nv_blur_clamp01(float v) {
 static CGFloat nv_blur_clamp_radius(CGFloat radius, CGRect bounds) {
   if (!isfinite(radius) || radius <= 0.0) return 0.0;
   const CGFloat minSide = fmin(bounds.size.width, bounds.size.height);
-  if (minSide > 0.0) {
-    return fmin(radius, minSide * 0.5);
-  }
-  return radius;
+  if (!isfinite(minSide) || minSide <= 0.0) return 0.0;
+  return fmin(radius, minSide * 0.5);
 }
 
 #if TARGET_OS_OSX
@@ -52,16 +50,15 @@ static NSColor *nv_blur_nscolor_from_rgba(uint32_t rgba) {
 }
 
 static NSImage *nv_blur_rounded_mask_image(CGFloat radius) {
-  const CGFloat r = fmax(1.0, radius);
-  const CGFloat edge = ceil(r) * 2.0 + 1.0;
+  const CGFloat edge = ceil(radius) * 2.0 + 1.0;
   NSImage *image = [NSImage imageWithSize:NSMakeSize(edge, edge)
                                   flipped:NO
                            drawingHandler:^BOOL(NSRect dstRect) {
                              [[NSColor blackColor] setFill];
-                             [[NSBezierPath bezierPathWithRoundedRect:dstRect xRadius:r yRadius:r] fill];
+                             [[NSBezierPath bezierPathWithRoundedRect:dstRect xRadius:radius yRadius:radius] fill];
                              return YES;
                            }];
-  image.capInsets = NSEdgeInsetsMake(r, r, r, r);
+  image.capInsets = NSEdgeInsetsMake(radius, radius, radius, radius);
   image.resizingMode = NSImageResizingModeStretch;
   return image;
 }
@@ -122,6 +119,9 @@ NS_ASSUME_NONNULL_BEGIN
 #if TARGET_OS_OSX
   NvAppleBlurTintOverlayView *_tintOverlay;
   CGFloat _nvAppliedMaskRadius;
+#else
+  UIBlurEffectStyle _nvAppliedBlurStyle;
+  BOOL _nvBlurImposedClip;
 #endif
   CGFloat _nvRequestedCornerRadius;
 }
@@ -143,7 +143,8 @@ NS_ASSUME_NONNULL_BEGIN
   self = [super initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
   if (self) {
     self.frame = frame;
-    self.clipsToBounds = YES;
+    _nvAppliedBlurStyle = UIBlurEffectStyleSystemMaterial;
+    _nvBlurImposedClip = NO;
   }
 #endif
   if (self) {
@@ -166,11 +167,21 @@ NS_ASSUME_NONNULL_BEGIN
   return YES;
 }
 
+- (void)setFrameSize:(NSSize)newSize {
+  [super setFrameSize:newSize];
+  [self _syncBlurCornerRadiusAndTintBounds];
+}
+
 - (void)layout {
   [super layout];
   [self _syncBlurCornerRadiusAndTintBounds];
 }
 #else
+- (void)setClipsToBounds:(BOOL)clipsToBounds {
+  _nvBlurImposedClip = NO;
+  [super setClipsToBounds:clipsToBounds];
+}
+
 - (void)layoutSubviews {
   [super layoutSubviews];
   [self _syncBlurCornerRadiusAndTintBounds];
@@ -182,14 +193,14 @@ NS_ASSUME_NONNULL_BEGIN
   _nvBlurCornerRadius = r;
 #if TARGET_OS_OSX
   self.wantsLayer = YES;
+  const BOOL prevMasksToBounds = self.layer.masksToBounds;
   self.layer.cornerRadius = r;
-  if (r > 0.0) {
-    self.layer.masksToBounds = YES;
-  }
   if (_nvAppliedMaskRadius != r) {
     _nvAppliedMaskRadius = r;
     self.maskImage = (r > 0.0) ? nv_blur_rounded_mask_image(r) : nil;
   }
+  // AppKit's `setMaskImage:` can toggle `layer.masksToBounds`; keep caller ownership intact.
+  self.layer.masksToBounds = prevMasksToBounds;
   if (_tintOverlay != nil) {
     _tintOverlay.frame = self.bounds;
     _tintOverlay.layer.cornerRadius = r;
@@ -198,7 +209,13 @@ NS_ASSUME_NONNULL_BEGIN
 #else
   self.layer.cornerRadius = r;
   if (r > 0.0) {
-    self.clipsToBounds = YES;
+    if (!self.clipsToBounds) {
+      [super setClipsToBounds:YES];
+      _nvBlurImposedClip = YES;
+    }
+  } else if (_nvBlurImposedClip) {
+    [super setClipsToBounds:NO];
+    _nvBlurImposedClip = NO;
   }
   self.contentView.layer.cornerRadius = r;
   self.contentView.clipsToBounds = (r > 0.0);
@@ -224,6 +241,22 @@ NS_ASSUME_NONNULL_BEGIN
                     tintRgba:(uint32_t)tintRgba
                  baseOpacity:(float)baseOpacity
                      visible:(BOOL)visible {
+  [self applyBlurMaterialRaw:materialRaw
+                   intensity:intensity
+                     hasTint:hasTint
+                    tintRgba:tintRgba
+                 baseOpacity:baseOpacity
+                     visible:visible
+                cornerRadius:_nvRequestedCornerRadius];
+}
+
+- (void)applyBlurMaterialRaw:(uint32_t)materialRaw
+                   intensity:(float)intensity
+                     hasTint:(BOOL)hasTint
+                    tintRgba:(uint32_t)tintRgba
+                 baseOpacity:(float)baseOpacity
+                     visible:(BOOL)visible
+                cornerRadius:(CGFloat)cornerRadius {
   const uint32_t resolvedMat =
       materialRaw <= NV_APPLE_BLUR_MATERIAL_SYSTEM_MATERIAL ? materialRaw : NV_APPLE_BLUR_MATERIAL_REGULAR;
   const float clampedIntensity = nv_blur_clamp01(intensity);
@@ -235,16 +268,24 @@ NS_ASSUME_NONNULL_BEGIN
   _nvEffectiveAlpha = effectiveAlpha;
   _nvHasTint = hasTint ? YES : NO;
   _nvTintRgba = hasTint ? tintRgba : 0u;
+  _nvRequestedCornerRadius = (isfinite(cornerRadius) && cornerRadius > 0.0) ? cornerRadius : 0.0;
 
 #if TARGET_OS_OSX
+  self.wantsLayer = YES;
+  const BOOL prevMasksToBounds = self.layer.masksToBounds;
   self.material = nv_map_macos_blur_material(resolvedMat);
+  self.layer.masksToBounds = prevMasksToBounds;
   self.alphaValue = (CGFloat)effectiveAlpha;
   if (_tintOverlay != nil) {
     _tintOverlay.layer.backgroundColor =
         hasTint ? nv_blur_nscolor_from_rgba(tintRgba).CGColor : [NSColor clearColor].CGColor;
   }
 #else
-  self.effect = [UIBlurEffect effectWithStyle:nv_map_ios_blur_style(resolvedMat)];
+  const UIBlurEffectStyle targetStyle = nv_map_ios_blur_style(resolvedMat);
+  if (self.effect == nil || _nvAppliedBlurStyle != targetStyle) {
+    _nvAppliedBlurStyle = targetStyle;
+    self.effect = [UIBlurEffect effectWithStyle:targetStyle];
+  }
   self.alpha = (CGFloat)effectiveAlpha;
   self.contentView.backgroundColor =
       hasTint ? nv_blur_uicolor_from_rgba(tintRgba) : [UIColor clearColor];

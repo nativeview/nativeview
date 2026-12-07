@@ -34,6 +34,7 @@ public struct NvBlurSurfaceDescriptor: Identifiable, Equatable, Sendable {
     public let cornerRadius: CGFloat
     public let props: NvBlurSurfaceProps
     public let baseOpacity: Double
+    public let hasForegroundContent: Bool
 
     public init(
         id: NodeId,
@@ -41,7 +42,8 @@ public struct NvBlurSurfaceDescriptor: Identifiable, Equatable, Sendable {
         visibleClip: CGRect?,
         cornerRadius: CGFloat,
         props: NvBlurSurfaceProps,
-        baseOpacity: Double
+        baseOpacity: Double,
+        hasForegroundContent: Bool = false
     ) {
         self.id = id
         self.frame = frame
@@ -49,6 +51,7 @@ public struct NvBlurSurfaceDescriptor: Identifiable, Equatable, Sendable {
         self.cornerRadius = NvBlurMaterial.clampCornerRadius(cornerRadius, in: frame.size)
         self.props = props
         self.baseOpacity = baseOpacity.isFinite ? min(1.0, max(0.0, baseOpacity)) : 1.0
+        self.hasForegroundContent = hasForegroundContent
     }
 }
 
@@ -57,7 +60,7 @@ private struct NvPlatformBlurView: NSViewRepresentable {
     let descriptor: NvBlurSurfaceDescriptor
 
     func makeNSView(context: Context) -> NvAppleBlurSurfaceView {
-        let view = NvAppleBlurSurfaceView(frame: .zero)
+        let view = NvAppleBlurSurfaceView(frame: CGRect(origin: .zero, size: descriptor.frame.size))
         apply(to: view)
         return view
     }
@@ -67,27 +70,27 @@ private struct NvPlatformBlurView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: NvAppleBlurSurfaceView, coordinator: ()) {
-        nsView.applyBlurCornerRadius(0)
         nsView.applyBlurMaterialRaw(
             NvBlurMaterial.regular.rawValue,
             intensity: 0,
             hasTint: false,
             tintRgba: 0,
             baseOpacity: 0,
-            visible: false
+            visible: false,
+            cornerRadius: 0
         )
         nsView.removeFromSuperview()
     }
 
     private func apply(to view: NvAppleBlurSurfaceView) {
-        view.applyBlurCornerRadius(descriptor.cornerRadius)
         view.applyBlurMaterialRaw(
             descriptor.props.material.rawValue,
             intensity: descriptor.props.intensity,
             hasTint: descriptor.props.tint != nil,
             tintRgba: descriptor.props.tint?.packed ?? 0,
             baseOpacity: Float(descriptor.baseOpacity),
-            visible: true
+            visible: true,
+            cornerRadius: descriptor.cornerRadius
         )
     }
 }
@@ -96,7 +99,7 @@ private struct NvPlatformBlurView: UIViewRepresentable {
     let descriptor: NvBlurSurfaceDescriptor
 
     func makeUIView(context: Context) -> NvAppleBlurSurfaceView {
-        let view = NvAppleBlurSurfaceView(frame: .zero)
+        let view = NvAppleBlurSurfaceView(frame: CGRect(origin: .zero, size: descriptor.frame.size))
         apply(to: view)
         return view
     }
@@ -106,50 +109,63 @@ private struct NvPlatformBlurView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: NvAppleBlurSurfaceView, coordinator: ()) {
-        uiView.applyBlurCornerRadius(0)
         uiView.applyBlurMaterialRaw(
             NvBlurMaterial.regular.rawValue,
             intensity: 0,
             hasTint: false,
             tintRgba: 0,
             baseOpacity: 0,
-            visible: false
+            visible: false,
+            cornerRadius: 0
         )
+        uiView.removeFromSuperview()
     }
 
     private func apply(to view: NvAppleBlurSurfaceView) {
-        view.applyBlurCornerRadius(descriptor.cornerRadius)
         view.applyBlurMaterialRaw(
             descriptor.props.material.rawValue,
             intensity: descriptor.props.intensity,
             hasTint: descriptor.props.tint != nil,
             tintRgba: descriptor.props.tint?.packed ?? 0,
             baseOpacity: Float(descriptor.baseOpacity),
-            visible: true
+            visible: true,
+            cornerRadius: descriptor.cornerRadius
         )
     }
 }
-#else
-private struct NvPlatformBlurView: View {
-    let descriptor: NvBlurSurfaceDescriptor
+#endif
+
+#if !os(watchOS)
+private struct NvBlurForegroundCanvas: View {
+    @ObservedObject var store: NvSceneStore
+    let nodeId: NodeId
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(descriptor.props.material.swiftUIMaterial)
-            if let tint = descriptor.props.tint, let color = NvColor(tint) {
-                Color(.sRGB, red: color.red, green: color.green, blue: color.blue, opacity: color.alpha)
-            }
+        let rev = (store.frameId, store.componentRevision, store.paintRevision)
+        let scale = displayScale
+        Canvas { context, _ in
+            _ = rev
+            NvSceneRenderer.drawOverlayChildren(
+                of: nodeId,
+                store: store,
+                displayScale: scale,
+                asyncAllowed: true,
+                into: &context
+            )
         }
-        .opacity(descriptor.baseOpacity * Double(descriptor.props.intensity))
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 }
 #endif
 
 /// Opt-in SwiftUI `NvSwiftUIOverlayComponent` realizing `nv.blur_surface`
 /// (`NvBlurTables.BlurSurface.key`): mounts native AppKit `NSVisualEffectView` / UIKit
-/// `UIVisualEffectView` via `NativeViewBlurAppleCore` on macOS/iOS/tvOS/visionOS and draws a
-/// passive translucent fallback on watchOS or offscreen Canvas snapshots.
-public final class NvBlurSurfaceOverlayComponent: NvSwiftUIOverlayComponent, @unchecked Sendable {
+/// `UIVisualEffectView` via `NativeViewBlurAppleCore` on macOS/iOS/tvOS/visionOS, paints its
+/// children and border crisp above the native blur surface, and draws a passive translucent
+/// fallback on watchOS or offscreen Canvas snapshots.
+public final class NvBlurOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
     public init() {}
 
     public var tableKey: Key64 { NvBlurTables.BlurSurface.key }
@@ -161,6 +177,8 @@ public final class NvBlurSurfaceOverlayComponent: NvSwiftUIOverlayComponent, @un
         return true
         #endif
     }
+
+    public var rendersChildrenInOverlay: Bool { true }
 
     public func makeDescriptor(
         tables: NvRuntimeTables,
@@ -176,13 +194,15 @@ public final class NvBlurSurfaceOverlayComponent: NvSwiftUIOverlayComponent, @un
         guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
         let props = NvBlurSurfaceProps.decode(table: table, row: rowIndex)
         let radius = NvBlurMaterial.clampCornerRadius(tables.borderRadius(nodeIndex), in: borderBox.size)
+        let hasForeground = !tables.paintOrderedChildren(nodeIndex).isEmpty || tables.borderWidth(nodeIndex) > 0
         let payload = NvBlurSurfaceDescriptor(
             id: nodeId,
             frame: borderBox,
             visibleClip: visibleClip,
             cornerRadius: radius,
             props: props,
-            baseOpacity: opacity
+            baseOpacity: opacity,
+            hasForegroundContent: hasForeground
         )
         // Effective alpha (`baseOpacity * intensity`) is applied once inside `NvAppleBlurSurfaceView`.
         return NvAnyOverlayDescriptor(
@@ -221,21 +241,42 @@ public final class NvBlurSurfaceOverlayComponent: NvSwiftUIOverlayComponent, @un
 
     @MainActor
     public func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView {
+        #if os(watchOS)
+        return AnyView(EmptyView())
+        #else
         guard let desc = descriptor.payload(as: NvBlurSurfaceDescriptor.self) else {
             return AnyView(EmptyView())
         }
+        let outer = desc.visibleClip.map { desc.frame.intersection($0) } ?? desc.frame
+        let dx = desc.frame.minX - outer.minX
+        let dy = desc.frame.minY - outer.minY
         return AnyView(
-            NvPlatformBlurView(descriptor: desc)
-                .clipShape(RoundedRectangle(cornerRadius: desc.cornerRadius))
+            Color.clear
+                .frame(width: outer.width, height: outer.height)
+                .overlay(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        NvPlatformBlurView(descriptor: desc)
+                            .frame(width: desc.frame.width, height: desc.frame.height)
+                            .clipShape(RoundedRectangle(cornerRadius: desc.cornerRadius))
+                        if desc.hasForegroundContent {
+                            NvBlurForegroundCanvas(store: controller.store, nodeId: desc.id)
+                                .frame(width: desc.frame.width, height: desc.frame.height)
+                                .opacity(desc.baseOpacity)
+                        }
+                    }
+                    .offset(x: dx, y: dy)
+                }
+                .clipped()
                 .allowsHitTesting(false)
                 .id(desc.id)
         )
+        #endif
     }
 }
 
 public extension NvSceneStore {
     /// Returns every live visible `nv.blur_surface` overlay descriptor collected by a registered
-    /// ``NvBlurSurfaceOverlayComponent`` in paint order.
+    /// ``NvBlurOverlayComponent`` in paint order.
     func blurSurfaces() -> [NvBlurSurfaceDescriptor] {
         sceneOverlays(includeOverlays: true, includeSelectableText: false).overlays.compactMap {
             $0.payload(as: NvBlurSurfaceDescriptor.self)

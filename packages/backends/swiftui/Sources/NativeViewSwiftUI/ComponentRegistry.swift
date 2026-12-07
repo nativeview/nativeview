@@ -132,39 +132,30 @@ public protocol NvSwiftUIOverlayComponent: AnyObject, Sendable {
     var tableKey: Key64 { get }
     /// Whether this platform mounts interactive overlay views for matching nodes (otherwise passive canvas fallback draws).
     var mountsNativeOverlays: Bool { get }
+    /// Whether this overlay paints its own border and children above the native overlay view (e.g. backdrop blur).
+    var rendersChildrenInOverlay: Bool { get }
     func makeDescriptor(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int,
-        nodeId: NodeId,
-        borderBox: CGRect,
-        visibleClip: CGRect?,
-        opacity: Double
+        tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
+        nodeId: NodeId, borderBox: CGRect, visibleClip: CGRect?, opacity: Double
     ) -> NvAnyOverlayDescriptor?
     /// Passive canvas fallback drawn when the node is not mounted as a native overlay.
     func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext)
     /// VoiceOver metadata exposed when the node is rendered passively or collected for accessibility.
     func accessibilityInfo(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int
+        tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int
     ) -> NvOverlayAccessibilityInfo?
     /// Builds the interactive SwiftUI overlay view for `descriptor`.
-    @MainActor
-    func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView
+    @MainActor func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView
     /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`).
     func onMemoryPressure(_ level: NvMemoryPressureLevel)
 }
 
 public extension NvSwiftUIOverlayComponent {
     var mountsNativeOverlays: Bool { true }
+    var rendersChildrenInOverlay: Bool { false }
     func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {}
     func onMemoryPressure(_ level: NvMemoryPressureLevel) {}
-    func accessibilityInfo(
-        tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int
-    ) -> NvOverlayAccessibilityInfo? { nil }
+    func accessibilityInfo(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> NvOverlayAccessibilityInfo? { nil }
 }
 
 /// Immutable per-scene snapshot of bound 128-slot paint & overlay component entries and bitmasks,

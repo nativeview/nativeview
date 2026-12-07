@@ -65,13 +65,18 @@ class BlurTablePlugin final : public nv::apple::NativeViewComponent {
     const CGFloat radius =
         ctx.view_data != nullptr ? static_cast<CGFloat>(ctx.view_data->style.border_radius) : 0.0;
     NvAppleBlurSurfaceView *blurView = (NvAppleBlurSurfaceView *)view;
-    [blurView applyBlurCornerRadius:radius];
+#if !TARGET_OS_OSX
+    if (ctx.view_data != nullptr && ctx.view_data->style.clips_children) {
+      blurView.clipsToBounds = YES;
+    }
+#endif
     [blurView applyBlurMaterialRaw:rawMat
                          intensity:intensity
                            hasTint:tint.has_value() ? YES : NO
                           tintRgba:tint ? tint->packed : 0u
                        baseOpacity:baseOpacity
-                           visible:visible];
+                           visible:visible
+                      cornerRadius:radius];
   }
 
   NvPlatformView *_Nullable child_container(NvPlatformView *_Nonnull view) const override {

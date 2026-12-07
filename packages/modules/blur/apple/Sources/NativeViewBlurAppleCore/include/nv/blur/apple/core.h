@@ -64,8 +64,17 @@ NS_ASSUME_NONNULL_BEGIN
                  baseOpacity:(float)baseOpacity
                      visible:(BOOL)visible;
 
-/// Applies a rounded corner clip radius (clamped to `[0, min(w, h) / 2]` once laid out) onto
-/// both the visual effect view and its tint overlay so neither bleeds square corners.
+/// Applies blur material, intensity, tint, base opacity, visibility, and corner radius in one pass.
+- (void)applyBlurMaterialRaw:(uint32_t)materialRaw
+                   intensity:(float)intensity
+                     hasTint:(BOOL)hasTint
+                    tintRgba:(uint32_t)tintRgba
+                 baseOpacity:(float)baseOpacity
+                     visible:(BOOL)visible
+                cornerRadius:(CGFloat)cornerRadius;
+
+/// Applies a rounded corner clip radius (clamped to `[0, min(w, h) / 2]` for positive bounds, else `0`)
+/// onto both the visual effect view and its tint overlay so neither bleeds square corners.
 - (void)applyBlurCornerRadius:(CGFloat)cornerRadius;
 @end
 

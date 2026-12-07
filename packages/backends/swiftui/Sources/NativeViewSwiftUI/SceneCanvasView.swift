@@ -14,21 +14,50 @@ public enum NvSceneRenderer {
     /// `z_index` order, overflow / scroll clipping + offsets, registered paint & overlay component
     /// leaves, and inherited typography via `NvTypographyEngine`) directly from the borrowed tables.
     public static func draw(
-        store: NvSceneStore,
-        into context: inout GraphicsContext,
-        skipOverlayIds: Set<NodeId> = [],
-        skipTextIds: Set<NodeId> = [],
-        displayScale: CGFloat = 1,
-        asyncAllowed: Bool = false
+        store: NvSceneStore, into context: inout GraphicsContext, skipOverlayIds: Set<NodeId> = [],
+        skipTextIds: Set<NodeId> = [], displayScale: CGFloat = 1, asyncAllowed: Bool = false
     ) {
         let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
         _ = store.withTables { tables in
             if let root = tables.scene.index(of: .root) {
-                drawNode(
-                    tables, root, store: store, inheritedVisible: true,
-                    skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
-                    displayScale: scale, asyncAllowed: asyncAllowed, into: &context
-                )
+                drawNode(tables, root, store: store, inheritedVisible: true, skipOverlayIds: skipOverlayIds,
+                         skipTextIds: skipTextIds, displayScale: scale, asyncAllowed: asyncAllowed, into: &context)
+            }
+        }
+    }
+
+    /// Paints the children and border of a mounted backdrop overlay (`rendersChildrenInOverlay == true`)
+    /// in the node's local border-box coordinates so children render sharp above native blur views.
+    public static func drawOverlayChildren(
+        of nodeId: NodeId, store: NvSceneStore, displayScale: CGFloat = 1, asyncAllowed: Bool = false,
+        into context: inout GraphicsContext
+    ) {
+        let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
+        let layered = store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: NvSelectableTextSupport.usesNativeOverlays)
+        let skipOverlays = layered.backgroundSkip.overlays.union(layered.topLayerSkip.overlays)
+        let skipTexts = layered.backgroundSkip.texts.union(layered.topLayerSkip.texts)
+        _ = store.withTables { t in
+            guard let i = t.scene.index(of: nodeId), !t.isDisplayNone(i), t.opacity(i) > 0 else { return }
+            let rect = t.rect(i), hasArea = rect.width > 0 && rect.height > 0
+            let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
+            let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
+            var ctx = context; ctx.translateBy(x: -rect.origin.x, y: -rect.origin.y)
+            let children = t.paintOrderedChildren(i)
+            if !children.isEmpty {
+                var childCtx = ctx
+                if t.clipsChildren(i) && hasArea { childCtx.clip(to: shape) }
+                if t.isScroll(i) { let o = store.scrollOffset(for: nodeId); if o != .zero { childCtx.translateBy(x: -o.x, y: -o.y) } }
+                for c in children {
+                    drawNode(t, c, store: store, inheritedVisible: true, skipOverlayIds: skipOverlays,
+                             skipTextIds: skipTexts, displayScale: scale, asyncAllowed: asyncAllowed, into: &childCtx)
+                }
+            }
+            if hasArea {
+                let bw = t.borderWidth(i)
+                if bw > 0, let border = color(t.borderColor(i)) {
+                    let inset = bw / 2, sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
+                    ctx.stroke(radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset)) : Path(sr), with: .color(border), lineWidth: bw)
+                }
             }
         }
     }
@@ -62,72 +91,56 @@ public enum NvSceneRenderer {
         let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
         let component = t.registeredPaintComponent(at: i)
+        let overlay = component == nil ? t.registeredOverlayComponent(at: i) : nil
+        let overlayOwnsChildren = visible && overlay != nil && skipOverlayIds.contains(id) && overlay!.component.rendersChildrenInOverlay
 
         if visible && hasArea {
             if let bg = color(t.background(i)) { ctx.fill(shape, with: .color(bg)) }
             if let comp = component {
                 if comp.component.phase == .beforeBorders {
-                    let paintCtx = NvSwiftUIPaintContext(
-                        tables: t, table: comp.table, rowIndex: comp.row,
-                        nodeIndex: i, nodeId: id, rect: rect, cornerRadius: radius,
-                        store: store, phase: .beforeBorders,
-                        displayScale: displayScale, asyncAllowed: asyncAllowed
-                    )
-                    comp.component.paint(paintCtx, into: &ctx)
+                    comp.component.paint(NvSwiftUIPaintContext(
+                        tables: t, table: comp.table, rowIndex: comp.row, nodeIndex: i, nodeId: id, rect: rect,
+                        cornerRadius: radius, store: store, phase: .beforeBorders, displayScale: displayScale, asyncAllowed: asyncAllowed
+                    ), into: &ctx)
                 }
-            } else if let overlay = t.registeredOverlayComponent(at: i) {
+            } else if let overlay {
                 if !skipOverlayIds.contains(id) {
-                    let paintCtx = NvSwiftUIPaintContext(
-                        tables: t, table: overlay.table, rowIndex: overlay.row,
-                        nodeIndex: i, nodeId: id, rect: rect, cornerRadius: radius,
-                        store: store, phase: .beforeBorders,
-                        displayScale: displayScale, asyncAllowed: asyncAllowed
-                    )
-                    overlay.component.paintFallback(paintCtx, into: &ctx)
+                    overlay.component.paintFallback(NvSwiftUIPaintContext(
+                        tables: t, table: overlay.table, rowIndex: overlay.row, nodeIndex: i, nodeId: id, rect: rect,
+                        cornerRadius: radius, store: store, phase: .beforeBorders, displayScale: displayScale, asyncAllowed: asyncAllowed
+                    ), into: &ctx)
                 }
             } else if let span = t.scene.paragraphSpan(forNode: i) {
-                if !skipTextIds.contains(id) {
-                    drawParagraph(t.scene, span: span, style: t.textStyle(i), in: rect, into: &ctx)
-                }
+                if !skipTextIds.contains(id) { drawParagraph(t.scene, span: span, style: t.textStyle(i), in: rect, into: &ctx) }
             } else if let text = t.text(i), !text.isEmpty {
-                if !skipTextIds.contains(id) {
-                    drawText(text, style: t.textStyle(i), in: rect, into: &ctx)
-                }
+                if !skipTextIds.contains(id) { drawText(text, style: t.textStyle(i), in: rect, into: &ctx) }
             }
-            let bw = t.borderWidth(i)
-            if bw > 0, let border = color(t.borderColor(i)) {
-                let inset = bw / 2
-                let strokeRect = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
-                let path = radius > 0 ? Path(roundedRect: strokeRect, cornerRadius: max(0, radius - inset)) : Path(strokeRect)
-                ctx.stroke(path, with: .color(border), lineWidth: bw)
+            if !overlayOwnsChildren {
+                let bw = t.borderWidth(i)
+                if bw > 0, let border = color(t.borderColor(i)) {
+                    let inset = bw / 2
+                    let sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
+                    ctx.stroke(radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset)) : Path(sr), with: .color(border), lineWidth: bw)
+                }
             }
         }
 
-        let children = t.paintOrderedChildren(i)
+        let children = overlayOwnsChildren ? [] : t.paintOrderedChildren(i)
         if !children.isEmpty {
             var childCtx = ctx
             if t.clipsChildren(i) && hasArea { childCtx.clip(to: shape) }
-            if t.isScroll(i) {
-                let offset = store.scrollOffset(for: id)
-                if offset != .zero { childCtx.translateBy(x: -offset.x, y: -offset.y) }
-            }
+            if t.isScroll(i) { let o = store.scrollOffset(for: id); if o != .zero { childCtx.translateBy(x: -o.x, y: -o.y) } }
             for c in children {
-                drawNode(
-                    t, c, store: store, inheritedVisible: visible,
-                    skipOverlayIds: skipOverlayIds, skipTextIds: skipTextIds,
-                    displayScale: displayScale, asyncAllowed: asyncAllowed, into: &childCtx
-                )
+                drawNode(t, c, store: store, inheritedVisible: visible, skipOverlayIds: skipOverlayIds,
+                         skipTextIds: skipTextIds, displayScale: displayScale, asyncAllowed: asyncAllowed, into: &childCtx)
             }
         }
 
         if visible && hasArea, let comp = component, comp.component.phase == .foreground {
-            let paintCtx = NvSwiftUIPaintContext(
-                tables: t, table: comp.table, rowIndex: comp.row,
-                nodeIndex: i, nodeId: id, rect: rect, cornerRadius: radius,
-                store: store, phase: .foreground,
-                displayScale: displayScale, asyncAllowed: asyncAllowed
-            )
-            comp.component.paint(paintCtx, into: &ctx)
+            comp.component.paint(NvSwiftUIPaintContext(
+                tables: t, table: comp.table, rowIndex: comp.row, nodeIndex: i, nodeId: id, rect: rect,
+                cornerRadius: radius, store: store, phase: .foreground, displayScale: displayScale, asyncAllowed: asyncAllowed
+            ), into: &ctx)
         }
 
         // Paint CSS outline after children (and outside child clip) so inset outlines remain
@@ -324,42 +337,17 @@ public struct NvSceneCanvasView: View {
             includeSelectableText: NvSelectableTextSupport.usesNativeOverlays
         )
         ZStack(alignment: .topLeading) {
-            interactiveCanvas(
-                skipOverlayIds: layered.backgroundSkip.overlays,
-                skipTextIds: layered.backgroundSkip.texts,
-                hasTimeVarying: layered.hasTimeVaryingComponents
-            )
+            interactiveCanvas(skipOverlayIds: layered.backgroundSkip.overlays, skipTextIds: layered.backgroundSkip.texts, hasTimeVarying: layered.hasTimeVaryingComponents)
             if !layered.hasModalOverlay {
                 accessibilityLayer(layered.backgroundAccessibilityLayer)
-                if !layered.backgroundSelectableTexts.isEmpty {
-                    NvSelectableTextOverlayLayer(items: layered.backgroundSelectableTexts)
-                }
-                if !layered.backgroundOverlays.isEmpty {
-                    NvOverlayComponentLayer(
-                        controller: controller,
-                        descriptors: layered.backgroundOverlays,
-                        components: store.components
-                    )
-                }
+                if !layered.backgroundSelectableTexts.isEmpty { NvSelectableTextOverlayLayer(items: layered.backgroundSelectableTexts) }
+                if !layered.backgroundOverlays.isEmpty { NvOverlayComponentLayer(controller: controller, descriptors: layered.backgroundOverlays, components: store.components) }
             }
             if layered.overlayCount > 0 {
-                topLayerCanvas(
-                    skipOverlayIds: layered.topLayerSkip.overlays,
-                    skipTextIds: layered.topLayerSkip.texts,
-                    capturesHits: layered.capturesHits,
-                    hasTimeVarying: layered.hasTimeVaryingComponents
-                )
+                topLayerCanvas(skipOverlayIds: layered.topLayerSkip.overlays, skipTextIds: layered.topLayerSkip.texts, capturesHits: layered.capturesHits, hasTimeVarying: layered.hasTimeVaryingComponents)
                 accessibilityLayer(layered.topLayerAccessibilityLayer)
-                if !layered.topLayerSelectableTexts.isEmpty {
-                    NvSelectableTextOverlayLayer(items: layered.topLayerSelectableTexts)
-                }
-                if !layered.topLayerOverlays.isEmpty {
-                    NvOverlayComponentLayer(
-                        controller: controller,
-                        descriptors: layered.topLayerOverlays,
-                        components: store.components
-                    )
-                }
+                if !layered.topLayerSelectableTexts.isEmpty { NvSelectableTextOverlayLayer(items: layered.topLayerSelectableTexts) }
+                if !layered.topLayerOverlays.isEmpty { NvOverlayComponentLayer(controller: controller, descriptors: layered.topLayerOverlays, components: store.components) }
             }
         }
         .background(NvWindowInsetsBridge(controller: controller))
