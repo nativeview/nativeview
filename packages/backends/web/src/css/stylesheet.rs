@@ -34,6 +34,7 @@ pub const INCREMENTAL_RULE_BATCH_THRESHOLD: usize = 32;
 /// Registration position in a [`StyleSheetCache`] ([`StyleSheetCache::watermark`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CssWatermark {
+    keyframes: usize,
     base: usize,
     structural: usize,
     media: usize,
@@ -47,6 +48,8 @@ pub struct StyleSheetCache {
     pub(crate) id_scope: Option<String>,
     pub(crate) class_naming: CssClassNaming,
     pub(crate) naming_explicit: bool,
+    /// Named `@keyframes` rules emitted at top level (`(name, body)`).
+    pub(crate) keyframes: Vec<(Rc<str>, String)>,
     /// Base-layer `(class, decls)` rules emitted into `@layer nv-base` before `@layer nv-s`.
     pub(crate) base: Vec<(Rc<str>, String)>,
     /// Structural `(class, decls)` rules with non-empty decls in registration order, so
@@ -98,21 +101,16 @@ impl StyleSheetCache {
 
     /// Clears all cached structural, media/container, and state rules.
     pub fn clear(&mut self) {
+        self.keyframes.clear();
         self.base.clear();
         self.structural.clear();
         self.structural_known.clear();
         self.media.clear();
         self.media_seen.clear();
-        for tier in &mut self.state {
-            tier.clear();
-        }
+        for tier in &mut self.state { tier.clear(); }
         self.state_seen.clear();
         #[cfg(target_arch = "wasm32")]
-        {
-            self.pending_structural.clear();
-            self.pending_media.clear();
-            self.pending_state = Default::default();
-        }
+        { self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); }
     }
 
     /// Returns the total number of distinct CSS rules currently cached.
@@ -128,6 +126,7 @@ impl StyleSheetCache {
     /// mixed debug/release SSR + WASM builds stay in lockstep.
     pub fn seed_ssr_hashes<'a>(&mut self, hashes: impl IntoIterator<Item = &'a str>) {
         let can_infer = !self.naming_explicit
+            && self.keyframes.is_empty()
             && self.base.is_empty()
             && self.structural.is_empty()
             && self.media.is_empty()
@@ -206,6 +205,9 @@ impl StyleSheetCache {
         if let Some((cls, decls)) = resolved.cursor_rule.take() {
             self.register_layered(false, cls, Cow::Borrowed(decls));
         }
+        for (name, body) in std::mem::take(&mut resolved.keyframes_rules) {
+            self.register_keyframes(&name, body);
+        }
         for (cls, decls) in std::mem::take(&mut resolved.base_class_rules) {
             self.register_layered(true, &cls, decls);
         }
@@ -239,33 +241,34 @@ impl StyleSheetCache {
         resolved
     }
 
+    fn register_keyframes(&mut self, name: &str, body: String) {
+        if self.structural_known.contains(name) { return; }
+        let name: Rc<str> = Rc::from(name);
+        self.structural_known.insert(Rc::clone(&name));
+        #[cfg(target_arch = "wasm32")]
+        self.pending_structural.push(format!("@keyframes {name}{{{body}}}"));
+        self.keyframes.push((name, body));
+    }
+
     fn register_layered(&mut self, is_base: bool, cls: &str, decls: Cow<'static, str>) {
-        if self.structural_known.contains(cls) {
-            return;
-        }
+        if self.structural_known.contains(cls) { return; }
         let cls: Rc<str> = Rc::from(cls);
         self.structural_known.insert(Rc::clone(&cls));
-        if decls.is_empty() {
-            return;
-        }
+        if decls.is_empty() { return; }
         let decls = decls.into_owned();
         #[cfg(target_arch = "wasm32")]
         {
             let layer = if is_base { "nv-base" } else { "nv-s" };
-            self.pending_structural
-                .push(format!("@layer {layer}{{.{cls}{{{decls}}}}}"));
+            self.pending_structural.push(format!("@layer {layer}{{.{cls}{{{decls}}}}}"));
         }
-        let target = if is_base {
-            &mut self.base
-        } else {
-            &mut self.structural
-        };
+        let target = if is_base { &mut self.base } else { &mut self.structural };
         target.push((cls, decls));
     }
 
     /// Position after every rule registered so far (see [`Self::serialize_css_since`]).
     pub fn watermark(&self) -> CssWatermark {
         CssWatermark {
+            keyframes: self.keyframes.len(),
             base: self.base.len(),
             structural: self.structural.len(),
             media: self.media.len(),
@@ -273,12 +276,10 @@ impl StyleSheetCache {
         }
     }
 
-    /// Serializes all accumulated rules (structural, then `@media`, then ordered state tiers)
+    /// Serializes all accumulated rules (keyframes, structural, `@media`, ordered state tiers)
     /// into CSS Cascade Layers so SSR `<style data-nv-ssr>` and live `adoptedStyleSheets`
     /// maintain identical tier ordering (`nv-base < nv-s < nv-m < nv-cq < nv-st0..4`).
-    pub fn serialize_css(&self) -> (String, Vec<String>) {
-        self.serialize_css_since(CssWatermark::default())
-    }
+    pub fn serialize_css(&self) -> (String, Vec<String>) { self.serialize_css_since(CssWatermark::default()) }
 
     /// [`Self::serialize_css`] restricted to rules registered after `mark`: O(new rules),
     /// independent of how many rules were registered or seeded before it.
@@ -286,46 +287,32 @@ impl StyleSheetCache {
         use core::fmt::Write as _;
         let mut css = String::new();
         let mut hashes = Vec::new();
+        for (name, body) in self.keyframes.get(mark.keyframes..).unwrap_or_default() {
+            let _ = write!(css, "@keyframes {name}{{{body}}}");
+            hashes.push(String::from(&**name));
+        }
         for (layer, rules) in [
             ("nv-base", self.base.get(mark.base..).unwrap_or_default()),
-            (
-                "nv-s",
-                self.structural.get(mark.structural..).unwrap_or_default(),
-            ),
+            ("nv-s", self.structural.get(mark.structural..).unwrap_or_default()),
         ] {
-            if rules.is_empty() {
-                continue;
-            }
+            if rules.is_empty() { continue; }
             let _ = write!(css, "@layer {layer}{{");
-            for (cls, decls) in rules {
-                let _ = write!(css, ".{cls}{{{decls}}}");
-                hashes.push(String::from(&**cls));
-            }
+            for (cls, decls) in rules { let _ = write!(css, ".{cls}{{{decls}}}"); hashes.push(String::from(&**cls)); }
             css.push('}');
         }
         let conditional = self.media.get(mark.media..).unwrap_or_default();
         for tier in [ConditionalTier::Media, ConditionalTier::Container] {
             let mut rules = conditional.iter().filter(|r| r.tier == tier).peekable();
-            if rules.peek().is_none() {
-                continue;
-            }
+            if rules.peek().is_none() { continue; }
             let _ = write!(css, "@layer {}{{", tier.layer());
-            for mr in rules {
-                mr.write_css_rule_into(&mut css);
-                hashes.push(mr.class_name.clone());
-            }
+            for mr in rules { mr.write_css_rule_into(&mut css); hashes.push(mr.class_name.clone()); }
             css.push('}');
         }
         for (tier_idx, tier) in self.state.iter().enumerate() {
             let tier = tier.get(mark.state[tier_idx]..).unwrap_or_default();
-            if tier.is_empty() {
-                continue;
-            }
+            if tier.is_empty() { continue; }
             let _ = write!(css, "@layer nv-st{tier_idx}{{");
-            for sr in tier {
-                sr.write_css_rule_into(&mut css);
-                hashes.push(sr.class_name.clone());
-            }
+            for sr in tier { sr.write_css_rule_into(&mut css); hashes.push(sr.class_name.clone()); }
             css.push('}');
         }
         (css, hashes)
@@ -531,6 +518,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             out.base_class_rules.len(),
             out.class_rules.len(),
             out.media_rules.len(),
+            out.keyframes_rules.len(),
         );
         systems.for_each_in_mask(style_mask, |sys| {
             sys.resolve_style(store, id, id_scope, &mut out);

@@ -13,14 +13,20 @@ use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier
 use nativeview_backend_web::overlay_anchor::write_adjacent_anchor_inset_css;
 use nativeview_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
 use nativeview_motion::{
-    resolve_transition_for, EasingCurve, Motion, SpringSpec, StepPosition, TransitionProperty,
-    TransitionSpec, Transitions,
+    resolve_transition_for, EasingCurve, Motion, ScrollAnimations, SpringSpec, StepPosition,
+    TransitionProperty, TransitionSpec, Transitions,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{Overlay, Responsive};
 
+mod scroll_anim;
 #[cfg(test)]
 mod tests;
+
+pub use scroll_anim::{
+    compile_scroll_animations, compile_scroll_animations_with_naming, CompiledScrollAnimationRule,
+};
+use scroll_anim::CachedScrollAnim;
 
 /// `linear()` segments per damped spring oscillation (keeps the painted curve within ~1-2 % of
 /// the native one, measured in `spring_linear_easing_tracks_the_native_curve_*`).
@@ -34,7 +40,7 @@ const OVERSHOOT_FALLBACK: EasingCurve = EasingCurve::CubicBezier(0.34, 1.56, 0.6
 const SETTLE_FALLBACK: EasingCurve = EasingCurve::CubicBezier(0.22, 1.0, 0.36, 1.0);
 /// Memoized rule count before the content-keyed cache is reset.
 const MAX_CACHED_RULES: usize = 512;
-const REDUCED_MOTION_COND: &str = "(prefers-reduced-motion:reduce)";
+pub(crate) const REDUCED_MOTION_COND: &str = "(prefers-reduced-motion:reduce)";
 const REDUCED_MOTION_ALL_INSTANT_DECLS: &str =
     "transition-duration:0ms!important;transition-delay:0ms!important;";
 
@@ -296,6 +302,7 @@ impl CachedTransition {
 #[derive(Debug, Default)]
 pub struct MotionWebSystem {
     compiled: Mutex<HashMap<Box<[u32]>, Option<CachedTransition>>>,
+    compiled_scroll: Mutex<HashMap<Box<[u32]>, Option<CachedScrollAnim>>>,
 }
 
 impl MotionWebSystem {
@@ -317,44 +324,68 @@ impl WebTableSystem for MotionWebSystem {
         let Some(row) = store.try_row::<Motion>(node) else {
             return;
         };
-        let Some(specs) = store.resource::<Transitions>(row.transitions()) else {
-            return;
-        };
         let naming = out.class_naming();
-        let rule = {
-            let mut cache = self.compiled.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(hit) = cache.get(specs.words()) {
-                hit.as_ref().map(|c| c.to_rule(naming))
-            } else {
-                if cache.len() >= MAX_CACHED_RULES {
-                    cache.clear();
+        if let Some(specs) = store.resource::<Transitions>(row.transitions()) {
+            let rule = {
+                let mut cache = self.compiled.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(hit) = cache.get(specs.words()) {
+                    hit.as_ref().map(|c| c.to_rule(naming))
+                } else {
+                    if cache.len() >= MAX_CACHED_RULES {
+                        cache.clear();
+                    }
+                    let cached = compile_transition_decls(specs.iter())
+                        .map(|(d, rm)| CachedTransition::from_decls(d, rm));
+                    let rule = cached.as_ref().map(|c| c.to_rule(naming));
+                    cache.insert(specs.words().into(), cached);
+                    rule
                 }
-                let cached = compile_transition_decls(specs.iter())
-                    .map(|(d, rm)| CachedTransition::from_decls(d, rm));
-                let rule = cached.as_ref().map(|c| c.to_rule(naming));
-                cache.insert(specs.words().into(), cached);
-                rule
+            };
+            if let Some(rule) = rule {
+                out.push_class_rule(rule.class_name, rule.decls);
+                if let Some(rm) = rule.reduced_motion_rule {
+                    out.push_media_rule(rm);
+                }
+                // Adjacent in-tree anchored nodes emit `position-area` by default, which CSS cannot
+                // interpolate via `transition: inset`. When an `Inset`/`All` transition is active on a
+                // non-`Overlay` anchored node, override `position-area` with explicit `anchor()` inset
+                // coordinates so native CSS Anchor Positioning glides adjacent placements smoothly too.
+                if !store.has::<Overlay>(node)
+                    && resolve_transition_for(specs.iter(), TransitionProperty::Inset).is_some()
+                    && let Some(resp) = store.try_row::<Responsive>(node)
+                    && resp.has_anchor_target()
+                    && let Some(ov_pl) = resp.anchor_placement().adjacent()
+                {
+                    let mut decls = String::with_capacity(80);
+                    write_adjacent_anchor_inset_css(ov_pl, &mut decls);
+                    let cls = format_plugin_class(naming, "nv-ai-", &[decls.as_bytes()]);
+                    out.push_class_rule(cls, decls);
+                }
             }
-        };
-        if let Some(rule) = rule {
-            out.push_class_rule(rule.class_name, rule.decls);
-            if let Some(rm) = rule.reduced_motion_rule {
-                out.push_media_rule(rm);
-            }
-            // Adjacent in-tree anchored nodes emit `position-area` by default, which CSS cannot
-            // interpolate via `transition: inset`. When an `Inset`/`All` transition is active on a
-            // non-`Overlay` anchored node, override `position-area` with explicit `anchor()` inset
-            // coordinates so native CSS Anchor Positioning glides adjacent placements smoothly too.
-            if !store.has::<Overlay>(node)
-                && resolve_transition_for(specs.iter(), TransitionProperty::Inset).is_some()
-                && let Some(resp) = store.try_row::<Responsive>(node)
-                && resp.has_anchor_target()
-                && let Some(ov_pl) = resp.anchor_placement().adjacent()
-            {
-                let mut decls = String::with_capacity(80);
-                write_adjacent_anchor_inset_css(ov_pl, &mut decls);
-                let cls = format_plugin_class(naming, "nv-ai-", &[decls.as_bytes()]);
-                out.push_class_rule(cls, decls);
+        }
+        if let Some(scroll_specs) = store.resource::<ScrollAnimations>(row.scroll_animations()) {
+            let rule = {
+                let mut cache = self.compiled_scroll.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(hit) = cache.get(scroll_specs.words()) {
+                    hit.as_ref().map(|c| c.for_naming(naming))
+                } else {
+                    if cache.len() >= MAX_CACHED_RULES {
+                        cache.clear();
+                    }
+                    let cached = CachedScrollAnim::compile(scroll_specs);
+                    let rule = cached.as_ref().map(|c| c.for_naming(naming));
+                    cache.insert(scroll_specs.words().into(), cached);
+                    rule
+                }
+            };
+            if let Some(rule) = rule {
+                for (name, body) in rule.keyframes {
+                    out.push_keyframes(name, body);
+                }
+                out.push_class_rule(rule.class_name, rule.decls);
+                if let Some(rm) = rule.reduced_motion_rule {
+                    out.push_media_rule(rm);
+                }
             }
         }
     }

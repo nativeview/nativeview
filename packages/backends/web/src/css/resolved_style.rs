@@ -29,22 +29,24 @@ pub struct ResolvedNodeStyle {
     pub media_rules: Vec<CompiledConditionalRule>,
     /// Compiled interactive pseudo-state rules (`:hover`, `:focus`, etc.) attached to this node.
     pub state_rules: Vec<CompiledStateRule>,
+    /// Named CSS `@keyframes` rules (`(name, body)`) emitted at top level by style plugins.
+    pub keyframes_rules: Vec<(String, String)>,
     naming: CssClassNaming,
 }
 
 impl ResolvedNodeStyle {
     #[inline]
     pub(crate) fn with_naming(naming: CssClassNaming) -> Self {
-        Self {
-            naming,
-            ..Self::default()
-        }
+        Self { naming, ..Self::default() }
     }
 
     /// Active [`CssClassNaming`] mode for this style resolution pass.
     #[inline]
-    pub fn class_naming(&self) -> CssClassNaming {
-        self.naming
+    pub fn class_naming(&self) -> CssClassNaming { self.naming }
+
+    /// Registers a content-addressed `@keyframes <name>{<body>}` rule emitted by a plugin.
+    pub fn push_keyframes(&mut self, name: String, body: String) {
+        self.keyframes_rules.push((name, body));
     }
 
     /// Applies a base-layer class (`@layer nv-base`), always overridden by `@layer nv-s`.
@@ -84,24 +86,12 @@ impl ResolvedNodeStyle {
     }
 
     /// Formats a conditional rule under [`Self::class_naming`] and applies it.
-    pub fn push_hashed_media_rule(
-        &mut self,
-        tier: ConditionalTier,
-        condition: String,
-        decls: String,
-    ) {
-        self.push_media_rule(CompiledConditionalRule::new_with(
-            self.naming,
-            tier,
-            condition,
-            decls,
-        ));
+    pub fn push_hashed_media_rule(&mut self, tier: ConditionalTier, condition: String, decls: String) {
+        self.push_media_rule(CompiledConditionalRule::new_with(self.naming, tier, condition, decls));
     }
 
     fn push_class(&mut self, class: &str) {
-        if !self.classes.is_empty() {
-            self.classes.push(' ');
-        }
+        if !self.classes.is_empty() { self.classes.push(' '); }
         self.classes.push_str(class);
     }
 
@@ -111,39 +101,25 @@ impl ResolvedNodeStyle {
     }
 
     /// Once the dynamic rule budget is exhausted, drops plugin rules pushed since the
-    /// `(base_class_rules, class_rules, media_rules)` lengths `since`: class rules not already in
-    /// the sheet and all new `@media` rules.
+    /// `(base_class_rules, class_rules, media_rules, keyframes_rules)` lengths `since`.
     pub(crate) fn enforce_rule_budget(
         &mut self,
-        since: (usize, usize, usize),
+        since: (usize, usize, usize, usize),
         allow_new: bool,
         has_rule: &impl Fn(&str) -> bool,
     ) {
-        if allow_new {
-            return;
-        }
+        if allow_new { return; }
         let rejected: Vec<String> = self.base_class_rules[since.0..]
-            .iter()
-            .filter(|(cls, _)| !has_rule(cls))
-            .map(|(cls, _)| cls.as_ref().to_owned())
-            .chain(
-                self.class_rules[since.1..]
-                    .iter()
-                    .filter(|(cls, _)| !has_rule(cls))
-                    .map(|(cls, _)| cls.clone()),
-            )
-            .chain(
-                self.media_rules[since.2..]
-                    .iter()
-                    .map(|m| m.class_name.clone()),
-            )
+            .iter().filter(|(cls, _)| !has_rule(cls)).map(|(cls, _)| cls.as_ref().to_owned())
+            .chain(self.class_rules[since.1..].iter().filter(|(cls, _)| !has_rule(cls)).map(|(cls, _)| cls.clone()))
+            .chain(self.media_rules[since.2..].iter().map(|m| m.class_name.clone()))
             .collect();
-        for cls in &rejected {
-            self.remove_class(cls);
-        }
-        self.base_class_rules
-            .retain(|(cls, _)| !rejected.iter().any(|r| r == cls.as_ref()));
+        for cls in &rejected { self.remove_class(cls); }
+        self.base_class_rules.retain(|(cls, _)| !rejected.iter().any(|r| r == cls.as_ref()));
         self.class_rules.retain(|(cls, _)| !rejected.contains(cls));
         self.media_rules.truncate(since.2);
+        let kept_kf = since.3;
+        let mut idx = 0usize;
+        self.keyframes_rules.retain(|(name, _)| { let i = idx; idx += 1; i < kept_kf || has_rule(name) });
     }
 }

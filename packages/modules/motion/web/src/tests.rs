@@ -295,3 +295,165 @@ fn adjacent_anchored_inset_transitions_emit_explicit_anchor_insets_for_web_glide
         ssr.style_css
     );
 }
+
+#[test]
+fn scroll_driven_css_compiles_scroll_and_view_timelines_with_ranges_and_reduced_motion() {
+    use nativeview_motion::{
+        write_scroll_animations, KeyframeStop, ScrollAnimationSpec, ScrollAnimations,
+        ScrollDrivenProperty, ScrollTimelineSource, ViewTimelineRange,
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (scroll_node, view_node, mixed_rm_node) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        let c = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
+
+        // 1. NearestScroll block + combined TranslateX/Y + multi-stop eased Opacity.
+        write_scroll_animations(
+            &mut tx,
+            a,
+            &[
+                ScrollAnimationSpec::new(
+                    ScrollDrivenProperty::Opacity,
+                    ScrollTimelineSource::nearest_scroll(false),
+                    [
+                        KeyframeStop::eased(0.0, 0.0, EasingCurve::EaseOut),
+                        KeyframeStop::linear(0.5, 0.8),
+                        KeyframeStop::linear(1.0, 1.0),
+                    ],
+                ),
+                ScrollAnimationSpec::from_to(
+                    ScrollDrivenProperty::TranslateX,
+                    ScrollTimelineSource::nearest_scroll(false),
+                    0.0,
+                    30.0,
+                ),
+                ScrollAnimationSpec::from_to(
+                    ScrollDrivenProperty::TranslateY,
+                    ScrollTimelineSource::nearest_scroll(false),
+                    20.0,
+                    -40.0,
+                ),
+            ],
+        );
+
+        // 2. View timeline with all 4 ranges, inline/block, insets, scale pair, rotate, border-radius.
+        write_scroll_animations(
+            &mut tx,
+            b,
+            &[
+                ScrollAnimationSpec::from_to(
+                    ScrollDrivenProperty::ScaleX,
+                    ScrollTimelineSource::view_with_insets(false, ViewTimelineRange::Entry, 16.0, 16.0),
+                    0.8,
+                    1.0,
+                ),
+                ScrollAnimationSpec::from_to(
+                    ScrollDrivenProperty::ScaleY,
+                    ScrollTimelineSource::view_with_insets(false, ViewTimelineRange::Entry, 16.0, 16.0),
+                    0.8,
+                    1.0,
+                ),
+                ScrollAnimationSpec::from_to(
+                    ScrollDrivenProperty::RotateDeg,
+                    ScrollTimelineSource::view_with_insets(true, ViewTimelineRange::Contain, 10.0, 30.0),
+                    -10.0,
+                    10.0,
+                ),
+                ScrollAnimationSpec::from_to(
+                    ScrollDrivenProperty::BorderRadius,
+                    ScrollTimelineSource::view(false, ViewTimelineRange::Exit),
+                    0.0,
+                    24.0,
+                ),
+            ],
+        );
+
+        // 3. Mixed reduced_motion_instant (one disabled, one kept) + horizontal NearestScroll with insets.
+        write_scroll_animations(
+            &mut tx,
+            c,
+            &[
+                ScrollAnimationSpec::from_to(
+                    ScrollDrivenProperty::Opacity,
+                    ScrollTimelineSource::nearest_scroll_with_insets(true, 20.0, 40.0),
+                    0.2,
+                    1.0,
+                )
+                .reduced_motion_instant(true),
+                ScrollAnimationSpec::from_to(
+                    ScrollDrivenProperty::ScaleX,
+                    ScrollTimelineSource::view(false, ViewTimelineRange::Cover),
+                    0.0,
+                    1.0,
+                )
+                .reduced_motion_instant(false),
+            ],
+        );
+
+        tx.commit_into(&mut changes);
+        (a, b, c)
+    };
+
+    // Direct compile checks for all 3 nodes.
+    let rule_a = crate::compile_scroll_animations(
+        store
+            .resource::<ScrollAnimations>(store.row::<Motion>(scroll_node).scroll_animations())
+            .unwrap(),
+    )
+    .expect("rule_a");
+    assert_eq!(rule_a.keyframes.len(), 2, "TranslateX+Y merge into one @keyframes");
+    assert!(rule_a.keyframes[0].1.contains("0%{opacity:0;animation-timing-function:ease-out}50%{opacity:0.8}100%{opacity:1}"));
+    assert!(rule_a.keyframes[1].1.contains("0%{translate:0px 20px}100%{translate:30px -40px}"));
+    assert!(rule_a.decls.contains("animation-timing-function:linear;"));
+    assert!(rule_a.decls.contains("animation-fill-mode:both;"));
+    assert!(rule_a.decls.contains("animation-timeline:scroll(nearest block),scroll(nearest block);"));
+    assert!(!rule_a.decls.contains("animation-range:"), "zero-inset NearestScroll needs no animation-range");
+    assert_eq!(
+        rule_a.reduced_motion_rule.as_ref().unwrap().decls,
+        "animation:none!important;"
+    );
+
+    let rule_b = crate::compile_scroll_animations(
+        store
+            .resource::<ScrollAnimations>(store.row::<Motion>(view_node).scroll_animations())
+            .unwrap(),
+    )
+    .expect("rule_b");
+    assert_eq!(rule_b.keyframes.len(), 3, "ScaleX+Y merge into one @keyframes");
+    assert!(rule_b.keyframes[0].1.contains("0%{scale:0.8 0.8}100%{scale:1 1}"));
+    assert!(rule_b.keyframes[1].1.contains("0%{rotate:-10deg}100%{rotate:10deg}"));
+    assert!(rule_b.keyframes[2].1.contains("0%{border-radius:0px}100%{border-radius:24px}"));
+    assert!(
+        rule_b.decls.contains("animation-timeline:view(block 16px),view(inline 10px 30px),view(block);"),
+        "{}",
+        rule_b.decls
+    );
+    assert!(rule_b.decls.contains("animation-range:entry,contain,exit;"), "{}", rule_b.decls);
+
+    let rule_c = crate::compile_scroll_animations(
+        store
+            .resource::<ScrollAnimations>(store.row::<Motion>(mixed_rm_node).scroll_animations())
+            .unwrap(),
+    )
+    .expect("rule_c");
+    assert!(rule_c.decls.contains("animation-timeline:scroll(nearest inline),view(block);"), "{}", rule_c.decls);
+    assert!(rule_c.decls.contains("animation-range:20px calc(100% - 40px),cover;"), "{}", rule_c.decls);
+    let rm_c = rule_c.reduced_motion_rule.as_ref().expect("mixed reduced motion");
+    assert!(rm_c.decls.starts_with("animation-name:none,") && rm_c.decls.ends_with("!important;"), "{}", rm_c.decls);
+
+    // End-to-end WebBackend SSR emits deduplicated @keyframes, class rules, and @media reduced-motion rules.
+    let mut web = WebBackend::new();
+    web.register_table_system(MotionWebSystem::new());
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    assert!(ssr.style_css.contains("@keyframes "), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("animation-timeline:scroll(nearest block)"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("animation-range:entry,contain,exit;"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("@media (prefers-reduced-motion:reduce)"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("animation:none!important;"), "{}", ssr.style_css);
+}
