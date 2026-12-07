@@ -97,7 +97,7 @@ bool _matchesMslStitchableAttr(Uint8List bytes, int i, int end) {
 /// Validates a custom shader source string matching Rust `validate_shader_text` (size bounds,
 /// control-char check, comment-aware delimiter balance, and target entry point presence).
 NvShaderValidationError? validateShaderText(NvShaderLanguage lang, String src) {
-  if (src.trim().isEmpty) {
+  if (src.isEmpty) {
     return NvShaderValidationError.empty;
   }
   final Uint8List bytes;
@@ -210,16 +210,6 @@ NvShaderValidationError? _validateShaderUtf8Bytes(
   return null;
 }
 
-int _readU32(Uint8List b, int offset) =>
-    b[offset] + (b[offset + 1] << 8) + (b[offset + 2] << 16) + b[offset + 3] * 0x1000000;
-
-void _writeU32(Uint8List b, int offset, int v) {
-  b[offset] = v & 0xFF;
-  b[offset + 1] = (v >>> 8) & 0xFF;
-  b[offset + 2] = (v >>> 16) & 0xFF;
-  b[offset + 3] = (v >>> 24) & 0xFF;
-}
-
 /// Zero-copy validated view over a flat `nv.res.shader_source` byte buffer.
 final class NvShaderSourceView {
   NvShaderSourceView._(this._bytes);
@@ -242,14 +232,14 @@ final class NvShaderSourceView {
       return false;
     }
     final wordCount = byteLen >>> 2;
-    final mask = _readU32(bytes, 8);
+    final mask = read32LE(bytes, 8);
     if (mask == 0 || (mask & ~_allLangMask) != 0) {
       return false;
     }
-    final l0 = _readU32(bytes, 12);
-    final l1 = _readU32(bytes, 16);
-    final l2 = _readU32(bytes, 20);
-    final l3 = _readU32(bytes, 24);
+    final l0 = read32LE(bytes, 12);
+    final l1 = read32LE(bytes, 16);
+    final l2 = read32LE(bytes, 20);
+    final l3 = read32LE(bytes, 24);
     if (l0 > nvMaxShaderSourceBytes ||
         l1 > nvMaxShaderSourceBytes ||
         l2 > nvMaxShaderSourceBytes ||
@@ -291,25 +281,25 @@ final class NvShaderSourceView {
       }
       off = end;
     }
-    final storedHash = Key64(_readU32(bytes, 0), _readU32(bytes, 4));
+    final storedHash = Key64(read32LE(bytes, 0), read32LE(bytes, 4));
     final expectedHash =
         (Xxh64Hasher(ShaderTable.sourceResourceKind)..update(bytes, 8, byteLen)).digest();
     return storedHash == expectedHash;
   }
 
-  Uint8List get bytes => _bytes;
+  Uint8List get bytes => _bytes.asUnmodifiableView();
 
-  Key64 get contentHash => Key64(_readU32(_bytes, 0), _readU32(_bytes, 4));
+  Key64 get contentHash => Key64(read32LE(_bytes, 0), read32LE(_bytes, 4));
 
-  int get languageMask => _readU32(_bytes, 8);
+  int get languageMask => read32LE(_bytes, 8);
 
   String? _readSlot(int bit, int slot) {
     if ((languageMask & bit) == 0) return null;
     var off = 28;
     for (var i = 0; i < slot; i++) {
-      off += _readU32(_bytes, 12 + i * 4);
+      off += read32LE(_bytes, 12 + i * 4);
     }
-    final len = _readU32(_bytes, 12 + slot * 4);
+    final len = read32LE(_bytes, 12 + slot * 4);
     return decodeUtf8PreserveBom(Uint8List.sublistView(_bytes, off, off + len));
   }
 
@@ -375,11 +365,11 @@ Uint8List? encodeShaderSource({
   final payloadWords = (totalBytes + 3) >>> 2;
   final out = Uint8List((7 + payloadWords) << 2);
 
-  _writeU32(out, 8, mask);
-  _writeU32(out, 12, l0);
-  _writeU32(out, 16, l1);
-  _writeU32(out, 20, l2);
-  _writeU32(out, 24, l3);
+  write32LE(out, 8, mask);
+  write32LE(out, 12, l0);
+  write32LE(out, 16, l1);
+  write32LE(out, 20, l2);
+  write32LE(out, 24, l3);
 
   var off = 28;
   if (b0 != null) {
@@ -399,7 +389,7 @@ Uint8List? encodeShaderSource({
   }
 
   final hash = (Xxh64Hasher(ShaderTable.sourceResourceKind)..update(out, 8, out.length)).digest();
-  _writeU32(out, 0, hash.lo);
-  _writeU32(out, 4, hash.hi);
+  write32LE(out, 0, hash.lo);
+  write32LE(out, 4, hash.hi);
   return out;
 }

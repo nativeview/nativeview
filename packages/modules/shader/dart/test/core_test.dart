@@ -319,5 +319,108 @@ void main() {
         evalShaderPresetRgba(NvShaderPreset.auroraGlow, 0.0, 0.0, 0.0),
       );
     });
+
+    test('canonical Rust wire & pixel parity vectors, unmodifiable bytes, control chars, and overflow guard', () {
+      // Exact wire words produced by Rust `nativeview_shader::ShaderUniforms::write_words`.
+      const rustUniformWords = <int>[
+        0xA8B71634, 0xD47E2648, 0x0000000F, 0x40C84890, 0x03B95588, 0x00000001, 0x3F000000, 0x00000007,
+        0x6F6D4175, 0x00746E75, 0x7750D1A7, 0x061F2D55, 0x00000004, 0x3DCCCCCD, 0x3E4CCCCD, 0x3E99999A,
+        0x3ECCCCCD, 0x00000006, 0x74784575, 0x00006172, 0x7D62685B, 0x0A8376AE, 0x00000001, 0x3ECCCCCD,
+        0x0000000B, 0x73694475, 0x73726570, 0x006E6F69, 0xD36746F1, 0x12189A17, 0x00000001, 0x3F4CCCCD,
+        0x0000000A, 0x706D4175, 0x7574696C, 0x00006564, 0x233F2FBB, 0x22B39B66, 0x00000005, 0xFF28B4F0,
+        0x00000008, 0x69725075, 0x7972616D, 0xDAFA7639, 0x2E023288, 0x00000001, 0x3FE00000, 0x00000006,
+        0x65705375, 0x00006465, 0x40233F16, 0x91DF2F5A, 0x00000006, 0xFFFFFFF9, 0x00000005, 0x646F4D75,
+        0x00000065, 0xF189C601, 0xA872ADA9, 0x00000005, 0xFFFFC8B4, 0x00000005, 0x6E695475, 0x00000074,
+        0x95BBECC0, 0xC2A6ECC8, 0x00000003, 0x3E800000, 0x3F000000, 0x3F400000, 0x00000004, 0x72694475,
+        0x894F8B6F, 0xC4C1D9F5, 0x00000002, 0x3E99999A, 0x3F333333, 0x00000007, 0x6E654375, 0x00726574,
+        0x78A904F1, 0xE0ABAF76, 0x00000001, 0x41400000, 0x0000000A, 0x65724675, 0x6E657571, 0x00007963,
+        0x3FA2FB8D, 0xE1D3390C, 0x00000005, 0xFF2040FF, 0x00000007, 0x6C6F4375, 0x0041726F, 0x5CD200FB,
+        0xE244D281, 0x00000005, 0xFF80DC10, 0x00000007, 0x6C6F4375, 0x0042726F, 0x03AE4AD6, 0xE478BEC7,
+        0x00000001, 0x3FA00000, 0x0000000A, 0x746E4975, 0x69736E65, 0x00007974, 0xD92BC90A, 0xE753B061,
+        0x00000001, 0x42000000, 0x00000006, 0x61635375, 0x0000656C,
+      ];
+      // Exact wire words produced by Rust `nativeview_shader::ShaderSource::write_words`.
+      const rustSourceWords = <int>[
+        0xACF555D1, 0x3BB679BD, 0x0000000F, 0x0000002B, 0x0000001E, 0x0000004B, 0x00000038, 0x666C6168,
+        0x616D2034, 0x66286E69, 0x74616F6C, 0x29702032, 0x72207B20, 0x72757465, 0x6168206E, 0x2834666C,
+        0x29302E31, 0x237D203B, 0x73726576, 0x206E6F69, 0x20303033, 0x760A7365, 0x2064696F, 0x6E69616D,
+        0x7B202928, 0x7266407D, 0x656D6761, 0x6620746E, 0x7366206E, 0x69616D5F, 0x2029286E, 0x40203E2D,
+        0x61636F6C, 0x6E6F6974, 0x20293028, 0x34636576, 0x3233663C, 0x207B203E, 0x75746572, 0x76206E72,
+        0x3C346365, 0x3E323366, 0x302E3128, 0x7D203B29, 0x74735B5B, 0x68637469, 0x656C6261, 0x68205D5D,
+        0x34666C61, 0x66286620, 0x74616F6C, 0x29702032, 0x72207B20, 0x72757465, 0x6168206E, 0x2834666C,
+        0x68302E31, 0x7D203B29,
+      ];
+
+      Uint8List wordsToBytes(List<int> words) {
+        final out = Uint8List(words.length * 4);
+        for (var i = 0; i < words.length; i++) {
+          write32LE(out, i * 4, words[i]);
+        }
+        return out;
+      }
+
+      final uView = NvShaderUniformsView.tryDecode(wordsToBytes(rustUniformWords));
+      expect(uView, isNotNull);
+      expect(uView!.contentHash, const Key64(0xA8B71634, 0xD47E2648));
+      expect(uView.length, 15);
+      expect(uView.get('uSpeed'), const NvShaderFloat(1.75));
+      expect(uView.get('uMode'), const NvShaderInt(-7));
+
+      // P2 #25: `bytes` returns an unmodifiable view.
+      expect(() => uView.bytes[0] = 0, throwsUnsupportedError);
+
+      final sView = NvShaderSourceView.tryDecode(wordsToBytes(rustSourceWords));
+      expect(sView, isNotNull);
+      expect(sView!.contentHash, const Key64(0xACF555D1, 0x3BB679BD));
+      expect(sView.sksl, 'half4 main(float2 p) { return half4(1.0); }');
+      expect(sView.glslEs300, '#version 300 es\nvoid main() {}');
+      expect(sView.wgsl, '@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }');
+      expect(sView.msl, '[[stitchable]] half4 f(float2 p) { return half4(1.0h); }');
+      expect(() => sView.bytes[0] = 0, throwsUnsupportedError);
+
+      // Control char checked before whitespace emptiness.
+      expect(validateShaderText(NvShaderLanguage.sksl, '\x00'), NvShaderValidationError.disallowedControlChar);
+      expect(validateShaderText(NvShaderLanguage.sksl, '\x07'), NvShaderValidationError.disallowedControlChar);
+
+      // P2 #26: Overflow-guarded render dimensions return null cleanly without throwing.
+      expect(renderShaderPresetRgba(NvShaderPreset.meshGradient, 100000, 100000, 0.0), isNull);
+
+      // Exact Rust pixel parity vectors (18 defaults + 6 custom uniform samples).
+      const defaultSamples = <(int, double, double, double, (int, int, int, int))>[
+        (NvShaderPreset.custom, 0.15, 0.25, 0.4, (15, 23, 42, 255)),
+        (NvShaderPreset.custom, 0.85, 0.75, 1.25, (15, 23, 42, 255)),
+        (NvShaderPreset.custom, 0.5, 0.5, 0.0, (15, 23, 42, 255)),
+        (NvShaderPreset.meshGradient, 0.15, 0.25, 0.4, (52, 110, 230, 255)),
+        (NvShaderPreset.meshGradient, 0.85, 0.75, 1.25, (196, 79, 174, 255)),
+        (NvShaderPreset.meshGradient, 0.5, 0.5, 0.0, (130, 87, 208, 255)),
+        (NvShaderPreset.auroraGlow, 0.15, 0.25, 0.4, (17, 56, 77, 255)),
+        (NvShaderPreset.auroraGlow, 0.85, 0.75, 1.25, (109, 66, 177, 255)),
+        (NvShaderPreset.auroraGlow, 0.5, 0.5, 0.0, (159, 237, 255, 255)),
+        (NvShaderPreset.rippleWave, 0.15, 0.25, 0.4, (28, 77, 109, 255)),
+        (NvShaderPreset.rippleWave, 0.85, 0.75, 1.25, (22, 50, 76, 255)),
+        (NvShaderPreset.rippleWave, 0.5, 0.5, 0.0, (28, 77, 109, 255)),
+        (NvShaderPreset.noiseGrain, 0.15, 0.25, 0.4, (56, 57, 65, 255)),
+        (NvShaderPreset.noiseGrain, 0.85, 0.75, 1.25, (32, 32, 40, 255)),
+        (NvShaderPreset.noiseGrain, 0.5, 0.5, 0.0, (63, 64, 72, 255)),
+        (NvShaderPreset.chromaticGlass, 0.15, 0.25, 0.4, (151, 133, 103, 255)),
+        (NvShaderPreset.chromaticGlass, 0.85, 0.75, 1.25, (149, 160, 146, 255)),
+        (NvShaderPreset.chromaticGlass, 0.5, 0.5, 0.0, (67, 52, 72, 255)),
+      ];
+      for (final (preset, u, v, t, exp) in defaultSamples) {
+        expect(evalShaderPresetRgba(preset, u, v, t), exp, reason: 'default preset=$preset');
+      }
+
+      const customSamples = <(int, (int, int, int, int))>[
+        (NvShaderPreset.custom, (15, 23, 42, 255)),
+        (NvShaderPreset.meshGradient, (92, 135, 186, 255)),
+        (NvShaderPreset.auroraGlow, (255, 202, 255, 255)),
+        (NvShaderPreset.rippleWave, (180, 113, 62, 255)),
+        (NvShaderPreset.noiseGrain, (61, 66, 85, 255)),
+        (NvShaderPreset.chromaticGlass, (92, 155, 255, 255)),
+      ];
+      for (final (preset, exp) in customSamples) {
+        expect(evalShaderPresetRgba(preset, 0.35, 0.62, 0.75, uView), exp, reason: 'custom preset=$preset');
+      }
+    });
   });
 }

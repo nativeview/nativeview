@@ -21,13 +21,14 @@ export 'scene_tree.dart' show NvSceneResources;
 
 /// Everything a [NvTablePainter] or [NvTableLayerPainter] may use while painting one node.
 final class NvPaintContext {
-  NvPaintContext._(this._canvas, this.tree, this.resources, {this.paintingContext, this.defaultFontFamily});
+  NvPaintContext._(this._canvas, this.tree, this.resources, {this.paintingContext, this.defaultFontFamily, this.devicePixelRatio = 1.0});
 
   final Canvas? _canvas;
   final PaintingContext? paintingContext;
   final NvSceneTree tree;
   final NvSceneResources? resources;
   final String? defaultFontFamily;
+  final double devicePixelRatio;
 
   /// Resolved inherited `Typography` style of the node currently being painted.
   NvTextStyle textStyle = const NvTextStyle();
@@ -161,19 +162,19 @@ final class NvScenePainter {
 
   /// Paints [tree] with the surface origin at [origin] onto a raw [Canvas].
   void paint(Canvas canvas, NvSceneTree tree, Offset origin,
-          {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes}) =>
-      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily, suppressedNodes, chromeOwnedNodes);
+          {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio = 1.0}) =>
+      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily, suppressedNodes, chromeOwnedNodes, devicePixelRatio);
 
   /// Paints [tree] with a composited [PaintingContext] so [layerPainters] can emit `Layer`s
   /// (e.g. `TextureLayer`) in exact scene Z-order; falls back to the zero-layer [paint] path when
   /// the frame carries no active layer-painter tables.
   void paintWithContext(PaintingContext context, NvSceneTree tree, Offset origin,
-      {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes}) {
+      {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio = 1.0}) {
     final s = tree.s;
     _ensureSlots(s);
     final active = _layerDispatch.hasAnyLiveRows(s);
     _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, defaultFontFamily,
-        suppressedNodes, chromeOwnedNodes);
+        suppressedNodes, chromeOwnedNodes, devicePixelRatio);
   }
 
   static void _pruneCache<K>(Map<K, TextPainter> cache, Set<K> used) => cache.removeWhere((k, p) {
@@ -183,7 +184,7 @@ final class NvScenePainter {
       });
 
   void _runPaint(Canvas? canvas, PaintingContext? pc, NvSceneTree tree, Offset origin,
-      NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes) {
+      NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio) {
     final root = tree.root;
     if (root < 0 || _painting) return;
     final saveCount = canvas?.getSaveCount();
@@ -193,7 +194,7 @@ final class NvScenePainter {
       _rawCanvas = canvas; _paintingContext = pc; _tree = tree; _origin = origin;
       _resources = resources; _defaultFontFamily = defaultFontFamily;
       _suppressedNodes = suppressedNodes; _chromeOwnedNodes = chromeOwnedNodes;
-      _ctx = NvPaintContext._(canvas, tree, resources, paintingContext: pc, defaultFontFamily: defaultFontFamily);
+      _ctx = NvPaintContext._(canvas, tree, resources, paintingContext: pc, defaultFontFamily: defaultFontFamily, devicePixelRatio: devicePixelRatio);
       tree.walk(_walk);
       _ensureSlots(s);
       _typo = _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
@@ -227,7 +228,7 @@ final class NvScenePainter {
   void _withContext(PaintingContext c, VoidCallback fn) {
     final prevPc = _paintingContext, prevCtx = _ctx;
     _paintingContext = c;
-    _ctx = NvPaintContext._(null, _tree, _resources, paintingContext: c, defaultFontFamily: _defaultFontFamily);
+    _ctx = NvPaintContext._(null, _tree, _resources, paintingContext: c, defaultFontFamily: _defaultFontFamily, devicePixelRatio: prevCtx.devicePixelRatio);
     try {
       fn();
     } finally {

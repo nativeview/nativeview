@@ -260,12 +260,16 @@ double _floatOr(NvShaderUniformsView? uniforms, Key64 hash, double def) =>
   );
 }
 
+/// Maximum pixel count permitted in one CPU `renderShaderPresetRgba` allocation (`16384 * 16384`
+/// capped well within 32-bit and JS 53-bit integer limits so `width * height * 4` never overflows).
+const int _maxRenderPixels = 0x1FFFFFFF ~/ 4;
+
 /// Renders [preset] into a tightly packed `width * height * 4` RGBA8 [Uint8List] using pixel
 /// centers `((x + 0.5) / width, (y + 0.5) / height)`, hoisting uniform lookups out of the pixel
 /// loop.
 ///
 /// If [out] is provided, writes into it (returning `null` if `out.length < width * height * 4`).
-/// Returns `null` when `width <= 0` or `height <= 0`.
+/// Returns `null` when `width <= 0`, `height <= 0`, or `width * height * 4` would overflow.
 Uint8List? renderShaderPresetRgba(
   int preset,
   int width,
@@ -274,7 +278,7 @@ Uint8List? renderShaderPresetRgba(
   NvShaderUniformsView? uniforms,
   Uint8List? out,
 }) {
-  if (width <= 0 || height <= 0) {
+  if (width <= 0 || height <= 0 || width > _maxRenderPixels ~/ height) {
     return null;
   }
   final byteLen = width * height * 4;
