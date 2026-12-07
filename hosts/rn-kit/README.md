@@ -33,8 +33,9 @@ cd hosts/rn-kit/example/android
 ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a
 ```
 
-## Automated iOS Simulator E2E
+## Automated iOS Simulator & Android Emulator E2E
 
 ```bash
 ./hosts/rn-kit/e2e/run.sh
+./hosts/rn-kit/e2e/run-android.sh
 ```

@@ -26,8 +26,9 @@ bun run typecheck
 bun run ios          # or `bun run android`
 ```
 
-## Automated iOS Simulator E2E
+## Automated iOS Simulator & Android Emulator E2E
 
 ```bash
 ./hosts/nitro-ui-kit/e2e/run.sh
+./hosts/nitro-ui-kit/e2e/run-android.sh
 ```

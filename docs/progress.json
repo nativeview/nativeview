@@ -1337,12 +1337,9 @@
       },
       {
         "id": "nitro-ui-kit",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Shared bare margelo/nitro-ui 0.3.0 runtime kit (@nativeview/nitro-ui): exports NativeViewHost + NativeViewAppleHost SwiftPM products over dynamic NvRuntime.xcframework, :runtime Android Java/jniLibs wiring, verified NitroUI 0.3.0 iOS Simulator + Android Gradle APK example builds with examples/embed-card, TypeScript typecheck, and automated headless iOS Simulator runtime E2E (`hosts/nitro-ui-kit/e2e/run.sh`) verifying dynamic framework loading, BinWriter/BinReader props & outbound events, intrinsic sizing, UIKit hitTest/tap dispatch, imperative reset_count, and teardown.",
-        "gaps": [
-          "Live Android Emulator runtime E2E remains pending (Gradle compilation, CMake native build, and APK packaging with libnv_android_shell.so + libembed_card.so are verified)."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Shared bare margelo/nitro-ui 0.3.0 runtime kit (@nativeview/nitro-ui): exports NativeViewHost + NativeViewAppleHost SwiftPM products over dynamic NvRuntime.xcframework, :runtime Android Java/jniLibs wiring (libnv_android_shell.so + libnativeview_image.so), verified NitroUI 0.3.0 iOS Simulator + Android Gradle APK example builds with examples/embed-card, TypeScript typecheck, and automated live iOS Simulator (`hosts/nitro-ui-kit/e2e/run.sh`) + Android Emulator (`hosts/nitro-ui-kit/e2e/run-android.sh`) runtime E2E suites verifying dynamic loading, BinWriter/BinReader props & outbound events, intrinsic Model A sizing, native tap dispatch, imperative reset_count, and teardown."
       },
       {
         "id": "qt-shell",
@@ -1355,12 +1352,9 @@
       },
       {
         "id": "rn-kit",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Shared React Native Fabric runtime kit (@nativeview/rn): NativeViewReactNative CocoaPod over dynamic NvRuntime.xcframework, pure-ViewGroup :nativeview_rn Android library (zero Compose), verified RN 0.88.1 Fabric iOS Simulator CocoaPods/xcodebuild + Android Gradle APK example builds with examples/embed-card, TypeScript typecheck, and automated headless iOS Simulator runtime E2E (`hosts/rn-kit/e2e/run.sh`) verifying dynamic framework loading, EmbedCardComponentView ObjC++ rendering, binary BinWriter/BinReader props & outbound events, sizeThatFits, UIKit hitTest/tap dispatch, reset_count, and teardown.",
-        "gaps": [
-          "Live Android Emulator runtime E2E remains pending (Gradle compilation of :nativeview_rn + :nativeview_embed-card, CMake native build, and APK packaging with libnv_android_shell.so + libembed_card.so are verified)."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Shared React Native Fabric runtime kit (@nativeview/rn): NativeViewReactNative CocoaPod over dynamic NvRuntime.xcframework, pure-ViewGroup :nativeview_rn Android library (zero Compose, libnv_android_shell.so + libnativeview_image.so), verified RN 0.88.1 Fabric iOS Simulator CocoaPods/xcodebuild + Android Gradle APK example builds with examples/embed-card, TypeScript typecheck, and automated live iOS Simulator (`hosts/rn-kit/e2e/run.sh`) + Android Emulator (`hosts/rn-kit/e2e/run-android.sh`) runtime E2E suites verifying dynamic loading, binary BinWriter/BinReader props & outbound events, intrinsic Model A sizing, native tap dispatch, reset_count, and teardown."
       },
       {
         "id": "skia-shell",
