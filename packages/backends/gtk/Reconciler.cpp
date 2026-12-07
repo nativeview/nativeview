@@ -228,10 +228,10 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   }
   apply_geometry(v, node);
   gtk_widget_set_opacity(w, static_cast<double>(std::clamp(node.visual.opacity, 0.0f, 1.0f)));
-  gtk_widget_set_visible(w, node.visual.visibility != NV_VISIBILITY_HIDDEN);
+  gtk_widget_set_visible(w, !node.display_none && !node.visibility_hidden);
   const bool clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
   gtk_widget_set_overflow(w, clips ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
-  gtk_widget_set_cursor_from_name(w, gtk_internal::cursor_name(node.interaction.cursor));
+  gtk_widget_set_cursor_from_name(w, node.pointer_events_none ? nullptr : gtk_internal::cursor_name(node.interaction.cursor));
   if (v.dom_id != node.debug_id.id) {
     v.dom_id.assign(node.debug_id.id);
     relations_dirty_ = true;

@@ -17,6 +17,7 @@ import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +46,8 @@ final class NvOverlayLayer {
     private int modal;
     private int closeTarget;
     private boolean hasBackHandler;
+    private int virtualFocusedNodeId;
+    private final Map<Integer, Integer> inlineFocusOwners = new HashMap<>();
     /** Shared top-layer focus bookkeeping (nested modals, popovers inside modals, removed openers). */
     private final OverlayFocusRestore overlayFocus = new OverlayFocusRestore();
     /** Reusable zero-alloc focus host adapter bound for each {@link #reconcile}/{@link #afterFrame}. */
@@ -86,6 +89,60 @@ final class NvOverlayLayer {
     /** Clears scoped raw touch release suppression once `dispatchTouchEvent` unwinds. */
     void clearRawPointerRelease() {
         overlayRoot.clearRawPointerRelease();
+    }
+
+    int virtualFocusedNodeId() { return virtualFocusedNodeId; }
+
+    void clearVirtualFocus(FrameHost surface) {
+        final int prev = virtualFocusedNodeId;
+        if (prev == 0) return;
+        virtualFocusedNodeId = 0;
+        if (surface != null) surface.send(r -> r.blur(prev, NvSceneRenderer.now()));
+    }
+
+    boolean focusVirtualNode(int nodeId, FrameHost surface, NvSceneRenderer renderer) {
+        if (nodeId == 0) { clearVirtualFocus(surface); return false; }
+        final int prevVirtual = virtualFocusedNodeId;
+        final View curFocus = root.findFocus();
+        final int prevReal = prevVirtual == 0 ? renderer.nodeIdOf(curFocus) : 0;
+        final Integer ownerId = inlineFocusOwners.get(nodeId);
+        final View hostView = ownerId != null && renderer.viewOf(ownerId) != null ? renderer.viewOf(ownerId) : root;
+        if (hostView != curFocus) {
+            renderer.quietly(() -> {
+                if (!hostView.isFocusable()) hostView.setFocusable(true);
+                if (!hostView.isFocusableInTouchMode()) hostView.setFocusableInTouchMode(true);
+                hostView.requestFocus();
+            });
+        }
+        virtualFocusedNodeId = nodeId;
+        if (surface != null && nodeId != prevVirtual) {
+            surface.send(r -> {
+                final long ts = NvSceneRenderer.now();
+                final int prev = prevVirtual != 0 ? prevVirtual : prevReal;
+                if (prev != 0 && prev != nodeId) r.blur(prev, ts);
+                r.focus(nodeId, ts);
+            });
+        }
+        return true;
+    }
+
+    private void syncInlineFocusOwners(SceneReader s, FrameHost surface) {
+        inlineFocusOwners.clear();
+        for (int i = 1, cap = s.nodeCapacity(); i < cap; i++) {
+            if (!s.isLive(i) || !s.isInline(i) || s.facts().focusableAt(i) == 0) continue;
+            int p = s.parent(i), hops = 0;
+            while (p != 0 && hops++ < cap) {
+                final int pIdx = s.resolve(p);
+                if (pIdx <= 0) { p = 0; break; }
+                if (!s.isInline(pIdx)) break;
+                p = s.parent(pIdx);
+            }
+            inlineFocusOwners.put(s.nodeId(i), p);
+        }
+        if (virtualFocusedNodeId != 0) {
+            final int vIdx = s.resolve(virtualFocusedNodeId);
+            if (vIdx < 0 || s.facts().focusableAt(vIdx) == 0) clearVirtualFocus(surface);
+        }
     }
 
     /** Forwards a surface-level touch event to core before any child View sees it. */
@@ -195,6 +252,7 @@ final class NvOverlayLayer {
 
         setInert(contentRoot, nextModal != 0);
         modal = nextModal;
+        syncInlineFocusOwners(s, surface);
         focusHost.bind(surface, renderer);
         try {
             overlayFocus.settleHost(s, focusedBefore, focusHost);
@@ -227,9 +285,10 @@ final class NvOverlayLayer {
             this.renderer = null;
         }
 
-        @Override public int focusedNode() { return renderer.nodeIdOf(root.findFocus()); }
-        @Override public boolean focusNode(int nodeId) { return renderer.focusNode(nodeId); }
+        @Override public int focusedNode() { return renderer.focusedNodeId(root.findFocus()); }
+        @Override public boolean focusNode(int nodeId) { return renderer.focusNode(nodeId, surface); }
         @Override public void clearFocus() {
+            clearVirtualFocus(surface);
             final View focused = root.findFocus();
             if (focused != null) focused.clearFocus();
             contentRoot.clearFocus();
@@ -247,6 +306,8 @@ final class NvOverlayLayer {
         modal = 0;
         closeTarget = 0;
         hasBackHandler = false;
+        virtualFocusedNodeId = 0;
+        inlineFocusOwners.clear();
         overlayFocus.clear();
         focusHost.unbind();
         setInert(contentRoot, false);

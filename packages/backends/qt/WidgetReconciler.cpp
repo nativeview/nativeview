@@ -68,7 +68,7 @@ void view_activate(QtNodeView* view, QPointF pos) {
 }
 
 void view_hover(QtNodeView* view, NvInteractionEvent kind, QPointF pos) {
-  if (view == nullptr || view->sem.disabled) return;
+  if (view == nullptr || view->sem.disabled || view->pointer_events_none) return;
   if (kind == NV_INTERACTION_EVENT_POINTER_ENTER || kind == NV_INTERACTION_EVENT_POINTER_LEAVE) {
     const bool enter = kind == NV_INTERACTION_EVENT_POINTER_ENTER;
     if (view->hovered == enter) return;
@@ -79,12 +79,20 @@ void view_hover(QtNodeView* view, NvInteractionEvent kind, QPointF pos) {
 }
 
 void view_focus(QtNodeView* view, bool focused) {
-  if (view == nullptr || !view->sem.focusable) return;
+  if (view == nullptr || !view->sem.focusable || view->host->suppressing_native_focus_) return;
+  if (focused && view->host->virtual_focused_node_ != 0u) view->host->clear_virtual_focus();
   (void)view->host->dispatch_focus(view->id, focused);
 }
 
 void view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing) {
   if (view == nullptr || view->sem.disabled) return;
+  if (view->host->virtual_focused_node_ != 0u) {
+    const MappedQtKey mapped = map_qt_key(event, composing);
+    if (!mapped.key.empty()) {
+      (void)view->host->dispatch_key(view->host->virtual_focused_node_, kind, mapped.key, mapped.code, mapped.flags, mapped.key_code);
+    }
+    return;
+  }
   // An unaccepted key propagates to the ancestor widgets: the focused descendant view already
   // forwarded it (the app bubbles it), so an ancestor view never forwards it again.
   if (const QWidget* fw = view->widget->window()->focusWidget();
@@ -405,8 +413,10 @@ void NvQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& n
   v.drag_accept = node.drag_drop.accept;
   v.drop_effect = node.drag_drop.drop_effect;
   v.wants_press = node.wants(NV_INTERACTION_EVENT_PRESS);
-  const bool activatable = !node.interaction.disabled && v.wants_press;
-  if (node.interaction.cursor != NV_CURSOR_KIND_AUTO) {
+  v.pointer_events_none = node.pointer_events_none;
+  v.widget->setAttribute(Qt::WA_TransparentForMouseEvents, v.pointer_events_none && node.children.empty());
+  const bool activatable = !node.interaction.disabled && !v.pointer_events_none && v.wants_press;
+  if (!v.pointer_events_none && node.interaction.cursor != NV_CURSOR_KIND_AUTO) {
     v.widget->setCursor(qt_cursor_shape(node.interaction.cursor));
   } else if (activatable) {
     v.widget->setCursor(Qt::PointingHandCursor);
@@ -417,8 +427,8 @@ void NvQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& n
     const bool can_focus = !node.interaction.disabled && (node.interaction.focusable ||
         (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u));
     v.frame->setFocusPolicy(can_focus ? Qt::StrongFocus : Qt::NoFocus);
-    v.frame->setMouseTracking(node.wants(NV_INTERACTION_EVENT_POINTER_MOVE));
-    const bool wants_drop = !node.interaction.disabled && v.drag_accept != 0u;
+    v.frame->setMouseTracking(!v.pointer_events_none && node.wants(NV_INTERACTION_EVENT_POINTER_MOVE));
+    const bool wants_drop = !node.interaction.disabled && !v.pointer_events_none && v.drag_accept != 0u;
     v.frame->setAcceptDrops(wants_drop);
     if (!wants_drop) v.drag_session_id = 0u;
   }

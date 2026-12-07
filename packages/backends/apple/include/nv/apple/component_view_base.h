@@ -49,6 +49,8 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 /// The node takes keyboard focus (an enabled focusable, tab stop or press target): on macOS the
 /// view accepts first responder and joins the key-view loop, so its keys reach the runtime.
 @property (nonatomic, assign) BOOL nvFocusable;
+@property (nonatomic, assign) BOOL nvVisibilityHidden;
+@property (nonatomic, assign) BOOL nvPointerEventsNone;
 @end
 
 /// Shared iOS & macOS view hosting one runtime surface through `NvAppleComponentHost`.

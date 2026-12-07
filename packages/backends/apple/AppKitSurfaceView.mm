@@ -211,7 +211,7 @@ using nv::apple::NodeView;
                                                                      : NSScrollElasticityAutomatic;
   }
 
-  if (node.interactive && !node.semantics.disabled) {
+  if (node.interactive && !node.semantics.disabled && !node.style.pointer_events_none && node.style.visible) {
     if (!nv::apple::takes_node_presses(view)) {
       [view addGestureRecognizer:[[NvAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeClick:)]];
     }

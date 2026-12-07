@@ -16,6 +16,7 @@ import android.text.style.MetricAffectingSpan;
 import android.text.style.StrikethroughSpan;
 import android.text.style.UnderlineSpan;
 import android.util.TypedValue;
+import android.view.MotionEvent;
 import android.widget.TextView;
 
 import io.github.nativeview.host.ParagraphSlabs;
@@ -31,7 +32,8 @@ import io.github.nativeview.host.generated.NvTables;
  * {@code StaticLayout.Builder} work on first measure/draw) and dirty-gates style setters so
  * unchanged truncated or selectable text avoids redundant relayouts on attach/update.
  */
-final class NvTextView extends TextView {
+final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarget {
+    private boolean pointerEventsNone;
     private StaticLayout handedOffLayout;
     private int handedOffEpoch = -1;
     private int handedOffWidthPx = -1;
@@ -60,6 +62,10 @@ final class NvTextView extends TextView {
         setIncludeFontPadding(false);
         setPadding(0, 0, 0, 0);
     }
+
+    @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+    @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) { return !pointerEventsNone && super.dispatchTouchEvent(ev); }
 
     boolean applyTextStyleIfChanged(TextStyle st, int layoutDir, float fontScale) {
         final int argb = Rgba.toArgb(st.color);

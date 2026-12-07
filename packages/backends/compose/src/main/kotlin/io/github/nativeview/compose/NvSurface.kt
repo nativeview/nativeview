@@ -390,7 +390,7 @@ private fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvPaintBox(node.box, comp.paintLayer) { painter.draw(this, snapshot) }
                 .nvSemantics(node, visible)
-                .then(if (visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (visible && !node.pointerEventsNone && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             Box(mod) { for (child in node.children) NvNodeContent(scene, child, controller, visible) }
         } else if (comp is NvComposeNativeViewComponent && snapshot != null) {
@@ -399,7 +399,7 @@ private fun NvNodeContent(
                 .nvLayer(node.box)
                 .then(if (ownChrome) Modifier.nvOutline(node.box) else Modifier.nvBox(node.box))
                 .nvSemantics(node, visible)
-                .then(if (!ownChrome && visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (!ownChrome && visible && !node.pointerEventsNone && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
                 for (child in node.children) NvNodeContent(scene, child, controller, visible)
@@ -409,7 +409,7 @@ private fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvBox(node.box)
                 .nvSemantics(node, visible)
-                .then(if (visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (visible && !node.pointerEventsNone && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             when (node.kind) {
                 NvNodeKind.TEXT -> NvLeafText(node, base, visible, density, controller.fontScale)
@@ -470,8 +470,8 @@ private fun NvScrollContainer(scene: NvSceneState, node: NvNode, base: Modifier,
     } else base
     val vOverscroll = if (node.overscrollBehaviorY == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
     val hOverscroll = if (node.overscrollBehaviorX == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
-    if (node.scrollsVertically) scroller = scroller.verticalScroll(down, enabled = visible, overscrollEffect = vOverscroll)
-    if (node.scrollsHorizontally) scroller = scroller.horizontalScroll(across, enabled = visible, overscrollEffect = hOverscroll)
+    if (node.scrollsVertically) scroller = scroller.verticalScroll(down, enabled = visible && !node.pointerEventsNone, overscrollEffect = vOverscroll)
+    if (node.scrollsHorizontally) scroller = scroller.horizontalScroll(across, enabled = visible && !node.pointerEventsNone, overscrollEffect = hOverscroll)
     // `ScrollAxes.NONE` (`overflow: hidden`): no user scrolling, but it clips its content and the
     // runtime still scrolls it programmatically (a web scroll-to), so the content shifts by it.
     val clipped = node.scrollAxes == NvTables.Values.ScrollAxes.NONE

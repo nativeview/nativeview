@@ -161,6 +161,7 @@ struct QtNodeView {
   uint8_t drop_effect = 0u;
   uint32_t drag_session_id = 0u;
   bool wants_press = false;
+  bool pointer_events_none = false;
   bool hovered = false;
   BoxVisual visual;
   bool clips = false;  // `overflow` != visible (rounded frames mask their children)
@@ -243,8 +244,8 @@ class NvQtWidget::Impl final : public QtHost {
   /// `w` lies outside every inert subtree of the owner.
   [[nodiscard]] bool in_active_layer(const QWidget* w) const noexcept;
   [[nodiscard]] uint32_t focused_node() const noexcept;
-  /// Tab / Backtab while a modal is open: cycles focus within the active layer; `false` when no
-  /// modal is open (normal focus chain).
+  void clear_virtual_focus();
+  bool focus_virtual_node(uint32_t target_id);
   bool trap_tab(bool next);
   /// After a sync: the shared `host::settle_overlay_focus` (opener restore, modal trap, blur out of
   /// a closed modal; a blur focuses the owner so keys still reach the root).
@@ -278,6 +279,8 @@ class NvQtWidget::Impl final : public QtHost {
   uint64_t reconcile_update_count_ = 0u;
   uint64_t reconcile_move_count_ = 0u;
   uint32_t drag_session_seq_ = 0u;
+  uint32_t virtual_focused_node_ = 0u;
+  bool suppressing_native_focus_ = false;
   bool tearing_down_ = false;
 
   void invalidate_node_paint(uint32_t node_id) noexcept override;

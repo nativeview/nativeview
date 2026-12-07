@@ -100,6 +100,7 @@ data class NvNode(
     val box: NvBox,
     val semantics: NvSemantics,
     val pressable: Boolean,
+    val pointerEventsNone: Boolean = false,
     val children: List<Int>,
     val text: String = "",
     val textStyle: NvTextStyle = NvTextStyle(),

@@ -88,6 +88,7 @@ void NvQtWidget::Impl::clear_views() {
   native_components_.clear_plugins();
   native_components_.reset_binding();
   modal_focus_.clear();
+  virtual_focused_node_ = 0u;
   restack_.clear();
   scroll_dirty_.clear();
   root_synced_ = false;
@@ -102,6 +103,7 @@ void NvQtWidget::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
 }
 
 void NvQtWidget::Impl::on_frame0_booted() {
+  virtual_focused_node_ = 0u;
   if (QWidget* fw = owner_->focusWidget(); fw != nullptr && owner_->isAncestorOf(fw)) {
     fw->clearFocus();
   }
@@ -111,6 +113,14 @@ void NvQtWidget::Impl::on_frame0_booted() {
 size_t NvQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   const uint32_t focused_before = focused_node();  // before hiding a closed overlay moves Qt focus
   const size_t touched = sync_tree(scene.reader(), tree_, adapter_);
+  if (virtual_focused_node_ != 0u) {
+    const auto& r = scene.reader();
+    const uint32_t idx = host::node_index(virtual_focused_node_);
+    const NvNodeRow* row = r.is_live(idx) ? r.row(idx) : nullptr;
+    if (row == nullptr || row->generation != host::node_generation(virtual_focused_node_) || r.facts().focusable_at(idx) == 0u) {
+      clear_virtual_focus();
+    }
+  }
   modal_focus_.update(tree_.top_layer(), focused_before);
   const auto offs = scene.reader().scroll_offsets();
   published_scroll_offsets_.assign(offs.begin(), offs.end());
@@ -303,6 +313,14 @@ void NvQtWidget::keyPressEvent(QKeyEvent* event) {
   // before it propagated here; with none focused, through the root); the runtime closes the
   // overlay when it is unconsumed. Consumed here iff an open overlay would close for it.
   const MappedQtKey mapped = map_qt_key(*event);
+  if (impl_->virtual_focused_node_ != 0u && !mapped.key.empty()) {
+    (void)impl_->dispatch_key(impl_->virtual_focused_node_, NV_INTERACTION_EVENT_KEY_DOWN, mapped.key, mapped.code,
+                              mapped.flags, mapped.key_code);
+    if (host::is_close_request_key(mapped.key) && impl_->tree_.top_layer().owns_close_request(mapped.key)) {
+      event->accept();
+      return;
+    }
+  }
   if (host::is_close_request_key(mapped.key)) {
     const bool owns = impl_->tree_.top_layer().owns_close_request(mapped.key);
     if (impl_->focused_node() == 0u) {

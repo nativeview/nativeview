@@ -69,15 +69,17 @@ final class NvViewStyle {
             View view, ViewState st, Tables t, SceneReader s, int index, float density,
             boolean preserveDefaultBackground, boolean skipBackgroundAndAlpha) {
         final boolean displayNone = SceneSemantics.displayNone(s, index);
+        final boolean visHidden = !displayNone && SceneSemantics.effectiveVisibilityHidden(s, t, index);
         final int row = s.rowOf(t.visual, index);
         final boolean paintView = view instanceof NvAndroidPaintView, boxView = view instanceof NvBoxViews.BoxFrameLayout;
+        NvBoxViews.applyPointerEvents(view, SceneSemantics.pointerEventsNone(s, t, index));
         if (row < 0) {
-            if (boxView) { final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view; bf.setClipOverflow(false, 0f, 0f); bf.setPointerEventsNone(SceneSemantics.pointerEventsNone(s, t, index)); }
+            if (boxView) ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f, 0f);
             if (!skipBackgroundAndAlpha) { clearBoxBackground(view, st, paintView, preserveDefaultBackground); if (view.getAlpha() != 1f) view.setAlpha(1f); }
             st.lastRadiusBits = 0;
             clearBoxOutline(view, st);
             if (view.getTranslationZ() != 0f) view.setTranslationZ(0f);
-            final int vis = displayNone ? View.GONE : View.VISIBLE;
+            final int vis = displayNone ? View.GONE : (visHidden ? View.INVISIBLE : View.VISIBLE);
             if (view.getVisibility() != vis) view.setVisibility(vis);
             st.boxStyled = true;
             return;
@@ -137,9 +139,7 @@ final class NvViewStyle {
         }
         applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, radius, density);
         if (boxView) {
-            final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view;
-            bf.setClipOverflow(clipsOverflow, radiusPx, stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f);
-            bf.setPointerEventsNone(SceneSemantics.pointerEventsNone(s, t, index));
+            ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(clipsOverflow, radiusPx, stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f);
         }
         if (!skipBackgroundAndAlpha) {
             final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
@@ -147,7 +147,7 @@ final class NvViewStyle {
         }
         final float z = v.i32(row, NvTables.Visual.Z_INDEX) * density;
         if (view.getTranslationZ() != z) view.setTranslationZ(z);
-        final int vis = displayNone ? View.GONE : (v.u32(row, NvTables.Visual.VISIBILITY) == NvTables.Values.Visibility.HIDDEN ? View.INVISIBLE : View.VISIBLE);
+        final int vis = displayNone ? View.GONE : (visHidden ? View.INVISIBLE : View.VISIBLE);
         if (view.getVisibility() != vis) view.setVisibility(vis);
         st.boxStyled = true;
     }
@@ -166,7 +166,9 @@ final class NvViewStyle {
             st.outline.detach();
             view.getOverlay().remove(st.outline);
             st.outline = null;
-            if (view instanceof NvBoxViews.BoxFrameLayout && view.getBackground() == null) view.setWillNotDraw(true);
+            if (view instanceof NvBoxViews.BoxFrameLayout && view.getBackground() == null && view.getForeground() == null) {
+                view.setWillNotDraw(true);
+            }
         }
     }
 
@@ -403,6 +405,16 @@ final class NvViewStyle {
             v = p instanceof View ? (View) p : null;
         }
         return false;
+    }
+
+    /** True when {@code view} is {@code VISIBLE} and no ancestor up to {@code stopAt} is {@code GONE}. */
+    static boolean isSubtreeVisible(View view, View stopAt) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return false;
+        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+            if (v.getVisibility() == View.GONE) return false;
+            if (v == stopAt) return true;
+        }
+        return true;
     }
 
     static int px(float dp, float density) { return Float.isFinite(dp) ? Math.round(dp * density) : 0; }

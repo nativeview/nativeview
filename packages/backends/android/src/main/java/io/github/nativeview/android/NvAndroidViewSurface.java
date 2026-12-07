@@ -340,7 +340,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     }
 
     private boolean handleTabFocus(boolean reverse) {
-        final int cur = renderer.nodeIdOf(findFocus());
+        final int cur = renderer.focusedNodeId(findFocus());
         final int dir = reverse ? NvRuntimeAbi.FOCUS_DIR_PREV : NvRuntimeAbi.FOCUS_DIR_NEXT;
         final int flags = NvRuntimeAbi.FOCUS_TRAVERSE_NO_WRAP | NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW;
         focusTargetOut[0] = 0;
@@ -353,8 +353,8 @@ public final class NvAndroidViewSurface extends FrameLayout {
         }
         final int target = focusTargetOut[0];
         final boolean trapped = (focusFlagsOut[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED) != 0;
-        if (target == 0) return trapped;
-        if (renderer.focusNode(target)) return true;
+        if (target == 0) { if (!trapped) renderer.clearVirtualFocus(backend); return trapped; }
+        if (renderer.focusNode(target, backend)) return true;
         return trapped;
     }
 
@@ -609,7 +609,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         final String key = AndroidKeys.key(code, unicodeChar);
         final String physical = AndroidKeys.code(code);
         keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
-        keySend.sendEx(backend, kind, renderer.nodeIdOf(findFocus()), NvSceneRenderer.now(),
+        keySend.sendEx(backend, kind, renderer.focusedNodeId(findFocus()), NvSceneRenderer.now(),
                 key, physical, flags, code, keyDispositionOut);
         return keyDispositionOut[0] == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED;
     }

@@ -307,8 +307,16 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [self _deferToNextTurn:^(NvAppleComponentHost *host) { [host dispatchFocusOnNodeId:nodeId focused:focused]; }];
     return;
   }
-  if (focused) _trackedFocusedNodeId = nodeId;
-  else if (_trackedFocusedNodeId == nodeId) _trackedFocusedNodeId = 0u;
+  if (focused) {
+    if (_virtualFocusedNodeId != 0u && _virtualFocusedNodeId != nodeId) {
+      const uint32_t prev = _virtualFocusedNodeId;
+      _virtualFocusedNodeId = 0u;
+      [self _dispatchEvent:nv::host::EventFactory{_surfaceId}.focus(prev, false)];
+    }
+    _trackedFocusedNodeId = nodeId;
+  } else if (_trackedFocusedNodeId == nodeId) {
+    _trackedFocusedNodeId = 0u;
+  }
   [self _dispatchEvent:nv::host::EventFactory{_surfaceId}.focus(nodeId, focused == YES)];
 }
 

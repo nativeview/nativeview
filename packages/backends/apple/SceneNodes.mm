@@ -61,8 +61,9 @@ NodeView node_view(const NodeData &n) {
   s.z_index = n.visual.z_index;
   s.clips_children = n.has_scroll || n.kind == nv::host::NodeKind::Scroll ||
                      n.visual.overflow_x != NV_OVERFLOW_VISIBLE || n.visual.overflow_y != NV_OVERFLOW_VISIBLE;
-  s.visible = n.visual.visibility != NV_VISIBILITY_HIDDEN;
+  s.visible = !n.display_none && !n.visibility_hidden;
   s.display_none = n.display_none;
+  s.pointer_events_none = n.pointer_events_none;
   s.text_rgba = n.text_style.color;
   s.font_family.assign(n.text_style.font_family);
   if (std::isfinite(n.text_style.font_size) && n.text_style.font_size > 0.0f) s.font_size = n.text_style.font_size;
@@ -130,7 +131,7 @@ NodeView node_view(const NodeData &n) {
     a.value_now = n.a11y.value_now;
     a.value_min = n.a11y.value_min;
     a.value_max = n.a11y.value_max;
-    a.hidden = n.a11y.hidden;
+    a.hidden = n.a11y.hidden || n.display_none || n.visibility_hidden;
     a.modal = n.a11y.modal;
     a.current = n.a11y.current;
     a.selected = n.a11y.selected;

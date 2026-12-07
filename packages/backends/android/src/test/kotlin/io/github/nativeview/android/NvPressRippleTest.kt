@@ -6,7 +6,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import io.github.nativeview.host.generated.NvTables
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -96,14 +95,96 @@ class NvPressRippleTest : RendererTestBase() {
         s5.dirty = intArrayOf(2)
         r.apply(s5.reader(), host)
         assertNull("clearing pressable detaches foreground ripple", btn.foreground)
+    }
 
-        // Per-corner radii overload configures all 8 corner radii on the mask drawable.
-        val st = NvViewStyle.ViewState()
-        val radii = floatArrayOf(12f, 12f, 24f, 24f, 6f, 6f, 0f, 0f)
-        NvBoxViews.syncPressRipple(plain, st, radii)
-        val perCornerRipple = plain.foreground as RippleDrawable
-        val perCornerMask = perCornerRipple.findDrawableByLayerId(android.R.id.mask) as GradientDrawable
-        assertArrayEquals(radii, perCornerMask.cornerRadii, 0.01f)
+    @Test
+    fun clearingFocusOutlineOnBackgroundlessPressableBoxPreservesDrawableRipple() {
+        val s1 = TestScene(capacity = 4, frameId = 1L)
+            .node(1, 0, 0f, 0f, 200f, 100f)
+            .node(2, 1, 10f, 10f, 120f, 44f)
+        val vis1 = s1.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        val inter1 = s1.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s1.set(vis1, 2, NvTables.Visual.OUTLINE_COLOR, 0xFF3366FF.toInt())
+            .set(vis1, 2, NvTables.Visual.OUTLINE_WIDTH, 2f)
+            .setEvents(inter1, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        apply(s1)
+
+        val btn = view(s1, 2)
+        assertNull("box has no background drawable", btn.background)
+        assertTrue("box has foreground RippleDrawable", btn.foreground is RippleDrawable)
+        assertFalse("box must draw foreground ripple & outline", btn.willNotDraw())
+
+        // Clearing focus outline on frame 2 must NOT re-set willNotDraw(true) while RippleDrawable is attached.
+        val s2 = TestScene(capacity = 4, frameId = 2L)
+            .node(1, 0, 0f, 0f, 200f, 100f)
+            .node(2, 1, 10f, 10f, 120f, 44f)
+        val inter2 = s2.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s2.setEvents(inter2, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        s2.dirty = intArrayOf(2)
+        apply(s2)
+
+        assertNull("background stays null", btn.background)
+        assertTrue("foreground RippleDrawable remains attached", btn.foreground is RippleDrawable)
+        assertFalse("clearing outline must keep willNotDraw == false for foreground ripple", btn.willNotDraw())
+    }
+
+    @Test
+    fun disabledAncestorSuppressesPressRipple() {
+        val s = TestScene(capacity = 5, frameId = 1L)
+            .node(1, 0, 0f, 0f, 200f, 100f)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 10f, 10f, 120f, 44f)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s.set(inter, 2, NvTables.Interaction.DISABLED, 1)
+            .setEvents(inter, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        apply(s)
+
+        assertNull("disabled ancestor must suppress press ripple on pressable descendant", view(s, 3).foreground)
+    }
+
+    @Test
+    fun visibleChildInsideVisibilityHiddenParentAndTextPointerEventsNone() {
+        val s = TestScene(capacity = 6, frameId = 1L)
+            .node(1, 0, 0f, 0f, 200f, 100f)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 100f, 0f, 100f, 100f)
+            .node(4, 1, 0f, 0f, 80f, 40f)
+        val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        val txt = s.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        s.set(vis, 2, NvTables.Visual.VISIBILITY, NvTables.Values.Visibility.HIDDEN)
+            .setEvents(inter, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            .set(vis, 3, NvTables.Visual.VISIBILITY, NvTables.Values.Visibility.VISIBLE)
+            .setEvents(inter, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            .set(txt, 4, NvTables.Text.TEXT, "NoTouch")
+            .set(inter, 4, NvTables.Interaction.POINTER_EVENTS, NvTables.Values.PointerEvents.NONE)
+            .setEvents(inter, 4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        apply(s)
+
+        val hiddenParent = view(s, 2)
+        val visibleChild = view(s, 3)
+        val textNone = view(s, 4)
+        assertEquals(View.INVISIBLE, hiddenParent.visibility)
+        assertEquals(View.VISIBLE, visibleChild.visibility)
+        hiddenParent.measure(
+            View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
+        )
+        hiddenParent.layout(0, 0, 200, 100)
+        visibleChild.layout(100, 0, 200, 100)
+        textNone.layout(0, 0, 80, 40)
+
+        val hitHiddenParent = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 25f, 50f, 0)
+        assertFalse("visibility: hidden parent skips self touch", hiddenParent.dispatchTouchEvent(hitHiddenParent))
+        hitHiddenParent.recycle()
+
+        val hitVisibleChild = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 150f, 50f, 0)
+        assertTrue("visibility: visible child inside visibility: hidden parent receives touch", hiddenParent.dispatchTouchEvent(hitVisibleChild))
+        hitVisibleChild.recycle()
+
+        val hitTextNone = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 20f, 20f, 0)
+        assertFalse("pointer_events: none NvTextView skips touch", textNone.dispatchTouchEvent(hitTextNone))
+        hitTextNone.recycle()
     }
 
     @Test

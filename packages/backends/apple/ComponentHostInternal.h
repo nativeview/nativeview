@@ -62,6 +62,7 @@ NS_ASSUME_NONNULL_BEGIN
   nv::apple::ValueArena _arena;
   nv::host::NvValueTree _propsTree;
   uint32_t _trackedFocusedNodeId;
+  uint32_t _virtualFocusedNodeId;
   id<NSObject> _Nullable _reduceMotionObserver;
 #if TARGET_OS_OSX
   dispatch_source_t _memoryPressureSource;
@@ -102,6 +103,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_syncIntrinsicSizeCallback;
 - (void)_cancelTickPacing;
 - (void)_syncTickPacing:(NvTickOutcome)outcome;
+- (void)_clearVirtualFocus;
+- (BOOL)_focusVirtualNodeId:(uint32_t)targetId;
+- (void)_pruneStaleVirtualFocus;
 @end
 
 /// OS memory pressure notifies registered component plugins (`+MemoryPressure`).

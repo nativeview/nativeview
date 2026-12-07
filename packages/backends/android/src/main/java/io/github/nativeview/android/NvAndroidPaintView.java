@@ -4,6 +4,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.content.Context;
+import android.view.MotionEvent;
 import android.widget.FrameLayout;
 
 /**
@@ -16,9 +17,10 @@ import android.widget.FrameLayout;
  * stacking order). {@link NvPaintLayer#FOREGROUND} components paint in {@link #onDrawForeground}
  * above children and borders. Child nodes lay out natively inside this {@link FrameLayout}.
  */
-public final class NvAndroidPaintView extends FrameLayout {
+public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.PointerEventsTarget {
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF borderRect = new RectF();
+    private boolean pointerEventsNone;
 
     private int nodeId;
     private NvAndroidPaintComponent component;
@@ -41,6 +43,12 @@ public final class NvAndroidPaintView extends FrameLayout {
         this.component = component;
         this.density = d;
         invalidate();
+    }
+
+    @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+    @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        return pointerEventsNone ? NvBoxViews.dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
     }
 
     public NvAndroidPaintComponent component() { return component; }

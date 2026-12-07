@@ -475,4 +475,64 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   }
 }
 
+- (void)_clearVirtualFocus {
+  const uint32_t prev = _virtualFocusedNodeId;
+  if (prev == 0u) return;
+  _virtualFocusedNodeId = 0u;
+  _keyEvents.clear();
+  if (_keyEvents.push_blur(_surfaceId, prev, nv::host::EventFactory::now_us())) {
+    [self _dispatchBatch:_keyEvents.batch()];
+  }
+}
+
+- (void)_pruneStaleVirtualFocus {
+  if (_virtualFocusedNodeId == 0u) return;
+  bool liveFocusable = false;
+  if (auto guard = _session.acquire_scene()) {
+    const auto &s = guard->reader();
+    const uint32_t idx = nv::host::node_index(_virtualFocusedNodeId);
+    const NvNodeRow *row = s.is_live(idx) ? s.row(idx) : nullptr;
+    liveFocusable = row != nullptr && row->generation == nv::host::node_generation(_virtualFocusedNodeId) &&
+                    s.facts().focusable_at(idx) != 0u;
+  }
+  if (!liveFocusable) [self _clearVirtualFocus];
+}
+
+- (BOOL)_focusVirtualNodeId:(uint32_t)targetId {
+  if (targetId == 0u) { [self _clearVirtualFocus]; return NO; }
+  const uint32_t prev = [self _focusedNodeId];
+  NvPlatformView *owner = [_adapter nvHostRootView];
+  if (auto guard = _session.acquire_scene()) {
+    const nv::host::SceneReader &scene = guard->reader();
+    for (uint32_t cur = targetId, hops = 0u; cur != 0u && hops < scene.node_capacity(); ++hops) {
+      if (NvPlatformView *v = [_reconciler nativeViewForNodeId:cur]; v != nil) { owner = v; break; }
+      const uint32_t idx = nv::host::node_index(cur);
+      const NvNodeRow *row = scene.is_live(idx) ? scene.row(idx) : nullptr;
+      if (row == nullptr || idx == nv::host::kRootIndex || row->parent == cur) break;
+      cur = row->parent;
+    }
+  }
+  _virtualFocusedNodeId = targetId;
+  const BOOL wasReconciling = _reconciling;
+  _reconciling = YES;
+#if TARGET_OS_OSX
+  if (owner != nil && owner.window != nil) {
+    if (![owner.window makeFirstResponder:owner]) [owner.window makeFirstResponder:[_adapter nvHostRootView]];
+  }
+#else
+  if ([_reconciler focusedPluginNodeId] != 0u) [[_adapter nvHostRootView] endEditing:YES];
+  if (owner != nil && owner.canBecomeFirstResponder) (void)[owner becomeFirstResponder];
+  _trackedFocusedNodeId = targetId;
+#endif
+  _reconciling = wasReconciling;
+  if (prev != targetId) {
+    _keyEvents.clear();
+    const uint64_t ts = nv::host::EventFactory::now_us();
+    if (prev != 0u) (void)_keyEvents.push_blur(_surfaceId, prev, ts);
+    (void)_keyEvents.push_focus(_surfaceId, targetId, ts);
+    if (!_keyEvents.empty()) [self _dispatchBatch:_keyEvents.batch()];
+  }
+  return YES;
+}
+
 @end

@@ -651,6 +651,19 @@ class NvAndroidViewSurfaceTest {
         backend.focusTraverseHandler = { _, _, _ -> 0 to NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED }
         assertTrue(view.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
 
+        // 3b. Inline focusable node (no dedicated native view) gets virtual focus and feeds its id into next Tab.
+        val inlineNodeId = (7 shl 8) or 1
+        var seenCurrent = -1
+        backend.focusTraverseHandler = { cur, _, _ ->
+            seenCurrent = cur
+            if (cur == 0) inlineNodeId to 0 else node2 to 0
+        }
+        assertTrue(view.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+        assertEquals(0, seenCurrent)
+        assertTrue(view.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+        assertEquals(inlineNodeId, seenCurrent)
+        assertEquals(2, componentFocusCalls)
+
         // 4. Destroy triggered during sendKey aborts before focusTraverse.
         val callsBefore = backend.focusTraverseCalls
         backend.onSendHook = { view.destroy() }

@@ -31,54 +31,36 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 
 @implementation NvAppleContainerView
 #if TARGET_OS_OSX
-- (BOOL)isFlipped {
-  return YES;
-}
-
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {
-  (void)event;
-  return YES;
-}
-
-- (BOOL)acceptsFirstResponder {
-  return self.nvFocusable;
-}
-
-- (BOOL)canBecomeKeyView {
-  return self.nvFocusable && !self.isHiddenOrHasHiddenAncestor;
-}
-
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (BOOL)acceptsFirstResponder { return self.nvFocusable; }
+- (BOOL)canBecomeKeyView { return self.nvFocusable && !self.isHiddenOrHasHiddenAncestor; }
 - (BOOL)becomeFirstResponder {
   return nv::apple::notify_responder_focus([super becomeFirstResponder], self.nvFocusHost, self.nvNodeId, YES);
 }
-
 - (BOOL)resignFirstResponder {
   return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
 }
-
 - (NSView *)hitTest:(NSPoint)point {
   NSView *superview = self.superview;
-  if (self.hidden || superview == nil || self.alphaValue < 0.01 ||
-      (self.layer != nil && self.layer.opacity < 0.01f)) {
-    return nil;
-  }
+  if (self.hidden || superview == nil) return nil;
   const BOOL inside = NSPointInRect(point, self.frame);  // both in the superview's coordinates
   if (!inside && nv::apple::clips_overflow(self)) return nil;
   const NSPoint local = [self convertPoint:point fromView:superview];
   for (NSView *sub in self.subviews.reverseObjectEnumerator) {
     if (NSView *hit = [sub hitTest:local]) return hit;
   }
-  return inside ? self : nil;
+  return (inside && !self.nvVisibilityHidden && !self.nvPointerEventsNone) ? self : nil;
 }
 #else
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-  if (!self.userInteractionEnabled || self.hidden || self.alpha < 0.01) return nil;
+  if (!self.userInteractionEnabled || self.hidden) return nil;
   const BOOL inside = [self pointInside:point withEvent:event];
   if (!inside && nv::apple::clips_overflow(self)) return nil;
   for (UIView *sub in self.subviews.reverseObjectEnumerator) {
     if (UIView *hit = [sub hitTest:[self convertPoint:point toView:sub] withEvent:event]) return hit;
   }
-  return inside ? self : nil;
+  return (inside && !self.nvVisibilityHidden && !self.nvPointerEventsNone) ? self : nil;
 }
 
 /// Hardware-keyboard / tvOS focus engine and programmatic non-text focus restoration.
@@ -641,6 +623,11 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {
   view.wantsLayer = YES;
 #endif
   view.hidden = node.style.display_none ? YES : NO;
+  if ([view isKindOfClass:[NvAppleContainerView class]]) {
+    NvAppleContainerView *c = (NvAppleContainerView *)view;
+    c.nvVisibilityHidden = !node.style.visible;
+    c.nvPointerEventsNone = node.style.pointer_events_none;
+  }
   nv::apple::apply_common_layer_style(view.layer, node.style, node.frame.size);
   nv::apple::apply_node_accessibility(view, node.kind, node.semantics);
 }

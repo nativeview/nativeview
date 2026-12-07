@@ -241,6 +241,11 @@ struct NvAppleAdapter {
     h.view.wantsLayer = YES;
 #endif
     h.view.hidden = v.style.display_none ? YES : NO;
+    if ([h.view isKindOfClass:[NvAppleContainerView class]]) {
+      NvAppleContainerView *c = (NvAppleContainerView *)h.view;
+      c.nvVisibilityHidden = !v.style.visible;
+      c.nvPointerEventsNone = v.style.pointer_events_none;
+    }
     h.border_radius = v.style.border_radius;
     apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size);
     apple::apply_node_accessibility(h.view, v.kind, v.semantics);

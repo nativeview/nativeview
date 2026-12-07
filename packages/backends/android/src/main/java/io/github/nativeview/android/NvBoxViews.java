@@ -2,18 +2,25 @@ package io.github.nativeview.android;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 
+import java.lang.ref.WeakReference;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
 /**
@@ -22,19 +29,80 @@ import java.util.function.Consumer;
  * focus rings) unclipped and avoids per-frame {@code getClipBounds} allocations.
  */
 final class NvBoxViews {
-    private static final ColorStateList PRESS_RIPPLE_COLOR = ColorStateList.valueOf(0x20000000);
+    private static final int FALLBACK_RIPPLE_COLOR = 0x20000000;
+    private static WeakReference<Resources.Theme> cachedRippleTheme;
+    private static ColorStateList cachedRippleColor;
+    private static final Set<View> POINTER_NONE_FALLBACK = Collections.newSetFromMap(new WeakHashMap<>());
+
+    interface PointerEventsTarget {
+        void setPointerEventsNone(boolean none);
+        boolean isPointerEventsNone();
+    }
 
     private NvBoxViews() {}
+
+    static void applyPointerEvents(View view, boolean none) {
+        if (view instanceof PointerEventsTarget) { ((PointerEventsTarget) view).setPointerEventsNone(none); return; }
+        if (none) POINTER_NONE_FALLBACK.add(view);
+        else if (!POINTER_NONE_FALLBACK.isEmpty()) POINTER_NONE_FALLBACK.remove(view);
+    }
+
+    static boolean isFallbackPointerEventsNone(View view) {
+        return !POINTER_NONE_FALLBACK.isEmpty() && POINTER_NONE_FALLBACK.contains(view);
+    }
+
+    static boolean dispatchPointerNoneGroup(ViewGroup g, MotionEvent ev) {
+        if (g.getVisibility() == View.GONE || ev.getActionMasked() != MotionEvent.ACTION_DOWN) return false;
+        final float x = ev.getX(), y = ev.getY();
+        for (int i = g.getChildCount() - 1; i >= 0; i--) {
+            final View c = g.getChildAt(i);
+            if (c.getVisibility() == View.GONE) continue;
+            if (c.getVisibility() != View.VISIBLE && !(c instanceof BoxFrameLayout)) continue;
+            final float ox = g.getScrollX() - c.getLeft() - c.getTranslationX();
+            final float oy = g.getScrollY() - c.getTop() - c.getTranslationY();
+            final float cx = x + ox, cy = y + oy;
+            if (cx < 0f || cy < 0f || cx >= c.getWidth() || cy >= c.getHeight()) continue;
+            if (!(c instanceof BoxFrameLayout) && isFallbackPointerEventsNone(c)) continue;
+            ev.offsetLocation(ox, oy);
+            try { if (c.dispatchTouchEvent(ev)) return true; } finally { ev.offsetLocation(-ox, -oy); }
+        }
+        return false;
+    }
+
+    private static ColorStateList resolvePressRippleColor(Context context) {
+        final Resources.Theme theme = context != null ? context.getTheme() : null;
+        if (theme != null && cachedRippleTheme != null && cachedRippleTheme.get() == theme && cachedRippleColor != null) {
+            return cachedRippleColor;
+        }
+        ColorStateList list = null;
+        if (theme != null) {
+            final TypedValue tv = new TypedValue();
+            if (theme.resolveAttribute(android.R.attr.colorControlHighlight, tv, true)) {
+                if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT && tv.type <= TypedValue.TYPE_LAST_COLOR_INT && (tv.data >>> 24) != 0) {
+                    list = ColorStateList.valueOf(tv.data);
+                } else if (tv.resourceId != 0) {
+                    try { list = context.getColorStateList(tv.resourceId); } catch (RuntimeException ignored) {}
+                }
+            }
+        }
+        if (list == null) list = ColorStateList.valueOf(FALLBACK_RIPPLE_COLOR);
+        if (theme != null) { cachedRippleTheme = new WeakReference<>(theme); cachedRippleColor = list; }
+        return list;
+    }
 
     private static void ensurePressRipple(View view, NvViewStyle.ViewState st) {
         if (st.ripple == null) {
             st.rippleMask = new GradientDrawable();
             st.rippleMask.setShape(GradientDrawable.RECTANGLE);
             st.rippleMask.setColor(Color.WHITE);
-            st.ripple = new RippleDrawable(PRESS_RIPPLE_COLOR, null, st.rippleMask);
+            st.ripple = new RippleDrawable(resolvePressRippleColor(view.getContext()), null, st.rippleMask);
             st.lastRippleRadiusBits = Integer.MIN_VALUE;
         }
-        if (!st.hasRipple || view.getForeground() != st.ripple) { view.setForeground(st.ripple); st.hasRipple = true; }
+        if (!st.hasRipple || view.getForeground() != st.ripple) {
+            view.setForeground(st.ripple);
+            if (view instanceof BoxFrameLayout) view.setWillNotDraw(false);
+            st.hasRipple = true;
+        }
     }
 
     /** Attaches or updates a reused foreground {@link RippleDrawable} clipped to uniform {@code radiusPx} (RN #58945). */
@@ -45,17 +113,12 @@ final class NvBoxViews {
         if (st.lastRippleRadiusBits != rBits) { st.rippleMask.setCornerRadius(r); st.lastRippleRadiusBits = rBits; }
     }
 
-    /** Updates the press {@link RippleDrawable} mask with explicit 8-element per-corner radii. */
-    static void syncPressRipple(View view, NvViewStyle.ViewState st, float[] cornerRadiiPx) {
-        if (cornerRadiiPx == null || cornerRadiiPx.length != 8) { syncPressRipple(view, st, 0f); return; }
-        ensurePressRipple(view, st);
-        st.rippleMask.setCornerRadii(cornerRadiiPx);
-        st.lastRippleRadiusBits = Integer.MIN_VALUE;
-    }
-
     static void clearPressRipple(View view, NvViewStyle.ViewState st) {
         if (st.hasRipple && st.ripple != null && view.getForeground() == st.ripple) view.setForeground(null);
         st.hasRipple = false;
+        if (view instanceof BoxFrameLayout && st.outline == null && view.getBackground() == null && view.getForeground() == null) {
+            view.setWillNotDraw(true);
+        }
     }
 
     private static void drawViewportClipped(View v, Canvas c, Consumer<Canvas> drawSuper) {
@@ -64,7 +127,7 @@ final class NvBoxViews {
         try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
     }
 
-    static class BoxFrameLayout extends FrameLayout {
+    static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget {
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private Path clipPath;
         private RectF clipRect;
@@ -99,7 +162,8 @@ final class NvBoxViews {
 
         boolean clipsOverflow() { return clipOverflow; }
 
-        void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+        @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+        @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
 
         @Override
         public void setOnTouchListener(OnTouchListener l) {
@@ -114,12 +178,13 @@ final class NvBoxViews {
             if (action == MotionEvent.ACTION_DOWN) {
                 touchTarget = null;
                 touchSelf = false;
+                if (getVisibility() == View.GONE) return false;
                 final float x = ev.getX();
                 final float y = ev.getY();
                 final boolean inSelf = x >= 0f && y >= 0f && x < getWidth() && y < getHeight();
                 if (clipOverflow && !inSelf) return false;
                 if (dispatchDownToChildren(ev, x, y)) return true;
-                if (!inSelf || pointerEventsNone) return false;
+                if (!inSelf || pointerEventsNone || getVisibility() != View.VISIBLE) return false;
                 final boolean handled = dispatchToSelf(ev);
                 touchSelf = handled;
                 return handled;
@@ -183,7 +248,9 @@ final class NvBoxViews {
         }
 
         private boolean tryDispatchDownToChild(View child, MotionEvent ev, float x, float y) {
-            if (child.getVisibility() != View.VISIBLE) return false;
+            final int vis = child.getVisibility();
+            if (vis == View.GONE || (vis != View.VISIBLE && !(child instanceof BoxFrameLayout))) return false;
+            if (!(child instanceof BoxFrameLayout) && isFallbackPointerEventsNone(child)) return false;
             final float ox = getScrollX() - child.getLeft() - child.getTranslationX();
             final float oy = getScrollY() - child.getTop() - child.getTranslationY();
             final float cx = x + ox;
@@ -247,17 +314,30 @@ final class NvBoxViews {
 
     static BoxFrameLayout newBoxView(Context context) { return new BoxFrameLayout(context); }
 
-    static ScrollView newScrollView(Context context) {
-        return new ScrollView(context) {
-            private final Consumer<Canvas> superDispatch = super::dispatchDraw;
-            @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
-        };
+    private static final class NvScrollView extends ScrollView implements PointerEventsTarget {
+        private final Consumer<Canvas> superDispatch = super::dispatchDraw;
+        private boolean pointerEventsNone;
+        NvScrollView(Context c) { super(c); }
+        @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+        @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
+        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
+        }
+        @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
     }
 
-    static HorizontalScrollView newHorizontalScrollView(Context context) {
-        return new HorizontalScrollView(context) {
-            private final Consumer<Canvas> superDispatch = super::dispatchDraw;
-            @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
-        };
+    private static final class NvHorizontalScrollView extends HorizontalScrollView implements PointerEventsTarget {
+        private final Consumer<Canvas> superDispatch = super::dispatchDraw;
+        private boolean pointerEventsNone;
+        NvHorizontalScrollView(Context c) { super(c); }
+        @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+        @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
+        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
+        }
+        @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
     }
+
+    static ScrollView newScrollView(Context context) { return new NvScrollView(context); }
+    static HorizontalScrollView newHorizontalScrollView(Context context) { return new NvHorizontalScrollView(context); }
 }

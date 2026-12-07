@@ -220,6 +220,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 #endif
 
 - (uint32_t)_focusedNodeId {
+  if (_virtualFocusedNodeId != 0u) return _virtualFocusedNodeId;
 #if TARGET_OS_OSX
   return [self _nodeIdAtOrAbove:[self _focusedView]];
 #else
@@ -244,6 +245,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 #endif
 
 - (BOOL)_focusView:(nullable NvPlatformView *)view {
+  [self _clearVirtualFocus];
   if (view != nil) {
     const uint32_t nodeId = [_reconciler nodeIdForNativeView:view];
     if (nodeId != 0u && [_reconciler focusNodeId:nodeId]) {
@@ -293,6 +295,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
       if (NvPlatformView *mapped = [_reconciler nativeViewForNodeId:targetId]; mapped != nil && [self _focusView:mapped]) {
         return;
       }
+      if ([_reconciler nativeViewForNodeId:targetId] == nil && [self _focusVirtualNodeId:targetId]) return;
     }
   }
   if (NvPlatformView *first = first_key_view(modalView); first != nil && [self _focusView:first]) return;
@@ -303,6 +306,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 - (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore {
   if (_settlingFocus) return;
   _settlingFocus = YES;
+  [self _pruneStaleVirtualFocus];
   _modalFocus.update([_reconciler topLayer], focusedBefore);
   const uint32_t modal = [_reconciler topLayer].topmost_modal();
   const BOOL changed = modal != _focusModal ? YES : NO;
@@ -413,6 +417,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   }
   NvPlatformView *mapped = [_reconciler nativeViewForNodeId:targetId];
   if (mapped != nil) (void)[self _focusView:mapped];
+  else (void)[self _focusVirtualNodeId:targetId];
   return YES;
 }
 
@@ -543,7 +548,10 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   }
   const bool hasModal = [_reconciler topLayer].topmost_modal() != 0u;
   NSView *start = [self _focusedView];
-  if (!hasModal && start != nil && ![start isDescendantOf:root] && (overlay == nil || ![start isDescendantOf:overlay])) return NO;
+  if (!hasModal && _virtualFocusedNodeId == 0u &&
+      (start == nil || (![start isDescendantOf:root] && (overlay == nil || ![start isDescendantOf:overlay])))) {
+    return NO;
+  }
   const bool back = (event.modifierFlags & NSEventModifierFlagShift) != 0u;
   uint32_t targetId = 0u, outFlags = 0u;
   const uint8_t dir = back ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT;
@@ -552,7 +560,13 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
     if ((outFlags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) [self renderFrame];
     if (targetId != 0u) {
       NSView *mapped = [_reconciler nativeViewForNodeId:targetId];
-      if (mapped != nil && mapped != start && [self _focusView:mapped]) return YES;
+      if (mapped != nil) {
+        if ((mapped != start || _virtualFocusedNodeId != 0u) && [self _focusView:mapped]) return YES;
+      } else if ([self _focusVirtualNodeId:targetId]) {
+        return YES;
+      }
+    } else if (!hasModal && _virtualFocusedNodeId != 0u) {
+      [self _clearVirtualFocus];
     }
   }
   if (!hasModal || overlay == nil) return NO;
@@ -620,6 +634,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 #endif
   _modalFocus.clear();
   _focusModal = 0u;
+  _virtualFocusedNodeId = 0u;
   _mouseButtonsMask = 0u;
   _rawPointerHandledRelease = NO;
   ++_rawReleaseGen;

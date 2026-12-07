@@ -100,15 +100,18 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     /** Requests native focus for realized node {@code nodeId}, delegating to native-view components when present. */
-    public boolean focusNode(int nodeId) {
+    public boolean focusNode(int nodeId) { return focusNode(nodeId, null); }
+    boolean focusNode(int nodeId, FrameHost surface) {
         final NvViewNode n = nodes.get(nodeId);
-        if (n == null || isSubtreeDisabled(n.view) || !isSubtreeVisible(n.view)) return false;
-        if (n.component instanceof NvAndroidNativeViewComponent) {
-            return ((NvAndroidNativeViewComponent) n.component).focus(n.view);
-        }
+        if (n == null) return surface != null && overlayLayer.focusVirtualNode(nodeId, surface, this);
+        if (isSubtreeDisabled(n.view) || !NvViewStyle.isSubtreeVisible(n.view, root)) return false;
+        overlayLayer.clearVirtualFocus(surface);
+        if (n.component instanceof NvAndroidNativeViewComponent) return ((NvAndroidNativeViewComponent) n.component).focus(n.view);
         NvViewStyle.applyFocusable(n.view, n.style, true);
         return n.view.requestFocus();
     }
+    int focusedNodeId(View focusView) { final int v = overlayLayer.virtualFocusedNodeId(); return v != 0 ? v : nodeIdOf(focusView); }
+    void clearVirtualFocus(FrameHost surface) { overlayLayer.clearVirtualFocus(surface); }
 
     /** Clears native focus from realized node {@code nodeId}, delegating to native-view components when present. */
     public boolean blurNode(int nodeId) {
@@ -172,7 +175,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             for (NvViewNode n : nodes.values()) n.boundPass = n.sizedPass = 0;
         }
         reconciling = true;
-        int focusedBefore = nodeIdOf(root.findFocus());
+        int focusedBefore = focusedNodeId(root.findFocus());
         tables.bind(s);
         final boolean componentsRebound = components.bind(s);
         components.notifyReconcile(true);
@@ -409,7 +412,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         } else if (kind == Kind.SCROLL) {
             NvViewStyle.applyScrollOverscroll(n, s, tables, i, axes);
         }
-        bindPress(n, pressable, surface);
+        bindPress(n, pressable && !SceneSemantics.disabled(s, tables, i), surface);
         bindFocus(n, focusable, surface);
         if (kind == Kind.TEXT) {
             NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density, fontScale);
@@ -509,20 +512,14 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         n.style.focusBound = true;
         n.view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconciling) return;
-            if (hasFocus && !isSubtreeDisabled(v)) surface.send(r -> r.focus(n.id, now()));
-            else if (!hasFocus) surface.send(r -> r.blur(n.id, now()));
+            if (hasFocus && !isSubtreeDisabled(v)) {
+                overlayLayer.clearVirtualFocus(surface);
+                surface.send(r -> r.focus(n.id, now()));
+            } else if (!hasFocus) surface.send(r -> r.blur(n.id, now()));
         });
     }
 
     private boolean isSubtreeDisabled(View view) { return NvViewStyle.isSubtreeDisabled(view, root); }
-
-    private boolean isSubtreeVisible(View view) {
-        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
-            if (v.getVisibility() != View.VISIBLE) return false;
-            if (v == root) return true;
-        }
-        return true;
-    }
 
     private void reconcileChildren(SceneReader s, int i) {
         final NvViewNode parent = i == SceneSemantics.ROOT_INDEX ? null : nodes.get(s.nodeId(i));

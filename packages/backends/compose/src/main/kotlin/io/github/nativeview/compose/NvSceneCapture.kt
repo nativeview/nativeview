@@ -365,7 +365,8 @@ object NvSceneCapture {
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = box(s, t, i), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
-            pressable = SceneSemantics.pressable(s, t, i), children = children(s, t, i),
+            pressable = SceneSemantics.pressable(s, t, i), pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
+            children = children(s, t, i),
             text = text, textStyle = textStyle, runs = runs,
             componentSlot = compSlot, component = component, scrollAxes = scrollAxes,
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
@@ -381,16 +382,14 @@ object NvSceneCapture {
         if (r < 0) return if (hidden) NvBox(visible = false) else NvBox()
         val v = t.visual!!
         return NvBox(
-            background = v.color(r, NvTables.Visual.BACKGROUND),
-            borderColor = v.color(r, NvTables.Visual.BORDER_COLOR),
+            background = v.color(r, NvTables.Visual.BACKGROUND), borderColor = v.color(r, NvTables.Visual.BORDER_COLOR),
             borderWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_WIDTH), 0f)),
             radius = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_RADIUS), 0f)),
             outlineColor = v.color(r, NvTables.Visual.OUTLINE_COLOR),
             outlineWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_WIDTH), 0f)),
             outlineOffset = SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_OFFSET), 0f),
             opacity = SceneSemantics.finite(v.f32(r, NvTables.Visual.OPACITY), 1f).coerceIn(0f, 1f),
-            zIndex = v.i32(r, NvTables.Visual.Z_INDEX),
-            visible = !hidden,
+            zIndex = v.i32(r, NvTables.Visual.Z_INDEX), visible = !hidden,
         )
     }
 
@@ -402,14 +401,8 @@ object NvSceneCapture {
             NvRuntimeAbi.BASE_DIR_LTR
         }
         return NvTextStyle(
-            color = st.color,
-            fontSize = st.fontSize,
-            fontWeight = st.fontWeight,
-            italic = st.italic,
-            align = st.align,
-            baseDirection = baseDir,
-            userSelect = st.userSelect,
-            letterSpacing = st.letterSpacing,
+            color = st.color, fontSize = st.fontSize, fontWeight = st.fontWeight, italic = st.italic,
+            align = st.align, baseDirection = baseDir, userSelect = st.userSelect, letterSpacing = st.letterSpacing,
         )
     }
 

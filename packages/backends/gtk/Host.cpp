@@ -429,6 +429,14 @@ void NvGtkHost::sync_views() {
         focusable_facts_.resize(n);
         for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = guard->reader().facts().focusable_at(i);
       }
+      if (focused_node_id_ != 0u && tree_.find(focused_node_id_) == nullptr) {
+        const uint32_t fi = host::node_index(focused_node_id_);
+        const NvNodeRow* fr = guard->reader().is_live(fi) ? guard->reader().row(fi) : nullptr;
+        if (fr == nullptr || fr->generation != host::node_generation(focused_node_id_) ||
+            fi >= focusable_facts_.size() || focusable_facts_[fi] == 0u) {
+          pending_blur_id_ = std::exchange(focused_node_id_, 0u);
+        }
+      }
       const auto offs = guard->reader().scroll_offsets();
       published_scrolls.assign(offs.begin(), offs.end());
       scene_ = nullptr;

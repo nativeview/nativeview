@@ -324,8 +324,42 @@ bool NvQtWidget::Impl::in_active_layer(const QWidget* w) const noexcept {
 }
 
 uint32_t NvQtWidget::Impl::focused_node() const noexcept {
+  if (virtual_focused_node_ != 0u) return virtual_focused_node_;
   const QWidget* fw = owner_->focusWidget();
   return fw != nullptr && owner_->isAncestorOf(fw) ? node_id_at_or_above(fw) : 0u;
+}
+
+void NvQtWidget::Impl::clear_virtual_focus() {
+  if (virtual_focused_node_ == 0u) return;
+  const uint32_t prev = std::exchange(virtual_focused_node_, 0u);
+  (void)dispatch_focus(prev, false);
+}
+
+bool NvQtWidget::Impl::focus_virtual_node(uint32_t target_id) {
+  if (target_id == 0u) { clear_virtual_focus(); return false; }
+  const uint32_t prev = focused_node();
+  QWidget* host_w = owner_;
+  if (auto guard = session().runtime().acquire_scene()) {
+    const auto& s = guard->reader();
+    for (uint32_t cur = target_id, hops = 0u; cur != 0u && hops < s.node_capacity(); ++hops) {
+      if (QtNodeView* v = find(cur); v != nullptr && v->widget != nullptr) { host_w = v->widget; break; }
+      const uint32_t idx = host::node_index(cur);
+      const NvNodeRow* row = s.is_live(idx) ? s.row(idx) : nullptr;
+      if (row == nullptr || idx == host::kRootIndex || row->parent == cur) break;
+      cur = row->parent;
+    }
+  }
+  virtual_focused_node_ = target_id;
+  if (host_w != nullptr && owner_->focusWidget() != host_w) {
+    const bool prev_sup = std::exchange(suppressing_native_focus_, true);
+    host_w->setFocus(Qt::TabFocusReason);
+    suppressing_native_focus_ = prev_sup;
+  }
+  if (prev != target_id) {
+    if (prev != 0u) (void)dispatch_focus(prev, false);
+    (void)dispatch_focus(target_id, true);
+  }
+  return true;
 }
 
 bool NvQtWidget::Impl::trap_tab(bool next) {
@@ -344,6 +378,7 @@ bool NvQtWidget::Impl::trap_tab(bool next) {
     }
     if (target_id != 0u) {
       if (QtNodeView* v = find(target_id); v != nullptr) {
+        clear_virtual_focus();
         if (v->kind == NativeKind::NativeComponent) {
           QtWidgetSyncContext ctx{owner_, this};
           if (native_components_.focus_native(v->primary_slot, ctx, v->widget)) return true;
@@ -353,7 +388,11 @@ bool NvQtWidget::Impl::trap_tab(bool next) {
           v->widget->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
           if (owner_->focusWidget() == v->widget || v->widget->hasFocus()) return true;
         }
+      } else {
+        return focus_virtual_node(target_id);
       }
+    } else if (!has_modal) {
+      clear_virtual_focus();
     }
   }
   if (!has_modal) return false;

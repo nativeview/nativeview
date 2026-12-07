@@ -192,7 +192,13 @@ void NvGtkHost::on_widget_focus_change(GtkNodeView& view, bool focused) {
   const auto alive = alive_;
   if (focused) {
     if (focused_node_id_ == id) return;
-    focused_node_id_ = id;
+    if (focused_node_id_ != 0u && tree_.find(focused_node_id_) == nullptr) {
+      const uint32_t prev_virtual = std::exchange(focused_node_id_, id);
+      (void)dispatch_focus(prev_virtual, false);
+      if (!alive->load(std::memory_order_acquire)) return;
+    } else {
+      focused_node_id_ = id;
+    }
     (void)dispatch_focus(id, true);
     return;
   }
@@ -210,7 +216,38 @@ bool NvGtkHost::set_focused_node(uint32_t node_id) {
   GtkNodeView* target = nullptr;
   if (node_id != 0u) {
     GtkNodeView* const* found = tree_.find(node_id);
-    if (found == nullptr || *found == nullptr) return false;
+    if (found == nullptr || *found == nullptr) {
+      // Inline focusable node (e.g. link inside a paragraph) has no dedicated GtkWidget: focus its
+      // owning paragraph/root widget and track virtual focus by `node_id`.
+      const uint32_t idx = host::node_index(node_id);
+      if (idx >= focusable_facts_.size() || focusable_facts_[idx] == 0u) return false;
+      const uint32_t prev_id = focused_node_id_;
+      const auto alive = alive_;
+      GtkWidget* owner_w = root_widget_;
+      if (auto guard = session_->runtime().acquire_scene()) {
+        const auto& s = guard->reader();
+        for (uint32_t cur = node_id, hops = 0u; cur != 0u && hops < s.node_capacity(); ++hops) {
+          if (GtkNodeView* const* ov = tree_.find(cur); ov != nullptr && *ov != nullptr) { owner_w = (*ov)->widget; break; }
+          const uint32_t ci = host::node_index(cur);
+          const NvNodeRow* row = s.is_live(ci) ? s.row(ci) : nullptr;
+          if (row == nullptr || ci == host::kRootIndex || row->parent == cur) break;
+          cur = row->parent;
+        }
+      }
+      if (owner_w != nullptr) {
+        if (!gtk_widget_get_focusable(owner_w)) gtk_widget_set_focusable(owner_w, TRUE);
+        (void)gtk_widget_grab_focus(owner_w);
+      }
+      if (!alive->load(std::memory_order_acquire)) return false;
+      if (prev_id != 0u && prev_id != node_id) {
+        if (GtkNodeView* const* prev = tree_.find(prev_id); prev != nullptr && *prev != nullptr) on_widget_focus_change(**prev, false);
+        else (void)dispatch_focus(prev_id, false);
+        if (!alive->load(std::memory_order_acquire)) return false;
+      }
+      focused_node_id_ = node_id;
+      (void)dispatch_focus(node_id, true);
+      return true;
+    }
     target = *found;
     if (!is_view_focusable(*target, focusable_facts_) || target->sem.disabled) return false;
   }
@@ -281,6 +318,7 @@ uint32_t NvGtkHost::find_key_target(uint32_t start_id, NvInteractionEvent kind) 
       if (!(*found)->sem.disabled) return (*found)->id;
       return 0u;
     }
+    return start_id;
   }
   uint32_t fallback = 0u;
   const_cast<host::RetainedTree<Adapter>&>(tree_).for_each_view([&](GtkNodeView* v) {

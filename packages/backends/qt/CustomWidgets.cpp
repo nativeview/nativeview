@@ -140,7 +140,7 @@ void NvQtNodeWidget::paintEvent(QPaintEvent*) {
 }
 
 void NvQtNodeWidget::mousePressEvent(QMouseEvent* event) {
-  const bool activatable = view_ != nullptr && view_->sem.activatable && !view_->sem.disabled;
+  const bool activatable = view_ != nullptr && !view_->pointer_events_none && view_->sem.activatable && !view_->sem.disabled;
   if (event->button() != Qt::LeftButton || !activatable) {
     event->ignore();  // bubbles to the nearest pressable ancestor widget
     return;

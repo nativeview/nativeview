@@ -213,6 +213,8 @@ struct NodeData : NodeGeometry {
   bool display_none = false;
   /// CSS-inherited `visibility: hidden` (honoring `visibility: visible` overrides).
   bool visibility_hidden = false;
+  /// CSS-inherited `pointer-events: none` (honoring `pointer-events: auto` overrides).
+  bool pointer_events_none = false;
 
   [[nodiscard]] bool is_root() const noexcept { return index == kRootIndex; }
   [[nodiscard]] bool hidden() const noexcept {
@@ -326,21 +328,28 @@ struct SceneTables {
 }
 
 /// CSS-inherited `visibility: hidden` (honoring explicit `visibility: visible` descendant overrides).
-[[nodiscard]] inline bool effective_visibility_hidden(const SceneReader& scene, const BoundTable& visual,
-                                                      uint32_t index) noexcept {
-  const uint32_t cap = scene.node_capacity();
-  for (uint32_t cur = index, hops = 0u; hops < cap && scene.is_live(cur); ++hops) {
-    const NvNodeRow* row = scene.row(cur);
+[[nodiscard]] inline bool effective_visibility_hidden(const SceneReader& s, const BoundTable& vis, uint32_t i) noexcept {
+  for (uint32_t cur = i, hops = 0u, cap = s.node_capacity(); hops < cap && s.is_live(cur); ++hops) {
+    const NvNodeRow* row = s.row(cur);
     if (row == nullptr) break;
-    if (const RowRef r = visual.at(cur, *row); r.present()) {
-      const uint32_t vis = r.bits(NV_TABLE_VISUAL_VISIBILITY);
-      if (vis == NV_VISIBILITY_HIDDEN) return true;
-      if (vis == NV_VISIBILITY_VISIBLE) return false;
+    if (const RowRef r = vis.at(cur, *row); r.present()) {
+      const uint32_t v = r.bits(NV_TABLE_VISUAL_VISIBILITY);
+      if (v == NV_VISIBILITY_HIDDEN) return true; else if (v == NV_VISIBILITY_VISIBLE) return false;
     }
-    if (row->parent == 0u) break;
-    const uint32_t p = node_index(row->parent);
-    if (p == cur) break;
-    cur = p;
+    if (row->parent == 0u || node_index(row->parent) == cur) break;
+    cur = node_index(row->parent);
+  }
+  return false;
+}
+
+/// CSS-inherited `pointer-events: none` (honoring explicit `pointer-events: auto` descendant overrides).
+[[nodiscard]] inline bool effective_pointer_events_none(const SceneReader& s, const BoundTable& inter, uint32_t i) noexcept {
+  for (uint32_t cur = i, hops = 0u, cap = s.node_capacity(); hops < cap && s.is_live(cur); ++hops) {
+    const NvNodeRow* row = s.row(cur);
+    if (row == nullptr) break;
+    if (const RowRef r = inter.at(cur, *row); r.present()) { if (const auto pe = r.opt_bits(NV_TABLE_INTERACTION_POINTER_EVENTS)) return *pe == NV_POINTER_EVENTS_NONE; }
+    if (row->parent == 0u || node_index(row->parent) == cur) break;
+    cur = node_index(row->parent);
   }
   return false;
 }
@@ -470,6 +479,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   n.layout_events = l.events(NV_TABLE_LAYOUT_EVENTS_WORD);
   n.display_none = is_display_none(scene, index);
   n.visibility_hidden = effective_visibility_hidden(scene, t.visual, index);
+  n.pointer_events_none = effective_pointer_events_none(scene, t.interaction, index);
   n.visual = VisualStyle{v.bits(NV_TABLE_VISUAL_BACKGROUND),
                          v.bits(NV_TABLE_VISUAL_BORDER_COLOR),
                          extent(v.f32(NV_TABLE_VISUAL_BORDER_WIDTH)),

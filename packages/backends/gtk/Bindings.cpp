@@ -52,8 +52,12 @@ void NvGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
   v.tab_index = node.interaction.tab_index;
   const bool native_owns_press =
       v.kind == WidgetKind::NativeComponent && components_.owns_press(v.primary_slot, v.widget);
-  const bool needs = !node.interaction.disabled && v.wants_press && !native_owns_press;
-  if (v.kind == WidgetKind::Label) gtk_widget_set_can_target(v.widget, needs ? TRUE : FALSE);  // text buttons
+  const bool needs = !node.interaction.disabled && !node.pointer_events_none && v.wants_press && !native_owns_press;
+  if (!v.inert) {
+    const bool leaf_block = node.pointer_events_none && node.children.empty();
+    if (v.kind == WidgetKind::Label) gtk_widget_set_can_target(v.widget, (needs && !node.pointer_events_none) ? TRUE : FALSE);
+    else gtk_widget_set_can_target(v.widget, leaf_block ? FALSE : TRUE);
+  }
   if (needs && v.click == nullptr) {
     v.click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(v.click), GDK_BUTTON_PRIMARY);

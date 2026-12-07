@@ -98,6 +98,7 @@ struct NodeStyle {
   bool clips_children{false};
   bool visible{true};
   bool display_none{false};
+  bool pointer_events_none{false};
   uint32_t text_rgba{0xFF000000u};
   std::string font_family;
   float font_size{16.0f};

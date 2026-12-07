@@ -245,9 +245,10 @@ using nv::apple::NodeView;
         allow_y && node.scroll_bounce && node.overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_NONE;
   }
 
-  view.userInteractionEnabled = node.interactive || node.kind == NodeKind::Scroll ||
-                                node.kind == NodeKind::Container || [view isKindOfClass:[NvIosSelectableTextView class]];
-  if (node.interactive && !node.semantics.disabled) {
+  const BOOL isContainer = [view isKindOfClass:[NvAppleContainerView class]];
+  view.userInteractionEnabled = isContainer || (!node.style.pointer_events_none && node.style.visible &&
+      (node.interactive || node.kind == NodeKind::Scroll || [view isKindOfClass:[NvIosSelectableTextView class]]));
+  if (node.interactive && !node.semantics.disabled && !node.style.pointer_events_none && node.style.visible) {
     if (!nv::apple::takes_node_presses(view)) {
       [view addGestureRecognizer:[[NvAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeTap:)]];
     }
