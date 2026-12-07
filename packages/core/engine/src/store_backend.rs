@@ -93,31 +93,37 @@ impl<B: StoreBackend> StoreWireReplica<B> {
         self.needs_keyframe
     }
 
+    /// Borrows the replicated [`NodeStore`].
     #[inline]
     pub fn store(&self) -> &NodeStore {
         &self.store
     }
 
+    /// Borrows the [`ChangeSet`] decoded by the most recent frame commit.
     #[inline]
     pub fn last_changes(&self) -> &ChangeSet {
         &self.changes
     }
 
+    /// Borrows the underlying [`StoreBackend`].
     #[inline]
     pub fn backend(&self) -> &B {
         &self.backend
     }
 
+    /// Mutably borrows the underlying [`StoreBackend`].
     #[inline]
     pub fn backend_mut(&mut self) -> &mut B {
         &mut self.backend
     }
 
+    /// Splits borrows into an immutable [`NodeStore`] and mutable [`StoreBackend`].
     #[inline]
     pub fn store_and_backend_mut(&mut self) -> (&NodeStore, &mut B) {
         (&self.store, &mut self.backend)
     }
 
+    /// Splits borrows into the replicated [`NodeStore`], latest [`ChangeSet`], and mutable backend.
     #[inline]
     pub fn parts_mut(&mut self) -> (&NodeStore, &ChangeSet, &mut B) {
         (&self.store, &self.changes, &mut self.backend)

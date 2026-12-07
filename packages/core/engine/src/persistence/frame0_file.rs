@@ -17,7 +17,9 @@ use super::{PersistenceError, remove_corrupt_frame0, write_file_atomic};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{ReadBoundedError, read_file_bounded};
 
+/// Default filename for persisted Frame-0 `NV02` keyframes.
 pub const DEFAULT_FRAME0_FILE_NAME: &str = "frame0.nv02";
+/// Byte size of the fixed little-endian [`Frame0Footer`].
 pub const FRAME0_FOOTER_SIZE: usize = 40;
 /// Maximum accepted `frame0.nv02` size (64 MiB) to bound memory against hostile/corrupt files.
 pub const MAX_FRAME0_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -44,10 +46,14 @@ impl fmt::Display for AppBuildId {
     }
 }
 
+/// Expected cache-validation metadata for a `frame0.nv02` snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Frame0Meta {
+    /// Combined schema hash of all registered `NodeStore` tables.
     pub table_schema_hash: u64,
+    /// Build identifier of the application binary.
     pub app_build_id: AppBuildId,
+    /// Hash of environment properties affecting initial render (theme, viewport, locale).
     pub env_hash: u64,
 }
 
@@ -63,17 +69,25 @@ impl Frame0Meta {
     }
 }
 
+/// Fixed 40-byte little-endian footer appended to every `frame0.nv02` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Frame0Footer {
+    /// Number of live nodes encoded in the preceding `NV02` keyframe.
     pub node_count: u32,
+    /// Reserved feature/format flags (currently `0`).
     pub flags: u32,
+    /// Schema hash of registered `NodeStore` tables when the snapshot was captured.
     pub table_schema_hash: u64,
+    /// Application build identifier for cache invalidation.
     pub app_build_id: AppBuildId,
+    /// Environment hash for cache invalidation.
     pub env_hash: u64,
+    /// `XXH64` checksum covering the `NV02` payload and the first 32 bytes of this footer.
     pub payload_xxh64: u64,
 }
 
 impl Frame0Footer {
+    /// Serializes this footer into its fixed 40-byte little-endian representation.
     pub fn to_bytes(self) -> [u8; FRAME0_FOOTER_SIZE] {
         let mut out = [0u8; FRAME0_FOOTER_SIZE];
         out[0..4].copy_from_slice(&self.node_count.to_le_bytes());
@@ -85,6 +99,7 @@ impl Frame0Footer {
         out
     }
 
+    /// Parses a 40-byte little-endian footer buffer.
     pub fn from_bytes(b: &[u8; FRAME0_FOOTER_SIZE]) -> Self {
         let mut r = ByteReader::new(b);
         Self {
@@ -98,16 +113,40 @@ impl Frame0Footer {
     }
 }
 
+/// Reason a persisted `frame0.nv02` snapshot could not be booted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Frame0Miss {
+    /// Snapshot file does not exist on disk.
     NotFound,
+    /// Filesystem I/O error while reading the snapshot.
     Io(String),
+    /// Footer contained unsupported non-zero format flags.
     FlagsMismatch(u32),
+    /// Snapshot failed checksum, header, or size validation.
     Corrupt(&'static str),
+    /// Target [`StoreBackend`] rejected the decoded keyframe commit.
     Backend(String),
-    SchemaMismatch { expected: u64, actual: u64 },
-    BuildIdMismatch { expected: u64, actual: u64 },
-    EnvHashMismatch { expected: u64, actual: u64 },
+    /// Stored table schema hash differed from the running schema.
+    SchemaMismatch {
+        /// Expected schema hash.
+        expected: u64,
+        /// Schema hash stored in the footer.
+        actual: u64,
+    },
+    /// Stored application build ID differed from the running build.
+    BuildIdMismatch {
+        /// Expected build ID.
+        expected: u64,
+        /// Build ID stored in the footer.
+        actual: u64,
+    },
+    /// Stored environment hash differed from the current environment.
+    EnvHashMismatch {
+        /// Expected environment hash.
+        expected: u64,
+        /// Environment hash stored in the footer.
+        actual: u64,
+    },
 }
 
 impl fmt::Display for Frame0Miss {
@@ -146,6 +185,7 @@ impl std::error::Error for Frame0Miss {}
 pub struct Frame0File;
 
 impl Frame0File {
+    /// Encodes a full `NodeStore` snapshot and its validated [`Frame0Footer`] into an envelope buffer.
     pub fn encode(store: &NodeStore, meta: Frame0Meta) -> Result<Vec<u8>, PersistenceError> {
         let live_nodes = store.stats().live_nodes;
         let node_count =
@@ -159,6 +199,7 @@ impl Frame0File {
         Ok(out)
     }
 
+    /// Wraps an already-encoded `NV02` keyframe (`frame == 1`) with a [`Frame0Footer`].
     pub fn encode_nv02(
         nv02_payload: &[u8],
         node_count: u32,
@@ -185,6 +226,7 @@ impl Frame0File {
         Ok(out)
     }
 
+    /// Encodes `store` and atomically writes the resulting `frame0.nv02` envelope to `path`.
     pub fn save(
         path: impl AsRef<Path>,
         store: &NodeStore,
@@ -198,6 +240,7 @@ impl Frame0File {
         Ok(Frame0Footer::from_bytes(&arr))
     }
 
+    /// Atomically writes pre-encoded `frame0.nv02` envelope bytes to `path`.
     pub fn save_bytes(
         path: impl AsRef<Path>,
         envelope_bytes: &[u8],
@@ -205,6 +248,8 @@ impl Frame0File {
         write_file_atomic(path.as_ref(), envelope_bytes, true)
     }
 
+    /// Validates an in-memory `frame0.nv02` envelope against `expected`, returning the footer and
+    /// borrowed `NV02` payload slice without copying.
     pub fn validate_bytes(
         bytes: &[u8],
         expected: Frame0Meta,
@@ -281,6 +326,7 @@ impl Frame0File {
         )
     }
 
+    /// Reads and validates a `frame0.nv02` file from `path`, returning its footer and `NV02` bytes.
     pub fn read_and_validate(
         path: impl AsRef<Path>,
         expected: Frame0Meta,
@@ -291,6 +337,7 @@ impl Frame0File {
         Ok((footer, buf))
     }
 
+    /// Validates an in-memory `frame0.nv02` envelope and boots it directly into `replica`.
     pub fn boot_bytes_into_replica<B: StoreBackend>(
         bytes: &[u8],
         expected: Frame0Meta,
@@ -300,6 +347,7 @@ impl Frame0File {
         Self::boot_validated_into_replica(footer, payload, replica, None)
     }
 
+    /// Reads, validates, and boots a `frame0.nv02` file from `path` into `replica`.
     pub fn boot_into_replica<B: StoreBackend>(
         path: impl AsRef<Path>,
         expected: Frame0Meta,
@@ -308,6 +356,7 @@ impl Frame0File {
         Self::boot_into_replica_with_buf(path, expected, &mut Vec::new(), replica)
     }
 
+    /// Reads, validates, and boots a `frame0.nv02` file into `replica`, reusing `scratch`.
     pub fn boot_into_replica_with_buf<B: StoreBackend>(
         path: impl AsRef<Path>,
         expected: Frame0Meta,

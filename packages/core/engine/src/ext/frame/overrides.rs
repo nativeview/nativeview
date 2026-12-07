@@ -28,14 +28,21 @@ pub const OVERRIDE_VISUAL_MASK: u8 = NV_OVERRIDE_VISUAL_MASK as u8;
 /// Only channels whose bit is set in `mask` override the store's authored words.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct NodePublishOverride {
+    /// Target node whose published table words are overridden.
     pub node: NodeId,
     /// Bitmask of active channels (`OVERRIDE_*`).
     pub mask: u8,
+    /// Override background color when [`OVERRIDE_BACKGROUND`] is set.
     pub background: ColorRgba,
+    /// Override border color when [`OVERRIDE_BORDER_COLOR`] is set.
     pub border_color: ColorRgba,
+    /// Override corner radius in points when [`OVERRIDE_BORDER_RADIUS`] is set.
     pub border_radius: f32,
+    /// Override opacity (`0.0..=1.0`) when [`OVERRIDE_OPACITY`] is set.
     pub opacity: f32,
+    /// Override text color when [`OVERRIDE_TEXT_COLOR`] is set.
     pub text_color: ColorRgba,
+    /// Override 2D transform when [`OVERRIDE_TRANSFORM`] is set.
     pub transform: Transform2D,
 }
 

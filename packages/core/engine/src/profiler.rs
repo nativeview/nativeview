@@ -8,18 +8,28 @@ use nativeview_abi::{DurationUs, FrameId};
 /// Exact microsecond breakdown across every pipeline stage so performance stays measurable.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct FrameTiming {
+    /// Monotonic frame identifier for this sample.
     pub frame_id: FrameId,
+    /// Number of operations processed in this frame.
     pub op_count: u32,
+    /// Number of concrete backend mutations applied in this frame.
     pub mutation_count: u32,
+    /// Time spent reconciling UI state in Rust.
     pub reconcile_us: DurationUs,
+    /// Time spent encoding wire frames (0 for direct in-process commits).
     pub encode_us: DurationUs,
+    /// Time spent decoding wire frames on the backend side.
     pub decode_us: DurationUs,
+    /// Time spent running layout calculation.
     pub layout_us: DurationUs,
+    /// Time spent diffing retained backend state.
     pub diff_us: DurationUs,
+    /// Time spent mounting or painting native views.
     pub mount_us: DurationUs,
 }
 
 impl FrameTiming {
+    /// Returns the summed duration across all six pipeline stages in microseconds.
     pub fn total_us(&self) -> u64 {
         self.reconcile_us.0
             + self.encode_us.0
@@ -30,12 +40,14 @@ impl FrameTiming {
     }
 }
 
+/// Fixed-capacity ring buffer of [`FrameTiming`] samples with percentile and Chrome trace export.
 pub struct FrameProfiler {
     capacity: usize,
     frames: VecDeque<FrameTiming>,
 }
 
 impl FrameProfiler {
+    /// Creates a profiler retaining at most `capacity` (clamped to `>= 1`) recent frame samples.
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
@@ -43,6 +55,7 @@ impl FrameProfiler {
         }
     }
 
+    /// Appends one frame timing sample, evicting the oldest sample if at capacity.
     pub fn record(&mut self, timing: FrameTiming) {
         if self.frames.len() == self.capacity {
             self.frames.pop_front();
@@ -50,14 +63,17 @@ impl FrameProfiler {
         self.frames.push_back(timing);
     }
 
+    /// Returns the buffered frame samples from oldest to newest.
     pub fn frames(&self) -> &VecDeque<FrameTiming> {
         &self.frames
     }
 
+    /// Returns the 50th-percentile (median) total frame duration in microseconds, or `0` if empty.
     pub fn p50_total_us(&self) -> u64 {
         self.percentile(0.50)
     }
 
+    /// Returns the 99th-percentile total frame duration in microseconds, or `0` if empty.
     pub fn p99_total_us(&self) -> u64 {
         self.percentile(0.99)
     }

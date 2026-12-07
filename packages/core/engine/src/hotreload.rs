@@ -16,13 +16,21 @@ const MAX_WIRE_ITEMS: usize = 65_536;
 /// Error returned when decoding a binary `NV_HOT_PATCH` `HotPatchMsg` frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotPatchDecodeError {
+    /// Input ended before a complete frame could be read.
     Truncated,
+    /// Leading magic bytes did not match [`HOT_PATCH_WIRE_MAGIC`].
     InvalidMagic,
+    /// Protocol version byte did not match [`HOT_PATCH_VERSION`].
     UnsupportedVersion(u8),
+    /// Unknown message variant discriminant byte.
     UnknownVariant(u8),
+    /// Boolean tag byte was neither `0` nor `1`.
     InvalidBool(u8),
+    /// A string field contained invalid UTF-8.
     InvalidUtf8,
+    /// A vector length exceeded the safety bound.
     LimitExceeded,
+    /// Unconsumed trailing bytes remained after decoding the message.
     TrailingBytes(usize),
 }
 
@@ -74,6 +82,7 @@ pub enum HotPatchMsg {
     /// Applies a binary `nativeview_store::RowPatch` and/or targeted text update directly onto matching
     /// `NodeStore` nodes identified by `(template_key, node_path)` or `target_test_id`.
     TemplatePatch {
+        /// Monotonic hot-reload generation counter.
         generation: u64,
         /// Collision-free `xxh64` template identity (`view!` `AnchorKey`); `0` if unkeyed.
         template_key: u64,
@@ -92,29 +101,42 @@ pub enum HotPatchMsg {
     /// Tier 2 (150-400ms, desktop + iOS Simulator + Android):
     /// Instructs the host shell to hot-swap the compiled Rust app cdylib while preserving state.
     DylibReload {
+        /// Monotonic hot-reload generation counter.
         generation: u64,
+        /// Filesystem path to the newly compiled `cdylib`.
         dylib_path: String,
+        /// Compiler build duration in milliseconds.
         build_ms: u64,
     },
     /// Heartbeat / diagnostic banner sent to the live on-screen HUD.
     DevStatus {
+        /// Human-readable status text for the dev overlay.
         message: String,
+        /// Measured patch or build latency in milliseconds.
         latency_ms: u64,
     },
     /// Client -> daemon acknowledgement emitted after a `TemplatePatch` or `DylibReload`
     /// has been applied (and presented, when a visible surface exists) or failed.
     ReloadAck {
+        /// Generation counter of the acknowledged patch or reload.
         generation: u64,
+        /// Whether handling succeeded without error.
         ok: bool,
+        /// Whether a visual or state change was actually applied.
         applied: bool,
+        /// End-to-end client apply duration in milliseconds.
         applied_ms: u64,
+        /// Optional diagnostic detail or error message.
         detail: String,
     },
     /// Client -> daemon greeting sent immediately on WebSocket open (including after a Web
     /// Tier-2 `location.reload()`) so `nv dev` knows the host type and booted bundle hash.
     ClientHello {
+        /// Host platform or client identifier (e.g. `"desktop"`, `"web"`, `"ios"`).
         client_kind: String,
+        /// Content hash of the currently loaded bundle.
         bundle_hash: String,
+        /// Generation number active after the most recent reload (`0` on cold boot).
         reloaded_generation: u64,
     },
 }

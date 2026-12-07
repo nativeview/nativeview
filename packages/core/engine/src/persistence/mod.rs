@@ -25,13 +25,24 @@ pub use state_file::{
 #[cfg(not(target_arch = "wasm32"))]
 static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Error returned when reading, validating, or atomically writing persisted state or Frame-0 files.
 #[derive(Debug)]
 pub enum PersistenceError {
+    /// Underlying filesystem I/O failure.
     Io(io::Error),
+    /// Encoded payload exceeded the configured byte ceiling.
     PayloadTooLarge(usize),
+    /// Embedded `NV02` keyframe failed wire header or payload validation.
     InvalidNv02(WireError),
+    /// File envelope failed magic, length, or checksum validation.
     Corrupt(&'static str),
-    SchemaMismatch { expected: u32, actual: u32 },
+    /// On-disk schema version did not match the caller's expected version.
+    SchemaMismatch {
+        /// Schema version expected by the running application.
+        expected: u32,
+        /// Schema version found in the persisted file header.
+        actual: u32,
+    },
 }
 
 impl fmt::Display for PersistenceError {

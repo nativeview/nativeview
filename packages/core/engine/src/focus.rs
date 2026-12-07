@@ -89,8 +89,11 @@ fn entry_explicit_return_focus(store: &NodeStore, entry: ModalStackEntry) -> Opt
 /// when the focused node (or any ancestor wrapper) unmounts, hides, disables, or exits a modal.
 #[derive(Debug, Clone, Default)]
 pub struct FocusAnchor {
+    /// Node that held focus when the snapshot was taken.
     pub focused: Option<NodeId>,
+    /// Immediate previous sibling of `focused`, if any.
     pub prev_sibling: Option<NodeId>,
+    /// Immediate next sibling of `focused`, if any.
     pub next_sibling: Option<NodeId>,
     /// Ancestor chain `(ancestor, child_index)` from immediate parent up to `NodeId::ROOT`.
     pub trail: Vec<(NodeId, usize)>,
@@ -102,11 +105,14 @@ pub struct FocusAnchor {
     pub composite_group: Option<NodeId>,
     /// Whether `focused` had `tab_index == Some(0)` inside `composite_group`.
     pub was_roving_active: bool,
+    /// Whether `focused` was a text-entry control (affects `:focus-visible` recovery).
     pub was_text_entry: bool,
+    /// Focus modality active when the anchor was recorded.
     pub modality: FocusModality,
 }
 
 impl FocusAnchor {
+    /// Resets the anchor and modal stack to an empty unfocused state.
     #[inline]
     pub fn clear(&mut self) {
         self.focused = None;
@@ -235,13 +241,20 @@ pub enum FocusRecoveryResult {
     Unchanged,
     /// Focus moved deterministically to a surviving target node.
     Moved {
+        /// Node that previously held focus, if any.
         previous: Option<NodeId>,
+        /// Surviving node selected to receive focus.
         next: NodeId,
+        /// Modality associated with the recovered focus transition.
         modality: FocusModality,
+        /// Whether `:focus-visible` should be active on `next`.
         focus_visible: bool,
     },
     /// Previous focused node became invalid and no focusable target exists in the active scope.
-    Cleared { previous: NodeId },
+    Cleared {
+        /// Previously focused node that was cleared.
+        previous: NodeId,
+    },
 }
 
 

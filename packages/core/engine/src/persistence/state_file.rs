@@ -11,8 +11,11 @@ use super::{PersistenceError, write_file_atomic};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{ReadBoundedError, backup_corrupt_file, backup_rotated_file, read_file_bounded};
 
+/// Default filename for persisted application state envelopes.
 pub const DEFAULT_STATE_FILE_NAME: &str = "state.nv";
+/// 8-byte file header magic (`NV_STATE`) identifying a state envelope.
 pub const STATE_FILE_MAGIC: [u8; 8] = *b"NV_STATE";
+/// Fixed 24-byte header size (`[magic:8, schema:u32, len:u32, xxh64:u64]`).
 pub const STATE_FILE_HEADER_SIZE: usize = 24;
 /// Maximum accepted `state.nv` payload size (64 MiB) to bound memory against hostile/corrupt files.
 pub const MAX_STATE_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -27,13 +30,17 @@ fn state_envelope_xxh64(header_prefix_16: &[u8], payload: &[u8]) -> u64 {
     hasher.digest()
 }
 
+/// Telemetry describing how [`StateFile::open`] initialized or recovered persisted state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StateRecoveryStats {
+    /// Whether an existing valid state file was loaded on open.
     pub loaded_from_disk: bool,
+    /// Whether a corrupt or oversized file was quarantined so the app could start cleanly.
     pub recovered_from_corrupt: bool,
     /// When an older on-disk schema (`actual < expected`) was rotated to `<file>.v{actual}`,
     /// records `Some(actual)` so callers know persistence stayed active with a preserved backup.
     pub rotated_from_older_schema: Option<u32>,
+    /// Initial generation counter after opening (`1` if loaded from disk, `0` otherwise).
     pub generation: u64,
 }
 
@@ -42,10 +49,14 @@ pub struct StateRecoveryStats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct StateByteLen(pub usize);
 
+/// Metadata returned after a successful [`StateFile::save`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateSaveOutcome {
+    /// Monotonically incremented save generation counter.
     pub generation: u64,
+    /// Total envelope size written (24-byte header plus payload).
     pub byte_len: StateByteLen,
+    /// `XXH64` checksum of the raw payload bytes.
     pub payload_checksum: u64,
 }
 
@@ -61,10 +72,12 @@ pub struct StateFile {
 }
 
 impl StateFile {
+    /// Opens or creates a crash-atomic state file at `path` with fsync enabled on save.
     pub fn open(path: impl AsRef<Path>, schema_version: u32) -> Result<Self, PersistenceError> {
         Self::open_with_sync(path, schema_version, true)
     }
 
+    /// Opens or creates a crash-atomic state file at `path`, controlling whether saves `sync_all`.
     pub fn open_with_sync(
         path: impl AsRef<Path>,
         schema_version: u32,
@@ -142,6 +155,7 @@ impl StateFile {
         })
     }
 
+    /// Creates an ephemeral in-memory [`StateFile`] backed by no disk path (useful for tests/WASM).
     pub fn new_in_memory(schema_version: u32) -> Self {
         Self {
             path: None,
@@ -153,26 +167,31 @@ impl StateFile {
         }
     }
 
+    /// Returns the backing file path, or `None` for in-memory instances.
     #[inline]
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
 
+    /// Returns the expected schema version configured for this file.
     #[inline]
     pub fn schema_version(&self) -> u32 {
         self.schema_version
     }
 
+    /// Returns the current save generation counter.
     #[inline]
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
+    /// Returns recovery telemetry captured when the file was opened.
     #[inline]
     pub fn recovery_stats(&self) -> StateRecoveryStats {
         self.recovery
     }
 
+    /// Encodes `payload` with the 24-byte `NV_STATE` header and `XXH64` integrity checksum.
     pub fn encode_envelope(
         schema_version: u32,
         payload: &[u8],
@@ -192,6 +211,7 @@ impl StateFile {
         Ok(out)
     }
 
+    /// Validates an encoded `NV_STATE` envelope against `expected_schema` and returns its payload slice.
     pub fn decode_envelope(bytes: &[u8], expected_schema: u32) -> Result<&[u8], PersistenceError> {
         if bytes.len() > MAX_STATE_FILE_BYTES + STATE_FILE_HEADER_SIZE {
             return Err(PersistenceError::PayloadTooLarge(bytes.len()));
@@ -238,6 +258,7 @@ impl StateFile {
         Ok(self.cached.clone())
     }
 
+    /// Encodes and atomically persists `payload` to disk (if file-backed) and updates the cache.
     pub fn save(&mut self, payload: &[u8]) -> Result<StateSaveOutcome, PersistenceError> {
         let env = Self::encode_envelope(self.schema_version, payload)?;
         let payload_checksum = xxh64(payload, STATE_XXH64_SEED);
@@ -268,6 +289,7 @@ impl StateFile {
         Ok(())
     }
 
+    /// Removes the backing state file (if any) and clears the in-memory cached payload.
     pub fn reset(&mut self) -> Result<(), PersistenceError> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = self.path.as_deref() {

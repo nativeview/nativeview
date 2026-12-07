@@ -41,10 +41,14 @@ pub use arena::{ArenaDecision, GestureArenas, PointerArena, MAX_ARENA_MEMBERS};
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CoreRecognizer {
+    /// Short press-and-release tap / click recognizer.
     #[default]
     Tap = 0,
+    /// Pointer-captured drag/pan recognizer owned by an app control.
     CapturePan = 1,
+    /// Native scroll-container drag recognizer.
     ScrollDrag = 2,
+    /// Long-press / secondary-button context menu recognizer.
     ContextMenu = 3,
 }
 
@@ -60,19 +64,24 @@ impl CoreRecognizer {
 /// A member's verdict so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MemberState {
+    /// Recognizer has neither claimed nor rejected the pointer yet.
     #[default]
     Pending,
+    /// Recognizer claimed the pointer.
     Accepted,
+    /// Recognizer disqualified itself from winning the arena.
     Rejected,
 }
 
 /// One arena member: a recognizer bound to the node it acts for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ArenaMember {
+    /// Core recognizer kind competing in this arena.
     pub kind: CoreRecognizer,
     /// Tap: the hit; CapturePan: the capture owner; ScrollDrag: the hit (the scroll chain
     /// starts there); ContextMenu: the nearest listener.
     pub node: NodeId,
+    /// Current arena verdict for this member.
     pub state: MemberState,
 }
 

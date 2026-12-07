@@ -17,11 +17,13 @@ impl InteractionTracker {
         }
     }
 
+    /// Borrows the structural [`FocusAnchor`] used for post-commit focus recovery.
     #[inline]
     pub fn focus_anchor(&self) -> &FocusAnchor {
         &self.focus_anchor
     }
 
+    /// Mutably borrows the structural [`FocusAnchor`].
     #[inline]
     pub fn focus_anchor_mut(&mut self) -> &mut FocusAnchor {
         &mut self.focus_anchor

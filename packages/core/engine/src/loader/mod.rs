@@ -29,6 +29,7 @@ pub use staging::{
 
 use crate::app_module::NvAppModule;
 
+/// Error returned when staging, loading, or querying a dynamic application `cdylib`.
 #[derive(Debug)]
 pub enum LoaderError {
     /// The library could not be staged (missing / unreadable source, temp dir failure).
@@ -41,7 +42,9 @@ pub enum LoaderError {
     MissingEntry(libloading::Error),
     /// The process image does not export the requested `nv_get_interface*` symbol.
     MissingSymbol,
+    /// Module's `nv_get_interface` did not provide the required `NV_IFACE_SURFACE` vtable.
     MissingSurfaceInterface,
+    /// Module's `NvSurfaceApi::create` returned a null app handle.
     NullHandle,
     /// Loading in place (no staging root) a file whose bytes changed since this process already
     /// loaded that inode or canonical path in place: the OS loader would hand back the mapped
@@ -61,11 +64,15 @@ impl std::error::Error for LoaderError {}
 /// Summary returned after a successful transactional [`HotAppInstance::reload`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReloadOutcome {
+    /// Module generation active prior to the hot-swap.
     pub previous_generation: u64,
+    /// Newly activated module generation.
     pub generation: u64,
+    /// Number of serialized application state bytes transferred across the reload.
     pub preserved_state_bytes: usize,
 }
 
+/// Live surface instance backed by a hot-swappable `cdylib` implementing `nv_get_interface`.
 pub struct HotAppInstance {
     module: Option<NvAppModule>,
     surface: NvSurfaceApi,
@@ -168,14 +175,17 @@ impl HotAppInstance {
         self.module.as_ref()
     }
 
+    /// Returns the surface identifier bound to this instance.
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Returns the currently loaded hot-reload generation number.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
+    /// Returns the filesystem path of the staged or in-place `cdylib` currently loaded.
     pub fn loaded_copy_path(&self) -> &Path {
         self.module
             .as_ref()
@@ -252,6 +262,7 @@ impl HotAppInstance {
         }
     }
 
+    /// Queries the module's intrinsic size under `constraints` via optional `NvLayoutApi::measure`.
     pub fn measure(&mut self, constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {
         self.layout.map(|api| {
             // SAFETY: `self.handle` is live and `api` was resolved from the same loaded dylib.
@@ -259,6 +270,7 @@ impl HotAppInstance {
         })
     }
 
+    /// Runs a hit-test at `(x, y)` via optional `NvLayoutApi::hit_test` (defaults to `PassThrough`).
     pub fn hit_test(&mut self, x: f32, y: f32, pointer_phase: u8) -> NvGestureDisposition {
         match self.layout {
             Some(api) => {
@@ -271,6 +283,7 @@ impl HotAppInstance {
         }
     }
 
+    /// Updates embedded component props via optional `NvComponentApi::set_props`.
     pub fn set_props(&mut self, entries: &[NvMapEntry]) -> bool {
         match self.component {
             // SAFETY: `self.handle` is live and `entries` stays valid for the synchronous FFI call.
@@ -317,6 +330,7 @@ impl HotAppInstance {
         }
     }
 
+    /// Returns `true` if the loaded module exposes the optional `NV_IFACE_HOST` vtable.
     pub fn has_host_interface(&self) -> bool {
         self.host.is_some()
     }

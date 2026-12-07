@@ -214,8 +214,10 @@ pub fn build_internal_drag_payload(mime: &str, data: &str) -> DragPayload {
 pub struct DragNodeMeta(u8);
 
 impl DragNodeMeta {
+    /// Empty drag metadata (not draggable, accepts no drop types, `DropEffect::None`).
     pub const EMPTY: Self = Self(0);
 
+    /// Packs draggability, accepted MIME/payload mask, and preferred drop effect into one byte.
     #[inline(always)]
     pub const fn from_parts(
         draggable: bool,
@@ -228,21 +230,25 @@ impl DragNodeMeta {
         Self(b0 | b1_5 | b6_7)
     }
 
+    /// Returns `true` when neither draggable nor accepting drops.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 
+    /// Returns `true` if the node can initiate drags.
     #[inline(always)]
     pub const fn is_draggable(self) -> bool {
         (self.0 & 1) != 0
     }
 
+    /// Returns the unpacked [`DragAcceptMask`] for drop targeting.
     #[inline(always)]
     pub const fn accept(self) -> DragAcceptMask {
         DragAcceptMask::from_bits_truncate((self.0 >> 1) & 0x1F)
     }
 
+    /// Returns the unpacked preferred [`DropEffect`].
     #[inline(always)]
     pub const fn drop_effect(self) -> DropEffect {
         match DropEffect::try_from_word(((self.0 >> 6) & 0x03) as u32) {
@@ -251,6 +257,7 @@ impl DragNodeMeta {
         }
     }
 
+    /// Returns `true` if the node accepts at least one drag payload kind.
     #[inline(always)]
     pub const fn is_drop_target(self) -> bool {
         !self.accept().is_empty()
@@ -276,10 +283,12 @@ impl<T> Default for DroppedFileLru<T> {
 }
 
 impl<T> DroppedFileLru<T> {
+    /// Creates an LRU registry with the default capacity ([`MAX_DROPPED_FILES`]).
     pub fn new() -> Self {
         Self::with_capacity(MAX_DROPPED_FILES)
     }
 
+    /// Creates an LRU registry retaining at most `cap` (clamped to `>= 1`) dropped file handles.
     pub fn with_capacity(cap: usize) -> Self {
         let cap = cap.max(1);
         Self {
@@ -318,21 +327,25 @@ impl<T> DroppedFileLru<T> {
         self.entries.back().map(|(_, v)| v)
     }
 
+    /// Removes and returns the handle stored under `id`, if present.
     pub fn remove(&mut self, id: u64) -> Option<T> {
         let pos = self.entries.iter().position(|(k, _)| *k == id)?;
         self.entries.remove(pos).map(|(_, v)| v)
     }
 
+    /// Returns the number of currently retained dropped file handles.
     #[inline]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` when no dropped file handles are stored.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Removes all stored handles from the registry.
     #[inline]
     pub fn clear(&mut self) {
         self.entries.clear();

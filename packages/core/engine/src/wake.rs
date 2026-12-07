@@ -86,6 +86,7 @@ impl Default for WakeBridge {
 }
 
 impl WakeBridge {
+    /// Creates an idle [`WakeBridge`] with no installed host sink.
     pub fn new() -> Self {
         let sink = RwLock::new(None);
         // Prime OS rwlock storage eagerly so steady-state wakes allocate 0 bytes.
@@ -220,17 +221,20 @@ pub struct AppWake {
 }
 
 impl AppWake {
+    /// Creates a standalone [`AppWake`] backed by a fresh [`WakeBridge`].
     pub fn new() -> Self {
         let bridge = Arc::new(WakeBridge::new());
         let (waker, _token) = bridge.detachable_waker();
         Self { _token, waker, bridge }
     }
 
+    /// Borrows the `std::task::Waker` used to poll application futures.
     #[inline]
     pub fn waker(&self) -> &Waker {
         &self.waker
     }
 
+    /// Borrows the currently targeted [`WakeBridge`].
     #[inline]
     pub fn bridge(&self) -> &Arc<WakeBridge> {
         &self.bridge

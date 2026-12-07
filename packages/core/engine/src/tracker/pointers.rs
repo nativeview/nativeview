@@ -22,9 +22,12 @@ pub use nativeview_abi::runtime::MAX_ACTIVE_POINTERS;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum)]
 pub enum PointerType {
+    /// Mouse or trackpad pointer (`0`).
     #[default]
     Mouse = 0,
+    /// Stylus or pen input device (`1`).
     Pen = 1,
+    /// Direct touch finger contact (`2`).
     Touch = 2,
 }
 
@@ -52,7 +55,9 @@ impl PointerType {
 /// Identity of one pointer: its device kind plus the host's pointer id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct PointerKey {
+    /// Physical device class (`Mouse`, `Pen`, or `Touch`).
     pub kind: PointerType,
+    /// Host-assigned pointer identifier unique within `kind`.
     pub id: u32,
 }
 
@@ -60,6 +65,7 @@ impl PointerKey {
     /// The system mouse (pointer id 1, as every host reports it).
     pub const MOUSE: Self = Self::new(PointerType::Mouse, 1);
 
+    /// Constructs a [`PointerKey`] from device `kind` and host `id`.
     #[inline]
     pub const fn new(kind: PointerType, id: u32) -> Self {
         Self { kind, id }
@@ -71,8 +77,11 @@ impl PointerKey {
 /// `node = NULL` releases whichever node holds the pending capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PointerCaptureRequest {
+    /// Target pointer to capture or release.
     pub key: PointerKey,
+    /// Target node to capture (or `NodeId::NULL` when releasing any pending capture).
     pub node: NodeId,
+    /// `true` for `setPointerCapture`, `false` for `releasePointerCapture`.
     pub capture: bool,
 }
 
@@ -96,11 +105,13 @@ impl PointerCaptureRequests {
         out
     }
 
+    /// Returns the number of queued pointer-capture requests.
     #[inline]
     pub const fn len(&self) -> usize {
         self.len as usize
     }
 
+    /// Returns `true` when no pointer-capture requests are queued.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.len == 0
@@ -184,11 +195,14 @@ pub struct PointerOverflow;
 /// Capture targets that changed when a pending capture was processed (`NULL` = none).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CaptureTransition {
+    /// Node that lost pointer capture (`NodeId::NULL` if none).
     pub lost: NodeId,
+    /// Node that gained pointer capture (`NodeId::NULL` if none).
     pub got: NodeId,
 }
 
 impl CaptureTransition {
+    /// Returns `true` when neither capture loss nor capture gain occurred.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.lost.is_null() && self.got.is_null()
@@ -198,6 +212,7 @@ impl CaptureTransition {
 /// One active pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PointerSlot {
+    /// Identity `(kind, id)` of this active pointer.
     pub key: PointerKey,
     /// W3C `isPrimary`, fixed when the pointer became active.
     pub primary: bool,
@@ -226,8 +241,11 @@ pub struct PointerSlot {
     /// A capture target pruned (disconnected / disabled) since the pointer's last sample: it is
     /// owed a `LostPointerCapture` ([`PointerTable::take_lost`]).
     pub lost: NodeId,
+    /// Surface-space `[x, y]` position where the pointer first went down.
     pub down_xy: [f32; 2],
+    /// Most recently observed surface-space `[x, y]` position.
     pub last_xy: [f32; 2],
+    /// Timestamp when the pointer first went down.
     pub down_ts: TimestampUs,
 }
 
@@ -256,11 +274,13 @@ pub const fn button_bit(button: u8) -> u16 {
 const _: () = assert!(MAX_ACTIVE_POINTERS <= u16::BITS as usize);
 
 impl PointerTable {
+    /// Returns the number of currently active pointer slots.
     #[inline]
     pub const fn len(&self) -> usize {
         self.live.count_ones() as usize
     }
 
+    /// Returns `true` when no pointers are currently active.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.live == 0
@@ -282,11 +302,13 @@ impl PointerTable {
         (0..MAX_ACTIVE_POINTERS).find(|&i| self.live & (1 << i) != 0 && self.slots[i].key == key)
     }
 
+    /// Borrows the active slot for `key`, if present.
     #[inline]
     pub fn get(&self, key: PointerKey) -> Option<&PointerSlot> {
         self.index_of(key).map(|i| &self.slots[i])
     }
 
+    /// Mutably borrows the active slot for `key`, if present.
     #[inline]
     pub fn get_mut(&mut self, key: PointerKey) -> Option<&mut PointerSlot> {
         self.index_of(key).map(|i| &mut self.slots[i])

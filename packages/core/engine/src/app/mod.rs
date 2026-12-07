@@ -104,7 +104,9 @@ pub fn default_measure_constraints(constraints: NvSizeConstraints) -> NvIntrinsi
     }
 }
 
+/// C-ABI exportable application contract wrapped by `export_nv_app!` for `cdylib` modules.
 pub trait NvApp: Sized + 'static {
+    /// Creates a new application instance bound to `surface_id`.
     fn create(surface_id: SurfaceId) -> Self;
 
     /// Renders pending mutations into a binary `nativeview_abi::CommandBuffer` slice valid until the next call.

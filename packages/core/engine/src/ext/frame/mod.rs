@@ -127,10 +127,15 @@ impl Default for TickPriority {
 }
 
 impl TickPriority {
+    /// Highest-priority band for input sampling hooks (`-100`).
     pub const INPUT: Self = Self(-100);
+    /// Priority band for scroll/spring physics integrators (`0`).
     pub const PHYSICS: Self = Self(0);
+    /// Default priority band (`0`).
     pub const NORMAL: Self = Self(0);
+    /// Priority band for visual motion / animation hooks (`10`).
     pub const MOTION: Self = Self(10);
+    /// Priority band for timers and scheduled callbacks (`50`).
     pub const TIMER: Self = Self(50);
 }
 

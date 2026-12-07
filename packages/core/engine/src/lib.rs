@@ -1,8 +1,101 @@
-//! Core framework-agnostic runtime: `StoreBackend` trait, `SurfaceRunner`
-//! coordinator, `StoreWireReplica` for cross-boundary `NV02` frames, 6-stage `FrameProfiler` with
-//! Perfetto/Chrome trace export, and 2-tier hot-reload spine.
+//! Framework-agnostic scene engine traits, hot-reload `cdylib` loader, interaction and focus
+//! trackers, 6-stage [`FrameProfiler`], and crash-atomic Frame-0 / state persistence.
+//!
+//! `nativeview-engine` sits between the reactive UI layer (`nativeview-view` / `nativeview-app`)
+//! and concrete rendering backends (`nativeview-runtime` / Skia / Web / Apple / Android). It
+//! defines the zero-copy [`StoreBackend`] and [`RuntimeApp`] contracts, the cross-boundary
+//! [`StoreWireReplica`] for `NV02` wire frames, the [`HotPatchMsg`] 2-tier hot-reload protocol,
+//! and crash-atomic [`Frame0File`] / [`StateFile`] persistence. Most application authors depend on
+//! the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate rather than importing
+//! `nativeview-engine` directly.
+//!
+//! ![Native View Engine NodeStore & Pipeline Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+//!
+//! ## Quick Start
+//!
+//! Drive a [`StoreBackend`] through [`SurfaceRunner`] and inspect exact per-stage timings via
+//! [`FrameProfiler`]:
+//!
+//! ```rust
+//! use nativeview_abi::{DurationUs, FrameId, NodeId, SurfaceId};
+//! use nativeview_engine::{
+//!     BackendApplyStats, BackendError, StoreBackend, SurfaceRunner, Viewport,
+//! };
+//! use nativeview_store::{ChangeSet, NodeStore};
+//! use nativeview_tables::tables::register_core_tables;
+//!
+//! struct CountingBackend {
+//!     commits: usize,
+//! }
+//!
+//! impl StoreBackend for CountingBackend {
+//!     fn name(&self) -> &'static str { "counting" }
+//!     fn set_viewport(&mut self, _surface: SurfaceId, _viewport: Viewport) {}
+//!     fn commit(
+//!         &mut self,
+//!         _store: &NodeStore,
+//!         changes: &ChangeSet,
+//!     ) -> Result<BackendApplyStats, BackendError> {
+//!         self.commits += 1;
+//!         Ok(BackendApplyStats {
+//!             op_count: changes.created.len() as u32,
+//!             mutation_count: changes.created.len() as u32,
+//!             decode_us: DurationUs(0),
+//!             layout_us: DurationUs(12),
+//!             diff_us: DurationUs(4),
+//!             mount_us: DurationUs(6),
+//!         })
+//!     }
+//!     fn reset(&mut self) { self.commits = 0; }
+//! }
+//!
+//! # register_core_tables();
+//! let mut runner = SurfaceRunner::new(
+//!     SurfaceId::from_raw_or_null(1),
+//!     Viewport::default(),
+//!     CountingBackend { commits: 0 },
+//! );
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//! let mut tx = store.tx();
+//! let child = tx.create();
+//! tx.set_children(NodeId::ROOT, &[child]);
+//! tx.commit_into(&mut changes);
+//!
+//! let frame_id = runner.next_frame_id();
+//! let timing = runner.commit_store(frame_id, 10, &store, &changes).unwrap();
+//! assert_eq!(runner.backend().commits, 1);
+//! assert_eq!(timing.total_us(), 32);
+//! assert_eq!(runner.profiler().frames().len(), 1);
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :---: | :--- |
+//! | `dynamic-loader` | **Yes** | Enables `loader` (`HotAppInstance` and `StagedDylib`) on non-WASM targets via `libloading`. |
+//!
+//! ## Architecture & Key Types
+//!
+//! - [`StoreBackend`], [`SurfaceRunner`], & [`StoreWireReplica`] — direct zero-copy commit trait,
+//!   surface frame sequencer, and `NV02` binary wire replica for cross-process / `cdylib` hosts.
+//! - [`RuntimeApp`] & [`NvApp`] — framework-agnostic application traits bridging reactive frontends
+//!   and C-ABI `cdylib` modules into `nativeview-runtime`.
+//! - [`InteractionTracker`] & [`focus`] — zero-allocation `:hover`, `:active`, `:focus-visible`,
+//!   multi-pointer W3C capture, and deterministic post-commit focus recovery.
+//! - [`ext`] — host extension points (`FrameTickRegistry`, `VsyncPacer`, `InputChain`,
+//!   `GestureArenas`, `SlotRegistry`, and `ScenePublishOverrides`).
+//! - [`hotreload`] & `loader` — binary v2 [`HotPatchMsg`] wire framing and transactional
+//!   `cdylib` hot-swap loading (`dynamic-loader` feature).
+//! - [`persistence`] — crash-atomic [`Frame0File`] (`frame0.nv02`) and [`StateFile`] (`state.nv`)
+//!   storage with `XXH64` integrity verification.
+//! - [`FrameProfiler`] & [`FrameTiming`] — 6-stage microsecond telemetry with Chrome/Perfetto JSON
+//!   trace export.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod app;
 pub use app::module as app_module;
@@ -11,10 +104,12 @@ pub mod editing;
 pub mod ext;
 pub mod focus;
 pub mod focus_query;
+/// Unified 2-tier binary hot-reload wire protocol (`HotPatchMsg`).
 pub mod hotreload;
 #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 pub mod loader;
 pub mod persistence;
+/// 6-stage microsecond frame profiler with Chrome/Perfetto trace export.
 pub mod profiler;
 pub mod runtime_app;
 pub mod store_backend;
@@ -63,10 +158,14 @@ pub use persistence::{
 };
 pub use profiler::{FrameProfiler, FrameTiming};
 
+/// Logical surface viewport dimensions and display scale factor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
+    /// Logical width in density-independent points.
     pub width: f32,
+    /// Logical height in density-independent points.
     pub height: f32,
+    /// Physical-to-logical pixel scale factor (DPR).
     pub scale_factor: f32,
 }
 
@@ -80,31 +179,48 @@ impl Default for Viewport {
     }
 }
 
+/// Axis-aligned layout rectangle in logical coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LayoutRect {
+    /// Left X coordinate in logical points.
     pub x: f32,
+    /// Top Y coordinate in logical points.
     pub y: f32,
+    /// Rectangle width in logical points.
     pub width: f32,
+    /// Rectangle height in logical points.
     pub height: f32,
 }
 
+/// Per-frame apply statistics returned by [`StoreBackend::commit`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BackendApplyStats {
+    /// Number of operations processed during this frame.
     pub op_count: u32,
+    /// Number of concrete backend mutations applied.
     pub mutation_count: u32,
+    /// Time spent decoding wire bytes (0 for direct in-process commits).
     pub decode_us: DurationUs,
+    /// Time spent computing layout.
     pub layout_us: DurationUs,
+    /// Time spent diffing scene state.
     pub diff_us: DurationUs,
+    /// Time spent mounting or painting native views.
     pub mount_us: DurationUs,
 }
 
+/// Error returned by [`StoreBackend`] commits and [`StoreWireReplica`] wire decoding.
 #[derive(Debug)]
 pub enum BackendError {
+    /// Failed to decode a binary ABI payload.
     Decode(DecodeError),
+    /// Failed to decode an `NV02` store wire frame.
     Wire(nativeview_store::wire::WireError),
     /// Replica hit a mid-frame wire failure and reset; deltas are rejected until a `frame == 1` keyframe arrives.
     NeedsKeyframe(Option<nativeview_store::wire::WireError>),
+    /// Referenced a node handle that does not exist or is invalid.
     InvalidNode(NodeId),
+    /// Backend-specific internal error message.
     Internal(String),
 }
 
@@ -137,6 +253,8 @@ pub struct SurfaceRunner<B: StoreBackend> {
 }
 
 impl<B: StoreBackend> SurfaceRunner<B> {
+    /// Creates a new runner for `surface_id`, configures `backend`'s initial viewport, and
+    /// initializes a 512-frame [`FrameProfiler`].
     pub fn new(surface_id: SurfaceId, viewport: Viewport, mut backend: B) -> Self {
         backend.set_viewport(surface_id, viewport);
         Self {
@@ -147,22 +265,27 @@ impl<B: StoreBackend> SurfaceRunner<B> {
         }
     }
 
+    /// Returns the surface identifier owned by this runner.
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Borrows the underlying [`StoreBackend`].
     pub fn backend(&self) -> &B {
         &self.backend
     }
 
+    /// Mutably borrows the underlying [`StoreBackend`].
     pub fn backend_mut(&mut self) -> &mut B {
         &mut self.backend
     }
 
+    /// Borrows the runner's [`FrameProfiler`].
     pub fn profiler(&self) -> &FrameProfiler {
         &self.profiler
     }
 
+    /// Allocates and returns the next monotonically increasing [`FrameId`].
     pub fn next_frame_id(&mut self) -> FrameId {
         let id = self.next_frame_id;
         self.next_frame_id = self.next_frame_id.next();

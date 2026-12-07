@@ -35,6 +35,7 @@ pub struct SlotRegistryIter<'a, T> {
 }
 
 impl<T> SlotRegistryIter<'_, T> {
+    /// Returns `true` when no entries remain in this iterator.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.order.len() == 0
@@ -226,11 +227,13 @@ impl<T> SlotRegistry<T> {
         storage.slots[idx].take()
     }
 
+    /// Returns `true` when no slots are registered.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.registered_mask == 0
     }
 
+    /// Returns the number of registered slot entries.
     #[inline]
     pub fn len(&self) -> usize {
         self.storage
@@ -238,6 +241,7 @@ impl<T> SlotRegistry<T> {
             .map_or(0, |s| usize::from(s.order_len))
     }
 
+    /// Returns the `u128` bitmask of all registered table slots.
     #[inline]
     pub fn registered_mask(&self) -> u128 {
         self.registered_mask

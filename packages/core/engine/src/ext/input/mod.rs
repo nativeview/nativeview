@@ -42,11 +42,13 @@ pub enum Disposition {
 }
 
 impl Disposition {
+    /// Returns `true` if the hook handled the event and stopped further dispatch.
     #[inline]
     pub const fn is_consumed(self) -> bool {
         !matches!(self, Self::PassThrough)
     }
 
+    /// Returns `true` if the hook also requested suppressing the platform default action.
     #[inline]
     pub const fn prevents_default(self) -> bool {
         matches!(self, Self::ConsumedPreventDefault)
@@ -62,6 +64,7 @@ pub const KEY_DOWN: InputKinds = InputKinds::from_raw(1 << InteractionEvent::Key
 /// Pre-dispatch hook (X1). `cx` is the host's context: the facts only the host knows (Web: DOM
 /// target facts; Skia shell: the session it acts on).
 pub trait InputInterceptor<Cx: ?Sized> {
+    /// Inspects `ev` before application dispatch and returns how processing should continue.
     fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut Cx) -> Disposition;
 
     /// Whether this interceptor currently has active rules/work requiring the host to keep input
@@ -75,6 +78,7 @@ pub trait InputInterceptor<Cx: ?Sized> {
 /// Post-dispatch hook (X2) for an event the app did not consume; same shape as
 /// [`InputInterceptor`].
 pub trait DefaultAction<Cx: ?Sized> {
+    /// Runs the fallback action for unconsumed event `ev` and returns its disposition.
     fn run(&mut self, ev: &ValidatedEvent<'_>, cx: &mut Cx) -> Disposition;
 }
 

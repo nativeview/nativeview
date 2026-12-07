@@ -8,8 +8,8 @@
 //! finger never steals them. All steady-state transitions reuse internal scratch buffers with
 //! zero heap allocations.
 //!
-//! - [`chains`]: hover / active / drag-over chain transitions and their dirty sets.
-//! - [`focus`]: focus and modality.
+//! - `chains`: hover / active / drag-over chain transitions and their dirty sets.
+//! - `focus`: focus and modality.
 //! - [`pointers`]: the fixed-capacity [`PointerTable`].
 
 mod chains;
@@ -81,25 +81,30 @@ pub struct InteractionTracker {
 }
 
 impl InteractionTracker {
+    /// Creates an empty [`InteractionTracker`].
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Returns the deepest currently hovered node, if any.
     #[inline]
     pub fn hovered(&self) -> Option<NodeId> {
         self.hovered_chain.first().copied()
     }
 
+    /// Returns the deepest currently active (`:active`) node, if any.
     #[inline]
     pub fn active(&self) -> Option<NodeId> {
         self.active_chain.first().copied()
     }
 
+    /// Returns the leaf-to-root hovered ancestor chain.
     #[inline]
     pub fn hovered_chain(&self) -> &[NodeId] {
         &self.hovered_chain
     }
 
+    /// Returns the leaf-to-root active ancestor chain.
     #[inline]
     pub fn active_chain(&self) -> &[NodeId] {
         &self.active_chain
@@ -111,11 +116,13 @@ impl InteractionTracker {
         self.active_key
     }
 
+    /// Returns the deepest node currently under a drag-over pointer, if any.
     #[inline]
     pub fn drag_over(&self) -> Option<NodeId> {
         self.drag_over_chain.first().copied()
     }
 
+    /// Returns the leaf-to-root `:drag-over` ancestor chain.
     #[inline]
     pub fn drag_over_chain(&self) -> &[NodeId] {
         &self.drag_over_chain
@@ -201,21 +208,25 @@ impl InteractionTracker {
         self.active_key.is_some_and(|k| self.pointers.capture_of(k).is_some())
     }
 
+    /// Returns the currently focused node, if any.
     #[inline]
     pub fn focused(&self) -> Option<NodeId> {
         self.focused
     }
 
+    /// Returns the modality associated with the current focus.
     #[inline]
     pub fn focus_modality(&self) -> FocusModality {
         self.focus_modality
     }
 
+    /// Returns the most recently observed user input modality (`Pointer` or `Keyboard`).
     #[inline]
     pub fn last_input_modality(&self) -> FocusModality {
         self.last_input_modality
     }
 
+    /// Returns `true` if `id` is currently tracked as `:disabled`.
     #[inline]
     pub fn is_disabled(&self, id: NodeId) -> bool {
         self.disabled.contains(&id)

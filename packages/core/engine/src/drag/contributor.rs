@@ -53,11 +53,13 @@ impl DragPayloadRegistry {
         self.slots.unregister(slot).is_some()
     }
 
+    /// Returns `true` when no drag payload contributors are registered.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
 
+    /// Returns the number of registered drag payload contributors.
     #[inline]
     pub fn len(&self) -> usize {
         self.slots.len()

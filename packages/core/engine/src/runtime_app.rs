@@ -22,7 +22,10 @@ pub enum AppFrame<'a> {
     /// No new tree changes were produced this frame.
     Clean,
     /// In-process zero-serialization `ChangeSet` against [`RuntimeApp::direct_store`] (e.g. `ReactiveRuntimeApp`).
-    Direct { changes: &'a ChangeSet },
+    Direct {
+        /// Committed node changes produced against the app's direct store.
+        changes: &'a ChangeSet,
+    },
     /// Cross-boundary binary `NV02` delta/keyframe slice (e.g. `NvApp`, `cdylib`, or remote wire).
     Wire(&'a [u8]),
 }

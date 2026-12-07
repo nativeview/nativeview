@@ -193,6 +193,7 @@ pub fn first_matching_in_subtree<O: SemanticStyleOracle + ?Sized>(
     None
 }
 
+/// Returns the first focusable node in `root`'s subtree in document order, skipping hidden or inert branches.
 #[inline]
 pub fn first_focusable_in_subtree<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,

@@ -330,10 +330,12 @@ pub fn resolve_in_process_symbol(symbol: &str) -> Result<NvGetInterfaceFn, Loade
 }
 
 impl StagedDylib {
+    /// Stages (when configured) and loads `dylib_path`, resolving the default `nv_get_interface` entry point.
     pub fn load(dylib_path: &Path, subdir: &str, label: &str) -> Result<Self, LoaderError> {
         Self::load_symbol(dylib_path, "nv_get_interface", subdir, label)
     }
 
+    /// Stages (when configured) and loads `dylib_path`, resolving a validated `nv_get_interface*` symbol.
     pub fn load_symbol(
         dylib_path: &Path,
         symbol: &str,
@@ -433,6 +435,7 @@ impl StagedDylib {
         TOTAL_STAGED_LOADS.load(Ordering::Relaxed)
     }
 
+    /// Returns the resolved `nv_get_interface` entry-point function pointer.
     pub fn get_interface(&self) -> NvGetInterfaceFn {
         self.get_interface
     }

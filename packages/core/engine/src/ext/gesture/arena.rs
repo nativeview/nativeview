@@ -80,11 +80,13 @@ impl PointerArena {
         }
     }
 
+    /// Returns the pointer key that owns this arena.
     #[inline]
     pub const fn key(&self) -> PointerKey {
         self.key
     }
 
+    /// Returns the active slice of competing [`ArenaMember`]s.
     #[inline]
     pub fn members(&self) -> &[ArenaMember] {
         &self.members[..self.len as usize]
@@ -348,6 +350,7 @@ pub struct GestureArenas {
 const _: () = assert!(MAX_ACTIVE_POINTERS <= u16::BITS as usize);
 
 impl GestureArenas {
+    /// Returns `true` when no pointer arenas are currently active.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.live == 0
@@ -358,11 +361,13 @@ impl GestureArenas {
         (0..MAX_ACTIVE_POINTERS).find(|&i| self.live & (1 << i) != 0 && self.arenas[i].key == key)
     }
 
+    /// Borrows the active arena for `key`, if present.
     #[inline]
     pub fn get(&self, key: PointerKey) -> Option<&PointerArena> {
         self.index_of(key).map(|i| &self.arenas[i])
     }
 
+    /// Mutably borrows the active arena for `key`, if present.
     #[inline]
     pub fn get_mut(&mut self, key: PointerKey) -> Option<&mut PointerArena> {
         self.index_of(key).map(|i| &mut self.arenas[i])

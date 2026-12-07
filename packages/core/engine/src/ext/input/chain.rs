@@ -14,8 +14,11 @@ use super::{Disposition, InputKinds};
 pub struct InputPriority(pub i16);
 
 impl InputPriority {
+    /// High priority band (`100`), executed before [`Self::NORMAL`] hooks.
     pub const HIGH: Self = Self(100);
+    /// Default priority band (`0`).
     pub const NORMAL: Self = Self(0);
+    /// Low priority band (`-100`), executed after [`Self::NORMAL`] hooks.
     pub const LOW: Self = Self(-100);
 }
 
@@ -59,6 +62,7 @@ impl<T: ?Sized> Default for InputChain<T> {
 }
 
 impl<T: ?Sized> InputChain<T> {
+    /// Creates an empty [`InputChain`].
     pub const fn new() -> Self {
         Self {
             combined_kinds: InputKinds::EMPTY,
@@ -71,11 +75,13 @@ impl<T: ?Sized> InputChain<T> {
         (Reverse(priority), id)
     }
 
+    /// Returns `true` when no hooks are registered in this chain.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
 
+    /// Returns the number of registered hooks in this chain.
     #[inline]
     pub fn len(&self) -> usize {
         self.slots.len()
