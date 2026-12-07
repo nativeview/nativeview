@@ -20,6 +20,7 @@ public struct NvTextInputProps: Equatable, Sendable {
     public let autofill: NativeViewTextInputApple.NvAutofillHint?
     public let maxLength: Int
     public let valueGen: UInt32
+    public let spansResourceId: UInt32
 
     public init(
         value: String,
@@ -32,7 +33,8 @@ public struct NvTextInputProps: Equatable, Sendable {
         inputMode: NativeViewTextInputApple.NvInputMode = .text,
         autofill: NativeViewTextInputApple.NvAutofillHint? = nil,
         maxLength: Int = 0,
-        valueGen: UInt32 = 0
+        valueGen: UInt32 = 0,
+        spansResourceId: UInt32 = 0
     ) {
         self.value = value
         self.placeholder = placeholder
@@ -45,6 +47,7 @@ public struct NvTextInputProps: Equatable, Sendable {
         self.autofill = autofill
         self.maxLength = maxLength
         self.valueGen = valueGen
+        self.spansResourceId = secure ? 0 : spansResourceId
     }
 
     public var hintInput: NvTextInputHintInput {
@@ -81,7 +84,8 @@ public struct NvTextInputProps: Equatable, Sendable {
             inputMode: NativeViewTextInputApple.NvInputMode(rawValue: modeRaw) ?? .text,
             autofill: autofillRaw.flatMap(NativeViewTextInputApple.NvAutofillHint.init(rawValue:)),
             maxLength: Int(table.u32(row, NvTextInputTables.TextInput.maxLength) ?? 0),
-            valueGen: table.u32(row, NvTextInputTables.TextInput.valueGen) ?? 0
+            valueGen: table.u32(row, NvTextInputTables.TextInput.valueGen) ?? 0,
+            spansResourceId: secure ? 0 : (table.resource(row, NvTextInputTables.TextInput.spans) ?? 0)
         )
     }
 }

@@ -43,6 +43,10 @@ nativeview_abi::nv_policy! {
             path: "packages/modules/text-input/cxx/include/nv/text_input/",
         },
         PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/text-input/apple/Sources/NativeViewTextInputApple/",
+        },
+        PolicyConsumer {
             lang: PolicyLang::Java,
             path: "packages/modules/text-input/android/src/main/java/",
         },

@@ -6,6 +6,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 set(_nv_text_input_apple_sources
   Hints.mm
   Props.mm
+  Spans.mm
   State.mm
   Plugin.mm
 )

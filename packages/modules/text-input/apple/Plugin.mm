@@ -326,6 +326,13 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
         }
       }
 #endif
+      const uint32_t spans_res = row.bits(NV_TABLE_TEXT_INPUT_SPANS);
+      const auto decoded_spans = decode_apple_spans_resource(ctx.resources, spans_res, props.secure_text_entry);
+      if (auto spans_it = state_->nodes.find(ctx.node_id); spans_it != state_->nodes.end()) {
+        const auto scope = spans_it->second.controlled.host_write();
+        apply_text_input_spans(view, style, decoded_spans ? &*decoded_spans : nullptr, props.secure_text_entry,
+                               spans_it->second.spans_cache);
+      }
     }
     apply_text_input_accessibility(view, ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr, props);
   }

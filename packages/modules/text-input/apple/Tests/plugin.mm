@@ -12,6 +12,7 @@
 #import <nv/text_input/apple/hints.h>
 #import <nv/text_input/apple/plugin.h>
 #import <nv/text_input/apple/mac_input_field.h>
+#import "../Spans.h"
 #import <nv/macos_shell/testing/harness.hpp>
 
 #include <nv/text_input/nv_text_input_tables.generated.h>
@@ -492,6 +493,61 @@ void test_live_app_ime_uaf_transform_submit_focus_and_detach() {
   EXPECT(LiveTextInputApp::batches[0][1].kind == NV_INTERACTION_EVENT_BLUR);
 }
 
+void test_styled_spans_clamping_appkit_and_password_suppression() {
+  using namespace nv::text_input::apple;
+  // UTF-8 -> UTF-16 clamping with 4-byte emoji + CJK.
+  const std::string utf8 = "Hi \xF0\x9F\x91\x8B **bold**";  // "Hi 👋 **bold**"
+  EXPECT(NSEqualRanges(clamp_utf8_span_to_nsrange(utf8, 0u, 2u), NSMakeRange(0u, 2u)));
+  EXPECT(NSEqualRanges(clamp_utf8_span_to_nsrange(utf8, 3u, 7u), NSMakeRange(3u, 2u)));
+  EXPECT(NSEqualRanges(clamp_utf8_span_to_nsrange(utf8, 8u, 16u), NSMakeRange(6u, 8u)));
+  // Mid-emoji byte range clamps to empty.
+  EXPECT(clamp_utf8_span_to_nsrange(utf8, 4u, 6u).length == 0u);
+
+  const uint32_t red_rgba = 0xFF2626DCu;  // R=220, G=38, B=38, A=255
+  const uint32_t bg_rgba = 0xFFC7F3FEu;   // R=254, G=243, B=199, A=255
+  const uint32_t flags =
+      static_cast<uint32_t>(NV_TEXT_INPUT_SPAN_FLAG_ITALIC | NV_TEXT_INPUT_SPAN_FLAG_UNDERLINE);
+  const std::array<uint32_t, 8> words = {
+      1u, 0x11223344u, 0x55667788u,
+      8u, 16u, red_rgba, bg_rgba, 700u | (flags << 16u),
+  };
+  NSData *payload = [NSData dataWithBytes:words.data() length:words.size() * sizeof(uint32_t)];
+  NvAppleResourceProvider provider = ^NSData *_Nullable(uint32_t res_id, uint64_t kind) {
+    if (res_id == 7u && kind == NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND) return payload;
+    return nil;
+  };
+  const auto decoded = decode_apple_spans_resource(provider, 7u, false);
+  EXPECT(decoded.has_value() && decoded->spans.size() == 1u);
+  EXPECT(!decode_apple_spans_resource(provider, 7u, true).has_value());
+
+  NSTextField *field = make_input_field(false);
+  field.stringValue = [NSString stringWithUTF8String:utf8.c_str()];
+  nv::apple::NodeStyle style{};
+  style.font_size = 15.0f;
+  style.font_weight = 400u;
+  style.text_rgba = 0xFF141414u;
+  AppleSpansCacheKey cache{};
+
+  apply_text_input_spans(field, style, &*decoded, false, cache);
+  NSAttributedString *attr = field.attributedStringValue;
+  EXPECT(attr.length == 14u);
+  NSNumber *ul = [attr attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr];
+  EXPECT(ul != nil && ul.integerValue == NSUnderlineStyleSingle);
+  EXPECT([attr attribute:NSBackgroundColorAttributeName atIndex:8u effectiveRange:nullptr] != nil);
+
+  // Clearing spans removes styled attributes cleanly.
+  apply_text_input_spans(field, style, nullptr, false, cache);
+  EXPECT([field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr] == nil);
+
+  // Password field suppresses spans completely.
+  NSTextField *sec = make_input_field(true);
+  sec.stringValue = [NSString stringWithUTF8String:utf8.c_str()];
+  AppleSpansCacheKey sec_cache{};
+  apply_text_input_spans(sec, style, &*decoded, true, sec_cache);
+  EXPECT(!sec_cache.has_spans);
+  EXPECT([sec.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr] == nil);
+}
+
 }  // namespace
 
 void run_apple_text_input_lifecycle_tests();
@@ -503,6 +559,7 @@ int main() {
     test_input_mode_precedence_secure_pin_and_max_length_guard();
     test_mounted_props_subtag_recreation_and_async_echo_suppression();
     test_live_app_ime_uaf_transform_submit_focus_and_detach();
+    test_styled_spans_clamping_appkit_and_password_suppression();
     run_apple_text_input_lifecycle_tests();
     std::printf("apple_text_input_plugin_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }

@@ -121,6 +121,18 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
                 Coordinator.writePreservingSelection(props.value, to: field)
             }
         }
+        let spans = resolveTextInputSpans(
+            resourceId: props.spansResourceId, secure: props.secure, store: controller.store)
+        coordinator.state.withHostWrite {
+            nvApplyUiTextFieldSpans(
+                field,
+                style: descriptor.style,
+                spans: spans,
+                secure: props.secure,
+                hasMarked: hasMarked,
+                appliedState: &coordinator.appliedSpans
+            )
+        }
     }
 
     func applyMultilineProps(to tv: UITextView, coordinator: Coordinator) {
@@ -165,12 +177,24 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             }
             coordinator.placeholderLabel?.isHidden = !props.value.isEmpty || props.placeholder.isEmpty
         }
+        let spans = resolveTextInputSpans(
+            resourceId: props.spansResourceId, secure: props.secure, store: controller.store)
+        coordinator.state.withHostWrite {
+            nvApplyUiTextViewSpans(
+                tv,
+                style: descriptor.style,
+                spans: spans,
+                hasMarked: hasMarked,
+                appliedState: &coordinator.appliedSpans
+            )
+        }
     }
 
     @MainActor
     final class Coordinator: NSObject, UITextFieldDelegate, UITextViewDelegate, NvTextInputPlatformCoordinator {
         var descriptor: NvTextInputDescriptor
         var lastApplied: NvTextInputDescriptor?
+        var appliedSpans: NvAppliedSpansState?
         let controller: NvSurfaceController
         let state = NvControlledTextState()
         weak var textField: UITextField?
