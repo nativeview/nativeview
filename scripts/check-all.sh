@@ -442,7 +442,7 @@ fi
 if unselected ios; then :
 elif [ "$OS_NAME" = "Darwin" ] && has_cmake && command -v xcrun >/dev/null 2>&1 \
   && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
-  run_suite "iOS Simulator SDK" suite_ios_simulator_sdk "ObjC++ -Wall -Wextra -Werror"
+  run_suite "iOS Simulator SDK" suite_ios_simulator_sdk "ObjC++ -Wall -Wextra -Werror + iOS Simulator E2E"
 elif [ "$OS_NAME" != "Darwin" ]; then
   skip_suite "iOS Simulator SDK" "requires macOS (Darwin)"
 elif ! has_cmake; then

@@ -1338,12 +1338,9 @@
       },
       {
         "id": "ios-shell",
-        "level": "L1",
-        "disposition": "keep-and-harden",
-        "summary": "UIWindowScene/UIView/UITextField + multiline NvIosTextView host with CoreGraphics DrawList/SVG, ABI v14 Frame-0 boot, pairing, opt-in NvIosOsModules (incl. NvAppSceneUiKit and NativeViewCameraAppleCore), iOS 17+ trait observation, and passing iOS Simulator -Wall -Wextra -Werror ObjC++ builds.",
-        "gaps": [
-          "Zero automated iOS Simulator or physical-device runtime E2E tests in check-all.sh."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "UIWindowScene/UIView/UITextField + multiline NvIosTextView host with CoreGraphics DrawList/SVG, ABI v15 Frame-0 boot, pairing, opt-in NvIosOsModules (incl. NvAppSceneUiKit and NativeViewCameraAppleCore), iOS 17+ trait observation, passing iOS Simulator -Wall -Wextra -Werror ObjC++ builds, and automated headless iOS Simulator runtime E2E (`NV_IOS_E2E_PROBE=1` + `hosts/ios-shell/e2e/run.sh` in `scripts/check-all.sh --only ios`) verifying live UIKit view hierarchy, laid-out rects, `set_props`, tap event dispatch, outbound events, and clean teardown."
       },
       {
         "id": "macos-shell",

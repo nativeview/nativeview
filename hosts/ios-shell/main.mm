@@ -2,6 +2,9 @@
 
 #import "OsModules.h"
 #import "RCTNvComponentView.h"
+#if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
+#import "e2e/probe.h"
+#endif
 
 #include <atomic>
 #include <cstdint>
@@ -207,6 +210,17 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 }
 
 - (void)_loadBundledApp {
+#if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
+  if (nv::ios::e2e::is_probe_enabled()) {
+    nv::ios::e2e::run_probe(self.componentView, self.surfaceId, ^{
+      [self teardownSurface];
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
+      nv::ios::unregister_os_modules();
+#endif
+    });
+    return;
+  }
+#endif
   if (self.pairEndpoint.length > 0) {
     [self _connectPairedHost];
     return;

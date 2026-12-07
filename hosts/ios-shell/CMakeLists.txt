@@ -19,17 +19,23 @@ nv_add_apple_os_modules()
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/backends/apple" "${CMAKE_BINARY_DIR}/nv_backend_apple")
 
 option(NV_ENABLE_OS_MODULES "Enable Apple OS Direct-FFI modules on iOS" ON)
+option(NV_ENABLE_E2E_PROBE "Compile self-terminating iOS Simulator E2E probe mode (NV_IOS_E2E_PROBE=1)" OFF)
 
 # Emit a plain iOS Simulator Mach-O executable (not an Xcode .app bundle) so `nv build -t ios-sim`
 # can cache `<target_dir>/nv-hosts/ios-sim-shell-<profile>-ios<min>-<modules>/nv_ios_shell` across apps.
-add_executable(nv_ios_shell
+set(NV_IOS_SHELL_SOURCES
   main.mm
   OsModules.mm
   RCTNvComponentView.mm
 )
+if(NV_ENABLE_E2E_PROBE)
+  list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm)
+endif()
+add_executable(nv_ios_shell ${NV_IOS_SHELL_SOURCES})
 set_target_properties(nv_ios_shell PROPERTIES MACOSX_BUNDLE FALSE)
 target_compile_definitions(nv_ios_shell PRIVATE
   NV_ENABLE_OS_MODULES=$<BOOL:${NV_ENABLE_OS_MODULES}>
+  NV_ENABLE_E2E_PROBE=$<BOOL:${NV_ENABLE_E2E_PROBE}>
 )
 target_compile_options(nv_ios_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_ios_shell PRIVATE nv::backend_apple)

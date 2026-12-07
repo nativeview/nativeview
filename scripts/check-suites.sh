@@ -527,7 +527,7 @@ suite_ios_simulator_sdk() {
   fi
 
   # 2. Full iOS Simulator host (`-DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"`).
-  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview" || return 1
+  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNV_ENABLE_E2E_PROBE=ON -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$all_dir" --target nv_ios_shell --parallel || return 1
     otool -L "$all_dir/nv_ios_shell" | grep -q 'AVFoundation' || {
@@ -542,6 +542,8 @@ suite_ios_simulator_sdk() {
       echo "error: full nv_ios_shell missing ImageIO" >&2
       return 1
     }
+    # 2b. Live headless iOS Simulator runtime E2E (`NV_IOS_E2E_PROBE=1`).
+    bash "$REPO_ROOT/hosts/ios-shell/e2e/run.sh" "$all_dir/nv_ios_shell" || return 1
   else
     cmake --build "$all_dir" --target nv_backend_apple nv_svg_apple nv_canvas_apple nv_image_apple nv_text_input_apple nv_toggle_apple nv_gauge_apple nv_progress_apple nv_date_text_apple nv_charts_apple nv_blur_apple nv_video_view_apple nv_webview_view_apple nv_camera_apple --parallel || return 1
   fi
