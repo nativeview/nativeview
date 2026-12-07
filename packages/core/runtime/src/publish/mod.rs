@@ -1,6 +1,7 @@
 //! Zero-copy [`NvSceneView`] publication from the active `NodeStore`: invalidation,
 //! pointer-drift validation, and per-frame publish of rows, rects, slabs, tables, and resources.
 
+mod cascade;
 mod overrides;
 mod shadow;
 pub(crate) use overrides::PublishOverrideBuffers;
@@ -229,8 +230,6 @@ impl SurfaceState {
         let t_pub = Timer::start();
         self.tick_hooks
             .collect_publish_overrides(&mut self.publish_overrides);
-        self.override_buffers
-            .reconcile_orphaned_overrides(store, &mut self.publish_overrides);
         self.delta.record(store, changes, scene, laid_out);
 
         store.publish_table_views(
@@ -240,6 +239,7 @@ impl SurfaceState {
         );
         let published_rows_ptr = self.override_buffers.apply(
             store,
+            scene,
             &self.publish_overrides,
             &mut self.published_tables,
             &mut self.delta,

@@ -3,8 +3,9 @@
 use nativeview_abi::table::{
     NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
-use nativeview_abi::{slab_ptr, NodeId};
+use nativeview_abi::{slab_ptr, NodeId, Xxh64Hasher};
 use nativeview_store::{NodeStore, NvTable, Prop, ScalarField};
+use nativeview_tables::tables::Visual;
 
 pub(super) const PAGE_LEN: usize = NV_ROW_INDEX_PAGE_LEN as usize;
 const PAGE_MASK: usize = PAGE_LEN - 1;
@@ -26,6 +27,102 @@ pub(super) fn patch_row_prop<T: NvTable, V: ScalarField>(row: &mut [u32], prop: 
     let explicit = prop.explicit_mask();
     if explicit != 0 {
         row[0] |= explicit;
+    }
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DenseShadowMode {
+    #[default]
+    Inactive,
+    /// Synthetic empty `Visual` table published only to emit `detached_owners` on settle.
+    EmptySynthetic,
+    Active,
+}
+
+/// Reusable grow-only shadow storage for the dense `Visual` table with O(prev_active) restore.
+#[derive(Default)]
+pub(super) struct DenseVisualShadow {
+    pub(super) mode: DenseShadowMode,
+    key: (u64, u64),
+    pub(super) rows: Vec<u32>,
+    pub(super) row_count: usize,
+    pub(super) dirty_indices: Vec<usize>,
+}
+
+impl DenseVisualShadow {
+    #[inline]
+    pub(super) fn clear_published(&mut self) {
+        self.mode = DenseShadowMode::Inactive;
+    }
+
+    #[inline]
+    pub(super) fn reset_cache(&mut self) {
+        self.mode = DenseShadowMode::Inactive;
+        self.key = (0, 0);
+        self.rows.clear();
+        self.row_count = 0;
+        self.dirty_indices.clear();
+    }
+
+    pub(super) fn prepare_from_store(&mut self, store: &NodeStore) {
+        let slot = Visual::slot();
+        let w = Visual::DESC.words();
+        let cap = store.capacity();
+        let key = (store.instance_id(), store.commit_epoch());
+        if self.key == key && key.0 != 0 && self.row_count == cap && self.rows.len() == cap * w {
+            let live_rows = store.table_storage(slot).map(|t| t.rows);
+            for prev_idx in self.dirty_indices.drain(..) {
+                let start = prev_idx * w;
+                let end = start + w;
+                if let Some(src) = live_rows
+                    && end <= src.len()
+                {
+                    self.rows[start..end].copy_from_slice(&src[start..end]);
+                } else {
+                    self.rows[start..end].copy_from_slice(Visual::DESC.defaults);
+                }
+            }
+        } else {
+            self.rows.clear();
+            if let Some(t) = store.table_storage(slot) {
+                self.rows.extend_from_slice(t.rows);
+                for _ in (self.rows.len() / w)..cap {
+                    self.rows.extend_from_slice(Visual::DESC.defaults);
+                }
+            } else {
+                for _ in 0..cap {
+                    self.rows.extend_from_slice(Visual::DESC.defaults);
+                }
+            }
+            self.row_count = cap;
+            self.dirty_indices.clear();
+            self.key = key;
+        }
+        self.mode = DenseShadowMode::Active;
+    }
+
+    pub(super) fn matches_view(&self, tv: &NvTableView) -> Option<bool> {
+        match self.mode {
+            DenseShadowMode::Inactive => None,
+            DenseShadowMode::EmptySynthetic => Some(
+                tv.row_count == 0
+                    && tv.rows.is_null()
+                    && tv.owners.is_null()
+                    && tv.row_index_dir_len == 0
+                    && tv.row_index_dir.is_null()
+                    && tv.row_index_page_count == 0
+                    && tv.row_index_pages.is_null(),
+            ),
+            DenseShadowMode::Active => Some(
+                tv.row_count as usize == self.row_count
+                    && tv.rows == slab_ptr(&self.rows)
+                    && tv.owners.is_null()
+                    && tv.row_index_dir_len == 0
+                    && tv.row_index_dir.is_null()
+                    && tv.row_index_page_count == 0
+                    && tv.row_index_pages.is_null(),
+            ),
+        }
     }
 }
 
@@ -163,6 +260,14 @@ impl SparseTableShadow {
         self.pages[page * PAGE_LEN + (node_idx & PAGE_MASK)] = row_plus_one;
     }
 
+    /// Returns the raw word slice for `node`'s row in this shadow table, if present.
+    #[inline]
+    pub(super) fn row_words<T: NvTable>(&self, node: NodeId) -> Option<&[u32]> {
+        let w = T::DESC.words();
+        let r = self.find_row(node.index())?;
+        self.rows.get(r * w..(r + 1) * w)
+    }
+
     /// Returns `(row_words_mut, inserted_synthetic)` for `node`, appending a default row and
     /// updating the paged row index if `node` had no row in `store`.
     pub(super) fn ensure_row<T: NvTable>(&mut self, node: NodeId) -> (&mut [u32], bool) {
@@ -246,46 +351,97 @@ pub(super) fn sort_and_dedup_tail(buf: &mut Vec<NodeId>, start: usize) -> usize 
     write
 }
 
-/// Synthesizes `settled` entries for nodes present in `prev_nodes` that are no longer actively
-/// overridden in `entries` and not already in `settled`, then updates `prev_nodes` in place.
-pub(super) fn reconcile_channel(
+/// Canonical `xxh64` digest over raw table row words (`[INV:zero-fnv1a]`, 0 allocs).
+#[inline]
+pub(super) fn hash_words(words: &[u32]) -> u64 {
+    let mut h = Xxh64Hasher::new(0);
+    for &w in words {
+        h.update_u32(w);
+    }
+    h.digest()
+}
+
+/// Ensures `stamp` covers `cap` slots and advances `epoch` to a fresh non-zero generation.
+#[inline]
+pub(super) fn advance_epoch(stamp: &mut Vec<u32>, epoch: &mut u32, cap: usize) -> u32 {
+    if stamp.len() < cap {
+        stamp.resize(cap, 0);
+    }
+    *epoch = epoch.wrapping_add(1);
+    if *epoch == 0 {
+        stamp.fill(0);
+        *epoch = 1;
+    }
+    *epoch
+}
+
+/// Diffs `cur` (active overridden `(NodeId, row_hash)` pairs for this frame) against `prev`
+/// (sorted `(NodeId, row_hash)` pairs from the previous published frame) in `O(|prev| + |cur|)`
+/// with zero steady-state allocations:
+///
+/// - Nodes newly entering override or whose final shadow row hash changed -> `changed_out`.
+/// - Live nodes leaving override (present in `prev`, absent in `cur`) -> `settled_out`.
+/// - Nodes remaining overridden with the exact same final row hash -> neither (zero churn).
+/// - Swaps `prev` and `cur` so `prev` holds this frame's sorted active set on return.
+pub(super) fn diff_channel(
     store: &NodeStore,
-    entries: &[nativeview_engine::NodePublishOverride],
-    has_chan: fn(&nativeview_engine::NodePublishOverride) -> bool,
-    settled: &mut Vec<NodeId>,
-    prev_nodes: &mut Vec<NodeId>,
-    stamp: &mut [u32],
-    epoch: &mut u32,
+    prev: &mut Vec<(NodeId, u64)>,
+    cur: &mut Vec<(NodeId, u64)>,
+    external_settled: &[NodeId],
+    changed_out: &mut Vec<NodeId>,
+    settled_out: &mut Vec<NodeId>,
 ) {
-    if !prev_nodes.is_empty() {
-        *epoch = epoch.wrapping_add(1);
-        if *epoch == 0 {
-            stamp.fill(0);
-            *epoch = 1;
-        }
-        let cur = *epoch;
-        for entry in entries {
-            if has_chan(entry)
-                && let Some(slot) = stamp.get_mut(entry.node.index())
-            {
-                *slot = cur;
+    changed_out.clear();
+    settled_out.clear();
+    if cur.len() > 1 {
+        cur.sort_unstable_by_key(|&(id, _)| id.raw());
+    }
+
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < prev.len() && j < cur.len() {
+        let (pid, ph) = prev[i];
+        let (cid, ch) = cur[j];
+        match pid.raw().cmp(&cid.raw()) {
+            core::cmp::Ordering::Less => {
+                if store.is_live(pid) {
+                    settled_out.push(pid);
+                }
+                i += 1;
             }
-        }
-        for &id in settled.iter() {
-            if let Some(slot) = stamp.get_mut(id.index()) {
-                *slot = cur;
+            core::cmp::Ordering::Greater => {
+                changed_out.push(cid);
+                j += 1;
             }
-        }
-        for &id in prev_nodes.iter() {
-            if store.is_live(id) && stamp.get(id.index()).copied() != Some(cur) {
-                settled.push(id);
+            core::cmp::Ordering::Equal => {
+                if ph != ch {
+                    changed_out.push(cid);
+                }
+                i += 1;
+                j += 1;
             }
         }
     }
-    prev_nodes.clear();
-    for entry in entries {
-        if has_chan(entry) && store.is_live(entry.node) {
-            prev_nodes.push(entry.node);
+    while i < prev.len() {
+        let pid = prev[i].0;
+        if store.is_live(pid) {
+            settled_out.push(pid);
+        }
+        i += 1;
+    }
+    while j < cur.len() {
+        changed_out.push(cur[j].0);
+        j += 1;
+    }
+
+    for &id in external_settled {
+        if store.is_live(id)
+            && cur.binary_search_by_key(&id.raw(), |&(n, _)| n.raw()).is_err()
+            && !settled_out.contains(&id)
+        {
+            settled_out.push(id);
         }
     }
+
+    core::mem::swap(prev, cur);
+    cur.clear();
 }

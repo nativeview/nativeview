@@ -189,6 +189,66 @@ impl SurfaceRuntime {
         self.set_reduced_motion_shared(reduced)
     }
 
+    /// Updates the surface's `@media` environment (color scheme, reduced motion, pointer; viewport
+    /// dimensions stay synchronized with [`Self::set_viewport`]), marking the scene dirty for
+    /// publish and waking the host whenever it changes.
+    pub fn set_media_env(
+        &mut self,
+        env: nativeview_tables::media::MediaEnv,
+    ) -> Result<bool, RuntimeError> {
+        self.set_media_env_shared(env)
+    }
+
+    pub(crate) fn set_media_env_shared(
+        &self,
+        env: nativeview_tables::media::MediaEnv,
+    ) -> Result<bool, RuntimeError> {
+        let (changed, should_wake) = self.with_write(|inner| {
+            let reduced_changed = inner.state.reduced_motion != env.reduced_motion;
+            inner.state.reduced_motion = env.reduced_motion;
+            let now_ms = inner.state.tick_hooks.last_now_ms().unwrap_or(0);
+            let mut changed = false;
+            if let Some(scene) = inner.state.scene.as_mut() {
+                let vp = scene.viewport();
+                let mut next = env;
+                next.width_pt = vp.width;
+                next.height_pt = vp.height;
+                if scene.set_media_env(next) {
+                    changed = true;
+                }
+                if reduced_changed && scene.set_scroll_reduced_motion(env.reduced_motion) {
+                    changed = true;
+                }
+            }
+            if reduced_changed {
+                inner.state.tick_hooks.set_reduced_motion(env.reduced_motion, now_ms);
+                if inner.state.tick_hooks.take_publish_dirty() {
+                    changed = true;
+                }
+            }
+            if changed {
+                inner.state.needs_publish = true;
+            }
+            let demand = inner.state.tick_hooks.next_demand(now_ms);
+            Ok((changed, changed || !demand.is_idle()))
+        })?;
+        if should_wake {
+            self.core.wake.trigger();
+        }
+        Ok(changed)
+    }
+
+    /// Returns the surface's active `@media` environment (`MediaEnv::default()` when headless).
+    pub fn media_env(&self) -> Result<nativeview_tables::media::MediaEnv, RuntimeError> {
+        self.with_write(|inner| {
+            Ok(inner
+                .state
+                .scene
+                .as_ref()
+                .map_or_else(nativeview_tables::media::MediaEnv::default, LaidOutScene::media_env))
+        })
+    }
+
     pub(crate) fn set_reduced_motion_shared(&self, reduced: bool) -> Result<(), RuntimeError> {
         let should_wake = self.with_write(|inner| {
             inner.state.reduced_motion = reduced;

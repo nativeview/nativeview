@@ -1,0 +1,188 @@
+//! Style-cascade candidate collection and row-level patching helpers for [`super::overrides`].
+//!
+//! Visits `StyleCascade` (`base -> @media -> @container -> StateRules`, `[INV:single-style-cascade]`)
+//! in O(styled nodes) with zero steady-state allocations, then layers [`ScenePublishOverrides`]
+//! (animated motion overrides) on top.
+
+use nativeview_abi::NodeId;
+use nativeview_engine::{
+    NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS,
+    OVERRIDE_OPACITY,
+};
+use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
+use nativeview_store::{NodeStore, Rgba};
+use nativeview_tables::tables::{Interaction, Responsive, Transform, Typography, Visual};
+
+use super::shadow::{advance_epoch, patch_row_prop};
+
+pub(super) const MASK_VISUAL: u8 = 1 << 0;
+pub(super) const MASK_TRANSFORM: u8 = 1 << 1;
+pub(super) const MASK_TYPOGRAPHY: u8 = 1 << 2;
+
+/// Collects deduplicated live candidate nodes from `Responsive` and `Interaction` sparse owners
+/// and probes each once through `cascade.visit` to record which of `{Visual, Transform, Typography}`
+/// are actively overridden. Zero allocations once `candidates` / `cascade_nodes` / `stamp` are warm.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn collect_cascade_nodes(
+    store: &NodeStore,
+    scene: &LaidOutScene<DynLayoutEngine>,
+    resp_owners: &[NodeId],
+    inter_owners: &[NodeId],
+    stamp: &mut Vec<u32>,
+    epoch: &mut u32,
+    candidates: &mut Vec<NodeId>,
+    cascade_nodes: &mut Vec<(NodeId, u8)>,
+) -> u8 {
+    candidates.clear();
+    cascade_nodes.clear();
+    if resp_owners.is_empty() && inter_owners.is_empty() {
+        return 0;
+    }
+
+    let cap = store.capacity();
+    let cur_epoch = advance_epoch(stamp, epoch, cap);
+
+    for &id in resp_owners {
+        let idx = id.index();
+        if idx >= cap || stamp[idx] == cur_epoch || !store.is_live(id) {
+            continue;
+        }
+        let has_rules = store
+            .try_row::<Responsive>(id)
+            .is_some_and(|r| !r.rules().is_none() || !r.container_rules().is_none());
+        if has_rules {
+            stamp[idx] = cur_epoch;
+            candidates.push(id);
+        }
+    }
+
+    let interaction = scene.interaction_tracker();
+    for &id in inter_owners {
+        let idx = id.index();
+        if idx >= cap || stamp[idx] == cur_epoch || !store.is_live(id) {
+            continue;
+        }
+        if interaction.state(id).is_empty() {
+            continue;
+        }
+        let has_state_rules = store
+            .try_row::<Interaction>(id)
+            .is_some_and(|r| !r.state_rules().is_none());
+        if has_state_rules {
+            stamp[idx] = cur_epoch;
+            candidates.push(id);
+        }
+    }
+
+    if candidates.is_empty() {
+        return 0;
+    }
+
+    let cascade = scene.style_cascade();
+    let mut any_mask = 0u8;
+    for &id in candidates.iter() {
+        let mut mask = 0u8;
+        cascade.visit(store, id, |_, pv| {
+            if pv.has_table::<Visual>() {
+                mask |= MASK_VISUAL;
+            }
+            if pv.has_table::<Transform>() {
+                mask |= MASK_TRANSFORM;
+            }
+            if pv.has_table::<Typography>() {
+                mask |= MASK_TYPOGRAPHY;
+            }
+        });
+        if mask != 0 {
+            cascade_nodes.push((id, mask));
+            any_mask |= mask;
+        }
+    }
+    any_mask
+}
+
+/// Applies all matching `StyleCascade` `Visual` patches in exact `base -> @media -> @container ->
+/// StateRules` order onto `row`. Mirrors `LaidOutScene::effective_background_fill_res`: a solid
+/// `Visual::BACKGROUND` override without an accompanying `Visual::BACKGROUND_FILL` clears any base
+/// gradient resource id.
+#[inline]
+pub(super) fn apply_cascade_visual_row(
+    cascade: StyleCascade<'_, DynLayoutEngine>,
+    store: &NodeStore,
+    id: NodeId,
+    row: &mut [u32],
+) {
+    let bg_fill_word = Visual::BACKGROUND_FILL.word() as usize;
+    cascade.visit(store, id, |_, pv| {
+        if pv.apply_table::<Visual>(row)
+            && pv.get_res_id(Visual::BACKGROUND_FILL).is_none()
+            && pv.get_prop(Visual::BACKGROUND).is_some()
+        {
+            row[bg_fill_word] = 0;
+        }
+    });
+}
+
+/// Applies all matching `StyleCascade` `Transform` patches in exact cascade order onto `row`.
+#[inline]
+pub(super) fn apply_cascade_transform_row(
+    cascade: StyleCascade<'_, DynLayoutEngine>,
+    store: &NodeStore,
+    id: NodeId,
+    row: &mut [u32],
+) {
+    cascade.visit(store, id, |_, pv| {
+        pv.apply_table::<Transform>(row);
+    });
+}
+
+/// Applies all matching `StyleCascade` `Typography` patches in exact cascade order onto `row`.
+/// `RowPatch` encodes word-0 `__explicit` bits for inherited tables automatically.
+#[inline]
+pub(super) fn apply_cascade_typography_row(
+    cascade: StyleCascade<'_, DynLayoutEngine>,
+    store: &NodeStore,
+    id: NodeId,
+    row: &mut [u32],
+) {
+    cascade.visit(store, id, |_, pv| {
+        pv.apply_table::<Typography>(row);
+    });
+}
+
+/// Layers a motion [`NodePublishOverride`]'s `Visual` fields on top of base + cascade `row`.
+#[inline]
+pub(super) fn patch_visual_motion(row: &mut [u32], entry: &NodePublishOverride) {
+    if (entry.mask & OVERRIDE_BACKGROUND) != 0 {
+        patch_row_prop(row, Visual::BACKGROUND, Rgba::from(entry.background));
+        row[Visual::BACKGROUND_FILL.word() as usize] = 0;
+    }
+    if (entry.mask & OVERRIDE_BORDER_COLOR) != 0 {
+        patch_row_prop(row, Visual::BORDER_COLOR, Rgba::from(entry.border_color));
+    }
+    if (entry.mask & OVERRIDE_BORDER_RADIUS) != 0 {
+        patch_row_prop(row, Visual::BORDER_RADIUS, entry.border_radius.max(0.0));
+    }
+    if (entry.mask & OVERRIDE_OPACITY) != 0 {
+        patch_row_prop(row, Visual::OPACITY, entry.opacity.clamp(0.0, 1.0));
+    }
+}
+
+/// Layers a motion [`NodePublishOverride`]'s `Transform` fields on top of base + cascade `row`.
+#[inline]
+pub(super) fn patch_transform_motion(row: &mut [u32], entry: &NodePublishOverride) {
+    let tf = entry.transform;
+    patch_row_prop(row, Transform::TRANSLATE_X, tf.translate_x);
+    patch_row_prop(row, Transform::TRANSLATE_Y, tf.translate_y);
+    patch_row_prop(row, Transform::SCALE_X, tf.scale_x);
+    patch_row_prop(row, Transform::SCALE_Y, tf.scale_y);
+    patch_row_prop(row, Transform::ROTATE_DEG, tf.rotate_deg);
+    patch_row_prop(row, Transform::ORIGIN_X, tf.origin_x);
+    patch_row_prop(row, Transform::ORIGIN_Y, tf.origin_y);
+}
+
+/// Layers a motion [`NodePublishOverride`]'s `Typography::COLOR` on top of base + cascade `row`.
+#[inline]
+pub(super) fn patch_typography_motion(row: &mut [u32], entry: &NodePublishOverride) {
+    patch_row_prop(row, Typography::COLOR, Rgba::from(entry.text_color));
+}
