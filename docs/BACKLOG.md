@@ -86,8 +86,8 @@ Ported by hand (no build / test run) from the deleted `t3/web-tv-dpad` (`b3e8d71
 
 ---
 
-- [ ] **Host conformance single spec ([docs/design/host-conformance.md](./design/host-conformance.md), [INV:host-conformance-single-source])**: spec crate, C++/Java codegen, and live 10/10 0-skip runners for `skia-shell`, macOS AppKit, GTK4, and Qt 6 Widgets landed (`PENDING_RUNNER_CEILING = 3`). Remaining:
-  - Runners for Windows (implement the a11y probe through `IUIAutomation` in the test target, not a skip), Android JVM (hit / a11y / pixel need a real `View` hierarchy: Robolectric or an instrumented path, not a skip), and Web (CDP probe in `web-e2e`).
+- [ ] **Host conformance single spec ([docs/design/host-conformance.md](./design/host-conformance.md), [INV:host-conformance-single-source])**: spec crate, C++/Java/JS codegen, and live 10/10 0-skip runners for `skia-shell`, macOS AppKit, GTK4, Qt 6 Widgets, and Web (real Chrome CDP) landed (`PENDING_RUNNER_CEILING = 2`). Remaining:
+  - Runners for Windows (implement the a11y probe through `IUIAutomation` in the test target, not a skip) and Android JVM (hit / a11y / pixel need a real `View` hierarchy: Robolectric or an instrumented path, not a skip).
   - Grow the spec family by family (top layer, scroll, components paint, desktop-menu dump, Direct-FFI module calls) and delete each host's hand-written duplicates, mapping every deleted assertion in the design doc's §6.
 
 ## P1 — Verify on `samuel-pc`: `85dadd4bb`, `e94aeea86` (merged unbuilt from `t3/widgets-windows-verify` + `t3/windows-msvc-fixes`)

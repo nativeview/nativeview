@@ -7,7 +7,7 @@ use askama::Template;
 use nativeview_abi::NodeId;
 
 use super::top_layer_vectors::F;
-use super::{CXX, JAVA, render_with_cap};
+use super::{CXX, JAVA, TS, render_with_cap};
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 
@@ -116,6 +116,7 @@ macro_rules! conformance_templates {
 conformance_templates! {
     CxxConformance: "c/host_conformance.hpp";
     JavaConformance: "java/HostConformance.java";
+    JsConformance: "js/host_conformance.mjs";
 }
 
 fn camel(snake: &str) -> String {
@@ -182,6 +183,11 @@ pub fn generate_host_conformance_files(v: &HostConformanceVectors) -> Result<Vec
         render_with_cap(
             &JavaConformance { v, cases, kinds, frame_tolerance },
             format!("{JAVA}/test/java/io/github/nativeview/host/generated/HostConformance.java"),
+            CAP,
+        )?,
+        render_with_cap(
+            &JsConformance { v, cases, kinds, frame_tolerance },
+            format!("{TS}/test/host_conformance.generated.mjs"),
             CAP,
         )?,
     ])

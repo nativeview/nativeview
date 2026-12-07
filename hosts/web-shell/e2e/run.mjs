@@ -21,6 +21,7 @@ import { runCameraWebSuite } from "./camera.mjs";
 import { runCanvasLiveDprSuite } from "./canvas_dpr.mjs";
 import { runClipboardWebSuite } from "./clipboard.mjs";
 import { runCloseRequestSuite } from "./close_request.mjs";
+import { runHostConformanceWebSuite } from "./conformance.mjs";
 import { runLinkingWebSuite } from "./linking.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad.mjs";
 
@@ -2651,6 +2652,7 @@ async function main() {
 
     await runLinkingWebSuite({ cdp, evalJs, waitForCondition });
     await runClipboardWebSuite({ cdp, evalJs, waitForCondition });
+    await runHostConformanceWebSuite({ cdp, evalJs });
 
     const slice1cQaDir = process.env.NV_KS_QA_DIR || "";
     const captureSlice1cPng = async (client, dir, name) => {

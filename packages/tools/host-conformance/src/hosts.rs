@@ -59,7 +59,7 @@ const RUNNERS: [Runner; Host::ALL.len()] = [
     Runner::Live("hosts/qt-shell/tests/conformance.cpp"),
     Runner::Pending("phase 2: Win32 probe over NvWinHost not landed yet"),
     Runner::Pending("phase 2: JVM probe over RuntimeSurface not landed yet"),
-    Runner::Pending("phase 4: web-e2e CDP probe over WebBackend not landed yet"),
+    Runner::Live("hosts/web-shell/e2e/conformance.mjs"),
 ];
 
 /// Where a host's runner lives.
@@ -88,7 +88,7 @@ pub const MIN_SKIP_REASON: usize = 24;
 /// equal these, so a new skip or a lost runner needs the ceiling raised in review, and removing
 /// one must lower it in the same commit.
 pub const SKIP_CEILING: usize = 0;
-pub const PENDING_RUNNER_CEILING: usize = 3;
+pub const PENDING_RUNNER_CEILING: usize = 2;
 
 #[must_use]
 pub fn skip_reason(host: Host, case: &str) -> Option<&'static str> {

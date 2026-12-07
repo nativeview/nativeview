@@ -189,6 +189,8 @@ pub(crate) struct RootEventDelegator {
     scroll: Option<DomListenerGuard>,
     /// Registration with the document's child-first `keydown` dispatcher.
     keydown: Option<crate::document_host::KeySurfaceRegistration>,
+    /// Lazy `keyup` listener attached only while a `KeyUp` subscriber exists.
+    keyup: Option<DomListenerGuard>,
     /// `pointerdown`, `pointerup`, `pointercancel`, `got/lostpointercapture`, window
     /// `scroll` / `resize` (capture-owner rect invalidation).
     pointer_core: Option<[DomListenerGuard; 7]>,
@@ -235,6 +237,7 @@ impl RootEventDelegator {
             focusout: None,
             scroll: None,
             keydown: None,
+            keyup: None,
             pointer_core: None,
             pointer_move: None,
             pointer_hover: None,
@@ -338,6 +341,8 @@ impl RootEventDelegator {
                 || st.global_key_target_count > 0
                 || any_control_active
                 || self.key_hooks.has_active_interceptors());
+        let want_keyup = !self.suspended
+            && st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyUp);
         let want_pointer_core = st.capture_count > 0
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerDown)
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerUp)
@@ -366,6 +371,7 @@ impl RootEventDelegator {
                 &self.key_hooks,
             );
         }
+        sync_listener_slot!(self.keyup, want_keyup, self.attach_keyup());
         if !want_pointer_core {
             self.pointer_core = None;
             self.captures.borrow_mut().retain(
@@ -457,7 +463,7 @@ impl RootEventDelegator {
             // unowned targets, so one walk handles both surface ownership and ancestor collection.
             let chain = collect_ancestors(&el, &r);
             let Some((id, press_el)) =
-                sinks.find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Press))
+                Self::find_enabled_listener(&sinks, &chain, InteractionEvent::Press)
             else {
                 return;
             };
@@ -498,6 +504,49 @@ impl RootEventDelegator {
             }
             let (x, y) = (me.client_x() as f32, me.client_y() as f32);
             sinks.emit(|q, sid, ts| q.push_press(sid, id, ts, x, y));
+        })
+    }
+
+    fn find_enabled_listener<'c>(
+        sinks: &EventSinks,
+        chain: &'c [(NodeId, web_sys::Element)],
+        event: InteractionEvent,
+    ) -> Option<&'c (NodeId, web_sys::Element)> {
+        let st = sinks.state.borrow();
+        if chain.iter().any(|(cid, cel)| {
+            st.is_disabled(*cid)
+                || cel.has_attribute("disabled")
+                || cel.get_attribute("aria-disabled").as_deref() == Some("true")
+        }) {
+            return None;
+        }
+        chain.iter().find(|(cid, _)| st.listens::<Interaction>(*cid, event))
+    }
+
+    fn attach_keyup(&self) -> DomListenerGuard {
+        let r = self.root.clone();
+        let sinks = self.sinks.clone();
+        self.on_root("keyup", false, move |ev| {
+            let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else { return };
+            if ke.is_composing() {
+                return;
+            }
+            let Some(el) = target_to_element(ev.target()) else { return };
+            let chain = collect_ancestors(&el, &r);
+            let Some(&(id, _)) =
+                Self::find_enabled_listener(&sinks, &chain, InteractionEvent::KeyUp)
+            else {
+                return;
+            };
+            let (key, code) = (ke.key(), ke.code());
+            let flags = EventFlags::from_modifiers(
+                ke.meta_key(),
+                ke.ctrl_key(),
+                ke.shift_key(),
+                ke.alt_key(),
+                false,
+            );
+            sinks.emit(|q, sid, ts| q.push_key_up(sid, id, ts, &key, &code, flags, ke.key_code()));
         })
     }
 
