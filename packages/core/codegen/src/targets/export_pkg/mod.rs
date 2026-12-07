@@ -103,19 +103,28 @@ fn sanitize_ios_short_version(version: &str) -> &str {
 /// Common metadata for rendering an embeddable package manifest.
 #[derive(Debug, Clone, Copy)]
 pub struct ExportPackageMeta<'a> {
+    /// Scoped or unscoped npm package name (e.g. `"@acme/nv-badge"`).
     pub npm_package_name: &'a str,
+    /// SemVer package version string (e.g. `"0.1.0"`).
     pub version: &'a str,
+    /// PascalCase name of the primary exported view component.
     pub primary_view_name: &'a str,
+    /// iOS Swift / CocoaPods module name for the native framework.
     pub ios_module_name: &'a str,
+    /// Android Kotlin/Java package identifier (e.g. `"io.github.nativeview.components"`).
     pub android_package: &'a str,
 }
 
 /// Metadata for rendering an iOS dynamic `.framework` `Info.plist`.
 #[derive(Debug, Clone, Copy)]
 pub struct IosFrameworkPlistMeta<'a> {
+    /// Framework executable and bundle name (without `.framework`).
     pub framework_name: &'a str,
+    /// Reverse-DNS `CFBundleIdentifier` (e.g. `"org.nativeview.BadgeCore"`).
     pub bundle_id: &'a str,
+    /// Marketing and bundle version string (e.g. `"0.1.0"`).
     pub version: &'a str,
+    /// Minimum supported iOS deployment target (e.g. `"16.0"`).
     pub min_ios: &'a str,
     /// Apple `CFBundleSupportedPlatforms` entry: `"iPhoneSimulator"` or `"iPhoneOS"`.
     pub platform_name: &'a str,

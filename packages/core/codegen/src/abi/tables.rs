@@ -29,18 +29,24 @@ pub struct EventEnumModel {
 /// One word table, validated once so every host constructor accepts its field specs.
 #[derive(Debug)]
 pub struct TableModel<'a> {
+    /// Underlying `nativeview-abi` table descriptor.
     pub desc: &'a TableDesc,
     /// `nv.text_input` -> `TextInput` (hosts nest it under `NvTables`).
     pub ident: String,
     /// `nv.text_input` -> `TEXT_INPUT` (C macro / Java constant prefix).
     pub screaming: String,
+    /// 64-bit table key hash split into 32-bit halves.
     pub key: U64Split,
+    /// 64-bit table schema hash split into 32-bit halves.
     pub schema: U64Split,
+    /// Validated host field view-models in declaration order.
     pub fields: Vec<FieldModel<'a>>,
+    /// Optional event enum metadata if the table declares an `EventSet`.
     pub event_enum: Option<EventEnumModel>,
 }
 
 impl TableModel<'_> {
+    /// Returns `true` when this table uses dense storage rather than sparse paged storage.
     pub fn dense(&self) -> bool {
         self.desc.storage == Storage::Dense
     }
@@ -64,6 +70,7 @@ impl TableModel<'_> {
 /// One field as every host `FieldSpec` spells it.
 #[derive(Debug)]
 pub struct FieldModel<'a> {
+    /// Underlying `nativeview-abi` field descriptor.
     pub desc: &'a FieldDesc,
     /// Host bit width: a two-word field (`Str`, 64-bit) is `bits = 64` in Rust but `(shift 0,
     /// bits 32)` on every host (the second word is implied by the kind).
@@ -80,6 +87,7 @@ pub struct FieldModel<'a> {
 }
 
 impl FieldModel<'_> {
+    /// Returns the field's identifier name.
     pub fn name(&self) -> &str {
         self.desc.name
     }

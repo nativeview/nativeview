@@ -14,7 +14,9 @@ static NEXT_PACER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Optional portable test driver hooks observing rAF and `setTimeout` transitions on any target.
 pub struct RafDriverHooks {
+    /// Invoked with `true` when rAF pacing starts and `false` when paused/cancelled.
     pub on_raf: Box<dyn FnMut(bool) + Send>,
+    /// Invoked with `Some(delay_ms)` when armed and `None` when cancelled.
     pub on_timeout: Box<dyn FnMut(Option<u32>) + Send>,
 }
 
@@ -122,6 +124,7 @@ impl RafVsyncPacer {
         }
     }
 
+    /// Cancels any pending one-shot `setTimeout` timer if armed.
     pub fn cancel_timeout(&mut self) {
         if self.pending_timeout_ms.take().is_some() {
             if let Some(hooks) = self.hooks.as_mut() {

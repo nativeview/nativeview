@@ -123,7 +123,12 @@ pub enum DirectParamKind {
     /// Fixed scalar, bool (`u8`), enum (repr int), `NvModStatus` (`i32`), or POD struct by value.
     Scalar,
     /// `Option<POD>` passed by value as `NvHybridOpt<Suffix>`.
-    OptPod { suffix: String, inner: HybridType },
+    OptPod {
+        /// Deterministic C-ABI option struct suffix (e.g. `"I64"`, `"ThemeInfo"`).
+        suffix: String,
+        /// Inner POD type wrapped by the option.
+        inner: HybridType,
+    },
     /// Borrowed UTF-8 `&str` / `String` passed as `(ptr, len)` (2 registers, zero framing).
     Str,
     /// Borrowed `&[u8]` / `Vec<u8>` passed as `(ptr, len)` (2 registers, zero framing).
@@ -178,11 +183,17 @@ pub enum DirectErrKind {
 /// Ok payload shape of a Direct-First method return.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirectOkKind {
+    /// Unit / void return carrying no payload.
     Void,
     /// By-value scalar / enum / `NvModStatus` / POD struct (direct return if infallible; `*mut Raw` out-ptr if fallible).
     Scalar(HybridType),
     /// `Option<POD>` (direct `NvHybridOpt*` return if infallible; `*mut Raw` + `status == 0/1` if fallible).
-    OptPod { suffix: String, inner: HybridType },
+    OptPod {
+        /// Deterministic C-ABI option struct suffix (e.g. `"I64"`, `"ThemeInfo"`).
+        suffix: String,
+        /// Inner POD type wrapped by the option.
+        inner: HybridType,
+    },
     /// Raw UTF-8 bytes delivered via `NvBytesSink` / `NvAsyncBytesDone`.
     Str,
     /// Raw bytes delivered via `NvBytesSink` / `NvAsyncBytesDone`.
@@ -200,12 +211,16 @@ pub enum DirectOkKind {
 /// Complete lowered return contract for a Direct-First method.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectReturnSpec {
+    /// Lowered success payload transport shape.
     pub ok: DirectOkKind,
+    /// Lowered error channel (`None`, `ModStatus`, `CustomEnum`, or `String`).
     pub err: DirectErrKind,
+    /// True when the method is declared `async fn`.
     pub is_async: bool,
 }
 
 impl DirectReturnSpec {
+    /// Classifies `method`'s return type and async flag against `spec`.
     pub fn classify(method: &HybridMethodSpec, spec: &HybridFileSpec) -> Self {
         let (ok_ty, err) = match &method.return_type {
             HybridType::Result { ok, err } => {
@@ -363,7 +378,12 @@ pub enum WirePayloadShape {
     /// Single fixed scalar/enum/bool encoded directly into a stack `[u8; 1|2|4|8]`.
     FixedScalar(HybridType),
     /// Single fixed-size struct encoded into a stack `[u8; N]` (`N <= 512`).
-    FixedStruct { name: String, size: usize },
+    FixedStruct {
+        /// Spec struct name.
+        name: String,
+        /// Fixed positional wire byte size (`<= 512`).
+        size: usize,
+    },
     /// General positional `nativeview-codec` stream (uses `try_with_stack_writer::<512>`).
     Positional,
 }
@@ -471,18 +491,22 @@ pub fn is_direct_rust(m: &HybridModuleSpec) -> bool {
     m.binding == HybridBinding::Direct && m.implementation == HybridImpl::Rust
 }
 
+/// Returns `mod_name` converted to `SCREAMING_SNAKE_CASE`.
 pub fn mod_upper(mod_name: &str) -> String {
     to_snake_case(mod_name).to_ascii_uppercase()
 }
 
+/// Returns the service-ID constant name `NV_MOD_<UPPER>_SERVICE_ID` for `mod_name`.
 pub fn mod_service_id_const(mod_name: &str) -> String {
     format!("NV_MOD_{}_SERVICE_ID", mod_upper(mod_name))
 }
 
+/// Returns the schema-hash constant name `NV_MOD_<UPPER>_SCHEMA_HASH` for `mod_name`.
 pub fn mod_schema_hash_const(mod_name: &str) -> String {
     format!("NV_MOD_{}_SCHEMA_HASH", mod_upper(mod_name))
 }
 
+/// Returns the method-opcode constant name `NV_MOD_<UPPER>_METHOD_<NAME>`.
 pub fn mod_method_id_const(mod_name: &str, method_name: &str) -> String {
     format!(
         "NV_MOD_{}_METHOD_{}",
@@ -491,6 +515,7 @@ pub fn mod_method_id_const(mod_name: &str, method_name: &str) -> String {
     )
 }
 
+/// Returns the event-ID constant name `NV_MOD_<UPPER>_EVENT_<NAME>`.
 pub fn mod_event_id_const(mod_name: &str, event_name: &str) -> String {
     format!(
         "NV_MOD_{}_EVENT_{}",
@@ -499,10 +524,12 @@ pub fn mod_event_id_const(mod_name: &str, event_name: &str) -> String {
     )
 }
 
+/// Returns the C-ABI symbol name `nv_mod_<snake_mod>_<snake_fn>`.
 pub fn mod_c_fn_name(mod_name: &str, fn_name: &str) -> String {
     format!("nv_mod_{}_{}", to_snake_case(mod_name), to_snake_case(fn_name))
 }
 
+/// Returns the host-ops struct name `NvMod<Pascal>HostOps`.
 pub fn mod_host_ops_name(mod_name: &str) -> String {
     format!("NvMod{}HostOps", to_pascal_case(mod_name))
 }

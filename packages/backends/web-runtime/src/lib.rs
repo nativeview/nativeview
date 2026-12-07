@@ -1,7 +1,71 @@
-//! Module-free web host runtime (`nativeview-backend-web-runtime`) shared by `hosts/web-shell` and
-//! custom browser/SSR/mirror-DOM hosts.
+//! Module-free browser and mirror-DOM web session, async wake pacing, Direct-FFI host bridge,
+//! multi-window coordination, and dev pairing runtime for Native View Engine.
+//!
+//! `nativeview-backend-web-runtime` connects any [`WebSessionApp`] (or reactive
+//! [`ReactiveWebApp`]) to [`nativeview_backend_web::WebBackend`] via [`WebAppSession`] — running
+//! identically on `wasm32` browsers and native Rust test harnesses (`web-dom-mirror`) without
+//! pulling in any capability module dependencies.
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate with `features = ["web"]` (re-exported as `nativeview::backends::web_runtime`).
+//!
+//! ![Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Mount a reactive view into a [`WebAppSession`], render Frame 0, and inspect the generated
+//! HTML or SSR output on any target (native or `wasm32`):
+//!
+//! ```rust
+//! use nativeview_abi::SurfaceId;
+//! use nativeview_backend_web::WebBackend;
+//! use nativeview_backend_web_runtime::{ReactiveWebApp, WebAppSession};
+//! use nativeview_engine::Viewport;
+//! use nativeview_view::{view, Node, ReactiveSurface, Text, View};
+//!
+//! fn hello_view() -> impl View {
+//!     view! {
+//!         Node {
+//!             Text("Hello Web Runtime")
+//!         }
+//!     }
+//! }
+//!
+//! let surface = ReactiveSurface::new(SurfaceId::ROOT, hello_view);
+//! let app = ReactiveWebApp::from_surface(surface, |_reg| {});
+//! let mut session = WebAppSession::with_app(
+//!     SurfaceId::ROOT,
+//!     Box::new(app),
+//!     WebBackend::new(),
+//!     Viewport { width: 1280.0, height: 720.0, scale_factor: 1.0 },
+//! );
+//!
+//! session.render_initial().expect("render Frame 0");
+//! assert!(session.render_html().contains("Hello Web Runtime"));
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Enables | Key Items |
+//! | :--- | :--- | :--- |
+//! | *(default)* | [`WebAppSession`], [`ReactiveWebApp`], [`WebDirectState`], [`RafVsyncPacer`], [`WakeScheduler`] | `session`, `host`, `wake` (`wasm` on `wasm32`) |
+//! | `dev` | `nv dev` v2 binary hot-reload (`HotReloadAction`) and `NvWireFrame` thin-client pairing (`PairedWebSession`, `PairClientMachine`) | `pairing`, `session::hot_reload` |
+//! | `multi-window` | Secondary popup window coordination and `BroadcastChannel` sync (`WebMultiWindowHost`, `PopupWindowSpec`) | `multi_window` |
+//! | `wasm-bindgen-exports` | Opt-in `#[wasm_bindgen]` JavaScript exports for runnable browser shells (`SsrRenderResult`, `WebPopupController`) | `wasm` (`wasm32` only) |
+//!
+//! ## Architecture & Key Modules
+//!
+//! - [`session`]: [`WebAppSession`], [`WebSessionApp`], [`ReactiveWebApp`], [`OwnedHostBridge`],
+//!   and frame tick/snapshot orchestration.
+//! - [`host`]: Lightweight Direct-FFI host state ([`WebDirectState`], [`DirectOpsEntry`],
+//!   [`WebDirectCompletion`], [`WebDirectEvent`]) without pulling in native runtime crates.
+//! - [`wake`]: Portable `requestAnimationFrame` + one-shot `setTimeout` pacing
+//!   ([`RafVsyncPacer`], [`WakeScheduler`], [`RafDriverHooks`]).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod host;
 #[cfg(feature = "multi-window")]

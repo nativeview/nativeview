@@ -69,7 +69,9 @@ pub const TABLE_SLABS: &[&str] = &[
 /// One named index of a group (`H_SCENE_EPOCH = 10`).
 #[derive(Debug)]
 pub struct Slot {
+    /// Constant identifier name (e.g. `"H_SCENE_EPOCH"`).
     pub name: String,
+    /// Zero-based slot index within the JNI header or slab table.
     pub index: usize,
 }
 

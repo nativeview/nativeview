@@ -123,22 +123,27 @@ impl WebAppSession {
         self.on_unbind = hook;
     }
 
+    /// Returns the [`SurfaceId`] hosted by this session.
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Returns a shared reference to the hosted [`WebSessionApp`].
     pub fn app(&self) -> &dyn WebSessionApp {
         self.app.as_ref()
     }
 
+    /// Returns a mutable reference to the hosted [`WebSessionApp`].
     pub fn app_mut(&mut self) -> &mut dyn WebSessionApp {
         self.app.as_mut()
     }
 
+    /// Returns the app's stable persistence slug, if configured.
     pub fn app_slug(&self) -> Option<&'static str> {
         self.app.app_slug()
     }
 
+    /// Returns the app's persisted snapshot schema version.
     pub fn schema_version(&self) -> u32 {
         self.app.schema_version()
     }
@@ -160,30 +165,37 @@ impl WebAppSession {
         self.backend = backend;
     }
 
+    /// Returns a shared reference to the underlying [`WebBackend`].
     pub fn backend(&self) -> &WebBackend {
         &self.backend
     }
 
+    /// Returns a mutable reference to the underlying [`WebBackend`].
     pub fn backend_mut(&mut self) -> &mut WebBackend {
         &mut self.backend
     }
 
+    /// Returns a shared reference to the active [`NodeStore`].
     pub fn store(&self) -> &NodeStore {
         self.app.store()
     }
 
+    /// Returns the number of live nodes currently mounted in the store.
     pub fn node_count(&self) -> usize {
         self.app.store().live_nodes().count()
     }
 
+    /// Renders the live mirror tree as an HTML fragment string.
     pub fn render_html(&self) -> String {
         self.backend.render_html(self.app.store())
     }
 
+    /// Renders a complete [`SsrOutput`] (HTML, CSS, hash, and rule hashes) from the live store.
     pub fn render_ssr(&self) -> SsrOutput {
         self.backend.render_ssr(self.app.store())
     }
 
+    /// Renders a complete standalone HTML5 document using `opts`.
     pub fn render_ssr_document(&self, opts: &SsrDocumentOptions) -> String {
         self.backend.render_ssr_document(self.app.store(), opts)
     }
@@ -339,6 +351,7 @@ impl WebAppSession {
         changed
     }
 
+    /// Advances the frame counter, reconciles the app, and commits mutations into `WebBackend`.
     pub fn render_and_submit(&mut self) -> Result<FrameTiming, BackendError> {
         self.frame_id = self.frame_id.next();
         let frame_id = self.frame_id;
@@ -411,11 +424,13 @@ impl WebAppSession {
         self.tick_wake_bridge.set_sink_opt(cb);
     }
 
+    /// Returns a shared reference to the session's [`RafVsyncPacer`].
     #[inline]
     pub fn pacer(&self) -> &RafVsyncPacer {
         &self.pacer
     }
 
+    /// Returns a mutable reference to the session's [`RafVsyncPacer`].
     #[inline]
     pub fn pacer_mut(&mut self) -> &mut RafVsyncPacer {
         &mut self.pacer

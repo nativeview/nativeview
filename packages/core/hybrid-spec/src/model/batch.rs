@@ -8,18 +8,24 @@ use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridTy
 /// Lowered metadata for one `#[batchable]` method inside a direct-FFI module.
 #[derive(Debug, Clone)]
 pub struct DirectBatchMethodSpec<'a> {
+    /// Underlying hybrid method specification.
     pub method: &'a HybridMethodSpec,
     /// 1-based method opcode matching `NV_MOD_<UPPER>_METHOD_<NAME>`.
     pub opcode: u16,
+    /// Lowered direct return contract for this method.
     pub ret: DirectReturnSpec,
+    /// Unwrapped success payload type (`Void` for unit-returning methods).
     pub ok_ty: &'a HybridType,
+    /// True iff this method produces a non-void reply entry in the batch reply table.
     pub has_reply: bool,
 }
 
 /// Complete lowered batch contract for a `binding = "direct"` module with `>= 1` `#[batchable]` method.
 #[derive(Debug, Clone)]
 pub struct DirectBatchSpec<'a> {
+    /// Owning direct-FFI module specification.
     pub module: &'a HybridModuleSpec,
+    /// Lowered batchable methods in declaration order.
     pub methods: Vec<DirectBatchMethodSpec<'a>>,
     /// True iff at least one batchable method returns a non-void Ok payload.
     pub has_replies: bool,

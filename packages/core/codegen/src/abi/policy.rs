@@ -33,6 +33,7 @@ pub struct PolicySymbol {
     pub constant: &'static str,
     /// `Nv<Family>Policy` (absent for the global C macros).
     pub container: Option<String>,
+    /// Generated constant or static property identifier inside `container` (or global C macro name).
     pub member: String,
 }
 

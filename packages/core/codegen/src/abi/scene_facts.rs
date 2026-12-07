@@ -18,6 +18,7 @@ use crate::schema::export::GeneratedFile;
 pub struct FactView {
     /// Snake-case name (`top_layer_states`).
     pub name: &'static str,
+    /// Deterministic 64-bit fact ID split into 32-bit halves.
     pub id: U64Split,
     /// One element per node slot (else one scalar).
     pub per_node: bool,
@@ -27,20 +28,26 @@ pub struct FactView {
     pub f32x4: bool,
     /// Little-endian `u32` (4 bytes, all bit patterns valid).
     pub u32_val: bool,
+    /// Maximum valid value for `u8` enum-like facts (`0` for non-`u8` facts).
     pub u8_max: u8,
+    /// Element byte stride in the scene fact slab.
     pub stride: u32,
+    /// Human-readable documentation string for this fact.
     pub doc: &'static str,
     /// Bit of this fact in a resolver's "seen" mask (its `SceneFact::ALL` position).
     pub bit: u32,
 }
 
 impl FactView {
+    /// Returns the `lowerCamelCase` fact identifier.
     pub fn camel(&self) -> String {
         spell::camel(self.name)
     }
+    /// Returns the `PascalCase` fact identifier.
     pub fn pascal(&self) -> String {
         spell::pascal(self.name)
     }
+    /// Returns the `SCREAMING_SNAKE_CASE` fact identifier.
     pub fn screaming(&self) -> String {
         spell::screaming(self.name)
     }
@@ -66,12 +73,15 @@ impl CloseKeyView {
         }
         Self { value, name }
     }
+    /// Returns the `lowerCamelCase` key constant name.
     pub fn camel(&self) -> String {
         spell::camel(&self.name)
     }
+    /// Returns the `PascalCase` key constant name.
     pub fn pascal(&self) -> String {
         spell::pascal(&self.name)
     }
+    /// Returns the `SCREAMING_SNAKE_CASE` key constant name.
     pub fn screaming(&self) -> String {
         spell::screaming(&self.name)
     }
@@ -80,7 +90,9 @@ impl CloseKeyView {
 /// Every registered fact, plus the close-request keys.
 #[derive(Debug)]
 pub struct SceneFactsModel {
+    /// All registered scene facts in `SceneFact::ALL` order.
     pub facts: Vec<FactView>,
+    /// All registered close-request keys in `CLOSE_REQUEST_KEYS` order.
     pub close_keys: Vec<CloseKeyView>,
 }
 
@@ -90,6 +102,7 @@ impl SceneFactsModel {
         (1u32 << self.facts.len()) - 1
     }
 
+    /// Builds the model from `nativeview_abi::SceneFact::ALL` and `CLOSE_REQUEST_KEYS`.
     pub fn new() -> Self {
         let facts: Vec<FactView> = SceneFact::ALL
             .iter()

@@ -12,7 +12,9 @@ use crate::error::CodegenError;
 /// Validated layout of one vtable's leading header fields and first function-pointer slot offset.
 #[derive(Debug, Clone)]
 pub struct VtableHeaderLayout<'a> {
+    /// Vtable struct name (e.g. `"NvRuntimeApi"`).
     pub name: &'a str,
+    /// Laid-out leading header fields before the function-pointer slots.
     pub header_fields: Vec<FieldLayout<'a>>,
     /// Byte offset of the first function-pointer slot on `[P64, P32, I386]`.
     pub slots_offset: Width,

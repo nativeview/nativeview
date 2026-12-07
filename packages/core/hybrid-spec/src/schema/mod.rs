@@ -26,6 +26,7 @@ pub(crate) use validate::validate_namespace;
 pub struct InterfaceId(pub u32);
 
 impl InterfaceId {
+    /// Returns the raw `u32` interface identifier.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0
@@ -79,6 +80,16 @@ pub const fn reserved_batch_protocol_status_name(code: i32) -> Option<&'static s
 }
 
 /// Computes a deterministic hybrid `interface_id >= 0x1000_0000` for a module or view.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_hybrid_spec::{compute_hybrid_interface_id, NV_HYBRID_INTERFACE_ID_BASE};
+///
+/// let id = compute_hybrid_interface_id("module", "Clipboard");
+/// assert!(id.raw() >= NV_HYBRID_INTERFACE_ID_BASE);
+/// assert_eq!(id, compute_hybrid_interface_id("module", "Clipboard"));
+/// ```
 pub fn compute_hybrid_interface_id(kind: &str, name: &str) -> InterfaceId {
     let mut h = Xxh64Hasher::new(0);
     h.update(b"nv.hybrid.iface.v1:");
@@ -93,11 +104,17 @@ pub fn compute_hybrid_interface_id(kind: &str, name: &str) -> InterfaceId {
 /// Target languages emitted by the Hybrid FFI generator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HybridTarget {
+    /// Rust bindings (`<stem>_hybrid.generated.rs`).
     Rust,
+    /// C11 / C++20 headers and stubs.
     Cpp,
+    /// Swift 6 C-interop bindings.
     Swift,
+    /// Kotlin / JNI Android bindings.
     Kotlin,
+    /// Dart / Flutter `dart:ffi` bindings.
     Dart,
+    /// TypeScript / WebAssembly browser client bindings.
     TypeScript,
 }
 
@@ -112,6 +129,7 @@ pub enum HybridBinding {
 }
 
 impl HybridBinding {
+    /// Returns the canonical lowercase attribute string (`"direct"` or `"vtable"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Direct => "direct",
@@ -131,6 +149,7 @@ pub enum HybridImpl {
 }
 
 impl HybridImpl {
+    /// Returns the canonical lowercase attribute string (`"rust"` or `"host"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Rust => "rust",
@@ -140,6 +159,7 @@ impl HybridImpl {
 }
 
 impl HybridTarget {
+    /// All six supported Hybrid FFI target languages in canonical order.
     pub const ALL: &'static [Self] = &[
         Self::Rust,
         Self::Cpp,
@@ -149,6 +169,7 @@ impl HybridTarget {
         Self::TypeScript,
     ];
 
+    /// Output subdirectory name for this target (`"rust"`, `"cpp"`, `"swift"`, `"kotlin"`, `"dart"`, `"ts"`).
     pub const fn dir_name(self) -> &'static str {
         match self {
             Self::Rust => "rust",
@@ -160,6 +181,7 @@ impl HybridTarget {
         }
     }
 
+    /// Parses a target name or common alias (case-insensitive, e.g. `"rs"`, `"c++"`, `"kt"`, `"ts"`).
     pub fn from_name(raw: &str) -> Option<Self> {
         let s = raw.trim();
         if s.eq_ignore_ascii_case("rust") || s.eq_ignore_ascii_case("rs") {
@@ -195,34 +217,48 @@ impl HybridTarget {
 /// Named constant declared with `#[nv_hybrid_const] pub const ...`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridConstSpec {
+    /// Constant identifier.
     pub name: String,
+    /// Declared integer type of the constant.
     pub ty: HybridType,
+    /// Unsigned numeric value.
     pub value: u64,
+    /// True when formatted in hexadecimal in emitted headers/bindings.
     pub hex: bool,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
 }
 
 /// Opaque handle or typedef alias declared with `#[nv_hybrid_alias] pub type ... = ...;`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridAliasSpec {
+    /// Alias type identifier.
     pub name: String,
+    /// Underlying target type.
     pub target: HybridType,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
 }
 
 /// One variant of a `#[repr(u8|u16|u32|i32)] #[nv_hybrid_enum]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridEnumVariant {
+    /// Variant identifier.
     pub name: String,
+    /// Explicit integer discriminant.
     pub value: i64,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
 }
 
 /// C-ABI enum declared with `#[nv_hybrid_enum]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HybridEnumSpec {
+    /// Enum identifier.
     pub name: String,
+    /// Declared variants in source order.
     pub variants: Vec<HybridEnumVariant>,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
     /// Optional explicit C enumerator prefix (e.g. `"NV_OP_"`).
     pub c_prefix: Option<String>,
@@ -252,8 +288,11 @@ impl HybridEnumSpec {
 /// Named field of a `#[nv_hybrid_struct]` or `#[nv_hybrid_union]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridFieldSpec {
+    /// Field identifier.
     pub name: String,
+    /// Field type.
     pub ty: HybridType,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
     /// Optional fixed byte offset across all targets (`#[offset(N)]` -> `NV_STATIC_ASSERT`).
     pub offset: Option<usize>,
@@ -264,8 +303,11 @@ pub struct HybridFieldSpec {
 /// Structured record declared with `#[nv_hybrid_struct]` or `#[nv_hybrid_union]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HybridStructSpec {
+    /// Struct or union identifier.
     pub name: String,
+    /// Declared fields in layout order.
     pub fields: Vec<HybridFieldSpec>,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
     /// True when declared as `#[nv_hybrid_union] pub union ...`.
     pub is_union: bool,
@@ -372,16 +414,22 @@ impl HybridStructSpec {
 /// Named parameter of a method or view event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridParamSpec {
+    /// Parameter identifier.
     pub name: String,
+    /// Parameter type.
     pub ty: HybridType,
 }
 
 /// Method declared on a `HybridModuleSpec`, imperative `#[method]` on a `HybridViewSpec`, or C API function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridMethodSpec {
+    /// Method identifier.
     pub name: String,
+    /// Ordered parameter list (excluding `self`).
     pub params: Vec<HybridParamSpec>,
+    /// Declared return type (`HybridType::Void` for `()`).
     pub return_type: HybridType,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
     /// Whether the trait method takes a `self` receiver (`true` for instance methods, `false` for static/create fns).
     pub has_self: bool,
@@ -407,17 +455,24 @@ impl HybridMethodSpec {
 /// Typed prop declared with `#[prop]` on a `HybridViewSpec`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HybridPropSpec {
+    /// Prop identifier.
     pub name: String,
+    /// Prop type.
     pub ty: HybridType,
+    /// Optional literal default value (`#[prop(default = ...)]`).
     pub default_value: Option<HybridDefaultValue>,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
 }
 
 /// Typed event declared with `#[event]` or `#[event(retained)]` on a `HybridModuleSpec` or `HybridViewSpec`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridEventSpec {
+    /// Event identifier (typically `on_*`).
     pub name: String,
+    /// Event payload fields in declaration order.
     pub params: Vec<HybridParamSpec>,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
     /// When true (`#[event(retained)]`), the latest payload is retained by `DirectEventHub` and
     /// replayed automatically to newly attached or reloaded surfaces.
@@ -427,20 +482,30 @@ pub struct HybridEventSpec {
 /// Nitro-style native module declared with `#[nv_hybrid_module(name = "...")]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridModuleSpec {
+    /// Logical PascalCase module name (from `name = "..."`).
     pub name: String,
+    /// Original Rust trait identifier in the spec source.
     pub trait_name: String,
+    /// Binding transport (`direct` or `vtable`).
     pub binding: HybridBinding,
+    /// Implementing side (`rust` or `host`) for direct modules.
     pub implementation: HybridImpl,
+    /// Whether to emit the positional `wire` codec bridge module.
     pub emit_wire: bool,
+    /// True when `stateless = true` (no receiver / instance handle).
     pub stateless: bool,
+    /// True when `surface_scoped = true` (host calls receive the calling `SurfaceToken`).
     pub surface_scoped: bool,
     /// Spec struct handed to a browser host as `create<Pascal>Host`'s third argument (ADR-018).
     pub web_config: Option<String>,
     /// Path of the module's `<Pascal>Contract` impl (`contract = "crate::LinkingContract"`): its
     /// hooks wrap every call through `<Pascal>Service` and `box_<snake>_host_ops`, on all platforms.
     pub contract: Option<String>,
+    /// Declared module methods in source order.
     pub methods: Vec<HybridMethodSpec>,
+    /// Declared module push events in source order.
     pub events: Vec<HybridEventSpec>,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
     /// Optional explicit fixed interface ID override (e.g. `interface_id = 1` for core engine
     /// interfaces `NV_IFACE_SURFACE..NV_IFACE_DEV`). When `None`, defaults to deterministic
@@ -535,12 +600,19 @@ impl HybridModuleSpec {
 /// Nitro-style native view component declared with `#[nv_hybrid_view(name = "...")]`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HybridViewSpec {
+    /// Logical PascalCase view component name (from `name = "..."`).
     pub name: String,
+    /// Original Rust trait identifier in the spec source.
     pub trait_name: String,
+    /// Binding transport (`vtable` or `direct`).
     pub binding: HybridBinding,
+    /// Declared `#[prop]` properties in source order.
     pub props: Vec<HybridPropSpec>,
+    /// Declared `#[event]` callbacks in source order.
     pub events: Vec<HybridEventSpec>,
+    /// Declared imperative `#[method]` commands in source order.
     pub methods: Vec<HybridMethodSpec>,
+    /// Optional documentation comment from the spec source.
     pub doc: Option<String>,
     /// Optional explicit fixed interface ID override. Defaults to deterministic XXH64 ID
     /// `>= 0x1000_0000` when `None`.

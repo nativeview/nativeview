@@ -41,63 +41,11 @@ const ROUTING_KINDS: &[&str] = &[
     "window_toolkit_exception", "os_only",
 ];
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DirectHostOsBinding {
-    pub subdir: String,
-    pub guard_target: String,
-    pub target: String,
-    pub raw_targets: Vec<String>,
-    pub include: String,
-    pub members: String,
-    pub set_sink: String,
-    pub register: String,
-    pub activate: String,
-    pub unregister: String,
-    pub core_accessor_type: String,
-    pub core_accessor_expr: String,
-    pub apple_host_only: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DirectHostEntry {
-    pub cap_dir: String,
-    pub snake: String,
-    pub os_spec: bool,
-    pub routing: Option<String>,
-    pub default_os_link: bool,
-    pub apple_os_target: bool,
-    pub apple_ios: bool,
-    pub apple_extra_subdir: bool,
-    pub apple_extra_guard: Option<String>,
-    pub optional: bool,
-    pub core_accessor_name: Option<String>,
-    pub os_bindings: BTreeMap<String, DirectHostOsBinding>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ComponentBackendBinding {
-    pub subdir: String,
-    pub target: String,
-    pub raw_targets: Vec<String>,
-    pub header: String,
-    pub objc: bool,
-    pub factory: String,
-    pub direct_host_arg: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ComponentPluginEntry {
-    pub cap_dir: String,
-    pub snake: String,
-    pub optional: bool,
-    pub backends: BTreeMap<String, ComponentBackendBinding>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ModuleCatalog {
-    pub direct_hosts: Vec<DirectHostEntry>,
-    pub component_plugins: Vec<ComponentPluginEntry>,
-}
+mod types;
+pub use types::{
+    ComponentBackendBinding, ComponentPluginEntry, DirectHostEntry, DirectHostOsBinding,
+    ModuleCatalog,
+};
 
 
 fn reject_unknown_keys(tbl: &toml::Table, allowed: &[&str], ctx: &str) -> Result<(), CodegenError> {
@@ -626,5 +574,4 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
 }
 
 #[cfg(test)]
-#[path = "module_catalog_tests.rs"]
 mod tests;

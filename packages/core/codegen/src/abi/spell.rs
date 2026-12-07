@@ -1,7 +1,7 @@
 //! Per-language spellings of ABI types, names, and values, called from the Askama templates.
 //!
 //! Every function takes the borrowed `nativeview-abi` descriptors directly. [`super::layout`] and
-//! [`super::validate`] reject every type spelling a template cannot express before rendering
+//! internal validation reject every type spelling a template cannot express before rendering
 //! starts, so the `/* unsupported */` fallback below is unreachable (and would fail the host
 //! compile if it were not).
 
@@ -127,9 +127,11 @@ pub fn one_line(doc: &str) -> String {
         .replace("*/", "* /")
 }
 
+/// C11 / C++20 ABI type, layout, and field declaration spellings.
 pub mod c {
     use super::*;
 
+    /// Returns the C11 scalar type spelling for `s` (`uint32_t`, `float`, `size_t`, etc.).
     pub fn scalar(s: Scalar) -> &'static str {
         match s {
             Scalar::Bool => "bool",
@@ -217,6 +219,7 @@ pub mod c {
         format!("(sizeof(void*) == 8u ? {}u : {p32})", w.p64())
     }
 
+    /// Formats a C struct/union field declaration (`type name` or `type name[N]`).
     pub fn field_decl(aliases: &[AbiAliasDescriptor], f: &FieldLayout<'_>) -> String {
         match f.ty {
             Ty::Array { elem, len } => format!("{} {}[{len}]", ty(aliases, elem), f.desc.name),
@@ -225,6 +228,7 @@ pub mod c {
     }
 }
 
+/// Dart / `dart:ffi` ABI type and struct annotation spellings.
 pub mod dart {
     use super::*;
 
@@ -408,6 +412,7 @@ pub mod dart {
     }
 }
 
+/// Swift ABI naming helpers.
 pub mod swift {
     use super::*;
 
@@ -431,6 +436,7 @@ pub mod swift {
     }
 }
 
+/// TypeScript ABI naming helpers.
 pub mod ts {
     use super::*;
 

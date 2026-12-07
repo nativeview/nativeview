@@ -10,35 +10,63 @@ use super::HybridFileSpec;
 /// Rich typed system shared across Hybrid modules, views, structs, enums, and events.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum HybridType {
+    /// Unit / void type (`()`).
     Void,
+    /// Boolean (`bool`).
     Bool,
+    /// Unsigned 8-bit integer (`u8`).
     U8,
+    /// Unsigned 16-bit integer (`u16`).
     U16,
+    /// Pointer-sized unsigned integer (`usize`).
     Usize,
+    /// Signed 32-bit integer (`i32`).
     I32,
+    /// Unsigned 32-bit integer (`u32`).
     U32,
+    /// Signed 64-bit integer (`i64`).
     I64,
+    /// Unsigned 64-bit integer (`u64`).
     U64,
+    /// 32-bit IEEE 754 float (`f32`).
     F32,
+    /// 64-bit IEEE 754 float (`f64`).
     F64,
+    /// UTF-8 string (`String` / `&str`).
     String,
+    /// Raw byte buffer (`Vec<u8>` / `&[u8]`).
     Bytes,
+    /// Optional value (`Option<T>`).
     Optional(Box<HybridType>),
+    /// Dynamic sequence (`Vec<T>`).
     Vec(Box<HybridType>),
+    /// Fallible return type (`Result<ok, err>`).
     Result {
+        /// Success payload type.
         ok: Box<HybridType>,
+        /// Error type (`NvModStatus`, signed error enum, or `String`).
         err: Box<HybridType>,
     },
+    /// Reference to a declared `#[nv_hybrid_struct]` or `#[nv_hybrid_union]`.
     Struct(String),
+    /// Reference to a declared `#[nv_hybrid_enum]`.
     Enum(String),
+    /// Dynamic tagged value (`NvHybridValue`).
     Value,
+    /// Core module status code (`NvModStatus`).
     ModStatus,
+    /// Raw immutable C pointer (`*const T`).
     ConstPtr(Box<HybridType>),
+    /// Raw mutable C pointer (`*mut T`).
     MutPtr(Box<HybridType>),
+    /// Fixed-length inline array (`[T; N]`).
     FixedArray {
+        /// Array element type.
         elem: Box<HybridType>,
+        /// Compile-time element count.
         len: usize,
     },
+    /// Reference to a declared `#[nv_hybrid_alias]` opaque handle type.
     Handle(String),
 }
 
@@ -273,16 +301,29 @@ impl HybridType {
 /// Typed literal default value for a `#[prop(default = ...)]` on a `HybridView`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HybridDefaultValue {
+    /// Boolean literal (`true` / `false`).
     Bool(bool),
+    /// Signed 64-bit integer literal.
     Int(i64),
+    /// Unsigned 64-bit integer literal.
     UInt(u64),
+    /// Floating-point literal.
     Float(f64),
+    /// UTF-8 string literal.
     String(String),
-    EnumVariant { enum_name: String, variant: String },
+    /// Enum variant literal (`EnumName::Variant`).
+    EnumVariant {
+        /// Declared enum name.
+        enum_name: String,
+        /// Declared variant name.
+        variant: String,
+    },
+    /// `None` literal for optional props.
     None,
 }
 
 impl HybridDefaultValue {
+    /// Canonical deterministic string signature used for XXH64 schema hashing.
     pub fn canonical_signature(&self) -> String {
         match self {
             Self::Bool(v) => format!("bool:{v}"),
@@ -321,11 +362,17 @@ impl HybridDefaultValue {
 /// integers, `.0` for an integer default of a float, `format_float_literal`), or a kind each
 /// target spells itself.
 pub enum DefaultLiteral<'a> {
+    /// Pre-formatted boolean, integer, or floating-point literal.
     Scalar(String),
+    /// Unescaped UTF-8 string literal content.
     String(&'a str),
+    /// Enum variant reference (`enum_name::variant`).
     EnumVariant {
+        /// Declared enum name.
         enum_name: &'a str,
+        /// Declared variant name.
         variant: &'a str,
     },
+    /// Absent optional value (`None`).
     None,
 }

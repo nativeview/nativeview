@@ -48,7 +48,9 @@ pub fn defer_session_unbind_host(
 /// Type-erased pinned host-bridge owner held by [`WebAppSession`] so `Drop` unbinds the app
 /// before releasing the underlying `HostCallbackBridge<P>` allocation.
 pub trait OwnedHostBridge: 'static {
+    /// Cancels pending host operations before the bridge allocation is dropped.
     fn cancel_before_drop(&mut self) {}
+    /// Registers any host-provided web table systems onto `backend`.
     fn register_web_systems(&self, _backend: &mut WebBackend) {}
 }
 

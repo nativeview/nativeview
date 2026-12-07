@@ -21,12 +21,16 @@ pub const NO_ALIASES: &[AbiAliasDescriptor] = &[];
 /// no integer literal above 2^53 ever reaches a JavaScript number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct U64Split {
+    /// Full 64-bit unsigned value.
     pub value: u64,
+    /// Low 32 bits (`value as u32`).
     pub lo: u32,
+    /// High 32 bits (`(value >> 32) as u32`).
     pub hi: u32,
 }
 
 impl U64Split {
+    /// Splits `value` into its low and high 32-bit halves.
     pub const fn new(value: u64) -> Self {
         Self {
             value,
@@ -77,7 +81,9 @@ impl std::fmt::Display for HexLiteral {
 /// view every scene reader indexes.
 #[derive(Debug)]
 pub struct AbiModel<'a> {
+    /// Borrowed Core ABI file descriptor.
     pub core: &'a AbiFileDescriptor,
+    /// Deterministic XXH64 Core ABI schema hash split into 32-bit halves.
     pub core_hash: U64Split,
     /// Core records with their 32-bit and 64-bit C layouts.
     pub records: Vec<RecordLayout<'a>>,
@@ -88,6 +94,7 @@ pub struct AbiModel<'a> {
 }
 
 impl<'a> AbiModel<'a> {
+    /// Validates and lays out `core` across all supported C data models (`P64`, `P32`, `I386`).
     pub fn new(core: &'a AbiFileDescriptor) -> Result<Self, CodegenError> {
         let records = layout_records(&[core])?;
         let _ = layout_vtable_headers_on(&[], &[], &[core], &records)?;
@@ -103,22 +110,27 @@ impl<'a> AbiModel<'a> {
         })
     }
 
+    /// Returns the validated layout of `NvTableView`.
     pub fn table_view(&self) -> &RecordLayout<'a> {
         &self.records[self.table_view]
     }
 
+    /// Iterates over all Core ABI constants in declaration order.
     pub fn consts(&self) -> impl Iterator<Item = &'a AbiConstDescriptor> + use<'a> {
         self.core.consts.iter()
     }
 
+    /// Iterates over all Core ABI enums in declaration order.
     pub fn enums(&self) -> impl Iterator<Item = &'a AbiEnumDescriptor> + use<'a> {
         self.core.enums.iter()
     }
 
+    /// Returns all Core ABI typedef aliases.
     pub fn all_aliases(&self) -> &'a [AbiAliasDescriptor] {
         self.core.aliases
     }
 
+    /// Returns all Core ABI callback typedef names.
     pub fn all_callbacks(&self) -> &[&'a str] {
         &self.callbacks
     }
@@ -136,11 +148,14 @@ impl<'a> AbiModel<'a> {
 /// the same cross-data-model layout engine as [`AbiModel`] and [`RuntimeAbiModel`].
 #[derive(Debug)]
 pub struct ModuleAbiModel<'a> {
+    /// Borrowed module ABI file descriptor.
     pub file: &'a AbiFileDescriptor,
+    /// Validated C record layouts for the module.
     pub records: Vec<RecordLayout<'a>>,
 }
 
 impl<'a> ModuleAbiModel<'a> {
+    /// Validates and lays out a standalone module ABI descriptor `file`.
     pub fn new(file: &'a AbiFileDescriptor) -> Result<Self, CodegenError> {
         let records = layout_records(&[file])?;
         let _ = layout_vtable_headers_on(&[], &[], &[file], &records)?;
@@ -148,14 +163,17 @@ impl<'a> ModuleAbiModel<'a> {
         Ok(Self { file, records })
     }
 
+    /// Iterates over all constants declared in this module ABI.
     pub fn consts(&self) -> impl Iterator<Item = &'a AbiConstDescriptor> + use<'a> {
         self.file.consts.iter()
     }
 
+    /// Iterates over all enums declared in this module ABI.
     pub fn enums(&self) -> impl Iterator<Item = &'a AbiEnumDescriptor> + use<'a> {
         self.file.enums.iter()
     }
 
+    /// Returns all typedef aliases declared in this module ABI.
     pub fn all_aliases(&self) -> &'a [AbiAliasDescriptor] {
         self.file.aliases
     }
@@ -165,8 +183,11 @@ impl<'a> ModuleAbiModel<'a> {
 /// header it includes: its records must not redeclare any record of `base`.
 #[derive(Debug)]
 pub struct RuntimeAbiModel<'a> {
+    /// Borrowed runtime ABI file descriptor.
     pub file: &'a AbiFileDescriptor,
+    /// Deterministic XXH64 runtime ABI schema hash split into 32-bit halves.
     pub hash: U64Split,
+    /// Validated C record layouts for the runtime ABI.
     pub records: Vec<RecordLayout<'a>>,
     /// Combined Core + Runtime aliases for C & Dart type resolution.
     all_aliases: Vec<AbiAliasDescriptor>,
@@ -229,38 +250,47 @@ impl<'a> RuntimeAbiModel<'a> {
         })
     }
 
+    /// Returns the validated layout of `NvSceneView`.
     pub fn scene_view(&self) -> &RecordLayout<'a> {
         &self.records[self.scene_view]
     }
 
+    /// Returns the validated layout of `NvSceneFact`.
     pub fn scene_fact(&self) -> &RecordLayout<'a> {
         &self.records[self.scene_fact]
     }
 
+    /// Returns the `NvRuntimeApi` vtable descriptor.
     pub fn vtable(&self) -> &'a AbiVtableDescriptor {
         &self.file.vtables[self.vtable]
     }
 
+    /// Returns the validated leading header fields of `NvRuntimeApi`.
     pub fn vtable_header_fields(&self) -> &[FieldLayout<'a>] {
         &self.vtable_headers[self.vtable].header_fields
     }
 
+    /// Returns the byte offset of the first function-pointer slot in `NvRuntimeApi`.
     pub fn vtable_slots_offset(&self) -> &Width {
         &self.vtable_headers[self.vtable].slots_offset
     }
 
+    /// Returns all method slots declared on `NvRuntimeApi`.
     pub fn slots(&self) -> &'a [AbiMethodDescriptor] {
         self.vtable().methods
     }
 
+    /// Returns all non-optional method slots declared on `NvRuntimeApi`.
     pub fn required_slots(&self) -> Vec<&'a AbiMethodDescriptor> {
         self.slots().iter().filter(|m| !m.optional).collect()
     }
 
+    /// Returns the merged Core + Runtime typedef aliases.
     pub fn all_aliases(&self) -> &[AbiAliasDescriptor] {
         &self.all_aliases
     }
 
+    /// Returns the merged Core + Runtime callback typedef names.
     pub fn all_callbacks(&self) -> &[&'a str] {
         &self.all_callbacks
     }
@@ -298,12 +328,16 @@ pub fn bare_enum_prefix(e: &AbiEnumDescriptor) -> String {
 /// One golden XXH64 vector: every host suite hashes `bytes` with `seed` and expects `expected`.
 #[derive(Debug, Clone)]
 pub struct HashVector {
+    /// Short identifier for this test vector (e.g. `"utf8"`, `"cyan1024"`).
     pub label: &'static str,
+    /// Raw input bytes to hash.
     pub bytes: Vec<u8>,
     /// Lowercase hex of `bytes`, computed once (hosts decode it; no language needs a large array
     /// literal).
     pub hex: String,
+    /// 64-bit seed split into 32-bit halves.
     pub seed: U64Split,
+    /// Expected 64-bit XXH64 digest split into 32-bit halves.
     pub expected: U64Split,
 }
 

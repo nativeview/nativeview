@@ -23,11 +23,13 @@ static NEXT_TARGET_ID: AtomicUsize = AtomicUsize::new(1);
 static NEXT_ASYNC_REQ_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_SURFACE_GEN: AtomicU32 = AtomicU32::new(1);
 
+/// Acquires `mu`, recovering the inner guard if a previous holder panicked.
 #[inline]
 pub fn lock_unpoisoned<T>(mu: &Mutex<T>) -> MutexGuard<'_, T> {
     mu.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Allocates the next non-zero monotonic web surface generation counter.
 pub fn next_web_surface_gen() -> u32 {
     loop {
         let g = NEXT_SURFACE_GEN.fetch_add(1, Ordering::Relaxed);
@@ -58,17 +60,24 @@ fn next_async_req_id() -> u64 {
 /// One queued direct async completion ready to dispatch to the bound app's `LocalAsyncTable`.
 #[derive(Debug, Clone)]
 pub struct WebDirectCompletion {
+    /// App-local async request identifier allocated by the caller.
     pub local_req_id: u64,
+    /// Raw `NvModStatus` / domain error integer status code.
     pub status: i32,
+    /// Wire-encoded completion payload bytes.
     pub payload: Vec<u8>,
 }
 
 /// One queued direct push event ready to dispatch via `NvApp::dispatch_direct_event`.
 #[derive(Debug, Clone)]
 pub struct WebDirectEvent {
+    /// Emitting Direct-FFI host service identifier.
     pub service_id: HostServiceId,
+    /// Module-defined event opcode.
     pub event_id: u32,
+    /// Event flags bitmask (e.g. `NV_DIRECT_EVENT_FLAG_RETAINED`).
     pub flags: u32,
+    /// Wire-encoded event payload bytes.
     pub payload: Vec<u8>,
 }
 
@@ -105,7 +114,9 @@ fn lookup_target(target_id: usize) -> Option<Arc<WebDirectState>> {
 
 /// Type-erased owned Direct-FFI ops table held by [`WebDirectState`].
 pub trait DirectOpsEntry: Send + Sync {
+    /// Returns the raw ops-table pointer when `id` and `hash` match this entry.
     fn match_ptr(&self, id: InterfaceId, hash: u64) -> Option<*const c_void>;
+    /// Notifies a `surface_scoped` ops table that `surface` is tearing down.
     fn notify_teardown(&self, surface: SurfaceToken);
 }
 
@@ -137,6 +148,7 @@ pub struct WebDirectState {
 }
 
 impl WebDirectState {
+    /// Creates a new pinned [`WebDirectState`] for `surface` owning the given `ops` tables.
     pub fn new(surface: SurfaceToken, ops: Vec<Box<dyn DirectOpsEntry>>) -> Arc<Self> {
         let target_id = next_target_id();
         let canon = surface.canonicalize();
@@ -173,6 +185,7 @@ impl WebDirectState {
         }
     }
 
+    /// Builds the `NvDirectHostEnv` C-ABI table bound into the app for `NV_IFACE_DIRECT_HOST = 6`.
     pub fn direct_env(&self) -> NvDirectHostEnv {
         NvDirectHostEnv {
             abi_version: NV_DIRECT_ABI_VERSION,
@@ -187,6 +200,7 @@ impl WebDirectState {
         }
     }
 
+    /// Builds the [`NvDirectEventSink`] used by host modules to push events to this surface.
     pub fn event_sink(&self) -> NvDirectEventSink {
         NvDirectEventSink {
             sink_ctx: self.target_id as *mut c_void,
@@ -194,15 +208,18 @@ impl WebDirectState {
         }
     }
 
+    /// Installs or clears the callback triggered whenever a completion, event, or wake arrives.
     pub fn set_on_ready(&self, cb: Option<Arc<dyn Fn() + Send + Sync>>) {
         lock_unpoisoned(&self.queues).on_ready = cb;
     }
 
+    /// Returns `true` when at least one completion or push event is queued for dispatch.
     pub fn has_queued(&self) -> bool {
         let guard = lock_unpoisoned(&self.queues);
         !guard.completions.is_empty() || !guard.events.is_empty()
     }
 
+    /// Returns the number of currently in-flight async host requests owned by this state.
     pub fn in_flight_count(&self) -> usize {
         lock_unpoisoned(async_slots_map())
             .values()
@@ -210,6 +227,7 @@ impl WebDirectState {
             .count()
     }
 
+    /// Drains all queued completions and events into the provided output vectors, returning total items drained.
     pub fn drain_into(
         &self,
         completions_out: &mut Vec<WebDirectCompletion>,

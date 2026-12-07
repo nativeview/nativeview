@@ -3,6 +3,7 @@
 
 pub mod export_rn_ts;
 pub mod hybrid;
+/// Light-DOM Web Custom Element and React `.tsx` view export emitters.
 pub mod web;
 
 pub use hybrid::generate_hybrid_ts;

@@ -33,12 +33,14 @@ pub trait WebSessionApp: 'static {
     /// Applies the initial browser viewport before Frame 0 for apps that consume layout events.
     fn apply_initial_viewport(&mut self, _surface_id: SurfaceId, _viewport: Viewport) {}
 
+    /// Reconciles and commits one frame to `backend`, returning `(reconcile_us, stats)`.
     fn commit_to_timed(
         &mut self,
         frame_id: FrameId,
         backend: &mut WebBackend,
     ) -> Result<(u64, BackendApplyStats), BackendError>;
 
+    /// Returns a shared reference to the application's [`NodeStore`].
     fn store(&self) -> &NodeStore;
 
     /// Optional mutable store access enabling per-frame [`nativeview_engine::FrameTickHook`]s.
@@ -46,32 +48,40 @@ pub trait WebSessionApp: 'static {
         None
     }
 
+    /// Applies one decoded `nv dev` binary [`nativeview_engine::HotPatchMsg`], returning `true` if state changed.
     #[cfg(feature = "dev")]
     fn apply_hot_patch(&mut self, _patch: &nativeview_engine::HotPatchMsg) -> bool {
         false
     }
 
+    /// Polls ready async tasks/effects with `waker`, returning `true` if UI state changed.
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool;
 
+    /// Dispatches a validated interaction event batch to the app, returning `true` if state changed.
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
 
+    /// Takes and clears the flag indicating whether the last key event went unconsumed by the app.
     fn take_unconsumed_key(&mut self) -> bool;
 
     /// Drains the app's W3C pointer capture requests of the last dispatch into `sink`.
     fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(PointerCaptureRequest)) {}
 
+    /// Binds or unbinds legacy `NV_IFACE_HOST = 5` C-ABI callbacks onto the app.
     fn bind_host(&mut self, _callbacks: Option<NvHostCallbacks>) -> bool {
         false
     }
 
+    /// Dispatches an encoded `NvHostEventBatch` (`NVHB` v1) buffer to the app.
     fn dispatch_host_events(&mut self, _batch: &[u8]) -> bool {
         false
     }
 
+    /// Binds or unbinds Direct-FFI (`NV_IFACE_DIRECT_HOST = 6`) host environment onto the app.
     fn bind_direct_host(&mut self, _env: Option<NvDirectHostEnv>) -> bool {
         false
     }
 
+    /// Delivers an asynchronous Direct-FFI completion payload for `local_req_id`.
     fn dispatch_direct_completion(
         &mut self,
         _local_req_id: u64,
@@ -81,6 +91,7 @@ pub trait WebSessionApp: 'static {
         false
     }
 
+    /// Delivers a Direct-FFI host push event to the app.
     fn dispatch_direct_event(
         &mut self,
         _service_id: HostServiceId,
@@ -91,10 +102,12 @@ pub trait WebSessionApp: 'static {
         false
     }
 
+    /// Captures the app's binary persistence snapshot payload, if supported.
     fn snapshot_state(&mut self) -> Option<Vec<u8>> {
         None
     }
 
+    /// Attempts to restore persisted binary state, returning `true` on success.
     fn try_restore_state(&mut self, _bytes: &[u8]) -> bool {
         false
     }
@@ -109,7 +122,9 @@ pub trait WebSessionApp: 'static {
         None
     }
 
+    /// Returns a shared `Any` reference for host-side downcasting.
     fn as_any(&self) -> &dyn Any;
+    /// Returns a mutable `Any` reference for host-side downcasting.
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -129,10 +144,13 @@ pub struct ReactiveWebApp {
 }
 
 impl ReactiveWebApp {
+    /// Wraps an existing [`ReactiveRuntimeApp`] with its [`WebTableRegistry`] plugin registrar.
     pub fn new(app: ReactiveRuntimeApp, register: fn(&mut WebTableRegistry)) -> Self {
         Self { app, register, on_register_backend: None, pending_initial_viewport: None, app_slug: None, schema_version: 1, canonical_factory: None }
     }
+    /// Wraps a [`ReactiveSurface`] in a default [`ReactiveRuntimeApp`] with its plugin registrar.
     pub fn from_surface(surface: ReactiveSurface, register: fn(&mut WebTableRegistry)) -> Self { Self::new(ReactiveRuntimeApp::new(surface), register) }
+    /// Constructs a [`ReactiveWebApp`] directly from a root [`View`] factory closure.
     pub fn from_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static, register: fn(&mut WebTableRegistry)) -> Self {
         Self::new(ReactiveRuntimeApp::from_view(sid, root), register)
     }
@@ -145,7 +163,9 @@ impl ReactiveWebApp {
         self.canonical_factory = Some(Arc::new(canonical));
         self
     }
+    /// Returns a shared reference to the wrapped [`ReactiveRuntimeApp`].
     #[inline] pub fn app(&self) -> &ReactiveRuntimeApp { &self.app }
+    /// Returns a mutable reference to the wrapped [`ReactiveRuntimeApp`].
     #[inline] pub fn app_mut(&mut self) -> &mut ReactiveRuntimeApp { &mut self.app }
 }
 

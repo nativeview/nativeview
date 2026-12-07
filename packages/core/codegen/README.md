@@ -1,63 +1,77 @@
-# `nativeview-codegen` (`packages/core/codegen`)
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
 
-Binary, compile-time-verified multi-target code generator for `native-view-engine` (NV).
+# `nativeview-codegen`
 
-## Compiler Architecture (`src/`)
+[![crates.io](https://img.shields.io/crates/v/nativeview-codegen.svg)](https://crates.io/crates/nativeview-codegen)
+[![docs.rs](https://docs.rs/nativeview-codegen/badge.svg)](https://docs.rs/nativeview-codegen)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-`packages/core/codegen/src/` is structured as a three-stage compiler pipeline: **Schemas (`schema/`)** + **Frontends (`frontend/`)** -> **Target Emitters (`targets/<lang>/`)**, backed by shared crate-root utilities (`lib.rs`, `error.rs`, `naming.rs`). Host ABI data (`abi/`) is rendered from Askama 0.16 templates (`templates/`).
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-| Layer / Module | Purpose |
-| :--- | :--- |
-| `lib.rs`, `error.rs`, `naming.rs` | Crate root public re-exports (`nativeview_codegen::*`), unified `import_rn_*` / `export_*` entrypoints, structured `CodegenError`, and cross-language identifier/casing helpers. |
-| `abi/` | Askama view-models over the borrowed `nativeview-abi` descriptors and any `&[&TableDesc]`: merged Core + Scene ABI, word-table field specs, golden XXH64 vectors (`mod.rs` templates + output paths, `layout.rs` C layouts for LP64 / ILP32 / i386 System V checked against `rustc`, `model.rs` view-models, `spell.rs` per-language spellings). Output lands next to the static runtimes in `packages/core/host-{cxx,swift,java,dart,ts}`. |
-| `templates/` | One template per generated host file (C, Swift, Java, Dart const + `dart:ffi`, TypeScript). Every `#[template]` sets `escape = "none"`; Askama runs without its `config` feature (no `askama.toml`: its TOML parser, `basic-toml`, is unmaintained). |
-| `schema/` | All IRs, `#[repr(C)]` layout computation, semantic validation, deterministic XXH64 schema hashing, and colocated `AbiFileDescriptor` bridges: |
-| `schema/export.rs` | Shared export & RN import IR (`GeneratedFile`, `ParsedRnSpec`, `RnComponentSpec`, `TurboModuleSpec`, `ExportTarget`, output bundles). |
-| `schema/hybrid/` | Hybrid FFI IR (`mod.rs`, `file.rs`, `validate.rs`). |
-| `frontend/` | All input specification parsers: |
-| `frontend/rn_spec/` | React Native Fabric `*NativeComponent.{ts,js}` & TurboModule `Native*.{ts,js}` lexer and parser (`mod.rs`, `lexer.rs`, `syntax.rs`, `calls.rs`, `lowering.rs`). |
-| `frontend/hybrid_spec/` | The sanctioned file frontend of `nv codegen hybrid`: declarative Hybrid FFI `.rs` specs parsed with `syn` 2 (`mod.rs` dispatch & namespace, `items.rs` enums / records / traits / C functions, `attrs.rs` attributes parsed once against key allow-lists, `types.rs` types & literals, `stack.rs` runs `syn` on a worker thread whose stack is sized from an iterative, grammar-free bound on its recursion). Every Rust form the IR cannot represent (generics, `async`, variadics, bodies, non-unit variants, `packed`, raw identifiers, `cfg`, ...) is a located parse error; `tests/golden/hybrid_spec_every_form.txt` pins the accepted output. |
-| `targets/` | One cohesive directory per output language, plus unified multi-target dispatchers in `targets/mod.rs` (`generate_all_abi_files`, `generate_hybrid_target`/`generate_hybrid_all`, `generate_import_rn`, `generate_export_rn`, `generate_export_nitro_ui`): |
-| `targets/c_cpp/` | C11 / C++20 / ObjC++ emitters: `import_rn` TurboModule host interface (`import_rn.rs`, std-only C++), RN iOS `.mm` / Windows RNW `.hpp` exports (`export_rn_ios.rs`, `export_rn_windows.rs`), and Hybrid FFI (`hybrid/`). |
-| `targets/nitro_ui/` | `margelo/nitro-ui` 0.3.0 bare view module exporter (`Native<Name>.nitro.ts`, `<Name>.ts`, `HybridNative<Name>.swift`, `HybridNative<Name>.kt`, `nitro.json`). |
-| `targets/rust/` | Rust emitters: RN import `nativeview-abi` props/event bindings (`import_rn/`), and Hybrid FFI types/vtables/codecs (`hybrid/`). |
-| `targets/swift/` | Swift emitters: SwiftUI `View` export (`swiftui.rs`), and Hybrid FFI C-interop (`hybrid/`). |
-| `targets/kotlin_java/` | Kotlin & Java emitters: Jetpack Compose export (`compose.rs`), pure-`NvAndroidViewSurface` Android RN Fabric `ViewManager` + `ReactPackage` export (`export_rn_android.rs`), and Kotlin/JNI Hybrid FFI (`kotlin_hybrid/`). |
-| `targets/dart/` | Dart / Flutter emitters: Flutter `StatefulWidget` export (`flutter.rs`), and Hybrid FFI (`hybrid/`). |
-| `targets/typescript/` | TypeScript / Web emitters: Light-DOM Web Custom Element + `.d.ts` + React `.tsx` export (`web_component.rs`), RN Fabric TS spec export (`export_rn_ts.rs`), and Hybrid FFI WASM client (`hybrid/`). |
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-codegen) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/codegen)
 
-## Generated-File Naming Invariant
+Bi-directional & multi-target Native View Engine (NV) code generator.
 
-Every generated file emitted by `nativeview-codegen` MUST obey one of two strict naming conventions:
+`nativeview-codegen` turns Rust-first ABI descriptors (`nativeview-abi`), word-table schemas
+(`TableDesc`), policy tables (`nv_policy!`), React Native Fabric/TurboModule specs, and
+declarative `#[nativeview_hybrid_spec]` / `#[nv_hybrid_view]` specifications into matching
+C11/C++20, Rust, Swift 6, Kotlin/Java, Dart/Flutter, and TypeScript/Web bindings.
 
-- **Non-Java targets**: filename MUST include `.generated.` — `*.generated.{h,hpp,dart,ts,rs,swift,kt,cpp}` (e.g. `greeter_hybrid.generated.rs`, `GreeterHybridSpec.generated.hpp`, `nv_abi.generated.h`).
-- **Java targets**: MUST live in a `generated/` package (`package io.github.nativeview.host.generated;`, e.g. `generated/NvAbi.java`, `generated/NvTables.java`).
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate (`features = ["codegen"]` re-exports this crate under `nativeview::codegen::generator`).
 
-Never add un-suffixed shim headers or symlinks alongside generated artifacts.
+![Module Platform Host Pipeline](https://nativeview.org/assets/docs/module-platform-host.svg)
 
-All generated host ABI / table / XXH64-vector files (`*.generated.*` and `packages/core/host-java/src/*/java/io/github/nativeview/host/generated/`) are **gitignored** and materialized automatically by host build hooks (CMake `cxx/cmake/NvCodegen.cmake`, Gradle `generateNvAbi`, `scripts/host-runtimes.sh`, `scripts/check-all.sh`, and CI) or on demand via `cargo run --locked -p nativeview-cli -- codegen abi`. `nativeview-codegen`'s own tests render everything in memory, so they need no generated files on disk.
+## Quick Start
 
-## Defining Schemas (Colocated `#[derive(NvAbi)]` in Owning Packages)
+Parse a declarative `#[nativeview_hybrid_spec]` source string and export its view contract to
+SwiftUI, Jetpack Compose, Flutter, React Native Fabric, Nitro UI, or Web Components:
 
-Centralized `.nv.rs` spec files (`packages/core/codegen/specs/`) have been **eliminated**. Every owning crate derives `#[derive(nativeview_abi::NvAbi)]` (implemented with zero external dependencies in `packages/core/abi-macros`) directly on its real compiled `#[repr(C)]` structs, unions, and `#[repr(u8|u16|u32|i32)]` enums:
+```rust
+use nativeview_codegen::{
+    ExportTarget, export_target, generate_hybrid_target, parse_hybrid_rust_spec, HybridTarget,
+};
 
-- **Compile-time single source of truth (`packages/core/abi-macros` + `packages/core/abi/src/schema.rs`)**:
-  - `#[derive(NvAbi)]` emits `impl NvStructSchema` / `NvUnionSchema` / `NvEnumSchema` + `NvSchema` with `const SCHEMA` carrying `rustc`-computed `core::mem::size_of::<Self>()`, `core::mem::align_of::<Self>()`, `core::mem::offset_of!(Self, field)`, and enum discriminants.
-  - Optional layout contracts (`#[nativeview_abi(size = N, size_64 = N, align = N)]` and field `#[nativeview_abi(offset = N, offset64 = N, c_type = "...")]`) emit compile-time `const` assertions automatically.
-  - `nativeview-codegen`'s `abi` module renders the colocated `nativeview_abi::schema::AbiFileDescriptor` values (`core_abi_descriptor()`) straight into the host ABI templates: zero duplicated spec files and zero `wasm32` runtime bloat (dead-code-eliminated `const` metadata).
-- **Direct in-process FFI (static `extern "C"` by default; optional vtables for `dlopen`/`cdylib`)**: derive `#[derive(NvAbi)]` on real `#[repr(C)]` types or construct a `nativeview_codegen::HybridFileSpec` (`HybridStructSpec`, `HybridEnumSpec`, `c_functions`, and optionally `HybridModuleSpec`/`HybridViewSpec`) directly in Rust and call `generate_hybrid_target(&spec, HybridTarget::Cpp)` (or `generate_hybrid_all`).
-  - **Default for statically linked builds**: emit **direct static `extern "C"` C functions** via `HybridFileSpec::c_functions` (zero vtable, zero indirect call overhead, LTO-inlinable — e.g. `nv_clipboard_write_text(NvStrSlice text) -> int32_t`, `nv_system_env_get_theme(NvHybridNvThemeSnapshot* out_theme) -> int32_t`).
-  - **Strictly optional for dynamic plugins**: emit `#[repr(C)]` function-pointer vtable structs (`HybridModuleSpec`) **only** for `dlopen` / `LoadLibrary` `cdylib` hot-reload boundaries where symbols cannot be statically linked.
+let spec = parse_hybrid_rust_spec(r#"
+    #[nativeview_hybrid_spec(namespace = "badge")]
+    pub mod ffi {
+        #[nv_hybrid_view(name = "StatusBadge", binding = "vtable")]
+        pub trait StatusBadgeSpec {
+            #[prop]
+            fn label(&self) -> String;
+            #[prop(default = false)]
+            fn pulsing(&self) -> bool;
+            #[event]
+            fn on_tap(&self);
+        }
+    }
+"#).expect("valid hybrid spec");
 
-## Verification & ABI Drift Check
+// Generate Swift Hybrid FFI bindings:
+let swift_ffi = generate_hybrid_target(&spec, HybridTarget::Swift).expect("swift ffi");
+assert!(!swift_ffi.files.is_empty());
 
-```bash
-# Run all unit, validation, adversarial security, and real-compiler execution tests
-cargo test --locked -p nativeview-codegen
-
-# Enforce zero Clippy warnings across library and tests
-cargo clippy --locked -p nativeview-codegen --all-targets -- -D warnings
-
-# Generate the 29 host files (ABI, tables, XXH64 vectors, flat-op codecs) into packages/core/host-* and verify parity
-cargo run --locked -p nativeview-cli -- codegen abi && cargo run --locked -p nativeview-cli -- codegen abi --check
+// Export the view as a SwiftUI View wrapper:
+let swiftui = export_target(&spec, ExportTarget::SwiftUi).expect("swiftui export");
+assert_eq!(swiftui.files.len(), 1);
+assert!(swiftui.files[0].content.contains("StatusBadge"));
 ```
+
+## Compiler Architecture
+
+- [`abi`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=abi): Askama-rendered host ABI data (Core + Runtime C ABI, word-table field specs,
+  scene facts, shared policies, flat-op codecs, and golden XXH64 vectors) for all host targets.
+- [`schema`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=schema): Intermediate representations and validation ([`schema::export`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=schema%3A%3Aexport), [`schema::hybrid`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=schema%3A%3Ahybrid)).
+- [`frontend`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=frontend): Specification parsers for React Native specs ([`parse_rn_spec`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=parse_rn_spec)) and Rust
+  Hybrid FFI specs ([`parse_hybrid_rust_spec`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=parse_hybrid_rust_spec)).
+- [`targets`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=targets): Per-language emitters (`c_cpp`, `rust`, `swift`, `kotlin_java`, `dart`,
+  `typescript`, `nitro_ui`, `export_pkg`) plus unified dispatchers ([`generate_hybrid_all`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=generate_hybrid_all),
+  [`export_target`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=export_target), [`export_all_targets`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=export_all_targets)).
+- [`direct_specs`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=direct_specs) & [`module_catalog`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=module_catalog): Discovery of `packages/modules/*/src/spec.rs`
+  Direct-FFI specs, leaf directories, and CMake module catalog generation.
+- [`embedded_templates`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=embedded_templates): Compile-time Askama template drift detection.
+- [`error`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=error): Structured [`CodegenError`](https://docs.rs/nativeview-codegen/latest/nativeview_codegen/?search=CodegenError) diagnostics.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

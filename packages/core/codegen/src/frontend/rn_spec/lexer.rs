@@ -6,45 +6,75 @@
 
 use crate::error::CodegenError;
 
+/// Lexical token kind emitted by [`tokenize`] for TypeScript / Flow React Native specs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
+    /// Identifier or keyword.
     Ident(String),
+    /// Unquoted string literal content.
     StringLit(String),
+    /// Numeric literal text.
     NumberLit(String),
+    /// Extracted JSDoc (`/** ... */`) comment text.
     DocComment(String),
     /// `...`
     Ellipsis,
     /// `=>`
     FatArrow,
+    /// `{`
     LBrace,
+    /// `}`
     RBrace,
+    /// `(`
     LParen,
+    /// `)`
     RParen,
+    /// `[`
     LBracket,
+    /// `]`
     RBracket,
+    /// `<`
     LAngle,
+    /// `>`
     RAngle,
+    /// `:`
     Colon,
+    /// `;`
     Semi,
+    /// `,`
     Comma,
+    /// `.`
     Dot,
+    /// `?`
     Question,
+    /// `|`
     Pipe,
+    /// `&`
     Amp,
+    /// `=`
     Equals,
+    /// `+`
     Plus,
+    /// `-`
     Minus,
+    /// `*`
     Star,
+    /// End of input stream.
     Eof,
 }
 
+/// Single lexed token with its 1-based `(line, col)` source position.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
+    /// Lexical token kind and payload.
     pub kind: TokenKind,
+    /// 1-based source line number.
     pub line: usize,
+    /// 1-based source column number.
     pub col: usize,
 }
 
+/// Lexes TypeScript or Flow React Native spec source text into a stream of [`Token`]s ending with [`TokenKind::Eof`].
 pub fn tokenize(src: &str) -> Result<Vec<Token>, CodegenError> {
     let bytes = src.as_bytes();
     let len = bytes.len();

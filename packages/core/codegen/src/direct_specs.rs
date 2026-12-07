@@ -44,13 +44,21 @@ pub struct DirectSpec {
 /// A module leaf directory generated host sources land in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModuleLeaf {
+    /// C/C++ public include tree (`include/nv/<cap>/...`).
     CxxInclude,
+    /// Apple Swift package sources (`apple/Sources/<SwiftTarget>/...`).
     AppleSources,
+    /// Generated Android Java ABI/table files (`android/src/main/java/.../generated`).
     JavaGenerated,
+    /// Android Kotlin leaf sources (`android/src/main/kotlin/...`).
     KotlinSources,
+    /// Android C/C++ JNI glue directory (`android/src/main/jni`).
     Jni,
+    /// Browser TypeScript leaf directory (`web/ts`).
     WebTs,
+    /// Browser JavaScript leaf directory (`web/js`).
     WebJs,
+    /// Flutter / Dart leaf library directory (`dart/lib`).
     DartLib,
 }
 

@@ -21,15 +21,25 @@ use crate::error::CodegenError;
 /// Fixed-width scalar of the ABI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scalar {
+    /// 1-byte boolean (`bool`).
     Bool,
+    /// Unsigned 8-bit integer (`u8`).
     U8,
+    /// Unsigned 16-bit integer (`u16`).
     U16,
+    /// Unsigned 32-bit integer (`u32`).
     U32,
+    /// Unsigned 64-bit integer (`u64`).
     U64,
+    /// Signed 32-bit integer (`i32`).
     I32,
+    /// Signed 64-bit integer (`i64`).
     I64,
+    /// 32-bit IEEE 754 float (`f32`).
     F32,
+    /// 64-bit IEEE 754 float (`f64`).
     F64,
+    /// Pointer-sized unsigned integer (`usize`).
     Usize,
 }
 
@@ -98,18 +108,35 @@ impl Model {
 /// `NvStrSlice`, `()`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty<'a> {
+    /// Rust unit type `()`.
     Unit,
+    /// C `void` (`c_void`).
     Void,
+    /// Fixed-width or pointer-sized ABI scalar.
     Scalar(Scalar),
-    Ptr { mutable: bool, pointee: &'a str },
-    Array { elem: &'a str, len: usize },
+    /// Raw C pointer (`*const T` or `*mut T`).
+    Ptr {
+        /// `true` for `*mut`, `false` for `*const`.
+        mutable: bool,
+        /// Unparsed pointee type spelling.
+        pointee: &'a str,
+    },
+    /// Fixed-length inline array (`[T; N]`).
+    Array {
+        /// Unparsed element type spelling.
+        elem: &'a str,
+        /// Compile-time array element count.
+        len: usize,
+    },
     /// Nullable callback typedef (`Option<CallbackFn>`). Only valid when the inner name is a
     /// declared `AbiCallbackDescriptor`.
     Nullable(&'a str),
+    /// Named struct, union, enum, callback, or typedef alias.
     Named(&'a str),
 }
 
 impl<'a> Ty<'a> {
+    /// Parses a Rust/ABI type spelling string into a structured [`Ty`].
     pub fn parse(spelling: &'a str) -> Result<Self, CodegenError> {
         let s = spelling.trim();
         if s == "()" {
@@ -173,6 +200,7 @@ impl Width {
         Self([n; 3])
     }
 
+    /// Returns the size or offset for `model`.
     pub const fn at(self, model: Model) -> usize {
         self.0[model as usize]
     }
@@ -245,12 +273,16 @@ impl Shape {
 /// One field of a [`RecordLayout`].
 #[derive(Debug, Clone, Copy)]
 pub struct FieldLayout<'a> {
+    /// Underlying ABI field descriptor.
     pub desc: &'a AbiFieldDescriptor,
+    /// Parsed field type spelling.
     pub ty: Ty<'a>,
+    /// Byte offset across `[P64, P32, I386]`.
     pub offset: Width,
 }
 
 impl FieldLayout<'_> {
+    /// Returns the field's identifier name.
     pub fn name(&self) -> &str {
         self.desc.name
     }
@@ -259,11 +291,17 @@ impl FieldLayout<'_> {
 /// C layout of one struct or union on both pointer widths.
 #[derive(Debug, Clone)]
 pub struct RecordLayout<'a> {
+    /// Record type name.
     pub name: &'a str,
+    /// Optional documentation comment.
     pub doc: Option<&'a str>,
+    /// `true` for C unions, `false` for structs.
     pub is_union: bool,
+    /// Total byte size across `[P64, P32, I386]`.
     pub size: Width,
+    /// Effective alignment across `[P64, P32, I386]`.
     pub align: Width,
+    /// Laid-out fields in declaration order.
     pub fields: Vec<FieldLayout<'a>>,
     /// Rust `#[repr(C, align(N <= 16))]`, reproduced in C with `NV_ALIGNAS(N)` (`_Alignas` /
     /// `alignas`) whenever it exceeds some data model's natural alignment.

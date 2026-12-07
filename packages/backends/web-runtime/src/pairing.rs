@@ -15,18 +15,29 @@ use nativeview_wire_core::{
 /// Connection lifecycle state of [`PairClientMachine`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairClientState {
+    /// Not connected to a remote pairing host.
     Disconnected,
+    /// `ClientHello` sent; awaiting server handshake acceptance.
     Connecting,
-    Connected { session_id: u32 },
+    /// Handshake succeeded with an active server-assigned session ID.
+    Connected {
+        /// Server-assigned pairing session identifier.
+        session_id: u32,
+    },
+    /// Server rejected the pairing handshake with an explanation.
     Rejected(String),
 }
 
 /// Decoded result of feeding one inbound binary `NvWireFrame` v2 message into [`PairClientMachine`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PairInboundOutcome {
+    /// `true` when this message completed the initial pairing handshake.
     pub handshake_completed: bool,
+    /// Decoded `(sequence, nv02_payload)` scene frames ready to apply.
     pub frames: Vec<(u32, Vec<u8>)>,
+    /// Protocol-generated outbound reply frames (e.g. `Pong` or `Ack`) to send back.
     pub outbound: Vec<Vec<u8>>,
+    /// `true` when the remote peer sent a graceful `Bye` frame.
     pub peer_closed: bool,
 }
 
@@ -37,6 +48,7 @@ pub struct PairClientMachine {
 }
 
 impl PairClientMachine {
+    /// Creates a new pairing client state machine using `token` for authentication.
     pub fn new(token: impl Into<String>) -> Self {
         Self {
             session: NvWireClientSession::new(token, "nativeview-web-shell")
@@ -45,6 +57,7 @@ impl PairClientMachine {
         }
     }
 
+    /// Returns the current [`PairClientState`].
     pub fn state(&self) -> PairClientState {
         match self.session.state() {
             NvWireClientState::Disconnected | NvWireClientState::Closed => {
@@ -60,38 +73,47 @@ impl PairClientMachine {
         }
     }
 
+    /// Returns `true` once the pairing handshake has completed.
     pub fn is_connected(&self) -> bool {
         self.session.is_connected()
     }
 
+    /// Returns the server-assigned session ID (`0` before connecting).
     pub fn session_id(&self) -> u32 {
         self.session.session_id().unwrap_or(0)
     }
 
+    /// Returns the last applied wire frame sequence number.
     pub fn last_applied_seq(&self) -> u32 {
         self.session.metrics().last_sequence
     }
 
+    /// Returns the total number of scene frames received so far.
     pub fn frames_received(&self) -> u64 {
         self.session.metrics().frames_received
     }
 
+    /// Returns total compressed/framed wire bytes received.
     pub fn wire_bytes_rx(&self) -> u64 {
         self.session.metrics().wire_bytes_rx
     }
 
+    /// Returns total decoded `NV02` payload bytes received.
     pub fn raw_bytes_rx(&self) -> u64 {
         self.raw_bytes_rx
     }
 
+    /// Returns the total number of input event batches transmitted.
     pub fn events_tx(&self) -> u64 {
         self.session.metrics().events_sent
     }
 
+    /// Encodes the initial `ClientHello` handshake frame.
     pub fn build_hello(&mut self) -> Vec<u8> {
         self.session.build_hello().unwrap_or_default()
     }
 
+    /// Ingests one inbound binary `NvWireFrame` v2 packet and returns its decoded outcome.
     pub fn on_binary_message(&mut self, bytes: &[u8]) -> Result<PairInboundOutcome, String> {
         let mut out = PairInboundOutcome::default();
         let outcome = self
@@ -130,6 +152,7 @@ impl PairClientMachine {
         Ok(out)
     }
 
+    /// Encodes a non-empty [`EventBatchBuf`] into a binary wire frame once connected.
     pub fn encode_input_events(&mut self, events: &EventBatchBuf) -> Result<Vec<u8>, String> {
         if events.is_empty() {
             return Ok(Vec::new());
@@ -143,6 +166,7 @@ impl PairClientMachine {
             .map_err(|e| e.to_string())
     }
 
+    /// Encodes a keyframe resync request when connected.
     pub fn build_keyframe_request(&mut self) -> Option<Vec<u8>> {
         if !self.is_connected() {
             return None;
@@ -150,6 +174,7 @@ impl PairClientMachine {
         self.session.build_keyframe_request().ok()
     }
 
+    /// Encodes a graceful `Bye` disconnect frame when connected.
     pub fn build_bye(&mut self) -> Option<Vec<u8>> {
         if !self.is_connected() {
             return None;
@@ -169,6 +194,7 @@ pub struct PairedWebSession {
 }
 
 impl PairedWebSession {
+    /// Creates a paired thin-client session using only core tables and default web systems.
     pub fn new(
         surface_id: SurfaceId,
         backend: WebBackend,
@@ -178,6 +204,7 @@ impl PairedWebSession {
         Self::new_with_registrar(surface_id, backend, viewport, token, |_| {}, || {})
     }
 
+    /// Creates a paired thin-client session with custom web system and table registrars.
     pub fn new_with_registrar(
         surface_id: SurfaceId,
         mut backend: WebBackend,
@@ -200,50 +227,62 @@ impl PairedWebSession {
         }
     }
 
+    /// Returns a shared reference to the underlying [`WebBackend`].
     pub fn backend(&self) -> &WebBackend {
         self.replica.backend()
     }
 
+    /// Returns a mutable reference to the underlying [`WebBackend`].
     pub fn backend_mut(&mut self) -> &mut WebBackend {
         self.replica.backend_mut()
     }
 
+    /// Returns a shared reference to the replicated [`NodeStore`].
     pub fn store(&self) -> &NodeStore {
         self.replica.store()
     }
 
+    /// Returns the number of live nodes in the replicated store.
     pub fn node_count(&self) -> usize {
         self.replica.store().live_nodes().count()
     }
 
+    /// Renders the replicated DOM mirror tree as an HTML fragment string.
     pub fn render_html(&self) -> String {
         self.replica.backend().render_html(self.replica.store())
     }
 
+    /// Returns a shared reference to the inner [`PairClientMachine`].
     pub fn client(&self) -> &PairClientMachine {
         &self.client
     }
 
+    /// Returns `true` once the pairing handshake has completed.
     pub fn is_connected(&self) -> bool {
         self.client.is_connected()
     }
 
+    /// Returns the server-assigned session ID (`0` before connecting).
     pub fn session_id(&self) -> u32 {
         self.client.session_id()
     }
 
+    /// Returns the total number of remote scene frames received.
     pub fn frames_received(&self) -> u64 {
         self.client.frames_received()
     }
 
+    /// Returns the sequence number of the last applied remote scene frame.
     pub fn last_applied_seq(&self) -> u32 {
         self.client.last_applied_seq()
     }
 
+    /// Encodes the initial `ClientHello` handshake frame.
     pub fn build_hello(&mut self) -> Vec<u8> {
         self.client.build_hello()
     }
 
+    /// Processes an inbound pairing frame, applies scene deltas, and returns the next outbound frame (if any).
     pub fn on_pair_binary_message(&mut self, raw: &[u8]) -> Result<Vec<u8>, String> {
         let outcome = self.client.on_binary_message(raw)?;
         for msg in outcome.outbound {
@@ -290,10 +329,12 @@ impl PairedWebSession {
         Ok(self.outbound_queue.pop_front().unwrap_or_default())
     }
 
+    /// Pops the next queued outbound protocol frame (`FrameAck`, `KeyframeRequest`, or layout event).
     pub fn take_outbound_message(&mut self) -> Option<Vec<u8>> {
         self.outbound_queue.pop_front()
     }
 
+    /// Drains pending DOM events from `WebBackend` and encodes them into an outbound wire frame.
     pub fn drain_dom_events_as_wire_frame(&mut self) -> Result<Option<Vec<u8>>, String> {
         let mut events = EventBatchBuf::new();
         self.replica.backend_mut().drain_events(&mut events);
@@ -304,6 +345,7 @@ impl PairedWebSession {
         Ok((!pkt.is_empty()).then_some(pkt))
     }
 
+    /// Updates the local viewport and encodes a root layout event frame if connected.
     pub fn encode_viewport_resize(
         &mut self,
         viewport: Viewport,
@@ -335,6 +377,7 @@ impl PairedWebSession {
         Ok((!pkt.is_empty()).then_some(pkt))
     }
 
+    /// Encodes a root `keydown` interaction event into an outbound wire frame if connected.
     pub fn encode_keydown(
         &mut self,
         key: &str,
@@ -359,6 +402,7 @@ impl PairedWebSession {
         Ok((!pkt.is_empty()).then_some(pkt))
     }
 
+    /// Encodes a graceful `Bye` disconnect frame when connected.
     pub fn build_bye(&mut self) -> Option<Vec<u8>> {
         self.client.build_bye()
     }

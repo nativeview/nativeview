@@ -37,7 +37,9 @@ pub use typescript::{generate_export_web_component, generate_hybrid_ts};
 /// Generated files emitted for one [`HybridTarget`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct HybridGenerateOutput {
+    /// Target language emitted by this bundle.
     pub target: HybridTarget,
+    /// All generated source/header files for `target`.
     pub files: Vec<GeneratedFile>,
 }
 

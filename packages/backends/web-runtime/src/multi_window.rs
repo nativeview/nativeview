@@ -21,14 +21,20 @@ pub const DEFAULT_WINDOW_SYNC_CHANNEL: &str = "nv-window-sync-v1";
 /// Validated specification for opening a secondary browser popup window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PopupWindowSpec {
+    /// Non-null [`SurfaceId`] mounted inside the popup window.
     pub surface_id: SurfaceId,
+    /// Document/window title for the popup.
     pub title: String,
+    /// Initial popup width in logical CSS pixels (`> 0`).
     pub width: u32,
+    /// Initial popup height in logical CSS pixels (`> 0`).
     pub height: u32,
+    /// `BroadcastChannel` name used to synchronize window commands.
     pub channel_name: String,
 }
 
 impl PopupWindowSpec {
+    /// Validates inputs and builds a [`PopupWindowSpec`] using [`DEFAULT_WINDOW_SYNC_CHANNEL`].
     pub fn new(
         surface_id: SurfaceId,
         title: impl Into<String>,
@@ -50,14 +56,17 @@ impl PopupWindowSpec {
         })
     }
 
+    /// Returns the deterministic `window.open` target name (`nv-surface-<id>`).
     pub fn target_name(&self) -> String {
         format!("nv-surface-{}", self.surface_id.raw())
     }
 
+    /// Returns the DOM mount-root element ID inside the popup document.
     pub fn mount_root_id(&self) -> String {
         format!("nv-popup-root-{}", self.surface_id.raw())
     }
 
+    /// Formats the `window.open` feature string (`popup=yes,width=...,height=...`).
     pub fn format_window_features(&self) -> String {
         format!(
             "popup=yes,width={},height={},resizable=yes,scrollbars=yes",
@@ -65,6 +74,7 @@ impl PopupWindowSpec {
         )
     }
 
+    /// Converts this spec into a [`SurfacePresentation::SecondaryWindow`] descriptor.
     pub fn to_presentation(&self, parent: Option<SurfaceId>) -> SurfacePresentation {
         SurfacePresentation::SecondaryWindow {
             parent,
@@ -81,11 +91,27 @@ impl PopupWindowSpec {
 /// Errors produced by multi-surface mounting, popup creation, or `BroadcastChannel` sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PopupWindowError {
+    /// A null or zero [`SurfaceId`] was supplied.
     InvalidSurfaceId,
-    InvalidDimensions { width: u32, height: u32 },
+    /// Popup `width` or `height` was zero.
+    InvalidDimensions {
+        /// Requested popup width.
+        width: u32,
+        /// Requested popup height.
+        height: u32,
+    },
+    /// The requested [`SurfaceId`] is already mounted.
     DuplicateSurface(SurfaceId),
-    PopupBlocked { surface_id: SurfaceId, title: String },
+    /// The browser's popup blocker prevented `window.open`.
+    PopupBlocked {
+        /// Surface ID whose popup was blocked.
+        surface_id: SurfaceId,
+        /// Requested popup title.
+        title: String,
+    },
+    /// `BroadcastChannel` API is unavailable or failed to initialize.
     BroadcastChannelUnavailable(String),
+    /// Underlying [`WindowManager`] validation or lifecycle error.
     WindowManager(WindowError),
 }
 
@@ -131,6 +157,7 @@ impl Default for WebMultiWindowHost {
 }
 
 impl WebMultiWindowHost {
+    /// Creates an empty multi-window web host.
     pub fn new() -> Self {
         Self {
             sessions: BTreeMap::new(),
@@ -138,6 +165,7 @@ impl WebMultiWindowHost {
         }
     }
 
+    /// Registers `session` under `surface_id` with `presentation` in the [`WindowManager`].
     pub fn mount_surface(
         &mut self,
         surface_id: SurfaceId,
@@ -155,6 +183,7 @@ impl WebMultiWindowHost {
         Ok(opened)
     }
 
+    /// Closes `surface_id` (and any owned child surfaces) and returns all unmounted surface IDs.
     pub fn unmount_surface(&mut self, surface_id: SurfaceId) -> Vec<SurfaceId> {
         if !self.window_manager.contains(surface_id) {
             return if self.sessions.remove(&surface_id).is_some() {
@@ -173,30 +202,37 @@ impl WebMultiWindowHost {
         closed
     }
 
+    /// Returns a shared reference to the [`WebAppSession`] for `surface_id`, if mounted.
     pub fn session(&self, surface_id: SurfaceId) -> Option<&WebAppSession> {
         self.sessions.get(&surface_id)
     }
 
+    /// Returns a mutable reference to the [`WebAppSession`] for `surface_id`, if mounted.
     pub fn session_mut(&mut self, surface_id: SurfaceId) -> Option<&mut WebAppSession> {
         self.sessions.get_mut(&surface_id)
     }
 
+    /// Returns all currently mounted [`SurfaceId`]s in ascending order.
     pub fn active_surface_ids(&self) -> Vec<SurfaceId> {
         self.sessions.keys().copied().collect()
     }
 
+    /// Returns the number of currently mounted surfaces.
     pub fn surface_count(&self) -> usize {
         self.sessions.len()
     }
 
+    /// Returns a shared reference to the underlying [`WindowManager`].
     pub fn window_manager(&self) -> &WindowManager {
         &self.window_manager
     }
 
+    /// Returns a mutable reference to the underlying [`WindowManager`].
     pub fn window_manager_mut(&mut self) -> &mut WindowManager {
         &mut self.window_manager
     }
 
+    /// Applies a single [`WindowCommand`] to the window manager.
     pub fn apply_window_command(
         &mut self,
         command: WindowCommand,
@@ -204,6 +240,7 @@ impl WebMultiWindowHost {
         Ok(self.window_manager.apply_command(command)?)
     }
 
+    /// Applies a batch of [`WindowCommand`]s, returning the number applied.
     pub fn apply_window_commands(
         &mut self,
         commands: &[WindowCommand],
@@ -212,6 +249,7 @@ impl WebMultiWindowHost {
         Ok(commands.len())
     }
 
+    /// Drains all pending [`WindowLifecycleEvent`]s emitted by the window manager.
     pub fn drain_lifecycle_events(&mut self) -> Vec<WindowLifecycleEvent> {
         self.window_manager.drain_events()
     }

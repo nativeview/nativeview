@@ -6,13 +6,21 @@ use super::*;
 /// Complete parsed or programmatically constructed Hybrid FFI specification file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HybridFileSpec {
+    /// Optional logical namespace (e.g. `"clipboard"` or `"io.github.nativeview.media"`).
     pub namespace: Option<String>,
+    /// Declared `#[nv_hybrid_const]` numeric constants.
     pub consts: Vec<HybridConstSpec>,
+    /// Declared `#[nv_hybrid_alias]` opaque handle or typedef aliases.
     pub aliases: Vec<HybridAliasSpec>,
+    /// Declared `#[nv_hybrid_enum]` C-ABI enums.
     pub enums: Vec<HybridEnumSpec>,
+    /// Declared `#[nv_hybrid_struct]` and `#[nv_hybrid_union]` record types.
     pub structs: Vec<HybridStructSpec>,
+    /// Declared `#[nv_hybrid_module]` capability service contracts.
     pub modules: Vec<HybridModuleSpec>,
+    /// Declared `#[nv_hybrid_view]` native view component contracts.
     pub views: Vec<HybridViewSpec>,
+    /// Declared standalone C-ABI functions (`extern "C" fn`).
     pub c_functions: Vec<HybridMethodSpec>,
 }
 
@@ -67,10 +75,12 @@ impl HybridFileSpec {
         }
     }
 
+    /// Looks up a declared struct or union by exact name.
     pub fn find_struct(&self, name: &str) -> Option<&HybridStructSpec> {
         self.structs.iter().find(|s| s.name == name)
     }
 
+    /// Looks up a declared enum by exact name.
     pub fn find_enum(&self, name: &str) -> Option<&HybridEnumSpec> {
         self.enums.iter().find(|e| e.name == name)
     }
@@ -228,7 +238,9 @@ impl HybridFileSpec {
 /// the C header also declares the static C functions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PodOptionScope {
+    /// Collect POD option wrappers from module and view methods only.
     Interfaces,
+    /// Collect POD option wrappers from module methods, view methods, and standalone C functions.
     WithCFunctions,
 }
 

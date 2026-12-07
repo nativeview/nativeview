@@ -14,25 +14,34 @@ use crate::schema::export::GeneratedFile;
 /// Every evaluated case plus the shared runner constants.
 #[derive(Debug, Clone, Default)]
 pub struct HostConformanceVectors {
+    /// Evaluated conformance test cases.
     pub cases: Vec<ConformanceCase>,
     /// `(host id, case name, reason)`.
     pub skips: Vec<(&'static str, &'static str, &'static str)>,
     /// Host ids, in `Host::ALL` order.
     pub hosts: Vec<&'static str>,
+    /// Allowed layout rectangle tolerance in logical pixels.
     pub frame_tolerance: f32,
+    /// Allowed per-channel RGBA pixel difference tolerance.
     pub pixel_tolerance: u8,
     /// `NvInteractionEvent` values the runners compare.
     pub watched_events: Vec<u32>,
 }
 
+/// One evaluated host conformance scenario with binary frames and assertions.
 #[derive(Debug, Clone)]
 pub struct ConformanceCase {
+    /// Unique case identifier.
     pub name: &'static str,
+    /// Viewport width in logical pixels.
     pub width: f32,
+    /// Viewport height in logical pixels.
     pub height: f32,
+    /// Serialized `NV02` scene frame payloads.
     pub frames: Vec<Vec<u8>>,
     /// Packed `NvJniFrame` blobs (`header` + `slabs`) produced by `SurfaceRuntime` for JVM View runners.
     pub packed_jni_frames: Vec<Vec<u8>>,
+    /// Ordered checks executed against the host.
     pub checks: Vec<ConformanceCheck>,
 }
 
@@ -42,8 +51,11 @@ pub struct ConformanceCheck {
     /// `frame`, `expect_frame`, `expect_absent`, `expect_hit`, `click`, `key`, `expect_events`,
     /// `expect_a11y`, `expect_pixel`.
     pub kind: &'static str,
+    /// Target `NodeId` (`NodeId::NULL` when not applicable).
     pub node: NodeId,
+    /// Pointer or scroll X coordinate in logical pixels.
     pub x: f32,
+    /// Pointer or scroll Y coordinate in logical pixels.
     pub y: f32,
     /// `[x, y, width, height]` (`expect_frame`).
     pub rect: [f32; 4],
@@ -74,12 +86,17 @@ const KINDS: &[&str] = &[
 
 /// One check as the templates see it.
 pub struct CheckView<'a> {
+    /// Borrowed underlying conformance check.
     pub c: &'a ConformanceCheck,
     /// `ExpectFrame` (C++ enumerator) / `EXPECT_FRAME` (Java constant).
     pub camel: String,
+    /// `SCREAMING_SNAKE_CASE` check kind identifier.
     pub screaming: String,
+    /// Formatted X coordinate literal.
     pub x: F,
+    /// Formatted Y coordinate literal.
     pub y: F,
+    /// Formatted `[x, y, width, height]` rectangle literals.
     pub rect: [F; 4],
 }
 
@@ -88,9 +105,11 @@ impl CheckView<'_> {
     fn hex(v: u32) -> String {
         format!("0x{v:08X}")
     }
+    /// Formats `c.node` as an 8-digit uppercase hex literal.
     pub fn node_hex(&self) -> String {
         Self::hex(self.c.node.raw())
     }
+    /// Formats `c.value` as an 8-digit uppercase hex literal.
     pub fn value_hex(&self) -> String {
         Self::hex(self.c.value)
     }
@@ -100,10 +119,15 @@ impl CheckView<'_> {
     }
 }
 
+/// One conformance case as the Askama templates see it.
 pub struct CaseView<'a> {
+    /// Borrowed underlying conformance case.
     pub c: &'a ConformanceCase,
+    /// Formatted viewport width literal.
     pub width: F,
+    /// Formatted viewport height literal.
     pub height: F,
+    /// Pre-formatted template views of each check.
     pub checks: Vec<CheckView<'a>>,
 }
 

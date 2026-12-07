@@ -16,6 +16,7 @@ use crate::schema::export::GeneratedFile;
 pub struct TopLayerVectors {
     /// Scene trees as `(node, parent)` pairs (`NodeId::NULL` parents a root), shared by cases.
     pub trees: Vec<Vec<(NodeId, NodeId)>>,
+    /// Pointer-down press cases and their expected dismissal verdicts.
     pub press: Vec<PressVector>,
     /// `(key, is_close_request_key)`.
     pub close_keys: Vec<(&'static str, bool)>,
@@ -24,12 +25,15 @@ pub struct TopLayerVectors {
 /// One pointer-down case and its verdict.
 #[derive(Debug, Clone)]
 pub struct PressVector {
+    /// Unique test case name.
     pub name: &'static str,
     /// Index into [`TopLayerVectors::trees`].
     pub tree: usize,
     /// Open overlays, back to front, as published.
     pub overlays: Vec<NvOverlayItem>,
+    /// Pointer-down X coordinate.
     pub x: f32,
+    /// Pointer-down Y coordinate.
     pub y: f32,
     /// Hit node (`NULL`: none).
     pub hit: NodeId,
@@ -37,6 +41,7 @@ pub struct PressVector {
     pub topmost_modal: NodeId,
     /// `PressOutcome` variant name (`LightDismiss`).
     pub outcome: String,
+    /// Whether a modal barrier blocks the press.
     pub modal_barrier: bool,
     /// The backmost overlay closed (`NULL` unless light dismiss).
     pub until: NodeId,
@@ -60,18 +65,23 @@ impl F {
             None => format!("-{inf}"),
         }
     }
+    /// Formats the float as a C++ `float` literal.
     pub fn c(&self) -> String {
         self.spell("f", "std::numeric_limits<float>::quiet_NaN()", "std::numeric_limits<float>::infinity()")
     }
+    /// Formats the float as a Swift `Float` literal.
     pub fn swift(&self) -> String {
         self.spell("", "Float.nan", "Float.infinity")
     }
+    /// Formats the float as a Java `float` literal.
     pub fn java(&self) -> String {
         self.spell("f", "Float.NaN", "Float.POSITIVE_INFINITY")
     }
+    /// Formats the float as a Dart `double` literal.
     pub fn dart(&self) -> String {
         self.spell("", "double.nan", "double.infinity")
     }
+    /// Formats the float as a TypeScript `number` literal.
     pub fn ts(&self) -> String {
         self.spell("", "NaN", "Infinity")
     }
@@ -79,14 +89,23 @@ impl F {
 
 /// One overlay item as the templates see it.
 pub struct ItemView {
+    /// Overlay node identifier.
     pub node: NodeId,
+    /// Overlay X origin literal.
     pub x: F,
+    /// Overlay Y origin literal.
     pub y: F,
+    /// Overlay width literal.
     pub width: F,
+    /// Overlay height literal.
     pub height: F,
+    /// Raw `NvOverlayFlags` bitmask.
     pub flags: u16,
+    /// Overlay stacking layer value.
     pub layer: u8,
+    /// Packed RGBA8888 backdrop color.
     pub color: u32,
+    /// Anchor node identifier (`NodeId::NULL` if unanchored).
     pub anchor: NodeId,
 }
 
@@ -99,9 +118,13 @@ impl ItemView {
 
 /// One case as the templates see it.
 pub struct CaseView<'a> {
+    /// Borrowed underlying pointer-down press vector.
     pub v: &'a PressVector,
+    /// Formatted overlay items for this case.
     pub items: Vec<ItemView>,
+    /// Formatted pointer X coordinate literal.
     pub x: F,
+    /// Formatted pointer Y coordinate literal.
     pub y: F,
     /// `lightDismiss`.
     pub camel: String,

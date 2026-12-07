@@ -1,7 +1,83 @@
-//! Procedural attribute macro `#[nativeview_hybrid_spec(namespace = "...")]` expanding inline
-//! Direct-FFI / Hybrid FFI Rust specification modules directly via [`nativeview_hybrid_spec`].
+//! Procedural attribute macro [`#[nativeview_hybrid_spec]`](macro@nativeview_hybrid_spec) for
+//! declaring Native View Engine Direct-FFI / Hybrid FFI capability modules and views inline in
+//! Rust.
+//!
+//! Write one declarative `mod` describing your enums (`#[nv_hybrid_enum]`), structs
+//! (`#[nv_hybrid_struct]`), host/Rust capability modules (`#[nv_hybrid_module]`), and native
+//! views (`#[nv_hybrid_view]`). The macro expands directly into zero-copy C-ABI bindings,
+//! typed Rust clients, batch command buffers, and host adapters — while `nv codegen hybrid`
+//! parses the exact same `src/spec.rs` file to emit matching C++20, Swift, Kotlin/Java, Dart,
+//! and TypeScript bindings.
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate (`features = ["codegen"]` re-exports this crate under `nativeview::codegen::hybrid_macros`).
+//!
+//! ![Module Platform Host Pipeline](https://nativeview.org/assets/docs/module-platform-host.svg)
+//!
+//! ## Quick Start
+//!
+//! Add `nativeview-hybrid-macros` alongside `nativeview-abi` in your capability module crate:
+//!
+//! ```toml
+//! [dependencies]
+//! nativeview-abi = "0.1"
+//! nativeview-hybrid-macros = "0.1"
+//! ```
+//!
+//! Declare a Direct-FFI module inline with [`#[nativeview_hybrid_spec]`](macro@nativeview_hybrid_spec):
+//!
+//! ```rust
+//! use nativeview_abi::NvModStatus;
+//! use nativeview_hybrid_macros::nativeview_hybrid_spec;
+//!
+//! #[nativeview_hybrid_spec(namespace = "greeter")]
+//! pub mod ffi {
+//!     /// Stateless Rust-implemented Direct-FFI module.
+//!     #[nv_hybrid_module(name = "Greeter", binding = "direct", impl = "rust", stateless = true)]
+//!     pub trait GreeterSpec {
+//!         #[batchable]
+//!         fn greet(name: &str) -> Result<String, NvModStatus>;
+//!     }
+//! }
+//!
+//! use ffi::GreeterHybrid;
+//!
+//! struct GreeterImpl;
+//!
+//! impl GreeterHybrid for GreeterImpl {
+//!     fn greet(name: &str) -> Result<String, NvModStatus> {
+//!         Ok(format!("Hello, {name}!"))
+//!     }
+//! }
+//!
+//! # fn main() {
+//! assert_ne!(ffi::NV_HYBRID_FILE_SCHEMA_HASH, 0);
+//! assert_eq!(GreeterImpl::greet("NativeView"), Ok("Hello, NativeView!".into()));
+//! # }
+//! ```
+//!
+//! ## Supported Spec Attributes
+//!
+//! Inside a `#[nativeview_hybrid_spec(namespace = "...")]` module you can declare:
+//!
+//! - `#[nv_hybrid_enum]` on `#[repr(u8 | u32 | i32)] pub enum` — cross-language enums and
+//!   signed domain error enums.
+//! - `#[nv_hybrid_struct]` on `#[repr(C)] pub struct` (POD) or owned `pub struct` (with
+//!   `String`, `Vec<u8>`, `Vec<T>`, `Option<T>`).
+//! - `#[nv_hybrid_module(name = "...", binding = "direct" | "vtable", impl = "host" | "rust")]`
+//!   on `pub trait` — capability APIs supporting sync methods, `async fn`, `#[optional]`,
+//!   `#[batchable]` command buffers, and `#[event]` / `#[event(retained)]` push events.
+//! - `#[nv_hybrid_view(name = "...", binding = "vtable")]` on `pub trait` — native view
+//!   contracts with `#[prop]`, `#[prop(default = ...)]`, `#[event]`, and `#[method]`, ready to
+//!   export to React Native Fabric, Nitro UI, Flutter, SwiftUI, Jetpack Compose, and Web Components.
+//!
+//! Generated modules automatically carry `#[allow(missing_docs)]` so crates using
+//! `#![warn(missing_docs)]` or `#![deny(missing_docs)]` compile cleanly without boilerplate.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 extern crate proc_macro;
 
@@ -10,16 +86,93 @@ use syn::{AttrStyle, Attribute, Expr, ItemMod, Lit, MacroDelimiter, Meta, Visibi
 
 /// Expands an inline Hybrid / Direct-FFI specification module into its Rust bindings.
 ///
-/// Example:
+/// The macro parses the annotated `mod` with `nativeview-hybrid-spec` and replaces its body with
+/// deterministic schema hashes (`NV_HYBRID_FILE_SCHEMA_HASH`), `#[repr(C)]` POD/owned types,
+/// Direct-FFI client/host traits and batch command buffers (`#[nv_hybrid_module]`), and typed
+/// view props/events/vtable builders (`#[nv_hybrid_view]`).
 ///
-/// ```ignore
-/// #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "clipboard")]
-/// pub mod ffi {
+/// Safe module attributes (`#[doc]`, `#[allow]`, `#[deprecated]`, inner `#![allow]`) are
+/// preserved verbatim, and the emitted module carries `#[allow(missing_docs)]` so consumer crates
+/// can enable `#![warn(missing_docs)]` without warnings on generated items.
+///
+/// # Macro Arguments
+///
+/// - `namespace = "<snake_case>"` *(optional)* — logical namespace and generated file stem
+///   (defaults to the module identifier).
+///
+/// # Examples
+///
+/// ## Direct-FFI Host Module (`#[nv_hybrid_module]`)
+///
+/// ```rust
+/// use nativeview_abi::NvModStatus;
+/// use nativeview_hybrid_macros::nativeview_hybrid_spec;
+///
+/// #[nativeview_hybrid_spec(namespace = "clipboard_demo")]
+/// pub mod clipboard_ffi {
 ///     #[nv_hybrid_module(name = "Clipboard", binding = "direct", impl = "host")]
 ///     pub trait ClipboardSpec {
+///         #[batchable]
+///         fn write_text(&self, text: String) -> Result<(), NvModStatus>;
 ///         fn read_text(&self) -> Result<Option<String>, NvModStatus>;
+///         #[event]
+///         fn on_changed(&self, text: String);
 ///     }
 /// }
+///
+/// struct MemoryClipboard;
+///
+/// impl clipboard_ffi::ClipboardBackend for MemoryClipboard {
+///     fn write_text(&self, _text: &str) -> Result<(), NvModStatus> {
+///         Ok(())
+///     }
+///     fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+///         Ok(Some("hello".into()))
+///     }
+/// }
+///
+/// # fn main() {
+/// assert_ne!(clipboard_ffi::NV_MOD_CLIPBOARD_SCHEMA_HASH, 0);
+/// # }
+/// ```
+///
+/// ## Native View Contract (`#[nv_hybrid_view]`)
+///
+/// ```rust
+/// use nativeview_hybrid_macros::nativeview_hybrid_spec;
+///
+/// #[nativeview_hybrid_spec(namespace = "video_demo")]
+/// pub mod video_ffi {
+///     #[nv_hybrid_enum]
+///     #[repr(u32)]
+///     pub enum VideoQuality {
+///         Auto = 0,
+///         Hd = 1,
+///     }
+///
+///     #[nv_hybrid_view(name = "VideoSurface", binding = "vtable")]
+///     pub trait VideoSurfaceSpec {
+///         #[prop]
+///         fn source_url(&self) -> String;
+///         #[prop(default = false)]
+///         fn muted(&self) -> bool;
+///         #[prop(default = VideoQuality::Auto)]
+///         fn quality(&self) -> VideoQuality;
+///         #[event]
+///         fn on_ended(&self);
+///         #[method]
+///         fn seek(&self, position_ms: i64);
+///     }
+/// }
+///
+/// # fn main() {
+/// let props = video_ffi::VideoSurfaceProps {
+///     source_url: "https://example.com/clip.mp4".into(),
+///     muted: false,
+///     quality: video_ffi::VideoQuality::Auto,
+/// };
+/// assert_eq!(props.quality, video_ffi::VideoQuality::Auto);
+/// # }
 /// ```
 #[proc_macro_attribute]
 pub fn nativeview_hybrid_spec(attr: TokenStream, item: TokenStream) -> TokenStream {

@@ -9,18 +9,29 @@ use crate::session::WebAppSession;
 pub enum HotReloadAction {
     /// Tier-1 binary `RowPatch` / text patch applied live without reloading the page.
     TemplatePatched {
+        /// Monotonic dev-server build generation number.
         generation: u64,
+        /// Target template key that was patched.
         template_key: u64,
+        /// Number of DOM mutations committed by the patch.
         mutations: u32,
     },
     /// Tier-2 dylib/WASM rebuild finished; browser shell should log and reload cleanly.
     ReloadPage {
+        /// Monotonic dev-server build generation number.
         generation: u64,
+        /// Rebuilt artifact path reported by `nv dev`.
         dylib_path: String,
+        /// Rebuild duration in milliseconds.
         build_ms: u64,
     },
     /// Status heartbeat from `nv dev`.
-    DevStatus { message: String, latency_ms: u64 },
+    DevStatus {
+        /// Human-readable status text from the dev server.
+        message: String,
+        /// Reported server-side latency in milliseconds.
+        latency_ms: u64,
+    },
 }
 
 impl WebAppSession {

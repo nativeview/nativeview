@@ -1,32 +1,102 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-module-build`
 
-Lean `build.rs` helper crate (`cc`-only dependency) for NV native OS capability modules
-(`packages/modules/*`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-module-build.svg)](https://crates.io/crates/nativeview-module-build)
+[![docs.rs](https://docs.rs/nativeview-module-build/badge.svg)](https://docs.rs/nativeview-module-build)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Purpose
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-Capability modules generate their Rust Direct-FFI bindings via the `#[nativeview_hybrid_spec]` proc-macro
-(`nativeview-hybrid-macros`) and therefore have zero dependency on `nativeview-codegen` (or `askama`). Native
-OS module `build.rs` scripts use `nativeview-module-build` to compile Apple Objective-C, Windows Win32 C,
-and Linux C / `pkg-config` cores declaratively without duplicating `cc::Build` boilerplate.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-module-build) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/tools/module-build)
 
-## Public API
+Shared `build.rs` helpers (`cc`-only) for compiling Native View Engine OS capability cores.
 
-- `compile_apple_core(&AppleCoreConfig)`: compiles Objective-C `.m` cores on `macos`/`ios` with
-  `-fobjc-arc -Wall -Wextra -Werror`, defines, extra includes/files, and framework links.
-- `compile_win_core(&WinCoreConfig)`: compiles Win32 `.c` cores on `windows` with MSVC
-  `/W4 /WX /utf-8` or GNU `-Wall -Wextra -Werror`, defines, and `rustc-link-lib` directives.
-- `compile_linux_core(&LinuxCoreConfig)`: compiles plain Linux `.c` cores on `linux`.
-- `compile_linux_pkg_core(&LinuxPkgCoreConfig)`: emits `rustc-check-cfg`, probes `pkg-config` on
-  native `linux` (`HOST == TARGET`), applies `-I`/`-D` cflags and `-l`/`-L` libs, and sets `rustc-cfg`.
-- `rerun_if_changed(paths: &[&str])`: emits `cargo:rerun-if-changed` directives.
-- `probe_pkg_config(pkg: &str) -> Option<(Vec<String>, Vec<String>)>`: queries `pkg-config --cflags`
-  and `pkg-config --libs` for `pkg`, returning `None` when `pkg-config` or the package is absent.
-- `split_pkg_config_flags(raw: &str) -> Vec<String>`: splits whitespace-delimited `pkg-config` output
-  into individual compiler/linker flag tokens.
+Capability modules under `packages/modules/*` — and third-party modules scaffolded with
+`nv new module` — share one tiny, dependency-light compilation pipeline for Objective-C
+(`.m` on macOS / iOS), Win32 C (`.c` on Windows), and plain or `pkg-config`-probed Linux C
+cores without pulling in `nativeview-codegen` at build time.
 
-## Verification
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate (with `features = ["codegen"]` if re-exporting authoring tools); use
+`nativeview-module-build` directly in `[build-dependencies]` of a capability module crate.
 
-```bash
-cargo test -p nativeview-module-build
+![Module Platform Host Pipeline](https://nativeview.org/assets/docs/module-platform-host.svg)
+
+## Quick Start
+
+Add `nativeview-module-build` as a build dependency:
+
+```toml
+[build-dependencies]
+nativeview-module-build = "0.1"
 ```
+
+Then drive your Apple, Windows, and Linux C/Objective-C cores from `build.rs`:
+
+```rust
+use nativeview_module_build::{
+    AppleCoreConfig, LinuxPkgCoreConfig, WinCoreConfig,
+    compile_apple_core, compile_linux_pkg_core, compile_win_core,
+    native_feature_enabled,
+};
+
+fn main() {
+    if !native_feature_enabled() {
+        return;
+    }
+
+    compile_apple_core(&AppleCoreConfig {
+        source: "apple/clipboard.m",
+        header: "include/nv/clipboard/apple/clipboard.h",
+        include_dir: "include",
+        extra_files: &[],
+        extra_includes: &[],
+        defines: &[],
+        lib_name: "nv_clipboard_apple",
+        frameworks: &["Foundation"],
+        macos_frameworks: &["AppKit"],
+        ios_frameworks: &["UIKit"],
+    });
+
+    compile_win_core(&WinCoreConfig {
+        source: "windows/clipboard.c",
+        header: "include/nv/clipboard/windows/clipboard.h",
+        include_dir: "include",
+        extra_files: &[],
+        extra_includes: &[],
+        defines: &[],
+        lib_name: "nv_clipboard_win",
+        link_libs: &["user32"],
+    });
+
+    compile_linux_pkg_core(&LinuxPkgCoreConfig {
+        pkg: "gtk4",
+        rustc_cfg: "nv_clipboard_gtk4",
+        source: "linux/clipboard.c",
+        header: "include/nv/clipboard/linux/clipboard.h",
+        include_dir: "include",
+        extra_files: &[],
+        extra_includes: &[],
+        defines: &[],
+        lib_name: "nv_clipboard_linux",
+    });
+}
+```
+
+## Key Types & Helpers
+
+- **Feature & rebuild plumbing**: [`native_feature_enabled`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=native_feature_enabled) gates native compilation behind
+  an opt-in `native` Cargo feature; [`rerun_if_changed`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=rerun_if_changed) emits `cargo:rerun-if-changed`.
+- **Apple Objective-C cores**: [`AppleCoreConfig`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=AppleCoreConfig), [`compile_apple_core`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=compile_apple_core),
+  [`apple_clang_rt_flavor`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=apple_clang_rt_flavor), and [`link_apple_clang_rt`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=link_apple_clang_rt) compile ARC Objective-C with strict
+  warnings and link Apple `clang_rt` for `@available(...)`.
+- **Windows C11 cores**: [`WinCoreConfig`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=WinCoreConfig) and [`compile_win_core`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=compile_win_core) compile C11 with MSVC
+  (`/W4 /WX /utf-8`) or MinGW (`-Wall -Wextra -Werror`) and link Win32 import libraries.
+- **Linux C cores**: [`LinuxCoreConfig`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=LinuxCoreConfig) + [`compile_linux_core`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=compile_linux_core) for dependency-free cores,
+  or [`LinuxPkgCoreConfig`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=LinuxPkgCoreConfig) + [`compile_linux_pkg_core`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=compile_linux_pkg_core) with [`probe_pkg_config`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=probe_pkg_config) and
+  [`split_pkg_config_flags`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=split_pkg_config_flags) for `pkg-config`-probed libraries.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

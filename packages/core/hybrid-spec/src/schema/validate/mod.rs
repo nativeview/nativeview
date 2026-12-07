@@ -28,6 +28,7 @@ pub(crate) fn validate_namespace(ns: &str) -> Result<(), SpecError> {
 }
 
 impl HybridFileSpec {
+    /// Validates this hybrid specification for naming, type, layout, and batching invariants.
     pub fn validate(&self) -> Result<(), SpecError> {
         if self.consts.is_empty()
             && self.aliases.is_empty()

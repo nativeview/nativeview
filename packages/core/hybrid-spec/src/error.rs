@@ -12,18 +12,29 @@ use proc_macro2::Span;
 pub enum SpecError {
     /// Lexical or syntactic error with 1-based `(line, col)` and optional `proc_macro2::Span`.
     Parse {
+        /// 1-based source line number.
         line: usize,
+        /// 1-based source column number.
         col: usize,
+        /// Optional `proc_macro2::Span` for proc-macro compiler diagnostics.
         span: Option<Span>,
+        /// Human-readable parse error description.
         message: String,
     },
     /// Semantic or validation error with optional `proc_macro2::Span`.
     Validation {
+        /// Optional `proc_macro2::Span` for proc-macro compiler diagnostics.
         span: Option<Span>,
+        /// Human-readable validation error description.
         message: String,
     },
     /// Filesystem I/O error reading a hybrid spec `.rs` file.
-    Io { path: String, message: String },
+    Io {
+        /// Path that failed to be read.
+        path: String,
+        /// Underlying OS I/O error message.
+        message: String,
+    },
 }
 
 impl SpecError {

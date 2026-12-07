@@ -1,10 +1,85 @@
-//! Pure-Rust headless [`nativeview_engine::StoreBackend`] generic over any [`StoreLayoutEngine`]
-//! (defaulting to `nativeview_layout::TaffyStoreLayout` directly over `NodeStore` word columns).
+//! Pure-Rust headless [`nativeview_engine::StoreBackend`] for testing, layout inspection,
+//! hit-testing, accessibility semantics, and deterministic Frame-0 verification without creating
+//! an OS window or GPU context.
 //!
-//! Wraps [`LaidOutScene`] and adds mutation diffing, hit testing, and ASCII tree + rect
-//! inspection.
+//! [`HeadlessBackend`] wraps [`nativeview_layout::LaidOutScene`] directly over
+//! [`nativeview_store::NodeStore`] word columns (generic over any
+//! [`nativeview_layout::StoreLayoutEngine`], defaulting to `TaffyStoreLayout`), adding mutation
+//! diffing ([`HeadlessMutation`]), synthetic pointer/focus dispatch, hit testing, semantic tree
+//! queries, and ASCII layout dumps.
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate with `features = ["headless"]` (re-exported as `nativeview::headless`).
+//!
+//! ![Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Add `nativeview-backend-headless` to your `[dev-dependencies]` (or `[dependencies]`):
+//!
+//! ```toml
+//! [dev-dependencies]
+//! nativeview-backend-headless = "0.1"
+//! ```
+//!
+//! Commit a [`nativeview_store::NodeStore`] transaction, compute real Taffy Flexbox/Grid layout,
+//! and inspect rects, hit-testing, and the ASCII tree:
+//!
+//! ```rust
+//! use nativeview_abi::{EventSet, InteractionEvent, SurfaceId};
+//! use nativeview_backend_headless::HeadlessBackend;
+//! use nativeview_engine::{StoreBackend, Viewport};
+//! use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+//! use nativeview_tables::tables::{
+//!     core_realization_order, Interaction, Layout, TextContent, Visual,
+//! };
+//!
+//! let mut store = NodeStore::new();
+//! store.set_realization_order(core_realization_order());
+//! let mut changes = ChangeSet::default();
+//! let button = {
+//!     let mut tx = store.tx();
+//!     let id = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[id]);
+//!     tx.edit::<Layout>(id)
+//!         .width(Length::points(160.0))
+//!         .height(Length::points(40.0));
+//!     tx.edit::<Visual>(id).background(Rgba::rgb(30, 41, 59));
+//!     tx.edit::<Interaction>(id).listeners(EventSet::one(InteractionEvent::Press));
+//!     tx.edit::<TextContent>(id).text("Hello Headless");
+//!     tx.commit_into(&mut changes);
+//!     id
+//! };
+//!
+//! let mut backend = HeadlessBackend::new();
+//! backend.set_viewport(
+//!     SurfaceId::ROOT,
+//!     Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 },
+//! );
+//! backend.commit(&store, &changes).expect("commit");
+//!
+//! let rect = backend.layout_of(button).expect("computed layout");
+//! assert_eq!((rect.width, rect.height), (160.0, 40.0));
+//! assert_eq!(backend.hit_test(&store, 10.0, 10.0), Some(button));
+//! assert!(backend.render_ascii_tree(&store).contains("Hello Headless"));
+//! ```
+//!
+//! ## Key Types & Capabilities
+//!
+//! - [`HeadlessBackend`]: Zero-copy [`nativeview_engine::StoreBackend`] backed by
+//!   `LaidOutScene<TaffyStoreLayout>`, supporting hot-swappable layout engines via
+//!   [`HeadlessBackend::swap_layout_engine`].
+//! - [`HeadlessMutation`]: Diff records captured on each commit when mutation tracking is enabled.
+//! - **Interaction & Hit-Testing**: [`HeadlessBackend::dispatch_mouse`],
+//!   [`HeadlessBackend::dispatch_pointer`], [`HeadlessBackend::set_focus`],
+//!   [`HeadlessBackend::hit_test`], and [`HeadlessBackend::effective_visual`].
+//! - **Inspection & Semantics**: [`HeadlessBackend::render_ascii_tree`],
+//!   [`HeadlessBackend::dump_tree`], [`SemanticTree`], and [`RoleQuery`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 mod commit;
 mod hit_test;
@@ -36,19 +111,35 @@ pub use nativeview_layout::{layout_snapshot_of, visual_snapshot_of};
 
 pub(crate) use nativeview_layout::MAX_TREE_DEPTH;
 
+/// Recorded diff entry emitted by [`HeadlessBackend`] during [`nativeview_engine::StoreBackend::commit`]
+/// when mutation tracking is enabled.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HeadlessMutation {
+    /// A node was created with its primary table slot.
     Create(NodeId, TableSlot),
+    /// A node was removed from the store.
     Remove(NodeId),
+    /// A node's computed [`LayoutRect`] changed.
     UpdateLayout(NodeId, LayoutRect),
+    /// A node's text content changed.
     UpdateText(NodeId, String),
+    /// A node's visual or style table row changed.
     UpdateStyle(NodeId),
 }
 
-/// Pure-Rust headless [`StoreBackend`] backed by a zero-copy [`LaidOutScene`].
+/// Pure-Rust headless [`nativeview_engine::StoreBackend`] backed by a zero-copy [`LaidOutScene`].
 ///
 /// Holds ZERO duplicate copies of the UI tree, strings, or style props — reads directly from
 /// `&NodeStore` during `commit` and inspection methods.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_backend_headless::HeadlessBackend;
+///
+/// let backend = HeadlessBackend::new().with_mutation_tracking(false);
+/// assert!(backend.last_mutations().is_empty());
+/// ```
 pub struct HeadlessBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) surface_id: SurfaceId,
     pub(crate) scene: LaidOutScene<L>,
@@ -69,12 +160,14 @@ impl Default for HeadlessBackend<TaffyStoreLayout> {
 }
 
 impl HeadlessBackend<TaffyStoreLayout> {
+    /// Creates a new [`HeadlessBackend`] using the default [`TaffyStoreLayout`] engine.
     pub fn new() -> Self {
         Self::with_layout(TaffyStoreLayout::new())
     }
 }
 
 impl<L: StoreLayoutEngine> HeadlessBackend<L> {
+    /// Creates a new [`HeadlessBackend`] backed by a custom [`StoreLayoutEngine`].
     pub fn with_layout(layout: L) -> Self {
         Self {
             surface_id: SurfaceId::ROOT,
@@ -90,41 +183,49 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         }
     }
 
+    /// Returns a shared reference to the underlying [`LaidOutScene`].
     #[inline]
     pub fn scene(&self) -> &LaidOutScene<L> {
         &self.scene
     }
 
+    /// Returns a mutable reference to the underlying [`LaidOutScene`].
     #[inline]
     pub fn scene_mut(&mut self) -> &mut LaidOutScene<L> {
         &mut self.scene
     }
 
+    /// Builder toggle controlling whether [`Self::last_mutations`] records commit diffs.
     pub fn with_mutation_tracking(mut self, enabled: bool) -> Self {
         self.track_mutations = enabled;
         self
     }
 
+    /// Enables or disables commit mutation diff tracking at runtime.
     #[inline]
     pub fn set_mutation_tracking(&mut self, enabled: bool) {
         self.track_mutations = enabled;
     }
 
+    /// Returns the human-readable name of the active layout engine (e.g. `"taffy"`).
     #[inline]
     pub fn layout_engine_name(&self) -> &'static str {
         self.scene.layout_engine_name()
     }
 
+    /// Returns a shared reference to the active layout engine.
     #[inline]
     pub fn layout_engine(&self) -> &L {
         self.scene.layout_engine()
     }
 
+    /// Returns a mutable reference to the active layout engine.
     #[inline]
     pub fn layout_engine_mut(&mut self) -> &mut L {
         self.scene.layout_engine_mut()
     }
 
+    /// Returns the current surface [`Viewport`].
     #[inline]
     pub fn viewport(&self) -> Viewport {
         self.scene.viewport()
@@ -135,15 +236,18 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         self.scene.set_media_env(env)
     }
 
+    /// Returns the active [`SurfaceId`] associated with this backend.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Installs a custom [`TextMeasurer`] for intrinsic text layout computation.
     pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
         self.scene.set_text_measurer(measurer);
     }
 
+    /// Returns the active [`TextMeasurer`] used during layout passes.
     #[inline]
     pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
         self.scene.text_measurer()
@@ -174,6 +278,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         self.scene.recompute_layout(store)
     }
 
+    /// Returns the mutations recorded during the most recent `commit` call.
     #[inline]
     pub fn last_mutations(&self) -> &[HeadlessMutation] {
         &self.last_mutations
@@ -218,21 +323,25 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         &mut self.pending_events
     }
 
+    /// Sets the raw scroll offset `(dx, dy)` for scroll container `id`.
     #[inline]
     pub fn set_scroll_offset(&mut self, id: NodeId, dx: f32, dy: f32) {
         self.scene.set_scroll_offset_raw(id, dx, dy);
     }
 
+    /// Returns the current scroll offset `(dx, dy)` for scroll container `id`.
     #[inline]
     pub fn scroll_offset(&self, id: NodeId) -> (f32, f32) {
         self.scene.scroll_offset(id)
     }
 
+    /// Returns the computed [`LayoutRect`] for `id`, or `None` if not laid out.
     #[inline]
     pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         self.scene.layout_of(id)
     }
 
+    /// Returns the slice of nodes whose layout rects changed on the last commit, if tracked.
     #[inline]
     pub fn changed_rects(&self) -> Option<&[NodeId]> {
         self.scene.changed_rects()

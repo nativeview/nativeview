@@ -30,13 +30,16 @@ use wire::emitter::emit_wire_module;
 /// Generated Rust source file produced by [`generate_hybrid_rust`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedRust {
+    /// Output filename relative to the destination directory (e.g. `"echo_hybrid.generated.rs"`).
     pub relative_path: String,
+    /// Complete generated Rust source code.
     pub content: String,
 }
 
-/// Outer Clippy allow attribute emitted onto generated Rust `impl`/`fn`/`mod` blocks so
-/// generated files pass `-D warnings` both standalone and when `include!`-ed from `OUT_DIR`.
-pub(super) const GENERATED_ALLOW_ATTR: &str = "#[allow(clippy::too_many_arguments, clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc, clippy::redundant_closure, clippy::needless_borrow, clippy::needless_question_mark, clippy::deref_addrof, clippy::let_unit_value)]";
+/// Outer lint allow attribute emitted onto generated Rust `impl`/`fn`/`mod` blocks so
+/// generated files pass `-D warnings` and `-D missing_docs` both standalone and when `include!`-ed
+/// from `OUT_DIR`.
+pub(super) const GENERATED_ALLOW_ATTR: &str = "#[allow(missing_docs, clippy::too_many_arguments, clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc, clippy::redundant_closure, clippy::needless_borrow, clippy::needless_question_mark, clippy::deref_addrof, clippy::let_unit_value)]";
 
 /// Emits the Rust hybrid module body of `spec` (without the file-level `@generated` banner) so
 /// both `#[nativeview_hybrid_spec]` proc-macro expansion and `nv codegen hybrid --target rust` execute
@@ -94,10 +97,13 @@ pub fn generate_hybrid_rust_body_validated(spec: &HybridFileSpec) -> Result<Stri
     Ok(body.into_string())
 }
 
-/// Wraps a generated Rust body inside `{doc_attrs}{vis}mod {ident} {{ ... }}` for proc-macro output.
+/// Wraps a generated Rust body inside `{doc_attrs}#[allow(missing_docs)]\n{vis}mod {ident} {{ ... }}`
+/// for proc-macro output so generated bindings never trigger `missing_docs` in consumer crates.
 pub fn wrap_rust_module(doc_attrs: &str, vis: &str, ident: &str, body: &str) -> String {
-    let mut out = CodeWriter::with_capacity(doc_attrs.len() + vis.len() + ident.len() + body.len() + 32);
+    let mut out =
+        CodeWriter::with_capacity(doc_attrs.len() + vis.len() + ident.len() + body.len() + 64);
     out.push_str(doc_attrs);
+    writeln!(out, "#[allow(missing_docs)]");
     writeln!(out, "{vis}mod {ident} {{");
     out.push_str(body);
     writeln!(out, "}}");
@@ -106,6 +112,24 @@ pub fn wrap_rust_module(doc_attrs: &str, vis: &str, ident: &str, body: &str) -> 
 
 /// Emits the Rust hybrid bindings of `spec` (Direct-First wire-free by default, or `nativeview_abi::hybrid`
 /// when `binding = "vtable"`, views, or `HybridType::Value` are used).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_hybrid_spec::{generate_hybrid_rust, parse_hybrid_rust_spec};
+///
+/// let spec = parse_hybrid_rust_spec(r#"
+///     #[nativeview_hybrid_spec(namespace = "demo")]
+///     pub mod ffi {
+///         #[nv_hybrid_enum]
+///         #[repr(u32)]
+///         pub enum Mode { Off = 0, On = 1 }
+///     }
+/// "#).expect("parse");
+/// let out = generate_hybrid_rust(&spec).expect("emit");
+/// assert_eq!(out.relative_path, "demo_hybrid.generated.rs");
+/// assert!(out.content.contains("pub enum Mode"));
+/// ```
 pub fn generate_hybrid_rust(spec: &HybridFileSpec) -> Result<GeneratedRust, SpecError> {
     let body = generate_hybrid_rust_body(spec)?;
 
