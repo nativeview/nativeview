@@ -7,6 +7,7 @@ use nativeview_abi::SurfaceId;
 use nativeview_engine::Viewport;
 use wasm_bindgen::JsValue;
 
+use crate::host_direct::WebDirectState;
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 use crate::wasm_api::{
     active_shell_count_raw, remove_active_shell_if_generation, set_hud_status,
@@ -35,6 +36,25 @@ impl WebSurfaceController {
     /// Pumps queued DOM events synchronously on this surface; returns `true` if a frame committed.
     pub fn pump_events(&self) -> bool {
         self.session.try_borrow_mut().ok().and_then(|mut g| g.pump_events().ok()).flatten().is_some()
+    }
+
+    /// Pumps queued DOM events and drains ready Direct-FFI completions and push events from `direct`.
+    pub fn pump_direct_events(&self, direct: &WebDirectState) -> bool {
+        let mut changed = self.pump_events();
+        if direct.has_queued()
+            && let Ok(mut session) = self.session.try_borrow_mut()
+        {
+            let mut completions = Vec::new();
+            let mut events = Vec::new();
+            if direct.drain_into(&mut completions, &mut events) > 0 {
+                changed |= session
+                    .dispatch_direct_items(&completions, &events)
+                    .ok()
+                    .flatten()
+                    .is_some();
+            }
+        }
+        changed
     }
 
     pub fn snapshot_trigger(&self) -> Option<&SnapshotTrigger> { self.snapshot_trigger.as_ref() }

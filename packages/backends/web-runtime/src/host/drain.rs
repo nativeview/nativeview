@@ -12,7 +12,7 @@ use nativeview_abi::NvHostEventBatchBuilder;
 use nativeview_backend_web::microtask::debug_microtask_counts;
 use nativeview_backend_web::microtask::{cancel_owner_microtasks, enqueue_macrotask, enqueue_microtask};
 
-use crate::host_direct::{WebDirectCompletion, WebDirectEvent};
+use crate::host_direct::{WebDirectCompletion, WebDirectEvent, WebDirectState};
 use crate::session::WebAppSession;
 
 const MICROTASK_BORROW_RETRY_LIMIT: u8 = 4;
@@ -63,6 +63,35 @@ pub trait WebHostDrainBackend: 'static {
 
     /// Clears wake callbacks, cancels pending async calls, and notifies surface teardown.
     fn clear_wakes_and_cancel(&self);
+}
+
+impl WebHostDrainBackend for Arc<WebDirectState> {
+    fn owner_key(&self) -> usize {
+        Arc::as_ptr(self) as usize
+    }
+
+    fn drain_into_session(
+        &self,
+        session: &mut WebAppSession,
+        _batch_builder: &mut NvHostEventBatchBuilder,
+        completions: &mut Vec<WebDirectCompletion>,
+        events: &mut Vec<WebDirectEvent>,
+    ) -> bool {
+        if self.drain_into(completions, events) > 0 {
+            let _ = session.dispatch_direct_items(completions, events);
+        }
+        self.has_queued()
+    }
+
+    fn install_wakes(&self, schedule: Arc<dyn Fn() + Send + Sync>) {
+        self.set_on_ready(Some(schedule));
+    }
+
+    fn clear_wakes_and_cancel(&self) {
+        self.set_on_ready(None);
+        let _ = self.cancel_pending();
+        self.notify_surface_teardown();
+    }
 }
 
 /// Owns the microtask/macrotask drain loop, reusable scratch buffers, and wake trampoline for

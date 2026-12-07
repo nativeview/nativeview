@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `modules/desktop-menu` & `modules/system-env` Showcase Example Apps
+
+- **`packages/modules/desktop-menu/example/` (`nativeview-example-desktop-menu-showcase`)**:
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(760.0)`), and `nativeview-desktop-menu` (`DirectDesktopMenuClient` `NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`, `MenuBuilder` / `MenuTree`, O(1) `update_item` & `update_tray_icon`, `show_context_menu`, `set_tray_icon` / `get_tray_anchor_rect` / `remove_tray_icon`, and portable zero-alloc `Accelerator` parsing, per-platform formatting, and key-chord matching).
+  - Pure-spec desktop Skia runner (`src/main.rs` + `src/desktop.rs` with `--headless-smoke` and `--screenshot`) driven via `DesktopMenuDesktopBridge` (`MemoryDesktopMenu` global Direct-FFI ops registration with `NvModStatus::Ok` and post-drop unregistration check, zero `native` feature or `web-runtime` dependency).
+  - Verified across native `tests/headless.rs`, CPU-Skia `tests/skia.rs` (non-blank paint, cropped inspector-card pixel diffs, serialized global ops lifecycle), `--headless-smoke`, `--screenshot`, and 0-warning `cargo clippy --all-targets -- -D warnings`.
+- **`packages/modules/system-env/example/` (`nativeview-example-system-env-showcase`)**:
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia + Web/WASM showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (reactive `ThemeProvider` driven live from `RawThemeSnapshot`, 100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(760.0)`), and `nativeview-system-env` (`DirectSystemEnvClient` `NV_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014` reading live `RawThemeSnapshot` & `LocaleSnapshot` plus `EVENT_THEME_CHANGED` / `EVENT_LOCALE_CHANGED` subscriptions).
+  - Pure-spec desktop Skia runner (`src/main.rs` + `src/desktop.rs` with `--headless-smoke` and `--screenshot`) wired to `SystemEnvDesktopBridge` (`MemorySystemEnv` live Light/Dark/High-Contrast/LTR/RTL mutation presets) plus Web/WASM mount (`src/web_mount.rs` + `web/index.html`) wiring real `WebSystemEnv` (`matchMedia`, `devicePixelRatio`, `navigator.language`, `Intl`) over Direct-FFI via `start_surface_app_with_mode` + `OwnedHostBridge` + `WebDirectState` + `WebHostDrainGuard`.
+  - Verified across native `tests/headless.rs`, CPU-Skia `tests/skia.rs` + `--headless-smoke`, 0-warning native & `wasm32-unknown-unknown --features web` `clippy --all-targets -- -D warnings`, and live headless-Chrome `tests/wasm_browser.rs` (verifying live DPR, color-scheme, BCP-47 locale tag, IANA timezone, Refresh click, and RAII `Drop` unmount).
+
+---
+
 ## Android `android.webkit.WebView` Leaf for `packages/modules/webview/android/`
 
 - **`packages/modules/webview/android/` (`io.github.nativeview.webview`)**:
