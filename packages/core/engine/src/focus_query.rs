@@ -67,6 +67,42 @@ pub fn press_focus_target<O: SemanticStyleOracle + ?Sized>(
     None
 }
 
+/// Returns `true` when `id` or any ancestor has `Accessibility::hidden == true`.
+#[inline]
+pub fn is_subtree_aria_hidden(store: &NodeStore, id: NodeId) -> bool {
+    let mut cur = Some(id);
+    for _ in 0..MAX_TREE_DEPTH {
+        let Some(nid) = cur else {
+            break;
+        };
+        if store
+            .try_row::<Accessibility>(nid)
+            .is_some_and(|a| a.hidden())
+        {
+            return true;
+        }
+        cur = store.parent(nid).filter(|&p| p != nid);
+    }
+    false
+}
+
+/// Returns `true` when `id` is live, connected, not inert under an open modal, not inside a
+/// closed overlay, not effectively `display: none` or `visibility: hidden` (honoring CSS
+/// `visibility: visible` descendant overrides), and not `aria-hidden`.
+#[inline]
+pub fn is_a11y_target_reachable<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    id: NodeId,
+) -> bool {
+    store.is_connected(id)
+        && !oracle.is_inert(store, id)
+        && !oracle.is_subtree_display_none(store, id)
+        && !is_subtree_closed_overlay(store, id)
+        && !resolve_effective_visibility_hidden(store, oracle, id)
+        && !is_subtree_aria_hidden(store, id)
+}
+
 /// Returns `true` when `id` is live and focusable itself ([`is_focusable_self`], tested first: it
 /// is O(1) and rejects almost every node), displayed (per `oracle`: cascaded `@media` /
 /// `@container` / state `display` on native scenes, static rows where the platform applies CSS),
@@ -292,5 +328,42 @@ mod tests {
         }
         assert!(store.is_live(btn) && !store.is_connected(btn));
         assert!(!is_focusable_node(&store, &StaticSemanticOracle, btn));
+    }
+
+    #[test]
+    fn a11y_target_reachable_respects_visibility_override_aria_hidden_and_closed_overlay() {
+        use nativeview_tables::semantics::StaticSemanticOracle;
+        use nativeview_tables::tables::{OverlayLayer, Visibility, Visual};
+
+        let mut store = NodeStore::new();
+        let mut changes = nativeview_store::ChangeSet::default();
+        let (hidden_parent, visible_child, hidden_child, aria_hidden_leaf, closed_overlay_child) = {
+            let mut tx = store.tx();
+            let hp = tx.create();
+            let vc = tx.create();
+            let hc = tx.create();
+            let ah = tx.create();
+            let ov = tx.create();
+            let ovc = tx.create();
+            tx.set_children(NodeId::ROOT, &[hp, ah, ov]);
+            tx.set_children(hp, &[vc, hc]);
+            tx.set_children(ov, &[ovc]);
+            tx.set(hp, Visual::VISIBILITY, Visibility::Hidden);
+            tx.set(vc, Visual::VISIBILITY, Visibility::Visible);
+            tx.edit::<Accessibility>(ah).hidden(true);
+            tx.set(ov, Overlay::LAYER, OverlayLayer::Popover);
+            tx.set(ov, Overlay::OPTIONS, OverlayFlags::EMPTY);
+            tx.commit_into(&mut changes);
+            (hp, vc, hc, ah, ovc)
+        };
+
+        assert!(!is_a11y_target_reachable(&store, &StaticSemanticOracle, hidden_parent));
+        assert!(!is_a11y_target_reachable(&store, &StaticSemanticOracle, hidden_child));
+        assert!(
+            is_a11y_target_reachable(&store, &StaticSemanticOracle, visible_child),
+            "visibility: visible child inside visibility: hidden parent must remain reachable"
+        );
+        assert!(!is_a11y_target_reachable(&store, &StaticSemanticOracle, aria_hidden_leaf));
+        assert!(!is_a11y_target_reachable(&store, &StaticSemanticOracle, closed_overlay_child));
     }
 }

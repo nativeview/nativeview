@@ -8,9 +8,9 @@
 use std::any::Any;
 
 use nativeview_abi::{EventBatchBuf, NodeId, TimestampUs};
+use nativeview_engine::focus_query::is_subtree_disabled;
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_backend_skia::A11yEditOp;
-use nativeview_tables::tables::{Accessibility, Interaction};
 use winit::event::WindowEvent;
 use winit::window::{Window, WindowId};
 
@@ -104,47 +104,19 @@ impl A11yWindowAdapter for NoopA11yAdapter {
 
 pub use nativeview_tables::a11y_action::char_index_to_byte_offset;
 
-/// Returns `true` when `id` is live, attached to `NodeId::ROOT`, not inert under an open modal
-/// (`LaidOutScene::is_inert_under_modal`), and neither `id` nor any ancestor is effectively
-/// `display: none` or `aria-hidden`.
+/// Returns `true` when `id` is live, attached to `NodeId::ROOT`, not inert under an open modal,
+/// not inside a closed overlay, not effectively `display: none` or `visibility: hidden`, and not
+/// `aria-hidden`.
 pub fn is_a11y_target_reachable(
     store: &NodeStore,
     backend: &ShellSkiaBackend,
     id: NodeId,
 ) -> bool {
-    if backend
-        .layout_tree()
-        .scene()
-        .is_inert_under_modal(store, id)
-    {
-        return false;
-    }
-    let mut cur = id;
-    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
-        if !store.is_live(cur) {
-            return false;
-        }
-        if cur == NodeId::ROOT {
-            return true;
-        }
-        if backend.is_node_display_none_effective(store, cur) {
-            return false;
-        }
-        if store
-            .try_row::<Accessibility>(cur)
-            .is_some_and(|a| a.hidden())
-        {
-            return false;
-        }
-        let Some(parent) = store.parent(cur) else {
-            return false;
-        };
-        if parent == cur {
-            return false;
-        }
-        cur = parent;
-    }
-    false
+    nativeview_engine::focus_query::is_a11y_target_reachable(
+        store,
+        &backend.layout_tree().scene().style_cascade(),
+        id,
+    )
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
@@ -225,11 +197,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         {
             return Ok(false);
         }
-        let is_disabled = self
-            .replica
-            .store()
-            .try_row::<Interaction>(target)
-            .is_some_and(|i| i.disabled());
+        let is_disabled = is_subtree_disabled(self.replica.store(), target);
 
         match resolved.action {
             A11yAction::Click | A11yAction::Expand | A11yAction::Collapse => {
