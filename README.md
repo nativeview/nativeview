@@ -42,7 +42,7 @@
 </p>
 
 > [!NOTE]
-> **Active construction, tracked honestly:** every package is graded L0–L4 in [`docs/progress.json`](docs/progress.json) (currently ~83% L2 Working Core, 0 L0 stubs, L3–L4 pending multi-OS hardware QA). Contributions, issues, and feedback are very welcome — open a PR/discussion or [reach out here](https://samuelscheit.com/#contact).
+> **Active construction, tracked honestly:** every package is graded L0–L4 in [`docs/progress.json`](docs/progress.json) (currently **2 L4 Gold Standard**, **84 L3 Production-Grade**, **45 L2 Working Core**, **6 L1 Prototype**, and **0 L0 stubs** across 137 tracked packages — live dashboard below). Contributions, issues, and feedback are very welcome — open a PR/discussion or [reach out here](https://samuelscheit.com/#contact).
 
 ---
 
@@ -172,9 +172,9 @@ Most applications start with [`nativeview`](https://docs.rs/nativeview) and enab
 ---
 
 <details>
-<summary><strong>Capability Modules &amp; Platform Matrix (All 30 Modules)</strong></summary>
+<summary><strong>Capability Modules &amp; Platform Matrix (30 Highlighted of 41 Modules in <code>docs/progress.json</code>)</strong></summary>
 
-Every capability lives as an opt-in standalone crate under `packages/modules/<cap>/` with zero core/backend coupling.
+Every capability lives as an opt-in standalone crate under `packages/modules/<cap>/` with zero core/backend coupling (full 41-module breakdown in [`docs/progress.json`](docs/progress.json)).
 Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified · **—** Not applicable or planned.
 
 ### OS & Native Host Capabilities (13 Modules)
@@ -183,13 +183,13 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | [`app-scene`](packages/modules/app-scene) | L2 | Direct `0x001A` | ✓ | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | — |
 | [`camera`](packages/modules/camera) | L2 | Direct `0x0019` | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
-| [`clipboard`](packages/modules/clipboard) | L1 | Direct `0x0010` | ✓ | — | ✓ | ✓ | ◐ | — | ✓ | ✓ | ✓ |
+| [`clipboard`](packages/modules/clipboard) | L2 | Direct `0x0010` | ✓ | — | ✓ | ✓ | ◐ | — | ✓ | ✓ | ✓ |
 | [`desktop-menu`](packages/modules/desktop-menu) | L2 | Direct `0x0017` | ✓ | — | ✓ | — | ◐ | ◐ | ✓ | ✓ | — |
 | [`filesystem`](packages/modules/filesystem) | L2 | Direct `0x0011` | — | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
-| [`haptics`](packages/modules/haptics) | L2 | Direct `0x0016` | ✓ | — | ✓ | ✓ | — | — | — | — | ✓ |
+| [`haptics`](packages/modules/haptics) | L3 | Direct `0x0016` | ✓ | — | ✓ | ✓ | — | — | — | — | ✓ |
 | [`linking`](packages/modules/linking) | L2 | Direct `0x0013` | ✓ | — | ✓ | ◐ | ◐ | ◐ | — | ✓ | ✓ |
 | [`secure-store`](packages/modules/secure-store) | L2 | Direct `0x0012` | — | — | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
-| [`storage`](packages/modules/storage) | L1 | Direct `0x0018` | — | — | — | — | — | — | — | — | — |
+| [`storage`](packages/modules/storage) | L3 | Direct `0x0018` | ✓ | — | ✓ | ✓ | ◐ | ◐ | — | — | — |
 | [`system-env`](packages/modules/system-env) | L2 | Direct `0x0014` | ✓ | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
 | [`tv`](packages/modules/tv) | L2 | Table / Input | ✓ | — | — | ✓ | — | — | — | — | — |
 | [`video`](packages/modules/video) | L1 | Direct `0x001C` | ✓ | ✓ | ✓ | — | — | — | — | — | — |
@@ -200,36 +200,36 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 | Module | Lvl | ABI / FFI | Web | Skia | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | [`accessibility`](packages/modules/accessibility) | L2 | Bridge | — | — | — | — | ◐ | — | — | — | — |
-| [`blur`](packages/modules/blur) | L1 | `NvTable` | ✓ | — | ✓ | — | ◐ | — | — | — | ◐ |
-| [`canvas`](packages/modules/canvas) | L1 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
+| [`blur`](packages/modules/blur) | L2 | `NvTable` | ✓ | — | ✓ | — | ◐ | — | — | — | ◐ |
+| [`canvas`](packages/modules/canvas) | L2 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
 | [`charts`](packages/modules/charts) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — |
-| [`date-text`](packages/modules/date-text) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`gauge`](packages/modules/gauge) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`inspector`](packages/modules/inspector) | L2 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
-| [`layout-yoga`](packages/modules/layout-yoga) | L1 | Layout C++ | — | — | — | — | — | — | — | — | — |
-| [`motion`](packages/modules/motion) | L1 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
-| [`progress`](packages/modules/progress) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`date-text`](packages/modules/date-text) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`gauge`](packages/modules/gauge) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`inspector`](packages/modules/inspector) | L3 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
+| [`layout-yoga`](packages/modules/layout-yoga) | L2 | Layout C++ | — | — | — | — | — | — | — | — | — |
+| [`motion`](packages/modules/motion) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | — | — | — | ✓ | ✓ |
+| [`progress`](packages/modules/progress) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | [`svg`](packages/modules/svg) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | — | — |
-| [`toggle`](packages/modules/toggle) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`toggle`](packages/modules/toggle) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | [`widgets`](packages/modules/widgets) | L2 | Direct `0x001D` | ✓ | — | ✓ | ✓ | ✓ | — | — | — | — |
 
 ### Web & Interop Extensions (4 Modules)
 
 | Module | Lvl | ABI / FFI | Web | Skia | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| [`island`](packages/modules/island) | L2 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
+| [`island`](packages/modules/island) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
 | [`nitro-bridge`](packages/modules/nitro-bridge) | L1 | C++ / JNI | — | — | — | ◐ | — | — | — | — | — |
-| [`web-element`](packages/modules/web-element) | L1 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
-| [`web-html`](packages/modules/web-html) | L1 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
+| [`web-element`](packages/modules/web-element) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
+| [`web-html`](packages/modules/web-html) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
 
 </details>
 
 <details>
 <summary><strong>What's Missing / Honest Gaps</strong> (from <code>docs/progress.json</code> &amp; <code>docs/BACKLOG.md</code>)</summary>
 
-- **Zero L3–L4 packages yet**: Live Windows MSVC `/W4 /WX` + D3D12/UIA runs, native Linux Wayland/Vulkan/PipeWire QA, and physical iOS/Android camera & emulator instrumentation are still pending.
-- **Native `WebView` & `VideoPlayer` leaves**: Apple + Web are live; Windows (WebView2/MF), Linux (WebKitGTK/GStreamer), Android (WebView/ExoPlayer), and Flutter adapters remain open.
-- **Runnable example apps per module**: `widgets/example/` (iOS WidgetKit + Android RemoteViews + Windows Adaptive Cards), `app-scene/example/`, and `camera/example/` exist; remaining modules still need colocated multi-platform example apps.
+- **6 remaining L1 prototypes**: `backends/windows`, `hosts/windows-shell`, `core/interop`, `modules/nitro-bridge`, `modules/video`, and `modules/webview` — live Windows MSVC `/W4 /WX` + D3D12/UIA runs, native Linux Wayland/Vulkan/PipeWire QA, and physical iOS/Android camera instrumentation remain open.
+- **Native `WebView` & `VideoPlayer` leaves**: Apple (AppKit/UIKit/SwiftUI) + Web are live; Windows (WebView2/MF), Linux (WebKitGTK/GStreamer), Android (WebView/ExoPlayer), and Flutter adapters remain open.
+- **Runnable example apps per module**: `widgets/example/`, `app-scene/example/`, `camera/example/`, `canvas/example/`, and `svg/example/` ship today; remaining modules still need colocated multi-platform example apps.
 - **7 deferred pure-L0 stubs**: `audio`, `fonts`, `location`, `notifications`, `sensors`, `share`, and `web-auth` were deleted until backed by real OS APIs.
 
 </details>
