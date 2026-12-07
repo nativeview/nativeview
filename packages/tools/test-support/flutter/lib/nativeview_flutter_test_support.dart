@@ -8,6 +8,7 @@ import 'dart:io' show ZLibCodec;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
@@ -50,6 +51,78 @@ final class InMemorySceneResources implements NvSceneResources {
     final entry = map[resourceId];
     return entry != null && entry.$1 == expectedKind ? entry.$2 : null;
   }
+}
+
+/// Reusable synthetic [NvCanvasController] for Flutter overlay and painter widget tests.
+final class FakeNvCanvasController extends ChangeNotifier implements NvCanvasController {
+  FakeNvCanvasController(this._scene);
+
+  SceneReader _scene;
+  final Map<int, (Key64, Uint8List)> payloads = <int, (Key64, Uint8List)>{};
+  final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
+  final ValueNotifier<int> _closeTarget = ValueNotifier<int>(0);
+  final ValueNotifier<int> _focused = ValueNotifier<int>(0);
+  bool _disposed = false;
+
+  void publish(SceneReader next) {
+    _scene = next;
+    notifyListeners();
+  }
+
+  @override
+  bool get isDisposed => _disposed;
+  @override
+  bool get isAbsorbingFrame => false;
+  @override
+  bool get isPairConnected => false;
+  @override
+  bool get dispatchIsSynchronous => true;
+  @override
+  ValueListenable<int> get closeRequestTarget => _closeTarget;
+  @override
+  ValueListenable<int> get focusedNode => _focused;
+  @override
+  int get focusedNodeId => _focused.value;
+  @override
+  String? get defaultFontFamily => null;
+  @override
+  NvSceneResources get resources => InMemorySceneResources(payloads);
+  @override
+  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
+  @override
+  void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
+  @override
+  void reportFocus(int nodeId, {required bool focused}) {}
+  @override
+  void setViewport(Size size, double devicePixelRatio) {}
+  @override
+  void setGestureSettings({required double touchSlop}) {}
+  @override
+  void setReducedMotion(bool reduced) {}
+  @override
+  int? pressHit(Offset point) => 0;
+  @override
+  void focusOnPress(int hit) {}
+  @override
+  int? scrollableAt(Offset point) => null;
+  @override
+  bool isBlockedByModalBackdrop(Offset point) => false;
+  @override
+  bool forwardCloseKey(String key, {String code = '', required bool down, bool repeat = false}) => false;
+  @override
+  bool forwardCloseKeyPress(String key, {String code = ''}) => false;
+  @override
+  bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) => false;
+  @override
+  void dispose() {
+    _disposed = true;
+    _closeTarget.dispose();
+    _focused.dispose();
+    super.dispose();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 final class _Table {

@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.28: Dart & Flutter Leaves for `packages/modules/webview` and `packages/modules/video`
+
+- **`packages/modules/webview/{dart,flutter}` (`nativeview_webview_dart`, `nativeview_webview_flutter`)**:
+  - Wired `PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/webview/dart/lib/" }` in `packages/modules/webview/src/policy.rs`, generating single-source `nv_webview_policy.generated.dart` alongside `nv_webview_tables.generated.dart` (`WebViewTable`) and `webview_hybrid.generated.dart` (`HybridWebViewHost`).
+  - Implemented `NvWebviewUrlPolicy` (strict parity with `policy.rs`: `https://`/`http://`/`about:blank` allowlist, UTF-8 byte-length bounds before trimming, control/protocol-relative rejection, UTF-8 boundary-safe `clampMessageBody`, safe JSON literal escaping, and JS eval result decoding), `NvWebViewHost` (surface-scoped `HybridWebViewHost` with anti-oracle `NOT_FOUND` ownership, navigation/progress/main-frame error handling, `evaluateScript` + `cancel` tombstone queue, 1-to-1 view mount lock, and Direct-FFI push-event emission), `InMemoryWebViewBackend`, `FlutterWebViewChannelBackend` (`MethodChannel` bridge), and `NvWebViewTableOverlay` (`NvTableOverlay<NvWebViewSnapshot>` keyed on `WebViewTable.key` mounting `UiKitView`/`AndroidView`/`HtmlElementView` with unmanaged SSR `initial_url` bootstrap cleanup and live session rebinding).
+- **`packages/modules/video/{dart,flutter}` (`nativeview_video_dart`, `nativeview_video_flutter`)**:
+  - Wired `PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/video/dart/lib/" }` in `packages/modules/video/src/policy.rs`, generating single-source `nv_video_policy.generated.dart` alongside `nv_video_tables.generated.dart` (`VideoPlayerTable`, `NvVideoResizeMode`) and `video_hybrid.generated.dart` (`HybridVideoHost`).
+  - Implemented `NvVideoUriPolicy` (strict parity with `policy.rs`: Native `https://`/`http://`/`file://` + Web `blob:` policy, UTF-8 byte bounds, volume & playback-rate clamping), `NvManagedVideoSession` + `NvVideoHost` (surface-scoped `HybridVideoHost` with anti-oracle `NOT_FOUND`, full `Idle`→`Loading`→`Ready`→`Playing`→`Buffering`→`Paused`→`Ended`→manual loop→`Failed` state machine, playback-rate restore to `1.0`, seek clearing `atEnd`, multi-view detach + `allowBackgroundAudio` auto-pause, and zero-idle progress timers), `InMemoryVideoBackend`, `FlutterVideoChannelBackend`, and `NvVideoPlayerTableOverlay` (`NvTableOverlay<NvVideoPlayerSnapshot>` keyed on `VideoPlayerTable.key` with `contain`/`cover`/`fill` `FittedBox` layout, SSR `initial_src` bootstrap cleanup, and live session rebinding).
+- **Shared test support & CI wiring**:
+  - Added reusable `FakeNvCanvasController` in `packages/tools/test-support/flutter`, registered all 4 packages in root `pubspec.yaml`, wired `video` and `webview` Dart/Flutter suites into `scripts/check-suites.sh`, and marked `modules.webview.leaves.{dart,flutter} = "verified"` and `modules.video.leaves.{dart,flutter} = "verified"` in `docs/progress.json`.
+
+---
+
 ## `examples/kitchen-sink` (`L2` → `L3`): Visual, Mobile Form, Overlay Anchor & Live Inspector Dogfooding
 
 - **Engine & UI root-cause fixes exposed by dogfooding**:

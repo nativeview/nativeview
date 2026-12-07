@@ -1,0 +1,24 @@
+name: nativeview_video_flutter
+description: >-
+  Flutter nv.video_player module leaf: NvVideoPlayerTableOverlay mounting native platform views
+  (UiKitView / AndroidView / HtmlElementView) with resizeMode fit, SSR initial_src bootstrap, and live session rebinding.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_flutter: ^0.1.0-rc.1
+  nativeview_host: ^0.1.0-rc.1
+  nativeview_media_fit_dart: ^0.1.0-rc.1
+  nativeview_video_dart: ^0.1.0-rc.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  nativeview_flutter_test_support: ^0.1.0-rc.1
