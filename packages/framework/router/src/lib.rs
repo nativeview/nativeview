@@ -79,6 +79,7 @@ pub mod channel;
 pub mod deeplink;
 pub mod gesture;
 pub mod guard;
+pub mod hero;
 pub mod linking_drain;
 pub mod nav_codec;
 pub mod query;
@@ -99,15 +100,17 @@ pub use deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin}
 pub use gesture::{
     EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
 };
+pub use hero::{FlipTransform, HeroFlight, HeroRect, HeroStore, HeroTag, SpringSpec};
 pub use linking_drain::{
     drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
     NV_MOD_LINKING_SERVICE_ID,
 };
 pub use view_ui::{
-    try_use_back_gesture_state, try_use_router, try_use_tab_navigator, use_active_modal,
-    use_active_tab, use_back_gesture_state, use_can_pop_sync, use_params, use_query, use_route,
-    use_router, use_tab_navigator, BackGestureState, Link, ModalHost, NavDriver, Navigator,
-    Outlet, RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
+    try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
+    use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync, use_hero_registry,
+    use_params, use_query, use_route, use_router, use_tab_navigator, BackGestureState, Hero,
+    HeroRegistry, Link, ModalHost, NavDriver, Navigator, Outlet, RouteRenderer, RouterProvider,
+    TabNavigator, Tabs, WebHistoryNavDriver,
 };
 pub use guard::{
     guard_fn, FnGuard, GuardChain, GuardDecision, GuardOutcome, NavigationContext, NavigationGuard,
@@ -136,16 +139,18 @@ pub mod prelude {
     pub use crate::gesture::{
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };
+    pub use crate::hero::{FlipTransform, HeroFlight, HeroRect, HeroStore, HeroTag, SpringSpec};
     pub use crate::linking_drain::{
         drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
         NV_MOD_LINKING_SERVICE_ID,
     };
     pub use crate::define_routes;
     pub use crate::view_ui::{
-        try_use_back_gesture_state, try_use_router, try_use_tab_navigator, use_active_modal,
-        use_active_tab, use_back_gesture_state, use_can_pop_sync, use_params, use_query,
-        use_route, use_router, use_tab_navigator, BackGestureState, Link, ModalHost, NavDriver,
-        Navigator, Outlet, RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
+        try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
+        use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
+        use_hero_registry, use_params, use_query, use_route, use_router, use_tab_navigator,
+        BackGestureState, Hero, HeroRegistry, Link, ModalHost, NavDriver, Navigator, Outlet,
+        RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
     };
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;

@@ -21,6 +21,7 @@ nativeview-codec = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-linking = { workspace = true }
+nativeview-physics = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }

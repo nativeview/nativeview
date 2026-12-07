@@ -4766,6 +4766,7 @@ dependencies = [
  "nativeview-host-services",
  "nativeview-interop",
  "nativeview-linking",
+ "nativeview-physics",
  "nativeview-reactive",
  "nativeview-runtime",
  "nativeview-store",

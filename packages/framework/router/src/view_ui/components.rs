@@ -25,9 +25,63 @@ use crate::web::{HistoryBackend, WebHistoryAdapter};
 use super::back::{BackGestureState, SystemBackBridge};
 use super::driver::BoxedGuard;
 use super::elements::{make_modal_context, make_outlet_context, ModalHost, Outlet};
+use super::hero::HeroRegistry;
 use super::{
     Navigator, RouteRenderer, SharedDriver, SharedTabDriver, TabNavigator, WebHistoryNavDriver,
 };
+
+struct SubtreeMount<R: Routable> {
+    render: RouteRenderer<R>,
+    render_modal: Option<RouteRenderer<R>>,
+    system_back: bool,
+    edge_swipe: Option<EdgeSwipeConfig>,
+    child: Option<AnyView>,
+}
+
+/// Provides shared navigation contexts (`Navigator`, `BackGestureState`, `HeroRegistry`, `Outlet`,
+/// optional `ModalHost`) and mounts `SystemBackBridge` plus the router subtree.
+fn mount_router_subtree<R: Routable>(
+    router_scope: ScopeId,
+    nav: Navigator<R>,
+    subtree: SubtreeMount<R>,
+    cx: &mut MountCx<'_>,
+    target: &mut ChildTarget<'_>,
+) {
+    let gesture = BackGestureState::new_in_scope(
+        router_scope,
+        subtree.edge_swipe.unwrap_or_default(),
+    );
+    let hero = HeroRegistry::new_in_scope(router_scope);
+    provide_context_in_scope(router_scope, nav);
+    provide_context_in_scope(router_scope, gesture);
+    provide_context_in_scope(router_scope, hero);
+    provide_context_in_scope(
+        router_scope,
+        make_outlet_context(
+            router_scope,
+            nav,
+            subtree.render,
+            subtree.edge_swipe.is_some(),
+            gesture,
+        ),
+    );
+    let has_modal = subtree.render_modal.is_some();
+    if let Some(modal_renderer) = subtree.render_modal {
+        provide_context_in_scope(
+            router_scope,
+            make_modal_context(router_scope, nav, modal_renderer),
+        );
+    }
+
+    if subtree.system_back {
+        SystemBackBridge::new(router_scope, nav, gesture).mount(cx, target);
+    }
+    match subtree.child {
+        Some(child) => child.mount(cx, target),
+        None if has_modal => (Outlet::new(), ModalHost::new()).mount(cx, target),
+        None => Outlet::new().mount(cx, target),
+    }
+}
 
 type HistoryBuilder<R> = Box<dyn FnOnce(RouterState<R>, Option<&str>) -> SharedDriver<R>>;
 type HistoryHook<R> = Box<dyn FnOnce(ScopeId, Navigator<R>, &SharedDriver<R>)>;
@@ -342,38 +396,19 @@ impl<R: Routable> View for RouterProvider<R> {
                 }
             });
 
-            let gesture = BackGestureState::new_in_scope(
+            mount_router_subtree(
                 router_scope,
-                self.edge_swipe.unwrap_or_default(),
+                nav,
+                SubtreeMount {
+                    render: self.render,
+                    render_modal: self.render_modal,
+                    system_back: self.system_back,
+                    edge_swipe: self.edge_swipe,
+                    child: self.child,
+                },
+                cx,
+                target,
             );
-            provide_context_in_scope(router_scope, nav);
-            provide_context_in_scope(router_scope, gesture);
-            provide_context_in_scope(
-                router_scope,
-                make_outlet_context(
-                    router_scope,
-                    nav,
-                    self.render,
-                    self.edge_swipe.is_some(),
-                    gesture,
-                ),
-            );
-            let has_modal = self.render_modal.is_some();
-            if let Some(modal_renderer) = self.render_modal {
-                provide_context_in_scope(
-                    router_scope,
-                    make_modal_context(router_scope, nav, modal_renderer),
-                );
-            }
-
-            if self.system_back {
-                SystemBackBridge::new(router_scope, nav, gesture).mount(cx, target);
-            }
-            match self.child {
-                Some(child) => child.mount(cx, target),
-                None if has_modal => (Outlet::new(), ModalHost::new()).mount(cx, target),
-                None => Outlet::new().mount(cx, target),
-            }
         });
     }
 }
@@ -578,39 +613,20 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 on_cleanup(cb);
             }
 
-            let gesture = BackGestureState::new_in_scope(
-                router_scope,
-                self.edge_swipe.unwrap_or_default(),
-            );
-            provide_context_in_scope(router_scope, nav);
             provide_context_in_scope(router_scope, tab_nav);
-            provide_context_in_scope(router_scope, gesture);
-            provide_context_in_scope(
+            mount_router_subtree(
                 router_scope,
-                make_outlet_context(
-                    router_scope,
-                    nav,
-                    self.render,
-                    self.edge_swipe.is_some(),
-                    gesture,
-                ),
+                nav,
+                SubtreeMount {
+                    render: self.render,
+                    render_modal: self.render_modal,
+                    system_back: self.system_back,
+                    edge_swipe: self.edge_swipe,
+                    child: self.child,
+                },
+                cx,
+                target,
             );
-            let has_modal = self.render_modal.is_some();
-            if let Some(modal_renderer) = self.render_modal {
-                provide_context_in_scope(
-                    router_scope,
-                    make_modal_context(router_scope, nav, modal_renderer),
-                );
-            }
-
-            if self.system_back {
-                SystemBackBridge::new(router_scope, nav, gesture).mount(cx, target);
-            }
-            match self.child {
-                Some(child) => child.mount(cx, target),
-                None if has_modal => (Outlet::new(), ModalHost::new()).mount(cx, target),
-                None => Outlet::new().mount(cx, target),
-            }
         });
     }
 }

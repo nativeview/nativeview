@@ -5,6 +5,7 @@
 nativeview_test_support::install_counting_allocator!();
 
 mod channel;
+mod hero;
 mod mobile_back;
 mod routes_and_state;
 mod view_ui;
