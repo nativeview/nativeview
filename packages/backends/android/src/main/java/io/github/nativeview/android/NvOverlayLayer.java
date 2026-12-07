@@ -12,6 +12,8 @@ import io.github.nativeview.host.CloseBatch;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.OverlaySlab;
 import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.generated.NvAbi;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +31,10 @@ import java.util.Map;
  * {@link OverlaySlab#pressOutcome}. Scrims only paint the overlay item's own {@code backdrop_color}.
  */
 final class NvOverlayLayer {
+    static final int RAW_PASS = 0;
+    static final int RAW_SWALLOW = 1;
+    static final int RAW_CANCEL_CHILDREN = 2;
+
     private final Context context;
     private final FrameLayout root;
     private final FrameLayout contentRoot;
@@ -63,6 +69,21 @@ final class NvOverlayLayer {
     /** The {@code close_target} fact: non-zero iff a forwarded {@code Escape} / {@code GoBack} closes it. */
     int closeTarget() {
         return closeTarget;
+    }
+
+    /** Consumes whether the immediately preceding raw touch release already targeted a node in core. */
+    boolean consumeRawPointerRelease() {
+        return overlayRoot.consumeRawPointerRelease();
+    }
+
+    /** Forwards a surface-level touch event to core before any child View sees it. */
+    int dispatchRawTouch(MotionEvent ev) {
+        return overlayRoot.dispatchRawTouch(ev, root);
+    }
+
+    /** Forwards surface-level mouse/stylus hover events to core. */
+    void dispatchRawGenericMotion(MotionEvent ev) {
+        overlayRoot.dispatchRawGenericMotion(ev);
     }
 
     void ensureMounted() {
@@ -218,6 +239,12 @@ final class NvOverlayLayer {
         private boolean inside;
         /** Overlays the current press light-dismisses, front to back (reused: no per-press allocation). */
         private final CloseBatch closes = new CloseBatch();
+        private final int[] dispOut = new int[2];
+        private final float[] extScratch = new float[7];
+        private boolean rawHandledRelease;
+        private boolean rawClaimed;
+        private boolean rawForwardedToChildren;
+        private int prevButtons;
 
         PressLayer(Context context) {
             super(context);
@@ -229,16 +256,151 @@ final class NvOverlayLayer {
             this.density = density;
         }
 
+        boolean consumeRawPointerRelease() {
+            final boolean handled = rawHandledRelease;
+            rawHandledRelease = false;
+            return handled;
+        }
+
+        private static int pointerTypeOf(MotionEvent ev, int idx) {
+            final int tool = ev.getToolType(idx);
+            if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+                return NvAbi.POINTER_TYPE_PEN;
+            }
+            if (tool == MotionEvent.TOOL_TYPE_MOUSE) return NvAbi.POINTER_TYPE_MOUSE;
+            return NvAbi.POINTER_TYPE_TOUCH;
+        }
+
+        private static int buttonsOf(MotionEvent ev, int kind) {
+            int b = 0;
+            final int bs = ev.getButtonState();
+            if ((bs & MotionEvent.BUTTON_PRIMARY) != 0) b |= 1;
+            if ((bs & MotionEvent.BUTTON_SECONDARY) != 0) b |= 2;
+            if ((bs & MotionEvent.BUTTON_TERTIARY) != 0) b |= 4;
+            if (b == 0 && (kind == NvAbi.INTERACTION_EVENT_POINTER_DOWN || kind == NvAbi.INTERACTION_EVENT_POINTER_MOVE)) {
+                b = 1;
+            }
+            return b;
+        }
+
+        private int buttonCodeOf(MotionEvent ev, int buttons) {
+            final int ab = ev.getActionButton();
+            if (ab == MotionEvent.BUTTON_SECONDARY) return 2;
+            if (ab == MotionEvent.BUTTON_TERTIARY) return 1;
+            if (ab == MotionEvent.BUTTON_PRIMARY) return 0;
+            final int changed = buttons ^ prevButtons;
+            if ((changed & 2) != 0) return 2;
+            if ((changed & 4) != 0) return 1;
+            if ((changed & 1) != 0) return 0;
+            if ((buttons & 2) != 0) return 2;
+            if ((buttons & 4) != 0) return 1;
+            return 0;
+        }
+
+        private int forwardPointerSample(MotionEvent ev, int idx, int kind, int button, int buttons) {
+            final FrameHost s = surface;
+            if (s == null || !s.handlesRawPointer()) return 0;
+            final float x = ev.getX(idx) / density;
+            final float y = ev.getY(idx) / density;
+            final int pid = ev.getPointerId(idx);
+            final int ptype = pointerTypeOf(ev, idx);
+            final long tsUs = ev.getEventTime() * 1000L;
+            final float pressure = ev.getPressure(idx);
+            final float[] ext;
+            if (pressure > 0f && Float.isFinite(pressure)) {
+                extScratch[0] = Math.min(1f, Math.max(0f, pressure));
+                for (int k = 1; k < 7; k++) extScratch[k] = 0f;
+                ext = extScratch;
+            } else {
+                ext = null;
+            }
+            final int flags = (button & 7) << NvAbi.EVENT_FLAG_BUTTON_SHIFT;
+            dispOut[0] = 0;
+            dispOut[1] = 0;
+            s.sendEx(r -> r.pointerRaw(kind, tsUs, x, y, pid, buttons, ptype, flags, ext), dispOut);
+            return dispOut[1];
+        }
+
+        int dispatchRawTouch(MotionEvent ev, FrameLayout surfaceRoot) {
+            final FrameHost s = surface;
+            if (s == null || !s.handlesRawPointer()) return RAW_PASS;
+            final int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                rawClaimed = rawForwardedToChildren = rawHandledRelease = false;
+            }
+            int outcome = 0;
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                final int idx = ev.getActionIndex();
+                final int buttons = buttonsOf(ev, NvAbi.INTERACTION_EVENT_POINTER_DOWN);
+                final int btn = buttonCodeOf(ev, buttons);
+                prevButtons = buttons;
+                outcome = forwardPointerSample(ev, idx, NvAbi.INTERACTION_EVENT_POINTER_DOWN, btn, buttons);
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                final int buttons = buttonsOf(ev, NvAbi.INTERACTION_EVENT_POINTER_MOVE);
+                prevButtons = buttons;
+                for (int i = 0; i < ev.getPointerCount(); i++) {
+                    outcome |= forwardPointerSample(ev, i, NvAbi.INTERACTION_EVENT_POINTER_MOVE, 0, buttons);
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+                final int idx = ev.getActionIndex();
+                final int buttons = action == MotionEvent.ACTION_UP ? 0 : buttonsOf(ev, NvAbi.INTERACTION_EVENT_POINTER_UP);
+                final int btn = buttonCodeOf(ev, buttons);
+                prevButtons = buttons;
+                outcome = forwardPointerSample(ev, idx, NvAbi.INTERACTION_EVENT_POINTER_UP, btn, buttons);
+                if (action == MotionEvent.ACTION_UP && btn == 0
+                        && (outcome & NvRuntimeAbi.POINTER_OUTCOME_TARGETED) != 0) {
+                    rawHandledRelease = true;
+                }
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                prevButtons = 0;
+                for (int i = 0; i < ev.getPointerCount(); i++) {
+                    outcome |= forwardPointerSample(ev, i, NvAbi.INTERACTION_EVENT_POINTER_CANCEL, 0, 0);
+                }
+            }
+            final boolean terminal = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+            if ((outcome & NvRuntimeAbi.POINTER_OUTCOME_MODAL_BARRIER) != 0) {
+                final boolean cancelChildren = !rawClaimed && rawForwardedToChildren && !terminal;
+                rawClaimed = !terminal;
+                return cancelChildren ? RAW_CANCEL_CHILDREN : RAW_SWALLOW;
+            }
+            if ((outcome & (NvRuntimeAbi.POINTER_OUTCOME_CLAIMED | NvRuntimeAbi.POINTER_OUTCOME_CONSUMED)) != 0) {
+                final ViewParent parent = surfaceRoot.getParent();
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+                final boolean cancelChildren = !rawClaimed && rawForwardedToChildren && !terminal;
+                rawClaimed = !terminal;
+                return cancelChildren ? RAW_CANCEL_CHILDREN : RAW_SWALLOW;
+            }
+            if (rawClaimed) {
+                if (terminal) rawClaimed = false;
+                return RAW_SWALLOW;
+            }
+            rawForwardedToChildren = !terminal;
+            return RAW_PASS;
+        }
+
+        void dispatchRawGenericMotion(MotionEvent ev) {
+            final FrameHost s = surface;
+            if (s == null || !s.handlesRawPointer()) return;
+            final int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_ENTER) {
+                forwardPointerSample(ev, 0, NvAbi.INTERACTION_EVENT_POINTER_MOVE, 0, 0);
+            } else if (action == MotionEvent.ACTION_HOVER_EXIT) {
+                forwardPointerSample(ev, 0, NvAbi.INTERACTION_EVENT_POINTER_LEAVE, 0, 0);
+            }
+        }
+
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
-            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            final int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
                 blocking = inside = false;
+                final FrameHost s = surface;
                 final OverlaySlab ov = overlays;
-                if (ov != null && ov.count() > 0) {
+                if (ov != null && ov.count() > 0 && (s == null || !s.handlesRawPointer())) {
                     final float x = ev.getX() / density;
                     final float y = ev.getY() / density;
                     closes.clear();
-                    resolve(ov.pressOutcome(x, y, surface.pressHit(x, y), closes), isPrimaryPress(ev));
+                    resolve(ov.pressOutcome(x, y, s != null ? s.pressHit(x, y) : 0, closes), isPrimaryPress(ev));
                 }
             }
             if (blocking) return true;

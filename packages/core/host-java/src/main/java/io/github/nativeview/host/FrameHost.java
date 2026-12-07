@@ -56,6 +56,17 @@ public interface FrameHost extends EventSink {
         return send(writer);
     }
 
+    /** {@code true} when {@link #sendEx} runs core raw-pointer resolution (native runtime). */
+    default boolean handlesRawPointer() {
+        return false;
+    }
+
+    /** Reports live OS gesture settings ({@code 0} keeps {@code GESTURE_POLICY} defaults). */
+    default int setGestureSettings(
+            float touchSlopDp, float mouseDragSlopPx, int longPressMs, int doubleTapMs, float minFlingDpS) {
+        return io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_OK;
+    }
+
     /**
      * Advances focus in {@code direction} ({@code NvRuntimeAbi.FOCUS_DIR_*}) from
      * {@code currentFocused} ({@code 0}: unfocused) under the surface's installed

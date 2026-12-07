@@ -62,6 +62,14 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
       _wakeCtx = nullptr;
     }
     [nv_host_registry() setObject:self forKey:[adapter nvHostRootView]];
+#if TARGET_OS_OSX
+    {
+      NvGestureSettings gs{};
+      const double dbl = [NSEvent doubleClickInterval];
+      if (dbl > 0.0) gs.double_tap_ms = static_cast<NvDurationMs>(std::lround(dbl * 1000.0));
+      (void)_session.set_gesture_settings(&gs);
+    }
+#endif
     [self _syncIntrinsicSizeCallback];
     [self _installMemoryPressureObservers];
     [self _installTopLayerInput];

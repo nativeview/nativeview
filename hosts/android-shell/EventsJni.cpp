@@ -351,6 +351,21 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_dispatchEven
   return dispatch_events_jni(env, handle, ring, len, out_changed, out_disposition, true);
 }
 
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setGestureSettings(
+    JNIEnv*, jclass, jlong handle, jfloat touch_slop_dp, jfloat mouse_drag_slop_px, jint long_press_ms,
+    jint double_tap_ms, jfloat min_fling_dp_s, jint max_pointers) {
+  AndroidSurface* s = owned_surface(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  NvGestureSettings gs{};
+  gs.touch_slop_dp = touch_slop_dp;
+  gs.mouse_drag_slop_px = mouse_drag_slop_px;
+  gs.long_press_ms = long_press_ms > 0 ? static_cast<NvDurationMs>(long_press_ms) : 0u;
+  gs.double_tap_ms = double_tap_ms > 0 ? static_cast<NvDurationMs>(double_tap_ms) : 0u;
+  gs.min_fling_dp_s = min_fling_dp_s;
+  gs.max_pointers = max_pointers > 0 ? static_cast<uint32_t>(max_pointers) : 0u;
+  return status_of(*s, s->session.set_gesture_settings(&gs));
+}
+
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setTextMeasurer(JNIEnv* env, jclass, jlong handle,
                                                                       jobject measurer) {
   AndroidSurface* s = owned_surface(handle);

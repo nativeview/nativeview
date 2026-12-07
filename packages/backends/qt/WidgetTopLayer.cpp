@@ -13,9 +13,12 @@
 
 #include <QAccessible>
 #include <QApplication>
+#include <QHoverEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointingDevice>
 #include <QScrollArea>
+#include <QTouchEvent>
 #include <QWheelEvent>
 
 #include <nv/host/top_layer_scene.hpp>
@@ -63,28 +66,122 @@ bool tab_candidate(const QWidget* w, const QWidget* owner) noexcept {
 
 }  // namespace
 
+uint16_t qt_buttons_mask(Qt::MouseButtons bs) noexcept {
+  uint16_t out = 0u;
+  if (bs.testFlag(Qt::LeftButton)) out |= 1u;
+  if (bs.testFlag(Qt::RightButton)) out |= 2u;
+  if (bs.testFlag(Qt::MiddleButton)) out |= 4u;
+  if (bs.testFlag(Qt::BackButton)) out |= 8u;
+  if (bs.testFlag(Qt::ForwardButton)) out |= 16u;
+  return out;
+}
+
+uint8_t qt_button_code(Qt::MouseButton b) noexcept {
+  switch (b) {
+    case Qt::LeftButton: return 0u;
+    case Qt::MiddleButton: return 1u;
+    case Qt::RightButton: return 2u;
+    case Qt::BackButton: return 3u;
+    case Qt::ForwardButton: return 4u;
+    default: return 0u;
+  }
+}
+
 class NvQtWidget::Impl::PressFilter final : public QObject {
  public:
   explicit PressFilter(Impl* host) : host_(host) {}
 
  protected:
   bool eventFilter(QObject* obj, QEvent* event) override {
-    if (event->type() != QEvent::MouseButtonPress) return false;
-    auto* me = static_cast<QMouseEvent*>(event);
     auto* w = qobject_cast<QWidget*>(obj);
-    if (me->button() != Qt::LeftButton || w == nullptr || host_->tree_.top_layer().empty()) return false;
-    if (w != host_->owner_ && !host_->owner_->isAncestorOf(w)) return false;
-    // A press propagating to a parent widget re-enters the filter: decide it once.
-    if (event == last_ && me->timestamp() == last_ts_) return false;
-    last_ = event;
-    last_ts_ = me->timestamp();
-    const QPointF p = host_->owner_->mapFromGlobal(me->globalPosition());
-    return host_->press_top_layer(static_cast<float>(p.x()), static_cast<float>(p.y()), node_id_at_or_above(w));
+    if (w == nullptr || (w != host_->owner_ && !host_->owner_->isAncestorOf(w))) return false;
+    const QEvent::Type t = event->type();
+    constexpr uint32_t kSwallow =
+        NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+    switch (t) {
+      case QEvent::MouseButtonPress:
+      case QEvent::MouseMove:
+      case QEvent::MouseButtonRelease: {
+        auto* me = static_cast<QMouseEvent*>(event);
+        // A mouse event propagating to a parent widget re-enters the filter: decide it once.
+        if (event == last_ && t == last_type_ && me->timestamp() == last_ts_) return false;
+        last_ = event;
+        last_type_ = t;
+        last_ts_ = me->timestamp();
+        const QPointF p = host_->owner_->mapFromGlobal(me->globalPosition());
+        const NvInteractionEvent kind = t == QEvent::MouseButtonPress ? NV_INTERACTION_EVENT_POINTER_DOWN
+                                        : t == QEvent::MouseButtonRelease ? NV_INTERACTION_EVENT_POINTER_UP
+                                                                          : NV_INTERACTION_EVENT_POINTER_MOVE;
+        const uint32_t outcome = host_->dispatch_raw_pointer(
+            kind, static_cast<float>(p.x()), static_cast<float>(p.y()), 1u, NV_POINTER_TYPE_MOUSE,
+            qt_button_code(me->button()), qt_buttons_mask(me->buttons()), nullptr,
+            static_cast<uint64_t>(me->timestamp()) * 1000ULL);
+        return (outcome & kSwallow) != 0u;
+      }
+      case QEvent::HoverMove: {
+        if (w != host_->owner_) return false;
+        auto* he = static_cast<QHoverEvent*>(event);
+        const QPointF p = he->position();
+        (void)host_->dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_MOVE, static_cast<float>(p.x()),
+                                          static_cast<float>(p.y()), 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u, nullptr,
+                                          static_cast<uint64_t>(he->timestamp()) * 1000ULL);
+        return false;
+      }
+      case QEvent::HoverLeave:
+      case QEvent::Leave: {
+        if (w != host_->owner_) return false;
+        (void)host_->dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_LEAVE, 0.0f, 0.0f, 1u,
+                                          NV_POINTER_TYPE_MOUSE, 0u, 0u, nullptr, 0u);
+        return false;
+      }
+      case QEvent::TouchBegin:
+      case QEvent::TouchUpdate:
+      case QEvent::TouchEnd:
+      case QEvent::TouchCancel: {
+        auto* te = static_cast<QTouchEvent*>(event);
+        if (event == last_ && t == last_type_ && te->timestamp() == last_ts_) return false;
+        last_ = event;
+        last_type_ = t;
+        last_ts_ = te->timestamp();
+        const uint8_t ptype = (te->pointingDevice() != nullptr &&
+                               te->pointingDevice()->type() == QInputDevice::DeviceType::Stylus)
+                                  ? NV_POINTER_TYPE_PEN
+                                  : NV_POINTER_TYPE_TOUCH;
+        uint32_t agg = 0u;
+        for (const QEventPoint& pt : te->points()) {
+          NvInteractionEvent kind = NV_INTERACTION_EVENT_POINTER_MOVE;
+          if (t == QEvent::TouchCancel) {
+            kind = NV_INTERACTION_EVENT_POINTER_CANCEL;
+          } else if (pt.state() == QEventPoint::Pressed) {
+            kind = NV_INTERACTION_EVENT_POINTER_DOWN;
+          } else if (pt.state() == QEventPoint::Released) {
+            kind = NV_INTERACTION_EVENT_POINTER_UP;
+          } else if (pt.state() != QEventPoint::Updated) {
+            continue;
+          }
+          const QPointF p = host_->owner_->mapFromGlobal(pt.globalPosition());
+          const uint16_t btns = kind == NV_INTERACTION_EVENT_POINTER_DOWN || kind == NV_INTERACTION_EVENT_POINTER_MOVE ? 1u : 0u;
+          NvPointerExt ext{};
+          const NvPointerExt* ext_ptr = nullptr;
+          if (pt.pressure() > 0.0) {
+            ext.pressure = std::clamp(static_cast<float>(pt.pressure()), 0.0f, 1.0f);
+            ext_ptr = &ext;
+          }
+          const uint64_t ts_us = static_cast<uint64_t>(pt.timestamp() != 0u ? pt.timestamp() : te->timestamp()) * 1000ULL;
+          agg |= host_->dispatch_raw_pointer(kind, static_cast<float>(p.x()), static_cast<float>(p.y()),
+                                             static_cast<uint32_t>(pt.id()), ptype, 0u, btns, ext_ptr, ts_us);
+        }
+        return (agg & kSwallow) != 0u;
+      }
+      default:
+        return false;
+    }
   }
 
  private:
   Impl* host_;
   const QEvent* last_ = nullptr;
+  QEvent::Type last_type_ = QEvent::None;
   quint64 last_ts_ = 0u;
 };
 
@@ -105,6 +202,26 @@ void NvQtWidget::Impl::teardown_top_layer() {
 
 bool NvQtWidget::Impl::press_top_layer(float x, float y, uint32_t hit) {
   return press_top_layer_at(x, y, hit).modal_barrier;
+}
+
+uint32_t NvQtWidget::Impl::dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
+                                                uint8_t pointer_type, uint8_t button, uint16_t buttons,
+                                                const NvPointerExt* ext, uint64_t timestamp_us) {
+  if (tearing_down_ || !session_ || !session_->has_app()) return 0u;
+  const uint32_t outcome =
+      session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
+  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u) {
+    raw_pointer_handled_release_ = (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u;
+  } else if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
+    raw_pointer_handled_release_ = false;
+  }
+  return outcome;
+}
+
+bool NvQtWidget::Impl::consume_raw_pointer_release() noexcept {
+  const bool handled = raw_pointer_handled_release_;
+  raw_pointer_handled_release_ = false;
+  return handled;
 }
 
 void NvQtWidget::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEntry<QtNodeView*>> entries) {

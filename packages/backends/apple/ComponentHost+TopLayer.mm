@@ -7,6 +7,8 @@
 #include <nv/host/owned_events.hpp>
 #include <nv/host/top_layer_scene.hpp>
 
+#include <algorithm>
+
 #if !TARGET_OS_OSX
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #endif
@@ -72,20 +74,122 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 }  // namespace
 
 #if !TARGET_OS_OSX
-/// Evaluates the top-layer press on touch DOWN, then fails so the touched view and every other
-/// recognizer proceed untouched.
+/// Forwards UIKit touch samples (`touchesBegan/Moved/Ended/Cancelled`) as untargeted `RAW_POINTER`
+/// samples to core with OS `UITouch.timestamp` and force/pressure. Keeps the platform arena unless
+/// core returns `MODAL_BARRIER | CLAIMED | CONSUMED`, in which case it claims the gesture so
+/// enclosing `UIScrollView`s and native recognizers yield immediately.
 @interface NvAppleTopLayerPressRecognizer : UIGestureRecognizer
 @property (nonatomic, weak) NvAppleComponentHost *nvHost;
 @end
 
-@implementation NvAppleTopLayerPressRecognizer
+@implementation NvAppleTopLayerPressRecognizer {
+  NSMapTable<UITouch *, NSNumber *> *_touchIds;
+  uint32_t _nextTouchId;
+  BOOL _claimed;
+}
+
+- (instancetype)initWithTarget:(nullable id)target action:(nullable SEL)action {
+  if ((self = [super initWithTarget:target action:action])) {
+    _touchIds = [NSMapTable weakToStrongObjectsMapTable];
+    _nextTouchId = 1u;
+  }
+  return self;
+}
+
+- (uint32_t)_idForTouch:(UITouch *)touch create:(BOOL)create {
+  NSNumber *existing = [_touchIds objectForKey:touch];
+  if (existing != nil) return existing.unsignedIntValue;
+  if (!create) return 0u;
+  const uint32_t next = _nextTouchId++;
+  if (_nextTouchId == 0u) _nextTouchId = 1u;
+  [_touchIds setObject:@(next) forKey:touch];
+  return next;
+}
+
+- (uint32_t)_forwardTouches:(NSSet<UITouch *> *)touches
+                       kind:(NvInteractionEvent)kind
+                    buttons:(uint16_t)buttons
+                     remove:(BOOL)remove {
+  NvAppleComponentHost *host = self.nvHost;
+  UIView *root = self.view;
+  if (host == nil || root == nil) return 0u;
+  uint32_t agg = 0u;
+  for (UITouch *touch in touches) {
+    const uint32_t tid = [self _idForTouch:touch create:(kind == NV_INTERACTION_EVENT_POINTER_DOWN)];
+    if (tid == 0u) continue;
+    const CGPoint pt = [touch locationInView:root];
+    const uint8_t ptype = touch.type == UITouchTypePencil ? NV_POINTER_TYPE_PEN : NV_POINTER_TYPE_TOUCH;
+    const float pressure =
+        touch.maximumPossibleForce > 0.0 ? static_cast<float>(touch.force / touch.maximumPossibleForce) : 0.0f;
+    const uint64_t tsUs = touch.timestamp > 0.0 ? static_cast<uint64_t>(touch.timestamp * 1e6) : 0u;
+    agg |= [host _dispatchPointerRawKind:kind
+                                   point:pt
+                               pointerId:tid
+                             pointerType:ptype
+                                  button:0u
+                                 buttons:buttons
+                                pressure:pressure
+                             timestampUs:tsUs];
+    if (remove) [_touchIds removeObjectForKey:touch];
+  }
+  return agg;
+}
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   [super touchesBegan:touches withEvent:event];
-  UITouch *touch = touches.anyObject;
-  if (touch != nil && self.view != nil && touches.count == event.allTouches.count) {  // first finger only
-    [self.nvHost pressTopLayerAtPoint:[touch locationInView:self.view] hitView:touch.view];
+  const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_DOWN buttons:1u remove:NO];
+  constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+  if ((outcome & kClaim) != 0u) {
+    _claimed = YES;
+    self.cancelsTouchesInView = YES;
+    self.state = UIGestureRecognizerStateBegan;
+  } else {
+    self.cancelsTouchesInView = NO;
   }
-  self.state = UIGestureRecognizerStateFailed;
+  (void)event;
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  [super touchesMoved:touches withEvent:event];
+  const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_MOVE buttons:1u remove:NO];
+  constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+  if (!_claimed && (outcome & kClaim) != 0u) {
+    _claimed = YES;
+    self.cancelsTouchesInView = YES;
+    self.state = UIGestureRecognizerStateBegan;
+  } else if (_claimed) {
+    self.state = UIGestureRecognizerStateChanged;
+  }
+  (void)event;
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  [super touchesEnded:touches withEvent:event];
+  (void)[self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_UP buttons:0u remove:YES];
+  if (_touchIds.count == 0u) {
+    self.state = _claimed ? UIGestureRecognizerStateEnded : UIGestureRecognizerStateFailed;
+    _claimed = NO;
+    self.cancelsTouchesInView = NO;
+  }
+  (void)event;
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  [super touchesCancelled:touches withEvent:event];
+  (void)[self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_CANCEL buttons:0u remove:YES];
+  if (_touchIds.count == 0u) {
+    self.state = _claimed ? UIGestureRecognizerStateCancelled : UIGestureRecognizerStateFailed;
+    _claimed = NO;
+    self.cancelsTouchesInView = NO;
+  }
+  (void)event;
+}
+
+- (void)reset {
+  [super reset];
+  [_touchIds removeAllObjects];
+  _claimed = NO;
+  self.cancelsTouchesInView = NO;
 }
 @end
 #endif
@@ -306,15 +410,101 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   return YES;
 }
 
+- (uint32_t)_dispatchPointerRawKind:(NvInteractionEvent)kind
+                              point:(CGPoint)point
+                          pointerId:(uint32_t)pointerId
+                        pointerType:(uint8_t)pointerType
+                             button:(uint8_t)button
+                            buttons:(uint16_t)buttons
+                           pressure:(float)pressure
+                        timestampUs:(uint64_t)timestampUs {
+  if (_reconciling || _tornDown || !_appAttached) return 0u;
+  _rawPointerEvents.clear();
+  const uint32_t flags =
+      (static_cast<uint32_t>(button & 7u) << NV_EVENT_FLAG_BUTTON_SHIFT) & NV_EVENT_FLAG_BUTTON_MASK;
+  const uint64_t ts = timestampUs != 0u ? timestampUs : nv::host::EventFactory::now_us();
+  NvPointerExt ext{};
+  const NvPointerExt *extPtr = nullptr;
+  if (pressure > 0.0f) {
+    ext.pressure = std::clamp(pressure, 0.0f, 1.0f);
+    extPtr = &ext;
+  }
+  if (!_rawPointerEvents.push_pointer_raw(_surfaceId, ts, kind, static_cast<float>(point.x),
+                                          static_cast<float>(point.y), pointerId, flags, buttons, pointerType,
+                                          extPtr)) {
+    return 0u;
+  }
+  bool changed = false;
+  uint32_t disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
+  if (_session.dispatch_events_ex(_rawPointerEvents.batch(), &changed, &disposition) != NV_RUNTIME_OK) {
+    return 0u;
+  }
+  const uint32_t outcome = disposition & ~NV_INPUT_DISPOSITION_MASK;
+  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u) {
+    _rawPointerHandledRelease = (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u ? YES : NO;
+  } else if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
+    _rawPointerHandledRelease = NO;
+  }
+  if (changed) [self syncNativeViewsFromHost];
+  [self drainEmittedEvents];
+  return outcome;
+}
+
+- (BOOL)_consumeRawPointerRelease {
+  const BOOL handled = _rawPointerHandledRelease;
+  _rawPointerHandledRelease = NO;
+  return handled;
+}
+
 #if TARGET_OS_OSX
-- (BOOL)_pressTopLayerForEvent:(NSEvent *)event {
+- (BOOL)_forwardMouseEvent:(NSEvent *)event {
   NSView *root = [_adapter nvHostRootView];
   NvAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
   if (overlay == nil || event.window == nil || event.window != root.window) return NO;
   const NSPoint p = [overlay convertPoint:event.locationInWindow fromView:nil];  // flipped: viewport space
-  if (!NSPointInRect(p, overlay.bounds)) return NO;
-  NSView *hit = root.superview != nil ? [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]] : nil;
-  return [self pressTopLayerAtPoint:p hitView:hit];
+  const NSEventType t = event.type;
+  NvInteractionEvent kind = NV_INTERACTION_EVENT_POINTER_MOVE;
+  uint8_t button = 0u;
+  switch (t) {
+    case NSEventTypeLeftMouseDown: kind = NV_INTERACTION_EVENT_POINTER_DOWN; button = 0u; break;
+    case NSEventTypeRightMouseDown: kind = NV_INTERACTION_EVENT_POINTER_DOWN; button = 2u; break;
+    case NSEventTypeOtherMouseDown: kind = NV_INTERACTION_EVENT_POINTER_DOWN; button = static_cast<uint8_t>(event.buttonNumber == 2 ? 1u : event.buttonNumber); break;
+    case NSEventTypeLeftMouseUp: kind = NV_INTERACTION_EVENT_POINTER_UP; button = 0u; break;
+    case NSEventTypeRightMouseUp: kind = NV_INTERACTION_EVENT_POINTER_UP; button = 2u; break;
+    case NSEventTypeOtherMouseUp: kind = NV_INTERACTION_EVENT_POINTER_UP; button = static_cast<uint8_t>(event.buttonNumber == 2 ? 1u : event.buttonNumber); break;
+    case NSEventTypeLeftMouseDragged:
+    case NSEventTypeRightMouseDragged:
+    case NSEventTypeOtherMouseDragged:
+    case NSEventTypeMouseMoved:
+      kind = NV_INTERACTION_EVENT_POINTER_MOVE;
+      break;
+    case NSEventTypeMouseExited:
+      kind = NV_INTERACTION_EVENT_POINTER_LEAVE;
+      break;
+    default:
+      return NO;
+  }
+  const BOOL isDragOrUp =
+      (t == NSEventTypeLeftMouseDragged || t == NSEventTypeRightMouseDragged || t == NSEventTypeOtherMouseDragged ||
+       t == NSEventTypeLeftMouseUp || t == NSEventTypeRightMouseUp || t == NSEventTypeOtherMouseUp ||
+       t == NSEventTypeMouseExited);
+  if (!isDragOrUp && !NSPointInRect(p, overlay.bounds)) return NO;
+  const NSUInteger pressed = [NSEvent pressedMouseButtons];
+  uint16_t buttons = 0u;
+  if ((pressed & 1u) != 0u) buttons |= 1u;
+  if ((pressed & 2u) != 0u) buttons |= 2u;
+  if ((pressed & 4u) != 0u) buttons |= 4u;
+  const uint64_t tsUs = event.timestamp > 0.0 ? static_cast<uint64_t>(event.timestamp * 1e6) : 0u;
+  const uint32_t outcome = [self _dispatchPointerRawKind:kind
+                                                   point:p
+                                               pointerId:1u
+                                             pointerType:NV_POINTER_TYPE_MOUSE
+                                                  button:button
+                                                 buttons:buttons
+                                                pressure:event.pressure
+                                             timestampUs:tsUs];
+  constexpr uint32_t kSwallow = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+  return (outcome & kSwallow) != 0u ? YES : NO;
 }
 
 /// Tab / Shift-Tab while a modal is open: queries the runtime's unified `focus_traverse` policy
@@ -373,10 +563,15 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 - (void)_installTopLayerInput {
   __weak NvAppleComponentHost *weakSelf = self;
 #if TARGET_OS_OSX
-  _topLayerPressMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+  constexpr NSEventMask kPointerMask =
+      NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
+      NSEventMaskRightMouseDown | NSEventMaskRightMouseDragged | NSEventMaskRightMouseUp |
+      NSEventMaskOtherMouseDown | NSEventMaskOtherMouseDragged | NSEventMaskOtherMouseUp |
+      NSEventMaskMouseMoved | NSEventMaskMouseExited;
+  _topLayerPressMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:kPointerMask
                                                                 handler:^NSEvent *(NSEvent *event) {
                                                                   NvAppleComponentHost *host = weakSelf;
-                                                                  return host != nil && [host _pressTopLayerForEvent:event] ? nil : event;
+                                                                  return host != nil && [host _forwardMouseEvent:event] ? nil : event;
                                                                 }];
   _topLayerTabMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                                               handler:^NSEvent *(NSEvent *event) {

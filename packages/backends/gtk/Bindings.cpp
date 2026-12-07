@@ -38,7 +38,7 @@ using gtk_internal::remove_controller;
 
 void on_click_released(GtkGestureClick*, gint, gdouble x, gdouble y, gpointer data) {
   auto* v = static_cast<GtkNodeView*>(data);
-  if (v->wants_press) {
+  if (v->wants_press && !v->host->consume_raw_pointer_release()) {
     (void)v->host->simulate_press(v->id, static_cast<float>(x), static_cast<float>(y));
   }
 }

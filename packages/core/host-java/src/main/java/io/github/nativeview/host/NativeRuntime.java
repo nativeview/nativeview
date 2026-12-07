@@ -188,6 +188,11 @@ public final class NativeRuntime {
     public static native int dispatchEventsEx(
             long handle, ByteBuffer ring, int length, int[] outChanged, int[] outDisposition);
 
+    /** Installs live OS gesture settings (`0` keeps `GESTURE_POLICY` defaults). */
+    public static native int setGestureSettings(
+            long handle, float touchSlopDp, float mouseDragSlopPx, int longPressMs,
+            int doubleTapMs, float minFlingDpS, int maxPointers);
+
     /** Deepest painted raw {@code NodeId} at {@code (x, y)} logical points into {@code outNodeId[0]} ({@code 0} = none). */
     public static native int hitTestPainted(long handle, float x, float y, int[] outNodeId);
 

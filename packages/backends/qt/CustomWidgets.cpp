@@ -29,10 +29,6 @@ const NodeSemantics& no_semantics() {
   return kNone;
 }
 
-bool wants(const QtNodeView* view, NvInteractionEvent kind) noexcept {
-  return view != nullptr && !view->sem.disabled && (view->interaction_events & host::event_set_bit(kind)) != 0u;
-}
-
 void extract_qt_mime(const QMimeData* mime, std::vector<std::string>& paths, std::string& text) {
   paths.clear();
   text.clear();
@@ -161,23 +157,19 @@ void NvQtNodeWidget::mouseReleaseEvent(QMouseEvent* event) {
   }
   pressed_ = false;
   event->accept();
+  if (view_ != nullptr && view_->host != nullptr && view_->host->consume_raw_pointer_release()) return;
   if (view_ != nullptr && rect().contains(event->position().toPoint())) view_activate(view_, event->position());
 }
 
 void NvQtNodeWidget::mouseMoveEvent(QMouseEvent* event) {
-  if (wants(view_, NV_INTERACTION_EVENT_POINTER_MOVE)) {
-    view_hover(view_, NV_INTERACTION_EVENT_POINTER_MOVE, event->position());
-  }
   QWidget::mouseMoveEvent(event);
 }
 
 void NvQtNodeWidget::enterEvent(QEnterEvent* event) {
-  view_hover(view_, NV_INTERACTION_EVENT_POINTER_ENTER, event->position());
   QWidget::enterEvent(event);
 }
 
 void NvQtNodeWidget::leaveEvent(QEvent* event) {
-  view_hover(view_, NV_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
   QWidget::leaveEvent(event);
 }
 

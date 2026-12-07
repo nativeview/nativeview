@@ -272,6 +272,63 @@ class NvSurfaceController(
     private val closeKeyPress = CloseKeyPress()
     private val keySend = KeySend()
 
+    val handlesRawPointer: Boolean get() = host.handlesRawPointer
+
+    fun setGestureSettings(
+        touchSlopDp: Float,
+        mouseDragSlopPx: Float,
+        longPressMs: Int,
+        doubleTapMs: Int,
+        minFlingDpS: Float,
+    ): Int = host.setGestureSettings(touchSlopDp, mouseDragSlopPx, longPressMs, doubleTapMs, minFlingDpS)
+
+    /**
+     * Dispatches one untargeted OS pointer sample (`RAW_POINTER`) to the core pointer stage and
+     * returns the `NvRuntimeAbi.POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER`
+     * signals Compose to consume the pointer change).
+     */
+    fun dispatchPointerRaw(
+        kind: Int,
+        timestampUs: Long,
+        xDp: Float,
+        yDp: Float,
+        pointerId: Int,
+        pointerType: Int,
+        button: Int,
+        buttons: Int,
+        pressure: Float,
+    ): Int {
+        if (!host.handlesRawPointer) return 0
+        if (kind == NvAbi.INTERACTION_EVENT_POINTER_DOWN) rawPointerHandledRelease = false
+        val ext = if (pressure > 0f && pressure.isFinite()) {
+            rawExtScratch[0] = pressure.coerceIn(0f, 1f)
+            for (k in 1 until 7) rawExtScratch[k] = 0f
+            rawExtScratch
+        } else {
+            null
+        }
+        val flags = (button and 7) shl NvAbi.EVENT_FLAG_BUTTON_SHIFT
+        rawDispOut[0] = 0
+        rawDispOut[1] = 0
+        host.sendEx({ it.pointerRaw(kind, timestampUs, xDp, yDp, pointerId, buttons, pointerType, flags, ext) }, rawDispOut)
+        val outcome = rawDispOut[1]
+        if (kind == NvAbi.INTERACTION_EVENT_POINTER_UP && button == 0 &&
+            (outcome and NvRuntimeAbi.POINTER_OUTCOME_TARGETED) != 0
+        ) {
+            rawPointerHandledRelease = true
+        }
+        return outcome
+    }
+
+    /** Called from `Modifier.clickable`: skips duplicate `Press` when raw pointer release already resolved it. */
+    internal fun clickFromNative(nodeId: Int, xDp: Float, yDp: Float) {
+        if (rawPointerHandledRelease) {
+            rawPointerHandledRelease = false
+            return
+        }
+        press(nodeId, xDp, yDp)
+    }
+
     /**
      * Resolves a primary press at surface [xDp], [yDp] on pointer DOWN against the open overlays
      * with the shared [OverlaySlab.pressOutcome] on the runtime's press hit (the deepest painted node) (the "hide popovers
@@ -329,6 +386,9 @@ class NvSurfaceController(
 
     /** The overlays one press light-dismisses, front to back (reused). */
     private val closes = CloseBatch()
+    private val rawDispOut = IntArray(2)
+    private val rawExtScratch = FloatArray(7)
+    private var rawPointerHandledRelease = false
     private val focusTargetOut = IntArray(1)
     private val focusFlagsOut = IntArray(1)
     var focusedNodeId: Int = 0

@@ -1,4 +1,5 @@
 #import <nv/apple/uikit_surface_view.h>
+#import "ComponentHostInternal.h"
 #import <nv/apple/component_host.h>
 #import <nv/apple/keyboard_observer.h>
 #import <nv/apple/node_press.h>
@@ -281,7 +282,7 @@ using nv::apple::NodeView;
 }
 
 - (void)_handleNodeTap:(UITapGestureRecognizer *)recognizer {
-  if (recognizer.view == nil) return;
+  if (recognizer.view == nil || [self.nvHost _consumeRawPointerRelease]) return;
   [self simulatePressOnNodeId:static_cast<uint32_t>(recognizer.view.tag) atPoint:[recognizer locationInView:recognizer.view]];
 }
 

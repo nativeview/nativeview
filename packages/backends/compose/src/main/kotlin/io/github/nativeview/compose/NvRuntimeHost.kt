@@ -57,6 +57,24 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
      */
     override fun send(write: FrameHost.EventWriter): Int
 
+    fun sendEx(write: FrameHost.EventWriter, outDisposition: IntArray?): Int {
+        if (outDisposition != null && outDisposition.isNotEmpty()) {
+            outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+        }
+        return send(write)
+    }
+
+    /** `true` when [sendEx] runs core raw-pointer resolution (native runtime). */
+    val handlesRawPointer: Boolean get() = false
+
+    fun setGestureSettings(
+        touchSlopDp: Float,
+        mouseDragSlopPx: Float,
+        longPressMs: Int,
+        doubleTapMs: Int,
+        minFlingDpS: Float,
+    ): Int = NvRuntimeAbi.STATUS_OK
+
     fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int
 
     /**
@@ -172,6 +190,19 @@ class NativeRuntimeHost(
     override fun render(): Boolean = surface.render()
 
     override fun send(write: FrameHost.EventWriter): Int = surface.send(write)
+
+    override fun sendEx(write: FrameHost.EventWriter, outDisposition: IntArray?): Int =
+        surface.sendEx(write, outDisposition)
+
+    override val handlesRawPointer: Boolean get() = surface.handlesRawPointer()
+
+    override fun setGestureSettings(
+        touchSlopDp: Float,
+        mouseDragSlopPx: Float,
+        longPressMs: Int,
+        doubleTapMs: Int,
+        minFlingDpS: Float,
+    ): Int = surface.setGestureSettings(touchSlopDp, mouseDragSlopPx, longPressMs, doubleTapMs, minFlingDpS)
 
     override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = surface.scrollBy(nodeId, dxDp, dyDp)
 

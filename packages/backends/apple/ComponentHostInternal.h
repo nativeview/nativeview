@@ -36,10 +36,12 @@ NS_ASSUME_NONNULL_BEGIN
   void (^_Nullable _onIntrinsicSizeInvalidated)(void);
   /// The in-flight close-key press's consumption, decided on its first DOWN.
   nv::host::CloseKeyPress _closeKeyPress;
-  /// Reused event batches of a forwarded key, light-dismiss closes, and drained outbound events.
+  /// Reused event batches of a forwarded key, light-dismiss closes, raw pointer samples, and drained outbound events.
   nv::host::OwnedEvents _keyEvents;
   nv::host::OwnedEvents _pressCloses;
+  nv::host::OwnedEvents _rawPointerEvents;
   nv::host::OwnedEvents _emittedEvents;
+  BOOL _rawPointerHandledRelease;
   BOOL _appAttached;
   BOOL _pairRequested;
   BOOL _hasReplayedFrame0;
@@ -110,6 +112,18 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_removeTopLayerInput;
 /// Node id of the focused native view (or its nearest node ancestor), 0 when none.
 - (uint32_t)_focusedNodeId;
+/// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) to the core pointer stage and
+/// returns `NV_POINTER_OUTCOME_*` bits.
+- (uint32_t)_dispatchPointerRawKind:(NvInteractionEvent)kind
+                              point:(CGPoint)point
+                          pointerId:(uint32_t)pointerId
+                        pointerType:(uint8_t)pointerType
+                             button:(uint8_t)button
+                            buttons:(uint16_t)buttons
+                           pressure:(float)pressure
+                        timestampUs:(uint64_t)timestampUs;
+/// Consumes and returns whether the immediately preceding raw pointer release already targeted a node.
+- (BOOL)_consumeRawPointerRelease;
 /// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
 - (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
 @end

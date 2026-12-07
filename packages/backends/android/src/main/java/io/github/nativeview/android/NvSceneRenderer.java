@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -138,6 +139,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     FrameLayout overlayRoot() { return overlayLayer.overlayRoot(); }
     /** The last frame's {@code close_target} scene fact: Back is consumed iff it is non-zero. */
     int closeTarget() { return overlayLayer.closeTarget(); }
+    int dispatchRawTouch(MotionEvent ev) { return overlayLayer.dispatchRawTouch(ev); }
+    void dispatchRawGenericMotion(MotionEvent ev) { overlayLayer.dispatchRawGenericMotion(ev); }
 
     @Override
     public void onFrame(SceneReader s, RuntimeSurface surface) {
@@ -489,7 +492,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             return;
         }
         n.view.setOnClickListener(v -> {
-            if (!isSubtreeDisabled(v)) {
+            if (!overlayLayer.consumeRawPointerRelease() && !isSubtreeDisabled(v)) {
                 surface.send(r -> r.press(n.id, now(), n.w * 0.5f, n.h * 0.5f));
             }
         });

@@ -6,7 +6,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 
 import io.github.nativeview.host.AndroidKeys;
@@ -164,6 +166,15 @@ public final class NvAndroidViewSurface extends FrameLayout {
             if (!destroyed && isAttachedToWindow()) back.update(renderer.closeTarget());
         });
         backend.setTextMeasurer(new NvTextMeasurer());
+        if (context != null) {
+            final ViewConfiguration vc = ViewConfiguration.get(context);
+            backend.setGestureSettings(
+                    vc.getScaledTouchSlop() / density,
+                    0f,
+                    ViewConfiguration.getLongPressTimeout(),
+                    ViewConfiguration.getDoubleTapTimeout(),
+                    vc.getScaledMinimumFlingVelocity() / density);
+        }
         backend.setIntrinsicSizeInvalidatedListener(this::scheduleIntrinsicLayout);
     }
 
@@ -197,23 +208,12 @@ public final class NvAndroidViewSurface extends FrameLayout {
         return Float.isFinite(d) && d > 0f ? d : 1f;
     }
 
-    public int getSurfaceId() {
-        return surfaceId;
-    }
-
-    public boolean isDestroyed() {
-        return destroyed;
-    }
-
+    public int getSurfaceId() { return surfaceId; }
+    public boolean isDestroyed() { return destroyed; }
     /** Registers a pluggable {@link NvAndroidComponent} on this surface's renderer. */
-    public void registerComponent(NvAndroidComponent component) {
-        renderer.registerComponent(component);
-    }
-
+    public void registerComponent(NvAndroidComponent component) { renderer.registerComponent(component); }
     /** Returns the underlying {@link RuntimeSurface}, or {@code null} when destroyed or test-backed. */
-    public RuntimeSurface runtimeSurface() {
-        return destroyed ? null : backend.runtimeSurface();
-    }
+    public RuntimeSurface runtimeSurface() { return destroyed ? null : backend.runtimeSurface(); }
 
     /** Loads an app {@code .so} exporting {@code nv_get_interface} and renders its initial frame on success. */
     public int attachApp(String libraryPath, boolean carryState) {
@@ -603,6 +603,25 @@ public final class NvAndroidViewSurface extends FrameLayout {
         requestLayout();
         final Runnable listener = onIntrinsicSizeInvalidated;
         if (listener != null) listener.run();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        final int raw = destroyed ? 0 : renderer.dispatchRawTouch(ev);
+        if (raw == NvOverlayLayer.RAW_CANCEL_CHILDREN) {
+            final MotionEvent c = MotionEvent.obtain(ev);
+            c.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(c);
+            c.recycle();
+            return true;
+        }
+        return raw == NvOverlayLayer.RAW_SWALLOW || super.dispatchTouchEvent(ev);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        if (!destroyed) renderer.dispatchRawGenericMotion(ev);
+        return super.dispatchGenericMotionEvent(ev);
     }
 
     private void sendKey(boolean down, int code, int unicodeChar, int flags) {

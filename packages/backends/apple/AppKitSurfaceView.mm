@@ -1,4 +1,5 @@
 #import "AppKitSurfaceViewInternal.h"
+#import "ComponentHostInternal.h"
 #import <nv/apple/component_host.h>
 #import <nv/apple/node_press.h>
 #import <nv/apple/mac_label_field.h>
@@ -328,7 +329,7 @@ using nv::apple::NodeView;
 }
 
 - (void)_handleNodeClick:(NvAppleNodePressRecognizer *)recognizer {
-  if (recognizer.view == nil) return;
+  if (recognizer.view == nil || [self.nvHost _consumeRawPointerRelease]) return;
   const uint32_t nodeId = [recognizer.view isKindOfClass:[NvAppleContainerView class]]
                               ? ((NvAppleContainerView *)recognizer.view).nvNodeId
                               : [self.nvHost nodeIdForNativeView:recognizer.view];

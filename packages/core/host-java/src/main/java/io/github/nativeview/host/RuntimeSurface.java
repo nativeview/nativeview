@@ -399,6 +399,13 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return st;
     }
 
+    @Override public boolean handlesRawPointer() { return handle != 0L; }
+
+    @Override public int setGestureSettings(float ts, float md, int lp, int dt, float mf) {
+        return handle == 0L ? NvRuntimeAbi.STATUS_INVALID_ARG
+                : NativeRuntime.setGestureSettings(handle, ts, md, lp, dt, mf, 0);
+    }
+
     private int sendInternal(EventWriter writer, boolean useEx, int[] outDisposition) {
         if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
         final int writeSt = buffers.writeEventBatch(writer, inFrame, () -> dispatchPending(false, null));

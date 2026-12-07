@@ -71,6 +71,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -88,6 +89,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneSemantics
+import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import kotlin.math.roundToInt
 
@@ -127,6 +130,18 @@ fun NvSurface(
     }
     var sizePx by remember { mutableStateOf(IntSize.Zero) }
     val densityValue = density.density
+    val viewConfig = LocalViewConfiguration.current
+    LaunchedEffect(controller, viewConfig, densityValue) {
+        if (densityValue > 0f) {
+            controller.setGestureSettings(
+                touchSlopDp = viewConfig.touchSlop / densityValue,
+                mouseDragSlopPx = 0f,
+                longPressMs = viewConfig.longPressTimeoutMillis.toInt(),
+                doubleTapMs = viewConfig.doubleTapTimeoutMillis.toInt(),
+                minFlingDpS = 0f,
+            )
+        }
+    }
     LaunchedEffect(controller, sizePx, densityValue) {
         if (sizePx.width > 0 && sizePx.height > 0 && densityValue > 0f) {
             controller.setViewport(sizePx.width / densityValue, sizePx.height / densityValue, densityValue)
@@ -162,13 +177,66 @@ fun NvSurface(
             .onGloballyPositioned { coords ->
                 surfaceBottomInWindowPx.intValue = (coords.positionInWindow().y + coords.size.height).roundToInt()
             }
-            // Light dismiss on pointer DOWN, observed before any child (and the modal scrim) sees it.
-            .pointerInput(controller) {
+            // Forward raw pointer samples (or top-layer press fallback for fake-host tests) before
+            // child composables see them; consume when core returns MODAL_BARRIER | CLAIMED | CONSUMED.
+            .pointerInput(controller, densityValue) {
                 awaitPointerEventScope {
+                    var prevButtons = 0
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
-                        val p = ev.primaryPressDown() ?: continue
-                        controller.pressTopLayer(p.position.x / densityValue, p.position.y / densityValue)
+                        if (!controller.handlesRawPointer) {
+                            val p = ev.primaryPressDown() ?: continue
+                            controller.pressTopLayer(p.position.x / densityValue, p.position.y / densityValue)
+                            continue
+                        }
+                        if (ev.type != PointerEventType.Press && ev.type != PointerEventType.Move &&
+                            ev.type != PointerEventType.Enter && ev.type != PointerEventType.Release &&
+                            ev.type != PointerEventType.Exit
+                        ) {
+                            continue
+                        }
+                        val buttons =
+                            (if (ev.buttons.isPrimaryPressed) 1 else 0) or
+                                (if (ev.buttons.isSecondaryPressed) 2 else 0) or
+                                (if (ev.buttons.isTertiaryPressed) 4 else 0)
+                        val changed = buttons xor prevButtons
+                        val button = when {
+                            (changed and 2) != 0 -> 2
+                            (changed and 4) != 0 -> 1
+                            (changed and 1) != 0 -> 0
+                            (buttons and 2) != 0 -> 2
+                            (buttons and 4) != 0 -> 1
+                            else -> 0
+                        }
+                        prevButtons = buttons
+                        val consumeMask = NvRuntimeAbi.POINTER_OUTCOME_MODAL_BARRIER or
+                            NvRuntimeAbi.POINTER_OUTCOME_CLAIMED or
+                            NvRuntimeAbi.POINTER_OUTCOME_CONSUMED
+                        for (change in ev.changes) {
+                            val kind = when {
+                                ev.type == PointerEventType.Exit -> NvAbi.INTERACTION_EVENT_POINTER_LEAVE
+                                !change.previousPressed && change.pressed -> NvAbi.INTERACTION_EVENT_POINTER_DOWN
+                                change.previousPressed && !change.pressed -> NvAbi.INTERACTION_EVENT_POINTER_UP
+                                else -> NvAbi.INTERACTION_EVENT_POINTER_MOVE
+                            }
+                            val ptype = when (change.type) {
+                                PointerType.Mouse -> NvAbi.POINTER_TYPE_MOUSE
+                                PointerType.Stylus, PointerType.Eraser -> NvAbi.POINTER_TYPE_PEN
+                                else -> NvAbi.POINTER_TYPE_TOUCH
+                            }
+                            val outcome = controller.dispatchPointerRaw(
+                                kind = kind,
+                                timestampUs = change.uptimeMillis * 1000L,
+                                xDp = change.position.x / densityValue,
+                                yDp = change.position.y / densityValue,
+                                pointerId = change.id.value.toInt(),
+                                pointerType = ptype,
+                                button = button,
+                                buttons = buttons,
+                                pressure = change.pressure,
+                            )
+                            if ((outcome and consumeMask) != 0) change.consume()
+                        }
                     }
                 }
             }
@@ -269,7 +337,7 @@ private fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvPaintBox(node.box, comp.paintLayer) { painter.draw(this, snapshot) }
                 .nvSemantics(node, visible)
-                .then(if (visible && node.pressable) Modifier.clickable { controller.press(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             Box(mod) { for (child in node.children) NvNodeContent(scene, child, controller, visible) }
         } else if (comp is NvComposeNativeViewComponent && snapshot != null) {
@@ -277,7 +345,7 @@ private fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvBox(node.box)
                 .nvSemantics(node, visible)
-                .then(if (visible && node.pressable) Modifier.clickable { controller.press(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
                 for (child in node.children) NvNodeContent(scene, child, controller, visible)
@@ -287,7 +355,7 @@ private fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvBox(node.box)
                 .nvSemantics(node, visible)
-                .then(if (visible && node.pressable) Modifier.clickable { controller.press(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             when (node.kind) {
                 NvNodeKind.TEXT -> {

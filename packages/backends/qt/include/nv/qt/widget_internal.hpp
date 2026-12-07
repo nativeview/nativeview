@@ -228,6 +228,11 @@ class NvQtWidget::Impl final : public QtHost {
   /// Primary pointer DOWN at owner `(x, y)` over node `hit`: light dismiss per
   /// `host::TopLayerPolicy::press_outcome`; `true` when a modal swallows the press.
   bool press_top_layer(float x, float y, uint32_t hit);
+  /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) and syncs; returns
+  /// `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER` swallows the Qt event).
+  uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                                uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us);
+  bool consume_raw_pointer_release() noexcept;
   /// Drops a destroyed view from the open / previous overlay lists.
   void forget_overlay(QtNodeView* v) noexcept;
   /// Marks `w`'s subtree inert (`kInertProperty`: no accessibility, skipped by the modal Tab trap).
@@ -247,6 +252,7 @@ class NvQtWidget::Impl final : public QtHost {
 
   NvQtWidget* owner_;
   QWidget* content_root_ = nullptr;
+  bool raw_pointer_handled_release_ = false;
   std::vector<QtNodeView*> open_overlays_;  // mounted overlay roots (last handoff)
   std::vector<QtNodeView*> prev_overlays_;  // scratch: the handoff before
   std::vector<QWidget*> scrim_pool_;        // owned `NvQtScrimWidget`s

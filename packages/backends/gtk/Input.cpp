@@ -115,6 +115,10 @@ MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state) {
       out.key = "Insert";
       out.code = "Insert";
       return out;
+    case GDK_KEY_Menu:
+      out.key = "ContextMenu";
+      out.code = "ContextMenu";
+      return out;
     case GDK_KEY_Shift_L:
       out.key = "Shift";
       out.code = "ShiftLeft";

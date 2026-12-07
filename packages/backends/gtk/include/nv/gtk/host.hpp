@@ -208,6 +208,12 @@ class NvGtkHost {
   /// tests): light-dismisses per `host::TopLayerPolicy::press_outcome`; `true` when a modal
   /// swallows the press.
   bool press_top_layer(float x, float y);
+  /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) and syncs views; returns
+  /// `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER` stops GTK propagation).
+  uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                                uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us);
+  /// Consumes whether the immediately preceding raw pointer release already targeted a node.
+  bool consume_raw_pointer_release() noexcept;
   [[nodiscard]] size_t view_count() const noexcept { return tree_.size(); }
   [[nodiscard]] uint32_t surface_id() const noexcept { return config_.surface_id; }
   [[nodiscard]] uint32_t host_instance_id() const noexcept { return host_instance_id_; }
@@ -291,6 +297,7 @@ class NvGtkHost {
   [[nodiscard]] uint32_t find_key_target(uint32_t start_id, NvInteractionEvent kind) const noexcept;
   // Top layer (TopLayer.cpp).
   void install_top_layer_press();
+  void report_gesture_settings();
   [[nodiscard]] GtkScrimSlot& scrim_slot(size_t index);
   void set_overlay_inert(GtkNodeView& view, bool inert);
   void set_background_inert(bool inert);
@@ -358,7 +365,8 @@ class NvGtkHost {
   GtkWidget* root_widget_ = nullptr;
   std::vector<std::unique_ptr<GtkScrimSlot>> scrim_pool_;
   size_t active_scrim_count_ = 0u;
-  GtkEventController* press_gesture_ = nullptr;  // capture-phase primary pointer down on `overlay_wrapper_`
+  GtkEventController* press_gesture_ = nullptr;  // capture-phase raw pointer & top-layer controller on `overlay_wrapper_`
+  bool raw_pointer_handled_release_ = false;
   host::OverlayFocusRestore modal_focus_;
   bool background_inert_ = false;
   bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard
