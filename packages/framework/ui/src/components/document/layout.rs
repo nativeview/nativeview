@@ -1,97 +1,25 @@
-//! Deterministic document pagination engine ([`paginate_document`], [`wrap_text_lines`],
-//! [`estimate_text_width`]) with widow/orphan line control, `keep_with_next` headings, repeating
-//! multi-page table headers, atomic callouts, and 2-pass `{page}`/`{total}` running headers &
-//! footers.
+//! Deterministic document pagination engine ([`paginate_document`]) with widow/orphan line
+//! control, chained `keep_with_next` headings, repeating multi-page table headers, splittable
+//! oversized callouts, and 2-pass `{page}`/`{total}` running headers & footers.
 
 use nativeview_abi::ColorRgba;
 
+use super::table::min_table_start_height;
 use super::types::{
     finite_non_neg, finite_pos, DocumentBlock, DocumentSpec, PagePrimitive, PageSpec,
     PageTextAlign, PaginatedDocument, PaginatedPage, PdfFont,
 };
+use super::wrap::wrap_text_lines;
 
-const HEADING_COLOR: ColorRgba = ColorRgba::rgb(15, 23, 42);
-const MUTED_COLOR: ColorRgba = ColorRgba::rgb(100, 116, 139);
-const TABLE_HEADER_BG: ColorRgba = ColorRgba::rgb(241, 245, 249);
-const TABLE_BORDER_COLOR: ColorRgba = ColorRgba::rgb(203, 213, 225);
+pub(crate) const HEADING_COLOR: ColorRgba = ColorRgba::rgb(15, 23, 42);
+pub(crate) const MUTED_COLOR: ColorRgba = ColorRgba::rgb(100, 116, 139);
+pub(crate) const TABLE_HEADER_BG: ColorRgba = ColorRgba::rgb(241, 245, 249);
+pub(crate) const TABLE_BORDER_COLOR: ColorRgba = ColorRgba::rgb(203, 213, 225);
 
-/// Estimates rendered horizontal advance width (in points) of `text` in `font` at `font_size`.
-#[inline]
-pub fn estimate_text_width(text: &str, font: PdfFont, font_size: f32) -> f32 {
-    let size = finite_pos(font_size, 10.5);
-    if matches!(font, PdfFont::Mono) {
-        return text.chars().count() as f32 * size * 0.60;
-    }
-    let scale = if matches!(font, PdfFont::SansBold) { 1.05 } else { 1.0 };
-    let mut units = 0.0_f32;
-    for ch in text.chars() {
-        let adv = match ch {
-            ' ' => 0.28,
-            'i' | 'l' | 'I' | '!' | '|' | '.' | ',' | ':' | ';' | '\'' => 0.28,
-            'f' | 'j' | 'r' | 't' | '(' | ')' | '[' | ']' | '-' => 0.36,
-            'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.80,
-            'A'..='Z' => 0.64,
-            _ if !ch.is_ascii() => 0.62,
-            _ => 0.52,
-        };
-        units += adv;
-    }
-    units * size * scale
-}
-
-/// Word-wraps `text` cleanly into lines fitting within `max_width` points, preserving explicit `\n`
-/// newlines and safely splitting overly long single words at UTF-8 character boundaries.
-pub fn wrap_text_lines(text: &str, font: PdfFont, font_size: f32, max_width: f32) -> Vec<String> {
-    let limit = finite_pos(max_width, 72.0);
-    let mut out = Vec::new();
-    for raw_line in text.split('\n') {
-        let trimmed_cr = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-        if trimmed_cr.is_empty() {
-            out.push(String::new());
-            continue;
-        }
-        let mut current = String::new();
-        for word in trimmed_cr.split_whitespace() {
-            let candidate = if current.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{current} {word}")
-            };
-            if estimate_text_width(&candidate, font, font_size) <= limit {
-                current = candidate;
-                continue;
-            }
-            if !current.is_empty() {
-                out.push(std::mem::take(&mut current));
-            }
-            if estimate_text_width(word, font, font_size) <= limit {
-                current.push_str(word);
-            } else {
-                // Hard-break an overly long token at valid UTF-8 char boundaries.
-                let mut chunk = String::new();
-                for ch in word.chars() {
-                    let next_len = chunk.len();
-                    chunk.push(ch);
-                    if estimate_text_width(&chunk, font, font_size) > limit && next_len > 0 {
-                        let popped = chunk.pop();
-                        out.push(std::mem::take(&mut chunk));
-                        if let Some(c) = popped {
-                            chunk.push(c);
-                        }
-                    }
-                }
-                current = chunk;
-            }
-        }
-        if !current.is_empty() {
-            out.push(current);
-        }
-    }
-    if out.is_empty() {
-        out.push(String::new());
-    }
-    out
-}
+const CALLOUT_PAD: f32 = 10.0;
+const CALLOUT_TITLE_LH: f32 = 14.5;
+const CALLOUT_BODY_LH: f32 = 13.5;
+const MAX_KEEP_WITH_NEXT_DEPTH: u8 = 8;
 
 #[inline]
 fn heading_metrics(level: u8) -> (f32, f32, f32) {
@@ -106,16 +34,16 @@ fn heading_metrics(level: u8) -> (f32, f32, f32) {
     }
 }
 
-struct Paginator {
-    spec: PageSpec,
-    pw: f32,
-    ph: f32,
-    cx: f32,
-    cy: f32,
-    cw: f32,
-    ch: f32,
-    pages: Vec<PaginatedPage>,
-    cursor_y: f32,
+pub(crate) struct Paginator {
+    pub(crate) spec: PageSpec,
+    pub(crate) pw: f32,
+    pub(crate) ph: f32,
+    pub(crate) cx: f32,
+    pub(crate) cy: f32,
+    pub(crate) cw: f32,
+    pub(crate) ch: f32,
+    pub(crate) pages: Vec<PaginatedPage>,
+    pub(crate) cursor_y: f32,
 }
 
 impl Paginator {
@@ -142,21 +70,21 @@ impl Paginator {
     }
 
     #[inline]
-    fn bottom(&self) -> f32 {
+    pub(crate) fn bottom(&self) -> f32 {
         self.cy + self.ch
     }
 
     #[inline]
-    fn remaining(&self) -> f32 {
+    pub(crate) fn remaining(&self) -> f32 {
         (self.bottom() - self.cursor_y).max(0.0)
     }
 
     #[inline]
-    fn page_has_content(&self) -> bool {
-        self.cursor_y > self.cy + 0.5
+    pub(crate) fn page_has_content(&self) -> bool {
+        self.pages.last().is_some_and(|p| !p.primitives.is_empty())
     }
 
-    fn new_page(&mut self) {
+    pub(crate) fn new_page(&mut self) {
         let idx = self.pages.len();
         self.pages.push(PaginatedPage {
             index: idx,
@@ -168,20 +96,45 @@ impl Paginator {
     }
 
     #[inline]
-    fn push_prim(&mut self, prim: PagePrimitive) {
+    pub(crate) fn push_prim(&mut self, prim: PagePrimitive) {
         if let Some(page) = self.pages.last_mut() {
             page.primitives.push(prim);
         }
     }
 
-    fn min_following_height(&self, next: Option<&DocumentBlock>) -> f32 {
-        let Some(blk) = next else {
+    fn measure_callout_height(&self, title: &str, body: &str) -> f32 {
+        let inner_w = (self.cw - CALLOUT_PAD * 2.0 - 4.0).max(24.0);
+        let title_lines = wrap_text_lines(title, PdfFont::SansBold, 10.5, inner_w);
+        let body_lines = wrap_text_lines(body, PdfFont::Sans, 9.5, inner_w);
+        CALLOUT_PAD * 2.0
+            + title_lines.len() as f32 * CALLOUT_TITLE_LH
+            + 3.0
+            + body_lines.len() as f32 * CALLOUT_BODY_LH
+    }
+
+    fn min_following_height(&self, blocks: &[DocumentBlock], idx: usize, depth: u8) -> f32 {
+        if depth >= MAX_KEEP_WITH_NEXT_DEPTH {
+            return 0.0;
+        }
+        let Some(blk) = blocks.get(idx) else {
             return 0.0;
         };
         match blk {
-            DocumentBlock::Heading { level, .. } => {
-                let (fs, _, sa) = heading_metrics(*level);
-                fs * 1.3 + sa
+            DocumentBlock::Heading {
+                level,
+                text,
+                keep_with_next,
+            } => {
+                let (fs, sb, sa) = heading_metrics(*level);
+                let lh = fs * 1.3;
+                let lines = wrap_text_lines(text, PdfFont::SansBold, fs, self.cw).len();
+                let own = sb + lines as f32 * lh + sa;
+                let tail = if *keep_with_next {
+                    self.min_following_height(blocks, idx + 1, depth + 1)
+                } else {
+                    0.0
+                };
+                (own + tail).min(self.ch)
             }
             DocumentBlock::Paragraph {
                 text,
@@ -196,13 +149,20 @@ impl Paginator {
                 let o = self.spec.orphans.max(1) as usize;
                 let w = self.spec.widows.max(1) as usize;
                 // A paragraph with fewer than `orphans + widows` lines cannot split cleanly,
-                // so `keep_with_next` must reserve the full paragraph height.
+                // so `keep_with_next` reserves the full paragraph height.
                 let min_lines = if lines < o + w { lines } else { o };
-                lh * (min_lines as f32)
+                (lh * min_lines as f32).min(self.ch)
             }
             DocumentBlock::Rule { thickness, .. } => finite_pos(*thickness, 0.75) + 4.0,
-            DocumentBlock::Table { .. } => 44.0,
-            DocumentBlock::Callout { .. } => 48.0,
+            DocumentBlock::Table {
+                headers,
+                rows,
+                col_weights,
+                ..
+            } => min_table_start_height(self.cw, self.ch, headers, rows, col_weights),
+            DocumentBlock::Callout { title, body, .. } => {
+                self.measure_callout_height(title, body).min(self.ch)
+            }
             DocumentBlock::PageBreak => 0.0,
         }
     }
@@ -226,7 +186,7 @@ impl Paginator {
         let mut start = 0usize;
         while start < lines.len() {
             let rem_lines = lines.len() - start;
-            let avail = (self.remaining() / lh).floor().max(0.0) as usize;
+            let avail = ((self.remaining() + 1e-3) / lh).floor().max(0.0) as usize;
 
             if rem_lines <= avail {
                 for line in &lines[start..] {
@@ -284,161 +244,12 @@ impl Paginator {
         }
     }
 
-    fn compute_col_widths(&self, col_count: usize, weights: &[f32]) -> Vec<f32> {
-        if col_count == 0 {
-            return Vec::new();
-        }
-        let mut raw = Vec::with_capacity(col_count);
-        let mut sum = 0.0_f32;
-        for i in 0..col_count {
-            let w = weights.get(i).copied().map_or(1.0, |v| finite_pos(v, 1.0));
-            raw.push(w);
-            sum += w;
-        }
-        let inv = if sum > 0.0 { self.cw / sum } else { self.cw / col_count as f32 };
-        raw.into_iter().map(|w| w * inv).collect()
-    }
-
-    fn render_table_row(
-        &mut self,
-        cells: &[String],
-        col_widths: &[f32],
-        font: PdfFont,
-        font_size: f32,
-        fill: Option<ColorRgba>,
-    ) {
-        let pad_x = 5.0_f32;
-        let pad_y = 4.0_f32;
-        let lh = font_size * 1.35;
-        let mut wrapped: Vec<Vec<String>> = Vec::with_capacity(col_widths.len());
-        let mut max_lines = 1usize;
-        for (i, &w) in col_widths.iter().enumerate() {
-            let text = cells.get(i).map_or("", String::as_str);
-            let lines = wrap_text_lines(text, font, font_size, (w - pad_x * 2.0).max(16.0));
-            max_lines = max_lines.max(lines.len());
-            wrapped.push(lines);
-        }
-        let row_h = max_lines as f32 * lh + pad_y * 2.0;
-
-        self.push_prim(PagePrimitive::Rect {
-            x: self.cx,
-            y: self.cursor_y,
-            width: self.cw,
-            height: row_h,
-            fill,
-            stroke: Some((TABLE_BORDER_COLOR, 0.5)),
-        });
-        let mut col_x = self.cx;
-        for (i, &w) in col_widths.iter().enumerate() {
-            if i > 0 {
-                self.push_prim(PagePrimitive::Line {
-                    x1: col_x,
-                    y1: self.cursor_y,
-                    x2: col_x,
-                    y2: self.cursor_y + row_h,
-                    color: TABLE_BORDER_COLOR,
-                    thickness: 0.5,
-                });
-            }
-            if let Some(lines) = wrapped.get(i) {
-                for (li, line) in lines.iter().enumerate() {
-                    self.push_prim(PagePrimitive::Text {
-                        x: col_x + pad_x,
-                        y: self.cursor_y + pad_y + li as f32 * lh,
-                        width: (w - pad_x * 2.0).max(12.0),
-                        font,
-                        font_size,
-                        color: HEADING_COLOR,
-                        align: PageTextAlign::Left,
-                        text: line.clone(),
-                    });
-                }
-            }
-            col_x += w;
-        }
-        self.cursor_y += row_h;
-    }
-
-    fn measure_table_row_height(&self, cells: &[String], col_widths: &[f32], font: PdfFont, fs: f32) -> f32 {
-        let lh = fs * 1.35;
-        let mut max_lines = 1usize;
-        for (i, &w) in col_widths.iter().enumerate() {
-            let text = cells.get(i).map_or("", String::as_str);
-            let lines = wrap_text_lines(text, font, fs, (w - 10.0).max(16.0));
-            max_lines = max_lines.max(lines.len());
-        }
-        max_lines as f32 * lh + 8.0
-    }
-
-    fn layout_table(
-        &mut self,
-        headers: &[String],
-        rows: &[Vec<String>],
-        col_weights: &[f32],
-        repeat_header: bool,
-    ) {
-        let col_count = headers
-            .len()
-            .max(rows.iter().map(Vec::len).max().unwrap_or(0));
-        if col_count == 0 {
-            return;
-        }
-        let widths = self.compute_col_widths(col_count, col_weights);
-        let fs = 9.5_f32;
-        let header_h = if headers.is_empty() {
-            0.0
-        } else {
-            self.measure_table_row_height(headers, &widths, PdfFont::SansBold, fs)
-        };
-        let first_row_h = rows
-            .first()
-            .map_or(0.0, |r| self.measure_table_row_height(r, &widths, PdfFont::Sans, fs));
-        if self.page_has_content() && self.remaining() < header_h + first_row_h {
-            self.new_page();
-        }
-        if !headers.is_empty() {
-            self.render_table_row(headers, &widths, PdfFont::SansBold, fs, Some(TABLE_HEADER_BG));
-        }
-        for row in rows {
-            let rh = self.measure_table_row_height(row, &widths, PdfFont::Sans, fs);
-            if self.page_has_content() && self.remaining() < rh {
-                self.new_page();
-                if repeat_header && !headers.is_empty() {
-                    self.render_table_row(
-                        headers,
-                        &widths,
-                        PdfFont::SansBold,
-                        fs,
-                        Some(TABLE_HEADER_BG),
-                    );
-                }
-            }
-            self.render_table_row(row, &widths, PdfFont::Sans, fs, None);
-        }
-        self.cursor_y += 10.0;
-    }
-
-    fn layout_callout(&mut self, title: &str, body: &str, accent: ColorRgba, bg: ColorRgba) {
-        let pad = 10.0_f32;
-        let inner_w = (self.cw - pad * 2.0 - 4.0).max(24.0);
-        let title_lines = wrap_text_lines(title, PdfFont::SansBold, 10.5, inner_w);
-        let body_lines = wrap_text_lines(body, PdfFont::Sans, 9.5, inner_w);
-        let title_lh = 14.5_f32;
-        let body_lh = 13.5_f32;
-        let box_h = pad * 2.0
-            + title_lines.len() as f32 * title_lh
-            + 3.0
-            + body_lines.len() as f32 * body_lh;
-
-        if self.page_has_content() && self.remaining() < box_h {
-            self.new_page();
-        }
-        let top = self.cursor_y;
+    fn emit_callout_box(&mut self, top: f32, height: f32, accent: ColorRgba, bg: ColorRgba) {
         self.push_prim(PagePrimitive::Rect {
             x: self.cx,
             y: top,
             width: self.cw,
-            height: box_h,
+            height,
             fill: Some(bg),
             stroke: Some((TABLE_BORDER_COLOR, 0.5)),
         });
@@ -446,46 +257,120 @@ impl Paginator {
             x: self.cx,
             y: top,
             width: 3.5,
-            height: box_h,
+            height,
             fill: Some(accent),
             stroke: None,
         });
-        let mut y = top + pad;
+    }
+
+    fn layout_callout(&mut self, title: &str, body: &str, accent: ColorRgba, bg: ColorRgba) {
+        let inner_w = (self.cw - CALLOUT_PAD * 2.0 - 4.0).max(24.0);
+        let title_lines = wrap_text_lines(title, PdfFont::SansBold, 10.5, inner_w);
+        let body_lines = wrap_text_lines(body, PdfFont::Sans, 9.5, inner_w);
+        let box_h = CALLOUT_PAD * 2.0
+            + title_lines.len() as f32 * CALLOUT_TITLE_LH
+            + 3.0
+            + body_lines.len() as f32 * CALLOUT_BODY_LH;
+
+        if box_h <= self.ch + 1e-3 {
+            if self.page_has_content() && self.remaining() < box_h {
+                self.new_page();
+            }
+            let top = self.cursor_y;
+            self.emit_callout_box(top, box_h, accent, bg);
+            let mut y = top + CALLOUT_PAD;
+            for line in title_lines {
+                self.push_prim(PagePrimitive::Text {
+                    x: self.cx + CALLOUT_PAD + 4.0,
+                    y,
+                    width: inner_w,
+                    font: PdfFont::SansBold,
+                    font_size: 10.5,
+                    color: HEADING_COLOR,
+                    align: PageTextAlign::Left,
+                    text: line,
+                });
+                y += CALLOUT_TITLE_LH;
+            }
+            y += 3.0;
+            for line in body_lines {
+                self.push_prim(PagePrimitive::Text {
+                    x: self.cx + CALLOUT_PAD + 4.0,
+                    y,
+                    width: inner_w,
+                    font: PdfFont::Sans,
+                    font_size: 9.5,
+                    color: HEADING_COLOR,
+                    align: PageTextAlign::Left,
+                    text: line,
+                });
+                y += CALLOUT_BODY_LH;
+            }
+            self.cursor_y = top + box_h + 10.0;
+            return;
+        }
+
+        // Oversized callout (`box_h > self.ch`): split cleanly line-by-line across pages with
+        // per-page background and left accent stripe so it never overflows into the footer.
+        let mut items: Vec<(PdfFont, f32, f32, String)> =
+            Vec::with_capacity(title_lines.len() + body_lines.len());
         for line in title_lines {
-            self.push_prim(PagePrimitive::Text {
-                x: self.cx + pad + 4.0,
-                y,
-                width: inner_w,
-                font: PdfFont::SansBold,
-                font_size: 10.5,
-                color: HEADING_COLOR,
-                align: PageTextAlign::Left,
-                text: line,
-            });
-            y += title_lh;
+            items.push((PdfFont::SansBold, 10.5, CALLOUT_TITLE_LH, line));
         }
-        y += 3.0;
         for line in body_lines {
-            self.push_prim(PagePrimitive::Text {
-                x: self.cx + pad + 4.0,
-                y,
-                width: inner_w,
-                font: PdfFont::Sans,
-                font_size: 9.5,
-                color: HEADING_COLOR,
-                align: PageTextAlign::Left,
-                text: line,
-            });
-            y += body_lh;
+            items.push((PdfFont::Sans, 9.5, CALLOUT_BODY_LH, line));
         }
-        self.cursor_y = top + box_h + 10.0;
+        let mut cursor = 0usize;
+        while cursor < items.len() {
+            let first_h = CALLOUT_PAD * 2.0 + items[cursor].2;
+            if self.page_has_content() && self.remaining() < first_h {
+                self.new_page();
+            }
+            let avail_inner = (self.remaining() - CALLOUT_PAD * 2.0).max(items[cursor].2);
+            let mut slice_inner = 0.0_f32;
+            let mut end = cursor;
+            while end < items.len() && (end == cursor || slice_inner + items[end].2 <= avail_inner + 1e-3)
+            {
+                slice_inner += items[end].2;
+                end += 1;
+            }
+            let slice_h = CALLOUT_PAD * 2.0 + slice_inner;
+            let top = self.cursor_y;
+            self.emit_callout_box(top, slice_h, accent, bg);
+            let mut y = top + CALLOUT_PAD;
+            for (font, fs, lh, text) in &items[cursor..end] {
+                self.push_prim(PagePrimitive::Text {
+                    x: self.cx + CALLOUT_PAD + 4.0,
+                    y,
+                    width: inner_w,
+                    font: *font,
+                    font_size: *fs,
+                    color: HEADING_COLOR,
+                    align: PageTextAlign::Left,
+                    text: text.clone(),
+                });
+                y += *lh;
+            }
+            self.cursor_y = top + slice_h;
+            cursor = end;
+            if cursor < items.len() {
+                self.new_page();
+            } else {
+                self.cursor_y += 10.0;
+            }
+        }
     }
 
     fn apply_running_chrome(&mut self, header: Option<&str>, footer: Option<&str>) {
         let total = self.pages.len();
         let mt = finite_non_neg(self.spec.margins.top, 54.0).min(self.ph * 0.35);
         let mb = finite_non_neg(self.spec.margins.bottom, 54.0).min(self.ph * 0.35);
-        let fh = finite_non_neg(self.spec.footer_height_pt, 20.0).min(self.ph * 0.15);
+        let fh = finite_non_neg(self.spec.footer_height_pt, 0.0).min(self.ph * 0.15);
+        let max_y = (self.ph - 10.0).max(0.0);
+        let header_y = (mt * 0.55).min((self.cy - 10.0).max(2.0)).clamp(2.0, max_y);
+        let footer_y = (self.ph - mb - fh * 0.45)
+            .max(self.cy + self.ch + 2.0)
+            .clamp(0.0, max_y);
 
         for page in &mut self.pages {
             let page_num = (page.index + 1).to_string();
@@ -494,7 +379,7 @@ impl Paginator {
                 let text = tpl.replace("{page}", &page_num).replace("{total}", &total_str);
                 page.primitives.push(PagePrimitive::Text {
                     x: self.cx,
-                    y: (mt * 0.55).max(10.0),
+                    y: header_y,
                     width: self.cw,
                     font: PdfFont::Sans,
                     font_size: 8.5,
@@ -507,7 +392,7 @@ impl Paginator {
                 let text = tpl.replace("{page}", &page_num).replace("{total}", &total_str);
                 page.primitives.push(PagePrimitive::Text {
                     x: self.cx,
-                    y: (self.ph - mb - fh * 0.45).max(self.cy + self.ch + 4.0),
+                    y: footer_y,
                     width: self.cw,
                     font: PdfFont::Sans,
                     font_size: 8.5,
@@ -521,8 +406,8 @@ impl Paginator {
 }
 
 /// Paginates `spec` into a deterministic sequence of [`PaginatedPage`]s honoring page margins,
-/// widow/orphan rules, `keep_with_next` headings, repeating multi-page table headers, and running
-/// `{page}`/`{total}` headers & footers.
+/// widow/orphan rules, chained `keep_with_next` headings, repeating multi-page table headers,
+/// splittable tall callouts/rows, and running `{page}`/`{total}` headers & footers.
 pub fn paginate_document(spec: &DocumentSpec) -> PaginatedDocument {
     let mut p = Paginator::new(spec.page);
 
@@ -539,17 +424,19 @@ pub fn paginate_document(spec: &DocumentSpec) -> PaginatedDocument {
                 let heading_h = lines.len() as f32 * lh + sa;
                 let extra_before = if p.page_has_content() { sb } else { 0.0 };
                 let lookahead = if *keep_with_next {
-                    p.min_following_height(spec.blocks.get(idx + 1))
+                    p.min_following_height(&spec.blocks, idx + 1, 0)
                 } else {
                     0.0
                 };
-                if p.page_has_content() && p.remaining() < extra_before + heading_h + lookahead {
+                if p.page_has_content()
+                    && p.remaining() + 1e-3 < extra_before + heading_h + lookahead
+                {
                     p.new_page();
                 } else {
                     p.cursor_y += extra_before;
                 }
                 for line in lines {
-                    if p.page_has_content() && p.remaining() < lh {
+                    if p.page_has_content() && p.remaining() + 1e-3 < lh {
                         p.new_page();
                     }
                     p.push_prim(PagePrimitive::Text {

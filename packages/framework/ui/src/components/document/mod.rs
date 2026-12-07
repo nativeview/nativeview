@@ -5,12 +5,15 @@
 pub mod layout;
 pub mod pdf;
 pub mod preview;
+mod table;
 pub mod types;
+pub mod wrap;
 
-pub use layout::{estimate_text_width, paginate_document, wrap_text_lines};
+pub use layout::paginate_document;
 pub use pdf::{export_document_pdf, export_pdf};
 pub use preview::PrintPreview;
 pub use types::{
     DocumentBlock, DocumentSpec, PageMargins, PagePrimitive, PageSpec, PageTextAlign,
     PaginatedDocument, PaginatedPage, PdfFont,
 };
+pub use wrap::{estimate_text_width, wrap_text_lines};

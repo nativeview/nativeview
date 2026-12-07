@@ -1,26 +1,45 @@
 //! Accessible interactive [`PrintPreview`] component rendering a [`PaginatedDocument`] with
-//! page navigation, zoom scaling, realistic sheet framing, and positioned vector primitives.
+//! page navigation, keyboard shortcuts (`PageUp`/`PageDown`/`ArrowLeft`/`ArrowRight`/`+`/`-`),
+//! zoom scaling, aligned/monospaced/clipped vector primitives, and polite live status updates.
 
 use std::rc::Rc;
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{untrack, LocalSignal};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::AriaRole;
+use nativeview_tables::tables::{AriaLive, AriaRole, TextAlign};
 use nativeview_view::{
     component, AnyView, AriaProps, Match, ModifierList, Node, OptProp, OptTextProp, Prop, Text,
     View,
 };
 
-use super::types::{PagePrimitive, PaginatedDocument, PaginatedPage, PdfFont};
+use super::types::{
+    finite_non_neg, finite_pos, PagePrimitive, PageTextAlign, PaginatedDocument, PaginatedPage,
+    PdfFont,
+};
 use crate::components::control_chrome::compact_toolbar_button;
+use crate::components::interactive::InteractionProps;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
+const MIN_PREVIEW_ZOOM: f32 = 0.5;
+const MAX_PREVIEW_ZOOM: f32 = 1.5;
+const ZOOM_STEP: f32 = 0.25;
+const ZOOM_EPS: f32 = 1e-4;
+
+#[inline]
+fn clean_coord(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
 fn render_sheet(page: &PaginatedPage, scale: f32) -> AnyView {
-    let s = if scale.is_finite() { scale.clamp(0.4, 2.0) } else { 1.0 };
-    let sheet_w = page.width_pt * s;
-    let sheet_h = page.height_pt * s;
+    let s = if scale.is_finite() {
+        scale.clamp(MIN_PREVIEW_ZOOM, MAX_PREVIEW_ZOOM)
+    } else {
+        1.0
+    };
+    let sheet_w = finite_pos(page.width_pt, 595.28) * s;
+    let sheet_h = finite_pos(page.height_pt, 841.89) * s;
     let mut sheet = Node::new()
         .aria(
             AriaProps::new()
@@ -31,6 +50,7 @@ fn render_sheet(page: &PaginatedPage, scale: f32) -> AnyView {
             let theme = use_theme();
             TypedStyle::new()
                 .position_relative()
+                .overflow_clip()
                 .width_px(sheet_w)
                 .height_px(sheet_h)
                 .surface(TypedSurfaceStyle {
@@ -55,16 +75,19 @@ fn render_sheet(page: &PaginatedPage, scale: f32) -> AnyView {
             } => {
                 let bg = fill.unwrap_or(ColorRgba::TRANSPARENT);
                 let (bc, bw) = stroke.unwrap_or((ColorRgba::TRANSPARENT, 0.0));
+                if bg.a == 0 && (bc.a == 0 || bw <= 0.0) {
+                    continue;
+                }
                 sheet = sheet.child(Node::new().style(
                     TypedStyle::new()
                         .position_absolute()
-                        .inset_left_px(*x * s)
-                        .inset_top_px(*y * s)
-                        .width_px(*width * s)
-                        .height_px(*height * s)
+                        .inset_left_px(clean_coord(*x) * s)
+                        .inset_top_px(clean_coord(*y) * s)
+                        .width_px(finite_non_neg(*width, 0.0) * s)
+                        .height_px(finite_non_neg(*height, 0.0) * s)
                         .surface(TypedSurfaceStyle {
                             background: bg,
-                            border_width: bw * s,
+                            border_width: finite_non_neg(bw, 0.0) * s,
                             border_color: bc,
                             border_radius: 0.0,
                             opacity: 1.0,
@@ -80,19 +103,47 @@ fn render_sheet(page: &PaginatedPage, scale: f32) -> AnyView {
                 color,
                 thickness,
             } => {
-                let left = x1.min(*x2) * s;
-                let top = y1.min(*y2) * s;
-                let w = ((x2 - x1).abs() * s).max(*thickness * s);
-                let h = ((y2 - y1).abs() * s).max(*thickness * s);
-                sheet = sheet.child(Node::new().style(
+                if color.a == 0 {
+                    continue;
+                }
+                let sx1 = clean_coord(*x1) * s;
+                let sy1 = clean_coord(*y1) * s;
+                let sx2 = clean_coord(*x2) * s;
+                let sy2 = clean_coord(*y2) * s;
+                let th = (finite_pos(*thickness, 0.5) * s).max(0.5);
+                let dx = sx2 - sx1;
+                let dy = sy2 - sy1;
+                let style = if dy.abs() < 1e-4 {
                     TypedStyle::new()
                         .position_absolute()
-                        .inset_left_px(left)
-                        .inset_top_px(top)
-                        .width_px(w)
-                        .height_px(h)
-                        .background(*color),
-                ));
+                        .inset_left_px(sx1.min(sx2))
+                        .inset_top_px(sy1 - th * 0.5)
+                        .width_px(dx.abs().max(th))
+                        .height_px(th)
+                        .background(*color)
+                } else if dx.abs() < 1e-4 {
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_left_px(sx1 - th * 0.5)
+                        .inset_top_px(sy1.min(sy2))
+                        .width_px(th)
+                        .height_px(dy.abs().max(th))
+                        .background(*color)
+                } else {
+                    let len = dx.hypot(dy).max(th);
+                    let mx = (sx1 + sx2) * 0.5;
+                    let my = (sy1 + sy2) * 0.5;
+                    let deg = dy.atan2(dx).to_degrees();
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_left_px(mx - len * 0.5)
+                        .inset_top_px(my - th * 0.5)
+                        .width_px(len)
+                        .height_px(th)
+                        .background(*color)
+                        .rotate(deg)
+                };
+                sheet = sheet.child(Node::new().style(style));
             }
             PagePrimitive::Text {
                 x,
@@ -101,28 +152,35 @@ fn render_sheet(page: &PaginatedPage, scale: f32) -> AnyView {
                 font,
                 font_size,
                 color,
+                align,
                 text,
-                ..
             } => {
+                if text.is_empty() || color.a == 0 {
+                    continue;
+                }
                 let weight = if matches!(font, PdfFont::SansBold) {
                     700u16
                 } else {
                     400u16
                 };
-                sheet = sheet.child(
-                    Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .position_absolute()
-                                .inset_left_px(*x * s)
-                                .inset_top_px(*y * s)
-                                .width_px(*width * s)
-                                .color(*color)
-                                .font_size((*font_size * s).max(6.0))
-                                .font_weight(weight),
-                        )
-                        .child(Text(text.clone())),
-                );
+                let text_align = match align {
+                    PageTextAlign::Left => TextAlign::Left,
+                    PageTextAlign::Center => TextAlign::Center,
+                    PageTextAlign::Right => TextAlign::Right,
+                };
+                let mut st = TypedStyle::new()
+                    .position_absolute()
+                    .inset_left_px(clean_coord(*x) * s)
+                    .inset_top_px(clean_coord(*y) * s)
+                    .width_px(finite_non_neg(*width, 0.0) * s)
+                    .color(*color)
+                    .font_size((finite_pos(*font_size, 10.5) * s).max(1.0))
+                    .font_weight(weight)
+                    .text_align(text_align);
+                if matches!(font, PdfFont::Mono) {
+                    st = st.font_family("monospace");
+                }
+                sheet = sheet.child(Node::new().style(st).child(Text(text.clone())));
             }
         }
     }
@@ -130,7 +188,7 @@ fn render_sheet(page: &PaginatedPage, scale: f32) -> AnyView {
 }
 
 /// Interactive paginated print-preview surface displaying one physical page sheet at a time with
-/// Previous/Next page controls and zoom scaling.
+/// Previous/Next page controls, keyboard navigation, and zoom scaling.
 #[component]
 pub fn PrintPreview(
     document: PaginatedDocument,
@@ -144,16 +202,41 @@ pub fn PrintPreview(
     let base_id = untrack(|| test_id.get().map(|t| t.as_ref().to_owned()));
     let init_z = untrack(|| {
         let z = initial_zoom.get();
-        if z.is_finite() { z.clamp(0.5, 1.5) } else { 1.0 }
+        if z.is_finite() {
+            z.clamp(MIN_PREVIEW_ZOOM, MAX_PREVIEW_ZOOM)
+        } else {
+            1.0
+        }
     });
 
     let doc = Rc::new(document);
-    let total_pages = doc.pages.len().max(1);
+    let page_count = doc.pages.len();
     let page_idx = LocalSignal::new(0usize);
     let zoom = LocalSignal::new(init_z);
 
     let btn_id = |suffix: &str| base_id.as_ref().map(|b| format!("{b}-{suffix}"));
     let title_str = doc.title.clone();
+
+    let step_prev = move || {
+        let cur = page_idx.with_untracked(|v| *v);
+        if cur > 0 {
+            page_idx.set_if_changed(cur - 1);
+        }
+    };
+    let step_next = move || {
+        let cur = page_idx.with_untracked(|v| *v);
+        if cur + 1 < page_count {
+            page_idx.set_if_changed(cur + 1);
+        }
+    };
+    let zoom_out = move || {
+        let z = zoom.with_untracked(|v| *v);
+        zoom.set_if_changed((z - ZOOM_STEP).clamp(MIN_PREVIEW_ZOOM, MAX_PREVIEW_ZOOM));
+    };
+    let zoom_in = move || {
+        let z = zoom.with_untracked(|v| *v);
+        zoom.set_if_changed((z + ZOOM_STEP).clamp(MIN_PREVIEW_ZOOM, MAX_PREVIEW_ZOOM));
+    };
 
     let toolbar = Node::new()
         .aria(AriaProps::new().role(AriaRole::Group).label("Print preview controls"))
@@ -174,6 +257,12 @@ pub fn PrintPreview(
         })
         .child(
             Node::new()
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Status)
+                        .live(AriaLive::Polite)
+                        .label("Print preview status"),
+                )
                 .style(move || {
                     let theme = use_theme();
                     TypedStyle::new()
@@ -183,54 +272,47 @@ pub fn PrintPreview(
                         .font_weight(theme.typography.label.weight)
                 })
                 .child(Text(move || {
-                    let cur = page_idx.get() + 1;
                     let pct = (zoom.get() * 100.0).round() as i32;
-                    format!("{title_str} — Page {cur} of {total_pages} ({pct}%)")
+                    let page_part = if page_count == 0 {
+                        format!("No pages ({pct}%)")
+                    } else {
+                        let cur = page_idx.get() + 1;
+                        format!("Page {cur} of {page_count} ({pct}%)")
+                    };
+                    if title_str.is_empty() {
+                        page_part
+                    } else {
+                        format!("{title_str} — {page_part}")
+                    }
                 })),
         )
         .child(compact_toolbar_button(
             btn_id("prev"),
             "Prev",
             "Previous page",
-            move || page_idx.get() > 0,
-            move || {
-                let cur = page_idx.with_untracked(|v| *v);
-                if cur > 0 {
-                    page_idx.set_if_changed(cur - 1);
-                }
-            },
+            move || page_count > 0 && page_idx.get() > 0,
+            step_prev,
         ))
         .child(compact_toolbar_button(
             btn_id("next"),
             "Next",
             "Next page",
-            move || page_idx.get() + 1 < total_pages,
-            move || {
-                let cur = page_idx.with_untracked(|v| *v);
-                if cur + 1 < total_pages {
-                    page_idx.set_if_changed(cur + 1);
-                }
-            },
+            move || page_idx.get() + 1 < page_count,
+            step_next,
         ))
         .child(compact_toolbar_button(
             btn_id("zoom-out"),
             "-",
             "Zoom out",
-            move || zoom.get() > 0.55,
-            move || {
-                let z = zoom.with_untracked(|v| *v);
-                zoom.set_if_changed((z - 0.25).clamp(0.5, 1.5));
-            },
+            move || zoom.get() > MIN_PREVIEW_ZOOM + ZOOM_EPS,
+            zoom_out,
         ))
         .child(compact_toolbar_button(
             btn_id("zoom-in"),
             "+",
             "Zoom in",
-            move || zoom.get() < 1.45,
-            move || {
-                let z = zoom.with_untracked(|v| *v);
-                zoom.set_if_changed((z + 0.25).clamp(0.5, 1.5));
-            },
+            move || zoom.get() < MAX_PREVIEW_ZOOM - ZOOM_EPS,
+            zoom_in,
         ));
 
     let doc_for_sheet = Rc::clone(&doc);
@@ -247,7 +329,33 @@ pub fn PrintPreview(
 
     Node::new()
         .test_id(test_id)
+        .with(InteractionProps::new().focusable(true))
         .with(with)
+        .on_key(InteractionEvent::KeyDown, move |ev_cx| {
+            let ev = ev_cx.event();
+            if ev.alt() || ev.ctrl() || ev.meta() || ev.is_composing() {
+                return;
+            }
+            match ev.key() {
+                "PageUp" | "ArrowLeft" => {
+                    ev_cx.prevent_default();
+                    step_prev();
+                }
+                "PageDown" | "ArrowRight" => {
+                    ev_cx.prevent_default();
+                    step_next();
+                }
+                "+" | "=" => {
+                    ev_cx.prevent_default();
+                    zoom_in();
+                }
+                "-" => {
+                    ev_cx.prevent_default();
+                    zoom_out();
+                }
+                _ => {}
+            }
+        })
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()
