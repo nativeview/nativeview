@@ -1,24 +1,39 @@
 package io.github.nativeview.modules.progress.compose
 
 import android.os.Looper
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Canvas
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.compose.NvComposeComponentRegistry
+import io.github.nativeview.compose.NvHostBridge
+import io.github.nativeview.compose.NvResourceLookup
+import io.github.nativeview.compose.NvRuntimeHost
 import io.github.nativeview.compose.NvSceneCapture
 import io.github.nativeview.compose.NvSceneState
+import io.github.nativeview.compose.NvSource
+import io.github.nativeview.compose.NvSurface
+import io.github.nativeview.compose.NvSurfaceController
+import io.github.nativeview.host.FrameHost
+import io.github.nativeview.host.NativeRuntime
+import io.github.nativeview.host.SceneReader
+import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.progress.generated.NvProgressTables
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -27,28 +42,76 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 
+/** Full Robolectric Compose UI tests for [NvProgressComposeComponent]. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NvProgressComposeComponentTest {
-    private fun packRgba(r: Int, g: Int, b: Int, a: Int): Int =
+    @get:Rule
+    val compose = createComposeRule()
+
+    private class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
+        private var listener: ((SceneReader, NvResourceLookup) -> Unit)? = null
+        var nextFrame = 1L
+
+        override fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit) {
+            this.listener = listener
+        }
+
+        override fun setEmittedEventListener(listener: ((ByteArray) -> Unit)?) {}
+        override fun start(source: NvSource): Int = 0
+        override fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int = 0
+        override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int = 0
+
+        override fun render(): Boolean {
+            scene.frameId = nextFrame++
+            listener?.invoke(scene.reader(), NvResourceLookup { null })
+            return true
+        }
+
+        override fun send(write: FrameHost.EventWriter): Int = 0
+        override fun sendEx(write: FrameHost.EventWriter, outDisposition: IntArray?): Int = 0
+        override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = 0
+        override fun pressHit(xDp: Float, yDp: Float): Long = 0L
+        override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = 0
+        override fun drainEmittedEvents(): ByteArray? = null
+        override fun snapshotState(): ByteArray? = null
+        override fun restoreState(state: ByteArray): Int = 0
+        override fun saveStateFile(path: String, schemaVersion: Int): Int = 0
+        override fun restoreStateFile(path: String, schemaVersion: Int): Int = 0
+        override fun clearStateFile(path: String): Int = 0
+        override fun saveFrame0File(path: String, appBuildId: Long, envHash: Long): Int = 0
+        override fun bootFrame0File(path: String, appBuildId: Long, envHash: Long): Int = 0
+        override fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long, envHash: Long): Int = 0
+        override fun applyHotPatch(patch: ByteArray, outChanged: BooleanArray?): Int = 0
+        override fun measureSurface(minWidthDp: Float, minHeightDp: Float, maxWidthDp: Float, maxHeightDp: Float, flags: Int): SurfaceMeasure? = null
+        override fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int = 0
+        override fun setHostCallbackBridge(bridge: NvHostBridge?): Int = 0
+        override fun completeHostRequest(requestId: Long, hostStatus: Int, payload: ByteArray?): Int = 0
+        override fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray?): Int = 0
+        override fun publishHostChannel(channelId: Int, flags: Int, payload: ByteArray?): Int = 0
+        override val dispatchIsSynchronous: Boolean = true
+        override val lastError: String = ""
+        override fun close() {}
+    }
+
+    private fun packRgba(r: Int, g: Int, b: Int, a: Int = 255): Int =
         (r and 0xFF) or ((g and 0xFF) shl 8) or ((b and 0xFF) shl 16) or ((a and 0xFF) shl 24)
 
     @Test
-    fun capturesAndDrawsDeterminateCountsDownIndeterminateTimerIntervalAndTypographyDelta() {
-        var nowS = 1025L
-        val comp = NvProgressComposeComponent { nowS }
+    fun mountsMaterial3LinearProgressIndicatorForDeterminateCountsDownIndeterminateTimerAndTint() {
+        var nowMs = 1_025_200L // t = 1025s (25% of [1000, 1100]), 800ms to next second boundary
+        val comp = NvProgressComposeComponent({ nowMs }, liveClock = true)
         val registry = NvComposeComponentRegistry().register(comp)
-        val state = NvSceneState()
-        val blue = packRgba(59, 130, 246, 255)
-        val purple = packRgba(168, 85, 247, 255)
-        val green = packRgba(16, 185, 129, 255)
+        val blue = packRgba(59, 130, 246)
+        val purple = packRgba(168, 85, 247)
+        val green = packRgba(16, 185, 129)
 
-        val scene = TestScene(frameId = 1L, epoch = 1)
-            .node(2, 1, 0f, 0f, 100f, 12f) // timer interval with tint
-            .node(3, 1, 0f, 20f, 100f, 12f) // indeterminate
-            .node(4, 1, 0f, 40f, 100f, 12f) // determinate 50% with inherited typography color
-            .node(5, 1, 0f, 60f, 100f, 12f) // countsDown 25% -> 75% filled with inherited typography color
+        val scene = TestScene(capacity = 16, frameId = 1L, epoch = 1)
+            .node(2, 1, 0f, 0f, 120f, 12f) // timer interval [1000, 1100] with tint
+            .node(3, 1, 0f, 24f, 120f, 12f) // indeterminate
+            .node(4, 1, 0f, 48f, 120f, 12f) // determinate 50% with inherited typography color
+            .node(5, 1, 0f, 72f, 120f, 12f) // countsDown 25% -> 75% filled
         scene.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
             .set(1, NvTables.Typography.COLOR, purple)
         val p = scene.table(NvProgressTables.Progress.KEY, NvProgressTables.Progress.WORDS)
@@ -62,51 +125,45 @@ class NvProgressComposeComponentTest {
         p.set(5, NvProgressTables.Progress.VALUE, 25f)
             .set(5, NvProgressTables.Progress.TOTAL, 100f)
             .set(5, NvProgressTables.Progress.COUNTS_DOWN, true)
-        scene.primary(2, 1).primary(3, 1).primary(4, 1).primary(5, 1)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "prog-timer")
+            .set(3, NvTables.DebugId.TEST_ID, "prog-indet")
+            .set(4, NvTables.DebugId.TEST_ID, "prog-det")
+            .set(5, NvTables.DebugId.TEST_ID, "prog-cd")
 
-        NvSceneCapture.capture(scene.reader(), { null }, state, registry)
-        val timerSnap = state[scene.id(2)]?.component as? NvProgressSnapshot
-        val indetSnap = state[scene.id(3)]?.component as? NvProgressSnapshot
-        val detSnap = state[scene.id(4)]?.component as? NvProgressSnapshot
-        val cdSnap = state[scene.id(5)]?.component as? NvProgressSnapshot
-        assertNotNull(timerSnap); assertNotNull(indetSnap); assertNotNull(detSnap); assertNotNull(cdSnap)
-        assertEquals(purple, detSnap!!.inheritedColorRgba)
-        assertEquals(purple, cdSnap!!.inheritedColorRgba)
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry)
+        controller.start(NvSource.App("/libnv_app.so"))
 
-        val painter = comp.createPainter() as NvProgressComposeComponent.LiveProgressPainter
-        fun render(snap: NvProgressSnapshot): ImageBitmap {
-            val img = ImageBitmap(100, 12)
-            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(100f, 12f)) {
-                painter.draw(this, snap)
-            }
-            return img
+        compose.setContent {
+            NvSurface(controller, Modifier.size(200.dp, 120.dp))
         }
+        compose.waitForIdle()
 
-        // Timer interval: 25% at t=1025, 80% at t=1080.
-        val pxEarly = render(timerSnap!!).toPixelMap()
-        assertEquals(0xFF3B82F6.toInt(), pxEarly[15, 6].toArgb())
-        assertEquals(51, pxEarly[60, 6].toArgb() ushr 24)
-        nowS = 1080L
-        assertEquals(0xFF3B82F6.toInt(), render(timerSnap).toPixelMap()[60, 6].toArgb())
+        compose.onNode(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo(0.25f, 0f..1f),
+            ),
+        ).assertIsDisplayed()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.50f, 0f..1f))).assertIsDisplayed()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.75f, 0f..1f))).assertIsDisplayed()
 
-        // Indeterminate: centered capsule filled at x=50, track at x=10 and x=90.
-        val pxIndet = render(indetSnap!!).toPixelMap()
-        assertEquals(51, pxIndet[10, 6].toArgb() ushr 24)
-        assertEquals(0xFF3B82F6.toInt(), pxIndet[50, 6].toArgb())
-        assertEquals(51, pxIndet[90, 6].toArgb() ushr 24)
+        // Advance clock by 800ms to hit next 1 Hz boundary (t = 1026s -> 0.26f).
+        nowMs += 800L
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(800))
+        compose.waitForIdle()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.26f, 0f..1f))).assertIsDisplayed()
 
-        // Determinate 50% with inherited purple.
-        val pxDet = render(detSnap).toPixelMap()
-        assertEquals(0xFFA855F7.toInt(), pxDet[25, 6].toArgb())
-        assertEquals(51, pxDet[75, 6].toArgb() ushr 24)
+        // Ancestor-only Typography delta updates inherited color of clean node 4.
+        val state = NvSceneState()
+        NvSceneCapture.capture(scene.reader(), { null }, state, registry)
+        val detSnap1 = state[scene.id(4)]?.component as? NvProgressSnapshot
+        assertNotNull(detSnap1)
+        assertEquals(purple, detSnap1!!.inheritedColorRgba)
 
-        // CountsDown 25% -> 75% filled with inherited purple.
-        val pxCd = render(cdSnap).toPixelMap()
-        assertEquals(0xFFA855F7.toInt(), pxCd[65, 6].toArgb())
-        assertEquals(51, pxCd[90, 6].toArgb() ushr 24)
-
-        // High #3: Ancestor-only Typography delta updates inherited color of clean node 4!
-        val f2 = TestScene(frameId = 2L, epoch = 1).node(4, 1, 0f, 40f, 100f, 12f)
+        val f2 = TestScene(frameId = 2L, epoch = 1).node(4, 1, 0f, 48f, 120f, 12f)
         f2.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
             .set(1, NvTables.Typography.COLOR, green)
             .dirtyOwners(f2.id(1))
@@ -119,70 +176,39 @@ class NvProgressComposeComponentTest {
         NvSceneCapture.capture(f2.reader(), { null }, state, registry)
         val detSnap2 = state[f2.id(4)]?.component as NvProgressSnapshot
         assertEquals(green, detSnap2.inheritedColorRgba)
-        assertEquals(0xFF10B981.toInt(), render(detSnap2).toPixelMap()[25, 6].toArgb())
     }
 
     @Test
-    fun liveComposePainterSchedulesForTimerIntervalPausesOnStaticAndCancelsCleanly() {
-        var nowMs = 1_050_200L // 800ms to next wall-second boundary
-        val comp = NvProgressComposeComponent({ nowMs }, liveClock = true)
-        val painter = comp.createPainter() as NvProgressComposeComponent.LiveProgressPainter
-        val blue = packRgba(59, 130, 246, 255)
-        val liveSnap = NvProgressSnapshot(
-            value = 0f, total = 1f, indeterminate = false, countsDown = false,
-            timerStartS = 1000L, timerEndS = 1100L, hasTint = true, tintRgba = blue, inheritedColorRgba = blue,
+    fun defersVisualChildrenToUnstyledBox() {
+        val scene = TestScene(capacity = 8, frameId = 1L)
+            .node(2, 1, 0f, 0f, 140f, 24f)
+            .node(3, 2, 4f, 2f, 80f, 20f)
+        scene.table(NvProgressTables.Progress.KEY, NvProgressTables.Progress.WORDS)
+            .set(2, NvProgressTables.Progress.VALUE, 60f)
+            .set(2, NvProgressTables.Progress.TOTAL, 100f)
+        scene.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            .set(3, NvTables.Text.TEXT, "CustomBar60%")
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "prog-composite")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(
+            host,
+            NvComposeComponentRegistry().register(NvProgressComposeComponent.withFixedNow(1000L)),
         )
-        val staticSnap = liveSnap.copy(timerStartS = 0L, timerEndS = 0L, value = 50f, total = 100f)
+        controller.start(NvSource.App("/libnv_app.so"))
 
-        fun drawSnap(snap: NvProgressSnapshot) {
-            val img = ImageBitmap(100, 12)
-            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(100f, 12f)) {
-                painter.draw(this, snap)
-            }
+        compose.setContent {
+            NvSurface(controller, Modifier.size(200.dp, 80.dp))
         }
+        compose.waitForIdle()
 
-        painter.onRemembered()
-        drawSnap(liveSnap)
-        assertTrue(painter.scheduled)
-        assertEquals(0L, painter.tickState.longValue)
-
-        nowMs += 799L
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(799))
-        assertEquals(0L, painter.tickState.longValue)
-
-        nowMs += 1L
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1))
-        assertEquals(1L, painter.tickState.longValue)
-        assertTrue(painter.scheduled)
-
-        drawSnap(staticSnap)
-        assertFalse("paused on static determinate bar", painter.scheduled)
-        nowMs += 2000L
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2000))
-        assertEquals(1L, painter.tickState.longValue)
-
-        drawSnap(liveSnap)
-        assertTrue(painter.scheduled)
-        painter.onForgotten()
-        assertFalse(painter.scheduled)
-        nowMs += 2000L
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2000))
-        assertEquals(1L, painter.tickState.longValue)
-
-        painter.onRemembered()
-        drawSnap(liveSnap)
-        assertTrue(painter.scheduled)
-        painter.onAbandoned()
-        assertFalse(painter.scheduled)
-
-        // withFixedNow never schedules ticks.
-        val fixedPainter = NvProgressComposeComponent.withFixedNow(1050L)
-            .createPainter() as NvProgressComposeComponent.LiveProgressPainter
-        fixedPainter.onRemembered()
-        val img = ImageBitmap(100, 12)
-        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(100f, 12f)) {
-            fixedPainter.draw(this, liveSnap)
-        }
-        assertFalse(fixedPainter.scheduled)
+        compose.onNodeWithText("CustomBar60%").assertIsDisplayed()
+        assertNull(
+            compose.onNodeWithTag("prog-composite")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ProgressBarRangeInfo),
+        )
     }
 }

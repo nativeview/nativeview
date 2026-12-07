@@ -238,13 +238,19 @@ pub(crate) fn build_android_view_apk(
         sdk.join("packages/modules/image/android/src/main/java"),
         sdk.join("packages/modules/linking/android/src/main/java"),
         sdk.join("packages/modules/media-fit/android/src/main/java"),
+        sdk.join("packages/modules/progress/android/src/main/java"),
         sdk.join("packages/modules/svg/android/src/main/java"),
         sdk.join("packages/modules/text-input/android/src/main/java"),
+        sdk.join("packages/modules/toggle/android/src/main/java"),
         sdk.join("hosts/android-shell/android-app/src"),
     ];
     let mut java_sources = collect_files_with_ext(&java_roots, "java")?;
-    // `SvgRemoteViews.java` is AppWidget-only and references AGP-generated `R.layout`/`R.id`.
-    java_sources.retain(|p| p.file_name().and_then(|n| n.to_str()) != Some("SvgRemoteViews.java"));
+    // `*RemoteViews.java` builders are AppWidget-only and reference AGP-generated `R.layout`/`R.id`.
+    java_sources.retain(|p| {
+        !p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with("RemoteViews.java"))
+    });
     if java_sources.is_empty() {
         return Err("no Java sources found for Android view host".to_owned());
     }

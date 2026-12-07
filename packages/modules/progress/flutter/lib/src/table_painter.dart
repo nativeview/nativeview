@@ -10,6 +10,8 @@ import 'package:flutter/rendering.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_progress_dart/nativeview_progress_dart.dart';
 
+import 'resolve.dart';
+
 /// Self-cleaning 1 Hz one-shot repaint ticker: arms only when a live timer node is painted while
 /// a render object is listening, stops naturally once no live timer is painted, and cancels
 /// immediately when the last listener detaches.
@@ -81,6 +83,10 @@ final class NvProgressTablePainter extends NvTablePainter {
   Key64 get tableKey => ProgressTable.key;
 
   @override
+  bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) =>
+      !progressHasVisualChildren(tree, index);
+
+  @override
   Listenable? get repaint => _ticker;
 
   /// Whether a live repaint timer is currently armed (for deterministic unit tests).
@@ -105,6 +111,11 @@ final class NvProgressTablePainter extends NvTablePainter {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
+    if (progressHasVisualChildren(ctx.tree, index)) {
+      return;
+    }
+    // `NvScenePainter._node` already wraps explicit `Visual.opacity < 1.0` in `pushOpacity`/`saveLayer`;
+    // paint colors at full local alpha here so opacity is never double-applied.
     final fg = table.optColor(row, ProgressTable.tint) ?? Rgba(_inheritedTextColor(ctx.tree.s, index));
     final fgColor = nvColor(fg.packed);
     final bgAlpha = math.max(24, (fg.a * 51 + 127) ~/ 255);

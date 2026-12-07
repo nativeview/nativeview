@@ -7,6 +7,8 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.ProgressBar
+import android.widget.Switch
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
@@ -47,6 +49,7 @@ import io.github.nativeview.modules.image.generated.NvImageTables
 import io.github.nativeview.modules.image.imageSourceBytes
 import io.github.nativeview.modules.progress.NvProgressAndroidComponent
 import io.github.nativeview.modules.progress.compose.NvProgressComposeComponent
+import io.github.nativeview.modules.progress.compose.NvProgressSnapshot
 import io.github.nativeview.modules.progress.generated.NvProgressTables
 import io.github.nativeview.modules.svg.NvSvgAndroidComponent
 import io.github.nativeview.modules.svg.SvgFixture
@@ -59,6 +62,7 @@ import io.github.nativeview.modules.textinput.compose.NvTextInputSnapshot
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables
 import io.github.nativeview.modules.toggle.NvToggleAndroidComponent
 import io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent
+import io.github.nativeview.modules.toggle.compose.NvToggleSnapshot
 import io.github.nativeview.modules.toggle.generated.NvToggleTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -212,14 +216,12 @@ class NvStandardAndroidComponentsTest {
             }
         }
 
-        // 1. Jetpack Compose: all 8 resolve, capture snapshots, and paint/decode real pixels.
+        // 1. Jetpack Compose: paint leaves draw pixels; native-view leaves capture typed snapshots.
         val state = NvSceneState()
         NvSceneCapture.capture(scene.reader(), composeLookup, state, compose)
         val expectedCompose = listOf(
             2 to Pair(NvSvgComposeComponent::class.java, 100 to 100),
-            4 to Pair(NvToggleComposeComponent::class.java, 60 to 32),
             5 to Pair(NvGaugeComposeComponent::class.java, 80 to 80),
-            6 to Pair(NvProgressComposeComponent::class.java, 100 to 16),
             7 to Pair(NvDateTextComposeComponent::class.java, 140 to 32),
             8 to Pair(NvChartsComposeComponent::class.java, 200 to 90),
         )
@@ -277,7 +279,18 @@ class NvStandardAndroidComponentsTest {
         val buttonSnap = buttonNode.component as NvButtonSnapshot
         assertEquals("Pack Save", buttonSnap.label)
 
-        // 2. Android Views: all 8 components (6 paint leaves + ImageView + EditText) resolve and render.
+        val toggleNode = state[scene.id(4)]!!
+        assertTrue(compose.componentAtSlot(toggleNode.componentSlot) is NvToggleComposeComponent)
+        val toggleSnap = toggleNode.component as NvToggleSnapshot
+        assertTrue(toggleSnap.checked)
+
+        val progressNode = state[scene.id(6)]!!
+        assertTrue(compose.componentAtSlot(progressNode.componentSlot) is NvProgressComposeComponent)
+        val progressSnap = progressNode.component as NvProgressSnapshot
+        assertEquals(60f, progressSnap.value, 0.001f)
+        assertEquals(100f, progressSnap.total, 0.001f)
+
+        // 2. Android Views: paint leaves + native widgets (ImageView, EditText, Button, Switch, ProgressBar).
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
         host.put(12, NvChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(chartSpecBytes))
@@ -289,9 +302,7 @@ class NvStandardAndroidComponentsTest {
 
         val expectedAndroid = listOf(
             2 to Pair(NvSvgAndroidComponent::class.java, 100 to 100),
-            4 to Pair(NvToggleAndroidComponent::class.java, 60 to 32),
             5 to Pair(NvGaugeAndroidComponent::class.java, 80 to 80),
-            6 to Pair(NvProgressAndroidComponent::class.java, 100 to 16),
             7 to Pair(NvDateTextAndroidComponent::class.java, 140 to 32),
             8 to Pair(NvChartsAndroidComponent::class.java, 200 to 90),
         )
@@ -320,6 +331,12 @@ class NvStandardAndroidComponentsTest {
 
         val btn = renderer.viewOf(scene.id(11)) as Button
         assertEquals("Pack Save", btn.text.toString())
+
+        val sw = renderer.viewOf(scene.id(4)) as Switch
+        assertTrue(sw.isChecked)
+
+        val pb = renderer.viewOf(scene.id(6)) as ProgressBar
+        assertEquals(600, pb.progress)
     }
 
     @Test

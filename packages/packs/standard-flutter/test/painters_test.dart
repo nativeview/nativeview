@@ -108,7 +108,13 @@ void main() {
     final layerKeys = standardFlutterLayerPainters().map((p) => p.tableKey).toList();
     expect(layerKeys, isEmpty);
     final overlayKeys = standardFlutterOverlays().map((o) => o.tableKey).toList();
-    expect(overlayKeys, <Key64>[TextInputTable.key, ButtonTable.key, PressableTable.key]);
+    expect(overlayKeys, <Key64>[
+      TextInputTable.key,
+      ButtonTable.key,
+      PressableTable.key,
+      ToggleTable.key,
+      ProgressTable.key,
+    ]);
 
     final svgBytes = File('../../modules/svg/tests/fixtures/native_paint.svgpic').readAsBytesSync();
     final pngBytes = makeSolidPngBytes(14, 165, 233, width: 4, height: 4);

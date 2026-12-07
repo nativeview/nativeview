@@ -41,22 +41,27 @@ void registerStandardFlutterLayerPainters(List<NvTableLayerPainter> target) {
   // are supplied via `extra` on [standardFlutterLayerPainters].
 }
 
-/// Appends the standard interactive [NvTableOverlay]s (`nv.text_input`, `nv.button`, `nv.pressable`) onto [target].
-void registerStandardFlutterOverlays(List<NvTableOverlay<NvOverlayNodeSnapshot>> target) {
-  target.addAll(const <NvTableOverlay<NvOverlayNodeSnapshot>>[
-    NvTextInputFlutterOverlay(),
-    NvButtonFlutterOverlay(),
-    NvPressableFlutterOverlay(),
+/// Appends the standard interactive [NvTableOverlay]s (`nv.text_input`, `nv.button`, `nv.pressable`, `nv.toggle`, `nv.progress`) onto [target].
+void registerStandardFlutterOverlays(
+  List<NvTableOverlay<NvOverlayNodeSnapshot>> target, {
+  int Function()? nowEpochSeconds,
+}) {
+  target.addAll(<NvTableOverlay<NvOverlayNodeSnapshot>>[
+    const NvTextInputFlutterOverlay(),
+    const NvButtonFlutterOverlay(),
+    const NvPressableFlutterOverlay(),
+    const NvToggleFlutterOverlay(),
+    NvProgressFlutterOverlay(nowEpochSeconds: nowEpochSeconds),
   ]);
 }
 
-/// Builds the standard list of interactive Flutter [NvTableOverlay]s (`nv.text_input`),
-/// optionally followed by [extra].
+/// Builds the standard list of interactive Flutter [NvTableOverlay]s, optionally followed by [extra].
 List<NvTableOverlay<NvOverlayNodeSnapshot>> standardFlutterOverlays({
+  int Function()? nowEpochSeconds,
   Iterable<NvTableOverlay<NvOverlayNodeSnapshot>> extra = const <NvTableOverlay<NvOverlayNodeSnapshot>>[],
 }) {
   final overlays = <NvTableOverlay<NvOverlayNodeSnapshot>>[];
-  registerStandardFlutterOverlays(overlays);
+  registerStandardFlutterOverlays(overlays, nowEpochSeconds: nowEpochSeconds);
   overlays.addAll(extra);
   return overlays;
 }
