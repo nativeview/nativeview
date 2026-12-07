@@ -219,48 +219,43 @@ pub(crate) fn line_align_offset_logical(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MeasureKeyMeta {
+    pub(crate) font_size_bits: u32,
+    pub(crate) line_height_bits: u32,
+    pub(crate) font_weight: u16,
+    pub(crate) font_style: u8,
+    pub(crate) max_lines: u32,
+    pub(crate) max_width_bits: u32,
+}
+
 #[inline]
-pub(crate) fn hash_measure_key(
-    text: &str,
-    font_size_bits: u32,
-    font_weight: u16,
-    monospace: bool,
-    max_width_bits: u32,
-) -> u64 {
+pub(crate) fn hash_measure_key(text: &str, family: &str, meta: MeasureKeyMeta) -> u64 {
     let mut h = Xxh64Hasher::new(0);
     h.update(text.as_bytes());
-    h.update(&[0xFF, u8::from(monospace)]);
-    h.update(&font_weight.to_le_bytes());
-    h.update_u32(font_size_bits);
-    h.update_u32(max_width_bits);
+    h.update(&[0xFF]);
+    h.update(family.as_bytes());
+    h.update(&[0xFE, meta.font_style]);
+    h.update(&meta.font_weight.to_le_bytes());
+    h.update_u32(meta.font_size_bits);
+    h.update_u32(meta.line_height_bits);
+    h.update_u32(meta.max_lines);
+    h.update_u32(meta.max_width_bits);
     h.digest()
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct MeasureCacheEntry {
     pub(crate) text: String,
-    pub(crate) font_size_bits: u32,
-    pub(crate) font_weight: u16,
-    pub(crate) monospace: bool,
-    pub(crate) max_width_bits: u32,
-    pub(crate) size: (f32, f32),
+    pub(crate) family: String,
+    pub(crate) meta: MeasureKeyMeta,
+    pub(crate) metrics: nativeview_layout::TextMetrics,
 }
 
 impl MeasureCacheEntry {
     #[inline]
-    pub(crate) fn matches(
-        &self,
-        text: &str,
-        font_size_bits: u32,
-        font_weight: u16,
-        monospace: bool,
-        max_width_bits: u32,
-    ) -> bool {
-        self.font_size_bits == font_size_bits
-            && self.font_weight == font_weight
-            && self.monospace == monospace
-            && self.max_width_bits == max_width_bits
-            && self.text == text
+    pub(crate) fn matches(&self, text: &str, family: &str, meta: MeasureKeyMeta) -> bool {
+        self.meta == meta && self.family == family && self.text == text
     }
 }
 

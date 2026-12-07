@@ -40,7 +40,10 @@ pub use measure::{
     HeuristicTextMeasurer, ResolvedFamily, ResolvedTextStyle, TextMeasurer, TextStyle,
     resolve_inherited_text,
 };
-pub use text_metrics::{CaretRect, TextHitPosition, TextMetrics};
+pub use text_metrics::{
+    CaretRect, TextHitPosition, TextMetrics, clamp_char_boundary, count_explicit_lines,
+    fallback_line_metrics, paragraph_start_byte,
+};
 pub use paragraph::{InheritedText, ParagraphStore};
 pub use paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,

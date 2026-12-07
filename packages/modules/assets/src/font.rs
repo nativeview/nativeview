@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use nativeview_resources::{
-    AssetError, AssetSource, FontFaceData, FontQuery, FontSource, FontSourceChain,
+    empty_arc_str, AssetError, AssetSource, FontFaceData, FontQuery, FontSource, FontSourceChain,
 };
 
 use crate::{strip_asset_scheme, BundleAssetSource};
@@ -52,24 +52,26 @@ impl BundleFontSource {
         &self.assets
     }
 
-    fn try_load_candidate(
+    fn try_load_variant(
         &self,
-        stem: &str,
-        query: &FontQuery<'_>,
+        uri_buf: &mut String,
+        base_len: usize,
+        suffix: &str,
+        family: &str,
+        matched_weight: u16,
+        matched_italic: bool,
     ) -> Option<Result<FontFaceData, AssetError>> {
-        let dir = self.fonts_dir.trim_matches('/');
         for ext in FONT_EXTS {
-            let uri = if dir.is_empty() {
-                format!("asset://{stem}.{ext}")
-            } else {
-                format!("asset://{dir}/{stem}.{ext}")
-            };
-            match self.assets.load(&uri) {
+            uri_buf.truncate(base_len);
+            uri_buf.push_str(suffix);
+            uri_buf.push('.');
+            uri_buf.push_str(ext);
+            match self.assets.load(uri_buf) {
                 Some(Ok(payload)) => {
                     return Some(Ok(FontFaceData {
-                        family: Arc::from(query.family.trim()),
-                        weight: query.weight,
-                        italic: query.italic,
+                        family: Arc::from(family),
+                        weight: matched_weight,
+                        italic: matched_italic,
                         bytes: payload.bytes,
                         face_index: 0,
                     }));
@@ -124,33 +126,47 @@ impl FontSource for BundleFontSource {
 
     fn load_font(&self, query: &FontQuery<'_>) -> Option<Result<FontFaceData, AssetError>> {
         let slug = family_to_slug(query.family)?;
+        let family = query.family.trim();
+        let dir = self.fonts_dir.trim_matches('/');
+        let mut uri_buf = String::with_capacity(
+            "asset://".len() + dir.len() + 1 + slug.len() + "-bold-italic.ttf".len(),
+        );
+        uri_buf.push_str("asset://");
+        if !dir.is_empty() {
+            uri_buf.push_str(dir);
+            uri_buf.push('/');
+        }
+        uri_buf.push_str(&slug);
+        let base_len = uri_buf.len();
+
         let is_bold = query.weight >= 600;
-        if is_bold && query.italic {
-            let candidate = format!("{slug}-bold-italic");
-            if let Some(res) = self.try_load_candidate(&candidate, query) {
-                return Some(res);
-            }
+        if is_bold
+            && query.italic
+            && let Some(res) =
+                self.try_load_variant(&mut uri_buf, base_len, "-bold-italic", family, 700, true)
+        {
+            return Some(res);
         }
-        if is_bold {
-            let candidate = format!("{slug}-bold");
-            if let Some(res) = self.try_load_candidate(&candidate, query) {
-                return Some(res);
-            }
+        if is_bold
+            && let Some(res) =
+                self.try_load_variant(&mut uri_buf, base_len, "-bold", family, 700, false)
+        {
+            return Some(res);
         }
-        if query.italic {
-            let candidate = format!("{slug}-italic");
-            if let Some(res) = self.try_load_candidate(&candidate, query) {
-                return Some(res);
-            }
+        if query.italic
+            && let Some(res) =
+                self.try_load_variant(&mut uri_buf, base_len, "-italic", family, 400, true)
+        {
+            return Some(res);
         }
-        self.try_load_candidate(&slug, query)
+        self.try_load_variant(&mut uri_buf, base_len, "", family, 400, false)
     }
 
     fn load_uri(&self, uri: &str) -> Option<Result<FontFaceData, AssetError>> {
         strip_asset_scheme(uri)?;
         let res = self.assets.load(uri)?;
         Some(res.map(|payload| FontFaceData {
-            family: Arc::from(""),
+            family: empty_arc_str(),
             weight: 400,
             italic: false,
             bytes: payload.bytes,
@@ -193,7 +209,25 @@ mod tests {
             .expect("bold found")
             .expect("ok");
         assert_eq!(bold.format(), FontFormat::OpenType);
+        assert_eq!(bold.weight, 700);
+        assert!(!bold.italic);
         assert_eq!(&*bold.bytes, &bold_bytes);
+
+        // P1-4: fallback from missing `-bold-italic` to `-bold` reports actual matched metadata.
+        let bold_italic_fallback = source
+            .load_font(&FontQuery::new("JetBrains Mono").with_weight(700).with_italic(true))
+            .expect("falls back to bold")
+            .expect("ok");
+        assert_eq!(bold_italic_fallback.weight, 700);
+        assert!(!bold_italic_fallback.italic);
+
+        // Fallback from missing `-italic` to base regular reports `(400, false)`.
+        let italic_fallback = source
+            .load_font(&FontQuery::new("JetBrains Mono").with_italic(true))
+            .expect("falls back to regular")
+            .expect("ok");
+        assert_eq!(italic_fallback.weight, 400);
+        assert!(!italic_fallback.italic);
 
         let uri = source
             .load_uri("asset://fonts/jetbrains-mono.ttf")

@@ -10,7 +10,7 @@ pub mod paragraph;
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cosmic_text::{Attrs, Family, FontSystem, Weight};
@@ -23,11 +23,7 @@ use nativeview_resources::{
 
 use crate::font::BitmapFontTextMeasurer;
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
-use crate::text_cache::{
-    canonical_f32, hash_measure_key, layout_text, line_height_for, sanitize_font_size,
-    sanitize_font_weight,
-    MeasureCacheEntry, TextLayoutParams,
-};
+use crate::text_cache::{line_height_for, sanitize_font_size, sanitize_font_weight, MeasureCacheEntry};
 
 pub use crate::text_cache::{
     parse_font_weight, SkiaShapedGlyph, SkiaShapedRuns, TextAlign, DEFAULT_FONT_SIZE,
@@ -44,11 +40,12 @@ const MAX_PARA_HIT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 /// available.
 pub struct CosmicTextEngine {
     font_system: Mutex<FontSystem>,
-    measure_cache: Mutex<SlabLru<u64, MeasureCacheEntry, IdentityU64BuildHasher>>,
+    pub(crate) measure_cache: Mutex<SlabLru<u64, MeasureCacheEntry, IdentityU64BuildHasher>>,
     pub(crate) para_hit_cache:
         Mutex<SlabLru<u64, crate::text_paragraph::CachedParagraphHitLayout, IdentityU64BuildHasher>>,
     pub(crate) has_system_fonts: AtomicBool,
     pub(crate) loaded_font_count: AtomicUsize,
+    pub(crate) font_epoch: AtomicU64,
     hub_registered: AtomicBool,
     #[cfg(test)]
     pub(crate) fail_face_load: std::sync::atomic::AtomicBool,
@@ -120,6 +117,7 @@ impl CosmicTextEngine {
             )),
             has_system_fonts: AtomicBool::new(has_system_fonts),
             loaded_font_count: AtomicUsize::new(loaded_font_count),
+            font_epoch: AtomicU64::new(0),
             hub_registered: AtomicBool::new(false),
             #[cfg(test)]
             fail_face_load: std::sync::atomic::AtomicBool::new(false),
@@ -151,6 +149,13 @@ impl CosmicTextEngine {
     #[inline]
     pub fn loaded_font_count(&self) -> usize {
         self.loaded_font_count.load(Ordering::Acquire)
+    }
+
+    /// Monotonic font-database epoch bumped whenever [`Self::load_font_bytes`] adds faces so
+    /// renderer-side `TextBlob` / `Typeface` caches invalidate automatically.
+    #[inline]
+    pub fn font_epoch(&self) -> u64 {
+        self.font_epoch.load(Ordering::Acquire)
     }
 
     pub fn clear_caches(&self) {
@@ -242,84 +247,14 @@ impl CosmicTextEngine {
         if !self.has_system_fonts() {
             return BitmapFontTextMeasurer.measure_text(text, font_size, max_width);
         }
-
-        let fs = sanitize_font_size(font_size);
-        let weight = sanitize_font_weight(font_weight);
-        let lh = line_height_for(fs);
-
-        let normalized_max_w = match max_width {
-            Some(mw) if !mw.is_finite() || mw <= 0.0 => {
-                let explicit_lines = text.split('\n').count().max(1) as f32;
-                return (0.0, (explicit_lines * lh).ceil());
-            }
-            Some(mw) => Some(canonical_f32(mw)),
-            None => None,
+        let style = TextStyle {
+            font_family: if monospace { "monospace" } else { "" },
+            font_size: sanitize_font_size(font_size),
+            font_weight: sanitize_font_weight(font_weight),
+            ..TextStyle::default()
         };
-
-        let params = TextLayoutParams::new(fs, weight, TextAlign::Left, normalized_max_w, 0.0)
-            .with_monospace(monospace);
-        let fs_bits = params.font_size_bits();
-        let mw_bits = params.wrap_width_bits();
-        let cache_hash = hash_measure_key(text, fs_bits, weight, monospace, mw_bits);
-
-        if let Ok(mut cache) = self.measure_cache.lock()
-            && let Some(entry) = cache.get_mut(&cache_hash)
-            && entry.matches(text, fs_bits, weight, monospace, mw_bits)
-        {
-            return entry.size;
-        }
-
-        let size = {
-            let mut font_system = self.lock_font_system();
-            let buffer = layout_text(&mut font_system, text, params);
-
-            let mut max_line_w = 0.0f32;
-            let mut total_h = 0.0f32;
-            let mut run_count = 0usize;
-            for run in buffer.layout_runs() {
-                if run.line_w.is_finite() {
-                    max_line_w = max_line_w.max(run.line_w);
-                }
-                let bottom = run.line_top + run.line_height;
-                if bottom.is_finite() {
-                    total_h = total_h.max(bottom);
-                }
-                run_count += 1;
-            }
-
-            if run_count == 0 {
-                let explicit_lines = text.split('\n').count().max(1) as f32;
-                (1.0, (explicit_lines * lh).ceil())
-            } else {
-                // Add a 1px subpixel/hinting margin so subsequent shaping against `rect.width`
-                // never wraps the final word or clips right-side glyph overhang.
-                let ceiled_w = (max_line_w + 1.0).ceil().max(1.0);
-                let final_w = match params.wrap_width {
-                    Some(mw) => ceiled_w.min(mw),
-                    None => ceiled_w,
-                };
-                let final_h = total_h.max(lh).ceil();
-                (final_w, final_h)
-            }
-        };
-
-        if let Ok(mut cache) = self.measure_cache.lock() {
-            let entry_bytes = 64 + text.len();
-            cache.insert(
-                cache_hash,
-                MeasureCacheEntry {
-                    text: text.to_owned(),
-                    font_size_bits: fs_bits,
-                    font_weight: weight,
-                    monospace,
-                    max_width_bits: mw_bits,
-                    size,
-                },
-                entry_bytes,
-            );
-        }
-
-        size
+        let m = self.measure_metrics_styled(text, &style, max_width);
+        (m.width, m.height)
     }
 }
 
@@ -333,11 +268,11 @@ impl MemoryTrimParticipant for CosmicTextEngine {
     }
 }
 
-/// Measures with the size and weight the Skia painter shapes with; `nowrap` / `pre` never wrap.
+/// Measures with the unified cached HarfBuzz pipeline so `measure` and `measure_metrics` never diverge.
 impl TextMeasurer for CosmicTextEngine {
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
-        let max_width = max_width.filter(|_| style.wraps());
-        self.measure_text_with_weight(text, style.font_size, style.font_weight, max_width)
+        let m = self.measure_metrics_styled(text, style, max_width);
+        (m.width, m.height)
     }
 
     fn measure_metrics(

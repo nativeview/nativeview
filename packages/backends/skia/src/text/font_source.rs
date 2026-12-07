@@ -7,13 +7,17 @@ use std::sync::Arc;
 use cosmic_text::fontdb::{Family as DbFamily, Query as DbQuery, Style as DbStyle, Weight as DbWeight};
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use nativeview_layout::{
-    CaretRect, HeuristicTextMeasurer, TextHitPosition, TextMeasurer, TextMetrics, TextStyle,
+    clamp_char_boundary, fallback_line_metrics, paragraph_start_byte, CaretRect,
+    HeuristicTextMeasurer, TextHitPosition, TextMeasurer, TextMetrics, TextStyle,
 };
 use nativeview_resources::{AssetBytes, AssetError, FontFaceData, FontQuery, FontSource, FontSourceChain};
 use nativeview_tables::tables::FontStyle;
 
 use crate::text::CosmicTextEngine;
-use crate::text_cache::{line_height_for, sanitize_font_size, sanitize_font_weight, sanitize_wrap_width};
+use crate::text_cache::{
+    canonical_f32, hash_measure_key, line_height_for, sanitize_font_size, sanitize_font_weight,
+    sanitize_wrap_width, MeasureCacheEntry, MeasureKeyMeta,
+};
 
 /// [`FontSource`] adapter exposing faces already loaded in a [`CosmicTextEngine`]'s `fontdb`.
 #[derive(Debug, Clone)]
@@ -25,26 +29,18 @@ impl CosmicFontSource {
     pub const SOURCE_NAME: &'static str = "cosmic-text";
 
     #[inline]
-    pub fn new(engine: Arc<CosmicTextEngine>) -> Self {
-        Self { engine }
-    }
+    pub fn new(engine: Arc<CosmicTextEngine>) -> Self { Self { engine } }
 
     #[inline]
-    pub fn shared() -> Self {
-        Self::new(CosmicTextEngine::shared())
-    }
+    pub fn shared() -> Self { Self::new(CosmicTextEngine::shared()) }
 }
 
 impl FontSource for CosmicFontSource {
-    fn name(&self) -> &'static str {
-        Self::SOURCE_NAME
-    }
+    fn name(&self) -> &'static str { Self::SOURCE_NAME }
 
     fn load_font(&self, query: &FontQuery<'_>) -> Option<Result<FontFaceData, AssetError>> {
         let family = query.family.trim();
-        if family.is_empty() {
-            return None;
-        }
+        if family.is_empty() { return None; }
         let fs = self.engine.lock_font_system();
         let db = fs.db();
         let id = db.query(&DbQuery {
@@ -53,14 +49,10 @@ impl FontSource for CosmicFontSource {
             style: if query.italic { DbStyle::Italic } else { DbStyle::Normal },
             stretch: cosmic_text::fontdb::Stretch::Normal,
         })?;
+        let info = db.face(id)?;
+        let (weight, italic) = (info.weight.0, matches!(info.style, DbStyle::Italic | DbStyle::Oblique));
         db.with_face_data(id, |bytes, face_index| {
-            Ok(FontFaceData {
-                family: Arc::from(family),
-                weight: query.weight,
-                italic: query.italic,
-                bytes: AssetBytes::Owned(bytes.to_vec()),
-                face_index,
-            })
+            Ok(FontFaceData { family: Arc::from(family), weight, italic, bytes: AssetBytes::Owned(bytes.to_vec()), face_index })
         })
     }
 }
@@ -76,22 +68,14 @@ impl CosmicTextEngine {
             let after = fs.db().len();
             let delta = after.saturating_sub(before);
             if delta > 0 {
-                // Ensure default sans-serif queries resolve when bootstrapping an empty DB.
-                let has_sans = fs
-                    .db()
-                    .query(&DbQuery {
-                        families: &[DbFamily::SansSerif],
-                        ..DbQuery::default()
-                    })
-                    .is_some();
-                if !has_sans {
-                    let first_family = fs
-                        .db()
-                        .faces()
-                        .find_map(|f| f.families.first().map(|(n, _)| n.clone()));
-                    if let Some(first_family) = first_family {
-                        fs.db_mut().set_sans_serif_family(first_family);
-                    }
+                let sans = DbQuery { families: &[DbFamily::SansSerif], ..DbQuery::default() };
+                let fallback = if fs.db().query(&sans).is_none() {
+                    fs.db().faces().find_map(|f| f.families.first().map(|(n, _)| n.clone()))
+                } else {
+                    None
+                };
+                if let Some(first) = fallback {
+                    fs.db_mut().set_sans_serif_family(first);
                 }
                 self.loaded_font_count.store(after, Ordering::Release);
                 self.has_system_fonts.store(true, Ordering::Release);
@@ -99,262 +83,210 @@ impl CosmicTextEngine {
             delta
         };
         if added > 0 {
+            self.font_epoch.fetch_add(1, Ordering::AcqRel);
             self.clear_caches();
         }
         added
     }
 
-    /// Loads a resolved [`FontFaceData`] into this engine. Returns the number of added faces.
+    /// Loads a resolved [`FontFaceData`] into this engine (moves `AssetBytes::Owned` with zero copy).
     #[inline]
-    pub fn load_font_face(&self, face: &FontFaceData) -> usize {
-        self.load_font_bytes(face.bytes.as_ref().to_vec())
-    }
+    pub fn load_font_face(&self, face: FontFaceData) -> usize { self.load_font_bytes(face.bytes.into_vec()) }
 
     /// Queries [`FontSourceChain::global`] for `query` and loads the resulting face into this engine.
     pub fn load_from_font_source(&self, query: &FontQuery<'_>) -> Result<usize, AssetError> {
-        let face = FontSourceChain::global()
-            .load_font(query)
-            .ok_or(AssetError::NotFound)??;
-        Ok(self.load_font_face(&face))
+        let face = FontSourceChain::global().load_font(query).ok_or(AssetError::NotFound)??;
+        Ok(self.load_font_face(face))
     }
 
     /// Loads a font from `uri` via [`FontSourceChain::global`] (falling back to `AssetSourceChain`).
     pub fn load_font_uri(&self, uri: &str) -> Result<usize, AssetError> {
-        let face = FontSourceChain::global()
-            .load_uri(uri)
-            .ok_or(AssetError::NotFound)??;
-        Ok(self.load_font_face(&face))
+        let face = FontSourceChain::global().load_uri(uri).ok_or(AssetError::NotFound)??;
+        Ok(self.load_font_face(face))
     }
 
-    pub(crate) fn measure_metrics_styled(
-        &self,
-        text: &str,
-        style: &TextStyle<&str>,
-        max_width: Option<f32>,
-    ) -> TextMetrics {
-        if text.is_empty() || style.font_size == 0.0 {
-            return TextMetrics::default();
-        }
-        if !self.has_system_fonts() {
-            return HeuristicTextMeasurer.measure_metrics(text, style, max_width);
-        }
+    pub(crate) fn measure_metrics_styled(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> TextMetrics {
+        if text.is_empty() || style.font_size == 0.0 { return TextMetrics::default(); }
+        if !self.has_system_fonts() { return HeuristicTextMeasurer.measure_metrics(text, style, max_width); }
         let fs = sanitize_font_size(style.font_size);
-        let lh = style.line_height_points().unwrap_or_else(|| line_height_for(fs));
-        let wrap_w = sanitize_wrap_width(max_width.filter(|_| style.wraps()));
-        let mut font_system = self.lock_font_system();
-        let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
-
-        let mut max_line_w = 0.0f32;
-        let mut total_h = 0.0f32;
-        let mut first_baseline = 0.0f32;
-        let mut last_baseline = 0.0f32;
-        let mut line_count = 0u32;
-        for run in buffer.layout_runs() {
-            if style.max_lines > 0 && line_count >= style.max_lines {
-                break;
+        let lh = canonical_f32(style.line_height_points().unwrap_or_else(|| line_height_for(fs)));
+        let raw_wrap = max_width.filter(|_| style.wraps());
+        if raw_wrap.is_some_and(|mw| !mw.is_finite() || mw <= 0.0) {
+            return fallback_line_metrics(text, style.max_lines, fs, lh, 0.0);
+        }
+        let wrap_w = sanitize_wrap_width(raw_wrap);
+        let family_key = primary_family_key(style.font_family);
+        let meta = MeasureKeyMeta {
+            font_size_bits: canonical_f32(fs).to_bits(),
+            line_height_bits: lh.to_bits(),
+            font_weight: sanitize_font_weight(style.font_weight),
+            font_style: match style.font_style { FontStyle::Normal => 0, FontStyle::Italic => 1, FontStyle::Oblique => 2 },
+            max_lines: style.max_lines,
+            max_width_bits: wrap_w.map_or(u32::MAX, |w| canonical_f32(w).to_bits()),
+        };
+        let cache_hash = hash_measure_key(text, family_key, meta);
+        if let Ok(mut cache) = self.measure_cache.lock()
+            && let Some(entry) = cache.get_mut(&cache_hash)
+            && entry.matches(text, family_key, meta)
+        {
+            return entry.metrics;
+        }
+        let metrics = {
+            let mut font_system = self.lock_font_system();
+            let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
+            let (mut max_w, mut total_h, mut first_b, mut last_b, mut lines) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0u32);
+            for run in buffer.layout_runs() {
+                if style.max_lines > 0 && lines >= style.max_lines { break; }
+                if run.line_w.is_finite() { max_w = max_w.max(run.line_w); }
+                let bottom = run.line_top + run.line_height;
+                if bottom.is_finite() { total_h = total_h.max(bottom); }
+                let base = if run.line_y.is_finite() { run.line_y } else { run.line_top + fs * 0.80 };
+                if lines == 0 { first_b = base; }
+                last_b = base;
+                lines = lines.saturating_add(1);
             }
-            if run.line_w.is_finite() {
-                max_line_w = max_line_w.max(run.line_w);
-            }
-            let bottom = run.line_top + run.line_height;
-            if bottom.is_finite() {
-                total_h = total_h.max(bottom);
-            }
-            let baseline = if run.line_y.is_finite() {
-                run.line_y
+            if lines == 0 {
+                fallback_line_metrics(text, style.max_lines, fs, lh, 1.0)
             } else {
-                run.line_top + fs * 0.80
-            };
-            if line_count == 0 {
-                first_baseline = baseline;
+                let ceiled_w = (max_w + 1.0).ceil().max(1.0);
+                let width = wrap_w.map_or(ceiled_w, |mw| ceiled_w.min(mw));
+                let height = total_h.max(lh).ceil();
+                TextMetrics { width, height, first_baseline: first_b.clamp(0.0, height), last_baseline: last_b.clamp(first_b.min(height), height), line_count: lines }
             }
-            last_baseline = baseline;
-            line_count = line_count.saturating_add(1);
+        };
+        if let Ok(mut cache) = self.measure_cache.lock() {
+            let entry_bytes = 96 + text.len() + family_key.len();
+            cache.insert(cache_hash, MeasureCacheEntry { text: text.to_owned(), family: family_key.to_owned(), meta, metrics }, entry_bytes);
         }
-        if line_count == 0 {
-            return HeuristicTextMeasurer.measure_metrics(text, style, max_width);
-        }
-        let ceiled_w = (max_line_w + 1.0).ceil().max(1.0);
-        let width = wrap_w.map_or(ceiled_w, |mw| ceiled_w.min(mw));
-        let height = total_h.max(lh).ceil();
-        TextMetrics {
-            width,
-            height,
-            first_baseline: first_baseline.clamp(0.0, height),
-            last_baseline: last_baseline.clamp(first_baseline.min(height), height),
-            line_count,
-        }
+        metrics
     }
 
-    pub(crate) fn caret_rect_styled(
-        &self,
-        text: &str,
-        style: &TextStyle<&str>,
-        max_width: Option<f32>,
-        byte_offset: usize,
-    ) -> CaretRect {
-        if !self.has_system_fonts() {
-            return HeuristicTextMeasurer.caret_rect(text, style, max_width, byte_offset);
-        }
+    pub(crate) fn caret_rect_styled(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>, byte_offset: usize) -> CaretRect {
+        if style.font_size == 0.0 { return CaretRect::default(); }
+        if !self.has_system_fonts() { return HeuristicTextMeasurer.caret_rect(text, style, max_width, byte_offset); }
         let fs = sanitize_font_size(style.font_size);
         let lh = style.line_height_points().unwrap_or_else(|| line_height_for(fs));
-        if text.is_empty() {
-            return CaretRect { x: 0.0, y: 0.0, width: 1.0, height: lh };
-        }
-        let target = clamp_utf8(text, byte_offset);
+        if text.is_empty() { return CaretRect { x: 0.0, y: 0.0, width: 1.0, height: lh }; }
+        let target = clamp_char_boundary(text, byte_offset);
         let wrap_w = sanitize_wrap_width(max_width.filter(|_| style.wraps()));
         let mut font_system = self.lock_font_system();
         let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
 
-        let mut last_rect = CaretRect { x: 0.0, y: 0.0, width: 1.0, height: lh };
+        let (mut first_rect, mut pending_end, mut visual_line) = (None, None, 0u32);
         for run in buffer.layout_runs() {
-            let line_base = line_start_byte(text, run.line_i);
-            let line_end = (line_base + run.text.len()).min(text.len());
-            last_rect = CaretRect {
-                x: run.line_w.max(0.0),
-                y: run.line_top,
-                width: 1.0,
-                height: run.line_height.max(lh),
-            };
-            if target < line_base || target > line_end {
+            if style.max_lines > 0 && visual_line >= style.max_lines { break; }
+            visual_line = visual_line.saturating_add(1);
+            let line_base = paragraph_start_byte(text, run.line_i);
+            let run_h = run.line_height.max(lh);
+            let (run_start, run_end) = run_byte_span(text, line_base, &run);
+            let lead = CaretRect { x: run_edge_x(&run, true), y: run.line_top, width: 1.0, height: run_h };
+            if first_rect.is_none() { first_rect = Some(lead); }
+            if run.glyphs.is_empty() {
+                if target == line_base { return lead; }
+                if target > line_base { pending_end = Some(lead); }
                 continue;
             }
-            for glyph in run.glyphs {
-                let g_start = line_base + glyph.start;
-                let g_end = line_base + glyph.end;
-                if target >= g_start && target < g_end {
-                    let x = if glyph.level.is_rtl() {
-                        glyph.x + glyph.w.max(0.0)
-                    } else {
-                        glyph.x
-                    };
-                    return CaretRect {
-                        x: x.max(0.0),
-                        y: run.line_top,
-                        width: 1.0,
-                        height: run.line_height.max(lh),
-                    };
+            if target >= run_start && target < run_end {
+                for g in run.glyphs {
+                    if target >= line_base + g.start && target < line_base + g.end {
+                        let x = if g.level.is_rtl() { g.x + g.w.max(0.0) } else { g.x };
+                        return CaretRect { x: x.max(0.0), y: run.line_top, width: 1.0, height: run_h };
+                    }
                 }
             }
-            if target == line_end {
-                return last_rect;
+            if target >= run_end {
+                pending_end = Some(CaretRect { x: run_edge_x(&run, false), y: run.line_top, width: 1.0, height: run_h });
             }
         }
-        last_rect
+        pending_end.or(first_rect).unwrap_or(CaretRect { x: 0.0, y: 0.0, width: 1.0, height: lh })
     }
 
-    pub(crate) fn hit_test_offset_styled(
-        &self,
-        text: &str,
-        style: &TextStyle<&str>,
-        max_width: Option<f32>,
-        local_x: f32,
-        local_y: f32,
-    ) -> TextHitPosition {
-        if text.is_empty() || !local_x.is_finite() || !local_y.is_finite() {
+    pub(crate) fn hit_test_offset_styled(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>, local_x: f32, local_y: f32) -> TextHitPosition {
+        if text.is_empty() || style.font_size == 0.0 || !local_x.is_finite() || !local_y.is_finite() {
             return TextHitPosition::default();
         }
-        if !self.has_system_fonts() {
-            return HeuristicTextMeasurer.hit_test_offset(text, style, max_width, local_x, local_y);
-        }
+        if !self.has_system_fonts() { return HeuristicTextMeasurer.hit_test_offset(text, style, max_width, local_x, local_y); }
         let fs = sanitize_font_size(style.font_size);
         let lh = style.line_height_points().unwrap_or_else(|| line_height_for(fs));
         let wrap_w = sanitize_wrap_width(max_width.filter(|_| style.wraps()));
         let mut font_system = self.lock_font_system();
         let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
 
-        let mut chosen: Option<(usize, cosmic_text::LayoutRun<'_>)> = None;
+        let (mut chosen, mut visual_line) = (None, 0u32);
         for run in buffer.layout_runs() {
-            let line_base = line_start_byte(text, run.line_i);
-            if local_y < run.line_top + run.line_height {
-                chosen = Some((line_base, run));
-                break;
-            }
-            chosen = Some((line_base, run));
+            if style.max_lines > 0 && visual_line >= style.max_lines { break; }
+            visual_line = visual_line.saturating_add(1);
+            let bottom = run.line_top + run.line_height;
+            chosen = Some((paragraph_start_byte(text, run.line_i), run));
+            if local_y < bottom { break; }
         }
-        let Some((line_base, run)) = chosen else {
-            return TextHitPosition::default();
-        };
-        for glyph in run.glyphs {
-            let x0 = glyph.x;
-            let x1 = glyph.x + glyph.w.max(0.0);
-            if local_x < x1 {
-                let right_half = local_x >= x0 + (x1 - x0) * 0.5;
-                let g_start = clamp_utf8(text, line_base + glyph.start);
-                let g_end = clamp_utf8(text, line_base + glyph.end);
-                let byte_offset = if right_half != glyph.level.is_rtl() { g_end } else { g_start };
-                return TextHitPosition { byte_offset, trailing: right_half };
-            }
+        let Some((line_base, run)) = chosen else { return TextHitPosition::default(); };
+        if run.glyphs.is_empty() {
+            return TextHitPosition { byte_offset: clamp_char_boundary(text, line_base), trailing: false };
         }
-        TextHitPosition {
-            byte_offset: clamp_utf8(text, line_base + run.text.len()),
-            trailing: true,
+        let (mut leftmost, mut rightmost) = (&run.glyphs[0], &run.glyphs[0]);
+        for g in &run.glyphs[1..] {
+            if g.x < leftmost.x { leftmost = g; }
+            if g.x + g.w.max(0.0) > rightmost.x + rightmost.w.max(0.0) { rightmost = g; }
         }
+        if local_x <= leftmost.x {
+            let rtl = leftmost.level.is_rtl();
+            return TextHitPosition { byte_offset: clamp_char_boundary(text, line_base + if rtl { leftmost.end } else { leftmost.start }), trailing: rtl };
+        }
+        if local_x >= rightmost.x + rightmost.w.max(0.0) {
+            let rtl = rightmost.level.is_rtl();
+            return TextHitPosition { byte_offset: clamp_char_boundary(text, line_base + if rtl { rightmost.start } else { rightmost.end }), trailing: !rtl };
+        }
+        let (mut best, mut best_dist) = (leftmost, f32::INFINITY);
+        for g in run.glyphs {
+            let (x0, x1) = (g.x, g.x + g.w.max(0.0));
+            if local_x >= x0 && local_x <= x1 { best = g; break; }
+            let dist = (local_x - (x0 + (x1 - x0) * 0.5)).abs();
+            if dist < best_dist { best_dist = dist; best = g; }
+        }
+        let right_half = local_x >= best.x + best.w.max(0.0) * 0.5;
+        let trailing = right_half != best.level.is_rtl();
+        let byte_offset = clamp_char_boundary(text, line_base + if trailing { best.end } else { best.start });
+        TextHitPosition { byte_offset, trailing }
     }
 }
 
-fn shape_styled_buffer(
-    font_system: &mut FontSystem,
-    text: &str,
-    style: &TextStyle<&str>,
-    fs: f32,
-    lh: f32,
-    wrap_w: Option<f32>,
-) -> Buffer {
+fn shape_styled_buffer(font_system: &mut FontSystem, text: &str, style: &TextStyle<&str>, fs: f32, lh: f32, wrap_w: Option<f32>) -> Buffer {
     let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
     buffer.set_wrap(if wrap_w.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
     buffer.set_size(wrap_w, None);
-    let primary = style
-        .font_family
-        .split(',')
-        .next()
-        .map(|s| s.trim().trim_matches(|c| c == '"' || c == '\''))
-        .unwrap_or("");
-    let family = if primary.is_empty() || primary.eq_ignore_ascii_case("sans-serif") {
-        Family::SansSerif
-    } else if primary.eq_ignore_ascii_case("monospace") {
-        Family::Monospace
-    } else if primary.eq_ignore_ascii_case("serif") {
-        Family::Serif
-    } else {
-        Family::Name(primary)
-    };
-    let font_style = match style.font_style {
-        FontStyle::Normal => Style::Normal,
-        FontStyle::Italic => Style::Italic,
-        FontStyle::Oblique => Style::Oblique,
-    };
-    let attrs = Attrs::new()
-        .family(family)
-        .weight(Weight(sanitize_font_weight(style.font_weight)))
-        .style(font_style);
+    let primary = primary_family_key(style.font_family);
+    let family = if primary.is_empty() || primary.eq_ignore_ascii_case("sans-serif") { Family::SansSerif }
+        else if primary.eq_ignore_ascii_case("monospace") { Family::Monospace }
+        else if primary.eq_ignore_ascii_case("serif") { Family::Serif }
+        else { Family::Name(primary) };
+    let font_style = match style.font_style { FontStyle::Normal => Style::Normal, FontStyle::Italic => Style::Italic, FontStyle::Oblique => Style::Oblique };
+    let attrs = Attrs::new().family(family).weight(Weight(sanitize_font_weight(style.font_weight))).style(font_style);
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(font_system, false);
     buffer
 }
 
 #[inline]
-fn line_start_byte(text: &str, line_i: usize) -> usize {
-    if line_i == 0 {
-        return 0;
-    }
-    let mut seen = 0usize;
-    for (idx, b) in text.bytes().enumerate() {
-        if b == b'\n' {
-            seen += 1;
-            if seen == line_i {
-                return idx + 1;
-            }
-        }
-    }
-    text.len()
+fn primary_family_key(font_family: &str) -> &str {
+    font_family.split(',').next().map(|s| s.trim().trim_matches(|c| c == '"' || c == '\'')).unwrap_or("")
 }
 
 #[inline]
-fn clamp_utf8(text: &str, offset: usize) -> usize {
-    let mut i = offset.min(text.len());
-    while i > 0 && !text.is_char_boundary(i) {
-        i -= 1;
+fn run_byte_span(text: &str, line_base: usize, run: &cosmic_text::LayoutRun<'_>) -> (usize, usize) {
+    if run.glyphs.is_empty() {
+        let base = clamp_char_boundary(text, line_base);
+        return (base, base);
     }
-    i
+    let (mut min_s, mut max_e) = (usize::MAX, 0usize);
+    for g in run.glyphs { min_s = min_s.min(g.start); max_e = max_e.max(g.end); }
+    (clamp_char_boundary(text, line_base + min_s), clamp_char_boundary(text, line_base + max_e))
+}
+
+#[inline]
+fn run_edge_x(run: &cosmic_text::LayoutRun<'_>, leading: bool) -> f32 {
+    let glyph = if leading { run.glyphs.iter().min_by_key(|g| g.start) } else { run.glyphs.iter().max_by_key(|g| g.end) };
+    let Some(g) = glyph else { return 0.0; };
+    let use_right = g.level.is_rtl() == leading;
+    (if use_right { g.x + g.w.max(0.0) } else { g.x }).max(0.0)
 }

@@ -368,51 +368,61 @@ fn custom_font_source_loading_and_harfbuzz_metrics_caret_hit_test() {
         AssetBytes, FontFaceData, FontQuery, FontSource, FontSourceChain, MemoryFontSource,
     };
 
-    let shared = CosmicTextEngine::shared();
-    if !shared.has_system_fonts() {
-        return;
-    }
+    // Build a deterministic, self-contained synthetic TrueType font (ASCII + Hebrew) so this
+    // test NEVER silently skips even in fontless CI containers.
+    let regular_ttf = build_minimal_test_ttf("NvTestMono", 400, false);
+    let bold_italic_ttf = build_minimal_test_ttf("NvTestBold", 700, true);
 
-    // Extract a real system font face via `CosmicFontSource` (proving read-back from `fontdb`).
-    let first_family = {
-        let fs = shared.lock_font_system();
-        fs.db()
-            .faces()
-            .find_map(|f| f.families.first().map(|(name, _)| name.clone()))
-            .expect("at least one system font family")
-    };
-    let cosmic_source = crate::CosmicFontSource::new(Arc::clone(&shared));
-    let extracted = cosmic_source
-        .load_font(&FontQuery::new(&first_family))
-        .expect("CosmicFontSource should resolve installed family")
-        .expect("face bytes readable");
-    assert!(!extracted.bytes.is_empty());
-
-    // Register those real font bytes under a synthetic family name in `MemoryFontSource`
-    // and bootstrap an otherwise empty `CosmicTextEngine::new_without_system_fonts()`.
     let mem = Arc::new(MemoryFontSource::named("test-custom-font"));
     mem.register_face(FontFaceData::new(
-        "NvCustomTestFont",
-        AssetBytes::Owned(extracted.bytes.as_ref().to_vec()),
+        "NvTestMono",
+        AssetBytes::Owned(regular_ttf),
     ));
     let chain = FontSourceChain::new();
     chain.register(mem as Arc<dyn FontSource>);
     let resolved = chain
-        .load_font(&FontQuery::new("NvCustomTestFont"))
+        .load_font(&FontQuery::new("NvTestMono"))
         .expect("memory source hit")
         .expect("ok");
 
-    let empty_engine = CosmicTextEngine::new_without_system_fonts();
+    let empty_engine = Arc::new(CosmicTextEngine::new_without_system_fonts());
     assert!(!empty_engine.has_system_fonts());
     assert_eq!(empty_engine.loaded_font_count(), 0);
-    let added = empty_engine.load_font_face(&resolved);
-    assert!(added >= 1, "expected >= 1 face added, got {added}");
+    assert_eq!(empty_engine.font_epoch(), 0);
+    let added = empty_engine.load_font_face(resolved);
+    assert_eq!(added, 1, "expected 1 face added from synthetic TTF, got {added}");
     assert!(empty_engine.has_system_fonts());
-    assert!(empty_engine.loaded_font_count() >= added);
+    assert_eq!(empty_engine.loaded_font_count(), 1);
+    assert_eq!(empty_engine.font_epoch(), 1);
 
-    // Exact HarfBuzz baselines, caret geometry, and hit-test round-trip on the loaded engine.
-    let style = TextStyle::sized(20.0);
+    // P1-4: CosmicFontSource reports actual matched face weight/italic from `db.face(id)`.
+    let cosmic_source = crate::CosmicFontSource::new(Arc::clone(&empty_engine));
+    let fallback_meta = cosmic_source
+        .load_font(&FontQuery::new("NvTestMono").with_weight(700).with_italic(true))
+        .expect("NvTestMono found")
+        .expect("ok");
+    assert_eq!(fallback_meta.weight, 400);
+    assert!(!fallback_meta.italic);
+
+    let added_bi = empty_engine.load_font_bytes(bold_italic_ttf);
+    assert_eq!(added_bi, 1);
+    assert_eq!(empty_engine.font_epoch(), 2);
+    let exact_bi = cosmic_source
+        .load_font(&FontQuery::new("NvTestBold").with_weight(400).with_italic(false))
+        .expect("NvTestBold found")
+        .expect("ok");
+    assert_eq!(exact_bi.weight, 700);
+    assert!(exact_bi.italic);
+
+    // P1-2: `measure` and `measure_metrics` share the unified cached HarfBuzz pipeline and never diverge.
+    let style = TextStyle {
+        font_family: "NvTestMono",
+        font_size: 20.0,
+        ..TextStyle::default()
+    };
     let metrics = empty_engine.measure_metrics("Hello\nWorld", &style, None);
+    let (mw, mh) = empty_engine.measure("Hello\nWorld", &style, None);
+    assert_eq!((mw, mh), (metrics.width, metrics.height));
     assert_eq!(metrics.line_count, 2);
     assert!(metrics.width > 10.0 && metrics.height > 30.0);
     assert!(
@@ -421,6 +431,17 @@ fn custom_font_source_loading_and_harfbuzz_metrics_caret_hit_test() {
     );
     assert!(metrics.last_baseline < metrics.height);
 
+    // font_size == 0.0 returns zeroed metrics, caret, and hit position.
+    let zero_style = TextStyle { font_size: 0.0, ..style };
+    assert_eq!(empty_engine.measure("Hello", &zero_style, None), (0.0, 0.0));
+    assert_eq!(empty_engine.measure_metrics("Hello", &zero_style, None), nativeview_layout::TextMetrics::default());
+    assert_eq!(empty_engine.caret_rect("Hello", &zero_style, None, 2), nativeview_layout::CaretRect::default());
+    assert_eq!(
+        empty_engine.hit_test_offset("Hello", &zero_style, None, 10.0, 5.0),
+        nativeview_layout::TextHitPosition::default()
+    );
+
+    // LTR single-line caret & hit-test round-trip.
     let line = "Hello";
     let mut prev_x = -1.0f32;
     for byte_idx in 0..=line.len() {
@@ -439,4 +460,260 @@ fn custom_font_source_loading_and_harfbuzz_metrics_caret_hit_test() {
         }
         prev_x = caret.x;
     }
+
+    // P0-2: Soft-wrapped visual runs — caret and click past visual line 0 end stay on line 0!
+    // At font_size=20 and 600/1000 UPM advance, each char is 12px wide; "Hello" = 60px, "Hello World" = 126px.
+    let wrapped = "Hello World";
+    let w_metrics = empty_engine.measure_metrics(wrapped, &style, Some(72.0));
+    assert_eq!(w_metrics.line_count, 2, "expected 2 wrapped lines, got {w_metrics:?}");
+    let c_h = empty_engine.caret_rect(wrapped, &style, Some(72.0), 0);
+    let c_w = empty_engine.caret_rect(wrapped, &style, Some(72.0), 6);
+    assert_eq!(c_h.y, 0.0);
+    assert!(c_w.y > c_h.y, "byte 6 ('W') must lie on wrapped visual line 1: c_h={c_h:?}, c_w={c_w:?}");
+    let hit_line0_right = empty_engine.hit_test_offset(wrapped, &style, Some(72.0), 500.0, c_h.height * 0.5);
+    assert!(
+        hit_line0_right.byte_offset <= 6 && hit_line0_right.byte_offset >= 5,
+        "clicking past visual line 0 must return line 0 end (5 or 6), got {hit_line0_right:?}"
+    );
+    let hit_line1_right = empty_engine.hit_test_offset(wrapped, &style, Some(72.0), 500.0, c_w.y + c_w.height * 0.5);
+    assert_eq!(hit_line1_right.byte_offset, wrapped.len());
+
+    // P0-2: CRLF (`\r\n`), standalone `\r`, and empty middle paragraph.
+    let crlf = "ab\r\n\r\ncd\ref";
+    let c_ab = empty_engine.caret_rect(crlf, &style, None, 0);
+    let c_empty = empty_engine.caret_rect(crlf, &style, None, 4);
+    let c_cd = empty_engine.caret_rect(crlf, &style, None, 6);
+    let c_ef = empty_engine.caret_rect(crlf, &style, None, 9);
+    assert_eq!(c_ab.y, 0.0);
+    assert!(c_empty.y > c_ab.y && c_empty.x == 0.0, "empty middle line caret={c_empty:?}");
+    assert!(c_cd.y > c_empty.y && c_cd.x == 0.0, "line 2 caret={c_cd:?}");
+    assert!(c_ef.y > c_cd.y && c_ef.x == 0.0, "line 3 after standalone CR caret={c_ef:?}");
+    let hit_cd = empty_engine.hit_test_offset(crlf, &style, None, 1.0, c_cd.y + 4.0);
+    assert_eq!(hit_cd.byte_offset, 6);
+    let hit_ef = empty_engine.hit_test_offset(crlf, &style, None, 1.0, c_ef.y + 4.0);
+    assert_eq!(hit_ef.byte_offset, 9);
+
+    // P0-2: max_lines clamps measure, caret, and hit-test consistently.
+    let clamped = TextStyle { max_lines: 1, ..style };
+    let m_clamped = empty_engine.measure_metrics("Hello\nWorld", &clamped, None);
+    assert_eq!(m_clamped.line_count, 1);
+    assert_eq!(empty_engine.measure("Hello\nWorld", &clamped, None), (m_clamped.width, m_clamped.height));
+    let caret_clipped = empty_engine.caret_rect("Hello\nWorld", &clamped, None, 11);
+    let caret_l0_end = empty_engine.caret_rect("Hello\nWorld", &clamped, None, 5);
+    assert_eq!(caret_clipped, caret_l0_end);
+    let hit_clipped = empty_engine.hit_test_offset("Hello\nWorld", &clamped, None, 500.0, 200.0);
+    assert_eq!(hit_clipped.byte_offset, 5);
+
+    // P0-2: RTL Hebrew (`"שלום"`, 4 chars = 8 UTF-8 bytes) — caret moves right-to-left, and
+    // clicking past visual left/right edges returns logical end (8, trailing=true) / start (0, trailing=false).
+    let rtl = "שלום";
+    let rtl_start = empty_engine.caret_rect(rtl, &style, None, 0);
+    let rtl_end = empty_engine.caret_rect(rtl, &style, None, rtl.len());
+    assert!(
+        rtl_start.x > rtl_end.x,
+        "RTL logical start must be visually right of logical end: start={rtl_start:?}, end={rtl_end:?}"
+    );
+    let hit_rtl_left = empty_engine.hit_test_offset(rtl, &style, None, -5.0, rtl_start.height * 0.5);
+    assert_eq!(hit_rtl_left.byte_offset, rtl.len());
+    assert!(hit_rtl_left.trailing);
+    let hit_rtl_right = empty_engine.hit_test_offset(rtl, &style, None, 500.0, rtl_start.height * 0.5);
+    assert_eq!(hit_rtl_right.byte_offset, 0);
+    assert!(!hit_rtl_right.trailing);
+
+    // P1-2: `font_epoch` invalidates `SkiaCanvasRenderer` cached `TextBlob`s & `base_typefaces`.
+    let renderer = crate::gpu::SkiaCanvasRenderer::with_text_engine(Arc::clone(&empty_engine));
+    let _ = renderer.build_cached_text_blob("Hello", 20.0, 400, TextAlign::Left, None, 0.0);
+    let stats_before = renderer.cache_stats();
+    assert!(stats_before.text_blob_entries >= 1 || stats_before.typeface_entries >= 1);
+    let extra_ttf = build_minimal_test_ttf("NvTestExtra", 500, false);
+    assert_eq!(empty_engine.load_font_bytes(extra_ttf), 1);
+    assert_eq!(empty_engine.font_epoch(), 3);
+    renderer.reset_cache_stats();
+    let _ = renderer.build_cached_text_blob("Hello", 20.0, 400, TextAlign::Left, None, 0.0);
+    let stats_after = renderer.cache_stats();
+    assert_eq!(
+        stats_after.text_blob_hits, 0,
+        "TextBlob cache must invalidate when CosmicTextEngine::font_epoch advances: {stats_after:?}"
+    );
+    assert!(stats_after.text_blob_misses >= 1);
+}
+
+/// Builds a compact, spec-compliant TrueType font in memory supporting printable ASCII
+/// (`U+0020..=U+007E`) and Hebrew (`U+05D0..=U+05EA`) with deterministic metrics (1000 UPM,
+/// 600-unit advance for glyphs, 300-unit space) so HarfBuzz/Skia tests never depend on host fonts.
+fn build_minimal_test_ttf(family: &str, weight: u16, italic: bool) -> Vec<u8> {
+    const NUM_GLYPHS: u16 = 123; // 0=.notdef, 1..=95=ASCII 0x20..=0x7E, 96..=122=Hebrew 0x05D0..=0x05EA
+    fn push_u16(b: &mut Vec<u8>, v: u16) { b.extend_from_slice(&v.to_be_bytes()); }
+    fn push_i16(b: &mut Vec<u8>, v: i16) { b.extend_from_slice(&v.to_be_bytes()); }
+    fn push_u32(b: &mut Vec<u8>, v: u32) { b.extend_from_slice(&v.to_be_bytes()); }
+    fn checksum(data: &[u8]) -> u32 {
+        let mut sum = 0u32;
+        for chunk in data.chunks(4) {
+            let mut arr = [0u8; 4];
+            arr[..chunk.len()].copy_from_slice(chunk);
+            sum = sum.wrapping_add(u32::from_be_bytes(arr));
+        }
+        sum
+    }
+
+    // 1. head (54 bytes)
+    let mut head = vec![0u8; 54];
+    head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes()); // version
+    head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes()); // magicNumber
+    head[16..18].copy_from_slice(&0x000Bu16.to_be_bytes()); // flags
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes()); // unitsPerEm
+    head[36..38].copy_from_slice(&0i16.to_be_bytes()); // xMin
+    head[38..40].copy_from_slice(&(-200i16).to_be_bytes()); // yMin
+    head[40..42].copy_from_slice(&600i16.to_be_bytes()); // xMax
+    head[42..44].copy_from_slice(&800i16.to_be_bytes()); // yMax
+    let mac_style = u16::from(weight >= 600) | (u16::from(italic) << 1);
+    head[44..46].copy_from_slice(&mac_style.to_be_bytes());
+    head[46..48].copy_from_slice(&8u16.to_be_bytes()); // lowestRecPPEM
+
+    // 2. hhea (36 bytes)
+    let mut hhea = Vec::with_capacity(36);
+    push_u32(&mut hhea, 0x0001_0000);
+    push_i16(&mut hhea, 800); // ascent
+    push_i16(&mut hhea, -200); // descent
+    push_i16(&mut hhea, 0); // lineGap
+    push_u16(&mut hhea, 600); // advanceWidthMax
+    hhea.extend_from_slice(&[0u8; 22]);
+    push_u16(&mut hhea, NUM_GLYPHS); // numberOfHMetrics
+
+    // 3. maxp (32 bytes)
+    let mut maxp = Vec::with_capacity(32);
+    push_u32(&mut maxp, 0x0001_0000);
+    push_u16(&mut maxp, NUM_GLYPHS);
+    push_u16(&mut maxp, 4); // maxPoints
+    push_u16(&mut maxp, 1); // maxContours
+    maxp.resize(32, 0);
+
+    // 4. OS/2 (96 bytes, version 4)
+    let mut os2 = vec![0u8; 96];
+    os2[0..2].copy_from_slice(&4u16.to_be_bytes()); // version
+    os2[2..4].copy_from_slice(&600i16.to_be_bytes()); // xAvgCharWidth
+    os2[4..6].copy_from_slice(&weight.to_be_bytes()); // usWeightClass
+    os2[6..8].copy_from_slice(&5u16.to_be_bytes()); // usWidthClass (Normal)
+    let fs_sel: u16 = match (weight >= 600, italic) {
+        (true, true) => 0x0021,
+        (true, false) => 0x0020,
+        (false, true) => 0x0001,
+        (false, false) => 0x0040,
+    };
+    os2[62..64].copy_from_slice(&fs_sel.to_be_bytes());
+    os2[64..66].copy_from_slice(&0x0020u16.to_be_bytes()); // usFirstCharIndex
+    os2[66..68].copy_from_slice(&0x05EAu16.to_be_bytes()); // usLastCharIndex
+    os2[68..70].copy_from_slice(&800i16.to_be_bytes()); // sTypoAscender
+    os2[70..72].copy_from_slice(&(-200i16).to_be_bytes()); // sTypoDescender
+    os2[74..76].copy_from_slice(&800u16.to_be_bytes()); // usWinAscent
+    os2[76..78].copy_from_slice(&200u16.to_be_bytes()); // usWinDescent
+    os2[86..88].copy_from_slice(&500i16.to_be_bytes()); // sxHeight
+    os2[88..90].copy_from_slice(&700i16.to_be_bytes()); // sCapHeight
+
+    // 5. hmtx
+    let mut hmtx = Vec::with_capacity(usize::from(NUM_GLYPHS) * 4);
+    for gid in 0..NUM_GLYPHS {
+        push_u16(&mut hmtx, if gid == 1 { 300 } else { 600 });
+        push_i16(&mut hmtx, 0);
+    }
+
+    // 6. cmap (format 4: ASCII 0x0020..=0x007E -> 1..=95, Hebrew 0x05D0..=0x05EA -> 96..=122, 0xFFFF sentinel)
+    let mut fmt4 = Vec::new();
+    let seg_count = 3u16;
+    push_u16(&mut fmt4, 4); // format
+    push_u16(&mut fmt4, 16 + seg_count * 8); // length
+    push_u16(&mut fmt4, 0); // language
+    push_u16(&mut fmt4, seg_count * 2); // segCountX2
+    push_u16(&mut fmt4, 4); // searchRange
+    push_u16(&mut fmt4, 1); // entrySelector
+    push_u16(&mut fmt4, 2); // rangeShift
+    for end in [0x007Eu16, 0x05EAu16, 0xFFFFu16] { push_u16(&mut fmt4, end); }
+    push_u16(&mut fmt4, 0); // reservedPad
+    for start in [0x0020u16, 0x05D0u16, 0xFFFFu16] { push_u16(&mut fmt4, start); }
+    for delta in [1i16 - 0x0020i16, 96i16 - 0x05D0i16, 1i16] { push_i16(&mut fmt4, delta); }
+    for _ in 0..seg_count { push_u16(&mut fmt4, 0); } // idRangeOffset
+    let mut cmap = Vec::new();
+    push_u16(&mut cmap, 0); // version
+    push_u16(&mut cmap, 1); // numTables
+    push_u16(&mut cmap, 3); // platformID = Windows
+    push_u16(&mut cmap, 1); // encodingID = Unicode BMP
+    push_u32(&mut cmap, 12); // offset
+    cmap.extend_from_slice(&fmt4);
+
+    // 7. glyf (one minimal non-empty 4-point square glyph shared by `.notdef` via loca) & loca (short format)
+    let mut glyf = Vec::new();
+    push_i16(&mut glyf, 1); // numberOfContours
+    push_i16(&mut glyf, 50); push_i16(&mut glyf, 0); push_i16(&mut glyf, 550); push_i16(&mut glyf, 700);
+    push_u16(&mut glyf, 3); // endPtsOfContours[0]
+    push_u16(&mut glyf, 0); // instructionLength
+    glyf.extend_from_slice(&[0x01, 0x01, 0x01, 0x01]); // flags: 4 on-curve points, 16-bit deltas
+    push_i16(&mut glyf, 50); push_i16(&mut glyf, 500); push_i16(&mut glyf, 0); push_i16(&mut glyf, -500);
+    push_i16(&mut glyf, 0); push_i16(&mut glyf, 0); push_i16(&mut glyf, 700); push_i16(&mut glyf, 0);
+    while glyf.len() % 4 != 0 { glyf.push(0); }
+    let g_off = (glyf.len() / 2) as u16;
+    let mut loca = Vec::with_capacity((usize::from(NUM_GLYPHS) + 1) * 2);
+    push_u16(&mut loca, 0);
+    for _ in 1..=NUM_GLYPHS { push_u16(&mut loca, g_off); }
+
+    // 8. name (platform 3 encoding 1 UTF-16BE: family, subfamily, full, postscript)
+    let subfam = match (weight >= 600, italic) {
+        (true, true) => "Bold Italic",
+        (true, false) => "Bold",
+        (false, true) => "Italic",
+        (false, false) => "Regular",
+    };
+    let entries: [(u16, &str); 4] = [(1, family), (2, subfam), (4, family), (6, family)];
+    let mut name_strings = Vec::new();
+    let mut name = Vec::new();
+    push_u16(&mut name, 0); // format
+    push_u16(&mut name, entries.len() as u16);
+    push_u16(&mut name, 6 + (entries.len() as u16) * 12);
+    for (nid, s) in entries {
+        let off = name_strings.len() as u16;
+        for u in s.encode_utf16() { push_u16(&mut name_strings, u); }
+        let len = (name_strings.len() as u16) - off;
+        push_u16(&mut name, 3); // Windows
+        push_u16(&mut name, 1); // Unicode BMP
+        push_u16(&mut name, 0x0409); // en-US
+        push_u16(&mut name, nid);
+        push_u16(&mut name, len);
+        push_u16(&mut name, off);
+    }
+    name.extend_from_slice(&name_strings);
+
+    // 9. post (32 bytes, version 3.0)
+    let mut post = vec![0u8; 32];
+    post[0..4].copy_from_slice(&0x0003_0000u32.to_be_bytes());
+
+    // Assemble SFNT table directory (sorted strictly by ASCII tag).
+    let tables: [([u8; 4], Vec<u8>); 10] = [
+        (*b"OS/2", os2), (*b"cmap", cmap), (*b"glyf", glyf), (*b"head", head),
+        (*b"hhea", hhea), (*b"hmtx", hmtx), (*b"loca", loca), (*b"maxp", maxp),
+        (*b"name", name), (*b"post", post),
+    ];
+    let n = tables.len() as u16;
+    let mut out = Vec::new();
+    push_u32(&mut out, 0x0001_0000);
+    push_u16(&mut out, n);
+    push_u16(&mut out, 128); // searchRange
+    push_u16(&mut out, 3); // entrySelector
+    push_u16(&mut out, n * 16 - 128); // rangeShift
+
+    let mut offset = 12usize + usize::from(n) * 16;
+    let mut head_offset = 0usize;
+    for (tag, data) in &tables {
+        if tag == b"head" { head_offset = offset; }
+        out.extend_from_slice(tag);
+        push_u32(&mut out, checksum(data));
+        push_u32(&mut out, offset as u32);
+        push_u32(&mut out, data.len() as u32);
+        offset += (data.len() + 3) & !3;
+    }
+    for (_, data) in &tables {
+        out.extend_from_slice(data);
+        while out.len() % 4 != 0 { out.push(0); }
+    }
+    let adj = 0xB1B0_AFBAu32.wrapping_sub(checksum(&out));
+    out[head_offset + 8..head_offset + 12].copy_from_slice(&adj.to_be_bytes());
+    out
 }

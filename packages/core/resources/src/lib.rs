@@ -21,7 +21,10 @@ pub use asset::{
     DEFAULT_MAX_ASSET_BYTES,
 };
 pub use decoder::{DecodedResource, DecoderChain, ResourceDecodeError, ResourceDecoder};
-pub use font::{FontFaceData, FontFormat, FontQuery, FontSource, FontSourceChain, MemoryFontSource};
+pub use font::{
+    empty_arc_str, FontFaceData, FontFormat, FontQuery, FontSource, FontSourceChain,
+    MemoryFontSource,
+};
 pub use memory_pressure::{
     MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant, MemoryTrimRegistration,
     MemoryTrimReport, ParticipantId,

@@ -93,6 +93,7 @@ pub(crate) struct SkiaRendererCaches {
     active_context_tag: u32,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     next_context_tag: u32,
+    font_epoch: u64,
     pub(crate) stats: RendererCacheStats,
 }
 
@@ -126,7 +127,20 @@ impl SkiaRendererCaches {
             active_context_tag: 0,
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
             next_context_tag: 1,
+            font_epoch: 0,
             stats: RendererCacheStats::default(),
+        }
+    }
+
+    /// Evicts cached typefaces, text blobs, and paragraph blobs whenever [`CosmicTextEngine::font_epoch`]
+    /// advances after dynamic custom font loading (`O(1)` single `u64` compare on steady frames).
+    #[inline]
+    pub(crate) fn sync_font_epoch(&mut self, epoch: u64) {
+        if self.font_epoch != epoch {
+            self.font_epoch = epoch;
+            self.base_typefaces.clear();
+            self.text_blobs.clear();
+            self.paragraph_blobs.clear();
         }
     }
 
@@ -286,6 +300,7 @@ impl SkiaRendererCaches {
         wrap_width: Option<f32>,
         align_width: f32,
     ) -> Option<TextBlob> {
+        self.sync_font_epoch(text_engine.font_epoch());
         get_or_build_text_blob(
             font_mgr,
             text_engine,

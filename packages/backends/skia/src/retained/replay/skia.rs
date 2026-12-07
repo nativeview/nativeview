@@ -414,6 +414,7 @@ pub(crate) fn paint_scene_onto_skia_canvas(
         canvas.scale((scale, scale));
     }
 
+    caches.sync_font_epoch(text_engine.font_epoch());
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     let context_tag = caches.sync_gpu_context(direct_context.as_deref_mut());
     #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]

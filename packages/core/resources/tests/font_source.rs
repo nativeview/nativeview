@@ -102,7 +102,8 @@ fn font_source_chain_resolves_nearest_weight_uri_fallback_and_is_zero_alloc() {
     assert_eq!(from_asset.format(), FontFormat::TrueType);
     assert_eq!(&*from_asset.bytes, &*regular_bytes);
 
-    // Warm steady-state lookups allocate zero heap bytes.
+    // Warm steady-state lookups (including AssetSourceChain fallback via `empty_arc_str()`)
+    // allocate zero heap bytes.
     let q_hit = FontQuery::new("Inter").with_weight(700);
     let q_miss = FontQuery::new("MissingFont");
     let (_, stats) = measure_allocs(|| {
@@ -113,6 +114,8 @@ fn font_source_chain_resolves_nearest_weight_uri_fallback_and_is_zero_alloc() {
             assert!(miss.is_none());
             let uri_hit = chain.load_uri_with_assets("mem://inter-regular.ttf", &assets);
             assert!(uri_hit.is_some());
+            let asset_hit = chain.load_uri_with_assets("asset://fonts/fallback.ttf", &assets);
+            assert!(asset_hit.is_some());
         }
     });
     assert_eq!(
@@ -122,4 +125,41 @@ fn font_source_chain_resolves_nearest_weight_uri_fallback_and_is_zero_alloc() {
 
     assert!(chain.unregister(MemoryFontSource::DEFAULT_NAME));
     assert!(chain.is_empty());
+}
+
+#[test]
+fn load_uri_with_assets_falls_back_when_font_source_returns_err() {
+    struct AlwaysNotFoundFontSource;
+    impl FontSource for AlwaysNotFoundFontSource {
+        fn name(&self) -> &'static str {
+            "not-found-font"
+        }
+        fn load_font(&self, _query: &FontQuery<'_>) -> Option<Result<FontFaceData, AssetError>> {
+            None
+        }
+        fn load_uri(&self, _uri: &str) -> Option<Result<FontFaceData, AssetError>> {
+            Some(Err(AssetError::NotFound))
+        }
+    }
+
+    let bytes: Arc<[u8]> = Arc::from([0x00, 0x01, 0x00, 0x00, 9, 8, 7, 6].as_slice());
+    let chain = FontSourceChain::with_sources([Arc::new(AlwaysNotFoundFontSource) as Arc<dyn FontSource>]);
+    let assets = AssetSourceChain::with_sources([Arc::new(StaticAssetSource {
+        uri: "asset://fonts/recovered.ttf",
+        bytes: Arc::clone(&bytes),
+    }) as Arc<dyn AssetSource>]);
+
+    // P0-5: FontSource returning `Some(Err(NotFound))` must NOT short-circuit AssetSourceChain fallback.
+    let recovered = chain
+        .load_uri_with_assets("asset://fonts/recovered.ttf", &assets)
+        .expect("asset fallback should run")
+        .expect("asset fallback should succeed");
+    assert_eq!(&*recovered.bytes, &*bytes);
+
+    // When AssetSourceChain also declines, preserve the first FontSource error.
+    let err = chain
+        .load_uri_with_assets("asset://fonts/still-missing.ttf", &assets)
+        .expect("error preserved")
+        .expect_err("should fail");
+    assert_eq!(err, AssetError::NotFound);
 }

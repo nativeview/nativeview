@@ -8,6 +8,13 @@ use std::sync::{Arc, OnceLock};
 use crate::asset::{AssetBytes, AssetError, AssetSourceChain};
 use crate::chain::{ArcChain, CowList};
 
+/// Returns a process-wide shared empty `Arc<str>` (zero heap allocations on steady-state calls).
+#[inline]
+pub fn empty_arc_str() -> Arc<str> {
+    static EMPTY: OnceLock<Arc<str>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::from("")))
+}
+
 /// Recognized SFNT / Web font container formats detected from raw header magic bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontFormat {
@@ -241,27 +248,30 @@ impl FontSourceChain {
         self.load_uri_with_assets(uri, AssetSourceChain::global())
     }
 
-    /// Dispatches `uri` through registered [`FontSource`]s, falling back to `assets` when no font
-    /// source handles `uri`.
+    /// Dispatches `uri` through registered [`FontSource`]s, falling back to `assets` whenever no
+    /// font source returns `Ok(face)` (preserving the first font-source error if `assets` also
+    /// fails or declines).
     pub fn load_uri_with_assets(
         &self,
         uri: &str,
         assets: &AssetSourceChain,
     ) -> Option<Result<FontFaceData, AssetError>> {
-        if let Some(res) = self.sources.dispatch(|source| source.load_uri(uri)) {
-            return Some(res);
-        }
-        let payload = match assets.load(uri)? {
-            Ok(p) => p,
-            Err(e) => return Some(Err(e)),
+        let first_err = match self.sources.dispatch(|source| source.load_uri(uri)) {
+            Some(Ok(face)) => return Some(Ok(face)),
+            Some(Err(err)) => Some(err),
+            None => None,
         };
-        Some(Ok(FontFaceData {
-            family: Arc::from(""),
-            weight: 400,
-            italic: false,
-            bytes: payload.bytes,
-            face_index: 0,
-        }))
+        match assets.load(uri) {
+            Some(Ok(payload)) => Some(Ok(FontFaceData {
+                family: empty_arc_str(),
+                weight: 400,
+                italic: false,
+                bytes: payload.bytes,
+                face_index: 0,
+            })),
+            Some(Err(asset_err)) => Some(Err(first_err.unwrap_or(asset_err))),
+            None => first_err.map(Err),
+        }
     }
 }
 

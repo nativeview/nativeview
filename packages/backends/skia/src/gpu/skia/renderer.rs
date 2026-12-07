@@ -199,6 +199,7 @@ impl SkiaCanvasRenderer {
         }
 
         let mut caches = self.caches.borrow_mut();
+        caches.sync_font_epoch(self.text_engine.font_epoch());
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         let context_tag = caches.sync_gpu_context(direct_context.as_deref_mut());
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
@@ -462,6 +463,7 @@ impl SkiaCanvasRenderer {
             monospace: false,
         };
         let mut caches = self.caches.borrow_mut();
+        caches.sync_font_epoch(self.text_engine.font_epoch());
         let c = &mut *caches;
         crate::table_system::draw_shaped_or_bitmap(
             canvas, &self.font_mgr, &self.text_engine, &mut c.base_typefaces, &mut c.shaped_scratch,
