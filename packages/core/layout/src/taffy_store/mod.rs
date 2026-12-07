@@ -11,6 +11,7 @@ mod box_edges;
 pub(crate) mod container;
 mod contents;
 mod dry_run;
+mod flex1d;
 mod inherit;
 mod view;
 mod node;
@@ -179,8 +180,13 @@ pub struct TaffyStoreLayout {
     pass_root: Option<NodeId>,
     /// Isolated dry-run scratch so `measure_root` never mutates committed caches or state.
     dry: DryRunScratch,
+    /// Reusable recursion-depth-sliced scratch arena for the zero-alloc `SIMPLE_FLEX_1D` kernel.
+    flex_scratch: flex1d::FlexScratch,
     /// Inside the one re-run a pass may take after `@container` flipped the hoisted set.
     top_layer_rerun: bool,
+    /// Test-only switch to bypass `SIMPLE_FLEX_1D` and run pure Taffy 0.16.0 for differential parity.
+    #[cfg(test)]
+    pub(super) force_taffy_flexbox: bool,
 }
 
 // Compile-time guarantee: zero `unsafe impl Send`/`Sync` needed because no `CompactLength` is stored.
@@ -263,7 +269,10 @@ impl TaffyStoreLayout {
             layout_dirty: true,
             pass_root: None,
             dry: DryRunScratch::default(),
+            flex_scratch: flex1d::FlexScratch::default(),
             top_layer_rerun: false,
+            #[cfg(test)]
+            force_taffy_flexbox: false,
         }
     }
 
@@ -311,6 +320,7 @@ impl TaffyStoreLayout {
         self.hoisted.reset();
         self.box_children.reset();
         self.dry.reset();
+        self.flex_scratch.reset();
         self.layout_gen = 0;
         self.rect_valid_gen = 0;
         self.changed_rects.clear();
@@ -511,6 +521,7 @@ impl TaffyStoreLayout {
             self.promote_dirty_boundaries_to_root(store, root);
         }
 
+        self.flex_scratch.clear();
         let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len.0];
         let mut view = LayoutView {
             store,
@@ -549,6 +560,9 @@ impl TaffyStoreLayout {
             interaction,
             measurer: &*self.measurer,
             measure_hooks: &self.measure_hooks,
+            flex_scratch: &mut self.flex_scratch,
+            #[cfg(test)]
+            force_taffy_flexbox: self.force_taffy_flexbox,
         };
 
         compute_root_layout(

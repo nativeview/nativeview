@@ -1,0 +1,521 @@
+//! Zero-allocation monomorphic `SIMPLE_FLEX_1D` layout kernel with exact Taffy 0.16.0 parity.
+//!
+//! Eliminates Taffy's per-container `Vec<FlexItem>` + `Vec<FlexLine>` heap allocations (~2 allocs
+//! per visited container per dirty pass) by running non-wrapping 1D flex containers (`Row` /
+//! `Column`, `NoWrap`, non-baseline, in-flow children, no `aspect-ratio`) over a reusable
+//! recursion-depth-sliced arena (`FlexScratch`) owned by `TaffyStoreLayout`.
+//!
+//! Any container or child using features outside `SIMPLE_FLEX_1D` bails out cleanly before any
+//! recursive measurement or mutation, falling back seamlessly to `taffy::compute_flexbox_layout`.
+
+mod cross_and_place;
+mod helpers;
+mod main_axis;
+#[cfg(test)]
+mod tests;
+
+use taffy::geometry::{Point, Rect, Size};
+use taffy::style::{
+    AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace,
+    BoxGenerationMode, BoxSizing, Contain, CoreStyle, Direction, FlexDirection, FlexWrap,
+    FlexboxContainerStyle, FlexboxItemStyle, JustifyContent, LengthPercentageAuto, Overflow,
+    Position,
+};
+use taffy::style_helpers::TaffyMaxContent;
+use taffy::tree::{
+    Baselines, Layout, LayoutFlexboxContainer, LayoutInput, LayoutOutput, LayoutPartialTree,
+    NodeId, OofPositioningArea, RequestedAxis, RunMode, SizingMode, TraversePartialTree,
+};
+use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
+
+use super::style::StyleView;
+use super::view::LayoutView;
+use helpers::{
+    FlexDirExt, FlexRectExt, FlexRectSumExt, FlexSizeExt, finalize_scrollable_overflow,
+    perform_hidden_child, resolve_normal_alignment, resolve_relative_inset,
+};
+
+/// Reusable caller-owned scratch slab for nested `SIMPLE_FLEX_1D` passes (0 heap allocs after warm-up).
+#[derive(Default)]
+pub(in crate::taffy_store) struct FlexScratch {
+    pub(super) items: Vec<FlexItem1D>,
+}
+
+impl FlexScratch {
+    #[inline]
+    pub(in crate::taffy_store) fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    #[inline]
+    pub(in crate::taffy_store) fn reset(&mut self) {
+        self.items.clear();
+    }
+}
+
+/// Compact `Copy` per-item scratch record for a single-line non-reversed 1D flex container.
+#[derive(Clone, Copy)]
+pub(super) struct FlexItem1D {
+    pub(super) node: NodeId,
+    pub(super) order: u32,
+    pub(super) size: Size<Option<f32>>,
+    pub(super) min_size: Size<Option<f32>>,
+    pub(super) max_size: Size<Option<f32>>,
+    pub(super) align_self: AlignSelf,
+    pub(super) overflow: Point<Overflow>,
+    pub(super) contain: Contain,
+    pub(super) flex_shrink: f32,
+    pub(super) flex_grow: f32,
+    pub(super) flex_basis_resolved: Option<f32>,
+    pub(super) flex_basis_is_auto: bool,
+    pub(super) size_cross_is_auto: bool,
+    pub(super) flex_basis_is_definite: bool,
+    pub(super) resolved_minimum_main_size: f32,
+    pub(super) relative_inset: Size<f32>,
+    pub(super) margin: Rect<f32>,
+    pub(super) margin_is_auto: Rect<bool>,
+    pub(super) padding: Rect<f32>,
+    pub(super) border: Rect<f32>,
+    pub(super) flex_basis: f32,
+    pub(super) inner_flex_basis: f32,
+    pub(super) violation: f32,
+    pub(super) frozen: bool,
+    pub(super) content_flex_fraction: f32,
+    pub(super) hypothetical_inner_size: Size<f32>,
+    pub(super) hypothetical_outer_size: Size<f32>,
+    pub(super) target_size: Size<f32>,
+    pub(super) outer_target_size: Size<f32>,
+    pub(super) offset_main: f32,
+    pub(super) offset_cross: f32,
+}
+
+impl FlexItem1D {
+    #[inline(always)]
+    pub(super) fn is_scroll_container(&self) -> bool {
+        self.overflow.x.is_scroll_container() | self.overflow.y.is_scroll_container()
+    }
+
+    #[inline(always)]
+    pub(super) fn is_stretched(&self, dir: FlexDirection) -> bool {
+        !self.margin_is_auto.cross_start_val(dir)
+            && !self.margin_is_auto.cross_end_val(dir)
+            && self.align_self == AlignSelf::STRETCH
+            && self.size_cross_is_auto
+    }
+}
+
+/// Container-level resolved constants for a single `SIMPLE_FLEX_1D` pass.
+pub(super) struct Algo1D {
+    pub(super) dir: FlexDirection,
+    pub(super) layout_direction: Direction,
+    pub(super) is_row: bool,
+    pub(super) is_column: bool,
+    pub(super) min_size: Size<Option<f32>>,
+    pub(super) max_size: Size<Option<f32>>,
+    pub(super) border: Rect<f32>,
+    pub(super) content_box_inset: Rect<f32>,
+    pub(super) padding_box_inset: Rect<f32>,
+    pub(super) padding: Rect<f32>,
+    pub(super) is_scroll_container: bool,
+    pub(super) gap: Size<f32>,
+    pub(super) align_items: AlignItems,
+    pub(super) align_content: AlignContent,
+    pub(super) justify_content: JustifyContent,
+    pub(super) node_outer_size: Size<Option<f32>>,
+    pub(super) node_inner_size: Size<Option<f32>>,
+    pub(super) known_main_size_is_definite: bool,
+    pub(super) has_definite_main_size: bool,
+    pub(super) cross_axis_available_space_is_definite: bool,
+    pub(super) container_size: Size<f32>,
+    pub(super) inner_container_size: Size<f32>,
+}
+
+/// O(1) container eligibility check on an already-borrowed [`StyleView`].
+#[inline]
+pub(in crate::taffy_store) fn is_simple_flex_1d_container(style: &StyleView<'_>) -> bool {
+    matches!(style.flex_direction(), FlexDirection::Row | FlexDirection::Column)
+        && style.flex_wrap() == FlexWrap::NoWrap
+        && style.align_items().keyword != AlignItemsKeyword::Baseline
+        && style.aspect_ratio().is_none()
+        && style.scrollbar_width() == 0.0
+}
+
+#[inline]
+fn determine_available_space(
+    known_dimensions: Size<Option<f32>>,
+    outer_available_space: Size<AvailableSpace>,
+    c: &Algo1D,
+) -> Size<AvailableSpace> {
+    let width = match known_dimensions.width {
+        Some(w) => AvailableSpace::Definite((w - c.content_box_inset.horizontal_axis_sum()).max(0.0)),
+        None => outer_available_space
+            .width
+            .maybe_sub(c.content_box_inset.horizontal_axis_sum())
+            .maybe_max(0.0),
+    };
+    let height = match known_dimensions.height {
+        Some(h) => AvailableSpace::Definite((h - c.content_box_inset.vertical_axis_sum()).max(0.0)),
+        None => outer_available_space
+            .height
+            .maybe_sub(c.content_box_inset.vertical_axis_sum())
+            .maybe_max(0.0),
+    };
+    Size { width, height }
+}
+
+/// Attempts to compute flexbox layout via the zero-alloc `SIMPLE_FLEX_1D` kernel.
+/// Returns `None` (with `flex_scratch` untouched) if any child requires the full Taffy algorithm.
+pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
+    tree: &mut LayoutView<'_>,
+    node: NodeId,
+    inputs: LayoutInput,
+) -> Option<LayoutOutput> {
+    let LayoutInput {
+        known_dimensions,
+        parent_size,
+        available_space,
+        run_mode,
+        ..
+    } = inputs;
+    let no_calc = |_, _| 0.0;
+
+    // Resolve container style once.
+    let style = tree.get_flexbox_container_style(node);
+    let contain = style.contain();
+    let padding = style.padding().resolve_or_zero(parent_size.width, no_calc);
+    let border = style.border().resolve_or_zero(parent_size.width, no_calc);
+    let padding_border_sum = padding.sum_axes() + border.sum_axes();
+    let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox {
+        padding_border_sum
+    } else {
+        Size::ZERO
+    };
+
+    let min_size = style
+        .min_size()
+        .maybe_resolve(parent_size, no_calc)
+        .maybe_add(box_sizing_adjustment);
+    let max_size = style
+        .max_size()
+        .maybe_resolve(parent_size, no_calc)
+        .maybe_add(box_sizing_adjustment);
+    let clamped_style_size = if inputs.sizing_mode == SizingMode::InherentSize {
+        style
+            .size()
+            .maybe_resolve(parent_size, no_calc)
+            .maybe_add(box_sizing_adjustment)
+            .maybe_clamp(min_size, max_size)
+    } else {
+        Size::NONE
+    };
+    let min_max_definite_size = min_size.zip_map(max_size, |min, max| match (min, max) {
+        (Some(min), Some(max)) if max <= min => Some(min),
+        _ => None,
+    });
+    let styled_known = known_dimensions
+        .or(min_max_definite_size.or(clamped_style_size).maybe_max(padding_border_sum));
+
+    // O(1) ComputeSize short-circuit (exact mirror of Taffy lines 308-319).
+    if run_mode == RunMode::ComputeSize {
+        if let Size {
+            width: Some(width),
+            height: Some(height),
+        } = styled_known
+        {
+            return Some(LayoutOutput::from_outer_size(Size { width, height }));
+        }
+        if inputs.axis == RequestedAxis::Horizontal
+            && let Some(width) = styled_known.width
+        {
+            return Some(LayoutOutput::from_outer_size(Size { width, height: 0.0 }));
+        }
+    }
+
+    let known_def = inputs
+        .known_dimensions_are_definite
+        .zip_map(known_dimensions, |is_def, kd| is_def || kd.is_none());
+
+    let dir = style.flex_direction();
+    let is_row = dir.is_row_dir();
+    let is_column = dir.is_col_dir();
+    let align_items = resolve_normal_alignment(style.align_items());
+    let align_content = match style.align_content() {
+        AlignContent {
+            keyword: AlignContentKeyword::Normal,
+            ..
+        } => AlignContent::STRETCH,
+        other => other,
+    };
+    let justify_content = match style.justify_content() {
+        JustifyContent {
+            keyword: AlignContentKeyword::Normal,
+            ..
+        } => JustifyContent::FLEX_START,
+        other => other,
+    };
+    let layout_direction = style.direction();
+    let overflow = style.overflow();
+    let is_scroll_container =
+        overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
+    let content_box_inset = padding + border;
+    let padding_box_inset = border;
+    let node_outer_size = styled_known;
+    let node_inner_size = node_outer_size.maybe_sub(content_box_inset.sum_axes());
+    let known_main_size_is_definite = known_def.main_val(dir);
+    let has_definite_main_size = known_main_size_is_definite && styled_known.main_val(dir).is_some();
+    let has_definite_cross_size = known_def.cross_val(dir) && styled_known.cross_val(dir).is_some();
+    let cross_axis_available_space_is_definite = has_definite_cross_size
+        || matches!(available_space.cross_val(dir), AvailableSpace::Definite(_));
+    let gap_style = style.gap();
+    let gap = gap_style.resolve_or_zero(node_inner_size.or(Size::zero()), no_calc);
+    drop(style);
+
+    let mut c = Algo1D {
+        dir,
+        layout_direction,
+        is_row,
+        is_column,
+        min_size,
+        max_size,
+        border,
+        content_box_inset,
+        padding_box_inset,
+        padding,
+        is_scroll_container,
+        gap,
+        align_items,
+        align_content,
+        justify_content,
+        node_outer_size,
+        node_inner_size,
+        known_main_size_is_definite,
+        has_definite_main_size,
+        cross_axis_available_space_is_definite,
+        container_size: Size::ZERO,
+        inner_container_size: Size::ZERO,
+    };
+
+    // Step 1: Scan children into `flex_scratch.items[base..]`, bailing out on any unsupported child.
+    let base = tree.flex_scratch.items.len();
+    let child_count = tree.child_count(node);
+    let percent_resolution_size = if c.known_main_size_is_definite {
+        c.node_inner_size
+    } else {
+        c.node_inner_size.with_main_val(dir, None)
+    };
+    let percent_resolution_main = if c.known_main_size_is_definite {
+        c.node_inner_size.main_val(dir)
+    } else {
+        None
+    };
+
+    let mut has_hidden_children = false;
+    for order in 0..child_count {
+        let child = tree.get_child_id(node, order);
+        let child_style = tree.get_flexbox_child_style(child);
+        if child_style.box_generation_mode() == BoxGenerationMode::None {
+            has_hidden_children = true;
+            continue;
+        }
+        let pos = child_style.position();
+        if pos.is_out_of_flow()
+            || child_style.aspect_ratio().is_some()
+            || child_style.scrollbar_width() != 0.0
+        {
+            drop(child_style);
+            tree.flex_scratch.items.truncate(base);
+            return None;
+        }
+        let align_self = resolve_normal_alignment(child_style.align_self().unwrap_or(c.align_items))
+            .resolve_self_relative(child_style.direction(), c.layout_direction, c.is_column);
+        if align_self.keyword == AlignItemsKeyword::Baseline {
+            drop(child_style);
+            tree.flex_scratch.items.truncate(base);
+            return None;
+        }
+        let size_style = child_style.size();
+        let flex_basis_style = child_style.flex_basis();
+        if size_style.width.is_sizing_keyword()
+            || size_style.height.is_sizing_keyword()
+            || flex_basis_style.is_sizing_keyword()
+            || flex_basis_style.is_content()
+        {
+            drop(child_style);
+            tree.flex_scratch.items.truncate(base);
+            return None;
+        }
+
+        let child_padding = child_style
+            .padding()
+            .resolve_or_zero(c.node_inner_size.width, no_calc);
+        let child_border = child_style
+            .border()
+            .resolve_or_zero(c.node_inner_size.width, no_calc);
+        let child_bsa = if child_style.box_sizing() == BoxSizing::ContentBox {
+            (child_padding + child_border).sum_axes()
+        } else {
+            Size::ZERO
+        };
+        let relative_inset = if pos == Position::Relative {
+            let inset = child_style
+                .inset()
+                .zip_with_size(c.node_inner_size, |p, s| p.maybe_resolve(s, no_calc));
+            resolve_relative_inset(inset, &c)
+        } else {
+            Size::ZERO
+        };
+        let margin_raw = child_style.margin();
+        let child_margin = margin_raw.resolve_or_zero(c.node_inner_size.width, no_calc);
+        let margin_is_auto = margin_raw.map(LengthPercentageAuto::is_auto);
+        let flex_basis_resolved = flex_basis_style
+            .maybe_resolve(percent_resolution_main, no_calc)
+            .maybe_add(child_bsa.main_val(dir));
+
+        let item = FlexItem1D {
+            node: child,
+            order: order as u32,
+            size: size_style
+                .maybe_resolve(percent_resolution_size, no_calc)
+                .maybe_add(child_bsa),
+            min_size: child_style
+                .min_size()
+                .maybe_resolve(percent_resolution_size, no_calc)
+                .maybe_add(child_bsa),
+            max_size: child_style
+                .max_size()
+                .maybe_resolve(percent_resolution_size, no_calc)
+                .maybe_add(child_bsa),
+            align_self,
+            overflow: child_style.overflow(),
+            contain: child_style.contain(),
+            flex_shrink: child_style.flex_shrink(),
+            flex_grow: child_style.flex_grow(),
+            flex_basis_resolved,
+            flex_basis_is_auto: flex_basis_style.is_auto(),
+            size_cross_is_auto: size_style.cross_val(dir).is_auto(),
+            flex_basis_is_definite: false,
+            resolved_minimum_main_size: 0.0,
+            relative_inset,
+            margin: child_margin,
+            margin_is_auto,
+            padding: child_padding,
+            border: child_border,
+            flex_basis: 0.0,
+            inner_flex_basis: 0.0,
+            violation: 0.0,
+            frozen: false,
+            content_flex_fraction: 0.0,
+            hypothetical_inner_size: Size::ZERO,
+            hypothetical_outer_size: Size::ZERO,
+            target_size: Size::ZERO,
+            outer_target_size: Size::ZERO,
+            offset_main: 0.0,
+            offset_cross: 0.0,
+        };
+        drop(child_style);
+        tree.flex_scratch.items.push(item);
+    }
+
+    let count = tree.flex_scratch.items.len() - base;
+
+    // Step 2: Determine available space for items.
+    let inner_avail = determine_available_space(styled_known, available_space, &c);
+
+    // Step 3: Determine flex base size & hypothetical main size.
+    main_axis::determine_flex_base_size(tree, &c, inner_avail, base, count);
+
+    // Steps 4–5: Determine container main size (single line) & re-resolve percentage main gap.
+    if let Some(inner_main) = c.node_inner_size.main_val(dir) {
+        let outer_main = inner_main + c.content_box_inset.main_sum(dir);
+        c.inner_container_size.set_main_val(dir, inner_main);
+        c.container_size.set_main_val(dir, outer_main);
+    } else {
+        main_axis::determine_container_main_size(tree, inner_avail, base, count, &mut c);
+        c.node_inner_size
+            .set_main_val(dir, Some(c.inner_container_size.main_val(dir)));
+        c.node_outer_size
+            .set_main_val(dir, Some(c.container_size.main_val(dir)));
+        let new_gap = gap_style
+            .main_val(dir)
+            .maybe_resolve(c.inner_container_size.main_val(dir), no_calc)
+            .unwrap_or(0.0);
+        c.gap.set_main_val(dir, new_gap);
+    }
+
+    if run_mode == RunMode::ComputeSize && dir.main_is_requested(inputs.axis) {
+        tree.flex_scratch.items.truncate(base);
+        let size = Size::ZERO.with_main_val(dir, c.container_size.main_val(dir));
+        return Some(LayoutOutput::from_outer_size(size));
+    }
+
+    // Step 6: Resolve flexible lengths.
+    main_axis::resolve_flexible_lengths(&mut tree.flex_scratch.items[base..base + count], &c);
+
+    // Step 7: Determine hypothetical cross size.
+    cross_and_place::determine_hypothetical_cross_size(
+        tree,
+        &c,
+        styled_known,
+        inner_avail,
+        base,
+        count,
+    );
+
+    // Steps 8–16: Line cross size, align-content stretch, used cross size, alignment, container cross size.
+    let (line_cross_size, line_offset_cross) = cross_and_place::resolve_cross_and_alignment(
+        &mut tree.flex_scratch.items[base..base + count],
+        styled_known,
+        &mut c,
+    );
+
+    if run_mode == RunMode::ComputeSize {
+        tree.flex_scratch.items.truncate(base);
+        return Some(LayoutOutput::from_outer_size(c.container_size));
+    }
+
+    // Final layout pass in document order.
+    let (inflow_overflow_rect, candidates, first_vertical_baseline) =
+        cross_and_place::final_layout_pass(tree, &c, line_cross_size, line_offset_cross, base, count);
+
+    tree.flex_scratch.items.truncate(base);
+
+    // Lay out any `Display::None` direct children (exact mirror of Taffy lines 535-549).
+    if has_hidden_children {
+        for order in 0..child_count {
+            let child = tree.get_child_id(node, order);
+            if tree.get_flexbox_child_style(child).box_generation_mode() == BoxGenerationMode::None
+            {
+                tree.set_unrounded_layout(child, &Layout::with_order(order as u32));
+                perform_hidden_child(tree, child, Size::MAX_CONTENT);
+            }
+        }
+    }
+
+    let overflow_size = c.container_size - c.border.sum_axes();
+    let scrollable_overflow = finalize_scrollable_overflow(
+        inflow_overflow_rect,
+        overflow_size,
+        Point {
+            x: c.layout_direction.is_rtl(),
+            y: false,
+        },
+        c.is_scroll_container,
+    );
+    let mut output = LayoutOutput::from_sizes_and_baselines(
+        c.container_size,
+        scrollable_overflow,
+        Baselines::from_first(first_vertical_baseline),
+    );
+    output.oof_candidates = candidates;
+    output.oof_positioning_area = Some(OofPositioningArea {
+        size: c.container_size - c.padding_box_inset.sum_axes(),
+        offset: Point {
+            x: c.padding_box_inset.left,
+            y: c.padding_box_inset.top,
+        },
+    });
+    if contain.suppresses_baseline() {
+        output.baselines = Baselines::NONE;
+    }
+    Some(output)
+}

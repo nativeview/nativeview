@@ -23,6 +23,7 @@ use crate::{
 
 use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
+use super::flex1d::FlexScratch;
 use super::view::{LayoutView, tid_from_nv};
 use super::responsive::{MediaBreakpoints, RespMemo, RespMemoSlot, SyncOnlyMut};
 use super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT, SUBTREE_RESPONSIVE};
@@ -105,6 +106,7 @@ pub(super) struct DryRunScratch {
     resp_memo: SyncOnlyMut<Vec<RefCell<RespMemo>>>,
     resp_memo_len: usize,
     resp_pass_gen: u64,
+    flex_scratch: FlexScratch,
 }
 
 impl DryRunScratch {
@@ -138,6 +140,7 @@ impl DryRunScratch {
         self.resp_memo.get_mut().clear();
         self.resp_memo_len = 0;
         self.resp_pass_gen = 0;
+        self.flex_scratch.reset();
     }
 
     #[inline]
@@ -390,6 +393,7 @@ impl DryRunScratch {
             }
             self.resp_pass_gen = 1;
         }
+        self.flex_scratch.clear();
         let mut view = LayoutView {
             store,
             root_index: root.index() as u32,
@@ -424,6 +428,9 @@ impl DryRunScratch {
             interaction: None,
             measurer,
             measure_hooks,
+            flex_scratch: &mut self.flex_scratch,
+            #[cfg(test)]
+            force_taffy_flexbox: false,
         };
         let measured = measure_root_dry_run(&mut view, root, constraints, ideal);
         let has_cq_unit = (inherit

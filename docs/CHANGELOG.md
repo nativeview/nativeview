@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.20: Zero-Alloc `SIMPLE_FLEX_1D` Layout Kernel (`packages/core/layout` `L2` → `L3`)
+
+- **`packages/core/layout` (`nativeview-layout` `L2` → `L3`) — zero-alloc monomorphic `SIMPLE_FLEX_1D` kernel**:
+  - Added `packages/core/layout/src/taffy_store/flex1d/{mod,main_axis,cross_and_place,helpers,tests}.rs` with a reusable recursion-depth-sliced `FlexScratch` slab on `TaffyStoreLayout` and `DryRunScratch` (index-sliced `base..base+count`, truncated on exit and cleared at pass entry for panic safety — zero heap allocations after warm-up for arbitrary tree depths and child counts, zero `unsafe`/`RefCell`).
+  - Covers non-wrapping `Row`/`Column` 1D flex containers (`NoWrap`, non-baseline, in-flow children, no `aspect-ratio`, `flex_grow`/`flex_shrink` freeze-unfreeze loop, `min`/`max`, percentage/auto/point sizes and gaps, `padding`/`border`/`margin` incl. `auto`, `BoxSizing`, `Position::Relative`, `Overflow::Scroll`/`Hidden`, `Display::None` children, RTL `Row`/`Column`, `CacheTree`, `ResolvedBoxEdges` / `scrollable_overflow_rect`, and bubbled descendant OOF candidates) with instant side-effect-free fallback to `taffy::compute_flexbox_layout` on any unsupported container or child.
+  - Verified with 2,600+ seeded differential parity trees (`pure_flex1d` + `mixed_fallback` + adversarial freeze/unfreeze + 80×4 wide tree + percentage sizing + incremental dirty frames + `measure_root`, `0.0` exact rounded `LayoutRect` equality and `<= 1e-5` unrounded/box-edge parity against pure Taffy 0.16.0), `tests/flex1d_zero_alloc.rs` (`CountingAlloc`: strictly **0 allocs/frame** across 1,001-node dirty leaf-size, `flex_grow`, text, full-tree `row_gap`, and `capture_box_edges` passes, down from ~241+ Taffy scratch allocs/frame), and Criterion `benches/flex_layout.rs` (1,001-node steady-state dirty layout: `dirty_leaf_size` **36.85 µs / 0 allocs**, `dirty_flex_grow` **37.31 µs / 0 allocs**, `dirty_full_tree_gap` **30.24 µs / 0 allocs**).
+
+---
+
 ## Wave 3.18 Review Fixes: `blur/example` & `haptics/example` Direct-FFI `WebHaptics`, Skia Desktop `NativeHaptics`, & Honest Verification
 
 - **`packages/modules/haptics/example/`**:

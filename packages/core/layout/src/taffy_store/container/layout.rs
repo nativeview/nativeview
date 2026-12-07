@@ -15,6 +15,7 @@ use taffy::{
 };
 
 use super::super::boundary::BoundaryLayoutInfo;
+use super::super::flex1d::{is_simple_flex_1d_container, try_compute_simple_flex_1d};
 use super::scope::{
     ActiveContainer, ContainerRecord, ContainerScope, PaddingBorder, container_name_key_of,
     scope_of,
@@ -252,8 +253,26 @@ impl<'s> LayoutView<'s> {
                     compute_grid_layout(tree, n, inputs)
                 }
                 (_, true) => {
+                    let try_fast = {
+                        #[cfg(test)]
+                        {
+                            !tree.force_taffy_flexbox && is_simple_flex_1d_container(&p_style)
+                        }
+                        #[cfg(not(test))]
+                        {
+                            is_simple_flex_1d_container(&p_style)
+                        }
+                    };
                     drop(p_style);
-                    compute_flexbox_layout(tree, n, inputs)
+                    if try_fast {
+                        if let Some(fast_out) = try_compute_simple_flex_1d(tree, n, inputs) {
+                            fast_out
+                        } else {
+                            compute_flexbox_layout(tree, n, inputs)
+                        }
+                    } else {
+                        compute_flexbox_layout(tree, n, inputs)
+                    }
                 }
                 (_, false) => {
                     tree.clear_hoisted_children(n);

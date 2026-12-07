@@ -263,6 +263,7 @@ impl TaffyStoreLayout {
                 ContainerScope::default()
             };
             let input = rec.to_layout_input();
+            self.flex_scratch.clear();
             let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len.0];
             let mut view = LayoutView {
                 store,
@@ -299,6 +300,9 @@ impl TaffyStoreLayout {
                 interaction,
                 measurer: &*self.measurer,
                 measure_hooks: &self.measure_hooks,
+                flex_scratch: &mut self.flex_scratch,
+                #[cfg(test)]
+                force_taffy_flexbox: self.force_taffy_flexbox,
             };
             let out = view.compute_child_layout(taffy::NodeId::from(b.index() as u64), input);
             if !out.oof_candidates.is_empty()

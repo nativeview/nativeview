@@ -32,6 +32,10 @@ harness = false
 name = "gesture_arena"
 harness = false
 
+[[bench]]
+name = "flex_layout"
+harness = false
+
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 

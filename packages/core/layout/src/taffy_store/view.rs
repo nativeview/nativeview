@@ -28,6 +28,7 @@ use super::UnroundedBox;
 use super::boundary::BoundaryRecord;
 use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
+use super::flex1d::FlexScratch;
 use super::node::NodeLists;
 use super::responsive::{RespMemo, RespMemoSlot};
 use super::responsive::sync::NodeStyleFlags;
@@ -78,6 +79,9 @@ pub(super) struct LayoutView<'s> {
     pub(super) interaction: Option<&'s InteractionTracker>,
     pub(super) measurer: &'s dyn TextMeasurer,
     pub(super) measure_hooks: &'s SlotRegistry<Arc<dyn LeafMeasureHook>>,
+    pub(super) flex_scratch: &'s mut FlexScratch,
+    #[cfg(test)]
+    pub(super) force_taffy_flexbox: bool,
 }
 
 #[inline(always)]
@@ -605,20 +609,13 @@ impl LayoutContainingBlock for LayoutView<'_> {
 }
 
 impl LayoutFlexboxContainer for LayoutView<'_> {
-    type FlexboxContainerStyle<'a>
-        = StyleView<'a>
-    where
-        Self: 'a;
-    type FlexboxItemStyle<'a>
-        = StyleView<'a>
-    where
-        Self: 'a;
+    type FlexboxContainerStyle<'a> = StyleView<'a> where Self: 'a;
+    type FlexboxItemStyle<'a> = StyleView<'a> where Self: 'a;
 
     #[inline]
     fn get_flexbox_container_style(&self, n: taffy::NodeId) -> Self::FlexboxContainerStyle<'_> {
         self.style(n)
     }
-
     #[inline]
     fn get_flexbox_child_style(&self, n: taffy::NodeId) -> Self::FlexboxItemStyle<'_> {
         self.style(n)
@@ -626,20 +623,13 @@ impl LayoutFlexboxContainer for LayoutView<'_> {
 }
 
 impl LayoutGridContainer for LayoutView<'_> {
-    type GridContainerStyle<'a>
-        = StyleView<'a>
-    where
-        Self: 'a;
-    type GridItemStyle<'a>
-        = StyleView<'a>
-    where
-        Self: 'a;
+    type GridContainerStyle<'a> = StyleView<'a> where Self: 'a;
+    type GridItemStyle<'a> = StyleView<'a> where Self: 'a;
 
     #[inline]
     fn get_grid_container_style(&self, n: taffy::NodeId) -> Self::GridContainerStyle<'_> {
         self.style(n)
     }
-
     #[inline]
     fn get_grid_child_style(&self, n: taffy::NodeId) -> Self::GridItemStyle<'_> {
         self.style(n)

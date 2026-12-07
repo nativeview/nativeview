@@ -144,12 +144,9 @@
       },
       {
         "id": "layout",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Shared StoreLayoutEngine/TextMeasurer/LaidOutScene with zero-alloc CSS 2.1 Appendix E StackingPlan, canonical iterative hit walk, InteractionTracker, ScrollOffsets, native @media/@container size-query cascade (zero added allocs), and default TaffyStoreLayout with CountingAlloc + Criterion guards.",
-        "gaps": [
-          "Dirty layout passes still pay upstream Taffy per-pass scratch allocations (~241 allocs/frame at 1k nodes)."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Shared StoreLayoutEngine/TextMeasurer/LaidOutScene with zero-alloc CSS 2.1 Appendix E StackingPlan, canonical iterative hit walk, InteractionTracker, ScrollOffsets, native @media/@container size-query cascade (zero added allocs), and default TaffyStoreLayout with zero-alloc monomorphic SIMPLE_FLEX_1D kernel (reusable FlexScratch arena, exact Taffy 0.16.0 fallback, 2,600+ differential parity tests, 0 allocs/frame on dirty 1k-node flex passes) + CountingAlloc & Criterion guards."
       },
       {
         "id": "physics",
