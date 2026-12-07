@@ -13,6 +13,7 @@ fn main() {
         "cxx/include/nv/desktop_menu/helpers_c.h",
         "cxx/include/nv/desktop_menu/accel_c.h",
         "apple/Sources/NativeViewDesktopMenuAppleCore/internal.h",
+        "linux/sni_internal.h",
     ]);
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
@@ -47,8 +48,8 @@ fn main() {
         source: "linux/sni_core.c",
         header: "linux/include/nv/desktop_menu/linux/sni_core.h",
         include_dir: "linux/include",
-        extra_files: &[],
-        extra_includes: &[],
+        extra_files: &["linux/sni_dbusmenu.c", "linux/sni_tray.c"],
+        extra_includes: &[Path::new("linux")],
         defines: &[
             ("NV_DESKTOP_MENU_LINUX_HAS_GIO", "1"),
             ("NV_DESKTOP_MENU_LINUX_RUST_BUILD", "1"),

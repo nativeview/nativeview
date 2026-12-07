@@ -277,11 +277,19 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
         "packages/modules/desktop-menu/linux/sni_core.c",
         &[
             "nv_dm_linux_sni_get_tray_anchor_rect(",
-            "menu_on_left_click",
             "NV_DM_BAR_EDGE_UNKNOWN",
-            "com.canonical.dbusmenu",
         ],
-        "Linux SNI desktop-menu core must export dbusmenu and honest screen-anchor metadata",
+        "Linux SNI desktop-menu core must expose honest screen-anchor metadata",
+    );
+    check.require_tokens(
+        "packages/modules/desktop-menu/linux/sni_tray.c",
+        &["menu_on_left_click"],
+        "Linux SNI tray core must preserve split left/right click semantics",
+    );
+    check.require_tokens(
+        "packages/modules/desktop-menu/linux/sni_dbusmenu.c",
+        &["com.canonical.dbusmenu"],
+        "Linux SNI dbusmenu core must export com.canonical.dbusmenu",
     );
 
     assert_no_violations(
