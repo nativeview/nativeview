@@ -15,6 +15,7 @@
 //! - **Web**: Browser `Notification` Web API leaf (`nativeview-notifications-web`).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 /// Generated Direct-FFI hybrid specification for native notifications.

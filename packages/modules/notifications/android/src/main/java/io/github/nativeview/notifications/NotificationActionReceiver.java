@@ -1,5 +1,6 @@
 package io.github.nativeview.notifications;
 
+import android.app.NotificationManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -24,6 +25,13 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
 
         if (ACTION_CLICKED.equals(action)) {
             final int idx = intent.getIntExtra(EXTRA_ACTION_INDEX, NO_ACTION_INDEX);
+            if (idx >= 0 && context != null) {
+                final NotificationManager manager =
+                        (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (manager != null) {
+                    manager.cancel(id, NativeNotificationsHost.stableNotificationId(id));
+                }
+            }
             NativeNotificationsHost.dispatchEvent(
                     NativeNotificationsHost.EVENT_CLICKED,
                     id,

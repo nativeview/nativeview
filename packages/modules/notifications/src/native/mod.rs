@@ -290,15 +290,9 @@ impl NotificationsAsyncBackend for NativeNotifications {
     target_os = "linux",
     target_os = "windows"
 ))]
+#[inline]
 pub(crate) fn map_status(code: i32) -> NvModStatus {
-    match code {
-        0 => NvModStatus::Ok,
-        -2 => NvModStatus::Unsupported,
-        -3 => NvModStatus::PermissionDenied,
-        -4 => NvModStatus::InvalidArg,
-        -7 => NvModStatus::IoError,
-        _ => NvModStatus::InternalError,
-    }
+    NvModStatus::from_i32(code)
 }
 
 #[cfg(any(
@@ -307,13 +301,9 @@ pub(crate) fn map_status(code: i32) -> NvModStatus {
     target_os = "linux",
     target_os = "windows"
 ))]
+#[inline]
 pub(crate) fn map_permission(code: u8) -> NotificationPermission {
-    match code {
-        1 => NotificationPermission::Denied,
-        2 => NotificationPermission::Granted,
-        3 => NotificationPermission::Provisional,
-        _ => NotificationPermission::NotDetermined,
-    }
+    NotificationPermission::from_repr(code).unwrap_or(NotificationPermission::NotDetermined)
 }
 
 #[cfg(any(
@@ -357,10 +347,8 @@ pub(crate) unsafe extern "C" fn on_raw_os_event(
         let Some(inner) = weak.upgrade() else {
             return;
         };
-        let ev_kind = match kind {
-            1 => NotificationEventKind::Clicked,
-            2 => NotificationEventKind::Dismissed,
-            _ => return,
+        let Some(ev_kind) = NotificationEventKind::from_repr(kind) else {
+            return;
         };
         let idx = if action_index == u32::MAX {
             None

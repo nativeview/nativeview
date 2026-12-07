@@ -1,21 +1,51 @@
 use std::env;
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use nativeview_module_build::{
     AppleCoreConfig, LinuxCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
     compile_linux_core, compile_linux_pkg_core, compile_win_core, native_feature_enabled,
+    rerun_if_changed,
 };
 
-fn main() {
+fn main() -> Result<(), Box<dyn Error>> {
     if !native_feature_enabled() {
-        return;
+        return Ok(());
     }
+
+    const POLICY_H: &str = "cxx/include/nv/notifications/nv_notifications_policy.generated.h";
+    rerun_if_changed(&[POLICY_H]);
+
+    // On a fresh clone/worktree before `nv codegen abi` has run, provide a bootstrap policy header
+    // in `OUT_DIR` so `nativeview-notifications --features native` still compiles cleanly.
+    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
+    let bootstrap_inc = if !Path::new(POLICY_H).exists() {
+        let fallback = out_dir.join("nv_notifications_policy.generated.h");
+        fs::write(
+            &fallback,
+            concat!(
+                "#ifndef NV_NOTIFICATIONS_POLICY_GENERATED_H\n",
+                "#define NV_NOTIFICATIONS_POLICY_GENERATED_H\n",
+                "#include <stdint.h>\n",
+                "#define NV_MAX_NOTIFICATION_PENDING_EVENTS 64u\n",
+                "#define NV_MAX_NOTIFICATION_ACTION_LABELS 4u\n",
+                "#define NV_MAX_NOTIFICATION_ID_BYTES 128u\n",
+                "#endif\n",
+            ),
+        )?;
+        Some(out_dir)
+    } else {
+        None
+    };
+    let extra_inc: Vec<&Path> = bootstrap_inc.as_deref().into_iter().collect();
 
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NativeViewNotificationsAppleCore/core.m",
         header: "apple/Sources/NativeViewNotificationsAppleCore/include/nv/notifications/apple/core.h",
         include_dir: "apple/Sources/NativeViewNotificationsAppleCore/include",
         extra_files: &[],
-        extra_includes: &[],
+        extra_includes: &extra_inc,
         defines: &[("NV_NOTIFICATIONS_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_notifications_apple_core",
         frameworks: &["Foundation", "UserNotifications"],
@@ -28,7 +58,7 @@ fn main() {
         header: "windows/core.h",
         include_dir: "windows",
         extra_files: &[],
-        extra_includes: &[],
+        extra_includes: &extra_inc,
         defines: &[("NV_NOTIFICATIONS_WIN_RUST_BUILD", "1")],
         lib_name: "nv_notifications_win_core",
         link_libs: &["shell32", "user32", "kernel32"],
@@ -41,7 +71,7 @@ fn main() {
         header: "linux/include/nv/notifications/linux/core.h",
         include_dir: "linux/include",
         extra_files: &[],
-        extra_includes: &[],
+        extra_includes: &extra_inc,
         defines: &[
             ("NV_NOTIFICATIONS_LINUX_HAS_GIO", "1"),
             ("NV_NOTIFICATIONS_LINUX_RUST_BUILD", "1"),
@@ -54,7 +84,7 @@ fn main() {
             header: "linux/include/nv/notifications/linux/core.h",
             include_dir: "linux/include",
             extra_files: &[],
-            extra_includes: &[],
+            extra_includes: &extra_inc,
             defines: &[("NV_NOTIFICATIONS_LINUX_RUST_BUILD", "1")],
             lib_name: "nv_notifications_linux_core",
         });
@@ -62,4 +92,5 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         println!("cargo:rustc-link-lib=pthread");
     }
+    Ok(())
 }

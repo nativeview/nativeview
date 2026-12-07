@@ -977,14 +977,17 @@
         "interface_id": "0x0015",
         "leaves": {
           "android": "cross-verified",
-          "apple": "verified",
+          "apple": "cross-verified",
           "linux": "cross-verified",
           "web": "verified",
           "windows": "cross-verified"
         },
         "disposition": "keep",
-        "summary": "Standalone Direct-FFI native OS notifications capability (SLOT_NOTIFICATIONS, NOTIFICATIONS_POLICY) with zero-alloc validation & control-character sanitization, deterministic MemoryNotifications, Apple UNUserNotificationCenter core with unbundled/headless process guard, pure-C11 Linux org.freedesktop.Notifications GIO D-Bus core (zero libnotify/GTK3), Win32 Shell_NotifyIconW NIF_INFO core (no MSIX identity required), zero-AndroidX Android NotificationManager/NotificationChannel Java host, and Browser Notification Web API leaf (nativeview-notifications-web).",
+        "summary": "Standalone Direct-FFI native OS notifications capability (SLOT_NOTIFICATIONS, NOTIFICATIONS_POLICY) with zero-alloc validation & Unicode/Bidi/control-character sanitization, deterministic MemoryNotifications, Apple UNUserNotificationCenter core with unbundled/headless process guard and synchronized delegate teardown, pure-C11 Linux org.freedesktop.Notifications GIO D-Bus core on a dedicated GMainLoop thread (zero libnotify/GTK3), Win32 Shell_NotifyIconW NIF_INFO core with per-notification generation IDs (no MSIX identity required; balloons do not render action buttons), zero-AndroidX Android NotificationManager/NotificationChannel Java host with POST_NOTIFICATIONS runtime permission handling, and Browser Notification Web API leaf (nativeview-notifications-web).",
         "gaps": [
+          "Apple SwiftPM wrapper (`Package.swift` / Swift host bindings wiring) is not yet shipped.",
+          "Android JNI bridge connecting `NativeNotificationsHost.java` to Rust `NativeNotifications` / Direct-FFI is not yet wired.",
+          "Host-shell wiring (`hosts/*`) for desktop and mobile shells is not yet connected.",
           "Live bundled macOS/iOS app, live Linux D-Bus desktop daemon, live Windows desktop, and Android Emulator runtime notification delivery QA remain for target-host verification."
         ]
       },

@@ -17,14 +17,21 @@ const rt = Object.freeze({
 
 const originalNotification = Object.getOwnPropertyDescriptor(globalThis, 'Notification');
 
-function installStubNotification(initialPermission = 'default') {
+function installStubNotification(initialPermission = 'default', { callbackOnly = false } = {}) {
   const created = [];
   class StubNotification {
     static permission = initialPermission;
     static nextPermission = 'granted';
-    static async requestPermission() {
-      StubNotification.permission = StubNotification.nextPermission;
-      return StubNotification.permission;
+    static requestPermission(cb) {
+      if (callbackOnly) {
+        StubNotification.permission = StubNotification.nextPermission;
+        if (typeof cb === 'function') cb(StubNotification.permission);
+        return undefined;
+      }
+      return Promise.resolve().then(() => {
+        StubNotification.permission = StubNotification.nextPermission;
+        return StubNotification.permission;
+      });
     }
     constructor(title, options) {
       this.title = title;
@@ -32,10 +39,13 @@ function installStubNotification(initialPermission = 'default') {
       this.closed = false;
       this.onclick = null;
       this.onclose = null;
+      this.onerror = null;
       created.push(this);
     }
     close() {
       this.closed = true;
+      // Match WHATWG Notifications spec: programmatic `close()` dispatches `onclose` if attached.
+      this.onclose?.();
     }
   }
   Object.defineProperty(globalThis, 'Notification', {
@@ -46,6 +56,20 @@ function installStubNotification(initialPermission = 'default') {
   return { StubNotification, created };
 }
 
+function sampleReq(id, overrides = {}) {
+  return {
+    id,
+    title: 'Build done',
+    body: 'All tests passed',
+    subtitle: 'CI',
+    tag: 'ci-builds',
+    urgency: 1,
+    silent: false,
+    actionLabels: [],
+    ...overrides,
+  };
+}
+
 afterEach(() => {
   if (originalNotification) {
     Object.defineProperty(globalThis, 'Notification', originalNotification);
@@ -54,7 +78,7 @@ afterEach(() => {
   }
 });
 
-test('permission check and requestPermission map browser states', async () => {
+test('permission check and Promise-based requestPermission map browser states', async () => {
   const { StubNotification } = installStubNotification('default');
   const host = createNotificationsHost(undefined, rt);
   assert.equal(host.checkPermission(), 0);
@@ -65,7 +89,29 @@ test('permission check and requestPermission map browser states', async () => {
   assert.equal(host.checkPermission(), 1);
 });
 
-test('scheduleOrShow creates, replaces, cancels, and emits click/dismiss events', () => {
+test('Safari callback-style requestPermission resolves cleanly', async () => {
+  const { StubNotification } = installStubNotification('default', { callbackOnly: true });
+  const host = createNotificationsHost(undefined, rt);
+  StubNotification.nextPermission = 'granted';
+  assert.equal(await host.requestPermission(), 2);
+  assert.equal(host.checkPermission(), 2);
+});
+
+test('missing global Notification reports NotDetermined and throws Unsupported', async () => {
+  delete globalThis.Notification;
+  const host = createNotificationsHost(undefined, rt);
+  assert.equal(host.checkPermission(), 0);
+  await assert.rejects(() => host.requestPermission(), (err) => err.code === rt.Unsupported);
+  assert.throws(() => host.scheduleOrShow(sampleReq('missing-1')), (err) => err.code === rt.Unsupported);
+});
+
+test('denied permission rejects scheduleOrShow with PermissionDenied', () => {
+  installStubNotification('denied');
+  const host = createNotificationsHost(undefined, rt);
+  assert.throws(() => host.scheduleOrShow(sampleReq('denied-1')), (err) => err.code === rt.PermissionDenied);
+});
+
+test('scheduleOrShow replaces without spurious dismissed events and binds browser tag to id', () => {
   const { created } = installStubNotification('granted');
   const pushed = [];
   const events = {
@@ -74,39 +120,29 @@ test('scheduleOrShow creates, replaces, cancels, and emits click/dismiss events'
   };
   const host = createNotificationsHost(events, rt);
 
-  host.scheduleOrShow({
-    id: 'build-1',
-    title: 'Build done',
-    body: 'All tests passed',
-    subtitle: 'CI',
-    tag: 'ci-builds',
-    urgency: 1,
-    silent: true,
-    actionLabels: [],
-  });
+  host.scheduleOrShow(sampleReq('build-1', { silent: true }));
   assert.equal(created.length, 1);
   assert.equal(created[0].title, 'Build done');
   assert.equal(created[0].options.body, 'CI\nAll tests passed');
-  assert.equal(created[0].options.tag, 'ci-builds');
+  assert.equal(created[0].options.tag, 'build-1');
   assert.equal(created[0].options.silent, true);
 
-  // Replacing with same ID closes prior notification.
-  host.scheduleOrShow({
-    id: 'build-1',
-    title: 'Build updated',
-    body: 'Ready',
-    subtitle: null,
-    tag: null,
-    urgency: 2,
-    silent: false,
-    actionLabels: [],
-  });
-  assert.equal(created[0].closed, true);
+  // Distinct ID sharing same logical tag gets its own browser tag (`build-2`) and does not clobber `build-1`.
+  host.scheduleOrShow(sampleReq('build-2', { tag: 'ci-builds' }));
   assert.equal(created.length, 2);
-  assert.equal(created[1].options.tag, 'build-1');
+  assert.equal(created[0].closed, false);
+  assert.equal(created[1].options.tag, 'build-2');
 
-  created[1].onclick();
-  created[1].onclose();
+  // Replacing with same ID closes prior notification WITHOUT emitting a false `dismissed` event.
+  host.scheduleOrShow(sampleReq('build-1', { title: 'Build updated', body: 'Ready', subtitle: null, tag: null }));
+  assert.equal(created[0].closed, true);
+  assert.equal(created.length, 3);
+  assert.equal(created[2].options.tag, 'build-1');
+  assert.deepEqual(pushed, []);
+  assert.deepEqual(host.pollEvents(), []);
+
+  created[2].onclick();
+  created[2].onclose();
   assert.deepEqual(pushed, [
     ['clicked', 'build-1', null],
     ['dismissed', 'build-1'],
@@ -118,25 +154,75 @@ test('scheduleOrShow creates, replaces, cancels, and emits click/dismiss events'
   assert.deepEqual(host.pollEvents(), []);
 });
 
+test('cancelNotification, cancelAll, onerror, and dispose never emit false dismissed events', () => {
+  const { created } = installStubNotification('granted');
+  const pushed = [];
+  const events = {
+    clicked: (id, actionIndex) => pushed.push(['clicked', id, actionIndex]),
+    dismissed: (id) => pushed.push(['dismissed', id]),
+  };
+  const host = createNotificationsHost(events, rt);
+
+  host.scheduleOrShow(sampleReq('c-1'));
+  host.scheduleOrShow(sampleReq('c-2'));
+  host.scheduleOrShow(sampleReq('c-3'));
+  host.scheduleOrShow(sampleReq('c-4'));
+
+  // `onerror` removes notification from active tracking cleanly.
+  created[0].onerror();
+  host.cancelNotification('c-1');
+  assert.equal(created[0].closed, false);
+
+  // `cancelNotification` closes quietly with zero dismissed events.
+  host.cancelNotification('c-2');
+  assert.equal(created[1].closed, true);
+  assert.deepEqual(pushed, []);
+  assert.deepEqual(host.pollEvents(), []);
+
+  // `cancelAll` closes remaining active notifications quietly.
+  host.cancelAll();
+  assert.equal(created[2].closed, true);
+  assert.equal(created[3].closed, true);
+  assert.deepEqual(pushed, []);
+  assert.deepEqual(host.pollEvents(), []);
+
+  // `dispose` closes active notifications, clears queue, and detaches `events`.
+  host.scheduleOrShow(sampleReq('d-1'));
+  created[4].onclick();
+  host.scheduleOrShow(sampleReq('d-2'));
+  host.dispose();
+  assert.equal(created[5].closed, true);
+  assert.deepEqual(host.pollEvents(), []);
+  assert.deepEqual(pushed, [['clicked', 'd-1', null]]);
+});
+
 test('event queue evicts oldest entries at NvNotificationsPolicy.maxNotificationPendingEvents', () => {
   const { created } = installStubNotification('granted');
   const host = createNotificationsHost(undefined, rt);
   const cap = NvNotificationsPolicy.maxNotificationPendingEvents;
   for (let i = 0; i < cap + 5; i += 1) {
-    host.scheduleOrShow({
-      id: `n-${i}`,
-      title: `Title ${i}`,
-      body: '',
-      subtitle: null,
-      tag: null,
-      urgency: 1,
-      silent: false,
-      actionLabels: [],
-    });
+    host.scheduleOrShow(sampleReq(`n-${i}`, { title: `Title ${i}`, body: '', subtitle: null, tag: null }));
     created[created.length - 1].onclick();
   }
   const drained = host.pollEvents();
   assert.equal(drained.length, cap);
   assert.equal(drained[0].id, 'n-5');
   assert.equal(drained[cap - 1].id, `n-${cap + 4}`);
+});
+
+test('policy bounds for id bytes and action labels are enforced', () => {
+  installStubNotification('granted');
+  const host = createNotificationsHost(undefined, rt);
+  const overId = 'a'.repeat(NvNotificationsPolicy.maxNotificationIdBytes + 1);
+  assert.throws(() => host.scheduleOrShow(sampleReq(overId)), (err) => err.code === rt.InvalidArg);
+  assert.throws(() => host.cancelNotification(overId), (err) => err.code === rt.InvalidArg);
+
+  const tooManyActions = Array.from(
+    { length: NvNotificationsPolicy.maxNotificationActionLabels + 1 },
+    (_, i) => `Act ${i}`,
+  );
+  assert.throws(
+    () => host.scheduleOrShow(sampleReq('act-over', { actionLabels: tooManyActions })),
+    (err) => err.code === rt.InvalidArg,
+  );
 });

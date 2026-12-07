@@ -7,9 +7,9 @@ Cross-platform native OS notifications capability module for Native View Engine.
 | Platform | Implementation |
 | :--- | :--- |
 | macOS 10.14+ / iOS 10+ | `UNUserNotificationCenter` (`UserNotifications.framework`) with automatic unbundled-process detection |
-| Linux | Pure C11 `org.freedesktop.Notifications` D-Bus client over `GIO` (`GDBusConnection`, zero `libnotify`, zero GTK3) |
-| Windows | Pure C11 Win32 `Shell_NotifyIconW` (`NIF_INFO`) over a hidden message window (no MSIX package identity required) |
-| Android | Pure `NotificationManager` / `NotificationChannel` (API 26+) / `Notification.Builder` Java host (zero AndroidX) |
+| Linux | Pure C11 `org.freedesktop.Notifications` D-Bus client over `GIO` on a dedicated `GMainLoop` thread (zero `libnotify`, zero GTK3) |
+| Windows | Pure C11 Win32 `Shell_NotifyIconW` (`NIF_INFO`) over a hidden message window (no MSIX package identity required; displays one balloon at a time and does not render interactive `action_labels` buttons) |
+| Android | Pure `NotificationManager` / `NotificationChannel` (API 26+) / `Notification.Builder` Java host with `POST_NOTIFICATIONS` permission support (zero AndroidX) |
 | Web | Browser `Notification` Web API leaf (`nativeview-notifications-web`) |
 | Headless / Tests | Deterministic `MemoryNotifications` backend |
 

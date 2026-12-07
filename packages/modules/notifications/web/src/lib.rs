@@ -3,15 +3,17 @@
 //! `Notification.requestPermission()`, `new Notification(title, { body, tag, silent })`,
 //! `notification.close()`, and `onclick`/`onclose` events.
 //!
-//! [`WebNotifications`] is `WebNotificationsHost` on `wasm32` and the shared in-memory
-//! [`nativeview_notifications::MemoryNotifications`] elsewhere so hosts name one type and box it
-//! with [`web_notifications_host_ops`].
+//! [`WebNotifications`] wraps `WebNotificationsHost` on `wasm32` with [`NotificationsRules`]
+//! validation/sanitization so even direct calls enforce the shared contract, and aliases
+//! [`nativeview_notifications::MemoryNotifications`] elsewhere so hosts name one type, box it
+//! with [`web_notifications_host_ops`], and route push events with [`subscribe_web_notifications`].
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::Arc;
 
-use nativeview_abi::OwnedHostOps;
+use nativeview_abi::{NvDirectEventSink, NvModStatus, OwnedHostOps, SurfaceToken};
 use nativeview_notifications::{NotificationsService, NvModNotificationsHostOps};
 
 nativeview_notifications::export_notifications_web_host!(
@@ -20,9 +22,63 @@ nativeview_notifications::export_notifications_web_host!(
     files = ["/js/nv_notifications_policy.generated.js"]
 );
 
-/// The browser notifications backend for this target.
+/// The browser notifications backend for `wasm32`, enforcing [`nativeview_notifications::NotificationsRules`]
+/// on direct backend calls in addition to service/Direct-FFI dispatch.
 #[cfg(target_arch = "wasm32")]
-pub type WebNotifications = WebNotificationsHost;
+#[derive(Debug, Default)]
+pub struct WebNotifications(WebNotificationsHost);
+
+#[cfg(target_arch = "wasm32")]
+impl nativeview_notifications::NotificationsBackend for WebNotifications {
+    fn check_permission(
+        &self,
+    ) -> Result<nativeview_notifications::NotificationPermission, NvModStatus> {
+        nativeview_notifications::NotificationsBackend::check_permission(&self.0)
+    }
+
+    fn schedule_or_show(
+        &self,
+        request: nativeview_notifications::NotificationRequest,
+    ) -> Result<(), NvModStatus> {
+        <nativeview_notifications::NotificationsRules as nativeview_notifications::NotificationsContract>::schedule_or_show(
+            request,
+            |clean| nativeview_notifications::NotificationsBackend::schedule_or_show(&self.0, clean),
+        )
+    }
+
+    fn cancel_notification(&self, id: &str) -> Result<(), NvModStatus> {
+        <nativeview_notifications::NotificationsRules as nativeview_notifications::NotificationsContract>::cancel_notification(
+            id,
+            |valid| nativeview_notifications::NotificationsBackend::cancel_notification(&self.0, valid),
+        )
+    }
+
+    fn cancel_all(&self) -> Result<(), NvModStatus> {
+        nativeview_notifications::NotificationsBackend::cancel_all(&self.0)
+    }
+
+    fn poll_events(
+        &self,
+    ) -> Result<Vec<nativeview_notifications::NotificationEventRecord>, NvModStatus> {
+        nativeview_notifications::NotificationsBackend::poll_events(&self.0)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl nativeview_notifications::NotificationsAsyncBackend for WebNotifications {
+    fn request_permission(
+        &self,
+        on_done: Box<
+            dyn FnOnce(Result<nativeview_notifications::NotificationPermission, NvModStatus>) + Send,
+        >,
+    ) -> Option<u64> {
+        nativeview_notifications::NotificationsAsyncBackend::request_permission(&self.0, on_done)
+    }
+
+    fn cancel(&self, request_id: u64) {
+        nativeview_notifications::NotificationsAsyncBackend::cancel(&self.0, request_id);
+    }
+}
 
 /// The browser notifications backend for non-wasm targets (deterministic in-memory backend).
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,7 +89,7 @@ pub fn web_notifications() -> Arc<WebNotifications> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = WebNotificationsHost::ensure();
-        Arc::new(WebNotificationsHost)
+        Arc::new(WebNotifications(WebNotificationsHost))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -51,4 +107,40 @@ pub fn web_notifications_host_ops(
     notifications: Arc<WebNotifications>,
 ) -> OwnedHostOps<NvModNotificationsHostOps> {
     nativeview_notifications::box_notifications_host_ops(notifications)
+}
+
+/// Routes browser notification push events (`clicked`, `dismissed`) to a sink until dropped.
+#[cfg(target_arch = "wasm32")]
+pub type WebNotificationsEvents = nativeview_hybrid_web::EventSubscription;
+
+/// Routes browser notification push events to a sink until dropped.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use = "dropping the subscription stops notification push events"]
+pub struct WebNotificationsEvents(Arc<WebNotifications>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for WebNotificationsEvents {
+    fn drop(&mut self) {
+        self.0.set_event_sink(None);
+    }
+}
+
+/// Subscribes `sink` to notification click/dismiss push events for `surface` while the returned
+/// subscription lives.
+pub fn subscribe_web_notifications(
+    notifications: &Arc<WebNotifications>,
+    sink: NvDirectEventSink,
+    surface: SurfaceToken,
+) -> Result<WebNotificationsEvents, NvModStatus> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = notifications;
+        WebNotificationsHost::subscribe(sink, surface)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = surface;
+        notifications.set_event_sink(Some(sink));
+        Ok(WebNotificationsEvents(Arc::clone(notifications)))
+    }
 }

@@ -4,8 +4,8 @@
  * `nativeview_notifications::export_notifications_web_host!` and type-checked against the
  * generated `HybridNotificationsHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
  *
- * Validation and control-character sanitization run once in Rust (`NotificationsRules`) before
- * requests reach this host; this file handles the browser Notification API and bounded event queue.
+ * Validation and control-character sanitization run in Rust (`NotificationsRules`) before requests
+ * reach this host; policy caps from `NvNotificationsPolicy` are also checked at this boundary.
  */
 
 import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
@@ -23,6 +23,28 @@ const PERM_GRANTED = /** @type {NotificationPermission} */ (2);
 
 const EVENT_CLICKED = 1;
 const EVENT_DISMISSED = 2;
+
+const UTF8_ENCODER = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+/**
+ * Returns the UTF-8 byte length of `str`.
+ * @param {string} str
+ * @returns {number}
+ */
+function utf8ByteLength(str) {
+  if (UTF8_ENCODER) return UTF8_ENCODER.encode(str).byteLength;
+  let bytes = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      i += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
 
 /**
  * Maps Web `Notification.permission` string to `NotificationPermission`.
@@ -42,6 +64,22 @@ function getNotificationCtor() {
   return typeof ctor === 'function' ? ctor : null;
 }
 
+/**
+ * Detaches all DOM event handlers before closing a browser `Notification` so programmatic
+ * replacement, cancellation, or disposal never fires a spurious `dismissed` event.
+ * @param {Notification} notif
+ */
+function closeQuietly(notif) {
+  notif.onclick = null;
+  notif.onclose = null;
+  notif.onerror = null;
+  try {
+    notif.close();
+  } catch {
+    // Ignore close errors on already-dismissed browser notifications.
+  }
+}
+
 /** @implements {HybridNotificationsHost} */
 class WebNotificationsHost {
   /**
@@ -56,6 +94,8 @@ class WebNotificationsHost {
     /** @type {NotificationEventRecord[]} */
     this.queue = [];
     this.maxPending = NvNotificationsPolicy.maxNotificationPendingEvents;
+    this.maxIdBytes = NvNotificationsPolicy.maxNotificationIdBytes;
+    this.maxActionLabels = NvNotificationsPolicy.maxNotificationActionLabels;
   }
 
   /**
@@ -91,7 +131,34 @@ class WebNotificationsHost {
       throw this.rt.fail(this.rt.Unsupported, 'Notification API is unavailable');
     }
     try {
-      const result = await Ctor.requestPermission();
+      const result = await new Promise((resolve, reject) => {
+        let settled = false;
+        /** @param {string} value */
+        const settle = (value) => {
+          if (!settled) {
+            settled = true;
+            resolve(value);
+          }
+        };
+        try {
+          const maybePromise = Ctor.requestPermission(
+            /** @type {NotificationPermissionCallback} */ ((value) => settle(value)),
+          );
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            maybePromise.then(settle, (err) => {
+              if (!settled) {
+                settled = true;
+                reject(err);
+              }
+            });
+          }
+        } catch (err) {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        }
+      });
       return mapPermission(result);
     } catch (err) {
       throw this.rt.fromDomError(err, this.rt.PermissionDenied);
@@ -104,6 +171,12 @@ class WebNotificationsHost {
     if (!Ctor) {
       throw this.rt.fail(this.rt.Unsupported, 'Notification API is unavailable');
     }
+    if (!request.id || utf8ByteLength(request.id) > this.maxIdBytes) {
+      throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification id length');
+    }
+    if (request.actionLabels && request.actionLabels.length > this.maxActionLabels) {
+      throw this.rt.fail(this.rt.InvalidArg, 'Too many notification action labels');
+    }
     if (mapPermission(Ctor.permission) === PERM_DENIED) {
       throw this.rt.fail(this.rt.PermissionDenied, 'Notification permission denied');
     }
@@ -111,11 +184,7 @@ class WebNotificationsHost {
     const existing = this.active.get(request.id);
     if (existing) {
       this.active.delete(request.id);
-      try {
-        existing.close();
-      } catch {
-        // Ignore close errors on already-dismissed browser notifications.
-      }
+      closeQuietly(existing);
     }
 
     const bodyText = request.subtitle
@@ -125,7 +194,9 @@ class WebNotificationsHost {
     /** @type {NotificationOptions} */
     const options = {
       body: bodyText,
-      tag: request.tag ?? request.id,
+      // Always bind browser `tag` to deterministic `request.id` so distinct notification IDs
+      // sharing a logical grouping `request.tag` do not overwrite each other in the browser tray.
+      tag: request.id,
       silent: Boolean(request.silent),
     };
 
@@ -152,27 +223,27 @@ class WebNotificationsHost {
       }
       this.recordEvent(EVENT_DISMISSED, id, null);
     };
+    notif.onerror = () => {
+      if (this.active.get(id) === notif) {
+        this.active.delete(id);
+      }
+    };
   }
 
   /** @param {string} id */
   cancelNotification(id) {
+    if (!id || utf8ByteLength(id) > this.maxIdBytes) {
+      throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification id length');
+    }
     const existing = this.active.get(id);
     if (!existing) return;
     this.active.delete(id);
-    try {
-      existing.close();
-    } catch {
-      // Already closed by the browser.
-    }
+    closeQuietly(existing);
   }
 
   cancelAll() {
     for (const notif of this.active.values()) {
-      try {
-        notif.close();
-      } catch {
-        // Ignore close errors.
-      }
+      closeQuietly(notif);
     }
     this.active.clear();
   }
@@ -180,6 +251,7 @@ class WebNotificationsHost {
   dispose() {
     this.cancelAll();
     this.queue = [];
+    this.events = undefined;
   }
 
   /** @returns {NotificationEventRecord[]} */

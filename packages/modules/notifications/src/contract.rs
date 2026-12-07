@@ -16,8 +16,21 @@ use crate::spec::{
 };
 
 nativeview_abi::nv_policy! {
-    /// Shared notification event queue capacity consumed by host leaves (`nativeview_notifications::contract`).
+    /// Shared notification limits and event queue capacity consumed by all host leaves
+    /// (`nativeview_notifications::contract`).
     pub policy NOTIFICATIONS_POLICY = "notifications" in PolicyHome::Module("notifications"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/notifications/apple/Sources/NativeViewNotificationsAppleCore/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/notifications/linux/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/notifications/windows/",
+        },
         PolicyConsumer {
             lang: PolicyLang::JavaScript,
             path: "packages/modules/notifications/web/js/",
@@ -27,12 +40,14 @@ nativeview_abi::nv_policy! {
             path: "packages/modules/notifications/android/src/main/java/io/github/nativeview/notifications/",
         },
     ];
-    /// Maximum number of queued click/dismiss events retained per host; oldest evicted on overflow.
+    /// Maximum number of queued click/dismiss events (or tracked host entries) retained per host; oldest evicted on overflow.
     pub const MAX_NOTIFICATION_PENDING_EVENTS: usize = 64;
+    /// Maximum number of action button labels per notification.
+    pub const MAX_NOTIFICATION_ACTION_LABELS: usize = 4;
+    /// Maximum UTF-8 byte length of a notification identifier (`id`).
+    pub const MAX_NOTIFICATION_ID_BYTES: usize = 128;
 }
 
-/// Maximum UTF-8 byte length of a notification identifier (`id`).
-pub const MAX_NOTIFICATION_ID_BYTES: usize = 128;
 /// Maximum UTF-8 byte length of a notification title (`title`).
 pub const MAX_NOTIFICATION_TITLE_BYTES: usize = 256;
 /// Maximum UTF-8 byte length of a notification body (`body`).
@@ -41,8 +56,6 @@ pub const MAX_NOTIFICATION_BODY_BYTES: usize = 2_048;
 pub const MAX_NOTIFICATION_SUBTITLE_BYTES: usize = 256;
 /// Maximum UTF-8 byte length of an optional grouping tag (`tag`).
 pub const MAX_NOTIFICATION_TAG_BYTES: usize = 128;
-/// Maximum number of action button labels per notification.
-pub const MAX_NOTIFICATION_ACTION_LABELS: usize = 4;
 /// Maximum UTF-8 byte length of a single action button label.
 pub const MAX_NOTIFICATION_ACTION_LABEL_BYTES: usize = 64;
 /// Maximum number of queued click/dismiss events retained in [`PendingNotificationEventQueue`].
@@ -427,5 +440,26 @@ impl PendingNotificationEventQueue {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_rs_bootstrap_policy_matches_notifications_policy() {
+        let build_rs = include_str!("../build.rs");
+        for (name, val) in [
+            ("NV_MAX_NOTIFICATION_PENDING_EVENTS", MAX_NOTIFICATION_PENDING_EVENTS),
+            ("NV_MAX_NOTIFICATION_ACTION_LABELS", MAX_NOTIFICATION_ACTION_LABELS),
+            ("NV_MAX_NOTIFICATION_ID_BYTES", MAX_NOTIFICATION_ID_BYTES),
+        ] {
+            let expected = format!("#define {name} {val}u");
+            assert!(
+                build_rs.contains(&expected),
+                "build.rs bootstrap header drifted: missing `{expected}`"
+            );
+        }
     }
 }

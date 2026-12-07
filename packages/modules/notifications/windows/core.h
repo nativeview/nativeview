@@ -1,5 +1,13 @@
 /* Canonical Win32 notifications core (`Shell_NotifyIconW` `NIF_INFO` over `HWND_MESSAGE`).
- * Works out-of-the-box for unpackaged Win32 desktop executables without requiring MSIX identity. */
+ * Works out-of-the-box for unpackaged Win32 desktop executables without requiring MSIX identity.
+ *
+ * Platform limitations of Win32 `Shell_NotifyIconW` balloons:
+ * - Only one balloon notification is visible at a time; newer notifications supersede older ones
+ *   using distinct per-notification icon generation IDs so delayed `NIN_BALLOONTIMEOUT` messages
+ *   from superseded balloons are never attributed to a newer notification ID.
+ * - Interactive action buttons (`action_labels`) are not rendered by `Shell_NotifyIconW`
+ *   balloons (action buttons on Windows require WinRT Toast Notifications with an AppUserModelID
+ *   or MSIX package identity). `action_count` is still validated against `NV_MAX_NOTIFICATION_ACTION_LABELS`. */
 #ifndef NV_NOTIFICATIONS_WIN_CORE_H
 #define NV_NOTIFICATIONS_WIN_CORE_H
 
@@ -54,6 +62,7 @@ typedef struct NvNotificationsWinShowRequest {
   size_t tag_len;
   uint8_t urgency;
   uint8_t silent;
+  size_t action_count;
 } NvNotificationsWinShowRequest;
 
 typedef void (*nv_notifications_win_event_cb)(

@@ -1,20 +1,26 @@
 package io.github.nativeview.notifications;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -23,6 +29,12 @@ import java.util.Objects;
  * {@link Notification.Builder}.
  */
 public final class NativeNotificationsHost {
+    public static final int STATUS_OK = 0;
+    public static final int STATUS_UNSUPPORTED = -2;
+    public static final int STATUS_PERMISSION_DENIED = -3;
+    public static final int STATUS_INVALID_ARG = -4;
+    public static final int STATUS_IO_ERROR = -7;
+
     public static final int PERM_NOT_DETERMINED = 0;
     public static final int PERM_DENIED = 1;
     public static final int PERM_GRANTED = 2;
@@ -34,6 +46,9 @@ public final class NativeNotificationsHost {
 
     public static final int EVENT_CLICKED = 1;
     public static final int EVENT_DISMISSED = 2;
+
+    private static final String PREFS_NAME = "nv_notifications_prefs";
+    private static final String KEY_PERM_REQUESTED = "post_notifications_requested";
 
     private static final String CHANNEL_LOW = "nv_notifications_low";
     private static final String CHANNEL_NORMAL = "nv_notifications_normal";
@@ -58,13 +73,24 @@ public final class NativeNotificationsHost {
         void onNotificationEvent(EventRecord record);
     }
 
+    /** Callback invoked when an asynchronous {@code POST_NOTIFICATIONS} permission request completes. */
+    public interface PermissionCallback {
+        void onPermissionResult(int permission);
+    }
+
     private static final Object EVENT_LOCK = new Object();
     private static final ArrayDeque<EventRecord> PENDING_EVENTS = new ArrayDeque<>();
-    private static volatile EventListener eventListener;
+    private static volatile EventListener activeEventListener;
 
     private final Context appContext;
     private final NotificationManager manager;
     private final int smallIconResId;
+    private final Object channelLock = new Object();
+    private volatile boolean channelsInitialized;
+    private volatile boolean disposed;
+    private EventListener instanceListener;
+    private final Object permLock = new Object();
+    private final Map<Integer, PermissionCallback> pendingPermCallbacks = new HashMap<>();
 
     public NativeNotificationsHost(Context context) {
         this(context, resolveDefaultIcon(context));
@@ -85,19 +111,61 @@ public final class NativeNotificationsHost {
         return appIcon != 0 ? appIcon : android.R.drawable.ic_dialog_info;
     }
 
+    /** Registers or clears this host's push event listener (cleared automatically by {@link #dispose()}). */
+    public void setListener(EventListener listener) {
+        synchronized (EVENT_LOCK) {
+            if (disposed) {
+                if (activeEventListener == this.instanceListener) {
+                    activeEventListener = null;
+                }
+                this.instanceListener = null;
+                return;
+            }
+            if (activeEventListener == this.instanceListener || activeEventListener == null || listener != null) {
+                activeEventListener = listener;
+            }
+            this.instanceListener = listener;
+        }
+    }
+
+    /** Sets the process-wide push event listener; prefer {@link #setListener(EventListener)} + {@link #dispose()}. */
     public static void setEventListener(EventListener listener) {
-        eventListener = listener;
+        synchronized (EVENT_LOCK) {
+            activeEventListener = listener;
+        }
+    }
+
+    /** Clears queued click/dismiss events without delivering them. */
+    public static void clearPendingEvents() {
+        synchronized (EVENT_LOCK) {
+            PENDING_EVENTS.clear();
+        }
+    }
+
+    /** Detaches this host's event listener and cancels pending permission callbacks to avoid leaks. */
+    public void dispose() {
+        disposed = true;
+        synchronized (EVENT_LOCK) {
+            if (this.instanceListener != null && activeEventListener == this.instanceListener) {
+                activeEventListener = null;
+            }
+            this.instanceListener = null;
+        }
+        synchronized (permLock) {
+            pendingPermCallbacks.clear();
+        }
     }
 
     static void dispatchEvent(int kind, String id, Integer actionIndex) {
         final EventRecord rec = new EventRecord(kind, id, actionIndex);
+        final EventListener listener;
         synchronized (EVENT_LOCK) {
             if (PENDING_EVENTS.size() >= NvNotificationsPolicy.MAX_NOTIFICATION_PENDING_EVENTS) {
                 PENDING_EVENTS.removeFirst();
             }
             PENDING_EVENTS.addLast(rec);
+            listener = activeEventListener;
         }
-        final EventListener listener = eventListener;
         if (listener != null) {
             listener.onNotificationEvent(rec);
         }
@@ -105,11 +173,23 @@ public final class NativeNotificationsHost {
 
     /** Checks notification permission ({@code POST_NOTIFICATIONS} on API 33+ and channel enablement). */
     public int checkPermission() {
-        if (manager == null) return PERM_DENIED;
+        return checkPermission(null);
+    }
+
+    /**
+     * Checks notification permission, distinguishing unprompted {@link #PERM_NOT_DETERMINED}
+     * from {@link #PERM_DENIED} on API 33+.
+     */
+    public int checkPermission(Activity activity) {
+        if (manager == null) return PERM_NOT_DETERMINED;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             final int perm = appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS);
             if (perm != PackageManager.PERMISSION_GRANTED) {
-                return PERM_DENIED;
+                if (activity != null && activity.shouldShowRequestPermissionRationale(
+                        Manifest.permission.POST_NOTIFICATIONS)) {
+                    return PERM_DENIED;
+                }
+                return wasPermissionRequested() ? PERM_DENIED : PERM_NOT_DETERMINED;
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !manager.areNotificationsEnabled()) {
@@ -118,9 +198,70 @@ public final class NativeNotificationsHost {
         return PERM_GRANTED;
     }
 
-    /** Displays or replaces the notification identified by {@code id}. */
+    /**
+     * Prompts for {@code POST_NOTIFICATIONS} on API 33+ via {@code activity.requestPermissions}
+     * (without retaining {@code activity}). Forward {@link Activity#onRequestPermissionsResult}
+     * to {@link #onRequestPermissionsResult(int, String[], int[])}.
+     */
+    public int requestPermission(Activity activity, int requestCode, PermissionCallback callback) {
+        if (manager == null) {
+            if (callback != null) callback.onPermissionResult(PERM_NOT_DETERMINED);
+            return STATUS_UNSUPPORTED;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            if (callback != null) callback.onPermissionResult(checkPermission(activity));
+            return STATUS_OK;
+        }
+        if (appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) {
+            if (callback != null) callback.onPermissionResult(checkPermission(activity));
+            return STATUS_OK;
+        }
+        if (activity == null) {
+            if (callback != null) callback.onPermissionResult(checkPermission(null));
+            return STATUS_UNSUPPORTED;
+        }
+        markPermissionRequested();
+        if (callback != null && !disposed) {
+            synchronized (permLock) {
+                pendingPermCallbacks.put(requestCode, callback);
+            }
+        }
+        activity.requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, requestCode);
+        return STATUS_OK;
+    }
+
+    /** Completes a pending {@link #requestPermission(Activity, int, PermissionCallback)} request. */
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        final PermissionCallback callback;
+        synchronized (permLock) {
+            callback = pendingPermCallbacks.remove(requestCode);
+        }
+        if (callback == null || disposed) return;
+        boolean granted = false;
+        if (permissions != null && grantResults != null) {
+            final int len = Math.min(permissions.length, grantResults.length);
+            for (int i = 0; i < len; i++) {
+                if (Manifest.permission.POST_NOTIFICATIONS.equals(permissions[i])
+                        && grantResults[i] == PackageManager.PERMISSION_GRANTED) {
+                    granted = true;
+                    break;
+                }
+            }
+        }
+        if (granted) {
+            callback.onPermissionResult(checkPermission(null));
+        } else {
+            callback.onPermissionResult(PERM_DENIED);
+        }
+    }
+
+    /**
+     * Displays or replaces the notification identified by {@code id}.
+     * Returns a {@code STATUS_*} code matching {@code NvModStatus}.
+     */
     @SuppressWarnings("deprecation")
-    public void scheduleOrShow(
+    public int scheduleOrShow(
             String id,
             String title,
             String body,
@@ -129,8 +270,19 @@ public final class NativeNotificationsHost {
             int urgency,
             boolean silent,
             List<String> actionLabels) {
-        if (manager == null || id == null || id.isEmpty() || title == null || title.isEmpty()) {
-            throw new IllegalArgumentException("invalid notification request");
+        if (manager == null) {
+            return STATUS_UNSUPPORTED;
+        }
+        if (!isValidId(id) || title == null || title.isEmpty()) {
+            return STATUS_INVALID_ARG;
+        }
+        if (actionLabels != null && actionLabels.size() > NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS) {
+            return STATUS_INVALID_ARG;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            return STATUS_PERMISSION_DENIED;
         }
         ensureChannels();
         final String channelId = selectChannelId(urgency, silent);
@@ -139,21 +291,25 @@ public final class NativeNotificationsHost {
                 ? new Notification.Builder(appContext, channelId)
                 : new Notification.Builder(appContext);
 
+        final String safeBody = body != null ? body : "";
         builder.setSmallIcon(smallIconResId)
                 .setContentTitle(title)
-                .setContentText(body != null ? body : "")
+                .setContentText(safeBody)
                 .setAutoCancel(true)
                 .setContentIntent(buildEventPendingIntent(
                         NotificationActionReceiver.ACTION_CLICKED,
                         id,
                         NotificationActionReceiver.NO_ACTION_INDEX,
-                        stableRequestCode(id, 0)))
+                        0))
                 .setDeleteIntent(buildEventPendingIntent(
                         NotificationActionReceiver.ACTION_DISMISSED,
                         id,
                         NotificationActionReceiver.NO_ACTION_INDEX,
-                        stableRequestCode(id, 1)));
+                        1));
 
+        if (!safeBody.isEmpty()) {
+            builder.setStyle(new Notification.BigTextStyle().bigText(safeBody));
+        }
         if (subtitle != null && !subtitle.isEmpty()) {
             builder.setSubText(subtitle);
         }
@@ -174,7 +330,7 @@ public final class NativeNotificationsHost {
         }
 
         if (actionLabels != null) {
-            final int count = Math.min(actionLabels.size(), 4);
+            final int count = Math.min(actionLabels.size(), NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS);
             for (int i = 0; i < count; i++) {
                 final String label = actionLabels.get(i);
                 if (label == null || label.isEmpty()) continue;
@@ -182,24 +338,32 @@ public final class NativeNotificationsHost {
                         NotificationActionReceiver.ACTION_CLICKED,
                         id,
                         i,
-                        stableRequestCode(id, 10 + i));
+                        10 + i);
                 builder.addAction(new Notification.Action.Builder(null, label, pi).build());
             }
         }
 
-        manager.notify(id, stableNotificationId(id), builder.build());
+        try {
+            manager.notify(id, stableNotificationId(id), builder.build());
+            return STATUS_OK;
+        } catch (SecurityException ex) {
+            return STATUS_PERMISSION_DENIED;
+        }
     }
 
     /** Cancels a single notification by its deterministic string {@code id}. */
-    public void cancel(String id) {
-        if (manager == null || id == null || id.isEmpty()) return;
+    public int cancel(String id) {
+        if (manager == null) return STATUS_UNSUPPORTED;
+        if (!isValidId(id)) return STATUS_INVALID_ARG;
         manager.cancel(id, stableNotificationId(id));
+        return STATUS_OK;
     }
 
     /** Cancels every active notification owned by this application. */
-    public void cancelAll() {
-        if (manager == null) return;
+    public int cancelAll() {
+        if (manager == null) return STATUS_UNSUPPORTED;
         manager.cancelAll();
+        return STATUS_OK;
     }
 
     /** Atomically drains all queued click and dismiss events in FIFO order. */
@@ -213,12 +377,33 @@ public final class NativeNotificationsHost {
         }
     }
 
+    private static boolean isValidId(String id) {
+        if (id == null || id.isEmpty()) return false;
+        return id.getBytes(StandardCharsets.UTF_8).length <= NvNotificationsPolicy.MAX_NOTIFICATION_ID_BYTES;
+    }
+
+    private boolean wasPermissionRequested() {
+        final SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs != null && prefs.getBoolean(KEY_PERM_REQUESTED, false);
+    }
+
+    private void markPermissionRequested() {
+        final SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_PERM_REQUESTED, true).apply();
+        }
+    }
+
     private void ensureChannels() {
-        if (manager == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        createChannelIfMissing(CHANNEL_LOW, "Background Notifications", NotificationManager.IMPORTANCE_LOW, false);
-        createChannelIfMissing(CHANNEL_NORMAL, "Notifications", NotificationManager.IMPORTANCE_DEFAULT, false);
-        createChannelIfMissing(CHANNEL_CRITICAL, "Urgent Notifications", NotificationManager.IMPORTANCE_HIGH, false);
-        createChannelIfMissing(CHANNEL_SILENT, "Silent Notifications", NotificationManager.IMPORTANCE_LOW, true);
+        if (channelsInitialized || manager == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        synchronized (channelLock) {
+            if (channelsInitialized) return;
+            createChannelIfMissing(CHANNEL_LOW, "Background Notifications", NotificationManager.IMPORTANCE_LOW, false);
+            createChannelIfMissing(CHANNEL_NORMAL, "Notifications", NotificationManager.IMPORTANCE_DEFAULT, false);
+            createChannelIfMissing(CHANNEL_CRITICAL, "Urgent Notifications", NotificationManager.IMPORTANCE_HIGH, false);
+            createChannelIfMissing(CHANNEL_SILENT, "Silent Notifications", NotificationManager.IMPORTANCE_LOW, true);
+            channelsInitialized = true;
+        }
     }
 
     private void createChannelIfMissing(String id, String name, int importance, boolean silent) {
@@ -243,19 +428,20 @@ public final class NativeNotificationsHost {
             String action,
             String id,
             int actionIndex,
-            int requestCode) {
+            int salt) {
         final Intent intent = new Intent(appContext, NotificationActionReceiver.class);
         intent.setAction(action);
+        intent.setData(Uri.fromParts("nvnotif", id, Integer.toString(salt)));
         intent.putExtra(NotificationActionReceiver.EXTRA_ID, id);
         intent.putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, actionIndex);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        return PendingIntent.getBroadcast(appContext, requestCode, intent, flags);
+        return PendingIntent.getBroadcast(appContext, stableRequestCode(id, salt), intent, flags);
     }
 
-    private static int stableNotificationId(String id) {
+    static int stableNotificationId(String id) {
         return id.hashCode() & 0x7FFFFFFF;
     }
 
