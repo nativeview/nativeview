@@ -236,6 +236,38 @@ impl<R: Routable> RouterState<R> {
         self.cursor > 0
     }
 
+    /// Returns the route immediately below the active entry (`cursor - 1`), if any.
+    #[inline]
+    pub fn previous_route(&self) -> Option<&R> {
+        self.can_go_back().then(|| &self.entries[self.cursor - 1].route)
+    }
+
+    /// Synchronously predicts whether a Back action (`dismiss_modal` or `pop`) can succeed
+    /// without mutating stack state, evaluating registered synchronous guards when popping.
+    ///
+    /// Used by Android Predictive Back (`OnBackInvokedCallback` / `BackHandler`) and iOS
+    /// interactive edge-swipe back to decide synchronously before a gesture begins whether
+    /// the router owns Back or should yield to the OS (e.g. Predictive Back-to-Home at root).
+    pub fn can_pop_sync(&self) -> bool {
+        self.can_pop_sync_with_guards(None)
+    }
+
+    pub(crate) fn can_pop_sync_with_guards(&self, extra_guards: Option<&GuardChain<R>>) -> bool {
+        if !self.modals.is_empty() {
+            return true;
+        }
+        if self.cursor == 0 {
+            return false;
+        }
+        let guards = extra_guards.unwrap_or(&self.guards);
+        if guards.is_empty() {
+            return true;
+        }
+        let candidate = self.entries[self.cursor - 1].route.clone();
+        Self::resolve_guard(guards, Some(self.current_route()), candidate, NavigationAction::Pop)
+            .is_ok()
+    }
+
     /// Returns `true` when at least one forward entry exists (`cursor + 1 < entries.len()`).
     #[inline]
     pub fn can_go_forward(&self) -> bool {
@@ -532,6 +564,15 @@ impl<R: Routable> RouterState<R> {
         let is_modal = !self.modals.is_empty();
         let exposed = self.top();
         Ok(self.make_transition(NavigationAction::DismissModal, exposed, is_modal, 0))
+    }
+
+    /// Dismisses the top-most modal if one is open, otherwise pops the top route from the stack.
+    pub fn pop_or_dismiss(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        if !self.modals.is_empty() {
+            self.dismiss_modal()
+        } else {
+            self.pop()
+        }
     }
 
     /// Dismisses all open modals without altering main history, returning the number dismissed.

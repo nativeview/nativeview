@@ -1821,9 +1821,9 @@
               {
                 "id": "mobile-navigation-polish",
                 "name": "Mobile Navigation & System Polish",
-                "status": "partial",
-                "evidence": "OS capability modules (filesystem, secure-store, linking, system-env, haptics, clipboard), standalone storage, and RouterProvider/Tabs automatic pending deep-link drain + url_received subscription shipped; Android Predictive Back synchronous canPop and iOS interactive edge-swipe back remain open.",
-                "edge_cases": "Cold-start URI intent queuing across auth gate; process-death route restoration."
+                "status": "done",
+                "evidence": "OS capability modules (filesystem, secure-store, linking, system-env, haptics, clipboard), standalone storage, RouterProvider/Tabs automatic pending deep-link drain + url_received subscription, synchronous guard-aware can_pop_sync() wired into SceneFact::BackHandler (Android Predictive Back / Compose BackHandler), and zero-alloc InteractiveBackGesture edge-swipe back with Outlet underlay preview shipped.",
+                "edge_cases": "Cold-start URI intent queuing across auth gate; process-death route restoration; top-layer overlay close priority over router pop; RTL and reduced-motion edge-swipe."
               },
               {
                 "id": "desktop-os-integration",

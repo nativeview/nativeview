@@ -9,6 +9,7 @@ use nativeview_view::{AnyView, AriaProps, ChildTarget, Match, MountCx, Node, Vie
 
 use crate::route::Routable;
 
+use super::back::{render_edge_swipe_outlet, BackGestureState};
 use super::{use_active_modal, use_router, Navigator, RouteRenderer};
 
 #[derive(Clone)]
@@ -25,6 +26,8 @@ pub(crate) fn make_outlet_context<R: Routable>(
     scope: ScopeId,
     nav: Navigator<R>,
     renderer: RouteRenderer<R>,
+    edge_swipe_enabled: bool,
+    gesture: BackGestureState,
 ) -> OutletContext {
     let route_memo = Memo::new_in_scope(scope, move || {
         let _ = nav.rev.get();
@@ -33,7 +36,11 @@ pub(crate) fn make_outlet_context<R: Routable>(
     OutletContext {
         render: Rc::new(move || {
             let r = renderer.clone();
-            AnyView::new(Match::new(route_memo, move |route| r.render(route)))
+            if edge_swipe_enabled {
+                render_edge_swipe_outlet(scope, nav, r, route_memo, gesture)
+            } else {
+                AnyView::new(Match::new(route_memo, move |route| r.render(route)))
+            }
         }),
     }
 }

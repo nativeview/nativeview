@@ -10,6 +10,7 @@
 //! - Declarative `View` components: [`RouterProvider`], [`Tabs`],
 //!   [`Outlet`], [`ModalHost`], and [`Link`].
 
+mod back;
 mod components;
 mod driver;
 mod elements;
@@ -30,6 +31,7 @@ use crate::route::Routable;
 use crate::stack::{NavigationError, NavigationTransition};
 use crate::tabs::TabRouterState;
 
+pub use back::{try_use_back_gesture_state, use_back_gesture_state, BackGestureState};
 pub use components::{RouterProvider, Tabs};
 pub(crate) use driver::{SharedDriver, SharedTabDriver};
 pub use driver::{NavDriver, WebHistoryNavDriver};
@@ -123,6 +125,11 @@ impl<R: Routable> Navigator<R> {
         self.with_driver(NavDriver::current_route)
     }
 
+    /// Returns the route immediately below the active entry, if any.
+    pub fn previous_route(&self) -> Option<R> {
+        self.with_driver(NavDriver::previous_route)
+    }
+
     /// Returns the top-most open modal route, if any.
     pub fn active_modal(&self) -> Option<R> {
         self.with_driver(NavDriver::active_modal)
@@ -141,6 +148,12 @@ impl<R: Routable> Navigator<R> {
     /// Returns `true` if back navigation is available.
     pub fn can_go_back(&self) -> bool {
         self.with_driver(NavDriver::can_go_back)
+    }
+
+    /// Synchronously predicts whether a Back action (`dismiss_modal` or `pop`) can succeed
+    /// without mutating router state (evaluating synchronous guards when popping).
+    pub fn can_pop_sync(&self) -> bool {
+        self.with_driver(NavDriver::can_pop_sync)
     }
 
     /// Returns `true` if forward navigation is available.
@@ -174,6 +187,15 @@ impl<R: Routable> Navigator<R> {
     /// Pops the top route from the history stack.
     pub fn pop(&self) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(NavDriver::pop);
+        if res.is_ok() {
+            self.notify_transition();
+        }
+        res
+    }
+
+    /// Dismisses the top-most modal if one is open, otherwise pops the top route from the stack.
+    pub fn pop_or_dismiss(&self) -> Result<NavigationTransition<R>, NavigationError> {
+        let res = self.with_driver_mut(NavDriver::pop_or_dismiss);
         if res.is_ok() {
             self.notify_transition();
         }
@@ -323,6 +345,30 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
         borrowed.active_tab_index()
     }
 
+    /// Returns `true` if the active tab or shared modal stack can synchronously pop or dismiss.
+    pub fn can_pop_sync(&self) -> bool {
+        let rc = self.state.with_untracked(Rc::clone);
+        let borrowed = rc.borrow();
+        borrowed.can_pop_sync()
+    }
+
+    /// Returns the route immediately below the active tab's current entry, if any.
+    pub fn previous_route(&self) -> Option<R> {
+        let rc = self.state.with_untracked(Rc::clone);
+        let borrowed = rc.borrow();
+        borrowed.previous_route().cloned()
+    }
+
+    /// Dismisses the top-most shared modal if open, otherwise pops the active tab's stack.
+    pub fn pop_or_dismiss(&self) -> Result<NavigationTransition<R>, NavigationError> {
+        let rc = self.state.with_untracked(Rc::clone);
+        let res = rc.borrow_mut().pop_or_dismiss();
+        if res.is_ok() {
+            self.notify_transition();
+        }
+        res
+    }
+
     /// Switches to `tab` (or pops the active tab to root when re-selected).
     pub fn select_tab(&self, tab: T) -> Result<NavigationTransition<R>, NavigationError> {
         let rc = self.state.with_untracked(Rc::clone);
@@ -428,6 +474,15 @@ pub fn use_active_modal<R: Routable>() -> Memo<Option<R>> {
     })
 }
 
+/// Returns a reactive [`Memo<bool>`] tracking synchronous [`Navigator::can_pop_sync`].
+pub fn use_can_pop_sync<R: Routable>() -> Memo<bool> {
+    let nav = use_router::<R>();
+    Memo::new(move || {
+        let _ = nav.rev.get();
+        nav.can_pop_sync()
+    })
+}
+
 /// Returns the [`TabNavigator<T, R>`] from the nearest enclosing [`Tabs`].
 pub fn use_tab_navigator<T: Copy + Eq + Ord + 'static, R: Routable>() -> TabNavigator<T, R> {
     try_use_tab_navigator::<T, R>()
@@ -451,10 +506,13 @@ pub fn use_active_tab<T: Copy + Eq + Ord + 'static, R: Routable>() -> Memo<T> {
 /// Convenient prelude for `nativeview-view` routing apps.
 pub mod prelude {
     pub use super::{
-        try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
-        use_params, use_query, use_route, use_router, use_tab_navigator, Link,
-        ModalHost, NavDriver, Navigator, Outlet, RouteRenderer, RouterProvider, TabNavigator,
-        Tabs, WebHistoryNavDriver,
+        try_use_back_gesture_state, try_use_router, try_use_tab_navigator, use_active_modal,
+        use_active_tab, use_back_gesture_state, use_can_pop_sync, use_params, use_query,
+        use_route, use_router, use_tab_navigator, BackGestureState, Link, ModalHost, NavDriver,
+        Navigator, Outlet, RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
+    };
+    pub use crate::gesture::{
+        EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };
     pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
     pub use crate::linking_drain::{

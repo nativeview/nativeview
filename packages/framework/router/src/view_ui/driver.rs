@@ -22,12 +22,17 @@ impl<R> NavigationGuard<R> for BoxedGuard<R> {
 pub trait NavDriver<R: Routable> {
     /// Returns the currently active main-stack route.
     fn current_route(&self) -> R;
+    /// Returns the route immediately below the active entry, if any.
+    fn previous_route(&self) -> Option<R>;
     /// Returns the top-most active modal route, if any.
     fn active_modal(&self) -> Option<R>;
     /// Returns the active stack depth (`>= 1`).
     fn depth(&self) -> usize;
     /// Returns `true` if back navigation is available.
     fn can_go_back(&self) -> bool;
+    /// Synchronously predicts whether a Back action (`dismiss_modal` or `pop`) can succeed
+    /// without mutating state (evaluating synchronous guards when popping).
+    fn can_pop_sync(&self) -> bool;
     /// Returns `true` if forward navigation is available.
     fn can_go_forward(&self) -> bool;
     /// Returns a passive snapshot of the current navigation state.
@@ -38,6 +43,14 @@ pub trait NavDriver<R: Routable> {
     fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
     /// Pops the top route entry.
     fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
+    /// Dismisses the top-most modal if open, otherwise pops the top route entry.
+    fn pop_or_dismiss(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        if self.active_modal().is_some() {
+            self.dismiss_modal()
+        } else {
+            self.pop()
+        }
+    }
     /// Pops all entries back to the root route.
     fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
     /// Moves the history cursor by `delta`.
@@ -66,6 +79,9 @@ impl<R: Routable> NavDriver<R> for RouterState<R> {
     fn current_route(&self) -> R {
         self.current_route().clone()
     }
+    fn previous_route(&self) -> Option<R> {
+        self.previous_route().cloned()
+    }
     fn active_modal(&self) -> Option<R> {
         self.active_modal().map(|e| e.route.clone())
     }
@@ -74,6 +90,9 @@ impl<R: Routable> NavDriver<R> for RouterState<R> {
     }
     fn can_go_back(&self) -> bool {
         self.can_go_back()
+    }
+    fn can_pop_sync(&self) -> bool {
+        self.can_pop_sync()
     }
     fn can_go_forward(&self) -> bool {
         self.can_go_forward()
@@ -164,6 +183,9 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     fn current_route(&self) -> R {
         self.router.current_route().clone()
     }
+    fn previous_route(&self) -> Option<R> {
+        self.router.previous_route().cloned()
+    }
     fn active_modal(&self) -> Option<R> {
         self.router.active_modal().map(|e| e.route.clone())
     }
@@ -172,6 +194,9 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     }
     fn can_go_back(&self) -> bool {
         self.router.can_go_back()
+    }
+    fn can_pop_sync(&self) -> bool {
+        self.router.can_pop_sync()
     }
     fn can_go_forward(&self) -> bool {
         self.router.can_go_forward()
@@ -239,6 +264,9 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver
     fn current_route(&self) -> R {
         self.0.borrow().current_route().clone()
     }
+    fn previous_route(&self) -> Option<R> {
+        self.0.borrow().previous_route().cloned()
+    }
     fn active_modal(&self) -> Option<R> {
         self.0.borrow().active_modal().map(|e| e.route.clone())
     }
@@ -247,6 +275,9 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver
     }
     fn can_go_back(&self) -> bool {
         self.0.borrow().can_go_back()
+    }
+    fn can_pop_sync(&self) -> bool {
+        self.0.borrow().can_pop_sync()
     }
     fn can_go_forward(&self) -> bool {
         self.0.borrow().can_go_forward()

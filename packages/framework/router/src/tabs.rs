@@ -200,6 +200,22 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         self.active_stack().can_go_back()
     }
 
+    /// Returns the route immediately below the active tab's current entry, if any.
+    #[inline]
+    pub fn previous_route(&self) -> Option<&R> {
+        self.active_stack().previous_route()
+    }
+
+    /// Synchronously predicts whether a Back action (`dismiss_modal` or active-tab `pop`) can
+    /// succeed without mutating router state, evaluating shared synchronous guards when popping.
+    pub fn can_pop_sync(&self) -> bool {
+        if !self.modals.is_empty() {
+            return true;
+        }
+        self.active_stack()
+            .can_pop_sync_with_guards(Some(&self.guards))
+    }
+
     /// Returns `true` if the active tab can navigate forward.
     #[inline]
     pub fn can_go_forward(&self) -> bool {
@@ -436,6 +452,15 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
             active_tab_id: self.tabs[self.active_index].id.clone(),
             redirect_hops: 0,
         })
+    }
+
+    /// Dismisses the top-most shared modal if one is open, otherwise pops the active tab's stack.
+    pub fn pop_or_dismiss(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        if !self.modals.is_empty() {
+            self.dismiss_modal()
+        } else {
+            self.pop()
+        }
     }
 
     /// Dismisses all open shared modals without touching any tab's back-stack.

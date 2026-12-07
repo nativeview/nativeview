@@ -14,6 +14,7 @@ use nativeview_reactive::{
 use nativeview_view::{AnyView, ChildTarget, MountCx, View};
 
 use crate::deeplink::DeepLinkConfig;
+use crate::gesture::EdgeSwipeConfig;
 use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
 use crate::linking_drain::install_deep_link_drain;
 use crate::route::Routable;
@@ -21,6 +22,7 @@ use crate::stack::RouterState;
 use crate::tabs::{TabRouterState, TabSpec};
 use crate::web::{HistoryBackend, WebHistoryAdapter};
 
+use super::back::{BackGestureState, SystemBackBridge};
 use super::driver::BoxedGuard;
 use super::elements::{make_modal_context, make_outlet_context, ModalHost, Outlet};
 use super::{
@@ -113,6 +115,8 @@ pub struct RouterProvider<R: Routable> {
     on_dispose: Option<Box<dyn FnOnce()>>,
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
+    system_back: bool,
+    edge_swipe: Option<EdgeSwipeConfig>,
     child: Option<AnyView>,
 }
 
@@ -137,6 +141,8 @@ impl<R: Routable> RouterProvider<R> {
             on_dispose: None,
             render: RouteRenderer::new(render),
             render_modal: None,
+            system_back: true,
+            edge_swipe: None,
             child: None,
         }
     }
@@ -256,6 +262,21 @@ impl<R: Routable> RouterProvider<R> {
         self
     }
 
+    /// Enables or disables automatic system Back interception (`GoBack` / Android Predictive Back
+    /// `SceneFact::BackHandler` synced with `can_pop_sync`). Enabled (`true`) by default.
+    #[inline]
+    pub fn system_back(mut self, enabled: bool) -> Self {
+        self.system_back = enabled;
+        self
+    }
+
+    /// Enables interactive leading-edge swipe-back gestures on [`Outlet`] with `config`.
+    #[inline]
+    pub fn with_edge_swipe_back(mut self, config: EdgeSwipeConfig) -> Self {
+        self.edge_swipe = Some(config);
+        self
+    }
+
     /// Sets an explicit child layout shell (containing [`Outlet`] / [`ModalHost`]).
     pub fn child<CV: View + 'static>(mut self, child: CV) -> Self {
         self.child = Some(AnyView::new(child));
@@ -321,10 +342,21 @@ impl<R: Routable> View for RouterProvider<R> {
                 }
             });
 
+            let gesture = BackGestureState::new_in_scope(
+                router_scope,
+                self.edge_swipe.unwrap_or_default(),
+            );
             provide_context_in_scope(router_scope, nav);
+            provide_context_in_scope(router_scope, gesture);
             provide_context_in_scope(
                 router_scope,
-                make_outlet_context(router_scope, nav, self.render),
+                make_outlet_context(
+                    router_scope,
+                    nav,
+                    self.render,
+                    self.edge_swipe.is_some(),
+                    gesture,
+                ),
             );
             let has_modal = self.render_modal.is_some();
             if let Some(modal_renderer) = self.render_modal {
@@ -334,6 +366,9 @@ impl<R: Routable> View for RouterProvider<R> {
                 );
             }
 
+            if self.system_back {
+                SystemBackBridge::new(router_scope, nav, gesture).mount(cx, target);
+            }
             match self.child {
                 Some(child) => child.mount(cx, target),
                 None if has_modal => (Outlet::new(), ModalHost::new()).mount(cx, target),
@@ -353,6 +388,8 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     on_dispose: Option<Box<dyn FnOnce()>>,
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
+    system_back: bool,
+    edge_swipe: Option<EdgeSwipeConfig>,
     child: Option<AnyView>,
 }
 
@@ -381,6 +418,8 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
             on_dispose: None,
             render: RouteRenderer::new(render),
             render_modal: None,
+            system_back: true,
+            edge_swipe: None,
             child: None,
         }
     }
@@ -427,6 +466,21 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     /// Registers a cleanup callback invoked when this tab router scope disposes.
     pub fn on_dispose(mut self, f: impl FnOnce() + 'static) -> Self {
         self.on_dispose = Some(Box::new(f));
+        self
+    }
+
+    /// Enables or disables automatic system Back interception (`GoBack` / Android Predictive Back
+    /// `SceneFact::BackHandler` synced with `can_pop_sync`). Enabled (`true`) by default.
+    #[inline]
+    pub fn system_back(mut self, enabled: bool) -> Self {
+        self.system_back = enabled;
+        self
+    }
+
+    /// Enables interactive leading-edge swipe-back gestures on [`Outlet`] with `config`.
+    #[inline]
+    pub fn with_edge_swipe_back(mut self, config: EdgeSwipeConfig) -> Self {
+        self.edge_swipe = Some(config);
         self
     }
 
@@ -524,11 +578,22 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 on_cleanup(cb);
             }
 
+            let gesture = BackGestureState::new_in_scope(
+                router_scope,
+                self.edge_swipe.unwrap_or_default(),
+            );
             provide_context_in_scope(router_scope, nav);
             provide_context_in_scope(router_scope, tab_nav);
+            provide_context_in_scope(router_scope, gesture);
             provide_context_in_scope(
                 router_scope,
-                make_outlet_context(router_scope, nav, self.render),
+                make_outlet_context(
+                    router_scope,
+                    nav,
+                    self.render,
+                    self.edge_swipe.is_some(),
+                    gesture,
+                ),
             );
             let has_modal = self.render_modal.is_some();
             if let Some(modal_renderer) = self.render_modal {
@@ -538,6 +603,9 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 );
             }
 
+            if self.system_back {
+                SystemBackBridge::new(router_scope, nav, gesture).mount(cx, target);
+            }
             match self.child {
                 Some(child) => child.mount(cx, target),
                 None if has_modal => (Outlet::new(), ModalHost::new()).mount(cx, target),

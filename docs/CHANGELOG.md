@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Synchronous Predictive Back (`can_pop_sync`) & Interactive Edge-Swipe Back (`nativeview-router`)
+
+- **Synchronous `can_pop_sync`, `previous_route`, & `pop_or_dismiss` (`packages/framework/router/src/{stack,tabs,view_ui/driver,view_ui/mod}.rs`)**:
+  - Added non-mutating synchronous `can_pop_sync()` (checking open modals, stack depth, and synchronous leave guards), `previous_route()`, and `pop_or_dismiss()` across `RouterState`, `TabRouterState`, `NavDriver`, `Navigator`, `TabNavigator`, and reactive `use_can_pop_sync()`.
+- **Automatic System Back Bridge (`packages/framework/router/src/view_ui/{back,components}.rs`)**:
+  - Added conditional `SystemBackBridge` on `RouterProvider` and `Tabs` (default enabled, opt-out via `.system_back(false)`): mounts a `Display::None` `global_key_target` `KeyDown` listener only while `can_pop_sync()` is `true`, driving `SceneFact::BackHandler` (`1` while poppable, `0` at root or when blocked) so Android 13+/14+ `OnBackInvokedCallback` and Compose `BackHandler` yield natively to Predictive Back-to-Home at stack root.
+  - Yields `GoBack` to any open close-owning top-layer `Overlay` (`OverlayFlags::OPEN` with `CLOSE_ON_ESCAPE` or `OverlayLayer::Modal`) before popping the underlying route.
+- **Zero-Alloc Interactive Edge-Swipe Back (`packages/framework/router/src/{gesture,view_ui/back,view_ui/elements}.rs`)**:
+  - Added `InteractiveBackGesture` / `EdgeSwipeConfig` / `EdgeSwipeVisual` (`Copy`, `CountingAlloc == 0` verified across 1,000 drag cycles with positive control) supporting leading-edge band detection (`28dp`), horizontal-vs-vertical scroll-yield slop (`8dp`), distance (`35%`) and velocity (`500dp/s`) commit thresholds, multi-touch filtering, RTL edge/direction mirroring, `prefers-reduced-motion`, and external Android 14+ progress preview (`set_external_progress`).
+  - Wired `.with_edge_swipe_back(EdgeSwipeConfig)` and `use_back_gesture_state()` into `RouterProvider`, `Tabs`, and `Outlet` with layout-origin-aware pointer coordinates, pointer capture once locked, live `Transform2D::translate`, and conditional parallax previous-route underlay + scrim mounted only while dragging.
+- **Verification**: 32/32 tests + 4/4 doctests in `nativeview-router` (including end-to-end `SurfaceRuntime` `SceneFact::BackHandler` and `CountingAlloc == 0`), `wasm32-unknown-unknown`, 0-warning `clippy`, and `arch-invariants` passed; marked `mobile-navigation-polish` done in `docs/progress.json`.
+
+---
+
 ## Virtualized 2D Grids (`VirtualGrid`) & Sticky Pushing Section Headers (`nativeview-ui`)
 
 - **Virtualized 2D Grid (`packages/framework/ui/src/components/virtual_list/{grid_state,grid}.rs`)**:

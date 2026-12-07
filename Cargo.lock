@@ -4763,6 +4763,7 @@ dependencies = [
  "nativeview-interop",
  "nativeview-linking",
  "nativeview-reactive",
+ "nativeview-runtime",
  "nativeview-store",
  "nativeview-style",
  "nativeview-tables",
