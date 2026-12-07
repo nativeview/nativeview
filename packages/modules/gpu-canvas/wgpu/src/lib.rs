@@ -1,16 +1,18 @@
 //! `wgpu`-powered instanced 2D SDF renderer (`GpuCanvasRenderer`) with retained grow-only GPU
 //! buffers and O(1) camera uniform updates.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 use core::mem::size_of;
 
 use wgpu::util::DeviceExt as _;
 
-use crate::atlas::GlyphAtlas;
-use crate::camera::CameraUniform;
-use crate::labels::GlyphQuadInstance;
-use crate::primitives::{CircleInstance, EdgeInstance, RoundedRectInstance};
-use crate::scene::GpuScene2D;
-use crate::shaders::{CIRCLES_WGSL, EDGES_WGSL, LABELS_WGSL, ROUNDED_RECTS_WGSL};
+use nativeview_gpu_canvas::atlas::GlyphAtlas;
+use nativeview_gpu_canvas::camera::CameraUniform;
+use nativeview_gpu_canvas::labels::GlyphQuadInstance;
+use nativeview_gpu_canvas::primitives::{CircleInstance, EdgeInstance, RoundedRectInstance};
+use nativeview_gpu_canvas::scene::GpuScene2D;
+use nativeview_gpu_canvas::shaders::{CIRCLES_WGSL, EDGES_WGSL, LABELS_WGSL, ROUNDED_RECTS_WGSL};
 
 /// Configuration for creating a [`GpuCanvasRenderer`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

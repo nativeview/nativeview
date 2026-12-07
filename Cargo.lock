@@ -3849,9 +3849,17 @@ version = "0.1.0-rc.1"
 dependencies = [
  "bytemuck",
  "criterion",
- "futures-lite",
  "nativeview-graph-layout",
  "nativeview-hash",
+]
+
+[[package]]
+name = "nativeview-gpu-canvas-wgpu"
+version = "0.1.0-rc.1"
+dependencies = [
+ "bytemuck",
+ "futures-lite",
+ "nativeview-gpu-canvas",
  "wgpu",
 ]
 

@@ -127,10 +127,15 @@ impl Default for LabelPlacementConfig {
     }
 }
 
+/// Typed index into a [`GpuScene2D::labels`] slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LabelIndex(pub usize);
+
 /// Result entry describing one label accepted by [`place_labels`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacedLabel {
-    pub label_index: usize,
+    pub label_index: LabelIndex,
     pub id: PrimitiveId,
     /// Screen-space bounding rectangle `[min_x, min_y]..[max_x, max_y]` in pixels.
     pub screen_rect: Aabb2D,
@@ -281,7 +286,7 @@ pub fn place_labels_with_rasterizer(
 
         let placed_idx = out_placed.len();
         out_placed.push(PlacedLabel {
-            label_index: idx,
+            label_index: LabelIndex(idx),
             id: lbl.id,
             screen_rect: rect,
         });

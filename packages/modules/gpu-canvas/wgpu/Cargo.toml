@@ -1,0 +1,23 @@
+[package]
+name = "nativeview-gpu-canvas-wgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "wgpu instanced 2D SDF renderer leaf (`GpuCanvasRenderer`) for `nativeview-gpu-canvas` across Metal, Vulkan, D3D12, GLES, and WebGPU/WebGL2."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "wgpu", "canvas", "2d", "sdf"]
+categories = ["graphics", "rendering", "gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+
+[dependencies]
+bytemuck = { workspace = true }
+nativeview-gpu-canvas = { workspace = true }
+wgpu = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+futures-lite = "2"
+
+[lints]
+workspace = true

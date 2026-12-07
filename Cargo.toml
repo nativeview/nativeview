@@ -99,6 +99,7 @@ members = [
     "packages/modules/gauge/skia",
     "packages/modules/gauge/web",
     "packages/modules/gpu-canvas",
+    "packages/modules/gpu-canvas/wgpu",
     "packages/modules/graph-layout",
     "packages/modules/haptics",
     "packages/modules/haptics/web",
@@ -282,6 +283,7 @@ nativeview-gauge = { version = "0.1.0-rc.1", path = "packages/modules/gauge" }
 nativeview-gauge-skia = { path = "packages/modules/gauge/skia" }
 nativeview-gauge-web = { path = "packages/modules/gauge/web" }
 nativeview-gpu-canvas = { version = "0.1.0-rc.1", path = "packages/modules/gpu-canvas" }
+nativeview-gpu-canvas-wgpu = { version = "0.1.0-rc.1", path = "packages/modules/gpu-canvas/wgpu" }
 nativeview-graph-layout = { version = "0.1.0-rc.1", path = "packages/modules/graph-layout" }
 nativeview-haptics = { version = "0.1.0-rc.1", path = "packages/modules/haptics" }
 nativeview-haptics-web = { path = "packages/modules/haptics/web" }

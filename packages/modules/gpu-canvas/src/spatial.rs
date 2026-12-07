@@ -291,11 +291,7 @@ impl SpatialGrid2D {
 
 #[inline]
 const fn kind_rank(kind: PrimitiveKind) -> u8 {
-    match kind {
-        PrimitiveKind::Edge => 0,
-        PrimitiveKind::RoundedRect => 1,
-        PrimitiveKind::Circle => 2,
-    }
+    kind as u8
 }
 
 fn evaluate_pick(

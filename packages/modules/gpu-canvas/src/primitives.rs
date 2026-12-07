@@ -10,12 +10,13 @@ use bytemuck::{Pod, Zeroable};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PrimitiveId(pub u32);
 
-/// Discriminant identifying which primitive buffer an entry belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Discriminant identifying which primitive buffer an entry belongs to, ordered by painter draw rank.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PrimitiveKind {
-    Circle,
-    RoundedRect,
-    Edge,
+    Edge = 0,
+    RoundedRect = 1,
+    Circle = 2,
 }
 
 /// Axis-aligned 2D world-space bounding box.

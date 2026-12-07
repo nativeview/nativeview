@@ -8,7 +8,7 @@
 //! - [`SpatialGrid2D`]: pure-Rust deterministic CSR spatial hash grid for hover/click picking and
 //!   viewport frustum culling.
 //! - [`LodPolicy`]: screen-space pixel thresholds and edge-bundle zoom helpers.
-//! - [`GpuCanvasRenderer`] (`feature = "wgpu-renderer"`): 4-draw-call retained `wgpu` renderer
+//! - [`nativeview-gpu-canvas-wgpu`](../wgpu): 4-draw-call retained `wgpu` renderer leaf
 //!   (edges, rounded rectangles, circles, and instanced SDF/bitmap glyph labels).
 //! - [`GlyphAtlas`] / [`LabelInstance`] / [`place_labels`]: on-demand R8/SDF glyph atlas with
 //!   greedy O(visible) non-overlapping screen-space label placement and pluggable
@@ -25,8 +25,6 @@ pub mod font;
 pub mod labels;
 pub mod lod;
 pub mod primitives;
-#[cfg(feature = "wgpu-renderer")]
-pub mod renderer;
 pub mod scene;
 pub mod shaders;
 pub mod spatial;
@@ -36,15 +34,13 @@ pub use bridge::Scene2DTarget;
 pub use camera::{Camera2D, CameraUniform};
 pub use font::{compute_sdf_r8, BuiltinSdfFont, GlyphRasterizer, RasterizedGlyph};
 pub use labels::{
-    place_labels, place_labels_with_rasterizer, GlyphQuadInstance, LabelAnchor, LabelInstance,
-    LabelPlacementConfig, PlacedLabel,
+    place_labels, place_labels_with_rasterizer, GlyphQuadInstance, LabelAnchor, LabelIndex,
+    LabelInstance, LabelPlacementConfig, PlacedLabel,
 };
 pub use lod::{smoothstep, LodPolicy};
 pub use primitives::{
     dist_to_quad_bezier, dist_to_segment, quad_bezier_eval, sdf_circle, sdf_rounded_rect, Aabb2D,
     CircleInstance, ColorRgba32, EdgeInstance, PrimitiveId, PrimitiveKind, RoundedRectInstance,
 };
-#[cfg(feature = "wgpu-renderer")]
-pub use renderer::{GpuCanvasRenderer, RenderStats, RendererConfig};
 pub use scene::{GpuScene2D, VisibleCounts};
 pub use spatial::{PickHit, PickRef, SpatialGrid2D};

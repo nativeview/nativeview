@@ -12,16 +12,13 @@ categories = ["graphics", "rendering", "gui"]
 include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [features]
-default = ["wgpu-renderer"]
-# Enables the cross-platform `wgpu` instanced SDF renderer (Metal, Vulkan, D3D12, GLES, WebGPU/WebGL2).
-wgpu-renderer = ["dep:wgpu"]
+default = []
 # Optional zero-coupling adapter uploading `nativeview-graph-layout` layouts in one pass.
 graph-layout = ["dep:nativeview-graph-layout"]
 
 [dependencies]
 bytemuck = { workspace = true }
 nativeview-hash = { workspace = true }
-wgpu = { workspace = true, optional = true }
 nativeview-graph-layout = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -29,7 +26,6 @@ nativeview-graph-layout = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
-futures-lite = "2"
 
 [[bench]]
 name = "bench"
