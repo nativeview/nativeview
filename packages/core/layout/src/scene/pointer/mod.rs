@@ -27,6 +27,10 @@
 mod geometry;
 mod gesture;
 mod resolve;
+mod scrollbar;
+
+pub(crate) use scrollbar::ScrollbarDrag;
+use scrollbar::ScrollbarHit;
 
 use nativeview_abi::{
     is_raw_pointer_kind, pointer_word3, EventBatchBuf, EventFlags, InteractionEvent, NodeId, NvEvent, SurfaceId,
@@ -116,6 +120,8 @@ pub struct PointerProbe {
     pub owner: Option<NodeId>,
     /// Primary `Down`: the top-layer decision (its closes are already in the output batch).
     pub press: Option<TopLayerPress>,
+    /// Primary `Down` on an overlay scrollbar thumb/track when `overlay_scrollbars` is enabled.
+    pub(super) scrollbar_hit: Option<ScrollbarHit>,
 }
 
 impl PointerProbe {
@@ -146,9 +152,13 @@ impl PointerProbe {
             capture: None,
             owner: None,
             press: None,
+            scrollbar_hit: None,
         };
-        if phase != InteractionEvent::PointerDown && scene.gestures.get(key).is_some_and(|a| a.taken_over()) {
-            // A core gesture owns the contact: no hit test, capture or top-layer press.
+        if phase != InteractionEvent::PointerDown
+            && (scene.scrollbar_drag.is_some_and(|d| d.key == key)
+                || scene.gestures.get(key).is_some_and(|a| a.taken_over()))
+        {
+            // An overlay scrollbar drag or core gesture owns the contact: no hit test, capture or top-layer press.
             return Some(probe);
         }
         let tracker = &scene.interaction;
@@ -179,6 +189,9 @@ impl PointerProbe {
                     out.push_custom_with_flags(ev.surface(), node, ev.timestamp(), "close", &[], EventFlags::NO_BUBBLE);
                 }
                 probe.press = Some(press);
+                if scene.overlay_scrollbars && !press.modal_barrier {
+                    probe.scrollbar_hit = scene.probe_scrollbar_hit(store, probe.painted, x, y);
+                }
             }
         } else if phase == InteractionEvent::PointerDown
             && probe.button == 2

@@ -32,6 +32,7 @@ std::unique_ptr<NvWinHost> NvWinHost::create(WinHostConfig config, std::string* 
   config.scale_factor = positive_or(config.scale_factor, 1.0f);
   NvRuntimeConfig rc = host::RuntimeSession::default_config(config.surface_id, config.width, config.height);
   rc.scale_factor = config.scale_factor;
+  rc.flags |= NV_RUNTIME_FLAG_OVERLAY_SCROLLBARS;
   std::unique_ptr<host::HostSession> session = host::HostSession::create(rc, error);
   if (!session) return nullptr;
   std::unique_ptr<NvWinHost> host(new NvWinHost(config, std::move(session)));
@@ -333,69 +334,6 @@ bool NvWinHost::wheel_at(float x, float y, float dx, float dy) {
   const uint32_t outcome = session_->dispatch_wheel(hit->id, dx, dy);
   if (alive->load(std::memory_order_acquire)) sync_views();
   return (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u;
-}
-
-bool NvWinHost::scroll_axis(uint32_t node_id, bool vertical, float offset) {
-  const WinNodeVisual* n = tree_.find(node_id);
-  if (n == nullptr) return false;
-  return vertical ? dispatch_scroll(node_id, n->scroll_x, offset) : dispatch_scroll(node_id, offset, n->scroll_y);
-}
-
-bool NvWinHost::scrollbar_press(float x, float y) {
-  thumb_drag_ = ThumbDrag{};
-  if (syncing_) return false;
-  const auto shows = [](const WinNodeVisual& v) { return v.shows_scrollbars(); };
-  for (const WinNodeVisual* c = tree_.nearest(tree_.hit_test(x, y), shows); c != nullptr;
-       c = tree_.nearest(tree_.parent_in_layer(c), shows)) {
-    const std::optional<PaintFrame> f = tree_.frame_of(c->id);
-    if (!f || !f->hit(x, y)) continue;
-    const Rect& r = f->rect;
-    const host::ScrollbarThumbs t = tree_.scrollbar_thumbs(*c, r);
-    for (const bool vertical : {true, false}) {
-      const NvLayoutRect& th = vertical ? t.vertical : t.horizontal;
-      if (!host::ScrollbarThumbs::present(th)) continue;
-      // The bar's strip: from half a thickness before the thumb to the container's edge.
-      const float cross = vertical ? x : y;
-      const float strip_start = vertical ? th.x - 0.5f * th.width : th.y - 0.5f * th.height;
-      if (cross < strip_start || cross > (vertical ? r.right() : r.bottom())) continue;
-      const float along = vertical ? y : x;
-      const float thumb_start = vertical ? th.y : th.x;
-      const float thumb_len = vertical ? th.height : th.width;
-      const uint32_t id = c->id;
-      float offset = vertical ? c->scroll_y : c->scroll_x;
-      if (along < thumb_start || along > thumb_start + thumb_len) {  // track: centre the thumb on the press
-        const auto [cw, ch] = tree_.content_size(*c);
-        offset = host::scrollbar_drag_offset(r.layout(), cw, ch, vertical, offset,
-                                             along - (thumb_start + 0.5f * thumb_len));
-        (void)scroll_axis(id, vertical, offset);  // may invalidate `c`
-      }
-      thumb_drag_ = ThumbDrag{id, vertical, along, offset};
-      return true;
-    }
-  }
-  return false;
-}
-
-bool NvWinHost::scrollbar_drag(float x, float y) {
-  if (thumb_drag_.node_id == 0u) return false;
-  const WinNodeVisual* n = tree_.find(thumb_drag_.node_id);
-  const std::optional<PaintFrame> f = n != nullptr ? tree_.frame_of(n->id) : std::nullopt;
-  if (!f) {  // the container went away mid-drag
-    thumb_drag_ = ThumbDrag{};
-    return false;
-  }
-  const auto [cw, ch] = tree_.content_size(*n);
-  const float along = thumb_drag_.vertical ? y : x;
-  const float offset = host::scrollbar_drag_offset(f->rect.layout(), cw, ch, thumb_drag_.vertical, thumb_drag_.start,
-                                                   along - thumb_drag_.press);
-  (void)scroll_axis(thumb_drag_.node_id, thumb_drag_.vertical, offset);
-  return true;
-}
-
-bool NvWinHost::scrollbar_release() noexcept {
-  const bool was = thumb_drag_.node_id != 0u;
-  thumb_drag_ = ThumbDrag{};
-  return was;
 }
 
 bool NvWinHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y) {

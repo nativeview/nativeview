@@ -154,15 +154,6 @@ class NvWinHost {
                        uint32_t key_code = 0u);
   /// Scrolls `node_id` to the absolute offset (runtime-clamped) and reports it to the app.
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y);
-  /// A primary mouse press at surface `(x, y)` on an overlay scrollbar thumb starts dragging it;
-  /// on the bar's track the thumb first jumps to centre on the press. `false` elsewhere (the
-  /// press then belongs to the core pointer stage).
-  bool scrollbar_press(float x, float y);
-  /// Scrolls the dragged thumb's container so the thumb follows `(x, y)`; `false` without a drag.
-  bool scrollbar_drag(float x, float y);
-  /// Ends a thumb drag; `false` when none was active.
-  bool scrollbar_release() noexcept;
-  [[nodiscard]] bool scrollbar_dragging() const noexcept { return thumb_drag_.node_id != 0u; }
   /// Nearest non-disabled drop target at surface `(x, y)` accepting the advertised OS payload.
   [[nodiscard]] uint32_t drop_target(float x, float y, bool has_files, bool has_text, bool has_uris,
                                      uint8_t* out_effect = nullptr) const;
@@ -230,16 +221,6 @@ class NvWinHost {
   std::vector<std::string> active_drag_files_;
   std::string active_drag_text_;
   bool syncing_ = false;
-  /// The overlay scrollbar thumb under a mouse drag (`node_id` 0: none).
-  struct ThumbDrag {
-    uint32_t node_id = 0u;
-    bool vertical = true;
-    float press = 0.0f;  // pointer coordinate along the axis at the press
-    float start = 0.0f;  // scroll offset along the axis at the press
-  };
-  ThumbDrag thumb_drag_;
-  /// Scrolls `node_id` along one axis, keeping the other axis's offset.
-  bool scroll_axis(uint32_t node_id, bool vertical, float offset);
   /// False once destruction began: a pump / dispatch whose event sink destroyed the host stops
   /// before touching it again.
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);

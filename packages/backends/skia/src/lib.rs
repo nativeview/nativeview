@@ -156,6 +156,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     pub fn with_layout_and_text_engine(layout: L, text_engine: Arc<CosmicTextEngine>) -> Self {
         let mut layout_tree = HeadlessBackend::with_layout(layout).with_mutation_tracking(false);
         layout_tree.set_text_measurer(Arc::clone(&text_engine) as Arc<dyn TextMeasurer>);
+        layout_tree.scene_mut().set_overlay_scrollbars(true);
         Self {
             layout_tree,
             display_list: DisplayList::default(),

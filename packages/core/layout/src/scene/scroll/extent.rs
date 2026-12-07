@@ -4,7 +4,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Display, Scroll};
+use nativeview_tables::tables::{Display, Scroll, Scrollbars};
 
 use crate::MAX_TREE_DEPTH;
 
@@ -142,6 +142,16 @@ fn scrollbar_thumb_axis(
         let ratio = (scroll / (content - view).max(1.0)).clamp(0.0, 1.0);
         (origin + SCROLLBAR_MARGIN + ratio * (track - base), base)
     }
+}
+
+/// Returns `true` when `id` carries a `Scroll` row whose scrollbars are not hidden
+/// (`Scrollbars::Never`). Single source for Skia/Compositor/Windows overlay thumb visibility
+/// and core scrollbar thumb pointer interaction.
+#[inline]
+pub fn shows_scrollbars(store: &NodeStore, id: NodeId) -> bool {
+    store
+        .try_row::<Scroll>(id)
+        .is_some_and(|s| s.scrollbars() != Scrollbars::Never)
 }
 
 /// Computes overlay vertical & horizontal scrollbar thumb geometry for a `Scroll` container and

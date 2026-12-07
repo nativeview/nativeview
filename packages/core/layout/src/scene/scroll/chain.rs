@@ -133,10 +133,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 ScrollTouchPhase::Moved | ScrollTouchPhase::Ended | ScrollTouchPhase::Cancelled => {
                     if let Some(latched) = self.scroll_physics.latched_target()
                         && store.is_live(latched)
-                        && store.has::<Scroll>(latched)
                         && !self.is_inert_under_modal(store, latched)
                     {
-                        effective_start = latched;
+                        let (ax, ay) = self.scroll_axes_allow(store, latched);
+                        if ax || ay {
+                            effective_start = latched;
+                        }
                     }
                 }
                 ScrollTouchPhase::None => {}
@@ -158,13 +160,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if rem_x.abs() <= 1e-4 && rem_y.abs() <= 1e-4 {
                 break;
             }
-            if store.is_live(id)
-                && store.has::<Scroll>(id)
+            let allow_axes = if store.is_live(id) {
+                self.scroll_axes_allow(store, id)
+            } else {
+                (false, false)
+            };
+            if (allow_axes.0 || allow_axes.1)
                 && let Some((vw, vh, max_x, max_y)) = self.scroll_bounds(store, id)
-                && let Some(sc) = store.try_row::<Scroll>(id)
             {
-                let allow_axes = self.scroll_axes_allow(store, id);
-                let overscroll_behavior = (sc.overscroll_behavior_x(), sc.overscroll_behavior_y());
+                let sc = store.try_row::<Scroll>(id);
+                let overscroll_behavior = sc.map_or(
+                    (
+                        nativeview_tables::tables::OverscrollBehavior::Auto,
+                        nativeview_tables::tables::OverscrollBehavior::Auto,
+                    ),
+                    |s| (s.overscroll_behavior_x(), s.overscroll_behavior_y()),
+                );
+                let bounce_requested = sc.is_some_and(|s| s.bounce());
                 let offset = self.scroll.get(id);
                 let ctx = ScrollContainerCtx {
                     store,
@@ -174,7 +186,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     max_offset: (max_x, max_y),
                     allow_axes,
                     overscroll_behavior,
-                    bounce_requested: sc.bounce(),
+                    bounce_requested,
                 };
                 let mut res = ScrollDeltaResult {
                     next_offset: offset,
@@ -199,7 +211,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         max_offset: (max_x, max_y),
                         allow_axes,
                         overscroll_behavior,
-                        bounce_requested: sc.bounce(),
+                        bounce_requested,
                     });
                 }
                 if res.auto_overscroll_y {
@@ -210,7 +222,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         max_offset: (max_x, max_y),
                         allow_axes,
                         overscroll_behavior,
-                        bounce_requested: sc.bounce(),
+                        bounce_requested,
                     });
                 }
                 consumed_x |= res.consumed_x;

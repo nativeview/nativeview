@@ -173,15 +173,21 @@ void test_scroll_containers() {
   NV_CHECK(approx(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_PRESS)->ev, 1u), 45.0, 0.5));  // surface y
 
   // Clamped at the end of the content (max 200); past it, the wheel chains to the outer container.
-  NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, 500.0f));
-  NV_CHECK(approx(node(host, kScroll).scroll_y, 200.0, 0.5) && app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 2u);
+  NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, 80.0f));
+  NV_CHECK(approx(node(host, kScroll).scroll_y, 200.0, 0.5) && approx(node(host, kOuter).scroll_y, 0.0, 0.5) &&
+           app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 2u);
   NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, 40.0f));
   NV_CHECK(approx(node(host, kScroll).scroll_y, 200.0, 0.5) && approx(node(host, kOuter).scroll_y, 40.0, 0.5));
   NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 2u);  // the outer one does not subscribe
-  NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, -1000.0f));  // back up: inner first
+  NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, -200.0f));  // back up: inner first
   NV_CHECK(approx(node(host, kScroll).scroll_y, 0.0, 0.5) && approx(node(host, kOuter).scroll_y, 40.0, 0.5));
   NV_CHECK(host.wheel_at(50.0f, 10.0f, 0.0f, -1000.0f));  // inner at top: chains outward
   NV_CHECK(approx(node(host, kOuter).scroll_y, 0.0, 0.5));
+  // Single-event overflow chains leftover delta into the outer container.
+  NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, 240.0f));
+  NV_CHECK(approx(node(host, kScroll).scroll_y, 200.0, 0.5) && approx(node(host, kOuter).scroll_y, 40.0, 0.5));
+  NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, -500.0f));
+  NV_CHECK(approx(node(host, kScroll).scroll_y, 0.0, 0.5) && approx(node(host, kOuter).scroll_y, 0.0, 0.5));
   NV_CHECK(!host.wheel_at(50.0f, 10.0f, 0.0f, -10.0f));   // nothing can move
   NV_CHECK(!host.wheel_at(50.0f, 50.0f, NAN, 1.0f));
 
@@ -243,24 +249,45 @@ void test_scrollbar_thumbs() {
   NV_CHECK(approx(t.vertical.x, 191.0, 0.01) && approx(t.vertical.y, 3.0, 0.01) &&
             approx(t.vertical.width, 6.0, 0.01) && approx(t.vertical.height, 23.5, 0.01));
 
-  // Off the bar, or over a view without one: the press belongs to the pointer stage.
-  NV_CHECK(!host.scrollbar_press(100.0f, 10.0f) && !host.scrollbar_dragging());
-  NV_CHECK(!host.scrollbar_press(194.0f, 120.0f) && !host.scrollbar_drag(194.0f, 130.0f));
+  auto mouse = [&](NvInteractionEvent kind, float x, float y, uint16_t buttons) -> uint32_t {
+    return host.pointer(kind, x, y, 1u, NV_POINTER_TYPE_MOUSE, 0u, buttons);
+  };
+  auto consumed = [](uint32_t outcome) { return (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u; };
+
+  // Off the bar, or over a view without one: the press goes to the normal pointer stage.
+  NV_CHECK(!consumed(mouse(NV_INTERACTION_EVENT_POINTER_DOWN, 100.0f, 10.0f, 1u)));
+  NV_CHECK(!consumed(mouse(NV_INTERACTION_EVENT_POINTER_UP, 100.0f, 10.0f, 0u)));
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kTall) == 1u);
+  NV_CHECK(!consumed(mouse(NV_INTERACTION_EVENT_POINTER_DOWN, 194.0f, 120.0f, 1u)));
+  NV_CHECK(!consumed(mouse(NV_INTERACTION_EVENT_POINTER_UP, 194.0f, 120.0f, 0u)));
+
   // A press on the thumb does not move it; dragging maps thumb travel onto the scroll range.
-  NV_CHECK(host.scrollbar_press(194.0f, 10.0f) && host.scrollbar_dragging());
+  NV_CHECK(consumed(mouse(NV_INTERACTION_EVENT_POINTER_DOWN, 194.0f, 10.0f, 1u)));
   NV_CHECK(approx(node(host, kScroll).scroll_y, 0.0, 0.01) && app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 0u);
-  NV_CHECK(host.scrollbar_drag(194.0f, 10.0f + 35.25f));
+  NV_CHECK(consumed(mouse(NV_INTERACTION_EVENT_POINTER_MOVE, 194.0f, 10.0f + 35.25f, 1u)));
   NV_CHECK(approx(node(host, kScroll).scroll_y, 150.0, 0.5) && app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 1u);
   NV_CHECK(approx(tree.scrollbar_thumbs(node(host, kScroll), abs_rect(host, kScroll)).vertical.y, 38.25, 0.5));
-  NV_CHECK(host.scrollbar_drag(0.0f, 500.0f) && approx(node(host, kScroll).scroll_y, 300.0, 0.5));  // clamped
-  NV_CHECK(host.scrollbar_drag(194.0f, -500.0f) && approx(node(host, kScroll).scroll_y, 0.0, 0.5));
-  NV_CHECK(host.scrollbar_release() && !host.scrollbar_release() && !host.scrollbar_drag(194.0f, 50.0f));
-  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kTall) == 0u);
+  NV_CHECK(consumed(mouse(NV_INTERACTION_EVENT_POINTER_MOVE, 0.0f, 500.0f, 1u)) &&
+           approx(node(host, kScroll).scroll_y, 300.0, 0.5));  // clamped
+  NV_CHECK(consumed(mouse(NV_INTERACTION_EVENT_POINTER_MOVE, 194.0f, -500.0f, 1u)) &&
+           approx(node(host, kScroll).scroll_y, 0.0, 0.5));
+  NV_CHECK(consumed(mouse(NV_INTERACTION_EVENT_POINTER_UP, 194.0f, 50.0f, 0u)));
+  NV_CHECK(!consumed(mouse(NV_INTERACTION_EVENT_POINTER_MOVE, 194.0f, 60.0f, 0u)));
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kTall) == 1u);  // thumb drag emitted no Press
 
   // A track press centres the thumb on it (centre 14.75 -> 50: 35.25 of travel), then drags on.
-  NV_CHECK(host.scrollbar_press(194.0f, 50.0f) && approx(node(host, kScroll).scroll_y, 150.0, 0.5));
-  NV_CHECK(host.scrollbar_drag(194.0f, 50.0f - 35.25f) && approx(node(host, kScroll).scroll_y, 0.0, 0.5));
-  NV_CHECK(host.scrollbar_release());
+  NV_CHECK(consumed(mouse(NV_INTERACTION_EVENT_POINTER_DOWN, 194.0f, 50.0f, 1u)) &&
+           approx(node(host, kScroll).scroll_y, 150.0, 0.5));
+  NV_CHECK(consumed(mouse(NV_INTERACTION_EVENT_POINTER_MOVE, 194.0f, 50.0f - 35.25f, 1u)) &&
+           approx(node(host, kScroll).scroll_y, 0.0, 0.5));
+  NV_CHECK(consumed(mouse(NV_INTERACTION_EVENT_POINTER_UP, 194.0f, 14.75f, 0u)));
+
+  // Touch thumb drag works through the same core pointer stage (`WM_POINTER` parity).
+  NV_CHECK(consumed(host.pointer(NV_INTERACTION_EVENT_POINTER_DOWN, 194.0f, 10.0f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 1u)));
+  NV_CHECK(consumed(host.pointer(NV_INTERACTION_EVENT_POINTER_MOVE, 194.0f, 10.0f + 35.25f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 1u)) &&
+           approx(node(host, kScroll).scroll_y, 150.0, 0.5));
+  NV_CHECK(consumed(host.pointer(NV_INTERACTION_EVENT_POINTER_UP, 194.0f, 10.0f + 35.25f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 0u)));
+
   NV_CHECK(host.dispatch_scroll(kScroll, 0.0f, 300.0f));
   t = tree.scrollbar_thumbs(node(host, kScroll), abs_rect(host, kScroll));
   NV_CHECK(approx(t.vertical.y, 3.0 + 70.5, 0.01));
@@ -270,17 +297,19 @@ void test_scrollbar_thumbs() {
   flush(host);
   NV_CHECK(!node(host, kScroll).shows_scrollbars());
   NV_CHECK(!tree.scrollbar_thumbs(node(host, kScroll), abs_rect(host, kScroll)).any());
-  NV_CHECK(!host.scrollbar_press(194.0f, 80.0f));
+  NV_CHECK(!consumed(mouse(NV_INTERACTION_EVENT_POINTER_DOWN, 194.0f, 80.0f, 1u)));
+  (void)mouse(NV_INTERACTION_EVENT_POINTER_UP, 194.0f, 80.0f, 0u);
   w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_SCROLLBARS, NV_SCROLLBARS_AUTO);
   flush(host);
 
   // The container vanishing mid-drag ends the drag (the thumb sits at the end: 73.5..97).
-  NV_CHECK(host.scrollbar_press(194.0f, 80.0f) && host.scrollbar_dragging());
+  NV_CHECK(consumed(mouse(NV_INTERACTION_EVENT_POINTER_DOWN, 194.0f, 80.0f, 1u)));
   w.remove(kScroll);
   const uint32_t only_plain[] = {kPlain};
   w.set_children(1u, only_plain);
   flush(host);
-  NV_CHECK(!host.scrollbar_drag(194.0f, 20.0f) && !host.scrollbar_dragging());
+  NV_CHECK(!consumed(mouse(NV_INTERACTION_EVENT_POINTER_MOVE, 194.0f, 20.0f, 1u)));
+  (void)mouse(NV_INTERACTION_EVENT_POINTER_UP, 194.0f, 20.0f, 0u);
 }
 
 void test_paired_lifecycle() {

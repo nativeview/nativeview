@@ -171,6 +171,9 @@ nativeview_abi_macros::abi_consts! {
     /// Allocates zero layout engine / scene / GPU resources while keeping app logic, events, wakes,
     /// and atomic module reloads live at 0 visible windows.
     pub const NV_RUNTIME_FLAG_HEADLESS: u32 = 1 << 0;
+    /// Flag bit in `NvRuntimeConfig::flags`: host paints overlay scrollbar thumbs (`nv_scrollbar_thumbs`),
+    /// enabling core pointer-stage thumb drag and track-jump handling.
+    pub const NV_RUNTIME_FLAG_OVERLAY_SCROLLBARS: u32 = 1 << 1;
 }
 
 nativeview_abi_macros::abi_aliases! {

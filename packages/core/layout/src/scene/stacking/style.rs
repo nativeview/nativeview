@@ -252,6 +252,7 @@ pub struct StackingNodeRole {
     pub has_transform: bool,
     pub clips_children: bool,
     pub has_scroll_table: bool,
+    pub shows_scrollbars: bool,
     pub is_scrollable: bool,
     pub effective_hidden: bool,
     pub has_text_split: bool,
@@ -278,6 +279,7 @@ impl StackingNodeRole {
         let position = style.position_of(store, id);
         let display = style.display_of(store, id);
         let has_scroll_table = store.has::<Scroll>(id);
+        let shows_scrollbars = crate::scene::shows_scrollbars(store, id);
         Self {
             absent,
             position,
@@ -287,6 +289,7 @@ impl StackingNodeRole {
             has_transform,
             clips_children: !is_contents && style.clips_overflow(store, id),
             has_scroll_table,
+            shows_scrollbars,
             is_scrollable: has_scroll_table || style.is_scrollable(store, id),
             effective_hidden: style.visibility_hidden(store, id, parent_hidden),
             has_text_split: store.has::<TextContent>(id)

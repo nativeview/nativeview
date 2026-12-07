@@ -185,7 +185,7 @@ impl CompositorScene {
                 || (role.is_real_sc && self.stacking.sc_item_z_changed(id, role.sc_z))
                 || role.clips_children != clip.clips_children
                 || role.is_scrollable != tf.scroll_idx.is_some()
-                || role.has_scroll_table != ((tf.flags & TF_SHOW_SCROLLBARS) != 0)
+                || role.shows_scrollbars != ((tf.flags & TF_SHOW_SCROLLBARS) != 0)
                 || role.effective_hidden != eff.effective_hidden
             {
                 return false;

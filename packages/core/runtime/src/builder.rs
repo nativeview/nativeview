@@ -126,6 +126,7 @@ pub struct RuntimeBuilder {
     surface_id: SurfaceId,
     viewport: Viewport,
     headless: bool,
+    overlay_scrollbars: bool,
     layout: Option<DynLayoutEngine>,
     text_measurer: Option<Arc<dyn TextMeasurer>>,
     realization: Option<RealizationOrder>,
@@ -153,6 +154,7 @@ impl RuntimeBuilder {
             surface_id: SurfaceId::ROOT,
             viewport: Viewport::default(),
             headless: false,
+            overlay_scrollbars: false,
             layout: None,
             text_measurer: None,
             realization: None,
@@ -174,6 +176,13 @@ impl RuntimeBuilder {
     /// app logic, host/direct events, wakes, and atomic module reloads.
     pub fn headless(mut self, headless: bool) -> Self {
         self.headless = headless;
+        self
+    }
+
+    /// Enables core pointer-stage overlay scrollbar thumb drag and track-jump handling
+    /// (used by self-drawing hosts such as Windows D2D via `NV_RUNTIME_FLAG_OVERLAY_SCROLLBARS`).
+    pub fn overlay_scrollbars(mut self, enabled: bool) -> Self {
+        self.overlay_scrollbars = enabled;
         self
     }
 
@@ -321,6 +330,7 @@ impl RuntimeBuilder {
                 None => LaidOutScene::new(layout),
             };
             s.set_viewport(self.viewport);
+            s.set_overlay_scrollbars(self.overlay_scrollbars);
             if let Some(policy) = self.focus_traversal_policy {
                 s.set_focus_traversal_policy(policy);
             }

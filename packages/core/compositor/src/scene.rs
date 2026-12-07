@@ -248,6 +248,7 @@ impl CompositorScene {
     /// Classifies the minimal sync tier needed for `changes`.
     pub fn classify_commit<H: CompositorFrameHooks>(
         &self,
+        store: &NodeStore,
         changes: &ChangeSet,
         vp_changed: bool,
         has_plugins: bool,
@@ -269,7 +270,8 @@ impl CompositorScene {
                     self.live_chunk_idx(id).is_none_or(|cidx| {
                         let tf = &self.props.transforms[cidx.index()];
                         tf.scroll_idx.is_none()
-                            || (tf.flags & property_tree::TF_SHOW_SCROLLBARS) == 0
+                            || ((tf.flags & property_tree::TF_SHOW_SCROLLBARS) != 0)
+                                != nativeview_layout::shows_scrollbars(store, id)
                     })
                 });
             if needs_tree_rebuild {
@@ -320,6 +322,7 @@ impl CompositorScene {
             || (self.scale_factor - viewport.scale_factor).abs() > f32::EPSILON;
 
         let mut kind = self.classify_commit(
+            env.store,
             changes,
             vp_changed || layout_ran,
             !env.plugins.is_empty(),

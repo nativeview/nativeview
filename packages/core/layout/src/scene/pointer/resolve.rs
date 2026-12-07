@@ -119,6 +119,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> PointerResolution {
         let mut r = PointerResolution { painted: p.painted, ..PointerResolution::default() };
         let truncated = Cell::new(false);
+        if self.apply_scrollbar_sample(store, ev, p, out, &mut r) {
+            r.truncated = truncated.get();
+            return r;
+        }
         if self.gestures.get(p.key).is_some_and(|a| a.taken_over()) {
             if p.phase != InteractionEvent::PointerDown {
                 let primary = self.interaction.pointers().get(p.key).is_some_and(|s| s.primary);

@@ -64,6 +64,7 @@ pub use scroll::engine::{
 pub use scroll::extent::{
     SCROLLBAR_THUMB_COLOR, compute_scroll_content_size, for_each_scrollbar_thumb_geom,
     intersect_rects, intersects_clip, scrollbar_thumb_drag_offset, scrollbar_thumbs,
+    shows_scrollbars,
 };
 pub use snapshot::{layout_snapshot_of, visual_snapshot_of};
 pub use stacking::{
@@ -88,6 +89,9 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) gestures: nativeview_engine::ext::gesture::GestureArenas,
     /// Resolved live OS gesture settings (`set_gesture_settings`).
     pub(crate) gesture: nativeview_abi::runtime::NvGestureSettings,
+    /// Opt-in core overlay scrollbar thumb drag (`SkiaBackend`, Windows D2D).
+    pub(crate) overlay_scrollbars: bool,
+    pub(crate) scrollbar_drag: Option<pointer::ScrollbarDrag>,
     pub(crate) scroll: ScrollOffsets,
     pub(crate) scroll_physics: Box<dyn ScrollPhysicsEngine>,
     pub(crate) overlays: OverlayState,
@@ -157,6 +161,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             interaction_epoch: 1,
             gestures: Default::default(),
             gesture: nativeview_abi::runtime::NvGestureSettings::DEFAULT,
+            overlay_scrollbars: false,
+            scrollbar_drag: None,
             scroll: ScrollOffsets::default(),
             scroll_physics: Box::new(InstantScrollPhysics),
             overlays: OverlayState::default(),
@@ -359,6 +365,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             interaction_epoch: self.interaction_epoch,
             gestures: self.gestures,
             gesture: self.gesture,
+            overlay_scrollbars: self.overlay_scrollbars,
+            scrollbar_drag: None,
             scroll: self.scroll,
             scroll_physics: self.scroll_physics,
             overlays: self.overlays,
@@ -523,6 +531,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.reset();
         self.interaction.clear();
         self.gestures.clear();
+        self.scrollbar_drag = None;
         self.bump_interaction_epoch();
         self.scroll.clear();
         self.scroll_physics.clear();

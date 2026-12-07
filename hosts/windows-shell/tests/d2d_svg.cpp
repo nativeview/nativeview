@@ -91,8 +91,9 @@ void test_geometry_cache() {
   NV_CHECK(first != nullptr && !first->shapes.empty());
   const uint64_t first_hash = first->content_hash;
   ID2D1PathGeometry* const geo = first->shapes.front().geometry.Get();
-  ID2D1StrokeStyle* const round = cache.round_stroke(s.factory);
-  NV_CHECK(round != nullptr && round == cache.round_stroke(s.factory));
+  ID2D1StrokeStyle* const round = cache.stroke_style(s.factory, nv::svg::StrokeCap::Round, nv::svg::StrokeJoin::Round);
+  NV_CHECK(round != nullptr &&
+           round == cache.stroke_style(s.factory, nv::svg::StrokeCap::Round, nv::svg::StrokeJoin::Round));
 
   const uint32_t tint = fixture::tint();
   NV_CHECK(paint(s, cache, bytes, tint));  // the cached shapes resolve `currentColor` at paint time

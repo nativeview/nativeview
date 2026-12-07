@@ -169,7 +169,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         if is_sticky {
             tf_node.flags |= TF_IS_STICKY;
         }
-        if has_scroll_table {
+        if nativeview_layout::shows_scrollbars(self.store, id) {
             tf_node.flags |= TF_SHOW_SCROLLBARS;
         }
         if resolved_overlay.is_some() {

@@ -161,8 +161,14 @@ impl<A: DesktopApp> DesktopSession<A> {
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
         let r = self.resolve_mouse(&mut events, InteractionEvent::PointerDown, x, y, button, modifiers);
-        let mut visual_changed = r.changed;
-        if button == 0 {
+        if r.scrolled {
+            for i in 0..self.replica.backend().last_scroll_chain_clamped_changed().len() {
+                let id = self.replica.backend().last_scroll_chain_clamped_changed()[i];
+                self.mark_a11y_dirty(id);
+            }
+        }
+        let mut visual_changed = r.changed || r.scrolled;
+        if button == 0 && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
             visual_changed |= self.apply_press_focus(&mut events, &r, x, y);
             if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
                 self.maybe_begin_pending_drag(x, y);
@@ -201,16 +207,23 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
-        let mut visual_changed = self
-            .resolve_mouse(&mut events, InteractionEvent::PointerMove, x, y, 0, modifiers)
-            .changed;
-        let drag_changed = {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.handle_focused_pointer_move(store, x)
-        };
-        if let Some(node_id) = drag_changed {
-            self.mark_a11y_dirty(node_id);
-            visual_changed = true;
+        let r = self.resolve_mouse(&mut events, InteractionEvent::PointerMove, x, y, 0, modifiers);
+        if r.scrolled {
+            for i in 0..self.replica.backend().last_scroll_chain_clamped_changed().len() {
+                let id = self.replica.backend().last_scroll_chain_clamped_changed()[i];
+                self.mark_a11y_dirty(id);
+            }
+        }
+        let mut visual_changed = r.changed || r.scrolled;
+        if !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
+            let drag_changed = {
+                let (store, backend) = self.replica.store_and_backend_mut();
+                backend.handle_focused_pointer_move(store, x)
+            };
+            if let Some(node_id) = drag_changed {
+                self.mark_a11y_dirty(node_id);
+                visual_changed = true;
+            }
         }
 
         let res = self.finalize_input_turn(&mut events, visual_changed);
@@ -342,7 +355,10 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
         let mut visual_changed = r.changed || r.scrolled;
-        if kind == InteractionEvent::PointerDown && r.painted.is_some() {
+        if kind == InteractionEvent::PointerDown
+            && r.painted.is_some()
+            && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED)
+        {
             visual_changed |= self.apply_press_focus(&mut events, &r, x, y);
         }
         let res = self.finalize_input_turn(&mut events, visual_changed);

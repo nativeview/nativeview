@@ -18,7 +18,8 @@ use nativeview_abi::{
     FocusMove, MemoryPressureLevel, NodeId, NvBufferSlice, NvEventBatch, NvGetInterfaceFn,
     NvMemoryTrimReport, NvRuntimeApi, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeMetrics,
     NvRuntimeStatus, NvRuntimeWakeFn, NvSceneView, NvStrSlice, NvTickOutcome, SurfaceId,
-    ValidatedEvents, NV_RUNTIME_ABI_VERSION, NV_RUNTIME_FLAG_HEADLESS, NV_RUNTIME_SCHEMA_HASH,
+    ValidatedEvents, NV_RUNTIME_ABI_VERSION, NV_RUNTIME_FLAG_HEADLESS,
+    NV_RUNTIME_FLAG_OVERLAY_SCROLLBARS, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_engine::Viewport;
 use nativeview_layout::FocusTraverseFlags;
@@ -150,6 +151,7 @@ unsafe extern "C" fn rt_create(config: *const NvRuntimeConfig) -> NvRuntimeHandl
         let rt = RuntimeBuilder::new()
             .surface_id(SurfaceId::from_raw(cfg.surface_id).unwrap_or(SurfaceId::ROOT))
             .headless((cfg.flags & NV_RUNTIME_FLAG_HEADLESS) != 0)
+            .overlay_scrollbars((cfg.flags & NV_RUNTIME_FLAG_OVERLAY_SCROLLBARS) != 0)
             .viewport(Viewport {
                 width: positive_or(cfg.width, 800.0),
                 height: positive_or(cfg.height, 600.0),

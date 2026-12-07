@@ -13,7 +13,7 @@ use nativeview_layout::{
 };
 use nativeview_store::{NodeStore, Rgba};
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, OutlineOuterBox, Overlay, Scroll,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, OutlineOuterBox, Overlay,
     TextContent,
 };
 
@@ -403,7 +403,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
         if !scope.hidden
             && in_clip
-            && self.store.has::<Scroll>(id)
+            && nativeview_layout::shows_scrollbars(self.store, id)
             && let Some((cw, ch)) = self.layout_tree.scene().scroll_content_size(self.store, id)
         {
             let offset = self.layout_tree.scene().scroll_offset(id);

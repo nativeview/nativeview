@@ -139,7 +139,7 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     case WM_POINTERCAPTURECHANGED:
       if (on_pointer(msg, wparam)) return 0;
       break;  // the mouse: DefWindowProc promotes it to WM_MOUSE*
-    case WM_CAPTURECHANGED: (void)host_->scrollbar_release(); return 0;  // capture lost mid thumb drag
+    case WM_CAPTURECHANGED: cancel_pointers(); return 0;  // capture lost mid drag / thumb drag
     case WM_MOUSEWHEEL: on_wheel(wparam, lparam, false); return 0;
     case WM_MOUSEHWHEEL: on_wheel(wparam, lparam, true); return 0;
     case WM_SETCURSOR:

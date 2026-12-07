@@ -183,6 +183,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) -> Option<PointerResolution> {
         let probe = PointerProbe::new(self.layout_tree.scene(), store, ev, &*self, out)?;
         let r = self.layout_tree.scene_mut().apply_pointer(store, ev, &probe, out);
+        if r.scrolled {
+            self.sync_scroll_physics_nodes(store, false);
+        }
         if r.changed {
             let _ = self.apply_interaction_change(store, r.relayout);
         }
