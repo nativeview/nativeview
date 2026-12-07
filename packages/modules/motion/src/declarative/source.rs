@@ -109,7 +109,9 @@ impl<'a> CommitViewSource<'a> {
     /// # Safety
     /// All non-null pointers inside `commit` must remain valid for `'a`.
     pub(super) unsafe fn new(commit: &'a NvCommitView) -> Self {
+        // SAFETY: Caller guarantees `commit.rows` is valid for `node_capacity` entries for `'a`.
         let rows = unsafe { slice_from_raw(commit.rows, commit.node_capacity) };
+        // SAFETY: Caller guarantees `commit.tables` is valid for `table_count` entries for `'a`.
         let tables = unsafe { slice_from_raw(commit.tables, commit.table_count) };
         let visual_key = Visual::DESC.key.0;
         let typo_key = Typography::DESC.key.0;
@@ -143,35 +145,44 @@ impl<'a> CommitViewSource<'a> {
 
     #[inline]
     pub(super) fn created(&self) -> &'a [NodeId] {
+        // SAFETY: `commit.created` is valid for `created_count` entries for `'a`.
         unsafe { slice_from_raw(self.commit.created, self.commit.created_count) }
     }
 
     #[inline]
     pub(super) fn touched(&self) -> &'a [NodeId] {
+        // SAFETY: `commit.touched` is valid for `touched_count` entries for `'a`.
         unsafe { slice_from_raw(self.commit.touched, self.commit.touched_count) }
     }
 
     #[inline]
     pub(super) fn removed(&self) -> &'a [NodeId] {
+        // SAFETY: `commit.removed` is valid for `removed_count` entries for `'a`.
         unsafe { slice_from_raw(self.commit.removed, self.commit.removed_count) }
     }
 
     #[inline]
     pub(super) fn motion_detached(&self) -> &'a [NodeId] {
-        self.motion
-            .map_or(&[], |v| unsafe { slice_from_raw(v.detached_owners, v.detached_count) })
+        self.motion.map_or(&[], |v| {
+            // SAFETY: `v.detached_owners` is valid for `detached_count` entries for `'a`.
+            unsafe { slice_from_raw(v.detached_owners, v.detached_count) }
+        })
     }
 
     #[inline]
     pub(super) fn transform_detached(&self) -> &'a [NodeId] {
-        self.transform
-            .map_or(&[], |v| unsafe { slice_from_raw(v.detached_owners, v.detached_count) })
+        self.transform.map_or(&[], |v| {
+            // SAFETY: `v.detached_owners` is valid for `detached_count` entries for `'a`.
+            unsafe { slice_from_raw(v.detached_owners, v.detached_count) }
+        })
     }
 
     #[inline]
     pub(super) fn typography_detached(&self) -> &'a [NodeId] {
-        self.typography
-            .map_or(&[], |v| unsafe { slice_from_raw(v.detached_owners, v.detached_count) })
+        self.typography.map_or(&[], |v| {
+            // SAFETY: `v.detached_owners` is valid for `detached_count` entries for `'a`.
+            unsafe { slice_from_raw(v.detached_owners, v.detached_count) }
+        })
     }
 
     #[inline]
@@ -209,6 +220,7 @@ impl<'a> CommitViewSource<'a> {
             {
                 return None;
             }
+            // SAFETY: `view.row_index_dir` is non-null and valid for `row_index_dir_len` entries for `'a`.
             let dir = unsafe { slice_from_raw(view.row_index_dir, view.row_index_dir_len) };
             let page = dir[dir_idx];
             if page == NV_ROW_INDEX_NO_PAGE || page >= view.row_index_page_count {
@@ -222,6 +234,7 @@ impl<'a> CommitViewSource<'a> {
             if page_off >= total_entries {
                 return None;
             }
+            // SAFETY: `view.row_index_pages` is non-null and holds `row_index_page_count * PAGE_LEN` entries for `'a`.
             let pages = unsafe { core::slice::from_raw_parts(view.row_index_pages, total_entries) };
             let entry = pages[page_off];
             if entry == 0 {
@@ -231,6 +244,7 @@ impl<'a> CommitViewSource<'a> {
             if r >= view.row_count as usize {
                 return None;
             }
+            // SAFETY: `view.owners` is non-null and valid for `row_count` entries for `'a`.
             let owners = unsafe { slice_from_raw(view.owners, view.row_count) };
             if owners[r] != id {
                 return None;
@@ -243,6 +257,7 @@ impl<'a> CommitViewSource<'a> {
         if end > total_words {
             return None;
         }
+        // SAFETY: `view.rows` is non-null and holds `row_count * words` `u32` words for `'a`.
         let all_words = unsafe { core::slice::from_raw_parts(view.rows, total_words) };
         Some(&all_words[start..end])
     }

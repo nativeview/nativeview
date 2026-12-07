@@ -43,6 +43,8 @@ unsafe extern "C" fn hook_demand(ctx: *mut c_void, out_next_ms: *mut u32) -> u32
         if ctx.is_null() {
             return encode_demand(TickDemand::Idle, out_next_ms);
         }
+        // SAFETY: `ctx` is a live `DeclarativeMotionTickHook` created by `nv_motion_declarative_hook_create`,
+        // called synchronously under the runtime's exclusive hook ownership.
         let hook = unsafe { &*(ctx.cast::<DeclarativeMotionTickHook>()) };
         encode_demand(hook.demand(), out_next_ms)
     }))
@@ -58,8 +60,12 @@ unsafe extern "C" fn hook_on_commit(
         if ctx.is_null() || commit.is_null() {
             return encode_demand(TickDemand::Idle, out_next_ms);
         }
+        // SAFETY: `ctx` is uniquely owned by the runtime for this callback and `commit` points to a
+        // valid synchronous `NvCommitView` whose borrowed slabs live for the duration of `on_commit`.
         let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
+        // SAFETY: Checked non-null; the runtime passes a valid `NvCommitView` reference for this call.
         let view = unsafe { &*commit };
+        // SAFETY: All non-null pointers inside `view` are valid for the duration of `on_commit`.
         let demand = unsafe { hook.on_commit_view(view) };
         encode_demand(demand, out_next_ms)
     }))
@@ -76,6 +82,7 @@ unsafe extern "C" fn hook_tick(
         if ctx.is_null() {
             return encode_demand(TickDemand::Idle, out_next_ms);
         }
+        // SAFETY: `ctx` is uniquely owned by the runtime for this synchronous `tick` callback.
         let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
         encode_demand(hook.tick_detached(dt_s), out_next_ms)
     }))
@@ -91,6 +98,7 @@ unsafe extern "C" fn hook_set_reduced_motion(
         if ctx.is_null() {
             return encode_demand(TickDemand::Idle, out_next_ms);
         }
+        // SAFETY: `ctx` is uniquely owned by the runtime for this synchronous `set_reduced_motion` call.
         let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
         encode_demand(hook.set_reduced_motion(reduced != 0), out_next_ms)
     }))
@@ -102,6 +110,8 @@ unsafe extern "C" fn hook_has_publish_overrides(ctx: *mut c_void) -> u32 {
         if ctx.is_null() {
             return 0;
         }
+        // SAFETY: `ctx` is a live `DeclarativeMotionTickHook` created by `nv_motion_declarative_hook_create`,
+        // called synchronously under the runtime's exclusive hook ownership.
         let hook = unsafe { &*(ctx.cast::<DeclarativeMotionTickHook>()) };
         u32::from(hook.has_publish_overrides())
     }))
@@ -113,6 +123,7 @@ unsafe extern "C" fn hook_take_publish_dirty(ctx: *mut c_void) -> u32 {
         if ctx.is_null() {
             return 0;
         }
+        // SAFETY: `ctx` is uniquely owned by the runtime for this synchronous `take_publish_dirty` call.
         let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
         u32::from(hook.take_publish_dirty())
     }))
@@ -129,7 +140,9 @@ unsafe extern "C" fn hook_collect_publish_overrides(
         if ctx.is_null() {
             return;
         }
+        // SAFETY: `ctx` is uniquely owned by the runtime for this synchronous collect callback.
         let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
+        // SAFETY: Runtime passes valid synchronous sink callbacks paired with `sink_ctx`.
         unsafe { hook.collect_publish_overrides_c(sink_ctx, emit_override, emit_settled) };
     }));
 }
@@ -139,6 +152,7 @@ unsafe extern "C" fn hook_on_scene_reset(ctx: *mut c_void) {
         if ctx.is_null() {
             return;
         }
+        // SAFETY: `ctx` is uniquely owned by the runtime for this synchronous `on_scene_reset` call.
         let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
         hook.on_scene_reset();
     }));
@@ -218,19 +232,24 @@ pub unsafe extern "C" fn nv_motion_install_declarative_hook(
         // Read only the 8-byte `(abi_version, struct_size)` header first so pre-v17 vtables never
         // trigger an out-of-bounds read at `add_tick_hook`.
         let header = api.cast::<u32>();
+        // SAFETY: Caller guarantees `api` points to at least the 8-byte `(abi_version, struct_size)` header.
         let abi_version = unsafe { header.read() };
+        // SAFETY: Second `u32` of the 8-byte `(abi_version, struct_size)` header.
         let struct_size = unsafe { header.add(1).read() } as usize;
         if abi_version < NV_RUNTIME_ABI_VERSION || struct_size < MIN_ADD_TICK_HOOK_API_SIZE {
             return NvRuntimeStatus::Unsupported.as_i32();
         }
+        // SAFETY: `struct_size >= MIN_ADD_TICK_HOOK_API_SIZE` proves `add_tick_hook` lies in bounds.
         let add_hook = unsafe { (*api).add_tick_hook };
         let vtable = nv_motion_declarative_hook_vtable();
         let ctx = nv_motion_declarative_hook_create(0);
         if ctx.is_null() {
             return NvRuntimeStatus::Panic.as_i32();
         }
+        // SAFETY: `handle`, `vtable`, `ctx`, and optional `out_hook_id` satisfy `add_tick_hook`'s ABI contract.
         let rc = unsafe { add_hook(handle, &raw const vtable, ctx, out_hook_id) };
         if rc != NvRuntimeStatus::Ok.as_i32() {
+            // SAFETY: `add_tick_hook` rejected registration, so ownership of `ctx` remains local.
             unsafe { hook_destroy(ctx) };
         }
         rc

@@ -41,6 +41,7 @@ impl CAbiRuntime {
             flags: 0,
             _reserved: 0,
         };
+        // SAFETY: `cfg` is initialized and `api.create` is a valid C-ABI entry point.
         let handle = unsafe { (api.create)(&raw const cfg) };
         assert!(!handle.is_null(), "create returned null");
         Self { api, handle }
@@ -48,6 +49,7 @@ impl CAbiRuntime {
 
     fn install_motion(&self) -> u64 {
         let mut hook_id = 0u64;
+        // SAFETY: `self.api`, `self.handle`, and `&raw mut hook_id` are valid for this call.
         let rc =
             unsafe { nv_motion_install_declarative_hook(self.api, self.handle, &raw mut hook_id) };
         assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "install hook failed: {rc}");
@@ -56,10 +58,12 @@ impl CAbiRuntime {
     }
 
     fn remove_hook(&self, hook_id: u64) -> i32 {
+        // SAFETY: `self.handle` is a live runtime handle.
         unsafe { (self.api.remove_tick_hook)(self.handle, hook_id) }
     }
 
     fn set_reduced_motion(&self, reduced: bool) {
+        // SAFETY: `self.handle` is a live runtime handle.
         let rc = unsafe { (self.api.set_reduced_motion)(self.handle, u32::from(reduced)) };
         assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "set_reduced_motion failed: {rc}");
     }
@@ -73,12 +77,14 @@ impl CAbiRuntime {
     ) {
         buf.clear();
         enc.encode(store, changes, buf);
+        // SAFETY: `self.handle` is live and `buf` lives for the synchronous `submit_nv02` call.
         let rc = unsafe { (self.api.submit_nv02)(self.handle, NvBufferSlice::from_slice(buf)) };
         assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "submit_nv02 failed: {rc}");
     }
 
     fn tick_ex(&self, dt_s: f32, now_ms: u64) -> NvTickOutcome {
         let mut out = NvTickOutcome::default();
+        // SAFETY: `self.handle` is live and `out` is a writable stack out-parameter.
         let rc = unsafe { (self.api.tick_ex)(self.handle, dt_s, now_ms, &raw mut out) };
         assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "tick_ex failed: {rc}");
         out
@@ -86,9 +92,11 @@ impl CAbiRuntime {
 
     fn with_scene<R>(&self, f: impl FnOnce(&NvSceneView) -> R) -> R {
         let mut view = NvSceneView::default();
+        // SAFETY: `self.handle` is live and `view` is a writable stack out-parameter.
         let rc = unsafe { (self.api.scene_acquire)(self.handle, &raw mut view) };
         assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "scene_acquire failed: {rc}");
         let res = f(&view);
+        // SAFETY: Balances the matching `scene_acquire` on `self.handle`.
         let rc_rel = unsafe { (self.api.scene_release)(self.handle) };
         assert_eq!(rc_rel, NvRuntimeStatus::Ok.as_i32(), "scene_release failed: {rc_rel}");
         res
@@ -98,6 +106,7 @@ impl CAbiRuntime {
 impl Drop for CAbiRuntime {
     fn drop(&mut self) {
         if !self.handle.is_null() {
+            // SAFETY: `self.handle` was created by `api.create` and is destroyed once on Drop.
             unsafe { (self.api.destroy)(self.handle) };
         }
     }
@@ -350,6 +359,7 @@ fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
     let rt = CAbiRuntime::new();
     // Hold an active scene borrow so `add_tick_hook` fails with `SceneBusy` (Busy).
     let mut view = NvSceneView::default();
+    // SAFETY: `rt.handle` is live and `view` is a writable stack out-parameter.
     let rc_acq = unsafe { (rt.api.scene_acquire)(rt.handle, &raw mut view) };
     assert_eq!(rc_acq, NvRuntimeStatus::Ok.as_i32());
 
@@ -367,6 +377,7 @@ fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
         destroy: Some(count_destroy),
     };
     let mut out_id = 0u64;
+    // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.
     let rc_add = unsafe {
         (rt.api.add_tick_hook)(
             rt.handle,
@@ -382,9 +393,11 @@ fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
 
     // Also exercise `nv_motion_install_declarative_hook` under `SceneBusy` (must cleanly free
     // its own `ctx` exactly once without double-free).
+    // SAFETY: `rt.api`, `rt.handle`, and `out_id` are valid pointers.
     let rc_motion = unsafe { nv_motion_install_declarative_hook(rt.api, rt.handle, &raw mut out_id) };
     assert_eq!(rc_motion, NvRuntimeStatus::Busy.as_i32());
 
+    // SAFETY: Balances the `scene_acquire` above on `rt.handle`.
     let rc_rel = unsafe { (rt.api.scene_release)(rt.handle) };
     assert_eq!(rc_rel, NvRuntimeStatus::Ok.as_i32());
 }
@@ -404,6 +417,8 @@ fn c_abi_install_rejects_pre_v17_runtime_api_without_oob_read() {
     };
     let rt = CAbiRuntime::new();
     let mut out_id = 0u64;
+    // SAFETY: `old` provides the 8-byte `(abi_version, struct_size)` header required by
+    // `nv_motion_install_declarative_hook` before rejecting pre-v17 tables.
     let rc = unsafe {
         nv_motion_install_declarative_hook(
             (&raw const old).cast::<NvRuntimeApi>(),
@@ -532,6 +547,7 @@ fn c_abi_late_install_extra_demand_schedules_tick_without_demand_callback() {
         destroy: None,
     };
     let mut hook_id = 0u64;
+    // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.
     let rc = unsafe {
         (rt.api.add_tick_hook)(rt.handle, &raw const vtable, core::ptr::null_mut(), &raw mut hook_id)
     };

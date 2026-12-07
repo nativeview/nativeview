@@ -355,26 +355,21 @@ impl DeclarativeMotionTickHook {
     fn sync_commit_changes<S: MotionSource>(
         &mut self,
         src: &S,
-        created: &[NodeId],
-        touched: &[NodeId],
-        removed: &[NodeId],
-        motion_detached: &[NodeId],
-        transform_detached: &[NodeId],
-        typography_detached: &[NodeId],
+        delta: CommitChangeSlices<'_>,
     ) -> TickDemand {
-        if !removed.is_empty() {
+        if !delta.removed.is_empty() {
             self.retain_live(src);
         }
-        for &id in motion_detached {
+        for &id in delta.motion_detached {
             let idx = id.index();
             if self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id) {
                 self.untrack_slot(idx, true);
             }
         }
-        for &id in created {
+        for &id in delta.created {
             let _ = self.ensure_tracked(src, id);
         }
-        for &id in touched {
+        for &id in delta.touched {
             if src.has_motion(id) {
                 let idx = id.index();
                 let tracked =
@@ -391,7 +386,7 @@ impl DeclarativeMotionTickHook {
                 }
             }
         }
-        for detached in [transform_detached, typography_detached] {
+        for detached in [delta.transform_detached, delta.typography_detached] {
             for &id in detached {
                 let idx = id.index();
                 if self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id) {
@@ -445,16 +440,17 @@ impl DeclarativeMotionTickHook {
     /// # Safety
     /// All non-null pointers inside `view` must be valid for the duration of this call.
     pub(crate) unsafe fn on_commit_view(&mut self, view: &NvCommitView) -> TickDemand {
+        // SAFETY: Caller guarantees all non-null pointers inside `view` are valid for this call.
         let src = unsafe { CommitViewSource::new(view) };
-        self.sync_commit_changes(
-            &src,
-            src.created(),
-            src.touched(),
-            src.removed(),
-            src.motion_detached(),
-            src.transform_detached(),
-            src.typography_detached(),
-        )
+        let delta = CommitChangeSlices {
+            created: src.created(),
+            touched: src.touched(),
+            removed: src.removed(),
+            motion_detached: src.motion_detached(),
+            transform_detached: src.transform_detached(),
+            typography_detached: src.typography_detached(),
+        };
+        self.sync_commit_changes(&src, delta)
     }
 
     /// C-ABI `tick` entry point: advances active animation slots without needing a `NodeStore`.
@@ -511,15 +507,28 @@ impl DeclarativeMotionTickHook {
             }
         }
         for id in self.settled_visual.drain(..) {
+            // SAFETY: Valid C sink for the synchronous collect call.
             unsafe { emit_settled(sink_ctx, id, NV_SETTLED_VISUAL) };
         }
         for id in self.settled_transform.drain(..) {
+            // SAFETY: Valid C sink for the synchronous collect call.
             unsafe { emit_settled(sink_ctx, id, NV_SETTLED_TRANSFORM) };
         }
         for id in self.settled_typography.drain(..) {
+            // SAFETY: Valid C sink for the synchronous collect call.
             unsafe { emit_settled(sink_ctx, id, NV_SETTLED_TYPOGRAPHY) };
         }
     }
+}
+
+/// Borrowed commit-change slices shared by in-process `ChangeSet` and C-ABI `NvCommitView`.
+struct CommitChangeSlices<'a> {
+    created: &'a [NodeId],
+    touched: &'a [NodeId],
+    removed: &'a [NodeId],
+    motion_detached: &'a [NodeId],
+    transform_detached: &'a [NodeId],
+    typography_detached: &'a [NodeId],
 }
 
 impl FrameTickHook for DeclarativeMotionTickHook {
@@ -549,12 +558,14 @@ impl FrameTickHook for DeclarativeMotionTickHook {
             .map_or(&[][..], |tc| tc.detached.as_slice());
         self.sync_commit_changes(
             store,
-            &changes.created,
-            &changes.touched,
-            &changes.removed,
-            motion_det,
-            tf_det,
-            typo_det,
+            CommitChangeSlices {
+                created: &changes.created,
+                touched: &changes.touched,
+                removed: &changes.removed,
+                motion_detached: motion_det,
+                transform_detached: tf_det,
+                typography_detached: typo_det,
+            },
         )
     }
 
