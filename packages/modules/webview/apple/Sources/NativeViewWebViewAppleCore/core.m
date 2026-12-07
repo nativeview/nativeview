@@ -496,7 +496,11 @@ bool nv_webview_apple_attach_view(
   nv_wv_run_main_sync(^{
     NvWebViewAppleSession *s = obj.sessions[@(session_id)];
     if (s == nil || s.cleanedUp || s.webView == nil) return;
-    if (s.mountedContainer != nil && s.mountedContainer != container) return;
+    if (s.mountedContainer != nil && s.mountedContainer != container) {
+      if (s.mountedContainer.window != nil) return;
+      [s.webView removeFromSuperview];
+      s.mountedContainer = nil;
+    }
     s.mountedContainer = container;
     WKWebView *wv = s.webView;
     wv.frame = container.bounds;

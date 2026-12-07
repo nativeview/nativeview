@@ -40,49 +40,6 @@ private func putWebViewRow(
     }
 }
 
-#if os(macOS)
-@MainActor
-private func findViews<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
-    var out: [T] = []
-    if let hit = root as? T { out.append(hit) }
-    for sub in root.subviews { out.append(contentsOf: findViews(type, in: sub)) }
-    return out
-}
-
-@MainActor
-private func pumpRunLoop(_ seconds: TimeInterval = 0.05) {
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
-}
-
-@MainActor
-private func renderOffscreen(_ view: NSView) throws -> NSBitmapImageRep {
-    let size = view.bounds.size
-    let rep = try XCTUnwrap(
-        NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width),
-            pixelsHigh: Int(size.height),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        )
-    )
-    rep.size = size
-    view.cacheDisplay(in: view.bounds, to: rep)
-    return rep
-}
-
-@MainActor
-private func srgbColor(_ rep: NSBitmapImageRep, x: Int, y: Int) throws -> NSColor {
-    let raw = try XCTUnwrap(rep.colorAt(x: x, y: y))
-    return try XCTUnwrap(raw.usingColorSpace(.sRGB))
-}
-#endif
-
 final class WebViewSwiftUITests: XCTestCase {
     private var d: NvSwiftUISceneDouble { NvSwiftUISceneDouble.shared }
 
@@ -193,9 +150,9 @@ final class WebViewSwiftUITests: XCTestCase {
             )
             window.contentView = hosting
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.08)
+            nvPumpRunLoop(0.08)
 
-            let hostViews = findViews(NvWebViewHostView.self, in: hosting)
+            let hostViews = nvFindViews(NvWebViewHostView.self, in: hosting)
             XCTAssertEqual(hostViews.count, 1, "SwiftUI must mount exactly one NvWebViewHostView")
             let hv = try XCTUnwrap(hostViews.first)
             weakHostView = hv
@@ -207,14 +164,26 @@ final class WebViewSwiftUITests: XCTestCase {
             XCTAssertEqual(hv.layer?.masksToBounds, true)
             XCTAssertEqual(hv.bounds.size.width, 260, accuracy: 1.0, "host view sizes to full unclipped border-box")
             XCTAssertEqual(hv.bounds.size.height, 160, accuracy: 1.0, "host view sizes to full unclipped border-box")
-            XCTAssertEqual(findViews(WKWebView.self, in: hv).count, 1)
+            let mountedWVs = nvFindViews(WKWebView.self, in: hv)
+            XCTAssertEqual(mountedWVs.count, 1)
             XCTAssertTrue(try host.navigationState(surface: surface, sessionId: sid1).attached)
             XCTAssertFalse(try host.navigationState(surface: surface, sessionId: sid2).attached)
 
-            // Foreground child paints crisp green above WKWebView.
-            let rep = try renderOffscreen(hosting)
-            let childPx = try srgbColor(rep, x: 140, y: 90)
+            // Idempotent apply() short-circuits cleanly without detaching/re-adding WKWebView.
+            hv.apply(sessionId: sid1, scrollEnabled: true, cornerRadius: 18)
+            XCTAssertTrue(hv.nvAttached)
+            XCTAssertTrue(nvFindViews(WKWebView.self, in: hv).first === mountedWVs.first)
+
+            // Foreground child paints crisp green above WKWebView AND receives pointer hits (not swallowed by WKWebView).
+            let rep = try XCTUnwrap(nvRenderOffscreen(hosting))
+            let childPx = try XCTUnwrap(nvSrgbColor(rep, x: 140, y: 90))
             XCTAssertGreaterThan(childPx.greenComponent, 0.75, "overlay child paints crisp green above WKWebView")
+            let hitOnChild = hosting.hitTest(NSPoint(x: 140, y: 260 - 90))
+            XCTAssertNotNil(hitOnChild)
+            XCTAssertFalse(hitOnChild is WKWebView, "foreground child overlay must intercept hits above WKWebView")
+            XCTAssertFalse(hitOnChild?.isDescendant(of: hv) ?? false, "child hit view must sit above NvWebViewHostView")
+            let hitOnWeb = hosting.hitTest(NSPoint(x: 40, y: 260 - 150))
+            XCTAssertTrue(hitOnWeb?.isDescendant(of: hv) ?? false, "non-child region must still hit WKWebView")
 
             // Switch sessionId from sid1 -> sid2 and toggle scrollable + cornerRadius -> 0.
             putWebViewRow(d, node: wvNode, sessionId: sid2, scrollable: false, initialUrl: "about:blank")
@@ -224,7 +193,7 @@ final class WebViewSwiftUITests: XCTestCase {
             d.frameId += 1
             controller.store.sync()
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.05)
+            nvPumpRunLoop(0.05)
 
             XCTAssertEqual(hv.nvSessionId, sid2)
             XCTAssertFalse(hv.nvScrollEnabled)
@@ -238,15 +207,54 @@ final class WebViewSwiftUITests: XCTestCase {
             d.frameId += 1
             controller.store.sync()
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.05)
+            nvPumpRunLoop(0.05)
 
-            XCTAssertTrue(findViews(NvWebViewHostView.self, in: hosting).isEmpty)
+            XCTAssertTrue(nvFindViews(NvWebViewHostView.self, in: hosting).isEmpty)
             XCTAssertFalse(try host.navigationState(surface: surface, sessionId: sid2).attached)
             XCTAssertNil(weakHostView?.superview)
             window.contentView = nil
         }
-        pumpRunLoop(0.05)
+        nvPumpRunLoop(0.05)
         XCTAssertNil(weakHostView, "NvWebViewHostView must deallocate with zero retain cycles on detach")
+    }
+
+    @MainActor
+    func testWebViewHostRekeyHandoverAllowsDetachedContainerTakeoverAndWindowRetry() throws {
+        let _ = NSApplication.shared
+        let host = AppleWebViewHost(isolated: true)
+        let surface = NvSurfaceToken(surface_id: 97, reload_gen: 1)
+        let sid = try host.createSession(
+            surface: surface,
+            config: WebViewConfig(initialUrl: "about:blank", allowsBackForward: true, javascriptEnabled: true, userAgent: nil)
+        )
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        let rootView = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        window.contentView = rootView
+
+        // Mount container A in window -> owns session.
+        let viewA = NvWebViewHostView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), registry: host.registryRef)
+        rootView.addSubview(viewA)
+        viewA.apply(sessionId: sid, scrollEnabled: true, cornerRadius: 0)
+        XCTAssertTrue(viewA.nvAttached)
+
+        // While A is still in window, B cannot steal the session.
+        let viewB = NvWebViewHostView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), registry: host.registryRef)
+        viewB.apply(sessionId: sid, scrollEnabled: true, cornerRadius: 0)
+        XCTAssertFalse(viewB.nvAttached)
+
+        // Simulate SwiftUI NodeId re-key: A leaves window before dismantle; B enters window and takes over via viewDidMoveToWindow().
+        viewA.removeFromSuperview()
+        XCTAssertNil(viewA.window)
+        rootView.addSubview(viewB)
+        XCTAssertTrue(viewB.nvAttached, "viewDidMoveToWindow must retry and take over session from off-window container")
+        XCTAssertEqual(nvFindViews(WKWebView.self, in: viewB).count, 1)
+
+        viewB.detachSession()
+        window.contentView = nil
     }
     #endif
 }

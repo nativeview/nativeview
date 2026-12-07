@@ -36,33 +36,7 @@ public struct NvWebViewProps: Equatable, Sendable {
 }
 
 /// Mounted overlay descriptor for one live visible `nv.web_view` node in surface coordinates.
-public struct NvWebViewDescriptor: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let visibleClip: CGRect?
-    public let cornerRadius: CGFloat
-    public let props: NvWebViewProps
-    public let opacity: Double
-    public let hasForegroundContent: Bool
-
-    public init(
-        id: NodeId,
-        frame: CGRect,
-        visibleClip: CGRect?,
-        cornerRadius: CGFloat,
-        props: NvWebViewProps,
-        opacity: Double,
-        hasForegroundContent: Bool = false
-    ) {
-        self.id = id
-        self.frame = frame
-        self.visibleClip = visibleClip
-        self.cornerRadius = NvOverlayGeometry.clampedCornerRadius(cornerRadius, in: frame.size)
-        self.props = props
-        self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
-        self.hasForegroundContent = hasForegroundContent
-    }
-}
+public typealias NvWebViewDescriptor = NvTypedOverlayDescriptor<NvWebViewProps>
 
 #if !os(tvOS) && !os(watchOS)
 private struct SendableWebViewRegistry: @unchecked Sendable {
@@ -107,9 +81,29 @@ public final class NvWebViewHostView: NvWebViewPlatformBaseView {
             sub.frame = bounds
         }
     }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        retryAttachIfNeeded()
+    }
+    #else
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        retryAttachIfNeeded()
+    }
     #endif
 
+    private func retryAttachIfNeeded() {
+        guard window != nil, nvSessionId != 0, !nvAttached || subviews.isEmpty else { return }
+        nvAttached = nv_webview_apple_attach_view(registryBox.ptr, nvSessionId, self, nvScrollEnabled)
+    }
+
     public func apply(sessionId: UInt32, scrollEnabled: Bool, cornerRadius: CGFloat) {
+        if nvAttached && !subviews.isEmpty
+            && nvSessionId == sessionId && nvScrollEnabled == scrollEnabled && nvCornerRadius == cornerRadius
+        {
+            return
+        }
         nvScrollEnabled = scrollEnabled
         nvCornerRadius = cornerRadius
         #if os(macOS)
@@ -274,7 +268,8 @@ public final class NvWebViewOverlayComponent: NvSwiftUIOverlayComponent, @unchec
                 cornerRadius: desc.cornerRadius,
                 store: controller.store,
                 hasForegroundContent: desc.hasForegroundContent,
-                allowsHitTesting: true
+                allowsHitTesting: true,
+                controller: controller
             ) {
                 NvPlatformWebView(descriptor: desc, registry: registry)
             }

@@ -143,14 +143,6 @@ final class NvStandardComponentsTests: XCTestCase {
 
     #if os(macOS)
     @MainActor
-    private static func findViews<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
-        var out: [T] = []
-        if let hit = root as? T { out.append(hit) }
-        for sub in root.subviews { out.append(contentsOf: findViews(type, in: sub)) }
-        return out
-    }
-
-    @MainActor
     func testStandardComponentsMountsWebViewAndVideoLiveInHostingView() throws {
         let _ = NSApplication.shared
         let d = NvSwiftUISceneDouble.shared
@@ -217,16 +209,16 @@ final class NvStandardComponentsTests: XCTestCase {
         )
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        nvPumpRunLoop(0.08)
 
-        let wvHosts = Self.findViews(NvWebViewHostView.self, in: hosting)
+        let wvHosts = nvFindViews(NvWebViewHostView.self, in: hosting)
         XCTAssertEqual(wvHosts.count, 1)
         XCTAssertEqual(wvHosts[0].nvSessionId, webSid)
         XCTAssertTrue(wvHosts[0].nvAttached)
-        XCTAssertEqual(Self.findViews(WKWebView.self, in: hosting).count, 1)
+        XCTAssertEqual(nvFindViews(WKWebView.self, in: hosting).count, 1)
         XCTAssertTrue(try webHost.navigationState(surface: surface, sessionId: webSid).attached)
 
-        let vidViews = Self.findViews(NvAppleVideoPlayerView.self, in: hosting)
+        let vidViews = nvFindViews(NvAppleVideoPlayerView.self, in: hosting)
         XCTAssertEqual(vidViews.count, 1)
         XCTAssertEqual(vidViews[0].nvSessionId, vidSid)
         XCTAssertNotNil(vidViews[0].nvPlayerLayer.player)
@@ -238,10 +230,10 @@ final class NvStandardComponentsTests: XCTestCase {
         d.frameId += 1
         controller.store.sync()
         hosting.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        nvPumpRunLoop(0.08)
 
-        XCTAssertTrue(Self.findViews(NvWebViewHostView.self, in: hosting).isEmpty)
-        XCTAssertTrue(Self.findViews(NvAppleVideoPlayerView.self, in: hosting).isEmpty)
+        XCTAssertTrue(nvFindViews(NvWebViewHostView.self, in: hosting).isEmpty)
+        XCTAssertTrue(nvFindViews(NvAppleVideoPlayerView.self, in: hosting).isEmpty)
         XCTAssertFalse(try webHost.navigationState(surface: surface, sessionId: webSid).attached)
         window.contentView = nil
     }

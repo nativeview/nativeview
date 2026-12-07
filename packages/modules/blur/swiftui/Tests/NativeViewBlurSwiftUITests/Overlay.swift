@@ -41,53 +41,6 @@ private func putBlurRow(
     }
 }
 
-#if os(macOS)
-@MainActor
-private func findBlurViews(in root: NSView) -> [NvAppleBlurSurfaceView] {
-    var out: [NvAppleBlurSurfaceView] = []
-    if let blur = root as? NvAppleBlurSurfaceView {
-        out.append(blur)
-    }
-    for sub in root.subviews {
-        out.append(contentsOf: findBlurViews(in: sub))
-    }
-    return out
-}
-
-@MainActor
-private func pumpRunLoop(_ seconds: TimeInterval = 0.05) {
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
-}
-
-@MainActor
-private func renderOffscreen(_ view: NSView) throws -> NSBitmapImageRep {
-    let size = view.bounds.size
-    let rep = try XCTUnwrap(
-        NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width),
-            pixelsHigh: Int(size.height),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        )
-    )
-    rep.size = size
-    view.cacheDisplay(in: view.bounds, to: rep)
-    return rep
-}
-
-@MainActor
-private func srgbColor(_ rep: NSBitmapImageRep, x: Int, y: Int) throws -> NSColor {
-    let raw = try XCTUnwrap(rep.colorAt(x: x, y: y))
-    return try XCTUnwrap(raw.usingColorSpace(.sRGB))
-}
-#endif
-
 final class BlurSwiftUITests: XCTestCase {
     private var d: NvSwiftUISceneDouble { NvSwiftUISceneDouble.shared }
 
@@ -177,9 +130,9 @@ final class BlurSwiftUITests: XCTestCase {
             )
             window.contentView = hosting
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.08)
+            nvPumpRunLoop(0.08)
 
-            let blurViews = findBlurViews(in: hosting)
+            let blurViews = nvFindViews(NvAppleBlurSurfaceView.self, in: hosting)
             XCTAssertEqual(blurViews.count, 1, "SwiftUI must mount exactly one live NSVisualEffectView")
             let blurView = try XCTUnwrap(blurViews.first)
             weakBlurView = blurView
@@ -211,7 +164,7 @@ final class BlurSwiftUITests: XCTestCase {
                 d.frameId += 1
                 controller.store.sync()
                 hosting.layoutSubtreeIfNeeded()
-                pumpRunLoop(0.03)
+                nvPumpRunLoop(0.03)
                 XCTAssertEqual(blurView.material, expected, "material mismatch for \(mat)")
             }
 
@@ -220,10 +173,10 @@ final class BlurSwiftUITests: XCTestCase {
             d.frameId += 1
             controller.store.sync()
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.05)
+            nvPumpRunLoop(0.05)
 
-            let repZeroTint = try renderOffscreen(hosting)
-            let zeroInside = try srgbColor(repZeroTint, x: 60, y: 60)
+            let repZeroTint = try XCTUnwrap(nvRenderOffscreen(hosting))
+            let zeroInside = try XCTUnwrap(nvSrgbColor(repZeroTint, x: 60, y: 60))
 
             putBlurRow(
                 d,
@@ -235,17 +188,17 @@ final class BlurSwiftUITests: XCTestCase {
             d.frameId += 1
             controller.store.sync()
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.05)
+            nvPumpRunLoop(0.05)
 
             XCTAssertTrue(blurView.nvHasTint)
             XCTAssertEqual(blurView.nvTintRgba, Rgba.pack(20, 60, 240, 128))
-            let repTinted = try renderOffscreen(hosting)
-            let tintedInside = try srgbColor(repTinted, x: 60, y: 60)
-            let outsideBackdrop = try srgbColor(repTinted, x: 10, y: 10)
+            let repTinted = try XCTUnwrap(nvRenderOffscreen(hosting))
+            let tintedInside = try XCTUnwrap(nvSrgbColor(repTinted, x: 60, y: 60))
+            let outsideBackdrop = try XCTUnwrap(nvSrgbColor(repTinted, x: 10, y: 10))
             // Corner pixel (21, 21) lies inside (20,20,240,110) but outside the r=20 circle.
-            let clippedCorner = try srgbColor(repTinted, x: 21, y: 21)
+            let clippedCorner = try XCTUnwrap(nvSrgbColor(repTinted, x: 21, y: 21))
             // Green child at (120,40,40,40) must paint crisp & unblurred ABOVE NSVisualEffectView.
-            let childCenter = try srgbColor(repTinted, x: 140, y: 60)
+            let childCenter = try XCTUnwrap(nvSrgbColor(repTinted, x: 140, y: 60))
 
             XCTAssertEqual(blurView.nvBlurCornerRadius, 20.0, accuracy: 1e-3)
             XCTAssertNotNil(blurView.maskImage, "r=20 NSVisualEffectView must install stretchable maskImage")
@@ -271,11 +224,11 @@ final class BlurSwiftUITests: XCTestCase {
             d.frameId += 1
             controller.store.sync()
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.05)
+            nvPumpRunLoop(0.05)
             XCTAssertEqual(blurView.nvBlurCornerRadius, 0.0, accuracy: 1e-3)
             XCTAssertNil(blurView.maskImage)
-            let repSquare = try renderOffscreen(hosting)
-            let squareCorner = try srgbColor(repSquare, x: 21, y: 21)
+            let repSquare = try XCTUnwrap(nvRenderOffscreen(hosting))
+            let squareCorner = try XCTUnwrap(nvSrgbColor(repSquare, x: 21, y: 21))
             XCTAssertGreaterThan(squareCorner.blueComponent, zeroInside.blueComponent + 0.15)
 
             // 4. Hidden visibility removes the blur overlay and reveals the red backdrop at (60, 60).
@@ -285,11 +238,11 @@ final class BlurSwiftUITests: XCTestCase {
             d.frameId += 1
             controller.store.sync()
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.05)
+            nvPumpRunLoop(0.05)
 
             XCTAssertEqual(controller.store.blurSurfaces().count, 0)
-            let repHidden = try renderOffscreen(hosting)
-            let revealed = try srgbColor(repHidden, x: 60, y: 60)
+            let repHidden = try XCTUnwrap(nvRenderOffscreen(hosting))
+            let revealed = try XCTUnwrap(nvSrgbColor(repHidden, x: 60, y: 60))
             XCTAssertGreaterThan(revealed.redComponent, 0.70)
             XCTAssertLessThan(revealed.blueComponent, 0.30)
 
@@ -298,15 +251,15 @@ final class BlurSwiftUITests: XCTestCase {
             d.frameId += 1
             controller.store.sync()
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.05)
+            nvPumpRunLoop(0.05)
 
-            XCTAssertTrue(findBlurViews(in: hosting).isEmpty, "removed blur node must unmount NSVisualEffectView")
+            XCTAssertTrue(nvFindViews(NvAppleBlurSurfaceView.self, in: hosting).isEmpty, "removed blur node must unmount NSVisualEffectView")
             XCTAssertNil(weakBlurView?.superview, "dismantled NSVisualEffectView must have nil superview")
             XCTAssertEqual(weakBlurView?.nvEffectiveAlpha ?? 0, 0, accuracy: 1e-4)
 
             window.contentView = nil
         }
-        pumpRunLoop(0.05)
+        nvPumpRunLoop(0.05)
         XCTAssertNil(weakBlurView, "NSVisualEffectView must deallocate with zero retain cycles on detach")
     }
 
@@ -348,25 +301,25 @@ final class BlurSwiftUITests: XCTestCase {
         )
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
-        pumpRunLoop(0.08)
+        nvPumpRunLoop(0.08)
 
-        let blurView = try XCTUnwrap(findBlurViews(in: hosting).first)
+        let blurView = try XCTUnwrap(nvFindViews(NvAppleBlurSurfaceView.self, in: hosting).first)
         XCTAssertEqual(blurView.bounds.size.width, 240, accuracy: 1.0, "blur view must size to full unclipped frame")
         XCTAssertEqual(blurView.bounds.size.height, 120, accuracy: 1.0, "blur view must size to full unclipped frame")
 
-        let rep = try renderOffscreen(hosting)
+        let rep = try XCTUnwrap(nvRenderOffscreen(hosting))
         // Above clipBox (y=35) must remain pure red backdrop (clipped off).
-        let aboveClip = try srgbColor(rep, x: 40, y: 35)
+        let aboveClip = try XCTUnwrap(nvSrgbColor(rep, x: 40, y: 35))
         XCTAssertGreaterThan(aboveClip.redComponent, 0.70)
         XCTAssertLessThan(aboveClip.blueComponent, 0.30)
 
         // Top-left of the clipped visible rect (21, 51) is 31pt below blurNode's top (past r=20):
         // must be tinted blue (NOT falsely rounded away at the clip boundary!).
-        let clippedTopLeft = try srgbColor(rep, x: 21, y: 51)
+        let clippedTopLeft = try XCTUnwrap(nvSrgbColor(rep, x: 21, y: 51))
         XCTAssertGreaterThan(clippedTopLeft.blueComponent, 0.40, "clipped edge must stay square, not falsely rounded")
 
         // True bottom-left corner (21, 138) lies outside the bottom r=20 circle: must show red backdrop.
-        let trueBottomCorner = try srgbColor(rep, x: 21, y: 138)
+        let trueBottomCorner = try XCTUnwrap(nvSrgbColor(rep, x: 21, y: 138))
         XCTAssertGreaterThan(trueBottomCorner.redComponent, 0.70, "true bottom-left rounded corner must still clip cleanly")
         XCTAssertLessThan(trueBottomCorner.blueComponent, 0.30)
 

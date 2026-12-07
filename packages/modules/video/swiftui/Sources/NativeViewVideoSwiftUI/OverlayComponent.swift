@@ -66,33 +66,7 @@ public struct NvVideoProps: Equatable, Sendable {
 }
 
 /// Mounted overlay descriptor for one live visible `nv.video_player` node in surface coordinates.
-public struct NvVideoDescriptor: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let visibleClip: CGRect?
-    public let cornerRadius: CGFloat
-    public let props: NvVideoProps
-    public let opacity: Double
-    public let hasForegroundContent: Bool
-
-    public init(
-        id: NodeId,
-        frame: CGRect,
-        visibleClip: CGRect?,
-        cornerRadius: CGFloat,
-        props: NvVideoProps,
-        opacity: Double,
-        hasForegroundContent: Bool = false
-    ) {
-        self.id = id
-        self.frame = frame
-        self.visibleClip = visibleClip
-        self.cornerRadius = NvOverlayGeometry.clampedCornerRadius(cornerRadius, in: frame.size)
-        self.props = props
-        self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
-        self.hasForegroundContent = hasForegroundContent
-    }
-}
+public typealias NvVideoDescriptor = NvTypedOverlayDescriptor<NvVideoProps>
 
 #if !os(watchOS)
 private func nvAppleResizeMode(for fit: NvVideoResizeMode) -> NvAppleVideoResizeMode {

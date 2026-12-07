@@ -46,49 +46,6 @@ private func putVideoRow(
     }
 }
 
-#if os(macOS)
-@MainActor
-private func findViews<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
-    var out: [T] = []
-    if let hit = root as? T { out.append(hit) }
-    for sub in root.subviews { out.append(contentsOf: findViews(type, in: sub)) }
-    return out
-}
-
-@MainActor
-private func pumpRunLoop(_ seconds: TimeInterval = 0.05) {
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
-}
-
-@MainActor
-private func renderOffscreen(_ view: NSView) throws -> NSBitmapImageRep {
-    let size = view.bounds.size
-    let rep = try XCTUnwrap(
-        NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width),
-            pixelsHigh: Int(size.height),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        )
-    )
-    rep.size = size
-    view.cacheDisplay(in: view.bounds, to: rep)
-    return rep
-}
-
-@MainActor
-private func srgbColor(_ rep: NSBitmapImageRep, x: Int, y: Int) throws -> NSColor {
-    let raw = try XCTUnwrap(rep.colorAt(x: x, y: y))
-    return try XCTUnwrap(raw.usingColorSpace(.sRGB))
-}
-#endif
-
 final class VideoSwiftUITests: XCTestCase {
     private var d: NvSwiftUISceneDouble { NvSwiftUISceneDouble.shared }
 
@@ -160,14 +117,14 @@ final class VideoSwiftUITests: XCTestCase {
         let sid1 = try host.createSession(
             surface: surface,
             config: VideoPlayerConfig(
-                sourceUri: "https://example.com/a.mp4", autoplay: true, muted: true,
+                sourceUri: "https://192.0.2.1/a.mp4", autoplay: true, muted: true,
                 looping: false, allowBackgroundAudio: false, volume: 0.5, playbackRate: 1.0, progressIntervalMs: 0
             )
         )
         let sid2 = try host.createSession(
             surface: surface,
             config: VideoPlayerConfig(
-                sourceUri: "https://example.com/b.mp4", autoplay: true, muted: true,
+                sourceUri: "https://192.0.2.1/b.mp4", autoplay: true, muted: true,
                 looping: true, allowBackgroundAudio: true, volume: 0.8, playbackRate: 1.0, progressIntervalMs: 0
             )
         )
@@ -211,9 +168,9 @@ final class VideoSwiftUITests: XCTestCase {
             )
             window.contentView = hosting
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.08)
+            nvPumpRunLoop(0.08)
 
-            let playerViews = findViews(NvAppleVideoPlayerView.self, in: hosting)
+            let playerViews = nvFindViews(NvAppleVideoPlayerView.self, in: hosting)
             XCTAssertEqual(playerViews.count, 1, "SwiftUI must mount exactly one NvAppleVideoPlayerView")
             let pv = try XCTUnwrap(playerViews.first)
             weakPlayerView = pv
@@ -229,8 +186,8 @@ final class VideoSwiftUITests: XCTestCase {
             XCTAssertEqual(pv.bounds.size.height, 160, accuracy: 1.0, "video view sizes to full unclipped border-box")
 
             // Declarative overlay child paints crisp green above AVPlayerLayer.
-            let rep = try renderOffscreen(hosting)
-            let childPx = try srgbColor(rep, x: 140, y: 90)
+            let rep = try XCTUnwrap(nvRenderOffscreen(hosting))
+            let childPx = try XCTUnwrap(nvSrgbColor(rep, x: 140, y: 90))
             XCTAssertGreaterThan(childPx.greenComponent, 0.75, "overlay controls paint crisp green above AVPlayerLayer")
 
             // Update fit -> cover, sampling -> nearest, switch sessionId -> sid2.
@@ -242,7 +199,7 @@ final class VideoSwiftUITests: XCTestCase {
             d.frameId += 1
             controller.store.sync()
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.05)
+            nvPumpRunLoop(0.05)
 
             XCTAssertEqual(pv.nvSessionId, sid2)
             XCTAssertEqual(pv.nvPlayerLayer.videoGravity, .resizeAspectFill)
@@ -258,15 +215,15 @@ final class VideoSwiftUITests: XCTestCase {
             d.frameId += 1
             controller.store.sync()
             hosting.layoutSubtreeIfNeeded()
-            pumpRunLoop(0.05)
+            nvPumpRunLoop(0.05)
 
-            XCTAssertTrue(findViews(NvAppleVideoPlayerView.self, in: hosting).isEmpty)
+            XCTAssertTrue(nvFindViews(NvAppleVideoPlayerView.self, in: hosting).isEmpty)
             XCTAssertNil(weakPlayerView?.superview)
             XCTAssertNil(weakPlayerView?.nvPlayerLayer.player)
             XCTAssertEqual(try host.playbackState(surface: surface, sessionId: sid2).state, .playing)
             window.contentView = nil
         }
-        pumpRunLoop(0.05)
+        nvPumpRunLoop(0.05)
         XCTAssertNil(weakPlayerView, "NvAppleVideoPlayerView must deallocate with zero retain cycles on detach")
     }
     #endif
