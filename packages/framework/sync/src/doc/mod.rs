@@ -48,10 +48,15 @@ pub const SLOT_FLAG_SCOPED_KEY: u8 = 1 << 3;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum SyncSlotKind {
+    /// Last-Write-Wins register (`LwwRegister<CrdtValue>`).
     Lww = 1,
+    /// Replicated Growable Array ordered list (`RgaList<CrdtValue>`).
     RgaList = 2,
+    /// Observed-Remove Set (`OrSet<u64>` / `OrSet<String>`).
     OrSet = 3,
+    /// Signed Positive-Negative counter (`PnCounter`).
     PnCounter = 4,
+    /// Grow-only unsigned counter (`GCounter`).
     GCounter = 5,
 }
 
@@ -59,23 +64,38 @@ pub enum SyncSlotKind {
 #[repr(C, align(64))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyncSlotMeta {
+    /// Canonical 64-bit state key identifying this slot.
     pub state_key: StateKey,
+    /// HLC physical wall-clock timestamp (ms) of the latest winning write.
     pub hlc_ms: u64,
+    /// HLC peer tie-breaker of the latest winning write.
     pub hlc_peer: PeerId,
+    /// Sequence component of the latest applied [`OpId`].
     pub op_seq: u64,
+    /// Peer component of the latest applied [`OpId`].
     pub op_peer: PeerId,
+    /// Monotonic local revision counter incremented on every visible mutation.
     pub data_version: u32,
+    /// Slot generation counter (`>= 1`).
     pub slot_gen: u32,
+    /// Number of active UI hook subscribers retaining this slot.
     pub subscriber_count: u32,
+    /// Room epoch in which this slot was last mutated.
     pub room_epoch: u32,
+    /// HLC logical sub-millisecond counter of the latest winning write.
     pub hlc_logical: u16,
+    /// Optional wire namespace for scoped CRDT addressing (`0` when unscoped).
     pub namespace: u16,
+    /// Optional wire field ID for scoped CRDT addressing (`0` when unscoped).
     pub field_id: u16,
+    /// CRDT family stored in the paired [`SyncSlotPayload`].
     pub kind: SyncSlotKind,
+    /// Bitmask of `SLOT_FLAG_*` flags.
     pub flags: u8,
 }
 
 impl SyncSlotMeta {
+    /// Creates an empty 64-byte [`SyncSlotMeta`] entry for `(state_key, kind)`.
     #[inline]
     pub const fn new(
         state_key: StateKey,
@@ -107,16 +127,19 @@ impl SyncSlotMeta {
         }
     }
 
+    /// Reconstructs the [`HlcTimestamp`] packed into this slot's hot metadata.
     #[inline]
     pub const fn hlc_timestamp(&self) -> HlcTimestamp {
         HlcTimestamp::new(self.hlc_ms, self.hlc_logical, self.hlc_peer.as_u64())
     }
 
+    /// Reconstructs the latest [`OpId`] packed into this slot's hot metadata.
     #[inline]
     pub const fn op_id(&self) -> OpId {
         OpId::new(self.op_peer, self.op_seq)
     }
 
+    /// Returns `true` when this slot is currently queued in `SyncDoc::dirty_slots`.
     #[inline]
     pub const fn is_dirty(&self) -> bool {
         (self.flags & SLOT_FLAG_IN_DIRTY_QUEUE) != 0
@@ -125,23 +148,37 @@ impl SyncSlotMeta {
 
 /// Cold CRDT storage for one [`SyncDoc`] slot.
 pub enum SyncSlotData {
+    /// Last-Write-Wins register with an optional type-erased decoded value cache.
     Lww {
+        /// Underlying wire-portable LWW register.
         register: LwwRegister<CrdtValue>,
+        /// Lazily populated decoded `Shared<T>` cache invalidated on write.
         cached: Option<SharedAny>,
     },
+    /// Replicated Growable Array ordered list.
     RgaList {
+        /// Underlying RGA list of [`CrdtValue`] items.
         list: RgaList<CrdtValue>,
     },
+    /// Observed-Remove Sets keyed by `u64` and `String` elements.
     OrSet {
+        /// Observed-Remove Set of `u64` elements.
         u64_set: OrSet<u64>,
+        /// Observed-Remove Set of UTF-8 `String` elements.
         str_set: OrSet<String>,
     },
+    /// Signed Positive-Negative counter with per-peer causal op tracking.
     PnCounter {
+        /// Underlying PN-Counter state.
         counter: PnCounter,
+        /// Latest [`OpId`] recorded per peer for delta export.
         peer_ops: BTreeMap<PeerId, OpId>,
     },
+    /// Grow-only unsigned counter with per-peer causal op tracking.
     GCounter {
+        /// Underlying G-Counter state.
         counter: GCounter,
+        /// Latest [`OpId`] recorded per peer for delta export.
         peer_ops: BTreeMap<PeerId, OpId>,
     },
 }
@@ -175,6 +212,7 @@ impl Clone for SyncSlotData {
 pub struct SyncSlotPayload {
     /// Wire `entity_id` / `list_id` emitted into `CrdtRecord` (equals `state_key.raw()` when unscoped).
     pub wire_entity_id: u64,
+    /// Underlying CRDT data container for this slot.
     pub data: SyncSlotData,
 }
 
@@ -229,40 +267,33 @@ impl SyncDoc {
         }
     }
 
+    /// Returns the local [`PeerId`] that owns this document.
     #[inline]
-    pub const fn local_peer(&self) -> PeerId {
-        self.local_peer
-    }
+    pub const fn local_peer(&self) -> PeerId { self.local_peer }
 
+    /// Returns a shared reference to the document's hybrid logical clock.
     #[inline]
-    pub const fn hlc(&self) -> &HlcClock {
-        &self.hlc
-    }
+    pub const fn hlc(&self) -> &HlcClock { &self.hlc }
 
+    /// Returns a mutable reference to the document's hybrid logical clock.
     #[inline]
-    pub fn hlc_mut(&mut self) -> &mut HlcClock {
-        &mut self.hlc
-    }
+    pub fn hlc_mut(&mut self) -> &mut HlcClock { &mut self.hlc }
 
+    /// Returns the causal [`VersionVector`] summarizing all observed peer sequences.
     #[inline]
-    pub const fn version_vector(&self) -> &VersionVector {
-        &self.version_vector
-    }
+    pub const fn version_vector(&self) -> &VersionVector { &self.version_vector }
 
+    /// Returns the active room epoch stamped onto mutated slots.
     #[inline]
-    pub const fn room_epoch(&self) -> u32 {
-        self.room_epoch
-    }
+    pub const fn room_epoch(&self) -> u32 { self.room_epoch }
 
+    /// Updates the room epoch stamped onto subsequently mutated slots.
     #[inline]
-    pub fn set_room_epoch(&mut self, epoch: u32) {
-        self.room_epoch = epoch;
-    }
+    pub fn set_room_epoch(&mut self, epoch: u32) { self.room_epoch = epoch; }
 
+    /// Returns the number of allocated CRDT slots in this document.
     #[inline]
-    pub fn slot_count(&self) -> usize {
-        self.meta.len()
-    }
+    pub fn slot_count(&self) -> usize { self.meta.len() }
 
     /// Allocates the next strictly monotonic local [`OpId`] and advances `version_vector`.
     #[inline]
@@ -274,21 +305,21 @@ impl SyncDoc {
         op
     }
 
-
+    /// Looks up the dense [`SyncSlotId`] assigned to `key`, if allocated.
     #[inline]
     pub fn slot_for_key(&self, key: StateKey) -> Option<SyncSlotId> {
         self.key_index.get(&key).copied()
     }
 
+    /// Returns the hot 64-byte [`SyncSlotMeta`] for `slot`, if in bounds.
     #[inline]
     pub fn meta(&self, slot: SyncSlotId) -> Option<&SyncSlotMeta> {
         self.meta.get(slot.index())
     }
 
+    /// Returns the contiguous slice of all hot [`SyncSlotMeta`] records.
     #[inline]
-    pub fn meta_slice(&self) -> &[SyncSlotMeta] {
-        &self.meta
-    }
+    pub fn meta_slice(&self) -> &[SyncSlotMeta] { &self.meta }
 
     /// Increments `subscriber_count` for `slot` (used by reactive bridges).
     #[inline]
@@ -332,6 +363,7 @@ impl SyncDoc {
         }
     }
 
+    /// Reads a `bool` LWW register value without allocating.
     #[inline]
     pub fn read_lww_bool(&self, key: StateKey) -> Option<bool> {
         match self.read_lww_scalar(key)? {
@@ -340,6 +372,7 @@ impl SyncDoc {
         }
     }
 
+    /// Reads a `u32` LWW register value without allocating.
     #[inline]
     pub fn read_lww_u32(&self, key: StateKey) -> Option<u32> {
         match self.read_lww_scalar(key)? {
@@ -348,6 +381,7 @@ impl SyncDoc {
         }
     }
 
+    /// Reads a `u64` LWW register value without allocating.
     #[inline]
     pub fn read_lww_u64(&self, key: StateKey) -> Option<u64> {
         match self.read_lww_scalar(key)? {
@@ -356,6 +390,7 @@ impl SyncDoc {
         }
     }
 
+    /// Reads an `i64` LWW register value without allocating.
     #[inline]
     pub fn read_lww_i64(&self, key: StateKey) -> Option<i64> {
         match self.read_lww_scalar(key)? {
@@ -364,18 +399,21 @@ impl SyncDoc {
         }
     }
 
+    /// Reads a canonical `f32` LWW register value without allocating.
     #[inline]
     pub fn read_lww_f32(&self, key: StateKey) -> Option<f32> {
         self.read_lww_u32(key)
             .map(|bits| f32::from_bits(canonical_f32_bits(f32::from_bits(bits))))
     }
 
+    /// Reads a canonical `f64` LWW register value without allocating.
     #[inline]
     pub fn read_lww_f64(&self, key: StateKey) -> Option<f64> {
         self.read_lww_u64(key)
             .map(|bits| f64::from_bits(canonical_f64_bits(f64::from_bits(bits))))
     }
 
+    /// Reads a UTF-8 string slice from an LWW register without allocating.
     #[inline]
     pub fn read_lww_str(&self, key: StateKey) -> Option<&str> {
         match self.read_lww_scalar(key)? {
@@ -402,16 +440,19 @@ impl SyncDoc {
         self.read_rga(key).map(RgaList::visible_ids)
     }
 
+    /// Returns a shared reference to the underlying [`RgaList`] for `key`, if present.
     #[inline]
     pub fn read_rga(&self, key: StateKey) -> Option<&RgaList<CrdtValue>> {
         self.read_rga_slot(self.slot_for_key(key)?)
     }
 
+    /// Reads the signed value of a [`PnCounter`] slot by [`StateKey`].
     #[inline]
     pub fn read_pn_counter(&self, key: StateKey) -> Option<i64> {
         self.read_pn_counter_slot(self.slot_for_key(key)?)
     }
 
+    /// Reads the unsigned value of a [`GCounter`] slot by [`StateKey`].
     #[inline]
     pub fn read_g_counter(&self, key: StateKey) -> Option<u64> {
         let slot = self.slot_for_key(key)?;
@@ -424,6 +465,7 @@ impl SyncDoc {
         }
     }
 
+    /// Returns a shared reference to the `OrSet<u64>` stored under `namespace`.
     #[inline]
     pub fn read_orset_u64(&self, namespace: u16) -> Option<&OrSet<u64>> {
         let slot = self.slot_for_key(StateKey::orset(namespace))?;
@@ -433,6 +475,7 @@ impl SyncDoc {
         }
     }
 
+    /// Returns a shared reference to the `OrSet<String>` stored under `namespace`.
     #[inline]
     pub fn read_orset_string(&self, namespace: u16) -> Option<&OrSet<String>> {
         let slot = self.slot_for_key(StateKey::orset(namespace))?;

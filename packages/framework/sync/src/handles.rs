@@ -81,9 +81,13 @@ impl SharedAny {
 /// Compile-time or runtime 64-bit room identifier derived via canonical `XXH64`.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
-pub struct RoomId(pub u64);
+pub struct RoomId(
+    /// Raw 64-bit `XXH64` room identifier.
+    pub u64,
+);
 
 impl RoomId {
+    /// Zero sentinel [`RoomId`].
     pub const ZERO: Self = Self(0);
 
     /// Computes a deterministic `RoomId` from `name` at compile time (`xxh64`).
@@ -92,11 +96,13 @@ impl RoomId {
         Self(xxh64(name.as_bytes(), ROOM_ID_SEED))
     }
 
+    /// Wraps a raw 64-bit room identifier.
     #[inline]
     pub const fn from_raw(raw: u64) -> Self {
         Self(raw)
     }
 
+    /// Returns the underlying raw `u64` identifier.
     #[inline]
     pub const fn raw(self) -> u64 {
         self.0
@@ -113,9 +119,13 @@ impl fmt::Display for RoomId {
 /// [`crate::SyncDoc`].
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
-pub struct StateKey(pub u64);
+pub struct StateKey(
+    /// Raw 64-bit `XXH64` state slot identifier.
+    pub u64,
+);
 
 impl StateKey {
+    /// Zero sentinel [`StateKey`].
     pub const ZERO: Self = Self(0);
 
     /// Computes a deterministic `StateKey` from `name` at compile time (`xxh64`).
@@ -150,11 +160,13 @@ impl StateKey {
         Self(h.digest())
     }
 
+    /// Wraps a raw 64-bit state key.
     #[inline]
     pub const fn from_raw(raw: u64) -> Self {
         Self(raw)
     }
 
+    /// Returns the underlying raw `u64` state key.
     #[inline]
     pub const fn raw(self) -> u64 {
         self.0
@@ -170,19 +182,25 @@ impl fmt::Display for StateKey {
 /// Dense index into [`crate::SyncDoc`]'s hot (`SyncSlotMeta`) and cold (`SyncSlotPayload`) slabs.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
-pub struct SyncSlotId(pub u32);
+pub struct SyncSlotId(
+    /// Raw 0-based dense slab index.
+    pub u32,
+);
 
 impl SyncSlotId {
+    /// Creates a [`SyncSlotId`] from a 0-based slab index.
     #[inline]
     pub const fn new(raw: u32) -> Self {
         Self(raw)
     }
 
+    /// Returns the raw `u32` slab index.
     #[inline]
     pub const fn raw(self) -> u32 {
         self.0
     }
 
+    /// Returns the slab index as `usize` for slice indexing.
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
@@ -210,16 +228,19 @@ impl SessionId {
         }
     }
 
+    /// Wraps an already-validated [`NonZeroU32`] session identifier.
     #[inline]
     pub const fn from_non_zero(nz: NonZeroU32) -> Self {
         Self(nz)
     }
 
+    /// Returns the inner [`NonZeroU32`] session identifier.
     #[inline]
     pub const fn get(self) -> NonZeroU32 {
         self.0
     }
 
+    /// Returns the underlying non-zero `u32` value.
     #[inline]
     pub const fn raw(self) -> u32 {
         self.0.get()
@@ -282,6 +303,7 @@ impl<T> PartialEq for SyncKey<T> {
 impl<T> Eq for SyncKey<T> {}
 
 impl<T> SyncKey<T> {
+    /// Derives a typed [`SyncKey<T>`] from `name` at compile time via `XXH64`.
     #[inline]
     pub const fn of(name: &str) -> Self {
         Self {
@@ -290,6 +312,7 @@ impl<T> SyncKey<T> {
         }
     }
 
+    /// Wraps an existing untyped [`StateKey`] as a typed [`SyncKey<T>`].
     #[inline]
     pub const fn from_state_key(key: StateKey) -> Self {
         Self {
@@ -298,6 +321,7 @@ impl<T> SyncKey<T> {
         }
     }
 
+    /// Returns the underlying untyped [`StateKey`].
     #[inline]
     pub const fn state_key(self) -> StateKey {
         self.key
@@ -334,6 +358,7 @@ impl<T> PartialEq for SyncListKey<T> {
 impl<T> Eq for SyncListKey<T> {}
 
 impl<T> SyncListKey<T> {
+    /// Derives a typed [`SyncListKey<T>`] from `name` at compile time via `XXH64`.
     #[inline]
     pub const fn of(name: &str) -> Self {
         Self {
@@ -342,6 +367,7 @@ impl<T> SyncListKey<T> {
         }
     }
 
+    /// Returns the underlying untyped [`StateKey`].
     #[inline]
     pub const fn state_key(self) -> StateKey {
         self.key
@@ -369,6 +395,7 @@ impl<T> fmt::Debug for SyncKeyScope<T> {
 }
 
 impl<T> SyncKeyScope<T> {
+    /// Derives a typed [`SyncKeyScope<T>`] prefix from `name` at compile time via `XXH64`.
     #[inline]
     pub const fn of(name: &str) -> Self {
         Self {
@@ -394,11 +421,13 @@ impl<T> SyncKeyScope<T> {
 pub struct SyncCounterKey(StateKey);
 
 impl SyncCounterKey {
+    /// Derives a [`SyncCounterKey`] from `name` at compile time via `XXH64`.
     #[inline]
     pub const fn of(name: &str) -> Self {
         Self(StateKey::of(name))
     }
 
+    /// Returns the underlying untyped [`StateKey`].
     #[inline]
     pub const fn state_key(self) -> StateKey {
         self.0

@@ -17,11 +17,17 @@ use crate::SyncServerError;
 /// Counters returned by one transport `pump` call.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TransportPumpStats {
+    /// Number of inbound `StateSync` `SyncFrame` messages ingested.
     pub sync_in: usize,
+    /// Number of inbound `PresenceFrame` messages ingested.
     pub presence_in: usize,
+    /// Number of malformed inbound frames discarded.
     pub malformed_in: usize,
+    /// Number of outbound `StateSync` `SyncFrame` messages sent.
     pub sync_out: usize,
+    /// Number of outbound `PresenceFrame` messages sent.
     pub presence_out: usize,
+    /// `true` if the transport completed a reconnect session during this pump.
     pub reconnected: bool,
 }
 
@@ -323,11 +329,13 @@ macro_rules! impl_wire_transport_wrapper {
                 )?))
             }
 
+            /// Returns a reference to the bound room handle.
             #[inline]
             pub fn room(&self) -> &$room {
                 &self.0.room
             }
 
+            /// Returns `true` while the underlying wire connection is established.
             #[inline]
             pub fn is_connected(&self) -> bool {
                 self.0
@@ -336,6 +344,7 @@ macro_rules! impl_wire_transport_wrapper {
                     .is_some_and(ReconnectingWireClient::is_connected)
             }
 
+            /// Returns the currently active wire transport kind (`Quic`, `WebSocket`, etc.).
             #[inline]
             pub fn transport_kind(&self) -> NvWireTransportKind {
                 self.0
@@ -344,6 +353,7 @@ macro_rules! impl_wire_transport_wrapper {
                     .map_or(NvWireTransportKind::Auto, ReconnectingWireClient::transport_kind)
             }
 
+            /// Returns the server-assigned wire session ID (`0` when disconnected).
             #[inline]
             pub fn server_session_id(&self) -> u32 {
                 self.0
@@ -352,6 +362,7 @@ macro_rules! impl_wire_transport_wrapper {
                     .map_or(0, ReconnectingWireClient::session_id)
             }
 
+            /// Returns the cumulative count of completed transport reconnects.
             #[inline]
             pub fn reconnect_count(&self) -> u64 {
                 self.0
@@ -360,6 +371,7 @@ macro_rules! impl_wire_transport_wrapper {
                     .map_or(0, ReconnectingWireClient::reconnect_count)
             }
 
+            /// Returns a reference to the underlying [`ReconnectingWireClient`], if active.
             #[inline]
             pub fn client(&self) -> Option<&ReconnectingWireClient> {
                 self.0.client.as_ref()

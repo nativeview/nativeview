@@ -17,11 +17,17 @@ use crate::SyncServerError;
 /// with its bounded [`RoomUiEvent`] receiver, overflow catch-up flags, and automatic unsubscribe
 /// on drop.
 pub struct UiRoomSubscription<P: RoomPolicy + Send + 'static = AllowAllPolicy> {
+    /// Unique subscription identifier assigned by [`RoomRegistry`].
     pub sub_id: u64,
+    /// Target room identifier.
     pub room_id: RoomId,
+    /// Reserved server-side [`PeerId`] attributed to mutations originating from this UI session.
     pub host_peer: PeerId,
+    /// Presence delivery filter (`None`, `MetaOnly`, or `Full`).
     pub presence_sub: PresenceSubscription,
+    /// Pre-seeded in-process [`RoomHandle`] passed to the UI component tree.
     pub room_handle: RoomHandle,
+    /// Bounded receiver delivering incremental [`RoomUiEvent`] updates.
     pub rx: mpsc::Receiver<RoomUiEvent>,
     needs_sync_resync: Arc<AtomicBool>,
     needs_presence_resync: Arc<AtomicBool>,

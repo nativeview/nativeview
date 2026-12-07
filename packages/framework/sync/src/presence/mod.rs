@@ -51,22 +51,36 @@ pub const fn seq_is_newer(incoming: u32, current: u32) -> bool {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PresenceSlotMeta {
+    /// Identifier of the peer occupying this slot.
     pub peer_id: PeerId,
+    /// Optional bound transport [`SessionId`] for O(1) disconnect eviction.
     pub session_id: Option<SessionId>,
+    /// Latest accepted RFC 1982 presence sequence number.
     pub seq: u32,
+    /// Wall-clock timestamp (ms) when this peer was last updated.
     pub last_seen_ms: u64,
+    /// `XXH64` hash of the stored custom metadata bytes.
     pub custom_hash: u64,
+    /// Latest cursor X coordinate (canonical quiet NaN when absent).
     pub cursor_x: f32,
+    /// Latest cursor Y coordinate (canonical quiet NaN when absent).
     pub cursor_y: f32,
+    /// Bitmask of `PRESENCE_FLAG_*` flags.
     pub flags: u16,
+    /// Byte length of the peer's custom metadata slice in the flat arena.
     pub custom_len: u16,
+    /// Non-zero when this slot is currently occupied by an active peer.
     pub active: u8,
+    /// Non-zero when metadata changed since the last presence tick flush.
     pub meta_dirty: u8,
+    /// Non-zero when cursor coordinates changed since the last presence tick flush.
     pub cursor_dirty: u8,
+    /// Explicit struct alignment padding byte (always `0`).
     pub _pad: u8,
 }
 
 impl PresenceSlotMeta {
+    /// Returns a zeroed inactive presence slot with canonical quiet-NaN cursor bits.
     #[inline]
     pub const fn empty() -> Self {
         Self {
@@ -86,11 +100,13 @@ impl PresenceSlotMeta {
         }
     }
 
+    /// Returns `true` when this slot holds an active peer.
     #[inline]
     pub const fn is_active(&self) -> bool {
         self.active != 0
     }
 
+    /// Returns `(cursor_x, cursor_y)` when [`PRESENCE_FLAG_HAS_CURSOR`] is set.
     #[inline]
     pub const fn cursor(&self) -> Option<(f32, f32)> {
         if (self.flags & PRESENCE_FLAG_HAS_CURSOR) != 0 {
@@ -100,6 +116,7 @@ impl PresenceSlotMeta {
         }
     }
 
+    /// Converts this slot's metadata into a wire [`PresenceEntryHeader`].
     #[inline]
     pub const fn to_entry_header(&self) -> PresenceEntryHeader {
         let (x_bits, y_bits) = if (self.flags & PRESENCE_FLAG_HAS_CURSOR) != 0 {
@@ -128,7 +145,9 @@ pub enum PresenceIngestOutcome {
     Joined,
     /// Existing peer updated in place (0 heap allocations).
     Updated {
+        /// `true` if the peer's custom metadata bytes changed.
         meta_changed: bool,
+        /// `true` if the peer's cursor visibility or coordinates changed.
         cursor_changed: bool,
     },
     /// Peer advertised `PRESENCE_FLAG_LEAVING` and was evicted immediately.
@@ -225,21 +244,25 @@ impl PresenceTable {
         (self.ui_meta_dirty, self.ui_cursor_dirty)
     }
 
+    /// Returns the hard-bounded maximum peer capacity of this table.
     #[inline]
     pub const fn max_peers(&self) -> usize {
         self.max_peers
     }
 
+    /// Returns the configured peer expiration TTL in milliseconds.
     #[inline]
     pub const fn ttl_ms(&self) -> u64 {
         self.ttl_ms
     }
 
+    /// Returns the number of currently active peers in the table.
     #[inline]
     pub const fn active_count(&self) -> usize {
         self.active_count
     }
 
+    /// Looks up an active peer's slot metadata and custom metadata slice by [`PeerId`].
     #[inline]
     pub fn get(&self, peer_id: PeerId) -> Option<(&PresenceSlotMeta, &[u8])> {
         let &idx = self.peer_to_slot.get(&peer_id)?;
@@ -250,6 +273,7 @@ impl PresenceTable {
         Some((slot, self.arena_slice(idx as usize, slot.custom_len)))
     }
 
+    /// Looks up an active peer's slot metadata and custom metadata slice by [`SessionId`].
     #[inline]
     pub fn get_by_session(&self, session_id: SessionId) -> Option<(&PresenceSlotMeta, &[u8])> {
         let &idx = self.session_to_slot.get(&session_id)?;

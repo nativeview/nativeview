@@ -1,49 +1,85 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-sync`
 
-Runtime-agnostic, sans-I/O unified SDUI and multiplayer room engine for `native-view-engine`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-sync.svg)](https://crates.io/crates/nativeview-sync)
+[![docs.rs](https://docs.rs/nativeview-sync/badge.svg)](https://docs.rs/nativeview-sync)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & Architecture
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Typed Domain Handles & Compile-Time Identity**: `#[repr(transparent)]` handles (`RoomId`, `StateKey`, `SyncSlotId`, non-zero `SessionId`, reusing `PeerId`) with `const fn` `XXH64` key derivation and `IdentityBuildHasher` indexing.
-- **DOD `SyncDoc` Hot/Cold Slab**: 64-byte cache-line-aligned `SyncSlotMeta` + cold `SyncSlotPayload` (`LwwRegister`, 0-alloc linearized `RgaList`, `OrSet`, `PnCounter`, `GCounter`), `dirty_slots` + bitset O(changed) draining, and `SyncValue` encoding (primitives directly into `CrdtValue`, user structs via bounded RFC 8949 CBOR `minicbor`).
-- **Hard-Bounded Zero-Alloc `PresenceTable` & `PresenceThrottler`**: 48-byte `#[repr(C)]` `PresenceSlotMeta` + pre-allocated `max_peers * 256 B` flat arena, `u64` dirty bitset (`trailing_zeros()`), MTU-bounded (`<= 1,180 B`) `PresenceFrame` batching, RFC 1982 wrapping `seq` stale-datagram rejection, TTL expiration sweep, and reliable `PresenceOp::PeerLeft` cleanup.
-- **Strictly Bounded Binary Wire Codecs (`nativeview-codec`, binary-only)**: `SyncFrame` v1 (`JoinRoom`, `JoinAck`, `LeaveRoom`, `SyncDigest`, `SyncDelta`, `SyncAck`, `SyncReject`) and zero-alloc `PresenceFrame` v1 (`SliceWriter` encode + `PresenceFrameView` decode).
-- **Authoritative Sans-I/O `Room`, `SyncClient` & `MemorySyncHub`**: Enforces peer-ID binding and HLC clock drift bounds (`<= 60_000 ms`), supports `AuthorityMode::{CrdtPeer, ServerValidated}` with monotone compensating CRDT records, and bounds per-peer outbound queues with automatic `SyncDigest` anti-entropy recovery.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-sync) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync)
+
+Sans-I/O unified Server-Driven UI (SDUI) and multiplayer room engine for
+Native View Engine.
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Overview
+
+`nativeview-sync` is the portable protocol and state core shared across
+native desktop/mobile clients, `wasm32-unknown-unknown` browsers,
+`wasm32-wasip2` edge hosts, and authoritative servers. It has zero async
+runtime, UI, browser, or `serde_json` dependencies.
+
+Rooms combine convergent CRDT state in [`SyncDoc`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncDoc) (64-byte cache-line
+aligned hot metadata paired with cold CRDT payloads) with hard-bounded,
+zero-allocation ephemeral presence in [`PresenceTable`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceTable). Both travel over
+strictly bounded binary wire codecs ([`SyncFrame`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncFrame) and [`PresenceFrame`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceFrame))
+compatible with `nativeview-wire-core` reliable streams and RFC 9221 QUIC
+datagrams.
+
+Most applications interact with this layer via `nativeview-sync-view`
+(`RoomProvider`, `use_synced_state`, `use_presence`), `nativeview-sync-web`
+(`BrowserSyncClient`), `nativeview-sync-server` (`SyncWireServer`,
+`RoomRegistry`), or the top-level `nativeview` umbrella crate.
+
+## Quick Start
 
 ```rust
-use nativeview_sync::{MemorySyncHub, PeerId, RoomConfig, RoomId, StateKey, SyncClient};
+use nativeview_sync::{
+    MemorySyncHub, PeerId, RoomConfig, RoomId, SyncClient, SyncKey,
+};
 
-const ROOM: RoomId = RoomId::of("demo.board.1");
-const TITLE: StateKey = StateKey::of("doc.title");
+const TITLE: SyncKey<String> = SyncKey::of("doc.title");
 
-let mut hub = MemorySyncHub::new(RoomConfig::new(ROOM));
-let s1 = hub.add_client(SyncClient::new(ROOM, PeerId::new(1)));
-let s2 = hub.add_client(SyncClient::new(ROOM, PeerId::new(2)));
-hub.pump_until_idle(1_000, 16).unwrap();
+let room_id = RoomId::of("design-review");
+let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
 
-hub.client_mut(s1)
+let alice = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
+let bob = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+hub.pump_until_idle(1_000, 8).unwrap();
+
+hub.client_mut(alice)
     .unwrap()
-    .set_lww(TITLE, &"Multiplayer NV".to_owned(), 1_010)
+    .set_lww(TITLE.state_key(), &"Launch Plan".to_owned(), 1_010)
     .unwrap();
-hub.pump_until_idle(1_020, 16).unwrap();
+hub.pump_until_idle(1_020, 8).unwrap();
 
-assert_eq!(
-    hub.client(s2).unwrap().doc().read_lww_str(TITLE),
-    Some("Multiplayer NV")
-);
+let bob_title = hub.client(bob).unwrap().doc().read_lww_str(TITLE.state_key());
+assert_eq!(bob_title, Some("Launch Plan"));
 ```
 
-## Invariants
+## Key Types & Architecture
 
-- Strictly sans-I/O: zero `tokio`, `hyper`, `axum`, `web-sys`, `wasm-bindgen`, or `serde_json` dependencies; compiles cleanly on native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
-- Compile-time layout locks enforce `SyncSlotMeta == 64 B (align 64)`, `PresenceSlotMeta == 48 B`, `PresenceFrameHeader == 16 B`, and `PresenceEntryHeader == 24 B`.
+- **Typed Handles & Values**: Compile-time `XXH64` keys ([`RoomId`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomId),
+  [`StateKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=StateKey), [`SyncKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKey), [`SyncListKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncListKey), [`SyncCounterKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncCounterKey),
+  [`SyncKeyScope`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKeyScope)) and zero-overhead primitive or bounded-CBOR [`SyncValue`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncValue)
+  encoding ([`CborSync`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=CborSync), [`impl_sync_value_cbor!`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=impl_sync_value_cbor)).
+- **CRDT Document**: [`SyncDoc`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncDoc) stores LWW registers, RGA ordered lists,
+  OR-Sets, and PN/G-Counters with CSPRNG-seeded lookup maps and O(changed)
+  dirty-slot draining.
+- **Bounded Presence**: [`PresenceTable`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceTable), [`PresenceThrottler`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceThrottler), and
+  [`PresenceTickScratch`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceTickScratch) pack 20–30 Hz cursor and metadata updates into
+  MTU-bounded (`<= 1,180 B`) frames with zero steady-state allocations.
+- **Room & Client State Machines**: [`Room`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=Room) enforces [`RoomPolicy`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomPolicy),
+  [`AuthorityMode`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=AuthorityMode), HLC drift bounds, and per-peer outbox caps;
+  [`SyncClient`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncClient) provides local-first optimistic writes and rollback;
+  [`RoomHandle`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomHandle) wraps either in a zero-polling runtime shared by UI hooks.
+- **Wire Codecs & Testing**: [`SyncFrame`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncFrame), [`PresenceFrame`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceFrame),
+  [`PresenceFrameView`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceFrameView), [`ManualSyncClock`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=ManualSyncClock), and fault-injecting
+  [`MemorySyncHub`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=MemorySyncHub).
 
-## Verification
+## License
 
-```bash
-cargo test --locked -p nativeview-sync
-cargo test --locked -p nativeview-sync --test zero_alloc -- --test-threads=1
-cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-sync --lib -- -D warnings
-cargo clippy --locked --target wasm32-wasip2 -p nativeview-sync --lib -- -D warnings
-cargo bench --locked -p nativeview-sync -- --test
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

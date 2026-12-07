@@ -1,18 +1,84 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-sync-view`
 
-Reactive multiplayer and Server-Driven UI (SDUI) bridge connecting `nativeview-sync` to `nativeview-reactive` and `nativeview-view`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-sync-view.svg)](https://crates.io/crates/nativeview-sync-view)
+[![docs.rs](https://docs.rs/nativeview-sync-view/badge.svg)](https://docs.rs/nativeview-sync-view)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Highlights
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Zero-allocation steady-state reactivity**: `SyncBridge` registers a pre-poll drain hook on `ReactiveRuntime` and notifies detached `Trigger`s directly — incoming CRDT deltas and 30 Hz remote cursor updates reconcile `ReactiveSurface` with 0 heap allocations.
-- **Native slot recycling**: per-slot `Trigger`s recycle straight back into `ReactiveRuntime`'s free list via `Trigger::dispose` on `on_cleanup` or key rebind, eliminating tombstone pools.
-- **Split presence isolation**: `use_presence` and `use_presence_reader` separate `presence_meta_trigger` (join/leave/metadata) from `presence_cursor_trigger` (30 Hz cursor coordinates).
-- **Declarative Shadow DOM slots**: `LiveSlot` and `LiveInputSlot` emit `StreamBoundary` rows (`Output` vs `Input`) directly via `nativeview_web_html::view::StreamBoundaryView`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-sync-view) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync-view)
 
-## Verification
+Reactive multiplayer and live Server-Driven UI (SDUI) hooks for
+[`nativeview-view`](https://docs.rs/nativeview-view) and
+[`nativeview-sync`](https://docs.rs/nativeview-sync).
 
-```bash
-cargo test -p nativeview-sync-view
-cargo clippy -p nativeview-sync-view --all-targets -- -D warnings
-cargo check -p nativeview-sync-view --target wasm32-unknown-unknown
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Overview
+
+`nativeview-sync-view` bridges a sans-I/O [`RoomHandle`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=RoomHandle) into
+`nativeview-reactive` without polling timers or tombstone pools. Mounting a
+[`RoomProvider`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=RoomProvider) wires a pre-poll drain hook to the active `SurfaceWaker`
+and recycles per-slot detached `Trigger`s the instant a hook unmounts or
+rebinds.
+
+Presence hooks are split across independent metadata and cursor triggers so
+20–30 Hz pointer movements never re-render components that only read
+[`UsePresenceReader::online_count`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UsePresenceReader%3A%3Aonline_count) or [`UsePresenceReader::peers_meta`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UsePresenceReader%3A%3Apeers_meta).
+The crate is portable across native hosts, server-side `UiHostPool`
+sessions, and `wasm32-unknown-unknown` with zero async-runtime or browser
+dependencies.
+
+Most applications access these primitives through the `nativeview` umbrella
+crate or import `nativeview_sync_view::prelude::*`.
+
+## Quick Start
+
+```rust
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_sync_view::prelude::*;
+use nativeview_view::{ReactiveSurface, Text};
+
+const TITLE: SyncKey<String> = SyncKey::of("doc.title");
+const LIKES: SyncCounterKey = SyncCounterKey::of("doc.likes");
+
+let room = RoomHandle::local_client(RoomId::of("lobby"), PeerId::new(1));
+room.set_lww(TITLE, &"Roadmap".to_owned()).unwrap();
+
+let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(1), move || {
+    RoomProvider::new(room.clone(), || {
+        let title = use_synced_state(TITLE, String::new);
+        let likes = use_synced_counter(LIKES);
+        likes.increment(1);
+
+        LiveSlot::new("summary").children((
+            Text(move || title.get().as_str().to_owned()),
+            Text(move || format!("Likes: {}", likes.value())),
+        ))
+    })
+});
+surface.reconcile(FrameId(1));
 ```
+
+## Key Types & Architecture
+
+- **Room Context & Bridge**: [`RoomProvider`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=RoomProvider) installs a [`SyncBridge`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=SyncBridge) in
+  the reactive scope; [`ReactiveRoomProvider`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=ReactiveRoomProvider) cleanly tears down and
+  remounts subtrees when switching rooms. Read the ambient room with
+  [`use_room`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_room) / [`use_room_status`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_room_status).
+- **Synced CRDT Hooks**: [`use_synced_state`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_synced_state) / [`use_synced_value`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_synced_value)
+  ([`UseSyncedState`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UseSyncedState)), [`use_synced_list`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_synced_list) ([`UseSyncedList`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UseSyncedList)), and
+  [`use_synced_counter`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_synced_counter) ([`UseSyncedCounter`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UseSyncedCounter)) return `Copy` handles with
+  optimistic writes and zero-allocation warm reads.
+- **Split-Trigger Presence**: [`use_presence`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_presence) ([`UsePresence`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UsePresence)) and
+  [`use_presence_reader`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_presence_reader) ([`UsePresenceReader`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UsePresenceReader)) separate coarse
+  membership/metadata updates from high-frequency cursor ticks.
+- **Zero-JS Streaming Slots**: [`LiveSlot`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=LiveSlot) and [`LiveInputSlot`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=LiveInputSlot) mark
+  Declarative Shadow DOM output and protected input boundaries for
+  `nativeview-sync-server`.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

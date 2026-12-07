@@ -242,15 +242,19 @@ impl WebSyncDriver {
 /// Target-independent adapter binding a [`WebSyncDriver`] to a [`nativeview_sync::RoomHandle`],
 /// shared by native integration tests and `wasm32` [`crate::BrowserSyncClient`].
 pub struct RoomDriverAdapter {
+    /// Underlying sans-I/O protocol driver.
     pub driver: WebSyncDriver,
+    /// Client-backed [`nativeview_sync::RoomHandle`] driven by `driver`.
     pub room: nativeview_sync::RoomHandle,
 }
 
 impl RoomDriverAdapter {
+    /// Creates an adapter pairing `driver` with a client-backed `room`.
     pub fn new(driver: WebSyncDriver, room: nativeview_sync::RoomHandle) -> Self {
         Self { driver, room }
     }
 
+    /// Ingests one complete reliable wire frame into `driver` and wakes UI on changes.
     pub fn on_reliable_bytes(
         &mut self,
         bytes: &[u8],
@@ -263,6 +267,7 @@ impl RoomDriverAdapter {
             ))?
     }
 
+    /// Ingests one unreliable presence datagram frame into `driver` and wakes UI on changes.
     pub fn on_datagram_bytes(
         &mut self,
         bytes: &[u8],
@@ -275,6 +280,7 @@ impl RoomDriverAdapter {
             ))?
     }
 
+    /// Advances driver timers, heartbeats, presence sweeps, and outbound flushes against `room`.
     pub fn tick(
         &mut self,
         now_ms: u64,

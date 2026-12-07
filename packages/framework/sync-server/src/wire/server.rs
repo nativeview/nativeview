@@ -30,10 +30,15 @@ pub const DEFAULT_PRESENCE_TICK_MS: u64 = 33;
 /// Metadata supplied to thin-client selectors when a wire peer completes its handshake.
 #[derive(Debug, Clone)]
 pub struct PeerConnectInfo {
+    /// Server-assigned wire session identifier.
     pub session_id: u32,
+    /// Active network transport (`Quic`, `WebTransport`, or `WebSocket`).
     pub transport: NvWireTransportKind,
+    /// Bearer token supplied during the `NvWireHello` handshake.
     pub bearer_token: String,
+    /// Client capability bitmask advertised in `NvWireHello`.
     pub client_capabilities: u32,
+    /// Optional principal context attached by [`crate::SyncWsUpgradePolicy`].
     pub upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
 }
 
@@ -45,9 +50,13 @@ pub type ThinClientSelector =
 /// Configuration for [`SyncWireServer`].
 #[derive(Clone)]
 pub struct SyncWireServerConfig {
+    /// Interval between multi-room presence broadcast ticks (`>= 10 ms`).
     pub presence_tick_interval: Duration,
+    /// Pre-allocated peer capacity for [`SyncPresenceTickScratch`].
     pub presence_scratch_peers: usize,
+    /// Bounded output queue depth per thin-client `UiHostSession`.
     pub ui_session_output_cap: usize,
+    /// Optional selector spawning server-side `NV02` thin-client sessions on peer connect.
     pub thin_client_selector: Option<ThinClientSelector>,
 }
 
@@ -77,11 +86,13 @@ impl core::fmt::Debug for SyncWireServerConfig {
 }
 
 impl SyncWireServerConfig {
+    /// Sets the presence broadcast tick interval (clamped to `>= 10 ms`).
     pub fn with_presence_tick_interval(mut self, interval: Duration) -> Self {
         self.presence_tick_interval = interval.max(Duration::from_millis(10));
         self
     }
 
+    /// Configures a [`ThinClientSelector`] to attach `NV02` UI host sessions on peer connect.
     pub fn with_thin_client_selector(mut self, selector: ThinClientSelector) -> Self {
         self.thin_client_selector = Some(selector);
         self
@@ -132,16 +143,19 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
         })
     }
 
+    /// Returns a shared handle to the underlying [`NvWireServer`].
     #[inline]
     pub fn wire(&self) -> &Arc<NvWireServer> {
         &self.ctx.wire
     }
 
+    /// Returns a reference to the multi-room [`RoomRegistry`].
     #[inline]
     pub fn registry(&self) -> &RoomRegistry<P> {
         &self.ctx.registry
     }
 
+    /// Returns the optional [`UiHostPool`] used for thin-client sessions.
     #[inline]
     pub fn ui_pool(&self) -> Option<&UiHostPool> {
         self.ui_pool.as_ref()

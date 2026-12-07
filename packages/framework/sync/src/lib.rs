@@ -1,13 +1,77 @@
-//! Sans-I/O unified SDUI & multiplayer room engine (`nativeview-sync`).
+//! Sans-I/O unified Server-Driven UI (SDUI) and multiplayer room engine for
+//! Native View Engine.
 //!
-//! Provides data-oriented CRDT state storage ([`SyncDoc`]), hard-bounded zero-allocation
-//! ephemeral presence ([`PresenceTable`], [`PresenceThrottler`]), strictly bounded Tier-2
-//! binary wire codecs ([`SyncFrame`], [`PresenceFrame`]), authoritative room orchestration
-//! ([`Room`], [`RoomPolicy`], [`AuthorityMode`]), local-first [`SyncClient`], and deterministic
-//! fault-injecting [`MemorySyncHub`] — portable across native, `wasm32-unknown-unknown`, and
-//! `wasm32-wasip2` with zero async/runtime, UI, browser, or `serde_json` dependencies.
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Overview
+//!
+//! `nativeview-sync` is the portable protocol and state core shared across
+//! native desktop/mobile clients, `wasm32-unknown-unknown` browsers,
+//! `wasm32-wasip2` edge hosts, and authoritative servers. It has zero async
+//! runtime, UI, browser, or `serde_json` dependencies.
+//!
+//! Rooms combine convergent CRDT state in [`SyncDoc`] (64-byte cache-line
+//! aligned hot metadata paired with cold CRDT payloads) with hard-bounded,
+//! zero-allocation ephemeral presence in [`PresenceTable`]. Both travel over
+//! strictly bounded binary wire codecs ([`SyncFrame`] and [`PresenceFrame`])
+//! compatible with `nativeview-wire-core` reliable streams and RFC 9221 QUIC
+//! datagrams.
+//!
+//! Most applications interact with this layer via `nativeview-sync-view`
+//! (`RoomProvider`, `use_synced_state`, `use_presence`), `nativeview-sync-web`
+//! (`BrowserSyncClient`), `nativeview-sync-server` (`SyncWireServer`,
+//! `RoomRegistry`), or the top-level `nativeview` umbrella crate.
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_sync::{
+//!     MemorySyncHub, PeerId, RoomConfig, RoomId, SyncClient, SyncKey,
+//! };
+//!
+//! const TITLE: SyncKey<String> = SyncKey::of("doc.title");
+//!
+//! let room_id = RoomId::of("design-review");
+//! let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
+//!
+//! let alice = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
+//! let bob = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+//! hub.pump_until_idle(1_000, 8).unwrap();
+//!
+//! hub.client_mut(alice)
+//!     .unwrap()
+//!     .set_lww(TITLE.state_key(), &"Launch Plan".to_owned(), 1_010)
+//!     .unwrap();
+//! hub.pump_until_idle(1_020, 8).unwrap();
+//!
+//! let bob_title = hub.client(bob).unwrap().doc().read_lww_str(TITLE.state_key());
+//! assert_eq!(bob_title, Some("Launch Plan"));
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - **Typed Handles & Values**: Compile-time `XXH64` keys ([`RoomId`],
+//!   [`StateKey`], [`SyncKey`], [`SyncListKey`], [`SyncCounterKey`],
+//!   [`SyncKeyScope`]) and zero-overhead primitive or bounded-CBOR [`SyncValue`]
+//!   encoding ([`CborSync`], [`impl_sync_value_cbor!`]).
+//! - **CRDT Document**: [`SyncDoc`] stores LWW registers, RGA ordered lists,
+//!   OR-Sets, and PN/G-Counters with CSPRNG-seeded lookup maps and O(changed)
+//!   dirty-slot draining.
+//! - **Bounded Presence**: [`PresenceTable`], [`PresenceThrottler`], and
+//!   [`PresenceTickScratch`] pack 20–30 Hz cursor and metadata updates into
+//!   MTU-bounded (`<= 1,180 B`) frames with zero steady-state allocations.
+//! - **Room & Client State Machines**: [`Room`] enforces [`RoomPolicy`],
+//!   [`AuthorityMode`], HLC drift bounds, and per-peer outbox caps;
+//!   [`SyncClient`] provides local-first optimistic writes and rollback;
+//!   [`RoomHandle`] wraps either in a zero-polling runtime shared by UI hooks.
+//! - **Wire Codecs & Testing**: [`SyncFrame`], [`PresenceFrame`],
+//!   [`PresenceFrameView`], [`ManualSyncClock`], and fault-injecting
+//!   [`MemorySyncHub`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod client;
 pub mod clock;

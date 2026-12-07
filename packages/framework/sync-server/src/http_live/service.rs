@@ -31,10 +31,15 @@ use crate::SyncServerError;
 /// Configuration for [`SyncLiveHttpService`].
 #[derive(Clone)]
 pub struct SyncLiveHttpConfig {
+    /// Request path serving the zero-JS HTML Declarative Shadow DOM live stream (`GET`).
     pub live_path: String,
+    /// Target [`RoomId`] subscribed by each opened live HTML stream.
     pub room_id: RoomId,
+    /// Declarative Shadow DOM streaming configuration for opened sessions.
     pub dsd_config: HtmlDsdConfig,
+    /// Bounded output channel depth per live HTML stream.
     pub channel_cap: usize,
+    /// Maximum time allowed to collect an incoming HTTP request body.
     pub body_read_timeout: Duration,
     /// Cookie name minted on HTTP/2 `GET <live_path>` (`HttpOnly; SameSite=Lax`) for zero-JS forms.
     pub live_cookie_name: String,
@@ -51,6 +56,7 @@ pub struct SyncLiveHttpConfig {
 }
 
 impl SyncLiveHttpConfig {
+    /// Creates a [`SyncLiveHttpConfig`] binding `live_path` to `room_id` with safe defaults.
     pub fn new(live_path: impl Into<String>, room_id: RoomId) -> Self {
         Self {
             live_path: live_path.into(),
@@ -67,11 +73,13 @@ impl SyncLiveHttpConfig {
         }
     }
 
+    /// Controls whether `; Secure` is appended to minted live-session `Set-Cookie` headers.
     pub fn with_secure_cookies(mut self, secure: bool) -> Self {
         self.secure_cookies = secure;
         self
     }
 
+    /// Sets a validated `Path=` attribute (must start with `/` and contain no `;` or CRLF).
     pub fn with_cookie_path(mut self, path: impl Into<String>) -> Self {
         let p = path.into();
         if p.starts_with('/') && !p.contains([';', '\r', '\n']) {
@@ -148,6 +156,7 @@ where
         }
     }
 
+    /// Returns the per-stream [`LiveSessionRegistry`] tracking active HTTP/2+ streams.
     #[inline]
     pub fn live_sessions(&self) -> &LiveSessionRegistry {
         &self.live_sessions

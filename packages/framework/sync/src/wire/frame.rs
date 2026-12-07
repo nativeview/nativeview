@@ -45,12 +45,19 @@ pub const MAX_REJECT_DETAIL_BYTES: usize = 256;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum SyncOp {
+    /// Client request to join a room with its current `VersionVector`.
     JoinRoom = 1,
+    /// Authoritative server acknowledgment admitting a peer into a room.
     JoinAck = 2,
+    /// Client notification of graceful room departure.
     LeaveRoom = 3,
+    /// Anti-entropy `VersionVector` digest for catching up missed deltas.
     SyncDigest = 4,
+    /// Batch of CRDT records (`NvCrdtDelta`) for state synchronization.
     SyncDelta = 5,
+    /// Server confirmation acknowledging a peer's monotonic sequence frontier.
     SyncAck = 6,
+    /// Server rejection of an unauthorized, malformed, or conflicted operation.
     SyncReject = 7,
 }
 
@@ -58,9 +65,12 @@ pub enum SyncOp {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NvCodec)]
 pub enum PeerRole {
+    /// Full local-first CRDT peer that reads and mutates room state.
     #[default]
     CrdtPeer = 1,
+    /// Thin native client rendered server-side via `NV02` projections.
     ThinClient = 2,
+    /// Read-only observer denied state mutations by default policy.
     ReadOnly = 3,
 }
 
@@ -79,51 +89,86 @@ pub enum AuthorityMode {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum SyncRejectReason {
+    /// Caller lacks permission to join or perform the requested mutation.
     Unauthorized = 1,
+    /// Record payload or slot kind violated the room's schema.
     InvalidSchema = 2,
+    /// Room has reached its configured `max_peers` limit.
     RoomFull = 3,
+    /// Peer exceeded room mutation or frame rate limits.
     RateLimited = 4,
+    /// Business-rule conflict rejected under `AuthorityMode::ServerValidated`.
     ConflictRejected = 5,
+    /// Record HLC physical timestamp exceeded allowed server clock drift.
     ClockDriftExceeded = 6,
+    /// Target room does not exist on the server.
     RoomNotFound = 7,
 }
 
 /// Decoded payload variant of a [`SyncFrame`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncBody {
+    /// Client join handshake carrying peer identity, role, auth token, and local frontier.
     JoinRoom {
+        /// Client's proposed or resumed [`PeerId`].
         peer_id: PeerId,
+        /// Requested participation [`PeerRole`].
         role: PeerRole,
+        /// Bounded UTF-8 authorization token (`<= MAX_JOIN_TOKEN_BYTES`).
         token: String,
+        /// Client's current causal [`VersionVector`].
         version_vector: VersionVector,
     },
+    /// Server join acknowledgment conveying negotiated room parameters and server frontier.
     JoinAck {
+        /// Server-confirmed or assigned [`PeerId`].
         assigned_peer_id: PeerId,
+        /// Room's active [`AuthorityMode`].
         authority_mode: AuthorityMode,
+        /// Target presence broadcast rate in Hz.
         presence_hz: u8,
+        /// Negotiated maximum custom presence metadata byte length.
         max_presence_bytes: u16,
+        /// Active monotonic room epoch.
         room_epoch: u32,
+        /// Server's current causal [`VersionVector`].
         version_vector: VersionVector,
     },
+    /// Graceful client departure notice.
     LeaveRoom {
+        /// Departing peer's [`PeerId`].
         peer_id: PeerId,
     },
+    /// Anti-entropy frontier digest advertising known causal versions.
     SyncDigest {
+        /// Peer that originated this digest.
         sender: PeerId,
+        /// Room epoch associated with `version_vector`.
         room_epoch: u32,
+        /// Sender's known [`VersionVector`].
         version_vector: VersionVector,
     },
+    /// Incremental or full-snapshot CRDT delta frame.
     SyncDelta {
+        /// Room epoch associated with `delta`.
         room_epoch: u32,
+        /// Encoded CRDT records and causal frontier.
         delta: NvCrdtDelta,
     },
+    /// Server confirmation of accepted operations up through `acked_seq`.
     SyncAck {
+        /// Peer whose operations are being acknowledged.
         peer_id: PeerId,
+        /// Highest contiguous sequence number confirmed by the server.
         acked_seq: u64,
     },
+    /// Server rejection of a specific client operation triggering optimistic rollback.
     SyncReject {
+        /// Identifier of the rejected operation.
         rejected_op: OpId,
+        /// Machine-readable [`SyncRejectReason`].
         reason: SyncRejectReason,
+        /// Bounded human-readable diagnostic detail (`<= MAX_REJECT_DETAIL_BYTES`).
         detail: String,
     },
 }
@@ -131,9 +176,13 @@ pub enum SyncBody {
 /// Decoded 12-byte [`SyncFrame`] header for zero-allocation room routing prior to body decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyncFrameHeader {
+    /// Protocol version byte (`SYNC_FRAME_VERSION`).
     pub version: u8,
+    /// Frame operation discriminator.
     pub op: SyncOp,
+    /// Bitmask of `SYNC_FLAG_*` flags.
     pub flags: u16,
+    /// Target [`RoomId`].
     pub room_id: RoomId,
 }
 
@@ -163,12 +212,16 @@ impl SyncFrameHeader {
 /// Framed room synchronization message carried on `NvWireChannel::StateSync`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncFrame {
+    /// Bitmask of `SYNC_FLAG_*` header flags.
     pub flags: u16,
+    /// Target [`RoomId`].
     pub room_id: RoomId,
+    /// Operation-specific decoded body.
     pub body: SyncBody,
 }
 
 impl SyncFrame {
+    /// Creates a [`SyncFrame`] targeting `room_id` with zero flags.
     #[inline]
     pub const fn new(room_id: RoomId, body: SyncBody) -> Self {
         Self {
@@ -178,6 +231,7 @@ impl SyncFrame {
         }
     }
 
+    /// Replaces this frame's `SYNC_FLAG_*` bitmask and returns `self`.
     #[inline]
     pub const fn with_flags(mut self, flags: u16) -> Self {
         self.flags = flags;

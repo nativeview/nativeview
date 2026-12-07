@@ -38,6 +38,7 @@ pub enum ProjectionOutput {
 }
 
 impl ProjectionOutput {
+    /// Returns a reference to the encoded output payload bytes.
     #[inline]
     pub fn bytes(&self) -> &Bytes {
         match self {
@@ -45,11 +46,13 @@ impl ProjectionOutput {
         }
     }
 
+    /// Returns the encoded output payload as a byte slice.
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         self.bytes().as_ref()
     }
 
+    /// Consumes this output and returns its ref-counted [`Bytes`] buffer.
     #[inline]
     pub fn into_bytes(self) -> Bytes {
         self.bytes().clone()
@@ -58,6 +61,7 @@ impl ProjectionOutput {
 
 /// Server-side UI projection directly observing `surface.store()` and `surface.last_changes()`.
 pub trait UiProjection {
+    /// Error type produced when encoding or streaming fails.
     type Error: core::fmt::Display;
 
     /// Emits the initial frame immediately after first reconcile.
@@ -92,6 +96,7 @@ pub struct NvWireProjection {
 }
 
 impl NvWireProjection {
+    /// Creates an [`NvWireProjection`] with a pre-sized reusable `NV02` encode buffer.
     pub fn new() -> Self {
         Self {
             encoder: WireEncoder::default(),
@@ -161,10 +166,14 @@ impl UiProjection for NvWireProjection {
 /// Configuration for [`HtmlDsdProjection`].
 #[derive(Debug, Clone)]
 pub struct HtmlDsdConfig {
+    /// Negotiated streaming mode (`ZeroJsLiveStream` on HTTP/2+ or PRG fallback on HTTP/1.1).
     pub mode: StreamingMode,
+    /// Maximum incremental Light DOM slot updates emitted before closing for compaction.
     pub max_live_updates: usize,
     compaction_redirect_url: String,
+    /// HTML document head options (title, CSP nonce, and collected SSR styles).
     pub doc_opts: StreamingDocumentOptions,
+    /// Interval between HTML keepalive comments (`Duration::ZERO` disables keepalives).
     pub keepalive_interval: Duration,
 }
 
@@ -189,16 +198,19 @@ impl HtmlDsdConfig {
         }
     }
 
+    /// Sets the `<title>` element emitted in the HTML shell head.
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.doc_opts.title = title.into();
         self
     }
 
+    /// Sets the CSP `nonce` attribute stamped on emitted `<style>` elements.
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
         self.doc_opts = self.doc_opts.with_style_nonce(nonce);
         self
     }
 
+    /// Sets the maximum live slot updates before closing the stream for compaction (`>= 1`).
     pub fn with_max_live_updates(mut self, max_updates: usize) -> Self {
         self.max_live_updates = max_updates.max(1);
         self
@@ -222,6 +234,7 @@ impl HtmlDsdConfig {
         &self.compaction_redirect_url
     }
 
+    /// Sets the interval between keepalive HTML comment chunks.
     pub fn with_keepalive_interval(mut self, interval: Duration) -> Self {
         self.keepalive_interval = interval;
         self
@@ -253,10 +266,12 @@ pub struct HtmlDsdProjection {
 }
 
 impl HtmlDsdProjection {
+    /// Creates an [`HtmlDsdProjection`] with a freshly allocated `live_active` atomic flag.
     pub fn new(backend: WebBackend, config: HtmlDsdConfig) -> Self {
         Self::with_live_flag(backend, config, Arc::new(AtomicBool::new(false)))
     }
 
+    /// Creates an [`HtmlDsdProjection`] sharing an externally observed `live_active` flag.
     pub fn with_live_flag(
         mut backend: WebBackend,
         config: HtmlDsdConfig,
@@ -280,36 +295,43 @@ impl HtmlDsdProjection {
         }
     }
 
+    /// Clones the shared atomic flag indicating whether the live HTML stream is currently open.
     #[inline]
     pub fn live_active_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.live_active)
     }
 
+    /// Returns `true` while this projection's HTTP/2+ live stream is actively open.
     #[inline]
     pub fn is_live_active(&self) -> bool {
         self.live_active.load(Ordering::Acquire)
     }
 
+    /// Returns the active [`StreamingMode`].
     #[inline]
     pub const fn mode(&self) -> StreamingMode {
         self.config.mode
     }
 
+    /// Returns the number of incremental slot updates emitted so far.
     #[inline]
     pub const fn live_update_count(&self) -> usize {
         self.live_update_count
     }
 
+    /// Returns the configured maximum number of live updates before stream compaction.
     #[inline]
     pub const fn max_live_updates(&self) -> usize {
         self.config.max_live_updates
     }
 
+    /// Returns `true` once the stream has reached `max_live_updates` and closed for compaction.
     #[inline]
     pub const fn needs_compaction(&self) -> bool {
         self.compaction_required
     }
 
+    /// Returns the static HTML comment chunk used for idle stream keepalives.
     #[inline]
     pub const fn keepalive_comment(&self) -> &'static str {
         NV_STREAM_KEEPALIVE_COMMENT

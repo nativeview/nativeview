@@ -16,7 +16,9 @@ use nativeview_wire_core::NvWireRejectReason;
 /// after [`SyncWsUpgradePolicy`] admits a WebSocket upgrade.
 #[derive(Debug, Clone)]
 pub struct UpgradePrincipal<U> {
+    /// Authenticated application principal resolved by `AuthResolver`.
     pub principal: U,
+    /// `true` when `Authorization: Bearer` bypassed browser Origin CSRF checks.
     pub bypassed_via_bearer: bool,
 }
 
@@ -63,6 +65,7 @@ where
     U: Clone + Send + Sync + 'static,
     A: AuthResolver<S, U> + Send + Sync + 'static,
 {
+    /// Creates a WebSocket upgrade security policy backed by `state`, `auth`, and `csrf`.
     pub fn new(state: S, auth: A, csrf: CsrfPolicy) -> Self {
         Self {
             state,
@@ -72,10 +75,12 @@ where
         }
     }
 
+    /// Erases this policy into an `Arc<dyn WsUpgradePolicy>` for `NvWireServerConfig`.
     pub fn into_arc(self) -> Arc<dyn WsUpgradePolicy> {
         Arc::new(self)
     }
 
+    /// Returns the configured [`CsrfPolicy`] enforced on incoming upgrades.
     #[inline]
     pub fn csrf(&self) -> &CsrfPolicy {
         &self.csrf

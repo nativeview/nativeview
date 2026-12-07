@@ -2,6 +2,7 @@
 //! [`PresenceTable`], client-side 20–30 Hz [`PresenceThrottler`], optimistic delta batching,
 //! lazy per-slot rollback/rebase on `SyncReject`, and reconnect `JoinRoom`/`SyncDigest` catch-up.
 
+mod ingress;
 mod rollback;
 
 use std::collections::{HashMap, VecDeque};
@@ -16,25 +17,29 @@ use crate::presence::{
     DEFAULT_PRESENCE_INTERVAL_MS, DEFAULT_PRESENCE_TTL_MS,
 };
 use crate::value::SyncValue;
-use crate::wire::{
-    AuthorityMode, PeerRole, PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SyncRejectReason,
-    SYNC_FLAG_FULL_SNAPSHOT,
-};
+use crate::wire::{AuthorityMode, PeerRole, SyncBody, SyncFrame, SyncRejectReason};
 
 /// Connection lifecycle state of a [`SyncClient`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoomStatus {
+    /// Disconnected; local CRDT writes remain enabled and queue for reconnect catch-up.
     Offline,
+    /// `JoinRoom` sent; waiting for server `JoinAck`.
     Connecting,
+    /// Catch-up delta synchronization is in progress.
     Syncing,
+    /// Joined and synchronized with the authoritative room.
     Connected,
 }
 
 /// Recorded rejection reported by the server via `SyncReject`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RejectedOp {
+    /// Identifier of the rejected local operation.
     pub op_id: OpId,
+    /// Machine-readable rejection cause.
     pub reason: SyncRejectReason,
+    /// Human-readable server diagnostic message.
     pub detail: String,
 }
 
@@ -73,6 +78,7 @@ impl SyncClient {
         )
     }
 
+    /// Creates an offline-ready `SyncClient` with explicit role, auth token, and presence bounds.
     pub fn with_options(
         room_id: RoomId,
         peer_id: PeerId,
@@ -106,81 +112,67 @@ impl SyncClient {
         }
     }
 
+    /// Returns the target [`RoomId`].
     #[inline]
-    pub const fn room_id(&self) -> RoomId {
-        self.room_id
-    }
+    pub const fn room_id(&self) -> RoomId { self.room_id }
 
+    /// Returns this client's assigned [`PeerId`].
     #[inline]
-    pub const fn peer_id(&self) -> PeerId {
-        self.peer_id
-    }
+    pub const fn peer_id(&self) -> PeerId { self.peer_id }
 
+    /// Returns this client's negotiated [`PeerRole`].
     #[inline]
-    pub const fn role(&self) -> PeerRole {
-        self.role
-    }
+    pub const fn role(&self) -> PeerRole { self.role }
 
+    /// Returns the current [`RoomStatus`].
     #[inline]
-    pub const fn status(&self) -> RoomStatus {
-        self.status
-    }
+    pub const fn status(&self) -> RoomStatus { self.status }
 
+    /// Returns the room's negotiated [`AuthorityMode`].
     #[inline]
-    pub const fn authority_mode(&self) -> AuthorityMode {
-        self.authority_mode
-    }
+    pub const fn authority_mode(&self) -> AuthorityMode { self.authority_mode }
 
+    /// Returns the latest room epoch received in `JoinAck`.
     #[inline]
-    pub const fn room_epoch(&self) -> u32 {
-        self.room_epoch
-    }
+    pub const fn room_epoch(&self) -> u32 { self.room_epoch }
 
+    /// Returns the room-negotiated presence publish rate in Hz.
     #[inline]
-    pub const fn presence_hz(&self) -> u8 {
-        self.presence_hz
-    }
+    pub const fn presence_hz(&self) -> u8 { self.presence_hz }
 
+    /// Returns a shared reference to the local [`SyncDoc`].
     #[inline]
-    pub const fn doc(&self) -> &SyncDoc {
-        &self.doc
-    }
+    pub const fn doc(&self) -> &SyncDoc { &self.doc }
 
+    /// Returns a mutable reference to the local [`SyncDoc`].
     #[inline]
-    pub fn doc_mut(&mut self) -> &mut SyncDoc {
-        &mut self.doc
-    }
+    pub fn doc_mut(&mut self) -> &mut SyncDoc { &mut self.doc }
 
+    /// Returns a shared reference to the remote [`PresenceTable`].
     #[inline]
-    pub const fn presence(&self) -> &PresenceTable {
-        &self.presence
-    }
+    pub const fn presence(&self) -> &PresenceTable { &self.presence }
 
+    /// Returns a mutable reference to the remote [`PresenceTable`].
     #[inline]
-    pub fn presence_mut(&mut self) -> &mut PresenceTable {
-        &mut self.presence
-    }
+    pub fn presence_mut(&mut self) -> &mut PresenceTable { &mut self.presence }
 
+    /// Returns a shared reference to the local [`PresenceThrottler`].
     #[inline]
-    pub const fn throttler(&self) -> &PresenceThrottler {
-        &self.throttler
-    }
+    pub const fn throttler(&self) -> &PresenceThrottler { &self.throttler }
 
+    /// Returns a mutable reference to the local [`PresenceThrottler`].
     #[inline]
-    pub fn throttler_mut(&mut self) -> &mut PresenceThrottler {
-        &mut self.throttler
-    }
+    pub fn throttler_mut(&mut self) -> &mut PresenceThrottler { &mut self.throttler }
 
+    /// Returns the number of local optimistic operations awaiting server `SyncAck`.
     #[inline]
-    pub fn pending_ack_count(&self) -> usize {
-        self.pending_ops.len()
-    }
+    pub fn pending_ack_count(&self) -> usize { self.pending_ops.len() }
 
+    /// Returns all [`RejectedOp`] records received from the server since the last clear.
     #[inline]
-    pub fn rejections(&self) -> &[RejectedOp] {
-        &self.rejections
-    }
+    pub fn rejections(&self) -> &[RejectedOp] { &self.rejections }
 
+    /// Clears recorded server rejections and per-key rejection states.
     #[inline]
     pub fn clear_rejections(&mut self) {
         self.rejections.clear();
@@ -444,183 +436,6 @@ impl SyncClient {
     ) -> Result<Option<usize>, SyncError> {
         self.throttler
             .poll_flush_into(self.room_id, self.peer_id, now_ms, dst)
-    }
-
-    /// Handles an incoming [`SyncFrame`] from the room.
-    pub fn handle_sync_frame(&mut self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError> {
-        if frame.room_id != self.room_id {
-            return Err(SyncError::RoomMismatch {
-                expected: self.room_id,
-                actual: frame.room_id,
-            });
-        }
-        let flags = frame.flags;
-        match frame.body {
-            SyncBody::JoinAck {
-                assigned_peer_id,
-                authority_mode,
-                presence_hz,
-                max_presence_bytes,
-                room_epoch,
-                version_vector: server_vv,
-            } => {
-                if assigned_peer_id != self.peer_id {
-                    if self.doc.version_vector().is_empty() && self.unacked_records.is_empty() {
-                        self.peer_id = assigned_peer_id;
-                        self.doc.rebind_local_peer(assigned_peer_id);
-                    } else {
-                        return Err(SyncError::PeerSpoofing {
-                            session_peer: self.peer_id,
-                            record_peer: assigned_peer_id,
-                        });
-                    }
-                }
-                self.authority_mode = authority_mode;
-                self.presence_hz = presence_hz.max(1);
-                self.room_epoch = room_epoch;
-                self.doc.set_room_epoch(room_epoch);
-                self.presence.clear();
-                self.throttler
-                    .set_interval_ms((1_000u64 / u64::from(self.presence_hz)).max(1));
-                self.throttler.set_max_meta_bytes(max_presence_bytes);
-                self.throttler.reset_for_join();
-                self.status = RoomStatus::Connected;
-
-                let server_seen_local = server_vv.get(self.peer_id);
-                if server_seen_local > 0 {
-                    self.confirm_ops_through(server_seen_local);
-                }
-
-                // Push any local offline edits missing from the server's version vector.
-                self.pending_records.clear();
-                let offline_delta = self.doc.delta_since_for_peer(self.peer_id, &server_vv);
-                if !offline_delta.records.is_empty()
-                    || self.doc.version_vector().get(self.peer_id) > server_seen_local
-                {
-                    self.sync_outbox.push_back(
-                        SyncFrame::new(
-                            self.room_id,
-                            SyncBody::SyncDelta {
-                                room_epoch: self.room_epoch,
-                                delta: offline_delta,
-                            },
-                        )
-                        .with_flags(SYNC_FLAG_FULL_SNAPSHOT),
-                    );
-                }
-            }
-            SyncBody::SyncDigest {
-                room_epoch,
-                version_vector: remote_vv,
-                ..
-            } => {
-                if self.room_epoch != 0 && room_epoch != self.room_epoch {
-                    return Err(SyncError::EpochMismatch {
-                        expected: self.room_epoch,
-                        actual: room_epoch,
-                    });
-                }
-                let server_seen_local = remote_vv.get(self.peer_id);
-                if server_seen_local > 0 {
-                    self.confirm_ops_through(server_seen_local);
-                }
-                let catchup = self.doc.delta_since_for_peer(self.peer_id, &remote_vv);
-                if !catchup.records.is_empty()
-                    || self.doc.version_vector().get(self.peer_id) > server_seen_local
-                {
-                    self.sync_outbox.push_back(
-                        SyncFrame::new(
-                            self.room_id,
-                            SyncBody::SyncDelta {
-                                room_epoch: self.room_epoch,
-                                delta: catchup,
-                            },
-                        )
-                        .with_flags(SYNC_FLAG_FULL_SNAPSHOT),
-                    );
-                }
-                if !self.doc.version_vector().dominates(&remote_vv) {
-                    self.enqueue_digest_frame();
-                }
-            }
-            SyncBody::SyncDelta { room_epoch, delta } => {
-                if self.room_epoch != 0 && room_epoch != self.room_epoch {
-                    return Err(SyncError::EpochMismatch {
-                        expected: self.room_epoch,
-                        actual: room_epoch,
-                    });
-                }
-                let is_catchup = (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0;
-                let _ = self
-                    .doc
-                    .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
-                if !self.optimistic_backups.is_empty() {
-                    for rec in &delta.records {
-                        let key = record_state_key(rec);
-                        if self.optimistic_backups.contains_key(&key) {
-                            self.mirror_remote_record_to_backup(rec);
-                        }
-                    }
-                }
-            }
-            SyncBody::SyncAck { peer_id, acked_seq } => {
-                if peer_id == self.peer_id {
-                    self.confirm_ops_through(acked_seq);
-                }
-            }
-            SyncBody::SyncReject {
-                rejected_op,
-                reason,
-                detail,
-            } => {
-                if let Some(key) = self.rollback_rejected_op(rejected_op, now_ms) {
-                    self.key_rejections.insert(key, reason);
-                    if let Some(slot) = self.doc.slot_for_key(key) {
-                        self.doc.mark_slot_dirty(slot);
-                    }
-                }
-                self.rejections.push(RejectedOp {
-                    op_id: rejected_op,
-                    reason,
-                    detail,
-                });
-            }
-            SyncBody::JoinRoom { .. } | SyncBody::LeaveRoom { .. } => {}
-        }
-        Ok(())
-    }
-
-    /// Handles an incoming `PresenceFrame` payload (`Update`, `BatchSnapshot`, or `PeerLeft`).
-    pub fn handle_presence_bytes(&mut self, bytes: &[u8], now_ms: u64) -> Result<usize, SyncError> {
-        let view = PresenceFrameView::decode(bytes)?;
-        if view.header.room_id != self.room_id {
-            return Err(SyncError::RoomMismatch {
-                expected: self.room_id,
-                actual: view.header.room_id,
-            });
-        }
-        let mut applied = 0usize;
-        for entry in view.entries() {
-            if entry.header.peer_id == self.peer_id {
-                continue;
-            }
-            match view.header.op {
-                PresenceOp::PeerLeft => {
-                    if self.presence.remove_peer_at(entry.header.peer_id, now_ms) {
-                        applied += 1;
-                    }
-                }
-                PresenceOp::BatchSnapshot => {
-                    let _ = self.presence.ingest_snapshot_entry(entry, now_ms)?;
-                    applied += 1;
-                }
-                PresenceOp::Update => {
-                    let _ = self.presence.ingest_update(None, entry, now_ms)?;
-                    applied += 1;
-                }
-            }
-        }
-        Ok(applied)
     }
 
     pub(crate) fn queue_local_record(&mut self, op: OpId, rec: CrdtRecord) {

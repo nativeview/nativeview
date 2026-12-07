@@ -45,7 +45,9 @@ pub enum UiHostControl {
 /// Configuration for [`UiHostPool`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UiHostPoolConfig {
+    /// Number of dedicated OS threads running Tokio `LocalSet` runtimes (`>= 1`).
     pub worker_count: usize,
+    /// Hard upper bound on concurrent UI host sessions per worker thread (`>= 1`).
     pub max_sessions_per_worker: usize,
 }
 
@@ -64,12 +66,16 @@ impl Default for UiHostPoolConfig {
 
 /// Live handle to one spawned `UiHostSession` running on [`UiHostPool`].
 pub struct UiHostSessionHandle {
+    /// Bounded control channel carrying client input events and keyframe requests.
     pub control_tx: mpsc::Sender<UiHostControl>,
+    /// Bounded projection output stream (`Initial`, `Commit`, `Resync`, `Final`).
     pub output_rx: mpsc::Receiver<ProjectionOutput>,
+    /// Dedicated shutdown watch channel guaranteeing close cannot be dropped under backpressure.
     pub shutdown_tx: watch::Sender<bool>,
 }
 
 impl UiHostSessionHandle {
+    /// Attempts to enqueue a raw `NV0V` v2 event ring without blocking.
     #[inline]
     pub fn try_send_events(&self, raw_event_ring: Bytes) -> bool {
         self.control_tx
@@ -77,6 +83,7 @@ impl UiHostSessionHandle {
             .is_ok()
     }
 
+    /// Attempts to enqueue a full-snapshot `KeyframeRequest` without blocking.
     #[inline]
     pub fn try_request_keyframe(&self) -> bool {
         self.control_tx
@@ -127,10 +134,12 @@ impl core::fmt::Debug for UiHostPool {
 }
 
 impl UiHostPool {
+    /// Spawns a [`UiHostPool`] using [`UiHostPoolConfig::default`].
     pub fn new() -> Result<Self, SyncServerError> {
         Self::with_config(UiHostPoolConfig::default())
     }
 
+    /// Spawns a [`UiHostPool`] with explicit worker thread and per-worker session caps.
     pub fn with_config(config: UiHostPoolConfig) -> Result<Self, SyncServerError> {
         let worker_count = config.worker_count.max(1);
         let max_sessions = config.max_sessions_per_worker.max(1);
@@ -175,6 +184,7 @@ impl UiHostPool {
         })
     }
 
+    /// Returns the number of dedicated `LocalSet` worker threads in this pool.
     #[inline]
     pub fn worker_count(&self) -> usize {
         self.inner.workers.len()

@@ -48,8 +48,11 @@ pub enum RoomUiEvent {
 /// Reusable scratch buffers for zero-allocation steady-state 20–30 Hz presence ticks across rooms.
 #[derive(Debug, Default)]
 pub struct SyncPresenceTickScratch {
+    /// Per-room presence encoding and TTL sweep scratch buffers.
     pub presence: PresenceTickScratch,
+    /// Reusable `NvWireFrame` datagram encoding buffer.
     pub wire_frame_buf: Vec<u8>,
+    /// Reusable snapshot of joined peer [`SessionId`]s for the room being flushed.
     pub sessions: Vec<SessionId>,
 }
 

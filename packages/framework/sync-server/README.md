@@ -1,37 +1,85 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-sync-server`
 
-Unified live multiplayer and Server-Driven UI (SDUI) server built over one authoritative `nativeview-sync::Room` state machine (`packages/framework/sync-server`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-sync-server.svg)](https://crates.io/crates/nativeview-sync-server)
+[![docs.rs](https://docs.rs/nativeview-sync-server/badge.svg)](https://docs.rs/nativeview-sync-server)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Capabilities
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **`RoomRegistry` & `SyncWireServer`**: Manages rooms by `RoomId`, drives a single 20–30 Hz zero-allocation steady-state presence tick loop, enforces `CsrfPolicy` + `AuthResolver` on WebSocket upgrades (`SyncWsUpgradePolicy`), and broadcasts reliable `PeerLeft` immediately on abrupt disconnect.
-- **`UiHostPool` & `UiHostSession`**: Runs `!Send` `ReactiveSurface` trees mounted inside `<RoomProvider>` on dedicated `LocalSet` workers, projecting commits through either:
-  - **`NvWireProjection`**: Direct `NV02` `SceneKeyframe` / `CommandDelta` streaming (`WireEncoder`) + `EventBatch` upstream dispatch + `KeyframeRequest` resync (zero `mirror_store`).
-  - **`HtmlDsdProjection`**: Zero-JS HTTP/2+ Declarative Shadow DOM `<slot>` streaming walking ONLY dirty `StreamBoundary { slot_role: Some(Output) }` slots (never overwriting `Input` slots, never waking on 30 Hz cursor ticks, bounded by `max_live_updates` compaction cap paired with `nativeview-server` `FormRoute` `204` -> `303`).
-- **`WireSyncTransport`**: Native `ReconnectingWireClient` adapter for `SyncClient` / `RoomHandle`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-sync-server) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync-server)
+
+Unified live multiplayer and Server-Driven UI (SDUI) server for Native View
+Engine.
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Overview
+
+`nativeview-sync-server` hosts authoritative [`nativeview_sync::Room`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=nativeview_sync%3A%3ARoom)
+instances inside a thread-safe [`RoomRegistry`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=RoomRegistry) and fans out real-time
+updates across all three Native View Engine client tiers from a single
+shared `nativeview-view` / `nativeview-sync-view` codebase:
+
+1. **Offline-First CRDT Peers** over QUIC, WebTransport, and WebSocket via
+   [`SyncWireServer`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=SyncWireServer) and native [`WireSyncTransport`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=WireSyncTransport).
+2. **Thin `NV02` Native Clients** via [`UiHostPool`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=UiHostPool) + [`NvWireProjection`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=NvWireProjection)
+   encoding directly from `NodeStore` with zero `mirror_store`.
+3. **Zero-JS HTTP/2+ HTML Declarative Shadow DOM Browsers** via
+   [`UiHostPool`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=UiHostPool) + [`HtmlDsdProjection`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=HtmlDsdProjection) + [`SyncLiveHttpService`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=SyncLiveHttpService)
+   (`204 No Content` while live, `303 See Other` PRG fallback on HTTP/1.1 or
+   after compaction).
+
+Applications typically assemble their server binary with `nativeview-server`,
+`nativeview-http-hyper`, and `nativeview-sync-server` (or via the
+`nativeview` umbrella crate).
+
+## Quick Start
 
 ```rust
-use nativeview_sync::{RoomConfig, RoomId};
+use nativeview_sync::{RoomConfig, RoomId, SyncKey};
 use nativeview_sync_server::{RoomRegistry, SyncPresenceTickScratch};
 
+const TITLE: SyncKey<String> = SyncKey::of("doc.title");
+
+let room_id = RoomId::of("roadmap");
 let registry = RoomRegistry::new();
-let room_id = RoomId::of("board:demo");
 registry.create_default_room(RoomConfig::new(room_id));
+
+let mut outbound = Vec::new();
+registry
+    .mutate_room_doc(room_id, |doc| {
+        Ok(vec![doc.set_lww(TITLE.state_key(), &"Q4 Launch".to_owned(), 1_000)?])
+    }, &mut outbound)
+    .unwrap();
+
+let title = registry.with_room_doc(room_id, |doc| {
+    doc.read_lww_str(TITLE.state_key()).map(str::to_owned)
+});
+assert_eq!(title, Some(Some("Q4 Launch".to_owned())));
+
+// Steady-state 20-30 Hz presence ticks reuse pre-allocated scratch buffers:
 let mut scratch = SyncPresenceTickScratch::with_capacity(64);
-let (frames, any_expired) = registry
-    .tick_presence_into(1_000, &mut scratch, |_, _, _| {})
-    .expect("tick");
-assert_eq!((frames, any_expired), (0, false));
+let (frames, _expired) = registry.tick_presence_into(1_033, &mut scratch, |_, _, _| {}).unwrap();
+assert_eq!(frames, 0);
 ```
 
-## Dependency Invariants
+## Key Types & Architecture
 
-- **Zero runtime `axum`** and **zero runtime `serde_json`** (enforced mechanically by `nativeview-arch-invariants`).
+- **Multi-Room Registry**: [`RoomRegistry`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=RoomRegistry), [`UiRoomSubscription`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=UiRoomSubscription),
+  [`PresenceSubscription`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=PresenceSubscription), [`RoomUiEvent`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=RoomUiEvent), and [`SyncPresenceTickScratch`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=SyncPresenceTickScratch)
+  route CRDT deltas, zero-allocation presence ticks, and overflow-safe UI
+  subscriptions.
+- **UI Host Pool & Projections**: [`UiHostPool`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=UiHostPool) drives `!Send`
+  `ReactiveSurface` sessions on dedicated Tokio `LocalSet` workers for both
+  [`NvWireProjection`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=NvWireProjection) (`NV02` binary wire) and [`HtmlDsdProjection`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=HtmlDsdProjection)
+  (Declarative Shadow DOM `<slot>` streaming).
+- **Wire & HTTP Transports**: [`SyncWireServer`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=SyncWireServer), [`WireSyncTransport`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=WireSyncTransport),
+  [`SyncWsUpgradePolicy`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=SyncWsUpgradePolicy) (CSWSH-safe WebSocket upgrade auth), and
+  [`SyncLiveHttpService`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=SyncLiveHttpService) / [`open_html_dsd_stream`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=open_html_dsd_stream) (HTTP/1.1 + HTTP/2
+  zero-JS live streaming).
 
-## Verification
+## License
 
-```bash
-cargo test --locked -p nativeview-sync-server
-cargo test --locked -p nativeview-sync-server --test zero_alloc -- --test-threads=1
-cargo bench --locked -p nativeview-sync-server -- --test
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -54,6 +54,7 @@ impl PresenceThrottler {
         }
     }
 
+    /// Sets the minimum interval in milliseconds between coalesced presence flushes.
     #[inline]
     pub const fn set_interval_ms(&mut self, interval_ms: u64) {
         self.interval_ms = if interval_ms == 0 { 1 } else { interval_ms };
@@ -77,6 +78,7 @@ impl PresenceThrottler {
         }
     }
 
+    /// Returns the currently configured maximum metadata payload size in bytes.
     #[inline]
     pub const fn max_meta_bytes(&self) -> u16 {
         self.max_meta_bytes

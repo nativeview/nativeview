@@ -47,6 +47,7 @@ pub struct LiveSessionGuard {
 }
 
 impl LiveSessionGuard {
+    /// Returns the opaque per-stream token guarded by this handle.
     #[inline]
     pub fn token(&self) -> &str {
         &self.token
@@ -76,10 +77,12 @@ impl Default for LiveSessionRegistry {
 }
 
 impl LiveSessionRegistry {
+    /// Creates a registry capped at [`DEFAULT_MAX_LIVE_SESSIONS`] concurrent entries.
     pub fn new() -> Self {
         Self::with_capacity(DEFAULT_MAX_LIVE_SESSIONS)
     }
 
+    /// Creates a registry bounded to at most `max_entries` active stream tokens (`>= 1`).
     pub fn with_capacity(max_entries: usize) -> Self {
         Self {
             flags: Arc::new(Mutex::new(HashMap::new())),
@@ -115,6 +118,7 @@ impl LiveSessionRegistry {
         })
     }
 
+    /// Returns `true` if `token` corresponds to an active, open HTTP/2+ live stream.
     pub fn is_live_active(&self, token: &str) -> bool {
         if token.is_empty() {
             return false;
@@ -126,6 +130,7 @@ impl LiveSessionRegistry {
             .is_some_and(|flag| flag.load(Ordering::Acquire))
     }
 
+    /// Removes `token` from the registry.
     pub fn unregister(&self, token: &str) {
         self.flags
             .lock()
@@ -133,14 +138,17 @@ impl LiveSessionRegistry {
             .remove(token);
     }
 
+    /// Returns the total number of tracked entries (including closed entries not yet pruned).
     pub fn len(&self) -> usize {
         self.flags.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
+    /// Returns `true` when the registry contains zero entries.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// Returns the number of entries whose `live_active` flag is currently `true`.
     pub fn active_count(&self) -> usize {
         self.flags
             .lock()
@@ -160,14 +168,19 @@ pub struct LiveStreamHandle {
 }
 
 impl LiveStreamHandle {
+    /// Returns `true` while the paired HTTP/2+ Declarative Shadow DOM stream is open.
     #[inline]
     pub fn is_live_active(&self) -> bool {
         self.live_active.load(Ordering::Acquire)
     }
+
+    /// Clones the shared `AtomicBool` tracking whether the stream is currently live.
     #[inline]
     pub fn live_active_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.live_active)
     }
+
+    /// Returns the minted opaque per-stream token when registered with a [`LiveSessionRegistry`].
     #[inline]
     pub fn session_token(&self) -> Option<&str> {
         self.session_token.as_deref()

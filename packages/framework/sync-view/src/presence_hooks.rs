@@ -203,6 +203,7 @@ where
         self.as_reader().for_each_cursor(f);
     }
 
+    /// Downgrades this read/write handle into a read-only [`UsePresenceReader`].
     #[inline]
     pub fn as_reader(&self) -> UsePresenceReader<P> {
         UsePresenceReader {

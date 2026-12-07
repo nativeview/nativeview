@@ -1,37 +1,72 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-sync-web`
 
-Browser WebSocket / HTTP/3 WebTransport sync driver and `wasm32` bindings connecting `nativeview-sync` + `nativeview-wire-core` to a `nativeview-sync` `RoomHandle`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-sync-web.svg)](https://crates.io/crates/nativeview-sync-web)
+[![docs.rs](https://docs.rs/nativeview-sync-web/badge.svg)](https://docs.rs/nativeview-sync-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & Architecture
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Target-Independent Sans-I/O `WebSyncDriver`**: Drives `NvWireHello` handshake, `SyncFrame` / `PresenceFrame` mux/demux over `NvWireFrame` v2 (reliable stream vs RFC 9221 `NV_WIRE_FLAG_DATAGRAM` datagrams), bounded `WireStreamDeframer` stream reassembly, exponential + deterministic jitter `ReconnectBackoff`, idle Ping/Pong heartbeats, 20–30 Hz presence tick scheduling, and `visibilitychange` / `pagehide` clean `LeaveRoom` + `PresenceOp::PeerLeft` teardown — exhaustively tested and zero-alloc guarded on native hosts.
-- **Minimal-WASM Browser Bindings (`wasm32`)**: `BrowserSyncClient`, `BrowserSyncClock`, binary `ArrayBuffer` `WebSocket` transport, `WebTransport` feature detection + RFC 9221 datagram stream connector with automatic fallback to `WebSocket`, `window`/`document` `pagehide` & `visibilitychange` listeners with RAII `Drop` teardown, `requestAnimationFrame` / `setInterval` presence flush loop, and direct `RoomHandle` integration.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-sync-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync-web)
+
+Browser WebTransport / WebSocket sync driver and `wasm32` bindings for
+[`nativeview-sync`](https://docs.rs/nativeview-sync).
+
+![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+## Overview
+
+`nativeview-sync-web` drives the `NvWireFrame` v2 binary protocol between a
+browser client and a `nativeview-sync-server` room. Its protocol core —
+[`WebSyncDriver`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WebSyncDriver), [`RoomDriverAdapter`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=RoomDriverAdapter), [`WireStreamDeframer`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WireStreamDeframer), and
+[`ReconnectBackoff`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=ReconnectBackoff) — is completely sans-I/O so it compiles, benchmarks,
+and tests deterministically on native hosts with zero `tokio`, `hyper`, or
+`serde_json` dependencies.
+
+On `wasm32-unknown-unknown`, [`BrowserSyncClient`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=BrowserSyncClient) connects a
+[`nativeview_sync::RoomHandle`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=nativeview_sync%3A%3ARoomHandle) directly to `WebTransport` (with automatic
+RFC 9221 presence datagrams and `WebSocket` fallback), wires `visibilitychange`
+and `pagehide` lifecycle teardown, and drives 20–30 Hz presence ticks with
+zero steady-state allocations.
+
+Most web applications consume this crate indirectly through `nativeview` or
+pair [`BrowserSyncClient`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=BrowserSyncClient) with `nativeview-sync-view`'s `RoomProvider`.
+
+## Quick Start
 
 ```rust
-use nativeview_sync::{PeerId, RoomId, SyncClient};
-use nativeview_sync_web::{BrowserCapabilities, WebSyncConfig, WebSyncDriver};
+use nativeview_sync_web::{
+    ActiveTransportKind, BrowserCapabilities, DriverPhase, WebSyncConfig, WebSyncDriver,
+};
 
-let room_id = RoomId::of("docs.web.driver");
-let cfg = WebSyncConfig::new("wss://example.invalid/nativeview-wire").with_bearer_token("demo-token");
-let mut driver = WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only());
-let mut client = SyncClient::new(room_id, PeerId::new(1));
+let config = WebSyncConfig::new("wss://example.com/nativeview-wire")
+    .with_webtransport_url("https://example.com:4433/nativeview-wire")
+    .with_bearer_token("session-token");
 
+let mut driver = WebSyncDriver::new(config, BrowserCapabilities::webtransport_and_websocket());
 let transport = driver.begin_connect().unwrap();
-let hello = driver.on_transport_open(transport, 1_000).unwrap();
-assert!(!hello.is_empty());
-assert_eq!(client.room_id(), room_id);
+assert_eq!(transport, ActiveTransportKind::WebTransport);
+
+let hello_bytes = driver.on_transport_open(transport, 1_000).unwrap();
+assert!(!hello_bytes.is_empty());
+assert_eq!(driver.phase(), DriverPhase::Handshaking { transport });
 ```
 
-## Invariants
+## Key Types & Architecture
 
-- Zero `tokio`, `hyper`, `axum`, or `serde_json` dependencies across all targets; `wasm-bindgen`, `js-sys`, and `web-sys` are strictly `cfg(target_arch = "wasm32")` gated.
-- Zero steady-state heap allocations in `WebSyncDriver` presence datagram encode/decode and inbound `PresenceFrame` dispatch.
+- **Configuration & Selection**: [`WebSyncConfig`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WebSyncConfig), [`BrowserCapabilities`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=BrowserCapabilities),
+  [`ActiveTransportKind`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=ActiveTransportKind), [`ReconnectBackoff`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=ReconnectBackoff), and [`WebSyncError`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WebSyncError).
+- **Sans-I/O Protocol Core**: [`WebSyncDriver`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WebSyncDriver) manages handshaking,
+  heartbeats, reconnect backoff, reliable `SyncFrame` flushing, and presence
+  datagrams; [`RoomDriverAdapter`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=RoomDriverAdapter) binds it to a [`nativeview_sync::RoomHandle`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=nativeview_sync%3A%3ARoomHandle).
+- **Stream Deframing**: [`WireStreamDeframer`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WireStreamDeframer) incrementally deframes
+  self-delimiting `NvWireFrame` v2 packets from byte-oriented WebTransport
+  streams with header-first size validation and a zero-copy fast path.
+- **Browser Bindings**: [`BrowserSyncClient`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=BrowserSyncClient), [`BrowserSyncClock`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=BrowserSyncClock), and
+  [`detect_browser_capabilities`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=detect_browser_capabilities) adapt the driver to browser APIs on
+  `wasm32-unknown-unknown`.
 
-## Verification
+## License
 
-```bash
-cargo test --locked -p nativeview-sync-web
-cargo test --locked -p nativeview-sync-web --test zero_alloc -- --test-threads=1
-cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-sync-web --lib -- -D warnings
-cargo bench --locked -p nativeview-sync-web -- --test
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

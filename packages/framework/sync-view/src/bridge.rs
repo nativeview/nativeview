@@ -75,11 +75,13 @@ impl SyncBridge {
         }
     }
 
+    /// Returns `true` while the owning [`RoomProvider`] scope is still mounted.
     #[inline]
     pub fn is_alive(&self) -> bool {
         self.slots.borrow().alive
     }
 
+    /// Returns the reactive [`ScopeId`] that owns this bridge's room-level triggers.
     #[inline]
     pub fn provider_scope(&self) -> ScopeId {
         self.provider_scope
@@ -97,26 +99,31 @@ impl SyncBridge {
         self.status_trigger.dispose();
     }
 
+    /// Returns a reference to the underlying [`RoomHandle`].
     #[inline]
     pub fn room(&self) -> &RoomHandle {
         &self.room
     }
 
+    /// Returns the reactive [`Trigger`] notified when [`RoomStatus`] changes.
     #[inline]
     pub fn status_trigger(&self) -> Trigger {
         self.status_trigger
     }
 
+    /// Returns the reactive [`Trigger`] notified on peer join, leave, or metadata edits.
     #[inline]
     pub fn presence_meta_trigger(&self) -> Trigger {
         self.presence_meta_trigger
     }
 
+    /// Returns the reactive [`Trigger`] notified on remote cursor or metadata updates.
     #[inline]
     pub fn presence_cursor_trigger(&self) -> Trigger {
         self.presence_cursor_trigger
     }
 
+    /// Returns the reactive [`Trigger`] notified when the local peer's cursor changes.
     #[inline]
     pub fn presence_local_cursor_trigger(&self) -> Trigger {
         self.presence_local_cursor_trigger
@@ -329,6 +336,8 @@ pub struct ReactiveRoomProvider<V, F> {
 }
 
 impl<V: View + 'static, F: Fn() -> V + 'static> ReactiveRoomProvider<V, F> {
+    /// Creates a reactive provider that remounts `render` inside a fresh [`RoomProvider`]
+    /// whenever `room` changes.
     #[inline]
     pub fn new<M>(room: impl IntoProp<RoomHandle, M>, render: F) -> Self {
         Self {

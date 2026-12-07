@@ -14,6 +14,7 @@ use crate::config::{BrowserCapabilities, WebSyncConfig, WebSyncError};
 pub struct BrowserSyncClock;
 
 impl BrowserSyncClock {
+    /// Creates a new [`BrowserSyncClock`] instance.
     #[inline]
     pub const fn new() -> Self {
         Self
@@ -111,6 +112,7 @@ impl BrowserSyncClient {
         }
     }
 
+    /// Returns a reference to the [`RoomHandle`] driven by this browser client.
     #[inline]
     pub fn room(&self) -> &RoomHandle {
         &self.room

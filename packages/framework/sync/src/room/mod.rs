@@ -45,6 +45,7 @@ pub struct Room<P: RoomPolicy = AllowAllPolicy> {
 }
 
 impl Room<AllowAllPolicy> {
+    /// Creates a new sans-I/O `Room` using the default [`AllowAllPolicy`].
     pub fn new(config: RoomConfig) -> Self {
         Self::with_policy(config, AllowAllPolicy)
     }
@@ -85,46 +86,55 @@ impl<P: RoomPolicy> Room<P> {
         }
     }
 
+    /// Returns the clamped [`RoomConfig`] governing this room.
     #[inline]
     pub const fn config(&self) -> &RoomConfig {
         &self.config
     }
 
+    /// Returns this room's [`RoomId`].
     #[inline]
     pub const fn room_id(&self) -> RoomId {
         self.config.room_id
     }
 
+    /// Returns the active monotonic room epoch.
     #[inline]
     pub const fn room_epoch(&self) -> u32 {
         self.room_epoch
     }
 
+    /// Returns a shared reference to the room's authoritative [`SyncDoc`].
     #[inline]
     pub const fn doc(&self) -> &SyncDoc {
         &self.doc
     }
 
+    /// Returns a mutable reference to the room's authoritative [`SyncDoc`].
     #[inline]
     pub fn doc_mut(&mut self) -> &mut SyncDoc {
         &mut self.doc
     }
 
+    /// Returns a shared reference to the room's [`PresenceTable`].
     #[inline]
     pub const fn presence(&self) -> &PresenceTable {
         &self.presence
     }
 
+    /// Returns the number of currently joined peer sessions.
     #[inline]
     pub fn peer_count(&self) -> usize {
         self.peers.len()
     }
 
+    /// Returns `true` if `session_id` is currently joined to this room.
     #[inline]
     pub fn is_peer_joined(&self, session_id: SessionId) -> bool {
         self.peers.contains_key(&session_id)
     }
 
+    /// Iterates over all currently joined peer [`SessionId`]s.
     #[inline]
     pub fn joined_sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
         self.peers.keys().copied()
@@ -145,6 +155,7 @@ impl<P: RoomPolicy> Room<P> {
         self.presence.take_ui_dirty()
     }
 
+    /// Returns the cumulative count of reliable deltas shed for `session_id` under backpressure.
     #[inline]
     pub fn peer_dropped_deltas(&self, session_id: SessionId) -> u64 {
         self.peers
@@ -152,6 +163,7 @@ impl<P: RoomPolicy> Room<P> {
             .map_or(0, |s| s.dropped_deltas)
     }
 
+    /// Returns the number of queued reliable deltas waiting in `session_id`'s outbox.
     #[inline]
     pub fn peer_outbox_len(&self, session_id: SessionId) -> usize {
         self.peers
@@ -159,6 +171,7 @@ impl<P: RoomPolicy> Room<P> {
             .map_or(0, |s| s.delta_outbox.len())
     }
 
+    /// Returns the number of queued reliable control packets waiting for `session_id`.
     #[inline]
     pub fn peer_control_outbox_len(&self, session_id: SessionId) -> usize {
         self.peers
@@ -166,6 +179,7 @@ impl<P: RoomPolicy> Room<P> {
             .map_or(0, |s| s.control_outbox.len())
     }
 
+    /// Returns the number of queued rejection packets for unjoined sessions.
     #[inline]
     pub fn unjoined_outbox_len(&self) -> usize {
         self.unjoined_outbox.len()

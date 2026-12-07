@@ -15,62 +15,109 @@ use crate::wire::SyncRejectReason;
 /// [`crate::PresenceTable`], [`crate::Room`], and [`crate::SyncClient`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncError {
+    /// Low-level binary codec error from `nativeview-codec`.
     Codec(CodecError),
+    /// CRDT delta wire decoding/validation error from `nativeview-interop`.
     CrdtWire(CrdtWireError),
+    /// Outer `NvWireFrame` framing error from `nativeview-wire-core`.
     Wire(NvWireError),
+    /// Failed to encode a structured [`crate::SyncValue`] as RFC 8949 CBOR.
     CborEncode(String),
+    /// Failed to validate or decode an RFC 8949 CBOR value payload.
     CborDecode(String),
+    /// Wire frame declared an unsupported protocol version byte.
     UnsupportedVersion(u8),
+    /// Wire frame contained an unrecognized operation discriminator byte.
     InvalidOp(u8),
+    /// `JoinRoom` declared an unrecognized [`crate::PeerRole`] byte.
     InvalidRole(u8),
+    /// `JoinAck` declared an unrecognized [`crate::AuthorityMode`] byte.
     InvalidAuthorityMode(u8),
+    /// `SyncReject` declared an unrecognized [`crate::SyncRejectReason`] byte.
     InvalidRejectReason(u8),
+    /// A reserved zero header/body field contained a non-zero value.
     NonZeroReserved(u16),
+    /// Frame header set one or more undefined flag bits.
     UnknownFlags(u16),
+    /// Payload or collection exceeded a hard security/MTU byte cap.
     PayloadTooLarge {
+        /// Human-readable label identifying the bounded field.
         kind: &'static str,
+        /// Observed byte or element length.
         len: usize,
+        /// Maximum permitted length.
         max: usize,
     },
+    /// Presence frame entry count fell outside `[min..=max]`.
     InvalidEntryCount {
+        /// Observed entry count.
         count: usize,
+        /// Minimum permitted entry count.
         min: usize,
+        /// Maximum permitted entry count.
         max: usize,
     },
+    /// Operation targeted an existing slot with an incompatible CRDT family.
     SlotKindMismatch {
+        /// Target state slot key.
         key: StateKey,
+        /// CRDT kind requested by the operation.
         expected: SyncSlotKind,
+        /// Existing CRDT kind stored in the slot.
         actual: SyncSlotKind,
     },
+    /// Document reached its configured `max_slots` capacity.
     SlotLimitExceeded {
+        /// Configured maximum number of slots.
         max_slots: usize,
     },
+    /// Peer exceeded its bounded out-of-order sequence gap tracker capacity.
     OutOfOrderGapLimitExceeded {
+        /// Peer that produced too many unbridged sequence gaps.
         peer: PeerId,
+        /// Configured maximum gaps per peer.
         max_gaps: usize,
     },
+    /// Incoming frame's room epoch did not match the active room epoch.
     EpochMismatch {
+        /// Expected room epoch.
         expected: u32,
+        /// Epoch carried in the incoming frame.
         actual: u32,
     },
+    /// Room or presence table reached its configured peer capacity.
     RoomFull {
+        /// Configured maximum number of peers.
         max_peers: usize,
     },
+    /// Frame referenced a [`SessionId`] not currently joined to the room.
     SessionNotFound(SessionId),
+    /// Frame targeted a different [`RoomId`] than the receiving room/client.
     RoomMismatch {
+        /// Expected room identifier.
         expected: RoomId,
+        /// Room identifier carried in the incoming frame.
         actual: RoomId,
     },
+    /// Operation was denied by [`crate::RoomPolicy`].
     Unauthorized(SyncRejectReason),
+    /// Record or presence entry claimed a [`PeerId`] different from the session's bound peer.
     PeerSpoofing {
+        /// Authenticated peer ID bound to the session.
         session_peer: PeerId,
+        /// Spoofed peer ID claimed inside the frame or record.
         record_peer: PeerId,
     },
+    /// Record HLC physical timestamp exceeded the server's clock-drift tolerance.
     ClockDriftExceeded {
+        /// Physical timestamp (ms) claimed by the record.
         record_ms: u64,
+        /// Server wall-clock timestamp (ms) at ingestion.
         server_ms: u64,
+        /// Configured maximum future drift in milliseconds.
         max_drift_ms: u64,
     },
+    /// Value failed semantic or type validation.
     InvalidValue(&'static str),
 }
 

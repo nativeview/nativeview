@@ -17,16 +17,19 @@ pub trait SyncClock: MaybeSend + MaybeSync {
 pub struct ManualSyncClock(AtomicU64);
 
 impl ManualSyncClock {
+    /// Creates a manual clock initialized to `initial_ms`.
     #[inline]
     pub const fn new(initial_ms: u64) -> Self {
         Self(AtomicU64::new(initial_ms))
     }
 
+    /// Sets the clock directly to `ms`.
     #[inline]
     pub fn set(&self, ms: u64) {
         self.0.store(ms, Ordering::Release);
     }
 
+    /// Advances the clock by `delta_ms` milliseconds and returns the new timestamp.
     #[inline]
     pub fn advance(&self, delta_ms: u64) -> u64 {
         self.0
@@ -34,6 +37,7 @@ impl ManualSyncClock {
             .saturating_add(delta_ms)
     }
 
+    /// Returns the current timestamp in milliseconds.
     #[inline]
     pub fn current(&self) -> u64 {
         self.0.load(Ordering::Acquire)

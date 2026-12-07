@@ -72,12 +72,14 @@ pub struct MemorySyncHub<P: RoomPolicy = AllowAllPolicy> {
 }
 
 impl MemorySyncHub<AllowAllPolicy> {
+    /// Creates an in-memory hub with [`AllowAllPolicy`] and a fixed deterministic RNG seed.
     pub fn new(config: RoomConfig) -> Self {
         Self::with_policy(config, AllowAllPolicy, 0x5EED_CAFE_1234_5678)
     }
 }
 
 impl<P: RoomPolicy> MemorySyncHub<P> {
+    /// Creates an in-memory hub governed by `policy` with an explicit RNG `seed` for fault injection.
     pub fn with_policy(config: RoomConfig, policy: P, seed: u64) -> Self {
         let cap = config.max_peers;
         Self {
@@ -91,26 +93,31 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
         }
     }
 
+    /// Returns a shared reference to the authoritative [`Room`].
     #[inline]
     pub const fn room(&self) -> &Room<P> {
         &self.room
     }
 
+    /// Returns a mutable reference to the authoritative [`Room`].
     #[inline]
     pub fn room_mut(&mut self) -> &mut Room<P> {
         &mut self.room
     }
 
+    /// Looks up a registered [`SyncClient`] by its [`SessionId`].
     #[inline]
     pub fn client(&self, sid: SessionId) -> Option<&SyncClient> {
         self.clients.get(&sid)
     }
 
+    /// Looks up a registered [`SyncClient`] mutably by its [`SessionId`].
     #[inline]
     pub fn client_mut(&mut self, sid: SessionId) -> Option<&mut SyncClient> {
         self.clients.get_mut(&sid)
     }
 
+    /// Updates the programmable [`NetworkFaults`] profile applied during frame pumping.
     #[inline]
     pub fn set_faults(&mut self, faults: NetworkFaults) {
         self.faults = faults;

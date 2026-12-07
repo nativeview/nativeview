@@ -32,12 +32,16 @@ pub enum ActiveTransportKind {
 /// Detected runtime transport capabilities of the current browser / test harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BrowserCapabilities {
+    /// Whether binary `WebSocket` is available.
     pub has_websocket: bool,
+    /// Whether HTTP/3 `WebTransport` is available.
     pub has_webtransport: bool,
+    /// Whether unreliable RFC 9221 WebTransport datagrams are supported.
     pub has_datagrams: bool,
 }
 
 impl BrowserCapabilities {
+    /// Capabilities representing a browser that supports only `WebSocket`.
     #[inline]
     pub const fn websocket_only() -> Self {
         Self {
@@ -47,6 +51,7 @@ impl BrowserCapabilities {
         }
     }
 
+    /// Capabilities representing a browser with `WebTransport` (including datagrams) and `WebSocket`.
     #[inline]
     pub const fn webtransport_and_websocket() -> Self {
         Self {
@@ -61,14 +66,22 @@ impl BrowserCapabilities {
 /// [`crate::BrowserSyncClient`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebSyncError {
+    /// Framing or wire-session error from `nativeview-wire-core`.
     Wire(NvWireError),
+    /// CRDT or presence protocol error from `nativeview-sync`.
     Sync(SyncError),
+    /// Invalid driver or client configuration.
     InvalidConfig(&'static str),
+    /// Neither WebTransport nor WebSocket is both configured and supported by the runtime.
     NoSupportedTransport,
+    /// Server explicitly rejected the wire `Hello` handshake.
     Rejected {
+        /// Machine-readable rejection code reported by the server.
         reason: NvWireRejectReason,
+        /// Human-readable rejection detail string.
         detail: String,
     },
+    /// Browser or host transport failure.
     Transport(String),
 }
 
@@ -108,21 +121,37 @@ impl std::error::Error for WebSyncError {}
 /// Configuration for [`crate::WebSyncDriver`] and [`crate::BrowserSyncClient`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSyncConfig {
+    /// WebSocket endpoint URL (`wss://...` or loopback `ws://...`).
     pub ws_url: String,
+    /// Optional HTTP/3 WebTransport endpoint URL (`https://...`).
     pub webtransport_url: Option<String>,
+    /// Optional SHA-256 certificate hash for self-signed WebTransport development servers.
     pub cert_hash: Option<[u8; 32]>,
+    /// Bearer token sent inside `NvWireHello` during handshake authentication.
     pub bearer_token: String,
+    /// Client label reported in `NvWireHello`.
     pub client_name: String,
+    /// Maximum accepted `NvWireFrame` payload size in bytes.
     pub max_frame_bytes: usize,
+    /// Maximum accepted `SyncDelta` payload size in bytes.
     pub max_delta_bytes: usize,
+    /// Initial reconnect backoff delay in milliseconds.
     pub reconnect_base_ms: u64,
+    /// Maximum reconnect backoff cap in milliseconds.
     pub reconnect_max_ms: u64,
+    /// Deterministic PRNG seed for reconnect equal-jitter.
     pub jitter_seed: u64,
+    /// Handshake timeout in milliseconds (`0` disables timeout).
     pub handshake_timeout_ms: u64,
+    /// Idle heartbeat `Ping` interval in milliseconds (`0` disables keepalive).
     pub heartbeat_interval_ms: u64,
+    /// Maximum wait for a `Pong` reply before forcing reconnect, in milliseconds.
     pub heartbeat_timeout_ms: u64,
+    /// Cadence for sweeping expired remote presence entries, in milliseconds.
     pub presence_sweep_interval_ms: u64,
+    /// Local remote-presence TTL window in milliseconds.
     pub presence_ttl_ms: u64,
+    /// When `true`, prefer WebTransport over WebSocket whenever both are available.
     pub prefer_webtransport: bool,
 }
 
@@ -149,36 +178,43 @@ impl WebSyncConfig {
         }
     }
 
+    /// Configures an HTTP/3 WebTransport endpoint URL (`https://...`).
     pub fn with_webtransport_url(mut self, url: impl Into<String>) -> Self {
         self.webtransport_url = Some(url.into());
         self
     }
 
+    /// Pins a SHA-256 server certificate hash for self-signed WebTransport endpoints.
     pub fn with_cert_hash(mut self, sha256: [u8; 32]) -> Self {
         self.cert_hash = Some(sha256);
         self
     }
 
+    /// Sets the bearer token presented in the wire `Hello` handshake.
     pub fn with_bearer_token(mut self, token: impl Into<String>) -> Self {
         self.bearer_token = token.into();
         self
     }
 
+    /// Sets the client identifier string reported during the wire `Hello` handshake.
     pub fn with_client_name(mut self, name: impl Into<String>) -> Self {
         self.client_name = name.into();
         self
     }
 
+    /// Sets the maximum accepted `NvWireFrame` size in bytes.
     pub fn with_max_frame_bytes(mut self, max_bytes: usize) -> Self {
         self.max_frame_bytes = max_bytes;
         self
     }
 
+    /// Sets the maximum accepted CRDT `SyncDelta` byte length.
     pub fn with_max_delta_bytes(mut self, max_bytes: usize) -> Self {
         self.max_delta_bytes = max_bytes;
         self
     }
 
+    /// Configures exponential reconnect backoff bounds (`base_ms`..=`max_ms`).
     pub fn with_reconnect_backoff(mut self, base_ms: u64, max_ms: u64) -> Self {
         let base = base_ms.max(1);
         self.reconnect_base_ms = base;
@@ -186,27 +222,32 @@ impl WebSyncConfig {
         self
     }
 
+    /// Sets the deterministic equal-jitter seed used by [`ReconnectBackoff`].
     pub fn with_jitter_seed(mut self, seed: u64) -> Self {
         self.jitter_seed = seed.max(1);
         self
     }
 
+    /// Sets the handshake timeout in milliseconds (`0` disables timeout).
     pub fn with_handshake_timeout_ms(mut self, timeout_ms: u64) -> Self {
         self.handshake_timeout_ms = timeout_ms;
         self
     }
 
+    /// Configures idle `Ping` interval and `Pong` timeout in milliseconds.
     pub fn with_heartbeat(mut self, interval_ms: u64, timeout_ms: u64) -> Self {
         self.heartbeat_interval_ms = interval_ms;
         self.heartbeat_timeout_ms = timeout_ms.max(1);
         self
     }
 
+    /// Sets the local presence TTL sweep interval in milliseconds.
     pub fn with_presence_sweep_interval_ms(mut self, interval_ms: u64) -> Self {
         self.presence_sweep_interval_ms = interval_ms;
         self
     }
 
+    /// Controls whether WebTransport is attempted before falling back to WebSocket.
     pub fn with_prefer_webtransport(mut self, prefer: bool) -> Self {
         self.prefer_webtransport = prefer;
         self
@@ -248,6 +289,7 @@ pub struct ReconnectBackoff {
 }
 
 impl ReconnectBackoff {
+    /// Creates a deterministic equal-jitter backoff generator clamped to `[1, max_ms]`.
     #[inline]
     pub const fn new(base_ms: u64, max_ms: u64, seed: u64) -> Self {
         let base = if base_ms == 0 { 1 } else { base_ms };
@@ -265,11 +307,13 @@ impl ReconnectBackoff {
         }
     }
 
+    /// Returns the number of consecutive reconnect attempts since the last reset.
     #[inline]
     pub const fn attempt(&self) -> u32 {
         self.attempt
     }
 
+    /// Resets the consecutive attempt counter to `0` after a successful handshake.
     #[inline]
     pub const fn reset(&mut self) {
         self.attempt = 0;

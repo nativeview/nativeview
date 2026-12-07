@@ -10,17 +10,29 @@ use nativeview_wire_core::NvWireError;
 /// Unified error type returned by `nativeview-sync-server` registry, transport, and projection APIs.
 #[derive(Debug)]
 pub enum SyncServerError {
+    /// CRDT or presence protocol error from `nativeview-sync`.
     Sync(SyncError),
+    /// Wire frame codec error from `nativeview-wire-core`.
     WireCore(NvWireError),
+    /// Network transport error from `nativeview-wire`.
     Wire(NvWireTransportError),
+    /// Declarative Shadow DOM streaming error from `nativeview-backend-web`.
     Streaming(StreamingError),
+    /// Target [`RoomId`] is not registered in [`crate::RoomRegistry`].
     RoomNotFound(RoomId),
+    /// Single-consumer wire event lane was already claimed by another driver.
     LaneAlreadyTaken(&'static str),
+    /// Failed to initialize a [`crate::UiHostPool`] worker thread or runtime.
     PoolInit(String),
+    /// All [`crate::UiHostPool`] worker slots or live-session entries are full.
     PoolOverloaded,
+    /// [`crate::UiHostPool`] workers have shut down.
     PoolClosed,
+    /// Server-side UI rendering or initial projection failed.
     Render(String),
+    /// HTTP response construction failed.
     Http(String),
+    /// Caller supplied an invalid configuration value.
     InvalidConfig(&'static str),
 }
 

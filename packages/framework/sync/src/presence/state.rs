@@ -15,8 +15,11 @@ use crate::{
 /// Lightweight POD remote cursor entry returned by `presence.cursors()` (zero CBOR decoding).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PeerCursor {
+    /// Remote peer advertising this cursor.
     pub peer_id: PeerId,
+    /// Horizontal cursor coordinate.
     pub x: f32,
+    /// Vertical cursor coordinate.
     pub y: f32,
 }
 
@@ -24,8 +27,11 @@ pub struct PeerCursor {
 /// on join/leave/metadata changes — never on 30 Hz cursor moves).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PeerMeta<P> {
+    /// Peer identifier.
     pub peer_id: PeerId,
+    /// `true` when this entry represents the local peer.
     pub is_self: bool,
+    /// Decoded custom metadata value, or `None` if absent or incompatible with `P`.
     pub meta: Option<P>,
 }
 
@@ -33,9 +39,13 @@ pub struct PeerMeta<P> {
 /// `presence.others()` and `presence.all()`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PeerPresence<P> {
+    /// Peer identifier.
     pub peer_id: PeerId,
+    /// `true` when this entry represents the local peer.
     pub is_self: bool,
+    /// Current `(x, y)` cursor coordinates, if advertised.
     pub cursor: Option<(f32, f32)>,
+    /// Decoded custom metadata value, if present.
     pub meta: Option<P>,
 }
 

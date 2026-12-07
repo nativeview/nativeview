@@ -28,52 +28,81 @@ pub const PRESENCE_WIRE_BUF_LEN: usize =
 /// Lifecycle phase of [`WebSyncDriver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriverPhase {
+    /// Idle or manually paused offline with no active transport.
     Disconnected,
+    /// Opening the selected underlying browser transport.
     Connecting {
+        /// Transport currently being dialed.
         transport: ActiveTransportKind,
     },
+    /// Transport is open; waiting for the server's `HelloAck` or `Reject`.
     Handshaking {
+        /// Active transport carrying the handshake.
         transport: ActiveTransportKind,
     },
+    /// Wire handshake completed and room synchronization is active.
     Ready {
+        /// Active transport carrying sync and presence traffic.
         transport: ActiveTransportKind,
+        /// `true` when unreliable RFC 9221 presence datagrams were negotiated.
         datagrams_enabled: bool,
     },
+    /// Waiting for exponential-jitter reconnect backoff before dialing again.
     Reconnecting {
+        /// Monotonic timestamp (ms) at which the next dial attempt is due.
         retry_at_ms: u64,
     },
+    /// Permanently closed (e.g. after `pagehide` or server handshake rejection).
     Closed,
 }
 
 /// Outbound I/O command emitted by [`WebSyncDriver::tick`], `on_visibility_change`, or `on_pagehide`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriverAction<'a> {
+    /// Dial the indicated browser transport.
     Connect(ActiveTransportKind),
+    /// Transmit a complete wire frame over the reliable stream/WebSocket.
     SendReliable(&'a [u8]),
+    /// Transmit a presence wire frame over the unreliable WebTransport datagram lane.
     SendDatagram(&'a [u8]),
+    /// Close the currently open transport handle.
     CloseTransport,
 }
 
 /// Outcome of ingesting one reliable or datagram wire frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DriverIngestResult {
+    /// Server accepted `NvWireHello` and established a session.
     HandshakeComplete {
+        /// Server-assigned wire session identifier.
         session_id: u32,
+        /// Negotiated server capability bitmask.
         server_capabilities: u32,
+        /// Whether unreliable presence datagrams are enabled for this session.
         datagrams_enabled: bool,
     },
+    /// Server rejected `NvWireHello`; the driver transitioned to [`DriverPhase::Closed`].
     HandshakeRejected {
+        /// Machine-readable wire rejection code.
         reason: NvWireRejectReason,
+        /// Human-readable rejection detail string.
         detail: String,
     },
+    /// A `StateSync` `SyncFrame` was decoded and applied to [`SyncClient`].
     SyncApplied,
+    /// A `PresenceFrame` was decoded and applied (`usize` entries ingested).
     PresenceApplied(usize),
+    /// Server keepalive `Ping` received (a `Pong` reply is queued for drain).
     ControlPing,
+    /// Server keepalive `Pong` received, clearing the pending heartbeat deadline.
     ControlPong,
+    /// Server sent `Bye` and the driver scheduled reconnect.
     ServerBye,
     /// Non-sync frame (e.g. `SceneKeyframe`, `CommandDelta`, `Rpc`, `Push`) sharing the wire.
     PassThrough {
+        /// Wire frame kind passed through to another subsystem.
         kind: NvWireKind,
+        /// Payload byte length of the pass-through frame.
         payload_len: usize,
     },
 }
@@ -102,6 +131,7 @@ pub struct WebSyncDriver {
 }
 
 impl WebSyncDriver {
+    /// Creates a new sans-I/O [`WebSyncDriver`] in [`DriverPhase::Disconnected`].
     pub fn new(config: WebSyncConfig, caps: BrowserCapabilities) -> Self {
         let wire = NvWireClientSession::new(
             config.bearer_token.clone(),
@@ -136,26 +166,31 @@ impl WebSyncDriver {
         }
     }
 
+    /// Returns the immutable [`WebSyncConfig`] used by this driver.
     #[inline]
     pub const fn config(&self) -> &WebSyncConfig {
         &self.config
     }
 
+    /// Returns the runtime [`BrowserCapabilities`] supplied at construction.
     #[inline]
     pub const fn capabilities(&self) -> BrowserCapabilities {
         self.caps
     }
 
+    /// Returns the current [`DriverPhase`].
     #[inline]
     pub const fn phase(&self) -> DriverPhase {
         self.phase
     }
 
+    /// Returns the server capability bitmask negotiated during `HelloAck`.
     #[inline]
     pub const fn server_capabilities(&self) -> u32 {
         self.server_capabilities
     }
 
+    /// Returns `true` when the driver is [`DriverPhase::Ready`] with datagrams enabled.
     #[inline]
     pub const fn uses_datagrams(&self) -> bool {
         matches!(
@@ -167,11 +202,13 @@ impl WebSyncDriver {
         )
     }
 
+    /// Returns the current consecutive reconnect attempt counter.
     #[inline]
     pub const fn reconnect_attempt(&self) -> u32 {
         self.backoff.attempt()
     }
 
+    /// Returns wire-layer frame and byte metrics from the underlying `NvWireClientSession`.
     #[inline]
     pub fn wire_metrics(&self) -> nativeview_wire_core::NvWireMetrics {
         self.wire.metrics()

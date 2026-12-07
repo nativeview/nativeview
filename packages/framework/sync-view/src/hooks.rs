@@ -294,6 +294,7 @@ where
         binding.bridge.room().read_rga_len_slot(binding.slot)
     }
 
+    /// Returns `true` when the synced list has zero visible items (tracks this slot's trigger).
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -304,6 +305,7 @@ where
         self.try_push(value).unwrap_or(OpId::ZERO)
     }
 
+    /// Fallible version of [`Self::push`], returning the allocated [`OpId`] or [`SyncError`].
     pub fn try_push(&self, value: T) -> Result<OpId, SyncError> {
         let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().rga_push(key, &value)
@@ -314,6 +316,7 @@ where
         self.try_insert_at(index, value).unwrap_or(OpId::ZERO)
     }
 
+    /// Fallible version of [`Self::insert_at`], returning the allocated [`OpId`] or [`SyncError`].
     pub fn try_insert_at(&self, index: usize, value: T) -> Result<OpId, SyncError> {
         let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().rga_insert_at(key, index, &value)
@@ -324,6 +327,7 @@ where
         self.try_insert_after(after, value).unwrap_or(OpId::ZERO)
     }
 
+    /// Fallible version of [`Self::insert_after`], returning the allocated [`OpId`] or [`SyncError`].
     pub fn try_insert_after(&self, after: Option<OpId>, value: T) -> Result<OpId, SyncError> {
         let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().rga_insert_after(key, after, &value)
@@ -334,6 +338,7 @@ where
         let _ = self.try_remove(id);
     }
 
+    /// Fallible version of [`Self::remove`], returning the tombstone [`OpId`] or [`SyncError`].
     pub fn try_remove(&self, id: OpId) -> Result<OpId, SyncError> {
         let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().rga_remove(key, id)
@@ -354,10 +359,12 @@ where
         rebind_trig.notify();
     }
 
+    /// Returns `true` while an optimistic local mutation on this list awaits server `SyncAck`.
     pub fn is_pending_ack(&self) -> bool {
         self.state.with(|st| st.binding.clone()).is_pending_ack()
     }
 
+    /// Returns the most recent server [`SyncRejectReason`] for this list key, if any.
     pub fn last_rejected(&self) -> Option<SyncRejectReason> {
         self.state.with(|st| st.binding.clone()).last_rejected()
     }
@@ -414,6 +421,7 @@ impl UseSyncedCounter {
         let _ = self.try_increment(delta);
     }
 
+    /// Fallible version of [`Self::increment`], returning the allocated [`OpId`] or [`SyncError`].
     pub fn try_increment(&self, delta: u64) -> Result<OpId, SyncError> {
         let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().pn_increment(key.state_key(), delta)
@@ -425,6 +433,7 @@ impl UseSyncedCounter {
         let _ = self.try_decrement(delta);
     }
 
+    /// Fallible version of [`Self::decrement`], returning the allocated [`OpId`] or [`SyncError`].
     pub fn try_decrement(&self, delta: u64) -> Result<OpId, SyncError> {
         let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().pn_decrement(key.state_key(), delta)
@@ -445,10 +454,12 @@ impl UseSyncedCounter {
         rebind_trig.notify();
     }
 
+    /// Returns `true` while an optimistic counter update awaits server `SyncAck`.
     pub fn is_pending_ack(&self) -> bool {
         self.state.with(|st| st.binding.clone()).is_pending_ack()
     }
 
+    /// Returns the most recent server [`SyncRejectReason`] for this counter key, if any.
     pub fn last_rejected(&self) -> Option<SyncRejectReason> {
         self.state.with(|st| st.binding.clone()).last_rejected()
     }

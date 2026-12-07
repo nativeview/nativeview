@@ -19,9 +19,13 @@ const MIN_ENTRIES_PER_MTU_FRAME: usize =
 /// Reusable scratch buffers for zero-allocation presence tick flushing and TTL sweeps.
 #[derive(Debug, Default)]
 pub struct PresenceTickScratch {
+    /// Reusable buffer of dirty presence slot indices collected during a tick.
     pub dirty_indices: Vec<usize>,
+    /// Reusable buffer of peer IDs evicted by TTL expiration during a sweep.
     pub expired_peers: Vec<PeerId>,
+    /// Contiguous byte buffer holding all encoded `PresenceFrame`s for the current tick.
     pub wire_buf: Vec<u8>,
+    /// `(start, end)` byte ranges inside [`Self::wire_buf`] for each emitted frame.
     pub frame_ranges: Vec<(usize, usize)>,
 }
 
@@ -42,6 +46,7 @@ impl PresenceTickScratch {
         }
     }
 
+    /// Returns the encoded `PresenceFrame` byte slice at `index`, if present.
     #[inline]
     pub fn frame_slice(&self, index: usize) -> Option<&[u8]> {
         let &(start, end) = self.frame_ranges.get(index)?;

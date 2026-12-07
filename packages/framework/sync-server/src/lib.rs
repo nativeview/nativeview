@@ -1,14 +1,77 @@
-//! Unified live multiplayer & Server-Driven UI (SDUI) server (`nativeview-sync-server`).
+//! Unified live multiplayer and Server-Driven UI (SDUI) server for Native View
+//! Engine.
 //!
-//! Coordinates one authoritative [`nativeview_sync::Room`] per `RoomId` across all three client
-//! tiers, hosting `nativeview-view` / `nativeview-sync-view` surfaces:
-//! 1. Offline-first CRDT peers via [`SyncWireServer`] and native transport adapters.
-//! 2. Thin `NV02` native clients via [`UiHostPool`] + [`NvWireProjection`] (zero `mirror_store`).
-//! 3. Zero-JS HTTP/2+ HTML Declarative Shadow DOM browsers via [`UiHostPool`] +
-//!    [`HtmlDsdProjection`] + `nativeview-server` `FormRoute` (`204 No Content` while live,
-//!    `303 See Other` after compaction cap or on HTTP/1.1).
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Overview
+//!
+//! `nativeview-sync-server` hosts authoritative [`nativeview_sync::Room`]
+//! instances inside a thread-safe [`RoomRegistry`] and fans out real-time
+//! updates across all three Native View Engine client tiers from a single
+//! shared `nativeview-view` / `nativeview-sync-view` codebase:
+//!
+//! 1. **Offline-First CRDT Peers** over QUIC, WebTransport, and WebSocket via
+//!    [`SyncWireServer`] and native [`WireSyncTransport`].
+//! 2. **Thin `NV02` Native Clients** via [`UiHostPool`] + [`NvWireProjection`]
+//!    encoding directly from `NodeStore` with zero `mirror_store`.
+//! 3. **Zero-JS HTTP/2+ HTML Declarative Shadow DOM Browsers** via
+//!    [`UiHostPool`] + [`HtmlDsdProjection`] + [`SyncLiveHttpService`]
+//!    (`204 No Content` while live, `303 See Other` PRG fallback on HTTP/1.1 or
+//!    after compaction).
+//!
+//! Applications typically assemble their server binary with `nativeview-server`,
+//! `nativeview-http-hyper`, and `nativeview-sync-server` (or via the
+//! `nativeview` umbrella crate).
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_sync::{RoomConfig, RoomId, SyncKey};
+//! use nativeview_sync_server::{RoomRegistry, SyncPresenceTickScratch};
+//!
+//! const TITLE: SyncKey<String> = SyncKey::of("doc.title");
+//!
+//! let room_id = RoomId::of("roadmap");
+//! let registry = RoomRegistry::new();
+//! registry.create_default_room(RoomConfig::new(room_id));
+//!
+//! let mut outbound = Vec::new();
+//! registry
+//!     .mutate_room_doc(room_id, |doc| {
+//!         Ok(vec![doc.set_lww(TITLE.state_key(), &"Q4 Launch".to_owned(), 1_000)?])
+//!     }, &mut outbound)
+//!     .unwrap();
+//!
+//! let title = registry.with_room_doc(room_id, |doc| {
+//!     doc.read_lww_str(TITLE.state_key()).map(str::to_owned)
+//! });
+//! assert_eq!(title, Some(Some("Q4 Launch".to_owned())));
+//!
+//! // Steady-state 20-30 Hz presence ticks reuse pre-allocated scratch buffers:
+//! let mut scratch = SyncPresenceTickScratch::with_capacity(64);
+//! let (frames, _expired) = registry.tick_presence_into(1_033, &mut scratch, |_, _, _| {}).unwrap();
+//! assert_eq!(frames, 0);
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - **Multi-Room Registry**: [`RoomRegistry`], [`UiRoomSubscription`],
+//!   [`PresenceSubscription`], [`RoomUiEvent`], and [`SyncPresenceTickScratch`]
+//!   route CRDT deltas, zero-allocation presence ticks, and overflow-safe UI
+//!   subscriptions.
+//! - **UI Host Pool & Projections**: [`UiHostPool`] drives `!Send`
+//!   `ReactiveSurface` sessions on dedicated Tokio `LocalSet` workers for both
+//!   [`NvWireProjection`] (`NV02` binary wire) and [`HtmlDsdProjection`]
+//!   (Declarative Shadow DOM `<slot>` streaming).
+//! - **Wire & HTTP Transports**: [`SyncWireServer`], [`WireSyncTransport`],
+//!   [`SyncWsUpgradePolicy`] (CSWSH-safe WebSocket upgrade auth), and
+//!   [`SyncLiveHttpService`] / [`open_html_dsd_stream`] (HTTP/1.1 + HTTP/2
+//!   zero-JS live streaming).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod error;
 pub mod host_session;

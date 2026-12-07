@@ -83,13 +83,17 @@ impl Default for RoomRegistry<AllowAllPolicy> {
 }
 
 impl RoomRegistry<AllowAllPolicy> {
+    /// Creates an empty [`RoomRegistry`] whose rooms use [`AllowAllPolicy`].
     pub fn new() -> Self { Self::with_rooms() }
+
+    /// Creates or replaces a room for `config.room_id` using [`AllowAllPolicy`].
     pub fn create_default_room(&self, config: RoomConfig) -> RoomId {
         self.create_room(config, AllowAllPolicy)
     }
 }
 
 impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
+    /// Creates an empty [`RoomRegistry`] parameterized by custom policy `P`.
     pub fn with_rooms() -> Self {
         Self {
             inner: Arc::new(Mutex::new(RegistryInner {
@@ -110,6 +114,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         room_id
     }
 
+    /// Returns `true` if `room_id` is currently registered.
     pub fn has_room(&self, room_id: RoomId) -> bool {
         self.inner
             .lock()
@@ -118,6 +123,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             .contains_key(&room_id)
     }
 
+    /// Returns the number of joined wire peers in `room_id` (`0` if the room does not exist).
     pub fn room_peer_count(&self, room_id: RoomId) -> usize {
         self.inner
             .lock()

@@ -42,21 +42,34 @@ pub const fn is_reserved_server_peer(peer_id: PeerId) -> bool {
 /// Configuration for a sans-I/O [`super::Room`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomConfig {
+    /// Unique 64-bit room identifier.
     pub room_id: RoomId,
+    /// Reserved [`PeerId`] attributed to server-originated mutations and overrides.
     pub server_peer_id: PeerId,
+    /// Write-authority mode negotiated with clients in `JoinAck`.
     pub authority_mode: AuthorityMode,
+    /// Maximum simultaneous peers admitted to the room and its presence table.
     pub max_peers: usize,
+    /// Maximum CRDT slots allocated in the room's [`crate::SyncDoc`].
     pub max_slots: usize,
+    /// Maximum buffered out-of-order sequence gaps tracked per peer.
     pub max_out_of_order_gaps: usize,
+    /// Target presence broadcast frequency in Hz (`1..=60`).
     pub presence_hz: u8,
+    /// Maximum per-peer custom presence metadata length in bytes (`<= 256`).
     pub max_presence_bytes: u16,
+    /// Presence entry expiration TTL in milliseconds.
     pub presence_ttl_ms: u64,
+    /// Maximum tolerated HLC physical timestamp drift ahead of server time (ms).
     pub max_clock_drift_ms: u64,
+    /// Maximum accepted `SyncDelta` payload size in bytes.
     pub max_delta_bytes: usize,
+    /// Bounded reliable delta outbox queue depth per connected peer.
     pub per_peer_outbox_cap: usize,
 }
 
 impl RoomConfig {
+    /// Creates a [`RoomConfig`] for `room_id` with safe default resource bounds.
     #[inline]
     pub const fn new(room_id: RoomId) -> Self {
         Self {
@@ -75,48 +88,56 @@ impl RoomConfig {
         }
     }
 
+    /// Sets the room's [`AuthorityMode`] (`CrdtPeer` or `ServerValidated`).
     #[inline]
     pub const fn with_authority_mode(mut self, mode: AuthorityMode) -> Self {
         self.authority_mode = mode;
         self
     }
 
+    /// Sets the maximum peer capacity (clamped to `1..=HARD_MAX_PRESENCE_PEERS`).
     #[inline]
     pub const fn with_max_peers(mut self, max_peers: usize) -> Self {
         self.max_peers = max_peers;
         self
     }
 
+    /// Sets the bounded per-peer reliable delta outbox queue depth.
     #[inline]
     pub const fn with_outbox_cap(mut self, cap: usize) -> Self {
         self.per_peer_outbox_cap = cap;
         self
     }
 
+    /// Sets the presence entry expiration TTL in milliseconds.
     #[inline]
     pub const fn with_presence_ttl_ms(mut self, ttl_ms: u64) -> Self {
         self.presence_ttl_ms = ttl_ms;
         self
     }
 
+    /// Sets the HLC future clock-drift tolerance in milliseconds.
     #[inline]
     pub const fn with_max_clock_drift_ms(mut self, drift_ms: u64) -> Self {
         self.max_clock_drift_ms = drift_ms;
         self
     }
 
+    /// Sets the maximum CRDT slot count for the room's [`crate::SyncDoc`].
     #[inline]
     pub const fn with_max_slots(mut self, max_slots: usize) -> Self {
         self.max_slots = max_slots;
         self
     }
 
+    /// Sets the maximum buffered out-of-order sequence gaps per peer.
     #[inline]
     pub const fn with_max_out_of_order_gaps(mut self, max_gaps: usize) -> Self {
         self.max_out_of_order_gaps = max_gaps;
         self
     }
 
+    /// Sets the maximum custom presence metadata payload length in bytes (`<= 256`).
     #[inline]
     pub const fn with_max_presence_bytes(mut self, max_bytes: u16) -> Self {
         self.max_presence_bytes = max_bytes;
@@ -127,9 +148,13 @@ impl RoomConfig {
 /// Authenticated peer metadata bound to a live [`SessionId`] inside a [`super::Room`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerPrincipal {
+    /// Transport session identifier bound to this peer.
     pub session_id: SessionId,
+    /// Unique peer identifier assigned to this session.
     pub peer_id: PeerId,
+    /// Negotiated participation role (`CrdtPeer`, `ThinClient`, or `ReadOnly`).
     pub role: PeerRole,
+    /// Authorization token presented during `JoinRoom`.
     pub token: String,
 }
 
@@ -181,7 +206,9 @@ pub enum OutboundChannel {
 /// Ref-counted encoded packet queued for delivery to a peer session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutboundPacket {
+    /// Transport delivery lane (`ReliableSync`, `ReliablePresence`, or `PresenceDatagram`).
     pub channel: OutboundChannel,
+    /// Pre-encoded ref-counted payload bytes for zero-copy multi-peer fan-out.
     pub payload: Bytes,
 }
 

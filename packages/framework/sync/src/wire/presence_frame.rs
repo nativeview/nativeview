@@ -74,14 +74,20 @@ pub enum PresenceOp {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresenceFrameHeader {
+    /// Protocol version byte (`PRESENCE_FRAME_VERSION`).
     pub version: u8,
+    /// Presence operation discriminator (`Update`, `BatchSnapshot`, or `PeerLeft`).
     pub op: PresenceOp,
+    /// Number of entries following this header (`1..=MAX_PRESENCE_ENTRIES`).
     pub entry_count: u16,
+    /// Truncated 32-bit epoch millisecond timestamp of emission.
     pub epoch_ms: u32,
+    /// Target [`RoomId`].
     pub room_id: RoomId,
 }
 
 impl PresenceFrameHeader {
+    /// Creates a v1 [`PresenceFrameHeader`] for `entry_count` entries.
     #[inline]
     pub const fn new(op: PresenceOp, entry_count: u16, room_id: RoomId, epoch_ms: u32) -> Self {
         Self {
@@ -136,11 +142,17 @@ impl PresenceFrameHeader {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresenceEntryHeader {
+    /// Peer whose presence state this entry describes.
     pub peer_id: PeerId,
+    /// Per-peer wrapping RFC 1982 sequence number.
     pub seq: u32,
+    /// Canonical IEEE-754 `f32` bits for cursor X (or quiet NaN when absent).
     pub cursor_x_bits: u32,
+    /// Canonical IEEE-754 `f32` bits for cursor Y (or quiet NaN when absent).
     pub cursor_y_bits: u32,
+    /// Bitmask of `PRESENCE_FLAG_*` flags.
     pub flags: u16,
+    /// Byte length of the custom metadata slice immediately following this header.
     pub meta_len: u16,
 }
 
@@ -178,21 +190,25 @@ impl PresenceEntryHeader {
         }
     }
 
+    /// Returns `true` if [`PRESENCE_FLAG_HAS_CURSOR`] is set.
     #[inline]
     pub const fn has_cursor(&self) -> bool {
         (self.flags & PRESENCE_FLAG_HAS_CURSOR) != 0
     }
 
+    /// Returns `true` if [`PRESENCE_FLAG_HAS_META`] is set.
     #[inline]
     pub const fn has_meta(&self) -> bool {
         (self.flags & PRESENCE_FLAG_HAS_META) != 0
     }
 
+    /// Returns `true` if [`PRESENCE_FLAG_LEAVING`] is set.
     #[inline]
     pub const fn is_leaving(&self) -> bool {
         (self.flags & PRESENCE_FLAG_LEAVING) != 0
     }
 
+    /// Decodes `(x, y)` cursor coordinates when [`Self::has_cursor`] is `true`.
     #[inline]
     pub const fn cursor(&self) -> Option<(f32, f32)> {
         if self.has_cursor() {
@@ -262,11 +278,14 @@ impl PresenceEntryHeader {
 /// Zero-copy borrowed presence entry for stack/arena encoding and validated decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresenceEntryRef<'a> {
+    /// Fixed 24-byte entry header.
     pub header: PresenceEntryHeader,
+    /// Borrowed custom metadata bytes (`meta.len() == header.meta_len`).
     pub meta: &'a [u8],
 }
 
 impl<'a> PresenceEntryRef<'a> {
+    /// Constructs a validated borrowed presence entry, rejecting `meta` above 256 bytes.
     #[inline]
     pub fn new(
         peer_id: PeerId,
@@ -288,6 +307,7 @@ impl<'a> PresenceEntryRef<'a> {
         })
     }
 
+    /// Returns the total encoded wire byte length of this entry (header + metadata).
     #[inline]
     pub const fn encoded_len(&self) -> usize {
         PRESENCE_ENTRY_HEADER_LEN + self.meta.len()
@@ -297,11 +317,14 @@ impl<'a> PresenceEntryRef<'a> {
 /// Owned presence entry for convenience outside zero-allocation hot loops.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresenceEntry {
+    /// Fixed 24-byte entry header.
     pub header: PresenceEntryHeader,
+    /// Owned custom metadata payload (`<= MAX_PRESENCE_PAYLOAD_BYTES`).
     pub meta: Vec<u8>,
 }
 
 impl PresenceEntry {
+    /// Borrows this owned entry as a zero-copy [`PresenceEntryRef`].
     #[inline]
     pub fn as_ref(&self) -> PresenceEntryRef<'_> {
         PresenceEntryRef {
@@ -314,7 +337,9 @@ impl PresenceEntry {
 /// Owned `PresenceFrame` containing a 16-byte header and 1..=64 entries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresenceFrame {
+    /// Fixed 16-byte frame header.
     pub header: PresenceFrameHeader,
+    /// Owned list of presence entries (`1..=MAX_PRESENCE_ENTRIES`).
     pub entries: Vec<PresenceEntry>,
 }
 
@@ -403,6 +428,7 @@ pub fn encode_single_presence_into(
 /// checked upfront in [`Self::decode`] with 0 heap allocations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresenceFrameView<'a> {
+    /// Validated 16-byte frame header.
     pub header: PresenceFrameHeader,
     body: &'a [u8],
 }

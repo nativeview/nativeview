@@ -19,6 +19,7 @@ pub struct WireStreamDeframer {
 }
 
 impl WireStreamDeframer {
+    /// Creates a deframer enforcing an upper bound of `max_frame_bytes` per wire frame.
     pub fn new(max_frame_bytes: usize) -> Self {
         let cap = max_frame_bytes.min(MAX_WIRE_FRAME_BYTES);
         Self {
@@ -27,11 +28,13 @@ impl WireStreamDeframer {
         }
     }
 
+    /// Returns the number of partial-frame carry bytes currently buffered.
     #[inline]
     pub fn buffered_len(&self) -> usize {
         self.buf.len()
     }
 
+    /// Clears any carried partial-frame bytes without releasing buffer capacity.
     #[inline]
     pub fn reset(&mut self) {
         self.buf.clear();

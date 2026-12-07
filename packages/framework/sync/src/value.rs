@@ -31,7 +31,9 @@ const COUNT_MASK: u64 = MAX_FRAME_COUNT;
 /// directly to [`CrdtValue`] variants with zero wrapper overhead. User structs/enums deriving
 /// `minicbor::Encode + minicbor::Decode` use [`CborSync<T>`] or [`crate::impl_sync_value_cbor!`].
 pub trait SyncValue: Sized {
+    /// Encodes `self` into a wire-portable [`CrdtValue`].
     fn to_crdt_value(&self) -> Result<CrdtValue, SyncError>;
+    /// Decodes a value of type `Self` from a wire-portable [`CrdtValue`].
     fn from_crdt_value(val: &CrdtValue) -> Result<Self, SyncError>;
 }
 
@@ -186,7 +188,10 @@ impl SyncValue for Vec<u8> {
 /// via bounded RFC 8949 CBOR inside [`CrdtValue::Bytes`].
 #[repr(transparent)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct CborSync<T>(pub T);
+pub struct CborSync<T>(
+    /// Wrapped CBOR-serializable value.
+    pub T,
+);
 
 impl<T> SyncValue for CborSync<T>
 where

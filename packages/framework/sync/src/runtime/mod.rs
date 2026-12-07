@@ -17,7 +17,9 @@ use crate::{
 /// Visible item in a synced RGA list (`use_synced_list`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncListItem<T> {
+    /// Stable RGA insertion [`OpId`] uniquely identifying this item.
     pub id: OpId,
+    /// Decoded item value.
     pub value: T,
 }
 
@@ -35,9 +37,13 @@ pub enum OutboundWakeKind {
 /// Snapshot of non-slot room signal versions returned by [`RoomHandle::drain_dirty_ui`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirtyUiSnapshot {
+    /// Monotonic version counter bumped when [`RoomStatus`] changes.
     pub status_version: u32,
+    /// Monotonic version counter bumped on peer join, leave, or metadata edits.
     pub presence_meta_version: u32,
+    /// Monotonic version counter bumped on remote cursor or metadata updates.
     pub presence_cursor_version: u32,
+    /// Monotonic version counter bumped when the local peer's cursor changes.
     pub presence_local_cursor_version: u32,
 }
 
@@ -336,21 +342,25 @@ impl RoomHandle {
         }))
     }
 
+    /// Returns this room's [`RoomId`].
     #[inline]
     pub fn room_id(&self) -> RoomId {
         self.0.state.with(|st| st.backend.room_id())
     }
 
+    /// Returns the local [`PeerId`] bound to this room handle.
     #[inline]
     pub fn peer_id(&self) -> PeerId {
         self.0.state.with(|st| st.backend.peer_id())
     }
 
+    /// Returns the current [`RoomStatus`].
     #[inline]
     pub fn status(&self) -> RoomStatus {
         self.0.state.with(|st| st.backend.status())
     }
 
+    /// Samples the room's configured [`SyncClock`] in milliseconds.
     #[inline]
     pub fn now_ms(&self) -> u64 {
         self.0.state.with(|st| st.clock.now_ms())

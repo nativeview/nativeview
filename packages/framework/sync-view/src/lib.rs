@@ -1,10 +1,76 @@
-//! Reactive multiplayer & live SDUI bridge (`nativeview-sync-view`) built on
-//! `nativeview-sync`, `nativeview-reactive`, and `nativeview-view`.
+//! Reactive multiplayer and live Server-Driven UI (SDUI) hooks for
+//! [`nativeview-view`](https://docs.rs/nativeview-view) and
+//! [`nativeview-sync`](https://docs.rs/nativeview-sync).
 //!
-//! Portable across native desktop/mobile/server and `wasm32-unknown-unknown` with zero
-//! `tokio`, `hyper`, `axum`, `web-sys`, `wasm-bindgen`, or `serde_json` dependencies.
+//! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Overview
+//!
+//! `nativeview-sync-view` bridges a sans-I/O [`RoomHandle`] into
+//! `nativeview-reactive` without polling timers or tombstone pools. Mounting a
+//! [`RoomProvider`] wires a pre-poll drain hook to the active `SurfaceWaker`
+//! and recycles per-slot detached `Trigger`s the instant a hook unmounts or
+//! rebinds.
+//!
+//! Presence hooks are split across independent metadata and cursor triggers so
+//! 20–30 Hz pointer movements never re-render components that only read
+//! [`UsePresenceReader::online_count`] or [`UsePresenceReader::peers_meta`].
+//! The crate is portable across native hosts, server-side `UiHostPool`
+//! sessions, and `wasm32-unknown-unknown` with zero async-runtime or browser
+//! dependencies.
+//!
+//! Most applications access these primitives through the `nativeview` umbrella
+//! crate or import `nativeview_sync_view::prelude::*`.
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_abi::{FrameId, SurfaceId};
+//! use nativeview_sync_view::prelude::*;
+//! use nativeview_view::{ReactiveSurface, Text};
+//!
+//! const TITLE: SyncKey<String> = SyncKey::of("doc.title");
+//! const LIKES: SyncCounterKey = SyncCounterKey::of("doc.likes");
+//!
+//! let room = RoomHandle::local_client(RoomId::of("lobby"), PeerId::new(1));
+//! room.set_lww(TITLE, &"Roadmap".to_owned()).unwrap();
+//!
+//! let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(1), move || {
+//!     RoomProvider::new(room.clone(), || {
+//!         let title = use_synced_state(TITLE, String::new);
+//!         let likes = use_synced_counter(LIKES);
+//!         likes.increment(1);
+//!
+//!         LiveSlot::new("summary").children((
+//!             Text(move || title.get().as_str().to_owned()),
+//!             Text(move || format!("Likes: {}", likes.value())),
+//!         ))
+//!     })
+//! });
+//! surface.reconcile(FrameId(1));
+//! ```
+//!
+//! ## Key Types & Architecture
+//!
+//! - **Room Context & Bridge**: [`RoomProvider`] installs a [`SyncBridge`] in
+//!   the reactive scope; [`ReactiveRoomProvider`] cleanly tears down and
+//!   remounts subtrees when switching rooms. Read the ambient room with
+//!   [`use_room`] / [`use_room_status`].
+//! - **Synced CRDT Hooks**: [`use_synced_state`] / [`use_synced_value`]
+//!   ([`UseSyncedState`]), [`use_synced_list`] ([`UseSyncedList`]), and
+//!   [`use_synced_counter`] ([`UseSyncedCounter`]) return `Copy` handles with
+//!   optimistic writes and zero-allocation warm reads.
+//! - **Split-Trigger Presence**: [`use_presence`] ([`UsePresence`]) and
+//!   [`use_presence_reader`] ([`UsePresenceReader`]) separate coarse
+//!   membership/metadata updates from high-frequency cursor ticks.
+//! - **Zero-JS Streaming Slots**: [`LiveSlot`] and [`LiveInputSlot`] mark
+//!   Declarative Shadow DOM output and protected input boundaries for
+//!   `nativeview-sync-server`.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod bridge;
 pub mod hooks;
@@ -39,6 +105,7 @@ pub use runtime::{
     DirtyUiSnapshot, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime, SyncRuntime,
 };
 
+/// Commonly used `nativeview-sync-view` providers, hooks, presence types, and CRDT keys.
 pub mod prelude {
     pub use crate::bridge::{
         use_room, use_room_status, use_sync_room, ReactiveRoomProvider, RoomProvider, SyncBridge,

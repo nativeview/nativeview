@@ -195,6 +195,7 @@ impl RoomHandle {
         })
     }
 
+    /// Returns the number of visible items in an RGA list slot without decoding.
     #[inline]
     pub fn read_rga_len_slot(&self, slot: SyncSlotId) -> usize {
         self.0.state.with(|st| {
@@ -205,6 +206,7 @@ impl RoomHandle {
         })
     }
 
+    /// Appends `value` to the synced RGA list at `key`.
     pub fn rga_push<T: SyncValue>(&self, key: SyncListKey<T>, value: &T) -> Result<OpId, SyncError> {
         self.mutate_list(
             |c| c.rga_push(key.state_key(), value),
@@ -212,6 +214,7 @@ impl RoomHandle {
         )
     }
 
+    /// Inserts `value` at visible position `index` (clamped) in the synced RGA list at `key`.
     pub fn rga_insert_at<T: SyncValue>(
         &self,
         key: SyncListKey<T>,
@@ -224,6 +227,7 @@ impl RoomHandle {
         )
     }
 
+    /// Inserts `value` immediately after `after` (`None` = head) in the synced RGA list at `key`.
     pub fn rga_insert_after<T: SyncValue>(
         &self,
         key: SyncListKey<T>,
@@ -236,6 +240,7 @@ impl RoomHandle {
         )
     }
 
+    /// Tombstones the item identified by `target` in the synced RGA list at `key`.
     pub fn rga_remove<T>(&self, key: SyncListKey<T>, target: OpId) -> Result<OpId, SyncError> {
         self.mutate_list(
             |c| c.rga_delete(key.state_key(), target),
@@ -279,6 +284,7 @@ impl RoomHandle {
         res
     }
 
+    /// Reads the signed value of a `PnCounter` slot (defaults to `0` if empty).
     #[inline]
     pub fn read_pn_counter_slot(&self, slot: SyncSlotId) -> i64 {
         self.0
@@ -286,6 +292,7 @@ impl RoomHandle {
             .with(|st| st.backend.doc().read_pn_counter_slot(slot).unwrap_or(0))
     }
 
+    /// Increments the synced `PnCounter` at `key` by `delta`.
     pub fn pn_increment(&self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
         self.mutate_counter(
             |c| c.pn_increment(key, delta),
@@ -293,6 +300,7 @@ impl RoomHandle {
         )
     }
 
+    /// Decrements the synced `PnCounter` at `key` by `delta`.
     pub fn pn_decrement(&self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
         self.mutate_counter(
             |c| c.pn_decrement(key, delta),
@@ -332,6 +340,7 @@ impl RoomHandle {
         res
     }
 
+    /// Returns `true` if `key` has unacknowledged optimistic mutations pending server `SyncAck`.
     #[inline]
     pub fn is_key_pending_ack(&self, key: StateKey) -> bool {
         self.0.state.with(|st| match &st.backend {
@@ -340,6 +349,7 @@ impl RoomHandle {
         })
     }
 
+    /// Returns the most recent server [`SyncRejectReason`] recorded for `key`, if any.
     #[inline]
     pub fn last_rejected_for_key(&self, key: StateKey) -> Option<SyncRejectReason> {
         self.0.state.with(|st| match &st.backend {
@@ -495,6 +505,7 @@ impl RoomHandle {
         })
     }
 
+    /// Returns the count of online peers (remote active peers plus registered local peer).
     #[inline]
     pub fn online_count(&self) -> usize {
         self.0.state.with(|st| {
@@ -505,6 +516,7 @@ impl RoomHandle {
         })
     }
 
+    /// Returns a cached snapshot of peer identities and decoded metadata `P`.
     pub fn peers_meta<P>(&self) -> Shared<[PeerMeta<P>]>
     where
         P: SyncValue + MaybeSend + MaybeSync + 'static,
@@ -521,6 +533,7 @@ impl RoomHandle {
         })
     }
 
+    /// Returns a cached presence snapshot (metadata + cursors) for all remote peers.
     pub fn others_presence<P>(&self) -> Shared<[PeerPresence<P>]>
     where
         P: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
@@ -539,6 +552,7 @@ impl RoomHandle {
         })
     }
 
+    /// Returns a cached presence snapshot (metadata + cursors) for local and remote peers.
     pub fn all_presence<P>(&self) -> Shared<[PeerPresence<P>]>
     where
         P: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
@@ -559,6 +573,7 @@ impl RoomHandle {
         })
     }
 
+    /// Returns a cached slice of active remote [`PeerCursor`] coordinates (zero CBOR decode).
     pub fn remote_cursors(&self) -> Shared<[PeerCursor]> {
         self.0.state.with(|st| {
             let ver = st.presence_cursor_version;
