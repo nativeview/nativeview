@@ -24,15 +24,16 @@ pub enum Sink {
 
 /// Returns 1-based line numbers of every `.solid` field read in `src` whose enclosing sink is not
 /// a fill (`Sink::Fill`), skipping `#[cfg(test)]` items.
-pub fn non_fill_solid_lines(src: &str) -> Vec<usize> {
-    let Ok(file) = syn::parse_file(src) else {
-        return Vec::new();
-    };
+///
+/// Returns `Err` when `src` fails to parse with `syn::parse_file` so syntax errors never silently
+/// bypass the guard.
+pub fn non_fill_solid_lines(src: &str) -> Result<Vec<usize>, syn::Error> {
+    let file = syn::parse_file(src)?;
     let mut visitor = SolidVisitor::default();
     visitor.visit_file(&file);
     visitor.bad_lines.sort_unstable();
     visitor.bad_lines.dedup();
-    visitor.bad_lines
+    Ok(visitor.bad_lines)
 }
 
 /// Classifies an identifier (struct field, `let` binding, method, function, `view!` prop, or CSS
@@ -331,14 +332,14 @@ impl SolidVisitor {
             return;
         }
         let ts: TokenStream = seg.iter().cloned().collect();
-        if let Ok(expr) = syn::parse2::<Expr>(ts) {
+        if let Ok(expr) = syn::parse2::<Expr>(ts.clone()) {
             self.visit_expr(&expr);
-        } else {
-            for tt in seg {
-                if let TokenTree::Group(g) = tt {
-                    self.visit_view_tokens(g.stream());
-                }
+        } else if let Ok(stmts) = syn::parse::Parser::parse2(syn::Block::parse_within, ts) {
+            for stmt in &stmts {
+                self.visit_stmt(stmt);
             }
+        } else {
+            self.visit_fallback_tokens(seg, true);
         }
     }
 
@@ -350,10 +351,69 @@ impl SolidVisitor {
             }
             return;
         }
-        for tt in tokens {
-            if let TokenTree::Group(g) = tt {
-                self.visit_token_groups(g.stream());
+        if let Ok(stmts) = syn::parse::Parser::parse2(syn::Block::parse_within, tokens.clone()) {
+            for stmt in &stmts {
+                self.visit_stmt(stmt);
             }
+            return;
+        }
+        let tts: Vec<TokenTree> = tokens.into_iter().collect();
+        self.visit_fallback_tokens(&tts, false);
+    }
+
+    fn visit_fallback_tokens(&mut self, tts: &[TokenTree], in_view: bool) {
+        let mut i = 0usize;
+        while i < tts.len() {
+            // Ungrouped `.solid` field read (excluding `.solid(...)` method calls).
+            if matches!(&tts[i], TokenTree::Punct(p) if p.as_char() == '.')
+                && let Some(TokenTree::Ident(id)) = tts.get(i + 1)
+                && id == "solid"
+                && !matches!(tts.get(i + 2), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis)
+            {
+                if self.current_sink() != Sink::Fill {
+                    self.bad_lines.push(id.span().start().line);
+                }
+                i += 2;
+                continue;
+            }
+            // `Ident(...)` call in fallback stream: preserve call sink classification (e.g. `bg_box(...)`).
+            if let TokenTree::Ident(id) = &tts[i]
+                && let Some(TokenTree::Group(g)) = tts.get(i + 1)
+                && g.delimiter() == Delimiter::Parenthesis
+            {
+                let name = id.to_string();
+                let stream = g.stream();
+                if is_transparent_wrapper(&name) {
+                    if in_view {
+                        self.visit_view_tokens(stream);
+                    } else {
+                        self.visit_token_groups(stream);
+                    }
+                } else {
+                    let sink = classify_name(&name);
+                    self.with_sink(sink, |v| {
+                        if in_view {
+                            v.visit_view_tokens(stream);
+                        } else {
+                            v.visit_token_groups(stream);
+                        }
+                    });
+                }
+                i += 2;
+                continue;
+            }
+            if let TokenTree::Group(g) = &tts[i] {
+                if g.delimiter() == Delimiter::Brace
+                    && let Ok(expr) = syn::parse2::<Expr>(TokenStream::from(tts[i].clone()))
+                {
+                    self.visit_expr(&expr);
+                } else if in_view {
+                    self.visit_view_tokens(g.stream());
+                } else {
+                    self.visit_token_groups(g.stream());
+                }
+            }
+            i += 1;
         }
     }
 }
@@ -476,84 +536,4 @@ impl<'ast> Visit<'ast> for SolidVisitor {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn allows_fill_sinks_across_rust_and_view_macros() {
-        let src = r#"
-            fn ok(theme: &Theme, active: bool) {
-                let bg = if active { theme.status.accent.solid } else { theme.surface.base };
-                let hover_bg = theme.status.accent.solid;
-                let area_fill = with_alpha(theme.status.accent.solid, 48);
-                let mut background = theme.surface.base;
-                background = theme.status.accent.solid;
-                let s = Swatch { bg: theme.status.accent.solid, fill: theme.status.danger.solid };
-                p.fill_rounded_rect(0.0, 0.0, 10.0, 10.0, 4.0, with_alpha(theme.status.accent.solid, 44));
-                let css = format!("background-color: {}; color: {};", theme.status.accent.solid, theme.status.accent.on_solid);
-                let css2 = format!("fill: {f};", f = theme.status.accent.solid);
-                let _ = ControlColors::solid(theme, theme.status.accent);
-                let _v = view! {
-                    Node(
-                        bg: theme.status.accent.solid,
-                        style: move || TypedStyle::new()
-                            .bg(if active { theme.status.accent.solid } else { theme.surface.subtle }),
-                        [
-                            Node(fill: theme.status.success.solid),
-                        ],
-                    )
-                };
-            }
-        "#;
-        assert_eq!(non_fill_solid_lines(src), Vec::<usize>::new());
-    }
-
-    #[test]
-    fn flags_non_fill_sinks_in_rust_format_and_view_macros() {
-        let src = r#"
-            fn bad(theme: &Theme, active: bool) {
-                let border = theme.status.accent.solid;
-                let mut stroke = theme.surface.base;
-                stroke = theme.status.accent.solid;
-                let s = Box { border_color: theme.status.accent.solid };
-                let _ = TypedStyle::new()
-                    .bg(theme.surface.base)
-                    .border(1.0, theme.status.accent.solid)
-                    .outline(2.0, theme.status.danger.solid)
-                    .color(theme.status.warning.solid);
-                let _ = format!("background-color: #000; border-color: {};", theme.status.accent.solid);
-                let _ = format!("outline-color: {c};", c = theme.status.accent.solid);
-                let _v = view! {
-                    Node(
-                        border_color: theme.status.accent.solid,
-                        style: move || TypedStyle::new()
-                            .bg(theme.surface.base)
-                            .border(1.0, if active { theme.status.accent.solid } else { theme.border.default }),
-                    )
-                };
-            }
-        "#;
-        let hits = non_fill_solid_lines(src);
-        assert_eq!(
-            hits.len(),
-            10,
-            "expected all 10 non-fill `.solid` sinks to be caught, got lines {hits:?}"
-        );
-    }
-
-    #[test]
-    fn skips_cfg_test_items_and_on_solid() {
-        let src = r#"
-            fn prod(t: &Theme) {
-                let fg = t.status.accent.on_solid;
-            }
-            #[cfg(test)]
-            mod tests {
-                fn t(theme: &Theme) {
-                    let border = theme.status.accent.solid;
-                }
-            }
-        "#;
-        assert_eq!(non_fill_solid_lines(src), Vec::<usize>::new());
-    }
-}
+mod tests;

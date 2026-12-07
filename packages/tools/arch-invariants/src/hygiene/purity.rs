@@ -28,8 +28,8 @@ const MAGIC_SENTINEL_DEFAULTS: &[&str] = &[
 
 /// Retired legacy 4-letter format acronyms enforced at hard zero-tolerance (`0` occurrences).
 const RETIRED_ZERO_TOLERANCE_ACRONYMS: &[&str] = &[
-    "NVT1", "NVD1", "NVC1", "NV_RELOC", "NV_MET1", "NVH1", "NVW1", "NK1", "NV01", "NWS1", "NVN1",
-    "NVS2", "NVNP", "NVNC", "NVK2", "NKCM", "NVWS1", "NVB1", "NVP1",
+    "NVT1", "NVD1", "NVC1", "NV_RELOC", "NVRELOC", "NV_MET1", "NVH1", "NVW1", "NK1", "NV01",
+    "NWS1", "NVN1", "NVS2", "NVNP", "NVNC", "NVK2", "NKCM", "NVWS1", "NVB1", "NVP1",
 ];
 
 const BANNED_CORE_CSS_FN_PREFIXES: &[&str] = &[
@@ -348,6 +348,25 @@ pub fn scan_platform_purity(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec
     .visit_file(ast);
 }
 
+fn contains_any_ascii_ci(haystack: &str, needles: &[&str]) -> bool {
+    let bytes = haystack.as_bytes();
+    needles.iter().any(|needle| {
+        let nb = needle.as_bytes();
+        !nb.is_empty()
+            && bytes.len() >= nb.len()
+            && bytes.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb))
+    })
+}
+
+fn scan_acronyms_with_prefilter(rel: &str, text: &str, list: &[&str]) -> Vec<Violation> {
+    if !contains_any_ascii_ci(text, list) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    scan_acronyms_in_list(rel, text, list, &mut out);
+    out
+}
+
 fn check_acronym_list(idx: &RepoIndex, list: &[&str]) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut scanned = 0usize;
@@ -363,14 +382,12 @@ fn check_acronym_list(idx: &RepoIndex, list: &[&str]) -> Vec<Violation> {
             continue;
         };
         scanned += 1;
-        let hits = crate::source::memo::memo_file_scan("retired_zero_tolerance_acronyms", rel, &content, |r, text| {
-            if !list.iter().any(|a| text.contains(a)) {
-                return Vec::new();
-            }
-            let mut out = Vec::new();
-            scan_acronyms_in_list(r, text, list, &mut out);
-            out
-        });
+        let hits = crate::source::memo::memo_file_scan(
+            "retired_zero_tolerance_acronyms",
+            rel,
+            &content,
+            |r, text| scan_acronyms_with_prefilter(r, text, list),
+        );
         violations.extend(hits.iter().cloned());
     }
     assert!(scanned > 0, "banned acronym scanner must scan > 0 tracked files");
@@ -398,7 +415,11 @@ pub fn check_retired_zero_tolerance_acronyms(idx: &RepoIndex) -> Vec<Violation> 
 }
 
 pub fn scan_retired_acronyms_str(rel: &str, content: &str, out: &mut Vec<Violation>) {
-    scan_acronyms_in_list(rel, content, RETIRED_ZERO_TOLERANCE_ACRONYMS, out);
+    out.extend(scan_acronyms_with_prefilter(
+        rel,
+        content,
+        RETIRED_ZERO_TOLERANCE_ACRONYMS,
+    ));
 }
 
 /// Scans `packages/core/codegen/src/targets` for Dart-web 53-bit `const int 0x...` safety and
@@ -546,4 +567,36 @@ fn line_contains_ident(line: &str, ident: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_acronym_prefilter_catches_lowercase_and_mixed_case() {
+        for sample in [
+            "let tag = \"nvt1\";",
+            "fn read_nv_reloc() {}",
+            "struct NvRelocHeader;",
+            "let x = Nv_Reloc::default();",
+            "const MAGIC: &str = \"nv01\";",
+            "let x = NvT1::default();",
+            "let y = nv_met1_parse();",
+        ] {
+            let mut out = Vec::new();
+            scan_retired_acronyms_str("packages/core/sample/src/lib.rs", sample, &mut out);
+            assert!(
+                !out.is_empty(),
+                "expected case-insensitive retired acronym violation for `{sample}`"
+            );
+        }
+        let mut clean = Vec::new();
+        scan_retired_acronyms_str(
+            "packages/core/sample/src/lib.rs",
+            "let magic = \"NV02\"; fn parse_frame() {}",
+            &mut clean,
+        );
+        assert!(clean.is_empty(), "unexpected violation on clean input: {clean:?}");
+    }
 }

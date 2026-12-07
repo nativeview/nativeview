@@ -58,9 +58,13 @@ pub fn unknown_ext(rel: &str) -> Option<&str> {
     ext(rel).filter(|e| !CODE_EXTS.contains(e) && !NON_CODE_EXTS.contains(e))
 }
 
-/// Generated output: `*.generated.*` files and the generated Java package.
+/// Generated output: `*.generated.*` files and generated Java packages under
+/// `io/github/nativeview/**/generated/*.java`.
 pub fn is_generated_source(rel: &str) -> bool {
-    rel.contains(".generated.") || rel.contains("/io/github/nativeview/host/generated/")
+    rel.contains(".generated.")
+        || (rel.ends_with(".java")
+            && rel.contains("/io/github/nativeview/")
+            && rel.contains("/generated/"))
 }
 
 /// Test, bench or e2e tooling in any language.
@@ -99,7 +103,7 @@ static CFG_TEST_MEMO: LazyLock<ContentMemo<(), LineRanges>> = LazyLock::new(Cont
 pub fn production_loc(rel: &str, content: &str) -> usize {
     PROD_LOC_MEMO.get_or_insert(code_ext(rel), content, || {
         let code = strip_path(rel, content, Strip::Comments).unwrap_or_else(|| content.to_string());
-        let test_ranges = if rel.ends_with(".rs") && content.contains("cfg(") {
+        let test_ranges = if rel.ends_with(".rs") && content.contains("cfg") {
             let ast = syn::parse_file(content).unwrap_or_else(|e| {
                 let at = e.span().start();
                 #[expect(clippy::panic, reason = "workspace Rust files must parse")]
@@ -122,7 +126,7 @@ pub fn production_loc(rel: &str, content: &str) -> usize {
 /// `(1, usize::MAX)` when the file itself carries `#![cfg(test)]`). Returns empty for non-Rust
 /// files or files that fail to parse.
 pub fn rust_cfg_test_ranges(rel: &str, raw: &str) -> Vec<(usize, usize)> {
-    if !rel.ends_with(".rs") || !raw.contains("cfg(") {
+    if !rel.ends_with(".rs") || !raw.contains("cfg") {
         return Vec::new();
     }
     CFG_TEST_MEMO
@@ -177,4 +181,36 @@ pub fn item_attrs(item: &syn::Item) -> Option<&[syn::Attribute]> {
         syn::Item::Use(u) => &u.attrs,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_generated_source_exempts_module_owned_java_and_dot_generated() {
+        assert!(is_generated_source(
+            "packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvAbi.java"
+        ));
+        assert!(is_generated_source(
+            "packages/modules/camera/android/src/main/java/io/github/nativeview/camera/generated/CameraAbi.java"
+        ));
+        assert!(is_generated_source("packages/core/host-cxx/include/nv/generated/nv_abi.generated.h"));
+        assert!(!is_generated_source(
+            "packages/modules/camera/android/src/main/java/io/github/nativeview/camera/CameraHost.java"
+        ));
+    }
+
+    #[test]
+    fn cfg_test_detection_handles_whitespace_before_paren() {
+        let src = "fn prod() {}\n#[cfg (test)]\nmod tests {\n    fn t() {}\n}\n";
+        let ranges = rust_cfg_test_ranges("a.rs", src);
+        assert_eq!(ranges, vec![(2, 5)]);
+        assert_eq!(production_loc("a.rs", src), 1);
+
+        let newline_src = "fn prod() {}\n#[cfg\n(test)]\nmod tests {\n    fn t() {}\n}\n";
+        let nl_ranges = rust_cfg_test_ranges("b.rs", newline_src);
+        assert_eq!(nl_ranges, vec![(2, 6)]);
+        assert_eq!(production_loc("b.rs", newline_src), 1);
+    }
 }

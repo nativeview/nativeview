@@ -137,14 +137,28 @@ pub fn check_solid_only_as_fill(idx: &RepoIndex) -> Vec<Violation> {
             continue;
         }
         let lines: Vec<&str> = text.lines().collect();
-        for line_no in solid_sinks::non_fill_solid_lines(&text) {
-            let snippet = lines.get(line_no.saturating_sub(1)).copied().unwrap_or("").trim();
-            out.push(Violation::new(
-                &rel,
-                line_no,
-                snippet,
-                "`Tone::solid` outside a fill; use `accent_indicator` / tone `.text` / `.border` for non-text indicators",
-            ));
+        match solid_sinks::non_fill_solid_lines(&text) {
+            Ok(bad_lines) => {
+                for line_no in bad_lines {
+                    let snippet = lines.get(line_no.saturating_sub(1)).copied().unwrap_or("").trim();
+                    out.push(Violation::new(
+                        &rel,
+                        line_no,
+                        snippet,
+                        "`Tone::solid` outside a fill; use `accent_indicator` / tone `.text` / `.border` for non-text indicators",
+                    ));
+                }
+            }
+            Err(err) => {
+                let line_no = err.span().start().line;
+                let snippet = lines.get(line_no.saturating_sub(1)).copied().unwrap_or("").trim();
+                out.push(Violation::new(
+                    &rel,
+                    line_no,
+                    snippet,
+                    format!("failed to parse themed source for `Tone::solid` sink check: {err}"),
+                ));
+            }
         }
     }
     out

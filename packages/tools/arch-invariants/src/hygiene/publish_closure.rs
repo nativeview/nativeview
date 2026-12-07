@@ -292,16 +292,7 @@ fn check_crate_source_escapes_and_benches(
             .strip_prefix(crate_dir)
             .and_then(|s| s.strip_prefix('/'))
             .unwrap_or(&rel);
-        let hits = crate::source::memo::memo_file_scan(
-            "publish_closure_escapes",
-            &rel,
-            &src,
-            |r, s| {
-                let mut local = Vec::new();
-                scan_rust_include_and_path_escapes(r, rel_in_crate, s, &mut local);
-                local
-            },
-        );
+        let hits = scan_rust_escapes_memoized(&rel, rel_in_crate, &src);
         violations.extend(hits.iter().cloned());
     }
 
@@ -427,6 +418,21 @@ pub fn scan_build_rs_escapes(rel: &str, src: &str, violations: &mut Vec<Violatio
     }
     let mut scan = BuildEscapeScan { rel, violations };
     scan.visit_file(&ast);
+}
+
+/// Memoized wrapper around [`scan_rust_include_and_path_escapes`] keyed by `(rel, rel_in_crate, src)`.
+fn scan_rust_escapes_memoized(rel: &str, rel_in_crate: &str, src: &str) -> std::sync::Arc<[Violation]> {
+    crate::source::memo::memo_file_scan_ctx(
+        "publish_closure_escapes",
+        rel,
+        rel_in_crate,
+        src,
+        |r, s| {
+            let mut local = Vec::new();
+            scan_rust_include_and_path_escapes(r, rel_in_crate, s, &mut local);
+            local
+        },
+    )
 }
 
 /// Scans a Rust file for `include_str!(...)`, `include_bytes!(...)`, or `#[path = "..."]`
@@ -561,5 +567,17 @@ mod outside;
             &mut v_inc,
         );
         assert_eq!(v_inc.len(), 2);
+    }
+
+    #[test]
+    fn publish_closure_memo_partitions_by_rel_in_crate() {
+        let src = r#"const F: &str = include_str!("../data.txt");"#;
+        // Same `rel` and identical `src`, but different `rel_in_crate` depths:
+        // depth 1 (`src/lib.rs` -> `../data.txt` stays at crate root) vs
+        // depth 0 (`lib.rs` -> `../data.txt` escapes crate root).
+        let ok = scan_rust_escapes_memoized("packages/demo/src/lib.rs", "src/lib.rs", src);
+        assert!(ok.is_empty(), "expected in-crate relative include to pass, got {ok:?}");
+        let escaped = scan_rust_escapes_memoized("packages/demo/src/lib.rs", "lib.rs", src);
+        assert_eq!(escaped.len(), 1, "memo must not collide across distinct rel_in_crate values");
     }
 }

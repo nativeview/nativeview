@@ -44,7 +44,7 @@ struct Named {
 static STRUCTS_MEMO: LazyLock<ContentMemo<bool, Arc<[Named]>>> = LazyLock::new(ContentMemo::new);
 
 fn extract_named_structs(rel: &str, raw: &str, test: bool) -> Arc<[Named]> {
-    if !raw.contains("struct ") {
+    if !raw.contains("struct") {
         return Arc::from([]);
     }
     let cached = STRUCTS_MEMO.get_or_insert(test, raw, || {
@@ -204,6 +204,9 @@ mod tests {
         assert!(run("#[derive(NvTable)] struct One { #[effect(paint)] v: f32 } #[derive(Clone)] struct Other { v: f32 }").is_empty());
         // Path-qualified derive still counts as the table itself.
         assert!(run("#[derive(Debug, nativeview_store::NvTable)] struct T { a: u8, b: u8 }").is_empty());
+        // Whitespace/newlines after `struct` must not bypass the pre-filter.
+        let v_nl = run(&format!("{TABLE} #[derive(Clone)] pub struct\nToggleNl {{ pub label: String, pub checked: bool }}"));
+        assert_eq!(v_nl.len(), 1, "{v_nl:?}");
     }
 
     #[test]

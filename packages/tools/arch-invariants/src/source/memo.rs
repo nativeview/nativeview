@@ -63,9 +63,9 @@ pub fn get_or_lex(lang: Lang, text: &str, lex: impl FnOnce(Lang, &str) -> Vec<Le
     LEX_MEMO.get_or_insert(lang, text, || lex(lang, text).into())
 }
 
-/// Zero-allocation content-addressed key `(guard_tag, path_len, path_h1, path_h2)` for pure
-/// per-file violation scanners.
-type FileScanKey = (&'static str, usize, u64, u64);
+/// Zero-allocation content-addressed key `(guard_tag, path_len, path_h1, path_h2, ctx_len, ctx_h1, ctx_h2)`
+/// for pure per-file violation scanners that also depend on an extra context string (such as `rel_in_crate`).
+type FileScanKey = (&'static str, usize, u64, u64, usize, u64, u64);
 
 static FILE_SCAN_MEMO: LazyLock<ContentMemo<FileScanKey, Arc<[Violation]>>> =
     LazyLock::new(ContentMemo::new);
@@ -79,12 +79,27 @@ pub fn memo_file_scan(
     text: &str,
     scan: impl FnOnce(&str, &str) -> Vec<Violation>,
 ) -> Arc<[Violation]> {
+    memo_file_scan_ctx(guard, rel, "", text, scan)
+}
+
+/// Like [`memo_file_scan`], additionally partitioning the cache by `ctx` (e.g. `rel_in_crate`).
+pub fn memo_file_scan_ctx(
+    guard: &'static str,
+    rel: &str,
+    ctx: &str,
+    text: &str,
+    scan: impl FnOnce(&str, &str) -> Vec<Violation>,
+) -> Arc<[Violation]> {
     let rb = rel.as_bytes();
+    let cb = ctx.as_bytes();
     let key = (
         guard,
         rb.len(),
         nativeview_hash::xxh64(rb, 0),
         nativeview_hash::xxh64(rb, SECOND_SEED),
+        cb.len(),
+        nativeview_hash::xxh64(cb, 0),
+        nativeview_hash::xxh64(cb, SECOND_SEED),
     );
     FILE_SCAN_MEMO.get_or_insert(key, text, || scan(rel, text).into())
 }

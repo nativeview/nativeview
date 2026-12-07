@@ -94,7 +94,7 @@ pub fn evaluate_single_source_abi(
         std::sync::LazyLock::new(crate::source::memo::ContentMemo::new);
 
     for (rel, raw) in rust_files {
-        let has_repr = raw.contains("repr(");
+        let has_repr = raw.contains("repr");
         let has_offset_of = raw.contains("offset_of");
         if !has_repr && !has_offset_of {
             continue;
@@ -288,4 +288,24 @@ pub fn check_single_source_generated_abi(idx: &RepoIndex) -> Vec<Violation> {
         RULE_B_LEGACY_MIRRORS,
         RULE_C_ALLOWED_OFFSET_OF,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repr_prefilter_handles_whitespace_before_paren() {
+        let c_files = vec![(
+            "packages/core/sample/include/sample.h".to_owned(),
+            "typedef struct NvSpacedRepr { int x; } NvSpacedRepr;\n".to_owned(),
+            true,
+        )];
+        let rust_files = vec![(
+            "packages/core/sample/src/lib.rs".to_owned(),
+            "#[repr (C)]\npub struct NvSpacedRepr { pub x: i32 }\n".to_owned(),
+        )];
+        let v = evaluate_single_source_abi(&c_files, &rust_files, &[], &[], &[]);
+        assert_eq!(v.len(), 1, "whitespace in `#[repr (C)]` must still detect C mirror: {v:?}");
+    }
 }

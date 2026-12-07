@@ -2,6 +2,7 @@
 //! (`hygiene::check_production_file_sizes` / `check_production_file_sizes_with`).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use nativeview_arch_invariants::{hygiene, repo_index, source_files};
 
@@ -31,10 +32,10 @@ fn synthetic_lines(count: usize) -> String {
 fn oversize_production_files_fail_across_all_languages() {
     let idx = repo_index();
     let rust = idx.rust_file_kinds();
-    let body = synthetic_lines(hygiene::MAX_PROD_LINES + 1);
-    let files: BTreeMap<&str, String> = MULTI_LANG_PROD_PATHS
+    let body: Arc<str> = synthetic_lines(hygiene::MAX_PROD_LINES + 1).into();
+    let files: BTreeMap<&str, Arc<str>> = MULTI_LANG_PROD_PATHS
         .iter()
-        .map(|&p| (p, body.clone()))
+        .map(|&p| (p, Arc::clone(&body)))
         .collect();
 
     let violations = hygiene::check_production_file_sizes_with(
@@ -58,10 +59,10 @@ fn oversize_production_files_fail_across_all_languages() {
 fn production_files_at_650_lines_pass_across_all_languages() {
     let idx = repo_index();
     let rust = idx.rust_file_kinds();
-    let body = synthetic_lines(hygiene::MAX_PROD_LINES);
-    let files: BTreeMap<&str, String> = MULTI_LANG_PROD_PATHS
+    let body: Arc<str> = synthetic_lines(hygiene::MAX_PROD_LINES).into();
+    let files: BTreeMap<&str, Arc<str>> = MULTI_LANG_PROD_PATHS
         .iter()
-        .map(|&p| (p, body.clone()))
+        .map(|&p| (p, Arc::clone(&body)))
         .collect();
 
     let violations = hygiene::check_production_file_sizes_with(
@@ -80,7 +81,7 @@ fn production_files_at_650_lines_pass_across_all_languages() {
 fn test_bench_e2e_generated_and_gradle_files_are_exempt_above_650_lines() {
     let idx = repo_index();
     let rust = idx.rust_file_kinds();
-    let body = synthetic_lines(hygiene::MAX_PROD_LINES + 100);
+    let body: Arc<str> = synthetic_lines(hygiene::MAX_PROD_LINES + 100).into();
     let exempt_paths = [
         "packages/modules/sample/tests/large_case.cpp",
         "packages/modules/sample/apple/Tests/SampleTests/LargeTests.swift",
@@ -96,13 +97,14 @@ fn test_bench_e2e_generated_and_gradle_files_are_exempt_above_650_lines() {
         "packages/core/sample/bench/large_bench.cpp",
         "packages/core/host-cxx/include/nv/generated/abi.generated.hpp",
         "packages/core/host-java/src/main/java/io/github/nativeview/host/generated/Abi.java",
+        "packages/modules/camera/android/src/main/java/io/github/nativeview/camera/generated/CameraAbi.java",
         "packages/modules/sample/android/build.gradle.kts",
         "packages/modules/sample/README.md",
         "packages/modules/sample/package.json",
     ];
-    let files: BTreeMap<&str, String> = exempt_paths
+    let files: BTreeMap<&str, Arc<str>> = exempt_paths
         .iter()
-        .map(|&p| (p, body.clone()))
+        .map(|&p| (p, Arc::clone(&body)))
         .collect();
 
     let violations = hygiene::check_production_file_sizes_with(
@@ -126,9 +128,11 @@ fn overlaid_repo_rejects_oversize_non_rust_file_and_exempts_test_and_generated()
     let overlay_paths = [
         "packages/backends/gtk/OversizeProbe.cpp",
         "packages/core/host-swift/Sources/NativeViewHost/OversizeProbe.swift",
+        "cxx/include/nv/os_modules/oversize_probe.hpp",
         "packages/backends/gtk/tests/OversizeTest.cpp",
         "hosts/web-shell/e2e/oversize_e2e.mjs",
         "packages/core/host-cxx/include/nv/generated/oversize.generated.hpp",
+        "packages/modules/camera/android/src/main/java/io/github/nativeview/camera/generated/OversizeGen.java",
     ];
     let overlaid = idx.overlaid(
         overlay_paths.into_iter().map(|p| (p.to_owned(), oversize.clone())),
@@ -147,7 +151,8 @@ fn overlaid_repo_rejects_oversize_non_rust_file_and_exempts_test_and_generated()
         vec![
             "packages/backends/gtk/OversizeProbe.cpp",
             "packages/core/host-swift/Sources/NativeViewHost/OversizeProbe.swift",
+            "cxx/include/nv/os_modules/oversize_probe.hpp",
         ],
-        "expected only non-Rust production files > 650 lines to fail; got {violations:#?}",
+        "expected only non-Rust production files > 650 lines (including cxx/) to fail; got {violations:#?}",
     );
 }

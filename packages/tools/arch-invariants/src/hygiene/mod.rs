@@ -21,6 +21,7 @@ pub mod theme;
 pub mod zero_python;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub use crate::persistence_guard::{
     BANNED_LEGACY_PERSISTENCE_PATH_TOKENS, BANNED_LEGACY_PERSISTENCE_SYMBOLS,
@@ -420,16 +421,17 @@ fn has_readme_doctest_attr(ast: &syn::File) -> bool {
     })
 }
 
-/// Monotonic 650-line production source file ratchet across `packages/`, `hosts/`, and `examples/`
-/// covering every language in [`crate::source_files::CODE_EXTS`] (excluding tests, benches, e2e,
-/// generated outputs, and `.gradle.kts` via [`RepoIndex::is_production_source`]).
+/// Monotonic 650-line production source file ratchet across `packages/`, `hosts/`, `examples/`,
+/// and `cxx/` covering every language in [`crate::source_files::CODE_EXTS`] (excluding tests,
+/// benches, e2e, generated outputs, and `.gradle.kts` via [`RepoIndex::is_production_source`]).
 pub fn check_production_file_sizes(idx: &RepoIndex) -> Vec<Violation> {
     let mut files = idx.files_under("packages");
     files.extend(idx.files_under("hosts"));
     files.extend(idx.files_under("examples"));
+    files.extend(idx.files_under("cxx"));
     assert!(
         !files.is_empty(),
-        "expected source files under packages/, hosts/ and examples/"
+        "expected source files under packages/, hosts/, examples/ and cxx/"
     );
 
     let mut checked = 0usize;
@@ -437,14 +439,14 @@ pub fn check_production_file_sizes(idx: &RepoIndex) -> Vec<Violation> {
         files.iter().map(String::as_str),
         |rel| idx.is_production_source(rel),
         |rel| {
-            let text = idx.read_text(rel)?;
+            let text = idx.read_text_arc(rel)?;
             checked += 1;
             Some(text)
         },
     );
     assert!(
         checked > 0,
-        "expected production source files under packages/, hosts/ and examples/"
+        "expected production source files under packages/, hosts/, examples/ and cxx/"
     );
     violations
 }
@@ -453,7 +455,7 @@ pub fn check_production_file_sizes(idx: &RepoIndex) -> Vec<Violation> {
 pub fn check_production_file_sizes_with<'a>(
     files: impl IntoIterator<Item = &'a str>,
     is_prod: impl Fn(&str) -> bool,
-    mut read_text: impl FnMut(&str) -> Option<String>,
+    mut read_text: impl FnMut(&str) -> Option<Arc<str>>,
 ) -> Vec<Violation> {
     assert!(
         EXISTING_OVERSIZE_ALLOWLIST
