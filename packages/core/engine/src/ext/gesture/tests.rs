@@ -179,3 +179,84 @@ fn table_is_fixed_capacity() {
     // Re-beginning a live key reuses its slot.
     assert!(arenas.begin(PointerKey::new(PointerType::Touch, 3), [0.0; 2], ts(0), SLOP, (true, true)).is_some());
 }
+
+#[test]
+fn pinch_zoom_rotate_deadzone_unwrap_and_third_finger_handoff() {
+    use core::f32::consts::FRAC_PI_2;
+    use nativeview_tables::tables::TouchAction;
+    use super::{PinchConfig, PinchPhase, PinchTransformRecognizer};
+
+    let t1 = PointerKey::new(PointerType::Touch, 1);
+    let t2 = PointerKey::new(PointerType::Touch, 2);
+    let t3 = PointerKey::new(PointerType::Touch, 3);
+
+    let mut r = PinchTransformRecognizer::new(PinchConfig::new());
+
+    // Single finger stays Idle.
+    let u = r.pointer_down(t1, [100.0, 100.0], TouchAction::AUTO);
+    assert_eq!(u.phase, PinchPhase::Idle);
+
+    // Second finger arms gesture at centroid (150, 100), span = 100dp.
+    let u = r.pointer_down(t2, [200.0, 100.0], TouchAction::AUTO);
+    assert_eq!(u.phase, PinchPhase::Armed);
+    assert_eq!(u.sample.pointer_count, 2);
+    assert!((u.sample.focal_point[0] - 150.0).abs() < 1e-3);
+    assert!((u.sample.span_dp - 100.0).abs() < 1e-3);
+
+    // Sub-slop micro-jitter (1% scale) remains Armed.
+    let u = r.pointer_move(t2, [201.0, 100.0]);
+    assert_eq!(u.phase, PinchPhase::Armed);
+
+    // Expand to 200dp span -> Active, cumulative scale == 2.0.
+    let _ = r.pointer_move(t1, [50.0, 100.0]);
+    let u = r.pointer_move(t2, [250.0, 100.0]);
+    assert_eq!(u.phase, PinchPhase::Active);
+    assert!((u.sample.scale - 2.0).abs() < 1e-3, "got {}", u.sample.scale);
+    assert!((u.sample.rotation_rad).abs() < 1e-4);
+
+    // Continuous rotation across +PI/-PI boundary (5 quarter-turns = 450 deg = 2.5*PI).
+    let radius = 100.0f32;
+    for step in 1..=10 {
+        let theta = (step as f32) * (FRAC_PI_2 * 0.5); // 45 deg per step
+        let dx = radius * theta.cos();
+        let dy = radius * theta.sin();
+        let _ = r.pointer_move(t1, [150.0 - dx, 100.0 - dy]);
+        let u = r.pointer_move(t2, [150.0 + dx, 100.0 + dy]);
+        assert_eq!(u.phase, PinchPhase::Active);
+    }
+    let expected_rot = 5.0 * FRAC_PI_2;
+    let u = r.pointer_move(t2, [150.0, 200.0]); // stay at 450 deg (cos=0, sin=1)
+    assert!(
+        (u.sample.rotation_rad - expected_rot).abs() < 1e-2,
+        "expected unwrapped {expected_rot}, got {}",
+        u.sample.rotation_rad
+    );
+
+    // Adding a 3rd finger preserves cumulative scale & rotation with zero jump (scale_delta == 1.0).
+    let scale_before = u.sample.scale;
+    let rot_before = u.sample.rotation_rad;
+    let u3 = r.pointer_down(t3, [220.0, 140.0], TouchAction::AUTO);
+    assert_eq!(u3.phase, PinchPhase::Active);
+    assert_eq!(u3.sample.pointer_count, 3);
+    assert!((u3.sample.scale - scale_before).abs() < 1e-4);
+    assert!((u3.sample.scale_delta - 1.0).abs() < 1e-4);
+    assert!((u3.sample.rotation_rad - rot_before).abs() < 1e-4);
+    assert_eq!(u3.sample.translation_delta, [0.0, 0.0]);
+
+    // Lifting 3rd finger stays Active with zero jump; lifting 2nd ends cleanly.
+    let u_drop3 = r.pointer_up(t3);
+    assert_eq!(u_drop3.phase, PinchPhase::Active);
+    assert_eq!(u_drop3.sample.pointer_count, 2);
+    let u_end = r.pointer_up(t2);
+    assert_eq!(u_end.phase, PinchPhase::Ended);
+    assert_eq!(r.phase(), PinchPhase::Idle);
+
+    // TouchAction without PINCH_ZOOM cancels any armed/active pinch.
+    let mut r2 = PinchTransformRecognizer::default();
+    let _ = r2.pointer_down(t1, [0.0, 0.0], TouchAction::AUTO);
+    let _ = r2.pointer_down(t2, [100.0, 0.0], TouchAction::AUTO);
+    assert_eq!(r2.phase(), PinchPhase::Armed);
+    let c = r2.pointer_down(t3, [50.0, 50.0], TouchAction::PAN_Y);
+    assert_eq!(c.phase, PinchPhase::Cancelled);
+    assert_eq!(r2.phase(), PinchPhase::Idle);
+}

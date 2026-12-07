@@ -4,7 +4,7 @@
 use nativeview_abi::{NodeId, TimestampUs};
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 
-use super::{ArenaMember, CoreRecognizer, MemberState, PanAxes};
+use super::{ArenaMember, CoreRecognizer, MemberState, PanAxes, PinchTransformRecognizer};
 use crate::ext::frame::TickDemand;
 use crate::tracker::{PointerKey, MAX_ACTIVE_POINTERS};
 
@@ -345,6 +345,7 @@ impl PointerArena {
 pub struct GestureArenas {
     arenas: [PointerArena; MAX_ACTIVE_POINTERS],
     live: u16,
+    pinch: PinchTransformRecognizer,
 }
 
 const _: () = assert!(MAX_ACTIVE_POINTERS <= u16::BITS as usize);
@@ -405,10 +406,23 @@ impl GestureArenas {
         Some(self.arenas[i])
     }
 
-    /// Drops every arena.
+    /// Borrows the shared multi-touch [`PinchTransformRecognizer`].
+    #[inline]
+    pub const fn pinch(&self) -> &PinchTransformRecognizer {
+        &self.pinch
+    }
+
+    /// Mutably borrows the shared multi-touch [`PinchTransformRecognizer`].
+    #[inline]
+    pub fn pinch_mut(&mut self) -> &mut PinchTransformRecognizer {
+        &mut self.pinch
+    }
+
+    /// Drops every arena and resets the multi-touch pinch recognizer.
     #[inline]
     pub fn clear(&mut self) {
         self.live = 0;
+        self.pinch.reset();
     }
 
     fn live(&self) -> impl Iterator<Item = usize> + '_ {

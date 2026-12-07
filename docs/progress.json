@@ -1781,9 +1781,9 @@
               {
                 "id": "gesture-arena",
                 "name": "Formal Gesture Arena & Cooperative Disambiguation",
-                "status": "partial",
-                "evidence": "Rank 5 P5a shipped the core multi-pointer PointerTable (10 slots, W3C pointer capture, primary-only :active/Press) and the gesture policy (GESTURE_POLICY + host-reported NvGestureSettings); the closed CoreRecognizer arena (Tap/CapturePan/ScrollDrag/ContextMenu), scroll fling handoff and pinch/zoom/rotate remain open (P5b/P5c).",
-                "edge_cases": "Swipe-to-delete inside vertical list inside horizontal pager; canceling press highlight on scroll claim."
+                "status": "done",
+                "evidence": "Rank 5 P5a/P5b shipped the core multi-pointer PointerTable (10 slots, W3C pointer capture, primary-only :active/Press), GESTURE_POLICY + host-reported NvGestureSettings, closed CoreRecognizer GestureArenas (Tap / CapturePan / ScrollDrag / ContextMenu) with touch scroll fling handoff into ScrollPhysicsEngine and touch_action arbitration, and zero-alloc multi-touch PinchTransformRecognizer (2+ finger scale, unwrapped continuous rotation, focal translation, jump-free finger add/remove re-anchoring, TouchAction::PINCH_ZOOM gating).",
+                "edge_cases": "Swipe-to-delete inside vertical list inside horizontal pager; canceling press highlight on scroll claim; 3rd-finger add/remove zero-jump re-anchoring and +/-PI rotation unwrapping."
               },
               {
                 "id": "spring-animations-transitions",

@@ -241,3 +241,40 @@ fn ten_pointer_down_move_capture_up_cancel_and_overflow_allocate_nothing() {
     });
     assert_eq!(allocs, 0, "10-pointer down/move/capture/up/cancel + overflow allocated {allocs} times");
 }
+
+#[test]
+fn pinch_transform_recognizer_is_zero_alloc_with_positive_control() {
+    use core::hint::black_box;
+    use nativeview_engine::ext::gesture::{PinchPhase, PinchTransformRecognizer};
+    use nativeview_tables::tables::TouchAction;
+
+    // Positive control: prove CountingAlloc catches a real heap allocation.
+    let (probe, probe_allocs) = count_allocs(|| black_box(vec![1u8; 64]));
+    drop(probe);
+    assert!(probe_allocs >= 1, "CountingAlloc positive control failed");
+
+    let t1 = PointerKey::new(PointerType::Touch, 1);
+    let t2 = PointerKey::new(PointerType::Touch, 2);
+    let t3 = PointerKey::new(PointerType::Touch, 3);
+    let mut pinch = PinchTransformRecognizer::default();
+
+    let (ended_count, allocs) = count_allocs(|| {
+        let mut ended = 0u32;
+        for i in 0..500u32 {
+            let off = (i % 7) as f32;
+            let _ = pinch.pointer_down(t1, [100.0 + off, 100.0], TouchAction::AUTO);
+            let _ = pinch.pointer_down(t2, [200.0 + off, 100.0], TouchAction::AUTO);
+            let _ = pinch.pointer_move(t1, [60.0 + off, 120.0]);
+            let _ = pinch.pointer_move(t2, [240.0 + off, 80.0]);
+            let _ = pinch.pointer_down(t3, [150.0, 180.0], TouchAction::AUTO);
+            let _ = pinch.pointer_up(t3);
+            if pinch.pointer_up(t2).phase == PinchPhase::Ended {
+                ended += 1;
+            }
+            let _ = pinch.pointer_up(t1);
+        }
+        ended
+    });
+    assert_eq!(allocs, 0, "PinchTransformRecognizer allocated {allocs} times");
+    assert_eq!(ended_count, 500);
+}

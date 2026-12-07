@@ -30,12 +30,14 @@
 //! Everything is fixed-capacity: zero heap allocations.
 
 mod arena;
+mod pinch;
 #[cfg(test)]
 mod tests;
 
 use nativeview_abi::NodeId;
 
 pub use arena::{ArenaDecision, GestureArenas, PointerArena, MAX_ARENA_MEMBERS};
+pub use pinch::{PinchConfig, PinchPhase, PinchSample, PinchTransformRecognizer, PinchUpdate};
 
 /// The closed core recognizer set (see the module docs).
 #[repr(u8)]

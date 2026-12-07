@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Zero-Alloc Multi-Touch Pinch / Zoom / Rotate Recognizer (`nativeview-engine`)
+
+- **`PinchTransformRecognizer` (`packages/core/engine/src/ext/gesture/pinch.rs`)**:
+  - Added fixed-capacity, `Copy`, zero-allocation multi-touch `PinchTransformRecognizer` integrated into `GestureArenas` (`pinch()`, `pinch_mut()`, `clear()`).
+  - Computes centroid focal point, focal translation delta, cumulative & incremental scale, and unwrapped continuous rotation around `±π` across 2–10 contacts, with configurable scale/rotation/pan deadzone slops, `TouchAction::PINCH_ZOOM` gating, and jump-free baseline re-anchoring when a 3rd+ finger joins or lifts.
+- **Verification**: `cargo test -p nativeview-engine` (including `pinch_zoom_rotate_deadzone_unwrap_and_third_finger_handoff` and `pinch_transform_recognizer_is_zero_alloc_with_positive_control` asserting `CountingAlloc == 0` across 500 cycles), `wasm32-unknown-unknown`, and 0-warning `clippy`; marked `gesture-arena` done in `docs/progress.json`.
+
+---
+
 ## Synchronous Predictive Back (`can_pop_sync`) & Interactive Edge-Swipe Back (`nativeview-router`)
 
 - **Synchronous `can_pop_sync`, `previous_route`, & `pop_or_dismiss` (`packages/framework/router/src/{stack,tabs,view_ui/driver,view_ui/mod}.rs`)**:
