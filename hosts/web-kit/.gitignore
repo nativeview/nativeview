@@ -5,3 +5,4 @@ package-lock.json
 example/node_modules/
 example/dist/
 example/.vite/
+example/package-lock.json

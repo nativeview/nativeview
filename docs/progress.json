@@ -1404,12 +1404,9 @@
       },
       {
         "id": "web-kit",
-        "level": "L1",
-        "disposition": "keep-and-harden",
-        "summary": "Shared browser runtime kit (@nativeview/web): re-exports packages/core/host-ts binary codecs for thin web-pkg components and ships a runnable React 19 + Vite 6 multi-surface EmbedCard example app.",
-        "gaps": [
-          "Automated Vite build and browser E2E check for example/ pending."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Shared browser runtime kit (@nativeview/web): re-exports packages/core/host-ts binary codecs for thin web-pkg components, ships a runnable React 19 + Vite 6 multi-surface EmbedCard example app, and verifies tsc + vite production builds and live headless Chrome CDP E2E (props, outbound binary events, imperative commands, theme/badge updates, and multi-surface isolation) via hosts/web-kit/e2e/run.mjs."
       },
       {
         "id": "web-shell",

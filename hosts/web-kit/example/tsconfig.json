@@ -14,7 +14,8 @@
     "allowImportingTsExtensions": true,
     "preserveSymlinks": true,
     "paths": {
-      "@nativeview/web": ["../src/index.ts"]
+      "@nativeview/web": ["../src/index.ts"],
+      "@nativeview/host": ["../../../packages/core/host-ts/src/index.ts"]
     },
     "isolatedModules": true,
     "skipLibCheck": true
