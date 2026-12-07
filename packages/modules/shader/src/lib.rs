@@ -22,7 +22,10 @@ mod uniforms;
 pub mod view_ext;
 
 pub use cpu::{eval_preset_rgba, render_preset_rgba_buffer};
-pub use lower::{WEBGL2_FULLSCREEN_VERT, lower_preset};
+pub use lower::{
+    MAX_WGSL_PRESET_UNIFORM_BYTES, WEBGL2_FULLSCREEN_VERT, lower_preset, pack_preset_wgsl_uniforms,
+    preset_wgsl_uniform_size,
+};
 pub use nativeview_abi::ColorRgba;
 pub use presets::{
     PortableShader, PresetUniformDefault, ShaderPreset, ShaderProgram, U_AMPLITUDE, U_AMOUNT,
@@ -196,57 +199,62 @@ impl ShaderView {
         self
     }
 
+    /// Fallible builder method inserting or replacing one typed uniform entry, returning `None` if
+    /// `name` is invalid or inserting would exceed [`MAX_SHADER_UNIFORMS`].
+    #[inline]
+    pub fn try_uniform(mut self, name: impl AsRef<str>, value: ShaderUniformValue) -> Option<Self> {
+        self.uniform_buf.set(name, value).then_some(self)
+    }
+
     /// Inserts or replaces one typed uniform entry.
+    ///
+    /// Asserts in debug builds if the uniform name is invalid or exceeds [`MAX_SHADER_UNIFORMS`];
+    /// use [`Self::try_uniform`] for fallible handling.
     #[inline]
     pub fn uniform(mut self, name: impl AsRef<str>, value: ShaderUniformValue) -> Self {
-        let _ = self.uniform_buf.set(name, value);
+        let name = name.as_ref();
+        let inserted = self.uniform_buf.set(name, value);
+        debug_assert!(
+            inserted,
+            "dropped shader uniform `{name}` (invalid name or exceeds MAX_SHADER_UNIFORMS={MAX_SHADER_UNIFORMS})"
+        );
         self
     }
 
     /// Sets a scalar float uniform.
     #[inline]
-    pub fn uniform_float(mut self, name: impl AsRef<str>, value: f32) -> Self {
-        let _ = self
-            .uniform_buf
-            .set(name, ShaderUniformValue::Float(value));
-        self
+    pub fn uniform_float(self, name: impl AsRef<str>, value: f32) -> Self {
+        self.uniform(name, ShaderUniformValue::Float(value))
     }
 
     /// Sets a `Vec2` uniform.
     #[inline]
-    pub fn uniform_vec2(mut self, name: impl AsRef<str>, value: [f32; 2]) -> Self {
-        let _ = self.uniform_buf.set(name, ShaderUniformValue::Vec2(value));
-        self
+    pub fn uniform_vec2(self, name: impl AsRef<str>, value: [f32; 2]) -> Self {
+        self.uniform(name, ShaderUniformValue::Vec2(value))
     }
 
     /// Sets a `Vec3` uniform.
     #[inline]
-    pub fn uniform_vec3(mut self, name: impl AsRef<str>, value: [f32; 3]) -> Self {
-        let _ = self.uniform_buf.set(name, ShaderUniformValue::Vec3(value));
-        self
+    pub fn uniform_vec3(self, name: impl AsRef<str>, value: [f32; 3]) -> Self {
+        self.uniform(name, ShaderUniformValue::Vec3(value))
     }
 
     /// Sets a `Vec4` uniform.
     #[inline]
-    pub fn uniform_vec4(mut self, name: impl AsRef<str>, value: [f32; 4]) -> Self {
-        let _ = self.uniform_buf.set(name, ShaderUniformValue::Vec4(value));
-        self
+    pub fn uniform_vec4(self, name: impl AsRef<str>, value: [f32; 4]) -> Self {
+        self.uniform(name, ShaderUniformValue::Vec4(value))
     }
 
     /// Sets a `ColorRgba` uniform.
     #[inline]
-    pub fn uniform_color(mut self, name: impl AsRef<str>, value: ColorRgba) -> Self {
-        let _ = self
-            .uniform_buf
-            .set(name, ShaderUniformValue::Color(value));
-        self
+    pub fn uniform_color(self, name: impl AsRef<str>, value: ColorRgba) -> Self {
+        self.uniform(name, ShaderUniformValue::Color(value))
     }
 
     /// Sets a signed integer uniform.
     #[inline]
-    pub fn uniform_int(mut self, name: impl AsRef<str>, value: i32) -> Self {
-        let _ = self.uniform_buf.set(name, ShaderUniformValue::Int(value));
-        self
+    pub fn uniform_int(self, name: impl AsRef<str>, value: i32) -> Self {
+        self.uniform(name, ShaderUniformValue::Int(value))
     }
 
     /// Sets `iTime` in seconds (non-finite values sanitize to `0.0`).
@@ -309,183 +317,4 @@ impl ShaderView {
 pub type ShaderNode = ShaderView;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nativeview_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};
-
-    #[test]
-    fn shader_uniforms_canonical_sort_sanitize_and_roundtrip() {
-        let uniforms = ShaderUniforms::new()
-            .with_float("uZeta", f32::NAN)
-            .with_vec2("uCenter", [0.25, f32::INFINITY])
-            .with_vec3("uDir", [1.0, -0.0, 0.5])
-            .with_vec4("uRect", [0.0, 1.0, 2.0, f32::NEG_INFINITY])
-            .with_color("uTint", ColorRgba::rgba(12, 34, 56, 200))
-            .with_int("uMode", -7)
-            .with_float("uAlpha", 0.75);
-
-        assert_eq!(uniforms.len(), 7);
-        assert_eq!(uniforms.get("uZeta"), Some(ShaderUniformValue::Float(0.0)));
-        assert_eq!(
-            uniforms.get("uCenter"),
-            Some(ShaderUniformValue::Vec2([0.25, 0.0]))
-        );
-        assert_eq!(
-            uniforms.get("uDir"),
-            Some(ShaderUniformValue::Vec3([1.0, 0.0, 0.5]))
-        );
-        assert_eq!(
-            uniforms.get("uRect"),
-            Some(ShaderUniformValue::Vec4([0.0, 1.0, 2.0, 0.0]))
-        );
-        assert_eq!(
-            uniforms.get("uTint"),
-            Some(ShaderUniformValue::Color(ColorRgba::rgba(12, 34, 56, 200)))
-        );
-        assert_eq!(uniforms.get("uMode"), Some(ShaderUniformValue::Int(-7)));
-
-        // Order independence: inserting in reverse yields identical flat words & hash.
-        let reversed = ShaderUniforms::new()
-            .with_float("uAlpha", 0.75)
-            .with_int("uMode", -7)
-            .with_color("uTint", ColorRgba::rgba(12, 34, 56, 200))
-            .with_vec4("uRect", [0.0, 1.0, 2.0, 0.0])
-            .with_vec3("uDir", [1.0, 0.0, 0.5])
-            .with_vec2("uCenter", [0.25, 0.0])
-            .with_float("uZeta", 0.0);
-
-        let (mut w1, mut w2) = (Vec::new(), Vec::new());
-        assert!(uniforms.write_words(&mut w1));
-        assert!(reversed.write_words(&mut w2));
-        assert_eq!(w1, w2);
-
-        let vw = ValidatedWords::<ShaderUniforms>::try_new(&w1).expect("valid uniforms");
-        let view = ShaderUniforms::view(vw);
-        assert_eq!(view.len(), 7);
-        assert_eq!(view.to_owned(), uniforms);
-        assert_eq!(view.get("uMode"), Some(ShaderUniformValue::Int(-7)));
-        assert_eq!(
-            view.get_by_hash(UniformNameHash::of("uAlpha")),
-            Some(ShaderUniformValue::Float(0.75))
-        );
-        assert_eq!(view.get("uMissing"), None);
-    }
-
-    #[test]
-    fn shader_uniforms_validation_rejects_malformed_and_spoofed_inputs() {
-        // Max count enforced.
-        let mut full = ShaderUniforms::new();
-        for i in 0..MAX_SHADER_UNIFORMS {
-            assert!(full.set(format!("uVar{i}"), ShaderUniformValue::Int(i as i32)));
-        }
-        assert!(!full.set("uOverflow", ShaderUniformValue::Float(1.0)));
-        assert!(!full.set("", ShaderUniformValue::Float(1.0)));
-        assert!(!full.set("1bad", ShaderUniformValue::Float(1.0)));
-        assert!(!full.set("bad-name", ShaderUniformValue::Float(1.0)));
-
-        let mut words = Vec::new();
-        assert!(full.write_words(&mut words));
-        assert!(ShaderUniforms::validate(&words));
-
-        // Spoofed hash rejected.
-        let mut spoofed = words.clone();
-        spoofed[0] ^= 1;
-        assert!(!ShaderUniforms::validate(&spoofed));
-
-        // Truncated rejected.
-        for cut in 0..words.len() {
-            assert!(!ShaderUniforms::validate(&words[..cut]), "cut={cut}");
-        }
-
-        // Trailing word rejected.
-        let mut trailing = words.clone();
-        trailing.push(0);
-        assert!(!ShaderUniforms::validate(&trailing));
-
-        // Non-finite float injected on wire rejected even with matching hash.
-        let u = ShaderUniforms::new().with_float("uSpeed", 1.0);
-        let mut bad_f = Vec::new();
-        assert!(u.write_words(&mut bad_f));
-        bad_f[6] = f32::NAN.to_bits();
-        let recomputed = nativeview_hash::xxh64_words(&bad_f[2..], ShaderUniforms::KIND.0);
-        bad_f[0] = recomputed as u32;
-        bad_f[1] = (recomputed >> 32) as u32;
-        assert!(!ShaderUniforms::validate(&bad_f));
-    }
-
-    #[test]
-    fn shader_source_validation_and_roundtrip() {
-        let src = ShaderSource::sksl("half4 main(float2 p) { return half4(1.0); }")
-            .with_glsl_es300("#version 300 es\nvoid main() {}")
-            .with_wgsl("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }")
-            .with_msl("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }");
-
-        let mut words = Vec::new();
-        assert!(src.write_words(&mut words));
-        let vw = ValidatedWords::<ShaderSource>::try_new(&words).expect("valid source");
-        let view = ShaderSource::view(vw);
-        assert_eq!(view.to_owned(), src);
-        assert!(view.sksl().is_some());
-        assert!(view.glsl_es300().is_some());
-        assert!(view.wgsl().is_some());
-        assert!(view.msl().is_some());
-
-        // Malformed sources rejected.
-        let mut scratch = Vec::new();
-        assert!(!ShaderSource::new().write_words(&mut scratch));
-        assert!(!ShaderSource::sksl("   ").write_words(&mut scratch));
-        assert!(!ShaderSource::sksl("half4 main(float2 p) { return half4(1.0);").write_words(&mut scratch));
-        assert!(!ShaderSource::sksl("half4 main(float2 p) { return half4(1.0);\0 }").write_words(&mut scratch));
-        assert!(!ShaderSource::sksl("half4 helper() { return half4(1.0); }").write_words(&mut scratch));
-    }
-
-    #[test]
-    fn all_builtin_presets_lower_to_all_four_targets_and_pass_validation() {
-        for preset in ShaderPreset::BUILTINS {
-            for lang in [
-                ShaderLanguage::Sksl,
-                ShaderLanguage::GlslEs300,
-                ShaderLanguage::Wgsl,
-                ShaderLanguage::Msl,
-            ] {
-                let lowered = lower_preset(preset, lang).expect("built-in lowers");
-                validate_shader_text(lang, lowered).expect("lowered source must pass validation");
-            }
-            let px_a = eval_preset_rgba(preset, 0.15, 0.25, 0.4, None);
-            let px_b = eval_preset_rgba(preset, 0.85, 0.75, 0.4, None);
-            assert_eq!(px_a[3], 255);
-            assert_eq!(px_b[3], 255);
-        }
-        assert!(lower_preset(ShaderPreset::Custom, ShaderLanguage::Sksl).is_none());
-    }
-
-    #[test]
-    fn shader_table_and_view_builder_roundtrip_in_node_store() {
-        let mut store = NodeStore::new();
-        let mut tx = store.tx();
-        let node = ShaderView::preset(ShaderPreset::AuroraGlow)
-            .uniform_float("uIntensity", 1.1)
-            .uniform_color("uPrimary", ColorRgba::rgb(0, 255, 180))
-            .time_s(1.25)
-            .animate(true)
-            .clip_to_bounds(true)
-            .create(&mut tx);
-        tx.set_children(NodeId::ROOT, &[node]);
-        tx.commit_into(&mut ChangeSet::default());
-
-        let row = store.try_row::<Shader>(node).expect("shader row");
-        assert_eq!(row.preset(), ShaderPreset::AuroraGlow);
-        assert_eq!(row.time_s(), 1.25);
-        let flags = ShaderFlags(row.flags());
-        assert!(flags.animate());
-        assert!(flags.clip_to_bounds());
-        assert!(!flags.paused());
-        assert!(flags.is_running());
-
-        let uview = store
-            .resource::<ShaderUniforms>(row.uniforms())
-            .expect("uniforms resource");
-        assert_eq!(uview.len(), 2);
-        assert_eq!(uview.get("uIntensity"), Some(ShaderUniformValue::Float(1.1)));
-    }
-}
+mod tests;

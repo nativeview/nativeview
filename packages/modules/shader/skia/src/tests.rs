@@ -1,16 +1,19 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::{
     CpuSkiaSurface, GpuSurfaceBackend, MemoryPressureLevel, PixelBuffer, PluginCanvas, SkiaBackend,
-    SkiaTableSystem,
+    SkiaPaintPhase, SkiaTableSystem,
 };
 use nativeview_engine::StoreBackend;
 use nativeview_shader::{
-    Shader, ShaderPreset, ShaderSource, ShaderUniforms, ShaderView, eval_preset_rgba,
+    MAX_SHADER_SOURCE_BYTES, Shader, ShaderPreset, ShaderSource, ShaderUniforms, ShaderView,
+    eval_preset_rgba,
 };
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{Layout, Visual};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba};
+use nativeview_tables::tables::{CornerCurve, Layout, TextContent, Typography, Visual};
 use skia_safe::Color;
 
 use super::*;
@@ -30,6 +33,22 @@ fn paint_shader_node(
     let mut buf = PixelBuffer::new(w, h);
     surface.copy_to_pixel_buffer(&mut buf).expect("readback");
     (painted, buf)
+}
+
+fn render_backend_frame(
+    backend: &SkiaBackend,
+    store: &NodeStore,
+    surface: &mut CpuSkiaSurface,
+    w: u32,
+    h: u32,
+) -> PixelBuffer {
+    let (scene, reg) = backend.scene_paint_parts();
+    surface
+        .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((store, reg)))
+        .expect("render scene");
+    let mut buf = PixelBuffer::new(w, h);
+    surface.copy_to_pixel_buffer(&mut buf).expect("readback");
+    buf
 }
 
 #[test]
@@ -97,10 +116,11 @@ fn all_builtin_presets_match_cpu_reference_pixels() {
 }
 
 #[test]
-fn custom_sksl_binds_all_uniform_types_accurately() {
+fn custom_sksl_binds_all_uniform_types_and_scale_accurately() {
     let sksl = r#"
 uniform float2 iResolution;
 uniform float iTime;
+uniform float iScale;
 uniform float uGain;
 uniform float2 uBias;
 uniform float3 uMask;
@@ -109,7 +129,7 @@ uniform int uMode;
 
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(iResolution, float2(1.0));
-    float modeBoost = (uMode == 2) ? 0.25 : 0.0;
+    float modeBoost = (uMode == 2 && iScale == 1.0) ? 0.25 : 0.0;
     float r = clamp(uTint.r * uMask.x + uBias.x + modeBoost, 0.0, 1.0);
     float g = clamp(uTint.g * uMask.y + uBias.y + iTime * 0.1, 0.0, 1.0);
     float b = clamp(uTint.b * uMask.z * uGain + uv.x * 0.0, 0.0, 1.0);
@@ -135,74 +155,48 @@ half4 main(float2 fragCoord) {
     assert!(painted);
 
     let (r, g, b) = buf.get_rgb(16, 16).expect("center pixel");
-    // Expected: r = 100/255 + 0.1 + 0.25 = 0.742 -> ~189
-    //           g = 100/255 + 0.2 + 0.10 = 0.692 -> ~176
-    //           b = (100/255) * 2.0      = 0.784 -> ~200
     assert!(r.abs_diff(189) <= 2, "unexpected r={r}");
     assert!(g.abs_diff(176) <= 2, "unexpected g={g}");
     assert!(b.abs_diff(200) <= 2, "unexpected b={b}");
 }
 
 #[test]
-fn border_radius_clipping_and_malformed_sksl_handled_safely() {
-    let mut store = NodeStore::new();
-    let mut tx = store.tx();
-    let rounded = ShaderView::custom(ShaderSource::sksl(
-        "half4 main(float2 p) { return half4(1.0, 0.2, 0.2, 1.0); }",
-    ))
-    .clip_to_bounds(true)
-    .create(&mut tx);
-    tx.edit::<Visual>(rounded).border_radius(20.0);
+fn cache_negative_caches_failed_sksl_enforces_max_source_floor_and_guards_collisions() {
+    // Byte budget floor guarantees even a ~62 KiB valid SkSL shader is cacheable.
+    let small_cache = Arc::new(ShaderEffectCache::new(4, 1024));
+    let mut big_sksl = String::with_capacity(MAX_SHADER_SOURCE_BYTES - 64);
+    big_sksl.push_str("// ");
+    while big_sksl.len() + 64 < MAX_SHADER_SOURCE_BYTES - 128 {
+        big_sksl.push_str("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    }
+    big_sksl.push_str("\nhalf4 main(float2 p) { return half4(0.1, 0.2, 0.3, 1.0); }\n");
+    assert!(big_sksl.len() > 60 * 1024 && big_sksl.len() <= MAX_SHADER_SOURCE_BYTES);
 
-    let broken = ShaderView::custom(ShaderSource::sksl(
-        "half4 main(float2 p) { return definitely_not_valid_sksl(p); }",
-    ))
-    .create(&mut tx);
+    assert!(small_cache.get_or_compile(&big_sksl, ShaderPreset::Custom).is_some());
+    assert!(small_cache.get_or_compile(&big_sksl, ShaderPreset::Custom).is_some());
+    assert_eq!(small_cache.hit_miss(), (1, 1), "62 KiB shader must stay cached");
 
-    tx.set_children(NodeId::ROOT, &[rounded, broken]);
-    tx.commit_into(&mut ChangeSet::default());
-
-    let sys = ShaderSkiaSystem::with_cache(Arc::new(ShaderEffectCache::new(8, 256 * 1024)));
-
-    let (painted, buf) = paint_shader_node(&sys, &store, rounded, 64, 64);
-    assert!(painted);
-    assert_eq!(
-        buf.get_rgb(0, 0),
-        Some((0, 0, 0)),
-        "rounded corner outside rrect must stay black"
-    );
-    let center = buf.get_rgb(32, 32).expect("center");
-    assert!(center.0 >= 250, "center must be shaded red: {center:?}");
-
-    // Malformed SkSL compiles to None and paints nothing without panicking.
-    let (broken_painted, broken_buf) = paint_shader_node(&sys, &store, broken, 32, 32);
-    assert!(!broken_painted);
-    assert_eq!(broken_buf.get_rgb(16, 16), Some((0, 0, 0)));
-}
-
-#[test]
-fn cache_reuses_compiled_effects_guards_collisions_and_trims_memory() {
+    // Failed SkSL is negative-cached: 1 miss on compile attempt, then hits on repeat calls.
     let cache = Arc::new(ShaderEffectCache::new(16, 64 * 1024));
+    let broken_sksl = "half4 main(float2 p) { return definitely_not_valid_sksl(p); }";
+    assert!(cache.get_or_compile(broken_sksl, ShaderPreset::Custom).is_none());
+    assert_eq!(cache.hit_miss(), (0, 1));
+    assert_eq!(cache.len(), 1, "failed SkSL entry must be negative-cached");
+    assert!(cache.get_or_compile(broken_sksl, ShaderPreset::Custom).is_none());
+    assert!(cache.get_or_compile(broken_sksl, ShaderPreset::Custom).is_none());
+    assert_eq!(cache.hit_miss(), (2, 1), "repeated invalid SkSL must hit negative cache");
+
+    // Valid shader reuse + collision guard + memory trim.
     let sksl = "half4 main(float2 p) { return half4(0.2, 0.4, 0.6, 1.0); }";
+    let first = cache.get_or_compile(sksl, ShaderPreset::Custom).expect("compiled");
+    let _second = cache.get_or_compile(sksl, ShaderPreset::Custom).expect("cache hit");
+    assert_eq!(cache.hit_miss(), (3, 2));
 
-    let first = cache
-        .get_or_compile(sksl, ShaderPreset::Custom)
-        .expect("compiled");
-    let _second = cache
-        .get_or_compile(sksl, ShaderPreset::Custom)
-        .expect("cache hit");
-    assert_eq!(cache.hit_miss(), (1, 1));
-    assert_eq!(cache.len(), 1);
-
-    // Inject a hash collision with mismatched source text; cache must recompile cleanly.
     let key = ShaderCacheKey::new(sksl, ShaderPreset::Custom);
     cache.insert_test_collision(key, "half4 main(float2 p) { return half4(0.0); }", first);
-    let _recompiled = cache
-        .get_or_compile(sksl, ShaderPreset::Custom)
-        .expect("recompiled on collision");
-    assert_eq!(cache.hit_miss(), (1, 2));
+    let _recompiled = cache.get_or_compile(sksl, ShaderPreset::Custom).expect("recompiled");
+    assert_eq!(cache.hit_miss(), (3, 3));
 
-    // Trim memory on pressure levels.
     let outcome = cache.trim_memory(MemoryPressureLevel::Critical);
     assert_eq!(cache.len(), 0);
     assert_eq!(cache.total_bytes(), 0);
@@ -210,24 +204,197 @@ fn cache_reuses_compiled_effects_guards_collisions_and_trims_memory() {
 }
 
 #[test]
-fn skia_backend_registers_shader_table_system_without_core_coupling() {
+fn skia_backend_end_to_end_border_radius_continuous_squircle_and_before_borders_phase() {
+    let sys = ShaderSkiaSystem::with_cache(Arc::new(ShaderEffectCache::new(16, 512 * 1024)));
+    assert_eq!(sys.paint_phase(), SkiaPaintPhase::BeforeBorders);
+    assert!(sys.watched_slots().contains(Visual::slot()));
+
     let mut backend = SkiaBackend::new();
-    backend.register_table_system(ShaderSkiaSystem::new());
+    backend.register_table_system(sys);
+
+    let red_shader = ShaderSource::sksl("half4 main(float2 p) { return half4(0.9, 0.1, 0.1, 1.0); }");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let n = ShaderView::custom(red_shader)
+            .clip_to_bounds(true)
+            .create(&mut tx);
+        tx.edit::<Layout>(n)
+            .width(Length::points(80.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(n)
+            .border_width(4.0)
+            .border_color(Rgba::new(0, 255, 0, 255))
+            .border_radius(0.0);
+        tx.edit::<TextContent>(n).text("HI");
+        tx.edit::<Typography>(n)
+            .font_size(24.0)
+            .color(Rgba::new(255, 255, 255, 255));
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    backend.commit(&store, &changes).expect("initial commit");
+
+    let mut surface = CpuSkiaSurface::new(80, 80).expect("cpu surface");
+    let frame_square = render_backend_frame(&backend, &store, &mut surface, 80, 80);
+
+    // BeforeBorders: green border at (2, 40) sits ON TOP of the red shader, interior is red,
+    // and white TextContent glyphs are visible on top of the shader!
+    assert_eq!(
+        frame_square.get_rgb(2, 40),
+        Some((0, 255, 0)),
+        "node border must draw on top of BeforeBorders shader"
+    );
+    let interior = frame_square.get_rgb(65, 65).expect("interior");
+    assert!(interior.0 >= 220 && interior.1 <= 35, "shader interior must be red: {interior:?}");
+    let mut bright_text_pixels = 0usize;
+    for y in 6..40 {
+        for x in 6..50 {
+            if let Some((r, g, b)) = frame_square.get_rgb(x, y)
+                && r > 200
+                && g > 200
+                && b > 200
+            {
+                bright_text_pixels += 1;
+            }
+        }
+    }
+    assert!(
+        bright_text_pixels >= 8,
+        "TextContent must remain visible over BeforeBorders shader (found {bright_text_pixels} white pixels)"
+    );
+
+    // Updating Visual::border_radius invalidates PluginPictureCache via watched_slots(Visual)!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(node)
+            .border_width(0.0)
+            .border_radius(28.0)
+            .corner_curve(CornerCurve::Circular);
+        tx.detach::<TextContent>(node);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("border_radius update");
+    let frame_circular = render_backend_frame(&backend, &store, &mut surface, 80, 80);
+    assert_eq!(
+        frame_circular.get_rgb(1, 1),
+        Some((0, 0, 0)),
+        "updating Visual::border_radius must invalidate cached shader picture and clip corners"
+    );
+
+    // Switching to CornerCurve::Continuous produces a G2 squircle silhouette distinct from circular.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(node).corner_curve(CornerCurve::Continuous);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("continuous curve update");
+    let frame_squircle = render_backend_frame(&backend, &store, &mut surface, 80, 80);
+    assert_eq!(frame_squircle.get_rgb(1, 1), Some((0, 0, 0)));
+    let mut corner_diffs = 0usize;
+    for y in 0..32 {
+        for x in 0..32 {
+            if frame_circular.get_rgb(x, y) != frame_squircle.get_rgb(x, y) {
+                corner_diffs += 1;
+            }
+        }
+    }
+    assert!(
+        corner_diffs > 0,
+        "CornerCurve::Continuous squircle must differ from CornerCurve::Circular along the corner arc"
+    );
+}
+
+#[test]
+fn skia_animate_paused_advances_time_freezes_on_pause_and_fires_wake_sink() {
+    let sksl = r#"
+uniform float iTime;
+half4 main(float2 p) {
+    float r = clamp(iTime * 0.25, 0.0, 1.0);
+    return half4(r, 0.0, 0.0, 1.0);
+}
+"#;
+    let sys = ShaderSkiaSystem::with_cache(Arc::new(ShaderEffectCache::new(8, 256 * 1024)));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+
+    let mut backend = SkiaBackend::new();
+    backend.set_plugin_wake_sink(Some(Arc::new(move || {
+        wakes_cb.fetch_add(1, Ordering::Relaxed);
+    })));
+    backend.register_table_system(sys.clone());
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let node = {
         let mut tx = store.tx();
-        let n = ShaderView::preset(ShaderPreset::AuroraGlow)
-            .time_s(0.4)
+        let n = ShaderView::custom(ShaderSource::sksl(sksl))
+            .time_s(0.0)
+            .animate(true)
             .create(&mut tx);
         tx.edit::<Layout>(n)
-            .width(Length::points(120.0))
-            .height(Length::points(80.0));
+            .width(Length::points(32.0))
+            .height(Length::points(32.0));
         tx.set_children(NodeId::ROOT, &[n]);
         tx.commit_into(&mut changes);
         n
     };
-    backend.commit(&store, &changes).expect("commit");
-    assert!(store.try_row::<Shader>(node).is_some());
+    backend.commit(&store, &changes).expect("initial animated commit");
+    assert!(sys.is_time_varying(&store, node));
+
+    let mut surface = CpuSkiaSurface::new(32, 32).expect("surface");
+    backend.clear_plugin_wake_pending();
+    let f0 = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    let r0 = f0.get_rgb(16, 16).expect("px").0;
+    assert!(
+        wakes.load(Ordering::Relaxed) >= 1,
+        "running animated shader must trigger wake sink"
+    );
+
+    // Advance virtual clock by 2.0s -> iTime increases by ~2.0s -> r increases by ~0.5 (~128).
+    backend.clear_plugin_wake_pending();
+    sys.advance_test_clock(Duration::from_secs(2));
+    let f1 = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    let r1 = f1.get_rgb(16, 16).expect("px").0;
+    assert!(
+        r1 > r0.saturating_add(100),
+        "animated shader must advance iTime across frames (r0={r0}, r1={r1})"
+    );
+
+    // Pause animation: is_time_varying becomes false and further clock advances freeze output.
+    {
+        let flags = ShaderFlags(store.try_row::<Shader>(node).unwrap().flags()).with_paused(true);
+        let mut tx = store.tx();
+        tx.edit::<Shader>(node).flags(flags.bits());
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("pause commit");
+    assert!(!sys.is_time_varying(&store, node));
+    let wakes_before_pause_paint = wakes.load(Ordering::Relaxed);
+    backend.clear_plugin_wake_pending();
+    let f_paused_a = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    sys.advance_test_clock(Duration::from_secs(2));
+    let f_paused_b = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    assert_eq!(
+        f_paused_a.get_rgb(16, 16),
+        f_paused_b.get_rgb(16, 16),
+        "paused shader must freeze iTime"
+    );
+    assert_eq!(
+        wakes.load(Ordering::Relaxed),
+        wakes_before_pause_paint,
+        "paused shader must not trigger continuous wakes"
+    );
+
+    // Detaching/removing node cleans up per-node clock state.
+    {
+        let mut tx = store.tx();
+        tx.remove(node);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("remove commit");
+    backend.reset();
 }

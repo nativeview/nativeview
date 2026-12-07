@@ -1,254 +1,442 @@
-//! `wasm32` WebGL2 fragment shader renderer with automatic Canvas2D CPU-reference fallback.
+//! `wasm32` shader runtime managing mounted `<canvas>` nodes, retag identity, shared rAF
+//! animation loop, ResizeObserver/DPR watchers, and context-loss recovery.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use nativeview_hash::xxh64;
+use nativeview_backend_web::MemoryPressureLevel;
 use nativeview_shader::{
-    PortableShader, Shader, ShaderLanguage, ShaderPreset, ShaderSource, ShaderUniformValue,
-    ShaderUniforms, ShaderUniformsView, WEBGL2_FULLSCREEN_VERT, color_to_f32,
-    render_preset_rgba_buffer, sanitize_f32,
+    PortableShader, Shader, ShaderFlags, ShaderLanguage, ShaderPreset, ShaderSource,
+    ShaderUniforms, ShaderUniformsView, sanitize_f32,
 };
-use nativeview_store::{Length, NodeId, NodeStore};
+use nativeview_store::{FlatResource, NodeId, NodeStore, ValidatedWords};
 use nativeview_tables::tables::Layout;
-use wasm_bindgen::{Clamped, JsCast};
-use web_sys::{
-    CanvasRenderingContext2d, Element, HtmlCanvasElement, ImageData, WebGl2RenderingContext as Gl,
-    WebGlProgram, WebGlShader,
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+use web_sys::{Element, HtmlCanvasElement};
+
+use crate::gl_context::{
+    CanvasMetrics, FrameRenderInput, SharedGlContext, render_canvas2d_fallback,
+    render_offscreen_webgl2_and_blit,
+};
+use crate::lock::{resolve_logical_size, should_skip_hidden_resize};
+use crate::watcher::{
+    current_clamped_dpr, nv_web_shader_arm_raf, nv_web_shader_disarm_raf,
+    nv_web_shader_observe_element, nv_web_shader_schedule_microtask,
+    nv_web_shader_unobserve_element, nv_web_shader_unwatch_dpr, nv_web_shader_watch_dpr,
+    performance_now_ms,
 };
 
-const MAX_BACKING_DIM: u32 = 4096;
-
-struct CachedProgram {
-    source_hash: u64,
-    gl: Gl,
-    program: WebGlProgram,
+#[derive(Clone)]
+struct MountedShaderNode {
+    canvas: HtmlCanvasElement,
+    preset: ShaderPreset,
+    custom_glsl: Option<Arc<str>>,
+    uniform_words: Option<Vec<u32>>,
+    base_time_s: f32,
+    flags: ShaderFlags,
+    accumulated_s: f64,
+    started_at_ms: Option<f64>,
+    explicit_w: Option<f64>,
+    explicit_h: Option<f64>,
+    last_paint: Option<(f64, f64, f64)>,
 }
 
-impl Drop for CachedProgram {
-    fn drop(&mut self) {
-        self.gl.delete_program(Some(&self.program));
+impl MountedShaderNode {
+    fn effective_time_s(&self, now_ms: f64) -> f32 {
+        if !self.flags.animate() {
+            return sanitize_f32(self.base_time_s);
+        }
+        let extra = match self.started_at_ms {
+            Some(start) if !self.flags.paused() => ((now_ms - start).max(0.0)) * 0.001,
+            _ => 0.0,
+        };
+        sanitize_f32(self.base_time_s + (self.accumulated_s + extra) as f32)
+    }
+
+    fn uniforms_view(&self) -> Option<ShaderUniformsView<'_>> {
+        let words = self.uniform_words.as_deref()?;
+        ValidatedWords::<ShaderUniforms>::try_new(words).map(ShaderUniforms::view)
     }
 }
 
+struct SystemWatcher {
+    _closure: Closure<dyn FnMut(bool)>,
+    node_count: usize,
+}
+
+#[derive(Default)]
+struct WebShaderRuntime {
+    nodes: HashMap<(u64, NodeId), MountedShaderNode>,
+    watchers: HashMap<u64, SystemWatcher>,
+    shared_gl: Option<SharedGlContext>,
+    gl_unavailable: bool,
+    cpu_scratch: Vec<u8>,
+    raf_closure: Option<Closure<dyn FnMut(f64) -> bool>>,
+    redraw_scheduled: bool,
+    redraw_closure: Option<Closure<dyn FnMut()>>,
+}
+
 thread_local! {
-    static PROGRAMS: RefCell<HashMap<(u64, NodeId), CachedProgram>> = RefCell::new(HashMap::new());
+    static RUNTIME: RefCell<WebShaderRuntime> = RefCell::new(WebShaderRuntime::default());
+}
+
+fn paint_mounted_entry(
+    rt: &mut WebShaderRuntime,
+    system_id: u64,
+    node: NodeId,
+    entry: &MountedShaderNode,
+    metrics: CanvasMetrics,
+    now_ms: f64,
+) {
+    let time_s = entry.effective_time_s(now_ms);
+    let uniforms = entry.uniforms_view();
+    let input = FrameRenderInput {
+        system_id,
+        node,
+        target_canvas: &entry.canvas,
+        metrics,
+        preset: entry.preset,
+        time_s,
+        uniforms,
+    };
+    let frag_src = if entry.preset.is_builtin() {
+        nativeview_shader::lower_preset(entry.preset, ShaderLanguage::GlslEs300)
+    } else {
+        entry.custom_glsl.as_deref()
+    };
+
+    let mut rendered_gpu = false;
+    if let Some(src) = frag_src
+        && !rt.gl_unavailable
+    {
+        if rt.shared_gl.is_none() {
+            match SharedGlContext::create(on_shared_context_lost, on_shared_context_restored) {
+                Some(ctx) => rt.shared_gl = Some(ctx),
+                None => rt.gl_unavailable = true,
+            }
+        }
+        if let Some(shared) = rt.shared_gl.as_mut() {
+            rendered_gpu = render_offscreen_webgl2_and_blit(shared, &input, src);
+        }
+    }
+    if !rendered_gpu {
+        render_canvas2d_fallback(&mut rt.cpu_scratch, &input);
+    }
+}
+
+fn sync_raf_driver(rt: &mut WebShaderRuntime) {
+    let any_running = rt.nodes.values().any(|n| n.flags.is_running());
+    if any_running {
+        if rt.raf_closure.is_none() {
+            let cb = Closure::<dyn FnMut(f64) -> bool>::new(|_ts: f64| on_raf_tick());
+            nv_web_shader_arm_raf(cb.as_ref());
+            rt.raf_closure = Some(cb);
+        }
+    } else if rt.raf_closure.take().is_some() {
+        nv_web_shader_disarm_raf();
+    }
+}
+
+fn release_idle_resources(rt: &mut WebShaderRuntime) {
+    if rt.nodes.is_empty() {
+        rt.shared_gl = None;
+        rt.gl_unavailable = false;
+        rt.cpu_scratch.clear();
+        rt.cpu_scratch.shrink_to_fit();
+        if rt.raf_closure.take().is_some() {
+            nv_web_shader_disarm_raf();
+        }
+    }
+}
+
+fn on_raf_tick() -> bool {
+    let now_ms = performance_now_ms();
+    let dpr = current_clamped_dpr();
+    let snapshot: Vec<((u64, NodeId), MountedShaderNode)> = RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        let mut stale = Vec::new();
+        for (&key, entry) in &rt.nodes {
+            if !entry.canvas.is_connected() {
+                stale.push((key, entry.canvas.clone()));
+            }
+        }
+        for ((sid, nid), old_canvas) in stale {
+            rt.nodes.remove(&(sid, nid));
+            crate::lock::forget(sid, nid);
+            nv_web_shader_unobserve_element(sid as f64, old_canvas.as_ref());
+            decrement_watcher(&mut rt, sid);
+        }
+        let running: Vec<_> = rt
+            .nodes
+            .iter()
+            .filter(|(_, e)| e.flags.is_running())
+            .map(|(&k, e)| (k, e.clone()))
+            .collect();
+        if running.is_empty() {
+            rt.raf_closure = None;
+            nv_web_shader_disarm_raf();
+            release_idle_resources(&mut rt);
+        }
+        running
+    });
+
+    if snapshot.is_empty() {
+        return false;
+    }
+
+    for ((sid, nid), entry) in snapshot {
+        if !entry.canvas.is_connected() {
+            continue;
+        }
+        let css_w = f64::from(entry.canvas.client_width());
+        let css_h = f64::from(entry.canvas.client_height());
+        if !(css_w > 0.0 && css_h > 0.0)
+            && entry.explicit_w.is_none()
+            && entry.explicit_h.is_none()
+        {
+            continue;
+        }
+        let (logical_w, logical_h) =
+            resolve_logical_size(css_w, css_h, entry.explicit_w, entry.explicit_h);
+        RUNTIME.with(|cell| {
+            let mut rt = cell.borrow_mut();
+            let metrics = CanvasMetrics {
+                logical_w,
+                logical_h,
+                dpr,
+            };
+            paint_mounted_entry(&mut rt, sid, nid, &entry, metrics, now_ms);
+        });
+    }
+
+    RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        let keep = rt.nodes.values().any(|n| n.flags.is_running());
+        if !keep {
+            rt.raf_closure = None;
+            nv_web_shader_disarm_raf();
+        }
+        keep
+    })
+}
+
+fn schedule_full_redraw() {
+    RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        if rt.redraw_scheduled {
+            return;
+        }
+        rt.redraw_scheduled = true;
+        let cb = rt.redraw_closure.get_or_insert_with(|| {
+            Closure::<dyn FnMut()>::new(|| {
+                repaint_all_connected();
+            })
+        });
+        nv_web_shader_schedule_microtask(cb.as_ref());
+    });
+}
+
+fn repaint_all_connected() {
+    let now_ms = performance_now_ms();
+    let dpr = current_clamped_dpr();
+    let items: Vec<((u64, NodeId), MountedShaderNode)> = RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        rt.redraw_scheduled = false;
+        rt.nodes
+            .iter()
+            .filter(|(_, e)| e.canvas.is_connected())
+            .map(|(&k, e)| (k, e.clone()))
+            .collect()
+    });
+    for ((sid, nid), entry) in items {
+        let css_w = f64::from(entry.canvas.client_width());
+        let css_h = f64::from(entry.canvas.client_height());
+        if !(css_w > 0.0 && css_h > 0.0)
+            && entry.explicit_w.is_none()
+            && entry.explicit_h.is_none()
+        {
+            continue;
+        }
+        let (logical_w, logical_h) =
+            resolve_logical_size(css_w, css_h, entry.explicit_w, entry.explicit_h);
+        RUNTIME.with(|cell| {
+            let mut rt = cell.borrow_mut();
+            let metrics = CanvasMetrics {
+                logical_w,
+                logical_h,
+                dpr,
+            };
+            paint_mounted_entry(&mut rt, sid, nid, &entry, metrics, now_ms);
+        });
+    }
+}
+
+fn on_shared_context_lost() {
+    RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        if let Some(shared) = rt.shared_gl.as_mut() {
+            shared.lost = true;
+            shared.programs.clear();
+        }
+    });
+    schedule_full_redraw();
+}
+
+fn on_shared_context_restored() {
+    RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        if let Some(shared) = rt.shared_gl.as_mut() {
+            shared.lost = false;
+            shared.programs.clear();
+        }
+        rt.gl_unavailable = false;
+    });
+    schedule_full_redraw();
+}
+
+fn on_system_resize_or_dpr(system_id: u64, force_all: bool) {
+    let now_ms = performance_now_ms();
+    let dpr = current_clamped_dpr();
+    let items: Vec<(NodeId, MountedShaderNode)> = RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        let mut stale = Vec::new();
+        let mut live = Vec::new();
+        for (&(sid, nid), entry) in &rt.nodes {
+            if sid != system_id {
+                continue;
+            }
+            if !entry.canvas.is_connected() {
+                stale.push((nid, entry.canvas.clone()));
+            } else {
+                live.push((nid, entry.clone()));
+            }
+        }
+        for (nid, old_canvas) in stale {
+            rt.nodes.remove(&(system_id, nid));
+            crate::lock::forget(system_id, nid);
+            nv_web_shader_unobserve_element(system_id as f64, old_canvas.as_ref());
+            decrement_watcher(&mut rt, system_id);
+        }
+        release_idle_resources(&mut rt);
+        live
+    });
+
+    for (nid, entry) in items {
+        if !entry.canvas.is_connected() {
+            continue;
+        }
+        let css_w = f64::from(entry.canvas.client_width());
+        let css_h = f64::from(entry.canvas.client_height());
+        if should_skip_hidden_resize(force_all, css_w, css_h) {
+            continue;
+        }
+        let (logical_w, logical_h) =
+            resolve_logical_size(css_w, css_h, entry.explicit_w, entry.explicit_h);
+        let needs = force_all
+            || entry.last_paint.is_none_or(|(pw, ph, pd)| {
+                (pw - logical_w).abs() > 0.25
+                    || (ph - logical_h).abs() > 0.25
+                    || (pd - dpr).abs() > 0.001
+            });
+        if !needs {
+            continue;
+        }
+        nv_web_shader_observe_element(system_id as f64, entry.canvas.as_ref(), logical_w, logical_h);
+        RUNTIME.with(|cell| {
+            let mut rt = cell.borrow_mut();
+            if let Some(live_entry) = rt.nodes.get_mut(&(system_id, nid))
+                && live_entry.canvas == entry.canvas
+            {
+                live_entry.last_paint = Some((logical_w, logical_h, dpr));
+            }
+            let metrics = CanvasMetrics {
+                logical_w,
+                logical_h,
+                dpr,
+            };
+            paint_mounted_entry(&mut rt, system_id, nid, &entry, metrics, now_ms);
+        });
+    }
+}
+
+fn ensure_watcher_for_system(rt: &mut WebShaderRuntime, system_id: u64) {
+    if let Some(w) = rt.watchers.get_mut(&system_id) {
+        w.node_count += 1;
+        return;
+    }
+    let cb = Closure::<dyn FnMut(bool)>::new(move |force_all: bool| {
+        on_system_resize_or_dpr(system_id, force_all);
+    });
+    nv_web_shader_watch_dpr(system_id as f64, cb.as_ref());
+    rt.watchers.insert(
+        system_id,
+        SystemWatcher {
+            _closure: cb,
+            node_count: 1,
+        },
+    );
+}
+
+fn decrement_watcher(rt: &mut WebShaderRuntime, system_id: u64) {
+    let disarm = if let Some(w) = rt.watchers.get_mut(&system_id) {
+        w.node_count = w.node_count.saturating_sub(1);
+        w.node_count == 0
+    } else {
+        false
+    };
+    if disarm {
+        rt.watchers.remove(&system_id);
+        nv_web_shader_unwatch_dpr(system_id as f64);
+    }
 }
 
 pub(crate) fn remove_node(system_id: u64, node: NodeId) {
-    PROGRAMS.with(|map| {
-        map.borrow_mut().remove(&(system_id, node));
+    crate::lock::forget(system_id, node);
+    RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        if let Some(entry) = rt.nodes.remove(&(system_id, node)) {
+            nv_web_shader_unobserve_element(system_id as f64, entry.canvas.as_ref());
+            decrement_watcher(&mut rt, system_id);
+        }
+        sync_raf_driver(&mut rt);
+        release_idle_resources(&mut rt);
     });
 }
 
 pub(crate) fn clear_system(system_id: u64) {
-    PROGRAMS.with(|map| {
-        map.borrow_mut().retain(|&(sid, _), _| sid != system_id);
+    crate::lock::forget_system(system_id);
+    RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        rt.nodes.retain(|&(sid, _), _| sid != system_id);
+        if rt.watchers.remove(&system_id).is_some() {
+            nv_web_shader_unwatch_dpr(system_id as f64);
+        }
+        sync_raf_driver(&mut rt);
+        release_idle_resources(&mut rt);
     });
 }
 
-fn resolve_canvas_dimensions(
-    canvas: &HtmlCanvasElement,
-    store: &NodeStore,
-    node: NodeId,
-) -> (u32, u32) {
-    let cw = canvas.client_width();
-    let ch = canvas.client_height();
-    let layout = store.try_row::<Layout>(node);
-    let fallback_w = layout
-        .as_ref()
-        .map(|l| l.width())
-        .filter(|len| len.is_points())
-        .map(Length::value)
-        .filter(|px| px.is_finite() && *px > 0.0)
-        .unwrap_or(300.0);
-    let fallback_h = layout
-        .as_ref()
-        .map(|l| l.height())
-        .filter(|len| len.is_points())
-        .map(Length::value)
-        .filter(|px| px.is_finite() && *px > 0.0)
-        .unwrap_or(150.0);
-    let logical_w = if cw > 0 { cw as f32 } else { fallback_w };
-    let logical_h = if ch > 0 { ch as f32 } else { fallback_h };
-    let dpr = web_sys::window()
-        .map(|w| w.device_pixel_ratio() as f32)
-        .filter(|d| d.is_finite() && *d > 0.0)
-        .unwrap_or(1.0)
-        .clamp(1.0, 4.0);
-    let pw = ((logical_w * dpr).round() as u32).clamp(1, MAX_BACKING_DIM);
-    let ph = ((logical_h * dpr).round() as u32).clamp(1, MAX_BACKING_DIM);
-    (pw, ph)
-}
-
-fn compile_shader(gl: &Gl, ty: u32, src: &str) -> Option<WebGlShader> {
-    let shader = gl.create_shader(ty)?;
-    gl.shader_source(&shader, src);
-    gl.compile_shader(&shader);
-    if gl
-        .get_shader_parameter(&shader, Gl::COMPILE_STATUS)
-        .as_bool()
-        .unwrap_or(false)
-    {
-        Some(shader)
-    } else {
-        gl.delete_shader(Some(&shader));
-        None
-    }
-}
-
-fn link_program(gl: &Gl, frag_src: &str) -> Option<WebGlProgram> {
-    let vert = compile_shader(gl, Gl::VERTEX_SHADER, WEBGL2_FULLSCREEN_VERT)?;
-    let frag = match compile_shader(gl, Gl::FRAGMENT_SHADER, frag_src) {
-        Some(f) => f,
-        None => {
-            gl.delete_shader(Some(&vert));
-            return None;
-        }
-    };
-    let program = match gl.create_program() {
-        Some(p) => p,
-        None => {
-            gl.delete_shader(Some(&vert));
-            gl.delete_shader(Some(&frag));
-            return None;
-        }
-    };
-    gl.attach_shader(&program, &vert);
-    gl.attach_shader(&program, &frag);
-    gl.link_program(&program);
-    gl.delete_shader(Some(&vert));
-    gl.delete_shader(Some(&frag));
-    if gl
-        .get_program_parameter(&program, Gl::LINK_STATUS)
-        .as_bool()
-        .unwrap_or(false)
-    {
-        Some(program)
-    } else {
-        gl.delete_program(Some(&program));
-        None
-    }
-}
-
-fn bind_uniform(gl: &Gl, program: &WebGlProgram, name: &str, value: ShaderUniformValue) {
-    let Some(loc) = gl.get_uniform_location(program, name) else {
-        return;
-    };
-    match value.sanitized() {
-        ShaderUniformValue::Float(v) => gl.uniform1f(Some(&loc), v),
-        ShaderUniformValue::Vec2([x, y]) => gl.uniform2f(Some(&loc), x, y),
-        ShaderUniformValue::Vec3([x, y, z]) => gl.uniform3f(Some(&loc), x, y, z),
-        ShaderUniformValue::Vec4([x, y, z, w]) => gl.uniform4f(Some(&loc), x, y, z, w),
-        ShaderUniformValue::Color(c) => {
-            let [r, g, b, a] = color_to_f32(c);
-            gl.uniform4f(Some(&loc), r, g, b, a);
-        }
-        ShaderUniformValue::Int(i) => gl.uniform1i(Some(&loc), i),
-    }
-}
-
-struct WebGlFrame<'a> {
-    pw: u32,
-    ph: u32,
-    preset: ShaderPreset,
-    frag_src: &'a str,
-    time_s: f32,
-    uniforms: Option<ShaderUniformsView<'a>>,
-}
-
-fn render_webgl2(
-    system_id: u64,
-    node: NodeId,
-    canvas: &HtmlCanvasElement,
-    frame: &WebGlFrame<'_>,
-) -> bool {
-    let source_hash = xxh64(frame.frag_src.as_bytes(), u64::from(frame.preset as u8));
-    PROGRAMS.with(|cell| {
-        let mut map = cell.borrow_mut();
-        let needs_rebuild = match map.get(&(system_id, node)) {
-            Some(entry) => entry.source_hash != source_hash || entry.gl.is_context_lost(),
-            None => true,
-        };
-        if needs_rebuild {
-            map.remove(&(system_id, node));
-            let Ok(Some(ctx_obj)) = canvas.get_context("webgl2") else {
-                return false;
-            };
-            let Ok(gl) = ctx_obj.dyn_into::<Gl>() else {
-                return false;
-            };
-            let Some(program) = link_program(&gl, frame.frag_src) else {
-                return false;
-            };
-            map.insert(
-                (system_id, node),
-                CachedProgram {
-                    source_hash,
-                    gl,
-                    program,
-                },
-            );
-        }
-
-        let Some(entry) = map.get(&(system_id, node)) else {
-            return false;
-        };
-        let gl = &entry.gl;
-        let program = &entry.program;
-        gl.viewport(0, 0, frame.pw as i32, frame.ph as i32);
-        gl.use_program(Some(program));
-
-        if let Some(loc) = gl.get_uniform_location(program, "iResolution") {
-            gl.uniform2f(Some(&loc), frame.pw as f32, frame.ph as f32);
-        }
-        if let Some(loc) = gl.get_uniform_location(program, "iTime") {
-            gl.uniform1f(Some(&loc), sanitize_f32(frame.time_s));
-        }
-        for def in frame.preset.default_uniforms() {
-            let val = frame
-                .uniforms
-                .and_then(|u| u.get_by_hash(def.hash))
-                .unwrap_or(def.value);
-            bind_uniform(gl, program, def.name, val);
-        }
-        if let Some(uview) = frame.uniforms {
-            for item in uview.iter() {
-                bind_uniform(gl, program, item.name, item.value);
+pub(crate) fn trim_memory(level: MemoryPressureLevel) {
+    RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        match level {
+            MemoryPressureLevel::Moderate => {
+                rt.cpu_scratch.clear();
+                rt.cpu_scratch.shrink_to_fit();
+                if let Some(shared) = rt.shared_gl.as_mut() {
+                    shared.delete_all_programs();
+                }
+            }
+            MemoryPressureLevel::Background | MemoryPressureLevel::Critical => {
+                rt.cpu_scratch.clear();
+                rt.cpu_scratch.shrink_to_fit();
+                rt.shared_gl = None;
+                rt.gl_unavailable = false;
             }
         }
-        gl.draw_arrays(Gl::TRIANGLES, 0, 3);
-        true
-    })
-}
-
-fn render_canvas2d_fallback(
-    canvas: &HtmlCanvasElement,
-    pw: u32,
-    ph: u32,
-    preset: ShaderPreset,
-    time_s: f32,
-    uniforms: Option<ShaderUniformsView<'_>>,
-) {
-    let Ok(Some(ctx_obj)) = canvas.get_context("2d") else {
-        return;
-    };
-    let Ok(ctx) = ctx_obj.dyn_into::<CanvasRenderingContext2d>() else {
-        return;
-    };
-    let Some(byte_len) = (pw as usize)
-        .checked_mul(ph as usize)
-        .and_then(|n| n.checked_mul(4))
-    else {
-        return;
-    };
-    let mut pixels = vec![0u8; byte_len];
-    if !render_preset_rgba_buffer(preset, pw, ph, time_s, uniforms, &mut pixels) {
-        return;
-    }
-    if let Ok(img) = ImageData::new_with_u8_clamped_array_and_sh(Clamped(&pixels), pw, ph) {
-        let _ = ctx.put_image_data(&img, 0.0, 0.0);
-    }
+    });
 }
 
 pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore, node: NodeId) {
@@ -259,31 +447,112 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
     let Ok(canvas) = el.clone().dyn_into::<HtmlCanvasElement>() else {
         return;
     };
-    let (pw, ph) = resolve_canvas_dimensions(&canvas, store, node);
-    if canvas.width() != pw {
-        canvas.set_width(pw);
-    }
-    if canvas.height() != ph {
-        canvas.set_height(ph);
-    }
-    let preset = row.preset();
-    let custom = store.resource::<ShaderSource>(row.source());
-    let uniforms = store.resource::<ShaderUniforms>(row.uniforms());
-    let time_s = row.time_s();
 
-    let rendered_gpu = PortableShader::resolve_source(preset, custom, ShaderLanguage::GlslEs300)
-        .is_some_and(|frag_src| {
-            let frame = WebGlFrame {
-                pw,
-                ph,
-                preset,
-                frag_src,
-                time_s,
-                uniforms,
+    let mut explicit_w = None;
+    let mut explicit_h = None;
+    if let Some(l) = store.try_row::<Layout>(node) {
+        if l.width().is_points() && l.width().value().is_finite() && l.width().value() > 0.0 {
+            explicit_w = Some(f64::from(l.width().value()));
+        }
+        if l.height().is_points() && l.height().value().is_finite() && l.height().value() > 0.0 {
+            explicit_h = Some(f64::from(l.height().value()));
+        }
+        let lock = crate::lock::get(system_id, node);
+        if !l.width().is_auto() && lock.w.is_some() {
+            let _ = canvas.style().remove_property("width");
+            crate::lock::update(system_id, node, |lk| lk.w = None);
+        }
+        if !l.height().is_auto() && lock.h.is_some() {
+            let _ = canvas.style().remove_property("height");
+            crate::lock::update(system_id, node, |lk| lk.h = None);
+        }
+    }
+
+    let preset = row.preset();
+    let custom_glsl: Option<Arc<str>> = if preset.is_builtin() {
+        None
+    } else {
+        store
+            .resource::<ShaderSource>(row.source())
+            .and_then(|s| PortableShader::resolve_source(preset, Some(s), ShaderLanguage::GlslEs300))
+            .map(Arc::from)
+    };
+    let uniform_words = store
+        .resource::<ShaderUniforms>(row.uniforms())
+        .map(|u| u.words().to_vec());
+    let base_time_s = sanitize_f32(row.time_s());
+    let flags = ShaderFlags(row.flags());
+    let now_ms = performance_now_ms();
+    let dpr = current_clamped_dpr();
+    let css_w = f64::from(canvas.client_width());
+    let css_h = f64::from(canvas.client_height());
+    let hidden_auto = !(css_w > 0.0 && css_h > 0.0) && explicit_w.is_none() && explicit_h.is_none();
+    let resolved_size =
+        (!hidden_auto).then(|| resolve_logical_size(css_w, css_h, explicit_w, explicit_h));
+
+    let entry = RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        let prev = rt.nodes.remove(&(system_id, node));
+        let (accumulated_s, started_at_ms) = match &prev {
+            Some(old) => {
+                if old.canvas != canvas {
+                    nv_web_shader_unobserve_element(system_id as f64, old.canvas.as_ref());
+                    crate::lock::forget(system_id, node);
+                }
+                if !flags.animate() {
+                    (0.0, None)
+                } else if old.base_time_s.to_bits() != base_time_s.to_bits() {
+                    (0.0, (!flags.paused()).then_some(now_ms))
+                } else if flags.paused() {
+                    let frozen = match old.started_at_ms {
+                        Some(start) => old.accumulated_s + ((now_ms - start).max(0.0)) * 0.001,
+                        None => old.accumulated_s,
+                    };
+                    (frozen, None)
+                } else {
+                    (old.accumulated_s, Some(old.started_at_ms.unwrap_or(now_ms)))
+                }
+            }
+            None => {
+                ensure_watcher_for_system(&mut rt, system_id);
+                if flags.is_running() {
+                    (0.0, Some(now_ms))
+                } else {
+                    (0.0, None)
+                }
+            }
+        };
+
+        let entry = MountedShaderNode {
+            canvas: canvas.clone(),
+            preset,
+            custom_glsl,
+            uniform_words,
+            base_time_s,
+            flags,
+            accumulated_s,
+            started_at_ms,
+            explicit_w,
+            explicit_h,
+            last_paint: resolved_size.map(|(w, h)| (w, h, dpr)),
+        };
+        rt.nodes.insert((system_id, node), entry.clone());
+        sync_raf_driver(&mut rt);
+        entry
+    });
+
+    let (obs_w, obs_h) = resolved_size.unwrap_or((0.0, 0.0));
+    nv_web_shader_observe_element(system_id as f64, canvas.as_ref(), obs_w, obs_h);
+
+    if let Some((logical_w, logical_h)) = resolved_size {
+        RUNTIME.with(|cell| {
+            let mut rt = cell.borrow_mut();
+            let metrics = CanvasMetrics {
+                logical_w,
+                logical_h,
+                dpr,
             };
-            render_webgl2(system_id, node, &canvas, &frame)
+            paint_mounted_entry(&mut rt, system_id, node, &entry, metrics, now_ms);
         });
-    if !rendered_gpu {
-        render_canvas2d_fallback(&canvas, pw, ph, preset, time_s, uniforms);
     }
 }

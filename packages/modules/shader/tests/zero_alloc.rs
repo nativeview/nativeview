@@ -3,8 +3,8 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_shader::{
-    ShaderPreset, ShaderUniformValue, ShaderUniforms, UniformNameHash, eval_preset_rgba,
-    render_preset_rgba_buffer,
+    MAX_WGSL_PRESET_UNIFORM_BYTES, ShaderPreset, ShaderUniformValue, ShaderUniforms,
+    UniformNameHash, eval_preset_rgba, pack_preset_wgsl_uniforms, render_preset_rgba_buffer,
 };
 use nativeview_store::{FlatResource, ValidatedWords};
 use nativeview_test_support::{CountingAlloc, measure_allocs};
@@ -92,5 +92,45 @@ fn cpu_preset_evaluation_zero_alloc() {
     assert_eq!(
         stats.allocs, 0,
         "CPU shader preset evaluation must allocate 0 times: {stats:?}"
+    );
+}
+
+#[test]
+fn wgsl_uniform_pack_and_comment_aware_validation_zero_alloc() {
+    use nativeview_shader::{ShaderLanguage, lower_preset, validate_shader_text};
+
+    let uniforms = ShaderUniforms::new()
+        .with_color("uColorA", ColorRgba::rgb(28, 100, 242))
+        .with_color("uPrimary", ColorRgba::rgb(34, 211, 238))
+        .with_float("uSpeed", 1.2)
+        .with_float("uIntensity", 0.9);
+    let mut words = Vec::new();
+    assert!(uniforms.write_words(&mut words));
+    let validated = ValidatedWords::<ShaderUniforms>::try_new(&words).expect("valid");
+    let view = ShaderUniforms::view(validated);
+    let mut buf = [0u8; MAX_WGSL_PRESET_UNIFORM_BYTES];
+
+    let (total, stats) = measure_allocs(|| {
+        let mut bytes = 0usize;
+        for preset in ShaderPreset::BUILTINS {
+            bytes += pack_preset_wgsl_uniforms(preset, 320.0, 200.0, 0.75, Some(view), &mut buf)
+                .expect("packed");
+            for lang in [
+                ShaderLanguage::Sksl,
+                ShaderLanguage::GlslEs300,
+                ShaderLanguage::Wgsl,
+                ShaderLanguage::Msl,
+            ] {
+                let src = lower_preset(preset, lang).expect("lowered");
+                validate_shader_text(lang, src).expect("valid");
+            }
+        }
+        bytes
+    });
+
+    assert!(total > 0);
+    assert_eq!(
+        stats.allocs, 0,
+        "WGSL packing + comment-aware validation must allocate 0 times: {stats:?}"
     );
 }

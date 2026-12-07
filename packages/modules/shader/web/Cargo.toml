@@ -6,27 +6,34 @@ license.workspace = true
 publish = false
 
 [dependencies]
-nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
-nativeview-hash = { workspace = true }
 nativeview-shader = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+nativeview-hash = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "CanvasRenderingContext2d",
+    "CssStyleDeclaration",
+    "Document",
+    "Event",
+    "EventTarget",
     "HtmlCanvasElement",
     "HtmlElement",
     "ImageData",
+    "Performance",
     "WebGl2RenderingContext",
     "WebGlProgram",
     "WebGlShader",
     "WebGlUniformLocation",
+    "Window",
 ] }
 
 [dev-dependencies]
+nativeview-abi = { workspace = true }
 nativeview-engine = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

@@ -27,6 +27,7 @@ nativeview-store = { workspace = true }
 nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
+nativeview-reactive = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

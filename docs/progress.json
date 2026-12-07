@@ -1045,11 +1045,12 @@
         "direct_spec": false,
         "leaves": {
           "skia": "verified",
-          "web": "verified"
+          "web": "cross-verified"
         },
         "disposition": "keep",
-        "summary": "Standalone portable fragment shader module (`nv.shader` NvTable, `nv.res.shader_uniforms` xxh64-sorted finite-sanitized FlatResource with 0-alloc ShaderUniformsView, `nv.res.shader_source` validated multi-target bundle, 5 built-in presets lowered to SkSL/GLSL ES 3.00/WGSL/MSL + 0-alloc CPU reference evaluator `eval_preset_rgba`), paired with `nativeview-shader-skia` (`SkRuntimeEffect` + byte-budgeted `SlabLru` `ShaderEffectCache` + `Visual::border_radius` clipping + pixel parity vs CPU reference) and `nativeview-shader-web` (SSR `<canvas>` attributes + CSS gradient fallbacks + `wasm32` WebGL2/Canvas2D renderer).",
+        "summary": "Standalone portable fragment shader module (`nv.shader` NvTable, `nv.res.shader_uniforms` xxh64-sorted finite-sanitized FlatResource with 0-alloc ShaderUniformsView, `nv.res.shader_source` validated multi-target bundle, 5 built-in presets lowered to SkSL/GLSL ES 3.00/WGSL/MSL with std140/WGSL uniform packing + 0-alloc CPU reference evaluator `eval_preset_rgba`), paired with `nativeview-shader-skia` (`BeforeBorders` `SkRuntimeEffect` + negative-caching `SlabLru` `ShaderEffectCache` + `CornerCurve::Continuous` squircle clipping + live animation/pause clock) and `nativeview-shader-web` (SSR `<canvas>` attributes + CSS gradient fallbacks + `wasm32` shared offscreen WebGL2/Canvas2D renderer with context-loss recovery, HiDPI CSS size locking, and rAF animation driver).",
         "gaps": [
+          "Live headless-browser WebGL2 tests for `nativeview-shader-web` are not yet wired into CI.",
           "Native host shader leaves (Apple Metal/SwiftUI, Android AGSL, GTK4, Qt 6, Windows, Flutter Impeller) and build-time `naga` compiler integration remain open."
         ]
       },

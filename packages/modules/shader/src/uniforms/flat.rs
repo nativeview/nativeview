@@ -129,7 +129,7 @@ impl FlatResource for ShaderUniforms {
             };
             if matches!(tag, TAG_FLOAT | TAG_VEC2 | TAG_VEC3 | TAG_VEC4) {
                 for &bits in val_slice {
-                    if !f32::from_bits(bits).is_finite() {
+                    if !f32::from_bits(bits).is_finite() || bits == (-0.0_f32).to_bits() {
                         return false;
                     }
                 }
@@ -220,7 +220,17 @@ impl<'a> ShaderUniformsView<'a> {
     /// Zero-allocation lookup of a uniform by exact name.
     #[inline]
     pub fn get(self, name: &str) -> Option<ShaderUniformValue> {
-        let target = UniformNameHash::of(name);
+        self.get_by_hash_and_name(UniformNameHash::of(name), name)
+    }
+
+    /// Zero-allocation hash-collision-safe lookup using a precomputed [`UniformNameHash`] and
+    /// exact uniform `name`.
+    #[inline]
+    pub fn get_by_hash_and_name(
+        self,
+        target: UniformNameHash,
+        name: &str,
+    ) -> Option<ShaderUniformValue> {
         for entry in self.iter() {
             match entry.name_hash.cmp(&target) {
                 Ordering::Less => continue,

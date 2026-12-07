@@ -4,13 +4,19 @@
 #![warn(missing_docs)]
 
 #[cfg(target_arch = "wasm32")]
+mod gl_context;
+#[cfg(any(target_arch = "wasm32", test))]
+mod lock;
+#[cfg(target_arch = "wasm32")]
+mod watcher;
+#[cfg(target_arch = "wasm32")]
 mod webgl;
 
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_backend_web::{
-    ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
+    MemoryPressureLevel, ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
 use nativeview_shader::{Shader, ShaderFlags, ShaderUniforms};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
@@ -69,6 +75,7 @@ impl WebTableSystem for ShaderWebSystem {
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps::TAG
             | WebTableCaps::STYLE
+            | WebTableCaps::INLINE_CSS
             | WebTableCaps::SSR_ATTRS
             | WebTableCaps::REMOVE_NODE
     }
@@ -79,6 +86,11 @@ impl WebTableSystem for ShaderWebSystem {
 
     fn watched_slots(&self) -> TableSet {
         TableSet(Layout::slot().bit())
+    }
+
+    fn write_inline_css(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) {
+        #[cfg(target_arch = "wasm32")]
+        lock::write_css(self.system_id, _node, _out);
     }
 
     fn resolve_style(
@@ -202,6 +214,16 @@ impl WebTableSystem for ShaderWebSystem {
     fn reset(&self) {
         #[cfg(target_arch = "wasm32")]
         webgl::clear_system(self.system_id);
+    }
+
+    fn trim_memory(&self, _level: MemoryPressureLevel) {
+        #[cfg(target_arch = "wasm32")]
+        webgl::trim_memory(_level);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        webgl::render_shader_dom(self.system_id, el, store, node);
     }
 
     #[cfg(target_arch = "wasm32")]

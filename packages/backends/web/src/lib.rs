@@ -211,6 +211,7 @@ pub use streaming::{
     NV_STREAM_SLOT_PREFIX,
 };
 pub use stylesheet::{ResolvedNodeStyle, StyleSheetCache, MAX_DYNAMIC_RULES};
+pub use nativeview_abi::MemoryPressureLevel;
 pub use table_system::{
     is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, RealizedWebNode, WebStoreRenderer,
     WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem, DECORATION_ATTR,

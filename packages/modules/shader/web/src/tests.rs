@@ -168,9 +168,51 @@ fn live_commit_syncs_attrs_watches_layout_and_cleans_up() {
     renderer.commit(&store, &changes).expect("detach commit");
     assert!(renderer.plugin_attrs(node).is_empty());
 
-    // Full WebBackend registration + commit + reset smoke path.
+    // Full WebBackend registration + commit + trim_memory + reset path.
     let mut backend = WebBackend::new();
     backend.register_table_system(ShaderWebSystem::new());
     backend.commit(&store, &changes).expect("backend commit");
+    backend.trim_memory(MemoryPressureLevel::Moderate);
+    backend.trim_memory(MemoryPressureLevel::Critical);
     backend.reset();
+}
+
+#[test]
+fn hidpi_css_lock_prevents_auto_axis_growth_loop_and_declares_inline_css_cap() {
+    let sys = ShaderWebSystem::new();
+    assert!(sys.capabilities().contains(WebTableCaps::INLINE_CSS));
+
+    let sid = 999u64;
+    let node = NodeId::new(42, 0);
+    // Raising backing store at 2x DPR on an auto-sized 300x150 canvas expands CSS box to 600x300
+    // -> auto_axis_needs_css_lock triggers and locks CSS to 300x150px.
+    let (bw, bh) = lock::compute_backing_size(300.0, 150.0, 2.0);
+    assert_eq!((bw, bh), (600, 300));
+    assert!(lock::auto_axis_needs_css_lock(300.0, 600.0, bw));
+    assert!(!lock::auto_axis_needs_css_lock(300.0, 300.0, bw));
+
+    lock::update(sid, node, |l| {
+        l.w = Some(300.0);
+        l.h = Some(150.0);
+    });
+    let mut css = String::new();
+    lock::write_css(sid, node, &mut css);
+    assert_eq!(css, "width:300px;height:150px;");
+
+    // Releasing both axes or forgetting the entire system clears lock entries cleanly.
+    lock::forget(sid, node);
+    css.clear();
+    lock::write_css(sid, node, &mut css);
+    assert!(css.is_empty());
+
+    lock::update(sid, node, |l| l.w = Some(128.0));
+    lock::forget_system(sid);
+    css.clear();
+    lock::write_css(sid, node, &mut css);
+    assert!(css.is_empty());
+
+    // Hidden 0x0 resize-observer callback skips spurious 300x150 reallocation.
+    assert!(lock::should_skip_hidden_resize(false, 0.0, 0.0));
+    assert!(!lock::should_skip_hidden_resize(true, 0.0, 0.0));
+    assert_eq!(lock::resolve_logical_size(0.0, 0.0, Some(120.0), None), (120.0, 150.0));
 }

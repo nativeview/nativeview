@@ -4990,6 +4990,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-hash",
+ "nativeview-reactive",
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-view",
@@ -5019,6 +5020,7 @@ name = "nativeview-shader-web"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
+ "js-sys",
  "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-engine",

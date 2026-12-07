@@ -76,8 +76,79 @@ impl fmt::Display for ShaderValidationError {
 
 impl core::error::Error for ShaderValidationError {}
 
-/// Validates a custom shader source string for basic safety, size bounds, balanced delimiters,
-/// and target entry-point presence.
+#[inline]
+const fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+#[inline]
+const fn is_disallowed_control_byte(b: u8) -> bool {
+    b == 0 || (b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t')) || b == 0x7F
+}
+
+#[inline]
+fn matches_ident_token(bytes: &[u8], i: usize, token: &[u8]) -> bool {
+    if !bytes[i..].starts_with(token) {
+        return false;
+    }
+    let before_ok = i == 0 || !is_ident_byte(bytes[i - 1]);
+    let after_ok = bytes
+        .get(i + token.len())
+        .is_none_or(|&next| !is_ident_byte(next));
+    before_ok && after_ok
+}
+
+#[inline]
+fn matches_wgsl_fragment_attr(bytes: &[u8], i: usize) -> bool {
+    if bytes.get(i) != Some(&b'@') {
+        return false;
+    }
+    let mut j = i + 1;
+    while let Some(&b) = bytes.get(j) {
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    bytes[j..].starts_with(b"fragment")
+        && bytes
+            .get(j + b"fragment".len())
+            .is_none_or(|&next| !is_ident_byte(next))
+}
+
+#[inline]
+fn matches_msl_stitchable_attr(bytes: &[u8], i: usize) -> bool {
+    if !bytes[i..].starts_with(b"[[") {
+        return false;
+    }
+    let mut j = i + 2;
+    while let Some(&b) = bytes.get(j) {
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    if !bytes[j..].starts_with(b"stitchable") {
+        return false;
+    }
+    j += b"stitchable".len();
+    while let Some(&b) = bytes.get(j) {
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    bytes[j..].starts_with(b"]]")
+}
+
+/// Validates a custom shader source string for basic safety, size bounds, balanced delimiters
+/// outside comments, and identifier-bounded target entry-point presence outside comments.
+///
+/// Performs a single zero-allocation pass over `src`, skipping `//` line comments and `/* ... */`
+/// block comments (including nested `/* /* */ */` block comments for [`ShaderLanguage::Wgsl`]).
 pub fn validate_shader_text(
     lang: ShaderLanguage,
     src: &str,
@@ -88,12 +159,54 @@ pub fn validate_shader_text(
     if src.len() > MAX_SHADER_SOURCE_BYTES {
         return Err(ShaderValidationError::TooLarge);
     }
+    let bytes = src.as_bytes();
+    let mut i = 0usize;
     let mut paren_depth: i32 = 0;
     let mut brace_depth: i32 = 0;
-    for b in src.bytes() {
-        if b == 0 || (b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t')) || b == 0x7F {
+    let mut in_line_comment = false;
+    let mut block_depth: usize = 0;
+    let mut has_entry = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if is_disallowed_control_byte(b) {
             return Err(ShaderValidationError::DisallowedControlChar);
         }
+
+        if in_line_comment {
+            if b == b'\n' {
+                in_line_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+
+        if block_depth > 0 {
+            if lang == ShaderLanguage::Wgsl && b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                block_depth += 1;
+                i += 2;
+                continue;
+            }
+            if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                block_depth -= 1;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            in_line_comment = true;
+            i += 2;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            block_depth = 1;
+            i += 2;
+            continue;
+        }
+
         match b {
             b'(' => paren_depth += 1,
             b')' => {
@@ -111,15 +224,26 @@ pub fn validate_shader_text(
             }
             _ => {}
         }
+
+        if !has_entry {
+            has_entry = match lang {
+                ShaderLanguage::Sksl | ShaderLanguage::GlslEs300 => {
+                    b == b'm' && matches_ident_token(bytes, i, b"main")
+                }
+                ShaderLanguage::Wgsl => b == b'@' && matches_wgsl_fragment_attr(bytes, i),
+                ShaderLanguage::Msl => {
+                    (b == b'[' && matches_msl_stitchable_attr(bytes, i))
+                        || (b == b'f' && matches_ident_token(bytes, i, b"fragment"))
+                }
+            };
+        }
+
+        i += 1;
     }
-    if paren_depth != 0 || brace_depth != 0 {
+
+    if block_depth != 0 || paren_depth != 0 || brace_depth != 0 {
         return Err(ShaderValidationError::UnbalancedDelimiters);
     }
-    let has_entry = match lang {
-        ShaderLanguage::Sksl | ShaderLanguage::GlslEs300 => src.contains("main"),
-        ShaderLanguage::Wgsl => src.contains("@fragment") || src.contains("fn "),
-        ShaderLanguage::Msl => src.contains("[[stitchable]]") || src.contains("fragment "),
-    };
     if !has_entry {
         return Err(ShaderValidationError::MissingEntryPoint);
     }
@@ -130,6 +254,29 @@ pub fn validate_shader_text(
 ///
 /// Authors may supply one target (for example [`ShaderSource::sksl`]) or attach multiple backend
 /// translations onto one deduplicated resource.
+///
+/// # Built-in Uniform, Coordinate-Space, and Alpha Contract
+///
+/// Renderers automatically bind the following built-in uniforms when declared by the shader:
+///
+/// - `iResolution` (`float2` / `vec2`): Viewport extent matching the fragment coordinate units so
+///   `coord / max(iResolution, 1.0)` always yields normalized `[0, 1]` UV coordinates.
+///   - **Skia (`SkSL`)**: `fragCoord` is in node-local **logical** points with origin `(0, 0)` at
+///     top-left; `iResolution` is `(logical_w, logical_h)` and `iScale` is `1.0`.
+///   - **WebGL2 (`GLSL ES 3.00`)**: `gl_FragCoord.xy` is in **physical** backing pixels with
+///     origin `(0, 0)` at bottom-left; `iResolution` is `(backing_w, backing_h)` and `iScale` is
+///     the backing-to-logical ratio (`backing_w / logical_w`, i.e., clamped DPR). Divide by
+///     `iScale` for DPR-independent pixel lengths or compute top-left UVs as
+///     `vec2(gl_FragCoord.x / iResolution.x, 1.0 - gl_FragCoord.y / iResolution.y)`.
+///   - **WGSL / MSL**: fragment position has origin `(0, 0)` at top-left; `iResolution` matches
+///     the fragment coordinate space.
+/// - `iTime` (`float` / `f32`): Elapsed time in seconds (`Shader::time_s` plus live elapsed time
+///   when `SHADER_FLAG_ANIMATE` is active and not `SHADER_FLAG_PAUSED`).
+/// - `iScale` (`float` / `f32`, optional): Coordinate-to-logical pixel scale factor (`1.0` on
+///   Skia's resolution-independent picture canvas; physical DPR scale on WebGL2).
+/// - **Premultiplied Alpha**: Fragment outputs MUST use **premultiplied RGBA** (`rgb <= a`) in
+///   sRGB-encoded destination color space. Both Skia `SkRuntimeEffect` and HTML5 WebGL2/Canvas2D
+///   composite shader output with `SrcOver` assuming premultiplied alpha.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShaderSource {
     sksl: Option<String>,

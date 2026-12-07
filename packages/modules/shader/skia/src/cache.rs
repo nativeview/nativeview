@@ -7,8 +7,8 @@ use nativeview_backend_skia::MemoryPressureLevel;
 use nativeview_hash::xxh64;
 use nativeview_resources::{MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant};
 use nativeview_shader::{
-    ShaderPreset, ShaderUniformValue, ShaderUniformsView, UniformNameHash, color_to_f32,
-    sanitize_f32,
+    MAX_SHADER_SOURCE_BYTES, ShaderPreset, ShaderUniformValue, ShaderUniformsView, UniformNameHash,
+    color_to_f32, sanitize_f32,
 };
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use skia_safe::runtime_effect::{RuntimeEffect, uniform::Type as UniformType};
@@ -17,11 +17,15 @@ use skia_safe::runtime_effect::{RuntimeEffect, uniform::Type as UniformType};
 pub const DEFAULT_SHADER_CACHE_MAX_ENTRIES: usize = 128;
 /// Default approximate memory budget for [`ShaderEffectCache`] (2 MiB).
 pub const DEFAULT_SHADER_CACHE_MAX_BYTES: usize = 2 * 1024 * 1024;
+/// Minimum byte budget floor ensuring any valid shader up to [`MAX_SHADER_SOURCE_BYTES`] plus
+/// reflected metadata and Skia overhead is always cacheable.
+pub const MIN_SHADER_CACHE_MAX_BYTES: usize = MAX_SHADER_SOURCE_BYTES + 8192;
 /// Maximum uniform block byte size supported on the zero-allocation stack packing path.
 pub const MAX_PACKED_UNIFORM_BYTES: usize = 1024;
 
 const H_RESOLUTION: UniformNameHash = UniformNameHash::of("iResolution");
 const H_TIME: UniformNameHash = UniformNameHash::of("iTime");
+const H_SCALE: UniformNameHash = UniformNameHash::of("iScale");
 
 /// Cache key identifying one SkSL program + preset default uniform binding set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -47,6 +51,7 @@ impl ShaderCacheKey {
 enum ReflectedKind {
     Resolution,
     Time,
+    Scale,
     Float,
     Float2,
     Float3,
@@ -58,6 +63,8 @@ enum ReflectedKind {
 #[derive(Debug, Clone, Copy)]
 struct ReflectedUniform {
     name_hash: UniformNameHash,
+    name_start: u32,
+    name_len: u16,
     offset: usize,
     size: usize,
     kind: ReflectedKind,
@@ -81,6 +88,7 @@ unsafe impl Sync for SendRuntimeEffect {}
 pub struct CompiledEffect {
     effect: SendRuntimeEffect,
     source: Arc<str>,
+    name_buf: Arc<str>,
     uniform_size: usize,
     slots: Arc<[ReflectedUniform]>,
 }
@@ -98,9 +106,16 @@ impl CompiledEffect {
         self.uniform_size
     }
 
-    /// Packs `iResolution`, `iTime`, and typed `uniforms` (with preset defaults) into `out` with
-    /// zero heap allocations. Returns the exact byte length written, or `None` if `out` is too
-    /// small.
+    #[inline]
+    fn slot_name(&self, slot: &ReflectedUniform) -> &str {
+        let start = slot.name_start as usize;
+        let end = start + usize::from(slot.name_len);
+        self.name_buf.get(start..end).unwrap_or("")
+    }
+
+    /// Packs `iResolution`, `iTime`, `iScale`, and typed `uniforms` (with preset defaults) into
+    /// `out` with zero heap allocations and hash-collision-safe exact uniform name matching.
+    /// Returns the exact byte length written, or `None` if `out` is too small.
     pub fn pack_uniforms(
         &self,
         width: f32,
@@ -124,6 +139,7 @@ impl CompiledEffect {
                 continue;
             }
             let dst = &mut out[slot.offset..end];
+            let name = self.slot_name(slot);
             match slot.kind {
                 ReflectedKind::Resolution if slot.size == 8 => {
                     dst[0..4].copy_from_slice(&w.to_le_bytes());
@@ -132,9 +148,12 @@ impl CompiledEffect {
                 ReflectedKind::Time if slot.size == 4 => {
                     dst[0..4].copy_from_slice(&t.to_le_bytes());
                 }
+                ReflectedKind::Scale if slot.size == 4 => {
+                    dst[0..4].copy_from_slice(&1.0_f32.to_le_bytes());
+                }
                 ReflectedKind::Float if slot.size == 4 => {
                     if let Some(ShaderUniformValue::Float(v)) =
-                        uniforms.and_then(|u| u.get_by_hash(slot.name_hash))
+                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
                     {
                         dst.copy_from_slice(&sanitize_f32(v).to_le_bytes());
                     } else {
@@ -143,7 +162,7 @@ impl CompiledEffect {
                 }
                 ReflectedKind::Float2 if slot.size == 8 => {
                     if let Some(ShaderUniformValue::Vec2([x, y])) =
-                        uniforms.and_then(|u| u.get_by_hash(slot.name_hash))
+                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
                     {
                         dst[0..4].copy_from_slice(&sanitize_f32(x).to_le_bytes());
                         dst[4..8].copy_from_slice(&sanitize_f32(y).to_le_bytes());
@@ -153,7 +172,7 @@ impl CompiledEffect {
                 }
                 ReflectedKind::Float3 if slot.size == 12 => {
                     if let Some(ShaderUniformValue::Vec3([x, y, z])) =
-                        uniforms.and_then(|u| u.get_by_hash(slot.name_hash))
+                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
                     {
                         dst[0..4].copy_from_slice(&sanitize_f32(x).to_le_bytes());
                         dst[4..8].copy_from_slice(&sanitize_f32(y).to_le_bytes());
@@ -163,7 +182,8 @@ impl CompiledEffect {
                     }
                 }
                 ReflectedKind::Float4 if slot.size == 16 => {
-                    if let Some(val) = uniforms.and_then(|u| u.get_by_hash(slot.name_hash))
+                    if let Some(val) =
+                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
                         && let Some([r, g, b, a]) = val.as_rgba_f32()
                     {
                         dst[0..4].copy_from_slice(&sanitize_f32(r).to_le_bytes());
@@ -176,7 +196,7 @@ impl CompiledEffect {
                 }
                 ReflectedKind::Int if slot.size == 4 => {
                     if let Some(ShaderUniformValue::Int(i)) =
-                        uniforms.and_then(|u| u.get_by_hash(slot.name_hash))
+                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
                     {
                         dst.copy_from_slice(&i.to_le_bytes());
                     } else {
@@ -231,55 +251,81 @@ fn compile_effect(source: &str, preset: ShaderPreset) -> Option<CompiledEffect> 
         return None;
     }
     let defaults = preset.default_uniforms();
-    let slots: Vec<ReflectedUniform> = effect
-        .uniforms()
-        .iter()
-        .map(|u| {
-            let name = u.name();
-            let name_hash = UniformNameHash::of(name);
-            let kind = if name_hash == H_RESOLUTION && u.ty() == UniformType::Float2 {
-                ReflectedKind::Resolution
-            } else if name_hash == H_TIME && u.ty() == UniformType::Float {
-                ReflectedKind::Time
-            } else {
-                match u.ty() {
-                    UniformType::Float => ReflectedKind::Float,
-                    UniformType::Float2 => ReflectedKind::Float2,
-                    UniformType::Float3 => ReflectedKind::Float3,
-                    UniformType::Float4 => ReflectedKind::Float4,
-                    UniformType::Int => ReflectedKind::Int,
-                    _ => ReflectedKind::Other,
-                }
-            };
-            let default_bytes = defaults
-                .iter()
-                .find(|d| d.hash == name_hash)
-                .map_or([0u8; 16], |d| encode_default_bytes(d.value));
-            ReflectedUniform {
-                name_hash,
-                offset: u.offset(),
-                size: u.size_in_bytes(),
-                kind,
-                default_bytes,
+    let mut name_buf = String::new();
+    let mut slots = Vec::with_capacity(effect.uniforms().len());
+    for u in effect.uniforms().iter() {
+        let name = u.name();
+        let name_start = u32::try_from(name_buf.len()).ok()?;
+        let name_len = u16::try_from(name.len()).ok()?;
+        name_buf.push_str(name);
+        let name_hash = UniformNameHash::of(name);
+        let kind = if name_hash == H_RESOLUTION
+            && name == "iResolution"
+            && u.ty() == UniformType::Float2
+        {
+            ReflectedKind::Resolution
+        } else if name_hash == H_TIME && name == "iTime" && u.ty() == UniformType::Float {
+            ReflectedKind::Time
+        } else if name_hash == H_SCALE && name == "iScale" && u.ty() == UniformType::Float {
+            ReflectedKind::Scale
+        } else {
+            match u.ty() {
+                UniformType::Float => ReflectedKind::Float,
+                UniformType::Float2 => ReflectedKind::Float2,
+                UniformType::Float3 => ReflectedKind::Float3,
+                UniformType::Float4 => ReflectedKind::Float4,
+                UniformType::Int => ReflectedKind::Int,
+                _ => ReflectedKind::Other,
             }
-        })
-        .collect();
+        };
+        let default_bytes = defaults
+            .iter()
+            .find(|d| d.hash == name_hash && d.name == name)
+            .map_or([0u8; 16], |d| encode_default_bytes(d.value));
+        slots.push(ReflectedUniform {
+            name_hash,
+            name_start,
+            name_len,
+            offset: u.offset(),
+            size: u.size_in_bytes(),
+            kind,
+            default_bytes,
+        });
+    }
 
     Some(CompiledEffect {
         effect: SendRuntimeEffect(effect),
         source: Arc::from(source),
+        name_buf: Arc::from(name_buf),
         uniform_size,
         slots: Arc::from(slots),
     })
 }
 
+#[derive(Clone)]
+enum EffectCacheEntry {
+    Compiled(CompiledEffect),
+    Failed(Arc<str>),
+}
+
+impl EffectCacheEntry {
+    #[inline]
+    fn source(&self) -> &str {
+        match self {
+            Self::Compiled(c) => c.source.as_ref(),
+            Self::Failed(s) => s.as_ref(),
+        }
+    }
+}
+
 struct ShaderCacheInner {
-    lru: SlabLru<ShaderCacheKey, CompiledEffect, FastBuildHasher>,
+    lru: SlabLru<ShaderCacheKey, EffectCacheEntry, FastBuildHasher>,
     hits: u64,
     misses: u64,
 }
 
-/// Thread-safe byte-budgeted O(1) `SlabLru` cache of compiled Skia [`RuntimeEffect`] programs.
+/// Thread-safe byte-budgeted O(1) `SlabLru` cache of compiled Skia [`RuntimeEffect`] programs
+/// (with negative caching for failed SkSL compilations).
 pub struct ShaderEffectCache {
     max_bytes: usize,
     inner: Mutex<ShaderCacheInner>,
@@ -287,9 +333,12 @@ pub struct ShaderEffectCache {
 
 impl ShaderEffectCache {
     /// Creates an isolated cache bounded by `max_entries` and `max_bytes`.
+    ///
+    /// `max_bytes` is floored to [`MIN_SHADER_CACHE_MAX_BYTES`] so every valid shader up to
+    /// [`MAX_SHADER_SOURCE_BYTES`] is always cacheable.
     pub fn new(max_entries: usize, max_bytes: usize) -> Self {
         let cap = max_entries.max(1);
-        let bytes = max_bytes.max(4096);
+        let bytes = max_bytes.max(MIN_SHADER_CACHE_MAX_BYTES);
         Self {
             max_bytes: bytes,
             inner: Mutex::new(ShaderCacheInner {
@@ -374,7 +423,8 @@ impl ShaderEffectCache {
     /// Looks up a compiled effect by `(source, preset)`, compiling and inserting on a miss.
     ///
     /// Exact source text is verified on hit so a 64-bit hash collision can never serve another
-    /// shader. Returns `None` if SkSL compilation fails or the shader exceeds uniform bounds.
+    /// shader. Failed SkSL compilations are negative-cached so invalid shaders are not recompiled
+    /// on every frame.
     pub fn get_or_compile(&self, source: &str, preset: ShaderPreset) -> Option<CompiledEffect> {
         let key = ShaderCacheKey::new(source, preset);
         {
@@ -382,40 +432,66 @@ impl ShaderEffectCache {
             if let Some(hit) = inner
                 .lru
                 .get_mut(&key)
-                .filter(|e| e.source.as_ref() == source)
+                .filter(|e| e.source() == source)
                 .cloned()
             {
                 inner.hits += 1;
-                return Some(hit);
+                return match hit {
+                    EffectCacheEntry::Compiled(compiled) => Some(compiled),
+                    EffectCacheEntry::Failed(_) => None,
+                };
             }
         }
-        let compiled = compile_effect(source, preset)?;
-        let approx_bytes = source
-            .len()
-            .saturating_add(compiled.slots.len() * core::mem::size_of::<ReflectedUniform>())
-            .saturating_add(4096);
+        let compiled = compile_effect(source, preset);
         let mut inner = self.lock();
         inner.misses += 1;
-        if let Some(existing) = inner.lru.peek(&key) {
-            return Some(if existing.source.as_ref() == source {
-                existing.clone()
-            } else {
-                compiled
-            });
+        if let Some(existing) = inner.lru.peek(&key)
+            && existing.source() == source
+        {
+            return match existing {
+                EffectCacheEntry::Compiled(c) => Some(c.clone()),
+                EffectCacheEntry::Failed(_) => None,
+            };
         }
-        inner.lru.insert(key, compiled.clone(), approx_bytes);
-        Some(compiled)
+        match compiled {
+            Some(compiled) => {
+                let approx_bytes = source
+                    .len()
+                    .saturating_add(compiled.name_buf.len())
+                    .saturating_add(
+                        compiled.slots.len() * core::mem::size_of::<ReflectedUniform>(),
+                    )
+                    .saturating_add(4096)
+                    .min(self.max_bytes);
+                inner
+                    .lru
+                    .insert(key, EffectCacheEntry::Compiled(compiled.clone()), approx_bytes);
+                Some(compiled)
+            }
+            None => {
+                let approx_bytes = source.len().saturating_add(64).min(self.max_bytes);
+                inner
+                    .lru
+                    .insert(key, EffectCacheEntry::Failed(Arc::from(source)), approx_bytes);
+                None
+            }
+        }
     }
 
     #[cfg(test)]
-    pub(crate) fn insert_test_collision(&self, key: ShaderCacheKey, fake_source: &str, effect: CompiledEffect) {
+    pub(crate) fn insert_test_collision(
+        &self,
+        key: ShaderCacheKey,
+        fake_source: &str,
+        effect: CompiledEffect,
+    ) {
         let mut inner = self.lock();
         inner.lru.insert(
             key,
-            CompiledEffect {
+            EffectCacheEntry::Compiled(CompiledEffect {
                 source: Arc::from(fake_source),
                 ..effect
-            },
+            }),
             4096,
         );
     }

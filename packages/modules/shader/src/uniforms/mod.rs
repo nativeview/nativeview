@@ -289,45 +289,121 @@ impl ShaderUniforms {
         }
     }
 
+    /// Fallible builder method adding or updating a typed uniform, returning `None` if `name` is
+    /// invalid or inserting would exceed [`MAX_SHADER_UNIFORMS`].
+    #[inline]
+    pub fn try_with(mut self, name: impl AsRef<str>, value: ShaderUniformValue) -> Option<Self> {
+        self.set(name, value).then_some(self)
+    }
+
+    /// Fallible builder method adding or updating a scalar `Float` uniform.
+    #[inline]
+    pub fn try_with_float(self, name: impl AsRef<str>, value: f32) -> Option<Self> {
+        self.try_with(name, ShaderUniformValue::Float(value))
+    }
+
+    /// Fallible builder method adding or updating a `Vec2` uniform.
+    #[inline]
+    pub fn try_with_vec2(self, name: impl AsRef<str>, value: [f32; 2]) -> Option<Self> {
+        self.try_with(name, ShaderUniformValue::Vec2(value))
+    }
+
+    /// Fallible builder method adding or updating a `Vec3` uniform.
+    #[inline]
+    pub fn try_with_vec3(self, name: impl AsRef<str>, value: [f32; 3]) -> Option<Self> {
+        self.try_with(name, ShaderUniformValue::Vec3(value))
+    }
+
+    /// Fallible builder method adding or updating a `Vec4` uniform.
+    #[inline]
+    pub fn try_with_vec4(self, name: impl AsRef<str>, value: [f32; 4]) -> Option<Self> {
+        self.try_with(name, ShaderUniformValue::Vec4(value))
+    }
+
+    /// Fallible builder method adding or updating a `Color` uniform.
+    #[inline]
+    pub fn try_with_color(self, name: impl AsRef<str>, value: ColorRgba) -> Option<Self> {
+        self.try_with(name, ShaderUniformValue::Color(value))
+    }
+
+    /// Fallible builder method adding or updating an `Int` uniform.
+    #[inline]
+    pub fn try_with_int(self, name: impl AsRef<str>, value: i32) -> Option<Self> {
+        self.try_with(name, ShaderUniformValue::Int(value))
+    }
+
     /// Builder method adding or updating a scalar `Float` uniform.
+    ///
+    /// Asserts in debug builds if the uniform name is invalid or exceeds [`MAX_SHADER_UNIFORMS`];
+    /// use [`Self::try_with_float`] or [`Self::set`] for fallible handling.
     #[inline]
     pub fn with_float(mut self, name: impl AsRef<str>, value: f32) -> Self {
-        let _ = self.set(name, ShaderUniformValue::Float(value));
+        let name = name.as_ref();
+        let inserted = self.set(name, ShaderUniformValue::Float(value));
+        debug_assert!(
+            inserted,
+            "dropped shader uniform `{name}` (invalid name or exceeds MAX_SHADER_UNIFORMS={MAX_SHADER_UNIFORMS})"
+        );
         self
     }
 
     /// Builder method adding or updating a `Vec2` uniform.
     #[inline]
     pub fn with_vec2(mut self, name: impl AsRef<str>, value: [f32; 2]) -> Self {
-        let _ = self.set(name, ShaderUniformValue::Vec2(value));
+        let name = name.as_ref();
+        let inserted = self.set(name, ShaderUniformValue::Vec2(value));
+        debug_assert!(
+            inserted,
+            "dropped shader uniform `{name}` (invalid name or exceeds MAX_SHADER_UNIFORMS={MAX_SHADER_UNIFORMS})"
+        );
         self
     }
 
     /// Builder method adding or updating a `Vec3` uniform.
     #[inline]
     pub fn with_vec3(mut self, name: impl AsRef<str>, value: [f32; 3]) -> Self {
-        let _ = self.set(name, ShaderUniformValue::Vec3(value));
+        let name = name.as_ref();
+        let inserted = self.set(name, ShaderUniformValue::Vec3(value));
+        debug_assert!(
+            inserted,
+            "dropped shader uniform `{name}` (invalid name or exceeds MAX_SHADER_UNIFORMS={MAX_SHADER_UNIFORMS})"
+        );
         self
     }
 
     /// Builder method adding or updating a `Vec4` uniform.
     #[inline]
     pub fn with_vec4(mut self, name: impl AsRef<str>, value: [f32; 4]) -> Self {
-        let _ = self.set(name, ShaderUniformValue::Vec4(value));
+        let name = name.as_ref();
+        let inserted = self.set(name, ShaderUniformValue::Vec4(value));
+        debug_assert!(
+            inserted,
+            "dropped shader uniform `{name}` (invalid name or exceeds MAX_SHADER_UNIFORMS={MAX_SHADER_UNIFORMS})"
+        );
         self
     }
 
     /// Builder method adding or updating a `Color` uniform.
     #[inline]
     pub fn with_color(mut self, name: impl AsRef<str>, value: ColorRgba) -> Self {
-        let _ = self.set(name, ShaderUniformValue::Color(value));
+        let name = name.as_ref();
+        let inserted = self.set(name, ShaderUniformValue::Color(value));
+        debug_assert!(
+            inserted,
+            "dropped shader uniform `{name}` (invalid name or exceeds MAX_SHADER_UNIFORMS={MAX_SHADER_UNIFORMS})"
+        );
         self
     }
 
     /// Builder method adding or updating an `Int` uniform.
     #[inline]
     pub fn with_int(mut self, name: impl AsRef<str>, value: i32) -> Self {
-        let _ = self.set(name, ShaderUniformValue::Int(value));
+        let name = name.as_ref();
+        let inserted = self.set(name, ShaderUniformValue::Int(value));
+        debug_assert!(
+            inserted,
+            "dropped shader uniform `{name}` (invalid name or exceeds MAX_SHADER_UNIFORMS={MAX_SHADER_UNIFORMS})"
+        );
         self
     }
 

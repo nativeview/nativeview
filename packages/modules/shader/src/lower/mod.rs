@@ -6,6 +6,9 @@ mod sksl;
 mod wgsl;
 
 pub use glsl::WEBGL2_FULLSCREEN_VERT;
+pub use wgsl::{
+    MAX_WGSL_PRESET_UNIFORM_BYTES, pack_preset_wgsl_uniforms, preset_wgsl_uniform_size,
+};
 
 use crate::presets::ShaderPreset;
 use crate::source::ShaderLanguage;
