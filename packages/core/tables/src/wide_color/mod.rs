@@ -1,12 +1,17 @@
 //! Wide-gamut & HDR color primitives ([`ColorSpace`], [`WideColor`], [`f32_to_f16`],
 //! [`f16_to_f32`]) implementing CSS Color 4 chromaticity conversions (`sRGB`, `Display P3`,
 //! `Rec.2020`, `Linear sRGB`, `Linear Display P3`), OKLab/OKLCH perceptual sRGB gamut mapping,
-//! extended dynamic range (EDR) HDR headroom scaling & Reinhard tone mapping, CSS Color 4
-//! serialization, and exact IEEE 754 binary16 (`RGBA16F`) packing with zero heap allocations.
+//! extended dynamic range (EDR) HDR headroom scaling & C¹ smooth-shoulder tone mapping, CSS
+//! Color 4 serialization, and exact IEEE 754 binary16 (`RGBA16F`) packing with zero heap
+//! allocations.
+
+mod f16;
 
 use core::fmt;
 
 use nativeview_abi::ColorRgba;
+
+pub use f16::{f16_to_f32, f32_to_f16};
 
 /// Supported color spaces for [`WideColor`] and HDR render targets.
 #[repr(u8)]
@@ -230,6 +235,12 @@ impl WideColor {
         }
     }
 
+    /// Returns a sanitized copy with finite channels and `a` clamped to `[0.0, 1.0]`.
+    #[inline]
+    pub fn sanitized(self) -> Self {
+        Self::new(self.r, self.g, self.b, self.a, self.space)
+    }
+
     /// Creates an opaque Display P3 color (`a = 1.0`).
     #[inline]
     pub fn display_p3(r: f32, g: f32, b: f32) -> Self {
@@ -279,10 +290,14 @@ impl WideColor {
         Self::new(lin.r * m, lin.g * m, lin.b * m, lin.a, ColorSpace::LinearSrgb)
     }
 
-    /// Converts `(r, g, b)` to CIE XYZ (D65) in `f64`.
+    /// Converts sanitized `(r, g, b)` to CIE XYZ (D65) in `f64`.
     #[inline]
     pub fn to_xyz_d65(self) -> [f64; 3] {
-        let [r, g, b] = [f64::from(self.r), f64::from(self.g), f64::from(self.b)];
+        let [r, g, b] = [
+            f64::from(clean_f32(self.r)),
+            f64::from(clean_f32(self.g)),
+            f64::from(clean_f32(self.b)),
+        ];
         match self.space {
             ColorSpace::Srgb => mat3_mul(
                 LIN_SRGB_TO_XYZ,
@@ -304,10 +319,11 @@ impl WideColor {
     /// Converts this color into `target` color space using exact CSS Color 4 D65 matrices.
     #[inline]
     pub fn to_space(self, target: ColorSpace) -> Self {
-        if self.space == target {
-            return self;
+        let s = self.sanitized();
+        if s.space == target {
+            return s;
         }
-        let xyz = self.to_xyz_d65();
+        let xyz = s.to_xyz_d65();
         let [r, g, b] = match target {
             ColorSpace::Srgb => {
                 let lin = mat3_mul(XYZ_TO_LIN_SRGB, xyz);
@@ -336,26 +352,27 @@ impl WideColor {
             ColorSpace::LinearSrgb => mat3_mul(XYZ_TO_LIN_SRGB, xyz),
             ColorSpace::LinearDisplayP3 => mat3_mul(XYZ_TO_LIN_P3, xyz),
         };
-        Self::new(r as f32, g as f32, b as f32, self.a, target)
+        Self::new(r as f32, g as f32, b as f32, s.a, target)
     }
 
-    /// Applies smooth extended Reinhard luminance tone mapping (`L' = L / (1 + L)`) to compress
-    /// HDR highlights (`> 1.0`) back into SDR linear range while preserving hue ratios.
+    /// Applies a `C¹`-continuous hue-preserving max-channel Reinhard highlight shoulder in
+    /// [`ColorSpace::LinearSrgb`]: exact identity for SDR channels `<= 0.8`, smoothly compressing
+    /// highlights into `[0.8, 1.0)` with zero discontinuity at `1.0` and guaranteeing
+    /// `0.0 <= r, g, b <= 1.0` even for saturated HDR primaries.
     pub fn reinhard_tonemap_sdr(self) -> Self {
+        const KNEE: f64 = 0.8;
+        const HEAD: f64 = 1.0 - KNEE;
         let lin = self.to_space(ColorSpace::LinearSrgb);
         let r = f64::from(lin.r).max(0.0);
         let g = f64::from(lin.g).max(0.0);
         let b = f64::from(lin.b).max(0.0);
         let max_c = r.max(g).max(b);
-        if max_c <= 1.0 {
-            return lin;
+        if max_c <= KNEE {
+            return Self::new(r as f32, g as f32, b as f32, lin.a, ColorSpace::LinearSrgb);
         }
-        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        let scale = if lum > 1e-6 {
-            (lum / (1.0 + lum)) / lum
-        } else {
-            1.0 / (1.0 + max_c)
-        };
+        let excess = max_c - KNEE;
+        let compressed = KNEE + HEAD * (excess / (excess + HEAD));
+        let scale = compressed / max_c;
         Self::new(
             (r * scale) as f32,
             (g * scale) as f32,
@@ -402,25 +419,35 @@ impl WideColor {
             to_u8(mapped_lin[0]),
             to_u8(mapped_lin[1]),
             to_u8(mapped_lin[2]),
-            (self.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (lin.a.clamp(0.0, 1.0) * 255.0).round() as u8,
         )
     }
 
-    /// Packs this color in [`ColorSpace::LinearSrgb`] (or its native space when linear) into four
-    /// IEEE 754 binary16 half-floats `[r, g, b, a]` suitable for `RGBA16F` GPU surfaces/textures.
+    /// Packs this color into four IEEE 754 binary16 half-floats `[r, g, b, a]` in an explicit
+    /// `target` [`ColorSpace`].
+    #[inline]
+    pub fn to_rgba16f_in(self, target: ColorSpace) -> [u16; 4] {
+        let c = self.to_space(target);
+        [
+            f32_to_f16(c.r),
+            f32_to_f16(c.g),
+            f32_to_f16(c.b),
+            f32_to_f16(c.a),
+        ]
+    }
+
+    /// Packs this color canonically in [`ColorSpace::LinearSrgb`] (`scRGB` `RGBA16F`) into four
+    /// IEEE 754 binary16 half-floats `[r, g, b, a]`.
     #[inline]
     pub fn to_rgba16f(self) -> [u16; 4] {
-        let target = match self.space {
-            ColorSpace::LinearDisplayP3 => ColorSpace::LinearDisplayP3,
-            _ => ColorSpace::LinearSrgb,
-        };
-        let lin = self.to_space(target);
-        [
-            f32_to_f16(lin.r),
-            f32_to_f16(lin.g),
-            f32_to_f16(lin.b),
-            f32_to_f16(lin.a),
-        ]
+        self.to_rgba16f_in(ColorSpace::LinearSrgb)
+    }
+
+    /// Packs this color in [`ColorSpace::LinearDisplayP3`] into four IEEE 754 binary16
+    /// half-floats `[r, g, b, a]` for native Apple/Metal Display P3 HDR surfaces.
+    #[inline]
+    pub fn to_linear_p3_rgba16f(self) -> [u16; 4] {
+        self.to_rgba16f_in(ColorSpace::LinearDisplayP3)
     }
 
     /// Unpacks four IEEE 754 binary16 half-floats `[r, g, b, a]` into a [`WideColor`].
@@ -435,24 +462,25 @@ impl WideColor {
         )
     }
 
-    /// Formats a CSS Color 4 `color(<space> r g b / a)` string.
+    /// Formats a sanitized CSS Color 4 `color(<space> r g b / a)` string.
     pub fn to_css_string(self) -> String {
-        if (self.a - 1.0).abs() < 1e-4 {
+        let s = self.sanitized();
+        if (s.a - 1.0).abs() < 1e-4 {
             format!(
                 "color({} {:.5} {:.5} {:.5})",
-                self.space.css_name(),
-                self.r,
-                self.g,
-                self.b
+                s.space.css_name(),
+                s.r,
+                s.g,
+                s.b
             )
         } else {
             format!(
                 "color({} {:.5} {:.5} {:.5} / {:.4})",
-                self.space.css_name(),
-                self.r,
-                self.g,
-                self.b,
-                self.a
+                s.space.css_name(),
+                s.r,
+                s.g,
+                s.b,
+                s.a
             )
         }
     }
@@ -464,95 +492,12 @@ impl fmt::Display for WideColor {
     }
 }
 
-/// Converts an IEEE 754 `f32` into IEEE 754 binary16 (`f16`) bits using round-to-nearest-even.
-#[inline]
-pub const fn f32_to_f16(value: f32) -> u16 {
-    let bits = value.to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exp = ((bits >> 23) & 0xFF) as i32;
-    let frac = bits & 0x007F_FFFF;
-
-    if exp == 0xFF {
-        // Inf or NaN.
-        if frac == 0 {
-            return sign | 0x7C00;
-        }
-        let payload = (frac >> 13) as u16;
-        return sign | 0x7E00 | if payload == 0 { 1 } else { payload };
-    }
-
-    let unbiased = exp - 127;
-    if unbiased > 15 {
-        return sign | 0x7C00; // Overflow -> ±Inf.
-    }
-    if unbiased < -24 {
-        return sign; // Underflow -> ±0.
-    }
-    if unbiased < -14 {
-        // Subnormal binary16.
-        let shift = (-14 - unbiased) as u32;
-        let full = 0x0080_0000 | frac;
-        let mant = full >> (shift + 13);
-        let rem_mask = (1u32 << (shift + 13)) - 1;
-        let rem = full & rem_mask;
-        let half = 1u32 << (shift + 12);
-        let rounded = if rem > half || (rem == half && (mant & 1) != 0) {
-            mant + 1
-        } else {
-            mant
-        };
-        return sign | (rounded as u16);
-    }
-
-    let h_exp = ((unbiased + 15) as u16) << 10;
-    let mant = (frac >> 13) as u16;
-    let rem = frac & 0x1FFF;
-    let rounded = if rem > 0x1000 || (rem == 0x1000 && (mant & 1) != 0) {
-        (h_exp | mant) + 1
-    } else {
-        h_exp | mant
-    };
-    sign | rounded
-}
-
-/// Converts IEEE 754 binary16 (`f16`) bits back into an exact `f32`.
-#[inline]
-pub const fn f16_to_f32(bits: u16) -> f32 {
-    let sign = ((bits & 0x8000) as u32) << 16;
-    let exp = ((bits >> 10) & 0x1F) as u32;
-    let frac = (bits & 0x03FF) as u32;
-
-    if exp == 0 {
-        if frac == 0 {
-            return f32::from_bits(sign);
-        }
-        // Normalize subnormal.
-        let mut f = frac;
-        let mut e: i32 = -14;
-        while (f & 0x0400) == 0 {
-            f <<= 1;
-            e -= 1;
-        }
-        f &= 0x03FF;
-        let f32_exp = ((e + 127) as u32) << 23;
-        return f32::from_bits(sign | f32_exp | (f << 13));
-    }
-    if exp == 0x1F {
-        if frac == 0 {
-            return f32::from_bits(sign | 0x7F80_0000);
-        }
-        return f32::from_bits(sign | 0x7FC0_0000 | (frac << 13));
-    }
-    let f32_exp = (exp + (127 - 15)) << 23;
-    f32::from_bits(sign | f32_exp | (frac << 13))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn srgb_display_p3_rec2020_conversions_roundtrip_and_gamut_map_perceptually() {
+    fn srgb_display_p3_rec2020_conversions_gamut_map_and_sanitization() {
         let srgb = WideColor::from_srgb_u8(ColorRgba::rgb(220, 60, 40));
         let p3 = srgb.to_space(ColorSpace::DisplayP3);
         let back = p3.to_space(ColorSpace::Srgb);
@@ -566,32 +511,64 @@ mod tests {
         assert!((back_rec.g - srgb.g).abs() < 1e-4);
         assert!((back_rec.b - srgb.b).abs() < 1e-4);
 
-        // Pure vivid Display P3 red `(1, 0, 0)` lies outside sRGB (negative linear G/B) and maps
-        // cleanly into an in-gamut red `ColorRgba` without NaN or hue inversion.
+        // Vivid Display P3 & Rec.2020 primaries + HDR + negative values gamut-map cleanly.
         let p3_red = WideColor::display_p3(1.0, 0.0, 0.0);
         let lin_srgb = p3_red.to_space(ColorSpace::LinearSrgb);
         assert!(lin_srgb.r > 1.0 && lin_srgb.g < 0.0);
         let mapped = p3_red.to_srgb_gamut_mapped();
         assert!(mapped.r >= 230 && mapped.g < 80 && mapped.b < 80 && mapped.a == 255);
         assert!(p3_red.to_css_string().starts_with("color(display-p3 1.00000"));
+
+        let rec_green = WideColor::rec2020(0.0, 1.0, 0.0, 1.0).to_srgb_gamut_mapped();
+        assert!(rec_green.g >= 200 && rec_green.a == 255);
+        let neg_mapped = WideColor::hdr_linear_srgb(-0.5, -0.2, -0.1, 1.0).to_srgb_gamut_mapped();
+        assert_eq!(neg_mapped, ColorRgba::rgba(0, 0, 0, 255));
+        let hdr_white = WideColor::hdr_linear_srgb(3.0, 3.0, 3.0, 0.5).to_srgb_gamut_mapped();
+        assert_eq!(hdr_white, ColorRgba::rgba(255, 255, 255, 128));
+
+        // Direct struct mutation with NaN/Inf is sanitized by to_space & to_css_string.
+        let mut dirty = WideColor::display_p3(1.0, 0.5, 0.2);
+        dirty.r = f32::NAN;
+        dirty.a = f32::INFINITY;
+        let same = dirty.to_space(ColorSpace::DisplayP3);
+        assert_eq!(same.r, 0.0);
+        assert_eq!(same.a, 0.0);
+        assert!(!dirty.to_css_string().contains("NaN") && !dirty.to_css_string().contains("inf"));
     }
 
     #[test]
-    fn rgba16f_ieee754_encoding_handles_normals_subnormals_hdr_inf_and_nan() {
-        for v in [0.0_f32, -0.0, 1.0, -1.0, 0.5, 2.5, 16.0, 65504.0, 6.1035156e-5, 5.9604645e-8] {
-            let h = f32_to_f16(v);
-            let back = f16_to_f32(h);
-            assert!((back - v).abs() <= v.abs() * 1e-3 + 1e-7, "v={v} h=0x{h:04x} back={back}");
-        }
-        assert!(f16_to_f32(f32_to_f16(f32::INFINITY)).is_infinite());
-        assert!(f16_to_f32(f32_to_f16(f32::NAN)).is_nan());
+    fn hdr_tonemap_is_c1_continuous_and_bounds_all_saturated_primaries_and_rgba16f_is_unambiguous() {
+        // C1 continuity across 1.0 (no brightness cliff!).
+        let at_1 = WideColor::hdr_linear_srgb(1.0, 1.0, 1.0, 1.0).reinhard_tonemap_sdr();
+        let above_1 = WideColor::hdr_linear_srgb(1.0001, 1.0001, 1.0001, 1.0).reinhard_tonemap_sdr();
+        assert!((above_1.r - at_1.r).abs() < 1e-4, "cliff at 1.0: at_1={} above_1={}", at_1.r, above_1.r);
+        assert!(above_1.r >= at_1.r, "must be monotonic");
 
-        let hdr = WideColor::display_p3(1.0, 0.8, 0.2).with_hdr_headroom(2.0);
-        assert!(hdr.r > 1.5);
-        let packed = hdr.to_rgba16f();
-        let unpacked = WideColor::from_rgba16f(packed, ColorSpace::LinearSrgb);
-        assert!((unpacked.r - hdr.r).abs() < 1e-2);
-        let sdr = hdr.reinhard_tonemap_sdr();
-        assert!(sdr.r <= 1.0 && sdr.g <= 1.0 && sdr.b <= 1.0);
+        // Saturated HDR blue, HDR red, and P3 red at 2x headroom MUST all satisfy max(r,g,b) <= 1.0!
+        for sample in [
+            WideColor::hdr_linear_srgb(0.0, 0.0, 2.0, 1.0),
+            WideColor::hdr_linear_srgb(10.0, 0.0, 0.0, 1.0),
+            WideColor::display_p3(1.0, 0.0, 0.0).with_hdr_headroom(2.0),
+            WideColor::hdr_linear_srgb(-0.25, 0.5, 0.25, 1.0),
+        ] {
+            let sdr = sample.reinhard_tonemap_sdr();
+            assert!(
+                sdr.r >= 0.0 && sdr.r <= 1.0 && sdr.g >= 0.0 && sdr.g <= 1.0 && sdr.b >= 0.0 && sdr.b <= 1.0,
+                "out of [0,1]: sample={sample:?} -> sdr={sdr:?}"
+            );
+        }
+
+        // to_rgba16f() ALWAYS packs canonically in LinearSrgb even when source is LinearDisplayP3!
+        let lin_p3 = WideColor::new(1.0, 0.0, 0.0, 1.0, ColorSpace::LinearDisplayP3);
+        let packed_srgb = lin_p3.to_rgba16f();
+        let unpacked_srgb = WideColor::from_rgba16f(packed_srgb, ColorSpace::LinearSrgb);
+        let expected_lin_srgb = lin_p3.to_space(ColorSpace::LinearSrgb);
+        assert!((unpacked_srgb.r - expected_lin_srgb.r).abs() < 1e-2);
+        assert!((unpacked_srgb.g - expected_lin_srgb.g).abs() < 1e-2);
+
+        // Explicit LinearDisplayP3 packing preserves Display P3 primaries verbatim.
+        let packed_p3 = lin_p3.to_linear_p3_rgba16f();
+        let unpacked_p3 = WideColor::from_rgba16f(packed_p3, ColorSpace::LinearDisplayP3);
+        assert!((unpacked_p3.r - 1.0).abs() < 1e-3 && unpacked_p3.g.abs() < 1e-3);
     }
 }

@@ -6,7 +6,7 @@
 //! HarfBuzz (`hb_variation_t`), CoreText (`kCTFontVariationAttribute`), and DirectWrite
 //! (`DWRITE_FONT_AXIS_VALUE`).
 
-use core::fmt;
+use core::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use nativeview_abi::Key64;
@@ -14,6 +14,11 @@ use nativeview_store::{FlatResource, ValidatedWords};
 
 /// Maximum number of OpenType variation axes encoded in a single [`FontVariations`] resource.
 pub const MAX_FONT_VARIATION_AXES: usize = 32;
+
+#[inline]
+const fn canonical_f32(value: f32) -> f32 {
+    if value == 0.0 { 0.0 } else { value }
+}
 
 /// Validated 4-byte OpenType variation axis tag (big-endian FourCC, printable ASCII `0x20..=0x7E`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -93,16 +98,19 @@ impl fmt::Display for FontAxisTag {
 pub struct FontVariationAxis {
     /// Four-character OpenType axis identifier (e.g. [`FontAxisTag::WGHT`]).
     pub tag: FontAxisTag,
-    /// Coordinate value along this axis (finite).
+    /// Coordinate value along this axis (finite; `-0.0` canonicalized to `0.0`).
     pub value: f32,
 }
 
 impl FontVariationAxis {
-    /// Creates a [`FontVariationAxis`] if `value` is finite.
+    /// Creates a [`FontVariationAxis`] if `value` is finite (canonicalizing `-0.0` to `0.0`).
     #[inline]
     pub const fn new(tag: FontAxisTag, value: f32) -> Option<Self> {
         if value.is_finite() {
-            Some(Self { tag, value })
+            Some(Self {
+                tag,
+                value: canonical_f32(value),
+            })
         } else {
             None
         }
@@ -121,20 +129,21 @@ impl FontVariationAxis {
     }
 }
 
-/// Canonical, sorted, deduplicated OpenType variation settings stored as a flat `FlatResource`.
+/// Canonical, strictly-sorted, deduplicated OpenType variation settings stored as a flat `FlatResource`.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct FontVariations(pub Arc<[FontVariationAxis]>);
+pub struct FontVariations(Arc<[FontVariationAxis]>);
 
 impl FontVariations {
-    /// Constructs canonical [`FontVariations`] sorted by tag; duplicate tags keep the last value
-    /// (matching CSS `font-variation-settings`), non-finite values are skipped, and length is capped
-    /// at [`MAX_FONT_VARIATION_AXES`].
+    /// Constructs canonical [`FontVariations`] sorted strictly ascending by tag; duplicate tags
+    /// keep the last value (matching CSS `font-variation-settings`), `-0.0` is canonicalized to
+    /// `0.0`, non-finite values are skipped, and length is capped at [`MAX_FONT_VARIATION_AXES`].
     pub fn from_axes(axes: impl IntoIterator<Item = FontVariationAxis>) -> Self {
         let mut list: Vec<FontVariationAxis> = Vec::new();
-        for axis in axes {
+        for mut axis in axes {
             if !axis.value.is_finite() {
                 continue;
             }
+            axis.value = canonical_f32(axis.value);
             if let Some(existing) = list.iter_mut().find(|a| a.tag == axis.tag) {
                 existing.value = axis.value;
             } else if list.len() < MAX_FONT_VARIATION_AXES {
@@ -157,7 +166,8 @@ impl FontVariations {
     }
 }
 
-/// Formats an iterator of [`FontVariationAxis`] values as a CSS `font-variation-settings` string.
+/// Formats an iterator of [`FontVariationAxis`] values as a CSS `font-variation-settings` string,
+/// escaping `\` and `"` inside quoted tags per CSS Syntax Level 3.
 pub fn format_axes_css(axes: impl IntoIterator<Item = FontVariationAxis>) -> String {
     let mut out = String::new();
     for axis in axes {
@@ -167,11 +177,17 @@ pub fn format_axes_css(axes: impl IntoIterator<Item = FontVariationAxis>) -> Str
         if !out.is_empty() {
             out.push_str(", ");
         }
-        let v = if axis.value == 0.0 { 0.0 } else { axis.value };
+        let v = canonical_f32(axis.value);
         out.push('"');
-        out.push_str(axis.tag.as_str());
+        for &b in &axis.tag.bytes() {
+            match b {
+                b'\\' => out.push_str("\\\\"),
+                b'"' => out.push_str("\\\""),
+                _ => out.push(b as char),
+            }
+        }
         out.push_str("\" ");
-        out.push_str(&format!("{v}"));
+        let _ = write!(out, "{v}");
     }
     if out.is_empty() {
         out.push_str("normal");
@@ -221,7 +237,7 @@ impl<'a> FontVariationsView<'a> {
             let base = 1 + i * 2;
             FontVariationAxis {
                 tag: FontAxisTag::from_be_u32(self.0[base]).unwrap_or(FontAxisTag::WGHT),
-                value: f32::from_bits(self.0[base + 1]),
+                value: canonical_f32(f32::from_bits(self.0[base + 1])),
             }
         })
     }
@@ -237,16 +253,26 @@ impl FlatResource for FontVariations {
     type View<'a> = FontVariationsView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.0.len() > MAX_FONT_VARIATION_AXES
-            || !self.0.iter().all(|a| a.value.is_finite())
-        {
+        if self.0.len() > MAX_FONT_VARIATION_AXES {
             return false;
+        }
+        let mut prev_tag: Option<FontAxisTag> = None;
+        for axis in self.0.iter() {
+            if !axis.value.is_finite() {
+                return false;
+            }
+            if let Some(prev) = prev_tag
+                && axis.tag <= prev
+            {
+                return false;
+            }
+            prev_tag = Some(axis.tag);
         }
         out.reserve(1 + self.0.len() * 2);
         out.push(self.0.len() as u32);
         for axis in self.0.iter() {
             out.push(axis.tag.to_be_u32());
-            out.push(axis.value.to_bits());
+            out.push(canonical_f32(axis.value).to_bits());
         }
         true
     }
@@ -259,12 +285,20 @@ impl FlatResource for FontVariations {
         if count > MAX_FONT_VARIATION_AXES || words.len() != 1 + count * 2 {
             return false;
         }
+        let mut prev_tag: Option<FontAxisTag> = None;
         for i in 0..count {
             let base = 1 + i * 2;
-            if FontAxisTag::from_be_u32(words[base]).is_none() {
+            let Some(tag) = FontAxisTag::from_be_u32(words[base]) else {
+                return false;
+            };
+            if let Some(prev) = prev_tag
+                && tag <= prev
+            {
                 return false;
             }
-            if !f32::from_bits(words[base + 1]).is_finite() {
+            prev_tag = Some(tag);
+            let val = f32::from_bits(words[base + 1]);
+            if !val.is_finite() || (val == 0.0 && val.is_sign_negative()) {
                 return false;
             }
         }
@@ -282,7 +316,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn font_variations_canonicalizes_validates_roundtrips_and_formats_css() {
+    fn font_variations_canonicalizes_validates_escapes_and_rejects_malformed_words() {
         assert!(FontAxisTag::from_str_ascii("wght").is_some());
         assert!(FontAxisTag::from_str_ascii("wgt").is_none());
         assert!(FontAxisTag::new([0x1F, b'a', b'b', b'c']).is_none());
@@ -305,6 +339,46 @@ mod tests {
         assert_eq!(view.len(), 2);
         assert_eq!(view.get(1).unwrap().value, 650.0);
         assert_eq!(view.to_css_string(), "\"opsz\" 24, \"wght\" 650");
+
+        // CSS escaping for `"` and `\` prevents CSS/HTML attribute breakout.
+        let tricky = FontAxisTag::new([b'a', b'"', b'\\', b'z']).unwrap();
+        let tricky_vars = FontVariations::from_axes([FontVariationAxis::new(tricky, 1.0).unwrap()]);
+        assert_eq!(tricky_vars.to_css_string(), "\"a\\\"\\\\z\" 1");
+
+        // `-0.0` canonicalizes to `+0.0` bits so wire deduplication matches PartialEq.
+        let neg_z = FontVariations::from_axes([FontVariationAxis::new(FontAxisTag::SLNT, -0.0).unwrap()]);
+        let pos_z = FontVariations::from_axes([FontVariationAxis::new(FontAxisTag::SLNT, 0.0).unwrap()]);
+        let (mut w_neg, mut w_pos) = (Vec::new(), Vec::new());
+        assert!(neg_z.write_words(&mut w_neg));
+        assert!(pos_z.write_words(&mut w_pos));
+        assert_eq!(w_neg, w_pos);
+        assert_eq!(w_neg[2], 0.0_f32.to_bits());
+        // Raw wire word containing -0.0 is rejected by validate.
+        assert!(!FontVariations::validate(&[1, FontAxisTag::SLNT.to_be_u32(), (-0.0_f32).to_bits()]));
+
+        // Duplicate or unsorted axis tags are rejected by validate.
+        assert!(!FontVariations::validate(&[
+            2,
+            FontAxisTag::WGHT.to_be_u32(), 400.0_f32.to_bits(),
+            FontAxisTag::WGHT.to_be_u32(), 700.0_f32.to_bits(),
+        ]));
+        assert!(!FontVariations::validate(&[
+            2,
+            FontAxisTag::WGHT.to_be_u32(), 400.0_f32.to_bits(),
+            FontAxisTag::OPSZ.to_be_u32(), 16.0_f32.to_bits(),
+        ]));
+
+        // > MAX_FONT_VARIATION_AXES (33 unique axes) caps cleanly at 32.
+        let many = (0u8..33).map(|i| {
+            let tag = FontAxisTag::new([b'a', b'a', b'a' + (i / 26), b'a' + (i % 26)]).unwrap();
+            FontVariationAxis::new(tag, i as f32).unwrap()
+        });
+        assert_eq!(FontVariations::from_axes(many).axes().len(), MAX_FONT_VARIATION_AXES);
+
+        // Truncated view slice degrades safely without panicking.
+        let trunc = FontVariationsView(&[5, FontAxisTag::WGHT.to_be_u32()]);
+        assert_eq!(trunc.len(), 0);
+        assert!(trunc.get(0).is_none());
 
         // Rejects NaN axis coordinate and non-ASCII tag.
         let mut bad = words.clone();
