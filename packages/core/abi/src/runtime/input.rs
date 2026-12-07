@@ -43,6 +43,9 @@ nativeview_abi_macros::abi_consts! {
     /// Native hosts keep the stream (disallow parent interception) until it ends.
     #[nativeview_abi(hex)]
     pub const NV_POINTER_OUTCOME_CONSUMED: u32 = 1 << 13;
+    /// A primary `PointerUp` synthesized an `InteractionEvent::Press` onto the press target.
+    #[nativeview_abi(hex)]
+    pub const NV_POINTER_OUTCOME_PRESSED: u32 = 1 << 14;
 }
 
 crate::define_bitflags! {
@@ -62,6 +65,8 @@ crate::define_bitflags! {
         const REFUSED = NV_POINTER_OUTCOME_REFUSED;
         /// Core gesture arena took over the pointer stream ([`NV_POINTER_OUTCOME_CONSUMED`]).
         const CONSUMED = NV_POINTER_OUTCOME_CONSUMED;
+        /// Primary `PointerUp` synthesized an `InteractionEvent::Press` ([`NV_POINTER_OUTCOME_PRESSED`]).
+        const PRESSED = NV_POINTER_OUTCOME_PRESSED;
     }
 }
 

@@ -149,4 +149,31 @@ final class NvProgressOverlayComponentTests: XCTestCase {
         XCTAssertGreaterThan(childPx.0, 180)
         XCTAssertLessThan(childPx.1, 60)
     }
+
+    @MainActor
+    func testProgressOverlayIsTimeVaryingOnlyForLiveTimerIntervals() throws {
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 100, height: 40))
+        let bar = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 100, height: 12))
+        d.setChildren(root, [bar])
+
+        d.edit(NvProgressTables.Progress.key, words: NvProgressTables.Progress.words, sparse: true, defaults: NvProgressTables.Progress.defaults, bar, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvProgressTables.Progress.value, Float(0.4).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvProgressTables.Progress.total, Float(1.0).bitPattern)
+        }
+        let liveCtrl = try d.makeController(surfaceId: 304, components: NvSwiftUIComponentRegistry(overlays: [NvProgressOverlayComponent()]))
+        liveCtrl.store.sync()
+        XCTAssertFalse(liveCtrl.store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: false).hasTimeVaryingComponents)
+
+        d.frameId += 1
+        d.edit(NvProgressTables.Progress.key, words: NvProgressTables.Progress.words, sparse: true, defaults: NvProgressTables.Progress.defaults, bar, primary: true) {
+            NvSwiftUISceneDouble.putI64(&$0, NvProgressTables.Progress.timerStartS, 1000)
+            NvSwiftUISceneDouble.putI64(&$0, NvProgressTables.Progress.timerEndS, 2000)
+        }
+        liveCtrl.store.sync()
+        XCTAssertTrue(liveCtrl.store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: false).hasTimeVaryingComponents)
+
+        let fixedCtrl = try d.makeController(surfaceId: 305, components: NvSwiftUIComponentRegistry(overlays: [NvProgressOverlayComponent(fixedNowEpochS: 1500)]))
+        fixedCtrl.store.sync()
+        XCTAssertFalse(fixedCtrl.store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: false).hasTimeVaryingComponents)
+    }
 }

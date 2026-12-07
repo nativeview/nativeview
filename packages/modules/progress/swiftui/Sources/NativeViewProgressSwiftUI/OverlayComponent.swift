@@ -123,7 +123,12 @@ internal struct NvSwiftUIProgressView: View {
     private var nativeIndicator: some View {
         let model = descriptor.model
         if model.indeterminate {
-            ProgressView()
+            if descriptor.frame.width > descriptor.frame.height * 1.5 || descriptor.frame.height < 16 {
+                ProgressView()
+                    .progressViewStyle(.linear)
+            } else {
+                ProgressView()
+            }
         } else if let now = descriptor.fixedNowEpochS, model.hasTimerInterval {
             ProgressView(value: model.fraction(at: now) ?? 0.0, total: 1.0)
                 .progressViewStyle(.linear)
@@ -136,9 +141,11 @@ internal struct NvSwiftUIProgressView: View {
             .labelsHidden()
             .progressViewStyle(.linear)
         } else if model.hasTimerInterval {
-            let now = Int64(Date().timeIntervalSince1970)
-            ProgressView(value: model.fraction(at: now) ?? 0.0, total: 1.0)
-                .progressViewStyle(.linear)
+            TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                let now = Int64(context.date.timeIntervalSince1970)
+                ProgressView(value: model.fraction(at: now) ?? 0.0, total: 1.0)
+                    .progressViewStyle(.linear)
+            }
         } else {
             ProgressView(value: model.fraction(at: 0) ?? 0.0, total: 1.0)
                 .progressViewStyle(.linear)
@@ -190,6 +197,15 @@ public final class NvProgressOverlayComponent: NvSwiftUIOverlayComponent, Sendab
     public var mountsNativeOverlays: Bool { true }
 
     public var paintsOwnChrome: Bool { true }
+
+    public func isTimeVarying(in tables: NvRuntimeTables, nodeIndex: Int) -> Bool {
+        guard fixedNowEpochS == nil,
+              !tables.hasVisualChildren(nodeIndex),
+              let ov = tables.registeredOverlayComponent(at: nodeIndex),
+              let model = NvProgressModel.decode(table: ov.table, row: ov.row)
+        else { return false }
+        return model.hasTimerInterval
+    }
 
     public func makeDescriptor(
         tables: NvRuntimeTables,
@@ -284,8 +300,10 @@ public final class NvProgressOverlayComponent: NvSwiftUIOverlayComponent, Sendab
         }
         guard let model = NvProgressModel.decode(table: table, row: rowIndex) else { return nil }
         let nowEpochS = fixedNowEpochS ?? Int64(Date().timeIntervalSince1970)
-        let value = model.fraction(at: nowEpochS).map { "\(Int(($0 * 100.0).rounded()))%" }
-        return NvOverlayAccessibilityInfo(role: .none, label: "", value: value)
+        let explicitValue = tables.accessibility(nodeIndex)?.value
+        let hasExplicitValue = explicitValue?.isEmpty == false
+        let value = hasExplicitValue ? explicitValue : model.fraction(at: nowEpochS).map { "\(Int(($0 * 100.0).rounded()))%" }
+        return NvOverlayAccessibilityInfo(role: .text, label: "Progress", value: value)
     }
 
     @MainActor

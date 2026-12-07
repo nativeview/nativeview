@@ -473,6 +473,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             out.push_press_with_detail(em.surface, clicked, p.timestamp, p.x, p.y, detail);
             r.clicked = Some(clicked);
             r.click_count = detail;
+            r.outcome.insert(PointerOutcomeFlags::PRESSED);
         }
         true
     }

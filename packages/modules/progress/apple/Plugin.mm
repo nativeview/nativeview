@@ -35,6 +35,16 @@
   [self _syncAnimation];
 }
 
+- (void)viewDidHide {
+  [super viewDidHide];
+  [self _syncAnimation];
+}
+
+- (void)viewDidUnhide {
+  [super viewDidUnhide];
+  [self _syncAnimation];
+}
+
 - (void)viewDidMoveToWindow {
   [super viewDidMoveToWindow];
   [self _syncAnimation];
@@ -61,7 +71,7 @@
 }
 
 - (void)_syncAnimation {
-  const BOOL want = _nvShouldAnimate && self.indeterminate && !self.hidden && self.window != nil;
+  const BOOL want = _nvShouldAnimate && self.indeterminate && !self.isHiddenOrHasHiddenAncestor && self.window != nil;
   if (want && !_nvAnimating) {
     [self startAnimation:nil];
     _nvAnimating = YES;
@@ -271,7 +281,7 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
         indicator.maxValue = 1.0;
         indicator.displayedWhenStopped = YES;
         indicator.doubleValue = static_cast<double>(fraction.value_or(0.0f));
-        sync_timer_for(ctx.node_id, indicator, entry, sem);
+        sync_timer_for(ctx.node_id, indicator, entry, sem, now_s);
       }
       apply_progress_accessibility(indicator, sem, fraction);
     }
@@ -294,7 +304,7 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
       } else {
         bar.trackTintColor = nil;
       }
-      sync_timer_for(ctx.node_id, bar, entry, sem);
+      sync_timer_for(ctx.node_id, bar, entry, sem, now_s);
       apply_progress_accessibility(bar, sem, fraction);
     }
 #endif
@@ -334,8 +344,9 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
   void sync_timer_for(uint32_t node_id,
                       NvPlatformView *view,
                       const nv::progress::ProgressEntry &entry,
-                      const nv::apple::NodeSemantics *sem) {
-    if (entry.has_timer_interval()) {
+                      const nv::apple::NodeSemantics *sem,
+                      int64_t now_s) {
+    if (entry.has_timer_interval() && now_s < entry.timer_end_s) {
       const bool allow_a11y = sem == nullptr || (!sem->has_explicit_value && !sem->value_now.has_value());
       timer_nodes_[node_id] = TimerNode{view, entry, allow_a11y};
       ticker_.set_live(node_id, true);
@@ -354,16 +365,28 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
       stop_timer_for(node_id);
       return;
     }
-    if (view.hidden || view.window == nil) return;
+#if TARGET_OS_OSX
+    if (view.isHiddenOrHasHiddenAncestor || view.window == nil) return;
+#else
+    if (view.window == nil) return;
+    for (UIView *v = view; v != nil; v = v.superview) {
+      if (v.hidden) return;
+    }
+#endif
+    const nv::progress::ProgressEntry entry = it->second.entry;
+    const bool update_a11y = it->second.update_default_a11y_value;
     const int64_t now_s = fixed_now_s_.value_or(static_cast<int64_t>(std::time(nullptr)));
-    const std::optional<float> fraction = nv::progress::compute_fraction(it->second.entry, now_s);
-    if (!fraction.has_value()) return;
+    const std::optional<float> fraction = nv::progress::compute_fraction(entry, now_s);
+    if (!fraction.has_value()) {
+      stop_timer_for(node_id);
+      return;
+    }
 #if TARGET_OS_OSX
     if ([view isKindOfClass:[NvMacProgressIndicator class]]) {
       NvMacProgressIndicator *indicator = (NvMacProgressIndicator *)view;
       if (!indicator.indeterminate) {
         indicator.doubleValue = static_cast<double>(*fraction);
-        if (it->second.update_default_a11y_value) {
+        if (update_a11y) {
           indicator.accessibilityValue = @(static_cast<double>(*fraction));
         }
       }
@@ -372,12 +395,15 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
     if ([view isKindOfClass:[UIProgressView class]]) {
       UIProgressView *bar = (UIProgressView *)view;
       [bar setProgress:*fraction animated:NO];
-      if (it->second.update_default_a11y_value) {
+      if (update_a11y) {
         const int pct = static_cast<int>(std::lround(static_cast<double>(*fraction) * 100.0));
         bar.accessibilityValue = [NSString stringWithFormat:@"%d%%", pct];
       }
     }
 #endif
+    if (now_s >= entry.timer_end_s) {
+      stop_timer_for(node_id);
+    }
   }
 
   std::optional<int64_t> fixed_now_s_;

@@ -5,7 +5,6 @@
 #import <nv/apple/node_press.h>
 
 #include <nv/host/bound_table.hpp>
-#include <nv/host/scene_nodes.hpp>
 #include <nv/paint_helpers.hpp>
 #include <nv/toggle/nv_toggle_tables.generated.h>
 
@@ -144,11 +143,11 @@ void apply_toggle_accessibility(NvPlatformView *view,
     view.accessibilityRole = NSAccessibilityCheckBoxRole;
     view.accessibilitySubrole = NSAccessibilitySwitchSubrole;
   }
-  if (!explicit_label && !props.label.empty()) {
-    view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(props.label);
+  if (!hidden && !explicit_label) {
+    view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
   }
   view.accessibilityEnabled = !props.disabled;
-  if (!explicit_value) {
+  if (!hidden && !explicit_value) {
     view.accessibilityValue = @(props.checked ? 1 : 0);
   }
 #else
@@ -166,10 +165,10 @@ void apply_toggle_accessibility(NvPlatformView *view,
     else traits &= ~UIAccessibilityTraitNotEnabled;
     view.accessibilityTraits = traits;
   }
-  if (!explicit_label && !props.label.empty()) {
-    view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(props.label);
+  if (!hidden && !explicit_label) {
+    view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
   }
-  if (!explicit_value) {
+  if (!hidden && !explicit_value) {
     view.accessibilityValue = props.checked ? @"1" : @"0";
   }
 #endif
@@ -293,7 +292,10 @@ class ToggleViewComponent final : public nv::apple::NativeViewComponent {
       if (target != nil) target.syncing = NO;
       sw.enabled = !props.disabled;
       sw.onTintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
-      sw.userInteractionEnabled = YES;
+      sw.userInteractionEnabled =
+          (ctx.view_data == nullptr || (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible))
+              ? YES
+              : NO;
       apply_toggle_accessibility(sw, sem, props);
     }
 #endif

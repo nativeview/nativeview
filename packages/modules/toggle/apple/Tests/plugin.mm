@@ -154,8 +154,10 @@ struct LiveToggleApp {
 
   enum class Step : uint8_t {
     Initial = 0,
+    SyncSwitchChecked,
     FlipCheckedAndDisable,
     EnableAndUncheck,
+    ClearSwitchLabel,
     RemoveCompositeChild,
     ShowHiddenChild,
     RehideHiddenChild,
@@ -237,6 +239,11 @@ struct LiveToggleApp {
       b.set_children(kHiddenChildToggle, {kHiddenChild});
 
       b.set_children(1u, {kSwitch, kDisabled, kComposite, kHiddenChildToggle});
+    } else if (app->step == Step::SyncSwitchChecked) {
+      std::array<uint32_t, NV_TABLE_TOGGLE_WORDS> row{};
+      std::copy(std::begin(NV_TABLE_TOGGLE_DEFAULTS), std::end(NV_TABLE_TOGGLE_DEFAULTS), row.begin());
+      b.patch(kToggleSlot, kSwitch, set_field(row, NV_TABLE_TOGGLE_CHECKED, app->switch_checked ? 1u : 0u), row);
+      b.set_string(kToggleSlot, kSwitch, NV_TABLE_TOGGLE_LABEL.word, "Notifications");
     } else if (app->step == Step::FlipCheckedAndDisable) {
       std::array<uint32_t, NV_TABLE_TOGGLE_WORDS> row{};
       std::copy(std::begin(NV_TABLE_TOGGLE_DEFAULTS), std::end(NV_TABLE_TOGGLE_DEFAULTS), row.begin());
@@ -252,6 +259,11 @@ struct LiveToggleApp {
                          set_field(row, NV_TABLE_TOGGLE_DISABLED, 0u);
       b.patch(kToggleSlot, kSwitch, m, row);
       b.set_string(kToggleSlot, kSwitch, NV_TABLE_TOGGLE_LABEL.word, "Notifications");
+    } else if (app->step == Step::ClearSwitchLabel) {
+      std::array<uint32_t, NV_TABLE_TOGGLE_WORDS> row{};
+      std::copy(std::begin(NV_TABLE_TOGGLE_DEFAULTS), std::end(NV_TABLE_TOGGLE_DEFAULTS), row.begin());
+      b.patch(kToggleSlot, kSwitch, set_field(row, NV_TABLE_TOGGLE_CHECKED, app->switch_checked ? 1u : 0u), row);
+      b.set_string(kToggleSlot, kSwitch, NV_TABLE_TOGGLE_LABEL.word, "");
     } else if (app->step == Step::RemoveCompositeChild) {
       b.set_children(kComposite, {}).remove_nodes({kCompositeChild});
     } else if (app->step == Step::ShowHiddenChild) {
@@ -277,7 +289,8 @@ struct LiveToggleApp {
         pressed_nodes.push_back(nid);
         if (nid == kSwitch && app->auto_flip) {
           app->switch_checked = !app->switch_checked;
-          app->step = Step::Initial;  // unused — re-patch only kSwitch? Handle cleanly below
+          app->step = Step::SyncSwitchChecked;
+          app->dirty = true;
         }
       }
     }
@@ -328,11 +341,43 @@ void test_live_toggle_dedup_sync_guard_and_child_swaps() {
   // Controlled switch stays in sync with scene state when app did not flip `checked`.
   EXPECT(sw.state == NSControlStateValueOff);
 
-  // After a runloop tick, programmatic/a11y performClick still dispatches cleanly once.
+  // After a runloop tick, programmatic/a11y performClick still dispatches cleanly once (auto_flip = false -> snaps back).
   [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
   [sw performClick:nil];
   EXPECT(LiveToggleApp::pressed_nodes.size() == 2u &&
          LiveToggleApp::pressed_nodes[1] == LiveToggleApp::kSwitch);
+  EXPECT(sw.state == NSControlStateValueOff);
+
+  // 1b. With auto_flip = true, activating switch toggles checked -> On and stays On cleanly.
+  LiveToggleApp::current->auto_flip = true;
+  [sw performClick:nil];
+  EXPECT(LiveToggleApp::pressed_nodes.size() == 3u &&
+         LiveToggleApp::pressed_nodes[2] == LiveToggleApp::kSwitch);
+  EXPECT(sw.state == NSControlStateValueOn);
+  EXPECT([sw.accessibilityValue isEqual:@(1)]);
+
+  // 1c. Swipe / non-clicked POINTER_UP (press on switch, release off-node so core does NOT synthesize Press)
+  // followed immediately by switch action fires exactly ONE Press (never swallowed by consumeRawPointerRelease).
+  const NSPoint swipe_down_pt = [overlay convertPoint:NSMakePoint(30.0, 16.0) toView:nil];
+  const NSPoint swipe_up_pt = [overlay convertPoint:NSMakePoint(250.0, 180.0) toView:nil];
+  NSEvent *swipe_down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:swipe_down_pt modifierFlags:0
+                                          timestamp:2.0 windowNumber:window.windowNumber context:nil
+                                        eventNumber:2 clickCount:1 pressure:1.0f];
+  NSEvent *swipe_drag = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:swipe_up_pt modifierFlags:0
+                                          timestamp:2.02 windowNumber:window.windowNumber context:nil
+                                        eventNumber:2 clickCount:1 pressure:1.0f];
+  NSEvent *swipe_up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:swipe_up_pt modifierFlags:0
+                                        timestamp:2.05 windowNumber:window.windowNumber context:nil
+                                      eventNumber:2 clickCount:1 pressure:0.0f];
+  (void)[v.nvHost _forwardMouseEvent:swipe_down];
+  (void)[v.nvHost _forwardMouseEvent:swipe_drag];
+  (void)[v.nvHost _forwardMouseEvent:swipe_up];
+  EXPECT(LiveToggleApp::pressed_nodes.size() == 3u);  // core did NOT synthesize Press on off-node release
+  [sw performClick:nil];  // native switch swipe action fires immediately on the same tick
+  EXPECT(LiveToggleApp::pressed_nodes.size() == 4u &&
+         LiveToggleApp::pressed_nodes[3] == LiveToggleApp::kSwitch);
+  EXPECT(sw.state == NSControlStateValueOff);  // auto_flip toggled On -> Off
+  LiveToggleApp::current->auto_flip = false;
 
   // 2. Programmatic checked + disabled sync updates NSSwitch without firing recursive Press.
   LiveToggleApp::current->switch_checked = true;
@@ -340,25 +385,30 @@ void test_live_toggle_dedup_sync_guard_and_child_swaps() {
   EXPECT(sw.state == NSControlStateValueOn);
   EXPECT(!sw.enabled);
   EXPECT([sw.accessibilityValue isEqual:@(1)]);
-  EXPECT(LiveToggleApp::pressed_nodes.size() == 2u);
+  EXPECT(LiveToggleApp::pressed_nodes.size() == 4u);
 
   // Disabled switch ignores performClick.
   [sw performClick:nil];
-  EXPECT(LiveToggleApp::pressed_nodes.size() == 2u);
+  EXPECT(LiveToggleApp::pressed_nodes.size() == 4u);
 
   // Re-enable + uncheck clears checked state and accessibilityValue cleanly.
   step_live_app(v, LiveToggleApp::Step::EnableAndUncheck);
   EXPECT(sw.state == NSControlStateValueOff);
   EXPECT(sw.enabled);
   EXPECT([sw.accessibilityValue isEqual:@(0)]);
-  EXPECT(LiveToggleApp::pressed_nodes.size() == 2u);
+  EXPECT(LiveToggleApp::pressed_nodes.size() == 4u);
+
+  // Clearing label clears stale accessibilityLabel unconditionally.
+  EXPECT([sw.accessibilityLabel isEqualToString:@"Notifications"]);
+  step_live_app(v, LiveToggleApp::Step::ClearSwitchLabel);
+  EXPECT(sw.accessibilityLabel == nil);
 
   // 3. Disabled NSSwitch does not dispatch press.
   NSSwitch *disabled = (NSSwitch *)[v nativeViewForNodeId:LiveToggleApp::kDisabled];
   EXPECT([disabled isKindOfClass:[NSSwitch class]]);
   EXPECT(!disabled.enabled);
   [disabled performClick:nil];
-  EXPECT(LiveToggleApp::pressed_nodes.size() == 2u);
+  EXPECT(LiveToggleApp::pressed_nodes.size() == 4u);
 
   // 4. Visual children guard: composite mounts NvAppleContainerView; removing child swaps to NSSwitch.
   NSView *composite = [v nativeViewForNodeId:LiveToggleApp::kComposite];

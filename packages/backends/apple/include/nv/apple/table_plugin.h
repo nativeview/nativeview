@@ -9,6 +9,7 @@
 #include <nv/host/retained_tree_batch.hpp>
 #include <nv/host/scene_nodes.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -153,7 +154,7 @@ template <typename NodeMap>
 class LiveNodeTicker final {
  public:
   LiveNodeTicker() = default;
-  ~LiveNodeTicker() { *alive_ = false; cancel(); }
+  ~LiveNodeTicker() { alive_->store(false, std::memory_order_release); cancel(); }
   LiveNodeTicker(const LiveNodeTicker &) = delete;
   LiveNodeTicker &operator=(const LiveNodeTicker &) = delete;
 
@@ -172,8 +173,8 @@ class LiveNodeTicker final {
     timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     if (timer_ == nil) return;
     dispatch_source_set_timer(timer_, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, 50u * NSEC_PER_MSEC);
-    std::shared_ptr<bool> alive = alive_; LiveNodeTicker *self = this;
-    dispatch_source_set_event_handler(timer_, ^{ if (*alive) self->on_tick(); });
+    std::shared_ptr<std::atomic<bool>> alive = alive_; LiveNodeTicker *self = this;
+    dispatch_source_set_event_handler(timer_, ^{ if (alive->load(std::memory_order_acquire)) self->on_tick(); });
     dispatch_resume(timer_);
   }
 
@@ -181,14 +182,19 @@ class LiveNodeTicker final {
   void cancel() noexcept { if (timer_ != nil) { dispatch_source_cancel(timer_); timer_ = nil; } }
   void on_tick() noexcept {
     if (live_nodes_.empty() || invalidate_node_ == nil) { cancel(); return; }
+    std::shared_ptr<std::atomic<bool>> alive = alive_;
     NvAppleInvalidateNode cb = invalidate_node_;
-    for (const uint32_t nid : live_nodes_) cb(nid);
+    std::vector<uint32_t> snap(live_nodes_.begin(), live_nodes_.end());
+    for (const uint32_t nid : snap) {
+      if (!alive->load(std::memory_order_acquire)) return;
+      if (live_nodes_.contains(nid)) cb(nid);
+    }
   }
 
   std::unordered_set<uint32_t> live_nodes_;
   NvAppleInvalidateNode _Nullable invalidate_node_ = nil;
   dispatch_source_t _Nullable timer_ = nil;
-  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 
 }  // namespace nv::apple

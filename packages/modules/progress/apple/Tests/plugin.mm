@@ -300,44 +300,94 @@ void test_indeterminate_subtag_swap_animation_pause_and_child_deferral() {
   NSView *p4Restored = [v nativeViewForNodeId:4u];
   EXPECT([p4Restored isKindOfClass:[NSProgressIndicator class]]);
 
-  // Detaching from window pauses animation on node 3 immediately!
+  // Node 6 (parent container) wraps indeterminate node 7: toggling ancestor display:none must pause/resume animation!
+  {
+    Nv02FrameBuilder f8(8u);
+    f8.create_nodes({6u, 7u});
+    std::array<uint32_t, NV_TABLE_PROGRESS_WORDS> r7{};
+    std::copy(std::begin(NV_TABLE_PROGRESS_DEFAULTS), std::end(NV_TABLE_PROGRESS_DEFAULTS), r7.begin());
+    f8.patch(kProgressSlot, 7u, set_field(r7, NV_TABLE_PROGRESS_INDETERMINATE, 1u), r7);
+    f8.set_children(6u, {7u});
+    f8.set_children(1u, {2u, 3u, 4u, 6u});
+    const std::vector<uint8_t> raw = f8.finish();
+    EXPECT([v.nvHost submitNv02Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
+  }
+  NSProgressIndicator *p7 = (NSProgressIndicator *)[v nativeViewForNodeId:7u];
+  EXPECT([p7 isKindOfClass:[NSProgressIndicator class]]);
+  EXPECT(p7.nvAnimating == YES);
+
+  {
+    Nv02FrameBuilder f9(9u);
+    std::array<uint32_t, NV_TABLE_LAYOUT_WORDS> lay{};
+    std::copy(std::begin(NV_TABLE_LAYOUT_DEFAULTS), std::end(NV_TABLE_LAYOUT_DEFAULTS), lay.begin());
+    f9.patch(slot(NV_TABLE_LAYOUT_KEY), 6u, set_field(lay, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE), lay);
+    const std::vector<uint8_t> raw = f9.finish();
+    EXPECT([v.nvHost submitNv02Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
+  }
+  EXPECT(p7.isHiddenOrHasHiddenAncestor == YES);
+  EXPECT(p7.nvAnimating == NO);
+
+  {
+    Nv02FrameBuilder f10(10u);
+    std::array<uint32_t, NV_TABLE_LAYOUT_WORDS> lay{};
+    std::copy(std::begin(NV_TABLE_LAYOUT_DEFAULTS), std::end(NV_TABLE_LAYOUT_DEFAULTS), lay.begin());
+    f10.patch(slot(NV_TABLE_LAYOUT_KEY), 6u, set_field(lay, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_FLEX), lay);
+    const std::vector<uint8_t> raw = f10.finish();
+    EXPECT([v.nvHost submitNv02Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
+  }
+  EXPECT(p7.isHiddenOrHasHiddenAncestor == NO);
+  EXPECT(p7.nvAnimating == YES);
+
+  // Detaching from window pauses animation on node 3 and node 7 immediately!
   window.contentView = nil;
   EXPECT(p3.nvAnimating == NO);
+  EXPECT(p7.nvAnimating == NO);
   [v.nvHost clearNativeNodeViews];
 }
 
-void test_live_timer_interval_advances_native_indicator() {
+void test_live_timer_interval_advances_and_prunes_completed_safely() {
   const int64_t now_s = static_cast<int64_t>(std::time(nullptr));
   Nv02FrameBuilder b(1u);
   declare_tables_with_progress(b);
-  b.create_nodes({1u, 2u});
+  b.create_nodes({1u, 2u, 3u});
 
-  std::array<uint32_t, NV_TABLE_PROGRESS_WORDS> row{};
-  std::copy(std::begin(NV_TABLE_PROGRESS_DEFAULTS), std::end(NV_TABLE_PROGRESS_DEFAULTS), row.begin());
-  set_i64_field(row, NV_TABLE_PROGRESS_TIMER_START_S, now_s - 2);
-  set_i64_field(row, NV_TABLE_PROGRESS_TIMER_END_S, now_s + 8);
+  // Node 2: completes at now_s + 1 -> pruned via stop_timer_for inside LiveNodeTicker::on_tick()!
+  std::array<uint32_t, NV_TABLE_PROGRESS_WORDS> r2{};
+  std::copy(std::begin(NV_TABLE_PROGRESS_DEFAULTS), std::end(NV_TABLE_PROGRESS_DEFAULTS), r2.begin());
+  set_i64_field(r2, NV_TABLE_PROGRESS_TIMER_START_S, now_s - 4);
+  set_i64_field(r2, NV_TABLE_PROGRESS_TIMER_END_S, now_s + 1);
   const uint32_t m = (1u << NV_TABLE_PROGRESS_TIMER_START_S.word) |
                      (1u << (NV_TABLE_PROGRESS_TIMER_START_S.word + 1u)) |
                      (1u << NV_TABLE_PROGRESS_TIMER_END_S.word) |
                      (1u << (NV_TABLE_PROGRESS_TIMER_END_S.word + 1u));
-  b.patch(kProgressSlot, 2u, m, row);
-  b.set_children(1u, {2u});
+  b.patch(kProgressSlot, 2u, m, r2);
+
+  // Node 3: still active across the tick -> must advance cleanly alongside node 2's pruning!
+  std::array<uint32_t, NV_TABLE_PROGRESS_WORDS> r3{};
+  std::copy(std::begin(NV_TABLE_PROGRESS_DEFAULTS), std::end(NV_TABLE_PROGRESS_DEFAULTS), r3.begin());
+  set_i64_field(r3, NV_TABLE_PROGRESS_TIMER_START_S, now_s - 2);
+  set_i64_field(r3, NV_TABLE_PROGRESS_TIMER_END_S, now_s + 8);
+  b.patch(kProgressSlot, 3u, m, r3);
+  b.set_children(1u, {2u, 3u});
   const std::vector<uint8_t> raw = b.finish();
 
   RCTNvMacComponentView *v = make_progress_view(std::nullopt);
-  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 200.0, 40.0)
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 200.0, 60.0)
                                                  styleMask:NSWindowStyleMaskTitled
                                                    backing:NSBackingStoreBuffered
                                                      defer:NO];
-  v.frame = NSMakeRect(0.0, 0.0, 200.0, 40.0);
+  v.frame = NSMakeRect(0.0, 0.0, 200.0, 60.0);
   window.contentView = v;
   EXPECT([v.nvHost submitNv02Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
 
-  NSProgressIndicator *p = (NSProgressIndicator *)[v nativeViewForNodeId:2u];
-  EXPECT([p isKindOfClass:[NSProgressIndicator class]]);
-  const double initial = p.doubleValue;
-  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.25]];
-  EXPECT(p.doubleValue > initial);
+  NSProgressIndicator *p2 = (NSProgressIndicator *)[v nativeViewForNodeId:2u];
+  NSProgressIndicator *p3 = (NSProgressIndicator *)[v nativeViewForNodeId:3u];
+  EXPECT([p2 isKindOfClass:[NSProgressIndicator class]]);
+  EXPECT([p3 isKindOfClass:[NSProgressIndicator class]]);
+  const double initial3 = p3.doubleValue;
+  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.35]];
+  EXPECT(std::abs(p2.doubleValue - 1.0) < 0.005);
+  EXPECT(p3.doubleValue > initial3);
 
   [v.nvHost clearNativeNodeViews];
   window.contentView = nil;
@@ -350,7 +400,7 @@ int main() {
     [NSApplication sharedApplication];
     test_determinate_timer_countdown_degenerate_and_opacity();
     test_indeterminate_subtag_swap_animation_pause_and_child_deferral();
-    test_live_timer_interval_advances_native_indicator();
+    test_live_timer_interval_advances_and_prunes_completed_safely();
     std::printf("apple_progress_plugin_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

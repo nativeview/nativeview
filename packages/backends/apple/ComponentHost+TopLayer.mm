@@ -455,7 +455,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   constexpr uint32_t kSwallow =
       NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
   if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u &&
-      (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u && (outcome & kSwallow) == 0u) {
+      (outcome & NV_POINTER_OUTCOME_PRESSED) != 0u && (outcome & kSwallow) == 0u) {
     _rawPointerHandledRelease = YES;
     const uint64_t gen = ++_rawReleaseGen;
     __weak NvAppleComponentHost *weakSelf = self;

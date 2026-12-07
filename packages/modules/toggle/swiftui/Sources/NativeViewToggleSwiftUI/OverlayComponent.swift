@@ -88,6 +88,15 @@ private extension View {
     }
 
     @ViewBuilder
+    func applySwitchToggleStyle() -> some View {
+        #if os(macOS) || os(iOS) || os(visionOS)
+        self.toggleStyle(.switch)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
     func applyToggleChrome(style: NvToggleStyleOverrides, cornerRadius: CGFloat) -> some View {
         let withBg = self.background(NvSceneRenderer.color(style.background) ?? .clear)
         let clipped: AnyView = cornerRadius > 0
@@ -139,6 +148,7 @@ private extension View {
 internal struct NvSwiftUIToggleView: View {
     let descriptor: NvToggleDescriptor
     let controller: NvSurfaceController
+    @State private var snapRev: UInt = 0
 
     @MainActor
     internal func dispatchPressIfEnabled() {
@@ -158,20 +168,28 @@ internal struct NvSwiftUIToggleView: View {
     }
 
     var body: some View {
+        let _ = snapRev
         let frame = descriptor.frame
         let outer = descriptor.visibleClip.map { frame.intersection($0) } ?? frame
         let radius = NvOverlayGeometry.clampedCornerRadius(descriptor.style.borderRadius, in: frame.size)
 
         let nativeToggle = Toggle(
             isOn: Binding(
-                get: { descriptor.model.checked },
-                set: { _ in dispatchPressIfEnabled() }
+                get: {
+                    _ = snapRev
+                    return descriptor.model.checked
+                },
+                set: { _ in
+                    dispatchPressIfEnabled()
+                    snapRev &+= 1
+                }
             )
         ) {
             Text(descriptor.model.label)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
+        .applySwitchToggleStyle()
         .hideToggleLabelsIf(descriptor.model.label.isEmpty)
         .tint(resolvedTint)
         .disabled(descriptor.isDisabled)

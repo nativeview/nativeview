@@ -136,6 +136,8 @@ public protocol NvSwiftUIOverlayComponent: AnyObject, Sendable {
     func accessibilityInfo(
         tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int
     ) -> NvOverlayAccessibilityInfo?
+    /// Returns `true` when `nodeIndex` renders live time-varying fallback output requiring a 1 Hz redraw tick.
+    func isTimeVarying(in tables: NvRuntimeTables, nodeIndex: Int) -> Bool
     /// Builds the interactive SwiftUI overlay view for `descriptor`.
     @MainActor func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView
     /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`).
@@ -149,6 +151,7 @@ public extension NvSwiftUIOverlayComponent {
     func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {}
     func onMemoryPressure(_ level: NvMemoryPressureLevel) {}
     func accessibilityInfo(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> NvOverlayAccessibilityInfo? { nil }
+    func isTimeVarying(in tables: NvRuntimeTables, nodeIndex: Int) -> Bool { false }
 }
 
 /// Immutable per-scene snapshot of bound 128-slot paint & overlay component entries and bitmasks,
@@ -183,9 +186,9 @@ public struct BoundComponentSlots: @unchecked Sendable {
     public func overlayEntry(forSlot primarySlot: UInt8) -> (component: any NvSwiftUIOverlayComponent, tableIndex: Int)? {
         let i = Int(primarySlot); return i < overlaySlots.count ? overlaySlots[i] : nil
     }
-    /// `true` iff at least one active, non-`display: none` bound paint node is time-varying.
+    /// `true` iff at least one active, non-`display: none` bound paint or overlay node is time-varying.
     public func hasTimeVaryingNodes(in tables: NvRuntimeTables) -> Bool {
-        guard maskLo != 0 || maskHi != 0 else { return false }
+        guard maskLo != 0 || maskHi != 0 || overlayMaskLo != 0 || overlayMaskHi != 0 else { return false }
         let scene = tables.scene
         for s in 0..<slots.count {
             guard let entry = slots[s], let table = scene.table(entry.tableIndex), table.rowCount > 0 else { continue }
@@ -199,6 +202,14 @@ public struct BoundComponentSlots: @unchecked Sendable {
                 }
                 guard let row = scene.row(idx), row.primary_slot == UInt8(s), !tables.isDisplayNone(idx) else { continue }
                 if entry.component.isTimeVarying(tables: tables, table: table, rowIndex: r, nodeIndex: idx) { return true }
+            }
+        }
+        for s in 0..<overlaySlots.count {
+            guard let entry = overlaySlots[s], let table = scene.table(entry.tableIndex), table.rowCount > 0 else { continue }
+            for r in 0..<table.rowCount {
+                let idx = table.isSparse ? (table.owner(r).flatMap { scene.index(of: NodeId(raw: $0)) } ?? -1) : r
+                guard idx >= 0, let row = scene.row(idx), row.primary_slot == UInt8(s), !tables.isDisplayNone(idx) else { continue }
+                if entry.component.isTimeVarying(in: tables, nodeIndex: idx) { return true }
             }
         }
         return false
