@@ -1,14 +1,6 @@
 #import "nv/notifications/apple/core.h"
 
-#if defined(__has_include) && \
-    __has_include(<nv/notifications/nv_notifications_policy.generated.h>)
-#include <nv/notifications/nv_notifications_policy.generated.h>
-#elif defined(__has_include) && \
-    __has_include("../../../cxx/include/nv/notifications/nv_notifications_policy.generated.h")
-#include "../../../cxx/include/nv/notifications/nv_notifications_policy.generated.h"
-#else
-#include "nv_notifications_policy.generated.h"
-#endif
+#include <nv/notifications/validation.h>
 
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
@@ -437,24 +429,38 @@ void nv_notifications_apple_request_permission(
 int32_t nv_notifications_apple_show(
     NvNotificationsAppleHost* host,
     const NvNotificationsAppleShowRequest* req) {
-  if (host == NULL || req == NULL || req->id == NULL || req->id_len == 0u ||
-      req->id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES || req->title == NULL ||
-      req->title_len == 0u || req->action_count > (size_t)NV_MAX_NOTIFICATION_ACTION_LABELS) {
+  if (host == NULL || req == NULL ||
+      (req->action_count > 0u && (req->action_ptrs == NULL || req->action_lens == NULL)) ||
+      !nv_notif_validate_show_fields(
+          req->id, req->id_len, req->title, req->title_len, req->body, req->body_len,
+          req->subtitle, req->subtitle_len, req->tag, req->tag_len,
+          req->action_ptrs, req->action_lens, req->action_count)) {
     return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
   }
+  uint8_t title_buf[NV_MAX_NOTIFICATION_TITLE_BYTES];
+  uint8_t body_buf[NV_MAX_NOTIFICATION_BODY_BYTES];
+  uint8_t sub_buf[NV_MAX_NOTIFICATION_SUBTITLE_BYTES];
+  size_t title_len = 0u, body_len = 0u, sub_len = 0u;
+  if (!nv_notif_sanitize_single_line(req->title, req->title_len, title_buf, sizeof(title_buf), &title_len) ||
+      !nv_notif_sanitize_body(req->body, req->body_len, body_buf, sizeof(body_buf), &body_len) ||
+      !nv_notif_sanitize_single_line(req->subtitle, req->subtitle_len, sub_buf, sizeof(sub_buf), &sub_len)) {
+    return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+  }
+  if (!nv_notif_has_visible_content(sub_buf, sub_len)) sub_len = 0u;
+
   @autoreleasepool {
     UNUserNotificationCenter* center = nv_apple_center_safe();
     if (center == nil) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
 
     NSString* notif_id = nv_utf8_string(req->id, req->id_len, nil);
-    NSString* title = nv_utf8_string(req->title, req->title_len, nil);
+    NSString* title = nv_utf8_string(title_buf, title_len, nil);
     if (notif_id == nil || title == nil) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
 
     UNMutableNotificationContent* content = [[UNMutableNotificationContent alloc] init];
     content.title = title;
-    content.body = nv_utf8_string(req->body, req->body_len, @"");
-    if (req->subtitle != NULL && req->subtitle_len > 0u) {
-      content.subtitle = nv_utf8_string(req->subtitle, req->subtitle_len, @"");
+    content.body = nv_utf8_string(body_buf, body_len, @"");
+    if (sub_len > 0u) {
+      content.subtitle = nv_utf8_string(sub_buf, sub_len, @"");
     }
     if (req->tag != NULL && req->tag_len > 0u) {
       content.threadIdentifier = nv_utf8_string(req->tag, req->tag_len, @"");
@@ -470,12 +476,18 @@ int32_t nv_notifications_apple_show(
 
     NSString* cat_id = nil;
     UNNotificationCategory* category = nil;
-    if (req->action_count > 0u && req->action_ptrs != NULL && req->action_lens != NULL) {
+    if (req->action_count > 0u) {
       NSMutableArray<UNNotificationAction*>* actions =
           [NSMutableArray arrayWithCapacity:req->action_count];
       for (size_t i = 0u; i < req->action_count; ++i) {
+        uint8_t act_buf[NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES];
+        size_t act_len = 0u;
+        if (!nv_notif_sanitize_single_line(
+                req->action_ptrs[i], req->action_lens[i], act_buf, sizeof(act_buf), &act_len)) {
+          return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+        }
         NSString* act_id = [NSString stringWithFormat:@"%@%zu", kNvActionPrefix, i];
-        NSString* label = nv_utf8_string(req->action_ptrs[i], req->action_lens[i], @"");
+        NSString* label = nv_utf8_string(act_buf, act_len, @"");
         [actions addObject:[UNNotificationAction actionWithIdentifier:act_id
                                                                 title:label
                                                               options:UNNotificationActionOptionForeground]];
@@ -528,8 +540,7 @@ int32_t nv_notifications_apple_cancel(
     NvNotificationsAppleHost* host,
     const uint8_t* id,
     size_t id_len) {
-  if (host == NULL || id == NULL || id_len == 0u ||
-      id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES) {
+  if (host == NULL || !nv_notif_validate_id(id, id_len)) {
     return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
   }
   @autoreleasepool {
@@ -538,16 +549,27 @@ int32_t nv_notifications_apple_cancel(
     NSString* notif_id = nv_utf8_string(id, id_len, nil);
     if (notif_id == nil) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
     NSArray<NSString*>* ids = @[notif_id];
+    NSString* cat_id = [NSString stringWithFormat:@"%@%@", kNvCategoryPrefix, notif_id];
+    dispatch_queue_t q =
+        host->retained_queue != NULL ? (__bridge dispatch_queue_t)host->retained_queue : nil;
+    /* Preserve strict FIFO ordering with main-thread `show` on the same serial queue `q`. */
+    if ([NSThread isMainThread] && q != nil) {
+      dispatch_async(q, ^{
+        (void)nv_try_void(^{
+          [center removePendingNotificationRequestsWithIdentifiers:ids];
+          [center removeDeliveredNotificationsWithIdentifiers:ids];
+        });
+        nv_apple_update_categories_bg(center, cat_id, nil, 0);
+      });
+      return NV_NOTIFICATIONS_APPLE_OK;
+    }
     if (!nv_try_void(^{
           [center removePendingNotificationRequestsWithIdentifiers:ids];
           [center removeDeliveredNotificationsWithIdentifiers:ids];
         })) {
       return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
     }
-    dispatch_queue_t q =
-        host->retained_queue != NULL ? (__bridge dispatch_queue_t)host->retained_queue : nil;
     if (q != nil) {
-      NSString* cat_id = [NSString stringWithFormat:@"%@%@", kNvCategoryPrefix, notif_id];
       dispatch_async(q, ^{ nv_apple_update_categories_bg(center, cat_id, nil, 0); });
     }
     return NV_NOTIFICATIONS_APPLE_OK;
@@ -559,14 +581,25 @@ int32_t nv_notifications_apple_cancel_all(NvNotificationsAppleHost* host) {
   @autoreleasepool {
     UNUserNotificationCenter* center = nv_apple_center_safe();
     if (center == nil) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
+    dispatch_queue_t q =
+        host->retained_queue != NULL ? (__bridge dispatch_queue_t)host->retained_queue : nil;
+    /* Preserve strict FIFO ordering with main-thread `show` on the same serial queue `q`. */
+    if ([NSThread isMainThread] && q != nil) {
+      dispatch_async(q, ^{
+        (void)nv_try_void(^{
+          [center removeAllPendingNotificationRequests];
+          [center removeAllDeliveredNotifications];
+        });
+        nv_apple_update_categories_bg(center, nil, nil, 1);
+      });
+      return NV_NOTIFICATIONS_APPLE_OK;
+    }
     if (!nv_try_void(^{
           [center removeAllPendingNotificationRequests];
           [center removeAllDeliveredNotifications];
         })) {
       return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
     }
-    dispatch_queue_t q =
-        host->retained_queue != NULL ? (__bridge dispatch_queue_t)host->retained_queue : nil;
     if (q != nil) {
       dispatch_async(q, ^{ nv_apple_update_categories_bg(center, nil, nil, 1); });
     }

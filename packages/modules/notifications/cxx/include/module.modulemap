@@ -1,5 +1,6 @@
 module NotificationsPolicy [system] {
   header "nv/notifications/nv_notifications_policy.generated.h"
+  header "nv/notifications/validation.h"
   export *
 }
 

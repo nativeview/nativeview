@@ -1,14 +1,5 @@
 #include "core.h"
-
-#if defined(__has_include) && \
-    __has_include(<nv/notifications/nv_notifications_policy.generated.h>)
-#include <nv/notifications/nv_notifications_policy.generated.h>
-#elif defined(__has_include) && \
-    __has_include("../cxx/include/nv/notifications/nv_notifications_policy.generated.h")
-#include "../cxx/include/nv/notifications/nv_notifications_policy.generated.h"
-#else
-#include "nv_notifications_policy.generated.h"
-#endif
+#include <nv/notifications/validation.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -388,11 +379,22 @@ int32_t nv_notifications_win_check_permission(
 int32_t nv_notifications_win_show(
     NvNotificationsWinHost* host,
     const NvNotificationsWinShowRequest* req) {
-  if (host == NULL || req == NULL || req->id == NULL || req->id_len == 0u ||
-      req->id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES || req->title == NULL ||
-      req->title_len == 0u || req->action_count > (size_t)NV_MAX_NOTIFICATION_ACTION_LABELS) {
+  if (host == NULL || req == NULL ||
+      !nv_notif_validate_show_fields(
+          req->id, req->id_len, req->title, req->title_len, req->body, req->body_len,
+          req->subtitle, req->subtitle_len, req->tag, req->tag_len, NULL, NULL, req->action_count)) {
     return NV_NOTIFICATIONS_WIN_INVALID_ARG;
   }
+  uint8_t title_buf[NV_MAX_NOTIFICATION_TITLE_BYTES];
+  uint8_t body_buf[NV_MAX_NOTIFICATION_BODY_BYTES];
+  uint8_t sub_buf[NV_MAX_NOTIFICATION_SUBTITLE_BYTES];
+  size_t title_len = 0u, body_len = 0u, sub_len = 0u;
+  if (!nv_notif_sanitize_single_line(req->title, req->title_len, title_buf, sizeof(title_buf), &title_len) ||
+      !nv_notif_sanitize_body(req->body, req->body_len, body_buf, sizeof(body_buf), &body_len) ||
+      !nv_notif_sanitize_single_line(req->subtitle, req->subtitle_len, sub_buf, sizeof(sub_buf), &sub_len)) {
+    return NV_NOTIFICATIONS_WIN_INVALID_ARG;
+  }
+  if (!nv_notif_has_visible_content(sub_buf, sub_len)) sub_len = 0u;
 
   EnterCriticalSection(&host->cs);
   HWND hwnd = (!host->stopping) ? host->hwnd : NULL;
@@ -409,20 +411,17 @@ int32_t nv_notifications_win_show(
   memcpy(nid.szTip, L"NativeView", sizeof(L"NativeView"));
 
   nv_win_copy_utf8_to_wide_trunc(
-      req->title, req->title_len, nid.szInfoTitle,
+      title_buf, title_len, nid.szInfoTitle,
       sizeof(nid.szInfoTitle) / sizeof(nid.szInfoTitle[0]));
 
-  size_t body_len = (req->body != NULL) ? req->body_len : 0u;
-  if (req->subtitle != NULL && req->subtitle_len > 0u) {
-    size_t combined_len = req->subtitle_len + (body_len > 0u ? 1u + body_len : 0u);
+  if (sub_len > 0u) {
+    size_t combined_len = sub_len + (body_len > 0u ? 1u + body_len : 0u);
     uint8_t* combined = (uint8_t*)malloc(combined_len);
-    if (combined == NULL) {
-      return NV_NOTIFICATIONS_WIN_INTERNAL_ERROR;
-    }
-    memcpy(combined, req->subtitle, req->subtitle_len);
+    if (combined == NULL) return NV_NOTIFICATIONS_WIN_INTERNAL_ERROR;
+    memcpy(combined, sub_buf, sub_len);
     if (body_len > 0u) {
-      combined[req->subtitle_len] = '\n';
-      memcpy(combined + req->subtitle_len + 1u, req->body, body_len);
+      combined[sub_len] = '\n';
+      memcpy(combined + sub_len + 1u, body_buf, body_len);
     }
     nv_win_copy_utf8_to_wide_trunc(
         combined, combined_len, nid.szInfo,
@@ -430,7 +429,7 @@ int32_t nv_notifications_win_show(
     free(combined);
   } else {
     nv_win_copy_utf8_to_wide_trunc(
-        req->body, body_len, nid.szInfo,
+        body_buf, body_len, nid.szInfo,
         sizeof(nid.szInfo) / sizeof(nid.szInfo[0]));
   }
 
@@ -547,8 +546,7 @@ int32_t nv_notifications_win_cancel(
     NvNotificationsWinHost* host,
     const uint8_t* id,
     size_t id_len) {
-  if (host == NULL || id == NULL || id_len == 0u ||
-      id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES) {
+  if (host == NULL || !nv_notif_validate_id(id, id_len)) {
     return NV_NOTIFICATIONS_WIN_INVALID_ARG;
   }
   return nv_win_clear_balloon(host, id, id_len);
@@ -588,8 +586,10 @@ int32_t nv_notifications_win_check_permission(
 int32_t nv_notifications_win_show(
     NvNotificationsWinHost* host,
     const NvNotificationsWinShowRequest* req) {
-  if (host == NULL || req == NULL || req->id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES ||
-      req->action_count > (size_t)NV_MAX_NOTIFICATION_ACTION_LABELS) {
+  if (host == NULL || req == NULL ||
+      !nv_notif_validate_show_fields(
+          req->id, req->id_len, req->title, req->title_len, req->body, req->body_len,
+          req->subtitle, req->subtitle_len, req->tag, req->tag_len, NULL, NULL, req->action_count)) {
     return NV_NOTIFICATIONS_WIN_INVALID_ARG;
   }
   return NV_NOTIFICATIONS_WIN_UNSUPPORTED;
@@ -599,8 +599,7 @@ int32_t nv_notifications_win_cancel(
     NvNotificationsWinHost* host,
     const uint8_t* id,
     size_t id_len) {
-  if (host == NULL || id == NULL || id_len == 0u ||
-      id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES) {
+  if (host == NULL || !nv_notif_validate_id(id, id_len)) {
     return NV_NOTIFICATIONS_WIN_INVALID_ARG;
   }
   return NV_NOTIFICATIONS_WIN_UNSUPPORTED;

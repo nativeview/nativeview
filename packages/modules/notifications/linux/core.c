@@ -3,16 +3,7 @@
 #endif
 
 #include <nv/notifications/linux/core.h>
-
-#if defined(__has_include) && \
-    __has_include(<nv/notifications/nv_notifications_policy.generated.h>)
-#include <nv/notifications/nv_notifications_policy.generated.h>
-#elif defined(__has_include) && \
-    __has_include("../cxx/include/nv/notifications/nv_notifications_policy.generated.h")
-#include "../cxx/include/nv/notifications/nv_notifications_policy.generated.h"
-#else
-#include "nv_notifications_policy.generated.h"
-#endif
+#include <nv/notifications/validation.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -379,18 +370,18 @@ int32_t nv_notifications_linux_check_permission(
   return NV_NOTIFICATIONS_LINUX_OK;
 }
 
-static gchar* nv_linux_build_body(const NvNotificationsLinuxShowRequest* req) {
-  size_t body_len = (req->body != NULL) ? req->body_len : 0u;
-  if (req->subtitle == NULL || req->subtitle_len == 0u) {
-    return (body_len > 0u) ? g_strndup((const gchar*)req->body, (gsize)body_len) : g_strdup("");
+static gchar* nv_linux_build_body(
+    const uint8_t* sub, size_t sub_len, const uint8_t* body, size_t body_len) {
+  if (sub == NULL || sub_len == 0u) {
+    return (body_len > 0u) ? g_strndup((const gchar*)body, (gsize)body_len) : g_strdup("");
   }
-  size_t combined_len = req->subtitle_len + (body_len > 0u ? 1u + body_len : 0u);
+  size_t combined_len = sub_len + (body_len > 0u ? 1u + body_len : 0u);
   gchar* out = (gchar*)g_try_malloc(combined_len + 1u);
   if (out == NULL) return NULL;
-  memcpy(out, req->subtitle, req->subtitle_len);
+  memcpy(out, sub, sub_len);
   if (body_len > 0u) {
-    out[req->subtitle_len] = '\n';
-    memcpy(out + req->subtitle_len + 1u, req->body, body_len);
+    out[sub_len] = '\n';
+    memcpy(out + sub_len + 1u, body, body_len);
   }
   out[combined_len] = '\0';
   return out;
@@ -399,17 +390,30 @@ static gchar* nv_linux_build_body(const NvNotificationsLinuxShowRequest* req) {
 int32_t nv_notifications_linux_show(
     NvNotificationsLinuxHost* host,
     const NvNotificationsLinuxShowRequest* req) {
-  if (host == NULL || req == NULL || req->id == NULL || req->id_len == 0u ||
-      req->id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES || req->title == NULL ||
-      req->title_len == 0u || req->action_count > (size_t)NV_MAX_NOTIFICATION_ACTION_LABELS) {
+  if (host == NULL || req == NULL ||
+      (req->action_count > 0u && (req->action_ptrs == NULL || req->action_lens == NULL)) ||
+      !nv_notif_validate_show_fields(
+          req->id, req->id_len, req->title, req->title_len, req->body, req->body_len,
+          req->subtitle, req->subtitle_len, req->tag, req->tag_len,
+          req->action_ptrs, req->action_lens, req->action_count)) {
     return NV_NOTIFICATIONS_LINUX_INVALID_ARG;
   }
+  uint8_t title_buf[NV_MAX_NOTIFICATION_TITLE_BYTES];
+  uint8_t body_buf[NV_MAX_NOTIFICATION_BODY_BYTES];
+  uint8_t sub_buf[NV_MAX_NOTIFICATION_SUBTITLE_BYTES];
+  size_t title_len = 0u, body_len = 0u, sub_len = 0u;
+  if (!nv_notif_sanitize_single_line(req->title, req->title_len, title_buf, sizeof(title_buf), &title_len) ||
+      !nv_notif_sanitize_body(req->body, req->body_len, body_buf, sizeof(body_buf), &body_len) ||
+      !nv_notif_sanitize_single_line(req->subtitle, req->subtitle_len, sub_buf, sizeof(sub_buf), &sub_len)) {
+    return NV_NOTIFICATIONS_LINUX_INVALID_ARG;
+  }
+  if (!nv_notif_has_visible_content(sub_buf, sub_len)) sub_len = 0u;
 
   GDBusConnection* bus = nv_linux_acquire_bus(host);
   if (bus == NULL) return NV_NOTIFICATIONS_LINUX_UNSUPPORTED;
 
-  gchar* title = g_strndup((const gchar*)req->title, (gsize)req->title_len);
-  gchar* full_body = nv_linux_build_body(req);
+  gchar* title = g_strndup((const gchar*)title_buf, (gsize)title_len);
+  gchar* full_body = nv_linux_build_body(sub_buf, sub_len, body_buf, body_len);
   if (title == NULL || full_body == NULL) {
     g_free(title);
     g_free(full_body);
@@ -421,14 +425,20 @@ int32_t nv_notifications_linux_show(
   g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
   g_variant_builder_add(&actions, "s", "default");
   g_variant_builder_add(&actions, "s", "");
-  for (size_t i = 0u;
-       i < req->action_count && req->action_ptrs != NULL && req->action_lens != NULL;
-       ++i) {
+  for (size_t i = 0u; i < req->action_count; ++i) {
     char key[32];
+    uint8_t act_buf[NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES];
+    size_t act_len = 0u;
+    if (!nv_notif_sanitize_single_line(
+            req->action_ptrs[i], req->action_lens[i], act_buf, sizeof(act_buf), &act_len)) {
+      g_variant_builder_clear(&actions);
+      g_free(title);
+      g_free(full_body);
+      g_object_unref(bus);
+      return NV_NOTIFICATIONS_LINUX_INVALID_ARG;
+    }
     (void)snprintf(key, sizeof(key), "%s%zu", NV_LINUX_ACTION_PREFIX, i);
-    gchar* label = (req->action_ptrs[i] != NULL)
-                       ? g_strndup((const gchar*)req->action_ptrs[i], (gsize)req->action_lens[i])
-                       : g_strdup("");
+    gchar* label = g_strndup((const gchar*)act_buf, (gsize)act_len);
     if (label != NULL) {
       g_variant_builder_add(&actions, "s", key);
       g_variant_builder_add(&actions, "s", label);
@@ -494,8 +504,7 @@ int32_t nv_notifications_linux_cancel(
     NvNotificationsLinuxHost* host,
     const uint8_t* id,
     size_t id_len) {
-  if (host == NULL || id == NULL || id_len == 0u ||
-      id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES) {
+  if (host == NULL || !nv_notif_validate_id(id, id_len)) {
     return NV_NOTIFICATIONS_LINUX_INVALID_ARG;
   }
 
@@ -573,8 +582,12 @@ int32_t nv_notifications_linux_check_permission(NvNotificationsLinuxHost* host, 
 
 int32_t nv_notifications_linux_show(
     NvNotificationsLinuxHost* host, const NvNotificationsLinuxShowRequest* req) {
-  if (host == NULL || req == NULL || req->id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES ||
-      req->action_count > (size_t)NV_MAX_NOTIFICATION_ACTION_LABELS) {
+  if (host == NULL || req == NULL ||
+      (req->action_count > 0u && (req->action_ptrs == NULL || req->action_lens == NULL)) ||
+      !nv_notif_validate_show_fields(
+          req->id, req->id_len, req->title, req->title_len, req->body, req->body_len,
+          req->subtitle, req->subtitle_len, req->tag, req->tag_len,
+          req->action_ptrs, req->action_lens, req->action_count)) {
     return NV_NOTIFICATIONS_LINUX_INVALID_ARG;
   }
   return NV_NOTIFICATIONS_LINUX_UNSUPPORTED;
@@ -582,8 +595,7 @@ int32_t nv_notifications_linux_show(
 
 int32_t nv_notifications_linux_cancel(
     NvNotificationsLinuxHost* host, const uint8_t* id, size_t id_len) {
-  if (host == NULL || id == NULL || id_len == 0u ||
-      id_len > (size_t)NV_MAX_NOTIFICATION_ID_BYTES) {
+  if (host == NULL || !nv_notif_validate_id(id, id_len)) {
     return NV_NOTIFICATIONS_LINUX_INVALID_ARG;
   }
   return NV_NOTIFICATIONS_LINUX_UNSUPPORTED;

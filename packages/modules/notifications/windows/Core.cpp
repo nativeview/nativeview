@@ -20,6 +20,7 @@ namespace {
 
 using nv::notifications_detail::bytes_or_null;
 using nv::notifications_detail::PendingEventRing;
+using nv::notifications_detail::sanitize_show_request;
 using nv::notifications_detail::throw_if_status_error;
 using nv::notifications_detail::validate_id;
 
@@ -63,30 +64,26 @@ void WindowsNotificationsHost::requestPermission(
 
 void WindowsNotificationsHost::scheduleOrShow(NvSurfaceToken /*surface*/,
                                               const nv::hybrid::NotificationRequest& request) {
-  validate_id(request.id);
-  if (request.actionLabels.size() > NV_MAX_NOTIFICATION_ACTION_LABELS) {
-    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "too many notification action labels");
-  }
-
+  const auto clean = sanitize_show_request(request);
   const std::string_view subtitle_sv =
-      request.subtitle.has_value() ? std::string_view(*request.subtitle) : std::string_view{};
+      clean.subtitle.has_value() ? std::string_view(*clean.subtitle) : std::string_view{};
   const std::string_view tag_sv =
-      request.tag.has_value() ? std::string_view(*request.tag) : std::string_view{};
+      clean.tag.has_value() ? std::string_view(*clean.tag) : std::string_view{};
 
   NvNotificationsWinShowRequest c_req{};
-  c_req.id = bytes_or_null(request.id);
-  c_req.id_len = request.id.size();
-  c_req.title = bytes_or_null(request.title);
-  c_req.title_len = request.title.size();
-  c_req.body = bytes_or_null(request.body);
-  c_req.body_len = request.body.size();
+  c_req.id = bytes_or_null(clean.id);
+  c_req.id_len = clean.id.size();
+  c_req.title = bytes_or_null(clean.title);
+  c_req.title_len = clean.title.size();
+  c_req.body = bytes_or_null(clean.body);
+  c_req.body_len = clean.body.size();
   c_req.subtitle = bytes_or_null(subtitle_sv);
   c_req.subtitle_len = subtitle_sv.size();
   c_req.tag = bytes_or_null(tag_sv);
   c_req.tag_len = tag_sv.size();
   c_req.urgency = static_cast<uint8_t>(request.urgency);
   c_req.silent = request.silent ? 1u : 0u;
-  c_req.action_count = request.actionLabels.size();
+  c_req.action_count = clean.actions.count;
 
   const int32_t rc = nv_notifications_win_show(raw_, &c_req);
   throw_if_status_error(rc, "Windows notifications schedule_or_show failed");
