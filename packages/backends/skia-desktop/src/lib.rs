@@ -452,11 +452,7 @@ pub fn write_pixel_buffer_png(buf: &PixelBuffer, path: &Path) -> std::io::Result
 
 /// Writes a [`PixelBuffer`] as PNG when `path` has a `.png` extension, or binary `P6` PPM otherwise.
 pub fn write_pixel_buffer_screenshot(buf: &PixelBuffer, path: &Path) -> std::io::Result<()> {
-    let is_png = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
-    if is_png {
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("png")) {
         write_pixel_buffer_png(buf, path)
     } else {
         write_pixel_buffer_ppm(buf, path)
@@ -464,22 +460,13 @@ pub fn write_pixel_buffer_screenshot(buf: &PixelBuffer, path: &Path) -> std::io:
 }
 
 /// Opens a live cross-platform desktop preview window using `host_bridge`.
-pub fn run_desktop_preview_with_bridge(
-    dylib_path: PathBuf,
-    options: DesktopPreviewOptions,
-    host_bridge: Arc<dyn DesktopHostBridge>,
-) -> Result<(), DesktopHostError> {
-    let host = DesktopWindowHost::new_with_bridge(dylib_path, options, host_bridge)?;
-    host.run()
+pub fn run_desktop_preview_with_bridge(dylib_path: PathBuf, options: DesktopPreviewOptions, host_bridge: Arc<dyn DesktopHostBridge>) -> Result<(), DesktopHostError> {
+    nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
+    DesktopWindowHost::new_with_bridge(dylib_path, options, host_bridge)?.run()
 }
 
 /// Headlessly renders one frame of `dylib_path` using `host_bridge` and writes PNG or `P6` PPM.
-pub fn render_headless_screenshot_with_bridge(
-    dylib_path: PathBuf,
-    options: DesktopPreviewOptions,
-    screenshot_path: PathBuf,
-    host_bridge: Arc<dyn DesktopHostBridge>,
-) -> Result<(), DesktopHostError> {
+pub fn render_headless_screenshot_with_bridge(dylib_path: PathBuf, options: DesktopPreviewOptions, screenshot_path: PathBuf, host_bridge: Arc<dyn DesktopHostBridge>) -> Result<(), DesktopHostError> {
     let mut host = DesktopWindowHost::new_with_bridge(dylib_path, options, host_bridge)?;
     host.session_mut().write_screenshot(&screenshot_path)?;
     host.save_frame0_if_configured();
@@ -487,38 +474,20 @@ pub fn render_headless_screenshot_with_bridge(
 }
 
 /// Opens a live paired desktop preview window using `host_bridge`.
-pub fn run_paired_desktop_preview_with_bridge(
-    pair_config: PairConnectConfig,
-    options: DesktopPreviewOptions,
-    host_bridge: Arc<dyn DesktopHostBridge>,
-) -> Result<(), DesktopHostError> {
-    let host = DesktopWindowHost::new_paired_with_bridge(pair_config, options, host_bridge)?;
-    host.run()
+pub fn run_paired_desktop_preview_with_bridge(pair_config: PairConnectConfig, options: DesktopPreviewOptions, host_bridge: Arc<dyn DesktopHostBridge>) -> Result<(), DesktopHostError> {
+    nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
+    DesktopWindowHost::new_paired_with_bridge(pair_config, options, host_bridge)?.run()
 }
 
 /// Headlessly connects to a remote `nv pair` server using [`MinimalDesktopHostBridge`],
 /// rasterizes Frame 1 to PNG or `P6` PPM, and disconnects cleanly.
-pub fn render_paired_headless_screenshot(
-    pair_config: PairConnectConfig,
-    options: DesktopPreviewOptions,
-    screenshot_path: PathBuf,
-) -> Result<(), DesktopHostError> {
-    render_paired_headless_screenshot_with_bridge(
-        pair_config,
-        options,
-        screenshot_path,
-        MinimalDesktopHostBridge::new(),
-    )
+pub fn render_paired_headless_screenshot(pair_config: PairConnectConfig, options: DesktopPreviewOptions, screenshot_path: PathBuf) -> Result<(), DesktopHostError> {
+    render_paired_headless_screenshot_with_bridge(pair_config, options, screenshot_path, MinimalDesktopHostBridge::new())
 }
 
 /// Headlessly connects to a remote `nv pair` server using `host_bridge`, rasterizes Frame 1 to
 /// PNG or `P6` PPM, and disconnects cleanly.
-pub fn render_paired_headless_screenshot_with_bridge(
-    pair_config: PairConnectConfig,
-    options: DesktopPreviewOptions,
-    screenshot_path: PathBuf,
-    host_bridge: Arc<dyn DesktopHostBridge>,
-) -> Result<(), DesktopHostError> {
+pub fn render_paired_headless_screenshot_with_bridge(pair_config: PairConnectConfig, options: DesktopPreviewOptions, screenshot_path: PathBuf, host_bridge: Arc<dyn DesktopHostBridge>) -> Result<(), DesktopHostError> {
     let mut host = DesktopWindowHost::new_paired_with_bridge(pair_config, options, host_bridge)?;
     host.session_mut().write_screenshot(&screenshot_path)?;
     host.session_mut().app_mut().disconnect();

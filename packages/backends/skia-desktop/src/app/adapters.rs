@@ -277,6 +277,7 @@ pub fn run_reactive_app<V: View + 'static>(options: DesktopPreviewOptions, root:
 
 /// Runs an in-process reactive [`View`] in a live Skia desktop window using `host_bridge`.
 pub fn run_reactive_app_with_bridge<V: View + 'static>(options: DesktopPreviewOptions, host_bridge: Arc<dyn DesktopHostBridge>, root: impl FnOnce() -> V + 'static) -> Result<(), DesktopHostError> {
+    nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
     DesktopWindowHost::new_runtime_app_with_bridge(ReactiveRuntimeApp::from_view(options.surface_id, root), options, host_bridge)?.run()
 }
 

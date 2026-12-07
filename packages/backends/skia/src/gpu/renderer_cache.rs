@@ -468,6 +468,7 @@ impl SkiaRendererCaches {
             &mut self.stats.typeface_hits,
             &mut self.stats.typeface_misses,
         )
+        .map(|(tf, _)| tf)
     }
 
     #[cfg(test)]

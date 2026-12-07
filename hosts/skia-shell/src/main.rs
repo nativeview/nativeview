@@ -199,6 +199,7 @@ fn main() {
     };
     let channel = target_linking_channel(&config.target);
     if config.screenshot_path.is_none() && NativeLinking::try_forward_all_to_running_instance(Some(&channel), &config.launch_urls) { return; }
+    nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
     let bridge = SkiaHostServices::with_launch_linking(Some(channel), config.launch_urls);
     let result = match (config.target, config.screenshot_path) {
         (LaunchTarget::LocalDylib(p), Some(shot)) => render_headless_screenshot_with_bridge(p, config.options, shot, bridge),

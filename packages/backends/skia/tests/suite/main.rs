@@ -27,3 +27,4 @@ mod scrollbar_thumbs;
 mod slot_dispatch_zero_alloc;
 mod stacking_parity;
 mod top_layer_focus_rehoist;
+mod unicode_shaping_emoji;

@@ -1,0 +1,170 @@
+//! Locale-aware CJK Han unification, cross-OS script fallback chains, and single-scan
+//! process-wide system `fontdb` initialization for [`crate::text::CosmicTextEngine`].
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+
+use cosmic_text::{Attrs, Buffer, Fallback, FontSystem, Metrics, PlatformFallback, Shaping, Wrap};
+use unicode_script::Script;
+
+/// Normalized CJK Han unification region derived from a BCP-47 locale tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CjkLocale { ZhCn, ZhTw, ZhHk, Ja, Ko }
+
+/// Classifies a BCP-47 locale tag (`-` or `_`, case-insensitive) into its CJK Han region (0-alloc).
+pub(crate) fn classify_cjk_locale(locale: &str) -> CjkLocale {
+    let mut parts = locale.trim().split(['-', '_']).filter(|s| !s.is_empty());
+    let Some(lang) = parts.next() else { return CjkLocale::ZhCn; };
+    if lang.eq_ignore_ascii_case("ja") || lang.eq_ignore_ascii_case("jpn") { return CjkLocale::Ja; }
+    if lang.eq_ignore_ascii_case("ko") || lang.eq_ignore_ascii_case("kor") { return CjkLocale::Ko; }
+    if lang.eq_ignore_ascii_case("zh") || lang.eq_ignore_ascii_case("zho") {
+        let mut is_hant = false;
+        for sub in parts {
+            if sub.eq_ignore_ascii_case("hk") || sub.eq_ignore_ascii_case("mo") { return CjkLocale::ZhHk; }
+            if sub.eq_ignore_ascii_case("tw") || sub.eq_ignore_ascii_case("hant") { is_hant = true; }
+            else if sub.eq_ignore_ascii_case("cn") || sub.eq_ignore_ascii_case("sg") || sub.eq_ignore_ascii_case("hans") {
+                return CjkLocale::ZhCn;
+            }
+        }
+        return if is_hant { CjkLocale::ZhTw } else { CjkLocale::ZhCn };
+    }
+    CjkLocale::ZhCn
+}
+
+fn han_fallback_for(region: CjkLocale) -> &'static [&'static str] {
+    #[cfg(target_os = "macos")]
+    match region {
+        CjkLocale::Ja => &["Hiragino Sans", "Hiragino Kaku Gothic ProN", "PingFang SC", "Hiragino Sans GB"],
+        CjkLocale::Ko => &["Apple SD Gothic Neo", "AppleGothic", "PingFang SC"],
+        CjkLocale::ZhHk => &["PingFang HK", "PingFang TC", "Heiti TC", "Songti TC", "Hiragino Sans GB", "PingFang SC"],
+        CjkLocale::ZhTw => &["PingFang TC", "Heiti TC", "Songti TC", "Hiragino Sans GB", "PingFang SC"],
+        CjkLocale::ZhCn => &["PingFang SC", "Hiragino Sans GB", "Heiti SC", "Songti SC"],
+    }
+    #[cfg(target_os = "windows")]
+    match region {
+        CjkLocale::Ja => &["Yu Gothic UI", "Yu Gothic", "Meiryo", "MS Gothic"],
+        CjkLocale::Ko => &["Malgun Gothic", "Gulim"],
+        CjkLocale::ZhHk => &["Microsoft JhengHei UI", "MingLiU_HKSCS", "Microsoft JhengHei"],
+        CjkLocale::ZhTw => &["Microsoft JhengHei UI", "Microsoft JhengHei", "PMingLiU"],
+        CjkLocale::ZhCn => &["Microsoft YaHei UI", "Microsoft YaHei", "SimSun"],
+    }
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+    match region {
+        CjkLocale::Ja => &["Noto Sans CJK JP", "Noto Sans JP", "IPAGothic", "VL Gothic", "Noto Sans CJK SC"],
+        CjkLocale::Ko => &["Noto Sans CJK KR", "Noto Sans KR", "UnDotum", "NanumGothic", "Noto Sans CJK SC"],
+        CjkLocale::ZhHk => &["Noto Sans CJK HK", "Noto Sans CJK TC", "Noto Sans TC", "Noto Sans CJK SC"],
+        CjkLocale::ZhTw => &["Noto Sans CJK TC", "Noto Sans TC", "AR PL UMing TW", "Noto Sans CJK SC"],
+        CjkLocale::ZhCn => &["Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Micro Hei", "Droid Sans Fallback"],
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", all(unix, not(target_os = "android")))))]
+    { let _ = region; &[] }
+}
+
+/// Cross-OS font fallback extending [`PlatformFallback`] with BCP-47 CJK Han unification
+/// (`zh-CN` / `zh-TW` / `zh-HK` / `ja` / `ko`) and multi-candidate Arabic/Hebrew/Devanagari/Thai chains.
+#[derive(Debug, Default)]
+pub(crate) struct NvPlatformFallback;
+
+impl Fallback for NvPlatformFallback {
+    fn common_fallback(&self) -> &[&'static str] { PlatformFallback.common_fallback() }
+    fn forbidden_fallback(&self) -> &[&'static str] { PlatformFallback.forbidden_fallback() }
+
+    fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str] {
+        match script {
+            Script::Han | Script::Bopomofo => han_fallback_for(classify_cjk_locale(locale)),
+            Script::Hiragana | Script::Katakana => han_fallback_for(CjkLocale::Ja),
+            Script::Hangul => han_fallback_for(CjkLocale::Ko),
+            #[cfg(target_os = "macos")]
+            Script::Arabic => &["Geeza Pro", "Arial", "Baghdad"],
+            #[cfg(target_os = "macos")]
+            Script::Hebrew => &["Arial Hebrew", "SF Hebrew", "Arial"],
+            #[cfg(target_os = "macos")]
+            Script::Devanagari => &["Devanagari Sangam MN", "Kohinoor Devanagari", "ITF Devanagari"],
+            #[cfg(target_os = "macos")]
+            Script::Thai => &["Thonburi", "Ayuthaya"],
+            #[cfg(target_os = "windows")]
+            Script::Arabic => &["Segoe UI", "Tahoma", "Arial"],
+            #[cfg(target_os = "windows")]
+            Script::Hebrew => &["Segoe UI", "Arial", "Tahoma"],
+            #[cfg(target_os = "windows")]
+            Script::Devanagari => &["Nirmala UI", "Mangal"],
+            #[cfg(target_os = "windows")]
+            Script::Thai => &["Leelawadee UI", "Tahoma"],
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+            Script::Arabic => &["Noto Sans Arabic", "DejaVu Sans"],
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+            Script::Hebrew => &["Noto Sans Hebrew", "DejaVu Sans"],
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+            Script::Devanagari => &["Noto Sans Devanagari", "Lohit Devanagari"],
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+            Script::Thai => &["Noto Sans Thai", "Loma", "Garuda"],
+            other => PlatformFallback.script_fallback(other, locale),
+        }
+    }
+}
+
+static SYSTEM_FONT_SCAN_COUNT: AtomicUsize = AtomicUsize::new(0);
+static SYSTEM_FONTDB: OnceLock<(String, cosmic_text::fontdb::Database)> = OnceLock::new();
+
+/// Scans OS system fonts and locale at most once per process; concurrent callers join cleanly.
+pub(crate) fn system_locale_and_db() -> &'static (String, cosmic_text::fontdb::Database) {
+    SYSTEM_FONTDB.get_or_init(|| {
+        SYSTEM_FONT_SCAN_COUNT.fetch_add(1, Ordering::Relaxed);
+        FontSystem::new().into_locale_and_db()
+    })
+}
+
+#[inline]
+pub(crate) fn system_font_scan_count() -> usize { SYSTEM_FONT_SCAN_COUNT.load(Ordering::Acquire) }
+
+#[inline]
+pub(crate) fn make_font_system(locale: String, db: cosmic_text::fontdb::Database) -> FontSystem {
+    FontSystem::new_with_locale_and_db_and_fallback(locale, db, NvPlatformFallback)
+}
+
+/// Primes default sans-serif `FontMatchKey` ordering without paging in large color emoji bitmaps.
+pub(crate) fn warm_font_system_fallbacks(fs: &mut FontSystem) {
+    if fs.db().is_empty() { return; }
+    let mut buf = Buffer::new_empty(Metrics::new(16.0, 21.6));
+    buf.set_wrap(Wrap::None);
+    buf.set_text("Aa", &Attrs::new().family(cosmic_text::Family::SansSerif), Shaping::Advanced, None);
+    buf.shape_until_scroll(fs, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_cjk_locale_handles_bcp47_regions_scripts_and_separators() {
+        for tag in ["zh", "zh-CN", "zh_CN", "zh-Hans", "zh-Hans-CN", "zh-SG", "en-US", "", "  "] {
+            assert_eq!(classify_cjk_locale(tag), CjkLocale::ZhCn, "tag={tag:?}");
+        }
+        for tag in ["zh-TW", "zh_TW", "zh-Hant", "zh-Hant-TW", "ZH-hant"] {
+            assert_eq!(classify_cjk_locale(tag), CjkLocale::ZhTw, "tag={tag:?}");
+        }
+        for tag in ["zh-HK", "zh_HK", "zh-Hant-HK", "zh-MO"] {
+            assert_eq!(classify_cjk_locale(tag), CjkLocale::ZhHk, "tag={tag:?}");
+        }
+        for tag in ["ja", "ja-JP", "ja_JP", "JA-Jpan-JP", "jpn"] {
+            assert_eq!(classify_cjk_locale(tag), CjkLocale::Ja, "tag={tag:?}");
+        }
+        for tag in ["ko", "ko-KR", "ko_KR", "KO-Kore-KR", "kor"] {
+            assert_eq!(classify_cjk_locale(tag), CjkLocale::Ko, "tag={tag:?}");
+        }
+    }
+
+    #[test]
+    fn script_fallback_returns_non_empty_chains_for_cjk_and_complex_scripts() {
+        let fb = NvPlatformFallback;
+        for locale in ["zh-CN", "zh-TW", "zh-HK", "ja-JP", "ko-KR"] {
+            assert!(!fb.script_fallback(Script::Han, locale).is_empty(), "Han/{locale}");
+        }
+        for script in [
+            Script::Hiragana, Script::Katakana, Script::Hangul,
+            Script::Arabic, Script::Hebrew, Script::Devanagari, Script::Thai,
+        ] {
+            assert!(!fb.script_fallback(script, "en-US").is_empty(), "{script:?}");
+        }
+    }
+}

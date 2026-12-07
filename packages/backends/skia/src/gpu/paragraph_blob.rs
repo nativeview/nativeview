@@ -4,14 +4,11 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Xxh64Hasher};
 use nativeview_engine::LayoutRect;
-use skia_safe::font::Edging;
-use skia_safe::{
-    Canvas, ClipOp, Font, FontHinting, FontMgr, Paint, Point, Rect, TextBlob, TextBlobBuilder,
-};
+use skia_safe::{Canvas, ClipOp, FontMgr, Paint, Point, Rect, TextBlob, TextBlobBuilder};
 
 use super::skia_primitives::{draw_bitmap_text_skia, draw_border_rrect, rect_is_valid};
 use super::skia_renderer::to_skia_color;
-use super::text_blob::{resolve_typeface, BaseTypefaceEntry};
+use super::text_blob::{configure_skia_font, resolve_typeface, BaseTypefaceEntry};
 use crate::retained::paragraph_arena::SceneParagraph;
 use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::text::CosmicTextEngine;
@@ -87,7 +84,7 @@ fn build_cached_paragraph_blobs(
                 j += 1;
             }
             let run_slice = &glyphs[i..j];
-            let tf = resolve_typeface(
+            let (tf, is_color) = resolve_typeface(
                 font_mgr,
                 text_engine,
                 base_typefaces,
@@ -96,10 +93,7 @@ fn build_cached_paragraph_blobs(
                 typeface_hits,
                 typeface_misses,
             )?;
-            let mut font = Font::from_typeface(tf, glyphs[i].font_size);
-            font.set_subpixel(true);
-            font.set_edging(Edging::AntiAlias);
-            font.set_hinting(FontHinting::None);
+            let font = configure_skia_font(tf, glyphs[i].font_size, is_color);
             let (dst_glyphs, dst_pos) = builder.alloc_run_pos(&font, run_slice.len(), None);
             for (k, g) in run_slice.iter().enumerate() {
                 dst_glyphs[k] = g.glyph_id;
@@ -208,24 +202,11 @@ pub(crate) fn paint_paragraph_cached(
     if para.text.is_empty() || para.runs.is_empty() || !rect_is_valid(rect) {
         return;
     }
-    if !text_engine.has_system_fonts() {
-        let r0 = &para.runs[0];
-        let align = effective_paragraph_align(para.span.text_align, para.span.base_direction);
-        draw_bitmap_text_skia(
-            canvas,
-            text_paint,
-            rect,
-            &para.text,
-            sanitize_font_size(r0.font_size),
-            sanitize_font_weight(r0.font_weight),
-            align,
-            ColorRgba::from_u32(r0.color),
-        );
-        return;
-    }
-
-    let Some(cached) = caches.get_or_build_paragraph_blobs(font_mgr, text_engine, para, rect.width)
-    else {
+    let cached = text_engine
+        .has_system_fonts()
+        .then(|| caches.get_or_build_paragraph_blobs(font_mgr, text_engine, para, rect.width))
+        .flatten();
+    let Some(cached) = cached else {
         let r0 = &para.runs[0];
         let align = effective_paragraph_align(para.span.text_align, para.span.base_direction);
         draw_bitmap_text_skia(
@@ -245,48 +226,21 @@ pub(crate) fn paint_paragraph_cached(
     canvas.save();
     canvas.clip_rect(clip, ClipOp::Intersect, true);
 
-    for &(local_r, bg) in &cached.bg_rects {
-        fill_paint.set_color(to_skia_color(bg));
-        canvas.draw_rect(
-            Rect::from_xywh(
-                rect.x + local_r.x,
-                rect.y + local_r.y,
-                local_r.width,
-                local_r.height,
-            ),
-            fill_paint,
-        );
-    }
+    let draw_rects = |rects: &[(LayoutRect, ColorRgba)], paint: &mut Paint| {
+        for &(r, c) in rects {
+            paint.set_color(to_skia_color(c));
+            canvas.draw_rect(Rect::from_xywh(rect.x + r.x, rect.y + r.y, r.width, r.height), paint);
+        }
+    };
+    draw_rects(&cached.bg_rects, fill_paint);
     for (color, blob) in &cached.color_blobs {
         text_paint.set_color(to_skia_color(*color));
         canvas.draw_text_blob(blob, (rect.x, rect.y), text_paint);
     }
-    for &(local_r, fg) in &cached.decor_rects {
-        fill_paint.set_color(to_skia_color(fg));
-        canvas.draw_rect(
-            Rect::from_xywh(
-                rect.x + local_r.x,
-                rect.y + local_r.y,
-                local_r.width,
-                local_r.height,
-            ),
-            fill_paint,
-        );
-    }
-    for &local_r in &cached.focus_rects {
-        draw_border_rrect(
-            canvas,
-            fill_paint,
-            LayoutRect {
-                x: rect.x + local_r.x,
-                y: rect.y + local_r.y,
-                width: local_r.width,
-                height: local_r.height,
-            },
-            2.0,
-            1.5,
-            FOCUS_RING_COLOR,
-        );
+    draw_rects(&cached.decor_rects, fill_paint);
+    for &r in &cached.focus_rects {
+        let dst = LayoutRect { x: rect.x + r.x, y: rect.y + r.y, width: r.width, height: r.height };
+        draw_border_rrect(canvas, fill_paint, dst, 2.0, 1.5, FOCUS_RING_COLOR);
     }
     canvas.restore();
 }

@@ -168,27 +168,16 @@ fn unquote_family_token(raw: &str) -> &str {
 }
 
 #[inline]
-fn generic_css_family(token: &str) -> Option<Family<'static>> {
-    if token.eq_ignore_ascii_case("sans-serif")
-        || token.eq_ignore_ascii_case("system-ui")
-        || token.eq_ignore_ascii_case("-apple-system")
-        || token.eq_ignore_ascii_case("blinkmacsystemfont")
-        || token.eq_ignore_ascii_case("ui-sans-serif")
-    {
-        Some(Family::SansSerif)
-    } else if token.eq_ignore_ascii_case("serif") || token.eq_ignore_ascii_case("ui-serif") {
-        Some(Family::Serif)
-    } else if token.eq_ignore_ascii_case("monospace")
-        || token.eq_ignore_ascii_case("ui-monospace")
-    {
-        Some(Family::Monospace)
-    } else if token.eq_ignore_ascii_case("cursive") {
-        Some(Family::Cursive)
-    } else if token.eq_ignore_ascii_case("fantasy") {
-        Some(Family::Fantasy)
-    } else {
-        None
-    }
+fn generic_css_family(t: &str) -> Option<Family<'static>> {
+    const MAP: &[(&str, Family<'static>)] = &[
+        ("sans-serif", Family::SansSerif), ("system-ui", Family::SansSerif),
+        ("-apple-system", Family::SansSerif), ("blinkmacsystemfont", Family::SansSerif),
+        ("ui-sans-serif", Family::SansSerif), ("serif", Family::Serif),
+        ("ui-serif", Family::Serif), ("monospace", Family::Monospace),
+        ("ui-monospace", Family::Monospace), ("cursive", Family::Cursive),
+        ("fantasy", Family::Fantasy),
+    ];
+    MAP.iter().find_map(|&(k, f)| t.eq_ignore_ascii_case(k).then_some(f))
 }
 
 /// Resolves a comma-separated CSS `font-family` fallback list against `db`, returning the first
@@ -228,23 +217,10 @@ fn map_font_style(raw: u8) -> Style {
 
 #[inline]
 pub(crate) fn effective_paragraph_align(text_align: u8, base_direction: u8) -> TextAlign {
-    let raw = TextAlign::from_word(u32::from(text_align));
     let rtl = base_direction == NV_BASE_DIR_RTL;
-    match raw {
-        TextAlign::Start => {
-            if rtl {
-                TextAlign::Right
-            } else {
-                TextAlign::Left
-            }
-        }
-        TextAlign::End => {
-            if rtl {
-                TextAlign::Left
-            } else {
-                TextAlign::Right
-            }
-        }
+    match TextAlign::from_word(u32::from(text_align)) {
+        TextAlign::Start => if rtl { TextAlign::Right } else { TextAlign::Left },
+        TextAlign::End => if rtl { TextAlign::Left } else { TextAlign::Right },
         other => normalize_text_align(other),
     }
 }

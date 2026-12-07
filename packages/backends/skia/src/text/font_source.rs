@@ -6,10 +6,12 @@ use std::sync::Arc;
 
 use cosmic_text::fontdb::{Family as DbFamily, Query as DbQuery, Style as DbStyle, Weight as DbWeight};
 use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
+use nativeview_engine::editing::clamp_grapheme_boundary;
 use nativeview_layout::{
     clamp_char_boundary, fallback_line_metrics, paragraph_start_byte, CaretRect,
     HeuristicTextMeasurer, TextHitPosition, TextMeasurer, TextMetrics, TextStyle,
 };
+use unicode_segmentation::UnicodeSegmentation;
 use nativeview_resources::{AssetBytes, AssetError, FontFaceData, FontQuery, FontSource, FontSourceChain};
 use nativeview_tables::tables::FontStyle;
 
@@ -235,7 +237,7 @@ impl CosmicTextEngine {
             if target >= run_start && target < run_end {
                 for g in run.glyphs {
                     if target >= line_base + g.start && target < line_base + g.end {
-                        let x = if g.level.is_rtl() { g.x + g.w.max(0.0) } else { g.x };
+                        let x = caret_x_in_glyph(text, line_base, g, target);
                         return CaretRect { x: x.max(0.0), y: run.line_top, width: 1.0, height: run_h };
                     }
                 }
@@ -285,15 +287,13 @@ impl CosmicTextEngine {
         }
         let (mut best, mut best_dist) = (leftmost, f32::INFINITY);
         for g in run.glyphs {
+            if g.w <= 0.0 && best.w > 0.0 { continue; }
             let (x0, x1) = (g.x, g.x + g.w.max(0.0));
             if local_x >= x0 && local_x <= x1 { best = g; break; }
             let dist = (local_x - (x0 + (x1 - x0) * 0.5)).abs();
             if dist < best_dist { best_dist = dist; best = g; }
         }
-        let right_half = local_x >= best.x + best.w.max(0.0) * 0.5;
-        let trailing = right_half != best.level.is_rtl();
-        let byte_offset = clamp_char_boundary(text, line_base + if trailing { best.end } else { best.start });
-        TextHitPosition { byte_offset, trailing }
+        hit_offset_in_glyph(text, line_base, best, local_x)
     }
 }
 
@@ -349,6 +349,43 @@ fn shape_styled_buffer(font_system: &mut FontSystem, text: &str, style: &TextSty
     }
     buffer.shape_until_scroll(font_system, false);
     buffer
+}
+
+#[inline]
+fn caret_x_in_glyph(text: &str, line_base: usize, g: &cosmic_text::LayoutGlyph, target: usize) -> f32 {
+    let (gs, ge) = (clamp_char_boundary(text, line_base + g.start), clamp_char_boundary(text, line_base + g.end));
+    let w = g.w.max(0.0);
+    let rtl = g.level.is_rtl();
+    let mut total = 0usize;
+    let mut slot = 0usize;
+    for (off, _) in text[gs..ge].grapheme_indices(true) {
+        if gs + off < target { slot += 1; }
+        total += 1;
+    }
+    let frac = if total > 1 { (slot as f32) / (total as f32) } else { 0.0 };
+    if rtl { g.x + w * (1.0 - frac) } else { g.x + w * frac }
+}
+
+#[inline]
+fn hit_offset_in_glyph(text: &str, line_base: usize, g: &cosmic_text::LayoutGlyph, local_x: f32) -> TextHitPosition {
+    let (gs, ge) = (clamp_char_boundary(text, line_base + g.start), clamp_char_boundary(text, line_base + g.end));
+    let w = g.w.max(0.0);
+    let rtl = g.level.is_rtl();
+    let count = text[gs..ge].graphemes(true).count();
+    if count > 1 && w > 0.0 {
+        let rel = ((local_x - g.x) / w).clamp(0.0, 1.0);
+        let frac = if rtl { 1.0 - rel } else { rel };
+        let idx = ((frac * count as f32).floor() as usize).min(count - 1);
+        let sub_right = (frac * count as f32) - (idx as f32) >= 0.5;
+        if let Some((off, gr)) = text[gs..ge].grapheme_indices(true).nth(idx) {
+            let byte_offset = clamp_grapheme_boundary(text, gs + off + if sub_right { gr.len() } else { 0 });
+            return TextHitPosition { byte_offset, trailing: sub_right };
+        }
+    }
+    let right_half = local_x >= g.x + w * 0.5;
+    let trailing = right_half != rtl;
+    let byte_offset = clamp_grapheme_boundary(text, if trailing { ge } else { gs });
+    TextHitPosition { byte_offset, trailing }
 }
 
 #[inline]

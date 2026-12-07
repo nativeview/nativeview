@@ -56,9 +56,38 @@ pub(crate) struct BaseTypefaceEntry {
     pub(crate) wght_range: Option<(f32, f32)>,
     pub(crate) variants: Vec<(u32, Typeface)>,
     pub(crate) backing: TypefaceBacking,
+    /// `true` when the face contains color emoji/vector tables (`COLR`/`CBDT`/`sbix`/`SVG `).
+    pub(crate) is_color_font: bool,
     /// Exact font data byte length reported in `RendererCacheStats::typeface_bytes` (even when
     /// mmap faces charge `0` bytes toward `MAX_COPIED_TYPEFACE_BYTES`).
     pub(crate) raw_bytes: usize,
+}
+
+const COLOR_FONT_TAGS: [u32; 4] = [
+    u32::from_be_bytes(*b"COLR"),
+    u32::from_be_bytes(*b"CBDT"),
+    u32::from_be_bytes(*b"sbix"),
+    u32::from_be_bytes(*b"SVG "),
+];
+
+#[inline]
+fn has_color_font_tables(tf: &Typeface) -> bool {
+    tf.read_table_tags()
+        .is_some_and(|tags| tags.iter().any(|t| COLOR_FONT_TAGS.contains(t)))
+}
+
+/// Configures a Skia [`Font`] for a shaped run: unhinted grayscale AA for cross-OS metric parity,
+/// plus embedded color bitmaps enabled specifically for color emoji faces (`sbix`/`CBDT`/`COLR`).
+#[inline]
+pub(crate) fn configure_skia_font(tf: Typeface, font_size: f32, is_color: bool) -> Font {
+    let mut font = Font::from_typeface(tf, font_size);
+    font.set_subpixel(true);
+    font.set_edging(Edging::AntiAlias);
+    font.set_hinting(FontHinting::None);
+    if is_color {
+        font.set_embedded_bitmaps(true);
+    }
+    font
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +161,37 @@ fn derive_wght_variant(base_tf: &Typeface, clamped_wght: f32) -> Typeface {
         .unwrap_or_else(|| base_tf.clone())
 }
 
+fn decode_typeface_source(
+    font_mgr: &FontMgr,
+    text_engine: &CosmicTextEngine,
+    face_id: cosmic_text::fontdb::ID,
+    src: FontFaceSource,
+) -> Option<(Typeface, usize, bool)> {
+    let (data, face_index, is_mmap) = match src {
+        FontFaceSource::File { path, face_index } => (Data::from_filename(&path)?, face_index, true),
+        FontFaceSource::Shared { data, face_index, is_mmap } => (Data::new_with_owner(SharedFontBytes(data)), face_index, is_mmap),
+    };
+    let len = data.len();
+    if let Some(tf) = font_mgr.new_from_data(data, Some(face_index)) {
+        return Some((tf, len, is_mmap));
+    }
+    if face_index == 0 { return None; }
+    // macOS CoreText `SkFontMgr::new_from_data` rejects TTC `face_index > 0`; match the OS
+    // collection face directly by family/weight/width/slant (0 heap copy, exact glyph table).
+    let (families, weight, width, slant_code) = text_engine.resolve_ttc_match_info(face_id)?;
+    let slant = match slant_code {
+        1 => skia_safe::font_style::Slant::Italic,
+        2 => skia_safe::font_style::Slant::Oblique,
+        _ => skia_safe::font_style::Slant::Upright,
+    };
+    let style = skia_safe::FontStyle::new(
+        skia_safe::font_style::Weight::from(i32::from(weight)),
+        skia_safe::font_style::Width::from(i32::from(width)),
+        slant,
+    );
+    families.iter().find_map(|fam| font_mgr.match_family_style(fam, style)).map(|tf| (tf, len, true))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_typeface(
     font_mgr: &FontMgr,
@@ -141,84 +201,55 @@ pub(crate) fn resolve_typeface(
     weight: u16,
     hits: &mut u64,
     misses: &mut u64,
-) -> Option<Typeface> {
-    // 1. Fast path: base face (and its inline variable-font variants) is already cached.
+) -> Option<(Typeface, bool)> {
     if let Some(entry) = base_typefaces.get_mut(&face_id) {
         let Some(base_tf) = entry.typeface.as_ref() else {
-            // Cached failed face load: never retry mmap/copy every frame.
             *hits = hits.saturating_add(1);
             return None;
         };
+        let is_color = entry.is_color_font;
         let Some((min_w, max_w)) = entry.wght_range else {
             *hits = hits.saturating_add(1);
-            return Some(base_tf.clone());
+            return Some((base_tf.clone(), is_color));
         };
         let clamped = (weight as f32).clamp(min_w, max_w);
         let wght_bits = clamped.to_bits();
         if let Some(pos) = entry.variants.iter().position(|(b, _)| *b == wght_bits) {
-            // Rotate hit to the back (MRU) so `remove(0)` evicts the least-recently-used variant.
             entry.variants[pos..].rotate_left(1);
             *hits = hits.saturating_add(1);
-            return entry.variants.last().map(|(_, tf)| tf.clone());
+            return entry.variants.last().map(|(_, tf)| (tf.clone(), is_color));
         }
         *misses = misses.saturating_add(1);
         let varied = derive_wght_variant(base_tf, clamped);
-        if entry.variants.len() >= MAX_VARIANTS_PER_FACE {
-            entry.variants.remove(0);
-        }
+        if entry.variants.len() >= MAX_VARIANTS_PER_FACE { entry.variants.remove(0); }
         entry.variants.push((wght_bits, varied.clone()));
-        return Some(varied);
+        return Some((varied, is_color));
     }
 
-    // 2. Cold miss: resolve source metadata WITHOUT holding the `FontSystem` mutex during decode.
     *misses = misses.saturating_add(1);
-    let loaded = text_engine.resolve_face_source(face_id).and_then(|src| match src {
-        FontFaceSource::File { path, face_index } => {
-            let data = Data::from_filename(&path)?;
-            let actual_len = data.len();
-            font_mgr
-                .new_from_data(data, Some(face_index))
-                .map(|tf| (tf, actual_len, true))
-        }
-        FontFaceSource::Shared {
-            data,
-            face_index,
-            is_mmap,
-        } => {
-            let sk_data = Data::new_with_owner(SharedFontBytes(data));
-            let actual_len = sk_data.len();
-            font_mgr
-                .new_from_data(sk_data, Some(face_index))
-                .map(|tf| (tf, actual_len, is_mmap))
-        }
-    });
+    let loaded = text_engine
+        .resolve_face_source(face_id)
+        .and_then(|src| decode_typeface_source(font_mgr, text_engine, face_id, src));
 
     let Some((base_tf, raw_bytes_len, is_mmap)) = loaded else {
-        // Clamp charge to `max_bytes()` so even tiny byte caps admit failed faces instead of
-        // retrying decode on every frame.
         let failed_charge = FAILED_TYPEFACE_BYTES.min(base_typefaces.max_bytes());
         base_typefaces.insert(
             face_id,
             BaseTypefaceEntry {
-                typeface: None,
-                wght_range: None,
-                variants: Vec::new(),
-                backing: TypefaceBacking::Failed,
-                raw_bytes: FAILED_TYPEFACE_BYTES,
+                typeface: None, wght_range: None, variants: Vec::new(),
+                backing: TypefaceBacking::Failed, is_color_font: false, raw_bytes: FAILED_TYPEFACE_BYTES,
             },
             failed_charge,
         );
         return None;
     };
 
+    let is_color_font = has_color_font_tables(&base_tf);
     let wght_range = base_tf.variation_design_parameters().and_then(|params| {
-        params
-            .iter()
-            .find(|p| p.tag == Coordinate::wght)
+        params.iter().find(|p| p.tag == Coordinate::wght)
             .filter(|p| p.min.is_finite() && p.max.is_finite() && p.min < p.max)
             .map(|p| (p.min, p.max))
     });
-
     let (result_tf, variants) = if let Some((min_w, max_w)) = wght_range {
         let clamped = (weight as f32).clamp(min_w, max_w);
         let varied = derive_wght_variant(&base_tf, clamped);
@@ -228,30 +259,17 @@ pub(crate) fn resolve_typeface(
     };
 
     let raw_bytes = raw_bytes_len.max(1);
-    // Mmap-backed faces share OS file pages (0 heap copy), so they charge `0` against the heap
-    // byte cap while `MAX_BASE_TYPEFACES` bounds entry count and `raw_bytes` reports exact size.
-    // Clamp heap face weight to `base_typefaces.max_bytes()` so a single oversized binary face
-    // (> 32 MiB) is still admitted (evicting older heap entries) instead of re-parsing per frame.
     let (backing, heap_budget_bytes) = if is_mmap {
         (TypefaceBacking::Mmap, 0)
     } else {
-        (
-            TypefaceBacking::Heap,
-            raw_bytes.min(base_typefaces.max_bytes()),
-        )
+        (TypefaceBacking::Heap, raw_bytes.min(base_typefaces.max_bytes()))
     };
     base_typefaces.insert(
         face_id,
-        BaseTypefaceEntry {
-            typeface: Some(base_tf),
-            wght_range,
-            variants,
-            backing,
-            raw_bytes,
-        },
+        BaseTypefaceEntry { typeface: Some(base_tf), wght_range, variants, backing, is_color_font, raw_bytes },
         heap_budget_bytes,
     );
-    Some(result_tf)
+    Some((result_tf, is_color_font))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -285,7 +303,7 @@ fn assemble_text_blob_with_family(
             j += 1;
         }
         let run_slice = &glyphs[i..j];
-        let tf = resolve_typeface(
+        let (tf, is_color) = resolve_typeface(
             font_mgr,
             text_engine,
             base_typefaces,
@@ -294,13 +312,7 @@ fn assemble_text_blob_with_family(
             typeface_hits,
             typeface_misses,
         )?;
-        let mut font = Font::from_typeface(tf, glyphs[i].font_size);
-        font.set_subpixel(true);
-        // Parity trade-off: unhinted grayscale AA (`Edging::AntiAlias` + `FontHinting::None`)
-        // trades platform-specific LCD subpixel sharpening / grid-fitting for exact cross-OS
-        // and Software-vs-Skia glyph metrics, ink centroids, and fractional-HiDPI parity.
-        font.set_edging(Edging::AntiAlias);
-        font.set_hinting(FontHinting::None);
+        let font = configure_skia_font(tf, glyphs[i].font_size, is_color);
         let (dst_glyphs, dst_pos) = builder.alloc_run_pos(&font, run_slice.len(), None);
         for (k, g) in run_slice.iter().enumerate() {
             dst_glyphs[k] = g.glyph_id;

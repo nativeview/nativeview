@@ -21,36 +21,17 @@ pub use nativeview_tables::tables::TextAlign;
 /// Parses a CSS `font-weight` value (`100..=900` or keywords `thin`, `light`, `normal`,
 /// `medium`, `semibold`, `bold`, `extrabold`, `black`) into a clamped `100..=900` numeric weight.
 pub fn parse_font_weight(raw: &str) -> Option<u16> {
-    let trimmed = raw.trim();
-    if let Ok(n) = trimmed.parse::<f32>()
-        && n.is_finite()
-    {
+    let t = raw.trim();
+    if let Ok(n) = t.parse::<f32>() && n.is_finite() {
         return Some((n.round() as i32).clamp(100, 900) as u16);
     }
-    if trimmed.eq_ignore_ascii_case("thin") || trimmed.eq_ignore_ascii_case("hairline") {
-        Some(100)
-    } else if trimmed.eq_ignore_ascii_case("extralight")
-        || trimmed.eq_ignore_ascii_case("ultralight")
-    {
-        Some(200)
-    } else if trimmed.eq_ignore_ascii_case("light") {
-        Some(300)
-    } else if trimmed.eq_ignore_ascii_case("normal") || trimmed.eq_ignore_ascii_case("regular") {
-        Some(400)
-    } else if trimmed.eq_ignore_ascii_case("medium") {
-        Some(500)
-    } else if trimmed.eq_ignore_ascii_case("semibold") || trimmed.eq_ignore_ascii_case("demibold") {
-        Some(600)
-    } else if trimmed.eq_ignore_ascii_case("bold") {
-        Some(700)
-    } else if trimmed.eq_ignore_ascii_case("extrabold") || trimmed.eq_ignore_ascii_case("ultrabold")
-    {
-        Some(800)
-    } else if trimmed.eq_ignore_ascii_case("black") || trimmed.eq_ignore_ascii_case("heavy") {
-        Some(900)
-    } else {
-        None
-    }
+    const KW: &[(&str, u16)] = &[
+        ("thin", 100), ("hairline", 100), ("extralight", 200), ("ultralight", 200),
+        ("light", 300), ("normal", 400), ("regular", 400), ("medium", 500),
+        ("semibold", 600), ("demibold", 600), ("bold", 700), ("extrabold", 800),
+        ("ultrabold", 800), ("black", 900), ("heavy", 900),
+    ];
+    KW.iter().find_map(|&(k, w)| t.eq_ignore_ascii_case(k).then_some(w))
 }
 
 #[inline]
@@ -350,6 +331,23 @@ impl crate::text::CosmicTextEngine {
                 is_mmap: false,
             }),
         }
+    }
+
+    /// Returns `(families, weight, width, slant_code)` for a TTC face (`face_index > 0`) when a
+    /// platform `FontMgr::new_from_data` rejects non-zero collection indices (e.g. macOS CoreText).
+    pub(crate) fn resolve_ttc_match_info(
+        &self,
+        face_id: cosmic_text::fontdb::ID,
+    ) -> Option<(Vec<String>, u16, u8, u8)> {
+        let fs = self.lock_font_system();
+        let f = fs.db().face(face_id)?;
+        let families = f.families.iter().map(|(n, _)| n.clone()).collect();
+        let slant = match f.style {
+            cosmic_text::fontdb::Style::Italic => 1,
+            cosmic_text::fontdb::Style::Oblique => 2,
+            cosmic_text::fontdb::Style::Normal => 0,
+        };
+        Some((families, f.weight.0, f.stretch.to_number() as u8, slant))
     }
 
     /// Invokes `f(bytes, face_index)` with the raw font file bytes backing `face_id` (tests only).

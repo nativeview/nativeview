@@ -5,13 +5,14 @@
 
 pub(crate) mod cache;
 pub mod edit_host;
+mod fallback;
 pub mod font_source;
 pub mod paragraph;
 #[cfg(test)]
 mod tests;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use cosmic_text::{Attrs, Family, FontSystem, Weight};
 use nativeview_layout::{CaretRect, TextHitPosition, TextMeasurer, TextMetrics, TextStyle};
@@ -70,31 +71,87 @@ impl Default for CosmicTextEngine {
     }
 }
 
+static SHARED_ENGINE: OnceLock<Arc<CosmicTextEngine>> = OnceLock::new();
+
 impl CosmicTextEngine {
+    /// Starts an idempotent, non-blocking background warmup of the process-wide shared
+    /// [`CosmicTextEngine`] (`fontdb` system font scan + fallback match-key priming) so the
+    /// UI thread does not stall on cold startup text layout. Safe to call repeatedly or
+    /// concurrently with [`Self::shared`] and [`Self::new`]; scans system fonts at most once.
+    pub fn prewarm_shared() {
+        if SHARED_ENGINE.get().is_some() { return; }
+        static PREWARM_ONCE: Once = Once::new();
+        PREWARM_ONCE.call_once(|| {
+            let _ = std::thread::Builder::new().name("nv-font-prewarm".into()).spawn(|| { let _ = Self::shared(); });
+        });
+    }
+
+    /// Number of process-wide OS `fontdb` system scans performed so far (`<= 1`).
+    #[inline]
+    pub fn system_font_scan_count() -> usize { fallback::system_font_scan_count() }
+
     /// Returns a process-wide shared `CosmicTextEngine` with warm font discovery,
     /// layout measurement and paragraph hit-test caches, auto-registered on
     /// [`MemoryPressureHub::global`].
     pub fn shared() -> Arc<Self> {
-        static SHARED: OnceLock<Arc<CosmicTextEngine>> = OnceLock::new();
-        Arc::clone(SHARED.get_or_init(|| {
+        Arc::clone(SHARED_ENGINE.get_or_init(|| {
             let engine = Arc::new(Self::new());
+            fallback::warm_font_system_fallbacks(&mut engine.lock_font_system());
             engine.hub_registered.store(true, Ordering::Release);
-            MemoryPressureHub::global().register_weak(
-                Arc::downgrade(&engine) as std::sync::Weak<dyn MemoryTrimParticipant>,
-            );
+            MemoryPressureHub::global().register_weak(Arc::downgrade(&engine) as std::sync::Weak<dyn MemoryTrimParticipant>);
             engine
         }))
     }
 
     /// Returns `true` if this text engine is auto-registered on [`MemoryPressureHub::global`].
     #[inline]
-    pub fn is_hub_registered(&self) -> bool {
-        self.hub_registered.load(Ordering::Acquire)
+    pub fn is_hub_registered(&self) -> bool { self.hub_registered.load(Ordering::Acquire) }
+
+    /// Creates a new `CosmicTextEngine` reusing the single process-wide system `fontdb` scan
+    /// and OS locale with BCP-47 CJK Han unification and cross-OS script fallback.
+    pub fn new() -> Self {
+        let (locale, db) = fallback::system_locale_and_db();
+        Self::from_font_system(fallback::make_font_system(locale.clone(), db.clone()))
     }
 
-    /// Creates a new `CosmicTextEngine` loading all system fonts discovered by `fontdb`.
-    pub fn new() -> Self {
-        Self::from_font_system(FontSystem::new())
+    /// Creates a new `CosmicTextEngine` with an explicit BCP-47 `locale` (e.g. `"zh-CN"`,
+    /// `"zh-TW"`, `"ja-JP"`, `"ko-KR"`) sharing the single process-wide system `fontdb` scan.
+    pub fn new_with_locale(locale: impl Into<String>) -> Self {
+        let (_, db) = fallback::system_locale_and_db();
+        Self::from_font_system(fallback::make_font_system(locale.into(), db.clone()))
+    }
+
+    /// Creates a `CosmicTextEngine` from an explicit BCP-47 `locale` and `fontdb::Database`.
+    pub fn with_locale_and_db(locale: impl Into<String>, db: cosmic_text::fontdb::Database) -> Self {
+        Self::from_font_system(fallback::make_font_system(locale.into(), db))
+    }
+
+    /// Returns the active BCP-47 locale driving CJK Han unification and script fallback.
+    pub fn locale(&self) -> String { self.lock_font_system().locale().to_owned() }
+
+    /// Updates the active BCP-47 locale without rescanning `fontdb`, invalidating cached
+    /// text measurements and renderer blobs when the locale changes.
+    pub fn set_locale(&self, locale: &str) {
+        let changed = {
+            let mut fs = self.lock_font_system();
+            if fs.locale() == locale {
+                false
+            } else {
+                let empty = FontSystem::new_with_locale_and_db(String::new(), cosmic_text::fontdb::Database::new());
+                let (_, db) = std::mem::replace(&mut *fs, empty).into_locale_and_db();
+                *fs = fallback::make_font_system(locale.to_owned(), db);
+                true
+            }
+        };
+        if changed {
+            self.font_epoch.fetch_add(1, Ordering::AcqRel);
+            self.clear_caches();
+        }
+    }
+
+    /// Returns the primary family name of `face_id` in this engine's `fontdb`, if loaded.
+    pub fn face_family_name(&self, face_id: cosmic_text::fontdb::ID) -> Option<String> {
+        self.lock_font_system().db().face(face_id)?.families.first().map(|(n, _)| n.clone())
     }
 
     /// Creates a `CosmicTextEngine` from an explicit `cosmic_text::FontSystem`.
@@ -136,9 +193,7 @@ impl CosmicTextEngine {
     /// Creates a `CosmicTextEngine` with an empty font database to exercise the graceful
     /// bitmap-font fallback path deterministically.
     pub fn new_without_system_fonts() -> Self {
-        let empty_db = cosmic_text::fontdb::Database::new();
-        let fs = FontSystem::new_with_locale_and_db("en-US".to_string(), empty_db);
-        Self::from_font_system(fs)
+        Self::with_locale_and_db("en-US", cosmic_text::fontdb::Database::new())
     }
 
     /// Returns `true` when at least one system or dynamically loaded font face is available.
@@ -199,48 +254,22 @@ impl CosmicTextEngine {
     /// Trims `measure_cache` and `para_hit_cache` according to `level` and returns exact
     /// reclaimed bytes and evicted entries.
     pub fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
-        let mut bytes_freed = 0usize;
-        let mut entries_evicted = 0usize;
-
-        {
-            let mut guard = self
-                .measure_cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let bytes_before = guard.live_bytes();
-            let entries_before = guard.len();
-            let target = level.trim_target_bytes(MAX_MEASURE_CACHE_BYTES);
-            if target == 0 {
-                guard.clear();
-            } else {
-                guard.trim_to_bytes(target);
-            }
-            bytes_freed = bytes_freed.saturating_add(bytes_before.saturating_sub(guard.live_bytes()));
-            entries_evicted =
-                entries_evicted.saturating_add(entries_before.saturating_sub(guard.len()));
+        fn trim_lru<V>(
+            m: &Mutex<SlabLru<u64, V, IdentityU64BuildHasher>>,
+            max_bytes: usize,
+            level: MemoryPressureLevel,
+        ) -> (usize, usize) {
+            let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+            let (b0, e0) = (g.live_bytes(), g.len());
+            let target = level.trim_target_bytes(max_bytes);
+            if target == 0 { g.clear(); } else { g.trim_to_bytes(target); }
+            (b0.saturating_sub(g.live_bytes()), e0.saturating_sub(g.len()))
         }
-
-        {
-            let mut guard = self
-                .para_hit_cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let bytes_before = guard.live_bytes();
-            let entries_before = guard.len();
-            let target = level.trim_target_bytes(MAX_PARA_HIT_CACHE_BYTES);
-            if target == 0 {
-                guard.clear();
-            } else {
-                guard.trim_to_bytes(target);
-            }
-            bytes_freed = bytes_freed.saturating_add(bytes_before.saturating_sub(guard.live_bytes()));
-            entries_evicted =
-                entries_evicted.saturating_add(entries_before.saturating_sub(guard.len()));
-        }
-
+        let (b1, e1) = trim_lru(&self.measure_cache, MAX_MEASURE_CACHE_BYTES, level);
+        let (b2, e2) = trim_lru(&self.para_hit_cache, MAX_PARA_HIT_CACHE_BYTES, level);
         MemoryTrimOutcome {
-            bytes_freed,
-            entries_evicted,
+            bytes_freed: b1.saturating_add(b2),
+            entries_evicted: e1.saturating_add(e2),
         }
     }
 
