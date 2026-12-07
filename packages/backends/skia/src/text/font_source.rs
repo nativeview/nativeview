@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use cosmic_text::fontdb::{Family as DbFamily, Query as DbQuery, Style as DbStyle, Weight as DbWeight};
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
+use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use nativeview_layout::{
     clamp_char_boundary, fallback_line_metrics, paragraph_start_byte, CaretRect,
     HeuristicTextMeasurer, TextHitPosition, TextMeasurer, TextMetrics, TextStyle,
@@ -46,8 +46,17 @@ impl FontSource for CosmicFontSource {
         if family.is_empty() { return None; }
         let fs = self.engine.lock_font_system();
         let db = fs.db();
+        let resolved = crate::text_paragraph::resolve_css_font_family(db, family);
+        let db_family = match resolved {
+            cosmic_text::Family::Name(n) => DbFamily::Name(n),
+            cosmic_text::Family::Serif => DbFamily::Serif,
+            cosmic_text::Family::SansSerif => DbFamily::SansSerif,
+            cosmic_text::Family::Cursive => DbFamily::Cursive,
+            cosmic_text::Family::Fantasy => DbFamily::Fantasy,
+            cosmic_text::Family::Monospace => DbFamily::Monospace,
+        };
         let id = db.query(&DbQuery {
-            families: &[DbFamily::Name(family)],
+            families: &[db_family],
             weight: DbWeight(sanitize_font_weight(query.weight)),
             style: if query.italic { DbStyle::Italic } else { DbStyle::Normal },
             stretch: cosmic_text::fontdb::Stretch::Normal,
@@ -118,10 +127,16 @@ impl CosmicTextEngine {
             return fallback_line_metrics(text, style.max_lines, fs, lh, 0.0);
         }
         let wrap_w = sanitize_wrap_width(raw_wrap);
-        let family_key = primary_family_key(style.font_family);
+        let family_key = style.font_family.trim();
+        let letter_spacing = if style.letter_spacing.is_finite() {
+            canonical_f32(style.letter_spacing)
+        } else {
+            0.0
+        };
         let meta = MeasureKeyMeta {
             font_size_bits: canonical_f32(fs).to_bits(),
             line_height_bits: lh.to_bits(),
+            letter_spacing_bits: letter_spacing.to_bits(),
             font_weight: sanitize_font_weight(style.font_weight),
             font_style: style.font_style as u8,
             max_lines: style.max_lines,
@@ -258,21 +273,17 @@ fn shape_styled_buffer(font_system: &mut FontSystem, text: &str, style: &TextSty
     let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
     buffer.set_wrap(if wrap_w.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
     buffer.set_size(wrap_w, None);
-    let primary = primary_family_key(style.font_family);
-    let family = if primary.is_empty() || primary.eq_ignore_ascii_case("sans-serif") { Family::SansSerif }
-        else if primary.eq_ignore_ascii_case("monospace") { Family::Monospace }
-        else if primary.eq_ignore_ascii_case("serif") { Family::Serif }
-        else { Family::Name(primary) };
     let font_style = match style.font_style { FontStyle::Normal => Style::Normal, FontStyle::Italic => Style::Italic, FontStyle::Oblique => Style::Oblique };
-    let attrs = Attrs::new().family(family).weight(Weight(sanitize_font_weight(style.font_weight))).style(font_style);
-    buffer.set_text(text, &attrs, Shaping::Advanced, None);
+    {
+        let family = crate::text_paragraph::resolve_css_font_family(font_system.db(), style.font_family);
+        let mut attrs = Attrs::new().family(family).weight(Weight(sanitize_font_weight(style.font_weight))).style(font_style);
+        if style.letter_spacing.is_finite() && style.letter_spacing != 0.0 && fs > 0.0 {
+            attrs = attrs.letter_spacing(style.letter_spacing / fs);
+        }
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+    }
     buffer.shape_until_scroll(font_system, false);
     buffer
-}
-
-#[inline]
-fn primary_family_key(font_family: &str) -> &str {
-    font_family.split(',').next().map(|s| s.trim().trim_matches(|c| c == '"' || c == '\'')).unwrap_or("")
 }
 
 #[inline]

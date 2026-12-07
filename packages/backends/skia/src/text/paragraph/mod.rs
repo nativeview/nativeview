@@ -153,33 +153,68 @@ impl SkiaShapedParagraph {
     }
 }
 
+/// Strips one matching pair of outer single or double quotes from a trimmed CSS font-family token.
 #[inline]
-pub(crate) fn parse_first_font_family(raw: &str) -> Family<'_> {
-    let Some(first) = raw
-        .split(',')
-        .map(|s| s.trim().trim_matches(|c| c == '"' || c == '\''))
-        .find(|s| !s.is_empty())
-    else {
-        return Family::SansSerif;
-    };
-    if first.eq_ignore_ascii_case("sans-serif")
-        || first.eq_ignore_ascii_case("system-ui")
-        || first.eq_ignore_ascii_case("-apple-system")
-        || first.eq_ignore_ascii_case("ui-sans-serif")
+fn unquote_family_token(raw: &str) -> &str {
+    let t = raw.trim();
+    if t.len() >= 2
+        && ((t.starts_with('"') && t.ends_with('"'))
+            || (t.starts_with('\'') && t.ends_with('\'')))
     {
-        Family::SansSerif
-    } else if first.eq_ignore_ascii_case("serif") || first.eq_ignore_ascii_case("ui-serif") {
-        Family::Serif
-    } else if first.eq_ignore_ascii_case("monospace") || first.eq_ignore_ascii_case("ui-monospace")
-    {
-        Family::Monospace
-    } else if first.eq_ignore_ascii_case("cursive") {
-        Family::Cursive
-    } else if first.eq_ignore_ascii_case("fantasy") {
-        Family::Fantasy
+        t[1..t.len() - 1].trim()
     } else {
-        Family::Name(first)
+        t
     }
+}
+
+#[inline]
+fn generic_css_family(token: &str) -> Option<Family<'static>> {
+    if token.eq_ignore_ascii_case("sans-serif")
+        || token.eq_ignore_ascii_case("system-ui")
+        || token.eq_ignore_ascii_case("-apple-system")
+        || token.eq_ignore_ascii_case("blinkmacsystemfont")
+        || token.eq_ignore_ascii_case("ui-sans-serif")
+    {
+        Some(Family::SansSerif)
+    } else if token.eq_ignore_ascii_case("serif") || token.eq_ignore_ascii_case("ui-serif") {
+        Some(Family::Serif)
+    } else if token.eq_ignore_ascii_case("monospace")
+        || token.eq_ignore_ascii_case("ui-monospace")
+    {
+        Some(Family::Monospace)
+    } else if token.eq_ignore_ascii_case("cursive") {
+        Some(Family::Cursive)
+    } else if token.eq_ignore_ascii_case("fantasy") {
+        Some(Family::Fantasy)
+    } else {
+        None
+    }
+}
+
+/// Resolves a comma-separated CSS `font-family` fallback list against `db`, returning the first
+/// generic CSS family keyword or installed `fontdb` family (case-insensitive match).
+pub(crate) fn resolve_css_font_family<'a>(
+    db: &cosmic_text::fontdb::Database,
+    raw: &'a str,
+) -> Family<'a> {
+    for token in raw
+        .split(',')
+        .map(unquote_family_token)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(generic) = generic_css_family(token) {
+            return generic;
+        }
+        let installed = db.faces().any(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(token))
+        });
+        if installed {
+            return Family::Name(token);
+        }
+    }
+    Family::SansSerif
 }
 
 #[inline]
@@ -224,11 +259,16 @@ pub(super) fn vertical_align_shift(vertical_align: u8, font_size: f32) -> f32 {
 }
 
 #[inline]
-fn run_attrs<'a>(view: &'a NvTextParagraphView, run: &NvTextRun, run_idx: usize) -> Attrs<'a> {
+fn run_attrs<'a>(
+    db: &cosmic_text::fontdb::Database,
+    view: &'a NvTextParagraphView,
+    run: &NvTextRun,
+    run_idx: usize,
+) -> Attrs<'a> {
     let fs = sanitize_font_size(run.font_size);
     let lh = run_line_height_points(run).unwrap_or_else(|| line_height_for(fs));
     let mut attrs = Attrs::new()
-        .family(parse_first_font_family(run_font_family(view, run)))
+        .family(resolve_css_font_family(db, run_font_family(view, run)))
         .weight(Weight(sanitize_font_weight(run.font_weight)))
         .style(map_font_style(run.font_style))
         .metrics(Metrics::new(fs, lh))
@@ -272,45 +312,48 @@ pub(super) fn build_paragraph_buffer(
     };
     buffer.set_size(effective_w, None);
 
-    let default_attrs = run_attrs(view, &runs[0], 0);
-    // `cosmic-text` 0.19 calls `unicode_bidi::BidiInfo::new(line, None)` (first-strong P2/P3
-    // auto-detection), so inject a zero-width strong directional mark (`RLM`/`LRM`, tagged with
-    // sentinel `metadata = usize::MAX`) at the start of every line whenever `base_direction` is
-    // explicitly RTL or LTR. Passing `Some(Align::Left)` normalizes `glyph.x` to `[0, line_w]` in
-    // both LTR and RTL so `line_align_offset_logical` applies the exact single alignment shift.
-    let dir_mark = match view.base_direction {
-        NV_BASE_DIR_RTL => Some("\u{200F}"),
-        NV_BASE_DIR_LTR => Some("\u{200E}"),
-        _ => None,
-    };
-    if let Some(mark) = dir_mark {
-        let mark_attrs = default_attrs.clone().metadata(usize::MAX);
-        let mut spans: Vec<(&str, Attrs<'_>)> = Vec::with_capacity(runs.len() + 2);
-        spans.push((mark, mark_attrs.clone()));
-        for (idx, r) in runs.iter().enumerate() {
-            let slice = run_text_slice(full_text, r);
-            let attrs = run_attrs(view, r, idx);
-            if slice.contains('\n') {
-                let mut rest = slice;
-                while let Some(pos) = rest.find('\n') {
-                    spans.push((&rest[..=pos], attrs.clone()));
-                    spans.push((mark, mark_attrs.clone()));
-                    rest = &rest[pos + 1..];
+    {
+        let db = font_system.db();
+        let default_attrs = run_attrs(db, view, &runs[0], 0);
+        // `cosmic-text` 0.19 calls `unicode_bidi::BidiInfo::new(line, None)` (first-strong P2/P3
+        // auto-detection), so inject a zero-width strong directional mark (`RLM`/`LRM`, tagged with
+        // sentinel `metadata = usize::MAX`) at the start of every line whenever `base_direction` is
+        // explicitly RTL or LTR. Passing `Some(Align::Left)` normalizes `glyph.x` to `[0, line_w]` in
+        // both LTR and RTL so `line_align_offset_logical` applies the exact single alignment shift.
+        let dir_mark = match view.base_direction {
+            NV_BASE_DIR_RTL => Some("\u{200F}"),
+            NV_BASE_DIR_LTR => Some("\u{200E}"),
+            _ => None,
+        };
+        if let Some(mark) = dir_mark {
+            let mark_attrs = default_attrs.clone().metadata(usize::MAX);
+            let mut spans: Vec<(&str, Attrs<'_>)> = Vec::with_capacity(runs.len() + 2);
+            spans.push((mark, mark_attrs.clone()));
+            for (idx, r) in runs.iter().enumerate() {
+                let slice = run_text_slice(full_text, r);
+                let attrs = run_attrs(db, view, r, idx);
+                if slice.contains('\n') {
+                    let mut rest = slice;
+                    while let Some(pos) = rest.find('\n') {
+                        spans.push((&rest[..=pos], attrs.clone()));
+                        spans.push((mark, mark_attrs.clone()));
+                        rest = &rest[pos + 1..];
+                    }
+                    if !rest.is_empty() {
+                        spans.push((rest, attrs));
+                    }
+                } else {
+                    spans.push((slice, attrs));
                 }
-                if !rest.is_empty() {
-                    spans.push((rest, attrs));
-                }
-            } else {
-                spans.push((slice, attrs));
             }
+            buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));
+        } else {
+            let spans = runs
+                .iter()
+                .enumerate()
+                .map(|(idx, r)| (run_text_slice(full_text, r), run_attrs(db, view, r, idx)));
+            buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));
         }
-        buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));
-    } else {
-        let spans = runs
-            .iter()
-            .enumerate()
-            .map(|(idx, r)| (run_text_slice(full_text, r), run_attrs(view, r, idx)));
-        buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));
     }
     buffer.shape_until_scroll(font_system, false);
     Some(buffer)

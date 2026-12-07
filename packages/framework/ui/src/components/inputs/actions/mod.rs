@@ -16,7 +16,7 @@ use nativeview_view::{
 };
 
 use crate::components::interactive::{with_pressable_states, InteractionProps};
-use crate::components::roles::{badge_colors, button_colors, ControlColors};
+use crate::components::roles::{badge_colors, badge_subtle_colors, button_colors, ControlColors};
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
 };
@@ -497,17 +497,20 @@ pub fn IconButton(
     pressable.build()
 }
 
-/// Compact semantic pill badge (`Neutral`, `Accent`, `Success`, `Warning`, `Danger`).
+/// Compact semantic pill or quiet hairline badge (`Neutral`, `Accent`, `Success`, `Warning`,
+/// `Danger`, `Hairline`, with optional `subtle` hairline presentation).
 #[component]
 pub fn Badge(
     label: TextProp,
     #[prop(default)] variant: Prop<BadgeVariant>,
+    #[prop(default = false)] subtle: Prop<bool>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let variant = variant.into_copy();
+    let subtle = subtle.into_copy();
     let nv_style = nv_style.into_copy();
 
     Node::new()
@@ -520,11 +523,9 @@ pub fn Badge(
         )
         .style(move || {
             let theme = use_theme();
-            let ControlColors {
-                bg,
-                border: border_color,
-                ..
-            } = badge_colors(&theme, variant.get());
+            let v = variant.get();
+            let is_hairline = subtle.get() || matches!(v, BadgeVariant::Hairline);
+            let colors = if is_hairline { badge_subtle_colors(&theme, v) } else { badge_colors(&theme, v) };
             TypedStyle::new()
                 .flex_row()
                 .align_items(FlexAlign::Center)
@@ -533,10 +534,10 @@ pub fn Badge(
                 .min_width_px(0.0)
                 .padding_xy(theme.spacing.sm, theme.spacing.xs)
                 .surface(TypedSurfaceStyle {
-                    background: bg,
+                    background: colors.bg,
                     border_width: 1.0,
-                    border_color,
-                    border_radius: theme.radius.full,
+                    border_color: colors.border,
+                    border_radius: if is_hairline { theme.radius.sm } else { theme.radius.full },
                     opacity: 1.0,
                     box_shadow: None,
                 })
@@ -544,17 +545,20 @@ pub fn Badge(
         })
         .child(Text(label).style(move || {
             let theme = use_theme();
-            let ControlColors { fg, .. } = badge_colors(&theme, variant.get());
-            TypedStyle::new()
+            let v = variant.get();
+            let is_hairline = subtle.get() || matches!(v, BadgeVariant::Hairline);
+            let fg = if is_hairline { badge_subtle_colors(&theme, v).fg } else { badge_colors(&theme, v).fg };
+            let sb = TypedStyle::new()
                 .flex_shrink(1.0)
                 .min_width_px(0.0)
                 .line_height_ratio(theme.typography.caption.line_height)
                 .text_style(TypedTextStyle {
                     color: fg,
                     font_size: theme.typography.caption.size,
-                    font_weight: 600,
+                    font_weight: if is_hairline { 500 } else { 600 },
                     text_align: TextAlign::Center,
                     opacity: 1.0,
-                })
+                });
+            if is_hairline { sb.letter_spacing(0.8) } else { sb }
         }))
 }

@@ -230,17 +230,17 @@ pub use surface::{
 #[cfg(feature = "overlays")]
 pub use components::roles::toast_tone;
 pub use components::roles::{
-    accent_indicator, badge_colors, button_colors, calendar_day_colors, checkbox_colors,
-    error_indicator, error_text, radio_colors, select_colors, selected_text, slider_colors,
-    switch_colors, tab_colors, ControlColors,
+    accent_indicator, badge_colors, badge_subtle_colors, button_colors, calendar_day_colors,
+    checkbox_colors, error_indicator, error_text, radio_colors, select_colors, selected_text,
+    slider_colors, switch_colors, tab_colors, ControlColors,
 };
 pub use nativeview_interop::traits::UiDensity;
 pub use theme::{
-    apca_contrast, composite, relative_luminance, use_theme, use_theme_signal, wcag_contrast,
-    with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint, ChartPalette, ColorHex,
-    CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch, Polarity, Radius, Scale, Spacing,
-    SpringSpec, StateLayer, Status, Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode,
-    ThemeProvider, Tone, TypeStyle, Typography,
+    apca_contrast, composite, relative_luminance, use_system_appearance, use_theme,
+    use_theme_signal, wcag_contrast, with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint,
+    ChartPalette, ColorHex, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch,
+    Polarity, Radius, Scale, Spacing, SpringSpec, StateLayer, Status, Surface, Syntax, Text, Theme,
+    ThemeConfig, ThemeMode, ThemeProvider, Tone, TypeStyle, Typography,
 };
 
 /// Curated re-exports of the most commonly used `nativeview-ui` components, hooks, and theme tokens.
@@ -325,7 +325,7 @@ pub mod prelude {
         TypedTextStyle,
     };
     pub use crate::theme::{
-        use_theme, use_theme_signal, Accent, AppBrand, Appearance, ChartPalette, ColorHex, Theme,
-        ThemeConfig, ThemeMode, ThemeProvider,
+        use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,
+        ChartPalette, ColorHex, FontStack, Theme, ThemeConfig, ThemeMode, ThemeProvider,
     };
 }

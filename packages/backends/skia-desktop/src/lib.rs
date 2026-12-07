@@ -118,7 +118,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use nativeview_abi::{
-    ColorRgba, FrameId, NvIntrinsicSize, NvSizeConstraints, SurfaceId, ValidatedEvents,
+    ColorRgba, ColorScheme, FrameId, NvIntrinsicSize, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nativeview_backend_skia::gpu::GpuBackendKind;
 use nativeview_backend_skia::PixelBuffer;
@@ -297,6 +297,10 @@ pub struct DesktopPreviewOptions {
     pub frame0_path: Option<PathBuf>,
     /// OS dock/taskbar presence policy (standard, accessory, adaptive).
     pub presence: AppPresence,
+    /// Optional explicit initial OS [`ColorScheme`] (`None` = detect live OS Light/Dark appearance
+    /// at startup and switch automatically on `WindowEvent::ThemeChanged`; `Some(...)` pins the
+    /// scheme for deterministic headless screenshots and tests).
+    pub initial_color_scheme: Option<ColorScheme>,
 }
 
 impl Default for DesktopPreviewOptions {
@@ -316,7 +320,40 @@ impl Default for DesktopPreviewOptions {
             vsync: true,
             frame0_path: None,
             presence: AppPresence::Standard,
+            initial_color_scheme: None,
         }
+    }
+}
+
+/// Maps a `winit` window theme to NV's [`ColorScheme`].
+#[inline]
+pub const fn winit_theme_to_color_scheme(theme: winit::window::Theme) -> ColorScheme {
+    match theme {
+        winit::window::Theme::Light => ColorScheme::Light,
+        winit::window::Theme::Dark => ColorScheme::Dark,
+    }
+}
+
+/// Detects the current OS Light/Dark [`ColorScheme`] before a window is spawned.
+///
+/// On macOS reads `NSUserDefaults.standardUserDefaults.stringForKey("AppleInterfaceStyle")`.
+/// On other platforms defaults to [`ColorScheme::Light`] until `winit::window::Window::theme()`
+/// reports the live window theme.
+pub fn detect_os_color_scheme() -> ColorScheme {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{ns_string, NSUserDefaults};
+        let defaults = NSUserDefaults::standardUserDefaults();
+        if let Some(style) = defaults.stringForKey(ns_string!("AppleInterfaceStyle"))
+            && style.to_string().eq_ignore_ascii_case("dark")
+        {
+            return ColorScheme::Dark;
+        }
+        ColorScheme::Light
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        ColorScheme::Light
     }
 }
 
@@ -378,6 +415,9 @@ pub trait DesktopApp {
     fn on_queued_wire_frame_error(&mut self) {}
     /// Returns an optional HUD status banner describing remote pairing connectivity.
     fn remote_status_banner(&self) -> Option<String> { None }
+    /// Updates the host's ambient OS [`ColorScheme`] (`Light` / `Dark`) on this app.
+    /// Returns `true` when the active scheme changed and the session should re-render.
+    fn set_color_scheme(&mut self, _scheme: ColorScheme) -> bool { false }
 }
 
 /// Writes a [`PixelBuffer`] to disk as a binary `P6` PPM image.

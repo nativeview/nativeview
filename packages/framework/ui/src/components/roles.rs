@@ -115,7 +115,7 @@ pub const fn button_colors(theme: &Theme, variant: ButtonVariant, focused: bool,
 /// [`crate::Badge`] paint.
 pub const fn badge_colors(theme: &Theme, variant: BadgeVariant) -> ControlColors {
     match variant {
-        BadgeVariant::Neutral => ControlColors {
+        BadgeVariant::Neutral | BadgeVariant::Hairline => ControlColors {
             bg: theme.surface.subtle,
             fg: theme.text.secondary,
             border_width: 1.0,
@@ -126,6 +126,48 @@ pub const fn badge_colors(theme: &Theme, variant: BadgeVariant) -> ControlColors
         BadgeVariant::Success => ControlColors::solid(theme, theme.status.success),
         BadgeVariant::Warning => ControlColors::solid(theme, theme.status.warning),
         BadgeVariant::Danger => ControlColors::solid(theme, theme.status.danger),
+    }
+}
+
+/// Whisper-quiet hairline [`crate::Badge`] paint (`subtle = true`): ultra-subtle surface tint,
+/// hairline border, and readable semantic ink text.
+pub const fn badge_subtle_colors(theme: &Theme, variant: BadgeVariant) -> ControlColors {
+    match variant {
+        BadgeVariant::Neutral | BadgeVariant::Hairline => ControlColors {
+            bg: theme.surface.subtle,
+            fg: theme.text.secondary,
+            border_width: 1.0,
+            border: theme.border.default,
+            ..ControlColors::BASE
+        },
+        BadgeVariant::Accent => ControlColors {
+            bg: theme.status.accent.subtle,
+            fg: theme.status.accent.text,
+            border_width: 1.0,
+            border: theme.border.default,
+            ..ControlColors::BASE
+        },
+        BadgeVariant::Success => ControlColors {
+            bg: theme.status.success.subtle,
+            fg: theme.status.success.text,
+            border_width: 1.0,
+            border: theme.border.default,
+            ..ControlColors::BASE
+        },
+        BadgeVariant::Warning => ControlColors {
+            bg: theme.status.warning.subtle,
+            fg: theme.status.warning.text,
+            border_width: 1.0,
+            border: theme.border.default,
+            ..ControlColors::BASE
+        },
+        BadgeVariant::Danger => ControlColors {
+            bg: theme.status.danger.subtle,
+            fg: theme.status.danger.text,
+            border_width: 1.0,
+            border: theme.border.default,
+            ..ControlColors::BASE
+        },
     }
 }
 

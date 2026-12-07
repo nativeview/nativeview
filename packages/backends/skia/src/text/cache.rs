@@ -167,16 +167,24 @@ impl TextLayoutParams {
 }
 
 /// Single canonical `cosmic-text` shaping entry point shared by measurement, software paint,
-/// and Skia `TextBlob` construction.
-pub(crate) fn layout_text(
+/// and Skia `TextBlob` construction, resolving optional CSS `font-family` fallback stacks.
+pub(crate) fn layout_text_with_family(
     font_system: &mut FontSystem,
     text: &str,
     params: TextLayoutParams,
+    font_family: &str,
 ) -> Buffer {
     let mut buffer = Buffer::new_empty(Metrics::new(params.font_size, params.line_height()));
     buffer.set_wrap(Wrap::WordOrGlyph);
     buffer.set_size(params.wrap_width, None);
-    let attrs = crate::text::CosmicTextEngine::attrs_for(params.font_weight, params.monospace);
+    let attrs = if !font_family.trim().is_empty() {
+        let family = crate::text_paragraph::resolve_css_font_family(font_system.db(), font_family);
+        cosmic_text::Attrs::new()
+            .family(family)
+            .weight(cosmic_text::Weight(sanitize_font_weight(params.font_weight)))
+    } else {
+        crate::text::CosmicTextEngine::attrs_for(params.font_weight, params.monospace)
+    };
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(font_system, false);
     buffer
@@ -203,6 +211,7 @@ pub(crate) fn line_align_offset_logical(
 pub(crate) struct MeasureKeyMeta {
     pub(crate) font_size_bits: u32,
     pub(crate) line_height_bits: u32,
+    pub(crate) letter_spacing_bits: u32,
     pub(crate) font_weight: u16,
     pub(crate) font_style: u8,
     pub(crate) max_lines: u32,
@@ -219,6 +228,7 @@ pub(crate) fn hash_measure_key(text: &str, family: &str, meta: MeasureKeyMeta) -
     h.update(&meta.font_weight.to_le_bytes());
     h.update_u32(meta.font_size_bits);
     h.update_u32(meta.line_height_bits);
+    h.update_u32(meta.letter_spacing_bits);
     h.update_u32(meta.max_lines);
     h.update_u32(meta.max_width_bits);
     h.digest()
@@ -375,13 +385,23 @@ impl crate::text::CosmicTextEngine {
     }
 
     pub(crate) fn shape_for_skia_runs_params(&self, text: &str, params: TextLayoutParams, out: &mut SkiaShapedRuns) -> bool {
+        self.shape_for_skia_runs_with_family(text, params, "", out)
+    }
+
+    pub(crate) fn shape_for_skia_runs_with_family(
+        &self,
+        text: &str,
+        params: TextLayoutParams,
+        font_family: &str,
+        out: &mut SkiaShapedRuns,
+    ) -> bool {
         out.clear();
         if text.is_empty() || !self.has_system_fonts() {
             return self.has_system_fonts();
         }
 
         let mut font_system = self.lock_font_system();
-        let buffer = layout_text(&mut font_system, text, params);
+        let buffer = layout_text_with_family(&mut font_system, text, params, font_family);
 
         for run in buffer.layout_runs() {
             if run.line_w.is_finite() {

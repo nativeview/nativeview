@@ -1594,3 +1594,53 @@ fn ssr_emits_dir_attr_for_explicit_direction_and_omits_inherit() {
         "base CSS must use :dir(rtl) + independent scale property for directional mirroring"
     );
 }
+
+#[test]
+fn typography_emits_letter_spacing_and_font_style_for_base_and_state_rules() {
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{FontStyle, Interaction, StateRules, TextContent, Typography};
+    use nativeview_tables::{RowPatch, StylePatchExt};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        tx.edit::<TextContent>(a).text("Editorial Eyebrow");
+        tx.edit::<Typography>(a)
+            .letter_spacing(1.2)
+            .font_style(FontStyle::Italic);
+        tx.edit::<Interaction>(a).state_rules(Some(&StateRules::new(vec![
+            StateStyleRule::new(
+                InteractionState::HOVER,
+                RowPatch::new().letter_spacing(1.8),
+            ),
+        ])));
+        tx.edit::<TextContent>(b).text("Display Title");
+        tx.edit::<Typography>(b).letter_spacing(-0.5);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).unwrap();
+    let _html = web.render_html(&store);
+    let (css, _) = web.stylesheet().serialize_css();
+    assert!(
+        css.contains("letter-spacing:1.2px;"),
+        "Web CSS must emit positive letter-spacing: {css}"
+    );
+    assert!(
+        css.contains("font-style:italic;"),
+        "Web CSS must emit font-style:italic: {css}"
+    );
+    assert!(
+        css.contains("letter-spacing:-0.5px;"),
+        "Web CSS must emit negative display letter-spacing: {css}"
+    );
+    assert!(
+        css.contains(":hover") && css.contains("letter-spacing:1.8px;"),
+        "Web CSS must emit hover letter-spacing: {css}"
+    );
+}

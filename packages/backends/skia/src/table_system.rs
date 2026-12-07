@@ -28,10 +28,8 @@ pub use crate::gpu::plugin::direct::{
 pub use crate::gpu::plugin::layers::{
     FramePaintLayers, PaintLayer, RemovedNodeCursor, RemovedNodeLog,
 };
-#[cfg(test)]
-pub(crate) use crate::gpu::plugin::layers::REMOVED_NODE_LOG_CAP;
 use crate::gpu::skia_primitives::draw_bitmap_text_skia;
-use crate::gpu::text_blob::{build_transient_text_blob, BaseTypefaceEntry};
+use crate::gpu::text_blob::{build_transient_text_blob_with_family, BaseTypefaceEntry};
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 
 /// Text styling parameters for [`PluginCanvas::measure_text`] and [`PluginCanvas::draw_text`].
@@ -203,15 +201,29 @@ pub(crate) fn draw_shaped_or_bitmap(
     tf: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     sc: &mut SkiaShapedRuns, hits: &mut u64, misses: &mut u64, text: &str, x: f32, y: f32, s: PluginTextStyle,
 ) {
+    draw_shaped_or_bitmap_styled(canvas, fm, eng, tf, sc, hits, misses, text, x, y, s, "", None);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_shaped_or_bitmap_styled(
+    canvas: &Canvas, fm: &FontMgr, eng: &CosmicTextEngine,
+    tf: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
+    sc: &mut SkiaShapedRuns, hits: &mut u64, misses: &mut u64, text: &str, x: f32, y: f32,
+    s: PluginTextStyle, font_family: &str, wrap_width: Option<f32>,
+) {
     let mut paint = Paint::default();
     paint.set_anti_alias(true).set_style(PaintStyle::Fill).set_color(Color::from_argb(s.color.a(), s.color.r(), s.color.g(), s.color.b()));
     if eng.has_system_fonts()
-        && let Some(blob) = build_transient_text_blob(fm, eng, tf, sc, text, s.font_size, s.font_weight, s.monospace, TextAlign::Left, None, 0.0, hits, misses)
+        && let Some(blob) = build_transient_text_blob_with_family(
+            fm, eng, tf, sc, text, s.font_size, s.font_weight, s.monospace, font_family,
+            TextAlign::Left, wrap_width, 0.0, hits, misses,
+        )
     {
         canvas.draw_text_blob(&blob, (x, y), &paint);
     } else {
-        let (tw, th) = eng.measure_text_styled(text, s.font_size, s.font_weight, s.monospace, None);
-        draw_bitmap_text_skia(canvas, &mut paint, LayoutRect { x, y, width: tw.max(1.0), height: th.max(1.0) }, text, s.font_size, s.font_weight, TextAlign::Left, ColorRgba::from(s.color));
+        let (tw, th) = eng.measure_text_styled(text, s.font_size, s.font_weight, s.monospace, wrap_width);
+        let box_w = wrap_width.unwrap_or(tw).max(1.0);
+        draw_bitmap_text_skia(canvas, &mut paint, LayoutRect { x, y, width: box_w, height: th.max(1.0) }, text, s.font_size, s.font_weight, TextAlign::Left, ColorRgba::from(s.color));
     }
 }
 

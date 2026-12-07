@@ -281,7 +281,7 @@ fn non_finite_and_extreme_text_widths_never_panic_or_emit_non_finite_glyphs() {
 #[test]
 fn skia_glyph_runs_match_cosmic_layout_across_rtl_emoji_ligatures_and_wrapped_align() {
     use crate::text::SkiaShapedRuns;
-    use crate::text_cache::{layout_text, line_align_offset_logical, TextLayoutParams};
+    use crate::text_cache::{layout_text_with_family, line_align_offset_logical, TextLayoutParams};
 
     let engine = CosmicTextEngine::shared();
     if !engine.has_system_fonts() {
@@ -329,7 +329,7 @@ fn skia_glyph_runs_match_cosmic_layout_across_rtl_emoji_ligatures_and_wrapped_al
         let mut soft_positions = Vec::new();
         {
             let mut font_system = engine.lock_font_system();
-            let buffer = layout_text(&mut font_system, text, params);
+            let buffer = layout_text_with_family(&mut font_system, text, params, "");
             for run in buffer.layout_runs() {
                 let align_x =
                     line_align_offset_logical(params.text_align, params.align_width, run.line_w);
@@ -716,4 +716,41 @@ fn build_minimal_test_ttf(family: &str, weight: u16, italic: bool) -> Vec<u8> {
     let adj = 0xB1B0_AFBAu32.wrapping_sub(checksum(&out));
     out[head_offset + 8..head_offset + 12].copy_from_slice(&adj.to_be_bytes());
     out
+}
+
+#[test]
+fn resolve_css_font_family_walks_full_fallback_list_and_matches_case_insensitively() {
+    use cosmic_text::Family;
+    use crate::text_paragraph::resolve_css_font_family;
+
+    let engine = CosmicTextEngine::new_without_system_fonts();
+    assert_eq!(engine.load_font_bytes(build_minimal_test_ttf("NvEditorialSerif", 400, false)), 1);
+
+    let fs = engine.lock_font_system();
+    let db = fs.db();
+
+    // Missing first tokens skip forward to an installed family (case-insensitive, quoted or unquoted).
+    assert_eq!(
+        resolve_css_font_family(db, "\"NonExistent999\", 'nveditorialserif', serif"),
+        Family::Name("nveditorialserif")
+    );
+    // When no named family is installed, falls through to the CSS generic keyword.
+    assert_eq!(
+        resolve_css_font_family(db, "\"NoFontA\", \"NoFontB\", ui-serif, serif"),
+        Family::Serif
+    );
+    assert_eq!(
+        resolve_css_font_family(db, "\"NoFontA\", \"NoFontB\", ui-monospace, monospace"),
+        Family::Monospace
+    );
+    assert_eq!(
+        resolve_css_font_family(db, "system-ui, -apple-system, sans-serif"),
+        Family::SansSerif
+    );
+    // Empty / all-missing without generic defaults cleanly to SansSerif.
+    assert_eq!(resolve_css_font_family(db, ""), Family::SansSerif);
+    assert_eq!(
+        resolve_css_font_family(db, "\"MissingA\", \"MissingB\""),
+        Family::SansSerif
+    );
 }

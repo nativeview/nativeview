@@ -58,6 +58,8 @@ pub const OVERRIDE_RESPONSIVE: u32 = 1 << 23;
 pub const OVERRIDE_CONTAINER_RULES: u32 = 1 << 24;
 /// Standalone modifier override bit for `Interaction::touch_action`.
 pub const OVERRIDE_TOUCH_ACTION: u32 = 1 << 25;
+/// Standalone modifier override bit for `Typography::letter_spacing`.
+pub const OVERRIDE_LETTER_SPACING: u32 = 1 << 26;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u32 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -69,6 +71,7 @@ pub const OVERRIDE_VISUAL_EXTRA_BITS: u32 =
 /// Combined extra override bits affecting the `Typography` table.
 pub const OVERRIDE_TYPO_EXTRA_BITS: u32 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_LINE_HEIGHT
+    | OVERRIDE_LETTER_SPACING
     | OVERRIDE_FONT_WEIGHT
     | OVERRIDE_FONT_STYLE
     | OVERRIDE_TEXT_ALIGN

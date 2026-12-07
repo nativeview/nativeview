@@ -471,10 +471,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             vsync_pacer,
             window: window.clone(),
             session,
-            recovery: PresenterRecoveryState::new(
-                self.options.preferred_backend,
-                self.options.vsync,
-            ),
+            recovery: PresenterRecoveryState::new(self.options.preferred_backend, self.options.vsync),
             occluded: false,
             hibernated: false,
             scale_reconcile: crate::physical_size::ScaleReconcile::Idle,
@@ -494,11 +491,14 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             pending_input: Default::default(),
             transient_flyout: false,
         };
-        if let Some(initial_theme) = self.host_services.publish_theme_for_surface(
-            surface_id,
-            sw.session.direct_surface_token(),
-            scale,
-        ) && sw.session.dispatch_host_event(&initial_theme)
+        if self.options.initial_color_scheme.is_none()
+            && let Some(t) = window.theme()
+            && sw.session.app_mut().set_color_scheme(crate::winit_theme_to_color_scheme(t))
+        {
+            let _ = sw.session.render_and_rasterize();
+        }
+        if let Some(initial_theme) = self.host_services.publish_theme_for_surface(surface_id, sw.session.direct_surface_token(), scale)
+            && sw.session.dispatch_host_event(&initial_theme)
         {
             let _ = sw.session.render_and_rasterize();
         }

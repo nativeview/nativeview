@@ -2,10 +2,12 @@
 //!
 //! One neutral graphite base scale and per-brand accent hues generate every preset at compile
 //! time ([`Theme::preset`]): Light / Dark / High-Contrast Light / High-Contrast Dark ×
-//! [`AppBrand::Default`] / [`AppBrand::Docs`] / [`AppBrand::Studio`]. [`ThemeConfig`] follows the
-//! OS [`Appearance`] by default ([`ThemeMode::System`]) and accepts a runtime accent override.
-//! Contrast of every role pair is verified by `tests/theme_contrast.rs` (WCAG 2.1 + APCA).
+//! [`AppBrand::Default`] / [`AppBrand::Docs`] / [`AppBrand::Studio`] / [`AppBrand::Editorial`].
+//! [`ThemeConfig`] follows the OS [`Appearance`] by default ([`ThemeMode::System`]) and accepts
+//! a runtime accent override. Contrast of every role pair is verified by `tests/theme_contrast.rs`
+//! (WCAG 2.1 + APCA).
 
+mod editorial;
 mod lch;
 mod presets;
 mod scale;
@@ -13,9 +15,9 @@ mod tokens;
 
 use core::fmt;
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
-use nativeview_view::{component, AnyView, Prop, View};
+use nativeview_view::{component, AnyView, OptProp, Prop, View};
 
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
 pub use nativeview_charts::ChartPalette;
@@ -59,7 +61,24 @@ impl ColorHex for ColorRgba {
     }
 }
 
+/// Subscribes to the live ambient OS [`Appearance`] (`ColorScheme` + `HighContrast` traits from
+/// the nearest [`nativeview_view::TraitScope`] or root host runtime).
+#[inline]
+pub fn use_system_appearance() -> Appearance {
+    let scheme = nativeview_interop::traits::use_trait::<ColorScheme>();
+    let contrast = if nativeview_interop::traits::use_trait::<nativeview_interop::traits::HighContrast>() {
+        ContrastLevel::High
+    } else {
+        ContrastLevel::Standard
+    };
+    Appearance { scheme, contrast }
+}
+
 /// Provides a reactive [`Theme`] to all descendants; updates propagate without remounting subtrees.
+///
+/// Pass `config: ThemeConfig` (e.g. `ThemeConfig::new(AppBrand::Editorial)`) to automatically
+/// follow the live OS Light/Dark and High-Contrast appearance via [`use_system_appearance`], or
+/// pass `theme: ...` for an explicit [`Theme`] value or reactive signal.
 ///
 /// # Examples
 ///
@@ -74,12 +93,25 @@ impl ColorHex for ColorRgba {
 /// };
 /// ```
 #[component]
-pub fn ThemeProvider(#[prop(default)] theme: Prop<Theme>, children: AnyView) -> impl View {
-    let ctx = LocalSignal::new(untrack(|| theme.get()));
+pub fn ThemeProvider(
+    #[prop(default)] theme: Prop<Theme>,
+    #[prop(default)] config: OptProp<ThemeConfig>,
+    children: AnyView,
+) -> impl View {
+    let has_config = untrack(|| config.get().is_some());
+    let needs_effect = has_config || config.is_reactive() || theme.is_reactive();
+    let initial = untrack(|| match config.get() {
+        Some(cfg) => cfg.resolve(use_system_appearance()),
+        None => theme.get(),
+    });
+    let ctx = LocalSignal::new(initial);
     provide_context(ctx);
-    if theme.is_reactive() {
+    if needs_effect {
         create_effect(move || {
-            let next = theme.get();
+            let next = match config.get() {
+                Some(cfg) => cfg.resolve(use_system_appearance()),
+                None => theme.get(),
+            };
             ctx.set_if_changed(next);
         });
     }

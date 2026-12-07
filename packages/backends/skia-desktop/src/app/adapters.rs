@@ -189,6 +189,9 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
     fn drain_direct_host_events(&mut self) -> bool { self.bindings.drain_direct(self.app.as_mut(), RuntimeApp::dispatch_direct_completion, RuntimeApp::dispatch_direct_event) }
     fn host_owner_tag(&self) -> u64 { self.bindings.owner_tag() }
     fn direct_surface_token(&self) -> SurfaceToken { self.bindings.surface_token() }
+    fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool {
+        self.app.as_mut().is_some_and(|a| a.set_color_scheme(scheme))
+    }
 }
 
 impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
@@ -233,6 +236,10 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
         let _ = session
             .app_mut()
             .bind_host_services(Some(Arc::clone(host_services.core_services())));
+        let initial_scheme = options
+            .initial_color_scheme
+            .unwrap_or_else(crate::detect_os_color_scheme);
+        let _ = session.app_mut().set_color_scheme(initial_scheme);
         let _ = session.notify_viewport_resize();
         if options.initial_debug_overlay_flags != 0 {
             session.set_debug_overlay_flags_bits(options.initial_debug_overlay_flags);

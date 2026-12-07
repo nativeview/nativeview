@@ -1,5 +1,5 @@
 //! The resolved [`Theme`], brand presets, OS-following [`ThemeConfig`], and compile-time preset
-//! table (4 polarities × 3 brands, all `const`).
+//! table (4 polarities × 4 brands, all `const`).
 
 use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 use nativeview_charts::ChartPalette;
@@ -14,7 +14,8 @@ use super::tokens::{
     Typography,
 };
 
-/// Product family member; each brand derives its accent from the shared base scale.
+/// Product family member; each brand derives its accent (and for [`AppBrand::Editorial`], warm
+/// alabaster / archival obsidian surfaces and editorial typography) at compile time.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppBrand {
@@ -25,11 +26,14 @@ pub enum AppBrand {
     Docs,
     /// Studio IDE brand preset (Cyan accent).
     Studio,
+    /// Swiss Editorial / Warm Alabaster (Light) and Archival Obsidian (Dark) palette with
+    /// serif-paired typography and restrained archival status tones.
+    Editorial,
 }
 
 impl AppBrand {
     /// All built-in brand presets in declaration order.
-    pub const ALL: [Self; 3] = [Self::Default, Self::Docs, Self::Studio];
+    pub const ALL: [Self; 4] = [Self::Default, Self::Docs, Self::Studio, Self::Editorial];
 
     /// Returns the default [`Accent`] hue for this brand.
     pub const fn accent(self) -> Accent {
@@ -37,6 +41,14 @@ impl AppBrand {
             Self::Default => Accent::COBALT,
             Self::Docs => Accent::COBALT,
             Self::Studio => Accent::CYAN,
+            Self::Editorial => Accent::new(72.0, 0.008, 0.20),
+        }
+    }
+
+    pub(crate) const fn base_typography(self) -> Typography {
+        match self {
+            Self::Editorial => Typography::EDITORIAL,
+            Self::Default | Self::Docs | Self::Studio => Typography::DEFAULT,
         }
     }
 }
@@ -214,13 +226,13 @@ const WARNING: Accent = Accent::AMBER;
 const DANGER: Accent = Accent::RED;
 const INFO: Accent = Accent::new(245.0, 0.16, 0.53);
 
-const fn syntax_hue(p: Polarity, hue: f32) -> ColorRgba {
+pub(super) const fn syntax_hue(p: Polarity, hue: f32) -> ColorRgba {
     let (l, c) = p.profile().syntax;
     Oklch::new(l, c, hue).to_srgb()
 }
 
 #[inline]
-const fn to_rgba(c: ColorRgba) -> Rgba {
+pub(super) const fn to_rgba(c: ColorRgba) -> Rgba {
     Rgba::new(c.r, c.g, c.b, c.a)
 }
 
@@ -234,12 +246,13 @@ impl Theme {
     /// Default high-contrast dark theme preset.
     pub const HIGH_CONTRAST_DARK: Self = Self::build(Polarity::HighContrastDark, AppBrand::Default);
 
-    const PRESETS: [[Self; 3]; 4] = {
-        const fn row(p: Polarity) -> [Theme; 3] {
+    const PRESETS: [[Self; 4]; 4] = {
+        const fn row(p: Polarity) -> [Theme; 4] {
             [
                 Theme::build(p, AppBrand::Default),
                 Theme::build(p, AppBrand::Docs),
                 Theme::build(p, AppBrand::Studio),
+                Theme::build(p, AppBrand::Editorial),
             ]
         }
         [
@@ -257,6 +270,9 @@ impl Theme {
 
     /// Generates every token for `polarity` and `brand` from the shared base scales.
     pub const fn build(polarity: Polarity, brand: AppBrand) -> Self {
+        if matches!(brand, AppBrand::Editorial) {
+            return super::editorial::build_editorial(polarity);
+        }
         let n = Scale::neutral(polarity);
         let p = polarity.profile();
         let dark = polarity.is_dark();
@@ -370,6 +386,49 @@ impl Theme {
         theme.with_accent(brand.accent())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) const fn from_editorial_parts(
+        polarity: Polarity,
+        surface: Surface,
+        state: StateLayer,
+        text: Text,
+        border: Border,
+        status: Status,
+        syntax: Syntax,
+        charts: ChartPalette,
+        scrim: ColorRgba,
+        elevation: Elevation,
+        typography: Typography,
+        spacing: Spacing,
+        radius: Radius,
+        motion: Motion,
+        density: UiDensity,
+        text_scale: f32,
+    ) -> Self {
+        Self {
+            polarity,
+            brand: AppBrand::Editorial,
+            accent: AppBrand::Editorial.accent(),
+            surface,
+            state,
+            text,
+            border,
+            status,
+            syntax,
+            charts,
+            scrim,
+            elevation,
+            typography,
+            spacing,
+            radius,
+            motion,
+            density,
+            text_scale,
+            explicit_text_scale: false,
+            base_radius: radius,
+        }
+    }
+
     /// Re-derives every accent-bound role (tone, link, focus ring, selection layer) for `accent`.
     pub const fn with_accent(mut self, accent: Accent) -> Self {
         let tone = Tone::derive(self.polarity, accent);
@@ -410,7 +469,7 @@ impl Theme {
         if explicit {
             self.explicit_text_scale = true;
         }
-        self.typography = Typography::scaled(s);
+        self.typography = Typography::scaled_from(self.brand.base_typography(), s);
         self.spacing = Spacing::for_density(self.density).scaled(s);
         self.radius = self.base_radius.scaled(s);
         self

@@ -113,11 +113,14 @@ pub struct Syntax {
     pub diff_del: ColorRgba,
 }
 
-/// Hybrid font strategy: OS system UI sans + bundled monospace with `ui-monospace` fallback.
+/// Hybrid font strategy: OS system UI sans, editorial serif, and monospace stacks with CSS
+/// generic fallbacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontStack {
     /// Native system UI sans-serif font stack.
     UiSans,
+    /// Editorial serif stack (`Iowan Old Style`, `Charter`, `Georgia`, `Times New Roman`, `ui-serif`, `serif`).
+    Serif,
     /// Monospace code font stack.
     Mono,
 }
@@ -128,6 +131,9 @@ impl FontStack {
         match self {
             Self::UiSans => {
                 "system-ui, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", Roboto, \"Helvetica Neue\", sans-serif"
+            }
+            Self::Serif => {
+                "\"Iowan Old Style\", \"Charter\", \"Georgia\", \"Times New Roman\", ui-serif, serif"
             }
             Self::Mono => {
                 "\"JetBrains Mono\", \"Geist Mono\", ui-monospace, \"SF Mono\", Menlo, Consolas, monospace"
@@ -154,6 +160,10 @@ pub struct TypeStyle {
 impl TypeStyle {
     const fn sans(size: f32, line_height: f32, weight: u16, tracking: f32) -> Self {
         Self { size, line_height, weight, tracking, family: FontStack::UiSans }
+    }
+
+    const fn serif(size: f32, line_height: f32, weight: u16, tracking: f32) -> Self {
+        Self { size, line_height, weight, tracking, family: FontStack::Serif }
     }
 
     const fn with_size(self, size: f32) -> Self {
@@ -194,7 +204,7 @@ const fn gentle_scale_factor(scale: f32) -> f32 {
     }
 }
 
-/// Type roles: dense UI (13/12/11), reading prose (15, docs 16/1.65), and display (48/36/28).
+/// Type roles: dense UI (13/12/11), reading prose (15, docs 16/1.65, serif 16/1.72), and display (48/36/28).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Typography {
     /// Compact metadata and captions (11px base).
@@ -207,6 +217,8 @@ pub struct Typography {
     pub body: TypeStyle,
     /// Long-form documentation prose (16px base).
     pub docs_body: TypeStyle,
+    /// Editorial serif body prose (`16px`, `1.72` line-height, [`FontStack::Serif`]).
+    pub serif_body: TypeStyle,
     /// Card and subsection titles (18px base).
     pub title: TypeStyle,
     /// Section headings (24px base).
@@ -229,6 +241,7 @@ impl Typography {
         ui: TypeStyle::sans(13.0, 1.45, 400, 0.0),
         body: TypeStyle::sans(15.0, 1.55, 400, 0.0),
         docs_body: TypeStyle::sans(16.0, 1.65, 400, 0.0),
+        serif_body: TypeStyle::serif(16.0, 1.72, 400, 0.0),
         title: TypeStyle::sans(18.0, 1.35, 600, -0.01),
         heading: TypeStyle::sans(24.0, 1.25, 600, -0.015),
         display_sm: TypeStyle::sans(28.0, 1.15, 600, -0.025),
@@ -243,22 +256,53 @@ impl Typography {
         },
     };
 
+    /// Editorial typography preset pairing [`FontStack::Serif`] prose & display hierarchy with
+    /// crisp [`FontStack::UiSans`] chrome and [`FontStack::Mono`] code.
+    pub const EDITORIAL: Self = Self {
+        caption: TypeStyle::sans(11.0, 1.4, 500, 0.06),
+        label: TypeStyle::sans(12.0, 1.35, 500, 0.02),
+        ui: TypeStyle::sans(13.0, 1.45, 400, 0.0),
+        body: TypeStyle::sans(15.0, 1.6, 400, 0.0),
+        docs_body: TypeStyle::serif(16.0, 1.72, 400, 0.0),
+        serif_body: TypeStyle::serif(16.0, 1.72, 400, 0.0),
+        title: TypeStyle::serif(19.0, 1.32, 600, -0.01),
+        heading: TypeStyle::serif(25.0, 1.22, 600, -0.015),
+        display_sm: TypeStyle::serif(29.0, 1.15, 600, -0.02),
+        display_md: TypeStyle::serif(36.0, 1.1, 600, -0.025),
+        display_lg: TypeStyle::serif(48.0, 1.06, 600, -0.03),
+        code: TypeStyle {
+            size: 13.0,
+            line_height: 1.6,
+            weight: 400,
+            tracking: 0.0,
+            family: FontStack::Mono,
+        },
+    };
+
     /// Computes a strictly-monotonic Dynamic Type ramp for `scale` (sanitized to `[0.5, 3.5]`).
     ///
-    /// Reading and UI roles (`caption`, `label`, `ui`, `code`, `body`, `docs_body`) scale
-    /// linearly so 150%–300% Dynamic Type meets WCAG 1.4.4 / 1.4.10 honestly. Display and title
-    /// roles taper gently while preserving strict hierarchy order across the entire `[0.5, 3.5]`
-    /// range (`caption < label < ui < body < docs_body < title < heading < display_sm < display_md
-    /// < display_lg`). Pure `const fn`, strictly 0 heap allocations.
+    /// Reading and UI roles (`caption`, `label`, `ui`, `code`, `body`, `docs_body`, `serif_body`)
+    /// scale linearly so 150%–300% Dynamic Type meets WCAG 1.4.4 / 1.4.10 honestly. Display and
+    /// title roles taper gently while preserving strict hierarchy order across the entire
+    /// `[0.5, 3.5]` range (`caption < label < ui < body < docs_body < title < heading < display_sm
+    /// < display_md < display_lg`). Pure `const fn`, strictly 0 heap allocations.
     #[inline]
     pub const fn scaled(scale: f32) -> Self {
+        Self::scaled_from(Self::DEFAULT, scale)
+    }
+
+    /// Computes a strictly-monotonic Dynamic Type ramp from `base` (preserving each role's
+    /// [`FontStack`], weight, tracking, and line-height ratio).
+    #[inline]
+    pub const fn scaled_from(base: Self, scale: f32) -> Self {
         let s = TextScale::sanitize(scale);
-        let d = Self::DEFAULT;
+        let d = base;
         let caption = d.caption.size * s;
         let label = d.label.size * s;
         let ui = d.ui.size * s;
         let body = d.body.size * s;
         let docs_body = d.docs_body.size * s;
+        let serif_body = d.serif_body.size * s;
         let title = tapered_size(d.title.size, s, 0.80, docs_body, 2.0);
         let heading = tapered_size(d.heading.size, s, 0.60, title, 4.0);
         let display_sm = tapered_size(d.display_sm.size, s, 0.50, heading, 4.0);
@@ -271,6 +315,7 @@ impl Typography {
             ui: d.ui.with_size(ui),
             body: d.body.with_size(body),
             docs_body: d.docs_body.with_size(docs_body),
+            serif_body: d.serif_body.with_size(serif_body),
             title: d.title.with_size(title),
             heading: d.heading.with_size(heading),
             display_sm: d.display_sm.with_size(display_sm),

@@ -25,7 +25,8 @@ use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_primitives::apply_clip;
 use crate::gpu::{MemoryPressureLevel, SkiaPluginContext};
 use crate::table_system::{
-    draw_shaped_or_bitmap, PluginTextCtx, PluginTextStyle, RemovedNodeLog, SkiaPaintPhase,
+    draw_shaped_or_bitmap, draw_shaped_or_bitmap_styled, PluginTextCtx, PluginTextStyle,
+    RemovedNodeLog, SkiaPaintPhase,
 };
 use crate::text::CosmicTextEngine;
 
@@ -350,6 +351,38 @@ impl<'a> DirectPaintCtx<'a> {
             x,
             y,
             style,
+        );
+    }
+
+    /// Draws shaped text at top-left `(x, y)` with an optional CSS `font-family` fallback list
+    /// and optional line-wrapping width `wrap_width`.
+    #[inline]
+    pub fn draw_text_styled(
+        &mut self,
+        text: &str,
+        x: f32,
+        y: f32,
+        style: PluginTextStyle,
+        font_family: &str,
+        wrap_width: Option<f32>,
+    ) {
+        if text.is_empty() || style.color.a() == 0 || !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        draw_shaped_or_bitmap_styled(
+            self.canvas,
+            self.font_mgr,
+            self.text_engine,
+            &mut self.caches.base_typefaces,
+            &mut self.caches.shaped_scratch,
+            &mut self.caches.stats.typeface_hits,
+            &mut self.caches.stats.typeface_misses,
+            text,
+            x,
+            y,
+            style,
+            font_family,
+            wrap_width,
         );
     }
 

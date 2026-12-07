@@ -354,6 +354,13 @@ pub trait StylePatchExt: Sized {
         self.row_patch_mut().set(Typography::FONT_STYLE, style);
         self
     }
+    /// Sets CSS `letter-spacing` in logical pixels (px).
+    #[inline]
+    fn letter_spacing(mut self, px: f32) -> Self {
+        self.row_patch_mut()
+            .set(Typography::LETTER_SPACING, sanitize(px));
+        self
+    }
     /// Sets `Typography::text_decoration`.
     #[inline]
     fn text_decoration(mut self, decoration: TextDecoration) -> Self {

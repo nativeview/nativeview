@@ -30,7 +30,8 @@ use nativeview_style::{
     E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, L_GAP, L_MAR_LEFT,
     L_MAR_RIGHT, L_PAD_LEFT, L_PAD_RIGHT, L_WIDTH, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS,
     OVERRIDE_CAPTURE_MODE, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP,
-    OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LINE_HEIGHT,
+    OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING,
+    OVERRIDE_LINE_HEIGHT,
     OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y,
     OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
     OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_USER_SELECT,
@@ -604,6 +605,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
         tx.edit::<Typography>(n)
             .font_family("Mono")
             .line_height(Length::points(22.0))
+            .letter_spacing(1.5)
             .font_weight(700)
             .font_style(FontStyle::Italic)
             .text_align(TextAlign::Right)
@@ -633,6 +635,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
             | OVERRIDE_BACKGROUND_FILL
             | OVERRIDE_FONT_FAMILY
             | OVERRIDE_LINE_HEIGHT
+            | OVERRIDE_LETTER_SPACING
             | OVERRIDE_FONT_WEIGHT
             | OVERRIDE_FONT_STYLE
             | OVERRIDE_TEXT_ALIGN
@@ -659,6 +662,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
         .background_fill(BackgroundFill::Solid(ColorRgba::rgb(255, 0, 0)))
         .font_family("Sans")
         .line_height_px(14.0)
+        .letter_spacing(-0.25)
         .font_weight(400)
         .font_style(FontStyle::Normal)
         .text_align(TextAlign::Left)
@@ -708,6 +712,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
     let typo = store.try_row::<Typography>(node).expect("Typography must stay attached");
     assert_eq!(typo.font_family(), "Mono");
     assert_eq!(typo.line_height(), Length::points(22.0));
+    assert_eq!(typo.letter_spacing(), 1.5);
     assert_eq!(typo.font_weight(), 700);
     assert_eq!(typo.font_style(), FontStyle::Italic);
     assert_eq!(typo.text_align(), TextAlign::Right);
@@ -844,4 +849,86 @@ fn typed_style_named_container_apply_merge_and_clear() {
     let resp = store.try_row::<Responsive>(node).expect("Responsive");
     assert_eq!(resp.container_name(), "");
     assert!(resp.container_rules().is_none());
+}
+
+#[test]
+fn letter_spacing_and_italic_round_trip_merge_clear_and_override() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    // Positive tracking (`1.2`), negative display tracking (`-0.5`), and explicit `0.0` round-trip.
+    for (val, expected) in [(1.2_f32, 1.2_f32), (-0.5, -0.5), (0.0, 0.0), (f32::NAN, 0.0)] {
+        let st = TypedStyle::new().letter_spacing(val).italic();
+        assert_eq!(st.letter_spacing, Some(expected));
+        assert_eq!(st.font_style, Some(FontStyle::Italic));
+        let mut tx = store.tx();
+        st.apply_to_tx(&mut tx, node);
+        tx.commit_into(&mut changes);
+
+        let typo = store.try_row::<Typography>(node).expect("Typography attached");
+        assert!(typo.is_letter_spacing_explicit());
+        assert_eq!(typo.letter_spacing(), expected);
+        assert!(typo.is_font_style_explicit());
+        assert_eq!(typo.font_style(), FontStyle::Italic);
+    }
+
+    // Merge overrides letter_spacing cleanly (last writer wins).
+    let base = TypedStyle::new().letter_spacing(1.2).font_weight(600);
+    let over = TypedStyle::new().letter_spacing(-0.5);
+    let merged = base.merged(&over);
+    assert_eq!(merged.letter_spacing, Some(-0.5));
+    assert_eq!(merged.font_weight, Some(600));
+
+    // Override mask protects standalone letter_spacing during both apply and clear_diff_from.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Typography>(node).letter_spacing(2.25);
+        tx.commit_into(&mut changes);
+    }
+    let mut ov = StyleOverrideMask::new();
+    ov.mark_extra(OVERRIDE_LETTER_SPACING);
+    assert!(ov.has_any_typography_table_override());
+
+    let styled = TypedStyle::new().letter_spacing(-0.75).font_weight(500);
+    {
+        let mut tx = store.tx();
+        styled.apply_to_tx_with_prev(None, &mut tx, node, Some(&ov));
+        tx.commit_into(&mut changes);
+    }
+    let typo = store.try_row::<Typography>(node).expect("Typography");
+    assert_eq!(typo.letter_spacing(), 2.25, "override mask must preserve standalone letter_spacing");
+    assert_eq!(typo.font_weight(), 500);
+
+    {
+        let mut tx = store.tx();
+        styled.clear_diff_from(None, &mut tx, node, Some(&ov));
+        tx.commit_into(&mut changes);
+    }
+    let typo = store
+        .try_row::<Typography>(node)
+        .expect("Typography must stay attached when letter_spacing is overridden");
+    assert!(typo.is_letter_spacing_explicit());
+    assert_eq!(typo.letter_spacing(), 2.25);
+    assert!(!typo.is_font_weight_explicit());
+
+    // Unmasked clear drops letter_spacing cleanly.
+    {
+        let mut tx = store.tx();
+        let only_ls = TypedStyle::new().letter_spacing(0.8);
+        only_ls.apply_to_tx(&mut tx, node);
+        only_ls.clear_diff_from(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert!(
+        store.try_row::<Typography>(node).is_none(),
+        "clearing sole Typography field must detach Typography"
+    );
 }

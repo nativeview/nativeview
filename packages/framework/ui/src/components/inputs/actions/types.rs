@@ -110,4 +110,7 @@ pub enum BadgeVariant {
     Warning,
     /// Error / destructive status badge.
     Danger,
+    /// Whisper-quiet editorial hairline badge (1px hairline border, ultra-subtle surface tint,
+    /// muted ink text, and clean tracking).
+    Hairline,
 }

@@ -37,6 +37,7 @@ impl TypedStyle {
     pub(crate) const fn any_typography_non_mask(&self) -> bool {
         self.font_family.is_some()
             || self.line_height.is_some()
+            || self.letter_spacing.is_some()
             || self.font_weight.is_some()
             || self.font_style.is_some()
             || self.text_align.is_some()
@@ -106,6 +107,7 @@ impl TypedStyle {
         if let Some(v) = other.flex_wrap { self.flex_wrap = Some(v); }
         if let Some(ref v) = other.font_family { self.font_family = Some(v.clone()); }
         if let Some(v) = other.line_height { self.line_height = Some(v); }
+        if let Some(v) = other.letter_spacing { self.letter_spacing = Some(v); }
         if let Some(v) = other.font_weight { self.font_weight = Some(v); }
         if let Some(v) = other.font_style { self.font_style = Some(v); }
         if let Some(v) = other.text_align { self.text_align = Some(v); }

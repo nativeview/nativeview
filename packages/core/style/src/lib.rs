@@ -99,7 +99,8 @@ pub use override_mask::{
     OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_TOUCH_ACTION,
     OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
     OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_INTERACTION_EXTRA_BITS,
-    OVERRIDE_LAYOUT_EXTRA_BITS, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR,
+    OVERRIDE_LAYOUT_EXTRA_BITS, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
+    OVERRIDE_OVERFLOW_ANCHOR,
     OVERRIDE_OVERFLOW_BOTH, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y,
     OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
     OVERRIDE_RESPONSIVE_EXTRA_BITS, OVERRIDE_SCROLL_EXTRA_BITS, OVERRIDE_SHOW_ON,
@@ -160,6 +161,8 @@ pub struct TypedStyle {
     pub font_family: Option<Cow<'static, str>>,
     /// Line height as points or percentage ratio.
     pub line_height: Option<Length>,
+    /// CSS `letter-spacing` in logical pixels (px).
+    pub letter_spacing: Option<f32>,
     /// Numeric font weight (`1..=1000`).
     pub font_weight: Option<u16>,
     /// Font style (`Normal`, `Italic`, `Oblique`).
@@ -231,6 +234,7 @@ impl TypedStyle {
             flex_wrap: None,
             font_family: None,
             line_height: None,
+            letter_spacing: None,
             font_weight: None,
             font_style: None,
             text_align: None,

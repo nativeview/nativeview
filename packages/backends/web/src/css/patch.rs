@@ -476,15 +476,14 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
             write_u64(out, u64::from(Typography::FONT_WEIGHT.get(t.tw).clamp(1, 1000)));
             out.push(';');
         }
-        if prop_written(t.tm, Typography::FONT_STYLE) {
-            crate::css::write_font_style_css(Typography::FONT_STYLE.get(t.tw), out);
+        if prop_written(t.tm, Typography::FONT_STYLE) { crate::css::write_font_style_css(Typography::FONT_STYLE.get(t.tw), out); }
+        if prop_written(t.tm, Typography::LETTER_SPACING) {
+            out.push_str("letter-spacing:");
+            crate::css::write_px(canonical_f32(Typography::LETTER_SPACING.get(t.tw)), out);
+            out.push(';');
         }
-        if prop_written(t.tm, Typography::TEXT_DECORATION) {
-            crate::css::write_text_decoration_css(Typography::TEXT_DECORATION.get(t.tw), out);
-        }
-        if prop_written(t.tm, Typography::USER_SELECT) {
-            crate::css::write_user_select_css(Typography::USER_SELECT.get(t.tw), out);
-        }
+        if prop_written(t.tm, Typography::TEXT_DECORATION) { crate::css::write_text_decoration_css(Typography::TEXT_DECORATION.get(t.tw), out); }
+        if prop_written(t.tm, Typography::USER_SELECT) { crate::css::write_user_select_css(Typography::USER_SELECT.get(t.tw), out); }
     }
 
     if let (Some(store), Some(cid)) = (store, t.cols_id)

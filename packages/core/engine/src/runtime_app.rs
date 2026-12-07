@@ -171,4 +171,10 @@ pub trait RuntimeApp {
     ) -> bool {
         false
     }
+
+    /// Updates the host's ambient OS [`nativeview_abi::ColorScheme`] (`Light` / `Dark`) on this
+    /// app. Returns `true` when the active color scheme changed and a re-render should follow.
+    fn set_color_scheme(&mut self, _scheme: nativeview_abi::ColorScheme) -> bool {
+        false
+    }
 }

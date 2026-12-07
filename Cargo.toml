@@ -324,7 +324,7 @@ nativeview-svg-web = { path = "packages/modules/svg/web" }
 nativeview-system-env = { version = "0.1.0-rc.1", path = "packages/modules/system-env" }
 nativeview-system-env-web = { path = "packages/modules/system-env/web" }
 nativeview-text-input = { version = "0.1.0-rc.1", path = "packages/modules/text-input" }
-nativeview-text-input-skia = { path = "packages/modules/text-input/skia" }
+nativeview-text-input-skia = { version = "0.1.0-rc.1", path = "packages/modules/text-input/skia" }
 nativeview-text-input-web = { path = "packages/modules/text-input/web" }
 nativeview-toggle = { version = "0.1.0-rc.1", path = "packages/modules/toggle" }
 nativeview-toggle-skia = { path = "packages/modules/toggle/skia" }

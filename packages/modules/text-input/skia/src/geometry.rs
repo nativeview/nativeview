@@ -4,7 +4,7 @@
 use nativeview_engine::editing::{clamp_grapheme_boundary, grapheme_boundaries, grapheme_count};
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{resolve_inherited_font, Layout, TextContent};
+use nativeview_tables::tables::{resolve_inherited_font, Layout, TextContent, Typography, Visual};
 use nativeview_text_input::{effective_multiline, is_password_input, InputKind, TextInput};
 
 use nativeview_backend_skia::{CosmicTextEngine, DEFAULT_FONT_WEIGHT};
@@ -65,6 +65,27 @@ pub fn resolved_font_size(store: &NodeStore, id: NodeId, fallback: f32) -> f32 {
     resolve_inherited_font(store, id, fallback, DEFAULT_FONT_WEIGHT).0
 }
 
+/// Resolves the inherited CSS `font-family` string from `id` or its nearest styled ancestor.
+#[inline]
+pub fn resolved_font_family(store: &NodeStore, id: NodeId) -> &str {
+    let mut cur = Some(id);
+    for _ in 0..128 {
+        let Some(nid) = cur else {
+            break;
+        };
+        if let Some(typo) = store.try_row::<Typography>(nid)
+            && typo.is_font_family_explicit()
+        {
+            let fam = typo.font_family().trim();
+            if !fam.is_empty() {
+                return fam;
+            }
+        }
+        cur = store.parent(nid);
+    }
+    ""
+}
+
 #[inline]
 pub fn sanitize_scale(scale: f32) -> f32 {
     if scale.is_finite() && scale > 0.0 {
@@ -113,14 +134,34 @@ pub fn compute_text_input_inner_rect(
             )
         })
         .unwrap_or((0.0, 0.0, 0.0, 0.0));
-    if pad_t == 0.0 && pad_b == 0.0 && rect.height > font_size * 1.4 {
-        pad_t = ((rect.height - font_size * 1.35) * 0.5).max(0.0);
+    let bw = store
+        .try_row::<Visual>(id)
+        .map(|v| v.border_width())
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or(0.0);
+    let inset_l = pad_l.max(bw);
+    let inset_r = pad_r.max(bw);
+    let inset_b = pad_b.max(bw);
+    let line_h = (font_size * 1.35).max(font_size + 2.0);
+    let multiline = is_multiline_node(store, id);
+    if !multiline {
+        let base_top = pad_t.max(bw);
+        let content_h = (rect.height - base_top - inset_b).max(0.0);
+        if content_h > line_h + 1.0 {
+            pad_t = base_top + (content_h - line_h) * 0.5;
+        } else if pad_t == 0.0 && pad_b == 0.0 && rect.height > font_size * 1.4 {
+            pad_t = ((rect.height - font_size * 1.35) * 0.5).max(0.0);
+        } else {
+            pad_t = base_top;
+        }
+    } else {
+        pad_t = pad_t.max(bw);
     }
     LayoutRect {
-        x: rect.x + pad_l,
+        x: rect.x + inset_l,
         y: rect.y + pad_t,
-        width: (rect.width - pad_l - pad_r).max(1.0),
-        height: (rect.height - pad_t - pad_b).max(1.0),
+        width: (rect.width - inset_l - inset_r).max(1.0),
+        height: (rect.height - pad_t - inset_b).max(1.0),
     }
 }
 

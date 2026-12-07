@@ -109,6 +109,15 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             WindowEvent::Focused(true) => {
+                if self.options.initial_color_scheme.is_none() {
+                    let scheme = self
+                        .windows
+                        .get(&window_id)
+                        .and_then(|w| w.window.theme())
+                        .map(crate::winit_theme_to_color_scheme)
+                        .unwrap_or_else(crate::detect_os_color_scheme);
+                    self.apply_os_color_scheme(scheme);
+                }
                 if self.host_services.refresh_os_theme_on_focus() {
                     let _ = self.dispatch_per_window_theme();
                     self.host_services.request_frame_wake();
@@ -211,6 +220,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.apply_window_extent(window_id, extent, scale_factor as f32, "scale factor");
             }
             WindowEvent::ThemeChanged(theme) => {
+                if self.options.initial_color_scheme.is_none() {
+                    self.apply_os_color_scheme(crate::winit_theme_to_color_scheme(theme));
+                }
                 let _ = self.host_services.update_global_theme_from_winit(theme);
                 let _ = self.dispatch_per_window_theme();
             }
@@ -514,6 +526,24 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn apply_os_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) {
+        for sw in self.windows.values_mut() {
+            if sw.session.app_mut().set_color_scheme(scheme) {
+                if let Err(err) = sw.session.render_and_rasterize() {
+                    eprintln!("[nativeview-backend-skia-desktop] theme-change render error: {err}");
+                }
+                sw.sync_ime_state();
+                sw.sync_a11y_state(false);
+                sw.request_redraw();
+            }
+        }
+        if let Some(primary) = self.primary_session.as_mut()
+            && primary.app_mut().set_color_scheme(scheme)
+        {
+            let _ = primary.render_and_rasterize();
         }
     }
 

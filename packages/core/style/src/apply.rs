@@ -31,7 +31,8 @@ use crate::mask::{
 use crate::override_mask::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_TOUCH_ACTION,
     OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
-    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR,
+    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
+    OVERRIDE_OVERFLOW_ANCHOR,
     OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
     OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES,
     OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
@@ -264,6 +265,9 @@ impl TypedStyle {
                     || !prev.is_some_and(|p| p.font_family.as_ref() == Some(*ff))
             });
         let write_lh = self.line_height.filter(|_| ov_extra & OVERRIDE_LINE_HEIGHT == 0);
+        let write_ls = self
+            .letter_spacing
+            .filter(|_| ov_extra & OVERRIDE_LETTER_SPACING == 0);
         let write_fw = self.font_weight.filter(|_| ov_extra & OVERRIDE_FONT_WEIGHT == 0);
         let write_fs = self.font_style.filter(|_| ov_extra & OVERRIDE_FONT_STYLE == 0);
         let write_ta = self.text_align.filter(|_| ov_extra & OVERRIDE_TEXT_ALIGN == 0);
@@ -274,6 +278,7 @@ impl TypedStyle {
         if tm == 0
             && write_ff.is_none()
             && write_lh.is_none()
+            && write_ls.is_none()
             && write_fw.is_none()
             && write_fs.is_none()
             && write_ta.is_none()
@@ -289,6 +294,7 @@ impl TypedStyle {
         if tm & S_FONT_SIZE != 0 { typo = typo.font_size(self.style.font_size); }
         if let Some(ff) = write_ff { typo = typo.font_family(ff); }
         if let Some(lh) = write_lh { typo = typo.line_height(lh); }
+        if let Some(ls) = write_ls { typo = typo.letter_spacing(ls); }
         if let Some(w) = write_fw { typo = typo.font_weight(w); }
         if let Some(fs) = write_fs { typo = typo.font_style(fs); }
         if let Some(align) = write_ta { typo = typo.text_align(align); }

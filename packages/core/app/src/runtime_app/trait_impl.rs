@@ -247,4 +247,8 @@ impl RuntimeApp for ReactiveRuntimeApp {
             })
         })
     }
+
+    fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool {
+        ReactiveRuntimeApp::set_color_scheme(self, scheme)
+    }
 }

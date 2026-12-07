@@ -75,15 +75,25 @@ fn Showcase() -> impl View {
         BadgeVariant::Success,
         BadgeVariant::Warning,
         BadgeVariant::Danger,
+        BadgeVariant::Hairline,
     ]
     .into_iter()
-    .map(|v| {
-        AnyView::new(
-            Badge::builder()
-                .label(format!("{v:?}"))
-                .variant(v)
-                .build(),
-        )
+    .flat_map(|v| {
+        [
+            AnyView::new(
+                Badge::builder()
+                    .label(format!("{v:?}"))
+                    .variant(v)
+                    .build(),
+            ),
+            AnyView::new(
+                Badge::builder()
+                    .label(format!("{v:?} subtle"))
+                    .variant(v)
+                    .subtle(true)
+                    .build(),
+            ),
+        ]
     })
     .collect();
 

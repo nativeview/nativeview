@@ -195,19 +195,21 @@ impl TypedStyle {
         self.line_height(Length::percent(Self::sanitize(ratio * 100.0).max(0.0)))
     }
 
+    /// Sets CSS `letter-spacing` in logical pixels (px).
+    #[inline]
+    pub fn letter_spacing(mut self, px: f32) -> Self { self.letter_spacing = Some(Self::sanitize(px)); self }
+
     /// Sets numeric `font-weight` clamped to `1..=1000`.
     #[inline]
-    pub fn font_weight(mut self, weight: u16) -> Self {
-        self.font_weight = Some(weight.clamp(1, 1000));
-        self
-    }
+    pub fn font_weight(mut self, weight: u16) -> Self { self.font_weight = Some(weight.clamp(1, 1000)); self }
 
     /// Sets `font-style` (`Normal`, `Italic`, `Oblique`).
     #[inline]
-    pub fn font_style(mut self, style: FontStyle) -> Self {
-        self.font_style = Some(style);
-        self
-    }
+    pub fn font_style(mut self, style: FontStyle) -> Self { self.font_style = Some(style); self }
+
+    /// Shorthand for [`Self::font_style`] with [`FontStyle::Italic`].
+    #[inline]
+    pub fn italic(self) -> Self { self.font_style(FontStyle::Italic) }
 
     /// Sets horizontal `text-align`.
     #[inline]

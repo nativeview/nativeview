@@ -9,7 +9,8 @@ use core::task::Waker;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    DecodeError, EventBatchBuf, FrameId, NodeId, NvDirectHostEnv, SurfaceId, TimestampUs,
+    ColorScheme, DecodeError, EventBatchBuf, FrameId, NodeId, NvDirectHostEnv, SurfaceId,
+    TimestampUs,
 };
 use nativeview_engine::{
     AppFrame, AppWake, BackendApplyStats, BackendError, PersistenceError, RuntimeApp, StateFile,
@@ -19,7 +20,7 @@ use nativeview_interop::traits::reactive::{
     dispatch_window_inset_events, provide_root_trait_store_in_scope, ReactiveTraitStore,
 };
 use nativeview_interop::traits::{
-    ContainerSize, KeyboardInsets, SafeAreaInsets, TextScale, TraitStore,
+    ContainerSize, HighContrast, KeyboardInsets, SafeAreaInsets, TextScale, TraitStore,
 };
 use nativeview_reactive::{
     in_scope, provide_context_in_scope, HydrationReport, ScopeId, SlabConflictPolicy, SnapshotError,
@@ -203,6 +204,22 @@ impl ReactiveRuntimeApp {
         &self.traits
     }
 
+    /// Updates the ambient [`ColorScheme`] trait (`Light` / `Dark`) inside this surface's reactive
+    /// runtime, returning `true` when the value changed.
+    pub fn set_color_scheme(&self, scheme: ColorScheme) -> bool {
+        let traits = &self.traits;
+        self.surface
+            .run_in_runtime(|| traits.set::<ColorScheme>(scheme))
+    }
+
+    /// Updates the ambient [`HighContrast`] trait inside this surface's reactive runtime,
+    /// returning `true` when the value changed.
+    pub fn set_high_contrast(&self, high_contrast: bool) -> bool {
+        let traits = &self.traits;
+        self.surface
+            .run_in_runtime(|| traits.set::<HighContrast>(high_contrast))
+    }
+
     /// Borrows the [`DirectHostHandle`] for synchronous direct host-service calls.
     #[inline]
     pub fn direct_host(&self) -> &DirectHostHandle {
@@ -234,15 +251,19 @@ impl ReactiveRuntimeApp {
         let kb = prev.traits.peek::<KeyboardInsets>();
         let sa = prev.traits.peek::<SafeAreaInsets>();
         let ts = prev.traits.peek::<TextScale>();
-        let cs = prev.traits.peek::<ContainerSize>();
+        let csize = prev.traits.peek::<ContainerSize>();
+        let scheme = prev.traits.peek::<ColorScheme>();
+        let hc = prev.traits.peek::<HighContrast>();
         let traits = &self.traits;
         self.surface.run_in_runtime(|| {
             traits.set::<KeyboardInsets>(kb);
             traits.set::<SafeAreaInsets>(sa);
             traits.set::<TextScale>(ts);
-            if cs.width > 0.0 && cs.height > 0.0 {
-                let _ = traits.update_viewport(cs.width, cs.height);
+            if csize.width > 0.0 && csize.height > 0.0 {
+                let _ = traits.update_viewport(csize.width, csize.height);
             }
+            traits.set::<ColorScheme>(scheme);
+            traits.set::<HighContrast>(hc);
         });
         self.direct_host.inherit_env_from(&prev.direct_host);
         self.direct_events.copy_retained_from(&prev.direct_events);

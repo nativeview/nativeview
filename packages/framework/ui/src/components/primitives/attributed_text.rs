@@ -95,9 +95,13 @@ pub enum DiffSpanKind {
 /// Multi-run inline attributed paragraph container establishing a native `NvParagraphSpan` inline
 /// formatting context for child [`TextSpan`], [`DiffSpan`], and [`Text`] runs.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn AttributedText(
     #[prop(default)] text_align: OptProp<TextAlign>,
     #[prop(default)] font_size: OptProp<f32>,
+    #[prop(default)] font_family: OptTextProp,
+    #[prop(default)] line_height_ratio: OptProp<f32>,
+    #[prop(default)] letter_spacing: OptProp<f32>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
@@ -105,6 +109,9 @@ pub fn AttributedText(
 ) -> impl View {
     let text_align = text_align.into_copy();
     let font_size = font_size.into_copy();
+    let font_family = font_family.into_copy();
+    let line_height_ratio = line_height_ratio.into_copy();
+    let letter_spacing = letter_spacing.into_copy();
     let nv_style = nv_style.into_copy();
 
     let inline_root_mod = table_fn(|tx, node| {
@@ -121,9 +128,19 @@ pub fn AttributedText(
             let mut sb = TypedStyle::new()
                 .color(theme.text.primary)
                 .font_size(font_size.get().unwrap_or(theme.typography.body.size))
-                .line_height_ratio(theme.typography.body.line_height)
+                .line_height_ratio(
+                    line_height_ratio
+                        .get()
+                        .unwrap_or(theme.typography.body.line_height),
+                )
                 .font_weight(theme.typography.body.weight)
                 .overflow_wrap(OverflowWrap::BreakWord);
+            if let Some(ff) = font_family.get() {
+                sb = sb.font_family(ff);
+            }
+            if let Some(ls) = letter_spacing.get() {
+                sb = sb.letter_spacing(ls);
+            }
             if let Some(align) = text_align.get() {
                 sb = sb.text_align(align);
             }

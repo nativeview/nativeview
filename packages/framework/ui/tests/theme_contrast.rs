@@ -9,11 +9,11 @@ use nativeview_interop::traits::UiDensity;
 use nativeview_interop::{ColorScheme, ContrastLevel};
 use nativeview_ui::{
     apca_contrast, composite, relative_luminance, wcag_contrast, Accent, AppBrand, Appearance,
-    accent_indicator, badge_colors, button_colors, calendar_day_colors, checkbox_colors,
-    error_indicator, error_text, radio_colors, select_colors, selected_text, slider_colors,
-    switch_colors, tab_colors,
-    toast_tone, BadgeVariant, Breakpoint, ButtonVariant, ControlColors, Layer, Oklch, Polarity, Scale,
-    Theme, ThemeConfig, ThemeMode, ToastVariant,
+    accent_indicator, badge_colors, badge_subtle_colors, button_colors, calendar_day_colors,
+    checkbox_colors, error_indicator, error_text, radio_colors, select_colors, selected_text,
+    slider_colors, switch_colors, tab_colors, toast_tone, BadgeVariant, Breakpoint, ButtonVariant,
+    ControlColors, FontStack, Layer, Oklch, Polarity, Scale, Theme, ThemeConfig, ThemeMode,
+    ToastVariant,
 };
 
 /// `(min WCAG ratio, min |APCA Lc|)` per role.
@@ -123,8 +123,10 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
                 BadgeVariant::Success,
                 BadgeVariant::Warning,
                 BadgeVariant::Danger,
+                BadgeVariant::Hairline,
             ] {
                 control(format!("{name} Badge::{v:?}@{sn}"), badge_colors(&t, v), on);
+                control(format!("{name} Badge::{v:?}(subtle)@{sn}"), badge_subtle_colors(&t, v), on);
             }
             for (selected, focused) in [(false, false), (false, true), (true, false), (true, true)] {
                 let c = tab_colors(&t, selected, focused);
@@ -528,4 +530,52 @@ fn role_paint_border_width_is_identical_in_every_state_including_focus() {
         }
         same(&name, "Calendar day", day);
     }
+}
+
+#[test]
+fn editorial_brand_resolves_distinct_high_contrast_light_and_dark_tokens_and_serif_stack() {
+    let cfg = ThemeConfig::new(AppBrand::Editorial);
+    assert_eq!(cfg.mode, ThemeMode::System);
+
+    let light = cfg.resolve(Appearance::LIGHT);
+    let dark = cfg.resolve(Appearance::DARK);
+
+    assert_eq!(light.brand, AppBrand::Editorial);
+    assert_eq!(dark.brand, AppBrand::Editorial);
+    assert!(!light.is_dark());
+    assert!(dark.is_dark());
+
+    // Warm Alabaster Light vs Archival Obsidian Dark must be completely distinct across all core roles.
+    assert_eq!(light.surface.canvas, ColorRgba::rgb(0xF0, 0xED, 0xE6));
+    assert_eq!(light.surface.base, ColorRgba::rgb(0xFF, 0xFE, 0xFB));
+    assert_eq!(light.text.primary, ColorRgba::rgb(0x17, 0x16, 0x14));
+    assert_eq!(light.status.accent.solid, ColorRgba::rgb(0x17, 0x16, 0x14));
+    assert_eq!(light.status.accent.on_solid, ColorRgba::rgb(0xFF, 0xFE, 0xFB));
+
+    assert_eq!(dark.surface.canvas, ColorRgba::rgb(0x0D, 0x0D, 0x0C));
+    assert_eq!(dark.surface.base, ColorRgba::rgb(0x14, 0x14, 0x12));
+    assert_eq!(dark.surface.raised, ColorRgba::rgb(0x1A, 0x1A, 0x17));
+    assert_eq!(dark.text.primary, ColorRgba::rgb(0xF4, 0xF2, 0xEC));
+    assert_eq!(dark.status.accent.solid, ColorRgba::rgb(0xE8, 0xE4, 0xDC));
+
+    assert_ne!(light.surface.canvas, dark.surface.canvas);
+    assert_ne!(light.surface.base, dark.surface.base);
+    assert_ne!(light.text.primary, dark.text.primary);
+    assert_ne!(light.border.default, dark.border.default);
+    assert_ne!(light.status.accent.solid, Theme::preset(Polarity::Light, AppBrand::Default).status.accent.solid);
+
+    // High contrast check in both polarities.
+    assert!(wcag_contrast(light.text.primary, light.surface.base) >= 15.0);
+    assert!(wcag_contrast(dark.text.primary, dark.surface.base) >= 15.0);
+    assert!(wcag_contrast(light.status.accent.on_solid, light.status.accent.solid) >= 15.0);
+    assert!(wcag_contrast(dark.status.accent.on_solid, dark.status.accent.solid) >= 12.0);
+
+    // Editorial Serif stack is exposed and preserved across Dynamic Type scaling.
+    assert!(FontStack::Serif.css().contains("Iowan Old Style"));
+    assert!(FontStack::Serif.css().contains("Georgia"));
+    assert!(FontStack::Serif.css().contains("serif"));
+    assert_eq!(light.typography.serif_body.family, FontStack::Serif);
+    assert_eq!(light.typography.docs_body.family, FontStack::Serif);
+    assert_eq!(light.with_text_scale(1.5).typography.serif_body.family, FontStack::Serif);
+    assert_eq!(light.with_text_scale(1.5).typography.heading.family, FontStack::Serif);
 }

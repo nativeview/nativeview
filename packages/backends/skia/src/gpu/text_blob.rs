@@ -255,17 +255,18 @@ pub(crate) fn resolve_typeface(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn assemble_text_blob(
+fn assemble_text_blob_with_family(
     font_mgr: &FontMgr,
     text_engine: &CosmicTextEngine,
     base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     shaped_scratch: &mut SkiaShapedRuns,
     text: &str,
     params: TextLayoutParams,
+    font_family: &str,
     typeface_hits: &mut u64,
     typeface_misses: &mut u64,
 ) -> Option<TextBlob> {
-    let has_fonts = text_engine.shape_for_skia_runs_params(text, params, shaped_scratch);
+    let has_fonts = text_engine.shape_for_skia_runs_with_family(text, params, font_family, shaped_scratch);
     if !has_fonts || shaped_scratch.glyphs.is_empty() {
         return None;
     }
@@ -310,20 +311,23 @@ fn assemble_text_blob(
     builder.make()
 }
 
-/// Builds a transient `TextBlob` without inserting into `text_blobs` or altering text-blob cache
-/// telemetry (used for per-frame changing developer HUD banners).
+/// Builds a transient `TextBlob` with an optional CSS `font-family` stack without inserting into
+/// `text_blobs` or altering text-blob cache telemetry (used for HUD banners and plugin text drawing).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build_transient_text_blob(
+pub(crate) fn build_transient_text_blob_with_family(
     font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
     base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     shaped_scratch: &mut SkiaShapedRuns, text: &str, font_size: f32, font_weight: u16,
-    monospace: bool, text_align: TextAlign, wrap_width: Option<f32>, align_width: f32,
+    monospace: bool, font_family: &str, text_align: TextAlign, wrap_width: Option<f32>, align_width: f32,
     typeface_hits: &mut u64, typeface_misses: &mut u64,
 ) -> Option<TextBlob> {
     if text.is_empty() { return None; }
     let params = TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, align_width)
         .with_monospace(monospace);
-    assemble_text_blob(font_mgr, text_engine, base_typefaces, shaped_scratch, text, params, typeface_hits, typeface_misses)
+    assemble_text_blob_with_family(
+        font_mgr, text_engine, base_typefaces, shaped_scratch, text, params, font_family,
+        typeface_hits, typeface_misses,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -358,13 +362,14 @@ pub(crate) fn get_or_build_text_blob(
     }
     *blob_misses = blob_misses.saturating_add(1);
 
-    let blob = assemble_text_blob(
+    let blob = assemble_text_blob_with_family(
         font_mgr,
         text_engine,
         base_typefaces,
         shaped_scratch,
         text,
         params,
+        "",
         typeface_hits,
         typeface_misses,
     );

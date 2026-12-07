@@ -3,7 +3,7 @@
 //! device-pixel-snapped vertical caret).
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, Xxh64Hasher};
 use nativeview_backend_skia::{
     to_skia_color, DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginTextStyle,
     RemovedNodeCursor, RemovedNodeLog, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR,
@@ -18,10 +18,31 @@ use skia_safe::{ClipOp, Paint, PaintStyle, Picture, RRect, Rect};
 use crate::geometry::{
     compute_caret_raw_rect, compute_text_input_inner_rect, compute_text_input_scroll_x,
     is_multiline_node, is_secure_node, measure_caret_advance, raw_text_input_value,
-    sanitize_scale, selection_rects_for_range, snap_caret_rect,
+    resolved_font_family, sanitize_scale, selection_rects_for_range, snap_caret_rect,
 };
 
-const PLACEHOLDER_COLOR: Rgba = Rgba::new(148, 163, 184, 180);
+const PLACEHOLDER_FALLBACK_COLOR: Rgba = Rgba::new(148, 163, 184, 180);
+
+/// Derives a harmonious muted placeholder ink from the input's resolved text color so placeholders
+/// stay legible and restrained on both light paper and dark surfaces.
+#[inline]
+fn placeholder_color_for(text_color: Rgba) -> Rgba {
+    if text_color.a() == 0 {
+        return PLACEHOLDER_FALLBACK_COLOR;
+    }
+    let alpha = ((u32::from(text_color.a()) * 138 + 127) / 255).clamp(96, 175) as u8;
+    Rgba::new(text_color.r(), text_color.g(), text_color.b(), alpha)
+}
+
+#[inline]
+fn hash_font_family(family: &str) -> u64 {
+    if family.is_empty() {
+        return 0;
+    }
+    let mut h = Xxh64Hasher::new(0x5449_4646);
+    h.update(family.as_bytes());
+    h.digest()
+}
 
 
 #[inline]
@@ -87,6 +108,7 @@ struct InputPicKey {
     text_color: u32,
     font_size_bits: u32,
     font_weight: u16,
+    font_family_hash: u64,
     plugin_epoch: u64,
     focus_key: u64,
 }
@@ -136,6 +158,7 @@ pub(crate) fn draw_text_input_cached(
         return;
     }
     let rect = ctx.rect();
+    let font_family = resolved_font_family(store, id);
     let key = InputPicKey {
         x_bits: rect.x.to_bits(),
         y_bits: rect.y.to_bits(),
@@ -146,6 +169,7 @@ pub(crate) fn draw_text_input_cached(
         text_color: ctx.inherited_text_color().0,
         font_size_bits: ctx.font_size().to_bits(),
         font_weight: ctx.font_weight(),
+        font_family_hash: hash_font_family(font_family),
         plugin_epoch: ctx.plugin_epoch(),
         focus_key,
     };
@@ -206,6 +230,7 @@ fn draw_text_input_direct(
         14.0
     };
     let font_weight = ctx.font_weight();
+    let font_family = resolved_font_family(store, id);
 
     let is_focused = focus.focused_node == Some(id);
     let text_rect = compute_text_input_inner_rect(store, id, rect, font_size);
@@ -269,18 +294,21 @@ fn draw_text_input_direct(
         }
     }
 
+    let wrap_width = is_multiline.then_some(text_rect.width);
     if committed.is_empty() && preedit.is_none() {
         if !placeholder.is_empty() {
-            ctx.draw_text(
+            ctx.draw_text_styled(
                 placeholder,
                 text_rect.x,
                 text_rect.y,
                 PluginTextStyle {
                     font_size,
                     font_weight,
-                    color: PLACEHOLDER_COLOR,
+                    color: placeholder_color_for(text_color),
                     monospace: false,
                 },
+                font_family,
+                wrap_width,
             );
         }
     } else {
@@ -295,13 +323,13 @@ fn draw_text_input_direct(
             if let Some(p) = preedit {
                 s.push_str(p);
             }
-            ctx.draw_text(&s, text_rect.x - scroll_x, text_rect.y, style);
+            ctx.draw_text_styled(&s, text_rect.x - scroll_x, text_rect.y, style, font_family, None);
         } else if let Some(p) = preedit {
             let mut s = String::with_capacity(committed.len() + p.len());
             s.push_str(&committed[..caret_byte]);
             s.push_str(p);
             s.push_str(&committed[caret_byte..]);
-            ctx.draw_text(&s, text_rect.x - scroll_x, text_rect.y, style);
+            ctx.draw_text_styled(&s, text_rect.x - scroll_x, text_rect.y, style, font_family, wrap_width);
 
             let x0 =
                 measure_caret_advance(ctx.text_engine(), committed, caret_byte, font_size, font_weight);
@@ -327,21 +355,26 @@ fn draw_text_input_direct(
                 0.0,
                 IME_PREEDIT_UNDERLINE_COLOR,
             );
-        } else if is_multiline && committed.contains('\n') {
-            let line_h = font_size * 1.35;
-            for (idx, line) in committed.split('\n').enumerate() {
-                if !line.is_empty() {
-                    ctx.draw_text(
-                        line,
-                        text_rect.x - scroll_x,
-                        text_rect.y + idx as f32 * line_h,
-                        style,
-                    );
-                }
-            }
+        } else if is_multiline {
+            // Multiline (`TextArea`): wrap cleanly within `text_rect.width` and preserve explicit `\n`.
+            ctx.draw_text_styled(
+                committed,
+                text_rect.x,
+                text_rect.y,
+                style,
+                font_family,
+                Some(text_rect.width),
+            );
         } else {
             // Zero-allocation warm path: borrow `committed` straight from `NodeStore`.
-            ctx.draw_text(committed, text_rect.x - scroll_x, text_rect.y, style);
+            ctx.draw_text_styled(
+                committed,
+                text_rect.x - scroll_x,
+                text_rect.y,
+                style,
+                font_family,
+                None,
+            );
         }
     }
 

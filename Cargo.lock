@@ -2849,6 +2849,7 @@ dependencies = [
  "nativeview-system-env",
  "nativeview-tables",
  "nativeview-text-input",
+ "nativeview-text-input-skia",
  "nativeview-timer",
  "nativeview-toggle",
  "nativeview-tv",
