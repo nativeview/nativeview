@@ -85,14 +85,14 @@ impl CellRange {
     #[inline]
     pub const fn row_count(self) -> usize {
         let (a, b) = self.normalized();
-        b.row - a.row + 1
+        (b.row - a.row).saturating_add(1)
     }
 
     /// Number of selected columns (`>= 1`).
     #[inline]
     pub const fn col_count(self) -> usize {
         let (a, b) = self.normalized();
-        b.col - a.col + 1
+        (b.col - a.col).saturating_add(1)
     }
 
     /// Total number of cells in this selection.
@@ -115,13 +115,13 @@ pub struct DataGridColumn {
     pub id: String,
     /// Header label text.
     pub title: String,
-    /// Current column width in logical pixels.
+    /// Current column width in logical pixels (normalized in [`super::DataGridState::new`]).
     pub width_px: u32,
     /// Minimum column width during interactive resize.
     pub min_width_px: u32,
     /// Maximum column width during interactive resize.
     pub max_width_px: u32,
-    /// Whether clicking the header toggles sort direction.
+    /// Whether clicking or activating the header toggles sort direction.
     pub sortable: bool,
     /// Whether the column header exposes an interactive resize handle.
     pub resizable: bool,
@@ -141,25 +141,26 @@ impl DataGridColumn {
         }
     }
 
-    /// Sets the initial width in logical pixels (clamped to `[min_width_px, max_width_px]`).
+    /// Sets the desired initial width in logical pixels. Clamping against
+    /// `[min_width_px, max_width_px]` happens in [`super::DataGridState::new`] so builder call
+    /// order between `.width(...)` and `.width_bounds(...)` never matters.
     #[inline]
-    pub fn width(mut self, width_px: u32) -> Self {
-        self.width_px = width_px.clamp(self.min_width_px, self.max_width_px);
+    pub const fn width(mut self, width_px: u32) -> Self {
+        self.width_px = width_px;
         self
     }
 
     /// Configures resize width bounds `(min_px, max_px)`.
     #[inline]
-    pub fn width_bounds(mut self, min_px: u32, max_px: u32) -> Self {
-        let lo = min_px.max(1);
-        let hi = max_px.max(lo);
+    pub const fn width_bounds(mut self, min_px: u32, max_px: u32) -> Self {
+        let lo = if min_px > 0 { min_px } else { 1 };
+        let hi = if max_px >= lo { max_px } else { lo };
         self.min_width_px = lo;
         self.max_width_px = hi;
-        self.width_px = self.width_px.clamp(lo, hi);
         self
     }
 
-    /// Configures whether clicking the column header toggles sorting.
+    /// Configures whether clicking or activating the column header toggles sorting.
     #[inline]
     pub const fn sortable(mut self, sortable: bool) -> Self {
         self.sortable = sortable;
@@ -171,6 +172,16 @@ impl DataGridColumn {
     pub const fn resizable(mut self, resizable: bool) -> Self {
         self.resizable = resizable;
         self
+    }
+
+    /// Normalizes bounds and width in place (`1 <= min_width_px <= width_px <= max_width_px`).
+    #[inline]
+    pub(crate) fn normalize(&mut self) {
+        let lo = self.min_width_px.max(1);
+        let hi = self.max_width_px.max(lo);
+        self.min_width_px = lo;
+        self.max_width_px = hi;
+        self.width_px = self.width_px.clamp(lo, hi);
     }
 }
 
@@ -184,6 +195,10 @@ pub struct DataGridSort {
 }
 
 /// Computed dual-axis visible window and exact pixel spacers for a [`super::DataGridState`].
+///
+/// Spacer totals are computed in exact `u64` pixels. When rendered into `f32` layout coordinates by
+/// [`super::DataGrid`], pixel positions remain exact up to `2^24 = 16,777,216 px` (~524,288 rows
+/// at `32 px` height); beyond that ceiling, `f32` spacer rounding applies at the layout layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DataGridViewportSlice {
     /// First rendered body row index (inclusive).
