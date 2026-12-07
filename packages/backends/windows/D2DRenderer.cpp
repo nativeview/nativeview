@@ -67,8 +67,10 @@ class Painter {
     const bool continuous = n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
     if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
       cache_.paint_shadows(rt_, dc_, n, r, radius, false);
-      if (n.background_wide_color && n.background_wide_color->is_visible()) {
-        fill_color(r, radius, d2d_internal::to_d2d_wide(*n.background_wide_color, scrgb_linear_), continuous);
+      if (n.background_wide_color.has_value()) {
+        if (n.background_wide_color->is_visible()) {
+          fill_color(r, radius, d2d_internal::to_d2d_wide(*n.background_wide_color, scrgb_linear_), continuous);
+        }
       } else if ((n.visual.background >> 24u) != 0u) {
         fill(r, radius, n.visual.background, 1.0f, continuous);
       }
@@ -426,13 +428,20 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
   if (dirty != nullptr) rt->PushAxisAlignedClip(to_d2d(*dirty), D2D1_ANTIALIAS_MODE_ALIASED);
   const bool scrgb_linear = rt->GetPixelFormat().format == DXGI_FORMAT_R16G16B16A16_FLOAT;
   const uint32_t bg = tree.root_background();
-  if (tree.root_background_wide_color() && tree.root_background_wide_color()->is_visible()) {
-    rt->Clear(d2d_internal::to_d2d_wide(*tree.root_background_wide_color(), scrgb_linear));
+  const auto clear_sys_window = [rt]() {
+    const COLORREF c = ::GetSysColor(COLOR_WINDOW);
+    rt->Clear(D2D1::ColorF(GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f, 1.0f));
+  };
+  if (tree.root_background_wide_color().has_value()) {
+    if (tree.root_background_wide_color()->is_visible()) {
+      rt->Clear(d2d_internal::to_d2d_wide(*tree.root_background_wide_color(), scrgb_linear));
+    } else {
+      clear_sys_window();
+    }
   } else if ((bg >> 24u) != 0u) {
     rt->Clear(to_d2d(bg));  // (Clear honours the axis-aligned clip)
   } else {  // a transparent root shows the system window colour
-    const COLORREF c = ::GetSysColor(COLOR_WINDOW);
-    rt->Clear(D2D1::ColorF(GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f, 1.0f));
+    clear_sys_window();
   }
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc;  // every render target is one since Windows 8
   (void)rt->QueryInterface(IID_PPV_ARGS(&dc));

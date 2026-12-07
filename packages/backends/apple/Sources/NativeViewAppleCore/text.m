@@ -383,6 +383,24 @@ NSMutableAttributedString *nv_apple_text_ns_paragraph(
   return nv_apple_text_ns_paragraph_with_variations(p, forMin, paint, NULL, 0u, outRanges, ioCount);
 }
 
+static void nv_run_variations(
+    const NvAppleTextParagraph *p, const NvAppleTextRun *r,
+    const NvAppleFontVariationAxis *fallbackAxes, size_t fallbackCount,
+    const NvAppleFontVariationAxis **outAxes, size_t *outCount) {
+  if (p->variations != NULL && p->variation_count > 0u) {
+    if (r->font_var_len > 0u && (size_t)r->font_var_off + r->font_var_len <= p->variation_count) {
+      *outAxes = p->variations + r->font_var_off;
+      *outCount = r->font_var_len;
+    } else {
+      *outAxes = NULL;
+      *outCount = 0u;
+    }
+    return;
+  }
+  *outAxes = fallbackAxes;
+  *outCount = fallbackCount;
+}
+
 NSMutableAttributedString *nv_apple_text_ns_paragraph_with_variations(
     const NvAppleTextParagraph *p, bool forMin, bool paint,
     const NvAppleFontVariationAxis *axes, size_t axisCount,
@@ -404,8 +422,11 @@ NSMutableAttributedString *nv_apple_text_ns_paragraph_with_variations(
       const CGFloat lh = nv_apple_text_line_height_points(r->line_height_unit, r->line_height, fs);
       NSMutableParagraphStyle *ps = basePs;
       if (lh > 0.0) { ps = [basePs mutableCopy]; ps.minimumLineHeight = lh; ps.maximumLineHeight = lh; }
+      const NvAppleFontVariationAxis *runAxes = NULL;
+      size_t runAxisCount = 0u;
+      nv_run_variations(p, r, axes, axisCount, &runAxes, &runAxisCount);
       CTFontRef f = nv_apple_text_copy_font_with_variations(
-          fs, r->font_weight, r->font_style != NV_FONT_STYLE_NORMAL, fam, fam ? r->font_family_len : 0u, axes, axisCount);
+          fs, r->font_weight, r->font_style != NV_FONT_STYLE_NORMAL, fam, fam ? r->font_family_len : 0u, runAxes, runAxisCount);
       NSMutableDictionary<NSAttributedStringKey, id> *a = [NSMutableDictionary dictionaryWithCapacity:7u];
       if (f) a[NSFontAttributeName] = (__bridge_transfer id)f;
       a[NSParagraphStyleAttributeName] = ps;
@@ -523,10 +544,16 @@ void nv_apple_text_ct_measure_paragraph(const NvAppleTextParagraph *p, float max
         if (r->text_len == 0u || (size_t)r->text_off + r->text_len > p->text.len) continue;
         const char *fam = (p->font_families_slab.ptr && r->font_family_len > 0u && (size_t)r->font_family_off + r->font_family_len <= p->font_families_slab.len)
                               ? (const char *)(p->font_families_slab.ptr + r->font_family_off) : NULL;
+        const NvAppleFontVariationAxis *runAxes = NULL;
+        size_t runAxisCount = 0u;
+        if (p->variations != NULL && r->font_var_len > 0u && (size_t)r->font_var_off + r->font_var_len <= p->variation_count) {
+          runAxes = p->variations + r->font_var_off;
+          runAxisCount = r->font_var_len;
+        }
         NvAppleTextSpec s = {fam, fam ? r->font_family_len : 0u, (r->font_size > 0.0f && isfinite(r->font_size)) ? (CGFloat)r->font_size : 16.0,
                               isfinite(r->letter_spacing) ? (CGFloat)r->letter_spacing : 0.0, r->font_weight, r->font_style != NV_FONT_STYLE_NORMAL,
                               r->line_height_unit, p->base_direction, p->white_space, p->word_break, p->overflow_wrap,
-                              isfinite(r->line_height) ? r->line_height : 0.0f, p->max_lines, p->text_align, 0u, NULL, 0u};
+                              isfinite(r->line_height) ? r->line_height : 0.0f, p->max_lines, p->text_align, 0u, runAxes, runAxisCount};
         CFAttributedStringRef piece = nv_apple_text_create_attributed_string((const char *)(p->text.ptr + r->text_off), r->text_len, &s, NULL, isMin, NULL);
         if (piece) { [attr appendAttributedString:(__bridge NSAttributedString *)piece]; CFRelease(piece); }
       }

@@ -56,7 +56,9 @@ TextPaint TextPaint::from(const NvTextParagraphView& para, const NvTextRun& run)
   t.overflow_wrap = para.overflow_wrap;
   t.text_align = para.text_align;
   t.text_decoration = run.text_decoration;
-  return from(t);
+  TextPaint out = from(t);
+  out.font_variations = host::run_variations(para, run);
+  return out;
 }
 
 PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNodeVisual& node) const noexcept {
@@ -507,14 +509,21 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
       (node.paragraph->run_count > 1u ||
        (node.paragraph->run_count == 1u &&
         ((node.paragraph->runs[0].run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u ||
-         (node.paragraph->runs[0].background >> 24u) != 0u)))) {
+         (node.paragraph->runs[0].background >> 24u) != 0u ||
+         node.paragraph->runs[0].font_variations != node.text_style.font_variations)))) {
     const NvTextParagraphView& pv = *node.paragraph;
     v.text_runs.reserve(pv.run_count);
     for (uint32_t i = 0u; i < pv.run_count; ++i) {
       const NvTextRun& r = pv.runs[i];
+      std::vector<host::FontVariationAxis> run_fv;
+      if (r.font_variations != 0u) {
+        if (auto dec = host::decode_font_variations(tree->resource(r.font_variations, host::kFontVariationsKind))) {
+          run_fv = std::move(*dec);
+        }
+      }
       v.text_runs.push_back(WinTextRun{r.text_off, r.text_len, r.color, r.background, r.font_size, r.letter_spacing,
                                        r.font_weight, r.font_style, r.text_decoration, r.run_flags,
-                                       std::string(host::run_font_family_view(pv, r))});
+                                       std::string(host::run_font_family_view(pv, r)), std::move(run_fv)});
     }
   }
   v.kind = node.kind;

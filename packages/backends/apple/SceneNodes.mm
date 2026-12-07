@@ -226,10 +226,17 @@ void resolve_node_style_resources(NodeView &v,
       if (auto decoded = nv::host::decode_font_variations(
               std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
         v.style.font_variations = std::move(*decoded);
-        if (para != nullptr && para->run_count > 0u && !v.style.font_variations.empty()) {
-          v.attributed_text = attributed_string_for_paragraph(*para, v.style.font_variations);
-        }
       }
+    }
+  }
+  if (para != nullptr && para->runs != nullptr && para->run_count > 0u) {
+    const auto resolved = nv::host::resolve_paragraph_variations(*para, [&](uint32_t res_id) -> std::span<const uint8_t> {
+      NSData *data = resources(res_id, nv::host::kFontVariationsKind.value);
+      if (data == nil || data.length == 0u) return {};
+      return std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length);
+    });
+    if (resolved.any_variations) {
+      v.attributed_text = attributed_string_for_paragraph(resolved.view, {});
     }
   }
 }

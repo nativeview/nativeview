@@ -69,6 +69,39 @@ void test_font_variations() {
   const FontVariationAxis tricky_axis{*tricky, 1.0f};
   CHECK(format_font_variations_css(std::span<const FontVariationAxis>(&tricky_axis, 1u)) == "\"a\\\"\\\\z\" 1");
 
+  // Pango formatter skips tags containing `,` or BOTH `'` and `"` instead of corrupting them (#15).
+  const auto both_q = FontVariationAxis::pack_tag("a'\"b");
+  const auto single_q = FontVariationAxis::pack_tag("a'bc");
+  const auto double_q = FontVariationAxis::pack_tag("a\"bc");
+  const auto comma_t = FontVariationAxis::pack_tag("a,bc");
+  CHECK(both_q && single_q && double_q && comma_t);
+  const FontVariationAxis pango_axes[] = {
+      {*both_q, 1.0f}, {*comma_t, 2.0f}, {*single_q, 3.0f}, {*double_q, 4.0f}};
+  CHECK(format_font_variations_pango(pango_axes) == "\"a'bc\"=3,'a\"bc'=4");
+
+  // Per-run paragraph variation resolution + run_variations slicing.
+  const std::vector<uint8_t> fv_a = encode_font_variations(std::array{FontVariationAxis{*wght, 300.0f}});
+  const std::vector<uint8_t> fv_b = encode_font_variations(std::array{FontVariationAxis{*wght, 800.0f}, FontVariationAxis{*opsz, 24.0f}});
+  NvTextRun runs[3]{};
+  runs[0].font_variations = 10u;
+  runs[1].font_variations = 20u;
+  runs[2].font_variations = 0u;  // explicit reset
+  NvTextParagraphView para{};
+  para.runs = runs;
+  para.run_count = 3u;
+  const auto resolved = resolve_paragraph_variations(para, [&](uint32_t id) -> std::span<const uint8_t> {
+    if (id == 10u) return fv_a;
+    if (id == 20u) return fv_b;
+    return {};
+  });
+  CHECK(resolved.any_variations);
+  const auto r0 = run_variations(resolved.view, resolved.view.runs[0]);
+  const auto r1 = run_variations(resolved.view, resolved.view.runs[1]);
+  const auto r2 = run_variations(resolved.view, resolved.view.runs[2]);
+  CHECK(r0.size() == 1u && r0[0].tag_be_u32 == *wght && r0[0].value == 300.0f);
+  CHECK(r1.size() == 2u && r1[0].tag_be_u32 == *opsz && r1[1].tag_be_u32 == *wght && r1[1].value == 800.0f);
+  CHECK(r2.empty());
+
   // Cap at 32 unique axes.
   std::vector<FontVariationAxis> many;
   for (uint32_t i = 0u; i < 35u; ++i) {
