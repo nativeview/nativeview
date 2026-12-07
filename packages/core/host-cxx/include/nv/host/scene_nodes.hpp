@@ -69,12 +69,21 @@ struct VisualStyle {
   uint8_t overflow_x = NV_OVERFLOW_VISIBLE;
   uint8_t overflow_y = NV_OVERFLOW_VISIBLE;
   uint8_t visibility = NV_VISIBILITY_INHERIT;
+  uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
   uint32_t box_shadows = 0u;      // `ResourceId` (`nv.res.box_shadows`), 0 = none
   uint32_t background_fill = 0u;  // `ResourceId` (gradient fills), 0 = none
+  uint32_t clip_path = 0u;        // `ResourceId` (`nv.res.clip_path`), 0 = none
   uint32_t outline_color = 0u;
   float outline_width = 0.0f;
   float outline_offset = 0.0f;
 };
+
+/// True when `ov` clips overflowing children (`Hidden`, `Scroll`, `Auto`, or `Clip`).
+[[nodiscard]] constexpr bool clips_overflow(uint8_t ov) noexcept { return ov != NV_OVERFLOW_VISIBLE; }
+/// True when `ov` enables user/programmatic scrolling (`Scroll` or `Auto`; never `Clip`).
+[[nodiscard]] constexpr bool is_scrollable_overflow(uint8_t ov) noexcept {
+  return ov == NV_OVERFLOW_SCROLL || ov == NV_OVERFLOW_AUTO;
+}
 
 /// Resolved centerline stroke geometry for a layout-neutral CSS `outline` around `(x, y, w, h)`.
 struct OutlineShape {
@@ -124,6 +133,7 @@ struct ScrollData {
   float requested_x = NAN;  // programmatic target, NaN = unchanged
   float requested_y = NAN;
   uint32_t requested_seq = 0u;
+  float fading_edge_length = 0.0f;
 };
 
 struct InteractionData {
@@ -233,8 +243,8 @@ struct NodeData : NodeGeometry {
     return !interaction.disabled && (drag_drop.events & event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool scrollable() const noexcept {
-    return has_scroll || kind == NodeKind::Scroll || visual.overflow_x >= NV_OVERFLOW_SCROLL ||
-           visual.overflow_y >= NV_OVERFLOW_SCROLL;
+    return has_scroll || kind == NodeKind::Scroll || is_scrollable_overflow(visual.overflow_x) ||
+           is_scrollable_overflow(visual.overflow_y);
   }
 };
 
@@ -490,8 +500,10 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OVERFLOW_Y)),
                          n.display_none ? static_cast<uint8_t>(NV_VISIBILITY_HIDDEN)
                                         : static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_VISIBILITY)),
+                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_CORNER_CURVE)),
                          v.bits(NV_TABLE_VISUAL_BOX_SHADOWS),
                          v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
+                         v.bits(NV_TABLE_VISUAL_CLIP_PATH),
                          v.bits(NV_TABLE_VISUAL_OUTLINE_COLOR),
                          extent(v.f32(NV_TABLE_VISUAL_OUTLINE_WIDTH)),
                          finite_or(v.f32(NV_TABLE_VISUAL_OUTLINE_OFFSET), 0.0f)};
@@ -568,7 +580,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                           r.boolean(NV_TABLE_SCROLL_BOUNCE),
                           detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_X),
                           detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y),
-                          r.bits(NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ)};
+                          r.bits(NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ),
+                          extent(r.f32(NV_TABLE_SCROLL_FADING_EDGE_LENGTH))};
   }
   if (const RowRef r = t.debug_id.at(index, *row); r.present()) {
     n.debug_id = DebugIdData{r.str(NV_TABLE_DEBUG_ID_TEST_ID, scene), r.str(NV_TABLE_DEBUG_ID_ID, scene),

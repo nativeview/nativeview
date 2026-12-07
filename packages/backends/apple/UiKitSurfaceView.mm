@@ -80,6 +80,24 @@ using nv::apple::NodeView;
 }
 @end
 
+@interface NvIosScrollView : UIScrollView
+@property (nonatomic, assign) uint8_t nvScrollAxes;
+@property (nonatomic, assign) float nvFadingEdgeLength;
+- (void)nvSyncFadingEdgeMask;
+@end
+
+@implementation NvIosScrollView
+- (void)nvSyncFadingEdgeMask {
+  nv::apple::apply_scroll_fading_edge_mask(
+      self.layer, self.nvScrollAxes, self.nvFadingEdgeLength,
+      self.bounds.size, self.contentOffset, self.contentSize);
+}
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  if (self.nvFadingEdgeLength > 0.0f) [self nvSyncFadingEdgeMask];
+}
+@end
+
 @interface NvUiKitSurfaceView () <UIScrollViewDelegate>
 @end
 
@@ -151,7 +169,7 @@ using nv::apple::NodeView;
       break;
     }
     case NodeKind::Scroll: {
-      UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
+      NvIosScrollView *scroll = [[NvIosScrollView alloc] initWithFrame:CGRectZero];
       scroll.delegate = self;
       view = scroll;
       break;
@@ -243,6 +261,12 @@ using nv::apple::NodeView;
         allow_x && node.scroll_bounce && node.overscroll_behavior_x != NV_OVERSCROLL_BEHAVIOR_NONE;
     scroll.alwaysBounceVertical =
         allow_y && node.scroll_bounce && node.overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_NONE;
+    if ([scroll isKindOfClass:[NvIosScrollView class]]) {
+      NvIosScrollView *nvScroll = (NvIosScrollView *)scroll;
+      nvScroll.nvScrollAxes = node.scroll_axes;
+      nvScroll.nvFadingEdgeLength = node.scroll_fading_edge_length;
+      [nvScroll nvSyncFadingEdgeMask];
+    }
   }
 
   const BOOL isContainer = [view isKindOfClass:[NvAppleContainerView class]];
@@ -266,6 +290,7 @@ using nv::apple::NodeView;
   _updatingScrollFrame = YES;
   scroll.contentSize = contentSize;
   _updatingScrollFrame = NO;
+  if ([scroll isKindOfClass:[NvIosScrollView class]]) [(NvIosScrollView *)scroll nvSyncFadingEdgeMask];
 }
 
 - (BOOL)nvUpdateScrollView:(UIView *)scrollView
@@ -288,12 +313,14 @@ using nv::apple::NodeView;
   _updatingScrollFrame = YES;
   scroll.contentOffset = target;
   _updatingScrollFrame = NO;
+  if ([scroll isKindOfClass:[NvIosScrollView class]]) [(NvIosScrollView *)scroll nvSyncFadingEdgeMask];
   return YES;
 }
 
 #pragma mark - Input
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+  if ([scrollView isKindOfClass:[NvIosScrollView class]]) [(NvIosScrollView *)scrollView nvSyncFadingEdgeMask];
   if (_updatingScrollFrame || [scrollView isKindOfClass:[NvIosSelectableTextView class]]) return;
   const auto nodeId = static_cast<uint32_t>(scrollView.tag);
   if (nodeId == 0u) return;

@@ -386,7 +386,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private boolean upsert(SceneReader s, FrameHost surface, int i, boolean full) {
         if (!s.isLive(i) || s.isInline(i) || SceneSemantics.displayContents(s, i)) return false;
         if (i == SceneSemantics.ROOT_INDEX) {
-            NvViewStyle.applyBox(root, rootStyle, tables, s, i, density, false);
+            NvViewStyle.applyBox(root, rootStyle, tables, s, i, density, false, false, surface);
             overlayLayer.contentRoot().setEnabled(!SceneSemantics.ownDisabled(s, tables, i));
             return false;
         }
@@ -401,7 +401,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (n != null) drop(id);
             n = install(id, create(kind, axes, id, surface));
         }
-        NvViewStyle.applyBox(n.view, n.style, tables, s, i, density, false);
+        NvViewStyle.applyBox(n.view, n.style, tables, s, i, density, false, false, surface);
         final boolean pressable = SceneSemantics.hasPressEvent(s, tables, i);
         final boolean focusable = s.facts().focusableAt(i) != 0;
         NvViewA11y.apply(n.view, n.style, tables, s, i, id, surface, pressable, focusable, false);
@@ -410,7 +410,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             NvViewStyle.applyText(tv, textStyle.resolve(s, tables, i), s.facts().layoutDirectionAt(i), fontScale);
             NvViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
         } else if (kind == Kind.SCROLL) {
-            NvViewStyle.applyScrollOverscroll(n, s, tables, i, axes);
+            NvViewStyle.applyScrollOverscroll(n, s, tables, i, axes, density);
         }
         bindPress(n, pressable && !SceneSemantics.disabled(s, tables, i), surface);
         bindFocus(n, focusable, surface);

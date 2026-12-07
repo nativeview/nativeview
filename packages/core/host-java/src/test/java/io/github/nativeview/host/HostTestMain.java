@@ -19,6 +19,7 @@ public final class HostTestMain {
         DirectBatchTest.run(c);
         FrameSchedulerTest.run(c);
         MemoryPressureTest.run(c);
+        ClipGeometryTest.run(c);
         System.out.println("host-java: " + c.passed + " checks passed, " + c.failed + " failed");
         if (c.failed != 0) System.exit(1);
     }

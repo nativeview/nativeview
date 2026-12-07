@@ -28,8 +28,10 @@
   float outlineWidth;
   float outlineOffset;
   CGSize box;
+  uint8_t cornerCurve;
   bool clipsChildren;
   bool initialized;
+  std::optional<nv::host::ClipShape> clipPath;
 }
 @end
 
@@ -167,6 +169,54 @@ static char kNvOutlineLayerKey;
 static char kNvLayerStyleCacheKey;
 static NSString *const kNvOutlineSublayerName = @"nv.outline";
 static NSString *const kNvOutlineSiblingName = @"nv.outline.sibling";
+static NSString *const kNvClipPathMaskName = @"nv.clip_path";
+static NSString *const kNvFadingEdgeMaskName = @"nv.fading_edge";
+
+static CGPathRef nv_create_rrect_path(CGRect r, CGFloat radius, uint8_t curve) {
+  if (radius <= 0.0) return CGPathCreateWithRect(r, nullptr);
+  if (curve != NV_CORNER_CURVE_CONTINUOUS) return CGPathCreateWithRoundedRect(r, radius, radius, nullptr);
+  CGMutablePathRef path = CGPathCreateMutable();
+  nv::host::emit_continuous_rrect(
+      static_cast<float>(r.origin.x), static_cast<float>(r.origin.y),
+      static_cast<float>(r.size.width), static_cast<float>(r.size.height), static_cast<float>(radius),
+      [&](float x, float y) { CGPathMoveToPoint(path, nullptr, x, y); },
+      [&](float x, float y) { CGPathAddLineToPoint(path, nullptr, x, y); },
+      [&](float c1x, float c1y, float c2x, float c2y, float x, float y) { CGPathAddCurveToPoint(path, nullptr, c1x, c1y, c2x, c2y, x, y); },
+      [&]() { CGPathCloseSubpath(path); });
+  return path;
+}
+
+static CGPathRef nv_create_clip_path(const nv::host::ClipShape &s, CGSize box) {
+  const CGFloat w = box.width, h = box.height;
+  if (!(w > 0.0) || !(h > 0.0)) return CGPathCreateMutable();
+  switch (s.kind) {
+    case nv::host::ClipShape::Kind::Inset: {
+      const CGFloat l = s.d * w, t = s.a * h, r = (1.0 - s.b) * w, b = (1.0 - s.c) * h;
+      if (!(r > l) || !(b > t)) return CGPathCreateMutable();
+      const CGRect ir = CGRectMake(l, t, r - l, b - t);
+      const CGFloat rad = std::clamp(static_cast<CGFloat>(s.radius), 0.0, std::min(ir.size.width, ir.size.height) * 0.5);
+      return rad > 0.0 ? CGPathCreateWithRoundedRect(ir, rad, rad, nullptr) : CGPathCreateWithRect(ir, nullptr);
+    }
+    case nv::host::ClipShape::Kind::Circle: {
+      const CGFloat rad = nv::host::resolve_circle_radius_px(s.c, static_cast<float>(w), static_cast<float>(h));
+      return CGPathCreateWithEllipseInRect(CGRectMake(s.a * w - rad, s.b * h - rad, rad * 2.0, rad * 2.0), nullptr);
+    }
+    case nv::host::ClipShape::Kind::Ellipse: {
+      const CGFloat rx = std::max(0.0, static_cast<CGFloat>(s.c) * w), ry = std::max(0.0, static_cast<CGFloat>(s.d) * h);
+      return CGPathCreateWithEllipseInRect(CGRectMake(s.a * w - rx, s.b * h - ry, rx * 2.0, ry * 2.0), nullptr);
+    }
+    case nv::host::ClipShape::Kind::Polygon: {
+      CGMutablePathRef path = CGPathCreateMutable();
+      if (s.points.size() >= 3u) {
+        CGPathMoveToPoint(path, nullptr, s.points[0].first * w, s.points[0].second * h);
+        for (size_t i = 1u; i < s.points.size(); ++i) CGPathAddLineToPoint(path, nullptr, s.points[i].first * w, s.points[i].second * h);
+        CGPathCloseSubpath(path);
+      }
+      return path;
+    }
+    default: return CGPathCreateMutable();
+  }
+}
 
 static NSDictionary<NSString *, id<CAAction>> *nv_outline_no_actions() {
   static NSDictionary<NSString *, id<CAAction>> *actions = nil;
@@ -174,20 +224,56 @@ static NSDictionary<NSString *, id<CAAction>> *nv_outline_no_actions() {
   dispatch_once(&once, ^{
     id<CAAction> none = static_cast<id<CAAction>>(NSNull.null);
     actions = @{
-      @"path": none,
-      @"strokeColor": none,
-      @"lineWidth": none,
-      @"position": none,
-      @"bounds": none,
-      @"frame": none,
-      @"hidden": none,
-      @"opacity": none,
-      @"zPosition": none,
-      @"transform": none,
-      @"sublayers": none,
+      @"path": none, @"strokeColor": none, @"lineWidth": none, @"position": none, @"bounds": none,
+      @"frame": none, @"hidden": none, @"opacity": none, @"zPosition": none, @"transform": none,
+      @"sublayers": none, @"colors": none, @"locations": none, @"startPoint": none, @"endPoint": none,
     };
   });
   return actions;
+}
+
+static void nv_apply_clip_path_layer(CALayer *layer, const std::optional<nv::host::ClipShape> &clip, CGSize box) {
+  if (layer == nil) return;
+  if (!clip.has_value() || !clip->active()) { if ([layer.mask.name isEqualToString:kNvClipPathMaskName]) layer.mask = nil; return; }
+  CAShapeLayer *mask = ([layer.mask isKindOfClass:[CAShapeLayer class]] && [layer.mask.name isEqualToString:kNvClipPathMaskName])
+                           ? static_cast<CAShapeLayer *>(layer.mask) : nil;
+  if (mask == nil) { mask = [CAShapeLayer layer]; mask.name = kNvClipPathMaskName; mask.actions = nv_outline_no_actions(); layer.mask = mask; }
+  CGPathRef p = nv_create_clip_path(*clip, box); mask.path = p; CGPathRelease(p);
+}
+
+void sync_clip_path_mask(CALayer *layer, CGSize box) {
+  if (layer == nil) return;
+  NvAppliedLayerStyle *cached = static_cast<NvAppliedLayerStyle *>(objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey));
+  if (cached != nil && cached->clipPath.has_value() && cached->clipPath->active()) { nv_apply_clip_path_layer(layer, cached->clipPath, box); cached->box = box; }
+}
+
+void apply_scroll_fading_edge_mask(CALayer *layer, uint8_t axes, float length, CGSize viewport, CGPoint offset, CGSize content) {
+  if (layer == nil) return;
+  const bool allowX = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
+  const bool allowY = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
+  const auto [ls, rs] = allowX ? nv::host::compute_fading_edge_extents(static_cast<float>(offset.x), static_cast<float>(content.width), static_cast<float>(viewport.width), length) : std::pair{0.0f, 0.0f};
+  const auto [ts, bs] = allowY ? nv::host::compute_fading_edge_extents(static_cast<float>(offset.y), static_cast<float>(content.height), static_cast<float>(viewport.height), length) : std::pair{0.0f, 0.0f};
+  const auto stopsX = nv::host::fading_edge_mask_stops(ls, rs, static_cast<float>(viewport.width));
+  const auto stopsY = nv::host::fading_edge_mask_stops(ts, bs, static_cast<float>(viewport.height));
+  if (!stopsX && !stopsY) { if ([layer.mask.name isEqualToString:kNvFadingEdgeMaskName]) layer.mask = nil; return; }
+  CGColorRef clear = color_from_rgba(0u).CGColor, opaque = color_from_rgba(0xFF000000u).CGColor;
+  auto cfg = [&](CAGradientLayer *g, const nv::host::FadingEdgeStops &st, bool horiz, CGRect frame) {
+    g.name = kNvFadingEdgeMaskName; g.actions = nv_outline_no_actions(); g.frame = frame;
+    g.startPoint = CGPointZero; g.endPoint = horiz ? CGPointMake(1.0, 0.0) : CGPointMake(0.0, 1.0);
+    g.locations = @[@(st.positions[0]), @(st.positions[1]), @(st.positions[2]), @(st.positions[3])];
+    g.colors = @[(__bridge id)(st.alphas[0] > 0.5f ? opaque : clear), (__bridge id)opaque, (__bridge id)opaque, (__bridge id)(st.alphas[3] > 0.5f ? opaque : clear)];
+  };
+  CAGradientLayer *mask = ([layer.mask isKindOfClass:[CAGradientLayer class]] && [layer.mask.name isEqualToString:kNvFadingEdgeMaskName])
+                              ? static_cast<CAGradientLayer *>(layer.mask) : [CAGradientLayer layer];
+  const CGRect viewFrame = CGRectMake(offset.x, offset.y, viewport.width, viewport.height);
+  if (stopsY) {
+    cfg(mask, *stopsY, false, viewFrame);
+    if (stopsX) {
+      CAGradientLayer *sub = [mask.mask isKindOfClass:[CAGradientLayer class]] ? static_cast<CAGradientLayer *>(mask.mask) : [CAGradientLayer layer];
+      cfg(sub, *stopsX, true, CGRectMake(0.0, 0.0, viewport.width, viewport.height)); mask.mask = sub;
+    } else if (mask.mask != nil) mask.mask = nil;
+  } else { cfg(mask, *stopsX, true, viewFrame); if (mask.mask != nil) mask.mask = nil; }
+  if (layer.mask != mask) layer.mask = mask;
 }
 
 void sync_outline_layer_host(CALayer *layer) {
@@ -279,6 +365,17 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   if (boxChanged || cached->borderRadius != style.border_radius) {
     apply_corner_radius(layer, style.border_radius, box);
   }
+  const bool curveChanged = !init || cached->cornerCurve != style.corner_curve;
+  if (curveChanged) {
+    if (@available(macOS 10.15, iOS 13.0, *)) {
+      layer.cornerCurve = style.corner_curve == NV_CORNER_CURVE_CONTINUOUS ? kCACornerCurveContinuous : kCACornerCurveCircular;
+    }
+    cached->cornerCurve = style.corner_curve;
+  }
+  if (boxChanged || cached->clipPath != style.clip_path) {
+    cached->clipPath = style.clip_path;
+    nv_apply_clip_path_layer(layer, style.clip_path, box);
+  }
   if (!init || cached->borderWidth != style.border_width) {
     layer.borderWidth = static_cast<CGFloat>(style.border_width);
     cached->borderWidth = style.border_width;
@@ -299,7 +396,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     cached->clipsChildren = style.clips_children;
   }
 
-  const bool outlineDirty = boxChanged || clipsChanged
+  const bool outlineDirty = boxChanged || clipsChanged || curveChanged
       || cached->borderRadius != style.border_radius
       || cached->outlineRgba != style.outline_rgba
       || cached->outlineWidth != style.outline_width
@@ -342,9 +439,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     const bool protrudes = (style.outline_offset + style.outline_width) > 0.0f;
     outline.name = (style.clips_children && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
     const CGRect r = CGRectMake(shape.x, shape.y, shape.width, shape.height);
-    CGPathRef p = shape.radius > 0.0f
-                      ? CGPathCreateWithRoundedRect(r, shape.radius, shape.radius, nullptr)
-                      : CGPathCreateWithRect(r, nullptr);
+    CGPathRef p = nv_create_rrect_path(r, shape.radius, style.corner_curve);
     outline.path = p;
     CGPathRelease(p);
     outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;

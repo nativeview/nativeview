@@ -188,6 +188,12 @@ public struct NvRuntimeTables {
     public func borderColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.borderColor) }) }
     public func borderWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderWidth) } ?? 0)) }
     public func borderRadius(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderRadius) } ?? 0)) }
+    public func cornerCurveContinuous(_ i: Int) -> Bool {
+        (visualField(i) { $0.enumValue($1, NvTables.Visual.cornerCurve) } ?? 0) == NvCornerCurve.continuous.rawValue
+    }
+    public func clipPathResourceId(_ i: Int) -> UInt32 {
+        visualField(i) { $0.u32($1, NvTables.Visual.clipPath) } ?? 0
+    }
     public func outlineColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.outlineColor) }) }
     public func outlineWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.outlineWidth) } ?? 0)) }
     public func outlineOffset(_ i: Int) -> CGFloat {
@@ -231,6 +237,14 @@ public struct NvRuntimeTables {
         return string(text, i, NvTables.Text.text)
     }
     public func isScroll(_ i: Int) -> Bool { row(scroll, i) != nil }
+    public func scrollAxes(_ i: Int) -> NvScrollAxes {
+        guard let scroll, let r = row(scroll, i), let raw = scroll.enumValue(r, NvTables.Scroll.axes) else { return .vertical }
+        return NvScrollAxes(rawValue: raw) ?? .vertical
+    }
+    public func scrollFadingEdgeLength(_ i: Int) -> CGFloat {
+        guard let scroll, let r = row(scroll, i), let v = scroll.f32(r, NvTables.Scroll.fadingEdgeLength), v.isFinite, v > 0 else { return 0 }
+        return CGFloat(v)
+    }
     /// In the top layer this frame (`top_layer_states == HOISTED`): the portal paints it, so it
     /// leaves its parent's children. A closed or non-hoisted overlay root stays nested (hidden
     /// through `box_kinds`); the runtime dirties the node and its parent when hoisting flips.

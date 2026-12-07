@@ -28,6 +28,7 @@ typedef UIFont NvPlatformFont;
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/apple_objc.hpp>
+#include <nv/host/core_resources.hpp>
 
 #include <cstdint>
 #include <string>
@@ -92,6 +93,9 @@ struct NodeStyle {
   uint32_t border_rgba{0u};
   float border_width{0.0f};
   float border_radius{0.0f};
+  uint8_t corner_curve{NV_CORNER_CURVE_CIRCULAR};
+  uint32_t clip_path_res{0u};
+  std::optional<nv::host::ClipShape> clip_path;
   uint32_t outline_rgba{0u};
   float outline_width{0.0f};
   float outline_offset{0.0f};
@@ -154,6 +158,7 @@ struct NodeView {
   uint8_t overscroll_behavior_x{NV_OVERSCROLL_BEHAVIOR_AUTO};
   uint8_t overscroll_behavior_y{NV_OVERSCROLL_BEHAVIOR_AUTO};
   uint32_t scroll_requested_seq{0u};
+  float scroll_fading_edge_length{0.0f};
   bool scroll_bounce{false};
 };
 
@@ -244,6 +249,13 @@ void remove_outline_layer(CALayer *_Nullable layer);
 /// shorter side as CSS does (Backgrounds 3 §5.5): Core Animation draws no background or border at
 /// all for a larger radius, so a pill (`radius.full` = 999) would vanish. Re-applied on resize.
 void apply_corner_radius(CALayer *_Nullable layer, float border_radius, CGSize box);
+
+/// Re-computes an attached `clip-path` `CAShapeLayer` mask after a geometry-only resize.
+void sync_clip_path_mask(CALayer *_Nullable layer, CGSize box);
+
+/// Applies or removes a viewport-pinned `CAGradientLayer` fading-edge mask on a scroll layer.
+void apply_scroll_fading_edge_mask(CALayer *_Nullable layer, uint8_t axes, float length,
+                                   CGSize viewport, CGPoint offset, CGSize content);
 
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);

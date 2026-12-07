@@ -88,6 +88,14 @@ struct NvAppleAdapter {
   host::ResourceUsers extra_paint_res_users;
 
   void ensure_containers() { top_layer.ensure([views nvHostRootView]); }
+  void resolve_clip_path(NodeView &v) const {
+    if (v.style.clip_path_res == 0u || resources == nil) return;
+    NSData *data = resources(v.style.clip_path_res, nv::host::kClipPathKind.value);
+    if (data != nil && data.length > 0u) {
+      v.style.clip_path = nv::host::decode_clip_path(
+          std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length));
+    }
+  }
   void note_parent_children_changed(uint32_t pid) {
     if (pid == 0u || tree == nullptr) return;
     if (AppleView *p = tree->find(pid)) {
@@ -261,7 +269,8 @@ struct NvAppleAdapter {
   void sync_node_chrome(const SceneReader &s, const SceneTables &tables, AppleView &h, uint32_t index,
                         bool from_mount = false) {
     const bool want_view = h.native_plugin != nullptr && h.native_plugin->needs_view_data();
-    const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, index, want_view);
+    apple::NodeChrome chrome = apple::read_node_chrome(s, tables, index, want_view);
+    resolve_clip_path(chrome.view);
     const bool radius_changed = h.border_radius != chrome.view.style.border_radius;
     chrome_synced_nodes.insert(h.node_id);
     if (h.native_plugin != nullptr) {
@@ -368,7 +377,8 @@ struct NvAppleAdapter {
   }
 
   void update(Handle &h, const NodeData &n) {
-    const NodeView v = apple::node_view(n);
+    NodeView v = apple::node_view(n);
+    resolve_clip_path(v);
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, v);
       apply_z_and_place(h, v.style.z_index, n);
@@ -399,7 +409,9 @@ struct NvAppleAdapter {
 #if TARGET_OS_OSX
     root.wantsLayer = YES;
 #endif
-    nv::apple::apply_common_layer_style(root.layer, nv::apple::node_view(n).style, root.bounds.size);
+    NodeView v = nv::apple::node_view(n);
+    resolve_clip_path(v);
+    nv::apple::apply_common_layer_style(root.layer, v.style, root.bounds.size);
   }
 
   void destroy(uint32_t node_id, Handle &h) {
@@ -471,6 +483,7 @@ struct NvAppleAdapter {
     if (!CGRectEqualToRect(h.view.frame, local)) {
       h.view.frame = local;
       nv::apple::apply_corner_radius(h.view.layer, h.border_radius, local.size);
+      nv::apple::sync_clip_path_mask(h.view.layer, local.size);
     }
     nv::apple::sync_outline_layer_host(h.view.layer);
     if ([h.view conformsToProtocol:@protocol(NvContentBoxView)]) {

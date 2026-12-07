@@ -40,7 +40,8 @@ public enum NvSceneRenderer {
             guard let i = t.scene.index(of: nodeId), !t.isDisplayNone(i), t.opacity(i) > 0 else { return }
             let rect = t.rect(i), hasArea = rect.width > 0 && rect.height > 0
             let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
-            let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
+            let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
+            let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle) : Path(rect)
             var ctx = context; ctx.translateBy(x: -rect.origin.x, y: -rect.origin.y)
             let children = t.paintOrderedChildren(i)
             if !children.isEmpty {
@@ -52,15 +53,57 @@ public enum NvSceneRenderer {
                              skipTextIds: skipTexts, displayScale: scale, asyncAllowed: asyncAllowed, into: &childCtx)
                 }
             }
-            if hasArea { strokeBorder(t, i, rect: rect, radius: radius, into: &ctx) }
+            if hasArea { strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx) }
         }
     }
 
-    private static func strokeBorder(_ t: NvRuntimeTables, _ i: Int, rect: CGRect, radius: CGFloat, into ctx: inout GraphicsContext) {
+    private static func strokeBorder(
+        _ t: NvRuntimeTables, _ i: Int, rect: CGRect, radius: CGFloat, style: RoundedCornerStyle, into ctx: inout GraphicsContext
+    ) {
         let bw = t.borderWidth(i)
         guard bw > 0, let border = color(t.borderColor(i)) else { return }
         let inset = bw / 2, sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
-        ctx.stroke(radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset)) : Path(sr), with: .color(border), lineWidth: bw)
+        ctx.stroke(radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset), style: style) : Path(sr), with: .color(border), lineWidth: bw)
+    }
+
+    private static func clipPath(_ shape: NvClipShape, in rect: CGRect) -> Path {
+        let w = rect.width, h = rect.height
+        switch shape {
+        case .none: return Path(rect)
+        case let .inset(t, r, b, l, rad):
+            let x0 = rect.minX + CGFloat(l) * w, y0 = rect.minY + CGFloat(t) * h
+            let x1 = rect.minX + (1 - CGFloat(r)) * w, y1 = rect.minY + (1 - CGFloat(b)) * h
+            guard x1 > x0, y1 > y0 else { return Path() }
+            let ir = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+            let cr = min(max(0, CGFloat(rad)), min(ir.width, ir.height) / 2)
+            return cr > 0 ? Path(roundedRect: ir, cornerRadius: cr) : Path(ir)
+        case let .circle(cx, cy, rad):
+            let px = CGFloat(NvClipShape.resolveCircleRadiusPx(rad, width: Float(w), height: Float(h)))
+            return Path(ellipseIn: CGRect(x: rect.minX + CGFloat(cx) * w - px, y: rect.minY + CGFloat(cy) * h - px, width: px * 2, height: px * 2))
+        case let .ellipse(cx, cy, rx, ry):
+            let rxp = max(0, CGFloat(rx) * w), ryp = max(0, CGFloat(ry) * h)
+            return Path(ellipseIn: CGRect(x: rect.minX + CGFloat(cx) * w - rxp, y: rect.minY + CGFloat(cy) * h - ryp, width: rxp * 2, height: ryp * 2))
+        case let .polygon(pts):
+            var p = Path()
+            if pts.count >= 3 {
+                p.move(to: CGPoint(x: rect.minX + CGFloat(pts[0].x) * w, y: rect.minY + CGFloat(pts[0].y) * h))
+                for pt in pts.dropFirst() { p.addLine(to: CGPoint(x: rect.minX + CGFloat(pt.x) * w, y: rect.minY + CGFloat(pt.y) * h)) }
+                p.closeSubpath()
+            }
+            return p
+        }
+    }
+
+    private static func fillFadingGradient(_ s: NvFadingEdgeStops, horizontal: Bool, rect: CGRect, into ctx: inout GraphicsContext) {
+        let stops: [Gradient.Stop] = [
+            .init(color: Color.black.opacity(Double(s.a0)), location: CGFloat(s.p0)),
+            .init(color: Color.black.opacity(Double(s.a1)), location: CGFloat(s.p1)),
+            .init(color: Color.black.opacity(Double(s.a2)), location: CGFloat(s.p2)),
+            .init(color: Color.black.opacity(Double(s.a3)), location: CGFloat(s.p3)),
+        ]
+        let start = CGPoint(x: rect.minX, y: rect.minY)
+        let end = horizontal ? CGPoint(x: rect.maxX, y: rect.minY) : CGPoint(x: rect.minX, y: rect.maxY)
+        ctx.fill(Path(rect), with: .linearGradient(Gradient(stops: stops), startPoint: start, endPoint: end))
     }
 
     /// Paints node `i` and its paint-ordered descendants (shared by Pass 1 and top-layer Pass 2).
@@ -85,7 +128,15 @@ public enum NvSceneRenderer {
         let rect = t.rect(i)
         let hasArea = rect.width > 0 && rect.height > 0
         let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
-        let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
+        let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
+        let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle) : Path(rect)
+        if hasArea {
+            let clipRes = t.clipPathResourceId(i)
+            if clipRes != 0, let bytes = store.flatResource(clipRes, kind: NvClipShape.resourceKind, in: t.scene),
+               let cs = NvClipShape.decode(bytes), cs.isActive {
+                ctx.clip(to: clipPath(cs, in: rect))
+            }
+        }
         let component = t.registeredPaintComponent(at: i)
         let overlay = component == nil ? t.registeredOverlayComponent(at: i) : nil
         let overlayOwnsChildren = visible && overlay != nil && skipOverlayIds.contains(id) && overlay!.component.rendersChildrenInOverlay
@@ -112,17 +163,52 @@ public enum NvSceneRenderer {
             } else if let text = t.text(i), !text.isEmpty {
                 if !skipTextIds.contains(id) { drawText(text, style: t.textStyle(i), in: rect, into: &ctx) }
             }
-            if !overlayOwnsChildren && !overlayOwnsChrome { strokeBorder(t, i, rect: rect, radius: radius, into: &ctx) }
+            if !overlayOwnsChildren && !overlayOwnsChrome { strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx) }
         }
 
         let children = overlayOwnsChildren ? [] : t.paintOrderedChildren(i)
         if !children.isEmpty {
+            let isScroll = t.isScroll(i)
+            let scrollOffset = isScroll ? store.scrollOffset(for: id) : .zero
+            let fadeLen = isScroll && hasArea ? Float(t.scrollFadingEdgeLength(i)) : 0
+            var fadeX: NvFadingEdgeStops? = nil
+            var fadeY: NvFadingEdgeStops? = nil
+            if fadeLen > 0 {
+                var contentW = Float(rect.width), contentH = Float(rect.height)
+                for c in children {
+                    let cr = t.rect(c)
+                    contentW = max(contentW, Float(cr.maxX - rect.minX))
+                    contentH = max(contentH, Float(cr.maxY - rect.minY))
+                }
+                let axes = t.scrollAxes(i)
+                if axes == .horizontal || axes == .both {
+                    let (ls, rs) = NvFadingEdgeStops.computeExtents(scrollOffset: Float(scrollOffset.x), contentExtent: contentW, viewportExtent: Float(rect.width), fadingEdgeLength: fadeLen)
+                    fadeX = NvFadingEdgeStops.maskStops(startPx: ls, endPx: rs, viewportExtent: Float(rect.width))
+                }
+                if axes == .vertical || axes == .both {
+                    let (ts, bs) = NvFadingEdgeStops.computeExtents(scrollOffset: Float(scrollOffset.y), contentExtent: contentH, viewportExtent: Float(rect.height), fadingEdgeLength: fadeLen)
+                    fadeY = NvFadingEdgeStops.maskStops(startPx: ts, endPx: bs, viewportExtent: Float(rect.height))
+                }
+            }
+            let paintChildren = { (target: inout GraphicsContext) in
+                if scrollOffset != .zero { target.translateBy(x: -scrollOffset.x, y: -scrollOffset.y) }
+                for c in children {
+                    drawNode(t, c, store: store, inheritedVisible: visible, skipOverlayIds: skipOverlayIds,
+                             skipTextIds: skipTextIds, displayScale: displayScale, asyncAllowed: asyncAllowed, into: &target)
+                }
+            }
             var childCtx = ctx
             if t.clipsChildren(i) && hasArea { childCtx.clip(to: shape) }
-            if t.isScroll(i) { let o = store.scrollOffset(for: id); if o != .zero { childCtx.translateBy(x: -o.x, y: -o.y) } }
-            for c in children {
-                drawNode(t, c, store: store, inheritedVisible: visible, skipOverlayIds: skipOverlayIds,
-                         skipTextIds: skipTextIds, displayScale: displayScale, asyncAllowed: asyncAllowed, into: &childCtx)
+            if fadeX != nil || fadeY != nil {
+                childCtx.drawLayer { layer in
+                    var inner = layer
+                    paintChildren(&inner)
+                    layer.blendMode = .destinationIn
+                    if let fy = fadeY { fillFadingGradient(fy, horizontal: false, rect: rect, into: &layer) }
+                    if let fx = fadeX { fillFadingGradient(fx, horizontal: true, rect: rect, into: &layer) }
+                }
+            } else {
+                paintChildren(&childCtx)
             }
         }
 
@@ -148,7 +234,7 @@ public enum NvSceneRenderer {
                 {
                     let oRect = CGRect(x: ox, y: oy, width: sw, height: sh)
                     let oRadius = radius > 0 ? min(max(0, radius + mid), min(sw, sh) / 2) : 0
-                    if oRadius.isFinite { ctx.stroke(oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius) : Path(oRect), with: .color(oc), lineWidth: ow) }
+                    if oRadius.isFinite { ctx.stroke(oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius, style: cornerStyle) : Path(oRect), with: .color(oc), lineWidth: ow) }
                 }
             }
         }

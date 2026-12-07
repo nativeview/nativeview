@@ -17,6 +17,8 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 
+import io.github.nativeview.host.ClipGeometry;
+
 import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.Set;
@@ -127,16 +129,79 @@ final class NvBoxViews {
         try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
     }
 
+    static void buildRRectPath(Path out, RectF scratch, float x, float y, float w, float h, float r, boolean continuous) {
+        out.rewind();
+        if (continuous && r > 0f) {
+            ClipGeometry.emitContinuousRRect(x, y, w, h, r, new ClipGeometry.PathSink() {
+                @Override public void moveTo(float px, float py) { out.moveTo(px, py); }
+                @Override public void lineTo(float px, float py) { out.lineTo(px, py); }
+                @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float px, float py) { out.cubicTo(c1x, c1y, c2x, c2y, px, py); }
+                @Override public void close() { out.close(); }
+            });
+        } else if (r > 0f) {
+            scratch.set(x, y, x + w, y + h);
+            out.addRoundRect(scratch, r, r, Path.Direction.CW);
+        } else {
+            scratch.set(x, y, x + w, y + h);
+            out.addRect(scratch, Path.Direction.CW);
+        }
+    }
+
+    static void buildClipShapePath(Path out, RectF scratch, ClipGeometry.ClipShape s, float ox, float oy, float w, float h) {
+        out.rewind();
+        if (s == null || !s.isActive() || !(w > 0f) || !(h > 0f)) return;
+        switch (s.kind) {
+            case ClipGeometry.ClipShape.KIND_INSET: {
+                final float l = ox + s.d * w, t = oy + s.a * h, r = ox + (1f - s.b) * w, b = oy + (1f - s.c) * h;
+                if (!(r > l) || !(b > t)) return;
+                scratch.set(l, t, r, b);
+                final float cr = Math.min(Math.max(0f, s.radius), Math.min(r - l, b - t) * 0.5f);
+                if (cr > 0f) out.addRoundRect(scratch, cr, cr, Path.Direction.CW);
+                else out.addRect(scratch, Path.Direction.CW);
+                break;
+            }
+            case ClipGeometry.ClipShape.KIND_CIRCLE: {
+                final float rad = ClipGeometry.ClipShape.resolveCircleRadiusPx(s.c, w, h);
+                if (rad > 0f) out.addCircle(ox + s.a * w, oy + s.b * h, rad, Path.Direction.CW);
+                break;
+            }
+            case ClipGeometry.ClipShape.KIND_ELLIPSE: {
+                final float rx = Math.max(0f, s.c * w), ry = Math.max(0f, s.d * h);
+                if (rx > 0f && ry > 0f) {
+                    final float cx = ox + s.a * w, cy = oy + s.b * h;
+                    scratch.set(cx - rx, cy - ry, cx + rx, cy + ry);
+                    out.addOval(scratch, Path.Direction.CW);
+                }
+                break;
+            }
+            case ClipGeometry.ClipShape.KIND_POLYGON: {
+                final float[] pts = s.points;
+                if (pts != null && pts.length >= 6) {
+                    out.moveTo(ox + pts[0] * w, oy + pts[1] * h);
+                    for (int i = 2; i < pts.length; i += 2) out.lineTo(ox + pts[i] * w, oy + pts[i + 1] * h);
+                    out.close();
+                }
+                break;
+            }
+            default: break;
+        }
+    }
+
     static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget {
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private Path clipPath;
+        private Path shapeClipPath;
         private RectF clipRect;
         private boolean clipOverflow;
+        private boolean continuousCorners;
+        private ClipGeometry.ClipShape clipShape;
         private boolean pointerEventsNone;
         private float clipRadiusPx;
         private float clipBorderPx;
         private boolean clipPathValid;
+        private boolean shapeClipValid;
         private float cachedSx, cachedSy, cachedW, cachedH, cachedRadius, cachedBorder;
+        private float shapeW, shapeH;
         private View touchTarget;
         private boolean touchSelf;
         private OnTouchListener selfTouchListener;
@@ -146,21 +211,33 @@ final class NvBoxViews {
             setClipChildren(false);
         }
 
-        void setClipOverflow(boolean clip) { setClipOverflow(clip, 0f, 0f); }
+        void setClipOverflow(boolean clip) { setClipOverflow(clip, 0f, 0f, false); }
 
-        void setClipOverflow(boolean clip, float radiusPx, float borderPx) {
+        void setClipOverflow(boolean clip, float radiusPx, float borderPx) { setClipOverflow(clip, radiusPx, borderPx, false); }
+
+        void setClipOverflow(boolean clip, float radiusPx, float borderPx, boolean continuous) {
             final float r = clip && radiusPx > 0f ? radiusPx : 0f;
             final float b = clip && borderPx > 0f ? borderPx : 0f;
-            if (clipOverflow != clip || clipRadiusPx != r || clipBorderPx != b) {
+            if (clipOverflow != clip || clipRadiusPx != r || clipBorderPx != b || continuousCorners != continuous) {
                 clipOverflow = clip;
                 clipRadiusPx = r;
                 clipBorderPx = b;
+                continuousCorners = continuous;
                 clipPathValid = false;
                 invalidate();
             }
         }
 
-        boolean clipsOverflow() { return clipOverflow; }
+        void setClipShape(ClipGeometry.ClipShape shape) {
+            final ClipGeometry.ClipShape next = shape != null && shape.isActive() ? shape : null;
+            if ((clipShape == null && next == null) || (clipShape != null && clipShape.equals(next))) return;
+            clipShape = next;
+            shapeClipValid = false;
+            if (next != null) setWillNotDraw(false);
+            invalidate();
+        }
+
+        boolean clipsOverflow() { return clipOverflow || clipShape != null; }
 
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
@@ -271,6 +348,24 @@ final class NvBoxViews {
         }
 
         @Override
+        public void draw(Canvas c) {
+            if (clipShape == null) {
+                super.draw(c);
+                return;
+            }
+            final float w = getWidth(), h = getHeight();
+            if (!shapeClipValid || shapeClipPath == null || shapeW != w || shapeH != h) {
+                if (shapeClipPath == null) shapeClipPath = new Path();
+                if (clipRect == null) clipRect = new RectF();
+                buildClipShapePath(shapeClipPath, clipRect, clipShape, 0f, 0f, w, h);
+                shapeW = w; shapeH = h; shapeClipValid = true;
+            }
+            final int s = c.save();
+            c.clipPath(shapeClipPath);
+            try { super.draw(c); } finally { c.restoreToCount(s); }
+        }
+
+        @Override
         protected void dispatchDraw(Canvas c) {
             if (!clipOverflow) {
                 super.dispatchDraw(c);
@@ -299,9 +394,7 @@ final class NvBoxViews {
                     clipPath = new Path();
                     clipRect = new RectF();
                 }
-                clipRect.set(left, top, right, bottom);
-                clipPath.rewind();
-                clipPath.addRoundRect(clipRect, innerR, innerR, Path.Direction.CW);
+                buildRRectPath(clipPath, clipRect, left, top, right - left, bottom - top, innerR, continuousCorners);
                 cachedSx = sx; cachedSy = sy; cachedW = w; cachedH = h;
                 cachedRadius = clipRadiusPx; cachedBorder = clipBorderPx;
                 clipPathValid = true;

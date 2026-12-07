@@ -1,6 +1,7 @@
 package io.github.nativeview.compose
 
 import androidx.compose.runtime.snapshots.Snapshot
+import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.generated.NvRuntimeAbi
@@ -201,7 +202,7 @@ object NvSceneCapture {
         if (!s.isLive(root)) {
             into.setRoot(NvBox(), emptyList())
         } else if (rootDirty) {
-            into.setRoot(box(s, t, root), children(s, t, root))
+            into.setRoot(box(s, t, root, resources, into.rootBox, reusable), children(s, t, root))
         }
         into.setOverlays(
             nextOverlays,
@@ -296,6 +297,7 @@ object NvSceneCapture {
         var scrollOffset = NvScrollOffset.ZERO
         var scrollContentWidth = g[2]
         var scrollContentHeight = g[3]
+        var fadingEdgeLength = 0f
         if (compSlot >= 0) {
             val comp = components.componentAtSlot(compSlot)
             val tr = s.tableAtSlot(compSlot)
@@ -352,6 +354,7 @@ object NvSceneCapture {
                 val extent = scrollContent(s, i, g[2], g[3])
                 scrollContentWidth = extent[0]
                 scrollContentHeight = extent[1]
+                fadingEdgeLength = maxOf(0f, SceneSemantics.finite(t.scroll.f32(r, NvTables.Scroll.FADING_EDGE_LENGTH), 0f))
             }
             else -> Unit
         }
@@ -364,7 +367,7 @@ object NvSceneCapture {
         }
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
-            box = box(s, t, i), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
+            box = box(s, t, i, resources, prev?.box, reusable), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
             pressable = SceneSemantics.pressable(s, t, i), pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
             children = children(s, t, i),
             text = text, textStyle = textStyle, runs = runs,
@@ -372,19 +375,42 @@ object NvSceneCapture {
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
             requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,
             scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
+            fadingEdgeLength = fadingEdgeLength,
             layoutDirection = s.facts().layoutDirectionAt(i),
         )
     }
 
-    private fun box(s: SceneReader, t: Tables, i: Int): NvBox {
+    private fun box(
+        s: SceneReader,
+        t: Tables,
+        i: Int,
+        resources: NvResourceLookup,
+        prevBox: NvBox?,
+        reusable: (Int) -> Boolean,
+    ): NvBox {
         val hidden = SceneSemantics.displayNone(s, i) || SceneSemantics.effectiveVisibilityHidden(s, t, i)
         val r = s.rowOf(t.visual, i)
         if (r < 0) return if (hidden) NvBox(visible = false) else NvBox()
         val v = t.visual!!
+        val clipResId = v.u32(r, NvTables.Visual.CLIP_PATH)
+        val clipPath = when {
+            clipResId == 0 -> null
+            prevBox != null && prevBox.clipPathResId == clipResId && reusable(clipResId) -> prevBox.clipPath
+            else -> resources.resource(clipResId)
+                ?.takeIf { it.kind == ClipGeometry.CLIP_PATH_KIND }
+                ?.let { ClipGeometry.ClipShape.decode(it.bytes) }
+                ?.takeIf { it.isActive() }
+        }
+        val clipsOverflow = v.u32(r, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
+            || v.u32(r, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE
         return NvBox(
             background = v.color(r, NvTables.Visual.BACKGROUND), borderColor = v.color(r, NvTables.Visual.BORDER_COLOR),
             borderWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_WIDTH), 0f)),
             radius = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_RADIUS), 0f)),
+            continuousCorners = v.u32(r, NvTables.Visual.CORNER_CURVE) == NvTables.Values.CornerCurve.CONTINUOUS,
+            clipsOverflow = clipsOverflow,
+            clipPath = clipPath,
+            clipPathResId = clipResId,
             outlineColor = v.color(r, NvTables.Visual.OUTLINE_COLOR),
             outlineWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_WIDTH), 0f)),
             outlineOffset = SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_OFFSET), 0f),

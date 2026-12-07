@@ -40,7 +40,7 @@ final class NvComponentSync {
         }
         final NvAndroidNativeViewComponent nvComp = isNative ? (NvAndroidNativeViewComponent) comp : null;
         final boolean skipBgAlpha = nvComp != null && nvComp.ownsVisualStyle(n.componentSubtag);
-        NvViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative, skipBgAlpha);
+        NvViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative, skipBgAlpha, surface);
         final boolean pressable = SceneSemantics.hasPressEvent(s, r.tables(), i) || (nvComp != null && nvComp.handlesPress());
         final boolean focusable = !isNative && s.facts().focusableAt(i) != 0;
         NvViewA11y.apply(n.view, n.style, r.tables(), s, i, id, surface, pressable, focusable, isNative);

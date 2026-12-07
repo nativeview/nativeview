@@ -308,7 +308,7 @@ fun NvSurface(
                 controller.forwardCloseKey(code, down, repeat = down && ev.nativeKeyEvent.repeatCount > 0)
             }
             .nvLayer(root)
-            .nvBox(root),
+            .nvBox(root, densityValue),
     ) {
         // Everything beneath the topmost modal is inert: no focus entry, no semantics; its scrim
         // takes every press. The modal itself traps focus.
@@ -388,7 +388,7 @@ private fun NvNodeContent(
             val painter = remember(comp) { comp.createPainter() }
             val mod = base
                 .nvLayer(node.box)
-                .nvPaintBox(node.box, comp.paintLayer) { painter.draw(this, snapshot) }
+                .nvPaintBox(node.box, density.density, comp.paintLayer) { painter.draw(this, snapshot) }
                 .nvSemantics(node, visible)
                 .then(if (visible && !node.pointerEventsNone && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
@@ -397,7 +397,7 @@ private fun NvNodeContent(
             val ownChrome = comp.ownsBoxAndClick
             base = base
                 .nvLayer(node.box)
-                .then(if (ownChrome) Modifier.nvOutline(node.box) else Modifier.nvBox(node.box))
+                .then(if (ownChrome) Modifier.nvOutline(node.box) else Modifier.nvBox(node.box, density.density))
                 .nvSemantics(node, visible)
                 .then(if (!ownChrome && visible && !node.pointerEventsNone && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
@@ -407,7 +407,7 @@ private fun NvNodeContent(
         } else {
             base = base
                 .nvLayer(node.box)
-                .nvBox(node.box)
+                .nvBox(node.box, density.density)
                 .nvSemantics(node, visible)
                 .then(if (visible && !node.pointerEventsNone && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
@@ -470,6 +470,7 @@ private fun NvScrollContainer(scene: NvSceneState, node: NvNode, base: Modifier,
     } else base
     val vOverscroll = if (node.overscrollBehaviorY == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
     val hOverscroll = if (node.overscrollBehaviorX == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
+    if (node.fadingEdgeLength > 0f) scroller = scroller.nvFadingEdges(node, across, down, density)
     if (node.scrollsVertically) scroller = scroller.verticalScroll(down, enabled = visible && !node.pointerEventsNone, overscrollEffect = vOverscroll)
     if (node.scrollsHorizontally) scroller = scroller.horizontalScroll(across, enabled = visible && !node.pointerEventsNone, overscrollEffect = hOverscroll)
     // `ScrollAxes.NONE` (`overflow: hidden`): no user scrolling, but it clips its content and the
@@ -538,43 +539,53 @@ private fun Modifier.nvOutline(box: NvBox): Modifier {
                 shape,
             )
         ) {
-            drawRoundRect(
-                color = argb(box.outlineColor),
-                topLeft = Offset(shape.x, shape.y),
-                size = Size(shape.width, shape.height),
-                cornerRadius = CornerRadius(shape.radius, shape.radius),
-                style = Stroke(width = shape.strokeWidth),
-            )
+            if (box.continuousCorners && shape.radius > 0f) {
+                val p = androidx.compose.ui.graphics.Path()
+                nvBuildContinuousPath(p, shape.x, shape.y, shape.width, shape.height, shape.radius)
+                drawPath(path = p, color = argb(box.outlineColor), style = Stroke(width = shape.strokeWidth))
+            } else {
+                drawRoundRect(
+                    color = argb(box.outlineColor),
+                    topLeft = Offset(shape.x, shape.y),
+                    size = Size(shape.width, shape.height),
+                    cornerRadius = CornerRadius(shape.radius, shape.radius),
+                    style = Stroke(width = shape.strokeWidth),
+                )
+            }
         }
     }
 }
 
-/** Background, border, outline, and corner clip; a plain unstyled box adds nothing (no shape allocated). */
-private fun Modifier.nvBox(box: NvBox): Modifier {
+/** Background, border, outline, overflow/corner clip, and `clip-path`; plain unstyled box adds nothing. */
+private fun Modifier.nvBox(box: NvBox, density: Float): Modifier {
     val fill = (box.background ushr 24) != 0
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
     val hasOutline = box.outlineWidth > 0f && (box.outlineColor ushr 24) != 0
-    if (!fill && !stroke && !hasOutline && box.radius <= 0f) return this
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
+    val hasClip = box.clipPath?.isActive() == true
+    if (!fill && !stroke && !hasOutline && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
+    val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = this
+    if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!))
     if (hasOutline) m = m.nvOutline(box)
     if (fill) m = m.background(argb(box.background), shape)
     if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
-    if (box.radius > 0f) m = m.clip(shape)
+    if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     return m
 }
 
 /** Splits fill vs border around [draw] so `BEFORE_BORDERS` paints behind borders and `FOREGROUND` paints above children. */
 private fun Modifier.nvPaintBox(
     box: NvBox,
+    density: Float,
     layer: NvComposePaintLayer,
     draw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit,
 ): Modifier {
     val fill = (box.background ushr 24) != 0
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this.nvOutline(box)
-    if (box.radius > 0f) m = m.clip(shape)
+    val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
+    var m = if (box.clipPath?.isActive() == true) this.clip(nvClipPathShape(box.clipPath)) else this
+    m = m.nvOutline(box)
+    if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     if (fill) m = m.background(argb(box.background), shape)
     m = if (layer == NvComposePaintLayer.BEFORE_BORDERS) {
         m.drawBehind { draw() }

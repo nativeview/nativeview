@@ -11,12 +11,14 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "api.h"
@@ -27,6 +29,7 @@ namespace nv::host {
 
 inline constexpr Key64 kBoxShadowsKind = Key64::of("nv.res.box_shadows");
 inline constexpr Key64 kAriaRelationsKind = Key64::of("nv.res.aria_relations");
+inline constexpr Key64 kClipPathKind = Key64::of("nv.res.clip_path");
 
 namespace detail {
 class ResourceCursor {
@@ -206,6 +209,186 @@ struct AriaRelations {
   }
   detail::pad4(out);
   return out;
+}
+
+/// Decoded `nv.res.clip_path` matching `nativeview_tables::ClipShape` wire encoding.
+struct ClipShape {
+  enum class Kind : uint8_t { None = 0u, Inset = 1u, Circle = 2u, Ellipse = 3u, Polygon = 4u };
+  Kind kind = Kind::None;
+  float a = 0.0f, b = 0.0f, c = 0.0f, d = 0.0f, radius = 0.0f;  // Inset(t,r,b,l,rad) | Circle(cx,cy,r) | Ellipse(cx,cy,rx,ry)
+  std::vector<std::pair<float, float>> points;
+  [[nodiscard]] bool active() const noexcept { return kind != Kind::None; }
+  friend bool operator==(const ClipShape&, const ClipShape&) noexcept = default;
+};
+
+[[nodiscard]] inline std::optional<ClipShape> decode_clip_path(std::span<const uint8_t> bytes) {
+  if ((bytes.size() & 3u) != 0u) return std::nullopt;
+  detail::ResourceCursor r(bytes);
+  const auto tag = r.u32();
+  if (!tag) return std::nullopt;
+  ClipShape out;
+  switch (*tag) {
+    case 0u:
+      return r.done() ? std::optional<ClipShape>(std::move(out)) : std::nullopt;
+    case 1u: {
+      const auto t = r.f32(), ri = r.f32(), b = r.f32(), l = r.f32(), rad = r.f32();
+      if (!t || !ri || !b || !l || !rad || !r.done()) return std::nullopt;
+      if (!std::isfinite(*t) || !std::isfinite(*ri) || !std::isfinite(*b) || !std::isfinite(*l) ||
+          !std::isfinite(*rad) || *rad < 0.0f) return std::nullopt;
+      out.kind = ClipShape::Kind::Inset;
+      out.a = *t; out.b = *ri; out.c = *b; out.d = *l; out.radius = *rad;
+      return out;
+    }
+    case 2u: {
+      const auto cx = r.f32(), cy = r.f32(), rad = r.f32();
+      if (!cx || !cy || !rad || !r.done()) return std::nullopt;
+      if (!std::isfinite(*cx) || !std::isfinite(*cy) || !std::isfinite(*rad) || *rad < 0.0f) return std::nullopt;
+      out.kind = ClipShape::Kind::Circle;
+      out.a = *cx; out.b = *cy; out.c = *rad;
+      return out;
+    }
+    case 3u: {
+      const auto cx = r.f32(), cy = r.f32(), rx = r.f32(), ry = r.f32();
+      if (!cx || !cy || !rx || !ry || !r.done()) return std::nullopt;
+      if (!std::isfinite(*cx) || !std::isfinite(*cy) || !std::isfinite(*rx) || !std::isfinite(*ry) ||
+          *rx < 0.0f || *ry < 0.0f) return std::nullopt;
+      out.kind = ClipShape::Kind::Ellipse;
+      out.a = *cx; out.b = *cy; out.c = *rx; out.d = *ry;
+      return out;
+    }
+    case 4u: {
+      const auto n = r.count(4096u);
+      if (!n) return std::nullopt;
+      out.kind = ClipShape::Kind::Polygon;
+      out.points.reserve(std::min<uint32_t>(*n, 32u));
+      for (uint32_t i = 0u; i < *n; ++i) {
+        const auto x = r.f32(), y = r.f32();
+        if (!x || !y || !std::isfinite(*x) || !std::isfinite(*y)) return std::nullopt;
+        out.points.emplace_back(*x, *y);
+      }
+      return r.done() ? std::optional<ClipShape>(std::move(out)) : std::nullopt;
+    }
+    default: return std::nullopt;
+  }
+}
+
+[[nodiscard]] inline std::vector<uint8_t> encode_clip_path(const ClipShape& s) {
+  std::vector<uint8_t> out;
+  auto put_f = [&](float f) { detail::put_u32(out, std::bit_cast<uint32_t>(f)); };
+  detail::put_u32(out, static_cast<uint32_t>(s.kind));
+  switch (s.kind) {
+    case ClipShape::Kind::None: break;
+    case ClipShape::Kind::Inset: put_f(s.a); put_f(s.b); put_f(s.c); put_f(s.d); put_f(s.radius); break;
+    case ClipShape::Kind::Circle: put_f(s.a); put_f(s.b); put_f(s.c); break;
+    case ClipShape::Kind::Ellipse: put_f(s.a); put_f(s.b); put_f(s.c); put_f(s.d); break;
+    case ClipShape::Kind::Polygon:
+      detail::put_u32(out, static_cast<uint32_t>(s.points.size()));
+      for (const auto& [x, y] : s.points) { put_f(x); put_f(y); }
+      break;
+  }
+  return out;
+}
+
+/// Resolves CSS Shapes normalized circle radius against `hypot(w, h) / sqrt(2)`.
+[[nodiscard]] inline float resolve_circle_radius_px(float radius_norm, float w, float h) noexcept {
+  if (!std::isfinite(radius_norm) || !std::isfinite(w) || !std::isfinite(h) || radius_norm <= 0.0f) return 0.0f;
+  return radius_norm * std::hypot(std::max(0.0f, w), std::max(0.0f, h)) * 0.7071067811865475244f;
+}
+
+/// Single-axis scroll fading-edge extents `(start_px, end_px)` matching `nativeview_tables::compute_fading_edge_extents`.
+[[nodiscard]] inline std::pair<float, float> compute_fading_edge_extents(
+    float scroll_offset, float content_extent, float viewport_extent, float fading_edge_length) noexcept {
+  if (!std::isfinite(scroll_offset) || !std::isfinite(content_extent) || !std::isfinite(viewport_extent) ||
+      !std::isfinite(fading_edge_length) || viewport_extent <= 0.0f || fading_edge_length <= 0.0f) {
+    return {0.0f, 0.0f};
+  }
+  const float max_scroll = content_extent - viewport_extent;
+  if (max_scroll <= 0.5f) return {0.0f, 0.0f};
+  const float clamped = std::clamp(scroll_offset, 0.0f, max_scroll);
+  const float cap = std::min(fading_edge_length, viewport_extent * 0.5f);
+  return {std::min(clamped, cap), std::min(max_scroll - clamped, cap)};
+}
+
+struct FadingEdgeStops {
+  std::array<float, 4> positions{};
+  std::array<float, 4> alphas{};
+};
+
+/// Normalized 4-stop alpha mask matching `nativeview_tables::fading_edge_mask_stops`.
+[[nodiscard]] inline std::optional<FadingEdgeStops> fading_edge_mask_stops(
+    float start_px, float end_px, float viewport_extent) noexcept {
+  if (!std::isfinite(viewport_extent) || viewport_extent <= 0.0f) return std::nullopt;
+  const float s = (std::isfinite(start_px) && start_px > 0.0f) ? std::clamp(start_px / viewport_extent, 0.0f, 0.5f) : 0.0f;
+  const float e = (std::isfinite(end_px) && end_px > 0.0f) ? std::clamp(end_px / viewport_extent, 0.0f, 0.5f) : 0.0f;
+  if (s <= 0.0f && e <= 0.0f) return std::nullopt;
+  return FadingEdgeStops{{0.0f, s, 1.0f - e, 1.0f}, {s > 0.0f ? 0.0f : 1.0f, 1.0f, 1.0f, e > 0.0f ? 0.0f : 1.0f}};
+}
+
+/// G2 continuous corner geometry matching `nativeview_tables::ContinuousCornerParams` (`kCACornerCurveContinuous`).
+struct ContinuousCornerParams {
+  static constexpr float kExtension = 1.528665f;
+  static constexpr float kMaxClothoidRad = 27.0f * 3.14159265358979323846f / 180.0f;
+  float p = 0.0f, c1a_x = 0.0f, c1b_x = 0.0f;
+  float p1x = 0.0f, p1y = 0.0f, c2ax = 0.0f, c2ay = 0.0f, c2bx = 0.0f, c2by = 0.0f, p2x = 0.0f, p2y = 0.0f;
+  bool is_circular = false;
+
+  [[nodiscard]] static std::optional<ContinuousCornerParams> compute(float w, float h, float radius) noexcept {
+    if (!std::isfinite(w) || !std::isfinite(h) || !std::isfinite(radius) || w <= 0.0f || h <= 0.0f) return std::nullopt;
+    const float max_p = std::min(w * 0.5f, h * 0.5f);
+    const float r = std::clamp(radius, 0.0f, max_p);
+    if (r <= 0.0f) return std::nullopt;
+    const float s = std::clamp((max_p / r - 1.0f) / (kExtension - 1.0f), 0.0f, 1.0f);
+    if (s <= 1e-4f) {
+      const float k = r * 0.5522848f;
+      return ContinuousCornerParams{r, r, r, r, 0.0f, r - k, 0.0f, 0.0f, r - k, 0.0f, r, true};
+    }
+    const float alpha = s * kMaxClothoidRad;
+    const float sin_a = std::sin(alpha), cos_a = std::cos(alpha);
+    const float u1x = 1.0f - sin_a, u1y = 1.0f - cos_a;
+    const float d = std::tan(alpha * 0.5f);
+    const float xb = u1x + d * cos_a;
+    const float xa = xb + 1.5f * d * d / sin_a;
+    const float p_unit = 1.0f + (kExtension - 1.0f) * s;
+    const float delta = 1.5707963267948966f - 2.0f * alpha;
+    const float arc_k = (4.0f / 3.0f) * std::tan(delta * 0.25f);
+    const float c2ax = (u1x - arc_k * cos_a) * r, c2ay = (u1y + arc_k * sin_a) * r;
+    return ContinuousCornerParams{p_unit * r, xa * r, xb * r, u1x * r, u1y * r, c2ax, c2ay, c2ay, c2ax, u1y * r, u1x * r, false};
+  }
+};
+
+/// Emits a closed clockwise G2 continuous rounded-rectangle contour (zero allocations).
+template <class MoveFn, class LineFn, class CubicFn, class CloseFn>
+inline void emit_continuous_rrect(float x, float y, float w, float h, float radius,
+                                  MoveFn&& move_to, LineFn&& line_to, CubicFn&& cubic_to, CloseFn&& close_path) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) return;
+  const auto opt = ContinuousCornerParams::compute(w, h, radius);
+  if (!opt) {
+    move_to(x, y); line_to(x + w, y); line_to(x + w, y + h); line_to(x, y + h); close_path();
+    return;
+  }
+  const ContinuousCornerParams& c = *opt;
+  const float l = x, t = y, r = x + w, b = y + h;
+  auto corner = [&](auto&& map) {
+    if (c.is_circular) {
+      const auto [c1x, c1y] = map(c.c2ax, c.c2ay);
+      const auto [c2x, c2y] = map(c.c2bx, c.c2by);
+      const auto [ex, ey] = map(c.p2x, c.p2y);
+      cubic_to(c1x, c1y, c2x, c2y, ex, ey);
+    } else {
+      const auto [a1x, a1y] = map(c.c1a_x, 0.0f); const auto [a2x, a2y] = map(c.c1b_x, 0.0f); const auto [p1x, p1y] = map(c.p1x, c.p1y);
+      cubic_to(a1x, a1y, a2x, a2y, p1x, p1y);
+      const auto [b1x, b1y] = map(c.c2ax, c.c2ay); const auto [b2x, b2y] = map(c.c2bx, c.c2by); const auto [p2x, p2y] = map(c.p2x, c.p2y);
+      cubic_to(b1x, b1y, b2x, b2y, p2x, p2y);
+      const auto [d1x, d1y] = map(0.0f, c.c1b_x); const auto [d2x, d2y] = map(0.0f, c.c1a_x); const auto [p3x, p3y] = map(0.0f, c.p);
+      cubic_to(d1x, d1y, d2x, d2y, p3x, p3y);
+    }
+  };
+  move_to(l + c.p, t);
+  line_to(r - c.p, t); corner([&](float u, float v) { return std::pair{r - u, t + v}; });
+  line_to(r, b - c.p); corner([&](float u, float v) { return std::pair{r - v, b - u}; });
+  line_to(l + c.p, b); corner([&](float u, float v) { return std::pair{l + u, b - v}; });
+  line_to(l, t + c.p); corner([&](float u, float v) { return std::pair{l + v, t + u}; });
+  close_path();
 }
 
 }  // namespace nv::host

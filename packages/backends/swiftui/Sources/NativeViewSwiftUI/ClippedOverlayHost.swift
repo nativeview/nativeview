@@ -51,15 +51,15 @@ private struct NvOverlayForegroundCanvas: View {
 
 /// Reusable clipped host container for native overlay views (`blur`, `webview`, `video`).
 public struct NvClippedOverlayHost<Content: View>: View {
-    private let nodeId: NodeId, frame: CGRect, visibleClip: CGRect?, cornerRadius: CGFloat
+    private let nodeId: NodeId, frame: CGRect, visibleClip: CGRect?, cornerRadius: CGFloat, cornerStyle: RoundedCornerStyle
     private let store: NvSceneStore, controller: NvSurfaceController?
     private let hasForegroundContent: Bool, foregroundOpacity: Double, allowsHitTesting: Bool, content: Content
     public init(
         nodeId: NodeId, frame: CGRect, visibleClip: CGRect?, cornerRadius: CGFloat, store: NvSceneStore,
         hasForegroundContent: Bool, foregroundOpacity: Double = 1.0, allowsHitTesting: Bool = true,
-        controller: NvSurfaceController? = nil, @ViewBuilder content: () -> Content
+        controller: NvSurfaceController? = nil, cornerStyle: RoundedCornerStyle = .circular, @ViewBuilder content: () -> Content
     ) {
-        self.nodeId = nodeId; self.frame = frame; self.visibleClip = visibleClip; self.cornerRadius = cornerRadius
+        self.nodeId = nodeId; self.frame = frame; self.visibleClip = visibleClip; self.cornerRadius = cornerRadius; self.cornerStyle = cornerStyle
         self.store = store; self.controller = controller; self.hasForegroundContent = hasForegroundContent
         self.foregroundOpacity = foregroundOpacity; self.allowsHitTesting = allowsHitTesting; self.content = content()
     }
@@ -68,7 +68,7 @@ public struct NvClippedOverlayHost<Content: View>: View {
         let hits = allowsHitTesting && hasForegroundContent && controller != nil ? NvOverlayGeometry.foregroundChildRects(of: nodeId, in: frame, store: store) : []
         Color.clear.frame(width: outer.width, height: outer.height).overlay(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
-                content.frame(width: frame.width, height: frame.height).clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+                content.frame(width: frame.width, height: frame.height).clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: cornerStyle))
                 if hasForegroundContent {
                     NvOverlayForegroundCanvas(store: store, nodeId: nodeId).frame(width: frame.width, height: frame.height).opacity(foregroundOpacity)
                 }

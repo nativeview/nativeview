@@ -56,6 +56,8 @@ NodeView node_view(const NodeData &n) {
   s.border_rgba = n.visual.border_color;
   s.border_width = std::max(0.0f, n.visual.border_width);
   s.border_radius = std::max(0.0f, n.visual.border_radius);
+  s.corner_curve = n.visual.corner_curve;
+  s.clip_path_res = n.visual.clip_path;
   s.outline_rgba = n.visual.outline_color;
   s.outline_width = std::max(0.0f, n.visual.outline_width);
   s.outline_offset = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
@@ -91,6 +93,7 @@ NodeView node_view(const NodeData &n) {
       v.overscroll_behavior_x = n.scroll.overscroll_behavior_x;
       v.overscroll_behavior_y = n.scroll.overscroll_behavior_y;
       v.scroll_requested_seq = n.scroll.requested_seq;
+      v.scroll_fading_edge_length = n.scroll.fading_edge_length;
       v.scroll_bounce = n.scroll.bounce;
       break;
     case nv::host::NodeKind::Text:

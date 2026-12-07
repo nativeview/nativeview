@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.SceneReader
@@ -24,6 +25,10 @@ data class NvBox(
     val borderColor: Int = 0,
     val borderWidth: Float = 0f,
     val radius: Float = 0f,
+    val continuousCorners: Boolean = false,
+    val clipsOverflow: Boolean = false,
+    val clipPath: ClipGeometry.ClipShape? = null,
+    val clipPathResId: Int = 0,
     val outlineColor: Int = 0,
     val outlineWidth: Float = 0f,
     val outlineOffset: Float = 0f,
@@ -121,6 +126,8 @@ data class NvNode(
     /** Precomputed scroll content extent (dp) for `SCROLL` nodes so `NvScrollContainer` reads only its own slot. */
     val scrollContentWidth: Float = width,
     val scrollContentHeight: Float = height,
+    /** `nv.scroll.fading_edge_length` (dp) for scroll edge alpha masks (`0` = disabled). */
+    val fadingEdgeLength: Float = 0f,
     /** Resolved per-node layout direction (`NvTables.Values.LayoutDirection`, 0 = LTR, 1 = RTL). */
     val layoutDirection: Int = 0,
 ) {
@@ -199,12 +206,12 @@ class NvSceneState {
         val slot = slots[n.id]
         val old = slot?.value
         if (slot == null) slots[n.id] = mutableStateOf(n) else slot.value = n
-        rebindResources(old?.component, n.component, n.id)
+        rebindResources(old?.component, old?.box?.clipPathResId ?: 0, n.component, n.box.clipPathResId, n.id)
     }
 
     internal fun remove(id: Int) {
         val old = slots.remove(id)?.value ?: return
-        rebindResources(old.component, null, id)
+        rebindResources(old.component, old.box.clipPathResId, null, 0, id)
     }
 
     /** Drops every node not in [live] (a full reconcile). */
@@ -264,16 +271,28 @@ class NvSceneState {
         scrolled = now
     }
 
-    private fun rebindResources(old: NvComponentSnapshot?, next: NvComponentSnapshot?, id: Int) {
+    private fun rebindResources(
+        old: NvComponentSnapshot?,
+        oldClip: Int,
+        next: NvComponentSnapshot?,
+        nextClip: Int,
+        id: Int,
+    ) {
         val o1 = old?.resourceId ?: 0
         val o2 = old?.secondaryResourceId ?: 0
         val n1 = next?.resourceId ?: 0
         val n2 = next?.secondaryResourceId ?: 0
-        if (o1 == n1 && o2 == n2) return
-        if (o1 != 0 && o1 != n1 && o1 != n2) dropUser(o1, id)
-        if (o2 != 0 && o2 != o1 && o2 != n1 && o2 != n2) dropUser(o2, id)
-        if (n1 != 0 && n1 != o1 && n1 != o2) users.getOrPut(n1) { HashSet(2) }.add(id)
-        if (n2 != 0 && n2 != n1 && n2 != o1 && n2 != o2) users.getOrPut(n2) { HashSet(2) }.add(id)
+        if (o1 == n1 && o2 == n2 && oldClip == nextClip) return
+        if (o1 != 0 && o1 != n1 && o1 != n2 && o1 != nextClip) dropUser(o1, id)
+        if (o2 != 0 && o2 != o1 && o2 != n1 && o2 != n2 && o2 != nextClip) dropUser(o2, id)
+        if (oldClip != 0 && oldClip != o1 && oldClip != o2 && oldClip != n1 && oldClip != n2 && oldClip != nextClip) {
+            dropUser(oldClip, id)
+        }
+        if (n1 != 0 && n1 != o1 && n1 != o2 && n1 != oldClip) users.getOrPut(n1) { HashSet(2) }.add(id)
+        if (n2 != 0 && n2 != n1 && n2 != o1 && n2 != o2 && n2 != oldClip) users.getOrPut(n2) { HashSet(2) }.add(id)
+        if (nextClip != 0 && nextClip != n1 && nextClip != n2 && nextClip != o1 && nextClip != o2 && nextClip != oldClip) {
+            users.getOrPut(nextClip) { HashSet(2) }.add(id)
+        }
     }
 
     private fun dropUser(resId: Int, id: Int) {

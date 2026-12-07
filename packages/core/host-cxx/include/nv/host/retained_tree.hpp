@@ -90,7 +90,7 @@ concept TopLayerAdapter = requires(Adapter& a, std::span<const TopLayerEntry<typ
 /// The core resource ids live node `n` reads (box shadows, background fill, aria relations; padded
 /// to `ResourceUsers::kCoreSlots` = 4; plugin resources live in `ResourceUsers`'s overflow pool).
 [[nodiscard]] inline ResourceUsers::Ids core_node_resources(const NodeData& n) noexcept {
-  return {n.visual.box_shadows, n.visual.background_fill, n.a11y.relations, 0u};
+  return {n.visual.box_shadows, n.visual.background_fill, n.a11y.relations, n.visual.clip_path};
 }
 
 template <class Adapter>

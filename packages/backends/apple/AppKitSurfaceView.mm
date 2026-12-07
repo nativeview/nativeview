@@ -23,7 +23,9 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) uint8_t nvScrollAxes;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorX;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorY;
+@property (nonatomic, assign) float nvFadingEdgeLength;
 @property (nonatomic, assign) uint32_t nvBackgroundRgba;
+- (void)nvSyncFadingEdgeMask;
 @end
 
 @implementation NvMacScrollView {
@@ -41,6 +43,13 @@ using nv::apple::NodeView;
 
 - (BOOL)wantsUpdateLayer { return YES; }
 - (void)updateLayer { [super updateLayer]; self.layer.backgroundColor = _nvBackgroundColor.CGColor; }
+- (void)nvSyncFadingEdgeMask {
+  self.contentView.wantsLayer = YES;
+  const NSSize doc = self.documentView != nil ? self.documentView.frame.size : NSZeroSize;
+  const NSRect clip = self.contentView.bounds;
+  nv::apple::apply_scroll_fading_edge_mask(
+      self.contentView.layer, self.nvScrollAxes, self.nvFadingEdgeLength, clip.size, clip.origin, doc);
+}
 - (void)setNvBackgroundRgba:(uint32_t)rgba {
   if (_nvBackgroundRgba == rgba && ((rgba >> 24u) == 0u) == (_nvBackgroundColor == nil)) return;
   _nvBackgroundRgba = rgba;
@@ -192,6 +201,8 @@ using nv::apple::NodeView;
       nvScroll.nvScrollAxes = node.scroll_axes;
       nvScroll.nvOverscrollBehaviorX = node.overscroll_behavior_x;
       nvScroll.nvOverscrollBehaviorY = node.overscroll_behavior_y;
+      nvScroll.nvFadingEdgeLength = node.scroll_fading_edge_length;
+      [nvScroll nvSyncFadingEdgeMask];
     }
     const bool allow_x =
         node.scroll_axes == NV_SCROLL_AXES_HORIZONTAL || node.scroll_axes == NV_SCROLL_AXES_BOTH;
@@ -284,6 +295,7 @@ using nv::apple::NodeView;
     scroll.documentView.frame = next;
     _updatingScrollFrame = NO;
   }
+  if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
 }
 
 - (BOOL)nvUpdateScrollView:(NSView *)scrollView
@@ -308,6 +320,7 @@ using nv::apple::NodeView;
   [scroll.contentView scrollToPoint:target];
   [scroll reflectScrolledClipView:scroll.contentView];
   _updatingScrollFrame = NO;
+  if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
   return YES;
 }
 
@@ -318,6 +331,7 @@ using nv::apple::NodeView;
   NSClipView *clip = (NSClipView *)note.object;
   if (![clip.superview isKindOfClass:[NSScrollView class]]) return;
   NSScrollView *scroll = (NSScrollView *)clip.superview;
+  if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
   const uint32_t nodeId = [self.nvHost nodeIdForNativeView:scroll];
   if (nodeId == 0u) return;
   const NSSize doc = scroll.documentView != nil ? scroll.documentView.frame.size : NSZeroSize;
