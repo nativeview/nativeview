@@ -404,7 +404,15 @@ void NvGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
             ((node.paragraph->runs[0].run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u ||
              (node.paragraph->runs[0].background >> 24u) != 0u)));
       if (rich_para) {
-        PangoAttrList* attrs = host->build_paragraph_attrs(gtk_widget_get_pango_context(w), *node.paragraph, true);
+        std::vector<host::FontVariationAxis> variations;
+        if (node.text_style.font_variations != 0u) {
+          if (auto decoded = host::decode_font_variations(
+                  host->scene_resource(node.text_style.font_variations, host::kFontVariationsKind))) {
+            variations = std::move(*decoded);
+          }
+        }
+        PangoAttrList* attrs =
+            host->build_paragraph_attrs(gtk_widget_get_pango_context(w), *node.paragraph, true, variations);
         gtk_label_set_attributes(GTK_LABEL(w), attrs);
         pango_attr_list_unref(attrs);
       } else {
@@ -446,10 +454,12 @@ void NvGtkHost::Adapter::move(GtkNodeView*& v, const host::NodeGeometry& node) {
 }
 
 void NvGtkHost::Adapter::update_root(const host::NodeData& node) {
+  std::optional<host::BackgroundFill> bg_fill;
+  if (node.visual.background_fill != 0u) {
+    bg_fill = host::decode_background_fill(host->scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
+  }
   const std::string rule = "." + host->scoped_class(node.id) + " {\n  background-color: " +
-                           (node.visual.background != 0u ? gtk_internal::css_rgba(node.visual.background)
-                                                         : std::string("transparent")) +
-                           ";\n}\n";
+                           gtk_internal::css_background_fill(bg_fill, node.visual.background) + ";\n}\n";
   if (!gtk_widget_has_css_class(host->root_widget_, host->scoped_class(node.id).c_str())) {
     gtk_widget_add_css_class(host->root_widget_, host->scoped_class(node.id).c_str());
     gtk_widget_add_css_class(host->viewport_widget_, host->scoped_class(node.id).c_str());

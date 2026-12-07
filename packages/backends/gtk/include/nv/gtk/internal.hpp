@@ -113,8 +113,11 @@ void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& sem);
 void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, const std::vector<GtkWidget*>& targets);
 [[nodiscard]] MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state);
 [[nodiscard]] std::string build_css_rule(const std::string& selector, const host::NodeData& node,
-                                         WidgetKind kind, std::span<const host::BoxShadow> shadows);
+                                         WidgetKind kind, std::span<const host::BoxShadow> shadows,
+                                         const std::optional<host::BackgroundFill>& bg_fill = std::nullopt,
+                                         std::span<const host::FontVariationAxis> font_variations = {});
 [[nodiscard]] std::string css_rgba(uint32_t rgba);
+[[nodiscard]] std::string css_background_fill(const std::optional<host::BackgroundFill>& fill, uint32_t fallback_rgba);
 /// An authored `font-family` list made safe for a CSS string and Pango (control bytes, quotes,
 /// and CSS block punctuation dropped; bounded length). The painter's CSS and the measurer's
 /// Pango description use the same string, so both resolve the same font.

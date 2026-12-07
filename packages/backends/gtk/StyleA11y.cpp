@@ -331,6 +331,27 @@ std::string css_rgba(uint32_t rgba) {
          css_float(static_cast<double>((rgba >> 24u) & 0xFFu) / 255.0) + ")";
 }
 
+std::string css_background_fill(const std::optional<host::BackgroundFill>& fill, uint32_t fallback_rgba) {
+  if (fill) {
+    if (fill->kind == host::BackgroundFill::Kind::WideSolid) {
+      if (!fill->wide_solid.is_visible()) return "transparent";
+#if GTK_CHECK_VERSION(4, 16, 0)
+      const host::WideColor css_col =
+          fill->wide_solid.space == host::ColorSpace::LinearDisplayP3
+              ? host::wide_color_to_space(fill->wide_solid, host::ColorSpace::DisplayP3)
+              : fill->wide_solid;
+      return host::wide_color_to_css_color4(css_col);
+#else
+      return css_rgba(host::wide_color_to_srgb_gamut_mapped_rgba(fill->wide_solid));
+#endif
+    }
+    if (fill->kind == host::BackgroundFill::Kind::Solid) {
+      return fill->solid_rgba != 0u ? css_rgba(fill->solid_rgba) : std::string("transparent");
+    }
+  }
+  return fallback_rgba != 0u ? css_rgba(fallback_rgba) : std::string("transparent");
+}
+
 const char* cursor_name(uint8_t cursor) noexcept {
   switch (cursor) {
     case NV_CURSOR_KIND_DEFAULT: return "default";
@@ -352,11 +373,13 @@ const char* cursor_name(uint8_t cursor) noexcept {
 }
 
 std::string build_css_rule(const std::string& selector, const host::NodeData& node, WidgetKind kind,
-                           std::span<const host::BoxShadow> shadows) {
+                           std::span<const host::BoxShadow> shadows,
+                           const std::optional<host::BackgroundFill>& bg_fill,
+                           std::span<const host::FontVariationAxis> font_variations) {
   const host::VisualStyle& v = node.visual;
   std::string d;
   d.reserve(256u);
-  d += "  background-color: " + (v.background != 0u ? css_rgba(v.background) : std::string("transparent")) + ";\n";
+  d += "  background-color: " + css_background_fill(bg_fill, v.background) + ";\n";
   d += "  background-image: none;\n";
 #if GTK_CHECK_VERSION(4, 14, 0)
   const bool gsk_squircle =
@@ -403,6 +426,11 @@ std::string build_css_rule(const std::string& selector, const host::NodeData& no
                                                   : "  font-style: normal;\n";
     if (const std::string family = font_family_css(t.font_family); !family.empty()) {
       d += "  font-family: " + family + ";\n";
+    }
+    if (!font_variations.empty()) {
+      d += "  font-variation-settings: " + host::format_font_variations_css(font_variations) + ";\n";
+    } else {
+      d += "  font-variation-settings: normal;\n";
     }
     if (t.letter_spacing != 0.0f && std::isfinite(t.letter_spacing)) {
       d += "  letter-spacing: " + css_float(t.letter_spacing) + "px;\n";
@@ -565,7 +593,18 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
   if (auto decoded = host::decode_box_shadows(scene_resource(node.visual.box_shadows, host::kBoxShadowsKind))) {
     shadows = std::move(*decoded);
   }
-  set_css_rule(view.id, gtk_internal::build_css_rule(scoped_class(view.id), node, view.kind, shadows));
+  std::optional<host::BackgroundFill> bg_fill;
+  if (node.visual.background_fill != 0u) {
+    bg_fill = host::decode_background_fill(scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
+  }
+  std::vector<host::FontVariationAxis> variations;
+  if (node.text_style.font_variations != 0u) {
+    if (auto decoded = host::decode_font_variations(
+            scene_resource(node.text_style.font_variations, host::kFontVariationsKind))) {
+      variations = std::move(*decoded);
+    }
+  }
+  set_css_rule(view.id, gtk_internal::build_css_rule(scoped_class(view.id), node, view.kind, shadows, bg_fill, variations));
 }
 
 std::string NvGtkHost::scoped_class(uint32_t node_id) const {

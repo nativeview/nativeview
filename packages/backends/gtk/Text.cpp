@@ -30,8 +30,10 @@ uint32_t NvGtkHost::hit_test_trampoline(void* ctx, const NvTextParagraphView* pa
 }
 
 PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextParagraphView& para,
-                                                 bool for_paint) const {
+                                                 bool for_paint,
+                                                 std::span<const host::FontVariationAxis> variations) const {
   const PangoFontDescription* base = ctx != nullptr ? pango_context_get_font_description(ctx) : nullptr;
+  const std::string pango_vars = host::format_font_variations_pango(variations);
   const auto make_desc = [&](const NvTextRun& run) {
     PangoFontDescription* d =
         base != nullptr ? pango_font_description_copy(base) : pango_font_description_from_string("Sans");
@@ -44,6 +46,9 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
     const std::string_view fam_sv = host::run_font_family_view(para, run);
     if (const std::string family = gtk_internal::font_family_list(fam_sv); !family.empty()) {
       pango_font_description_set_family(d, family.c_str());
+    }
+    if (!pango_vars.empty()) {
+      pango_font_description_set_variations(d, pango_vars.c_str());
     }
     return d;
   };
