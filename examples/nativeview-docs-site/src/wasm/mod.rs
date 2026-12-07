@@ -553,7 +553,9 @@ pub fn hydrate_docs_app(
             let Some(href) = anchor.get_attribute("href") else {
                 return;
             };
-            if anchor.get_attribute("data-nv-hard-nav").as_deref() == Some("true") {
+            if anchor.get_attribute("data-nv-hard-nav").as_deref() == Some("true")
+                || anchor.has_attribute("download")
+            {
                 return;
             }
             let link_target = anchor.get_attribute("target");

@@ -1,7 +1,7 @@
 use nativeview_abi::EventFlags;
 use nativeview_backend_web::events::{
-    is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href,
-    should_intercept_anchor_click,
+    is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href, resolve_anchor_click,
+    should_intercept_anchor_click, AnchorClickDisposition,
 };
 use nativeview_backend_web::key_events::{
     should_prevent_default_close_key, should_prevent_default_widget_key, ArrowAxes, ArrowOwner,
@@ -256,4 +256,74 @@ fn anchor_and_href_helpers_preserve_existing_spa_boundaries() {
         orig
     ));
     assert!(!is_same_origin_http_href(Some("mailto:hi@example.com"), orig));
+}
+
+#[test]
+fn resolve_anchor_click_suppresses_press_on_modified_and_browser_nav_clicks() {
+    let orig = Some("https://docs.example.com");
+    let internal = Some("/docs/getting-started/quickstart");
+
+    // Plain left-click on same-origin anchor intercepts default and emits Press for SPA nav.
+    assert_eq!(
+        resolve_anchor_click(0, false, false, false, false, None, None, false, internal, orig, true),
+        AnchorClickDisposition::InterceptAndPress
+    );
+    assert_eq!(
+        resolve_anchor_click(0, false, false, false, false, None, Some("_self"), false, internal, orig, true),
+        AnchorClickDisposition::InterceptAndPress
+    );
+
+    // Cmd/Ctrl/Shift/Alt clicks, middle-click, target != _self, download, and data-nv-hard-nav
+    // MUST stay BrowserOnly so SPA handlers do not also navigate the current tab.
+    for (btn, meta, ctrl, shift, alt) in [
+        (0, true, false, false, false),
+        (0, false, true, false, false),
+        (0, false, false, true, false),
+        (0, false, false, false, true),
+        (1, false, false, false, false),
+    ] {
+        assert_eq!(
+            resolve_anchor_click(btn, meta, ctrl, shift, alt, None, None, false, internal, orig, true),
+            AnchorClickDisposition::BrowserOnly
+        );
+    }
+    assert_eq!(
+        resolve_anchor_click(0, false, false, false, false, Some("true"), None, false, internal, orig, true),
+        AnchorClickDisposition::BrowserOnly
+    );
+    assert_eq!(
+        resolve_anchor_click(0, false, false, false, false, None, Some("_blank"), false, internal, orig, true),
+        AnchorClickDisposition::BrowserOnly
+    );
+    assert_eq!(
+        resolve_anchor_click(0, false, false, false, false, None, None, true, internal, orig, true),
+        AnchorClickDisposition::BrowserOnly
+    );
+
+    // Same-page #hash: Press-handled intercepts on plain click, BrowserOnly on Cmd/Ctrl,
+    // and non-Press #hash inside Press ancestor stays BrowserAndPress on plain click.
+    assert_eq!(
+        resolve_anchor_click(0, false, false, false, false, None, None, false, Some("#overview"), orig, true),
+        AnchorClickDisposition::InterceptAndPress
+    );
+    assert_eq!(
+        resolve_anchor_click(0, true, false, false, false, None, None, false, Some("#overview"), orig, true),
+        AnchorClickDisposition::BrowserOnly
+    );
+    assert_eq!(
+        resolve_anchor_click(0, false, false, false, false, None, None, false, Some("#overview"), orig, false),
+        AnchorClickDisposition::BrowserAndPress
+    );
+
+    // Cross-origin plain click keeps native browser nav without preventDefault, while Cmd+click
+    // suppresses Press completely.
+    let ext = Some("https://github.com/org/repo");
+    assert_eq!(
+        resolve_anchor_click(0, false, false, false, false, None, None, false, ext, orig, true),
+        AnchorClickDisposition::BrowserAndPress
+    );
+    assert_eq!(
+        resolve_anchor_click(0, true, false, false, false, None, None, false, ext, orig, true),
+        AnchorClickDisposition::BrowserOnly
+    );
 }

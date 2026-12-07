@@ -518,6 +518,39 @@ pub fn should_intercept_anchor_click(
     true
 }
 
+/// How `attach_click` handles a click inside an owned `<a href>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnchorClickDisposition {
+    /// Browser-only nav (Cmd/Ctrl/Shift/Alt, non-primary, `target != _self`, `download`, hard-nav).
+    BrowserOnly,
+    /// Same-origin SPA anchor click: call `preventDefault()` and emit `Press`.
+    InterceptAndPress,
+    /// Native browser nav (cross-origin / non-HTTP / non-Press `#hash`) without `preventDefault()`.
+    BrowserAndPress,
+}
+
+/// Pure click disposition for a target inside an owned `<a href="...">`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn resolve_anchor_click(
+    button: i16, meta: bool, ctrl: bool, shift: bool, alt: bool,
+    hard_nav: Option<&str>, target: Option<&str>, download: bool,
+    href: Option<&str>, page_origin: Option<&str>, anchor_contains_press: bool,
+) -> AnchorClickDisposition {
+    if is_hard_nav_anchor(hard_nav)
+        || !should_intercept_anchor_click(button, meta, ctrl, shift, alt, target, download)
+    {
+        return AnchorClickDisposition::BrowserOnly;
+    }
+    if is_same_origin_http_href(href, page_origin)
+        && (!is_same_page_hash_href(href) || anchor_contains_press)
+    {
+        AnchorClickDisposition::InterceptAndPress
+    } else {
+        AnchorClickDisposition::BrowserAndPress
+    }
+}
+
 pub(crate) fn notify_event(on_event: &Rc<RefCell<Option<RenderCallback>>>) {
     let cb = on_event.borrow().clone();
     if let Some(cb) = cb {

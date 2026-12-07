@@ -17,9 +17,8 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::events::{
-    collect_ancestors, is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href,
-    notify_event, now_us, should_intercept_anchor_click, target_to_element, DomListenerGuard,
-    WebEventState,
+    collect_ancestors, notify_event, now_us, resolve_anchor_click, target_to_element,
+    AnchorClickDisposition, DomListenerGuard, WebEventState,
 };
 use crate::key_events::{parse_dom_node_id, WebKeyDown, WebKeyHooks};
 use crate::pointer_dom::{PointerCaptures, SharedCaptures};
@@ -466,28 +465,18 @@ impl RootEventDelegator {
                 return;
             };
             let id = *id;
-            if let Ok(Some(anchor)) = el.closest("a[href]")
-                && r.contains(Some(&anchor))
-                && !is_hard_nav_anchor(anchor.get_attribute("data-nv-hard-nav").as_deref())
-                && should_intercept_anchor_click(
-                    me.button(),
-                    me.meta_key(),
-                    me.ctrl_key(),
-                    me.shift_key(),
-                    me.alt_key(),
-                    anchor.get_attribute("target").as_deref(),
-                    anchor.has_attribute("download"),
-                )
-            {
-                let href = anchor.get_attribute("href");
-                let page_origin = web_sys::window().and_then(|w| w.location().origin().ok());
-                let same_origin = is_same_origin_http_href(href.as_deref(), page_origin.as_deref());
-                let same_page_hash = is_same_page_hash_href(href.as_deref());
-                // Only prevent default for same-origin HTTP(S) anchors (cross-origin and `mailto:`/
-                // `tel:` keep native browser navigation). Non-Press `#hash` anchors nested inside
-                // Press-listening ancestors retain native hash scrolling.
-                if same_origin && (!same_page_hash || anchor.contains(Some(press_el))) {
-                    ev.prevent_default();
+            if let Ok(Some(anchor)) = el.closest("a[href]") && r.contains(Some(&anchor)) {
+                let origin = web_sys::window().and_then(|w| w.location().origin().ok());
+                match resolve_anchor_click(
+                    me.button(), me.meta_key(), me.ctrl_key(), me.shift_key(), me.alt_key(),
+                    anchor.get_attribute("data-nv-hard-nav").as_deref(),
+                    anchor.get_attribute("target").as_deref(), anchor.has_attribute("download"),
+                    anchor.get_attribute("href").as_deref(), origin.as_deref(),
+                    anchor.contains(Some(press_el)),
+                ) {
+                    AnchorClickDisposition::BrowserOnly => return,
+                    AnchorClickDisposition::InterceptAndPress => ev.prevent_default(),
+                    AnchorClickDisposition::BrowserAndPress => {}
                 }
             }
             // A `Press`-listening `<summary>` (e.g. `nativeview_ui::Disclosure`) owns `<details open>`

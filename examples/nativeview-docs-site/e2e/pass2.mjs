@@ -29,7 +29,7 @@ async function realHover(cdp, selector) {
   await new Promise((r) => setTimeout(r, 60));
 }
 
-export async function realClick(cdp, selector) {
+export async function realClick(cdp, selector, modifiers = 0) {
   const pt = await cdp.eval(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
     if (!el) return null;
@@ -38,13 +38,14 @@ export async function realClick(cdp, selector) {
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
   if (!pt) throw new Error(`realClick: selector not found: ${selector}`);
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y, modifiers });
   await cdp.send("Input.dispatchMouseEvent", {
     type: "mousePressed",
     x: pt.x,
     y: pt.y,
     button: "left",
     clickCount: 1,
+    modifiers,
   });
   await cdp.send("Input.dispatchMouseEvent", {
     type: "mouseReleased",
@@ -52,6 +53,7 @@ export async function realClick(cdp, selector) {
     y: pt.y,
     button: "left",
     clickCount: 1,
+    modifiers,
   });
 }
 
@@ -416,8 +418,33 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   await realClick(cdp, '[data-testid="docs-theme-mode-system"]');
   await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "system" && window.__NV_DOCS__.dark_mode === true && document.documentElement.getAttribute("data-nv-appearance") === "dark"`, 3000, "Theme restore System");
 
-  // Prev/Next navigation + history.back() (popstate) preserves binary search.nv-idx
+  // Cmd+click and Ctrl+click on an internal docs link must NOT prevent default AND must NOT
+  // also trigger client-side SPA navigation in the current tab.
   const beforeNext = await cdp.eval(`location.pathname`);
+  for (const [label, mod] of [["Cmd+click", 4], ["Ctrl+click", 2]]) {
+    await cdp.eval(`(() => {
+      const a = document.querySelector('[data-testid="docs-next-link"]');
+      window.__MOD_LINK_RESULT__ = null;
+      const onDocClick = (ev) => {
+        if (a && a.contains(ev.target)) {
+          window.__MOD_LINK_RESULT__ = { seen: true, preventedByApp: ev.defaultPrevented, meta: ev.metaKey, ctrl: ev.ctrlKey };
+          ev.preventDefault();
+          document.removeEventListener("click", onDocClick, false);
+        }
+      };
+      document.addEventListener("click", onDocClick, false);
+    })()`);
+    await realClick(cdp, '[data-testid="docs-next-link"]', mod);
+    await cdp.waitFor(`!!window.__MOD_LINK_RESULT__`, 3000, `${label} observed on docs-next-link`);
+    await new Promise((r) => setTimeout(r, 150));
+    const modRes = await cdp.eval(`({ res: window.__MOD_LINK_RESULT__, path: location.pathname })`);
+    assert(
+      modRes.res?.seen && modRes.res.preventedByApp === false && modRes.path === beforeNext,
+      `${label} must not preventDefault or client-side navigate: ${JSON.stringify(modRes)}`
+    );
+  }
+
+  // Prev/Next navigation + history.back() (popstate) preserves binary search.nv-idx
   await realClick(cdp, '[data-testid="docs-next-link"]');
   await cdp.waitFor(`location.pathname !== ${JSON.stringify(beforeNext)}`, 4000, "Next page navigation");
   await cdp.eval(`history.back()`);
