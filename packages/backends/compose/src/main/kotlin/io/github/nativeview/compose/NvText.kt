@@ -1,8 +1,13 @@
 package io.github.nativeview.compose
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -85,7 +90,40 @@ fun NvTextStyle.toCompose(density: Density): TextStyle = with(density) {
         fontFamily = composeFontFamily(fontFamily),
         textAlign = composeTextAlign(align),
         textDirection = composeTextDirection(baseDirection),
+        letterSpacing = if (letterSpacing != 0f) letterSpacing.dp.toSp() else TextUnit.Unspecified,
     )
+}
+
+private fun isTextSelectable(userSelect: Int): Boolean =
+    userSelect == NvTables.Values.UserSelect.TEXT || userSelect == NvTables.Values.UserSelect.ALL
+
+/** Leaf `nv.text` / paragraph composable (with opt-in text selection). */
+@Composable
+internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density: Density) {
+    val style = node.textStyle.toCompose(density)
+    if (visible && isTextSelectable(node.textStyle.userSelect)) {
+        SelectionContainer(modifier = base) {
+            if (node.runs.isNotEmpty()) BasicText(node.runs.toAnnotatedString(density), Modifier.fillMaxSize(), style = style)
+            else BasicText(node.text, Modifier.fillMaxSize(), style = style)
+        }
+    } else if (node.runs.isNotEmpty()) {
+        BasicText(node.runs.toAnnotatedString(density), base, style = style)
+    } else {
+        BasicText(node.text, base, style = style)
+    }
+}
+
+/** Direct `nv.text` owned by a `CONTAINER` or `SCROLL` node (mixed text + child elements). */
+@Composable
+internal fun NvOwnText(node: NvNode, visible: Boolean, density: Density) {
+    if (node.text.isEmpty()) return
+    val style = node.textStyle.toCompose(density)
+    val textMod = if (node.semantics.label.isNotEmpty()) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()
+    if (visible && !node.pressable && isTextSelectable(node.textStyle.userSelect)) {
+        SelectionContainer(Modifier.fillMaxSize()) { BasicText(node.text, textMod, style = style) }
+    } else {
+        BasicText(node.text, textMod, style = style)
+    }
 }
 
 /** Compiled multi-run paragraph → Compose [AnnotatedString] with per-run colors, backgrounds, fonts, and decorations. */

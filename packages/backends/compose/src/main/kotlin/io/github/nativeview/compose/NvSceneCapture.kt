@@ -396,7 +396,21 @@ object NvSceneCapture {
 
     private fun textStyle(s: SceneReader, t: Tables, i: Int, st: SceneSemantics.TextStyle): NvTextStyle {
         st.resolve(s, t, i)
-        return NvTextStyle(st.color, st.fontSize, st.fontWeight, st.italic, st.align, userSelect = st.userSelect)
+        val baseDir = if (s.facts().layoutDirectionAt(i) == NvRuntimeAbi.LAYOUT_DIR_RTL) {
+            NvRuntimeAbi.BASE_DIR_RTL
+        } else {
+            NvRuntimeAbi.BASE_DIR_LTR
+        }
+        return NvTextStyle(
+            color = st.color,
+            fontSize = st.fontSize,
+            fontWeight = st.fontWeight,
+            italic = st.italic,
+            align = st.align,
+            baseDirection = baseDir,
+            userSelect = st.userSelect,
+            letterSpacing = st.letterSpacing,
+        )
     }
 
     private fun semantics(s: SceneReader, t: Tables, i: Int, disabled: Boolean): NvSemantics {

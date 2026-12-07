@@ -36,6 +36,8 @@ cleanup() {
   rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 nv_android_ensure_emulator "$SDK_DIR" "$AVD_NAME"
 ABI="$("$ADB_BIN" -s "$NV_ANDROID_SERIAL" shell getprop ro.product.cpu.abi | tr -d '\r\n')"
@@ -149,7 +151,15 @@ fi
 
 PAYLOAD="${RESULT_LINE#*NV_ANDROID_SHELL_E2E_RESULT: }"
 echo "Android Shell E2E result: $PAYLOAD"
-if ! printf '%s\n' "$PAYLOAD" | grep -q '"status":"PASS"'; then
+if ! printf '%s\n' "$PAYLOAD" | jq -e '
+  .status == "PASS"
+  and .mixed_text == "Mixed Updated: 1"
+  and .gauge_created == 1
+  and .gauge_updated == 1
+  and .gauge_released == 1
+  and (.scroll_y > 0)
+  and .final_status == "press=1 gauge=1 close=1"
+' >/dev/null; then
   echo "error: Android Shell E2E FAILED" >&2
   exit 1
 fi

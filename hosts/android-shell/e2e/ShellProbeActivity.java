@@ -3,10 +3,10 @@ package io.github.nativeview.shelle2e;
 import android.app.Activity;
 import android.content.Context;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -18,6 +18,7 @@ import io.github.nativeview.android.NvAndroidViewSurface;
 import io.github.nativeview.host.BinReader;
 import io.github.nativeview.host.BinTag;
 import io.github.nativeview.host.BinWriter;
+import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.modules.nativecomponent.NvNativeComponentAndroidComponent;
 import io.github.nativeview.modules.nativecomponent.NvNativeComponentFactory;
@@ -32,8 +33,8 @@ import java.io.File;
  */
 public final class ShellProbeActivity extends Activity {
     private static final String TAG = "NvAndroidShellE2E";
-    private final Handler main = new Handler(Looper.getMainLooper());
     private boolean started;
+    private boolean destroyed;
 
     private static final class GaugeFactory implements NvNativeComponentFactory {
         int created;
@@ -83,8 +84,16 @@ public final class ShellProbeActivity extends Activity {
         setContentView(root);
         if (!started) {
             started = true;
-            main.postDelayed(() -> runProbe(root), 150L);
+            root.post(() -> {
+                if (!destroyed) runProbe(root);
+            });
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        super.onDestroy();
     }
 
     private void runProbe(FrameLayout root) {
@@ -138,18 +147,31 @@ public final class ShellProbeActivity extends Activity {
                 return;
             }
             final TextView mixedText = (TextView) mixed.getChildAt(0);
-            if (!"Mixed Header".contentEquals(mixedText.getText()) || !mixedText.getTypeface().isBold()) {
-                fail("mixed owned TextView text/style mismatch: '" + mixedText.getText() + "'");
+            final int expectedColor = Rgba.toArgb(16 | (96 << 8) | (200 << 16) | (255 << 24));
+            if (!"Mixed Header".contentEquals(mixedText.getText())
+                    || !mixedText.getTypeface().isBold()
+                    || mixedText.getCurrentTextColor() != expectedColor
+                    || Math.abs(mixedText.getTextSize() - 18f * density) > 1.5f) {
+                fail("mixed owned TextView text/style mismatch: '" + mixedText.getText()
+                        + "' color=" + mixedText.getCurrentTextColor() + " sizePx=" + mixedText.getTextSize());
+                return;
+            }
+            if (Math.abs(mixed.getWidth() - Math.round(360f * density)) > 2
+                    || Math.abs(mixed.getHeight() - Math.round(90f * density)) > 2) {
+                fail("mixed container laid-out bounds mismatch: " + mixed.getWidth() + "x" + mixed.getHeight());
                 return;
             }
             final View mixedBtn = surface.findViewWithTag("e2e-mixed-btn");
-            if (mixedBtn == null || mixedBtn.getParent() != mixed || !mixedBtn.isClickable()) {
-                fail("mixed child button not mounted or not clickable");
+            if (mixedBtn == null || mixedBtn.getParent() != mixed || !mixedBtn.isClickable()
+                    || Math.abs(mixedBtn.getWidth() - Math.round(140f * density)) > 2
+                    || Math.abs(mixedBtn.getHeight() - Math.round(44f * density)) > 2) {
+                fail("mixed child button not mounted, not clickable, or wrong bounds");
                 return;
             }
 
-            if (gauge.created != 1 || gauge.lastValue != 42L || gauge.lastEmitter == null) {
-                fail("E2eGauge factory initial create failed: created=" + gauge.created + " val=" + gauge.lastValue);
+            if (gauge.created != 1 || gauge.lastValue != 42L || gauge.lastEmitter == null
+                    || gauge.lastView == null || gauge.lastView.getWidth() <= 0 || gauge.lastView.getHeight() <= 0) {
+                fail("E2eGauge factory initial create/bounds failed: created=" + gauge.created + " val=" + gauge.lastValue);
                 return;
             }
             if (gauge.childSlot == null || gauge.childSlot.getChildCount() != 1) {
@@ -158,14 +180,16 @@ public final class ShellProbeActivity extends Activity {
             }
             final View missingView = surface.findViewWithTag("e2e-missing");
             final String expectedPlaceholder = NvNativeComponentSupport.label("MissingWidget");
-            if (!(missingView instanceof TextView) || !expectedPlaceholder.contentEquals(((TextView) missingView).getText())) {
+            if (!(missingView instanceof TextView)
+                    || !expectedPlaceholder.contentEquals(((TextView) missingView).getText())
+                    || missingView.getWidth() <= 0 || missingView.getHeight() <= 0) {
                 fail("MissingWidget placeholder mismatch");
                 return;
             }
 
-            // 2. Click child inside mixed container -> verifies JNI EventRing press + mixed text delta update + binary props update.
-            if (!mixedBtn.performClick()) {
-                fail("mixedBtn.performClick() returned false");
+            // 2. Real touch tap (ACTION_DOWN + ACTION_UP) at mixedBtn's center through surface.dispatchTouchEvent.
+            if (!tapCenterInSurface(surface, mixedBtn)) {
+                fail("surface.dispatchTouchEvent tap on mixedBtn was not handled");
                 return;
             }
             surface.render();
@@ -204,6 +228,11 @@ public final class ShellProbeActivity extends Activity {
                 fail("scroll container did not realize as ScrollView");
                 return;
             }
+            final int expectedScrollY = Math.round(120f * density);
+            if (Math.abs(scrollRaw.getScrollY() - expectedScrollY) > 2) {
+                fail("scroll offset mismatch: got=" + scrollRaw.getScrollY() + " expected=" + expectedScrollY);
+                return;
+            }
             final View overlayView = surface.findViewWithTag("e2e-overlay");
             if (overlayView == null || overlayView.getVisibility() != View.VISIBLE) {
                 fail("modal overlay did not become visible after open_overlay");
@@ -233,6 +262,7 @@ public final class ShellProbeActivity extends Activity {
                 return;
             }
 
+            final int scrollY = scrollRaw.getScrollY();
             surface.destroy();
             root.removeView(surface);
             surface = null;
@@ -247,16 +277,39 @@ public final class ShellProbeActivity extends Activity {
                     + "\"gauge_created\":" + gauge.created + ","
                     + "\"gauge_updated\":" + gauge.updated + ","
                     + "\"gauge_released\":" + gauge.released + ","
-                    + "\"scroll_y\":" + scrollRaw.getScrollY() + ","
+                    + "\"scroll_y\":" + scrollY + ","
                     + "\"final_status\":\"press=1 gauge=1 close=1\""
                     + "}";
             Log.i(TAG, "NV_ANDROID_SHELL_E2E_RESULT: " + resultJson);
             finish();
         } catch (Throwable t) {
+            fail("uncaught " + t.getClass().getName() + ": " + t.getMessage());
+        } finally {
             if (surface != null) {
                 try { surface.destroy(); } catch (Throwable ignored) {}
+                try { root.removeView(surface); } catch (Throwable ignored) {}
             }
-            fail("uncaught " + t.getClass().getName() + ": " + t.getMessage());
+        }
+    }
+
+    private static boolean tapCenterInSurface(ViewGroup surface, View target) {
+        float x = target.getWidth() * 0.5f;
+        float y = target.getHeight() * 0.5f;
+        for (View cur = target; cur != null && cur != surface; ) {
+            x += cur.getLeft() - cur.getScrollX();
+            y += cur.getTop() - cur.getScrollY();
+            cur = cur.getParent() instanceof View ? (View) cur.getParent() : null;
+        }
+        final long downTime = SystemClock.uptimeMillis();
+        final MotionEvent down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0);
+        final MotionEvent up = MotionEvent.obtain(downTime, downTime + 20L, MotionEvent.ACTION_UP, x, y, 0);
+        try {
+            final boolean d = surface.dispatchTouchEvent(down);
+            final boolean u = surface.dispatchTouchEvent(up);
+            return d && u;
+        } finally {
+            down.recycle();
+            up.recycle();
         }
     }
 

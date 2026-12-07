@@ -161,6 +161,32 @@ class NvSurfaceInstrumentedTest {
         compose.onNodeWithContentDescription("Submit action").assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("hidden-secret").fetchSemanticsNodes().size)
 
+        // 1b. Delta update to mixed container ownText updates live in place.
+        val bDelta = PackedSceneBuilder(12, 2L, 1)
+            .node(2, 1, 0f, 0f, 320f, 400f)
+            .node(3, 2, 12f, 12f, 240f, 32f)
+            .node(4, 2, 12f, 52f, 240f, 88f)
+            .node(5, 4, 22f, 88f, 120f, 44f)
+            .node(6, 2, 12f, 150f, 120f, 28f)
+        bDelta.table(NvTables.Text.KEY, 0, NvTables.Text.WORDS, false)
+            .set(3, NvTables.Text.TEXT, "Live Compose ART")
+            .set(4, NvTables.Text.TEXT, "Mixed Parent Updated")
+            .set(5, NvTables.Text.TEXT, "Submit")
+            .set(6, NvTables.Text.TEXT, "hidden-secret")
+        bDelta.table(NvTables.Interaction.KEY, 1, NvTables.Interaction.WORDS, false)
+            .setEvents(5, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        bDelta.table(NvTables.Accessibility.KEY, 2, NvTables.Accessibility.WORDS, false)
+            .set(5, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+            .set(5, NvTables.Accessibility.LABEL, "Submit action")
+            .set(6, NvTables.Accessibility.HIDDEN, 1)
+        bDelta.table(NvTables.DebugId.KEY, 3, NvTables.DebugId.WORDS, false)
+            .set(5, NvTables.DebugId.TEST_ID, "submit-btn")
+        bDelta.dirty(4)
+        host.builder = bDelta
+        compose.runOnIdle { host.render() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Mixed Parent Updated").assertIsDisplayed()
+
         // 2. Real layout rect verification on ART DisplayMetrics (node 5 is at (12+10, 52+36), 120x44 dp).
         val bounds = compose.onNodeWithTag("submit-btn").getUnclippedBoundsInRoot()
         assertTrue("left=${bounds.left}", abs(bounds.left.value - 22f) <= 2f)
@@ -227,9 +253,12 @@ class NvSurfaceInstrumentedTest {
         val scroll = b1.table(NvTables.Scroll.KEY, 0, NvTables.Scroll.WORDS, false)
         scroll.set(2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
         val text = b1.table(NvTables.Text.KEY, 1, NvTables.Text.WORDS, false)
-        text.set(3, NvTables.Text.TEXT, "Scrollable Content").set(5, NvTables.Text.TEXT, "Modal Sheet")
+        text.set(2, NvTables.Text.TEXT, "Scroll Own Heading")
+            .set(3, NvTables.Text.TEXT, "Scrollable Content")
+            .set(5, NvTables.Text.TEXT, "Modal Sheet")
         val dbg = b1.table(NvTables.DebugId.KEY, 2, NvTables.DebugId.WORDS, false)
         dbg.set(2, NvTables.DebugId.TEST_ID, "scroll-box")
+            .set(3, NvTables.DebugId.TEST_ID, "scroll-child")
         b1.table(NvTables.Overlay.KEY, 3, NvTables.Overlay.WORDS, false).set(4, NvTables.Overlay.OPTIONS, 0)
         b1.hiddenOverlay(4)
         b1.scroll(b1.nodeId(2), 0f, 24f)
@@ -245,6 +274,13 @@ class NvSurfaceInstrumentedTest {
         }
         compose.waitForIdle()
 
+        // Verify SCROLL ownText renders and initial programmatic scroll offset (24dp) shifts child bounds.
+        compose.onNodeWithText("Scroll Own Heading").assertIsDisplayed()
+        val scrollBoxBounds = compose.onNodeWithTag("scroll-box").getUnclippedBoundsInRoot()
+        val scrollChildBounds = compose.onNodeWithTag("scroll-child").getUnclippedBoundsInRoot()
+        val initialShift = scrollBoxBounds.top.value - scrollChildBounds.top.value
+        assertTrue("expected initial scroll offset ~24dp, got $initialShift", abs(initialShift - 24f) <= 2f)
+
         // Swipe up on the live Compose scroll container -> dispatches scroll delta + SCROLL event.
         compose.onNodeWithTag("scroll-box").performTouchInput { swipeUp() }
         compose.waitForIdle()
@@ -259,10 +295,12 @@ class NvSurfaceInstrumentedTest {
         b2.table(NvTables.Scroll.KEY, 0, NvTables.Scroll.WORDS, false)
             .set(2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
         b2.table(NvTables.Text.KEY, 1, NvTables.Text.WORDS, false)
+            .set(2, NvTables.Text.TEXT, "Scroll Own Heading")
             .set(3, NvTables.Text.TEXT, "Scrollable Content")
             .set(5, NvTables.Text.TEXT, "Modal Sheet")
         b2.table(NvTables.DebugId.KEY, 2, NvTables.DebugId.WORDS, false)
             .set(2, NvTables.DebugId.TEST_ID, "scroll-box")
+            .set(3, NvTables.DebugId.TEST_ID, "scroll-child")
         b2.table(NvTables.Overlay.KEY, 3, NvTables.Overlay.WORDS, false)
             .set(4, NvTables.Overlay.OPTIONS, 1 or 16 or 64 or 128)
         b2.overlay(4, 40f, 40f, 200f, 120f, modalFlags, 1)
@@ -281,11 +319,12 @@ class NvSurfaceInstrumentedTest {
         compose.waitForIdle()
         assertTrue("expected top-layer scrim press", host.topLayerPresses.isNotEmpty())
 
-        // Back close-request forwards key event to runtime.
+        // Back close-request via real Activity OnBackPressedDispatcher (exercises NvSurface BackHandler).
         host.rings.clear()
-        compose.runOnIdle { controller.forwardBackGesture() }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         assertTrue(
-            "expected Back key event dispatched",
+            "expected Back key event dispatched via BackHandler",
             host.rings.any { it.table(0) == NvAbi.TABLE_INTERACTION && it.event(0) == NvAbi.INTERACTION_EVENT_KEY_DOWN },
         )
     }

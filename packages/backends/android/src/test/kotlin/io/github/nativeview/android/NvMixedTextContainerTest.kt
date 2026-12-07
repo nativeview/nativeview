@@ -1,10 +1,16 @@
 package io.github.nativeview.android
 
+import android.content.pm.ApplicationInfo
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.widget.ScrollView
 import android.widget.TextView
 import io.github.nativeview.host.Rgba
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -108,5 +114,82 @@ class NvMixedTextContainerTest : RendererTestBase() {
         assertEquals(2, mixedAgain.childCount)
         assertEquals("Back to mixed", (mixedAgain.getChildAt(0) as TextView).text.toString())
         assertSame(view(f6, 3), mixedAgain.getChildAt(1))
+    }
+
+    @Test
+    fun mixedOwnTextSyncsAccessibilityDisabledSelectabilityRtlLetterSpacingAndScrollContainer() {
+        val appInfo = root.context.applicationInfo
+        val prevFlags = appInfo.flags
+        appInfo.flags = prevFlags or ApplicationInfo.FLAG_SUPPORTS_RTL
+        try {
+            val f1 = TestScene(frameId = 1L, epoch = 1)
+                .node(2, 1, 0f, 0f, 300f, 120f)
+                .node(3, 2, 0f, 40f, 120f, 40f)
+                .node(4, 1, 0f, 130f, 300f, 120f)
+                .node(5, 4, 0f, 40f, 300f, 400f)
+            val text = f1.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            f1.set(text, 2, NvTables.Text.TEXT, "Selectable mixed")
+                .set(text, 4, NvTables.Text.TEXT, "Scroll heading")
+                .set(text, 5, NvTables.Text.TEXT, "Scroll body")
+            val typo = f1.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            f1.set(typo, 2, NvTables.Typography.FONT_SIZE, 20f)
+                .set(typo, 2, NvTables.Typography.LETTER_SPACING, 4f)
+                .set(typo, 2, NvTables.Typography.USER_SELECT, NvTables.Values.UserSelect.TEXT)
+            val a11y = f1.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            f1.set(a11y, 2, NvTables.Accessibility.LABEL, "Custom container label")
+            val inter = f1.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+            f1.set(inter, 2, NvTables.Interaction.DISABLED, 1)
+            val scroll = f1.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+            f1.set(scroll, 4, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+            f1.layoutDirection(2, NvRuntimeAbi.LAYOUT_DIR_RTL)
+            apply(f1)
+            layout(root, 300, 300)
+
+            val container = view(f1, 2) as ViewGroup
+            val ownTv = container.getChildAt(0) as TextView
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, ownTv.importantForAccessibility)
+            assertFalse("disabled container disables ownText", ownTv.isEnabled)
+            assertTrue("non-pressable userSelect=TEXT enables selection", ownTv.isTextSelectable)
+            assertEquals(Gravity.TOP or Gravity.RIGHT, ownTv.gravity)
+            assertEquals(View.TEXT_DIRECTION_RTL, ownTv.textDirection)
+            assertEquals(0.2f, ownTv.letterSpacing, 0.001f)
+
+            val scroller = view(f1, 4) as ScrollView
+            val scrollContent = scroller.getChildAt(0) as ViewGroup
+            assertEquals("Scroll heading", (scrollContent.getChildAt(0) as TextView).text.toString())
+
+            // Delta frame: making the container pressable & clearing a11y label + disabled turns off selectability
+            // (and clears clickable/focusable) and restores TalkBack importance + enabled state.
+            val f2 = TestScene(frameId = 2L, epoch = 1)
+                .node(2, 1, 0f, 0f, 300f, 120f)
+                .node(3, 2, 0f, 40f, 120f, 40f)
+                .node(4, 1, 0f, 130f, 300f, 120f)
+                .node(5, 4, 0f, 40f, 300f, 400f)
+            val text2 = f2.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            f2.set(text2, 2, NvTables.Text.TEXT, "Selectable mixed")
+                .set(text2, 4, NvTables.Text.TEXT, "Scroll heading")
+                .set(text2, 5, NvTables.Text.TEXT, "Scroll body")
+            val typo2 = f2.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            f2.set(typo2, 2, NvTables.Typography.FONT_SIZE, 20f)
+                .set(typo2, 2, NvTables.Typography.USER_SELECT, NvTables.Values.UserSelect.TEXT)
+            val inter2 = f2.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+            f2.setEvents(inter2, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            val scroll2 = f2.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+            f2.set(scroll2, 4, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+            f2.dirty = intArrayOf(2)
+            apply(f2)
+            layout(root, 300, 300)
+
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, ownTv.importantForAccessibility)
+            assertTrue("enabled container re-enables ownText", ownTv.isEnabled)
+            assertFalse("pressable container suppresses textIsSelectable", ownTv.isTextSelectable)
+            assertFalse("clearing textIsSelectable clears clickable", ownTv.isClickable)
+            assertFalse("clearing textIsSelectable clears focusable", ownTv.isFocusable)
+            assertEquals(Gravity.TOP or Gravity.LEFT, ownTv.gravity)
+            assertEquals(View.TEXT_DIRECTION_LTR, ownTv.textDirection)
+            assertEquals(0f, ownTv.letterSpacing, 0.001f)
+        } finally {
+            appInfo.flags = prevFlags
+        }
     }
 }

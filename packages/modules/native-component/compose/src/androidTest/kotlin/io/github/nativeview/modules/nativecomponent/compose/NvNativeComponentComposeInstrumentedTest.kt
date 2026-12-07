@@ -3,13 +3,16 @@ package io.github.nativeview.modules.nativecomponent.compose
 import android.content.Context
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.nativeview.compose.NvComposeComponentRegistry
@@ -29,6 +32,7 @@ import io.github.nativeview.host.PackedSceneBuilder
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.nativecomponent.NvNativeComponentFactory
 import io.github.nativeview.modules.nativecomponent.NvNativeComponentRegistry
 import io.github.nativeview.modules.nativecomponent.NvNativeComponentSupport
@@ -153,8 +157,12 @@ class NvNativeComponentComposeInstrumentedTest {
     }
 
     private fun scene(name: String, propsResId: Int, includeMissing: Boolean = true): PackedSceneBuilder {
-        val b = PackedSceneBuilder(8, 1L, 1).node(2, 1, 0f, 0f, 200f, 80f)
+        val b = PackedSceneBuilder(8, 1L, 1)
+            .node(2, 1, 0f, 0f, 200f, 80f)
+            .node(4, 2, 8f, 8f, 160f, 28f)
         val t = b.table(NativeComponent.KEY, 0, NativeComponent.WORDS, false)
+        val text = b.table(NvTables.Text.KEY, 1, NvTables.Text.WORDS, false)
+        text.set(4, NvTables.Text.TEXT, "Native Child Content")
         b.primary(2, 0)
         t.set(2, NativeComponent.COMPONENT, name).set(2, NativeComponent.PROPS, propsResId)
         if (includeMissing) {
@@ -162,6 +170,16 @@ class NvNativeComponentComposeInstrumentedTest {
             t.set(3, NativeComponent.COMPONENT, "MissingComposeWidget").set(3, NativeComponent.PROPS, 0)
         }
         return b
+    }
+
+    private fun findTextViewWithText(root: View, expected: String): TextView? {
+        if (root is TextView && expected == root.text?.toString()) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findTextViewWithText(root.getChildAt(i), expected)?.let { return it }
+            }
+        }
+        return null
     }
 
     @Test
@@ -187,11 +205,21 @@ class NvNativeComponentComposeInstrumentedTest {
         compose.setContent { NvSurface(controller, Modifier.size(240.dp, 200.dp)) }
         compose.waitForIdle()
 
-        // 1. Initial mount with verbatim binary props + unregistered placeholder view mounted.
+        // 1. Initial mount with verbatim binary props, non-zero bounds, NV child composable, & mounted placeholder view.
         assertEquals(listOf("create:${props1.size}"), gaugeFactory.log)
         assertArrayEquals(props1, gaugeFactory.lastProps)
-        assertTrue("native view attached to ART window", gaugeFactory.lastView?.isAttachedToWindow == true)
-        assertEquals("Unregistered native component: MissingComposeWidget", NvNativeComponentSupport.label("MissingComposeWidget"))
+        compose.onNodeWithText("Native Child Content").assertIsDisplayed()
+        val expectedPlaceholder = NvNativeComponentSupport.label("MissingComposeWidget")
+        var gaugeBoundsOk = false
+        var placeholderOk = false
+        compose.runOnUiThread {
+            val gv = gaugeFactory.lastView
+            gaugeBoundsOk = gv != null && gv.isAttachedToWindow && gv.width > 0 && gv.height > 0
+            val ph = findTextViewWithText(compose.activity.window.decorView, expectedPlaceholder)
+            placeholderOk = ph != null && ph.isAttachedToWindow && ph.width > 0 && ph.height > 0
+        }
+        assertTrue("native factory view attached with non-zero bounds", gaugeBoundsOk)
+        assertTrue("unregistered placeholder TextView mounted with non-zero bounds", placeholderOk)
 
         // 2. Binary props update invokes update() on same View; equal bytes under new resource id skips update().
         host.builder = scene("E2eGauge", 2)

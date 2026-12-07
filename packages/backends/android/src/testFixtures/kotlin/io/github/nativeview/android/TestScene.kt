@@ -49,6 +49,12 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
+    /** Sets the `layout_direction` scene fact of node [index] (`NvRuntimeAbi.LAYOUT_DIR_*`). */
+    fun layoutDirection(index: Int, dir: Int): TestScene {
+        builder.layoutDirection(index, dir)
+        return this
+    }
+
     /** The table with [key], using core descriptor density or sparse storage for module tables. */
     fun table(
         key: Key64,

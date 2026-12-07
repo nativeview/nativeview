@@ -49,13 +49,11 @@ nv_android_find_ndk() {
   fi
   local latest=""
   local cand
-  shopt -s nullglob
-  for cand in "$sdk_dir"/ndk/*; do
-    if [ -d "$cand/toolchains/llvm/prebuilt" ]; then
+  while IFS= read -r cand; do
+    if [ -n "$cand" ] && [ -d "$cand/toolchains/llvm/prebuilt" ]; then
       latest="$cand"
     fi
-  done
-  shopt -u nullglob
+  done < <(find "$sdk_dir/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V)
   if [ -n "$latest" ]; then
     printf '%s\n' "$latest"
     return 0
@@ -75,6 +73,18 @@ nv_android_ndk_host_tag() {
 NV_ANDROID_SERIAL=""
 NV_ANDROID_WE_BOOTED_EMU=0
 NV_ANDROID_EMU_PID=""
+NV_ANDROID_EMU_LOG=""
+
+nv_android_wake_emulator() {
+  local adb_bin="$1"
+  local serial="$2"
+  "$adb_bin" -s "$serial" shell svc power stayon true >/dev/null 2>&1 || true
+  "$adb_bin" -s "$serial" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+  "$adb_bin" -s "$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true
+  "$adb_bin" -s "$serial" shell settings put global window_animation_scale 0 >/dev/null 2>&1 || true
+  "$adb_bin" -s "$serial" shell settings put global transition_animation_scale 0 >/dev/null 2>&1 || true
+  "$adb_bin" -s "$serial" shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
+}
 
 # Ensures an Android emulator/device is online; boots AVD `$2` (default `Pixel_10`) headless if none.
 nv_android_ensure_emulator() {
@@ -84,6 +94,7 @@ nv_android_ensure_emulator() {
   local emu_bin="$sdk_dir/emulator/emulator"
   NV_ANDROID_WE_BOOTED_EMU=0
   NV_ANDROID_EMU_PID=""
+  NV_ANDROID_EMU_LOG=""
 
   local serial="${ANDROID_SERIAL:-}"
   if [ -z "$serial" ]; then
@@ -91,15 +102,17 @@ nv_android_ensure_emulator() {
   fi
   if [ -n "$serial" ]; then
     NV_ANDROID_SERIAL="$serial"
+    nv_android_wake_emulator "$adb_bin" "$NV_ANDROID_SERIAL"
     return 0
   fi
   if [ ! -x "$emu_bin" ]; then
     echo "error: Android emulator binary not found at $emu_bin" >&2
     return 1
   fi
+  NV_ANDROID_EMU_LOG="$(mktemp "${TMPDIR:-/tmp}/nv-android-emu-${avd}.XXXXXX.log")"
   echo "Booting Android Emulator AVD '$avd' headless..."
   "$emu_bin" -avd "$avd" -no-window -no-audio -no-boot-anim -no-snapshot-save -gpu swiftshader_indirect \
-    >"${TMPDIR:-/tmp}/nv-android-emu-${avd}.log" 2>&1 &
+    >"$NV_ANDROID_EMU_LOG" 2>&1 &
   NV_ANDROID_EMU_PID=$!
   NV_ANDROID_WE_BOOTED_EMU=1
 
@@ -112,25 +125,21 @@ nv_android_ensure_emulator() {
       completed="$("$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n' || true)"
       if [ "$completed" = "1" ]; then
         NV_ANDROID_SERIAL="$serial"
-        "$adb_bin" -s "$serial" shell svc power stayon true >/dev/null 2>&1 || true
-        "$adb_bin" -s "$serial" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
-        "$adb_bin" -s "$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true
-        "$adb_bin" -s "$serial" shell settings put global window_animation_scale 0 >/dev/null 2>&1 || true
-        "$adb_bin" -s "$serial" shell settings put global transition_animation_scale 0 >/dev/null 2>&1 || true
-        "$adb_bin" -s "$serial" shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
+        nv_android_wake_emulator "$adb_bin" "$NV_ANDROID_SERIAL"
         echo "Android Emulator '$avd' ready on $NV_ANDROID_SERIAL (${elapsed}s)"
         return 0
       fi
     fi
     if ! kill -0 "$NV_ANDROID_EMU_PID" 2>/dev/null; then
       echo "error: Android Emulator '$avd' exited before boot completed" >&2
-      tail -n 40 "${TMPDIR:-/tmp}/nv-android-emu-${avd}.log" >&2 || true
+      tail -n 40 "$NV_ANDROID_EMU_LOG" >&2 || true
       return 1
     fi
     sleep 2
     elapsed=$((elapsed + 2))
   done
   echo "error: timed out after ${timeout_sec}s waiting for Android Emulator '$avd'" >&2
+  tail -n 40 "$NV_ANDROID_EMU_LOG" >&2 || true
   return 1
 }
 
@@ -142,10 +151,29 @@ nv_android_shutdown_emulator() {
       "$adb_bin" -s "$NV_ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true
     fi
     if [ -n "${NV_ANDROID_EMU_PID:-}" ]; then
+      local i
+      for i in 1 2 3 4 5; do
+        kill -0 "$NV_ANDROID_EMU_PID" 2>/dev/null || break
+        sleep 1
+      done
+      if kill -0 "$NV_ANDROID_EMU_PID" 2>/dev/null; then
+        kill "$NV_ANDROID_EMU_PID" >/dev/null 2>&1 || true
+        for i in 1 2 3; do
+          kill -0 "$NV_ANDROID_EMU_PID" 2>/dev/null || break
+          sleep 1
+        done
+      fi
+      if kill -0 "$NV_ANDROID_EMU_PID" 2>/dev/null; then
+        kill -9 "$NV_ANDROID_EMU_PID" >/dev/null 2>&1 || true
+      fi
       wait "$NV_ANDROID_EMU_PID" >/dev/null 2>&1 || true
       NV_ANDROID_EMU_PID=""
     fi
     NV_ANDROID_WE_BOOTED_EMU=0
+  fi
+  if [ -n "${NV_ANDROID_EMU_LOG:-}" ]; then
+    rm -f "$NV_ANDROID_EMU_LOG"
+    NV_ANDROID_EMU_LOG=""
   fi
 }
 

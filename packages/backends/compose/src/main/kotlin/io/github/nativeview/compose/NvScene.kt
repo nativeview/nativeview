@@ -42,6 +42,7 @@ data class NvTextStyle(
     val baseDirection: Int = NvRuntimeAbi.BASE_DIR_AUTO,
     val fontFamily: String = "",
     val userSelect: Int = NvTables.Values.UserSelect.AUTO,
+    val letterSpacing: Float = 0f,
 )
 
 /** One styled run of a compiled multi-run paragraph. */

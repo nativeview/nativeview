@@ -14,11 +14,11 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import io.github.nativeview.host.FrameHost;
-import io.github.nativeview.host.ParagraphSlabs;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.RuntimeSurface;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.Kind;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
 import java.util.ArrayList;
@@ -93,7 +93,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Applies resolved inherited {@code nv.typography} to any Android {@link TextView} (shared with module leaves). */
     public static void applyTextStyle(TextView view, SceneSemantics.TextStyle style) {
-        if (view != null && style != null) NvViewStyle.applyText(view, style);
+        if (view != null && style != null) NvViewStyle.applyText(view, style, NvRuntimeAbi.LAYOUT_DIR_LTR);
     }
 
     /** Requests native focus for realized node {@code nodeId}, delegating to native-view components when present. */
@@ -396,43 +396,17 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         NvViewStyle.applyAccessibility(n.view, n.style, tables, s, i, pressable, false);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;
-            NvViewStyle.applyText(tv, textStyle.resolve(s, tables, i));
+            NvViewStyle.applyText(tv, textStyle.resolve(s, tables, i), s.facts().layoutDirectionAt(i));
             NvViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
         } else if (kind == Kind.SCROLL) {
-            final int r = s.rowOf(tables.scroll, i);
-            final int mX = tables.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_X) == NvTables.Values.OverscrollBehavior.NONE
-                    ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
-            final int mY = tables.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_Y) == NvTables.Values.OverscrollBehavior.NONE
-                    ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
-            if (axes == NvTables.Values.ScrollAxes.HORIZONTAL) n.view.setOverScrollMode(mX);
-            else if (axes == NvTables.Values.ScrollAxes.VERTICAL) n.view.setOverScrollMode(mY);
-            else if (axes == NvTables.Values.ScrollAxes.BOTH) {
-                n.view.setOverScrollMode(mY);
-                ((ViewGroup) n.view).getChildAt(0).setOverScrollMode(mX);
-            }
+            NvViewStyle.applyScrollOverscroll(n, s, tables, i, axes);
         }
         bindPress(n, pressable, surface);
         bindFocus(n, s.facts().focusableAt(i) != 0, surface);
         if (kind == Kind.TEXT) {
-            final TextView tv = (TextView) n.view;
-            final int pSlot = s.paragraphSlot(i);
-            if (pSlot >= 0) {
-                final ParagraphSlabs ps = s.paragraphs();
-                NvViewStyle.applyParagraphLayout(tv, ps.textAlign(pSlot), ps.baseDirection(pSlot));
-                final int rOff = ps.runOffset(pSlot);
-                final int rLen = ps.runCount(pSlot);
-                if (rLen > 0) {
-                    tv.setText(NvViewStyle.buildParagraphSpannable(ps, pSlot, rOff, rLen, density));
-                } else {
-                    final String text = ps.text(pSlot);
-                    if (!text.contentEquals(tv.getText())) tv.setText(text);
-                }
-            } else {
-                final String text = s.text(tables.text, s.rowOf(tables.text, i), NvTables.Text.TEXT);
-                if (!text.contentEquals(tv.getText())) tv.setText(text);
-            }
+            NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density);
         } else {
-            NvViewStyle.syncOwnText(context, n, s, tables, i, textStyle);
+            NvViewStyle.syncOwnText(context, n, s, tables, i, textStyle, pressable);
         }
         return created;
     }

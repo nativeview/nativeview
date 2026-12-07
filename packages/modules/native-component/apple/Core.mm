@@ -130,6 +130,20 @@ bool emit_custom(NvAppleComponentHost *_Nullable host, uint32_t nid, std::string
   return self;
 }
 
+#if TARGET_OS_OSX
+- (NSString *)accessibilityLabel {
+  return [super accessibilityLabel] ?: _label;
+}
+#else
+- (BOOL)isAccessibilityElement {
+  return !self.accessibilityElementsHidden;
+}
+
+- (NSString *)accessibilityLabel {
+  return super.accessibilityLabel ?: _label;
+}
+#endif
+
 @end
 
 namespace nv::native_component::apple {

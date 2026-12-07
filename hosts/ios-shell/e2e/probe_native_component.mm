@@ -18,8 +18,10 @@
 #include <nv/native_component/nv_native_component_tables.generated.h>
 
 #include <array>
+#include <cstdio>
 #include <cstring>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 @interface NvIosTestNativeFactory : NSObject <NvNativeComponentFactory>
@@ -90,6 +92,7 @@ constexpr std::array<uint8_t, 8> kP2{0x81, 0xA1, 0x61, 0x09, 0x08, 0x07, 0x06, 0
 
 struct RecordedEvent {
   uint32_t node;
+  uint32_t flags;
   std::string name;
   std::vector<uint8_t> payload;
 };
@@ -189,7 +192,7 @@ struct NcIosApp {
         continue;
       }
       const auto data = nv::host::event_custom_data(ev, batch);
-      events.push_back({ev.node, std::string(name), {data.begin(), data.end()}});
+      events.push_back({ev.node, ev.flags, std::string(name), {data.begin(), data.end()}});
     }
     return app->dirty ? 1u : 0u;
   }
@@ -209,6 +212,44 @@ void advance_step(RCTNvComponentView *view) {
   [view.nvHost dispatchCustomEvent:@"step" payloadBytes:nil onNodeId:kRoot flags:NV_EVENT_FLAG_NO_BUBBLE];
   [view renderNvFrame];
   pump_runloop();
+}
+
+template <class Fn>
+std::string capture_ios_stderr(Fn &&fn) {
+  NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"nv_ios_nc_stderr.XXXXXX"];
+  std::string tmpl(tmp.fileSystemRepresentation);
+  std::vector<char> path(tmpl.begin(), tmpl.end());
+  path.push_back('\0');
+  const int fd = mkstemp(path.data());
+  if (fd < 0) {
+    fn();
+    return {};
+  }
+  std::fflush(stderr);
+  const int orig = dup(STDERR_FILENO);
+  dup2(fd, STDERR_FILENO);
+  fn();
+  std::fflush(stderr);
+  dup2(orig, STDERR_FILENO);
+  close(orig);
+  std::string captured;
+  lseek(fd, 0, SEEK_SET);
+  char chunk[2048];
+  for (ssize_t got = read(fd, chunk, sizeof chunk); got > 0; got = read(fd, chunk, sizeof chunk)) {
+    captured.append(chunk, static_cast<size_t>(got));
+  }
+  close(fd);
+  unlink(path.data());
+  return captured;
+}
+
+size_t count_occurrences(const std::string &haystack, const std::string &needle) {
+  if (needle.empty()) return 0u;
+  size_t hits = 0u;
+  for (size_t pos = 0u; (pos = haystack.find(needle, pos)) != std::string::npos; pos += needle.size()) {
+    ++hits;
+  }
+  return hits;
 }
 
 }  // namespace
@@ -240,13 +281,19 @@ bool run_native_component_uikit_probe(UIWindow *window,
         [[RCTNvComponentView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 240.0)];
     [ncRoot registerTablePlugin:nv::native_component::apple::make_native_component_view_component()];
     [window addSubview:ncRoot];
-    if (![ncRoot attachNvInterface:&NcIosApp::get_interface surfaceId:92u]) {
+    BOOL attached = NO;
+    const std::string stderrLog = capture_ios_stderr([&] {
+      attached = [ncRoot attachNvInterface:&NcIosApp::get_interface surfaceId:92u];
+      if (attached) {
+        [ncRoot renderNvFrame];
+        [ncRoot layoutIfNeeded];
+      }
+    });
+    if (!attached) {
       outFailReason = "native_component UIKit attachNvInterface failed";
       [ncRoot removeFromSuperview];
       return false;
     }
-    [ncRoot renderNvFrame];
-    [ncRoot layoutIfNeeded];
     pump_runloop();
 
     // 1. Registered UIView factory create + verbatim props + childContainerForView:.
@@ -264,26 +311,40 @@ bool run_native_component_uikit_probe(UIWindow *window,
       return false;
     }
 
-    // 2. Unknown & oversized placeholder: UILabel + policy fill color + accessibility label.
+    // 2. Unknown & oversized placeholder: UILabel + policy fill color + accessibility + one-diagnostic-per-name.
     UIView *rawMissing = [ncRoot nativeViewForNodeId:kMissing];
+    UIView *rawOversized = [ncRoot nativeViewForNodeId:kOversized];
     if (![rawMissing isKindOfClass:[NvNativeComponentPlaceholderView class]] ||
         ![[ncRoot nativeViewForNodeId:kMissing2] isKindOfClass:[NvNativeComponentPlaceholderView class]] ||
-        ![[ncRoot nativeViewForNodeId:kOversized] isKindOfClass:[NvNativeComponentPlaceholderView class]]) {
+        ![rawOversized isKindOfClass:[NvNativeComponentPlaceholderView class]]) {
       outFailReason = "native_component UIKit placeholder view class mismatch";
       [ncRoot teardownNvSession];
       [ncRoot removeFromSuperview];
       return false;
     }
     NvNativeComponentPlaceholderView *missing = (NvNativeComponentPlaceholderView *)rawMissing;
+    NvNativeComponentPlaceholderView *oversized = (NvNativeComponentPlaceholderView *)rawOversized;
     UIView *innerBox = missing.subviews.firstObject;
     UILabel *innerLabel = [innerBox.subviews.firstObject isKindOfClass:[UILabel class]]
                               ? (UILabel *)innerBox.subviews.firstObject
                               : nil;
+    NSString *expectedOversizedLabel =
+        [NSString stringWithFormat:@"Unregistered native component: %s", NcIosApp::oversized_name.c_str()];
     if (![missing.label isEqualToString:@"Unregistered native component: IosMissing"] ||
+        !missing.isAccessibilityElement || ![missing.accessibilityLabel isEqualToString:missing.label] ||
+        ![oversized.label isEqualToString:expectedOversizedLabel] ||
+        !oversized.isAccessibilityElement || ![oversized.accessibilityLabel isEqualToString:oversized.label] ||
         innerBox == nil || innerLabel == nil || ![innerLabel.text isEqualToString:missing.label] ||
         !CGColorEqualToColor(innerBox.layer.backgroundColor,
                              nv::host::apple::color_from_rgba(NV_NATIVE_COMPONENT_PLACEHOLDER_FILL_RGBA).CGColor)) {
-      outFailReason = "native_component UIKit placeholder UILabel / fill color mismatch";
+      outFailReason = "native_component UIKit placeholder UILabel / accessibility / fill color mismatch";
+      [ncRoot teardownNvSession];
+      [ncRoot removeFromSuperview];
+      return false;
+    }
+    if (count_occurrences(stderrLog, "Unregistered native component: IosMissing") != 1u ||
+        count_occurrences(stderrLog, "Unregistered native component: " + NcIosApp::oversized_name) != 1u) {
+      outFailReason = "native_component UIKit one-diagnostic-per-name assertion failed";
       [ncRoot teardownNvSession];
       [ncRoot removeFromSuperview];
       return false;
@@ -299,16 +360,25 @@ bool run_native_component_uikit_probe(UIWindow *window,
     }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     NvNativeComponentEmit emitCopy = gauge.emit;
+    __block BOOL bgOk = NO;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-      (void)emitCopy(@"onBlur", nil);
+      bgOk = emitCopy(@"onBlur", nil);
       dispatch_semaphore_signal(done);
     });
-    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    const long waited = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5LL * NSEC_PER_SEC));
+    if (waited != 0 || !bgOk) {
+      outFailReason = "native_component UIKit background emit timed out or returned NO";
+      [ncRoot teardownNvSession];
+      [ncRoot removeFromSuperview];
+      return false;
+    }
     pump_runloop();
     if (NcIosApp::events.size() != 2u ||
         (NcIosApp::events[0].node & 0x00FFFFFFu) != kGauge || NcIosApp::events[0].name != "onChange" ||
+        (NcIosApp::events[0].flags & NV_EVENT_FLAG_NO_BUBBLE) == 0u ||
         NcIosApp::events[0].payload != std::vector<uint8_t>(std::begin(payload), std::end(payload)) ||
         (NcIosApp::events[1].node & 0x00FFFFFFu) != kGauge || NcIosApp::events[1].name != "onBlur" ||
+        (NcIosApp::events[1].flags & NV_EVENT_FLAG_NO_BUBBLE) == 0u ||
         !NcIosApp::events[1].payload.empty()) {
       outFailReason = "native_component UIKit emitted custom events mismatch";
       [ncRoot teardownNvSession];

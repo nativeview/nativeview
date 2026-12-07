@@ -9,6 +9,7 @@ import io.github.nativeview.host.OptEncoding
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -150,7 +151,15 @@ class NvSceneCaptureTest {
         assertEquals(NvNodeKind.TEXT, title.kind)
         assertEquals("Hello \uD83D\uDE80", title.text)
         assertEquals(5f to 15f, title.x to title.y)  // relative to the column at (5, 5)
-        assertEquals(NvTextStyle(color = 0xFF00FF00.toInt(), fontSize = 24f, fontWeight = 700), title.textStyle)
+        assertEquals(
+            NvTextStyle(
+                color = 0xFF00FF00.toInt(),
+                fontSize = 24f,
+                fontWeight = 700,
+                baseDirection = NvRuntimeAbi.BASE_DIR_LTR,
+            ),
+            title.textStyle,
+        )
         assertEquals(SceneSemantics.DEFAULT_FONT_WEIGHT, snap.at(0x1000009).textStyle.fontWeight, "siblings do not inherit overrides")
         assertFalse(title.pressable, "disabled interaction is not pressable")
         assertTrue(title.semantics.disabled)

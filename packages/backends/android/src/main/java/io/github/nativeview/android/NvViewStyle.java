@@ -237,8 +237,37 @@ final class NvViewStyle {
         return tv;
     }
 
+    static void applyScrollOverscroll(NvViewNode n, SceneReader s, Tables t, int index, int axes) {
+        final int r = s.rowOf(t.scroll, index);
+        final int mX = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_X) == NvTables.Values.OverscrollBehavior.NONE
+                ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
+        final int mY = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_Y) == NvTables.Values.OverscrollBehavior.NONE
+                ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
+        if (axes == NvTables.Values.ScrollAxes.HORIZONTAL) n.view.setOverScrollMode(mX);
+        else if (axes == NvTables.Values.ScrollAxes.VERTICAL) n.view.setOverScrollMode(mY);
+        else if (axes == NvTables.Values.ScrollAxes.BOTH) {
+            n.view.setOverScrollMode(mY);
+            ((ViewGroup) n.view).getChildAt(0).setOverScrollMode(mX);
+        }
+    }
+
+    static void syncLeafText(TextView tv, SceneReader s, Tables tables, int i, float density) {
+        final int pSlot = s.paragraphSlot(i);
+        if (pSlot >= 0) {
+            final ParagraphSlabs ps = s.paragraphs();
+            applyParagraphLayout(tv, ps.textAlign(pSlot), ps.baseDirection(pSlot));
+            final int rOff = ps.runOffset(pSlot), rLen = ps.runCount(pSlot);
+            if (rLen > 0) tv.setText(buildParagraphSpannable(ps, pSlot, rOff, rLen, density));
+            else { final String text = ps.text(pSlot); if (!text.contentEquals(tv.getText())) tv.setText(text); }
+        } else {
+            final String text = s.text(tables.text, s.rowOf(tables.text, i), NvTables.Text.TEXT);
+            if (!text.contentEquals(tv.getText())) tv.setText(text);
+        }
+    }
+
     /** Keeps a container/scroll node's owned {@link TextView} synced with its {@code nv.text} + {@code nv.typography}. */
-    static void syncOwnText(Context context, NvViewNode n, SceneReader s, Tables t, int index, TextStyle st) {
+    static void syncOwnText(
+            Context context, NvViewNode n, SceneReader s, Tables t, int index, TextStyle st, boolean pressable) {
         final String text = n.content != null ? SceneSemantics.ownTextOf(s, t, index) : "";
         if (text.isEmpty()) {
             if (n.ownText != null) { detach(n.ownText); n.ownText = null; }
@@ -249,17 +278,30 @@ final class NvViewStyle {
             n.ownText.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START));
         }
-        applyText(n.ownText, st.resolve(s, t, index));
-        final boolean sel = st.userSelect == NvTables.Values.UserSelect.TEXT || st.userSelect == NvTables.Values.UserSelect.ALL;
-        if (n.ownText.isTextSelectable() != sel) n.ownText.setTextIsSelectable(sel);
+        applyText(n.ownText, st.resolve(s, t, index), s.facts().layoutDirectionAt(index));
+        n.ownText.setEnabled(!SceneSemantics.disabled(s, t, index));
+        n.ownText.setImportantForAccessibility(
+                n.style.hasA11yLabel ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        final boolean sel = !pressable
+                && (st.userSelect == NvTables.Values.UserSelect.TEXT || st.userSelect == NvTables.Values.UserSelect.ALL);
+        if (n.ownText.isTextSelectable() != sel) {
+            n.ownText.setTextIsSelectable(sel);
+            if (!sel) {
+                n.ownText.setClickable(false);
+                n.ownText.setFocusable(false);
+                n.ownText.setFocusableInTouchMode(false);
+            }
+        }
         if (!text.contentEquals(n.ownText.getText())) n.ownText.setText(text);
     }
 
-    static void applyText(TextView tv, TextStyle st) {
+    static void applyText(TextView tv, TextStyle st, int layoutDir) {
         tv.setTextColor(Rgba.toArgb(st.color));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize);  // sanitized by SceneSemantics
         tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic));
-        applyParagraphLayout(tv, st.align, NvRuntimeAbi.BASE_DIR_AUTO);
+        tv.setLetterSpacing(st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f);
+        applyParagraphLayout(tv, st.align, layoutDir == NvRuntimeAbi.LAYOUT_DIR_RTL
+                ? NvRuntimeAbi.BASE_DIR_RTL : NvRuntimeAbi.BASE_DIR_LTR);
     }
 
     static void applyParagraphLayout(TextView tv, int align, int baseDirection) {

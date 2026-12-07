@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -409,29 +407,10 @@ private fun NvNodeContent(
                 .then(if (visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             when (node.kind) {
-                NvNodeKind.TEXT -> {
-                    val style = node.textStyle.toCompose(density)
-                    val selectable = visible && (
-                        node.textStyle.userSelect == NvTables.Values.UserSelect.TEXT ||
-                            node.textStyle.userSelect == NvTables.Values.UserSelect.ALL
-                        )
-                    if (selectable) {
-                        SelectionContainer(modifier = base) {
-                            if (node.runs.isNotEmpty()) {
-                                BasicText(node.runs.toAnnotatedString(density), Modifier.fillMaxSize(), style = style)
-                            } else {
-                                BasicText(node.text, Modifier.fillMaxSize(), style = style)
-                            }
-                        }
-                    } else if (node.runs.isNotEmpty()) {
-                        BasicText(node.runs.toAnnotatedString(density), base, style = style)
-                    } else {
-                        BasicText(node.text, base, style = style)
-                    }
-                }
+                NvNodeKind.TEXT -> NvLeafText(node, base, visible, density)
                 NvNodeKind.SCROLL -> NvScrollContainer(scene, node, base, controller, visible)
                 else -> Box(base) {
-                    if (node.text.isNotEmpty()) BasicText(node.text, Modifier.fillMaxSize(), style = node.textStyle.toCompose(density))
+                    NvOwnText(node, visible, density)
                     for (child in node.children) NvNodeContent(scene, child, controller, visible)
                 }
             }
@@ -445,7 +424,8 @@ private fun NvScrollContainer(scene: NvSceneState, node: NvNode, base: Modifier,
     val down = rememberScrollState()
     val contentW = node.scrollContentWidth
     val contentH = node.scrollContentHeight
-    val density = LocalDensity.current.density
+    val densityObj = LocalDensity.current
+    val density = densityObj.density
     // The collector outlives recompositions: it must read the latest content size, not the first.
     val content by rememberUpdatedState(floatArrayOf(contentW, contentH))
     // The position (dp, both axes) the runtime is known to be at: user deltas are measured
@@ -494,6 +474,7 @@ private fun NvScrollContainer(scene: NvSceneState, node: NvNode, base: Modifier,
     val box = Modifier.size(contentW.dp, contentH.dp)
     Box(scroller) {
         Box(if (clipped) box.offset((-target.x).dp, (-target.y).dp) else box) {
+            NvOwnText(node, visible, densityObj)
             for (child in node.children) NvNodeContent(scene, child, controller, visible)
         }
     }
