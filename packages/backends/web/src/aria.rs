@@ -1,4 +1,4 @@
-//! Single canonical 22-field WAI-ARIA emitter shared identically by SSR
+//! Single canonical 23-field WAI-ARIA emitter shared identically by SSR
 //! ([`crate::table_system::write_core_ssr_attrs`]) and the live `wasm32` DOM (`wasm/element.rs`) so
 //! server-rendered markup and hydrated/live DOM attributes can never drift.
 
@@ -12,13 +12,14 @@ pub const fn aria_haspopup_str(v: AriaHasPopup) -> &'static str {
     v.as_aria_str()
 }
 
-/// Exhaustive ordered list of every HTML attribute governed by the 22 fields of [`Accessibility`].
-pub const ALL_ACCESSIBILITY_ATTRS: [&str; 25] = [
+/// Exhaustive ordered list of every HTML attribute governed by the 23 fields of [`Accessibility`].
+pub const ALL_ACCESSIBILITY_ATTRS: [&str; 26] = [
     "role", "aria-level", "aria-modal", "aria-live", "aria-orientation",
-    "aria-autocomplete", "aria-haspopup", "aria-checked", "aria-selected", "aria-expanded",
-    "aria-pressed", "aria-hidden", "aria-invalid", "aria-multiselectable", "aria-busy",
-    "aria-label", "aria-description", "aria-valuetext", "aria-valuenow", "aria-valuemin",
-    "aria-valuemax", "aria-controls", "aria-labelledby", "aria-describedby", "aria-activedescendant",
+    "aria-autocomplete", "aria-haspopup", "aria-current", "aria-checked", "aria-selected",
+    "aria-expanded", "aria-pressed", "aria-hidden", "aria-invalid", "aria-multiselectable",
+    "aria-busy", "aria-label", "aria-description", "aria-valuetext", "aria-valuenow",
+    "aria-valuemin", "aria-valuemax", "aria-controls", "aria-labelledby", "aria-describedby",
+    "aria-activedescendant",
 ];
 
 /// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 22 fields,
@@ -62,6 +63,9 @@ pub fn visit_aria_attrs_scoped(
         }
         if let Some(hp) = a11y.has_popup() {
             emit("aria-haspopup", hp.as_aria_str());
+        }
+        if let Some(current) = a11y.current() {
+            emit("aria-current", current.as_aria_str());
         }
         if let Some(checked) = a11y.checked() {
             emit("aria-checked", checked.as_aria_str());

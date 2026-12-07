@@ -5,7 +5,7 @@ use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_mdx::NavNode;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, AriaTriState};
+use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState};
 use nativeview_ui::{
     accent_indicator, link_href_modifier, use_theme, with_subtle_nav_states, Link as UiLink,
     Orientation, Separator, Sheet, SheetSide,
@@ -248,8 +248,8 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
             AnyView::new(
                 Node::new()
                     .test_id(tid)
-                    .aria(AriaProps::new().role(AriaRole::Link).selected(move || {
-                        (state.active_route() == target_sel).then_some(AriaTriState::True)
+                    .aria(AriaProps::new().role(AriaRole::Link).current(move || {
+                        (state.active_route() == target_sel).then_some(AriaCurrent::Page)
                     }))
                     .with(focusable_mod())
                     .with(link_href_modifier(href))
@@ -385,8 +385,8 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
                 let badge_view = badge.map(sidebar_badge);
                 AnyView::new(
                     Node::new()
-                        .aria(AriaProps::new().role(AriaRole::Link).selected(move || {
-                            (state.active_route() == route_sel).then_some(AriaTriState::True)
+                        .aria(AriaProps::new().role(AriaRole::Link).current(move || {
+                            (state.active_route() == route_sel).then_some(AriaCurrent::Page)
                         }))
                         .with(focusable_mod())
                         .with(link_href_modifier(href))

@@ -385,6 +385,43 @@ impl AriaHasPopup {
     }
 }
 
+/// WAI-ARIA `aria-current`; wrap in `Option<AriaCurrent>` for unset.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
+pub enum AriaCurrent {
+    Page = 0,
+    Step = 1,
+    Location = 2,
+    Date = 3,
+    Time = 4,
+    True = 5,
+}
+
+impl AriaCurrent {
+    /// Canonical WAI-ARIA `aria-current` attribute token.
+    #[inline]
+    pub const fn as_aria_str(self) -> &'static str {
+        ["page", "step", "location", "date", "time", "true"][self as usize]
+    }
+
+    /// Parses a WAI-ARIA `aria-current` attribute string without allocating.
+    #[inline]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        const TABLE: &[(&str, AriaCurrent)] = &[
+            ("page", AriaCurrent::Page),
+            ("step", AriaCurrent::Step),
+            ("location", AriaCurrent::Location),
+            ("date", AriaCurrent::Date),
+            ("time", AriaCurrent::Time),
+            ("true", AriaCurrent::True),
+        ];
+        TABLE
+            .iter()
+            .find_map(|&(name, val)| s.eq_ignore_ascii_case(name).then_some(val))
+    }
+}
+
 /// Cross-platform accessibility semantics (WAI-ARIA + Apple/Android/GTK/Flutter).
 #[derive(NvTable)]
 #[nv_table(name = "nv.accessibility", storage = "sparse", flags = "publish")]
@@ -405,6 +442,8 @@ pub struct Accessibility {
     pub autocomplete: Option<AriaAutoComplete>,
     #[effect(semantics)]
     pub has_popup: Option<AriaHasPopup>,
+    #[effect(semantics)]
+    pub current: Option<AriaCurrent>,
     #[effect(semantics)]
     pub checked: Option<AriaTriState>,
     #[effect(semantics)]
@@ -441,9 +480,9 @@ pub struct Accessibility {
 }
 
 const _: () = {
-    // `has_popup` (3 bits in OptWord encoding: 0=None, 1..=7=variants) packs into the existing
-    // `semantics` bitfield word alongside the other ARIA flags/enums and `Option<f32>` presence
-    // bits (24 <= 32 bits) — 0 extra words (12 words total).
+    // `has_popup` (3 bits) and `current` (3 bits in OptWord encoding: 0=None, 1..=6=variants)
+    // pack into the existing `semantics` bitfield word alongside the other ARIA flags/enums and
+    // `Option<f32>` presence bits (27 <= 32 bits) — 0 extra words (12 words total).
     assert!(Accessibility::DESC.defaults.len() == 12);
 };
 

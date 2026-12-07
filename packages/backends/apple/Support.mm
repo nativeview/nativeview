@@ -213,6 +213,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   view.accessibilityLabel = labelStr;
   view.accessibilityHelp = hintStr;
   view.accessibilityEnabled = !sem.disabled;
+  view.accessibilitySelected = sem.current.has_value() ? YES : NO;
   if (sem.has_explicit_value) view.accessibilityValue = valueStr ?: @"";
   else if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
 #else
@@ -233,6 +234,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
     default: break;
   }
   if (sem.disabled) traits |= UIAccessibilityTraitNotEnabled;
+  if (sem.current.has_value()) traits |= UIAccessibilityTraitSelected;
   view.accessibilityTraits = traits;
   if ([view isKindOfClass:[UIControl class]]) ((UIControl *)view).enabled = !sem.disabled;
 #endif

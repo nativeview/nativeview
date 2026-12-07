@@ -5,15 +5,15 @@ use std::collections::HashMap;
 use std::hash::Hasher;
 
 use accesskit::{
-    Action, Affine, AutoComplete, HasPopup, Invalid, Live, Node, NodeId as AccessKitNodeId,
-    Orientation, Rect, Role, TextPosition, TextSelection, Toggled,
+    Action, Affine, AriaCurrent as AccessKitAriaCurrent, AutoComplete, HasPopup, Invalid, Live, Node,
+    NodeId as AccessKitNodeId, Orientation, Rect, Role, TextPosition, TextSelection, Toggled,
 };
 use nativeview_abi::InteractionEvent;
 use nativeview_hash::Xxh64Hasher;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    node_clips_overflow, Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation,
-    AriaRelations, AriaTriState, DebugId, Interaction, Scroll, ScrollAxes,
+    node_clips_overflow, Accessibility, AriaAutoComplete, AriaCurrent, AriaHasPopup, AriaLive,
+    AriaOrientation, AriaRelations, AriaTriState, DebugId, Interaction, Scroll, ScrollAxes,
 };
 use nativeview_text_input::{InputKind, TextInput};
 
@@ -326,6 +326,18 @@ pub(crate) fn build_a11y_node(
         }) {
             node.set_has_popup(hp.0);
             h.write(&[39, hp.1]);
+        }
+        if let Some(cur) = a11y.current() {
+            let ak = match cur {
+                AriaCurrent::Page => AccessKitAriaCurrent::Page,
+                AriaCurrent::Step => AccessKitAriaCurrent::Step,
+                AriaCurrent::Location => AccessKitAriaCurrent::Location,
+                AriaCurrent::Date => AccessKitAriaCurrent::Date,
+                AriaCurrent::Time => AccessKitAriaCurrent::Time,
+                AriaCurrent::True => AccessKitAriaCurrent::True,
+            };
+            node.set_aria_current(ak);
+            h.write(&[42, cur as u8]);
         }
         match a11y.checked().or_else(|| a11y.pressed()) {
             None => {}

@@ -23,6 +23,7 @@ typedef UIFont NvPlatformFont;
 
 #import <nv/apple/value_bridge.h>
 
+#include <optional>
 #include <nv/generated/nv_abi.generated.h>
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/generated/nv_tables.generated.h>
@@ -72,6 +73,7 @@ struct NodeSemantics {
   bool focusable{false};
   bool hidden{false};
   bool modal{false};
+  std::optional<uint8_t> current;
 };
 
 /// Paint style of one node resolved from `nv.visual` + inherited `nv.typography`.

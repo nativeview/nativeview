@@ -166,8 +166,9 @@ final class _Collector {
       }
     }
     final selected = opt(AccessibilityTable.selected);
-    if (selected != null) {
-      c.isSelected = selected == NvAriaTriState.trueValue;
+    final current = opt(AccessibilityTable.current);
+    if (selected != null || current != null) {
+      c.isSelected = selected == NvAriaTriState.trueValue || current != null;
     }
     final expanded = opt(AccessibilityTable.expanded);
     if (expanded != null) {

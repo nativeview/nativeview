@@ -17,8 +17,8 @@ use nativeview_accessibility_windows::{
 };
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId};
 use nativeview_tables::tables::{
-    core_realization_order, Accessibility, AriaLive, AriaOrientation, AriaRelations, AriaRole,
-    DebugId, Interaction, Scroll, ScrollAxes, TextContent,
+    core_realization_order, Accessibility, AriaCurrent, AriaLive, AriaOrientation, AriaRelations,
+    AriaRole, DebugId, Interaction, Scroll, ScrollAxes, TextContent,
 };
 use nativeview_text_input::TextInput;
 
@@ -153,6 +153,7 @@ fn mirror_projects_aria_relations_inputs_scroll_and_incremental_updates() {
             .modal(true)
             .live(Some(AriaLive::Assertive))
             .orientation(Some(AriaOrientation::Vertical))
+            .current(Some(AriaCurrent::Page))
             .relations(Some(&AriaRelations {
                 labelled_by: "dlg-title".into(),
                 ..AriaRelations::default()
@@ -217,6 +218,7 @@ fn mirror_projects_aria_relations_inputs_scroll_and_incremental_updates() {
         assert!(dn.is_modal());
         assert_eq!(dn.live(), Some(Live::Assertive));
         assert_eq!(dn.orientation(), Some(Orientation::Vertical));
+        assert_eq!(dn.aria_current(), Some(accesskit::AriaCurrent::Page));
         assert_eq!(dn.labelled_by(), &[title_ak]);
     }
     let input_node = upd1.nodes.iter().find(|(id, _)| *id == input_ak).map(|(_, n)| n);

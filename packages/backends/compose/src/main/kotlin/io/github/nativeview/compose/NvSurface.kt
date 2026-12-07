@@ -77,7 +77,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
@@ -476,11 +478,22 @@ private fun Modifier.nvPaintBox(
 private fun Modifier.nvSemantics(node: NvNode, visible: Boolean): Modifier {
     val s = node.semantics
     if (s.hidden || !visible) return clearAndSetSemantics {}
-    if (s.label.isEmpty() && s.testId.isEmpty() && !s.disabled && s.role == null) return this
+    if (s.label.isEmpty() && s.testId.isEmpty() && !s.disabled && s.role == null && s.current == null) return this
     return semantics {
         if (s.label.isNotEmpty()) contentDescription = s.label
         if (s.testId.isNotEmpty()) testTag = s.testId
         if (s.disabled) disabled()
+        if (s.current != null) {
+            selected = true
+            stateDescription = when (s.current) {
+                NvTables.Values.AriaCurrent.PAGE -> "current page"
+                NvTables.Values.AriaCurrent.STEP -> "current step"
+                NvTables.Values.AriaCurrent.LOCATION -> "current location"
+                NvTables.Values.AriaCurrent.DATE -> "current date"
+                NvTables.Values.AriaCurrent.TIME -> "current time"
+                else -> "current"
+            }
+        }
         when (s.role) {
             NvTables.Values.AriaRole.BUTTON, NvTables.Values.AriaRole.LINK -> role = Role.Button
             NvTables.Values.AriaRole.CHECKBOX -> role = Role.Checkbox

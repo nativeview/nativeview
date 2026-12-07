@@ -83,6 +83,7 @@ data class NvSemantics(
     val testId: String = "",
     val hidden: Boolean = false,
     val disabled: Boolean = false,
+    val current: Int? = null,
 )
 
 /** One node with its rect relative to its parent (scroll content is unscrolled), in dp. */

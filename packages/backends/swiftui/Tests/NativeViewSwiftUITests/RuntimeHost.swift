@@ -82,6 +82,7 @@ final class NvRuntimeHostTests: XCTestCase {
         s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, badge) {
             SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.image.rawValue)
             SceneBuilder.put(&$0, NvTables.Accessibility.label, label)
+            SceneBuilder.put(&$0, NvTables.Accessibility.current, NvAriaCurrent.page.rawValue)
         }
         s.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, card) {
             SceneBuilder.setEvents(&$0, eventsWord: NvTables.Interaction.eventsWord, NvInteractionEventSet.press)
@@ -382,6 +383,7 @@ final class NvRuntimeHostTests: XCTestCase {
         XCTAssertEqual(byId[ids.input]?.label, "Password")
         XCTAssertEqual(byId[ids.badge]?.label, "Brand logo")
         XCTAssertEqual(byId[ids.badge]?.role, .image)
+        XCTAssertEqual(byId[ids.badge]?.current, .page)
 
         let expectedKind = Key64.of("nv.res.test_blob")
         let wrongKind = Key64.of("nv.res.other_blob")

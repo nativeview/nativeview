@@ -19,9 +19,10 @@ use nativeview_backend_web::{
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatch};
 use nativeview_tables::tables::{
-    register_core_tables, Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation,
-    AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Isolation, Layout, Overlay,
-    OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Position, Transform, Visual,
+    register_core_tables, Accessibility, AriaAutoComplete, AriaCurrent, AriaHasPopup, AriaLive,
+    AriaOrientation, AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Isolation,
+    Layout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Position,
+    Transform, Visual,
 };
 
 #[test]
@@ -40,6 +41,7 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
             .orientation(Some(AriaOrientation::Vertical))
             .autocomplete(Some(AriaAutoComplete::List))
             .has_popup(Some(AriaHasPopup::Listbox))
+            .current(Some(AriaCurrent::Page))
             .checked(Some(AriaTriState::Mixed))
             .selected(Some(AriaTriState::True))
             .expanded(Some(AriaTriState::False))
@@ -84,6 +86,7 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
         ("aria-orientation", "vertical"),
         ("aria-autocomplete", "list"),
         ("aria-haspopup", "listbox"),
+        ("aria-current", "page"),
         ("aria-checked", "mixed"),
         ("aria-selected", "true"),
         ("aria-expanded", "false"),

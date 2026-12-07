@@ -31,6 +31,7 @@ struct NodeSemantics {
   uint8_t level = 0u;   // heading level
   std::optional<uint8_t> checked;
   std::optional<uint8_t> selected;
+  std::optional<uint8_t> current;
   std::optional<uint8_t> expanded;
   std::optional<uint8_t> pressed;
   float value_now = NAN;

@@ -197,7 +197,8 @@ public extension NvSceneStore {
         if expose {
             out.append(NvSceneAccessibilityElement(
                 id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
-                role: role, isInteractive: interactive, isSecure: overlayInfo?.isSecure == true))
+                role: role, isInteractive: interactive, isSecure: overlayInfo?.isSecure == true,
+                current: a11y?.current))
             if interactive { return }  // A control's subtree is its label.
         }
         let clipsChildren = t.clipsChildren(i)

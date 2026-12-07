@@ -13,7 +13,7 @@ bool operator==(const NodeSemantics& a, const NodeSemantics& b) noexcept {
   const auto same = [](float x, float y) { return (std::isnan(x) && std::isnan(y)) || x == y; };
   return a.role == b.role && a.label == b.label && a.hint == b.hint && a.value_text == b.value_text &&
          a.placeholder == b.placeholder && a.level == b.level && a.checked == b.checked && a.selected == b.selected &&
-         a.expanded == b.expanded && a.pressed == b.pressed && same(a.value_now, b.value_now) &&
+         a.current == b.current && a.expanded == b.expanded && a.pressed == b.pressed && same(a.value_now, b.value_now) &&
          same(a.value_min, b.value_min) && same(a.value_max, b.value_max) && a.disabled == b.disabled &&
          a.hidden == b.hidden && a.focusable == b.focusable && a.activatable == b.activatable &&
          a.secure == b.secure && a.multiline == b.multiline && a.read_only == b.read_only && a.search == b.search &&
@@ -228,6 +228,7 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   s.level = a.level;
   s.checked = a.checked;
   s.selected = a.selected;
+  s.current = a.current;
   s.expanded = a.expanded;
   s.pressed = a.pressed;
   s.value_now = a.value_now;
@@ -262,8 +263,8 @@ QAccessible::State accessible_state(const NodeSemantics& s) noexcept {
   st.checkable = s.checked.has_value();
   st.checked = s.checked == static_cast<uint8_t>(NV_ARIA_TRI_STATE_TRUE);
   st.checkStateMixed = s.checked == static_cast<uint8_t>(NV_ARIA_TRI_STATE_MIXED);
-  st.selectable = s.selected.has_value();
-  st.selected = s.selected == static_cast<uint8_t>(NV_ARIA_TRI_STATE_TRUE);
+  st.selectable = s.selected.has_value() || s.current.has_value();
+  st.selected = s.selected == static_cast<uint8_t>(NV_ARIA_TRI_STATE_TRUE) || s.current.has_value();
   st.expandable = s.expanded.has_value();
   st.expanded = s.expanded == static_cast<uint8_t>(NV_ARIA_TRI_STATE_TRUE);
   st.collapsed = s.expanded == static_cast<uint8_t>(NV_ARIA_TRI_STATE_FALSE);

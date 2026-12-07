@@ -151,6 +151,7 @@ struct AccessibilityData {
   std::optional<uint8_t> orientation;   // `NV_ARIA_ORIENTATION_*` when set
   std::optional<uint8_t> autocomplete;  // `NV_ARIA_AUTO_COMPLETE_*` when set
   std::optional<uint8_t> has_popup;     // `NV_ARIA_HAS_POPUP_*` when set
+  std::optional<uint8_t> current;       // `NV_ARIA_CURRENT_*` when set
   bool invalid = false;
   bool multiselectable = false;
   bool busy = false;
@@ -460,6 +461,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_ORIENTATION),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_AUTOCOMPLETE),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_HAS_POPUP),
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_CURRENT),
                                r.boolean(NV_TABLE_ACCESSIBILITY_INVALID),
                                r.boolean(NV_TABLE_ACCESSIBILITY_MULTISELECTABLE),
                                r.boolean(NV_TABLE_ACCESSIBILITY_BUSY),

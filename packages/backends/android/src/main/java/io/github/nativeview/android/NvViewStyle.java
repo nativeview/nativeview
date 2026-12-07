@@ -305,6 +305,7 @@ final class NvViewStyle {
     static final class A11y extends View.AccessibilityDelegate {
         int role = -1;
         int checked = -1;
+        int current = -1;
         boolean disabled;
         String hint = "";
         String valueText = "";
@@ -318,7 +319,10 @@ final class NvViewStyle {
             if (checked >= 0) { info.setCheckable(true); setChecked(info, checked); }
             if (Build.VERSION.SDK_INT >= 28 && role == NvTables.Values.AriaRole.HEADING) info.setHeading(true);
             if (Build.VERSION.SDK_INT >= 26 && !hint.isEmpty()) info.setHintText(hint);
-            if (Build.VERSION.SDK_INT >= 30 && !valueText.isEmpty()) info.setStateDescription(valueText);
+            if (Build.VERSION.SDK_INT >= 30) {
+                if (!valueText.isEmpty()) info.setStateDescription(valueText);
+                else if (current >= 0) info.setStateDescription(currentLabel(current));
+            }
         }
     }
 
@@ -368,6 +372,7 @@ final class NvViewStyle {
         d.valueText = s.text(a, row, NvTables.Accessibility.VALUE_TEXT);
         d.role = a.u32Or(row, NvTables.Accessibility.ROLE, -1);
         d.checked = a.u32Or(row, NvTables.Accessibility.CHECKED, -1);
+        d.current = a.u32Or(row, NvTables.Accessibility.CURRENT, -1);
         d.disabled = disabled;
         if (!label.isEmpty()) {
             view.setContentDescription(label);
@@ -378,7 +383,8 @@ final class NvViewStyle {
         }
         view.setImportantForAccessibility(a.bool(row, NvTables.Accessibility.HIDDEN)
                 ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        view.setSelected(a.u32Or(row, NvTables.Accessibility.SELECTED, -1) == NvTables.Values.AriaTriState.TRUE);
+        view.setSelected(a.u32Or(row, NvTables.Accessibility.SELECTED, -1) == NvTables.Values.AriaTriState.TRUE
+                || d.current >= 0);
         view.setAccessibilityDelegate(d);
     }
 
@@ -397,6 +403,17 @@ final class NvViewStyle {
             c = ((ContextWrapper) c).getBaseContext();
         }
         return null;
+    }
+
+    private static String currentLabel(int current) {
+        switch (current) {
+            case NvTables.Values.AriaCurrent.PAGE: return "current page";
+            case NvTables.Values.AriaCurrent.STEP: return "current step";
+            case NvTables.Values.AriaCurrent.LOCATION: return "current location";
+            case NvTables.Values.AriaCurrent.DATE: return "current date";
+            case NvTables.Values.AriaCurrent.TIME: return "current time";
+            default: return "current";
+        }
     }
 
     private static String className(int role) {

@@ -106,6 +106,7 @@ class NvSceneCaptureTest {
             .set(interaction, 3, NvTables.Interaction.DISABLED, 1)
         val a11y = scene.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
         scene.set(a11y, 9, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON).set(a11y, 9, NvTables.Accessibility.LABEL, "Submit form")
+            .set(a11y, 9, NvTables.Accessibility.CURRENT, NvTables.Values.AriaCurrent.PAGE)
             .set(a11y, 7, NvTables.Accessibility.HIDDEN, 1)
         val debug = scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
         scene.set(debug, 9, NvTables.DebugId.TEST_ID, "submit-btn")
@@ -172,7 +173,7 @@ class NvSceneCaptureTest {
         assertFalse(customNode.box.visible)
         val button = snap.at(0x1000009)
         assertTrue(button.pressable)
-        assertEquals(NvSemantics(NvTables.Values.AriaRole.BUTTON, "Submit form", "", "submit-btn"), button.semantics)
+        assertEquals(NvSemantics(NvTables.Values.AriaRole.BUTTON, "Submit form", "", "submit-btn", current = NvTables.Values.AriaCurrent.PAGE), button.semantics)
         assertEquals(NvNodeKind.TEXT, button.kind)
     }
 

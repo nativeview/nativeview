@@ -394,6 +394,7 @@ object NvSceneCapture {
             testId = testId,
             hidden = a.bool(r, NvTables.Accessibility.HIDDEN),
             disabled = disabled,
+            current = if (a.isPresent(r, NvTables.Accessibility.CURRENT)) a.u32(r, NvTables.Accessibility.CURRENT) else null,
         )
     }
 }

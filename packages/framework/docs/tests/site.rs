@@ -330,9 +330,21 @@ fn sidebar_and_prev_next_navigation_updates_rendered_page() {
     assert_eq!(h.text_of("docs-page-title"), "Native View Engine Docs");
 
     // Sidebar link navigation -> /guides/quickstart
+    let qs_before = h.find("docs-nav-guides-quickstart");
+    let a11y_qs_before = h.surface.store().try_row::<nativeview_tables::tables::Accessibility>(qs_before);
+    assert_eq!(a11y_qs_before.and_then(|a| a.current()), None);
+    assert_eq!(a11y_qs_before.and_then(|a| a.selected()), None);
+
     h.press("docs-nav-guides-quickstart");
     assert_eq!(h.text_of("docs-page-title"), "Quickstart");
     assert!(h.text_of("docs-article").contains("Install Toolchain"));
+    let qs_after = h.find("docs-nav-guides-quickstart");
+    let a11y_qs_after = h.surface.store().try_row::<nativeview_tables::tables::Accessibility>(qs_after);
+    assert_eq!(
+        a11y_qs_after.and_then(|a| a.current()),
+        Some(nativeview_tables::tables::AriaCurrent::Page)
+    );
+    assert_eq!(a11y_qs_after.and_then(|a| a.selected()), None);
 
     // Prev/Next pagination: Next -> Interactive Components
     assert!(

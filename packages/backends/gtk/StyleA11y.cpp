@@ -12,7 +12,7 @@ bool operator==(const GtkNodeSemantics& a, const GtkNodeSemantics& b) noexcept {
   const auto same_f = [](float x, float y) { return (std::isnan(x) && std::isnan(y)) || x == y; };
   return a.role == b.role && a.label == b.label && a.hint == b.hint && a.value_text == b.value_text &&
          a.placeholder == b.placeholder && a.level == b.level && a.checked == b.checked &&
-         a.selected == b.selected && a.expanded == b.expanded && a.pressed == b.pressed &&
+         a.selected == b.selected && a.current == b.current && a.expanded == b.expanded && a.pressed == b.pressed &&
          same_f(a.value_now, b.value_now) && same_f(a.value_min, b.value_min) && same_f(a.value_max, b.value_max) &&
          a.disabled == b.disabled && a.hidden == b.hidden && a.secure == b.secure && a.multiline == b.multiline &&
          a.read_only == b.read_only && a.modal == b.modal && a.live == b.live && a.invalid == b.invalid &&
@@ -132,6 +132,7 @@ GtkNodeSemantics node_semantics(const host::NodeData& node, std::optional<host::
   s.level = a.level;
   s.checked = a.checked;
   s.selected = a.selected;
+  s.current = a.current;
   s.expanded = a.expanded;
   s.pressed = a.pressed;
   s.value_now = a.value_now;
@@ -204,9 +205,10 @@ void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& s) {
   } else {
     gtk_accessible_reset_state(acc, GTK_ACCESSIBLE_STATE_PRESSED);
   }
-  if (s.selected.has_value()) {
-    gtk_accessible_update_state(acc, GTK_ACCESSIBLE_STATE_SELECTED,
-                                *s.selected == NV_ARIA_TRI_STATE_TRUE ? TRUE : FALSE, -1);
+  if (s.selected.has_value() || s.current.has_value()) {
+    const gboolean sel =
+        (s.selected.has_value() && *s.selected == NV_ARIA_TRI_STATE_TRUE) || s.current.has_value() ? TRUE : FALSE;
+    gtk_accessible_update_state(acc, GTK_ACCESSIBLE_STATE_SELECTED, sel, -1);
   } else {
     gtk_accessible_reset_state(acc, GTK_ACCESSIBLE_STATE_SELECTED);
   }

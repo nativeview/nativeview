@@ -425,6 +425,7 @@ void main() {
         ..optBits(a11yShape, toggle, AccessibilityTable.role, NvAriaRole.switchValue)
         ..optBits(a11yShape, toggle, AccessibilityTable.checked, NvAriaTriState.trueValue)
         ..optBits(a11yShape, toggle, AccessibilityTable.live, NvAriaLive.polite)
+        ..optBits(a11yShape, toggle, AccessibilityTable.current, NvAriaCurrent.page)
         ..str(a11yShape, toggle, AccessibilityTable.label, 'Wi-Fi')
         ..optBits(a11yShape, decorative, AccessibilityTable.role, NvAriaRole.presentation)
         ..str(textShape, decorative, TextTable.text, 'ornament')
@@ -446,6 +447,7 @@ void main() {
       expect(data['Settings']!.flagsCollection.isLiveRegion, isFalse);
       expect(data['Settings']!.hasAction(SemanticsAction.tap), isFalse);
       expect(data['Wi-Fi']!.flagsCollection.isToggled, Tristate.isTrue);
+      expect(data['Wi-Fi']!.flagsCollection.isSelected, Tristate.isTrue);
       expect(data['Wi-Fi']!.flagsCollection.isLiveRegion, isTrue);
       final saveNode = nodes.first;
       expect(saveNode.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);

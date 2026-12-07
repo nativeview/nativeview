@@ -6,7 +6,7 @@ use nativeview_mdx::TocHeading;
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, AriaTriState};
+use nativeview_tables::tables::{AriaCurrent, AriaRole};
 use nativeview_ui::{
     accent_indicator, link_href_modifier, use_theme, with_subtle_nav_states, Disclosure,
     Orientation, Separator,
@@ -64,9 +64,9 @@ pub fn DocsToc() -> impl View {
                     AnyView::new(
                         Node::new()
                             .test_id(tid)
-                            .aria(AriaProps::new().role(AriaRole::Link).selected(move || {
+                            .aria(AriaProps::new().role(AriaRole::Link).current(move || {
                                 (state.active_anchor().as_deref() == Some(id_sel.as_str()))
-                                    .then_some(AriaTriState::True)
+                                    .then_some(AriaCurrent::Location)
                             }))
                             .with(focusable_mod())
                             .with(link_href_modifier(href))

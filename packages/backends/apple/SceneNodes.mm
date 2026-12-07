@@ -125,6 +125,7 @@ NodeView node_view(const NodeData &n) {
     a.has_explicit_value = !a.value.empty();
     a.hidden = n.a11y.hidden;
     a.modal = n.a11y.modal;
+    a.current = n.a11y.current;
   }
   return v;
 }

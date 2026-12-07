@@ -9,8 +9,8 @@ use nativeview_abi::InteractionEvent;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::tables::{
-    Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation, AriaRelations,
-    AriaRole, AriaTriState, DebugId, Display, Interaction, Layout, Position, Scroll,
+    Accessibility, AriaAutoComplete, AriaCurrent, AriaHasPopup, AriaLive, AriaOrientation,
+    AriaRelations, AriaRole, AriaTriState, DebugId, Display, Interaction, Layout, Position, Scroll,
     ScrollAxes, TextContent, Transform, Visual,
 };
 use nativeview_text_input::{InputKind, TextInput};
@@ -392,6 +392,7 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
         let link = tx.create();
         tx.edit::<Accessibility>(link)
             .role(Some(AriaRole::Link))
+            .current(Some(AriaCurrent::Page))
             .label("Docs icon");
 
         tx.set_children(
@@ -485,6 +486,11 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
     assert_eq!(sl.active_descendant(), Some(bridge.encode_store_node_id(label_node)));
     assert!(sl.supports_action(Action::Increment));
     assert!(sl.supports_action(Action::Decrement));
+
+    // Link: role + aria-current.
+    let lnk = &by_id[&bridge.encode_store_node_id(link)];
+    assert_eq!(lnk.role(), Role::Link);
+    assert_eq!(lnk.aria_current(), Some(accesskit::AriaCurrent::Page));
 
     // PasswordInput: NEVER leaks plaintext; emits bullet mask + synthetic TextRun + selection!
     let pw = &by_id[&bridge.encode_store_node_id(password)];

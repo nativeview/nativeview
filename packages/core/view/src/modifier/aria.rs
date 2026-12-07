@@ -6,8 +6,8 @@ use nativeview_reactive::{create_effect_with_payload_in_scope, current_scope_id}
 use nativeview_store::{NodeId, Transaction};
 use nativeview_style::{OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y};
 use nativeview_tables::tables::{
-    Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation, AriaRelations,
-    AriaRole, AriaTriState, DragAcceptMask, DragDrop, DropEffect, OverflowAnchor,
+    Accessibility, AriaAutoComplete, AriaCurrent, AriaHasPopup, AriaLive, AriaOrientation,
+    AriaRelations, AriaRole, AriaTriState, DragAcceptMask, DragDrop, DropEffect, OverflowAnchor,
     OverscrollBehavior, Scroll, ScrollAxes, Scrollbars,
 };
 
@@ -49,6 +49,7 @@ pub struct AriaProps {
     pub orientation: Option<OptProp<AriaOrientation>>,
     pub autocomplete: Option<OptProp<AriaAutoComplete>>,
     pub has_popup: Option<OptProp<AriaHasPopup>>,
+    pub current: Option<OptProp<AriaCurrent>>,
     pub checked: Option<OptProp<AriaTriState>>,
     pub selected: Option<OptProp<AriaTriState>>,
     pub expanded: Option<OptProp<AriaTriState>>,
@@ -114,6 +115,12 @@ impl AriaProps {
     #[inline]
     pub fn has_popup<M>(mut self, v: impl IntoOptProp<AriaHasPopup, M>) -> Self {
         self.has_popup = Some(v.into_opt_prop());
+        self
+    }
+
+    #[inline]
+    pub fn current<M>(mut self, v: impl IntoOptProp<AriaCurrent, M>) -> Self {
+        self.current = Some(v.into_opt_prop());
         self
     }
 
@@ -362,6 +369,9 @@ impl Modifier for AriaProps {
         });
         bind_opt_prop(cx, node, self.has_popup, |tx, n, v| {
             tx.edit::<Accessibility>(n).has_popup(v);
+        });
+        bind_opt_prop(cx, node, self.current, |tx, n, v| {
+            tx.edit::<Accessibility>(n).current(v);
         });
         bind_opt_prop(cx, node, self.checked, |tx, n, v| {
             tx.edit::<Accessibility>(n).checked(v);
