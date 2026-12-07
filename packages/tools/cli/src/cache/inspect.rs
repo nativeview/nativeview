@@ -4,8 +4,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{
-    resolved_pinned_rust_channel_with, trim_non_empty, KacheRemoteSummary, ToolchainParity,
+    is_env_truthy, resolved_pinned_rust_channel_with, trim_non_empty, ENV_CACHE_PUBLIC,
+    KacheRemoteSummary, PUBLIC_CDN_ACCESS_KEY, PUBLIC_CDN_SECRET_KEY, ToolchainParity,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ActiveRemoteState {
+    DisabledByEmptyEnv,
+    Configured(KacheRemoteSummary),
+    Unconfigured,
+}
 
 pub(crate) fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf> {
     let mut cur = Some(start);
@@ -195,6 +203,72 @@ fn read_cargo_rustc_wrapper(cargo_config_path: Option<&Path>) -> Option<String> 
         .and_then(|s| trim_non_empty(Some(s)))
 }
 
+pub(crate) fn resolve_active_remote_state(
+    cwd: &Path,
+    user_kache_config_path: Option<&Path>,
+    env_lookup: &dyn Fn(&str) -> Option<String>,
+) -> ActiveRemoteState {
+    let env_bucket_raw = env_lookup("KACHE_S3_BUCKET");
+    let remote_disabled_by_empty_env = env_bucket_raw
+        .as_deref()
+        .is_some_and(|v| v.trim().is_empty());
+    if remote_disabled_by_empty_env {
+        return ActiveRemoteState::DisabledByEmptyEnv;
+    }
+
+    let env_bucket = env_bucket_raw.and_then(|v| trim_non_empty(Some(&v)));
+    let env_endpoint = env_lookup("KACHE_S3_ENDPOINT").and_then(|v| trim_non_empty(Some(&v)));
+    let env_region = env_lookup("KACHE_S3_REGION").and_then(|v| trim_non_empty(Some(&v)));
+    let env_prefix = env_lookup("KACHE_S3_PREFIX").and_then(|v| trim_non_empty(Some(&v)));
+    let env_ro = env_lookup("KACHE_REMOTE_READONLY")
+        .and_then(|v| trim_non_empty(Some(&v)))
+        .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"));
+    let project_cfg = find_ancestor_file(cwd, ".kache.toml")
+        .and_then(|p| parse_kache_config_summary(&p));
+    let user_cfg = user_kache_config_path.and_then(parse_kache_config_summary);
+    let file_cfg = project_cfg.or(user_cfg);
+
+    let has_env_override = env_bucket.is_some()
+        || env_endpoint.is_some()
+        || env_region.is_some()
+        || env_prefix.is_some()
+        || env_ro.is_some();
+    if env_bucket.is_some() || env_endpoint.is_some() || file_cfg.is_some() {
+        let source = match (&file_cfg, has_env_override) {
+            (Some(cfg), true) => format!("env + {}", cfg.source),
+            (Some(cfg), false) => cfg.source.clone(),
+            (None, _) => "env".to_owned(),
+        };
+        ActiveRemoteState::Configured(KacheRemoteSummary {
+            source,
+            bucket: env_bucket.or_else(|| file_cfg.as_ref().and_then(|c| c.bucket.clone())),
+            endpoint: env_endpoint
+                .or_else(|| file_cfg.as_ref().and_then(|c| c.endpoint.clone())),
+            region: env_region.or_else(|| file_cfg.as_ref().and_then(|c| c.region.clone())),
+            prefix: env_prefix.or_else(|| file_cfg.as_ref().and_then(|c| c.prefix.clone())),
+            read_only: env_ro.or_else(|| file_cfg.as_ref().and_then(|c| c.read_only)),
+        })
+    } else {
+        ActiveRemoteState::Unconfigured
+    }
+}
+
+pub(crate) fn is_public_cdn_mode_active(
+    summary: &KacheRemoteSummary,
+    env_lookup: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    if summary.read_only != Some(true) {
+        return false;
+    }
+    let ak = env_lookup("AWS_ACCESS_KEY_ID").and_then(|v| trim_non_empty(Some(&v)));
+    let sk = env_lookup("AWS_SECRET_ACCESS_KEY").and_then(|v| trim_non_empty(Some(&v)));
+    let dummy_creds_active = ak.as_deref() == Some(PUBLIC_CDN_ACCESS_KEY)
+        && sk.as_deref() == Some(PUBLIC_CDN_SECRET_KEY);
+    let public_env_active = is_env_truthy(env_lookup(ENV_CACHE_PUBLIC).as_deref())
+        && (ak.is_none() || sk.is_none());
+    dummy_creds_active || public_env_active
+}
+
 pub(crate) fn format_cache_doctor_lines(
     cwd: &Path,
     cargo_config_path: Option<&Path>,
@@ -242,72 +316,36 @@ pub(crate) fn format_cache_doctor_lines(
         )),
     }
 
-    let env_bucket_raw = env_lookup("KACHE_S3_BUCKET");
-    let remote_disabled_by_empty_env = env_bucket_raw
-        .as_deref()
-        .is_some_and(|v| v.trim().is_empty());
-    let env_bucket = env_bucket_raw.and_then(|v| trim_non_empty(Some(&v)));
-    let env_endpoint = env_lookup("KACHE_S3_ENDPOINT").and_then(|v| trim_non_empty(Some(&v)));
-    let env_region = env_lookup("KACHE_S3_REGION").and_then(|v| trim_non_empty(Some(&v)));
-    let env_prefix = env_lookup("KACHE_S3_PREFIX").and_then(|v| trim_non_empty(Some(&v)));
-    let env_ro = env_lookup("KACHE_REMOTE_READONLY")
-        .and_then(|v| trim_non_empty(Some(&v)))
-        .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"));
-    let project_cfg = find_ancestor_file(cwd, ".kache.toml")
-        .and_then(|p| parse_kache_config_summary(&p));
-    let user_cfg = user_kache_config_path.and_then(parse_kache_config_summary);
-    let file_cfg = project_cfg.or(user_cfg);
-
-    let active_remote = if remote_disabled_by_empty_env {
-        None
-    } else {
-        let has_env_override = env_bucket.is_some()
-            || env_endpoint.is_some()
-            || env_region.is_some()
-            || env_prefix.is_some()
-            || env_ro.is_some();
-        if env_bucket.is_some() || env_endpoint.is_some() || file_cfg.is_some() {
-            let source = match (&file_cfg, has_env_override) {
-                (Some(cfg), true) => format!("env + {}", cfg.source),
-                (Some(cfg), false) => cfg.source.clone(),
-                (None, _) => "env".to_owned(),
-            };
-            Some(KacheRemoteSummary {
-                source,
-                bucket: env_bucket.or_else(|| file_cfg.as_ref().and_then(|c| c.bucket.clone())),
-                endpoint: env_endpoint
-                    .or_else(|| file_cfg.as_ref().and_then(|c| c.endpoint.clone())),
-                region: env_region.or_else(|| file_cfg.as_ref().and_then(|c| c.region.clone())),
-                prefix: env_prefix.or_else(|| file_cfg.as_ref().and_then(|c| c.prefix.clone())),
-                read_only: env_ro.or_else(|| file_cfg.as_ref().and_then(|c| c.read_only)),
-            })
-        } else {
-            None
+    match resolve_active_remote_state(cwd, user_kache_config_path, env_lookup) {
+        ActiveRemoteState::DisabledByEmptyEnv => {
+            lines.push(
+                "  [WARN] Remote Cache   disabled (KACHE_S3_BUCKET is explicitly empty)".into(),
+            );
         }
-    };
-
-    if remote_disabled_by_empty_env {
-        lines.push(
-            "  [WARN] Remote Cache   disabled (KACHE_S3_BUCKET is explicitly empty)".into(),
-        );
-    } else {
-        match active_remote {
-            Some(summary) => {
-                let bucket = summary.bucket.as_deref().unwrap_or("<unset>");
-                let endpoint = summary.endpoint.as_deref().unwrap_or("<default s3>");
-                let mode = match summary.read_only {
-                    Some(true) => "read-only",
-                    Some(false) => "read-write",
-                    None => "default",
-                };
-                lines.push(format!(
-                    "  [OK]   Remote Cache   bucket={bucket} endpoint={endpoint} ({mode}, source: {})",
-                    summary.source
-                ));
+        ActiveRemoteState::Configured(summary) => {
+            let bucket = summary.bucket.as_deref().unwrap_or("<unset>");
+            let endpoint = summary.endpoint.as_deref().unwrap_or("<default s3>");
+            let public_cdn = is_public_cdn_mode_active(&summary, env_lookup);
+            let mode = match (summary.read_only, public_cdn) {
+                (Some(true), true) => "read-only, public CDN",
+                (Some(true), false) => "read-only",
+                (Some(false), _) => "read-write",
+                (None, _) => "default",
+            };
+            lines.push(format!(
+                "  [OK]   Remote Cache   bucket={bucket} endpoint={endpoint} ({mode}, source: {})",
+                summary.source
+            ));
+            if public_cdn {
+                lines.push(
+                    "  [OK]   Cache Auth     public read-only Edge CDN mode (zero-secret dummy credentials)".into(),
+                );
             }
-            None => lines.push(
-                "  [WARN] Remote Cache   not configured (run `nv cache setup --endpoint <URL> --bucket <NAME>` or set NV_CACHE_ENDPOINT + NV_CACHE_BUCKET)".into(),
-            ),
+        }
+        ActiveRemoteState::Unconfigured => {
+            lines.push(
+                "  [WARN] Remote Cache   not configured (run `nv cache setup --public --endpoint <URL> --bucket <NAME>` or set NV_CACHE_ENDPOINT + NV_CACHE_BUCKET)".into(),
+            );
         }
     }
 

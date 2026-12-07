@@ -139,6 +139,7 @@ pub(crate) fn scaffold_external_app_with_options(
             cache_opts.region.as_deref(),
             cache_opts.prefix.as_deref(),
             false,
+            false,
             env_lookup,
         )?)
     } else {

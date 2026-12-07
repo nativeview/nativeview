@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Read-Only Cloudflare Worker Edge CDN (`packages/tools/cache-cdn`) & Zero-Auth Public `kache` Wiring
+
+- **`packages/tools/cache-cdn` (`@nativeview/cache-cdn`)**:
+  - Added a stateless, zero-dependency Cloudflare Worker in front of Cloudflare R2 (`src/worker.mjs`, `src/policy.mjs`, `src/s3_xml.mjs`, `src/worker.d.ts`, `wrangler.toml.example`) serving public read-only S3 (`ListObjectsV2`/`ListObjectsV1`, `HeadBucket`, `GET`/`HEAD`, `Range` -> `206`, `If-None-Match` -> `304`) and direct `/sdk/<path>` downloads on one domain.
+  - Enforces strict read-only access (`PUT`/`POST`/`DELETE`/`PATCH` -> `403 AccessDenied` XML with `Cache-Control: no-store`), rejects traversal/backslash/NUL paths (`400 InvalidArgument`), normalizes synthetic Cloudflare Edge cache keys by stripping `Authorization` and `X-Amz-*` SigV4 headers/query params so all clients share one Edge cache entry, classifies immutable blobs/packs/archives (`public, max-age=31536000, immutable`, `<= 500 MiB` streaming cap) vs mutable manifests/indexes (`60 s`) vs listings (`15 s`), and streams R2 bodies without buffering.
+  - Verified with Node 22+ unit tests (`test/worker.test.mjs`) and a live `kache 2.5.0` HTTP protocol round-trip suite (`test/kache_protocol.test.mjs`) confirming `ListObjectsV2`, `.tar.zst` pack downloads with dummy `public`/`public` credentials, cross-client Edge cache hits with 0 R2 reads, and `403` write rejection.
+- **CI & `nv cache` CLI Zero-Auth Public CDN Support**:
+  - Added `public-endpoint` input and `public-mode` output to `.github/actions/setup-kache/action.yml` and wired `vars.KACHE_PUBLIC_ENDPOINT` across all 4 jobs in `.github/workflows/ci.yml` (`linux`, `android-compose`, `macos`, `windows`), giving fork PRs and secret-free PRs Edge-cached read-only cache hits while keeping `read-only: false` writes restricted to direct R2 credentials.
+  - Extended `nv cache setup --public`, `nv cache pull --public` (and `NV_CACHE_PUBLIC=1`), and `nv cache status` in `packages/tools/cli/src/cache/`, registered `cache-cdn` in `docs/progress.json` and `.pi/land.json`, and documented deployment and usage in `docs/iteration-speed.md`.
+
+---
+
 ## General Element Anchoring, Subtree `anchor_scope`, `anchor-fill` Size Matching & `@container anchored(fallback: ...)` Queries (Slice 1)
 
 - **Core tables (`packages/core/tables`)**:

@@ -13,7 +13,7 @@ use clap::{Subcommand, ValueEnum};
 
 use crate::doctor::probe_tool;
 
-pub(crate) use inspect::format_cache_doctor_lines;
+pub(crate) use inspect::{format_cache_doctor_lines, resolve_active_remote_state, ActiveRemoteState};
 #[cfg(test)]
 pub(crate) use inspect::{
     check_toolchain_parity, detect_non_portable_rustflags_in_toml, read_rust_toolchain_channel,
@@ -26,9 +26,14 @@ pub(crate) const DEFAULT_CACHE_PREFIX: &str = "nativeview/v1";
 
 pub(crate) const ENV_PINNED_RUST_CHANNEL: &str = "NV_PINNED_RUST_CHANNEL";
 pub(crate) const ENV_CACHE_ENDPOINT: &str = "NV_CACHE_ENDPOINT";
+pub(crate) const ENV_CACHE_PUBLIC_ENDPOINT: &str = "NV_CACHE_PUBLIC_ENDPOINT";
 pub(crate) const ENV_CACHE_BUCKET: &str = "NV_CACHE_BUCKET";
 pub(crate) const ENV_CACHE_REGION: &str = "NV_CACHE_REGION";
 pub(crate) const ENV_CACHE_PREFIX: &str = "NV_CACHE_PREFIX";
+pub(crate) const ENV_CACHE_PUBLIC: &str = "NV_CACHE_PUBLIC";
+
+pub(crate) const PUBLIC_CDN_ACCESS_KEY: &str = "public";
+pub(crate) const PUBLIC_CDN_SECRET_KEY: &str = "public";
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CacheScope {
@@ -60,14 +65,20 @@ pub(crate) enum CacheAction {
         #[arg(long)]
         prefix: Option<String>,
         /// Enable remote uploads (`remote_readonly = false`); defaults to read-only.
-        #[arg(long, default_value_t = false)]
+        #[arg(long, default_value_t = false, conflicts_with = "public")]
         read_write: bool,
+        /// Configure a zero-secret public read-only Edge CDN Worker endpoint (forces `remote_readonly = true`).
+        #[arg(long, default_value_t = false, conflicts_with = "read_write")]
+        public: bool,
     },
     /// Pull prebuilt artifacts from the configured remote kache CDN (`kache sync --pull --allow-partial`).
     Pull {
         /// Pull all remote artifacts instead of scoping to the current workspace (`--workspace`).
         #[arg(long, default_value_t = false)]
         all: bool,
+        /// Automatically pass dummy public credentials (`AWS_ACCESS_KEY_ID=public` / `AWS_SECRET_ACCESS_KEY=public`) when pulling from a read-only public Edge CDN with no AWS credentials in the environment (also enabled via `NV_CACHE_PUBLIC=1`).
+        #[arg(long, default_value_t = false)]
+        public: bool,
     },
 }
 
@@ -107,6 +118,7 @@ pub(crate) fn cmd_cache(action: CacheAction) {
             region,
             prefix,
             read_write,
+            public,
         } => run_cache_setup(
             scope,
             endpoint.as_deref(),
@@ -114,8 +126,9 @@ pub(crate) fn cmd_cache(action: CacheAction) {
             region.as_deref(),
             prefix.as_deref(),
             read_write,
+            public,
         ),
-        CacheAction::Pull { all } => run_cache_pull(all),
+        CacheAction::Pull { all, public } => run_cache_pull(all, public),
     };
     if let Err(err) = res {
         eprintln!("error: {err}");
@@ -149,22 +162,46 @@ pub(crate) fn trim_non_empty(raw: Option<&str>) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+pub(crate) fn is_env_truthy(raw: Option<&str>) -> bool {
+    raw.map(str::trim).is_some_and(|v| {
+        v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+    })
+}
+
 pub(crate) fn resolve_remote_cache_spec(
     endpoint: Option<&str>,
     bucket: Option<&str>,
     region: Option<&str>,
     prefix: Option<&str>,
     read_write: bool,
+    public: bool,
     env_lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Result<RemoteCacheSpec, String> {
-    let resolved_endpoint = trim_non_empty(endpoint)
-        .or_else(|| env_lookup(ENV_CACHE_ENDPOINT).and_then(|v| trim_non_empty(Some(&v))));
+    if public && read_write {
+        return Err("cannot combine `--public` with `--read-write`; public Edge CDN endpoints are strictly read-only".into());
+    }
+
+    let resolved_endpoint = trim_non_empty(endpoint).or_else(|| {
+        if public {
+            env_lookup(ENV_CACHE_PUBLIC_ENDPOINT)
+                .and_then(|v| trim_non_empty(Some(&v)))
+                .or_else(|| env_lookup(ENV_CACHE_ENDPOINT).and_then(|v| trim_non_empty(Some(&v))))
+        } else {
+            env_lookup(ENV_CACHE_ENDPOINT).and_then(|v| trim_non_empty(Some(&v)))
+        }
+    });
     let resolved_bucket = trim_non_empty(bucket)
         .or_else(|| env_lookup(ENV_CACHE_BUCKET).and_then(|v| trim_non_empty(Some(&v))));
 
     let mut missing = Vec::new();
     if resolved_endpoint.is_none() {
-        missing.push(format!("--endpoint <URL> (or {ENV_CACHE_ENDPOINT})"));
+        if public {
+            missing.push(format!(
+                "--endpoint <URL> (or {ENV_CACHE_PUBLIC_ENDPOINT} / {ENV_CACHE_ENDPOINT})"
+            ));
+        } else {
+            missing.push(format!("--endpoint <URL> (or {ENV_CACHE_ENDPOINT})"));
+        }
     }
     if resolved_bucket.is_none() {
         missing.push(format!("--bucket <NAME> (or {ENV_CACHE_BUCKET})"));
@@ -202,8 +239,37 @@ pub(crate) fn resolve_remote_cache_spec(
         bucket,
         region,
         prefix,
-        read_only: !read_write,
+        read_only: public || !read_write,
     })
+}
+
+pub(crate) fn resolve_pull_public_credentials(
+    public_flag: bool,
+    remote_state: &ActiveRemoteState,
+    env_lookup: &dyn Fn(&str) -> Option<String>,
+) -> Result<Option<(&'static str, &'static str)>, String> {
+    let public_requested = public_flag || is_env_truthy(env_lookup(ENV_CACHE_PUBLIC).as_deref());
+    if !public_requested {
+        return Ok(None);
+    }
+
+    let ak = env_lookup("AWS_ACCESS_KEY_ID").and_then(|v| trim_non_empty(Some(&v)));
+    let sk = env_lookup("AWS_SECRET_ACCESS_KEY").and_then(|v| trim_non_empty(Some(&v)));
+    if ak.is_some() && sk.is_some() {
+        return Ok(None);
+    }
+
+    match remote_state {
+        ActiveRemoteState::Configured(summary) => match summary.read_only {
+            Some(true) => Ok(Some((PUBLIC_CDN_ACCESS_KEY, PUBLIC_CDN_SECRET_KEY))),
+            Some(false) if public_flag => Err(
+                "cannot use `--public` with a read-write remote (`remote_readonly = false`); re-run `nv cache setup --public` first"
+                    .into(),
+            ),
+            _ => Ok(None),
+        },
+        ActiveRemoteState::DisabledByEmptyEnv | ActiveRemoteState::Unconfigured => Ok(None),
+    }
 }
 
 fn toml_string_literal(value: &str) -> String {
@@ -409,9 +475,18 @@ fn run_cache_setup(
     region: Option<&str>,
     prefix: Option<&str>,
     read_write: bool,
+    public: bool,
 ) -> Result<(), String> {
     let env_lookup = |k: &str| env::var(k).ok();
-    let spec = resolve_remote_cache_spec(endpoint, bucket, region, prefix, read_write, &env_lookup)?;
+    let spec = resolve_remote_cache_spec(
+        endpoint,
+        bucket,
+        region,
+        prefix,
+        read_write,
+        public,
+        &env_lookup,
+    )?;
     let dest = match scope {
         CacheScope::Project => env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
@@ -419,28 +494,49 @@ fn run_cache_setup(
         CacheScope::Global => resolve_global_kache_config_path(),
     };
     write_kache_config(&dest, &spec)?;
-    let mode = if spec.read_only { "read-only" } else { "read-write" };
+    let mode = if public {
+        "public read-only"
+    } else if spec.read_only {
+        "read-only"
+    } else {
+        "read-write"
+    };
     println!(
-        "Wrote {mode} kache remote config to {} (bucket={}, region={}, prefix={})",
+        "Wrote {mode} kache remote config to {} (bucket={}, endpoint={}, region={}, prefix={})",
         dest.display(),
         spec.bucket,
+        spec.endpoint,
         spec.region,
         spec.prefix
     );
+    if public {
+        println!(
+            "Zero-secret public Edge CDN usage:\n  export AWS_ACCESS_KEY_ID={PUBLIC_CDN_ACCESS_KEY} AWS_SECRET_ACCESS_KEY={PUBLIC_CDN_SECRET_KEY}\n  # Or pull directly without exporting env vars: `nv cache pull --public` (or `NV_CACHE_PUBLIC=1`)."
+        );
+    }
     Ok(())
 }
 
-fn run_cache_pull(all: bool) -> Result<(), String> {
+fn run_cache_pull(all: bool, public: bool) -> Result<(), String> {
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let env_lookup = |k: &str| env::var(k).ok();
+    let user_kache_cfg = resolve_global_kache_config_path();
+    let remote_state = resolve_active_remote_state(&cwd, Some(&user_kache_cfg), &env_lookup);
+    let public_creds = resolve_pull_public_credentials(public, &remote_state, &env_lookup)?;
+
     let args = build_pull_args(all);
-    let status = ProcessCommand::new("kache")
-        .args(&args)
-        .status()
-        .map_err(|e| {
-            format!(
-                "failed to invoke `kache {}`: {e} (is `kache` installed in PATH?)",
-                args.join(" ")
-            )
-        })?;
+    let mut cmd = ProcessCommand::new("kache");
+    cmd.args(&args);
+    if let Some((access_key, secret_key)) = public_creds {
+        cmd.env("AWS_ACCESS_KEY_ID", access_key)
+            .env("AWS_SECRET_ACCESS_KEY", secret_key);
+    }
+    let status = cmd.status().map_err(|e| {
+        format!(
+            "failed to invoke `kache {}`: {e} (is `kache` installed in PATH?)",
+            args.join(" ")
+        )
+    })?;
     if !status.success() {
         return Err(format!(
             "`kache {}` exited with status {}",

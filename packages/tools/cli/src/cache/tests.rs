@@ -40,7 +40,7 @@ fn pinned_rust_channel_matches_workspace_rust_toolchain_toml() {
 #[test]
 fn resolve_remote_cache_spec_rejects_unset_endpoint_or_bucket() {
     let empty_env = env_map(&[]);
-    let err = resolve_remote_cache_spec(None, None, None, None, false, &empty_env)
+    let err = resolve_remote_cache_spec(None, None, None, None, false, false, &empty_env)
         .expect_err("must fail when both endpoint and bucket are unset");
     assert!(err.contains("NV_CACHE_ENDPOINT"), "{err}");
     assert!(err.contains("NV_CACHE_BUCKET"), "{err}");
@@ -50,6 +50,7 @@ fn resolve_remote_cache_spec_rejects_unset_endpoint_or_bucket() {
         None,
         None,
         None,
+        false,
         false,
         &empty_env,
     )
@@ -61,6 +62,7 @@ fn resolve_remote_cache_spec_rejects_unset_endpoint_or_bucket() {
         Some("nv-cache"),
         None,
         None,
+        false,
         false,
         &empty_env,
     )
@@ -74,7 +76,7 @@ fn resolve_remote_cache_spec_reads_env_defaults_to_readonly_and_renders_valid_to
         ("NV_CACHE_ENDPOINT", "https://cache.example.test"),
         ("NV_CACHE_BUCKET", "nv-build-cache"),
     ]);
-    let spec = resolve_remote_cache_spec(None, None, None, None, false, &env).unwrap();
+    let spec = resolve_remote_cache_spec(None, None, None, None, false, false, &env).unwrap();
     assert!(spec.read_only, "must default to read-only");
     assert_eq!(spec.region, "auto");
     assert_eq!(spec.prefix, "nativeview/v1");
@@ -103,6 +105,7 @@ fn resolve_remote_cache_spec_reads_env_defaults_to_readonly_and_renders_valid_to
         Some("us-east-1"),
         Some("custom/v2"),
         true,
+        false,
         &env,
     )
     .unwrap();
@@ -338,4 +341,101 @@ fn default_user_kache_config_path_falls_back_to_userprofile_on_windows() {
         &env_map(&[("XDG_CONFIG_HOME", "/opt/xdg")]),
     );
     assert_eq!(unix_xdg, PathBuf::from("/opt/xdg/kache/config.toml"));
+}
+
+#[test]
+fn public_cdn_setup_pull_credentials_and_status_reporting() {
+    // `--public` prefers `NV_CACHE_PUBLIC_ENDPOINT`, forces `read_only = true`, and rejects `--read-write`.
+    let pub_env = env_map(&[
+        ("NV_CACHE_PUBLIC_ENDPOINT", "https://edge-cdn.example.test"),
+        ("NV_CACHE_ENDPOINT", "https://private-r2.example.test"),
+        ("NV_CACHE_BUCKET", "nv-build-cache"),
+    ]);
+    let spec = resolve_remote_cache_spec(None, None, None, None, false, true, &pub_env).unwrap();
+    assert!(spec.read_only);
+    assert_eq!(spec.endpoint, "https://edge-cdn.example.test");
+    assert_eq!(spec.bucket, "nv-build-cache");
+
+    let conflict = resolve_remote_cache_spec(None, None, None, None, true, true, &pub_env)
+        .expect_err("must reject --public with --read-write");
+    assert!(conflict.contains("--public"), "{conflict}");
+
+    let ro_state = ActiveRemoteState::Configured(KacheRemoteSummary {
+        source: "/tmp/config.toml".into(),
+        bucket: Some("nv-build-cache".into()),
+        endpoint: Some("https://edge-cdn.example.test".into()),
+        region: Some("auto".into()),
+        prefix: Some("nativeview/v1".into()),
+        read_only: Some(true),
+    });
+    let rw_state = ActiveRemoteState::Configured(KacheRemoteSummary {
+        source: "/tmp/config.toml".into(),
+        bucket: Some("nv-build-cache".into()),
+        endpoint: Some("https://private-r2.example.test".into()),
+        region: Some("auto".into()),
+        prefix: Some("nativeview/v1".into()),
+        read_only: Some(false),
+    });
+
+    // Injects dummy `public`/`public` when read-only + unset AWS creds + `--public` or `NV_CACHE_PUBLIC=1`.
+    assert_eq!(
+        resolve_pull_public_credentials(true, &ro_state, &env_map(&[])).unwrap(),
+        Some(("public", "public"))
+    );
+    assert_eq!(
+        resolve_pull_public_credentials(false, &ro_state, &env_map(&[("NV_CACHE_PUBLIC", "1")]))
+            .unwrap(),
+        Some(("public", "public"))
+    );
+    // Does not inject when neither `--public` nor `NV_CACHE_PUBLIC=1` is set.
+    assert_eq!(
+        resolve_pull_public_credentials(false, &ro_state, &env_map(&[])).unwrap(),
+        None
+    );
+    // Preserves real AWS credentials if already present in the environment.
+    assert_eq!(
+        resolve_pull_public_credentials(
+            true,
+            &ro_state,
+            &env_map(&[
+                ("AWS_ACCESS_KEY_ID", "real-key"),
+                ("AWS_SECRET_ACCESS_KEY", "real-secret"),
+            ])
+        )
+        .unwrap(),
+        None
+    );
+    // Rejects `--public` against an explicitly read-write remote.
+    assert!(resolve_pull_public_credentials(true, &rw_state, &env_map(&[])).is_err());
+
+    // `nv cache status` clearly reports public CDN mode when active via `NV_CACHE_PUBLIC=1` or dummy creds.
+    let tmp = mk_tmp("public-status");
+    write_kache_config(&tmp.join(".kache.toml"), &spec).unwrap();
+    let status_via_env = format_cache_doctor_lines(
+        &tmp,
+        None,
+        None,
+        Some("rustc 1.98.1 (abcdef 2026-11-12)"),
+        Some("kache 2.5.0"),
+        &env_map(&[("NV_CACHE_PUBLIC", "1")]),
+    )
+    .join("\n");
+    assert!(status_via_env.contains("(read-only, public CDN"), "{status_via_env}");
+    assert!(status_via_env.contains("Cache Auth     public read-only Edge CDN mode"), "{status_via_env}");
+
+    let status_via_creds = format_cache_doctor_lines(
+        &tmp,
+        None,
+        None,
+        Some("rustc 1.98.1 (abcdef 2026-11-12)"),
+        Some("kache 2.5.0"),
+        &env_map(&[
+            ("AWS_ACCESS_KEY_ID", "public"),
+            ("AWS_SECRET_ACCESS_KEY", "public"),
+        ]),
+    )
+    .join("\n");
+    assert!(status_via_creds.contains("(read-only, public CDN"), "{status_via_creds}");
+
+    let _ = fs::remove_dir_all(&tmp);
 }

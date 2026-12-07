@@ -1,0 +1,24 @@
+# Copy this file to `wrangler.toml` (gitignored) and replace placeholder values
+# with your own Cloudflare Worker name, route/domain, and R2 bucket name.
+# Never commit personal account IDs, zone IDs, or private bucket domains.
+
+name = "nv-cache-cdn"
+main = "src/worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+[vars]
+# Must match the R2 bucket name configured in kache (`KACHE_S3_BUCKET`).
+BUCKET_NAME = "your-cargo-cache-bucket"
+# Set to "true" only if you route `<BUCKET_NAME>.cache.example.com` virtual-hosted S3 requests.
+ALLOW_VIRTUAL_HOST = "false"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "your-cargo-cache-bucket"
+
+# Attach a custom domain or route in Cloudflare DNS so Cloudflare Edge Cache API
+# (`caches.default`) caches responses globally (workers.dev disables Cache API writes):
+# routes = [
+#   { pattern = "cache.example.com", custom_domain = true }
+# ]

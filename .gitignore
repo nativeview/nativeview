@@ -56,6 +56,8 @@ packages/modules/*/compose/local.properties
 *.perfetto.json
 *.trace.json
 .agents/improvements.md
+.wrangler/
+packages/tools/cache-cdn/wrangler.toml
 
 # Generated host ABI / table / XXH64-vector files (regenerated via `cargo run --locked -p nativeview-cli -- codegen abi`)
 *.generated.*

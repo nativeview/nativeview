@@ -81,47 +81,60 @@ kache facts (2.5.0, measured from `~/Library/Caches/kache/events.jsonl`, 3.2k ev
 
 Shared prebuilt Rust `.rlib`/`.rmeta` artifacts are distributed through an S3-compatible Cloudflare R2 bucket via [`kunobi-ninja/kache`](https://github.com/kunobi-ninja/kache) (`2.5.0`), pinned to `rust-toolchain.toml` (`1.98.1`) and portable `.cargo/config.toml` `rustflags` so cache keys match identically across CI runners, local checkouts, and external downstream apps.
 
-### Bucket, CDN & Token Setup
+### Bucket, Edge CDN Worker & Token Setup
 
 1. **R2 bucket & lifecycle TTL:** Create an R2 bucket (e.g. `nativeview-cargo-cache`, prefix `nativeview/v1`) and attach an Object Lifecycle rule expiring objects after 30–60 days to bound storage growth automatically as dependencies roll forward.
-2. **Scoped R2 API tokens (required by `kache 2.5.0`):** `kache 2.5.0` S3/R2 remotes sign every request with AWS SigV4 and do **not** support unsigned anonymous public S3 URLs. Issue:
-   - One **Object Read & Write** R2 API token (`KACHE_S3_ACCESS_KEY_ID` / `KACHE_S3_SECRET_ACCESS_KEY`) for `main` pushes, release tags, and the nightly warmer.
-   - One **Object Read Only** R2 API token (`KACHE_S3_RO_ACCESS_KEY_ID` / `KACHE_S3_RO_SECRET_ACCESS_KEY`) for PRs and local developers pulling prebuilt crates.
-   - *(Optional)* A public custom domain can still serve plain HTTP GET archives such as prebuilt native SDK bundles (`NV_SDK_CDN_URL`).
-3. **GitHub branch protection & CI write policy:** For live daemon uploads during builds on `push`/`schedule`, `main` must be a GitHub protected branch (`github.ref_protected == true`), and `setup-kache` writes `github_writes = ["schedule"]` plus exports `KACHE_GITHUB_WRITES=schedule` when `read-only: false` so nightly scheduled `warm-cache.yml` runs upload during compilation. Explicit end-of-job `kache sync --push --allow-partial` handles pushes for `workflow_dispatch` and `v*` tag releases.
+2. **Public read-only Cloudflare Worker Edge CDN (`packages/tools/cache-cdn`):** `kache 2.5.0` always signs S3 requests with AWS SigV4. Deploying the read-only Edge CDN Worker in front of R2 accepts dummy client credentials (`AWS_ACCESS_KEY_ID=public` / `AWS_SECRET_ACCESS_KEY=public`), strips SigV4 headers when computing Cloudflare Cache API keys (`caches.default`), enforces read-only (`PUT`/`POST`/`DELETE`/`PATCH` -> `403 AccessDenied`), and serves `/sdk/<path>` release tarballs on the same domain:
+   1. Copy the template config (`wrangler.toml` is gitignored):
+      ```bash
+      cd packages/tools/cache-cdn && cp wrangler.toml.example wrangler.toml
+      ```
+   2. Edit `wrangler.toml` with your own `BUCKET_NAME`, `[[r2_buckets]]` binding, and a custom domain route (`routes = [{ pattern = "cache.example.com", custom_domain = true }]`; Cloudflare Cache API writes require a custom domain rather than `workers.dev`).
+   3. Deploy with Wrangler:
+      ```bash
+      npx wrangler deploy
+      ```
+3. **Scoped R2 API tokens:**
+   - One **Object Read & Write** R2 API token (`KACHE_S3_ACCESS_KEY_ID` / `KACHE_S3_SECRET_ACCESS_KEY`) pointed at the direct R2 S3 API (`KACHE_S3_ENDPOINT`) for `main` pushes, release tags, and the nightly warmer (`warm-cache.yml`).
+   - *(Optional)* One **Object Read Only** R2 API token (`KACHE_S3_RO_ACCESS_KEY_ID` / `KACHE_S3_RO_SECRET_ACCESS_KEY`) if you prefer authenticated direct-R2 PR reads; when omitted (including on untrusted fork PRs), `setup-kache` automatically falls back to zero-secret `KACHE_PUBLIC_ENDPOINT`.
+4. **GitHub branch protection & CI write policy:** For live daemon uploads during builds on `push`/`schedule`, `main` must be a GitHub protected branch (`github.ref_protected == true`), and `setup-kache` writes `github_writes = ["schedule"]` plus exports `KACHE_GITHUB_WRITES=schedule` when `read-only: false` so nightly scheduled `warm-cache.yml` runs upload during compilation. Explicit end-of-job `kache sync --push --allow-partial` handles pushes for `workflow_dispatch` and `v*` tag releases.
 
 ### GitHub Actions Variables & Secrets
 
-Configure these repository variables and secrets to activate `.github/actions/setup-kache`, `.github/workflows/warm-cache.yml` (runs on `main` pushes, daily `03:00 UTC`, and `workflow_dispatch` across Linux, macOS, and Windows + cross-targets for both dev `debug=1` and CI `CARGO_PROFILE_DEV_DEBUG=0`), and `.github/workflows/ci.yml` (`Swatinem/rust-cache@v2` activates automatically as fallback whenever `KACHE_S3_BUCKET` or S3 credentials are empty, such as on fork PRs):
+Configure these repository variables and secrets to activate `.github/actions/setup-kache`, `.github/workflows/warm-cache.yml` (runs on `main` pushes, daily `03:00 UTC`, and `workflow_dispatch` across Linux, macOS, and Windows + cross-targets for both dev `debug=1` and CI `CARGO_PROFILE_DEV_DEBUG=0`), and `.github/workflows/ci.yml` (`Swatinem/rust-cache@v2` activates automatically as fallback whenever `KACHE_S3_BUCKET` is empty or neither credentials nor `KACHE_PUBLIC_ENDPOINT` are configured):
 
 | Kind | Name | Purpose |
 | :--- | :--- | :--- |
 | Variable | `KACHE_S3_BUCKET` | R2/S3 bucket name (empty = graceful no-op) |
-| Variable | `KACHE_S3_ENDPOINT` | R2 S3 API endpoint URL (`https://<account>.r2.cloudflarestorage.com`) |
+| Variable | `KACHE_S3_ENDPOINT` | Direct R2 S3 API endpoint URL (`https://<account>.r2.cloudflarestorage.com`, required for writes) |
+| Variable | `KACHE_PUBLIC_ENDPOINT` | Public read-only Edge CDN Worker URL (`https://cache.example.com`); automatically enables zero-secret, Edge-cached reads on fork PRs and PRs without RO secrets |
 | Variable | `KACHE_S3_REGION` | Region (`auto` for Cloudflare R2) |
-| Secret | `KACHE_S3_ACCESS_KEY_ID` / `KACHE_S3_SECRET_ACCESS_KEY` | Read & Write R2 API token (`main`, tags, `warm-cache.yml`) |
-| Secret | `KACHE_S3_RO_ACCESS_KEY_ID` / `KACHE_S3_RO_SECRET_ACCESS_KEY` | Read-Only R2 API token for PRs (required for `kache 2.5.0` S3 reads; empty falls back to `Swatinem/rust-cache@v2`) |
+| Secret | `KACHE_S3_ACCESS_KEY_ID` / `KACHE_S3_SECRET_ACCESS_KEY` | Read & Write R2 API token (`main`, tags, `warm-cache.yml`; never uses `KACHE_PUBLIC_ENDPOINT`) |
+| Secret | `KACHE_S3_RO_ACCESS_KEY_ID` / `KACHE_S3_RO_SECRET_ACCESS_KEY` | Optional Read-Only R2 API token for direct-R2 PR reads (when unset, PRs and forks use `KACHE_PUBLIC_ENDPOINT`) |
 
 `setup-kache` preserves existing user config keys via `kache config set --global`, exports `RUSTC_WRAPPER=kache`, `KACHE_S3_PREFIX`, `KACHE_BUILD_SCRIPT_CACHE=0` (preventing cross-worktree build-script replay per [UPSTREAM.md](UPSTREAM.md)), and `KACHE_GITHUB_WRITES=schedule` when writable.
 
 ### Local Developer & External App Opt-In
 
 ```bash
-# Configure the global user kache config (`--scope global`, the default) in read-only mode.
-# Global config is recommended because kache applies global `config.toml` / `KACHE_CONFIG` to
-# third-party registry crates compiled from `$CARGO_HOME`, whereas project `.kache.toml`
-# replaces global settings and only applies to workspace crates.
-nv cache setup --endpoint "$NV_CACHE_ENDPOINT" --bucket "$NV_CACHE_BUCKET"
-nv cache status          # checks kache, RUSTC_WRAPPER, rust-toolchain.toml parity, remote, non-portable rustflags
-nv cache pull            # runs `kache sync --pull --workspace --allow-partial` (add `--all` for full bucket)
+# Public read-only Edge CDN setup (zero R2 credentials required):
+# Writes global user `config.toml` (`--scope global`, default) so `$CARGO_HOME` third-party deps
+# and workspace crates both hit the CDN.
+nv cache setup --public --endpoint "$NV_CACHE_PUBLIC_ENDPOINT" --bucket "$NV_CACHE_BUCKET"
+nv cache pull --public   # injects dummy `public`/`public` creds automatically (or export NV_CACHE_PUBLIC=1)
+nv cache status          # checks kache, RUSTC_WRAPPER, toolchain parity, remote/public CDN mode, rustflags
 nv doctor                # includes toolchain parity, remote cache status, and ~/.cargo/config.toml rustflags lint
+
+# Authenticated R2 setup (direct R2 S3 endpoint with scoped API token):
+nv cache setup --endpoint "$NV_CACHE_ENDPOINT" --bucket "$NV_CACHE_BUCKET"
+nv cache pull            # runs `kache sync --pull --workspace --allow-partial` (add `--all` for full bucket)
 
 # External apps: `nv new app` / `nv init` emit pinned `rust-toolchain.toml` (with `wasm32-unknown-unknown`)
 # automatically, and emit a read-only `.kache.toml` when `--cache-endpoint` + `--cache-bucket` (or env vars) are supplied:
 nv new app my-app --cache-endpoint "$NV_CACHE_ENDPOINT" --cache-bucket "$NV_CACHE_BUCKET"
 
-# Serve prebuilt native SDK bundles (`nativeview-sdk-<tag>.tar.gz`) from an HTTP/R2 CDN:
-NV_SDK_CDN_URL="https://cdn.example.com/sdk" nv sdk install
+# Serve prebuilt native SDK bundles (`nativeview-sdk-<tag>.tar.gz`) from the same Worker domain:
+NV_SDK_CDN_URL="https://cache.example.com/sdk" nv sdk install
 ```
 
 ## Landing & verification

@@ -304,6 +304,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
                     region,
                     prefix,
                     read_write,
+                    public,
                 },
         } => {
             assert_eq!(scope, crate::cache::CacheScope::Project);
@@ -312,19 +313,69 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             assert_eq!(region.as_deref(), Some("auto"));
             assert_eq!(prefix.as_deref(), Some("nativeview/v1"));
             assert!(read_write);
+            assert!(!public);
         }
         _ => panic!("expected Cache::Setup"),
     }
+    match Cli::try_parse_from([
+        "nv",
+        "cache",
+        "setup",
+        "--public",
+        "--endpoint",
+        "https://edge.example.test",
+        "--bucket",
+        "nv-cache",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Cache {
+            action:
+                crate::cache::CacheAction::Setup {
+                    public,
+                    read_write,
+                    ..
+                },
+        } => {
+            assert!(public);
+            assert!(!read_write);
+        }
+        _ => panic!("expected Cache::Setup --public"),
+    }
+    assert!(
+        Cli::try_parse_from([
+            "nv",
+            "cache",
+            "setup",
+            "--public",
+            "--read-write",
+            "--endpoint",
+            "https://edge.example.test",
+            "--bucket",
+            "nv-cache",
+        ])
+        .is_err(),
+        "--public must conflict with --read-write"
+    );
     assert!(matches!(
         Cli::try_parse_from(["nv", "cache", "pull"]).unwrap().command,
         Commands::Cache {
-            action: crate::cache::CacheAction::Pull { all: false }
+            action: crate::cache::CacheAction::Pull {
+                all: false,
+                public: false
+            }
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from(["nv", "cache", "pull", "--all"]).unwrap().command,
+        Cli::try_parse_from(["nv", "cache", "pull", "--all", "--public"])
+            .unwrap()
+            .command,
         Commands::Cache {
-            action: crate::cache::CacheAction::Pull { all: true }
+            action: crate::cache::CacheAction::Pull {
+                all: true,
+                public: true
+            }
         }
     ));
     assert!(matches!(
