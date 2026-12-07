@@ -539,6 +539,7 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "apple": "verified",
           "cxx": "verified",
           "gtk": "verified",
           "qt": "verified",
@@ -547,9 +548,9 @@
           "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton`), Qt 6 (`QPushButton` + Qt Quick), Windows (`BUTTON` HWND + Direct2D fallback), and `nativeview-ui` `Pressable` / `NativeButton`.",
+        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), Apple AppKit/UIKit (`nv::button_apple` real `NSButton`/`UIButton` + `PressableViewComponent`) & SwiftUI (`NativeViewButtonApple`/`NativeViewButtonSwiftUI` `NvButtonOverlayComponent` in `standard-swift`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton`), Qt 6 (`QPushButton` + Qt Quick), Windows (`BUTTON` HWND + Direct2D fallback), and `nativeview-ui` `Pressable` / `NativeButton`.",
         "gaps": [
-          "Native OS leaves (Apple/SwiftUI, Android/Compose, Dart/Flutter) remain open for Slice 2."
+          "Native OS leaves (Android/Compose, Dart/Flutter) remain open for Slice 2."
         ]
       },
       {

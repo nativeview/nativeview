@@ -3,6 +3,8 @@ import CoreGraphics
 import Foundation
 import NativeViewBlurApple
 import NativeViewBlurSwiftUI
+import NativeViewButtonApple
+import NativeViewButtonSwiftUI
 import NativeViewChartsApple
 import NativeViewChartsSwiftUI
 import NativeViewDateTextApple
@@ -44,15 +46,48 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllElevenComponents() {
+    func testStandardComponentsRegistersAllTwelveComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 4)
-        XCTAssertEqual(registry.count, 11)
+        XCTAssertEqual(registry.overlayCount, 5)
+        XCTAssertEqual(registry.count, 12)
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 4)
-        XCTAssertEqual(registry.count, 11)
+        XCTAssertEqual(registry.overlayCount, 5)
+        XCTAssertEqual(registry.count, 12)
+    }
+
+    @MainActor
+    func testStandardComponentsMountsAndPaintsButtonEndToEnd() throws {
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 200, height: 60))
+        let btn = d.addNode(parent: root, rect: CGRect(x: 20, y: 11, width: 160, height: 38))
+        d.setChildren(root, [btn])
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, root) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.background, Rgba.pack(255, 255, 255))
+        }
+        let lbl = d.intern("Continue")
+        d.edit(
+            NvButtonTables.Button.key, words: NvButtonTables.Button.words,
+            sparse: true, defaults: NvButtonTables.Button.defaults, btn, primary: true
+        ) {
+            NvSwiftUISceneDouble.putStr(&$0, NvButtonTables.Button.label, lbl)
+            NvSwiftUISceneDouble.put(&$0, NvButtonTables.Button.variant, NvButtonVariant.primary.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvButtonTables.Button.size, NvButtonSize.md.rawValue)
+        }
+        let controller = try d.makeController(surfaceId: 58, components: NvStandardComponents.makeRegistry())
+        controller.store.sync()
+
+        let buttons = controller.store.buttons()
+        XCTAssertEqual(buttons.count, 1)
+        XCTAssertEqual(buttons[0].model.label, "Continue")
+        XCTAssertEqual(buttons[0].model.variant, .primary)
+
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 200, height: 60))
+        let blueFill = nvCountPixels(cg, in: CGRect(x: 24, y: 15, width: 152, height: 30)) { r, _, b, _ in
+            b > 180 && r < 100
+        }
+        XCTAssertGreaterThan(blueFill, 1000, "standard-swift button passive fallback renders primary fill")
     }
 
     @MainActor

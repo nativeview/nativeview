@@ -7,7 +7,7 @@ let osModules = [
 ]
 let visualModules = [
     "media-fit", "svg", "image", "toggle", "gauge", "progress", "date-text", "charts",
-    "text-input", "blur", "webview", "video",
+    "text-input", "button", "blur", "webview", "video",
 ]
 
 let sharedTargetDeps: [Target.Dependency] = [
@@ -35,6 +35,7 @@ let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewDateTextSwiftUI", package: "date-text"),
     .product(name: "NativeViewChartsSwiftUI", package: "charts"),
     .product(name: "NativeViewTextInputSwiftUI", package: "text-input"),
+    .product(name: "NativeViewButtonSwiftUI", package: "button"),
     .product(name: "NativeViewBlurSwiftUI", package: "blur"),
     .product(name: "NativeViewWebViewSwiftUI", package: "webview"),
     .product(name: "NativeViewVideoSwiftUI", package: "video"),
@@ -52,6 +53,7 @@ let testOnlyVisualAppleDeps: [Target.Dependency] = [
     .product(name: "NativeViewDateTextApple", package: "date-text"),
     .product(name: "NativeViewChartsApple", package: "charts"),
     .product(name: "NativeViewTextInputApple", package: "text-input"),
+    .product(name: "NativeViewButtonApple", package: "button"),
     .product(name: "NativeViewBlurApple", package: "blur"),
     .product(name: "NativeViewWebViewApple", package: "webview"),
     .product(name: "NativeViewWebViewAppleCore", package: "webview"),

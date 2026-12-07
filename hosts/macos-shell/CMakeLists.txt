@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;image;text-input" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;image;text-input;button" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;camera;blur;video;webview)")
 
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
@@ -182,6 +182,13 @@ target_compile_options(nv_apple_text_input_plugin_test PRIVATE -fobjc-arc -Wall 
 target_link_libraries(nv_apple_text_input_plugin_test PRIVATE nv::text_input_apple nv_test_macos_shell)
 add_test(NAME apple_text_input_plugin_test COMMAND nv_apple_text_input_plugin_test)
 
+add_executable(nv_apple_button_plugin_test
+  "${NV_MODULES_DIR}/button/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_button_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_button_plugin_test PRIVATE nv::button_apple nv_test_macos_shell)
+add_test(NAME apple_button_plugin_test COMMAND nv_apple_button_plugin_test)
+
 add_executable(nv_apple_native_component_test
   "${NV_MODULES_DIR}/native-component/apple/Tests/behavior.mm")
 target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -201,6 +208,7 @@ nv_host_sanitize(
   nv_canvas_apple
   nv_image_apple
   nv_text_input_apple
+  nv_button_apple
   nv_toggle_apple
   nv_gauge_apple
   nv_progress_apple
@@ -228,6 +236,7 @@ nv_host_sanitize(
   nv_apple_image_cache_test
   nv_apple_image_plugin_test
   nv_apple_text_input_plugin_test
+  nv_apple_button_plugin_test
   nv_native_component_apple
   nv_apple_native_component_test
 )

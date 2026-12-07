@@ -29,6 +29,14 @@ shared_value_sets = ["ButtonVariant", "ButtonSize", "ButtonRole"]
 [package.metadata.nativeview.component]
 optional = true
 
+[package.metadata.nativeview.component.apple]
+subdir = "button/apple"
+target = "nv::button_apple"
+raw_targets = ["nv_button_apple"]
+header = "<nv/button/apple/plugin.h>"
+objc = true
+factory = "nv::button::apple::make_button_view_component"
+
 [package.metadata.nativeview.component.gtk]
 subdir = "button/gtk"
 target = "nv::button_gtk"
