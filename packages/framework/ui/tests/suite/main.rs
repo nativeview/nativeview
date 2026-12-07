@@ -59,6 +59,8 @@ mod theme_toast_style;
 mod tier1_foundations;
 mod typed_style;
 #[cfg(feature = "virtual-list")]
+mod virtual_grid_sticky;
+#[cfg(feature = "virtual-list")]
 mod virtual_list_geometry;
 #[cfg(feature = "virtual-list")]
 mod virtual_list_prepend;

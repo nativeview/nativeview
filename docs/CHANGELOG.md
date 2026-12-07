@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Virtualized 2D Grids (`VirtualGrid`) & Sticky Pushing Section Headers (`nativeview-ui`)
+
+- **Virtualized 2D Grid (`packages/framework/ui/src/components/virtual_list/{grid_state,grid}.rs`)**:
+  - Added `VirtualGridState`, `VirtualGridSlice`, `columns_for_width`, `resolve_grid_row_heights`, and `VirtualGrid` built directly on `RowHeights` / `FenwickHeightTree` and `ForKeyed::range`.
+  - Supports 100k+ uniform or variable-height rows in O(viewport) rendered nodes with 0-alloc steady-state slicing (`CountingAlloc == 0`), ragged trailing-row alignment, live responsive column-count updates, `AriaRole::Grid`/`Row`/`GridCell` semantics, and 2D keyboard navigation (`ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End`).
+- **Sticky Pushing Section Headers (`packages/framework/ui/src/components/virtual_list/{sticky,mod}.rs`)**:
+  - Added O(log S), 0-alloc `compute_sticky_header` / `StickyHeaderState` computing exact smooth push-out `translate_y_px` when the next section header collides with the pinned header.
+  - Added optional `sticky_headers` + `render_sticky_header` props to `VirtualList` (zero extra nodes when omitted; updates only `Transform::translate_y` during scroll within a section and re-renders header content only on section change).
+- **Verification**: 12/12 tests in `nativeview-ui` (`virtual_grid_sticky`, `virtual_list_geometry`, `virtual_list_prepend`), `wasm32-unknown-unknown`, 0-warning clippy, and `arch-invariants` passed; marked `virtualized-lists-grids` done in `docs/progress.json`.
+
+---
+
 ## Viewport-Banded Clipping, Fast Clip-Walk Skip, Incremental Scroll Bounds & Unchanged-Subtree Layout Reuse (`RN #60522, #59284, #59924, #60230, #59246, #59999, #60496, #59302, #57414`)
 
 - **Per-Subtree `has_clipping_descendant` & O(1) Clip-Walk Skip (`packages/core/layout/src/scene/{stacking,hit}`, `packages/core/compositor`)**:

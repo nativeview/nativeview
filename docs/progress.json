@@ -1748,8 +1748,8 @@
               {
                 "id": "virtualized-lists-grids",
                 "name": "Virtualized Lists, Grids & Sticky Headers (Variable-Height)",
-                "status": "partial",
-                "evidence": "VirtualList + FenwickHeightTree (100k variable-height rows) and Layer-2 prepend scroll anchoring shipped in nativeview-ui; virtualized grids and sticky pushing headers remain open.",
+                "status": "done",
+                "evidence": "VirtualList + FenwickHeightTree (100k variable-height rows), Layer-2 prepend scroll anchoring, VirtualGrid (O(viewport) 2D virtualized grid with responsive columns, ragged tail alignment, and 2D keyboard nav), and zero-alloc sticky pushing section headers (compute_sticky_header + VirtualList sticky_headers/render_sticky_header) shipped in nativeview-ui.",
                 "edge_cases": "Lazy measurement for unknown heights, preserving focused inputs in recycled rows, bidirectional chat prepend."
               },
               {

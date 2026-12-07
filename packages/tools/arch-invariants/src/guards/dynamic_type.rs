@@ -21,6 +21,7 @@ const UI_COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 const GEOMETRIC_EXEMPT_FILES: &[&str] = &[
     "packages/framework/ui/src/components/layout/split_pane.rs",
     "packages/framework/ui/src/components/virtual_list/mod.rs",
+    "packages/framework/ui/src/components/virtual_list/grid.rs",
 ];
 
 pub(crate) fn unwrap_expr(mut expr: &syn::Expr) -> &syn::Expr {

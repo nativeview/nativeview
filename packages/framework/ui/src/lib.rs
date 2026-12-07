@@ -142,8 +142,9 @@ pub mod typeahead;
 
 #[cfg(feature = "virtual-list")]
 pub use components::{
-    FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign, VirtualList, VirtualListState,
-    VirtualSlice,
+    columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,
+    HeightsRevision, RowHeights, ScrollAlign, StickyHeaderState, VirtualGrid, VirtualGridSlice,
+    VirtualGridState, VirtualList, VirtualListState, VirtualSlice,
 };
 #[cfg(feature = "motion")]
 pub use components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
@@ -251,8 +252,9 @@ pub mod prelude {
     pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
     #[cfg(feature = "virtual-list")]
     pub use crate::components::{
-        FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign, VirtualList, VirtualListState,
-        VirtualSlice,
+        columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,
+        HeightsRevision, RowHeights, ScrollAlign, StickyHeaderState, VirtualGrid, VirtualGridSlice,
+        VirtualGridState, VirtualList, VirtualListState, VirtualSlice,
     };
     #[cfg(feature = "motion")]
     pub use crate::components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};

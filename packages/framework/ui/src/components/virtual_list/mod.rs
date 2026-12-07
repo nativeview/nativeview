@@ -4,21 +4,34 @@
 
 mod engine;
 mod fenwick;
+mod grid;
+mod grid_state;
 mod state;
+mod sticky;
 
 pub use engine::{HeightsRevision, RowHeights};
 pub use fenwick::FenwickHeightTree;
+pub use grid::VirtualGrid;
+pub use grid_state::{
+    columns_for_width, resolve_grid_row_heights, VirtualGridSlice, VirtualGridState,
+};
 pub use state::{ScrollAlign, VirtualListState, VirtualSlice};
+pub use sticky::{compute_sticky_header, StickyHeaderState};
+
+use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, InteractionEvent};
 use nativeview_reactive::{
     batch, create_effect, untrack, Callback, LocalSignal, Memo, ReadSignal, Signal, StoredValue,
 };
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, OverflowAnchor, Scroll, ScrollAxes};
+use nativeview_tables::tables::{
+    AriaRole, AriaTriState, Display, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
+    Transform,
+};
 use nativeview_view::{
-    component, table_effect, AnyView, AriaProps, ForKeyed, ModifierList, Node, OptProp,
-    OptTextProp, Prop, ScrollProps,
+    component, table_effect, AnyView, AriaProps, ForKeyed, IntoAnyView, ModifierList, Node,
+    OptProp, OptTextProp, Prop, ScrollProps,
 };
 
 use crate::components::interactive::{with_pressable_states, InteractionProps};
@@ -68,6 +81,11 @@ pub fn VirtualList(
     /// `requested_scroll_y`, and `requested_scroll_seq` atomically in the same render commit.
     #[prop(default)] prepend_anchor: OptProp<(u64, i64)>,
     #[prop(optional, strip_option, into)] on_select: Option<Callback<usize>>,
+    /// Optional sorted slice of section-header row indices pinned at the top of the viewport with
+    /// smooth push-out as the next section header collides (requires `render_sticky_header`).
+    #[prop(default)] sticky_headers: OptProp<Arc<[usize]>>,
+    /// Renders the pinned sticky section header for `(section_index, row_index)`.
+    #[prop(optional, strip_option, into)] render_sticky_header: Option<Callback<(usize, usize), AnyView>>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
@@ -80,6 +98,7 @@ pub fn VirtualList(
     let scroll_to_offset = scroll_to_offset.into_copy();
     let scroll_seq = scroll_seq.into_copy();
     let prepend_anchor = prepend_anchor.into_copy();
+    let sticky_headers = sticky_headers.into_copy();
     let nv_style = nv_style.into_copy();
 
     let base_id: std::rc::Rc<str> = untrack(|| {
@@ -323,7 +342,7 @@ pub fn VirtualList(
             .flex_shrink(0.0)
     });
 
-    Node::new()
+    let scroll_node = Node::new()
         .test_id(base_id.to_string())
         .with(InteractionProps::new().tab_index(Some(0i16)))
         .with(
@@ -396,5 +415,62 @@ pub fn VirtualList(
                 }
             }
         })
-        .child((top_spacer, rows, bottom_spacer))
+        .child((top_spacer, rows, bottom_spacer));
+
+    let Some(render_sticky) = render_sticky_header else {
+        return scroll_node.into_any_view();
+    };
+
+    let sticky_state = Memo::new(move || {
+        let vp = sanitize_extent(f64::from(viewport_height.get()));
+        let off = scroll_offset.get();
+        sticky_headers.with(|hdrs| {
+            let hdrs = hdrs.as_deref()?;
+            heights.with(|h| compute_sticky_header(h, hdrs, off, vp))
+        })
+    });
+    let active_section_key = Memo::new(move || sticky_state.get().map(|s| (s.section_index, s.row_index)));
+    let sticky_tid = format!("{base_id}-sticky-header");
+    let sticky_wrapper_tid = format!("{base_id}-sticky-wrapper");
+
+    let sticky_content = ForKeyed::new(
+        move || active_section_key.get().into_iter().collect::<Vec<_>>(),
+        move |(section_idx, row_idx)| render_sticky.call((section_idx, row_idx)),
+    );
+
+    let sticky_overlay = Node::new()
+        .test_id(sticky_tid)
+        .style(move || {
+            let st = sticky_state.get();
+            let base = TypedStyle::new()
+                .position(Position::Absolute)
+                .inset_top_px(0.0)
+                .inset_left_px(0.0)
+                .inset_right_px(0.0)
+                .z_index(1);
+            match st {
+                Some(s) => base.height_px(s.header_height_px as f32),
+                None => base.display(Display::None),
+            }
+        })
+        .with(table_effect(
+            move || sticky_state.get().map_or(0.0, |s| s.translate_y_px),
+            |tx, node, &ty| {
+                tx.edit::<Transform>(node).translate_y(ty);
+            },
+        ))
+        .child(sticky_content);
+
+    Node::new()
+        .test_id(sticky_wrapper_tid)
+        .style(move || {
+            let vp = sanitize_extent(f64::from(viewport_height.get()));
+            TypedStyle::new()
+                .width_pct(100.0)
+                .height_px(vp.max(1.0) as f32)
+                .position(Position::Relative)
+                .overflow(Overflow::Hidden)
+        })
+        .child((scroll_node, sticky_overlay))
+        .into_any_view()
 }

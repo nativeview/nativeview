@@ -131,6 +131,7 @@ pub use toast::{
 };
 #[cfg(feature = "virtual-list")]
 pub use virtual_list::{
-    FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign, VirtualList, VirtualListState,
-    VirtualSlice,
+    columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,
+    HeightsRevision, RowHeights, ScrollAlign, StickyHeaderState, VirtualGrid, VirtualGridSlice,
+    VirtualGridState, VirtualList, VirtualListState, VirtualSlice,
 };
