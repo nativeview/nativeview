@@ -23,12 +23,14 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -213,31 +215,81 @@ int32_t nv_linking_linux_can_open_url(
 
 struct NvLinkingLinuxUrlHook {
   int listen_fd;
+  int lock_fd;
   int wake_pipe[2];
+  int bound_ok;
+  dev_t sock_dev;
+  ino_t sock_ino;
   pthread_t thread;
   nv_linking_linux_bytes_cb on_url;
   void* ctx;
   char socket_path[sizeof(((struct sockaddr_un*)0)->sun_path)];
 };
 
-static int nv_linux_resolve_socket_path(const char* explicit_path, char* out, size_t out_cap) {
+static int nv_linux_verify_owner_dir(const char* path, int require_exact_0700) {
+  struct stat st;
+  if (lstat(path, &st) != 0) return 0;
+  if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid()) return 0;
+  return require_exact_0700 ? ((st.st_mode & 0777) == 0700) : ((st.st_mode & 0077) == 0);
+}
+
+static int nv_linux_runtime_dir(char* out, size_t out_cap, int create_if_missing) {
+  const char* xdg = getenv("XDG_RUNTIME_DIR");
+  int written = 0;
+  if (xdg != NULL && xdg[0] == '/' && nv_linux_verify_owner_dir(xdg, 0)) {
+    written = snprintf(out, out_cap, "%s/nv-linking", xdg);
+  } else {
+    written = snprintf(out, out_cap, "/tmp/nv-linking-%lu", (unsigned long)geteuid());
+  }
+  if (written <= 0 || (size_t)written >= out_cap) return 0;
+  if (create_if_missing) {
+    if (mkdir(out, 0700) != 0 && errno != EEXIST) return 0;
+  }
+  return nv_linux_verify_owner_dir(out, 1);
+}
+
+static void nv_linux_sanitize_channel(const char* raw, char* out, size_t out_cap) {
+  size_t w = 0u;
+  for (size_t i = 0u; raw != NULL && raw[i] != '\0' && w + 1u < out_cap; ++i) {
+    unsigned char c = (unsigned char)raw[i];
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+        c == '.' || c == '_' || c == '-') {
+      out[w++] = (char)c;
+    } else {
+      out[w++] = '_';
+    }
+  }
+  if (w == 0u || (w == 1u && out[0] == '.') || (w == 2u && out[0] == '.' && out[1] == '.')) {
+    const char* def = "default";
+    size_t n = strlen(def);
+    if (n >= out_cap) n = out_cap - 1u;
+    memcpy(out, def, n);
+    w = n;
+  }
+  out[w] = '\0';
+}
+
+static int nv_linux_resolve_socket_path(
+    const char* channel_or_path,
+    int create_dir,
+    char* out,
+    size_t out_cap) {
   if (out == NULL || out_cap < 2u) return 0;
-  if (explicit_path != NULL && explicit_path[0] != '\0') {
-    size_t n = strlen(explicit_path);
-    if (n >= out_cap) return 0;
-    memcpy(out, explicit_path, n + 1u);
+  const char* src = channel_or_path;
+  if (src == NULL || src[0] == '\0') {
+    src = getenv("NV_LINKING_SOCKET_PATH");
+  }
+  if (src != NULL && strchr(src, '/') != NULL) {
+    size_t n = strlen(src);
+    if (n == 0u || n >= out_cap) return 0;
+    memcpy(out, src, n + 1u);
     return 1;
   }
-  const char* env_sock = getenv("NV_LINKING_SOCKET_PATH");
-  if (env_sock != NULL && env_sock[0] != '\0') {
-    size_t n = strlen(env_sock);
-    if (n >= out_cap) return 0;
-    memcpy(out, env_sock, n + 1u);
-    return 1;
-  }
-  const char* base = getenv("XDG_RUNTIME_DIR");
-  if (base == NULL || base[0] == '\0') base = "/tmp";
-  int written = snprintf(out, out_cap, "%s/nv-linking-%lu.sock", base, (unsigned long)geteuid());
+  char dir[96];
+  if (!nv_linux_runtime_dir(dir, sizeof(dir), create_dir)) return 0;
+  char chan[49];
+  nv_linux_sanitize_channel(src, chan, sizeof(chan));
+  int written = snprintf(out, out_cap, "%s/%s.sock", dir, chan);
   return (written > 0 && (size_t)written < out_cap) ? 1 : 0;
 }
 
@@ -250,11 +302,15 @@ static int nv_linux_fill_sockaddr(struct sockaddr_un* addr, const char* path) {
   return 1;
 }
 
+static void nv_linux_set_cloexec(int fd) {
+  int fd_flags = fcntl(fd, F_GETFD, 0);
+  if (fd_flags >= 0) (void)fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC);
+}
+
 static void nv_linux_set_nonblock_cloexec(int fd) {
   int flags = fcntl(fd, F_GETFL, 0);
   if (flags >= 0) (void)fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-  int fd_flags = fcntl(fd, F_GETFD, 0);
-  if (fd_flags >= 0) (void)fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC);
+  nv_linux_set_cloexec(fd);
 }
 
 static int nv_linux_peer_matches_uid(int client_fd) {
@@ -270,29 +326,60 @@ static int nv_linux_peer_matches_uid(int client_fd) {
   return euid == geteuid();
 #else
   (void)client_fd;
-  return 1;
+  return 0;
 #endif
 }
 
-static void nv_linux_handle_client(NvLinkingLinuxUrlHook* hook, int client_fd) {
-  if (!nv_linux_peer_matches_uid(client_fd)) return;
-  struct timeval tv;
-  tv.tv_sec = 0;
-  tv.tv_usec = 500000;
-  (void)setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, (socklen_t)sizeof(tv));
+static int64_t nv_linux_mono_ms(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+  return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
+}
 
-  uint8_t buf[NV_MAX_URL_BYTES + 2u];
+static int nv_linux_handle_client(NvLinkingLinuxUrlHook* hook, int client_fd) {
+  if (!nv_linux_peer_matches_uid(client_fd)) return 0;
+  uint8_t buf[NV_MAX_URL_BYTES + 256u];
   size_t total = 0u;
+  int saw_end = 0;
+  int64_t deadline = nv_linux_mono_ms() + 500;
+
   while (total < sizeof(buf)) {
-    ssize_t n = read(client_fd, buf + total, sizeof(buf) - total);
-    if (n < 0) {
+    int64_t rem = deadline - nv_linux_mono_ms();
+    if (rem <= 0) return 0;
+    struct pollfd pfds[2];
+    pfds[0].fd = client_fd;
+    pfds[0].events = POLLIN;
+    pfds[0].revents = 0;
+    pfds[1].fd = hook->wake_pipe[0];
+    pfds[1].events = POLLIN;
+    pfds[1].revents = 0;
+    int rc = poll(pfds, 2, (int)rem);
+    if (rc < 0) {
       if (errno == EINTR) continue;
-      break;
+      return 0;
     }
-    if (n == 0) break;
-    total += (size_t)n;
-    if (memchr(buf, '\n', total) != NULL) break;
+    if (rc == 0) return 0;
+    if ((pfds[1].revents & (POLLIN | POLLHUP | POLLERR)) != 0) return 1;
+    if ((pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
+      ssize_t n = read(client_fd, buf + total, sizeof(buf) - total);
+      if (n < 0) {
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+        return 0;
+      }
+      if (n == 0) {
+        saw_end = 1;
+        break;
+      }
+      total += (size_t)n;
+      uint8_t* nl = (uint8_t*)memchr(buf, '\n', total);
+      if (nl != NULL) {
+        total = (size_t)(nl - buf);
+        saw_end = 1;
+        break;
+      }
+    }
   }
+  if (!saw_end) return 0;
   while (total > 0u && (buf[total - 1u] == '\n' || buf[total - 1u] == '\r')) {
     total -= 1u;
   }
@@ -301,6 +388,7 @@ static void nv_linux_handle_client(NvLinkingLinuxUrlHook* hook, int client_fd) {
   if (nv_linking_c_validate_url(buf, total, 0u, &start, &len, NULL) && hook->on_url != NULL) {
     hook->on_url(hook->ctx, buf + start, len);
   }
+  return 0;
 }
 
 static void* nv_linux_inbound_thread(void* arg) {
@@ -322,43 +410,78 @@ static void* nv_linux_inbound_thread(void* arg) {
     if ((fds[1].revents & (POLLIN | POLLHUP | POLLERR)) != 0) break;
     if ((fds[0].revents & POLLIN) != 0) {
       for (;;) {
+#if defined(__linux__)
+        int client_fd = accept4(hook->listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+#else
         int client_fd = accept(hook->listen_fd, NULL, NULL);
+#endif
         if (client_fd < 0) {
           if (errno == EINTR) continue;
           break;
         }
-        nv_linux_handle_client(hook, client_fd);
+#if !defined(__linux__)
+        nv_linux_set_nonblock_cloexec(client_fd);
+#endif
+        int stop = nv_linux_handle_client(hook, client_fd);
         (void)close(client_fd);
+        if (stop) return NULL;
       }
     }
   }
   return NULL;
 }
 
-static int nv_linux_socket_is_active(const struct sockaddr_un* addr) {
-  int probe = socket(AF_UNIX, SOCK_STREAM, 0);
-  if (probe < 0) return 0;
-  nv_linux_set_nonblock_cloexec(probe);
-  int rc = connect(probe, (const struct sockaddr*)addr, (socklen_t)sizeof(*addr));
-  int err = errno;
-  (void)close(probe);
-  return (rc == 0 || err == EINPROGRESS) ? 1 : 0;
+static int nv_linux_acquire_lock(const char* sock_path) {
+  char lock_path[sizeof(((struct sockaddr_un*)0)->sun_path) + 8u];
+  int written = snprintf(lock_path, sizeof(lock_path), "%s.lock", sock_path);
+  if (written <= 0 || (size_t)written >= sizeof(lock_path)) return -1;
+  int fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (fd < 0) return -1;
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid()) {
+    (void)close(fd);
+    return -1;
+  }
+  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    (void)close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+static void nv_linux_unlink_if_owned(const NvLinkingLinuxUrlHook* hook) {
+  if (!hook->bound_ok) return;
+  struct stat st;
+  if (lstat(hook->socket_path, &st) == 0 && S_ISSOCK(st.st_mode) &&
+      st.st_dev == hook->sock_dev && st.st_ino == hook->sock_ino) {
+    (void)unlink(hook->socket_path);
+  }
+}
+
+static void nv_linux_cleanup_partial(NvLinkingLinuxUrlHook* hook) {
+  if (hook->wake_pipe[0] >= 0) (void)close(hook->wake_pipe[0]);
+  if (hook->wake_pipe[1] >= 0) (void)close(hook->wake_pipe[1]);
+  if (hook->listen_fd >= 0) (void)close(hook->listen_fd);
+  nv_linux_unlink_if_owned(hook);
+  if (hook->lock_fd >= 0) (void)close(hook->lock_fd);
+  free(hook);
 }
 
 NvLinkingLinuxUrlHook* nv_linking_linux_install_inbound_hook(
-    const char* socket_path,
+    const char* channel_or_path,
     nv_linking_linux_bytes_cb on_url,
     void* ctx) {
   if (on_url == NULL) return NULL;
   NvLinkingLinuxUrlHook* hook = (NvLinkingLinuxUrlHook*)calloc(1u, sizeof(*hook));
   if (hook == NULL) return NULL;
   hook->listen_fd = -1;
+  hook->lock_fd = -1;
   hook->wake_pipe[0] = -1;
   hook->wake_pipe[1] = -1;
   hook->on_url = on_url;
   hook->ctx = ctx;
 
-  if (!nv_linux_resolve_socket_path(socket_path, hook->socket_path, sizeof(hook->socket_path))) {
+  if (!nv_linux_resolve_socket_path(channel_or_path, 1, hook->socket_path, sizeof(hook->socket_path))) {
     free(hook);
     return NULL;
   }
@@ -367,41 +490,50 @@ NvLinkingLinuxUrlHook* nv_linking_linux_install_inbound_hook(
     free(hook);
     return NULL;
   }
-  if (nv_linux_socket_is_active(&addr)) {
+  hook->lock_fd = nv_linux_acquire_lock(hook->socket_path);
+  if (hook->lock_fd < 0) {
     free(hook);
     return NULL;
   }
-  (void)unlink(hook->socket_path);
+
+  /* Holding the exclusive flock: any existing socket inode at this path is stale. */
+  struct stat existing;
+  if (lstat(hook->socket_path, &existing) == 0) {
+    if (!S_ISSOCK(existing.st_mode) || unlink(hook->socket_path) != 0) {
+      nv_linux_cleanup_partial(hook);
+      return NULL;
+    }
+  }
 
   hook->listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
   if (hook->listen_fd < 0) {
-    free(hook);
+    nv_linux_cleanup_partial(hook);
     return NULL;
   }
   nv_linux_set_nonblock_cloexec(hook->listen_fd);
-  if (bind(hook->listen_fd, (const struct sockaddr*)&addr, (socklen_t)sizeof(addr)) != 0 ||
-      chmod(hook->socket_path, 0600) != 0 ||
-      listen(hook->listen_fd, 16) != 0) {
-    (void)close(hook->listen_fd);
-    (void)unlink(hook->socket_path);
-    free(hook);
+  (void)fchmod(hook->listen_fd, 0600);
+  if (bind(hook->listen_fd, (const struct sockaddr*)&addr, (socklen_t)sizeof(addr)) != 0) {
+    nv_linux_cleanup_partial(hook);
     return NULL;
   }
-  if (pipe(hook->wake_pipe) != 0) {
-    (void)close(hook->listen_fd);
-    (void)unlink(hook->socket_path);
-    free(hook);
+  struct stat bound_st;
+  if (lstat(hook->socket_path, &bound_st) != 0 || !S_ISSOCK(bound_st.st_mode)) {
+    nv_linux_cleanup_partial(hook);
+    return NULL;
+  }
+  hook->sock_dev = bound_st.st_dev;
+  hook->sock_ino = bound_st.st_ino;
+  hook->bound_ok = 1;
+
+  if (listen(hook->listen_fd, 16) != 0 || pipe(hook->wake_pipe) != 0) {
+    nv_linux_cleanup_partial(hook);
     return NULL;
   }
   nv_linux_set_nonblock_cloexec(hook->wake_pipe[0]);
   nv_linux_set_nonblock_cloexec(hook->wake_pipe[1]);
 
   if (pthread_create(&hook->thread, NULL, nv_linux_inbound_thread, hook) != 0) {
-    (void)close(hook->wake_pipe[0]);
-    (void)close(hook->wake_pipe[1]);
-    (void)close(hook->listen_fd);
-    (void)unlink(hook->socket_path);
-    free(hook);
+    nv_linux_cleanup_partial(hook);
     return NULL;
   }
   return hook;
@@ -416,7 +548,8 @@ void nv_linking_linux_uninstall_inbound_hook(NvLinkingLinuxUrlHook* hook) {
   (void)close(hook->wake_pipe[0]);
   (void)close(hook->wake_pipe[1]);
   (void)close(hook->listen_fd);
-  (void)unlink(hook->socket_path);
+  nv_linux_unlink_if_owned(hook);
+  (void)close(hook->lock_fd);
   free(hook);
 }
 
@@ -439,7 +572,7 @@ static int nv_linux_send_all(int fd, const uint8_t* data, size_t len) {
 }
 
 int32_t nv_linking_linux_forward_url(
-    const char* socket_path,
+    const char* channel_or_path,
     const uint8_t* url,
     size_t url_len) {
   size_t start = 0u;
@@ -448,8 +581,8 @@ int32_t nv_linking_linux_forward_url(
     return NV_LINKING_LINUX_INVALID_ARG;
   }
   char resolved[sizeof(((struct sockaddr_un*)0)->sun_path)];
-  if (!nv_linux_resolve_socket_path(socket_path, resolved, sizeof(resolved))) {
-    return NV_LINKING_LINUX_INVALID_ARG;
+  if (!nv_linux_resolve_socket_path(channel_or_path, 0, resolved, sizeof(resolved))) {
+    return NV_LINKING_LINUX_NOT_FOUND;
   }
   struct sockaddr_un addr;
   if (!nv_linux_fill_sockaddr(&addr, resolved)) {
@@ -457,6 +590,7 @@ int32_t nv_linking_linux_forward_url(
   }
   int fd = socket(AF_UNIX, SOCK_STREAM, 0);
   if (fd < 0) return NV_LINKING_LINUX_IO_ERROR;
+  nv_linux_set_cloexec(fd);
 #if defined(SO_NOSIGPIPE)
   int nosig = 1;
   (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, (socklen_t)sizeof(nosig));
@@ -473,6 +607,10 @@ int32_t nv_linking_linux_forward_url(
                ? NV_LINKING_LINUX_NOT_FOUND
                : NV_LINKING_LINUX_IO_ERROR;
   }
+  if (!nv_linux_peer_matches_uid(fd)) {
+    (void)close(fd);
+    return NV_LINKING_LINUX_IO_ERROR;
+  }
   uint8_t nl = '\n';
   int ok = nv_linux_send_all(fd, url + start, len) && nv_linux_send_all(fd, &nl, 1u);
   (void)close(fd);
@@ -482,10 +620,10 @@ int32_t nv_linking_linux_forward_url(
 #else
 
 NvLinkingLinuxUrlHook* nv_linking_linux_install_inbound_hook(
-    const char* socket_path,
+    const char* channel_or_path,
     nv_linking_linux_bytes_cb on_url,
     void* ctx) {
-  (void)socket_path;
+  (void)channel_or_path;
   (void)on_url;
   (void)ctx;
   return NULL;
@@ -496,10 +634,10 @@ void nv_linking_linux_uninstall_inbound_hook(NvLinkingLinuxUrlHook* hook) {
 }
 
 int32_t nv_linking_linux_forward_url(
-    const char* socket_path,
+    const char* channel_or_path,
     const uint8_t* url,
     size_t url_len) {
-  (void)socket_path;
+  (void)channel_or_path;
   size_t start = 0u, len = 0u;
   if (!nv_linking_c_validate_url(url, url_len, 0u, &start, &len, NULL)) {
     return NV_LINKING_LINUX_INVALID_ARG;

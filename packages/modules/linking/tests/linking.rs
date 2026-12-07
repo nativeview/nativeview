@@ -210,9 +210,8 @@ fn native_linking_inbound_queue_sink_and_os_hook_guard() {
 }
 
 #[test]
-fn native_linking_extracts_and_delivers_launch_uris_from_cli_args() {
-    let args = [
-        "C:\\Program Files\\NativeView\\skia-shell.exe",
+fn native_linking_parses_deep_link_uris_and_scopes_ipc_channels() {
+    let inputs = [
         "--verbose",
         "-w",
         "C:\\Users\\dev\\notes.txt",
@@ -224,7 +223,11 @@ fn native_linking_extracts_and_delivers_launch_uris_from_cli_args() {
         "bad://has space",
         "mailto:team@nativeview.dev",
     ];
-    let extracted = NativeLinking::extract_deep_link_urls_from_args(args);
+    let extracted: Vec<String> = inputs
+        .into_iter()
+        .filter_map(NativeLinking::parse_deep_link_uri)
+        .map(str::to_owned)
+        .collect();
     assert_eq!(
         extracted,
         vec![
@@ -235,7 +238,7 @@ fn native_linking_extracts_and_delivers_launch_uris_from_cli_args() {
     );
 
     let native = Arc::new(NativeLinking::new());
-    assert_eq!(native.deliver_launch_urls_from_args(args), 3);
+    assert_eq!(native.deliver_launch_urls(&extracted), 3);
     assert_eq!(
         native.take_pending_url().unwrap().as_deref(),
         Some("nv://workspace/item/42?tab=edit")
@@ -249,6 +252,12 @@ fn native_linking_extracts_and_delivers_launch_uris_from_cli_args() {
         Some("mailto:team@nativeview.dev")
     );
     assert_eq!(native.take_pending_url().unwrap(), None);
+
+    assert_eq!(
+        NativeLinking::scoped_ipc_channel("Studio App/v1"),
+        "nv-linking-studio_app_v1"
+    );
+    assert_eq!(NativeLinking::scoped_ipc_channel(""), "nv-linking-default");
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]

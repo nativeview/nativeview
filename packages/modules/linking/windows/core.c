@@ -179,9 +179,11 @@ struct NvLinkingWinUrlHook {
   nv_linking_win_bytes_cb on_url;
   void* ctx;
   wchar_t* channel_name;
+  HANDLE instance_mutex;
   HANDLE thread;
   HANDLE ready_event;
-  HWND hwnd;
+  PVOID volatile hwnd;
+  volatile LONG aborted;
   int started_ok;
 };
 
@@ -189,19 +191,42 @@ static wchar_t* nv_win_resolve_channel_wide(const char* channel_name) {
   if (channel_name != NULL && channel_name[0] != '\0') {
     return nv_win_utf8_to_wide_nul((const uint8_t*)channel_name, strlen(channel_name));
   }
+  SetLastError(ERROR_SUCCESS);
   DWORD env_len = GetEnvironmentVariableW(L"NV_LINKING_WIN_CHANNEL", NULL, 0u);
-  if (env_len > 1u && env_len <= 256u) {
+  if (env_len > 0u) {
+    if (env_len > 1024u) return NULL;
     wchar_t* env_buf = (wchar_t*)malloc((size_t)env_len * sizeof(wchar_t));
-    if (env_buf != NULL) {
-      DWORD got = GetEnvironmentVariableW(L"NV_LINKING_WIN_CHANNEL", env_buf, env_len);
-      if (got > 0u && got < env_len) return env_buf;
-      free(env_buf);
-    }
+    if (env_buf == NULL) return NULL;
+    DWORD got = GetEnvironmentVariableW(L"NV_LINKING_WIN_CHANNEL", env_buf, env_len);
+    if (got > 0u && got < env_len) return env_buf;
+    free(env_buf);
+    if (got >= env_len) return NULL;
   }
   size_t def_chars = (sizeof(kNvWinDefaultChannel) / sizeof(kNvWinDefaultChannel[0]));
   wchar_t* copy = (wchar_t*)malloc(def_chars * sizeof(wchar_t));
   if (copy != NULL) memcpy(copy, kNvWinDefaultChannel, def_chars * sizeof(wchar_t));
   return copy;
+}
+
+static HANDLE nv_win_acquire_channel_mutex(const wchar_t* channel_name) {
+  static const wchar_t kPrefix[] = L"Local\\NvLinking.";
+  const size_t prefix_len = (sizeof(kPrefix) / sizeof(kPrefix[0])) - 1u;
+  wchar_t name[260];
+  memcpy(name, kPrefix, prefix_len * sizeof(wchar_t));
+  size_t w = prefix_len;
+  for (size_t i = 0u; channel_name[i] != L'\0' && w + 1u < 260u; ++i) {
+    wchar_t ch = channel_name[i];
+    name[w++] = (ch == L'\\' || ch < 0x20) ? L'_' : ch;
+  }
+  name[w] = L'\0';
+  SetLastError(ERROR_SUCCESS);
+  HANDLE mutex = CreateMutexW(NULL, FALSE, name);
+  if (mutex == NULL) return NULL;
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    CloseHandle(mutex);
+    return NULL;
+  }
+  return mutex;
 }
 
 static LRESULT CALLBACK nv_win_ipc_wndproc(
@@ -260,24 +285,31 @@ static DWORD WINAPI nv_win_ipc_thread(LPVOID param) {
     return 0u;
   }
 
-  if (FindWindowExW(HWND_MESSAGE, NULL, kNvWinIpcClass, hook->channel_name) != NULL) {
+  HWND hwnd = CreateWindowExW(
+      0u, kNvWinIpcClass, hook->channel_name, 0u, 0, 0, 0, 0, HWND_MESSAGE, NULL, hinst, hook);
+  InterlockedExchangePointer(&hook->hwnd, (PVOID)hwnd);
+  if (hwnd == NULL || InterlockedCompareExchange(&hook->aborted, 0, 0) != 0) {
+    if (hwnd != NULL) {
+      DestroyWindow(hwnd);
+      InterlockedExchangePointer(&hook->hwnd, NULL);
+    }
     hook->started_ok = 0;
     SetEvent(hook->ready_event);
     return 0u;
   }
-
-  HWND hwnd = CreateWindowExW(
-      0u, kNvWinIpcClass, hook->channel_name, 0u, 0, 0, 0, 0, HWND_MESSAGE, NULL, hinst, hook);
-  hook->hwnd = hwnd;
-  hook->started_ok = (hwnd != NULL) ? 1 : 0;
+  hook->started_ok = 1;
   SetEvent(hook->ready_event);
-  if (hwnd == NULL) return 0u;
 
   MSG msg;
-  while (GetMessageW(&msg, NULL, 0u, 0u) > 0) {
+  while (InterlockedCompareExchange(&hook->aborted, 0, 0) == 0 &&
+         GetMessageW(&msg, NULL, 0u, 0u) > 0) {
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
   }
+  if (IsWindow(hwnd)) {
+    DestroyWindow(hwnd);
+  }
+  InterlockedExchangePointer(&hook->hwnd, NULL);
   return 0u;
 }
 
@@ -295,8 +327,15 @@ NvLinkingWinUrlHook* nv_linking_win_install_inbound_hook(
     free(hook);
     return NULL;
   }
+  hook->instance_mutex = nv_win_acquire_channel_mutex(hook->channel_name);
+  if (hook->instance_mutex == NULL) {
+    free(hook->channel_name);
+    free(hook);
+    return NULL;
+  }
   hook->ready_event = CreateEventW(NULL, TRUE, FALSE, NULL);
   if (hook->ready_event == NULL) {
+    CloseHandle(hook->instance_mutex);
     free(hook->channel_name);
     free(hook);
     return NULL;
@@ -304,32 +343,44 @@ NvLinkingWinUrlHook* nv_linking_win_install_inbound_hook(
   hook->thread = CreateThread(NULL, 0u, nv_win_ipc_thread, hook, 0u, NULL);
   if (hook->thread == NULL) {
     CloseHandle(hook->ready_event);
+    CloseHandle(hook->instance_mutex);
     free(hook->channel_name);
     free(hook);
     return NULL;
   }
   DWORD wait_rc = WaitForSingleObject(hook->ready_event, 5000u);
-  CloseHandle(hook->ready_event);
-  hook->ready_event = NULL;
   if (wait_rc != WAIT_OBJECT_0 || !hook->started_ok) {
-    if (hook->hwnd != NULL) PostMessageW(hook->hwnd, WM_CLOSE, 0u, 0);
+    InterlockedExchange(&hook->aborted, 1);
+    HWND hwnd = (HWND)InterlockedCompareExchangePointer(&hook->hwnd, NULL, NULL);
+    if (hwnd != NULL) {
+      PostMessageW(hwnd, WM_CLOSE, 0u, 0);
+    }
     WaitForSingleObject(hook->thread, INFINITE);
     CloseHandle(hook->thread);
+    CloseHandle(hook->ready_event);
+    CloseHandle(hook->instance_mutex);
     free(hook->channel_name);
     free(hook);
     return NULL;
   }
+  CloseHandle(hook->ready_event);
+  hook->ready_event = NULL;
   return hook;
 }
 
 void nv_linking_win_uninstall_inbound_hook(NvLinkingWinUrlHook* hook) {
   if (hook == NULL) return;
-  if (hook->hwnd != NULL) {
-    PostMessageW(hook->hwnd, WM_CLOSE, 0u, 0);
+  InterlockedExchange(&hook->aborted, 1);
+  HWND hwnd = (HWND)InterlockedCompareExchangePointer(&hook->hwnd, NULL, NULL);
+  if (hwnd != NULL) {
+    PostMessageW(hwnd, WM_CLOSE, 0u, 0);
   }
   if (hook->thread != NULL) {
     WaitForSingleObject(hook->thread, INFINITE);
     CloseHandle(hook->thread);
+  }
+  if (hook->instance_mutex != NULL) {
+    CloseHandle(hook->instance_mutex);
   }
   free(hook->channel_name);
   free(hook);

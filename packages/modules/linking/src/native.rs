@@ -118,37 +118,50 @@ impl NativeLinking {
         self.inner.deliver(url, true)
     }
 
-    /// Extracts validated deep-link URIs from a process argument list (skipping `argv[0]`, flags
-    /// starting with `-`, and bare/Windows-drive filesystem paths with single-letter prefixes).
-    pub fn extract_deep_link_urls_from_args<I, S>(args: I) -> Vec<String>
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
-    {
-        args.into_iter()
-            .skip(1)
-            .filter_map(|raw| {
-                let s = raw.as_ref().trim();
-                if s.is_empty() || s.starts_with('-') {
-                    return None;
-                }
-                let valid = validate_linking_url(s).ok()?;
-                let colon = valid.find(':')?;
-                // Exclude Windows drive prefixes (`C:\...`, `D:/...`).
-                (colon >= 2).then(|| valid.to_owned())
-            })
-            .collect()
+    /// Validates a single CLI/IPC argument as a deep-link URI, excluding flags (`-...`) and
+    /// single-letter Windows drive prefixes (`C:\...`, `D:/...`).
+    pub fn parse_deep_link_uri(raw: &str) -> Option<&str> {
+        let s = raw.trim();
+        if s.is_empty() || s.starts_with('-') {
+            return None;
+        }
+        let valid = validate_linking_url(s).ok()?;
+        let colon = valid.find(':')?;
+        (colon >= 2).then_some(valid)
     }
 
-    /// Captures and delivers every validated launch URI found in `args`. Returns delivered count.
-    pub fn deliver_launch_urls_from_args<I, S>(&self, args: I) -> usize
+    /// Formats a sanitized app-scoped IPC channel identifier (for Linux `AF_UNIX` runtime dir
+    /// sockets and Win32 `HWND_MESSAGE` window titles) so distinct apps never collide.
+    pub fn scoped_ipc_channel(app_id: &str) -> String {
+        let mut out = String::from("nv-linking-");
+        let mut count = 0usize;
+        for b in app_id.bytes() {
+            if count >= 48 {
+                break;
+            }
+            let c = if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-') {
+                b.to_ascii_lowercase() as char
+            } else {
+                '_'
+            };
+            out.push(c);
+            count += 1;
+        }
+        if count == 0 {
+            out.push_str("default");
+        }
+        out
+    }
+
+    /// Delivers explicit pre-parsed launch URIs into `self`. Returns delivered count.
+    pub fn deliver_launch_urls<I, S>(&self, urls: I) -> usize
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
         let mut delivered = 0usize;
-        for url in Self::extract_deep_link_urls_from_args(args) {
-            if self.deliver_launch_url(&url).is_ok() {
+        for url in urls {
+            if self.deliver_launch_url(url.as_ref()).is_ok() {
                 delivered += 1;
             }
         }
@@ -156,19 +169,17 @@ impl NativeLinking {
     }
 
     /// Installs the opt-in OS inbound deep-link hook (`kAEGetURL` on macOS, POSIX `AF_UNIX`
-    /// listener on Linux, Win32 `WM_COPYDATA` `HWND_MESSAGE` window on Windows) and captures any
-    /// validated launch URIs passed on `std::env::args()`. Uninstalls on drop.
+    /// listener on Linux, Win32 `WM_COPYDATA` `HWND_MESSAGE` window on Windows). Uninstalls on drop.
     pub fn install_os_deep_link_guard(linking: &Arc<Self>) -> OsDeepLinkHookGuard {
         Self::install_os_deep_link_guard_with_channel(linking, None)
     }
 
-    /// Same as [`Self::install_os_deep_link_guard`] with an explicit IPC channel override (Unix
-    /// socket path on Linux, `HWND_MESSAGE` channel name on Windows; ignored on macOS).
+    /// Same as [`Self::install_os_deep_link_guard`] with an explicit IPC channel override (socket
+    /// path or app channel on Linux, `HWND_MESSAGE` channel name on Windows; ignored on macOS).
     pub fn install_os_deep_link_guard_with_channel(
         linking: &Arc<Self>,
         channel: Option<&str>,
     ) -> OsDeepLinkHookGuard {
-        let _ = linking.deliver_launch_urls_from_args(std::env::args());
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         {
             OsDeepLinkHookGuard {
@@ -191,6 +202,23 @@ impl NativeLinking {
     ) -> Result<bool, ServiceError> {
         let valid = validate_linking_url(url)?;
         platform::forward_url(channel, valid)
+    }
+
+    /// Forwards every URI in `urls` to a running instance on `channel`, returning `true` iff
+    /// `urls` is non-empty and every URI was accepted by an existing instance.
+    pub fn try_forward_all_to_running_instance<I, S>(channel: Option<&str>, urls: I) -> bool
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut any = false;
+        for u in urls {
+            any = true;
+            if !Self::try_forward_url_to_running_instance(channel, u.as_ref()).unwrap_or(false) {
+                return false;
+            }
+        }
+        any
     }
 }
 

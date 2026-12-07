@@ -20,6 +20,7 @@ use nativeview_backend_skia_desktop::{
     LayoutEngineChoice, PairConnectConfig, DEFAULT_WS_URL,
 };
 use nativeview_inspector_skia::InspectorFlags;
+use nativeview_linking::NativeLinking;
 use nativeview_wire::NvWireTransportKind;
 
 #[derive(Debug, PartialEq)]
@@ -33,6 +34,7 @@ struct CliConfig {
     target: LaunchTarget,
     options: DesktopPreviewOptions,
     screenshot_path: Option<PathBuf>,
+    launch_urls: Vec<String>,
 }
 
 const USAGE: &str = "\
@@ -57,6 +59,7 @@ Options:
   --presence <mode>         App presence: standard, accessory, or adaptive (default: standard)
   --inspector               Start with the live Visual Layout & Recomposition Inspector enabled
   --no-hud                  Hide the top-left hot-reload HUD banner
+  --open-url <uri>          Deliver or forward an inbound deep-link URI (repeatable)
   -h, --help                Show this help message";
 
 fn parse_backend_arg(raw: &str) -> Result<GpuBackendKind, String> {
@@ -101,6 +104,7 @@ where
         ..Default::default()
     };
     let mut screenshot_path: Option<PathBuf> = None;
+    let mut launch_urls: Vec<String> = Vec::new();
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -137,7 +141,15 @@ where
             }
             "--inspector" => options.initial_debug_overlay_flags = InspectorFlags::ALL.bits(),
             "--no-hud" => options.show_hud = false,
-            other if !other.starts_with('-') && dylib_path.is_none() => dylib_path = Some(PathBuf::from(other)),
+            "--open-url" => {
+                let raw = iter.next().ok_or("--open-url requires a URI argument")?;
+                launch_urls.push(NativeLinking::parse_deep_link_uri(&raw).ok_or_else(|| format!("invalid --open-url URI: '{raw}'"))?.to_owned());
+            }
+            other if !other.starts_with('-') => {
+                if let Some(uri) = NativeLinking::parse_deep_link_uri(other) { launch_urls.push(uri.to_owned()); }
+                else if dylib_path.is_none() { dylib_path = Some(PathBuf::from(other)); }
+                else { return Err(format!("unknown argument: '{other}'")); }
+            }
             other => return Err(format!("unknown argument: '{other}'")),
         }
     }
@@ -153,13 +165,9 @@ where
     }
 
     let target = if let Some(addr) = pair_connect {
-        let token = pair_token
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
+        let token = pair_token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
             .ok_or_else(|| "--pair-token is required when using --pair-connect".to_string())?;
-        let transport = pair_transport
-            .or_else(|| infer_transport_from_addr(&addr))
-            .unwrap_or(NvWireTransportKind::Auto);
+        let transport = pair_transport.or_else(|| infer_transport_from_addr(&addr)).unwrap_or(NvWireTransportKind::Auto);
         if !explicit_ws { options.ws_url = None; }
         LaunchTarget::Pair(PairConnectConfig::new(addr, token, transport))
     } else if let Some(dylib_path) = dylib_path {
@@ -168,50 +176,37 @@ where
         return Err("missing <dylib_path> or --pair-connect <host:port> argument".to_string());
     };
 
-    Ok(Some(CliConfig { target, options, screenshot_path }))
+    Ok(Some(CliConfig { target, options, screenshot_path, launch_urls }))
+}
+
+fn target_linking_channel(target: &LaunchTarget) -> String {
+    match target {
+        LaunchTarget::LocalDylib(p) => NativeLinking::scoped_ipc_channel(p.file_stem().and_then(|s| s.to_str()).unwrap_or("app")),
+        LaunchTarget::Pair(cfg) => NativeLinking::scoped_ipc_channel(&format!("pair-{}", cfg.addr)),
+    }
 }
 
 #[cfg(test)]
-fn parse_args<I>(args: I) -> Result<Option<CliConfig>, String>
-where
-    I: IntoIterator<Item = String>,
-{
+fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliConfig>, String> {
     parse_args_with_bundle(args, None)
 }
 
 fn main() {
     let config = match parse_args_with_bundle(std::env::args().skip(1), detect_macos_bundle()) {
         Ok(Some(cfg)) => cfg,
-        Ok(None) => {
-            println!("{USAGE}");
-            return;
-        }
-        Err(err) => {
-            eprintln!("error: {err}\n\n{USAGE}");
-            std::process::exit(2);
-        }
+        Ok(None) => { println!("{USAGE}"); return; }
+        Err(err) => { eprintln!("error: {err}\n\n{USAGE}"); std::process::exit(2); }
     };
-
-    let bridge = SkiaHostServices::new();
+    let channel = target_linking_channel(&config.target);
+    if config.screenshot_path.is_none() && NativeLinking::try_forward_all_to_running_instance(Some(&channel), &config.launch_urls) { return; }
+    let bridge = SkiaHostServices::with_launch_linking(Some(channel), config.launch_urls);
     let result = match (config.target, config.screenshot_path) {
-        (LaunchTarget::LocalDylib(dylib_path), Some(screenshot_path)) => {
-            render_headless_screenshot_with_bridge(dylib_path, config.options, screenshot_path, bridge)
-        }
-        (LaunchTarget::LocalDylib(dylib_path), None) => {
-            run_desktop_preview_with_bridge(dylib_path, config.options, bridge)
-        }
-        (LaunchTarget::Pair(pair_cfg), Some(screenshot_path)) => {
-            render_paired_headless_screenshot_with_bridge(pair_cfg, config.options, screenshot_path, bridge)
-        }
-        (LaunchTarget::Pair(pair_cfg), None) => {
-            run_paired_desktop_preview_with_bridge(pair_cfg, config.options, bridge)
-        }
+        (LaunchTarget::LocalDylib(p), Some(shot)) => render_headless_screenshot_with_bridge(p, config.options, shot, bridge),
+        (LaunchTarget::LocalDylib(p), None) => run_desktop_preview_with_bridge(p, config.options, bridge),
+        (LaunchTarget::Pair(c), Some(shot)) => render_paired_headless_screenshot_with_bridge(c, config.options, shot, bridge),
+        (LaunchTarget::Pair(c), None) => run_paired_desktop_preview_with_bridge(c, config.options, bridge),
     };
-
-    if let Err(err) = result {
-        eprintln!("nativeview-skia-shell exited with error: {err}");
-        std::process::exit(1);
-    }
+    if let Err(err) = result { eprintln!("nativeview-skia-shell exited with error: {err}"); std::process::exit(1); }
 }
 
 #[cfg(test)]
@@ -359,5 +354,35 @@ mod tests {
         assert!(matches!(paired.target, LaunchTarget::Pair(_)));
         assert!(!paired.options.show_hud);
         assert!(parse_args_with_bundle(s(&["-psn_0_1"]), Some(no_dylib_bundle)).is_err());
+    }
+
+    #[test]
+    fn parses_launch_deep_links_without_stealing_ws_or_pair_flag_urls() {
+        // `--ws` and `--pair-connect` URL values MUST NOT be captured as deep links.
+        let ws_only = parse_args(s(&["libapp.so", "--ws", "ws://127.0.0.1:8089"])).unwrap().unwrap();
+        assert!(ws_only.launch_urls.is_empty());
+
+        let pair_only = parse_args(s(&[
+            "--pair-connect", "quic://127.0.0.1:8091", "--pair-token", "tok",
+        ])).unwrap().unwrap();
+        assert!(pair_only.launch_urls.is_empty());
+
+        // Trailing deep-link URI after dylib + `--open-url` flag both work cleanly.
+        let both = parse_args(s(&[
+            "libapp.so", "nv://open/1", "--open-url", "https://nativeview.dev/item/2",
+        ])).unwrap().unwrap();
+        assert_eq!(both.target, LaunchTarget::LocalDylib(PathBuf::from("libapp.so")));
+        assert_eq!(both.launch_urls, s(&["nv://open/1", "https://nativeview.dev/item/2"]));
+
+        // Deep-link URI alone is NOT consumed as `dylib_path`; bundle supplies the dylib.
+        assert!(parse_args(s(&["nv://open/1"])).is_err());
+        let bundled = BundleDefaults {
+            dylib_path: Some(PathBuf::from("/opt/app/libapp.so")),
+            title: None, presence: None, width: None, height: None,
+        };
+        let via_bundle = parse_args_with_bundle(s(&["nv://open/99"]), Some(bundled)).unwrap().unwrap();
+        assert_eq!(via_bundle.target, LaunchTarget::LocalDylib(PathBuf::from("/opt/app/libapp.so")));
+        assert_eq!(via_bundle.launch_urls, s(&["nv://open/99"]));
+        assert!(parse_args(s(&["libapp.so", "--open-url", "not a url"])).is_err());
     }
 }

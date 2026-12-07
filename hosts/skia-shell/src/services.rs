@@ -148,6 +148,7 @@ pub struct SkiaHostServices {
     pub(crate) cached_env: Arc<SkiaSystemEnvBackend>,
     native_clipboard: Option<Arc<NativeClipboard>>,
     native_linking: Option<Arc<NativeLinking>>,
+    linking_channel: Mutex<Option<String>>,
     native_camera: Option<NativeCamera>,
     camera_frame_hub: Arc<CameraFrameHub>,
     pending_external_frame_wake: Arc<AtomicBool>,
@@ -176,7 +177,10 @@ fn merge_os_theme(dst: &mut ThemeSnapshot, os: ThemeSnapshot) -> bool {
 }
 
 impl SkiaHostServices {
-    pub fn new() -> Arc<Self> {
+    #[cfg(test)]
+    pub fn new() -> Arc<Self> { Self::with_launch_linking(None, Vec::new()) }
+
+    pub fn with_launch_linking(linking_channel: Option<String>, launch_urls: Vec<String>) -> Arc<Self> {
         let native_env = SystemEnvService::new(Arc::new(NativeSystemEnv::new()));
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(native_env.theme_snapshot().unwrap_or_default()),
@@ -187,6 +191,7 @@ impl SkiaHostServices {
         let native_clipboard = Arc::new(NativeClipboard::new());
         let sink = nv_runtime_direct_event_sink();
         let native_linking = Arc::new(NativeLinking::with_event_sink(sink));
+        native_linking.deliver_launch_urls(&launch_urls);
         let camera_frame_hub = Arc::new(CameraFrameHub::new());
         let native_camera = NativeCamera::with_event_sink(sink);
         let cam_hub = Arc::clone(&camera_frame_hub);
@@ -226,24 +231,21 @@ impl SkiaHostServices {
             .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(Arc::clone(&native_menu))))
             .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .build();
-        Self::assemble(
+        let svc = Self::assemble(
             CoreHostServices::new(), slots, app_scene, cached_env,
             Some(native_clipboard), Some(native_linking), Some(native_camera),
             camera_frame_hub, true,
-        )
+        );
+        if let Some(ch) = linking_channel { *svc.linking_channel.lock().unwrap_or_else(|e| e.into_inner()) = Some(ch); }
+        svc
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn assemble(
-        core: Arc<CoreHostServices>,
-        slots: ServiceSlots,
-        app_scene: Arc<HostAppScene>,
-        cached_env: Arc<SkiaSystemEnvBackend>,
-        native_clipboard: Option<Arc<NativeClipboard>>,
-        native_linking: Option<Arc<NativeLinking>>,
-        native_camera: Option<NativeCamera>,
-        camera_frame_hub: Arc<CameraFrameHub>,
-        register_ops: bool,
+        core: Arc<CoreHostServices>, slots: ServiceSlots, app_scene: Arc<HostAppScene>,
+        cached_env: Arc<SkiaSystemEnvBackend>, native_clipboard: Option<Arc<NativeClipboard>>,
+        native_linking: Option<Arc<NativeLinking>>, native_camera: Option<NativeCamera>,
+        camera_frame_hub: Arc<CameraFrameHub>, register_ops: bool,
     ) -> Arc<Self> {
         let initial_theme = *cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
         let initial_locale = cached_env.locale.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -254,21 +256,11 @@ impl SkiaHostServices {
             let _ = emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(initial_theme));
             let _ = emit_system_env_locale_changed(sink, SurfaceToken::NULL, initial_locale);
             register_direct_ops(&slots, native_camera.as_ref())
-        } else {
-            Vec::new()
-        };
+        } else { Vec::new() };
         Arc::new(Self {
-            core,
-            #[cfg(test)]
-            slots,
-            _direct_ops: direct_ops,
-            app_scene,
-            cached_env,
-            native_clipboard,
-            native_linking,
-            native_camera,
-            camera_frame_hub,
-            pending_external_frame_wake: Arc::new(AtomicBool::new(false)),
+            core, #[cfg(test)] slots, _direct_ops: direct_ops, app_scene, cached_env,
+            native_clipboard, native_linking, linking_channel: Mutex::new(None), native_camera,
+            camera_frame_hub, pending_external_frame_wake: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -381,7 +373,8 @@ impl DesktopHostBridge for SkiaHostServices {
             // SAFETY: Guard drops inside `DesktopWindowHost::run` strictly before `event_loop`.
             Some(unsafe { NativeClipboard::bind_display_guard(cb, handle) })
         });
-        let linking_guard = self.native_linking.as_ref().map(NativeLinking::install_os_deep_link_guard);
+        let ch = self.linking_channel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let linking_guard = self.native_linking.as_ref().map(|l| NativeLinking::install_os_deep_link_guard_with_channel(l, ch.as_deref()));
         Some(Box::new((clip_guard, linking_guard)))
     }
 
