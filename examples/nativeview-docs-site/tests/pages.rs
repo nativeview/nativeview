@@ -403,7 +403,15 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
 
     pr.press("module-level-l1");
     assert!(pr.maybe_find("module-row-camera").is_none());
-    assert!(pr.maybe_find("module-row-blur").is_some());
+    let l1_mod = nativeview_docs_site::progress::data::PROGRESS_PACKAGES
+        .iter()
+        .find(|p| p.area == "modules" && p.level == "L1")
+        .expect("at least one L1 module in progress.json");
+    assert!(
+        pr.maybe_find(&format!("module-row-{}", l1_mod.id)).is_some(),
+        "L1 filter must show L1 module `{}`",
+        l1_mod.id
+    );
 
     // Toggle UI Tier 2 Disclosure open & verify expanded state flips
     let disc2_summary = pr.find("ui-tier-disclosure-2-summary");
@@ -425,26 +433,37 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
     assert!(bm.maybe_find("bench-det-trend-chart").is_some());
     assert!(bm.maybe_find("bench-all-metrics-table").is_some());
 
-    // Click Ops/s sort header -> Descending first (highest throughput row first, lookup_interface ~1.02G/s)
+    // Click Ops/s sort header -> Descending first (highest throughput row first), then Ascending (lowest)
+    let max_ops = nativeview_docs_site::benchmarks::data::BASELINE_BENCHMARKS
+        .iter()
+        .filter_map(|e| e.ops_per_sec.map(|ops| (ops, e.name)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("at least one benchmark with ops_per_sec")
+        .1;
+    let min_ops = nativeview_docs_site::benchmarks::data::BASELINE_BENCHMARKS
+        .iter()
+        .filter_map(|e| e.ops_per_sec.map(|ops| (ops, e.name)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("at least one benchmark with ops_per_sec")
+        .1;
     let ops_th = bm.find("bench-sort-ops");
     let ops_btn = bm.surface.store().children(ops_th)[0];
     bm.press_node(ops_btn);
     assert_eq!(bm.table_sort_of("bench-sort-ops"), Some(TableSortDirection::Descending));
     let rows_desc = bm.table_body_row_texts("bench-all-metrics-table");
     assert!(
-        rows_desc.first().is_some_and(|r| r.contains("lookup_interface")),
-        "Ops/s descending must put highest-throughput lookup_interface first, got {:?}",
+        rows_desc.first().is_some_and(|r| r.contains(max_ops)),
+        "Ops/s descending must put highest-throughput `{max_ops}` first, got {:?}",
         rows_desc.first()
     );
 
-    // Click Ops/s sort header again -> Ascending (lowest throughput row first, nv02_wire_decode/10000 ~263/s)
     let ops_btn_2 = bm.surface.store().children(bm.find("bench-sort-ops"))[0];
     bm.press_node(ops_btn_2);
     assert_eq!(bm.table_sort_of("bench-sort-ops"), Some(TableSortDirection::Ascending));
     let rows_asc = bm.table_body_row_texts("bench-all-metrics-table");
     assert!(
-        rows_asc.first().is_some_and(|r| r.contains("nv02_wire_decode/10000")),
-        "Ops/s ascending must put lowest-throughput nv02_wire_decode/10000 first, got {:?}",
+        rows_asc.first().is_some_and(|r| r.contains(min_ops)),
+        "Ops/s ascending must put lowest-throughput `{min_ops}` first, got {:?}",
         rows_asc.first()
     );
 

@@ -1,6 +1,14 @@
 use nativeview_store::NodeId;
 
+use crate::aria::ALL_ACCESSIBILITY_ATTRS;
 use super::{plugin_owns, AttrWrite, CoreAttr, DomShadow, TextWrite, ABSENT, UNKNOWN};
+
+fn aria_idx(name: &str) -> usize {
+    ALL_ACCESSIBILITY_ATTRS
+        .iter()
+        .position(|&a| a == name)
+        .expect("known ARIA attribute")
+}
 
 const A: NodeId = NodeId::new(2, 0);
 const A_NEXT_GEN: NodeId = NodeId::new(2, 1);
@@ -143,16 +151,18 @@ fn plugin_writes_invalidate_and_releases_queue_a_core_resync() {
     s.created(A, s.tag_key(None, "div"));
     s.attr(A, CoreAttr::TabIndex, Some("0"));
     s.class(A, "c");
-    s.aria_attr(A, 15, Some("x"));
+    let label_idx = aria_idx("aria-label");
+    let busy_idx = aria_idx("aria-busy");
+    s.aria_attr(A, label_idx, Some("x"));
     // `setAttribute` lowercases HTML names: a plugin's `TabIndex` is the core's `tabindex`.
     s.invalidate_attr(A, "TabIndex");
     s.invalidate_attr(A, "class");
     s.invalidate_attr(A, "aria-sort");
     assert_eq!(s.attr(A, CoreAttr::TabIndex, Some("0")), AttrWrite::Set);
     assert_eq!(s.class(A, "c"), AttrWrite::Set);
-    assert!(!s.aria_attr(A, 15, Some("x")));
+    assert!(!s.aria_attr(A, label_idx, Some("x")));
     s.invalidate_attr(A, "ARIA-BUSY");
-    assert_eq!(s.aria_present(A), 1 << 15 | 1 << 14);
+    assert_eq!(s.aria_present(A), (1u32 << label_idx) | (1u32 << busy_idx));
     assert!(s.take_resync().is_empty());
     s.release_attr(A, "slot");
     s.release_attr(A, "Slot");

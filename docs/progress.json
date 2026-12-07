@@ -230,7 +230,7 @@
     "backends": [
       {
         "id": "android",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
         "summary": "Module-free Android Views backend (io.github.nativeview:nativeview-backend-android, Java 11) over io.github.nativeview:nativeview-host-java: O(changed) NvSceneRenderer, NvAndroidViewSurface, pluggable PaintComponent / NativeViewComponent registry, NvTextMeasurer, NvOverlayLayer, NvWindowInsetsBridge, and passing Robolectric suites (Image / NvBitmapCache evicted to packages/modules/image/android)."
       },
@@ -799,7 +799,7 @@
       {
         "id": "icons",
         "category": "graphics",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {},
         "disposition": "keep-and-harden",
