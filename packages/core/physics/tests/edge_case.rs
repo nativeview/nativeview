@@ -273,3 +273,120 @@ fn cubic_bezier_is_accurate_on_flat_dx_curves_and_extreme_y() {
     let huge_y = CubicBezier::new(0.25, f32::MAX, 0.75, f32::MAX).evaluate(0.5);
     assert!(huge_y.is_finite());
 }
+
+#[test]
+fn scroll_and_view_timelines_match_css_scroll_driven_ranges_and_edge_cases() {
+    use nativeview_physics::{
+        evaluate_keyframes, EasingCurve, KeyframeStop, ScrollTimeline, ViewTimeline,
+        ViewTimelineRange,
+    };
+
+    // ScrollTimeline full, sub-range, inverted, non-scrollable, and NaN.
+    let full = ScrollTimeline::FULL;
+    assert_eq!(full.progress(0.0, 1200.0, 400.0), 0.0);
+    assert!((full.progress(400.0, 1200.0, 400.0) - 0.5).abs() < 1e-6);
+    assert_eq!(full.progress(800.0, 1200.0, 400.0), 1.0);
+    assert_eq!(full.progress(100.0, 400.0, 400.0), 0.0, "non-scrollable container returns 0");
+    assert_eq!(full.progress(f32::NAN, 1200.0, 400.0), 0.0);
+
+    let sub = ScrollTimeline::new(0.25, 0.75);
+    assert_eq!(sub.progress(200.0, 1200.0, 400.0), 0.0);
+    assert!((sub.progress(400.0, 1200.0, 400.0) - 0.5).abs() < 1e-6);
+    assert_eq!(sub.progress(600.0, 1200.0, 400.0), 1.0);
+
+    let inv = ScrollTimeline::FULL.inverted(true);
+    assert_eq!(inv.progress(0.0, 1200.0, 400.0), 1.0);
+    assert_eq!(inv.progress(800.0, 1200.0, 400.0), 0.0);
+
+    // ViewTimeline: subject [500, 700] (size 200) inside viewport of size 500.
+    // Cover: enters at scroll 0 (500 - 500), exits at scroll 700 -> span 700.
+    let cover = ViewTimeline::new(ViewTimelineRange::Cover);
+    assert_eq!(cover.progress(500.0, 200.0, 0.0, 500.0), 0.0);
+    assert!((cover.progress(500.0, 200.0, 350.0, 500.0) - 0.5).abs() < 1e-5);
+    assert_eq!(cover.progress(500.0, 200.0, 700.0, 500.0), 1.0);
+
+    // Entry: leading enters at scroll 0, trailing enters at scroll 200.
+    let entry = ViewTimeline::new(ViewTimelineRange::Entry);
+    assert_eq!(entry.progress(500.0, 200.0, 0.0, 500.0), 0.0);
+    assert!((entry.progress(500.0, 200.0, 100.0, 500.0) - 0.5).abs() < 1e-5);
+    assert_eq!(entry.progress(500.0, 200.0, 200.0, 500.0), 1.0);
+
+    // Contain: fully contained from scroll 200..=500 (span 300).
+    let contain = ViewTimeline::new(ViewTimelineRange::Contain);
+    assert_eq!(contain.progress(500.0, 200.0, 200.0, 500.0), 0.0);
+    assert!((contain.progress(500.0, 200.0, 350.0, 500.0) - 0.5).abs() < 1e-5);
+    assert_eq!(contain.progress(500.0, 200.0, 500.0, 500.0), 1.0);
+
+    // Oversized subject (size 800 > viewport 500): contain spans when subject fills viewport (scroll 500..=800).
+    assert_eq!(contain.progress(500.0, 800.0, 500.0, 500.0), 0.0);
+    assert!((contain.progress(500.0, 800.0, 650.0, 500.0) - 0.5).abs() < 1e-5);
+    assert_eq!(contain.progress(500.0, 800.0, 800.0, 500.0), 1.0);
+
+    // Exit: leading exits at scroll 500, trailing exits at scroll 700.
+    let exit = ViewTimeline::new(ViewTimelineRange::Exit);
+    assert_eq!(exit.progress(500.0, 200.0, 500.0, 500.0), 0.0);
+    assert!((exit.progress(500.0, 200.0, 600.0, 500.0) - 0.5).abs() < 1e-5);
+    assert_eq!(exit.progress(500.0, 200.0, 700.0, 500.0), 1.0);
+
+    // KeyframeStop evaluation.
+    let stops = [
+        KeyframeStop::eased(0.2, 0.0, EasingCurve::EaseOut),
+        KeyframeStop::linear(0.8, 100.0),
+    ];
+    assert_eq!(evaluate_keyframes(&[], 0.5), 0.0);
+    assert_eq!(evaluate_keyframes(&stops, 0.0), 0.0);
+    assert!(evaluate_keyframes(&stops, 0.5) > 50.0, "EaseOut must be ahead of linear midpoint");
+    assert_eq!(evaluate_keyframes(&stops, 1.0), 100.0);
+}
+
+#[test]
+fn hero_flight_flip_geometry_mid_flight_reversal_scrub_and_reduced_motion() {
+    use nativeview_physics::{HeroFlight, HeroRect, SpringSpec};
+
+    let from = HeroRect::new(20.0, 60.0, 100.0, 100.0, 16.0);
+    let to = HeroRect::new(0.0, 0.0, 400.0, 200.0, 0.0);
+    let mut flight = HeroFlight::new(from, to, SpringSpec::snappy());
+
+    // At t = 0: FLIP maps `to` (center 200,100; 400x200) onto `from` (center 70,110; 100x100).
+    let start = flight.sample();
+    assert!((start.translate_x - (-130.0)).abs() < 1e-3);
+    assert!((start.translate_y - 10.0).abs() < 1e-3);
+    assert!((start.scale_x - 0.25).abs() < 1e-4);
+    assert!((start.scale_y - 0.5).abs() < 1e-4);
+    assert_eq!(start.top_left_translate(to), (20.0, 60.0));
+    assert!(!start.is_identity());
+
+    // Advance mid-flight, verify positive velocity, then reverse mid-air preserving live velocity.
+    for _ in 0..8 {
+        let _ = flight.step(1.0 / 60.0);
+    }
+    let vel_before = flight.velocity();
+    assert!(vel_before > 0.0, "flight should have positive forward velocity mid-air");
+    flight.reverse();
+    assert_eq!(flight.target_progress(), 0.0);
+    assert_eq!(flight.velocity(), vel_before, "mid-flight reversal must preserve exact live velocity");
+    while !flight.is_settled() {
+        let _ = flight.step(1.0 / 60.0);
+    }
+    let returned = flight.sample();
+    assert!((returned.progress - 0.0).abs() < 1e-3);
+    assert!((returned.scale_x - 0.25).abs() < 1e-3);
+
+    // Interactive swipe-back scrub -> release with forward velocity settles cleanly to identity.
+    let mid = flight.scrub(0.5);
+    assert!(!flight.is_settled(), "scrubbing flight is never settled");
+    assert!((mid.border_radius - 8.0).abs() < 1e-3);
+    flight.release(2.0, true);
+    while !flight.is_settled() {
+        let _ = flight.step(1.0 / 60.0);
+    }
+    assert!(flight.sample().is_identity(), "settled forward flight must reach identity FLIP transform");
+
+    // Reduced motion snaps instantaneously without intermediate spring motion.
+    let mut rm = HeroFlight::new(from, to, SpringSpec::bouncy()).with_reduced_motion(true);
+    assert!(rm.is_settled());
+    assert!(rm.sample().is_identity());
+    rm.reverse();
+    assert!(rm.is_settled());
+    assert!((rm.sample().progress - 0.0).abs() < 1e-6);
+}

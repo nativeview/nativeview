@@ -58,7 +58,9 @@
 
 mod decay;
 mod easing;
+mod hero_flip;
 mod rubber_band;
+mod scroll_timeline;
 mod smooth_wheel;
 mod spring;
 mod velocity;
@@ -68,7 +70,11 @@ pub use decay::{
     DEFAULT_STOP_VELOCITY_EPS,
 };
 pub use easing::{CubicBezier, EasingCurve, StepPosition};
+pub use hero_flip::{FlipTransform, HeroFlight, HeroRect};
 pub use rubber_band::{RubberBandSpec, DEFAULT_MIN_RUBBER_VIEWPORT, DEFAULT_RUBBER_BAND_C};
+pub use scroll_timeline::{
+    evaluate_keyframes, KeyframeStop, ScrollTimeline, ViewTimeline, ViewTimelineRange,
+};
 pub use smooth_wheel::{SmoothWheelSpec, DEFAULT_SMOOTH_WHEEL_EPS};
 pub use spring::{SpringSpec, SpringState, DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY};
 pub use velocity::{VelocityMs, VelocityTracker, VelocityTrackerConfig};

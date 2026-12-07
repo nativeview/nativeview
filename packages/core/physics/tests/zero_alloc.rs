@@ -5,8 +5,10 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nativeview_physics::{
-    CubicBezier, DecaySpec, DecayState, EasingCurve, RubberBandSpec, SmoothWheelSpec, SpringSpec,
-    SpringState, StepPosition, VelocityTracker, VelocityTrackerConfig,
+    evaluate_keyframes, CubicBezier, DecaySpec, DecayState, EasingCurve, FlipTransform, HeroFlight,
+    HeroRect, KeyframeStop, RubberBandSpec, ScrollTimeline, SmoothWheelSpec, SpringSpec,
+    SpringState, StepPosition, VelocityTracker, VelocityTrackerConfig, ViewTimeline,
+    ViewTimelineRange,
 };
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
@@ -28,6 +30,13 @@ const _: () = {
     assert_copy::<StepPosition>();
     assert_copy::<VelocityTracker>();
     assert_copy::<VelocityTrackerConfig>();
+    assert_copy::<ScrollTimeline>();
+    assert_copy::<ViewTimeline>();
+    assert_copy::<ViewTimelineRange>();
+    assert_copy::<KeyframeStop>();
+    assert_copy::<HeroRect>();
+    assert_copy::<FlipTransform>();
+    assert_copy::<HeroFlight>();
 };
 
 #[test]
@@ -130,6 +139,46 @@ fn all_physics_solvers_are_strictly_zero_alloc() {
             }
         }
         acc += CubicBezier::EASE_IN_OUT.evaluate(black_box(0.5));
+
+        // 7. ScrollTimeline, ViewTimeline (all 4 named ranges), and KeyframeStop evaluation.
+        let st = ScrollTimeline::new(0.1, 0.9);
+        let stops = [
+            KeyframeStop::eased(0.0, 0.0, EasingCurve::EaseOut),
+            KeyframeStop::linear(0.5, 1.0),
+            KeyframeStop::linear(1.0, 0.25),
+        ];
+        for off in [0.0_f32, 250.0, 500.0, 1000.0] {
+            let p = st.progress(black_box(off), 1500.0, 500.0);
+            acc += evaluate_keyframes(&stops, p);
+        }
+        for range in [
+            ViewTimelineRange::Cover,
+            ViewTimelineRange::Contain,
+            ViewTimelineRange::Entry,
+            ViewTimelineRange::Exit,
+        ] {
+            let vt = ViewTimeline::new(range).with_insets(20.0, 20.0);
+            acc += vt.progress(black_box(400.0), 120.0, 350.0, 500.0);
+        }
+
+        // 8. Interruptible FLIP HeroFlight (step, reverse, scrub, release).
+        let from = HeroRect::new(16.0, 40.0, 80.0, 80.0, 12.0);
+        let to = HeroRect::new(0.0, 0.0, 390.0, 260.0, 0.0);
+        let mut flight = HeroFlight::new(from, to, SpringSpec::snappy());
+        for i in 0..90 {
+            if i == 15 {
+                flight.reverse();
+            }
+            if i == 30 {
+                let _ = flight.scrub(0.45);
+                flight.release(1.8, true);
+            }
+            let tf = flight.step(black_box(1.0 / 120.0));
+            acc += tf.translate_x + tf.scale_x + tf.border_radius;
+            if flight.is_settled() {
+                break;
+            }
+        }
 
         acc
     });
