@@ -572,7 +572,7 @@
         "disposition": "keep-and-wire",
         "summary": "Standalone nv.blur_surface NvTable spec with CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) verified offscreen on real AppKit views (material sweep, bounds/radius/tint/compositing/ARC teardown in macos_blur_test), and verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
         "gaps": [
-          "Windows blur leaf re-lands via M5 component plugin."
+          "UIKit/SwiftUI pixel verification across iOS/macOS shells and Windows blur leaf (M5 component plugin) remain open."
         ]
       },
       {

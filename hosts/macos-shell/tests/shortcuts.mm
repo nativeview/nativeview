@@ -126,11 +126,12 @@ NSEvent *make_key_equiv(NSWindow *window,
                         NSString *chars,
                         NSString *ignoringMods,
                         unsigned short keyCode,
-                        NSEventModifierFlags flags) {
+                        NSEventModifierFlags flags,
+                        NSTimeInterval timestamp = 1.0) {
   return [NSEvent keyEventWithType:NSEventTypeKeyDown
                           location:NSZeroPoint
                      modifierFlags:flags
-                         timestamp:0
+                         timestamp:timestamp
                       windowNumber:window.windowNumber
                            context:nil
                         characters:chars
@@ -201,42 +202,100 @@ int main() {
     CHECK((g_app->keys.back().flags & kModMask) == NV_EVENT_FLAG_MOD_CTRL);
 
     // Unconsumed AppKit menu shortcuts (Cmd+Q, Cmd+W) MUST return NO so AppKit handles them.
-    NSEvent *cmdQ = make_key_equiv(window, @"q", @"q", 12u, NSEventModifierFlagCommand);
-    NSEvent *cmdW = make_key_equiv(window, @"w", @"w", 13u, NSEventModifierFlagCommand);
+    NSEvent *cmdQ = make_key_equiv(window, @"q", @"q", 12u, NSEventModifierFlagCommand, 2.0);
+    NSEvent *cmdW = make_key_equiv(window, @"w", @"w", 13u, NSEventModifierFlagCommand, 3.0);
     CHECK(![window performKeyEquivalent:cmdQ]);
     CHECK(![window performKeyEquivalent:cmdW]);
     CHECK(g_app->keys.size() == 6u);
     CHECK(!g_app->keys[4].consumed && !g_app->keys[5].consumed);
 
+    // 1b. Real `[window sendEvent:]` and full AppKit two-phase (`performKeyEquivalent:` ->
+    //     `[window sendEvent:]`) paths MUST NEVER double-dispatch unconsumed or consumed chords!
+    auto dispatch_appkit_two_phase = [&](NSEvent *ev) {
+      if (![window performKeyEquivalent:ev]) {
+        [window sendEvent:ev];
+      }
+    };
+    CHECK([window makeFirstResponder:box]);
+    const size_t beforeSendUnconsumedCtrl = g_app->keys.size();
+    NSEvent *ctrlJ = make_key_equiv(window, @"\x0a", @"j", 38u, NSEventModifierFlagControl, 4.0);
+    [window sendEvent:ctrlJ];
+    CHECK(g_app->keys.size() == beforeSendUnconsumedCtrl + 1u);
+    CHECK(g_app->keys.back().key == "j" && !g_app->keys.back().consumed);
+
+    // Two-phase unconsumed Ctrl+J (performKeyEquivalent returns NO -> falls through to sendEvent/keyDown).
+    const size_t beforeTwoPhaseCtrl = g_app->keys.size();
+    dispatch_appkit_two_phase(make_key_equiv(window, @"\x0a", @"j", 38u, NSEventModifierFlagControl, 4.5));
+    CHECK(g_app->keys.size() == beforeTwoPhaseCtrl + 1u);
+    CHECK(g_app->keys.back().key == "j" && !g_app->keys.back().consumed);
+
+    const size_t beforeSendUnconsumedCmd = g_app->keys.size();
+    NSEvent *cmdJ = make_key_equiv(window, @"j", @"j", 38u, NSEventModifierFlagCommand, 5.0);
+    dispatch_appkit_two_phase(cmdJ);
+    CHECK(g_app->keys.size() == beforeSendUnconsumedCmd + 1u);
+    CHECK(g_app->keys.back().key == "j" && !g_app->keys.back().consumed);
+
+    // Real `[window sendEvent:]` with consumed Cmd+K and Ctrl+K dispatches exactly once each.
+    const size_t beforeSendConsumed = g_app->keys.size();
+    [window sendEvent:make_key_equiv(window, @"k", @"k", 40u, NSEventModifierFlagCommand, 6.0)];
+    [window sendEvent:make_key_equiv(window, @"\x0b", @"k", 40u, NSEventModifierFlagControl, 7.0)];
+    CHECK(g_app->keys.size() == beforeSendConsumed + 2u);
+    CHECK(g_app->keys[beforeSendConsumed].consumed);
+    CHECK(g_app->keys[beforeSendConsumed + 1u].consumed);
+
+    // Cmd+Escape / Ctrl+Escape MUST NOT be intercepted by `performKeyEquivalent:` (no spurious
+    // close-request handling there; reaches `keyDown:` once via `sendEvent:`).
+    NSEvent *cmdEsc = make_key_equiv(window, @"\x1b", @"\x1b", 53u, NSEventModifierFlagCommand, 8.0);
+    NSEvent *ctrlEsc = make_key_equiv(window, @"\x1b", @"\x1b", 53u, NSEventModifierFlagControl, 9.0);
+    const size_t beforeEsc = g_app->keys.size();
+    CHECK(![window performKeyEquivalent:cmdEsc]);
+    CHECK(![window performKeyEquivalent:ctrlEsc]);
+    CHECK(g_app->keys.size() == beforeEsc);
+    [window sendEvent:cmdEsc];
+    CHECK(g_app->keys.size() == beforeEsc + 1u);
+    CHECK(g_app->keys.back().key == "Escape");
+
     // 2. Inside focused text field (NSText field editor is first responder):
-    //    standard editing shortcuts (Cmd+C/V/X/A/Z) are NEVER hijacked by the runtime.
+    //    standard editing, Emacs Ctrl-*, and Cmd+navigation/deletion chords are NEVER hijacked.
     CHECK([window makeFirstResponder:field]);
     CHECK([window.firstResponder isKindOfClass:[NSText class]]);
     const size_t beforeEdit = g_app->keys.size();
     struct EditKey {
       NSString *ch;
+      NSString *raw;
       unsigned short code;
       NSEventModifierFlags mods;
     };
     const EditKey editKeys[] = {
-        {@"c", 8u, NSEventModifierFlagCommand},
-        {@"v", 9u, NSEventModifierFlagCommand},
-        {@"x", 7u, NSEventModifierFlagCommand},
-        {@"a", 0u, NSEventModifierFlagCommand},
-        {@"z", 6u, NSEventModifierFlagCommand},
-        {@"Z", 6u, NSEventModifierFlagCommand | NSEventModifierFlagShift},
+        {@"c", @"c", 8u, NSEventModifierFlagCommand},
+        {@"v", @"v", 9u, NSEventModifierFlagCommand},
+        {@"x", @"x", 7u, NSEventModifierFlagCommand},
+        {@"a", @"a", 0u, NSEventModifierFlagCommand},
+        {@"z", @"z", 6u, NSEventModifierFlagCommand},
+        {@"Z", @"Z", 6u, NSEventModifierFlagCommand | NSEventModifierFlagShift},
+        {@"\x0b", @"k", 40u, NSEventModifierFlagControl},
+        {@"\x01", @"a", 0u, NSEventModifierFlagControl},
+        {@"\x05", @"e", 14u, NSEventModifierFlagControl},
+        {@"\x08", @"\x08", 51u, NSEventModifierFlagCommand},
+        {@"\x7f", @"\x7f", 117u, NSEventModifierFlagCommand},
+        {@"\uF702", @"\uF702", 123u, NSEventModifierFlagCommand},
+        {@"\uF703", @"\uF703", 124u, NSEventModifierFlagCommand},
+        {@"\uF702", @"\uF702", 123u, NSEventModifierFlagCommand | NSEventModifierFlagShift},
     };
+    NSTimeInterval ts = 10.0;
     for (const auto &ek : editKeys) {
-      NSEvent *ev = make_key_equiv(window, ek.ch, ek.ch, ek.code, ek.mods);
+      NSEvent *ev = make_key_equiv(window, ek.ch, ek.raw, ek.code, ek.mods, ts);
+      ts += 1.0;
       (void)[window performKeyEquivalent:ev];
     }
     CHECK(g_app->keys.size() == beforeEdit);
 
-    // Non-editing app shortcut (Cmd+K) still works from inside a text field, while Cmd+Q returns NO.
-    CHECK([window performKeyEquivalent:cmdK]);
+    // Non-editing app shortcut (Cmd+K) still works from inside a text field via AppKit two-phase
+    // routing, while Cmd+Q returns NO without double-dispatching.
+    dispatch_appkit_two_phase(make_key_equiv(window, @"k", @"k", 40u, NSEventModifierFlagCommand, 40.0));
     CHECK(g_app->keys.size() == beforeEdit + 1u);
     CHECK(g_app->keys.back().key == "k" && g_app->keys.back().consumed);
-    CHECK(![window performKeyEquivalent:cmdQ]);
+    CHECK(![window performKeyEquivalent:make_key_equiv(window, @"q", @"q", 12u, NSEventModifierFlagCommand, 41.0)]);
 
     [view teardownNvSession];
   }

@@ -76,6 +76,13 @@ static NSString *NvEscapeCode() {
 
 @implementation NvAppleComponentViewBase {
   NvAppleComponentHost *_nvHost;
+#if TARGET_OS_OSX
+  __weak NSEvent *_nvLastKeyDownEvent;
+  NSTimeInterval _nvLastKeyDownTimestamp;
+  unsigned short _nvLastKeyDownKeyCode;
+  BOOL _nvHasLastKeyDown;
+  BOOL _nvLastKeyDownConsumed;
+#endif
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -221,28 +228,62 @@ static uint32_t NvKeyFlags(NSEvent *event) {
                         down:down];
 }
 
+- (BOOL)_nvMatchLastKeyDown:(NSEvent *)event {
+  if (!_nvHasLastKeyDown) return NO;
+  return (_nvLastKeyDownEvent != nil && event == _nvLastKeyDownEvent) ||
+         (event.timestamp > 0.0 && event.timestamp == _nvLastKeyDownTimestamp &&
+          event.keyCode == _nvLastKeyDownKeyCode);
+}
+
+- (BOOL)_nvForwardKeyDownOnce:(NSEvent *)event alreadyHandled:(BOOL *)alreadyHandled {
+  if ([self _nvMatchLastKeyDown:event]) {
+    if (alreadyHandled != nullptr) *alreadyHandled = YES;
+    return _nvLastKeyDownConsumed;
+  }
+  if (alreadyHandled != nullptr) *alreadyHandled = NO;
+  const BOOL consumed = [self _nvForwardKey:event down:YES];
+  _nvHasLastKeyDown = YES;
+  _nvLastKeyDownEvent = event;
+  _nvLastKeyDownTimestamp = event.timestamp;
+  _nvLastKeyDownKeyCode = event.keyCode;
+  _nvLastKeyDownConsumed = consumed;
+  return consumed;
+}
+
 /// Every key reaching the surface (the focused node view or the root up the responder chain) is
 /// forwarded to the runtime as a plain key to the focused node, then keeps its AppKit meaning.
 /// Escape (the runtime closes the topmost escapable overlay) is consumed iff an open overlay owned
 /// the close request at its first DOWN; otherwise it cancels like AppKit's `cancelOperation:`.
 - (void)keyDown:(NSEvent *)event {
-  const BOOL consumed = [self _nvForwardKey:event down:YES];
+  BOOL alreadyHandled = NO;
+  const BOOL consumed = [self _nvForwardKeyDownOnce:event alreadyHandled:&alreadyHandled];
+  if (alreadyHandled) {
+    if (!consumed) [super keyDown:event];
+    return;
+  }
   if (event.keyCode != kEscapeKeyCode) {
-    [super keyDown:event];
+    if (!consumed) [super keyDown:event];
   } else if (!consumed) {
     if (self.onUnconsumedEscape != nil) {
       self.onUnconsumedEscape();
     } else {
-      [super cancelOperation:self];
+      [self.nextResponder tryToPerform:@selector(cancelOperation:) with:self];
     }
   }
 }
 
 static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {
   const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-  if ((mods & NSEventModifierFlagCommand) == 0u ||
-      (mods & (NSEventModifierFlagControl | NSEventModifierFlagOption)) != 0u) {
+  if ((mods & NSEventModifierFlagControl) != 0u) return YES;
+  if ((mods & NSEventModifierFlagCommand) == 0u || (mods & NSEventModifierFlagOption) != 0u) {
     return NO;
+  }
+  switch (event.keyCode) {
+    case 36u: case 51u: case 76u: case 115u: case 117u: case 119u:
+    case 123u: case 124u: case 125u: case 126u:
+      return YES;
+    default:
+      break;
   }
   NSString *const key = event.charactersIgnoringModifiers.lowercaseString;
   return [key isEqualToString:@"c"] || [key isEqualToString:@"v"] || [key isEqualToString:@"x"] ||
@@ -250,17 +291,17 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {
 }
 
 /// Forwards Cmd/Ctrl key equivalents to the runtime even outside text fields, returning YES iff
-/// the runtime consumed the shortcut; preserves standard NSText field-editor editing shortcuts
-/// (Cmd+C/V/X/A/Z) and delegates unconsumed shortcuts (e.g. Cmd+Q/W) to AppKit.
+/// the runtime consumed the shortcut; skips Escape (handled by `keyDown:` / `cancelOperation:`),
+/// preserves NSText field-editor editing & navigation chords, and deduplicates `keyDown:` re-entry.
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
-  if (event.type == NSEventTypeKeyDown) {
+  if (event.type == NSEventTypeKeyDown && event.keyCode != kEscapeKeyCode) {
     const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
     if ((mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0u) {
       NSResponder *const fr = self.window.firstResponder;
       if ([fr isKindOfClass:[NSText class]] && NvIsFieldEditorEditingShortcut(event)) {
         return [super performKeyEquivalent:event];
       }
-      if ([self _nvForwardKey:event down:YES]) return YES;
+      if ([self _nvForwardKeyDownOnce:event alreadyHandled:nullptr]) return YES;
     }
   }
   return [super performKeyEquivalent:event];
@@ -276,7 +317,7 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {
     if (self.onUnconsumedEscape != nil) {
       self.onUnconsumedEscape();
     } else {
-      [super cancelOperation:sender];
+      [self.nextResponder tryToPerform:@selector(cancelOperation:) with:sender];
     }
   }
 }

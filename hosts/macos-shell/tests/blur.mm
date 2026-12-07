@@ -139,36 +139,53 @@ int main() {
         CHECK(blur.material == mc.expected);
       }
 
-      // Direct invalid-material + non-finite intensity clamping guard on NvAppleBlurSurfaceView.
-      [blur applyBlurMaterialRaw:99u
-                       intensity:std::numeric_limits<float>::quiet_NaN()
-                         hasTint:NO
-                        tintRgba:0u
-                     baseOpacity:1.0f
-                         visible:YES];
+      // Invalid 3-bit material (7u > NV_BLUR_MATERIAL_SYSTEM_MATERIAL=5) + NaN intensity through NV02 wire ingress
+      // must clamp cleanly via BlurTablePlugin.
+      CHECK(w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_MATERIAL, 7u));
+      CHECK(w.set_f32(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_INTENSITY,
+                      std::numeric_limits<float>::quiet_NaN()));
+      CHECK(w.set_none(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_TINT));
+      CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
       CHECK(blur.material == NSVisualEffectMaterialSidebar);
       CHECK(std::fabs(blur.nvBlurIntensity - 1.0f) < 1e-4f);
       CHECK(!blur.nvHasTint);
+      CGColorRef clearTintCg = blur.nvTintOverlayView.layer.backgroundColor;
+      CHECK(clearTintCg != nullptr && CGColorGetAlpha(clearTintCg) < 0.01);
 
-      // 3. Resize bounds, update corner radius, restore full-opacity blue tint -> verify offscreen pixels.
+      // 3. Resize bounds, update corner radius, test zero-tint compositing first (no tint wash).
       set_box(w, kBlur, 20.0f, 20.0f, 240.0f, 110.0f);
       CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 20.0f));
       CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 1.0f));
       CHECK(w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_MATERIAL, NV_BLUR_MATERIAL_REGULAR));
       CHECK(w.set_f32(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_INTENSITY, 1.0f));
-      CHECK(w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_TINT, 0xFFF03C14u));
       CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
       CHECK(near(blur.frame.size.width, 240.0) && near(blur.frame.size.height, 110.0));
       CHECK(near(blur.layer.cornerRadius, 20.0));
       CHECK(near(blur.nvTintOverlayView.frame.size.width, 240.0));
       CHECK(near(blur.nvTintOverlayView.frame.size.height, 110.0));
+      CHECK(!blur.nvHasTint);
 
       [rootView layoutSubtreeIfNeeded];
-      NSBitmapImageRep *repTinted = render_offscreen(rootView);
-      NSColor *insideBlur = [[repTinted colorAtX:60 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      NSColor *outsideBlur = [[repTinted colorAtX:10 y:10] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      NSColor *insideChild = [[repTinted colorAtX:140 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      CHECK(insideBlur != nil && insideBlur.blueComponent > 0.70 && insideBlur.redComponent < 0.30);
+      NSBitmapImageRep *repZeroTint = render_offscreen(rootView);
+      NSColor *zeroTintInside = [[repZeroTint colorAtX:60 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      NSColor *zeroTintChild = [[repZeroTint colorAtX:140 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      CHECK(zeroTintInside != nil && zeroTintInside.alphaComponent > 0.90);
+      CHECK(zeroTintChild != nil && zeroTintChild.greenComponent > 0.70 && zeroTintChild.redComponent < 0.30);
+
+      // 3b. Semi-transparent blue tint (alpha=0x80 = 50%: r=20, g=60, b=240, a=128 -> 0x80F03C14)
+      //     must shift the blur surface blue relative to zero-tint without going opaque solid blue.
+      CHECK(w.set(kBlur, NV_TABLE_BLUR_SURFACE_DESC, NV_TABLE_BLUR_SURFACE_TINT, 0x80F03C14u));
+      CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
+      CHECK(blur.nvHasTint && blur.nvTintRgba == 0x80F03C14u);
+      CGColorRef semiTintCg = blur.nvTintOverlayView.layer.backgroundColor;
+      CHECK(semiTintCg != nullptr && std::fabs(CGColorGetAlpha(semiTintCg) - (128.0 / 255.0)) < 0.02);
+
+      NSBitmapImageRep *repSemiTint = render_offscreen(rootView);
+      NSColor *insideSemi = [[repSemiTint colorAtX:60 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      NSColor *outsideBlur = [[repSemiTint colorAtX:10 y:10] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      NSColor *insideChild = [[repSemiTint colorAtX:140 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      CHECK(insideSemi != nil && insideSemi.blueComponent > zeroTintInside.blueComponent + 0.15);
+      CHECK(insideSemi.blueComponent < 0.95);  // semi-transparent blend, not opaque solid fill
       CHECK(outsideBlur != nil && outsideBlur.redComponent > 0.70 && outsideBlur.blueComponent < 0.30);
       CHECK(insideChild != nil && insideChild.greenComponent > 0.70 && insideChild.redComponent < 0.30);
 
