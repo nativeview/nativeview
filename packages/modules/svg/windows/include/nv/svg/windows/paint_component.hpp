@@ -28,7 +28,7 @@ namespace nv::svg_windows {
 /// and untinted paints (`svg::tinted` applies a node's tint when painting).
 struct SvgShape {
   Microsoft::WRL::ComPtr<ID2D1PathGeometry> geometry;
-  nv::svg::Paint paint;
+  nv::svg::ShapePaint paint;
 };
 
 /// A node's picture as Direct2D geometry, valid for the picture's `content_hash`.

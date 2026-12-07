@@ -87,7 +87,7 @@ impl ScalarKind {
     /// Scalar kind of a fixed one-word field (`None` for variable-length slices).
     pub(super) const fn of(ty: FlatOpFieldType) -> Option<Self> {
         match ty {
-            FlatOpFieldType::U32 => Some(Self::U32),
+            FlatOpFieldType::U32 | FlatOpFieldType::BitFlags { .. } => Some(Self::U32),
             FlatOpFieldType::ColorRgba => Some(Self::ColorRgba),
             FlatOpFieldType::F32(constraint) => Some(Self::F32(constraint)),
             FlatOpFieldType::Point2Slice { .. } | FlatOpFieldType::StrSlice { .. } => None,
@@ -230,6 +230,52 @@ pub(super) struct FlatOpScopeModel<'a> {
     pub(super) pop_snake: String,
 }
 
+/// One named flag bit emitted as a stream constant.
+#[derive(Debug, Clone)]
+pub(super) struct FlatOpFlagBitConst<'a> {
+    pub(super) screaming: &'a str,
+    pub(super) pascal: String,
+    pub(super) camel: String,
+    pub(super) bit: u8,
+    pub(super) hex: String,
+}
+
+/// Optional union-mask constant emitted for a `BitFlags` field (e.g. `ALL_PAINT_FLAGS`).
+#[derive(Debug, Clone)]
+pub(super) struct FlatOpFlagMaskConst<'a> {
+    pub(super) screaming: &'a str,
+    pub(super) pascal: String,
+    pub(super) camel: String,
+    pub(super) hex: String,
+}
+
+/// One `requires` implication on a `BitFlags` field:
+/// `(flags & bit_mask) != 0 => (flags & req_mask) == req_mask`.
+#[derive(Debug, Clone)]
+pub(super) struct FlatOpFlagRequires {
+    pub(super) bit_hex: String,
+    pub(super) req_hex: String,
+}
+
+/// One cross-field zero-mask invariant conditioned on one flag bit.
+#[derive(Debug, Clone)]
+pub(super) struct FlatOpFlagZeroCheck {
+    pub(super) bit_hex: String,
+    pub(super) when_set: bool,
+    pub(super) target_byte_offset: usize,
+    pub(super) mask_hex: String,
+}
+
+/// Validated checks attached to one `BitFlags` field of an operation.
+#[derive(Debug, Clone)]
+pub(super) struct FlatOpFlagFieldCheck {
+    pub(super) field_camel: String,
+    pub(super) byte_offset: usize,
+    pub(super) allowed_hex: String,
+    pub(super) requires: Vec<FlatOpFlagRequires>,
+    pub(super) zero_checks: Vec<FlatOpFlagZeroCheck>,
+}
+
 /// One validated operation variant.
 #[derive(Debug, Clone)]
 pub(super) struct FlatOpModel<'a> {
@@ -244,6 +290,7 @@ pub(super) struct FlatOpModel<'a> {
     pub(super) point_slice: Option<FlatOpPointSliceField<'a>>,
     pub(super) non_point_args: Vec<FlatOpArg>,
     pub(super) steps: Vec<FlatOpStep<'a>>,
+    pub(super) flag_checks: Vec<FlatOpFlagFieldCheck>,
     /// Byte length of all fixed fields plus any trailing `Point2Slice` length word
     /// (meaningful when `!has_str_slice()`).
     pub(super) fixed_bytes: usize,
@@ -280,6 +327,8 @@ pub(super) struct FlatOpStreamModel<'a> {
     pub(super) max_ops_camel: String,
     pub(super) max_ops: u32,
     pub(super) slice_limits: Vec<FlatOpSliceLimit<'a>>,
+    pub(super) flag_bits: Vec<FlatOpFlagBitConst<'a>>,
+    pub(super) flag_masks: Vec<FlatOpFlagMaskConst<'a>>,
     /// Fixed stream header fields after `op_count` (`byte_offset` from the buffer start).
     pub(super) header: Vec<FlatOpScalarField<'a>>,
     /// `op_count` word plus all header fields.
@@ -287,6 +336,8 @@ pub(super) struct FlatOpStreamModel<'a> {
     pub(super) has_point_slice: bool,
     pub(super) has_str_slice: bool,
     pub(super) has_color: bool,
+    pub(super) has_bit_flags: bool,
+    pub(super) has_tinted_color: bool,
     pub(super) scope: Option<FlatOpScopeModel<'a>>,
     pub(super) ops: Vec<FlatOpModel<'a>>,
 }

@@ -158,17 +158,27 @@ final class NativeViewSvgAppleTests: XCTestCase {
         XCTAssertEqual(first.strokeWidth, 2.5)
         XCTAssertEqual(first.fillRule, .evenOdd)
 
-        // Exact rounding parity with `nativeview_svg::Paint::resolve`.
+        // Exact rounding parity with `nativeview_svg::Paint::resolve` from the shared fixture.
         XCTAssertEqual(first.fill?.resolve(tint: tint), Rgba(r: 10, g: 20, b: 30, a: 200))
-        let vectors: [(UInt8, UInt8, UInt8)] = [
-            (204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0),
-            (0, 255, 0), (128, 128, 64), (128, 129, 65), (3, 128, 2), (254, 1, 1),
-        ]
+        let expectUrl = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("tests/fixtures/native_paint.expect")
+        let expectText = (try? String(contentsOf: expectUrl, encoding: .utf8)) ?? ""
+        var vectors: [(UInt8, UInt8, UInt8)] = []
+        for line in expectText.split(separator: "\n") where line.hasPrefix("round ") {
+            let f = line.split(separator: " ")
+            if f.count == 4, let ta = UInt8(f[1]), let pa = UInt8(f[2]), let wa = UInt8(f[3]) {
+                vectors.append((ta, pa, wa))
+            }
+        }
+        XCTAssertGreaterThanOrEqual(vectors.count, 9)
         for (tintA, alpha, want) in vectors {
             let resolved = NvSvgPaint.currentColor(alpha: alpha).resolve(tint: Rgba(r: 32, g: 96, b: 192, a: tintA))
             XCTAssertEqual(resolved, Rgba(r: 32, g: 96, b: 192, a: want))
         }
         XCTAssertEqual(NvSvgPaint.currentColor(alpha: 77).resolve(tint: nil), Rgba(r: 0, g: 0, b: 0, a: 77))
+        XCTAssertTrue(model.hasCurrentColor)
 
         let second = model.shapes[1]
         XCTAssertEqual(second.fill, .currentColor(alpha: 255))
@@ -209,22 +219,23 @@ final class NativeViewSvgAppleTests: XCTestCase {
         )
         XCTAssertNil(NvSvgModel.decode(pictureBytes: wordsToBytes(dangling)))
 
-        // Non-canonical currentColor RGB bits rejected.
+        // Non-canonical currentColor RGB bits rejected directly by generated validator.
         let badCurrentColor = encodeSvgPictureWords(
             opCount: 2,
             viewBox: (0, 0, 24, 24),
             opWords: [
                 NvSvgPictureOpcode.close.rawValue,
                 NvSvgPictureOpcode.paintPath.rawValue,
-                NvSvgModel.paintFillFlag | NvSvgModel.paintFillCurrentColorFlag,
+                NvSvgPicture.paintFill | NvSvgPicture.paintFillCurrentColor,
                 0xFF00_0001,
                 0,
                 0,
             ]
         )
+        XCTAssertEqual(NvSvgPicture.validate(wordsToBytes(badCurrentColor)), .invalidFlags)
         XCTAssertNil(NvSvgModel.decode(pictureBytes: wordsToBytes(badCurrentColor)))
 
-        // Unknown paint flag bit rejected.
+        // Unknown paint flag bit rejected directly by generated validator.
         let badFlag = encodeSvgPictureWords(
             opCount: 2,
             viewBox: (0, 0, 24, 24),
@@ -237,6 +248,7 @@ final class NativeViewSvgAppleTests: XCTestCase {
                 0,
             ]
         )
+        XCTAssertEqual(NvSvgPicture.validate(wordsToBytes(badFlag)), .invalidFlags)
         XCTAssertNil(NvSvgModel.decode(pictureBytes: wordsToBytes(badFlag)))
 
         // Non-zero absent-paint words and dangling currentColor bits rejected.

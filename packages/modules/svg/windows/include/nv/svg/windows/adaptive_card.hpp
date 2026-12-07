@@ -320,7 +320,7 @@ struct SvgXmlPathBackend {
   }
   void reset() { d_buf.clear(); }
 
-  void paint(const Paint& p) {
+  void paint(const ShapePaint& p) {
     if (svg_out.aborted() || d_buf.empty()) {
       d_buf.clear();
       return;

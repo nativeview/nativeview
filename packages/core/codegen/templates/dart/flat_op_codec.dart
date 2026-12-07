@@ -19,6 +19,9 @@ enum Nv{{ m.name }}Error {
   invalidUtf8,
   nonZeroPadding,
 {%- endif %}
+{%- if m.has_bit_flags %}
+  invalidFlags,
+{%- endif %}
   trailingBytes,
 }
 
@@ -49,9 +52,26 @@ abstract final class Nv{{ m.name }} {
 {%- if let Some(scope) = m.scope %}
   static const int {{ scope.limit_camel }} = {{ scope.max_depth }};
 {%- endif %}
+{%- for bit in m.flag_bits %}
+  static const int {{ bit.camel }} = 1 << {{ bit.bit }};
+{%- endfor %}
+{%- for mask in m.flag_masks %}
+  static const int {{ mask.camel }} = {{ mask.hex }};
+{%- endfor %}
 {%- for op in m.ops %}
   static const int op{{ op.name }} = {{ op.opcode }};
 {%- endfor %}
+
+{%- if m.has_tinted_color %}
+
+  /// Resolves a tinted RGBA8888 word (`untinted` has `rgb == 0` and opacity in `a` when `tinted`),
+  /// matching `nativeview_svg::Paint::resolve` bit-exactly.
+  static int resolveTintedColor(int untinted, {required bool tinted, int? tint}) {
+    if (!tinted || tint == null) return untinted;
+    final int alpha = (((tint >>> 24) & 0xFF) * ((untinted >>> 24) & 0xFF) + 127) ~/ 255;
+    return (tint & 0x00FFFFFF) | (alpha << 24);
+  }
+{%- endif %}
 
   /// Returns the leading `opCount` word, or `0` when shorter than `headerSize`.
   static int opCount(Uint8List bytes) {
@@ -68,6 +88,151 @@ abstract final class Nv{{ m.name }} {
     }
     return validateView(ByteData.sublistView(bytes));
   }
+{%- if m.has_bit_flags %}
+
+  /// Strict full-stream validation returning `(error, seenFlags)` in one pass.
+  static (Nv{{ m.name }}Error?, int) validateWithFlags(Uint8List bytes) {
+    if (bytes.lengthInBytes < headerSize) {
+      return (Nv{{ m.name }}Error.truncated, 0);
+    }
+    return validateViewWithFlags(ByteData.sublistView(bytes));
+  }
+
+  /// Strict full-stream validation over a pre-constructed [ByteData] view; returns `null` when well-formed.
+  static Nv{{ m.name }}Error? validateView(ByteData data) => validateViewWithFlags(data).$1;
+
+  /// Strict full-stream validation over a pre-constructed [ByteData] view returning `(error, seenFlags)`.
+  static (Nv{{ m.name }}Error?, int) validateViewWithFlags(ByteData data) {
+    final int total = data.lengthInBytes;
+    if (total < headerSize) {
+      return (Nv{{ m.name }}Error.truncated, 0);
+    }
+    final int count = data.getUint32(0, Endian.little);
+    if (count > {{ m.max_ops_camel }}) {
+      return (Nv{{ m.name }}Error.opCountExceedsLimit, 0);
+    }
+{%- for f in m.header %}
+{%- if f.kind.is_float() %}
+    {
+      final double v = data.getFloat32({{ f.byte_offset }}, Endian.little);
+      if (!v.isFinite) {
+        return (Nv{{ m.name }}Error.nonFiniteFloat, 0);
+      }
+{%- if f.kind.rejects_negative() %}
+      if (v < 0.0) {
+        return (Nv{{ m.name }}Error.negativeFloat, 0);
+      }
+{%- else if f.kind.rejects_non_positive() %}
+      if (v <= 0.0) {
+        return (Nv{{ m.name }}Error.nonPositiveFloat, 0);
+      }
+{%- endif %}
+    }
+{%- endif %}
+{%- endfor %}
+    int pos = headerSize;
+    if (total - pos < count * 4) {
+      return (Nv{{ m.name }}Error.truncated, 0);
+    }
+    int seenFlags = 0;
+
+    for (int i = 0; i < count; i++) {
+      if (total - pos < 4) {
+        return (Nv{{ m.name }}Error.truncated, 0);
+      }
+      final int op = data.getUint32(pos, Endian.little);
+      pos += 4;
+      switch (op) {
+{%- for op in m.ops %}
+        case op{{ op.name }}:
+{%- if op.fixed_bytes > 0 %}
+          if (total - pos < {{ op.fixed_bytes }}) {
+            return (Nv{{ m.name }}Error.truncated, 0);
+          }
+{%- endif %}
+{%- for f in op.scalars %}
+{%- if f.kind.is_float() %}
+          {
+            final double v = data.getFloat32(pos + {{ f.byte_offset }}, Endian.little);
+            if (!v.isFinite) {
+              return (Nv{{ m.name }}Error.nonFiniteFloat, 0);
+            }
+{%- if f.kind.rejects_negative() %}
+            if (v < 0.0) {
+              return (Nv{{ m.name }}Error.negativeFloat, 0);
+            }
+{%- else if f.kind.rejects_non_positive() %}
+            if (v <= 0.0) {
+              return (Nv{{ m.name }}Error.nonPositiveFloat, 0);
+            }
+{%- endif %}
+          }
+{%- endif %}
+{%- endfor %}
+{%- for fc in op.flag_checks %}
+          {
+            final int _flags = data.getUint32(pos + {{ fc.byte_offset }}, Endian.little);
+            if ((_flags & {{ fc.allowed_hex }}) != _flags) {
+              return (Nv{{ m.name }}Error.invalidFlags, 0);
+            }
+{%- for req in fc.requires %}
+            if ((_flags & {{ req.bit_hex }}) != 0 && (_flags & {{ req.req_hex }}) != {{ req.req_hex }}) {
+              return (Nv{{ m.name }}Error.invalidFlags, 0);
+            }
+{%- endfor %}
+{%- for zc in fc.zero_checks %}
+{%- if zc.when_set %}
+            if ((_flags & {{ zc.bit_hex }}) != 0 && (data.getUint32(pos + {{ zc.target_byte_offset }}, Endian.little) & {{ zc.mask_hex }}) != 0) {
+              return (Nv{{ m.name }}Error.invalidFlags, 0);
+            }
+{%- else %}
+            if ((_flags & {{ zc.bit_hex }}) == 0 && (data.getUint32(pos + {{ zc.target_byte_offset }}, Endian.little) & {{ zc.mask_hex }}) != 0) {
+              return (Nv{{ m.name }}Error.invalidFlags, 0);
+            }
+{%- endif %}
+{%- endfor %}
+            seenFlags |= _flags;
+          }
+{%- endfor %}
+{%- if let Some(ps) = op.point_slice %}
+          final int ptCount = data.getUint32(pos + {{ ps.count_byte_offset }}, Endian.little);
+          pos += {{ op.fixed_bytes }};
+          if (ptCount > {{ ps.max_const_camel }}) {
+            return (Nv{{ m.name }}Error.sliceLenExceedsLimit, 0);
+          }
+          final int neededBytes = ptCount * 8;
+          if (total - pos < neededBytes) {
+            return (Nv{{ m.name }}Error.truncated, 0);
+          }
+          for (int p = 0; p < ptCount; p++, pos += 8) {
+            final double px = data.getFloat32(pos, Endian.little);
+            final double py = data.getFloat32(pos + 4, Endian.little);
+            if (!px.isFinite || !py.isFinite) {
+              return (Nv{{ m.name }}Error.nonFiniteFloat, 0);
+            }
+{%- if ps.coord_kind.rejects_negative() %}
+            if (px < 0.0 || py < 0.0) {
+              return (Nv{{ m.name }}Error.negativeFloat, 0);
+            }
+{%- else if ps.coord_kind.rejects_non_positive() %}
+            if (px <= 0.0 || py <= 0.0) {
+              return (Nv{{ m.name }}Error.nonPositiveFloat, 0);
+            }
+{%- endif %}
+          }
+{%- else if op.fixed_bytes > 0 %}
+          pos += {{ op.fixed_bytes }};
+{%- endif %}
+          break;
+{%- endfor %}
+        default:
+          return (Nv{{ m.name }}Error.unknownOpcode, 0);
+      }
+    }
+
+    return pos == total ? (null, seenFlags) : (Nv{{ m.name }}Error.trailingBytes, 0);
+  }
+{%- else %}
 
   /// Strict full-stream validation over a pre-constructed [ByteData] view; returns `null` when well-formed.
   static Nv{{ m.name }}Error? validateView(ByteData data) {
@@ -258,6 +423,7 @@ abstract final class Nv{{ m.name }} {
 
     return pos == total ? null : Nv{{ m.name }}Error.trailingBytes;
   }
+{%- endif %}
 
   /// Validates `bytes` whole, then streams every op into `sink`; returns `null` on success.
   static Nv{{ m.name }}Error? decode(Uint8List bytes, Nv{{ m.name }}Sink sink) {

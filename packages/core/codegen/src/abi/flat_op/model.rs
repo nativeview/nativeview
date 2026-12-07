@@ -6,9 +6,10 @@ use nativeview_codec::{FlatOpFieldType, FlatOpStreamDesc};
 use nativeview_hash::Key64;
 
 use super::{
-    FlatOpArg, FlatOpArgKind, FlatOpModel, FlatOpPointSliceField, FlatOpScalarField,
-    FlatOpScopeModel, FlatOpSliceLimit, FlatOpStep, FlatOpStrSliceField, FlatOpStreamModel,
-    ScalarKind, ScopeRole,
+    FlatOpArg, FlatOpArgKind, FlatOpFlagBitConst, FlatOpFlagFieldCheck, FlatOpFlagMaskConst,
+    FlatOpFlagRequires, FlatOpFlagZeroCheck, FlatOpModel, FlatOpPointSliceField,
+    FlatOpScalarField, FlatOpScopeModel, FlatOpSliceLimit, FlatOpStep, FlatOpStrSliceField,
+    FlatOpStreamModel, ScalarKind, ScopeRole,
 };
 use crate::abi::model::U64Split;
 use crate::abi::spell;
@@ -85,6 +86,12 @@ impl<'a> FlatOpStreamModel<'a> {
             if !seen_header.insert(camel.clone()) {
                 return Err(err(format!("duplicate or colliding header field `{}`", field.name)));
             }
+            if matches!(field.ty, FlatOpFieldType::BitFlags { .. }) {
+                return Err(err(format!(
+                    "header field `{}` cannot be BitFlags (use BitFlags on operation fields)",
+                    field.name
+                )));
+            }
             let Some(kind) = ScalarKind::of(field.ty) else {
                 return Err(err(format!(
                     "header field `{}` must be a one-word scalar (no Point2Slice or StrSlice)",
@@ -106,9 +113,14 @@ impl<'a> FlatOpStreamModel<'a> {
         let mut seen_opcodes = BTreeSet::new();
         let mut slice_limit_map: BTreeMap<&'a str, u32> = BTreeMap::new();
         let mut slice_limits = Vec::new();
+        let mut seen_flag_consts: BTreeMap<&'a str, u32> = BTreeMap::new();
+        let mut flag_bits = Vec::new();
+        let mut flag_masks = Vec::new();
         let mut ops = Vec::with_capacity(desc.ops.len());
         let mut has_point_slice = false;
         let mut has_str_slice = false;
+        let mut has_bit_flags = false;
+        let mut has_tinted_color = false;
 
         let stream_snake = spell::snake(desc.name);
         if RESERVED_NAMES.contains(&stream_snake.as_str()) {
@@ -243,9 +255,11 @@ impl<'a> FlatOpStreamModel<'a> {
                                 op.name
                             )));
                         }
-                        if max_const_name == desc.max_ops_const_name {
+                        if max_const_name == desc.max_ops_const_name
+                            || seen_flag_consts.contains_key(max_const_name)
+                        {
                             return Err(err(format!(
-                                "slice limit `{max_const_name}` collides with max_ops_const_name"
+                                "slice limit `{max_const_name}` collides with another stream constant"
                             )));
                         }
                         match slice_limit_map.get(max_const_name) {
@@ -279,11 +293,181 @@ impl<'a> FlatOpStreamModel<'a> {
                         point_slice = Some(ps);
                     }
                     FlatOpFieldType::U32
+                    | FlatOpFieldType::BitFlags { .. }
                     | FlatOpFieldType::ColorRgba
                     | FlatOpFieldType::F32(_) => {
                         unreachable!("scalar variants handled above")
                     }
                 }
+            }
+
+            let mut flag_checks = Vec::new();
+            for (idx, field) in op.fields.iter().enumerate() {
+                let FlatOpFieldType::BitFlags { all_const_name, bits } = field.ty else {
+                    continue;
+                };
+                if !str_slices.is_empty() {
+                    return Err(err(format!(
+                        "op `{}` BitFlags field `{}` is not supported alongside StrSlice fields",
+                        op.name, field.name
+                    )));
+                }
+                if bits.is_empty() {
+                    return Err(err(format!(
+                        "op `{}` BitFlags field `{}` must declare at least one flag bit",
+                        op.name, field.name
+                    )));
+                }
+                has_bit_flags = true;
+                let mut allowed_mask = 0u32;
+                let mut seen_bits = 0u32;
+                for b in bits {
+                    if b.bit >= 32 {
+                        return Err(err(format!(
+                            "op `{}` flag `{}` bit index {} must be in 0..32",
+                            op.name, b.name, b.bit
+                        )));
+                    }
+                    if !is_screaming_ident(b.name) {
+                        return Err(err(format!(
+                            "op `{}` flag `{}` must match `[A-Z][A-Z0-9_]*`",
+                            op.name, b.name
+                        )));
+                    }
+                    let bit_camel = spell::camel(b.name);
+                    if RESERVED_NAMES.contains(&bit_camel.as_str())
+                        || b.name == desc.max_ops_const_name
+                        || slice_limit_map.contains_key(b.name)
+                    {
+                        return Err(err(format!(
+                            "op `{}` flag `{}` collides with a reserved keyword or limit constant",
+                            op.name, b.name
+                        )));
+                    }
+                    let bit_mask = 1u32 << b.bit;
+                    if (seen_bits & bit_mask) != 0 {
+                        return Err(err(format!(
+                            "op `{}` BitFlags field `{}` duplicates bit {}",
+                            op.name, field.name, b.bit
+                        )));
+                    }
+                    seen_bits |= bit_mask;
+                    allowed_mask |= bit_mask;
+                    match seen_flag_consts.get(b.name) {
+                        Some(&prev) if prev != bit_mask => {
+                            return Err(err(format!(
+                                "flag constant `{}` redefined with conflicting value ({prev:#x} vs {bit_mask:#x})",
+                                b.name
+                            )));
+                        }
+                        None => {
+                            seen_flag_consts.insert(b.name, bit_mask);
+                            flag_bits.push(FlatOpFlagBitConst {
+                                screaming: b.name,
+                                pascal: screaming_to_pascal(b.name),
+                                camel: bit_camel,
+                                bit: b.bit,
+                                hex: format!("0x{bit_mask:X}"),
+                            });
+                        }
+                        Some(_) => {}
+                    }
+                }
+                if let Some(all_name) = all_const_name {
+                    if !is_screaming_ident(all_name) {
+                        return Err(err(format!(
+                            "op `{}` all_const_name `{all_name}` must match `[A-Z][A-Z0-9_]*`",
+                            op.name
+                        )));
+                    }
+                    let all_camel = spell::camel(all_name);
+                    if RESERVED_NAMES.contains(&all_camel.as_str())
+                        || all_name == desc.max_ops_const_name
+                        || slice_limit_map.contains_key(all_name)
+                    {
+                        return Err(err(format!(
+                            "op `{}` all_const_name `{all_name}` collides with a reserved keyword or limit constant",
+                            op.name
+                        )));
+                    }
+                    match seen_flag_consts.get(all_name) {
+                        Some(&prev) if prev != allowed_mask => {
+                            return Err(err(format!(
+                                "flag mask constant `{all_name}` redefined with conflicting value ({prev:#x} vs {allowed_mask:#x})"
+                            )));
+                        }
+                        None => {
+                            seen_flag_consts.insert(all_name, allowed_mask);
+                            flag_masks.push(FlatOpFlagMaskConst {
+                                screaming: all_name,
+                                pascal: screaming_to_pascal(all_name),
+                                camel: all_camel,
+                                hex: format!("0x{allowed_mask:X}"),
+                            });
+                        }
+                        Some(_) => {}
+                    }
+                }
+                let mut requires = Vec::new();
+                let mut zero_checks = Vec::new();
+                for b in bits {
+                    let bit_mask = 1u32 << b.bit;
+                    if b.requires != 0 {
+                        if (b.requires & bit_mask) != 0 || (b.requires & !allowed_mask) != 0 {
+                            return Err(err(format!(
+                                "op `{}` flag `{}` requires mask {:#x} must reference other declared bits of `{}`",
+                                op.name, b.name, b.requires, field.name
+                            )));
+                        }
+                        requires.push(FlatOpFlagRequires {
+                            bit_hex: format!("0x{bit_mask:X}"),
+                            req_hex: format!("0x{:X}", b.requires),
+                        });
+                    }
+                    for (when_set, opt_zm) in [(false, b.zero_when_clear), (true, b.zero_when_set)] {
+                        let Some(zm) = opt_zm else { continue };
+                        if zm.mask == 0 {
+                            return Err(err(format!(
+                                "op `{}` flag `{}` zero-mask on `{}` must be non-zero",
+                                op.name, b.name, zm.field
+                            )));
+                        }
+                        if zm.field == field.name {
+                            return Err(err(format!(
+                                "op `{}` flag `{}` zero-mask cannot target its own flags field `{}`",
+                                op.name, b.name, zm.field
+                            )));
+                        }
+                        let Some(target) = scalars.iter().find(|s| s.name == zm.field) else {
+                            return Err(err(format!(
+                                "op `{}` flag `{}` zero-mask references unknown scalar field `{}`",
+                                op.name, b.name, zm.field
+                            )));
+                        };
+                        if target.kind.is_float() {
+                            return Err(err(format!(
+                                "op `{}` flag `{}` zero-mask cannot target float field `{}`",
+                                op.name, b.name, zm.field
+                            )));
+                        }
+                        if when_set && target.kind.is_color() && zm.mask == 0x00FF_FFFF {
+                            has_tinted_color = true;
+                        }
+                        zero_checks.push(FlatOpFlagZeroCheck {
+                            bit_hex: format!("0x{bit_mask:X}"),
+                            when_set,
+                            target_byte_offset: target.byte_offset,
+                            mask_hex: format!("0x{:X}", zm.mask),
+                        });
+                    }
+                }
+                flag_checks.push(FlatOpFlagFieldCheck {
+                    field_camel: spell::camel(field.name),
+                    byte_offset: idx * 4,
+                    allowed_hex: format!("0x{allowed_mask:X}"),
+                    requires,
+                    zero_checks,
+                });
             }
 
             if point_slice.is_some() && seen_fields.contains("count") {
@@ -312,6 +496,7 @@ impl<'a> FlatOpStreamModel<'a> {
                 point_slice,
                 non_point_args,
                 steps,
+                flag_checks,
                 fixed_bytes,
             });
         }
@@ -333,6 +518,7 @@ impl<'a> FlatOpStreamModel<'a> {
                 }
                 if s.limit_name == desc.max_ops_const_name
                     || slice_limit_map.contains_key(s.limit_name)
+                    || seen_flag_consts.contains_key(s.limit_name)
                 {
                     return Err(err(format!(
                         "scope limit_name `{}` collides with another limit constant",
@@ -384,11 +570,15 @@ impl<'a> FlatOpStreamModel<'a> {
             max_ops_camel: spell::camel(desc.max_ops_const_name),
             max_ops: desc.max_ops,
             slice_limits,
+            flag_bits,
+            flag_masks,
             header,
             header_bytes,
             has_point_slice,
             has_str_slice,
             has_color,
+            has_bit_flags,
+            has_tinted_color,
             scope,
             ops,
         })

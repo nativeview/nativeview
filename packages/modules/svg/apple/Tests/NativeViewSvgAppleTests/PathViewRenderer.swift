@@ -38,6 +38,8 @@ final class NvSvgPathViewRendererTests: XCTestCase {
             let f = line.split(separator: " ")
             if f.count == 2, f[0] == "tint", let c = parseRgba(f[1]) {
                 tint = Rgba(r: c.0, g: c.1, b: c.2, a: c.3)
+            } else if f.first == "round" {
+                continue
             } else {
                 let x = try XCTUnwrap(Int(f[0]))
                 let y = try XCTUnwrap(Int(f[1]))

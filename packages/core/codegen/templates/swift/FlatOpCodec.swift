@@ -15,6 +15,9 @@ public enum Nv{{ m.name }}Error: Error, Equatable, Sendable {
     case invalidUtf8
     case nonZeroPadding
 {%- endif %}
+{%- if m.has_bit_flags %}
+    case invalidFlags
+{%- endif %}
     case trailingBytes(Int)
 }
 
@@ -81,6 +84,21 @@ public enum Nv{{ m.name }} {
 {%- if let Some(scope) = m.scope %}
     public static let {{ scope.limit_camel }}: UInt32 = {{ scope.max_depth }}
 {%- endif %}
+{%- for bit in m.flag_bits %}
+    public static let {{ bit.camel }}: UInt32 = 1 << {{ bit.bit }}
+{%- endfor %}
+{%- for mask in m.flag_masks %}
+    public static let {{ mask.camel }}: UInt32 = {{ mask.hex }}
+{%- endfor %}
+{%- if m.has_tinted_color %}
+
+    @inlinable
+    public static func resolveTintedColor(_ untinted: UInt32, tinted: Bool, tint: UInt32?) -> UInt32 {
+        guard tinted, let t = tint else { return untinted }
+        let a = (((t >> 24) & 0xFF) * ((untinted >> 24) & 0xFF) + 127) / 255
+        return (t & 0x00FF_FFFF) | (a << 24)
+    }
+{%- endif %}
 
     public static func validate(_ bytes: [UInt8]) -> Nv{{ m.name }}Error? {
         bytes.withUnsafeBytes { validate($0) }
@@ -90,7 +108,26 @@ public enum Nv{{ m.name }} {
         validate(UnsafeRawBufferPointer(bytes))
     }
 
+{%- if m.has_bit_flags %}
     public static func validate(_ bytes: UnsafeRawBufferPointer) -> Nv{{ m.name }}Error? {
+        var ignored: UInt32 = 0
+        return validate(bytes, seenFlags: &ignored)
+    }
+
+    public static func validate(_ bytes: [UInt8], seenFlags: inout UInt32) -> Nv{{ m.name }}Error? {
+        bytes.withUnsafeBytes { validate($0, seenFlags: &seenFlags) }
+    }
+
+    public static func validate(_ bytes: UnsafeBufferPointer<UInt8>, seenFlags: inout UInt32) -> Nv{{ m.name }}Error? {
+        validate(UnsafeRawBufferPointer(bytes), seenFlags: &seenFlags)
+    }
+
+    public static func validate(_ bytes: UnsafeRawBufferPointer, seenFlags: inout UInt32) -> Nv{{ m.name }}Error? {
+        seenFlags = 0
+        var seen: UInt32 = 0
+{%- else %}
+    public static func validate(_ bytes: UnsafeRawBufferPointer) -> Nv{{ m.name }}Error? {
+{%- endif %}
         let total = bytes.count
         guard total >= headerSize else { return .truncated }
         let opCountU32 = readU32(bytes, at: 0)
@@ -193,6 +230,29 @@ public enum Nv{{ m.name }} {
                 }
 {%- endif %}
 {%- endfor %}
+{%- for fc in op.flag_checks %}
+                do {
+                    let _flags = readU32(bytes, at: pos + {{ fc.byte_offset }})
+                    guard (_flags & {{ fc.allowed_hex }}) == _flags else { return .invalidFlags }
+{%- for req in fc.requires %}
+                    if (_flags & {{ req.bit_hex }}) != 0 {
+                        guard (_flags & {{ req.req_hex }}) == {{ req.req_hex }} else { return .invalidFlags }
+                    }
+{%- endfor %}
+{%- for zc in fc.zero_checks %}
+{%- if zc.when_set %}
+                    if (_flags & {{ zc.bit_hex }}) != 0 {
+                        guard (readU32(bytes, at: pos + {{ zc.target_byte_offset }}) & {{ zc.mask_hex }}) == 0 else { return .invalidFlags }
+                    }
+{%- else %}
+                    if (_flags & {{ zc.bit_hex }}) == 0 {
+                        guard (readU32(bytes, at: pos + {{ zc.target_byte_offset }}) & {{ zc.mask_hex }}) == 0 else { return .invalidFlags }
+                    }
+{%- endif %}
+{%- endfor %}
+                    seen |= _flags
+                }
+{%- endfor %}
 {%- if let Some(ps) = op.point_slice %}
                 let ptCountU32 = readU32(bytes, at: pos + {{ ps.count_byte_offset }})
                 pos += {{ op.fixed_bytes }}
@@ -223,7 +283,11 @@ public enum Nv{{ m.name }} {
                 return .unknownOpcode(rawOp)
             }
         }
-        return pos == total ? nil : .trailingBytes(total - pos)
+        guard pos == total else { return .trailingBytes(total - pos) }
+{%- if m.has_bit_flags %}
+        seenFlags = seen
+{%- endif %}
+        return nil
     }
 
     @inlinable

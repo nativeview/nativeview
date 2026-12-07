@@ -61,7 +61,7 @@ public struct NvSvgPathView: View {
         switch paint {
         case .color(let fixed):
             guard fixed.a != 0 else { return nil }
-            return Self.srgbColor(fixed)
+            return fixed.swiftUIColor
         case .currentColor(let alpha):
             guard alpha != 0 else { return nil }
             if let tintOverride {

@@ -33,13 +33,8 @@ public final class SvgModel {
     /** Maximum path commands per shape ({@code nativeview_svg::MAX_SVG_CMDS}). */
     public static final int MAX_COMMANDS_PER_SHAPE = 65536;
 
-    /** Mask of all valid {@code PaintPath.flags} bits. */
-    public static final int ALL_PAINT_FLAGS =
-            SvgPicture.PAINT_FILL
-                    | SvgPicture.PAINT_STROKE
-                    | SvgPicture.PAINT_EVEN_ODD
-                    | SvgPicture.PAINT_FILL_CURRENT_COLOR
-                    | SvgPicture.PAINT_STROKE_CURRENT_COLOR;
+    /** Mask of all valid {@code PaintPath.flags} bits single-sourced from {@link NvSvgPicture}. */
+    public static final int ALL_PAINT_FLAGS = NvSvgPicture.ALL_PAINT_FLAGS;
 
     /** Lookup callback returning the raw {@code nv.res.svg_picture} bytes for a resource id. */
     @FunctionalInterface
@@ -309,6 +304,7 @@ public final class SvgModel {
     private final boolean hasTint;
     private final int tintRgba;
     private final boolean mirrorDirectional;
+    private final boolean hasCurrentColor;
 
     SvgModel(
             long contentHash,
@@ -316,7 +312,8 @@ public final class SvgModel {
             List<Shape> shapes,
             boolean hasTint,
             int tintRgba,
-            boolean mirrorDirectional) {
+            boolean mirrorDirectional,
+            boolean hasCurrentColor) {
         this.contentHash = contentHash;
         this.viewBox = Objects.requireNonNull(viewBox, "viewBox");
         Objects.requireNonNull(shapes, "shapes");
@@ -328,6 +325,11 @@ public final class SvgModel {
         this.hasTint = hasTint;
         this.tintRgba = hasTint ? tintRgba : 0;
         this.mirrorDirectional = mirrorDirectional;
+        this.hasCurrentColor = hasCurrentColor;
+    }
+
+    public boolean hasCurrentColor() {
+        return hasCurrentColor;
     }
 
     public long contentHash() {
@@ -397,13 +399,15 @@ public final class SvgModel {
         final long actualHash = hashPictureBody(buf, offset + 12, length - 12);
         if (actualHash != expectedHash) return null;
 
-        if (NvSvgPicture.validate(buf, offset, length) != null) return null;
+        final int[] seenFlags = new int[1];
+        if (NvSvgPicture.validate(buf, offset, length, seenFlags) != null) return null;
 
         final ShapeCollector collector = new ShapeCollector();
         NvSvgPicture.streamValidated(buf, offset, collector);
         if (collector.failed || collector.viewBox == null || !collector.pending.isEmpty()) return null;
 
-        return new SvgModel(expectedHash, collector.viewBox, collector.shapes, hasTint, tintRgba, mirrorDirectional);
+        final boolean hasCC = (seenFlags[0] & SvgPicture.PAINT_CURRENT_COLOR_MASK) != 0;
+        return new SvgModel(expectedHash, collector.viewBox, collector.shapes, hasTint, tintRgba, mirrorDirectional, hasCC);
     }
 
     /** Decodes the {@code nv.svg} row attached to {@code node} in {@code reader} under {@link #MAX_SVG_OP_BYTES}. */
@@ -539,38 +543,20 @@ public final class SvgModel {
         @Override
         public void onPaintPath(int flags, int fill, int stroke, float strokeWidth) {
             if (failed) return;
-            if ((flags & ~ALL_PAINT_FLAGS) != 0
-                    || shapes.size() >= MAX_SHAPES
-                    || !Float.isFinite(strokeWidth)
-                    || strokeWidth < 0f) {
+            if (shapes.size() >= MAX_SHAPES) {
                 failed = true;
                 return;
             }
-            final Paint decodedFill = decodePaint(flags, SvgPicture.PAINT_FILL, SvgPicture.PAINT_FILL_CURRENT_COLOR, fill);
-            final Paint decodedStroke = decodePaint(flags, SvgPicture.PAINT_STROKE, SvgPicture.PAINT_STROKE_CURRENT_COLOR, stroke);
-            if (failed) return;
-            final FillRule rule = (flags & SvgPicture.PAINT_EVEN_ODD) != 0 ? FillRule.EVEN_ODD : FillRule.NON_ZERO;
+            final Paint decodedFill = decodePaint(flags, NvSvgPicture.PAINT_FILL, NvSvgPicture.PAINT_FILL_CURRENT_COLOR, fill);
+            final Paint decodedStroke = decodePaint(flags, NvSvgPicture.PAINT_STROKE, NvSvgPicture.PAINT_STROKE_CURRENT_COLOR, stroke);
+            final FillRule rule = (flags & NvSvgPicture.PAINT_EVEN_ODD) != 0 ? FillRule.EVEN_ODD : FillRule.NON_ZERO;
             shapes.add(new Shape(pending, decodedFill, decodedStroke, strokeWidth, rule));
             pending.clear();
         }
 
-        private Paint decodePaint(int flags, int presentBit, int currentColorBit, int word) {
-            final boolean isPresent = (flags & presentBit) != 0;
-            final boolean isCurrent = (flags & currentColorBit) != 0;
-            if (!isPresent) {
-                if (isCurrent || word != 0) {
-                    failed = true;
-                }
-                return null;
-            }
-            if (isCurrent) {
-                if ((word & 0x00FF_FFFF) != 0) {
-                    failed = true;
-                    return null;
-                }
-                return Paint.currentColor(word >>> 24);
-            }
-            return Paint.fixed(word);
+        private static Paint decodePaint(int flags, int presentBit, int currentColorBit, int word) {
+            if ((flags & presentBit) == 0) return null;
+            return (flags & currentColorBit) != 0 ? Paint.currentColor(word >>> 24) : Paint.fixed(word);
         }
     }
 }

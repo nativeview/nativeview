@@ -93,8 +93,21 @@ fn native_paint_expectations_follow_the_tint_rule() {
         })
         .collect();
     let mut current = 0;
+    let mut round_vectors = 0;
     for line in lines {
         let f: Vec<&str> = line.split_whitespace().collect();
+        if f.first() == Some(&"round") {
+            assert_eq!(f.len(), 4, "`round TINT_A PAINT_A WANT_A`: {line}");
+            let (tint_a, alpha, want): (u8, u8, u8) = (
+                f[1].parse().expect("tint_a"),
+                f[2].parse().expect("alpha"),
+                f[3].parse().expect("want"),
+            );
+            let got = Paint::CurrentColor { alpha }.resolve(Some(ColorRgba { a: tint_a, ..tint }));
+            assert_eq!(got.a, want, "fixture rounding vector: {line}");
+            round_vectors += 1;
+            continue;
+        }
         assert_eq!(f.len(), 4, "`x y UNTINTED TINTED`: {line}");
         let (untinted, tinted) = (hex(f[2]), hex(f[3]));
         if untinted.a == 0 {
@@ -110,6 +123,7 @@ fn native_paint_expectations_follow_the_tint_rule() {
         current += usize::from(is_current);
     }
     assert!(current >= 4, "currentColor pixels are covered");
+    assert!(round_vectors >= 9, "shared rounding vectors are covered");
 }
 
 #[test]

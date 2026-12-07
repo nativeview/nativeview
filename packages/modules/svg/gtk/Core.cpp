@@ -36,7 +36,7 @@ struct CairoPathBackend {
     cairo_curve_to(cr, c1x, c1y, c2x, c2y, x, y);
   }
   void close() noexcept { cairo_close_path(cr); }
-  void paint(const svg::Paint& p) noexcept {
+  void paint(const svg::ShapePaint& p) noexcept {
     if (p.fill) {
       cairo_set_fill_rule(cr, p.even_odd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
       set_color(cr, *p.fill);

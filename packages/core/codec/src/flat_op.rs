@@ -41,11 +41,120 @@ impl FloatConstraint {
     }
 }
 
+/// Cross-field zero-mask invariant conditioned on a [`FlatOpFlagBitDesc`] bit:
+/// the referenced `U32` or `ColorRgba` scalar field in the same operation MUST satisfy
+/// `(field_word & mask) == 0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FlatOpZeroMask {
+    /// `snake_case` name of a scalar `U32` or `ColorRgba` field in the same operation.
+    pub field: &'static str,
+    /// Non-zero bitmask that must be zero in `field` when the condition holds.
+    pub mask: u32,
+}
+
+/// One named bit inside a [`FlatOpFieldType::BitFlags`] word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FlatOpFlagBitDesc {
+    /// `SCREAMING_SNAKE_CASE` constant name (e.g. `"PAINT_FILL"`).
+    pub name: &'static str,
+    /// Zero-based bit index (`0..32`; bit value is `1u32 << bit`).
+    pub bit: u8,
+    /// Bitmask of other bits in the same word that MUST be set whenever this bit is set
+    /// (`0` when unconstrained).
+    pub requires: u32,
+    /// Optional zero-mask check enforced on a sibling scalar field when this bit is CLEAR.
+    pub zero_when_clear: Option<FlatOpZeroMask>,
+    /// Optional zero-mask check enforced on a sibling scalar field when this bit is SET.
+    pub zero_when_set: Option<FlatOpZeroMask>,
+}
+
+impl FlatOpFlagBitDesc {
+    /// Declares an unconstrained flag bit at `1u32 << bit`.
+    #[inline]
+    pub const fn new(name: &'static str, bit: u8) -> Self {
+        Self {
+            name,
+            bit,
+            requires: 0,
+            zero_when_clear: None,
+            zero_when_set: None,
+        }
+    }
+
+    /// Requires every bit in `mask` to be set whenever this bit is set.
+    #[inline]
+    pub const fn requires(mut self, mask: u32) -> Self {
+        self.requires = mask;
+        self
+    }
+
+    /// Enforces `(field & mask) == 0` whenever this bit is CLEAR.
+    #[inline]
+    pub const fn zero_when_clear(mut self, field: &'static str, mask: u32) -> Self {
+        self.zero_when_clear = Some(FlatOpZeroMask { field, mask });
+        self
+    }
+
+    /// Enforces `(field & mask) == 0` whenever this bit is SET.
+    #[inline]
+    pub const fn zero_when_set(mut self, field: &'static str, mask: u32) -> Self {
+        self.zero_when_set = Some(FlatOpZeroMask { field, mask });
+        self
+    }
+
+    /// Bitmask `1u32 << self.bit`.
+    #[inline]
+    pub const fn mask(self) -> u32 {
+        1u32 << self.bit
+    }
+}
+
+/// Union mask of every declared bit in `bits`.
+#[inline]
+pub const fn flat_op_bit_flags_mask(bits: &[FlatOpFlagBitDesc]) -> u32 {
+    let mut mask = 0u32;
+    let mut i = 0;
+    while i < bits.len() {
+        mask |= 1u32 << bits[i].bit;
+        i += 1;
+    }
+    mask
+}
+
+/// Validates a `BitFlags` word against unknown bits and every declared `requires` mask.
+#[inline]
+pub const fn validate_flat_op_bit_flags(bits: &[FlatOpFlagBitDesc], flags: u32) -> bool {
+    let allowed = flat_op_bit_flags_mask(bits);
+    if (flags & allowed) != flags {
+        return false;
+    }
+    let mut i = 0;
+    while i < bits.len() {
+        let b = bits[i];
+        let m = 1u32 << b.bit;
+        if b.requires != 0 && (flags & m) != 0 && (flags & b.requires) != b.requires {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Wire type and validation constraint for one field inside a [`FlatOpDesc`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FlatOpFieldType {
     /// Single little-endian `u32` word.
     U32,
+    /// Single little-endian `u32` bitflag word. Validators reject unknown bits outside the union
+    /// of `bits`, enforce every bit's `requires` mask, and enforce any `zero_when_clear` /
+    /// `zero_when_set` cross-field zero-mask checks.
+    BitFlags {
+        /// Optional `SCREAMING_SNAKE_CASE` constant name for the union of all declared bits
+        /// (e.g. `Some("ALL_PAINT_FLAGS")`).
+        all_const_name: Option<&'static str>,
+        /// Named flag bits emitted as stream constants across every target language.
+        bits: &'static [FlatOpFlagBitDesc],
+    },
     /// Single little-endian `u32` RGBA8888 word (`r | (g << 8) | (b << 16) | (a << 24)`).
     ColorRgba,
     /// Single IEEE-754 little-endian `f32` word subject to [`FloatConstraint`].
@@ -269,5 +378,25 @@ mod tests {
         assert_eq!(EMPTY_OP.min_words(), 0);
         assert!(!EMPTY_OP.has_point_slice());
         assert!(!EMPTY_OP.has_str_slice());
+    }
+
+    #[test]
+    fn bit_flags_helpers_enforce_unknown_and_requires() {
+        const A: u32 = 1 << 0;
+        const B: u32 = 1 << 1;
+        const A_MOD: u32 = 1 << 2;
+        const BITS: &[FlatOpFlagBitDesc] = &[
+            FlatOpFlagBitDesc::new("FLAG_A", 0).zero_when_clear("a", 0xFFFF_FFFF),
+            FlatOpFlagBitDesc::new("FLAG_B", 1),
+            FlatOpFlagBitDesc::new("FLAG_A_MOD", 2)
+                .requires(A)
+                .zero_when_set("a", 0x00FF_FFFF),
+        ];
+        assert_eq!(flat_op_bit_flags_mask(BITS), A | B | A_MOD);
+        assert!(validate_flat_op_bit_flags(BITS, 0));
+        assert!(validate_flat_op_bit_flags(BITS, A));
+        assert!(validate_flat_op_bit_flags(BITS, A | A_MOD | B));
+        assert!(!validate_flat_op_bit_flags(BITS, A_MOD), "missing required A");
+        assert!(!validate_flat_op_bit_flags(BITS, A | (1 << 3)), "unknown bit");
     }
 }

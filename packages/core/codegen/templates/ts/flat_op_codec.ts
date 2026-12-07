@@ -12,6 +12,22 @@ export const NV_{{ m.screaming }}_{{ lim.screaming }} = {{ lim.max_len }};
 {%- if let Some(scope) = m.scope %}
 export const NV_{{ m.screaming }}_{{ scope.limit_screaming }} = {{ scope.max_depth }};
 {%- endif %}
+{%- for bit in m.flag_bits %}
+export const NV_{{ m.screaming }}_{{ bit.screaming }} = {{ bit.hex }};
+{%- endfor %}
+{%- for mask in m.flag_masks %}
+export const NV_{{ m.screaming }}_{{ mask.screaming }} = {{ mask.hex }};
+{%- endfor %}
+{%- if m.has_tinted_color %}
+
+export function resolve{{ m.name }}TintedColor(untinted: number, tinted: boolean, tint: number | null): number {
+  if (!tinted || tint === null) {
+    return untinted >>> 0;
+  }
+  const alpha = ((((tint >>> 24) & 0xff) * ((untinted >>> 24) & 0xff) + 127) / 255) | 0;
+  return ((tint & 0x00ffffff) | (alpha << 24)) >>> 0;
+}
+{%- endif %}
 
 export const Nv{{ m.name }}Opcode = {
 {%- for op in m.ops %}
@@ -33,6 +49,9 @@ export const Nv{{ m.name }}Error = {
   InvalidUtf8: 'invalid_utf8',
   NonZeroPadding: 'non_zero_padding',
 {%- endif %}
+{%- if m.has_bit_flags %}
+  InvalidFlags: 'invalid_flags',
+{%- endif %}
   TrailingBytes: 'trailing_bytes',
 } as const;
 
@@ -53,7 +72,14 @@ export interface Nv{{ m.name }}Sink {
 {%- endfor %}
 }
 
+{%- if m.has_bit_flags %}
+function validate{{ m.name }}View(view: DataView, outFlags?: { value: number }): Nv{{ m.name }}Error | null {
+  if (outFlags !== undefined) {
+    outFlags.value = 0;
+  }
+{%- else %}
 function validate{{ m.name }}View(view: DataView): Nv{{ m.name }}Error | null {
+{%- endif %}
   const total = view.byteLength;
   if (total < NV_{{ m.screaming }}_HEADER_SIZE) {
     return Nv{{ m.name }}Error.Truncated;
@@ -87,6 +113,9 @@ function validate{{ m.name }}View(view: DataView): Nv{{ m.name }}Error | null {
   }
 {%- if m.has_str_slice %}
   const raw = new Uint8Array(view.buffer, view.byteOffset, total);
+{%- endif %}
+{%- if m.has_bit_flags %}
+  let seenFlags = 0;
 {%- endif %}
 
   for (let i = 0; i < opCount; i++) {
@@ -200,6 +229,29 @@ function validate{{ m.name }}View(view: DataView): Nv{{ m.name }}Error | null {
 {%- endif %}
 {%- endif %}
 {%- endfor %}
+{%- for fc in op.flag_checks %}
+        const _flags_{{ fc.field_camel }} = view.getUint32(pos + {{ fc.byte_offset }}, true);
+        if (((_flags_{{ fc.field_camel }} & {{ fc.allowed_hex }}) >>> 0) !== _flags_{{ fc.field_camel }}) {
+          return Nv{{ m.name }}Error.InvalidFlags;
+        }
+{%- for req in fc.requires %}
+        if ((_flags_{{ fc.field_camel }} & {{ req.bit_hex }}) !== 0 && ((_flags_{{ fc.field_camel }} & {{ req.req_hex }}) >>> 0) !== {{ req.req_hex }}) {
+          return Nv{{ m.name }}Error.InvalidFlags;
+        }
+{%- endfor %}
+{%- for zc in fc.zero_checks %}
+{%- if zc.when_set %}
+        if ((_flags_{{ fc.field_camel }} & {{ zc.bit_hex }}) !== 0 && (view.getUint32(pos + {{ zc.target_byte_offset }}, true) & {{ zc.mask_hex }}) !== 0) {
+          return Nv{{ m.name }}Error.InvalidFlags;
+        }
+{%- else %}
+        if ((_flags_{{ fc.field_camel }} & {{ zc.bit_hex }}) === 0 && (view.getUint32(pos + {{ zc.target_byte_offset }}, true) & {{ zc.mask_hex }}) !== 0) {
+          return Nv{{ m.name }}Error.InvalidFlags;
+        }
+{%- endif %}
+{%- endfor %}
+        seenFlags = (seenFlags | _flags_{{ fc.field_camel }}) >>> 0;
+{%- endfor %}
 {%- if let Some(ps) = op.point_slice %}
         const ptCount = view.getUint32(pos + {{ ps.count_byte_offset }}, true);
         pos += {{ op.fixed_bytes }};
@@ -238,7 +290,15 @@ function validate{{ m.name }}View(view: DataView): Nv{{ m.name }}Error | null {
     }
   }
 
-  return pos === total ? null : Nv{{ m.name }}Error.TrailingBytes;
+  if (pos !== total) {
+    return Nv{{ m.name }}Error.TrailingBytes;
+  }
+{%- if m.has_bit_flags %}
+  if (outFlags !== undefined) {
+    outFlags.value = seenFlags;
+  }
+{%- endif %}
+  return null;
 }
 
 export function validate{{ m.name }}(bytes: Uint8Array): Nv{{ m.name }}Error | null {
@@ -247,6 +307,17 @@ export function validate{{ m.name }}(bytes: Uint8Array): Nv{{ m.name }}Error | n
   }
   return validate{{ m.name }}View(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
 }
+{%- if m.has_bit_flags %}
+
+export function validate{{ m.name }}WithFlags(bytes: Uint8Array): { error: Nv{{ m.name }}Error | null; seenFlags: number } {
+  if (bytes.byteLength < NV_{{ m.screaming }}_HEADER_SIZE) {
+    return { error: Nv{{ m.name }}Error.Truncated, seenFlags: 0 };
+  }
+  const out = { value: 0 };
+  const error = validate{{ m.name }}View(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), out);
+  return { error, seenFlags: out.value };
+}
+{%- endif %}
 
 export function decode{{ m.name }}(bytes: Uint8Array, sink: Nv{{ m.name }}Sink): Nv{{ m.name }}Error | null {
   if (bytes.byteLength < NV_{{ m.screaming }}_HEADER_SIZE) {

@@ -41,10 +41,18 @@ object SvgFixture {
         }
 
     val expectations: List<Pixel>
-        get() = lines.drop(1).map { line ->
+        get() = lines.drop(1).filterNot { it.startsWith("round ") }.map { line ->
             val f = line.trim().split(" ")
             assertEquals("x y UNTINTED TINTED: $line", 4, f.size)
             Pixel(f[0].toInt(), f[1].toInt(), argb(f[2]), argb(f[3]))
+        }
+
+    /** Shared `(tintA, paintA, wantA)` alpha-product rounding vectors from `native_paint.expect`. */
+    val roundingVectors: List<IntArray>
+        get() = lines.filter { it.startsWith("round ") }.map { line ->
+            val f = line.trim().split(" ")
+            assertEquals("round TINT_A PAINT_A WANT_A: $line", 4, f.size)
+            intArrayOf(f[1].toInt(), f[2].toInt(), f[3].toInt())
         }
 
     /** Packs `(r, g, b, a)` like the `nv.svg` tint word. */

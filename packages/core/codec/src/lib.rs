@@ -127,7 +127,8 @@ use core::ops::{Deref, DerefMut};
 /// }
 /// ```
 pub use flat_op::{
-    FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpScopeDesc, FlatOpStreamDesc,
+    flat_op_bit_flags_mask, validate_flat_op_bit_flags, FlatOpDesc, FlatOpFieldDesc,
+    FlatOpFieldType, FlatOpFlagBitDesc, FlatOpScopeDesc, FlatOpStreamDesc, FlatOpZeroMask,
     FloatConstraint,
 };
 pub use flat_op_str::{

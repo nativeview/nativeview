@@ -83,13 +83,23 @@ class SvgPictureTest {
         assertEquals("FFFFF0000e-;FCC2060C0n-;-S7A2060C0@4.0;F99FF8000n-;FFFFF00FFn-;FFF00A0A0nSCC2060C0@2.0;",
                 tinted.paints.toString());
         assertEquals(0x80112233, SvgPicture.argb(0x80332211));
-        final int[][] rounding = {{204, 153, 122}, {255, 153, 153}, {204, 255, 204}, {255, 0, 0}, {0, 255, 0},
-            {128, 128, 64}, {128, 129, 65}, {3, 128, 2}, {254, 1, 1}};
-        for (int[] v : rounding) {
-            final int tint = 0x00C06020 | (v[0] << 24);
-            assertEquals(0x00C06020 | (v[2] << 24), SvgPicture.resolvePaint(v[1] << 24, true, true, tint));
-            assertEquals(0xFF | (v[1] << 24), SvgPicture.resolvePaint(0xFF | (v[1] << 24), false, true, tint));
+        int roundCount = 0;
+        try {
+            for (String line : Files.readAllLines(fixturesDir().resolve("native_paint.expect"))) {
+                if (!line.startsWith("round ")) continue;
+                final String[] f = line.trim().split("\\s+");
+                final int tintA = Integer.parseInt(f[1]);
+                final int alpha = Integer.parseInt(f[2]);
+                final int want = Integer.parseInt(f[3]);
+                final int tint = 0x00C06020 | (tintA << 24);
+                assertEquals(0x00C06020 | (want << 24), SvgPicture.resolvePaint(alpha << 24, true, true, tint));
+                assertEquals(0xFF | (alpha << 24), SvgPicture.resolvePaint(0xFF | (alpha << 24), false, true, tint));
+                roundCount++;
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("svg expect fixture missing", e);
         }
+        assertTrue(roundCount >= 9, "shared rounding vectors covered");
         assertEquals(77 << 24, SvgPicture.resolvePaint(77 << 24, true, false, 0));
 
         final ByteBuffer big = ByteBuffer.allocate(bytes.length + 8).order(ByteOrder.BIG_ENDIAN);
@@ -146,5 +156,25 @@ class SvgPictureTest {
         final Recorder empty = new Recorder();
         assertFalse(SvgPicture.draw(bytes, 0f, 10f, false, 0, empty));
         assertEquals(0, empty.log.length());
+
+        // Strict generated flag validation + seenFlags tracking.
+        final int[] seen = new int[1];
+        assertEquals(null, NvSvgPicture.validate(bytes, seen));
+        assertTrue((seen[0] & SvgPicture.PAINT_CURRENT_COLOR_MASK) != 0);
+        final int[][] invalidPaints = {
+            {1 << 5, 0, 0},
+            {NvSvgPicture.PAINT_FILL_CURRENT_COLOR, 0, 0},
+            {NvSvgPicture.PAINT_STROKE_CURRENT_COLOR, 0, 0},
+            {0, 0xFF0000FF, 0},
+            {0, 0, 0xFF0000FF},
+            {NvSvgPicture.PAINT_FILL | NvSvgPicture.PAINT_FILL_CURRENT_COLOR, 0xFF000001, 0},
+            {NvSvgPicture.PAINT_STROKE | NvSvgPicture.PAINT_STROKE_CURRENT_COLOR, 0, 0xFF010000},
+        };
+        for (int[] tc : invalidPaints) {
+            final ByteBuffer p = ByteBuffer.allocate(28 + 20).order(ByteOrder.LITTLE_ENDIAN);
+            p.putInt(1).putInt(0).putInt(0).putFloat(0f).putFloat(0f).putFloat(10f).putFloat(10f);
+            p.putInt(NvSvgPicture.OP_PAINT_PATH).putInt(tc[0]).putInt(tc[1]).putInt(tc[2]).putFloat(1f);
+            assertEquals(NvSvgPicture.Error.INVALID_FLAGS, NvSvgPicture.validate(p.array()));
+        }
     }
 }

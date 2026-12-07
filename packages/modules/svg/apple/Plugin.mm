@@ -11,15 +11,6 @@
 
 namespace nv::svg::apple {
 
-static_assert(NV_APPLE_CG_SVG_MAX_OPS == svg::picture::kMaxSvgOps, "SVG max ops parity");
-static_assert(NV_APPLE_CG_SVG_PAINT_FILL == svg::kPaintFill, "SVG paint fill flag parity");
-static_assert(NV_APPLE_CG_SVG_PAINT_STROKE == svg::kPaintStroke, "SVG paint stroke flag parity");
-static_assert(NV_APPLE_CG_SVG_PAINT_EVEN_ODD == svg::kPaintEvenOdd, "SVG paint even-odd flag parity");
-static_assert(NV_APPLE_CG_SVG_PAINT_FILL_CURRENT_COLOR == svg::kPaintFillCurrentColor,
-              "SVG paint fill currentColor flag parity");
-static_assert(NV_APPLE_CG_SVG_PAINT_STROKE_CURRENT_COLOR == svg::kPaintStrokeCurrentColor,
-              "SVG paint stroke currentColor flag parity");
-
 bool render_svg_to_cgcontext(CGContextRef ctx, CGRect bounds, std::span<const uint8_t> bytes,
                              std::optional<uint32_t> tint, CGFloat corner_radius) noexcept {
   if (!svg::validated_header(bytes)) return false;

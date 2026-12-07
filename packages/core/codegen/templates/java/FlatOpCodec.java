@@ -29,6 +29,12 @@ public final class Nv{{ m.name }} {
 {%- if let Some(scope) = m.scope %}
     public static final int {{ scope.limit_screaming }} = {{ scope.max_depth }};
 {%- endif %}
+{%- for bit in m.flag_bits %}
+    public static final int {{ bit.screaming }} = 1 << {{ bit.bit }};
+{%- endfor %}
+{%- for mask in m.flag_masks %}
+    public static final int {{ mask.screaming }} = {{ mask.hex }};
+{%- endfor %}
 {%- for op in m.ops %}
     public static final int OP_{{ op.screaming }} = {{ op.opcode }};
 {%- endfor %}
@@ -44,6 +50,9 @@ public final class Nv{{ m.name }} {
 {%- if m.has_str_slice %}
         INVALID_UTF8,
         NON_ZERO_PADDING,
+{%- endif %}
+{%- if m.has_bit_flags %}
+        INVALID_FLAGS,
 {%- endif %}
         TRAILING_BYTES,
     }
@@ -69,12 +78,37 @@ public final class Nv{{ m.name }} {
 {%- endfor %}
     }
 
+{%- if m.has_tinted_color %}
+
+    public static int resolveTintedColor(int untintedRgba, boolean tinted, boolean hasTint, int tintRgba) {
+        if (!tinted || !hasTint) return untintedRgba;
+        final int alpha = ((tintRgba >>> 24) * (untintedRgba >>> 24) + 127) / 255;
+        return (tintRgba & 0x00FFFFFF) | (alpha << 24);
+    }
+{%- endif %}
+
     public static Error validate(byte[] bytes) {
         if (bytes == null) return Error.TRUNCATED;
         return validate(ByteBuffer.wrap(bytes), 0, bytes.length);
     }
 
+{%- if m.has_bit_flags %}
+    public static Error validate(byte[] bytes, int[] outSeenFlags) {
+        if (outSeenFlags != null && outSeenFlags.length > 0) outSeenFlags[0] = 0;
+        if (bytes == null) return Error.TRUNCATED;
+        return validate(ByteBuffer.wrap(bytes), 0, bytes.length, outSeenFlags);
+    }
+
     public static Error validate(ByteBuffer buf, int offset, int length) {
+        return validate(buf, offset, length, null);
+    }
+
+    public static Error validate(ByteBuffer buf, int offset, int length, int[] outSeenFlags) {
+        if (outSeenFlags != null && outSeenFlags.length > 0) outSeenFlags[0] = 0;
+        int seenFlags = 0;
+{%- else %}
+    public static Error validate(ByteBuffer buf, int offset, int length) {
+{%- endif %}
         if (!inBounds(buf, offset, length) || length < HEADER_SIZE) return Error.TRUNCATED;
         final long opCount = u32(buf, offset);
         if (opCount > {{ m.max_ops_screaming }}) return Error.OP_COUNT_EXCEEDS_LIMIT;
@@ -164,6 +198,21 @@ public final class Nv{{ m.name }} {
 {%- endif %}
 {%- endif %}
 {%- endfor %}
+{%- for fc in op.flag_checks %}
+                    final int _flags_{{ fc.field_camel }} = i32(buf, pos + {{ fc.byte_offset }});
+                    if ((_flags_{{ fc.field_camel }} & {{ fc.allowed_hex }}) != _flags_{{ fc.field_camel }}) return Error.INVALID_FLAGS;
+{%- for req in fc.requires %}
+                    if ((_flags_{{ fc.field_camel }} & {{ req.bit_hex }}) != 0 && (_flags_{{ fc.field_camel }} & {{ req.req_hex }}) != {{ req.req_hex }}) return Error.INVALID_FLAGS;
+{%- endfor %}
+{%- for zc in fc.zero_checks %}
+{%- if zc.when_set %}
+                    if ((_flags_{{ fc.field_camel }} & {{ zc.bit_hex }}) != 0 && (i32(buf, pos + {{ zc.target_byte_offset }}) & {{ zc.mask_hex }}) != 0) return Error.INVALID_FLAGS;
+{%- else %}
+                    if ((_flags_{{ fc.field_camel }} & {{ zc.bit_hex }}) == 0 && (i32(buf, pos + {{ zc.target_byte_offset }}) & {{ zc.mask_hex }}) != 0) return Error.INVALID_FLAGS;
+{%- endif %}
+{%- endfor %}
+                    seenFlags |= _flags_{{ fc.field_camel }};
+{%- endfor %}
 {%- if let Some(ps) = op.point_slice %}
                     final long ptCount = u32(buf, pos + {{ ps.count_byte_offset }});
                     pos += {{ op.fixed_bytes }};
@@ -191,7 +240,11 @@ public final class Nv{{ m.name }} {
                     return Error.UNKNOWN_OPCODE;
             }
         }
-        return pos == end ? null : Error.TRAILING_BYTES;
+        if (pos != end) return Error.TRAILING_BYTES;
+{%- if m.has_bit_flags %}
+        if (outSeenFlags != null && outSeenFlags.length > 0) outSeenFlags[0] = seenFlags;
+{%- endif %}
+        return null;
     }
 
     public static Error decode(ByteBuffer buf, int offset, int length, Sink sink) {

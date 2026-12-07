@@ -74,7 +74,7 @@ Uint8List _sampleSvgPicture() => _words(<int>[
     ]);
 
 /// `SvgTable`, `NvSvgPicture` flat-op validation/decoding, and helper parity (VM + JS).
-void runSvgPictureSuite(SvgCheck c) {
+void runSvgPictureSuite(SvgCheck c, {List<(int, int, int)>? roundingVectors}) {
   c.eq(NvSvgTables.all.length, 1, 'NvSvgTables.all length');
   c.eq(nvSvgTables.single.name, 'nv.svg', 'svg table name');
   c.eq(SvgTable.key, Key64.of('nv.svg'), 'SvgTable.key');
@@ -125,18 +125,29 @@ void runSvgPictureSuite(SvgCheck c) {
   ]);
   c.eq(NvSvgPicture.validate(negStroke), NvSvgPictureError.negativeFloat, 'negative strokeWidth');
 
-  // Helper parity with Rust nativeview_svg.
-  for (final (tintA, alpha, want) in [
-    (204, 153, 122),
-    (255, 153, 153),
-    (204, 255, 204),
-    (255, 0, 0),
-    (0, 255, 0),
-    (128, 128, 64),
-    (128, 129, 65),
-    (3, 128, 2),
-    (254, 1, 1),
+  // Strict generated paint-flag validation + seenFlags tracking.
+  final (validErr, seenFlags) = NvSvgPicture.validateWithFlags(pic);
+  c.eq(validErr, null, 'valid picture flags');
+  c.eq(seenFlags, nvSvgPaintFill | nvSvgPaintStroke, 'seenFlags captures paint flags');
+  for (final (label, flags, fill, stroke) in [
+    ('unknown flag bit', 1 << 5, 0, 0),
+    ('fill currentColor without fill', nvSvgPaintFillCurrentColor, 0, 0),
+    ('stroke currentColor without stroke', nvSvgPaintStrokeCurrentColor, 0, 0),
+    ('absent fill non-zero word', 0, 0xFF0000FF, 0),
+    ('absent stroke non-zero word', 0, 0, 0xFF0000FF),
+    ('fill currentColor non-zero rgb', nvSvgPaintFill | nvSvgPaintFillCurrentColor, 0xFF000001, 0),
+    ('stroke currentColor non-zero rgb', nvSvgPaintStroke | nvSvgPaintStrokeCurrentColor, 0, 0xFF010000),
   ]) {
+    final bad = _words(<int>[
+      1, 0, 0, _f32(0), _f32(0), _f32(10), _f32(10),
+      NvSvgPicture.opPaintPath, flags, fill, stroke, _f32(1.0),
+    ]);
+    c.eq(NvSvgPicture.validate(bad), NvSvgPictureError.invalidFlags, label);
+  }
+
+  // Helper parity with Rust nativeview_svg (rounding vectors loaded from native_paint.expect on VM).
+  final vectors = roundingVectors ?? const <(int, int, int)>[(204, 153, 122), (128, 129, 65), (254, 1, 1)];
+  for (final (tintA, alpha, want) in vectors) {
     final tint = 0x00C06020 | (tintA << 24);
     c.eq(nvSvgResolvePaint(alpha << 24, currentColor: true, tint: tint), 0x00C06020 | (want << 24), 'resolve tinted');
     c.eq(nvSvgResolvePaint(0xFF | (alpha << 24), currentColor: false, tint: tint), 0xFF | (alpha << 24), 'resolve fixed');

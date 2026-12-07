@@ -6,6 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+{%- if m.has_tinted_color %}
+#include <optional>
+{%- endif %}
 #include <span>
 {%- if m.has_str_slice %}
 #include <string_view>
@@ -26,6 +29,12 @@ inline constexpr size_t k{{ lim.pascal }} = {{ lim.max_len }}u;
 {%- if let Some(scope) = m.scope %}
 inline constexpr uint32_t k{{ scope.limit_pascal }} = {{ scope.max_depth }}u;
 {%- endif %}
+{%- for bit in m.flag_bits %}
+inline constexpr uint32_t k{{ bit.pascal }} = 1u << {{ bit.bit }}u;
+{%- endfor %}
+{%- for mask in m.flag_masks %}
+inline constexpr uint32_t k{{ mask.pascal }} = {{ mask.hex }}u;
+{%- endfor %}
 
 enum class Opcode : uint32_t {
 {%- for op in m.ops %}
@@ -69,6 +78,20 @@ struct ColorRgba {
 
   constexpr bool operator==(const ColorRgba&) const noexcept = default;
 };
+{%- if m.has_tinted_color %}
+
+[[nodiscard]] inline constexpr ColorRgba resolve_tinted_color(
+    ColorRgba untinted,
+    bool tinted,
+    std::optional<uint32_t> tint) noexcept {
+  if (!tinted || !tint) {
+    return untinted;
+  }
+  ColorRgba c = ColorRgba::from_u32(*tint);
+  c.a = static_cast<uint8_t>((uint32_t{c.a} * uint32_t{untinted.a} + 127u) / 255u);
+  return c;
+}
+{%- endif %}
 {%- endif %}
 
 namespace detail {
@@ -176,6 +199,9 @@ enum class Error : uint8_t {
   InvalidUtf8,
   NonZeroPadding,
 {%- endif %}
+{%- if m.has_bit_flags %}
+  InvalidFlags,
+{%- endif %}
   TrailingBytes,
 };
 
@@ -190,6 +216,9 @@ struct DecodeResult {
   Error error{Error::Ok};
   uint32_t ops_decoded{0};
   size_t bytes_consumed{0};
+{%- if m.has_bit_flags %}
+  uint32_t seen_flags{0};
+{%- endif %}
 
   constexpr bool ok() const noexcept { return error == Error::Ok; }
   explicit constexpr operator bool() const noexcept { return ok(); }
@@ -248,6 +277,9 @@ inline DecodeResult validate(std::span<const uint8_t> bytes) noexcept {
 
   const uint8_t* const data = bytes.data();
   uint32_t validated_ops = 0u;
+{%- if m.has_bit_flags %}
+  uint32_t seen_flags = 0u;
+{%- endif %}
   for (uint32_t i = 0u; i < op_count; ++i) {
     if (total - pos < 4u) {
       return DecodeResult{Error::Truncated, validated_ops, pos};
@@ -363,6 +395,31 @@ inline DecodeResult validate(std::span<const uint8_t> bytes) noexcept {
         }
 {%- endif %}
 {%- endfor %}
+{%- for fc in op.flag_checks %}
+        {
+          const uint32_t _flags = detail::read_le_u32_unaligned(data + pos + {{ fc.byte_offset }}u);
+          if ((_flags & {{ fc.allowed_hex }}u) != _flags) {
+            return DecodeResult{Error::InvalidFlags, validated_ops, pos + {{ fc.byte_offset }}u + 4u};
+          }
+{%- for req in fc.requires %}
+          if ((_flags & {{ req.bit_hex }}u) != 0u && (_flags & {{ req.req_hex }}u) != {{ req.req_hex }}u) {
+            return DecodeResult{Error::InvalidFlags, validated_ops, pos + {{ fc.byte_offset }}u + 4u};
+          }
+{%- endfor %}
+{%- for zc in fc.zero_checks %}
+{%- if zc.when_set %}
+          if ((_flags & {{ zc.bit_hex }}u) != 0u && (detail::read_le_u32_unaligned(data + pos + {{ zc.target_byte_offset }}u) & {{ zc.mask_hex }}u) != 0u) {
+            return DecodeResult{Error::InvalidFlags, validated_ops, pos + {{ zc.target_byte_offset }}u + 4u};
+          }
+{%- else %}
+          if ((_flags & {{ zc.bit_hex }}u) == 0u && (detail::read_le_u32_unaligned(data + pos + {{ zc.target_byte_offset }}u) & {{ zc.mask_hex }}u) != 0u) {
+            return DecodeResult{Error::InvalidFlags, validated_ops, pos + {{ zc.target_byte_offset }}u + 4u};
+          }
+{%- endif %}
+{%- endfor %}
+          seen_flags |= _flags;
+        }
+{%- endfor %}
 {%- if let Some(ps) = op.point_slice %}
         const uint32_t pt_count = detail::read_le_u32_unaligned(data + pos + {{ ps.count_byte_offset }}u);
         pos += {{ op.fixed_bytes }}u;
@@ -407,7 +464,11 @@ inline DecodeResult validate(std::span<const uint8_t> bytes) noexcept {
   if (pos != total) {
     return DecodeResult{Error::TrailingBytes, validated_ops, pos};
   }
+{%- if m.has_bit_flags %}
+  return DecodeResult{Error::Ok, validated_ops, pos, seen_flags};
+{%- else %}
   return DecodeResult{Error::Ok, validated_ops, pos};
+{%- endif %}
 }
 
 template <typename Visitor>

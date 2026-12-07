@@ -29,7 +29,7 @@ struct PainterPathBackend {
   void quad_to(float cx, float cy, float x, float y) { path.quadTo(cx, cy, x, y); }
   void cubic_to(float c1x, float c1y, float c2x, float c2y, float x, float y) { path.cubicTo(c1x, c1y, c2x, c2y, x, y); }
   void close() { path.closeSubpath(); }
-  void paint(const svg::Paint& s) {
+  void paint(const svg::ShapePaint& s) {
     if (s.fill) {
       path.setFillRule(s.even_odd ? Qt::OddEvenFill : Qt::WindingFill);
       p.fillPath(path, color(*s.fill));

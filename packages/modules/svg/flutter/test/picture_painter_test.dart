@@ -30,7 +30,7 @@ int _fixtureTint() {
   return c.$1 | c.$2 << 8 | c.$3 << 16 | c.$4 << 24;
 }
 
-List<(int, int, _Rgba8, _Rgba8)> _expectations() => _expectLines().skip(1).map((l) {
+List<(int, int, _Rgba8, _Rgba8)> _expectations() => _expectLines().skip(1).where((l) => !l.startsWith('round ')).map((l) {
       final f = l.trim().split(' ');
       expect(f, hasLength(4), reason: 'x y UNTINTED TINTED');
       return (int.parse(f[0]), int.parse(f[1]), _hex(f[2]), _hex(f[3]));

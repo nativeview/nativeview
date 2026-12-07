@@ -66,7 +66,7 @@ struct D2DGeometryRecorder {
     return SUCCEEDED(sink->Close()) ? geo : nullptr;
   }
 
-  void paint(const svg::Paint& p) {
+  void paint(const svg::ShapePaint& p) {
     if (ComPtr<ID2D1PathGeometry> geo = geometry(p.even_odd)) shapes.push_back({std::move(geo), p});
     reset();
   }
@@ -145,7 +145,7 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
   rt->SetTransform(D2D1::Matrix3x2F::Scale(t->scale, t->scale) * D2D1::Matrix3x2F::Translation(t->tx, t->ty) *
                    D2D1::Matrix3x2F::Translation(bounds.left, bounds.top) * prev);
   for (const SvgShape& shape : picture->shapes) {
-    const svg::Paint paint = svg::tinted(shape.paint, tint);
+    const svg::ShapePaint paint = svg::tinted(shape.paint, tint);
     if (paint.fill) {
       brush->SetColor(to_color(*paint.fill));
       rt->FillGeometry(shape.geometry.Get(), brush);

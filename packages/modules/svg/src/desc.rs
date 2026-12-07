@@ -2,7 +2,10 @@
 //! `nv.res.svg_picture` streams: `nativeview-cli codegen abi` renders it into the zero-allocation C++,
 //! Swift, Java, Dart, and TypeScript readers every native host draws `nv.svg` with.
 
-use nativeview_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
+use nativeview_codec::{
+    FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpFlagBitDesc, FlatOpStreamDesc,
+    FloatConstraint,
+};
 
 use crate::MAX_SVG_OPS;
 
@@ -26,8 +29,20 @@ pub const PAINT_FILL_CURRENT_COLOR: u32 = 1 << 3;
 /// `PaintPath.flags`: the stroke is `currentColor` (requires [`PAINT_STROKE`]); as
 /// [`PAINT_FILL_CURRENT_COLOR`] for `stroke`.
 pub const PAINT_STROKE_CURRENT_COLOR: u32 = 1 << 4;
-pub(crate) const ALL_PAINT_FLAGS: u32 =
-    PAINT_FILL | PAINT_STROKE | PAINT_EVEN_ODD | PAINT_FILL_CURRENT_COLOR | PAINT_STROKE_CURRENT_COLOR;
+
+/// Single-source bitflag specification for `PaintPath.flags`, consumed by both Rust validation
+/// and `cargo xtask codegen abi` (C++, Swift, Java, Dart, TypeScript).
+pub const PAINT_FLAG_BITS: &[FlatOpFlagBitDesc] = &[
+    FlatOpFlagBitDesc::new("PAINT_FILL", 0).zero_when_clear("fill", 0xFFFF_FFFF),
+    FlatOpFlagBitDesc::new("PAINT_STROKE", 1).zero_when_clear("stroke", 0xFFFF_FFFF),
+    FlatOpFlagBitDesc::new("PAINT_EVEN_ODD", 2),
+    FlatOpFlagBitDesc::new("PAINT_FILL_CURRENT_COLOR", 3)
+        .requires(PAINT_FILL)
+        .zero_when_set("fill", 0x00FF_FFFF),
+    FlatOpFlagBitDesc::new("PAINT_STROKE_CURRENT_COLOR", 4)
+        .requires(PAINT_STROKE)
+        .zero_when_set("stroke", 0x00FF_FFFF),
+];
 
 const fn coord(name: &'static str) -> FlatOpFieldDesc {
     FlatOpFieldDesc {
@@ -108,7 +123,10 @@ pub const SVG_PICTURE_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
             fields: &[
                 FlatOpFieldDesc {
                     name: "flags",
-                    ty: FlatOpFieldType::U32,
+                    ty: FlatOpFieldType::BitFlags {
+                        all_const_name: Some("ALL_PAINT_FLAGS"),
+                        bits: PAINT_FLAG_BITS,
+                    },
                 },
                 FlatOpFieldDesc {
                     name: "fill",

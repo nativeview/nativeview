@@ -37,7 +37,7 @@ struct WicD2DSegment {
 
 struct WicD2DShape {
   Microsoft::WRL::ComPtr<ID2D1PathGeometry> geometry;
-  Paint paint;
+  ShapePaint paint;
 };
 
 struct WicD2DRecorder {
@@ -55,7 +55,7 @@ struct WicD2DRecorder {
   void close() { path.push_back({4u, {}}); }
   void reset() { path.clear(); }
 
-  void paint(const Paint& p) {
+  void paint(const ShapePaint& p) {
     if (failed) {
       reset();
       return;

@@ -28,10 +28,17 @@ struct Expectation {
   Rgba8 tinted;  // under `tint()`
 };
 
-/// The shared `.expect` file: the fixture tint and every expected pixel.
+struct RoundingVector {
+  uint8_t tint_a = 0u;
+  uint8_t alpha = 0u;
+  uint8_t want = 0u;
+};
+
+/// The shared `.expect` file: the fixture tint, every expected pixel, and rounding vectors.
 struct Expectations {
   uint32_t tint = 0u;  // packed like `nv.svg`'s `tint` word (`r | g << 8 | b << 16 | a << 24`)
   std::vector<Expectation> pixels;
+  std::vector<RoundingVector> rounding;
 };
 
 inline std::vector<uint8_t> read_file(const char* name) {
@@ -66,6 +73,14 @@ inline Expectations expectations() {
       fields >> key >> hex;
       const Rgba8 c = parse_rgba8(hex);
       out.tint = uint32_t{c.r} | (uint32_t{c.g} << 8u) | (uint32_t{c.b} << 16u) | (uint32_t{c.a} << 24u);
+      continue;
+    }
+    if (line.rfind("round ", 0) == 0) {
+      std::string key;
+      unsigned ta = 0u, pa = 0u, wa = 0u;
+      fields >> key >> ta >> pa >> wa;
+      out.rounding.push_back(RoundingVector{static_cast<uint8_t>(ta), static_cast<uint8_t>(pa),
+                                            static_cast<uint8_t>(wa)});
       continue;
     }
     Expectation e;

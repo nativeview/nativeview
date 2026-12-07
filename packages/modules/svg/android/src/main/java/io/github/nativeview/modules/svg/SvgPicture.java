@@ -19,22 +19,19 @@ public final class SvgPicture {
     /** Resource kind of vector pictures ({@code nv.res.svg_picture}). */
     public static final Key64 KIND = NvSvgPicture.KIND;
 
-    /** {@code PaintPath.flags} bits ({@code nativeview_svg::PAINT_*}). */
-    public static final int PAINT_FILL = 1;
-    public static final int PAINT_STROKE = 1 << 1;
-    public static final int PAINT_EVEN_ODD = 1 << 2;
-    public static final int PAINT_FILL_CURRENT_COLOR = 1 << 3;
-    public static final int PAINT_STROKE_CURRENT_COLOR = 1 << 4;
+    /** {@code PaintPath.flags} bits single-sourced from {@link NvSvgPicture}. */
+    public static final int PAINT_FILL = NvSvgPicture.PAINT_FILL;
+    public static final int PAINT_STROKE = NvSvgPicture.PAINT_STROKE;
+    public static final int PAINT_EVEN_ODD = NvSvgPicture.PAINT_EVEN_ODD;
+    public static final int PAINT_FILL_CURRENT_COLOR = NvSvgPicture.PAINT_FILL_CURRENT_COLOR;
+    public static final int PAINT_STROKE_CURRENT_COLOR = NvSvgPicture.PAINT_STROKE_CURRENT_COLOR;
+    public static final int PAINT_CURRENT_COLOR_MASK = PAINT_FILL_CURRENT_COLOR | PAINT_STROKE_CURRENT_COLOR;
 
     /**
-     * {@code nativeview_svg::Paint::resolve} on packed RGBA: a {@code currentColor} paint ({@code untinted}
-     * is black at its opacity) takes {@code tint.rgb} at {@code (tint.a * opacity + 127) / 255};
-     * fixed colors never change.
+     * {@code nativeview_svg::Paint::resolve} delegated to generated {@link NvSvgPicture#resolveTintedColor}.
      */
     public static int resolvePaint(int untintedRgba, boolean currentColor, boolean hasTint, int tintRgba) {
-        if (!currentColor || !hasTint) return untintedRgba;
-        final int alpha = ((tintRgba >>> 24) * (untintedRgba >>> 24) + 127) / 255;
-        return (tintRgba & 0x00FFFFFF) | (alpha << 24);
+        return NvSvgPicture.resolveTintedColor(untintedRgba, currentColor, hasTint, tintRgba);
     }
 
     /**

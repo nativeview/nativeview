@@ -14,11 +14,12 @@
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Key64, Xxh64Hasher};
+use nativeview_codec::validate_flat_op_bit_flags;
 use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::desc::{
-    op_payload_words, ALL_PAINT_FLAGS, OP_CLOSE, OP_CUBIC_TO, OP_LINE_TO, OP_MOVE_TO,
-    OP_PAINT_PATH, OP_QUAD_TO, PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_STROKE,
+    op_payload_words, OP_CLOSE, OP_CUBIC_TO, OP_LINE_TO, OP_MOVE_TO, OP_PAINT_PATH, OP_QUAD_TO,
+    PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_FLAG_BITS, PAINT_STROKE,
     PAINT_STROKE_CURRENT_COLOR, SVG_PICTURE_CODEC_DESC,
 };
 use crate::picture::{
@@ -399,7 +400,7 @@ impl FlatResource for SvgPicture {
                 let width = f32::from_bits(width);
                 shapes += 1;
                 cmds = 0;
-                if flags & !ALL_PAINT_FLAGS != 0
+                if !validate_flat_op_bit_flags(PAINT_FLAG_BITS, flags)
                     || !PaintSlot::FILL.is_canonical(flags, fill)
                     || !PaintSlot::STROKE.is_canonical(flags, stroke)
                     || !(width.is_finite() && width >= 0.0)

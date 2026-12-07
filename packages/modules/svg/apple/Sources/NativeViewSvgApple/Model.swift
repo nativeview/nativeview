@@ -14,17 +14,14 @@ public enum NvSvgPaint: Hashable, Sendable {
     /// SVG `currentColor`: inherits node tint (or opaque black when untinted) at `alpha / 255`.
     case currentColor(alpha: UInt8)
 
-    /// Resolves this paint under an optional node `tint`, bit-identical to `nativeview_svg::Paint::resolve`.
+    /// Resolves this paint under an optional node `tint`, delegated to generated `NvSvgPicture.resolveTintedColor`.
     public func resolve(tint: Rgba?) -> Rgba {
         switch self {
         case .color(let fixed):
             return fixed
         case .currentColor(let alpha):
-            guard let t = tint else {
-                return Rgba(r: 0, g: 0, b: 0, a: alpha)
-            }
-            let combinedAlpha = UInt8((UInt32(t.a) * UInt32(alpha) + 127) / 255)
-            return Rgba(r: t.r, g: t.g, b: t.b, a: combinedAlpha)
+            let resolved = NvSvgPicture.resolveTintedColor(UInt32(alpha) << 24, tinted: true, tint: tint?.packed)
+            return Rgba(packed: resolved)
         }
     }
 }
@@ -99,14 +96,13 @@ public struct NvSvgShape: Hashable, Sendable {
 
 /// Decoded `nv.svg` row + validated `nv.res.svg_picture` flat op stream.
 public struct NvSvgModel: Hashable, Sendable {
-    /// `PaintPath.flags` bit constants matching `nativeview_svg::PAINT_*`.
-    public static let paintFillFlag: UInt32 = 1 << 0
-    public static let paintStrokeFlag: UInt32 = 1 << 1
-    public static let paintEvenOddFlag: UInt32 = 1 << 2
-    public static let paintFillCurrentColorFlag: UInt32 = 1 << 3
-    public static let paintStrokeCurrentColorFlag: UInt32 = 1 << 4
-    public static let allPaintFlags: UInt32 =
-        paintFillFlag | paintStrokeFlag | paintEvenOddFlag | paintFillCurrentColorFlag | paintStrokeCurrentColorFlag
+    /// `PaintPath.flags` bit constants single-sourced from `NvSvgPicture.generated.swift`.
+    public static let paintFillFlag: UInt32 = NvSvgPicture.paintFill
+    public static let paintStrokeFlag: UInt32 = NvSvgPicture.paintStroke
+    public static let paintEvenOddFlag: UInt32 = NvSvgPicture.paintEvenOdd
+    public static let paintFillCurrentColorFlag: UInt32 = NvSvgPicture.paintFillCurrentColor
+    public static let paintStrokeCurrentColorFlag: UInt32 = NvSvgPicture.paintStrokeCurrentColor
+    public static let allPaintFlags: UInt32 = NvSvgPicture.allPaintFlags
 
     public static let maxShapes = 4096
     public static let maxCommandsPerShape = 65536
@@ -116,19 +112,26 @@ public struct NvSvgModel: Hashable, Sendable {
     public let shapes: [NvSvgShape]
     public let tint: Rgba?
     public let mirrorDirectional: Bool
+    public let hasCurrentColor: Bool
 
     public init(
         contentHash: UInt64,
         viewBox: NvSvgViewBox,
         shapes: [NvSvgShape],
         tint: Rgba? = nil,
-        mirrorDirectional: Bool = false
+        mirrorDirectional: Bool = false,
+        hasCurrentColor: Bool? = nil
     ) {
         self.contentHash = contentHash
         self.viewBox = viewBox
         self.shapes = shapes
         self.tint = tint
         self.mirrorDirectional = mirrorDirectional
+        self.hasCurrentColor = hasCurrentColor ?? shapes.contains { s in
+            if case .currentColor = s.fill { return true }
+            if case .currentColor = s.stroke { return true }
+            return false
+        }
     }
 
     /// Decodes a validated `nv.res.svg_picture` flat binary payload into a `Sendable` model.
@@ -141,7 +144,10 @@ public struct NvSvgModel: Hashable, Sendable {
         tint: Rgba? = nil,
         mirrorDirectional: Bool = false
     ) -> NvSvgModel? {
-        guard NvSvgPicture.validate(raw) == nil, raw.count >= NvSvgPicture.headerSize else { return nil }
+        var seenFlags: UInt32 = 0
+        guard NvSvgPicture.validate(raw, seenFlags: &seenFlags) == nil, raw.count >= NvSvgPicture.headerSize else {
+            return nil
+        }
         let hashLo = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
         let hashHi = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self))
         let expectedHash = UInt64(hashLo) | (UInt64(hashHi) << 32)
@@ -154,12 +160,14 @@ public struct NvSvgModel: Hashable, Sendable {
         var collector = ShapeCollector()
         NvSvgPicture.streamValidated(raw, into: &collector)
         guard !collector.failed, collector.pendingCommands.isEmpty else { return nil }
+        let hasCC = (seenFlags & (NvSvgPicture.paintFillCurrentColor | NvSvgPicture.paintStrokeCurrentColor)) != 0
         return NvSvgModel(
             contentHash: expectedHash,
             viewBox: collector.viewBox,
             shapes: collector.shapes,
             tint: tint,
-            mirrorDirectional: mirrorDirectional
+            mirrorDirectional: mirrorDirectional,
+            hasCurrentColor: hasCC
         )
     }
 
@@ -302,26 +310,21 @@ private struct ShapeCollector: NvSvgPictureSink {
 
     mutating func onPaintPath(flags: UInt32, fill: UInt32, stroke: UInt32, strokeWidth: Float) {
         guard !failed else { return }
-        guard (flags & ~NvSvgModel.allPaintFlags) == 0,
-              shapes.count < NvSvgModel.maxShapes,
-              strokeWidth.isFinite, strokeWidth >= 0,
-              let decodedFill = decodePaint(
-                  flags: flags,
-                  presentBit: NvSvgModel.paintFillFlag,
-                  currentColorBit: NvSvgModel.paintFillCurrentColorFlag,
-                  word: fill
-              ),
-              let decodedStroke = decodePaint(
-                  flags: flags,
-                  presentBit: NvSvgModel.paintStrokeFlag,
-                  currentColorBit: NvSvgModel.paintStrokeCurrentColorFlag,
-                  word: stroke
-              )
-        else {
+        guard shapes.count < NvSvgModel.maxShapes else {
             failed = true
             return
         }
-        let rule: NvSvgFillRule = (flags & NvSvgModel.paintEvenOddFlag) != 0 ? .evenOdd : .nonZero
+        let decodedFill: NvSvgPaint? = (flags & NvSvgPicture.paintFill) == 0
+            ? nil
+            : ((flags & NvSvgPicture.paintFillCurrentColor) != 0
+                ? .currentColor(alpha: UInt8(truncatingIfNeeded: fill >> 24))
+                : .color(Rgba(packed: fill)))
+        let decodedStroke: NvSvgPaint? = (flags & NvSvgPicture.paintStroke) == 0
+            ? nil
+            : ((flags & NvSvgPicture.paintStrokeCurrentColor) != 0
+                ? .currentColor(alpha: UInt8(truncatingIfNeeded: stroke >> 24))
+                : .color(Rgba(packed: stroke)))
+        let rule: NvSvgFillRule = (flags & NvSvgPicture.paintEvenOdd) != 0 ? .evenOdd : .nonZero
         shapes.append(NvSvgShape(
             commands: pendingCommands,
             fill: decodedFill,
@@ -339,25 +342,5 @@ private struct ShapeCollector: NvSvgPictureSink {
             return
         }
         pendingCommands.append(cmd)
-    }
-
-    /// Returns `nil` when invalid/non-canonical, `.some(nil)` when absent, `.some(paint)` when present.
-    private func decodePaint(
-        flags: UInt32,
-        presentBit: UInt32,
-        currentColorBit: UInt32,
-        word: UInt32
-    ) -> NvSvgPaint?? {
-        let isPresent = (flags & presentBit) != 0
-        let isCurrent = (flags & currentColorBit) != 0
-        if !isPresent {
-            guard !isCurrent, word == 0 else { return nil }
-            return .some(nil)
-        }
-        if isCurrent {
-            guard (word & 0x00FF_FFFF) == 0 else { return nil }
-            return .some(.currentColor(alpha: UInt8(truncatingIfNeeded: word >> 24)))
-        }
-        return .some(.color(Rgba(packed: word)))
     }
 }

@@ -28,7 +28,7 @@ using namespace nv::svg;
 
 struct Recorder {
   std::string log;
-  std::vector<Paint> paints;
+  std::vector<ShapePaint> paints;
   Transform t;
   int resets = 0;
 
@@ -38,7 +38,7 @@ struct Recorder {
   void quad_to(float, float, float, float) { log += 'Q'; }
   void cubic_to(float, float, float, float, float, float) { log += 'C'; }
   void close() { log += 'Z'; }
-  void paint(const Paint& p) {
+  void paint(const ShapePaint& p) {
     log += '|';
     paints.push_back(p);
   }
@@ -80,16 +80,16 @@ void test_fixture_call_stream() {
   CHECK(tinted.paints[5].fill->to_u32() == r.paints[5].fill->to_u32() && tinted.paints[5].stroke->to_u32() == tint);
 }
 
-/// `resolve_paint` is `nativeview_svg::Paint::resolve`, exact at both ends of the opacity product.
+/// `resolve_paint` is `nativeview_svg::Paint::resolve`, verified against the shared fixture vectors.
 void test_resolve_paint_rounding() {
   const auto with_alpha = [](uint8_t a) { return SvgColor::from_u32(uint32_t{a} << 24u); };
-  for (const auto& [tint_a, alpha, want] : {std::array<uint32_t, 3>{204u, 153u, 122u}, {255u, 153u, 153u},
-                                            {204u, 255u, 204u}, {255u, 0u, 0u}, {0u, 255u, 0u}, {128u, 128u, 64u},
-                                            {128u, 129u, 65u}, {3u, 128u, 2u}, {254u, 1u, 1u}}) {
-    const uint32_t tint = 0x00C06020u | (tint_a << 24u);
-    const SvgColor got = resolve_paint(with_alpha(static_cast<uint8_t>(alpha)), true, tint);
-    CHECK(got.to_u32() == ((tint & 0x00FFFFFFu) | (want << 24u)));
-    CHECK(resolve_paint(with_alpha(static_cast<uint8_t>(alpha)), false, tint).a == alpha);
+  const auto vectors = fixture::expectations().rounding;
+  CHECK(vectors.size() >= 9u);
+  for (const fixture::RoundingVector& v : vectors) {
+    const uint32_t tint = 0x00C06020u | (uint32_t{v.tint_a} << 24u);
+    const SvgColor got = resolve_paint(with_alpha(v.alpha), true, tint);
+    CHECK(got.to_u32() == ((tint & 0x00FFFFFFu) | (uint32_t{v.want} << 24u)));
+    CHECK(resolve_paint(with_alpha(v.alpha), false, tint).a == v.alpha);
   }
   CHECK(resolve_paint(with_alpha(77u), true, std::nullopt).to_u32() == 77u << 24u);
 }
@@ -171,6 +171,37 @@ void test_hostile_payloads_draw_nothing() {
   // Valid bytes into an empty target draw nothing either.
   Recorder r;
   CHECK(!draw_picture(bytes, 0.0f, 100.0f, std::nullopt, r) && r.log.empty());
+
+  // Strict generated paint-flag validation: unknown bits, missing required paint bit,
+  // non-zero absent paint words, and non-zero RGB in currentColor words are all rejected.
+  const auto make_paint = [](uint32_t flags, uint32_t fill, uint32_t stroke) {
+    std::vector<uint8_t> b;
+    const auto u32 = [&](uint32_t v) {
+      for (unsigned i = 0u; i < 4u; ++i) b.push_back(static_cast<uint8_t>(v >> (8u * i)));
+    };
+    const auto f32 = [&](float v) {
+      uint32_t bits = 0u;
+      std::memcpy(&bits, &v, 4u);
+      u32(bits);
+    };
+    u32(1u); u32(0u); u32(0u);
+    f32(0.0f); f32(0.0f); f32(10.0f); f32(10.0f);
+    u32(static_cast<uint32_t>(picture::Opcode::PaintPath));
+    u32(flags); u32(fill); u32(stroke); f32(1.0f);
+    return b;
+  };
+  CHECK(picture::validate(make_paint(kPaintFill | kPaintFillCurrentColor, 0x80000000u, 0u)).ok());
+  CHECK(picture::validate(make_paint(kPaintFill | kPaintFillCurrentColor, 0x80000000u, 0u)).seen_flags ==
+        (kPaintFill | kPaintFillCurrentColor));
+  CHECK(picture::validate(make_paint(1u << 5u, 0u, 0u)).error == picture::Error::InvalidFlags);
+  CHECK(picture::validate(make_paint(kPaintFillCurrentColor, 0u, 0u)).error == picture::Error::InvalidFlags);
+  CHECK(picture::validate(make_paint(kPaintStrokeCurrentColor, 0u, 0u)).error == picture::Error::InvalidFlags);
+  CHECK(picture::validate(make_paint(0u, 0xFF0000FFu, 0u)).error == picture::Error::InvalidFlags);
+  CHECK(picture::validate(make_paint(0u, 0u, 0xFF0000FFu)).error == picture::Error::InvalidFlags);
+  CHECK(picture::validate(make_paint(kPaintFill | kPaintFillCurrentColor, 0xFF000001u, 0u)).error ==
+        picture::Error::InvalidFlags);
+  CHECK(picture::validate(make_paint(kPaintStroke | kPaintStrokeCurrentColor, 0u, 0xFF010000u)).error ==
+        picture::Error::InvalidFlags);
 }
 
 bool same_color(std::optional<SvgColor> a, std::optional<SvgColor> b) {
@@ -192,10 +223,10 @@ void test_record_then_tint_matches_draw() {
   CHECK(recorded.t.scale == -1.0f);  // no transform call
   CHECK(recorded.log == drawn.log && recorded.paints.size() == drawn.paints.size() && !drawn.paints.empty());
   for (size_t i = 0; i < recorded.paints.size() && i < drawn.paints.size(); ++i) {
-    const Paint t = tinted(recorded.paints[i], tint);
+    const ShapePaint t = tinted(recorded.paints[i], tint);
     CHECK(same_color(t.fill, drawn.paints[i].fill) && same_color(t.stroke, drawn.paints[i].stroke));
     CHECK(t.stroke_width == drawn.paints[i].stroke_width && t.even_odd == drawn.paints[i].even_odd);
-    const Paint plain = tinted(recorded.paints[i], std::nullopt);
+    const ShapePaint plain = tinted(recorded.paints[i], std::nullopt);
     CHECK(same_color(plain.fill, recorded.paints[i].fill) && same_color(plain.stroke, recorded.paints[i].stroke));
   }
   Recorder rejected;

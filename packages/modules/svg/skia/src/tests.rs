@@ -187,6 +187,7 @@ fn skia_paints_the_shared_native_fixture() {
     let [r, g, b, a] = rgba(lines.next().and_then(|l| l.strip_prefix("tint ")).expect("tint line"));
     let tint = ColorRgba::rgba(r, g, b, a);
     let pixels: Vec<(usize, usize, [u8; 4], [u8; 4])> = lines
+        .filter(|l| !l.starts_with("round "))
         .map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
             (f[0].parse().expect("x"), f[1].parse().expect("y"), rgba(f[2]), rgba(f[3]))

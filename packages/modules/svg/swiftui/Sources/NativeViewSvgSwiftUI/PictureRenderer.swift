@@ -8,17 +8,16 @@ import SwiftUI
 /// shared `NativeViewSvgAppleCore` CoreGraphics SVG renderer (`nv_apple_cg_svg_render_bytes`) via
 /// `GraphicsContext.withCGContext`.
 public enum NvSvgPictureRenderer {
-    /// `PaintPath.flags` bits (`nativeview_svg::PAINT_*`).
-    public static let paintFill: UInt32 = UInt32(NV_APPLE_CG_SVG_PAINT_FILL)
-    public static let paintStroke: UInt32 = UInt32(NV_APPLE_CG_SVG_PAINT_STROKE)
-    public static let paintEvenOdd: UInt32 = UInt32(NV_APPLE_CG_SVG_PAINT_EVEN_ODD)
-    public static let paintFillCurrentColor: UInt32 = UInt32(NV_APPLE_CG_SVG_PAINT_FILL_CURRENT_COLOR)
-    public static let paintStrokeCurrentColor: UInt32 = UInt32(NV_APPLE_CG_SVG_PAINT_STROKE_CURRENT_COLOR)
+    /// `PaintPath.flags` bits single-sourced from `NvSvgPicture.generated.swift`.
+    public static let paintFill: UInt32 = NvSvgPicture.paintFill
+    public static let paintStroke: UInt32 = NvSvgPicture.paintStroke
+    public static let paintEvenOdd: UInt32 = NvSvgPicture.paintEvenOdd
+    public static let paintFillCurrentColor: UInt32 = NvSvgPicture.paintFillCurrentColor
+    public static let paintStrokeCurrentColor: UInt32 = NvSvgPicture.paintStrokeCurrentColor
 
-    /// `nativeview_svg::Paint::resolve` on packed RGBA: a `currentColor` paint (`untinted` is black at its
-    /// opacity) takes `tint.rgb` at `(tint.a * opacity + 127) / 255`; fixed colors never change.
+    /// `nativeview_svg::Paint::resolve` delegated to the generated flat-op helper.
     public static func resolvePaint(_ untinted: UInt32, currentColor: Bool, tint: UInt32?) -> UInt32 {
-        nv_apple_cg_svg_resolve_paint(untinted, currentColor, tint != nil, tint ?? 0)
+        NvSvgPicture.resolveTintedColor(untinted, tinted: currentColor, tint: tint)
     }
 
     /// `(scale, offsetX, offsetY)` mapping the `viewBox` (from a validated header: finite, with a

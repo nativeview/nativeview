@@ -24,7 +24,7 @@ final class NvSvgPictureRendererTests: XCTestCase {
         [UInt8](try Data(contentsOf: Self.fixtures.appendingPathComponent("native_paint.svgpic")))
     }
 
-    private func expectations() throws -> (tint: UInt32, pixels: [Expect]) {
+    private func expectations() throws -> (tint: UInt32, pixels: [Expect], rounding: [(UInt32, UInt32, UInt32)]) {
         let text = try String(contentsOf: Self.fixtures.appendingPathComponent("native_paint.expect"), encoding: .utf8)
         let rgba = { (hex: Substring) -> Rgba8? in
             guard let v = UInt32(hex, radix: 16) else { return nil }
@@ -32,17 +32,20 @@ final class NvSvgPictureRendererTests: XCTestCase {
         }
         var tint: UInt32?
         var pixels: [Expect] = []
+        var rounding: [(UInt32, UInt32, UInt32)] = []
         for line in text.split(separator: "\n") where !line.hasPrefix("#") {
             let f = line.split(separator: " ")
             if f.count == 2, f[0] == "tint", let c = rgba(f[1]) {
                 tint = UInt32(c.0) | UInt32(c.1) << 8 | UInt32(c.2) << 16 | UInt32(c.3) << 24
+            } else if f.count == 4, f[0] == "round" {
+                rounding.append((try XCTUnwrap(UInt32(f[1])), try XCTUnwrap(UInt32(f[2])), try XCTUnwrap(UInt32(f[3]))))
             } else {
                 let x = try XCTUnwrap(Int(f[0])), y = try XCTUnwrap(Int(f[1]))
                 XCTAssertEqual(f.count, 4, "x y UNTINTED TINTED")
                 pixels.append(Expect(x: x, y: y, untinted: try XCTUnwrap(rgba(f[2])), tinted: try XCTUnwrap(rgba(f[3]))))
             }
         }
-        return (try XCTUnwrap(tint), pixels)
+        return (try XCTUnwrap(tint), pixels, rounding)
     }
 
     @MainActor
@@ -106,8 +109,10 @@ final class NvSvgPictureRendererTests: XCTestCase {
         try check(try render(try picture(), width: 100, height: 100, tint: tint), offsetX: 0, tinted: true, "swiftui tint")
     }
 
-    func testResolvePaintMatchesRust() {
-        for (tintA, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64), (128, 129, 65), (3, 128, 2), (254, 1, 1)] as [(UInt32, UInt32, UInt32)] {
+    func testResolvePaintMatchesRust() throws {
+        let vectors = try expectations().rounding
+        XCTAssertGreaterThanOrEqual(vectors.count, 9)
+        for (tintA, alpha, want) in vectors {
             let tint = 0x00C0_6020 | tintA << 24
             XCTAssertEqual(NvSvgPictureRenderer.resolvePaint(alpha << 24, currentColor: true, tint: tint), 0x00C0_6020 | want << 24)
             XCTAssertEqual(NvSvgPictureRenderer.resolvePaint(0x0000_00FF | alpha << 24, currentColor: false, tint: tint), 0x0000_00FF | alpha << 24)

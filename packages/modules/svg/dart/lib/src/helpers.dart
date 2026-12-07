@@ -3,25 +3,23 @@ library;
 
 import 'package:nativeview_host/nativeview_host.dart' show Key64;
 
+import 'nv_svg_picture.generated.dart';
 import 'nv_svg_tables.generated.dart';
 
 /// Resource kind of `nv.svg` pictures (`nv.res.svg_picture`), single-sourced from [SvgTable].
 const Key64 svgPictureResourceKind = SvgTable.pictureResourceKind;
 
-/// `PaintPath.flags` bits (`nativeview_svg::PAINT_*`).
-const int nvSvgPaintFill = 1;
-const int nvSvgPaintStroke = 1 << 1;
-const int nvSvgPaintEvenOdd = 1 << 2;
-const int nvSvgPaintFillCurrentColor = 1 << 3;
-const int nvSvgPaintStrokeCurrentColor = 1 << 4;
+/// `PaintPath.flags` bits single-sourced from [NvSvgPicture].
+const int nvSvgPaintFill = NvSvgPicture.paintFill;
+const int nvSvgPaintStroke = NvSvgPicture.paintStroke;
+const int nvSvgPaintEvenOdd = NvSvgPicture.paintEvenOdd;
+const int nvSvgPaintFillCurrentColor = NvSvgPicture.paintFillCurrentColor;
+const int nvSvgPaintStrokeCurrentColor = NvSvgPicture.paintStrokeCurrentColor;
+const int nvSvgPaintCurrentColorMask = nvSvgPaintFillCurrentColor | nvSvgPaintStrokeCurrentColor;
 
-/// `nativeview_svg::Paint::resolve` on packed RGBA: a `currentColor` paint ([untinted] is black at its
-/// opacity) takes `tint.rgb` at `(tint.a * opacity + 127) / 255`; fixed colors never change.
-int nvSvgResolvePaint(int untinted, {required bool currentColor, int? tint}) {
-  if (!currentColor || tint == null) return untinted;
-  final alpha = (((tint >>> 24) & 0xFF) * ((untinted >>> 24) & 0xFF) + 127) ~/ 255;
-  return (tint & 0x00FFFFFF) | (alpha << 24);
-}
+/// `nativeview_svg::Paint::resolve` delegated to generated [NvSvgPicture.resolveTintedColor].
+int nvSvgResolvePaint(int untinted, {required bool currentColor, int? tint}) =>
+    NvSvgPicture.resolveTintedColor(untinted, tinted: currentColor, tint: tint);
 
 /// `nativeview_svg::view_box_transform`: `(scale, dx, dy)` mapping the `viewBox` (from a validated header:
 /// finite, with a positive extent) into `(0, 0, w, h)` (uniform `xMidYMid meet`); `null` when

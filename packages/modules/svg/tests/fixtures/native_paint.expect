@@ -24,3 +24,15 @@ tint 2060C0CC
 50 47 00000000 00000000
 91 53 00A0A0FF 00A0A0FF
 86 53 000000FF 1A6DBAFF
+# Shared `resolve_paint` / `Paint::resolve` alpha-product rounding vectors:
+# `round TINT_A PAINT_A EXPECTED_A` for `(TINT_A * PAINT_A + 127) / 255`.
+# The last three distinguish round-to-nearest from truncation.
+round 204 153 122
+round 255 153 153
+round 204 255 204
+round 255 0 0
+round 0 255 0
+round 128 128 64
+round 128 129 65
+round 3 128 2
+round 254 1 1
