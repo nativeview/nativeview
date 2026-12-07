@@ -194,15 +194,22 @@ pub struct LayoutRect {
 }
 
 impl LayoutRect {
+    /// Returns `true` when all four fields (`x`, `y`, `width`, `height`) are finite.
+    #[inline]
+    pub const fn is_finite(self) -> bool {
+        nativeview_abi::NvLayoutRect {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+        .is_finite()
+    }
+
     /// Returns `true` when all coordinates are finite and `width > 0.0 && height > 0.0`.
     #[inline]
     pub const fn is_finite_non_empty(self) -> bool {
-        self.x.is_finite()
-            && self.y.is_finite()
-            && self.width.is_finite()
-            && self.height.is_finite()
-            && self.width > 0.0
-            && self.height > 0.0
+        self.is_finite() && self.width > 0.0 && self.height > 0.0
     }
 }
 

@@ -8,13 +8,13 @@ publish = false
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-backend-skia = { workspace = true }
+nativeview-engine = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-motion = { workspace = true }
 nativeview-store = { workspace = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
-nativeview-engine = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -1,13 +1,14 @@
 //! O(dirty) fast paths for [`crate::CompositorScene`]: top-layer overlay anchor/resize refresh
 //! and zero-allocation in-place plugin epoch patching.
 
+use nativeview_abi::NodeId;
 use nativeview_layout::{InspectorHeatTracker, StoreLayoutEngine};
 use nativeview_store::ChangeSet;
 
 use crate::chunks::LocalPaintOp;
 use crate::emit::SceneSyncEnv;
 use crate::hooks::{CompositorFrameHooks, CompositorPlugins, PluginPaintPhase};
-use crate::CompositorScene;
+use crate::{CompositorScene, SceneDirtyKind};
 
 impl CompositorScene {
     /// Updates top-layer overlay positions after scroll, `DebugId`, or `Transform` changes, and
@@ -38,7 +39,8 @@ impl CompositorScene {
                 continue;
             };
             if let Some(ro) = env.layout_scene.resolved_overlay(node_id)
-                && let Some(base) = env.layout_scene.layout_of(node_id)
+                && let Some(base) =
+                    env.frame_hooks.resolve_rect(node_id, env.layout_scene.layout_of(node_id))
             {
                 let tf = &mut self.props.transforms[tcidx.index()];
                 let nx = ro.origin_x - base.x;
@@ -72,6 +74,58 @@ impl CompositorScene {
             self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
         }
         moved
+    }
+
+    /// O(dirty) in-place geometry patch for live rect overrides (e.g. 120 Hz `anchor-fill` glide).
+    /// Updates `TransformNode` bounds directly with zero relayout, re-emitting local paint ops
+    /// only when a node's width or height changed, and refreshes affected scroll scope bands.
+    pub fn update_rect_override_nodes<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
+        &mut self,
+        env: &SceneSyncEnv<'_, L, H, P>,
+        nodes: &[NodeId],
+    ) {
+        if !self.initialized || nodes.is_empty() {
+            return;
+        }
+        self.begin_dirty_queue();
+        let mut any_resized = false;
+        for &id in nodes {
+            let Some(cidx) = self.live_chunk_idx(id) else {
+                continue;
+            };
+            let Some((w, h, prev_size_eq)) = self.apply_layout_geometry(env, id, cidx) else {
+                continue;
+            };
+            if !prev_size_eq {
+                let scroll_idx = self.props.transforms[cidx.index()].scroll_idx;
+                if scroll_idx.is_some()
+                    && let Some(sc) = self.props.scrolls.get_mut(scroll_idx.index())
+                {
+                    *sc = env.build_scroll_property_node(id, w, h);
+                }
+                self.enqueue_dirty(id);
+                any_resized = true;
+            }
+        }
+        if any_resized {
+            self.reemit_dirty_nodes_with_inheritance(env, None);
+        }
+        self.begin_dirty_queue();
+        for &id in nodes {
+            self.enqueue_dirty(id);
+        }
+        let len = self.dirty_nodes_scratch.len();
+        self.refresh_scope_bands_for_dirty(env.store, len);
+        if !self.props.top_layer_chunks.is_empty() {
+            let _ = self.refresh_top_layer_overlays(env, None);
+        }
+        self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
+        self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
+        self.stats.composite_fast_paths += 1;
     }
 
     /// Zero-allocation fast path for plugin-only repaints (e.g. 120 Hz direct `Canvas::generation`

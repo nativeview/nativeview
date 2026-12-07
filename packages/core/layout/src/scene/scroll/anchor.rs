@@ -63,11 +63,6 @@ fn is_clip_box(store: &NodeStore, id: NodeId, style: &StackingStyle) -> bool {
     store.has::<Scroll>(id) || clips(style.overflow_x) || clips(style.overflow_y)
 }
 
-#[inline]
-fn rect_is_finite(r: LayoutRect) -> bool {
-    r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite()
-}
-
 /// Returns `true` when `candidate` is still a live descendant of `ancestor` in `store`.
 pub(crate) fn is_descendant_of(store: &NodeStore, candidate: NodeId, ancestor: NodeId) -> bool {
     let mut cur = store.parent(candidate);
@@ -158,7 +153,7 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
             // Newly inserted nodes lack a pre-layout rect and must be skipped.
             continue;
         };
-        if !rect_is_finite(r) || !vp.has_active_extent(r) || !vp.intersects(r) {
+        if !r.is_finite() || !vp.has_active_extent(r) || !vp.intersects(r) {
             continue;
         }
         // CSS Scroll Anchoring Level 1 §2.2: descend through partially-visible unclipped in-flow
@@ -307,7 +302,7 @@ fn find_maintain_visible_anchor<L: StoreLayoutEngine>(
             continue;
         }
         // Reject zero-area candidates on both single-axis and `ScrollAxes::Both` (RN #55545/#58187).
-        if !rect_is_finite(r) || r.width <= 0.0 || r.height <= 0.0 || !vp.intersects(r) {
+        if !r.is_finite() || r.width <= 0.0 || r.height <= 0.0 || !vp.intersects(r) {
             continue;
         }
         // Descend through oversized/partially-visible unclipped wrappers (e.g. `[Header,
@@ -466,7 +461,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some(vp_rect) = self.layout.layout_of(container) else {
             return;
         };
-        if !rect_is_finite(vp_rect) || vp_rect.width <= 0.0 || vp_rect.height <= 0.0 {
+        if !vp_rect.is_finite() || vp_rect.width <= 0.0 || vp_rect.height <= 0.0 {
             return;
         }
         let pre_top_spacer = self.scroll.last_top_spacer(container);
@@ -577,7 +572,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         else {
             return ScrollAnchorAdjustment::default();
         };
-        if !rect_is_finite(new_vp_rect) || new_vp_rect.width <= 0.0 || new_vp_rect.height <= 0.0 {
+        if !new_vp_rect.is_finite() || new_vp_rect.width <= 0.0 || new_vp_rect.height <= 0.0 {
             return ScrollAnchorAdjustment::default();
         }
         if !store.is_live(cap.anchor)
@@ -596,7 +591,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         } else {
             new_r.width <= 0.0 && new_r.height <= 0.0
         };
-        if !rect_is_finite(new_r) || degenerate {
+        if !new_r.is_finite() || degenerate {
             return ScrollAnchorAdjustment::default();
         }
 

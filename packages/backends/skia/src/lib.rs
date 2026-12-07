@@ -458,9 +458,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     pub fn visual_rect_of(&self, store: &NodeStore, node_id: NodeId) -> Option<LayoutRect> {
         self.layout_tree
             .scene()
-            .visual_rect_of_with_transform(store, node_id, |id, base| {
-                self.frame_hooks.resolve_transform(id, base)
-            })
+            .visual_rect_of_with_overrides(
+                store,
+                node_id,
+                |id, base| self.frame_hooks.resolve_transform(id, base),
+                |id, base| self.frame_hooks.resolve_rect(id, base),
+            )
     }
 
     /// Returns `true` when viewport-space `(x, y)` lies inside open top-layer overlay `ro`,

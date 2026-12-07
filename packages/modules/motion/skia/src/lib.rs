@@ -5,6 +5,7 @@
 
 use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_backend_skia::{SkiaFrameHook, TargetsOf};
+use nativeview_engine::LayoutRect;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::Interaction;
 use nativeview_tables::transform::Transform2D;
@@ -15,8 +16,13 @@ use nativeview_motion::{
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
 
+mod layout_rect;
+#[cfg(test)]
+mod anchor_glide_tests;
 #[cfg(test)]
 mod tests;
+
+use layout_rect::RectGlideStore;
 
 /// Animated visual channels, in [`NodeMotion::channels`] order.
 const VISUAL_PROPS: [TransitionProperty; 5] = [
@@ -177,6 +183,7 @@ pub struct MotionDriver {
     last_transform: HashMap<NodeId, Transform2D>,
     active: HashMap<NodeId, NodeMotion>,
     active_transform: HashMap<NodeId, TransformAnim>,
+    rect_glides: RectGlideStore,
     changed: HashSet<NodeId>,
     scratch: Vec<NodeId>,
     seen_epoch_marks: Vec<u64>,
@@ -199,6 +206,7 @@ impl MotionDriver {
         self.last_transform.remove(&id);
         self.active.remove(&id);
         self.active_transform.remove(&id);
+        self.rect_glides.untrack(id);
     }
 
     fn retain_live(&mut self, store: &NodeStore) {
@@ -207,6 +215,7 @@ impl MotionDriver {
         self.last_transform.retain(|&id, _| store.is_live(id));
         self.active.retain(|&id, _| store.is_live(id));
         self.active_transform.retain(|&id, _| store.is_live(id));
+        self.rect_glides.retain_live(store);
     }
 
     /// `id` or one of its ancestors changed this frame.
@@ -431,7 +440,9 @@ impl SkiaFrameHook for MotionDriver {
     }
 
     fn needs_next_frame(&self) -> bool {
-        !self.active.is_empty() || !self.active_transform.is_empty()
+        !self.active.is_empty()
+            || !self.active_transform.is_empty()
+            || self.rect_glides.has_active()
     }
 
     fn set_reduce_animations(&mut self, reduced: bool) -> bool {
@@ -481,6 +492,28 @@ impl SkiaFrameHook for MotionDriver {
             .get(&node)
             .map(TransformAnim::current)
             .or(target)
+    }
+
+    fn after_layout(
+        &mut self,
+        store: &NodeStore,
+        layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scroll_only: bool,
+    ) {
+        self.rect_glides
+            .sync_layout(store, &self.tracked, layout_of, scroll_only, self.preference);
+    }
+
+    fn has_rect_overrides(&self) -> bool {
+        self.rect_glides.has_active()
+    }
+
+    fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        self.rect_glides.resolve_rect(node, base)
+    }
+
+    fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
+        self.rect_glides.take_dirty(out);
     }
 
     fn reset(&mut self) {
@@ -544,6 +577,7 @@ impl MotionDriver {
             }
             !settled
         });
+        changed |= self.rect_glides.step(dt_s, pref);
         changed
     }
 }

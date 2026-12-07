@@ -27,13 +27,37 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         y: f32,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
+        let has_rects = self.frame_hooks.has_rect_overrides();
         if self.scene.is_initialized() && self.scene.matches_store(store) {
-            self.layout_tree.scene().hit_test_with_plan(
+            if has_rects {
+                self.layout_tree.scene().hit_test_with_plan_and_overrides(
+                    store,
+                    self.scene.stacking_plan(),
+                    x,
+                    y,
+                    true,
+                    |id, base| self.frame_hooks.resolve_transform(id, base),
+                    |id, base| self.frame_hooks.resolve_rect(id, base),
+                    accepts,
+                )
+            } else {
+                self.layout_tree.scene().hit_test_with_plan(
+                    store,
+                    self.scene.stacking_plan(),
+                    x,
+                    y,
+                    |id, base| self.frame_hooks.resolve_transform(id, base),
+                    accepts,
+                )
+            }
+        } else if has_rects {
+            self.layout_tree.scene().hit_test_where_with_overrides(
                 store,
-                self.scene.stacking_plan(),
                 x,
                 y,
+                true,
                 |id, base| self.frame_hooks.resolve_transform(id, base),
+                |id, base| self.frame_hooks.resolve_rect(id, base),
                 accepts,
             )
         } else {
@@ -112,6 +136,15 @@ impl<L: StoreLayoutEngine> PointerHitTest for SkiaBackend<L> {
         base: Option<nativeview_tables::transform::Transform2D>,
     ) -> Option<nativeview_tables::transform::Transform2D> {
         self.frame_hooks.resolve_transform(id, base)
+    }
+
+    #[inline]
+    fn resolve_rect(
+        &self,
+        id: NodeId,
+        base: Option<nativeview_engine::LayoutRect>,
+    ) -> Option<nativeview_engine::LayoutRect> {
+        self.frame_hooks.resolve_rect(id, base)
     }
 }
 

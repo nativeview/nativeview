@@ -279,7 +279,7 @@ impl CompositorScene {
     /// Updates a chunk's transform/sticky geometry from the current layout pass and returns
     /// `(width, height, prev_size_eq)`.
     #[inline]
-    fn apply_layout_geometry<
+    pub(super) fn apply_layout_geometry<
         L: StoreLayoutEngine,
         H: CompositorFrameHooks,
         P: CompositorPlugins,
@@ -289,7 +289,7 @@ impl CompositorScene {
         id: NodeId,
         cidx: ChunkIdx,
     ) -> Option<(f32, f32, bool)> {
-        let base_rect = env.layout_scene.layout_of(id)?;
+        let base_rect = env.frame_hooks.resolve_rect(id, env.layout_scene.layout_of(id))?;
         let resolved_overlay = env.layout_scene.resolved_overlay(id);
         let (w, h) = resolved_overlay
             .map_or((base_rect.width, base_rect.height), |ro| (ro.width, ro.height));

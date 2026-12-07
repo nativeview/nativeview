@@ -386,7 +386,9 @@ impl CompositorScene {
                 continue;
             }
 
-            let Some(base_rect) = env.layout_scene.layout_of(id) else {
+            let Some(base_rect) =
+                env.frame_hooks.resolve_rect(id, env.layout_scene.layout_of(id))
+            else {
                 continue;
             };
 

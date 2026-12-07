@@ -125,7 +125,36 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.scene.update_dirty_paint_nodes(&env, nodes, None);
     }
 
+    pub(crate) fn update_scene_rect_override_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {
+        if !self.scene.is_initialized() || nodes.is_empty() {
+            return;
+        }
+        let env = sync_env!(self, store);
+        self.scene.update_rect_override_nodes(&env, nodes);
+    }
+
     pub(crate) fn reconcile_overlays_if_open(&mut self, store: &NodeStore) {
+        if self.layout_tree.scene().layout_engine().has_in_tree_anchors() {
+            let frame_hooks = &self.frame_hooks;
+            self.layout_tree
+                .scene_mut()
+                .reconcile_in_tree_anchors_with_transform(store, |id, base| {
+                    frame_hooks.resolve_transform(id, base)
+                });
+            if !self.frame_hooks.is_empty() {
+                self.notify_frame_hooks_after_layout(store, true);
+            }
+            let mut moved = std::mem::take(&mut self.motion_scratch);
+            moved.clear();
+            if let Some(cr) = self.layout_tree.scene().changed_rects() {
+                moved.extend_from_slice(cr);
+            }
+            self.frame_hooks.take_rect_dirty(&mut moved);
+            if !moved.is_empty() {
+                self.update_scene_rect_override_nodes(store, &moved);
+            }
+            self.motion_scratch = moved;
+        }
         if !self.layout_tree.scene().open_overlays().is_empty() {
             let frame_hooks = &self.frame_hooks;
             self.layout_tree

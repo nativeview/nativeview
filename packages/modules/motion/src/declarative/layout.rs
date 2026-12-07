@@ -32,11 +32,6 @@ fn rect_axes(r: NvLayoutRect) -> [f32; 4] {
 }
 
 #[inline]
-fn rect_is_finite(r: NvLayoutRect) -> bool {
-    r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite()
-}
-
-#[inline]
 fn rect_differs(a: NvLayoutRect, b: NvLayoutRect) -> bool {
     let xa = rect_axes(a);
     let xb = rect_axes(b);
@@ -143,7 +138,7 @@ impl DeclarativeMotionTickHook {
             let raw_next = (idx < rects.len()
                 && box_kinds.get(idx).copied() == Some(NV_BOX_KIND_BOX))
             .then(|| rects[idx])
-            .filter(|&r| rect_is_finite(r));
+            .filter(|&r| r.is_finite());
             let Some(raw_r) = raw_next else {
                 let had_rect = state.has_rect_anim();
                 state.target_rect = None;

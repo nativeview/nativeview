@@ -65,6 +65,9 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             &mut frame_hook::FrameCommitHooks(&mut self.frame_hooks),
         );
         let layout_ran = outcome.layout_ran;
+        if layout_ran && !self.frame_hooks.is_empty() {
+            self.notify_frame_hooks_after_layout(store, outcome.scroll_only_anchor_update);
+        }
         let scroll_changed = self.layout_tree.scene().last_reconciled_scroll_nodes().len();
         let focus_out = self.apply_focus_recovery(store, outcome.focus);
         let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
@@ -134,6 +137,15 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             &plugin_dirty,
             base_dirty,
         );
+        if !self.frame_hooks.is_empty() {
+            let mut rect_dirty = std::mem::take(&mut self.motion_scratch);
+            rect_dirty.clear();
+            self.frame_hooks.take_rect_dirty(&mut rect_dirty);
+            if !rect_dirty.is_empty() {
+                self.update_scene_rect_override_nodes(store, &rect_dirty);
+            }
+            self.motion_scratch = rect_dirty;
+        }
         let chunks_delta = self
             .scene
             .stats()

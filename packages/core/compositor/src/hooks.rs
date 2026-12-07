@@ -50,6 +50,19 @@ pub trait CompositorFrameHooks: StackingOverrides {
     fn overrides_text_color(&self, _node: NodeId) -> bool {
         false
     }
+
+    /// Returns `true` when any hook currently overrides at least one node's layout rect.
+    #[inline]
+    fn has_rect_overrides(&self) -> bool {
+        false
+    }
+
+    /// Resolves `node`'s live layout rectangle (e.g. an in-flight `anchor-fill` glide),
+    /// returning `base` unchanged when no override is active.
+    #[inline]
+    fn resolve_rect(&self, _node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        base
+    }
 }
 
 /// Borrowed [`StackingOverrides`] adapter over any [`CompositorFrameHooks`].

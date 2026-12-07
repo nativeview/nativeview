@@ -4,6 +4,8 @@
 
 use std::any::TypeId;
 
+use nativeview_engine::LayoutRect;
+use nativeview_tables::semantics::is_subtree_closed_overlay;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
 use nativeview_layout::{CommitHooks, LaidOutScene, StackingOverrides, StoreLayoutEngine};
@@ -96,6 +98,31 @@ pub trait SkiaFrameHook: Send + 'static {
         target
     }
 
+    /// Reconciles after layout (including in-tree anchor resolution) completes; `layout_of`
+    /// returns `Some(rect)` only for effectively visible laid-out box nodes (`None` for hidden
+    /// subtrees, closed overlays, `Display::Contents`, or unlaid nodes).
+    fn after_layout(
+        &mut self,
+        _store: &NodeStore,
+        _layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        _scroll_only: bool,
+    ) {
+    }
+
+    /// Returns `true` when this hook currently overrides at least one node's layout rect.
+    fn has_rect_overrides(&self) -> bool {
+        false
+    }
+
+    /// Animated layout rect of `node`, given its canonical `base`.
+    fn resolve_rect(&self, _node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        base
+    }
+
+    /// Appends nodes whose animated layout rect changed (including translated descendants and
+    /// newly settled nodes) since the last drain.
+    fn take_rect_dirty(&mut self, _out: &mut Vec<NodeId>) {}
+
     /// Drops all animation state (backend reset).
     fn reset(&mut self);
 }
@@ -137,28 +164,35 @@ impl SkiaFrameHooks {
         &mut self,
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
+        rect_dirty: &mut Vec<NodeId>,
         mut f: impl FnMut(&mut dyn SkiaFrameHook, &mut Vec<NodeId>, &mut Vec<NodeId>) -> bool,
     ) -> (bool, bool) {
         let (mut any_changed, mut needs_full_sync) = (false, false);
         for (_, h) in &mut self.hooks {
-            let (c0, p0) = (composite_dirty.len(), paint_dirty.len());
+            let (c0, p0, r0) = (composite_dirty.len(), paint_dirty.len(), rect_dirty.len());
             if f(h.as_mut(), composite_dirty, paint_dirty) {
+                h.take_rect_dirty(rect_dirty);
                 any_changed = true;
-                needs_full_sync |= composite_dirty.len() == c0 && paint_dirty.len() == p0;
+                needs_full_sync |= composite_dirty.len() == c0
+                    && paint_dirty.len() == p0
+                    && rect_dirty.len() == r0;
             }
         }
         (any_changed, needs_full_sync)
     }
 
-    /// Advances every hook, collecting composite-dirty and paint-dirty nodes.
+    /// Advances every hook, collecting composite-dirty, paint-dirty, and rect-dirty nodes.
     /// Returns `(any_changed, needs_full_sync)`.
     pub(crate) fn advance_collecting(
         &mut self,
         dt_s: f32,
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
+        rect_dirty: &mut Vec<NodeId>,
     ) -> (bool, bool) {
-        self.collect_hooks(composite_dirty, paint_dirty, |h, c, p| h.advance_collecting(dt_s, c, p))
+        self.collect_hooks(composite_dirty, paint_dirty, rect_dirty, |h, c, p| {
+            h.advance_collecting(dt_s, c, p)
+        })
     }
 
     pub(crate) fn needs_next_frame(&self) -> bool { self.hooks.iter().any(|(_, h)| h.needs_next_frame()) }
@@ -170,8 +204,9 @@ impl SkiaFrameHooks {
         reduced: bool,
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
+        rect_dirty: &mut Vec<NodeId>,
     ) -> (bool, bool) {
-        self.collect_hooks(composite_dirty, paint_dirty, |h, c, p| {
+        self.collect_hooks(composite_dirty, paint_dirty, rect_dirty, |h, c, p| {
             h.set_reduce_animations_collecting(reduced, c, p)
         })
     }
@@ -191,6 +226,35 @@ impl SkiaFrameHooks {
     #[inline]
     pub fn resolve_transform(&self, node: NodeId, target: Option<Transform2D>) -> Option<Transform2D> {
         self.hooks.iter().fold(target, |tf, (_, h)| h.resolve_transform(node, tf))
+    }
+
+    pub(crate) fn after_layout(
+        &mut self,
+        store: &NodeStore,
+        layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scroll_only: bool,
+    ) {
+        for (_, h) in &mut self.hooks {
+            h.after_layout(store, layout_of, scroll_only);
+        }
+    }
+
+    /// Returns `true` when any hook currently overrides at least one node's layout rect.
+    #[inline]
+    pub fn has_rect_overrides(&self) -> bool {
+        self.hooks.iter().any(|(_, h)| h.has_rect_overrides())
+    }
+
+    /// Resolves `node`'s effective layout rect by folding all registered frame hooks over `base`.
+    #[inline]
+    pub fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        self.hooks.iter().fold(base, |r, (_, h)| h.resolve_rect(node, r))
+    }
+
+    pub(crate) fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
+        for (_, h) in &mut self.hooks {
+            h.take_rect_dirty(out);
+        }
     }
 
     pub(crate) fn reset(&mut self) {
@@ -247,6 +311,16 @@ impl nativeview_compositor::CompositorFrameHooks for SkiaFrameHooks {
     fn overrides_text_color(&self, node: NodeId) -> bool {
         SkiaFrameHooks::overrides_text_color(self, node)
     }
+
+    #[inline]
+    fn has_rect_overrides(&self) -> bool {
+        SkiaFrameHooks::has_rect_overrides(self)
+    }
+
+    #[inline]
+    fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        SkiaFrameHooks::resolve_rect(self, node, base)
+    }
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
@@ -275,12 +349,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
         let mut composite_dirty = std::mem::take(&mut self.motion_scratch);
         let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
+        let mut rect_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         composite_dirty.clear();
         paint_dirty.clear();
+        rect_dirty.clear();
         let (changed, needs_full) = self.frame_hooks.set_reduce_animations_collecting(
             reduced,
             &mut composite_dirty,
             &mut paint_dirty,
+            &mut rect_dirty,
         );
         if changed {
             if needs_full {
@@ -292,10 +369,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 if !paint_dirty.is_empty() {
                     self.update_scene_paint_nodes(store, &paint_dirty);
                 }
+                if !rect_dirty.is_empty() {
+                    self.update_scene_rect_override_nodes(store, &rect_dirty);
+                }
             }
         }
         self.motion_scratch = composite_dirty;
         self.motion_paint_scratch = paint_dirty;
+        self.plugin_dirty_scratch = rect_dirty;
     }
 
     /// Effective visual of `node` including in-flight animated values.
@@ -344,12 +425,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) -> (bool, bool) {
         let mut composite_dirty = std::mem::take(&mut self.motion_scratch);
         let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
+        let mut rect_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         composite_dirty.clear();
         paint_dirty.clear();
+        rect_dirty.clear();
         let (stepped, needs_full) = self.frame_hooks.advance_collecting(
             dt_s,
             &mut composite_dirty,
             &mut paint_dirty,
+            &mut rect_dirty,
         );
         if stepped {
             if needs_full {
@@ -373,12 +457,35 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 if !paint_dirty.is_empty() {
                     self.update_scene_paint_nodes(store, &paint_dirty);
                 }
+                if !rect_dirty.is_empty() {
+                    self.update_scene_rect_override_nodes(store, &rect_dirty);
+                }
             }
         }
         let still_animating = self.frame_hooks.needs_next_frame();
         self.motion_scratch = composite_dirty;
         self.motion_paint_scratch = paint_dirty;
+        self.plugin_dirty_scratch = rect_dirty;
         (still_animating, stepped && needs_full)
+    }
+
+    pub(crate) fn notify_frame_hooks_after_layout(&mut self, store: &NodeStore, scroll_only: bool) {
+        if self.frame_hooks.is_empty() {
+            return;
+        }
+        let scene = self.layout_tree.scene();
+        let layout_of = |id: NodeId| -> Option<LayoutRect> {
+            if !store.is_connected(id)
+                || store.is_inline(id)
+                || nativeview_compositor::is_subtree_display_none_effective(store, scene, id)
+                || is_subtree_closed_overlay(store, id)
+                || nativeview_compositor::is_node_display_contents_effective(store, scene, id)
+            {
+                return None;
+            }
+            scene.layout_of(id)
+        };
+        self.frame_hooks.after_layout(store, &layout_of, scroll_only);
     }
 
     pub(crate) fn sync_frame_hooks(&mut self, store: &NodeStore, dirty: &[NodeId]) {
@@ -485,8 +592,8 @@ mod tests {
         hooks.register(HookB(Arc::clone(&b_count)));
         assert_eq!(hooks.len(), 2, "distinct hook type must coexist");
 
-        let (mut comp, mut paint) = (Vec::new(), Vec::new());
-        let (changed, _) = hooks.advance_collecting(0.016, &mut comp, &mut paint);
+        let (mut comp, mut paint, mut rect) = (Vec::new(), Vec::new(), Vec::new());
+        let (changed, _) = hooks.advance_collecting(0.016, &mut comp, &mut paint, &mut rect);
         assert!(changed);
         assert_eq!(first_a.load(Ordering::Relaxed), 0, "replaced hook must not run");
         assert_eq!(second_a.load(Ordering::Relaxed), 1, "replacement hook must run once");

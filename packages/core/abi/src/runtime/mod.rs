@@ -277,6 +277,17 @@ pub struct NvLayoutRect {
     pub height: f32,
 }
 
+impl NvLayoutRect {
+    /// Returns `true` when all four fields (`x`, `y`, `width`, `height`) are finite.
+    #[inline]
+    pub const fn is_finite(self) -> bool {
+        self.x.is_finite()
+            && self.y.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite()
+    }
+}
+
 /// Measured surface dimensions and optional baselines returned by [`NvRuntimeApi::measure_surface`].
 ///
 /// `first_baseline` and `last_baseline` are `NaN` when absent.

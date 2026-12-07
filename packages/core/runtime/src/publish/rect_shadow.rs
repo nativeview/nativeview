@@ -25,13 +25,8 @@ pub(super) struct RectShadow {
 }
 
 #[inline]
-fn rect_is_finite(r: NvLayoutRect) -> bool {
-    r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite()
-}
-
-#[inline]
 fn sanitize_rect(r: NvLayoutRect) -> Option<NvLayoutRect> {
-    rect_is_finite(r).then_some(NvLayoutRect {
+    r.is_finite().then_some(NvLayoutRect {
         x: r.x,
         y: r.y,
         width: r.width.max(0.0),

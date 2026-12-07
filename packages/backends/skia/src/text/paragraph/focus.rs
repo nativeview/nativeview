@@ -50,12 +50,24 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         direction: FocusMove,
         flags: FocusTraverseFlags,
     ) -> FocusTraversalOutcome {
-        let mut outcome = self.layout_tree.scene_mut().traverse_focus(
-            store,
-            current,
-            direction,
-            flags.without(FocusTraverseFlags::SCROLL_INTO_VIEW),
-        );
+        let mut outcome = if self.frame_hooks.has_rect_overrides() {
+            let hooks = &self.frame_hooks;
+            self.layout_tree.scene_mut().traverse_focus_with_overrides(
+                store,
+                current,
+                direction,
+                flags.without(FocusTraverseFlags::SCROLL_INTO_VIEW),
+                |id, base| hooks.resolve_transform(id, base),
+                |id, base| hooks.resolve_rect(id, base),
+            )
+        } else {
+            self.layout_tree.scene_mut().traverse_focus(
+                store,
+                current,
+                direction,
+                flags.without(FocusTraverseFlags::SCROLL_INTO_VIEW),
+            )
+        };
         if flags.contains(FocusTraverseFlags::SCROLL_INTO_VIEW)
             && let Some(target) = outcome.target
         {
