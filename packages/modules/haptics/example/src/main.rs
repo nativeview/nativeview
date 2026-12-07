@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [flag] if flag == "--help" || flag == "-h" => {
             println!(
                 "Usage: haptics-showcase [--headless-smoke] [--screenshot <out.png>]\n\
-                 Interactive nativeview-haptics showcase (Skia desktop NativeHaptics + headless smoke)."
+                 Interactive nativeview-haptics showcase (pure-spec Skia desktop preview + headless smoke)."
             );
         }
         [flag] if flag == "--headless-smoke" => {

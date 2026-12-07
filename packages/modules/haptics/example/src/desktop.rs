@@ -11,7 +11,7 @@ use nativeview_backend_skia_desktop::{
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
 };
 use nativeview_haptics::{
-    box_haptics_host_ops, node_haptic_for, node_haptic_packed, HapticTrigger, NativeHaptics,
+    box_haptics_host_ops, node_haptic_for, node_haptic_packed, HapticTrigger, MemoryHaptics,
     NvModHapticsHostOps, PressHaptic,
 };
 use nativeview_tables::TestIdExt;
@@ -24,9 +24,12 @@ pub const WINDOW_WIDTH: u32 = 760;
 /// Default desktop window height in logical pixels.
 pub const WINDOW_HEIGHT: u32 = 540;
 
-/// [`DesktopHostBridge`] wiring OS [`NativeHaptics`] into Direct-FFI (`NV_MOD_HAPTICS_SERVICE_ID`).
+/// [`DesktopHostBridge`] wiring pure-spec [`MemoryHaptics`] into Direct-FFI
+/// (`NV_MOD_HAPTICS_SERVICE_ID`) for standalone Skia preview without linking OS cores into the
+/// app crate (host shells such as `hosts/skia-shell` register OS `NativeHaptics`).
 pub struct HapticsDesktopBridge {
     core: Arc<CoreHostServices>,
+    haptics: Arc<MemoryHaptics>,
     _haptics_ops: OwnedHostOps<NvModHapticsHostOps>,
 }
 
@@ -37,16 +40,24 @@ impl Default for HapticsDesktopBridge {
 }
 
 impl HapticsDesktopBridge {
-    /// Creates a bridge registering [`NativeHaptics`] in the process Direct-FFI ops table
+    /// Creates a bridge registering [`MemoryHaptics`] in the process Direct-FFI ops table
     /// (automatically unregistered when the bridge drops).
     #[must_use]
     pub fn new() -> Self {
-        let ops = box_haptics_host_ops(Arc::new(NativeHaptics::new()));
+        let haptics = Arc::new(MemoryHaptics::new());
+        let ops = box_haptics_host_ops(Arc::clone(&haptics));
         let _ = ops.register_global();
         Self {
             core: CoreHostServices::new(),
+            haptics,
             _haptics_ops: ops,
         }
+    }
+
+    /// Returns the backing [`MemoryHaptics`] recorder bound to the Direct-FFI ops table.
+    #[must_use]
+    pub fn haptics(&self) -> &Arc<MemoryHaptics> {
+        &self.haptics
     }
 }
 

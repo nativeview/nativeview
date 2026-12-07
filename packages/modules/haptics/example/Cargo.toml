@@ -46,7 +46,6 @@ web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
-nativeview-haptics = { path = "..", features = ["native", "view"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-app = { path = "../../../core/app" }

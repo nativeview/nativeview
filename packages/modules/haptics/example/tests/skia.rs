@@ -1,5 +1,5 @@
 //! Real CPU-Skia verification of `packages/modules/haptics/example` (`HapticsDesktopBridge` +
-//! `NativeHaptics` global Direct-FFI ops registration and non-blank interactive rendering).
+//! pure-spec `MemoryHaptics` global Direct-FFI ops registration and non-blank interactive rendering).
 #![cfg(not(target_arch = "wasm32"))]
 
 use nativeview_abi::{get_direct_host_ops, InterfaceId};

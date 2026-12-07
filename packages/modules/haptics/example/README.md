@@ -1,8 +1,8 @@
 # `nativeview-haptics` Standalone Showcase Example
 
-Interactive cross-platform showcase exercising declarative `nv.haptic` (`Haptic` 1-word 4-trigger sparse table, `NodeHapticExt` / `view!` `haptic:`, `haptic_down:`, and `haptic_long_press:` props, `HapticTrigger::{PressActivate, PressDown, LongPress, Snap}`, all 9 `PressHaptic` selection/impact/notification presets, `Switch` C1 `ToggleOn`/`ToggleOff` haptics, and global mute/restore teardown) across Skia desktop (`NativeHaptics`) and Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay).
+Interactive cross-platform showcase exercising declarative `nv.haptic` (`Haptic` 1-word 4-trigger sparse table, `NodeHapticExt` / `view!` `haptic:`, `haptic_down:`, and `haptic_long_press:` props, `HapticTrigger::{PressActivate, PressDown, LongPress, Snap}`, all 9 `PressHaptic` selection/impact/notification presets, `Switch` C1 `ToggleOn`/`ToggleOff` haptics, and global mute/restore teardown) across pure-spec Skia desktop preview (`MemoryHaptics` Direct-FFI; OS `NativeHaptics` is supplied by host shells such as `hosts/skia-shell`) and Web (`WebHaptics` PWM `navigator.vibrate` + `HapticWebSystem` iOS Safari switch overlay).
 
-## Run Desktop Skia Window (`NativeHaptics`)
+## Run Desktop Skia Window (Pure-Spec Direct-FFI Preview)
 
 ```bash
 cargo run --manifest-path packages/modules/haptics/example/Cargo.toml
