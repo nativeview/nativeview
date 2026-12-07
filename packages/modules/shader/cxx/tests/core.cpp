@@ -1,0 +1,488 @@
+// ASan/UBSan C++20 unit tests for `nv_shader_cxx`:
+//   - Zero-copy `ShaderUniformsView` & `ShaderSourceView` decoding against real Rust wire vectors
+//   - Malformed / lying-length / non-zero-pad / `-0.0` / spoofed-hash rejection
+//   - Pixel-for-pixel parity with Rust `nativeview_shader::eval_preset_rgba` across all 5 presets + Custom
+//   - `ShaderRow` table descriptor checks, `ShaderSurfaceCache` LRU budget & `trim_memory`
+#include <nv/shader/evaluator.hpp>
+#include <nv/shader/paint_state.hpp>
+#include <nv/shader/source.hpp>
+#include <nv/shader/uniforms.hpp>
+
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace nv::shader_cxx;
+
+int g_failures = 0;
+
+void check_impl(bool cond, const char* expr, int line) {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL core.cpp:%d: %s\n", line, expr);
+    ++g_failures;
+  }
+}
+
+#define CHECK(expr) check_impl(static_cast<bool>(expr), #expr, __LINE__)
+
+std::vector<uint8_t> words_to_bytes(std::span<const uint32_t> words) {
+  std::vector<uint8_t> out(words.size() * 4u, 0u);
+  for (size_t i = 0u; i < words.size(); ++i) {
+    nv_store_u32_le(out.data() + i * 4u, words[i]);
+  }
+  return out;
+}
+
+void stamp_hash(std::vector<uint8_t>& bytes, nv::host::Key64 kind) {
+  const uint64_t h = nv::host::xxh64(std::span<const uint8_t>(bytes).subspan(8u), kind.value);
+  nv_store_u32_le(bytes.data() + 0u, static_cast<uint32_t>(h & 0xFFFFFFFFu));
+  nv_store_u32_le(bytes.data() + 4u, static_cast<uint32_t>(h >> 32u));
+}
+
+void push_u32(std::vector<uint8_t>& out, uint32_t v) {
+  const size_t off = out.size();
+  out.resize(off + 4u);
+  nv_store_u32_le(out.data() + off, v);
+}
+
+void push_str_words(std::vector<uint8_t>& out, std::string_view s) {
+  push_u32(out, static_cast<uint32_t>(s.size()));
+  out.insert(out.end(), s.begin(), s.end());
+  while ((out.size() & 3u) != 0u) out.push_back(0u);
+}
+
+std::vector<uint8_t> make_single_float_uniform(std::string_view name, uint32_t fbits) {
+  std::vector<uint8_t> out;
+  push_u32(out, 0u);
+  push_u32(out, 0u);
+  push_u32(out, 1u);
+  const auto h = uniform_name_hash(name);
+  push_u32(out, h.lo());
+  push_u32(out, h.hi());
+  push_u32(out, static_cast<uint32_t>(UniformType::Float));
+  push_u32(out, fbits);
+  push_str_words(out, name);
+  stamp_hash(out, kUniformsKind);
+  return out;
+}
+
+std::vector<uint8_t> make_source_bytes(uint32_t mask, std::array<std::string_view, 4> strs) {
+  std::vector<uint8_t> out;
+  push_u32(out, 0u);
+  push_u32(out, 0u);
+  push_u32(out, mask);
+  for (const auto s : strs) push_u32(out, static_cast<uint32_t>(s.size()));
+  for (const auto s : strs) out.insert(out.end(), s.begin(), s.end());
+  while ((out.size() & 3u) != 0u) out.push_back(0u);
+  stamp_hash(out, kSourceKind);
+  return out;
+}
+
+// Ground-truth wire words produced by Rust `nativeview_shader::ShaderUniforms::write_words`.
+constexpr std::array<uint32_t, 117> kRustUniformWords = {
+    0xA8B71634u, 0xD47E2648u, 0x0000000Fu, 0x40C84890u, 0x03B95588u, 0x00000001u, 0x3F000000u, 0x00000007u,
+    0x6F6D4175u, 0x00746E75u, 0x7750D1A7u, 0x061F2D55u, 0x00000004u, 0x3DCCCCCDu, 0x3E4CCCCDu, 0x3E99999Au,
+    0x3ECCCCCDu, 0x00000006u, 0x74784575u, 0x00006172u, 0x7D62685Bu, 0x0A8376AEu, 0x00000001u, 0x3ECCCCCDu,
+    0x0000000Bu, 0x73694475u, 0x73726570u, 0x006E6F69u, 0xD36746F1u, 0x12189A17u, 0x00000001u, 0x3F4CCCCDu,
+    0x0000000Au, 0x706D4175u, 0x7574696Cu, 0x00006564u, 0x233F2FBBu, 0x22B39B66u, 0x00000005u, 0xFF28B4F0u,
+    0x00000008u, 0x69725075u, 0x7972616Du, 0xDAFA7639u, 0x2E023288u, 0x00000001u, 0x3FE00000u, 0x00000006u,
+    0x65705375u, 0x00006465u, 0x40233F16u, 0x91DF2F5Au, 0x00000006u, 0xFFFFFFF9u, 0x00000005u, 0x646F4D75u,
+    0x00000065u, 0xF189C601u, 0xA872ADA9u, 0x00000005u, 0xFFFFC8B4u, 0x00000005u, 0x6E695475u, 0x00000074u,
+    0x95BBECC0u, 0xC2A6ECC8u, 0x00000003u, 0x3E800000u, 0x3F000000u, 0x3F400000u, 0x00000004u, 0x72694475u,
+    0x894F8B6Fu, 0xC4C1D9F5u, 0x00000002u, 0x3E99999Au, 0x3F333333u, 0x00000007u, 0x6E654375u, 0x00726574u,
+    0x78A904F1u, 0xE0ABAF76u, 0x00000001u, 0x41400000u, 0x0000000Au, 0x65724675u, 0x6E657571u, 0x00007963u,
+    0x3FA2FB8Du, 0xE1D3390Cu, 0x00000005u, 0xFF2040FFu, 0x00000007u, 0x6C6F4375u, 0x0041726Fu, 0x5CD200FBu,
+    0xE244D281u, 0x00000005u, 0xFF80DC10u, 0x00000007u, 0x6C6F4375u, 0x0042726Fu, 0x03AE4AD6u, 0xE478BEC7u,
+    0x00000001u, 0x3FA00000u, 0x0000000Au, 0x746E4975u, 0x69736E65u, 0x00007974u, 0xD92BC90Au, 0xE753B061u,
+    0x00000001u, 0x42000000u, 0x00000006u, 0x61635375u, 0x0000656Cu,
+};
+
+// Ground-truth wire words produced by Rust `nativeview_shader::ShaderSource::write_words`.
+constexpr std::array<uint32_t, 58> kRustSourceWords = {
+    0xACF555D1u, 0x3BB679BDu, 0x0000000Fu, 0x0000002Bu, 0x0000001Eu, 0x0000004Bu, 0x00000038u, 0x666C6168u,
+    0x616D2034u, 0x66286E69u, 0x74616F6Cu, 0x29702032u, 0x72207B20u, 0x72757465u, 0x6168206Eu, 0x2834666Cu,
+    0x29302E31u, 0x237D203Bu, 0x73726576u, 0x206E6F69u, 0x20303033u, 0x760A7365u, 0x2064696Fu, 0x6E69616Du,
+    0x7B202928u, 0x7266407Du, 0x656D6761u, 0x6620746Eu, 0x7366206Eu, 0x69616D5Fu, 0x2029286Eu, 0x40203E2Du,
+    0x61636F6Cu, 0x6E6F6974u, 0x20293028u, 0x34636576u, 0x3233663Cu, 0x207B203Eu, 0x75746572u, 0x76206E72u,
+    0x3C346365u, 0x3E323366u, 0x302E3128u, 0x7D203B29u, 0x74735B5Bu, 0x68637469u, 0x656C6261u, 0x68205D5Du,
+    0x34666C61u, 0x66286620u, 0x74616F6Cu, 0x29702032u, 0x72207B20u, 0x72757465u, 0x6168206Eu, 0x2834666Cu,
+    0x68302E31u, 0x7D203B29u,
+};
+
+void test_uniforms_decode_and_lookup() {
+  const auto bytes = words_to_bytes(kRustUniformWords);
+  const auto view = ShaderUniformsView::decode(bytes);
+  CHECK(view.has_value());
+  if (!view) return;
+
+  CHECK(view->content_hash() == 0xD47E2648A8B71634ULL);
+  CHECK(view->size() == 15u);
+  CHECK(!view->empty());
+
+  // Verify zero-copy iteration & strict ascending hash order.
+  size_t count = 0u;
+  uint64_t prev_hash = 0u;
+  for (const ShaderUniformRef& entry : *view) {
+    CHECK(entry.name.data() >= reinterpret_cast<const char*>(bytes.data()));
+    CHECK(entry.name.data() + entry.name.size() <= reinterpret_cast<const char*>(bytes.data() + bytes.size()));
+    if (count > 0u) CHECK(entry.name_hash.value >= prev_hash);
+    prev_hash = entry.name_hash.value;
+    ++count;
+  }
+  CHECK(count == 15u);
+
+  // Verify all 6 value types.
+  const auto speed = view->get("uSpeed");
+  CHECK(speed.has_value() && speed->as_float() == std::optional<float>(1.75f));
+  const auto center = view->get("uCenter");
+  CHECK(center.has_value() && center->as_vec2().has_value() && (*center->as_vec2())[0] == 0.3f &&
+        (*center->as_vec2())[1] == 0.7f);
+  const auto dir = view->get("uDir");
+  CHECK(dir.has_value() && dir->as_vec3().has_value() && (*dir->as_vec3())[0] == 0.25f &&
+        (*dir->as_vec3())[1] == 0.5f && (*dir->as_vec3())[2] == 0.75f);
+  const auto extra = view->get("uExtra");
+  CHECK(extra.has_value() && extra->as_vec4().has_value() && (*extra->as_vec4())[3] == 0.4f);
+  const auto color_a = view->get_by_hash(kUColorA);
+  CHECK(color_a.has_value() && color_a->as_color() == std::optional<ColorRgba>(ColorRgba::rgb(255u, 64u, 32u)));
+  const auto mode = view->get("uMode");
+  CHECK(mode.has_value() && mode->as_int() == std::optional<int32_t>(-7));
+
+  // Hash-collision-safe name verification.
+  CHECK(view->get_by_hash_and_name(kUSpeed, "uSpeed").has_value());
+  CHECK(!view->get_by_hash_and_name(kUSpeed, "uWrongName").has_value());
+  CHECK(!view->get("uDoesNotExist").has_value());
+}
+
+void test_uniforms_malformed_rejection() {
+  const auto valid = words_to_bytes(kRustUniformWords);
+
+  // Truncation at every byte boundary rejected.
+  for (size_t cut = 0u; cut < valid.size(); ++cut) {
+    CHECK(!ShaderUniformsView::decode(std::span<const uint8_t>(valid.data(), cut)).has_value());
+  }
+
+  // Trailing word rejected.
+  {
+    auto trailing = valid;
+    push_u32(trailing, 0u);
+    CHECK(!ShaderUniformsView::decode(trailing).has_value());
+  }
+
+  // Spoofed hash rejected.
+  {
+    auto spoofed = valid;
+    spoofed[0] ^= 0x01u;
+    CHECK(!ShaderUniformsView::decode(spoofed).has_value());
+  }
+
+  // Non-finite floats AND `-0.0f` rejected even when hash is recomputed validly!
+  const std::array<uint32_t, 4> kBadFloatBits = {
+      std::bit_cast<uint32_t>(std::numeric_limits<float>::quiet_NaN()),
+      std::bit_cast<uint32_t>(std::numeric_limits<float>::infinity()),
+      std::bit_cast<uint32_t>(-std::numeric_limits<float>::infinity()),
+      0x80000000u,  // -0.0f
+  };
+  for (const uint32_t bad : kBadFloatBits) {
+    const auto payload = make_single_float_uniform("uSpeed", bad);
+    CHECK(!ShaderUniformsView::decode(payload).has_value());
+  }
+
+  // Sanity check: `+0.0f` is accepted.
+  {
+    const auto payload = make_single_float_uniform("uSpeed", 0x00000000u);
+    const auto decoded = ShaderUniformsView::decode(payload);
+    CHECK(decoded.has_value() && decoded->size() == 1u && decoded->float_by_hash_or(kUSpeed, 9.0f) == 0.0f);
+  }
+
+  // Non-zero trailing padding byte in name rejected even with recomputed hash.
+  {
+    auto bad_pad = make_single_float_uniform("uSpeed", 0x3F800000u);  // len 6 -> 2 pad bytes at end
+    bad_pad.back() = 0x01u;
+    stamp_hash(bad_pad, kUniformsKind);
+    CHECK(!ShaderUniformsView::decode(bad_pad).has_value());
+  }
+
+  // Lying string length (claims 60 bytes inside a 2-word string payload) rejected.
+  {
+    auto lying = make_single_float_uniform("uSpeed", 0x3F800000u);
+    nv_store_u32_le(lying.data() + 7u * 4u, 60u);
+    stamp_hash(lying, kUniformsKind);
+    CHECK(!ShaderUniformsView::decode(lying).has_value());
+  }
+
+  // Invalid uniform tag rejected.
+  {
+    auto bad_tag = make_single_float_uniform("uSpeed", 0x3F800000u);
+    nv_store_u32_le(bad_tag.data() + 5u * 4u, 99u);
+    stamp_hash(bad_tag, kUniformsKind);
+    CHECK(!ShaderUniformsView::decode(bad_tag).has_value());
+  }
+
+  // Invalid uniform name rejected.
+  {
+    const auto bad_name = make_single_float_uniform("1bad", 0x3F800000u);
+    CHECK(!ShaderUniformsView::decode(bad_name).has_value());
+  }
+
+  // Count > 32 rejected.
+  {
+    std::vector<uint8_t> over;
+    push_u32(over, 0u);
+    push_u32(over, 0u);
+    push_u32(over, 33u);
+    stamp_hash(over, kUniformsKind);
+    CHECK(!ShaderUniformsView::decode(over).has_value());
+  }
+
+  // Duplicate / out-of-order entries rejected.
+  {
+    std::vector<uint8_t> dup;
+    push_u32(dup, 0u);
+    push_u32(dup, 0u);
+    push_u32(dup, 2u);
+    for (int i = 0; i < 2; ++i) {
+      push_u32(dup, kUSpeed.lo());
+      push_u32(dup, kUSpeed.hi());
+      push_u32(dup, static_cast<uint32_t>(UniformType::Float));
+      push_u32(dup, 0x3F800000u);
+      push_str_words(dup, "uSpeed");
+    }
+    stamp_hash(dup, kUniformsKind);
+    CHECK(!ShaderUniformsView::decode(dup).has_value());
+  }
+}
+
+void test_source_decode_and_validation() {
+  const auto bytes = words_to_bytes(kRustSourceWords);
+  const auto view = ShaderSourceView::decode(bytes);
+  CHECK(view.has_value());
+  if (!view) return;
+
+  CHECK(view->content_hash() == 0x3BB679BDACF555D1ULL);
+  CHECK(view->mask() == kAllLangMask);
+  CHECK(view->sksl() == std::optional<std::string_view>("half4 main(float2 p) { return half4(1.0); }"));
+  CHECK(view->glsl_es300() == std::optional<std::string_view>("#version 300 es\nvoid main() {}"));
+  CHECK(view->wgsl() ==
+        std::optional<std::string_view>("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }"));
+  CHECK(view->msl() == std::optional<std::string_view>("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }"));
+
+  // Comment-aware delimiter & entry point checks.
+  CHECK(validate_shader_text(ShaderLanguage::Sksl,
+                             "// smiley :) { not open\n/* ( { */\nhalf4 main(float2 p) { return half4(1.0); }"));
+  CHECK(validate_shader_text(ShaderLanguage::Wgsl,
+                             "/* outer /* inner ( { */ still comment */\n@fragment fn fs_main() {}"));
+  CHECK(!validate_shader_text(ShaderLanguage::Wgsl, "/* outer /* inner */ @fragment fn fs_main() {}"));
+  CHECK(!validate_shader_text(ShaderLanguage::Sksl, "// half4 main() {}\nhalf4 domain() { return half4(1.0); }"));
+  CHECK(!validate_shader_text(ShaderLanguage::GlslEs300, "/* void main() {} */ void main_helper() {}"));
+  CHECK(!validate_shader_text(ShaderLanguage::Msl, "// [[stitchable]]\nhalf4 fragment_helper() {}"));
+  CHECK(validate_shader_text(ShaderLanguage::Msl, "fragment half4 my_frag(float2 p) { return half4(1.0h); }"));
+  CHECK(!validate_shader_text(ShaderLanguage::Sksl, std::string_view("// \0\nhalf4 main() {}", 19u)));
+
+  // Malformed source wire payloads rejected.
+  {
+    auto spoofed = bytes;
+    spoofed[0] ^= 1u;
+    CHECK(!ShaderSourceView::decode(spoofed).has_value());
+  }
+  {
+    // Masked-out target carries non-empty string -> rejected.
+    auto bad_mask = make_source_bytes(kLangBitSksl, {"half4 main(float2 p) { return half4(1.0); }",
+                                                     "#version 300 es\nvoid main() {}", "", ""});
+    CHECK(!ShaderSourceView::decode(bad_mask).has_value());
+  }
+  {
+    // Lying length -> rejected.
+    auto lying = bytes;
+    nv_store_u32_le(lying.data() + 3u * 4u, 9999u);
+    stamp_hash(lying, kSourceKind);
+    CHECK(!ShaderSourceView::decode(lying).has_value());
+  }
+  {
+    // Non-zero trailing pad byte -> rejected.
+    auto bad_pad = make_source_bytes(kLangBitSksl, {"half4 main(float2 p) { return half4(1.0); }", "", "", ""});
+    bad_pad.back() = 0xFFu;
+    stamp_hash(bad_pad, kSourceKind);
+    CHECK(!ShaderSourceView::decode(bad_pad).has_value());
+  }
+}
+
+void test_cpu_evaluator_parity_with_rust() {
+  struct Sample {
+    ShaderPreset preset;
+    float u;
+    float v;
+    float t;
+    std::array<uint8_t, 4> expected;
+  };
+
+  // Exact pixels emitted by Rust `nativeview_shader::eval_preset_rgba(..., None)`.
+  constexpr std::array<Sample, 18> kDefaultSamples = {{
+      {ShaderPreset::Custom, 0.15f, 0.25f, 0.4f, {15u, 23u, 42u, 255u}},
+      {ShaderPreset::Custom, 0.85f, 0.75f, 1.25f, {15u, 23u, 42u, 255u}},
+      {ShaderPreset::Custom, 0.5f, 0.5f, 0.0f, {15u, 23u, 42u, 255u}},
+      {ShaderPreset::MeshGradient, 0.15f, 0.25f, 0.4f, {52u, 110u, 230u, 255u}},
+      {ShaderPreset::MeshGradient, 0.85f, 0.75f, 1.25f, {196u, 79u, 174u, 255u}},
+      {ShaderPreset::MeshGradient, 0.5f, 0.5f, 0.0f, {130u, 87u, 208u, 255u}},
+      {ShaderPreset::AuroraGlow, 0.15f, 0.25f, 0.4f, {17u, 56u, 77u, 255u}},
+      {ShaderPreset::AuroraGlow, 0.85f, 0.75f, 1.25f, {109u, 66u, 177u, 255u}},
+      {ShaderPreset::AuroraGlow, 0.5f, 0.5f, 0.0f, {159u, 237u, 255u, 255u}},
+      {ShaderPreset::RippleWave, 0.15f, 0.25f, 0.4f, {28u, 77u, 109u, 255u}},
+      {ShaderPreset::RippleWave, 0.85f, 0.75f, 1.25f, {22u, 50u, 76u, 255u}},
+      {ShaderPreset::RippleWave, 0.5f, 0.5f, 0.0f, {28u, 77u, 109u, 255u}},
+      {ShaderPreset::NoiseGrain, 0.15f, 0.25f, 0.4f, {56u, 57u, 65u, 255u}},
+      {ShaderPreset::NoiseGrain, 0.85f, 0.75f, 1.25f, {32u, 32u, 40u, 255u}},
+      {ShaderPreset::NoiseGrain, 0.5f, 0.5f, 0.0f, {63u, 64u, 72u, 255u}},
+      {ShaderPreset::ChromaticGlass, 0.15f, 0.25f, 0.4f, {151u, 133u, 103u, 255u}},
+      {ShaderPreset::ChromaticGlass, 0.85f, 0.75f, 1.25f, {149u, 160u, 146u, 255u}},
+      {ShaderPreset::ChromaticGlass, 0.5f, 0.5f, 0.0f, {67u, 52u, 72u, 255u}},
+  }};
+
+  for (const Sample& s : kDefaultSamples) {
+    const auto got = eval_preset_rgba(s.preset, s.u, s.v, s.t, nullptr);
+    CHECK(got == s.expected);
+  }
+
+  // Exact pixels emitted by Rust `nativeview_shader::eval_preset_rgba(..., Some(uview))`.
+  const auto ubytes = words_to_bytes(kRustUniformWords);
+  const auto uview = ShaderUniformsView::decode(ubytes);
+  CHECK(uview.has_value());
+  if (uview) {
+    constexpr std::array<Sample, 6> kCustomSamples = {{
+        {ShaderPreset::Custom, 0.35f, 0.62f, 0.75f, {15u, 23u, 42u, 255u}},
+        {ShaderPreset::MeshGradient, 0.35f, 0.62f, 0.75f, {92u, 135u, 186u, 255u}},
+        {ShaderPreset::AuroraGlow, 0.35f, 0.62f, 0.75f, {255u, 202u, 255u, 255u}},
+        {ShaderPreset::RippleWave, 0.35f, 0.62f, 0.75f, {180u, 113u, 62u, 255u}},
+        {ShaderPreset::NoiseGrain, 0.35f, 0.62f, 0.75f, {61u, 66u, 85u, 255u}},
+        {ShaderPreset::ChromaticGlass, 0.35f, 0.62f, 0.75f, {92u, 155u, 255u, 255u}},
+    }};
+    for (const Sample& s : kCustomSamples) {
+      const auto got = eval_preset_rgba(s.preset, s.u, s.v, s.t, &*uview);
+      CHECK(got == s.expected);
+    }
+  }
+
+  // Buffer rendering matches per-pixel `eval_preset_rgba` and rejects bad dims/buffers.
+  std::vector<uint8_t> buf(4u * 3u * 4u, 0u);
+  CHECK(!render_preset_rgba_buffer(ShaderPreset::MeshGradient, 0u, 3u, 0.0f, nullptr, buf));
+  CHECK(!render_preset_rgba_buffer(ShaderPreset::MeshGradient, 4u, 0u, 0.0f, nullptr, buf));
+  CHECK(!render_preset_rgba_buffer(ShaderPreset::MeshGradient, 4u, 3u, 0.0f, nullptr,
+                                   std::span<uint8_t>(buf.data(), buf.size() - 1u)));
+  CHECK(render_preset_rgba_buffer(ShaderPreset::AuroraGlow, 4u, 3u, 0.5f, nullptr, buf));
+  for (uint32_t y = 0u; y < 3u; ++y) {
+    for (uint32_t x = 0u; x < 4u; ++x) {
+      const auto expected =
+          eval_preset_rgba(ShaderPreset::AuroraGlow, (static_cast<float>(x) + 0.5f) / 4.0f,
+                           (static_cast<float>(y) + 0.5f) / 3.0f, 0.5f, nullptr);
+      const size_t off = (static_cast<size_t>(y) * 4u + x) * 4u;
+      CHECK(buf[off + 0u] == expected[0] && buf[off + 1u] == expected[1] && buf[off + 2u] == expected[2] &&
+            buf[off + 3u] == expected[3]);
+    }
+  }
+
+  // Cairo ARGB32 strided rendering matches RGBA channels packed as `(a<<24)|(r<<16)|(g<<8)|b`.
+  std::vector<uint8_t> argb(3u * 20u, 0u);  // stride 20 > 4*4
+  CHECK(render_preset_argb32_strided(ShaderPreset::AuroraGlow, 4u, 3u, 0.5f, nullptr, argb.data(), 20u));
+  for (uint32_t y = 0u; y < 3u; ++y) {
+    const auto* row = reinterpret_cast<const uint32_t*>(argb.data() + static_cast<size_t>(y) * 20u);
+    for (uint32_t x = 0u; x < 4u; ++x) {
+      const size_t off = (static_cast<size_t>(y) * 4u + x) * 4u;
+      const uint32_t expected_px = (static_cast<uint32_t>(buf[off + 3u]) << 24u) |
+                                   (static_cast<uint32_t>(buf[off + 0u]) << 16u) |
+                                   (static_cast<uint32_t>(buf[off + 1u]) << 8u) | static_cast<uint32_t>(buf[off + 2u]);
+      CHECK(row[x] == expected_px);
+    }
+  }
+
+  // Non-finite inputs sanitize cleanly to 0.0f without NaN propagation.
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const auto zero_px = eval_preset_rgba(ShaderPreset::RippleWave, 0.0f, 0.0f, 0.0f, nullptr);
+  const auto nan_px = eval_preset_rgba(ShaderPreset::RippleWave, nan, -0.0f, nan, nullptr);
+  CHECK(nan_px == zero_px);
+}
+
+void test_row_and_surface_cache() {
+  // Default `RowRef` reads generated `NV_TABLE_SHADER_DEFAULTS`.
+  const nv::host::RowRef def_ref(nullptr, 0u, &NV_TABLE_SHADER_DESC);
+  const ShaderRow def_row = ShaderRow::from_row_ref(def_ref);
+  CHECK(def_row.preset == ShaderPreset::MeshGradient);
+  CHECK(def_row.source_id == 0u);
+  CHECK(def_row.uniforms_id == 0u);
+  CHECK(def_row.time_s == 0.0f);
+  CHECK(def_row.flags.clip_to_bounds());
+  CHECK(!def_row.flags.animate());
+  CHECK(!def_row.flags.paused());
+  CHECK(!def_row.flags.is_running());
+
+  // Quantization & raster bounds edge cases.
+  CHECK(quantize_time_s(0.0f) == 0);
+  CHECK(quantize_time_s(-0.0f) == 0);
+  CHECK(quantize_time_s(std::numeric_limits<float>::quiet_NaN()) == 0);
+  CHECK(quantize_time_s(1.25f) == 75);
+  CHECK(dequantize_time_s(75) == 1.25f);
+  using U32Pair = std::pair<uint32_t, uint32_t>;
+  CHECK(resolve_raster_dimensions(0.0f, 100.0f) == U32Pair(0u, 0u));
+  CHECK(resolve_raster_dimensions(std::numeric_limits<float>::infinity(), 100.0f) == U32Pair(0u, 0u));
+  const auto capped = resolve_raster_dimensions(10000.0f, 5000.0f, 2.0f);
+  CHECK(capped.first == kMaxShaderRasterDim && capped.second == kMaxShaderRasterDim / 2u);
+
+  // Bounded LRU cache eviction & `trim_memory(NvMemoryPressureLevel)`.
+  size_t destroyed = 0u;
+  auto deleter = [&](int& handle) noexcept {
+    if (handle != 0) {
+      ++destroyed;
+      handle = 0;
+    }
+  };
+  ShaderSurfaceCache<int, decltype(deleter)> cache(4u, 8192u, deleter);
+  const ShaderSurfaceKey k1{1u, 11u, 0, 16u, 16u};
+  const ShaderSurfaceKey k2{2u, 22u, 1, 16u, 16u};
+  const ShaderSurfaceKey k3{3u, 33u, 2, 16u, 16u};
+  const ShaderSurfaceKey k4{4u, 44u, 3, 16u, 16u};
+
+  CHECK(cache.insert(k1, 101, 2048u) != nullptr);
+  CHECK(cache.insert(k2, 102, 2048u) != nullptr);
+  CHECK(cache.insert(k3, 103, 2048u) != nullptr);
+  CHECK(cache.insert(k4, 104, 2048u) != nullptr);
+  CHECK(cache.size() == 4u && cache.total_bytes() == 8192u);
+
+  // Touch k1 so k2 becomes LRU, then insert k5 (cost 2048) -> evicts k2.
+  CHECK(cache.find(k1) != nullptr && *cache.find(k1) == 101);
+  const ShaderSurfaceKey k5{5u, 55u, 4, 16u, 16u};
+  CHECK(cache.insert(k5, 105, 2048u) != nullptr);
+  CHECK(cache.find(k2) == nullptr);
+  CHECK(cache.find(k1) != nullptr);
+  CHECK(destroyed == 1u);
+
+  // Moderate pressure trims to 50% (<= 2 entries / <= 4096 bytes).
+  cache.trim_memory(NV_MEMORY_PRESSURE_MODERATE);
+  CHECK(cache.size() <= 2u && cache.total_bytes() <= 4096u);
+
+  // Background / Critical clears completely.
+  cache.trim_memory(NV_MEMORY_PRESSURE_BACKGROUND);
+  CHECK(cache.empty() && cache.total_bytes() == 0u);
+  CHECK(destroyed == 5u);
+}
+
+}  // namespace
+
+int main() {
+  test_uniforms_decode_and_lookup();
+  test_uniforms_malformed_rejection();
+  test_source_decode_and_validation();
+  test_cpu_evaluator_parity_with_rust();
+  test_row_and_surface_cache();
+  if (g_failures != 0) {
+    std::fprintf(stderr, "nv_shader_core_test FAILED (%d failures)\n", g_failures);
+    return EXIT_FAILURE;
+  }
+  std::printf("nv_shader_core_test PASSED\n");
+  return EXIT_SUCCESS;
+}

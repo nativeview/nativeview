@@ -1,0 +1,235 @@
+// `nv.shader` Windows Direct2D `PaintComponent`: cached `ID2D1Bitmap` (`DXGI_FORMAT_R8G8B8A8_UNORM`,
+// `D2D1_ALPHA_MODE_PREMULTIPLIED`) evaluated via `nv::shader_cxx` with rounded / squircle clip-to-bounds
+// and device-lost / render-target cleanup.
+#include <nv/shader/windows/paint_component.hpp>
+
+#include <nv/host/clock.hpp>
+#include <nv/host/core_resources.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace nv::shader_windows {
+
+#if defined(_WIN32)
+namespace {
+
+[[nodiscard]] ID2D1Geometry* build_clip_geometry(ID2D1Factory* factory, const D2D1_RECT_F& bounds, float radius,
+                                                 uint8_t corner_curve) noexcept {
+  if (factory == nullptr || radius <= 0.0f) return nullptr;
+  if (corner_curve == NV_CORNER_CURVE_CONTINUOUS) {
+    ID2D1PathGeometry* path = nullptr;
+    ID2D1GeometrySink* sink = nullptr;
+    if (SUCCEEDED(factory->CreatePathGeometry(&path)) && path != nullptr && SUCCEEDED(path->Open(&sink)) &&
+        sink != nullptr) {
+      host::emit_continuous_rrect(
+          bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, radius,
+          [sink](float x, float y) { sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED); },
+          [sink](float x, float y) { sink->AddLine(D2D1::Point2F(x, y)); },
+          [sink](float c1x, float c1y, float c2x, float c2y, float x, float y) {
+            sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(c1x, c1y), D2D1::Point2F(c2x, c2y),
+                                                D2D1::Point2F(x, y)));
+          },
+          [sink]() { sink->EndFigure(D2D1_FIGURE_END_CLOSED); });
+      const HRESULT hr = sink->Close();
+      sink->Release();
+      if (SUCCEEDED(hr)) return path;
+      path->Release();
+    } else {
+      if (sink != nullptr) sink->Release();
+      if (path != nullptr) path->Release();
+    }
+  }
+  ID2D1RoundedRectangleGeometry* rrect = nullptr;
+  const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(bounds, radius, radius);
+  if (FAILED(factory->CreateRoundedRectangleGeometry(&rr, &rrect))) return nullptr;
+  return rrect;
+}
+
+}  // namespace
+#endif
+
+WinShaderPaintComponent::WinShaderPaintComponent(size_t max_entries, size_t max_bytes) noexcept
+#if defined(_WIN32)
+    : cache_(max_entries, max_bytes)
+#endif
+{
+#if !defined(_WIN32)
+  (void)max_entries;
+  (void)max_bytes;
+#endif
+}
+
+void WinShaderPaintComponent::prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
+                                            const host::TableReader& table, std::span<const uint32_t> dirty_owners,
+                                            std::span<const uint32_t> detached_owners,
+                                            std::span<const uint32_t> resource_dirty_owners,
+                                            host::ResourceBinder& binder, host::ResourceLookup resources,
+                                            host::PaintInvalidator invalidator, bool full) {
+  state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
+                       invalidator, full);
+}
+
+#if defined(_WIN32)
+void WinShaderPaintComponent::bind_target(ID2D1RenderTarget* rt) noexcept {
+  if (rt == target_) return;
+  cache_.clear();
+  target_ = rt;
+}
+
+ID2D1Bitmap* WinShaderPaintComponent::rasterize_bitmap(ID2D1RenderTarget* rt,
+                                                       const shader_cxx::ShaderPaintState::Entry& entry, uint32_t w,
+                                                       uint32_t h, float time_s) {
+  if (rt == nullptr || w == 0u || h == 0u) return nullptr;
+  const size_t pitch = static_cast<size_t>(w) * 4u;
+  const size_t byte_len = pitch * static_cast<size_t>(h);
+  scratch_rgba_.resize(byte_len);
+
+  const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
+  if (!shader_cxx::render_preset_rgba_buffer(entry.row.preset, w, h, time_s, uniforms, scratch_rgba_)) {
+    return nullptr;
+  }
+
+  ID2D1Bitmap* bmp = nullptr;
+  const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+      D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+  const HRESULT hr = rt->CreateBitmap(D2D1::SizeU(w, h), scratch_rgba_.data(), static_cast<UINT32>(pitch), &props,
+                                      &bmp);
+  if (FAILED(hr) || bmp == nullptr) {
+    if (bmp != nullptr) bmp->Release();
+    return nullptr;
+  }
+  return bmp;
+}
+#endif
+
+bool WinShaderPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) {
+#if defined(_WIN32)
+  if (ctx.rt == nullptr) return false;
+  if (!std::isfinite(content_rect.width) || !std::isfinite(content_rect.height) || content_rect.width <= 0.0f ||
+      content_rect.height <= 0.0f) {
+    return false;
+  }
+  const shader_cxx::ShaderPaintState::Entry* entry = state_.find(node_id);
+  if (entry == nullptr) return false;
+
+  bind_target(ctx.rt);
+
+  FLOAT dpi_x = 96.0f;
+  FLOAT dpi_y = 96.0f;
+  ctx.rt->GetDpi(&dpi_x, &dpi_y);
+  const float scale = std::max(dpi_x, dpi_y) / 96.0f;
+  const auto [rw, rh] = shader_cxx::resolve_raster_dimensions(content_rect.width, content_rect.height, scale);
+  if (rw == 0u || rh == 0u) return false;
+
+  const float raw_time_s = entry->resolved_time_s(host::steady_now_ms());
+  const int64_t qtime = shader_cxx::quantize_time_s(raw_time_s);
+  const shader_cxx::ShaderSurfaceKey key{
+      static_cast<uint8_t>(entry->row.preset),
+      entry->uniforms_hash,
+      qtime,
+      rw,
+      rh,
+  };
+
+  ID2D1Bitmap* bmp = nullptr;
+  ID2D1Bitmap* owned_transient = nullptr;
+  if (ID2D1Bitmap** hit = cache_.find(key); hit != nullptr) {
+    bmp = *hit;
+  } else {
+    ID2D1Bitmap* created = rasterize_bitmap(ctx.rt, *entry, rw, rh, shader_cxx::dequantize_time_s(qtime));
+    if (created == nullptr) return false;
+    const size_t byte_cost = static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4u;
+    if (byte_cost <= cache_.max_bytes()) {
+      if (ID2D1Bitmap** inserted = cache_.insert(key, created, byte_cost); inserted != nullptr) {
+        bmp = *inserted;
+      } else {
+        return false;
+      }
+    } else {
+      bmp = created;
+      owned_transient = created;
+    }
+  }
+
+  const D2D1_RECT_F dst = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
+                                      content_rect.y + content_rect.height);
+
+  if (entry->row.flags.clip_to_bounds()) {
+    const float radius = entry->clamped_radius(content_rect.width, content_rect.height);
+    if (radius > 0.0f && ctx.factory != nullptr) {
+      ID2D1Geometry* mask = build_clip_geometry(ctx.factory, dst, radius, entry->corner_curve);
+      ID2D1Layer* layer = nullptr;
+      if (mask != nullptr && SUCCEEDED(ctx.rt->CreateLayer(&layer)) && layer != nullptr) {
+        const D2D1_LAYER_PARAMETERS params =
+            D2D1::LayerParameters(dst, mask, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.0f, nullptr,
+                                  D2D1_LAYER_OPTIONS_NONE);
+        ctx.rt->PushLayer(&params, layer);
+        ctx.rt->DrawBitmap(bmp, dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        ctx.rt->PopLayer();
+        layer->Release();
+        mask->Release();
+      } else {
+        if (layer != nullptr) layer->Release();
+        if (mask != nullptr) mask->Release();
+        ctx.rt->PushAxisAlignedClip(dst, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        ctx.rt->DrawBitmap(bmp, dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        ctx.rt->PopAxisAlignedClip();
+      }
+    } else {
+      ctx.rt->PushAxisAlignedClip(dst, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+      ctx.rt->DrawBitmap(bmp, dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+      ctx.rt->PopAxisAlignedClip();
+    }
+  } else {
+    ctx.rt->DrawBitmap(bmp, dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+  }
+
+  if (owned_transient != nullptr) owned_transient->Release();
+  return true;
+#else
+  (void)ctx;
+  (void)node_id;
+  (void)content_rect;
+  return false;
+#endif
+}
+
+void WinShaderPaintComponent::clear() noexcept {
+  state_.clear();
+#if defined(_WIN32)
+  cache_.clear();
+  scratch_rgba_.clear();
+  scratch_rgba_.shrink_to_fit();
+  target_ = nullptr;
+#endif
+}
+
+void WinShaderPaintComponent::prune_resources() noexcept {
+#if defined(_WIN32)
+  cache_.clear();
+  scratch_rgba_.clear();
+  scratch_rgba_.shrink_to_fit();
+  target_ = nullptr;
+#endif
+}
+
+void WinShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept {
+#if defined(_WIN32)
+  cache_.trim_memory(level);
+  if (level >= NV_MEMORY_PRESSURE_BACKGROUND) {
+    scratch_rgba_.clear();
+    scratch_rgba_.shrink_to_fit();
+  }
+#else
+  (void)level;
+#endif
+}
+
+void WinShaderPaintComponent::on_memory_pressure(NvMemoryPressureLevel level) noexcept { trim_memory(level); }
+
+std::unique_ptr<nv::win::WinPaintComponent> make_shader_paint_component() {
+  return std::make_unique<WinShaderPaintComponent>();
+}
+
+}  // namespace nv::shader_windows
