@@ -56,6 +56,17 @@ export async function runKitchenSinkAndStudioViewSuites({ cdp, baseUrl }) {
     }
   );
 
+  // Verify hosts/web-shell/build.sh staged Kitchen Sink's app assets/ at document-base-relative /assets/.
+  const assetCheck = await evalJs(
+    cdp,
+    `fetch("assets/icons/house.svg").then(async (r) => ({ ok: r.ok, status: r.status, body: await r.text() }))`
+  );
+  if (!assetCheck?.ok || !assetCheck.body?.includes("<svg")) {
+    throw new Error(
+      `Expected staged Kitchen Sink asset at assets/icons/house.svg (got status=${assetCheck?.status})`
+    );
+  }
+
   // Click Increment + twice -> Count: 1 -> Count: 2
   await clickElement(cdp, findByTestId("ks-counter-inc"), "Kitchen Sink Increment + (1st click)");
   await waitForCondition(

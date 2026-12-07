@@ -102,11 +102,54 @@ new_stage_dir() {
   echo "${PKG_ROOT}/.$1.staging"
 }
 
+# Source app `assets/` directories shipped with each bundle (document-base-relative `assets/<rel>`).
+bundle_asset_dirs() {
+  case "$1" in
+    studio) echo "${REPO_ROOT}/examples/studio-workspace/assets" ;;
+    kitchen-sink) echo "${REPO_ROOT}/examples/kitchen-sink/assets" ;;
+    issues) echo "${REPO_ROOT}/examples/fullstack-issues/client/assets" ;;
+    dev)
+      echo "${REPO_ROOT}/examples/studio-workspace/assets"
+      echo "${REPO_ROOT}/examples/kitchen-sink/assets"
+      ;;
+  esac
+}
+
+# Copies only regular files from src_dir into dst_dir (never following symlinks outside src_dir).
+copy_regular_tree() {
+  local src_dir="$1" dst_dir="$2" rel parent
+  while IFS= read -r -d '' rel; do
+    rel="${rel#./}"
+    parent="${dst_dir}/$(dirname "${rel}")"
+    mkdir -p "${parent}"
+    cp -p "${src_dir}/${rel}" "${dst_dir}/${rel}"
+  done < <(cd "${src_dir}" && find . -type f -print0)
+}
+
+# Stages each bundle's app `assets/` into both `pkg/<bundle>/assets/` (for downstream packagers
+# like `nativeview-docs-site --web-shell-dist`) and `hosts/web-shell/assets/` (served next to
+# `index.html` for document-base-relative `asset://<rel>` -> `assets/<rel>`).
+stage_bundle_assets() {
+  local bundle="$1" out_dir="$2" src_dir any_assets=0
+  local bundle_assets="${out_dir}/assets"
+  local shell_assets="${SCRIPT_DIR}/assets"
+  rm -rf "${bundle_assets}"
+  while IFS= read -r src_dir; do
+    [[ -n "${src_dir}" && -d "${src_dir}" ]] || continue
+    any_assets=1
+    copy_regular_tree "${src_dir}" "${bundle_assets}"
+    copy_regular_tree "${src_dir}" "${shell_assets}"
+  done < <(bundle_asset_dirs "${bundle}")
+  if (( any_assets )); then
+    echo "==> [${bundle}] staged app assets -> ${bundle_assets} and ${shell_assets}"
+  fi
+}
+
 # Publishes a finished staging directory as pkg/<bundle>/<hash>/ + pkg/<bundle>/manifest.json.
 # The hash covers every shipped file's path and bytes (not the derived .br/.gz), so any change to
 # the glue, the wasm or a snippet yields a new directory. Sets PUBLISHED_HASH.
 publish_bundle() {
-  local stage_dir="$1" out_dir="$2"
+  local bundle="$1" stage_dir="$2" out_dir="$3"
   PUBLISHED_HASH=$(cd "${stage_dir}" \
     && find . -type f ! -name '*.br' ! -name '*.gz' -print0 | LC_ALL=C sort -z \
     | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-16)
@@ -115,6 +158,7 @@ publish_bundle() {
   mv "${stage_dir}" "${out_dir}/${PUBLISHED_HASH}"
   printf '{"js":"%s/nativeview_web_shell.js","wasm":"%s/nativeview_web_shell_bg.wasm"}\n' \
     "${PUBLISHED_HASH}" "${PUBLISHED_HASH}" > "${out_dir}/manifest.json"
+  stage_bundle_assets "${bundle}" "${out_dir}"
 }
 
 if [[ "${PROFILE}" == "debug" ]]; then
@@ -128,7 +172,7 @@ if [[ "${PROFILE}" == "debug" ]]; then
     stage_dir="$(new_stage_dir "${bundle}")"
     "${WASM_BINDGEN_BIN}" --target web --out-dir "${stage_dir}" --no-typescript \
       "${TARGET_DIR}/${TARGET}/debug/nativeview_web_shell.wasm"
-    publish_bundle "${stage_dir}" "${out_dir}"
+    publish_bundle "${bundle}" "${stage_dir}" "${out_dir}"
     echo "==> Built ${out_dir}/${PUBLISHED_HASH} (debug)"
   done
   exit 0
@@ -204,7 +248,7 @@ build_release_bundle() {
     gzip -9 -f -k "${f}"
   done < <(find "${stage_dir}" -type f \( -name '*.wasm' -o -name '*.js' \))
 
-  publish_bundle "${stage_dir}" "${out_dir}"
+  publish_bundle "${bundle}" "${stage_dir}" "${out_dir}"
   WASM_OUT="${out_dir}/${PUBLISHED_HASH}/nativeview_web_shell_bg.wasm"
   JS_OUT="${out_dir}/${PUBLISHED_HASH}/nativeview_web_shell.js"
   WASM_BR=$(bytes "${WASM_OUT}.br")

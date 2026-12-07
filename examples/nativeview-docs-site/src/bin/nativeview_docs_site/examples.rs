@@ -99,6 +99,7 @@ pub(crate) fn stage_example_apps(
                     ));
                 }
                 copy_dir_recursive(&src_hash, &island_out.join(hash_dir))?;
+                stage_slug_assets(&slug_dir.join("assets"), &out_dir.join("examples").join(spec.slug).join("assets"))?;
                 summary
                     .island_srcs
                     .insert(spec.slug.to_string(), hash_dir.to_string());
@@ -106,6 +107,7 @@ pub(crate) fn stage_example_apps(
             }
             DiscoveredBundle::Direct { app_dir } => {
                 copy_dir_recursive(&app_dir, &island_out)?;
+                stage_slug_assets(&app_dir.join("assets"), &out_dir.join("examples").join(spec.slug).join("assets"))?;
                 "direct"
             }
             DiscoveredBundle::Fallback => "fallback",
@@ -209,6 +211,19 @@ fn run_web_shell_build(repo_root: &Path, target_dir: &Path) -> Result<(), String
     Ok(())
 }
 
+/// Stages a bundle's optional `assets/` directory into `<out_dir>/examples/<slug>/assets/` so
+/// document-base-relative `asset://<rel>` (`assets/<rel>`) loads on `/examples/<slug>/`.
+fn stage_slug_assets(src_assets: &Path, dst_assets: &Path) -> Result<(), String> {
+    if dst_assets.exists() {
+        fs::remove_dir_all(dst_assets)
+            .map_err(|e| format!("failed to clean {}: {e}", dst_assets.display()))?;
+    }
+    if src_assets.is_dir() {
+        copy_dir_recursive(src_assets, dst_assets)?;
+    }
+    Ok(())
+}
+
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("failed to create {}: {e}", dst.display()))?;
     let entries = fs::read_dir(src).map_err(|e| format!("failed to read {}: {e}", src.display()))?;
@@ -226,4 +241,44 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_example_apps_copies_bundle_assets_and_cleans_stale() {
+        let root = std::env::temp_dir().join(format!("nv_docs_examples_assets_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dist = root.join("web-shell");
+        let out = root.join("out");
+
+        // Prepare minimal hashed kitchen-sink bundle with `assets/icons/house.svg`.
+        let ks = dist.join("pkg/kitchen-sink");
+        fs::create_dir_all(ks.join("abc123")).unwrap();
+        fs::write(ks.join("manifest.json"), r#"{"js":"abc123/nativeview_web_shell.js","wasm":"abc123/nativeview_web_shell_bg.wasm"}"#).unwrap();
+        fs::write(ks.join("abc123/nativeview_web_shell.js"), "export default function() {}").unwrap();
+        fs::create_dir_all(ks.join("assets/icons")).unwrap();
+        fs::write(ks.join("assets/icons/house.svg"), "<svg/>").unwrap();
+
+        // Prepare minimal hashed studio bundle without assets, plus a stale file at destination.
+        let st = dist.join("pkg/studio");
+        fs::create_dir_all(st.join("def456")).unwrap();
+        fs::write(st.join("manifest.json"), r#"{"js":"def456/nativeview_web_shell.js","wasm":"def456/nativeview_web_shell_bg.wasm"}"#).unwrap();
+        fs::write(st.join("def456/nativeview_web_shell.js"), "export default function() {}").unwrap();
+        fs::create_dir_all(out.join("examples/studio/assets")).unwrap();
+        fs::write(out.join("examples/studio/assets/stale.txt"), "stale").unwrap();
+
+        let summary = stage_example_apps(&root, &root, &out, Some(&dist), false, false).unwrap();
+        assert_eq!(summary.kitchen_sink_mode, "hashed");
+        assert_eq!(summary.studio_mode, "hashed");
+        assert_eq!(
+            fs::read_to_string(out.join("examples/kitchen-sink/assets/icons/house.svg")).unwrap(),
+            "<svg/>"
+        );
+        assert!(!out.join("examples/studio/assets").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
