@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.22: Standalone `modules/clipboard` & `modules/storage` Showcase Example Apps
+
+- **`packages/modules/clipboard/example/` (`nativeview-example-clipboard-showcase`)**:
+  - Shipped standalone `[workspace]` showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(740.0)`), and `nativeview-clipboard` Direct-FFI (`DirectClipboardClient` / `NV_MOD_CLIPBOARD_SERVICE_ID = 0x0010`) exercising UTF-8 plain-text presets, incrementing counter payloads, rich multi-format payloads (`plain_text` + `html` + `rtf`), `read_text_async` / `read_rich_async`, `has_text` + per-format probing (`ClipboardFormat::{PlainText, Html, Rtf, ImagePng, FileList}`), and clipboard clear.
+  - Pure-spec desktop Skia runner (`src/main.rs` + `src/desktop.rs` with `--headless-smoke` and `--screenshot`) wiring `MemoryClipboard` into `OwnedHostOps<NvModClipboardHostOps>` (preserving `[INV:os-native-features-opt-in]` isolation and never clobbering the user's real OS clipboard) plus Web/WASM mount (`src/web_mount.rs` + `web/index.html`) wiring real `WebClipboard` via `OwnedHostBridge` + `WebDirectState` + `WebHostDrainGuard`.
+  - Verified across native `tests/headless.rs`, CPU-Skia cropped-card & `--headless-smoke` `tests/skia.rs`, native + `wasm32` `clippy -D warnings`, and live headless-Chrome `tests/wasm_browser.rs` against stubbed `navigator.clipboard` (`writeText`, `readText`, `write`, `read`) with RAII `Drop` cleanup.
+- **`packages/modules/storage/example/` (`nativeview-example-storage-showcase`)**:
+  - Shipped standalone `[workspace]` showcase app built on `nativeview-view` (`view!`), `nativeview-ui`, and `nativeview-storage` (`StorageBackend`) exercising scoped KV persistence (`open`, `put`, `get`, `delete`, `scan_prefix`, atomic `commit_batch`, `compact`) across UTF-8 string keys (`theme_pref`, `draft_note`) and a 4-byte little-endian `u32` binary counter (`counter_bytes`).
+  - Desktop Skia runner (`src/main.rs` + `src/desktop.rs` with `--data-dir`, `--headless-smoke`, `--screenshot`) backed by real pure-Rust crash-safe WAL `NativeStorage` (using a temp dir with RAII cleanup in smoke/tests and verifying WAL recovery across fresh `NativeStorage` reopen) plus Web/WASM mount (`src/web_mount.rs` + `web/index.html`) backed by `BrowserStorage` (`window.localStorage`) + `OwnedHostBridge` + `WebDirectState`.
+  - Verified across native `tests/headless.rs` (including persistence across fresh `ReactiveRuntimeApp` mount), CPU-Skia WAL reopen & cropped-card `tests/skia.rs`, native + `wasm32` `clippy -D warnings`, and live headless-Chrome `tests/wasm_browser.rs` exercising real `window.localStorage` persistence across unmount → remount, delete, clear, and RAII cleanup.
+
+---
+
 ## `framework/http-hyper` (`L2` → `L3`): Prior-Knowledge HTTP/2 (`h2c`) Multiplexed Client, Hardened Server Tuning & Live Streaming E2E
 
 - **`packages/framework/http-hyper` (`L2` → `L3`)**:

@@ -630,8 +630,11 @@
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep-and-harden",
-        "summary": "Direct-FFI plain-text, multi-format rich (UTF-8 plain text, HTML with Windows CF_HTML framing, RTF), PNG image (`ImagePng`), and file-list (`FileList`) clipboard across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart/Flutter, Win32 CF_UNICODETEXT/HTML Format/RTF/PNG/CF_HDROP, Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, and browser navigator.clipboard.",
+        "summary": "Direct-FFI plain-text, multi-format rich (UTF-8 plain text, HTML with Windows CF_HTML framing, RTF), PNG image (`ImagePng`), and file-list (`FileList`) clipboard across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart/Flutter, Win32 CF_UNICODETEXT/HTML Format/RTF/PNG/CF_HDROP, Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, browser navigator.clipboard, and standalone interactive packages/modules/clipboard/example showcase app (pure-spec Skia desktop Direct-FFI + `--headless-smoke` + Web `WebClipboard` Direct-FFI `navigator.clipboard`).",
         "gaps": [
           "FlutterClipboardAdapter (standard-flutter) is text-only (ImagePng and FileList return Unsupported); Web writeFiles returns Unsupported per browser Clipboard API limits.",
           "Live Windows MSVC Win32, Linux Wayland/X11/GTK4/Qt 6, and real Android device clipboard QA remain pending off-machine."
@@ -991,8 +994,11 @@
           "cxx": "verified",
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
-        "summary": "Standalone pure-Rust crash-safe NV_STORAGE_WAL disk/in-memory KV library with Phase 5 #[batchable] DirectStorageEngine::execute_batch coalescing same-namespace mutations into one atomic WAL fsync, zero-copy get_ref streaming, zero-web-sys browser localStorage leaf (nativeview-storage-web) with atomic quota rollback, studio-workspace native+wasm32 dogfooding, 0-alloc guards, and Criterion benches."
+        "summary": "Standalone pure-Rust crash-safe NV_STORAGE_WAL disk/in-memory KV library with Phase 5 #[batchable] DirectStorageEngine::execute_batch coalescing same-namespace mutations into one atomic WAL fsync, zero-copy get_ref streaming, zero-web-sys browser localStorage leaf (nativeview-storage-web) with atomic quota rollback, studio-workspace native+wasm32 dogfooding, 0-alloc guards, Criterion benches, and standalone interactive packages/modules/storage/example showcase app (Skia desktop `NativeStorage` crash-safe WAL + `--headless-smoke` + Web `BrowserStorage` over `window.localStorage`)."
       },
       {
         "id": "svg",
