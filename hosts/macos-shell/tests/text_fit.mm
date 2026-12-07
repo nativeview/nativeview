@@ -419,19 +419,90 @@ void check_off_main_thread_handoff_and_reuse() {
   (void)render_unclipped(singleLabel, singleBox);
   uint64_t hitsAfterSingle = 0, missesAfterSingle = 0;
   [NvAppleTextLayout getCacheStatsHits:&hitsAfterSingle misses:&missesAfterSingle entries:nullptr];
-  CHECK(hitsAfterSingle > hitsBeforeSingle);
-  CHECK(missesAfterSingle == missesBeforeSingle);
+  // Second redraw of the same tight-fit label at the same width must hit the cell's per-view
+  // cache without touching shared_cache (zero additional hits or misses).
+  (void)render_unclipped(singleLabel, singleBox);
+  uint64_t hitsAfterRedraw = 0, missesAfterRedraw = 0;
+  [NvAppleTextLayout getCacheStatsHits:&hitsAfterRedraw misses:&missesAfterRedraw entries:nullptr];
+  CHECK(hitsAfterRedraw == hitsAfterSingle);
+  CHECK(missesAfterRedraw == missesAfterSingle);
+
+  // Tight-fit width boundary: a layout whose ink width exceeds the requested box by 0.4pt must NOT
+  // tight-fit reuse (no +0.5pt slack that would skip wrapping and overflow the box).
+  [NvAppleTextLayout clearSharedCache];
+  [NvAppleTextLayout resetCacheStats];
+  constexpr std::string_view kNarrow = "Tight fit width boundary check";
+  const NvTextRun narrowRun = run_for(kNarrow, 14.0f, 400u, 0.0f);
+  const NvTextParagraphView narrowPv = paragraph(kNarrow, &narrowRun, 1u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_NORMAL);
+  NSAttributedString *narrowAttr = nv::apple::attributed_string_for_paragraph(narrowPv);
+  NvAppleTextLayout *unconstrained = [NvAppleTextLayout cachedLayoutForText:narrowAttr width:CGFLOAT_MAX maxLines:0u];
+  CHECK(unconstrained.size.width > 20.0);
+  uint64_t hitsBeforeNarrow = 0, missesBeforeNarrow = 0;
+  [NvAppleTextLayout getCacheStatsHits:&hitsBeforeNarrow misses:&missesBeforeNarrow entries:nullptr];
+  const CGFloat slightlyTighter = unconstrained.size.width - 0.4;
+  NvAppleTextLayout *wrappedLayout = [NvAppleTextLayout cachedLayoutForText:narrowAttr width:slightlyTighter maxLines:0u];
+  uint64_t hitsAfterNarrow = 0, missesAfterNarrow = 0;
+  [NvAppleTextLayout getCacheStatsHits:&hitsAfterNarrow misses:&missesAfterNarrow entries:nullptr];
+  CHECK(wrappedLayout != unconstrained);
+  CHECK(hitsAfterNarrow == hitsBeforeNarrow);
+  CHECK(missesAfterNarrow == missesBeforeNarrow + 1u);
+  CHECK(wrappedLayout.size.height > unconstrained.size.height);
+
+  // RTL Arabic & Hebrew natural-direction paragraphs must NEVER tight-fit reuse an unconstrained
+  // layout in a wider box, and their ink must sit on the right half of the wider box.
+  for (const std::string_view rtlText : {std::string_view{"مرحبا بالعالم"}, std::string_view{"שלום עולם"}}) {
+    [NvAppleTextLayout clearSharedCache];
+    [NvAppleTextLayout resetCacheStats];
+    const NvTextRun rtlRun = run_for(rtlText, 15.0f, 400u, 0.0f);
+    NvTextParagraphView rtlPv = paragraph(rtlText, &rtlRun, 1u, NV_TEXT_ALIGN_START, NV_WHITE_SPACE_NORMAL);
+    rtlPv.base_direction = NV_BASE_DIR_AUTO;
+    const Measured rtlNatural = measure(rtlPv, INFINITY);
+    CHECK(rtlNatural.width > 10.0 && rtlNatural.width < 220.0);
+    uint64_t hitsBeforeRtl = 0, missesBeforeRtl = 0;
+    [NvAppleTextLayout getCacheStatsHits:&hitsBeforeRtl misses:&missesBeforeRtl entries:nullptr];
+    const Measured widerBox{260.0, rtlNatural.height};
+    NvLabelTextField *rtlLabel = mounted_label(rtlPv, widerBox);
+    const std::vector<InkBox> rtlInk = ink_lines(rtlLabel, widerBox);
+    uint64_t hitsAfterRtl = 0, missesAfterRtl = 0;
+    [NvAppleTextLayout getCacheStatsHits:&hitsAfterRtl misses:&missesAfterRtl entries:nullptr];
+    CHECK(hitsAfterRtl == hitsBeforeRtl);
+    CHECK(missesAfterRtl == missesBeforeRtl + 1u);
+    CHECK(rtlInk.size() == 1u);
+    if (rtlInk.size() == 1u) {
+      CHECK(rtlInk[0].left > 100.0);
+      CHECK(rtlInk[0].right >= widerBox.width - 6.0);
+    }
+  }
+
+  // Concurrent off-main-thread CoreText measurement (including italic oblique fallback) + main-thread
+  // draw & hit-test stress test (must be thread-safe under ASan/UBSan without AppKit TextKit 1).
+  [NvAppleTextLayout clearSharedCache];
+  constexpr std::string_view kStress = "Concurrent CoreText italic layout stress check";
+  NvTextRun italicRun = run_for(kStress, 15.0f, 500u, 0.0f);
+  italicRun.font_style = NV_FONT_STYLE_ITALIC;
+  italicRun.node_id = 42u;
+  const NvTextParagraphView stressPv = paragraph(kStress, &italicRun, 1u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_NORMAL);
+  dispatch_group_t grp = dispatch_group_create();
+  for (int t = 0; t < 4; ++t) {
+    dispatch_group_async(grp, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      for (int i = 0; i < 20; ++i) {
+        const Measured m = measure(stressPv, 120.0f + static_cast<float>(i % 4) * 20.0f);
+        CHECK(m.width > 0.0 && m.height > 0.0);
+      }
+    });
+  }
+  const Measured stressBox = measure(stressPv, 140.0f);
+  NvLabelTextField *stressLabel = mounted_label(stressPv, stressBox);
+  for (int i = 0; i < 10; ++i) {
+    (void)render_unclipped(stressLabel, stressBox);
+    (void)nv::apple::native_paragraph_hit_test(nullptr, &stressPv, static_cast<float>(stressBox.width), 10.0f, 8.0f);
+  }
+  CHECK(dispatch_group_wait(grp, dispatch_time(DISPATCH_TIME_NOW, 15LL * NSEC_PER_SEC)) == 0);
 }
 
 void check_sensitive_input_cache_isolation() {
   [NvAppleTextLayout clearSharedCache];
   [NvAppleTextLayout resetCacheStats];
-
-  NSAttributedString *secret = [[NSAttributedString alloc]
-      initWithString:@"TopSecret-Password-99!"
-          attributes:@{NSFontAttributeName : nv::apple::platform_font(15.0f, 400u, false)}];
-  NvAppleTextLayout *uncached = [NvAppleTextLayout uncachedLayoutForText:secret width:200.0 maxLines:1u];
-  CHECK(uncached != nil && uncached.size.width > 0.0);
 
   // Mounting and drawing a secure password input via the text-input plugin must never touch shared text layout caches.
   constexpr uint8_t kTextInputSlot = 20u;
@@ -507,11 +578,20 @@ void check_memory_pressure_and_dynamic_type_invalidation() {
   CHECK(entries == 0u);
   CHECK([NvAppleTextLayout cacheGeneration] > genBeforePressure);
 
-  // Re-populate cache via draw, then trigger live Dynamic Type invalidation.
+  // Re-populate cache via draw, then trigger live Dynamic Type invalidation and verify measured
+  // text metrics reflect a scaled font size after cache eviction.
   (void)render_view(view);
+  const NvTextRun smallRun = run_for("Mounted headline", 14.0f, 400u, 0.0f);
+  const NvTextRun scaledRun = run_for("Mounted headline", 21.0f, 400u, 0.0f);
+  const Measured beforeScale =
+      measure(paragraph("Mounted headline", &smallRun, 1u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_NO_WRAP), INFINITY);
   const uint64_t genBeforeDt = [NvAppleTextLayout cacheGeneration];
   [view.nvHost invalidateForDynamicTypeChange];
   CHECK([NvAppleTextLayout cacheGeneration] > genBeforeDt);
+  const Measured afterScale =
+      measure(paragraph("Mounted headline", &scaledRun, 1u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_NO_WRAP), INFINITY);
+  CHECK(afterScale.width > beforeScale.width * 1.25);
+  CHECK(afterScale.height > beforeScale.height * 1.25);
   CHECK([view nativeViewForNodeId:kText] != nil);
   CHECK([view nativeViewForNodeId:kInput] != nil);
   CHECK([view nativeViewForNodeId:kModalText] != nil);

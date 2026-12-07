@@ -166,9 +166,12 @@ using nv::apple::NodeView;
     if (lbl.selectable != selectable) lbl.selectable = selectable;
     lbl.nvMaxLines = node.style.max_lines;
     const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
-    if (lbl.nvOverline != overline || lbl.nvOverlineColor != color) {
+    NSColor *nextOverlineColor = overline ? color : nil;
+    const BOOL overlineColorChanged =
+        overline && (lbl.nvOverlineColor == nil || ![lbl.nvOverlineColor isEqual:nextOverlineColor]);
+    if (lbl.nvOverline != overline || overlineColorChanged) {
       lbl.nvOverline = overline;
-      lbl.nvOverlineColor = color;
+      lbl.nvOverlineColor = nextOverlineColor;
       [lbl setNeedsDisplay:YES];
     }
     NSAttributedString *attributed =

@@ -25,7 +25,8 @@ using nv::apple::NodeView;
 @end
 
 @implementation NvIosLabelView {
-  NvAppleTextLayout *_layout;  // the last drawn layout, reused while text, width, line cap, and cache epoch hold
+  NvAppleTextLayout *_layout;  // the last drawn layout, reused while text, draw width, line cap, and cache epoch hold
+  CGFloat _layoutDrawWidth;
   uint64_t _layoutGen;
 }
 
@@ -35,8 +36,10 @@ using nv::apple::NodeView;
   const CGFloat width = self.bounds.size.width;
   if (text.length == 0u || width <= 0.0) return;
   const uint64_t gen = [NvAppleTextLayout cacheGeneration];
-  if (_layout == nil || _layoutGen != gen || ![_layout isLayoutOfText:text width:width maxLines:self.nvMaxLines]) {
+  if (_layout == nil || _layoutGen != gen || _layoutDrawWidth != width ||
+      ![_layout matchesText:text maxLines:self.nvMaxLines]) {
     _layout = [NvAppleTextLayout cachedLayoutForText:text width:width maxLines:self.nvMaxLines];
+    _layoutDrawWidth = width;
     _layoutGen = gen;
   }
   [_layout drawAtPoint:CGPointZero];
@@ -195,9 +198,12 @@ using nv::apple::NodeView;
         [lbl setNeedsDisplay];
       }
       const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
-      if (lbl.nvOverline != overline || lbl.nvOverlineColor != color) {
+      UIColor *nextOverlineColor = overline ? color : nil;
+      const BOOL overlineColorChanged =
+          overline && (lbl.nvOverlineColor == nil || ![lbl.nvOverlineColor isEqual:nextOverlineColor]);
+      if (lbl.nvOverline != overline || overlineColorChanged) {
         lbl.nvOverline = overline;
-        lbl.nvOverlineColor = color;
+        lbl.nvOverlineColor = nextOverlineColor;
         [lbl setNeedsDisplay];
       }
     }

@@ -91,10 +91,12 @@ static CTFontRef _Nullable nv_apply_italic(CTFontRef _Nullable f, CGFloat pt, bo
   if (!italic || !f || (CTFontGetSymbolicTraits(f) & kCTFontTraitItalic) != 0) return f;
   CTFontRef c = CTFontCreateCopyWithSymbolicTraits(f, pt, NULL, kCTFontTraitItalic, kCTFontTraitItalic);
   if (c) { CFRelease(f); return c; }
-#if TARGET_OS_OSX
-  NSFont *conv = [[NSFontManager sharedFontManager] convertFont:(__bridge NSFont *)f toHaveTrait:NSItalicFontMask];
-  if (conv) { CFRelease(f); return (__bridge_retained CTFontRef)conv; }
-#endif
+  // Pure thread-safe CoreText oblique fallback (avoids main-thread-only NSFontManager).
+  const CGAffineTransform slant = CGAffineTransformMake(1.0, 0.0, 0.21255656, 1.0, 0.0, 0.0);
+  CTFontDescriptorRef desc = CTFontCopyFontDescriptor(f);
+  CTFontRef oblique = desc ? CTFontCreateCopyWithAttributes(f, pt, &slant, desc) : NULL;
+  if (desc) CFRelease(desc);
+  if (oblique) { CFRelease(f); return oblique; }
   return f;
 }
 

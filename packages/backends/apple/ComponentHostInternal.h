@@ -53,6 +53,8 @@ NS_ASSUME_NONNULL_BEGIN
   /// `YES` while views are being reconciled: UIKit / AppKit callbacks fired by view updates
   /// (scrolling, text, focus) are deferred instead of re-entering the runtime.
   BOOL _reconciling;
+  /// Monotonic counter incremented on every completed `syncNativeViewsFromHost` pass.
+  uint64_t _syncGeneration;
   /// `YES` once `teardownSession` begins: suppresses deferred events and main-queue pumps.
   BOOL _tornDown;
   /// The scene guard held during reconcile (`resource_payload` borrows from it).
@@ -69,7 +71,6 @@ NS_ASSUME_NONNULL_BEGIN
 #else
   id<NSObject> _memoryWarningObserver;
   id<NSObject> _didEnterBackgroundObserver;
-  id<NSObject> _contentSizeCategoryObserver;
   UIGestureRecognizer *_topLayerPressRecognizer;
 #endif
   /// Openers focus returns to when their modal closes.

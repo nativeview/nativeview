@@ -21,9 +21,8 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
 
 }  // namespace nv::apple
 
-/// One zero-inset TextKit layout of an attributed string at a box width: the single geometry Apple
-/// hosts measure (`native_paragraph_measure`), draw, and hit-test with, on
-/// `configure_css_text_container` and `NvCssLineBaselines`.
+/// One immutable zero-inset CoreText layout of an attributed string at a box width: the single
+/// thread-safe geometry Apple hosts measure (`native_paragraph_measure`), draw, and hit-test with.
 @interface NvAppleTextLayout : NSObject
 
 - (instancetype)initWithText:(NSAttributedString *)text width:(CGFloat)width maxLines:(uint32_t)maxLines;
@@ -34,11 +33,6 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
 + (NvAppleTextLayout *)cachedLayoutForText:(NSAttributedString *)text
                                      width:(CGFloat)width
                                   maxLines:(uint32_t)maxLines;
-
-/// Builds a fresh layout bypassing the shared handoff cache (for sensitive / password text).
-+ (NvAppleTextLayout *)uncachedLayoutForText:(NSAttributedString *)text
-                                       width:(CGFloat)width
-                                    maxLines:(uint32_t)maxLines;
 
 /// Clears the shared layout handoff cache and bumps `cacheGeneration` (memory pressure / Dynamic Type).
 + (void)clearSharedCache;
@@ -55,8 +49,11 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
 /// The laid-out text's used size (unrounded; `native_paragraph_measure` reports its ceiling).
 @property (nonatomic, readonly) CGSize size;
 
-/// `YES` when this layout already is `text` at `width` / `maxLines` (callers cache one per view).
+/// `YES` when this layout already is `text` at `width` / `maxLines`.
 - (BOOL)isLayoutOfText:(NSAttributedString *)text width:(CGFloat)width maxLines:(uint32_t)maxLines;
+
+/// `YES` when this layout matches `text` and `maxLines` (paired with a caller's cached draw width).
+- (BOOL)matchesText:(NSAttributedString *)text maxLines:(uint32_t)maxLines;
 
 /// Draws every laid-out glyph (and run backgrounds) with the layout's top-left at `origin`.
 - (void)drawAtPoint:(CGPoint)origin;

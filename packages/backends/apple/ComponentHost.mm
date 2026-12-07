@@ -596,6 +596,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   [_reconciler syncFromScene:guard->reader()];
   _activeScene = nullptr;
   _reconciling = NO;
+  ++_syncGeneration;
   [self _settleOverlayFocusFrom:focusedBefore];
 }
 

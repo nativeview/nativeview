@@ -23,8 +23,9 @@
   (void)_session.set_paragraph_measurer(&nv::apple::native_paragraph_measure,
                                         &nv::apple::native_paragraph_hit_test, nullptr);
   [_reconciler forceResync];
+  const uint64_t syncBefore = _syncGeneration;
   [self renderFrame];
-  if (_reconciler.mountedViewCount > 0u) {
+  if (_syncGeneration == syncBefore && _reconciler.mountedViewCount > 0u) {
     [self syncNativeViewsFromHost];
   }
 }
@@ -97,16 +98,6 @@
                                                     [strongSelf notifyMemoryPressure:NV_MEMORY_PRESSURE_BACKGROUND];
                                                   }
                                                 }];
-  _contentSizeCategoryObserver = [center addObserverForName:UIContentSizeCategoryDidChangeNotification
-                                                     object:nil
-                                                      queue:[NSOperationQueue mainQueue]
-                                                 usingBlock:^(NSNotification * _Nonnull note) {
-                                                   (void)note;
-                                                   NvAppleComponentHost *strongSelf = weakSelf;
-                                                   if (strongSelf != nil && !strongSelf->_tornDown) {
-                                                     [strongSelf invalidateForDynamicTypeChange];
-                                                   }
-                                                 }];
 #endif
 }
 
@@ -133,10 +124,6 @@
   if (_didEnterBackgroundObserver != nil) {
     [center removeObserver:_didEnterBackgroundObserver];
     _didEnterBackgroundObserver = nil;
-  }
-  if (_contentSizeCategoryObserver != nil) {
-    [center removeObserver:_contentSizeCategoryObserver];
-    _contentSizeCategoryObserver = nil;
   }
 #endif
 }
