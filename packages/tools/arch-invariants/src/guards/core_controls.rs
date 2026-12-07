@@ -24,7 +24,7 @@ const SKIA_A11Y_FILE: &str = "packages/backends/skia-desktop/src/a11y.rs";
 
 /// Component files whose focusable `#[component]`s must consume `TooltipTriggerContext`.
 const TOOLTIP_CONSUMERS: &[&str] = &[
-    "inputs/actions.rs",
+    "inputs/actions/mod.rs",
     "inputs/forms.rs",
     "inputs/input.rs",
     "inputs/radio.rs",
