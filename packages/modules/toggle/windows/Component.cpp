@@ -21,10 +21,7 @@ WinToggleComponent::~WinToggleComponent() {
 void WinToggleComponent::mount_batch(WinNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                                      std::span<host::MountItem<WinNativeViewHandle>> items, host::ResourceLookup) {
   host_ = ctx.host;
-  for (auto& it : items) {
-    entries_[it.id];
-    *it.handle = WinNativeViewHandle{nullptr};
-  }
+  nv::win_child::mount_entries(entries_, items);
 }
 
 void WinToggleComponent::sync_batch(WinNativeSyncContext& ctx, const host::SceneReader& scene,
@@ -44,18 +41,10 @@ void WinToggleComponent::unmount_batch(WinNativeSyncContext&,
   for (const auto& it : items) erase_entry(it.id);
 }
 
-void WinToggleComponent::erase_entry(uint32_t id) {
-  const auto it = entries_.find(id);
-  if (it == entries_.end()) return;
-#if defined(_WIN32)
-  destroy_hwnd(it->second);
-#endif
-  entries_.erase(it);
-}
+void WinToggleComponent::erase_entry(uint32_t id) { nv::win_child::erase_entry(entries_, id, *this); }
 
 const ToggleResolvedState* WinToggleComponent::state_for(uint32_t node_id) const noexcept {
-  const auto it = entries_.find(node_id);
-  return it != entries_.end() ? &it->second.state : nullptr;
+  return nv::win_child::state_for_node(entries_, node_id);
 }
 
 #if !defined(_WIN32)

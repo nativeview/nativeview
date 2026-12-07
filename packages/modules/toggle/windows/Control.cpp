@@ -38,16 +38,10 @@ bool WinToggleComponent::focus(WinNativeSyncContext&, WinNativeViewHandle& handl
   return nv::win_child::focus_hwnd(handle.hwnd);
 }
 
-void WinToggleComponent::clear() noexcept {
-  const BusyGuard busy(busy_);
-  for (auto& [id, e] : entries_) destroy_hwnd(e);
-  by_hwnd_.clear();
-  entries_.clear();
-}
+void WinToggleComponent::clear() noexcept { nv::win_child::clear_entries(busy_, entries_, by_hwnd_, *this); }
 
 HWND WinToggleComponent::hwnd_for(uint32_t node_id) const noexcept {
-  const auto it = entries_.find(node_id);
-  return it != entries_.end() ? it->second.hwnd : nullptr;
+  return nv::win_child::hwnd_for_node(entries_, node_id);
 }
 
 void WinToggleComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVisualTree& tree) {
@@ -94,12 +88,7 @@ void WinToggleComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVi
 }
 
 void WinToggleComponent::detach_native_children() noexcept {
-  const BusyGuard busy(busy_);
-  for (auto& [id, e] : entries_) destroy_hwnd(e);
-  by_hwnd_.clear();
-  parent_ = nullptr;
-  on_tab_ = nullptr;
-  window_user_ = nullptr;
+  nv::win_child::detach_children(busy_, entries_, by_hwnd_, parent_, on_tab_, window_user_, *this);
 }
 
 bool WinToggleComponent::handle_parent_message(WinNativeSyncContext& ctx, uint32_t msg, uintptr_t wparam,
@@ -124,16 +113,7 @@ bool WinToggleComponent::handle_parent_message(WinNativeSyncContext& ctx, uint32
 bool WinToggleComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32_t node_id,
                                             const WinNativeA11yAction& action) {
   host_ = ctx.host;
-  if (host_ == nullptr) return false;
-  const auto it = entries_.find(node_id);
-  if (it == entries_.end()) return false;
-  if (action.kind == WinA11yActionKind::Click) {
-    if (!it->second.state.effective_disabled()) {
-      (void)host_->simulate_press(node_id);
-    }
-    return true;
-  }
-  return false;
+  return nv::win_child::handle_click_a11y(host_, entries_, node_id, action);
 }
 
 void WinToggleComponent::destroy_hwnd(Entry& e) noexcept {
@@ -220,16 +200,7 @@ void WinToggleComponent::update_hwnd(Entry& e, const WinNodeVisual& v, const Pai
 }
 
 bool WinToggleComponent::on_command(WPARAM wparam, LPARAM lparam) {
-  const auto control = reinterpret_cast<HWND>(lparam);
-  const uint32_t id = control != nullptr ? node_of(control) : 0u;
-  if (id == 0u || host_ == nullptr) return false;
-  if (busy_) return true;
-  if (HIWORD(wparam) != BN_CLICKED) return false;
-  const auto it = entries_.find(id);
-  if (it == entries_.end() || it->second.state.effective_disabled()) return true;
-  NvWinHost* const host = host_;
-  (void)host->simulate_press(id);
-  return true;
+  return nv::win_child::handle_bn_clicked(host_, busy_, by_hwnd_, entries_, wparam, lparam);
 }
 
 HBRUSH WinToggleComponent::on_ctl_color(HDC hdc, HWND control) {

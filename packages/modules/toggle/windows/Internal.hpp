@@ -71,13 +71,13 @@ class WinToggleComponent final : public nv::win::WinNativeViewComponent, public 
   [[nodiscard]] const nv::toggle::ToggleResolvedState* state_for(uint32_t node_id) const noexcept;
 #if defined(_WIN32)
   [[nodiscard]] HWND hwnd_for(uint32_t node_id) const noexcept;
+  void destroy_hwnd(Entry& e) noexcept;
 #endif
 
  private:
   void erase_entry(uint32_t id);
 
 #if defined(_WIN32)
-  void destroy_hwnd(Entry& e) noexcept;
   [[nodiscard]] uint32_t node_of(HWND control) const noexcept;
   void create_hwnd(uint32_t node_id, Entry& e);
   void update_hwnd(Entry& e, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame, float scale);

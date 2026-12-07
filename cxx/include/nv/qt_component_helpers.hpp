@@ -59,4 +59,12 @@ inline void push_progress_semantics(nv::qt::QtHost* host, uint32_t id, bool has_
   });
 }
 
+template <class Map, class DetachFn>
+inline void teardown_widget_entry(Map& entries, uint32_t id, DetachFn&& detach) {
+  const auto it = entries.find(id);
+  if (it == entries.end()) return;
+  detach(it->second.get());
+  entries.erase(it);
+}
+
 }  // namespace nv::qt_util

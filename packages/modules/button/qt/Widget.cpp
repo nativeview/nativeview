@@ -267,12 +267,7 @@ class QtWidgetButtonComponent final : public QtWidgetNativeViewComponent {
     e->button->disconnect(e->button.data());
   }
 
-  void teardown_entry(uint32_t id) {
-    const auto it = entries_.find(id);
-    if (it == entries_.end()) return;
-    detach_entry(it->second.get());
-    entries_.erase(it);
-  }
+  void teardown_entry(uint32_t id) { nv::qt_util::teardown_widget_entry(entries_, id, detach_entry); }
 
   std::unordered_map<uint32_t, std::unique_ptr<ButtonEntry>> entries_;
 };
