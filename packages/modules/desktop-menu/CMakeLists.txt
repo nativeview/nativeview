@@ -11,7 +11,12 @@ nv_define_os_module(
   LINUX_GIO_DEFINE       NV_DESKTOP_MENU_LINUX_HAS_GIO
   GTK_SOURCES            gtk/Core.cpp
   QT_SOURCES             qt/Core.cpp
-  APPLE_SOURCES          apple/Sources/NativeViewDesktopMenuAppleCore/core.m apple/Core.mm
+  APPLE_SOURCES          apple/Sources/NativeViewDesktopMenuAppleCore/core.m
+                         apple/Sources/NativeViewDesktopMenuAppleCore/target.m
+                         apple/Sources/NativeViewDesktopMenuAppleCore/menu.m
+                         apple/Sources/NativeViewDesktopMenuAppleCore/tray.m
+                         apple/Sources/NativeViewDesktopMenuAppleCore/inspect.m
+                         apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewDesktopMenuAppleCore/include
   APPLE_FRAMEWORKS_MACOS AppKit
 )

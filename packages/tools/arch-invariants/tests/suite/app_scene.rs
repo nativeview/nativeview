@@ -251,13 +251,17 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
     );
     check.require_tokens(
         "packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
+        &["on_tray_availability_changed"],
+        "Apple desktop-menu core must emit tray availability callbacks",
+    );
+    check.require_tokens(
+        "packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuAppleCore/tray.m",
         &[
             "convertRectToScreen:",
             "nv_dm_apple_get_tray_anchor_rect(",
             "menu_on_left_click",
-            "on_tray_availability_changed",
         ],
-        "Apple desktop-menu core must convert status-item bounds to screen coordinates and preserve split clicks",
+        "Apple desktop-menu tray core must convert status-item bounds to screen coordinates and preserve split clicks",
     );
     check.require_tokens(
         "packages/modules/desktop-menu/windows/core.c",

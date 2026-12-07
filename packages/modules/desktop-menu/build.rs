@@ -12,13 +12,19 @@ fn main() {
     rerun_if_changed(&[
         "cxx/include/nv/desktop_menu/helpers_c.h",
         "cxx/include/nv/desktop_menu/accel_c.h",
+        "apple/Sources/NativeViewDesktopMenuAppleCore/internal.h",
     ]);
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
         header: "apple/Sources/NativeViewDesktopMenuAppleCore/include/nv/desktop_menu/apple/core.h",
         include_dir: "apple/Sources/NativeViewDesktopMenuAppleCore/include",
-        extra_files: &[],
-        extra_includes: &[],
+        extra_files: &[
+            "apple/Sources/NativeViewDesktopMenuAppleCore/target.m",
+            "apple/Sources/NativeViewDesktopMenuAppleCore/menu.m",
+            "apple/Sources/NativeViewDesktopMenuAppleCore/tray.m",
+            "apple/Sources/NativeViewDesktopMenuAppleCore/inspect.m",
+        ],
+        extra_includes: &[Path::new("apple/Sources/NativeViewDesktopMenuAppleCore")],
         defines: &[("NV_DESKTOP_MENU_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_desktop_menu_apple_core",
         frameworks: &["Foundation"],
