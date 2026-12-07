@@ -380,8 +380,5 @@ impl WebTableSystem for ChartWebSystem {
     }
 }
 
-#[cfg(all(target_arch = "wasm32", feature = "e2e-probe"))]
-pub mod parity;
-
 #[cfg(test)]
 mod tests;

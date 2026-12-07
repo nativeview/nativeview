@@ -5414,6 +5414,7 @@ dependencies = [
  "nativeview-camera-web",
  "nativeview-canvas",
  "nativeview-canvas-web",
+ "nativeview-charts",
  "nativeview-charts-web",
  "nativeview-clipboard",
  "nativeview-clipboard-web",

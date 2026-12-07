@@ -32,10 +32,16 @@ export function decodePngBuffer(buf, label = "buffer") {
   let off = 8;
   while (off + 8 <= buf.length) {
     const len = buf.readUInt32BE(off);
+    if (off + 12 + len > buf.length) {
+      throw new Error(`Truncated PNG chunk at offset ${off} (len=${len}, size=${buf.length}) in ${filePath}`);
+    }
     const type = buf.subarray(off + 4, off + 8).toString("ascii");
     const data = buf.subarray(off + 8, off + 8 + len);
     off += 12 + len;
     if (type === "IHDR") {
+      if (len < 13) {
+        throw new Error(`Truncated PNG IHDR chunk (len=${len}) in ${filePath}`);
+      }
       width = data.readUInt32BE(0);
       height = data.readUInt32BE(4);
       bitDepth = data[8];
@@ -49,12 +55,19 @@ export function decodePngBuffer(buf, label = "buffer") {
       break;
     }
   }
+  if (!(width > 0 && height > 0)) {
+    throw new Error(`Missing or invalid PNG IHDR dimensions (${width}x${height}) in ${filePath}`);
+  }
   const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : colorType === 0 ? 1 : 0;
   if (!bpp) {
     throw new Error(`Unsupported PNG colorType=${colorType} in ${filePath}`);
   }
   const raw = zlib.inflateSync(Buffer.concat(idatChunks));
   const stride = width * bpp;
+  const expectedRaw = height * (stride + 1);
+  if (raw.length < expectedRaw) {
+    throw new Error(`Truncated PNG image data (got ${raw.length} bytes, need ${expectedRaw}) in ${filePath}`);
+  }
   const recon = Buffer.alloc(height * stride);
   for (let y = 0; y < height; y++) {
     const filter = raw[y * (stride + 1)];

@@ -10,8 +10,6 @@ mod dpr;
 #[cfg(target_arch = "wasm32")]
 mod lock;
 mod painter;
-#[cfg(all(target_arch = "wasm32", feature = "e2e-probe"))]
-pub mod parity;
 
 use dpr as dpr_watcher;
 pub use dpr::CanvasDprWatcherCounts;

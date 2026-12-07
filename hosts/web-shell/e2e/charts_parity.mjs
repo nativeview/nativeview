@@ -36,6 +36,10 @@ export async function runChartsParitySuite({ cdp, evalJs }) {
           el.style.display = 'none';
         }
       }
+      window.__nvChartsPrevBg = [
+        [document.documentElement.style.getPropertyValue('background'), document.documentElement.style.getPropertyPriority('background')],
+        [document.body.style.getPropertyValue('background'), document.body.style.getPropertyPriority('background')],
+      ];
       document.documentElement.style.setProperty('background', 'transparent', 'important');
       document.body.style.setProperty('background', 'transparent', 'important');
     })()`
@@ -91,8 +95,19 @@ export async function runChartsParitySuite({ cdp, evalJs }) {
             delete el.dataset.nvChartsPrevDisplay;
           }
         }
-        document.documentElement.style.removeProperty('background');
-        document.body.style.removeProperty('background');
+        const restoreBg = (el, prev) => {
+          if (prev && prev[0]) el.style.setProperty('background', prev[0], prev[1] || '');
+          else el.style.removeProperty('background');
+        };
+        const saved = window.__nvChartsPrevBg;
+        if (saved) {
+          restoreBg(document.documentElement, saved[0]);
+          restoreBg(document.body, saved[1]);
+          delete window.__nvChartsPrevBg;
+        } else {
+          document.documentElement.style.removeProperty('background');
+          document.body.style.removeProperty('background');
+        }
       })()`
     ).catch(() => {});
     await cdp.send("Emulation.setDefaultBackgroundColorOverride", {}).catch(() => {});
