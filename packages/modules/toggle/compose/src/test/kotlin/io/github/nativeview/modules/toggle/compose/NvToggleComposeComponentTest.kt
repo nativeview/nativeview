@@ -211,6 +211,36 @@ class NvToggleComposeComponentTest {
     }
 
     @Test
+    fun respectsPointerEventsNoneAndClipsTightRects() {
+        val scene = TestScene(capacity = 8, frameId = 1L)
+            .node(2, 1, 0f, 0f, 60f, 36f) // pointerEvents = NONE
+            .node(3, 1, 0f, 44f, 32f, 20f) // tight rect smaller than 52x32
+        scene.table(NvToggleTables.Toggle.KEY, NvToggleTables.Toggle.WORDS)
+            .set(2, NvToggleTables.Toggle.CHECKED, true)
+            .set(3, NvToggleTables.Toggle.CHECKED, false)
+        scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+            .set(2, NvTables.Interaction.POINTER_EVENTS, NvTables.Values.PointerEvents.NONE)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "sw-pe-none")
+            .set(3, NvTables.DebugId.TEST_ID, "sw-tight")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(200.dp, 100.dp))
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("sw-pe-none").performTouchInput { click() }
+        compose.onNodeWithTag("sw-tight").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+
+        assertEquals("pointerEvents=NONE blocks press; tight rect dispatches press", listOf(scene.id(3)), host.presses.map { it.first })
+    }
+
+    @Test
     fun defersVisualChildrenToUnstyledBoxAndHandlesChildAndLayoutDeltas() {
         // 1. Live Compose render with visual child defers to unstyled Box and dispatches click.
         val scene = TestScene(capacity = 12, frameId = 1L)

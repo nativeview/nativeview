@@ -208,6 +208,9 @@ final class _NvProgressOverlayWidgetState extends State<_NvProgressOverlayWidget
   @override
   void didUpdateWidget(covariant _NvProgressOverlayWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.tickInterval != widget.tickInterval) {
+      _cancelTimer();
+    }
     _syncTimer();
   }
 

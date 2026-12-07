@@ -4,19 +4,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
@@ -127,6 +132,7 @@ class NvToggleComposeComponent : NvComposeNativeViewComponent {
         val snap = snapshot as? NvToggleSnapshot ?: return
         val effectiveDisabled = snap.disabled || node.semantics.disabled
         val enabled = visible && !effectiveDisabled
+        val interactive = enabled && !node.pointerEventsNone
         val alphaMod = if (!snap.hasExplicitOpacity && effectiveDisabled) {
             modifier.alpha(DISABLED_OPACITY)
         } else {
@@ -145,7 +151,7 @@ class NvToggleComposeComponent : NvComposeNativeViewComponent {
                     }
                 }
                 .then(
-                    if (enabled) {
+                    if (interactive) {
                         Modifier.clickable {
                             controller.clickFromNative(node.id, node.width * 0.5f, node.height * 0.5f)
                         }
@@ -170,34 +176,65 @@ class NvToggleComposeComponent : NvComposeNativeViewComponent {
         } else {
             Color.Transparent
         }
-        val switchMod = alphaMod.semantics {
-            if (node.semantics.label.isEmpty() && snap.label.isNotEmpty()) {
-                contentDescription = snap.label
+        val switchContainerMod = alphaMod
+            .clipToBounds()
+            .then(
+                if (node.pointerEventsNone) {
+                    Modifier.semantics {
+                        role = Role.Switch
+                        toggleableState = ToggleableState(snap.checked)
+                        if (effectiveDisabled) disabled()
+                        if (node.semantics.label.isEmpty() && snap.label.isNotEmpty()) {
+                            contentDescription = snap.label
+                        }
+                    }
+                } else {
+                    Modifier
+                        .semantics {
+                            if (node.semantics.label.isEmpty() && snap.label.isNotEmpty()) {
+                                contentDescription = snap.label
+                            }
+                        }
+                        .toggleable(
+                            value = snap.checked,
+                            enabled = enabled,
+                            role = Role.Switch,
+                            onValueChange = {
+                                if (enabled) {
+                                    controller.clickFromNative(node.id, node.width * 0.5f, node.height * 0.5f)
+                                }
+                            },
+                        )
+                },
+            )
+        val innerMod = (
+            if (node.width > 0f && node.height > 0f && (node.width < 52f || node.height < 32f)) {
+                Modifier.scale(minOf(node.width / 52f, node.height / 32f).coerceIn(0.1f, 1f))
+            } else {
+                Modifier
             }
+        ).clearAndSetSemantics {}
+        Box(modifier = switchContainerMod, contentAlignment = Alignment.Center) {
+            Switch(
+                checked = snap.checked,
+                onCheckedChange = null,
+                modifier = innerMod,
+                enabled = enabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = checkedTrackColor,
+                    checkedBorderColor = Color.Transparent,
+                    uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = uncheckedTrackColor,
+                    uncheckedBorderColor = uncheckedBorderColor,
+                    disabledCheckedThumbColor = Color.White,
+                    disabledCheckedTrackColor = checkedTrackColor,
+                    disabledCheckedBorderColor = Color.Transparent,
+                    disabledUncheckedThumbColor = Color.White,
+                    disabledUncheckedTrackColor = uncheckedTrackColor,
+                    disabledUncheckedBorderColor = uncheckedBorderColor,
+                ),
+            )
         }
-        Switch(
-            checked = snap.checked,
-            onCheckedChange = {
-                if (enabled) {
-                    controller.clickFromNative(node.id, node.width * 0.5f, node.height * 0.5f)
-                }
-            },
-            modifier = switchMod,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = checkedTrackColor,
-                checkedBorderColor = Color.Transparent,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = uncheckedTrackColor,
-                uncheckedBorderColor = uncheckedBorderColor,
-                disabledCheckedThumbColor = Color.White,
-                disabledCheckedTrackColor = checkedTrackColor,
-                disabledCheckedBorderColor = Color.Transparent,
-                disabledUncheckedThumbColor = Color.White,
-                disabledUncheckedTrackColor = uncheckedTrackColor,
-                disabledUncheckedBorderColor = uncheckedBorderColor,
-            ),
-        )
     }
 }

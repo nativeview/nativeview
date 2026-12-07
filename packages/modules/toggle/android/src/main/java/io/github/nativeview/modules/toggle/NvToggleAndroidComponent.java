@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.FrameLayout;
 import android.widget.Switch;
 
@@ -105,12 +106,12 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
             float density) {
         final float d = sanitizeDensity(density);
         final View view;
-        final Switch sw;
+        final NvSwitch sw;
         if (subtag == SUBTAG_CONTAINER) {
             view = new FrameLayout(context);
             sw = null;
         } else {
-            sw = new Switch(context);
+            sw = new NvSwitch(context);
             sw.setShowText(false);
             sw.setMinWidth(0);
             sw.setMinimumWidth(0);
@@ -136,14 +137,22 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         if (sw != null) {
             sw.setOnCheckedChangeListener((buttonView, isChecked) -> {
                 if (state.syncing || reconcileDepth != 0) return;
-                // Keep controlled Switch state strictly synced with Rust until Rust publishes
-                // the next frame; user clicks dispatch a single Press via NvSceneRenderer.bindPress.
+                // Keep controlled Switch state strictly synced with Rust until Rust publishes the
+                // next frame. Taps dispatch via NvSceneRenderer.bindPress inside performClick();
+                // thumb swipes bypass performClick() and dispatch a single Press here.
                 if (isChecked != state.checked) {
                     state.syncing = true;
                     try {
                         buttonView.setChecked(state.checked);
                     } finally {
                         state.syncing = false;
+                    }
+                    if (!sw.inPerformClick
+                            && !state.effectiveDisabled
+                            && !isSubtreeDisabled(buttonView)
+                            && state.host != null) {
+                        state.host.send(
+                                r -> r.press(nodeId, nowUs(), state.widthDp * 0.5f, state.heightDp * 0.5f));
                     }
                 }
             });
@@ -234,8 +243,12 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
                         0f, SceneSemantics.finite(tables.visual.f32(vr, NvTables.Visual.BORDER_WIDTH), 0f));
                 visRadius = Math.max(
                         0f, SceneSemantics.finite(tables.visual.f32(vr, NvTables.Visual.BORDER_RADIUS), 0f));
-                final float rawOp = SceneSemantics.finite(tables.visual.f32(vr, NvTables.Visual.OPACITY), 1f);
-                if (rawOp >= 0f && rawOp < 1f) {
+                final float rawOp = Math.max(
+                        0f,
+                        Math.min(
+                                1f,
+                                SceneSemantics.finite(tables.visual.f32(vr, NvTables.Visual.OPACITY), 1f)));
+                if (rawOp < 1f) {
                     hasExplicitOpacity = true;
                     visOpacity = rawOp;
                 }
@@ -258,7 +271,7 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
             return;
         }
 
-        final Switch sw = st.toggle;
+        final NvSwitch sw = st.toggle;
         st.syncing = true;
         try {
             if (sw.isChecked() != checked) {
@@ -268,9 +281,26 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
             st.syncing = false;
         }
 
-        final CharSequence currentText = sw.getText();
-        if (!label.contentEquals(currentText == null ? "" : currentText)) {
-            sw.setText(label);
+        final boolean hasA11yLabel = tables.accessibility != null
+                && scene.rowOf(tables.accessibility, nodeIndex) >= 0
+                && !scene.text(
+                                tables.accessibility,
+                                scene.rowOf(tables.accessibility, nodeIndex),
+                                NvTables.Accessibility.LABEL)
+                        .isEmpty();
+        if (hasA11yLabel) {
+            st.appliedFallbackLabel = false;
+        } else if (!label.isEmpty()) {
+            final CharSequence curDesc = sw.getContentDescription();
+            if (curDesc == null || st.appliedFallbackLabel) {
+                if (curDesc == null || !label.contentEquals(curDesc)) {
+                    sw.setContentDescription(label);
+                }
+                st.appliedFallbackLabel = true;
+            }
+        } else if (st.appliedFallbackLabel) {
+            sw.setContentDescription(null);
+            st.appliedFallbackLabel = false;
         }
 
         final int checkedTrackArgb = hasTint
@@ -342,6 +372,15 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         }
     }
 
+    private static boolean isSubtreeDisabled(View view) {
+        for (View v = view; v != null; ) {
+            if (!v.isEnabled()) return true;
+            final ViewParent p = v.getParent();
+            v = p instanceof View ? (View) p : null;
+        }
+        return false;
+    }
+
     private static float sanitizeDensity(float density) {
         return Float.isFinite(density) && density > 0f ? density : 1f;
     }
@@ -350,9 +389,27 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         return System.nanoTime() / 1000L;
     }
 
+    private static final class NvSwitch extends Switch {
+        boolean inPerformClick;
+
+        NvSwitch(Context context) {
+            super(context);
+        }
+
+        @Override
+        public boolean performClick() {
+            inPerformClick = true;
+            try {
+                return super.performClick();
+            } finally {
+                inPerformClick = false;
+            }
+        }
+    }
+
     private static final class NodeState {
         final View view;
-        final Switch toggle;
+        final NvSwitch toggle;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
         View.OnLayoutChangeListener layoutListener;
@@ -364,6 +421,7 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         boolean checked;
         boolean effectiveDisabled;
         boolean syncing;
+        boolean appliedFallbackLabel;
         boolean tintStyled;
         boolean bgStyled;
         int lastCheckedTrackArgb;
@@ -372,7 +430,7 @@ public final class NvToggleAndroidComponent implements NvAndroidNativeViewCompon
         int lastStrokePx;
         int lastRadiusBits = -1;
 
-        NodeState(View view, Switch toggle, int subtag, FrameHost host, float density) {
+        NodeState(View view, NvSwitch toggle, int subtag, FrameHost host, float density) {
             this.view = view;
             this.toggle = toggle;
             this.subtag = subtag;

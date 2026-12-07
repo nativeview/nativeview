@@ -27,10 +27,14 @@ void runToggleSuite(ToggleCheck c) {
   c.eq(ToggleTable.key, constId('nv.toggle'), 'ToggleTable.key');
   c.eq(ToggleTable.dense, false, 'ToggleTable is sparse');
 
+  final row1 = List<int>.filled(ToggleTable.words, 0);
+  row1[ToggleTable.checked.word] |= 1 << ToggleTable.checked.shift;
+  row1[ToggleTable.disabled.word] |= 1 << ToggleTable.disabled.shift;
+  row1[ToggleTable.tint.word] |= 1 << ToggleTable.tint.shift;
+  row1[ToggleTable.tint.valWord] = 0xFF59C734;
   final words = Uint32List.fromList(<int>[
     ...ToggleTable.defaults,
-    // row 1: checked=1 (bit 0), disabled=1 (bit 1), tint present=1 (bit 2), valWord=3
-    0x7, 0, 0, 0xFF59C734,
+    ...row1,
   ]);
   final table = TableReader.sparse(
     key: ToggleTable.key,

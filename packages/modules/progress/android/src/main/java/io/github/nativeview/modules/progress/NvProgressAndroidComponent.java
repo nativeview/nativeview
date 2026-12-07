@@ -24,6 +24,7 @@ import io.github.nativeview.modules.progress.generated.NvProgressTables;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
@@ -186,6 +187,26 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
                 }
             };
             bar.addOnLayoutChangeListener(state.layoutListener);
+            state.attachListener = new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View v) {
+                    if (liveClock
+                            && ProgressModel.isTimeVarying(
+                                    state.indeterminate, state.timerStartS, state.timerEndS)
+                            && nowEpochSeconds() < state.timerEndS
+                            && v.getVisibility() == View.VISIBLE) {
+                        liveNodes.add(nodeId);
+                        ensureTickScheduled();
+                    }
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View v) {
+                    liveNodes.remove(nodeId);
+                    if (liveNodes.isEmpty()) cancelTick();
+                }
+            };
+            bar.addOnAttachStateChangeListener(state.attachListener);
         }
 
         applyRow(state, nodeId, scene, table, host, d);
@@ -268,7 +289,14 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
             return;
         }
 
-        final boolean isLive = liveClock && ProgressModel.isTimeVarying(indeterminate, startS, endS);
+        final long nowS = nowEpochSeconds();
+        final boolean hidden = SceneSemantics.displayNone(scene, nodeIndex)
+                || SceneSemantics.effectiveVisibilityHidden(scene, tables, nodeIndex)
+                || st.progressBar.getVisibility() != View.VISIBLE;
+        final boolean isLive = liveClock
+                && ProgressModel.isTimeVarying(indeterminate, startS, endS)
+                && nowS < endS
+                && !hidden;
         if (isLive) {
             liveNodes.add(nodeId);
             ensureTickScheduled();
@@ -291,8 +319,12 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
                         0f, SceneSemantics.finite(tables.visual.f32(vr, NvTables.Visual.BORDER_WIDTH), 0f));
                 visRadius = Math.max(
                         0f, SceneSemantics.finite(tables.visual.f32(vr, NvTables.Visual.BORDER_RADIUS), 0f));
-                final float rawOp = SceneSemantics.finite(tables.visual.f32(vr, NvTables.Visual.OPACITY), 1f);
-                if (rawOp >= 0f && rawOp < 1f) {
+                final float rawOp = Math.max(
+                        0f,
+                        Math.min(
+                                1f,
+                                SceneSemantics.finite(tables.visual.f32(vr, NvTables.Visual.OPACITY), 1f)));
+                if (rawOp < 1f) {
                     visOpacity = rawOp;
                 }
             }
@@ -302,7 +334,7 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
         if (bar.getMax() != MAX_STEPS) {
             bar.setMax(MAX_STEPS);
         }
-        applyProgressValue(st, nowEpochSeconds());
+        applyProgressValue(st, nowS);
 
         final int fgRgba = hasTint ? tintRgba : inheritedColor;
         final int fgArgb = Rgba.toArgb(fgRgba);
@@ -394,13 +426,23 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
         tickScheduled = false;
         if (!liveClock || liveNodes.isEmpty()) return;
         final long nowS = nowEpochSeconds();
-        for (Integer nodeId : liveNodes) {
+        final Iterator<Integer> it = liveNodes.iterator();
+        while (it.hasNext()) {
+            final Integer nodeId = it.next();
             final NodeState st = states.get(nodeId);
-            if (st != null && st.progressBar != null) {
-                applyProgressValue(st, nowS);
+            if (st == null || st.progressBar == null || st.progressBar.getVisibility() != View.VISIBLE) {
+                it.remove();
+                continue;
+            }
+            applyProgressValue(st, nowS);
+            if (!ProgressModel.isTimeVarying(st.indeterminate, st.timerStartS, st.timerEndS)
+                    || nowS >= st.timerEndS) {
+                it.remove();
             }
         }
-        ensureTickScheduled();
+        if (!liveNodes.isEmpty()) {
+            ensureTickScheduled();
+        }
     }
 
     private void cancelTick() {
@@ -449,6 +491,7 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
         View.OnLayoutChangeListener layoutListener;
+        View.OnAttachStateChangeListener attachListener;
         FrameHost host;
         float density;
         float widthDp;
@@ -477,9 +520,15 @@ public final class NvProgressAndroidComponent implements NvAndroidNativeViewComp
         }
 
         void detach() {
-            if (progressBar != null && layoutListener != null) {
-                progressBar.removeOnLayoutChangeListener(layoutListener);
-                layoutListener = null;
+            if (progressBar != null) {
+                if (layoutListener != null) {
+                    progressBar.removeOnLayoutChangeListener(layoutListener);
+                    layoutListener = null;
+                }
+                if (attachListener != null) {
+                    progressBar.removeOnAttachStateChangeListener(attachListener);
+                    attachListener = null;
+                }
             }
             view.setOnClickListener(null);
             view.setOnFocusChangeListener(null);

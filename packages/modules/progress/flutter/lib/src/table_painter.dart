@@ -3,7 +3,6 @@
 library;
 
 import 'dart:async' show Timer;
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable, VoidCallback;
 import 'package:flutter/rendering.dart';
@@ -104,8 +103,6 @@ final class NvProgressTablePainter extends NvTablePainter {
     return _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
   }
 
-  int _inheritedTextColor(SceneReader s, int index) => nvInheritedTextColor(s, _typographyTable(s), index);
-
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
@@ -116,10 +113,15 @@ final class NvProgressTablePainter extends NvTablePainter {
     }
     // `NvScenePainter._node` already wraps explicit `Visual.opacity < 1.0` in `pushOpacity`/`saveLayer`;
     // paint colors at full local alpha here so opacity is never double-applied.
-    final fg = table.optColor(row, ProgressTable.tint) ?? Rgba(_inheritedTextColor(ctx.tree.s, index));
-    final fgColor = nvColor(fg.packed);
-    final bgAlpha = math.max(24, (fg.a * 51 + 127) ~/ 255);
-    final bgColor = Color.fromARGB(bgAlpha, fg.r, fg.g, fg.b);
+    final decoded = decodeProgressNode(
+      ctx.tree,
+      table,
+      row,
+      index,
+      typographyTable: _typographyTable(ctx.tree.s),
+    );
+    final fgColor = nvColor(decoded.fgRgba);
+    final bgColor = nvColor(decoded.trackRgba);
 
     final barH = rect.height <= 12.0 ? rect.height : 8.0;
     final top = rect.top + (rect.height - barH) * 0.5;
