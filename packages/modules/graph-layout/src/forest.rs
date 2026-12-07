@@ -11,10 +11,13 @@ use crate::types::{Graph, NodeIndex};
 /// Resolved hierarchy of a [`Graph`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Forest {
+    /// Validated, cycle-free parent index for each node (`None` for roots).
     pub parent: Vec<Option<NodeIndex>>,
+    /// Deterministically sorted direct children list for each node.
     pub children: Vec<Vec<NodeIndex>>,
     /// Top-level roots in deterministic sibling order.
     pub roots: Vec<NodeIndex>,
+    /// Tree depth per node (`0` for roots).
     pub depth: Vec<u32>,
 }
 
@@ -98,11 +101,13 @@ impl Forest {
         }
     }
 
+    /// Total number of nodes in the forest.
     #[inline]
     pub fn len(&self) -> usize {
         self.parent.len()
     }
 
+    /// Returns `true` when the forest contains zero nodes.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.parent.is_empty()

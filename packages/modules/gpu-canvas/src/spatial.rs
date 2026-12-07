@@ -8,19 +8,26 @@ use crate::primitives::{
 /// Reference to one primitive stored in [`SpatialGrid2D`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PickRef {
+    /// Which primitive buffer holds this entry.
     pub kind: PrimitiveKind,
+    /// Dense 0-based index within that primitive buffer.
     pub index: u32,
+    /// Application-assigned [`PrimitiveId`].
     pub id: PrimitiveId,
 }
 
 /// Closest / top-most primitive returned by [`SpatialGrid2D::pick_point`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PickHit {
+    /// Which primitive buffer holds the hit primitive.
     pub kind: PrimitiveKind,
+    /// Dense 0-based index within that primitive buffer.
     pub index: u32,
+    /// Application-assigned [`PrimitiveId`].
     pub id: PrimitiveId,
     /// Signed distance (`<= 0` means strictly inside the primitive, `0..=hit_slop` within margin).
     pub distance: f32,
+    /// Depth tie-breaker of the matched primitive.
     pub z_order: f32,
 }
 
@@ -46,23 +53,27 @@ pub struct SpatialGrid2D {
 const MAX_CELLS_PER_PRIM: i64 = 64;
 
 impl SpatialGrid2D {
+    /// Creates an empty spatial hash grid.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// World-space side length of one hash cell (`0.0` when empty).
     #[inline]
     #[must_use]
     pub fn cell_size(&self) -> f32 {
         self.cell_size
     }
 
+    /// Returns `true` when no primitives are indexed.
     #[inline]
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.overflow.is_empty()
     }
 
+    /// Removes all indexed cells and overflow entries.
     pub fn clear(&mut self) {
         self.cells.clear();
         self.offsets.clear();

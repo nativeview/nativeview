@@ -1,12 +1,59 @@
-//! Standalone data-visualization capability (`packages/modules/charts`).
+//! Declarative, data-oriented chart primitives and dual-mode SVG emitters for **Native View Engine**.
 //!
-//! Pure-spec root crate with zero backend, `nativeview-ui`, or `serde_json` dependencies:
-//! defines [`Chart`] (`#[derive(NvTable)]`, `nv.chart`), [`ChartSpec`] (`FlatResource` with
-//! [`CHART_SPEC_CODEC_DESC`]), [`ChartPalette`] (`FlatResource`), nice-tick linear/`log10` axes,
-//! Bruls–Huizing–van Wijk squarified treemaps, shared plot geometry, and standalone + Web SVG
-//! emitters.
+//! `nativeview-charts` provides the platform-agnostic [`Chart`] (`nv.chart`) sparse `NodeStore`
+//! table, [`ChartSpec`] flat binary resource (`nv.res.chart_spec`), 14-slot [`ChartPalette`]
+//! (`nv.res.chart_palette`), Wilkinson/Heckbert nice-tick linear & `log10` axes, Bruls–Huizing–van
+//! Wijk 2-level squarified treemaps, deterministic hit-testing, and pure-Rust standalone + Web SVG
+//! emitters with zero backend or `serde_json` dependencies.
+//!
+//! Most applications access charts via the [`nativeview`](https://crates.io/crates/nativeview)
+//! umbrella crate (`features = ["ui"]`), or depend on `nativeview-charts` directly for server-side
+//! SVG rendering, custom native renderers, or headless analytics.
+//!
+//! ![Declarative Charts Visualization](https://nativeview.org/assets/docs/module-charts.svg)
+//!
+//! ## Quick Start
+//!
+//! Build a declarative [`ChartSpec`] and render a pure, GitHub-safe standalone SVG document with
+//! [`render_standalone_svg`]:
+//!
+//! ```rust
+//! use nativeview_charts::{
+//!     render_standalone_svg, AxisFormat, ChartColorSlot, ChartPalette, ChartReferenceLine,
+//!     ChartSeries, ChartSpec,
+//! };
+//!
+//! let spec = ChartSpec::bar()
+//!     .show_grid(true)
+//!     .show_axes(true)
+//!     .show_legend(true)
+//!     .y_format(AxisFormat::Number)
+//!     .x_labels(["Q1", "Q2", "Q3", "Q4"])
+//!     .series(ChartSeries::from_ys("Revenue", ChartColorSlot::Series0, [42.0, 58.0, 71.0, 84.0]))
+//!     .series(ChartSeries::from_ys("Target", ChartColorSlot::Series1, [40.0, 55.0, 65.0, 80.0]))
+//!     .reference_line(ChartReferenceLine::y_threshold(75.0, "Goal"));
+//!
+//! let svg = render_standalone_svg(&spec, &ChartPalette::DEFAULT_DARK, 640.0, 320.0);
+//! assert!(svg.starts_with("<svg "));
+//! assert!(svg.ends_with("</svg>"));
+//! assert!(svg.contains("Revenue"));
+//! ```
+//!
+//! ## Modules & Key Types
+//!
+//! - [`Chart`] / [`ChartValue`] / [`ChartEvent`] / [`ChartSelection`] — Sparse `nv.chart` node table and interactive selection events.
+//! - [`model`] — Declarative [`ChartSpec`], [`ChartSeries`], [`ChartPoint`], [`ChartReferenceLine`], [`ChartTreemapGroup`], [`ChartHeatmapCell`].
+//! - [`palette`] — 14-slot [`ChartPalette`] (`DEFAULT_DARK`, `DEFAULT_LIGHT`) and [`ChartColorSlot`].
+//! - [`axes`] — Nice-tick linear/`log10` [`compute_nice_axis`], [`AxisFormat`], and [`PlotRect`].
+//! - [`treemap`] — 2-level nested squarified [`layout_treemap`] and [`TreemapWeighting`].
+//! - [`geometry`] — Shared deterministic bar/line/heatmap/treemap layout and [`hit_test_chart`].
+//! - [`svg`] — Standalone [`render_standalone_svg`] and CSP-safe interactive [`write_web_svg_inner`].
+//! - [`parity`] — Canonical `160x96` cross-host visual parity fixtures and pixel verifiers.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod axes;
 pub mod model;
@@ -62,11 +109,14 @@ pub enum ChartEvent {
 /// `(row, col)` for heatmaps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ChartSelection {
+    /// Group index (for treemaps) or row index (for heatmaps).
     pub group_idx: u16,
+    /// Item index within the group (for treemaps) or column index (for heatmaps).
     pub item_idx: u16,
 }
 
 impl ChartSelection {
+    /// Creates a selection handle for `(group_idx, item_idx)`.
     #[inline]
     pub const fn new(group_idx: u16, item_idx: u16) -> Self {
         Self { group_idx, item_idx }
@@ -83,16 +133,22 @@ impl ChartSelection {
     events = ChartEvent
 )]
 pub struct Chart {
+    /// Declarative chart specification resource (`nv.res.chart_spec`).
     #[effect(realize, paint)]
     pub spec: Res<ChartSpec>,
+    /// 14-slot resolved chart color palette resource (`nv.res.chart_palette`).
     #[effect(paint)]
     pub palette: Res<ChartPalette>,
+    /// Visible or tooltip chart title.
     #[effect(paint)]
     pub title: Str,
+    /// Accessible description read by screen readers.
     #[effect(paint)]
     pub aria_label: Str,
+    /// Currently selected group/row index, if any.
     #[effect(paint)]
     pub selected_group: Option<u16>,
+    /// Currently selected item/column index, if any.
     #[effect(paint)]
     pub selected_item: Option<u16>,
 }
@@ -131,6 +187,7 @@ pub fn chart_select_event(ev: &ValidatedEvent<'_>) -> Option<ChartSelection> {
 
 /// Extension helpers for emitting [`ChartEvent`] records into an [`EventBatchBuf`].
 pub trait ChartEventBufExt {
+    /// Appends a [`ChartEvent::Select`] event carrying `selection` to this batch.
     fn push_chart_select(
         &mut self,
         surface: SurfaceId,

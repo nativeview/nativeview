@@ -1,14 +1,77 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-gpu-canvas`
 
-Opt-in generic retained instanced 2D GPU canvas capability (`packages/modules/gpu-canvas`) powered by `wgpu` (Metal on Apple, Vulkan/D3D12 on Windows/Linux, Vulkan on Android, WebGPU/WebGL2 on Web — zero Skia dependency).
+[![crates.io](https://img.shields.io/crates/v/nativeview-gpu-canvas.svg)](https://crates.io/crates/nativeview-gpu-canvas)
+[![docs.rs](https://docs.rs/nativeview-gpu-canvas/badge.svg)](https://docs.rs/nativeview-gpu-canvas)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Features
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Retained Instanced 2D Scene (`GpuScene2D`)**: typed `bytemuck`-compatible `#[repr(C)]` instance buffers (64 bytes each, 16-byte aligned for WebGL2/WebGPU parity, zero `serde_json`) supporting 10k–100k+ primitives at 60–120 fps:
-  - Anti-aliased SDF **circles** (`CircleInstance`) with fill + stroke.
-  - Anti-aliased SDF **rounded rectangles** (`RoundedRectInstance`) with fill + stroke.
-  - Anti-aliased SDF **lines & quadratic Bézier edges** (`EdgeInstance`) with variable width + opacity for LOD edge bundling.
-  - Anti-aliased SDF/bitmap **glyph labels** (`LabelInstance` / `GlyphQuadInstance` / `GlyphAtlas` / `LABELS_WGSL`) with greedy priority-ordered non-overlapping screen-space placement (`place_labels`), `LodPolicy::show_labels(zoom)` gating, pluggable `GlyphRasterizer`, and a built-in zero-dependency ASCII + Latin-1/German SDF font.
-- **O(1) Camera Uniform (`Camera2D` / `CameraUniform`)**: pan and zoom update a single 32-byte uniform buffer with zero CPU geometry replay and zero GPU vertex/atlas buffer re-upload.
-- **CPU Spatial Index & Culling (`SpatialGrid2D`, `LodPolicy`)**: pure-Rust deterministic CSR spatial hash grid for fast hover/click picking (exact SDF hit-testing) and viewport frustum culling.
-- **Optional Layout Bridge (`feature = "graph-layout"`)**: one-pass uploader from `nativeview-graph-layout` `OverviewLayout` / `FocusLayout` / `Bundle`s (with optional node labels) into `GpuScene2D`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-gpu-canvas) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/gpu-canvas)
+
+Generic retained instanced 2D GPU canvas for **Native View Engine**.
+
+`nativeview-gpu-canvas` provides the renderer-agnostic scene graph, 64-byte `bytemuck` GPU
+instance structs, portable WGSL SDF shaders, O(1) pan/zoom [`Camera2D`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=Camera2D), deterministic CSR
+[`SpatialGrid2D`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=SpatialGrid2D) picking/culling, LOD helpers, and an on-demand R8/SDF [`GlyphAtlas`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=GlyphAtlas) with
+greedy non-overlapping label placement — designed for 10k–100k interactive primitives at
+60–120 FPS with zero Skia dependency.
+
+Pair this crate with [`nativeview-gpu-canvas-wgpu`](https://docs.rs/nativeview-gpu-canvas-wgpu)
+to render across Metal, Vulkan, D3D12, OpenGL ES, and WebGPU/WebGL2 inside
+[`nativeview`](https://crates.io/crates/nativeview) apps.
+
+![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+
+## Quick Start
+
+Populate a retained [`GpuScene2D`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=GpuScene2D), pan/zoom the O(1) camera without rebuilding geometry, and
+hit-test primitives via the deterministic [`SpatialGrid2D`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=SpatialGrid2D):
+
+```rust
+use nativeview_gpu_canvas::{
+    Camera2D, CircleInstance, ColorRgba32, GpuScene2D, LabelInstance, PrimitiveId,
+};
+
+let mut scene = GpuScene2D::new(Camera2D::new([800.0, 600.0]));
+let id = PrimitiveId(1);
+scene.push_circle(CircleInstance::new(
+    id,
+    [0.0, 0.0],
+    24.0,
+    ColorRgba32::from_hex(0x4F8EF7, 1.0),
+    ColorRgba32::WHITE,
+    2.0,
+));
+scene.push_label(LabelInstance::new(id, [0.0, 0.0], "Root", 14.0, ColorRgba32::WHITE));
+
+let geo_before = scene.geometry_generation();
+scene.pan_by_screen([40.0, -20.0]);
+assert_eq!(scene.geometry_generation(), geo_before); // O(1) camera-only update
+
+let hit = scene.pick_world([4.0, 4.0], 2.0).expect("circle hit");
+assert_eq!(hit.id, id);
+assert_eq!(scene.layout_labels(), 1);
+```
+
+## Feature Flags
+
+| Feature | Default | Enables |
+| :--- | :---: | :--- |
+| `graph-layout` | No | `bridge::graph_layout` one-pass uploader from `nativeview-graph-layout` `OverviewLayout` and `FocusLayout` |
+
+## Modules & Key Types
+
+- [`scene`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=scene) — Retained [`GpuScene2D`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=GpuScene2D) and frustum [`VisibleCounts`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=VisibleCounts).
+- [`camera`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=camera) — O(1) [`Camera2D`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=Camera2D) and 32-byte [`CameraUniform`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=CameraUniform).
+- [`primitives`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=primitives) — 64-byte GPU structs ([`CircleInstance`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=CircleInstance), [`RoundedRectInstance`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=RoundedRectInstance), [`EdgeInstance`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=EdgeInstance)) and analytical 2D SDF math.
+- [`spatial`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=spatial) — Deterministic CSR [`SpatialGrid2D`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=SpatialGrid2D) picking ([`PickHit`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=PickHit), [`PickRef`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=PickRef)) and frustum culling.
+- [`lod`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=lod) — Screen-space [`LodPolicy`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=LodPolicy) and [`smoothstep`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=smoothstep).
+- [`atlas`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=atlas) / [`font`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=font) / [`labels`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=labels) — On-demand R8/SDF [`GlyphAtlas`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=GlyphAtlas), [`BuiltinSdfFont`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=BuiltinSdfFont), [`GlyphRasterizer`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=GlyphRasterizer), and [`place_labels`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=place_labels).
+- [`shaders`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=shaders) — Portable WGSL shaders for circles, rounded rects, quadratic Bézier edges, and glyph labels.
+- [`bridge`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=bridge) — Domain-agnostic [`Scene2DTarget`](https://docs.rs/nativeview-gpu-canvas/latest/nativeview_gpu_canvas/?search=Scene2DTarget) upload trait (and optional `graph-layout` bridge).
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -4,7 +4,9 @@
 /// One rasterized glyph bitmap ready to pack into [`crate::atlas::GlyphAtlas`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct RasterizedGlyph {
+    /// Rasterized bitmap width in pixels.
     pub width: u32,
+    /// Rasterized bitmap height in pixels.
     pub height: u32,
     /// Horizontal offset from pen origin to left edge of the glyph quad (in design units / px).
     pub bearing_x: f32,

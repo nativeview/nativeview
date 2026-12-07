@@ -13,9 +13,13 @@ use crate::treemap::{
 /// Computed outer dimensions, inner plot rectangle, and optional legend baseline.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChartFrame {
+    /// Clamped outer chart width in logical pixels.
     pub width: f32,
+    /// Clamped outer chart height in logical pixels.
     pub height: f32,
+    /// Inner plot drawing area after reserving axis, title, and legend margins.
     pub plot: PlotRect,
+    /// Baseline Y coordinate of the top series legend when shown.
     pub legend_y: Option<f32>,
 }
 
@@ -163,13 +167,21 @@ pub fn category_count(spec: &ChartSpec) -> usize {
 /// One positioned bar rectangle in plot coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BarRect {
+    /// Source series index in `ChartSpec::series`.
     pub series_idx: usize,
+    /// Source category / point index within the series.
     pub point_idx: usize,
+    /// Left X origin in logical pixels.
     pub x: f32,
+    /// Top Y origin in logical pixels.
     pub y: f32,
+    /// Bar width in logical pixels.
     pub w: f32,
+    /// Bar height in logical pixels.
     pub h: f32,
+    /// Semantic fill color slot.
     pub color_slot: ChartColorSlot,
+    /// Plotted numeric data value.
     pub value: f32,
 }
 
@@ -352,24 +364,38 @@ pub fn compute_line_series(
 /// Positioned cell inside a 2D heatmap / matrix.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HeatmapCellRect {
+    /// Source cell index in `ChartSpec::heatmap_cells`.
     pub cell_idx: usize,
+    /// 0-based grid row.
     pub row: usize,
+    /// 0-based grid column.
     pub col: usize,
+    /// Left X origin in logical pixels.
     pub x: f32,
+    /// Top Y origin in logical pixels.
     pub y: f32,
+    /// Cell width in logical pixels.
     pub w: f32,
+    /// Cell height in logical pixels.
     pub h: f32,
+    /// Semantic fill color slot.
     pub color_slot: ChartColorSlot,
 }
 
 /// Computed 2D heatmap grid layout.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HeatmapLayout {
+    /// Total number of grid rows.
     pub rows: usize,
+    /// Total number of grid columns.
     pub cols: usize,
+    /// Uniform cell width in logical pixels.
     pub cell_w: f32,
+    /// Uniform cell height in logical pixels.
     pub cell_h: f32,
+    /// Inter-cell gutter gap in logical pixels.
     pub gap: f32,
+    /// Positioned heatmap cell rectangles.
     pub cells: Vec<HeatmapCellRect>,
 }
 

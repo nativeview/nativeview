@@ -16,10 +16,13 @@ use crate::types::{Graph, NodeIndex};
 /// Parameters controlling the nested overview layout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverviewParams {
+    /// Circle radius assigned to every leaf node.
     pub leaf_radius: f32,
+    /// Minimum edge-to-edge gap separating packed leaf siblings.
     pub leaf_gap: f32,
     /// Padding between a cluster's children and its enclosing perimeter.
     pub cluster_pad: f32,
+    /// Barnes–Hut force solver tuning used for non-leaf sibling groups.
     pub force: ForceParams,
 }
 
@@ -37,7 +40,9 @@ impl Default for OverviewParams {
 /// World-space circle positions and radii for every node in a [`Graph`] (indexed by [`NodeIndex`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OverviewLayout {
+    /// World-space centre position for each node.
     pub pos: Vec<Pt>,
+    /// Circle radius for each node (enclosing perimeter for clusters, `leaf_radius` for leaves).
     pub radius: Vec<f32>,
 }
 

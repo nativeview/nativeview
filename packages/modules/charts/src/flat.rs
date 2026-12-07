@@ -34,46 +34,55 @@ pub struct ChartSpecView<'a> {
 }
 
 impl<'a> ChartSpecView<'a> {
+    /// Deterministic 64-bit `XXH64` content hash of the encoded chart payload.
     #[inline]
     pub fn content_hash(&self) -> u64 {
         u64::from(self.words[1]) | (u64::from(self.words[2]) << 32)
     }
 
+    /// Number of flat op records following the header.
     #[inline]
     pub fn op_count(&self) -> u32 {
         self.words[0]
     }
 
+    /// Chart visualization kind decoded from header word 3.
     #[inline]
     pub fn kind(&self) -> ChartKind {
         ChartKind::from_u8(self.words[3] as u8)
     }
 
+    /// Raw `CHART_FLAG_*` header bitmask.
     #[inline]
     pub fn flags(&self) -> u32 {
         self.words[4]
     }
 
+    /// Value-axis numeric scale (`Linear` or `Log10`).
     #[inline]
     pub fn y_scale(&self) -> AxisScale {
         AxisScale::from_u8(self.words[5] as u8)
     }
 
+    /// Value-axis tick label formatter.
     #[inline]
     pub fn y_format(&self) -> AxisFormat {
         AxisFormat::from_u8(self.words[6] as u8)
     }
 
+    /// Treemap area weighting strategy.
     #[inline]
     pub fn weighting(&self) -> TreemapWeighting {
         TreemapWeighting::from_u8(self.words[7] as u8)
     }
 
+    /// Explicit lower Y-axis bound, if `CHART_FLAG_HAS_Y_MIN` is set.
     #[inline]
     pub fn y_min(&self) -> Option<f32> {
         (self.flags() & CHART_FLAG_HAS_Y_MIN != 0).then(|| f32::from_bits(self.words[8]))
     }
 
+    /// Explicit upper Y-axis bound, if `CHART_FLAG_HAS_Y_MAX` is set.
     #[inline]
     pub fn y_max(&self) -> Option<f32> {
         (self.flags() & CHART_FLAG_HAS_Y_MAX != 0).then(|| f32::from_bits(self.words[9]))

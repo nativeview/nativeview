@@ -81,6 +81,7 @@ impl Adjacency {
         self.start.len().saturating_sub(1)
     }
 
+    /// Returns `true` when the table indexes zero nodes.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -166,7 +167,9 @@ pub fn neighbourhood(
 /// One step along a shortest path (`edge` is `None` for the origin node).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Step {
+    /// Visited node at this step along the path.
     pub node: NodeIndex,
+    /// Edge traversed to reach `node`, or `None` for the starting node.
     pub edge: Option<EdgeIndex>,
 }
 

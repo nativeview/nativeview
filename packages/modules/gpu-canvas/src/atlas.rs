@@ -7,7 +7,9 @@ use crate::font::{BuiltinSdfFont, GlyphRasterizer, RasterizedGlyph};
 /// Atlas UV rectangle and design-space metrics for one cached glyph.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlyphMetrics {
+    /// Top-left normalized texture UV coordinate `[u0, v0]`.
     pub uv_min: [f32; 2],
+    /// Bottom-right normalized texture UV coordinate `[u1, v1]`.
     pub uv_max: [f32; 2],
     /// Glyph bitmap dimensions in design units (normalized to `native_line_height`).
     pub size: [f32; 2],
@@ -15,7 +17,9 @@ pub struct GlyphMetrics {
     pub bearing: [f32; 2],
     /// Horizontal pen advance in design units.
     pub advance: f32,
+    /// `true` when the atlas region stores an R8 signed distance field, `false` for alpha coverage.
     pub is_sdf: bool,
+    /// SDF distance spread in texels (ignored when `is_sdf == false`).
     pub sdf_spread: f32,
 }
 
@@ -64,36 +68,42 @@ impl GlyphAtlas {
         }
     }
 
+    /// Current atlas texture width in pixels.
     #[inline]
     #[must_use]
     pub fn width(&self) -> u32 {
         self.width
     }
 
+    /// Current atlas texture height in pixels.
     #[inline]
     #[must_use]
     pub fn height(&self) -> u32 {
         self.height
     }
 
+    /// Row-major single-channel R8 pixel buffer (`width * height` bytes).
     #[inline]
     #[must_use]
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
 
+    /// Monotonic generation incremented whenever atlas pixels or dimensions change.
     #[inline]
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
+    /// Number of unique characters currently packed in the atlas.
     #[inline]
     #[must_use]
     pub fn glyph_count(&self) -> usize {
         self.glyphs.len()
     }
 
+    /// Nominal line height in the active rasterizer's native design units.
     #[inline]
     #[must_use]
     pub fn native_line_height(&self) -> f32 {

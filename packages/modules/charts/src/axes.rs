@@ -8,8 +8,10 @@ use core::fmt::Write as _;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Linear)]
 pub enum AxisScale {
+    /// Standard linear coordinate mapping.
     #[default]
     Linear = 0,
+    /// Base-10 logarithmic coordinate mapping for strictly positive values.
     Log10 = 1,
 }
 
@@ -18,28 +20,40 @@ pub enum AxisScale {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Auto)]
 pub enum AxisFormat {
+    /// Compact automatic formatting (`k`/`M`/`B` suffixes when large).
     #[default]
     Auto = 0,
+    /// Plain numeric decimal formatting.
     Number = 1,
+    /// Percentage suffix (`%`).
     Percent = 2,
+    /// Nanosecond duration formatting (`ns`, `µs`, `ms`, `s`).
     DurationNs = 3,
+    /// Binary byte size formatting (`B`, `KiB`, `MiB`, `GiB`).
     Bytes = 4,
 }
 
 /// One positioned tick along an axis (`position` in `[0.0, 1.0]` from min to max).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AxisTick {
+    /// Numeric value at this tick.
     pub value: f32,
+    /// Normalized position along the axis in `[0.0, 1.0]`.
     pub position: f32,
+    /// Formatted human-readable tick label.
     pub label: String,
 }
 
 /// Resolved axis domain and formatted nice ticks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AxisLayout {
+    /// Resolved lower domain bound.
     pub min: f32,
+    /// Resolved upper domain bound.
     pub max: f32,
+    /// Scale used to map data values into `[0.0, 1.0]`.
     pub scale: AxisScale,
+    /// Ordered ticks spanning `[min, max]`.
     pub ticks: Vec<AxisTick>,
 }
 
@@ -415,23 +429,30 @@ pub fn select_x_tick_indices(count: usize, available_width: f32, min_slot_px: f3
 /// Shared axis-aligned rectangle in logical pixels used by both SVG and Skia renderers.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PlotRect {
+    /// Left X origin in logical pixels.
     pub x: f32,
+    /// Top Y origin in logical pixels.
     pub y: f32,
+    /// Plot width in logical pixels.
     pub w: f32,
+    /// Plot height in logical pixels.
     pub h: f32,
 }
 
 impl PlotRect {
+    /// Creates a plot rectangle at `(x, y)` with size `(w, h)`.
     #[inline]
     pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
     }
 
+    /// Right edge coordinate (`x + w`).
     #[inline]
     pub fn right(self) -> f32 {
         self.x + self.w
     }
 
+    /// Bottom edge coordinate (`y + h`).
     #[inline]
     pub fn bottom(self) -> f32 {
         self.y + self.h

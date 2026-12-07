@@ -7,33 +7,41 @@ use core::ops::{Add, AddAssign, Mul, Sub};
 /// A 2D point or displacement vector in layout space.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pt {
+    /// Horizontal coordinate.
     pub x: f32,
+    /// Vertical coordinate.
     pub y: f32,
 }
 
 impl Pt {
+    /// Origin point `(0.0, 0.0)`.
     pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
 
+    /// Constructs a 2D point `(x, y)`.
     #[inline]
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
 
+    /// Returns `true` when both `x` and `y` are finite floats.
     #[inline]
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }
 
+    /// Squared Euclidean length (`x*x + y*y`).
     #[inline]
     pub fn len_sq(self) -> f32 {
         self.x * self.x + self.y * self.y
     }
 
+    /// Euclidean length (`sqrt(x*x + y*y)`).
     #[inline]
     pub fn len(self) -> f32 {
         self.len_sq().sqrt()
     }
 
+    /// Euclidean distance between `self` and `other`.
     #[inline]
     pub fn dist(self, other: Self) -> f32 {
         (self - other).len()
@@ -106,6 +114,7 @@ pub fn enclosing(circles: impl Iterator<Item = (Pt, f32)> + Clone) -> (Pt, f32) 
 pub struct Rng(pub u64);
 
 impl Rng {
+    /// Advances the `splitmix64` state and returns the next pseudo-random `u64`.
     #[inline]
     pub fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);

@@ -18,27 +18,44 @@ pub enum LabelAnchor {
     #[default]
     Center,
     /// Horizontally centered above `world_pos` by `offset_world` world units + `offset_px` pixels.
-    Above { offset_world: f32, offset_px: f32 },
+    Above {
+        /// Upward offset in world units (e.g. a node's radius).
+        offset_world: f32,
+        /// Additional upward offset in screen pixels.
+        offset_px: f32,
+    },
     /// Horizontally centered below `world_pos` by `offset_world` world units + `offset_px` pixels.
-    Below { offset_world: f32, offset_px: f32 },
+    Below {
+        /// Downward offset in world units (e.g. a node's radius).
+        offset_world: f32,
+        /// Additional downward offset in screen pixels.
+        offset_px: f32,
+    },
 }
 
 /// Retained CPU label specification anchored in world space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LabelInstance {
+    /// Associated primitive handle for picking or selection correlation.
     pub id: PrimitiveId,
+    /// World-space anchor point `[x, y]`.
     pub world_pos: [f32; 2],
+    /// UTF-8 label text to lay out and render.
     pub text: String,
+    /// Target screen-space font size in pixels.
     pub font_size_px: f32,
+    /// Foreground text color.
     pub color: ColorRgba32,
     /// Higher priority places first (e.g., selected = 1000, hovered = 500, cluster = 100, leaf = 0).
     pub priority: i32,
+    /// Vertical anchor alignment relative to `world_pos`.
     pub anchor: LabelAnchor,
     /// Optional per-label minimum zoom override (`<= 0.0` defers to [`LodPolicy::label_zoom_threshold`]).
     pub min_zoom: f32,
 }
 
 impl LabelInstance {
+    /// Creates a centered world-anchored label with priority `0`.
     #[must_use]
     pub fn new(
         id: PrimitiveId,
@@ -59,6 +76,7 @@ impl LabelInstance {
         }
     }
 
+    /// Sets greedy placement priority (higher values win collisions).
     #[inline]
     #[must_use]
     pub fn with_priority(mut self, priority: i32) -> Self {
@@ -66,6 +84,7 @@ impl LabelInstance {
         self
     }
 
+    /// Sets vertical anchor placement relative to `world_pos`.
     #[inline]
     #[must_use]
     pub fn with_anchor(mut self, anchor: LabelAnchor) -> Self {
@@ -73,6 +92,7 @@ impl LabelInstance {
         self
     }
 
+    /// Sets a per-label minimum zoom threshold overriding [`LodPolicy::label_zoom_threshold`].
     #[inline]
     #[must_use]
     pub fn with_min_zoom(mut self, min_zoom: f32) -> Self {
@@ -89,12 +109,19 @@ impl LabelInstance {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct GlyphQuadInstance {
+    /// World-space label anchor projected by the vertex shader.
     pub world_anchor: [f32; 2],
+    /// Screen-pixel offset from the projected anchor to the glyph quad's top-left corner.
     pub px_offset: [f32; 2],
+    /// Screen-pixel `[width, height]` of the glyph quad.
     pub px_size: [f32; 2],
+    /// Top-left normalized atlas UV coordinate.
     pub uv_min: [f32; 2],
+    /// Bottom-right normalized atlas UV coordinate.
     pub uv_max: [f32; 2],
+    /// `[is_sdf (1.0 or 0.0), sdf_spread_px]` parameters for fragment anti-aliasing.
     pub sdf_params: [f32; 2],
+    /// Linear/sRGB RGBA tint color `[r, g, b, a]`.
     pub color: [f32; 4],
 }
 
@@ -127,7 +154,7 @@ impl Default for LabelPlacementConfig {
     }
 }
 
-/// Typed index into a [`GpuScene2D::labels`] slice.
+/// Typed index into a [`crate::GpuScene2D::labels`] slice.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LabelIndex(pub usize);
@@ -135,7 +162,9 @@ pub struct LabelIndex(pub usize);
 /// Result entry describing one label accepted by [`place_labels`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacedLabel {
+    /// Index of the accepted label inside the input `labels` slice.
     pub label_index: LabelIndex,
+    /// Primitive handle copied from the source [`LabelInstance::id`].
     pub id: PrimitiveId,
     /// Screen-space bounding rectangle `[min_x, min_y]..[max_x, max_y]` in pixels.
     pub screen_rect: Aabb2D,

@@ -14,43 +14,53 @@ pub struct PrimitiveId(pub u32);
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PrimitiveKind {
+    /// Straight line or quadratic Bézier edge (drawn first).
     Edge = 0,
+    /// Anti-aliased SDF rounded rectangle (drawn above edges).
     RoundedRect = 1,
+    /// Anti-aliased SDF circle/node (drawn top-most).
     Circle = 2,
 }
 
 /// Axis-aligned 2D world-space bounding box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aabb2D {
+    /// Minimum `[x, y]` corner.
     pub min: [f32; 2],
+    /// Maximum `[x, y]` corner.
     pub max: [f32; 2],
 }
 
 impl Aabb2D {
+    /// Constructs an AABB from `[min_x, min_y]` and `[max_x, max_y]`.
     #[inline]
     #[must_use]
     pub const fn new(min: [f32; 2], max: [f32; 2]) -> Self {
         Self { min, max }
     }
 
+    /// Constructs a zero-area AABB containing a single point `p`.
     #[inline]
     #[must_use]
     pub const fn from_point(p: [f32; 2]) -> Self {
         Self { min: p, max: p }
     }
 
+    /// Non-negative horizontal span (`max.x - min.x`).
     #[inline]
     #[must_use]
     pub fn width(self) -> f32 {
         (self.max[0] - self.min[0]).max(0.0)
     }
 
+    /// Non-negative vertical span (`max.y - min.y`).
     #[inline]
     #[must_use]
     pub fn height(self) -> f32 {
         (self.max[1] - self.min[1]).max(0.0)
     }
 
+    /// Midpoint `[cx, cy]` of the bounding box.
     #[inline]
     #[must_use]
     pub fn center(self) -> [f32; 2] {
@@ -60,6 +70,7 @@ impl Aabb2D {
         ]
     }
 
+    /// Expands all four sides outward by `pad`.
     #[inline]
     #[must_use]
     pub fn expand(self, pad: f32) -> Self {
@@ -69,6 +80,7 @@ impl Aabb2D {
         }
     }
 
+    /// Returns the smallest AABB enclosing both `self` and `other`.
     #[inline]
     #[must_use]
     pub fn union(self, other: Self) -> Self {
@@ -78,6 +90,7 @@ impl Aabb2D {
         }
     }
 
+    /// Returns `true` when `self` and `other` overlap (inclusive of shared edges).
     #[inline]
     #[must_use]
     pub fn intersects(self, other: Self) -> bool {
@@ -87,6 +100,7 @@ impl Aabb2D {
             && self.max[1] >= other.min[1]
     }
 
+    /// Returns `true` when `p` lies inside or on the boundary of `self`.
     #[inline]
     #[must_use]
     pub fn contains_point(self, p: [f32; 2]) -> bool {
@@ -100,16 +114,21 @@ impl Aabb2D {
 pub struct ColorRgba32(pub [f32; 4]);
 
 impl ColorRgba32 {
+    /// Fully transparent black (`[0, 0, 0, 0]`).
     pub const TRANSPARENT: Self = Self([0.0, 0.0, 0.0, 0.0]);
+    /// Opaque white (`[1, 1, 1, 1]`).
     pub const WHITE: Self = Self([1.0, 1.0, 1.0, 1.0]);
+    /// Opaque black (`[0, 0, 0, 1]`).
     pub const BLACK: Self = Self([0.0, 0.0, 0.0, 1.0]);
 
+    /// Constructs a float RGBA color from normalized channels in `0.0..=1.0`.
     #[inline]
     #[must_use]
     pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self([r, g, b, a])
     }
 
+    /// Converts 8-bit `0..=255` RGBA channels into normalized float components.
     #[inline]
     #[must_use]
     pub fn from_rgba8(r: u8, g: u8, b: u8, a: u8) -> Self {
@@ -121,6 +140,7 @@ impl ColorRgba32 {
         ])
     }
 
+    /// Decodes a packed `0xRRGGBB` hex integer with explicit `alpha` (`0.0..=1.0`).
     #[inline]
     #[must_use]
     pub fn from_hex(rgb: u32, alpha: f32) -> Self {
@@ -135,6 +155,7 @@ impl ColorRgba32 {
         ])
     }
 
+    /// Returns a copy of this color with its alpha channel replaced by `alpha`.
     #[inline]
     #[must_use]
     pub const fn with_alpha(self, alpha: f32) -> Self {
@@ -146,18 +167,28 @@ impl ColorRgba32 {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct CircleInstance {
+    /// World-space center `[x, y]`.
     pub center: [f32; 2],
+    /// Circle radius in world units.
     pub radius: f32,
+    /// Stroke width in world units (`0.0` for fill only).
     pub stroke_width: f32,
+    /// Fill RGBA color `[r, g, b, a]`.
     pub fill: [f32; 4],
+    /// Stroke RGBA color `[r, g, b, a]`.
     pub stroke: [f32; 4],
+    /// Painter depth tie-breaker used during picking.
     pub z_order: f32,
+    /// Per-primitive minimum screen diameter in pixels before LOD culling.
     pub lod_min_px: f32,
+    /// Raw [`PrimitiveId`] handle for picking.
     pub id: u32,
+    /// Application-defined shader/picking flags.
     pub flags: u32,
 }
 
 impl CircleInstance {
+    /// Creates a circle instance with non-negative `radius` and `stroke_width`.
     #[inline]
     #[must_use]
     pub fn new(
@@ -181,6 +212,7 @@ impl CircleInstance {
         }
     }
 
+    /// Returns the world-space AABB enclosing this circle and half its stroke width.
     #[inline]
     #[must_use]
     pub fn bounds(&self) -> Aabb2D {
@@ -196,17 +228,26 @@ impl CircleInstance {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct RoundedRectInstance {
+    /// World-space top-left origin `[x, y]`.
     pub origin: [f32; 2],
+    /// World-space `[width, height]`.
     pub size: [f32; 2],
+    /// Corner radius in world units (clamped to `0.5 * min(w, h)`).
     pub corner_radius: f32,
+    /// Stroke width in world units.
     pub stroke_width: f32,
+    /// Painter depth tie-breaker used during picking.
     pub z_order: f32,
+    /// Raw [`PrimitiveId`] handle for picking.
     pub id: u32,
+    /// Fill RGBA color `[r, g, b, a]`.
     pub fill: [f32; 4],
+    /// Stroke RGBA color `[r, g, b, a]`.
     pub stroke: [f32; 4],
 }
 
 impl RoundedRectInstance {
+    /// Creates a rounded-rectangle instance with clamped dimensions and corner radius.
     #[inline]
     #[must_use]
     pub fn new(
@@ -233,6 +274,7 @@ impl RoundedRectInstance {
         }
     }
 
+    /// Returns the world-space AABB enclosing this rectangle and half its stroke width.
     #[inline]
     #[must_use]
     pub fn bounds(&self) -> Aabb2D {
@@ -250,15 +292,25 @@ impl RoundedRectInstance {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct EdgeInstance {
+    /// Start point `p0` in world coordinates.
     pub p0: [f32; 2],
+    /// Quadratic Bézier control point `p1` in world coordinates.
     pub p1: [f32; 2],
+    /// End point `p2` in world coordinates.
     pub p2: [f32; 2],
+    /// Stroke thickness in world units.
     pub width: f32,
+    /// Base opacity multiplier in `0.0..=1.0`.
     pub opacity: f32,
+    /// Stroke RGBA color `[r, g, b, a]`.
     pub color: [f32; 4],
+    /// Painter depth tie-breaker used during picking.
     pub z_order: f32,
+    /// Per-primitive minimum screen stroke width in pixels before LOD culling.
     pub lod_min_px: f32,
+    /// Raw [`PrimitiveId`] handle for picking.
     pub id: u32,
+    /// Application-defined shader/picking flags.
     pub flags: u32,
 }
 

@@ -18,8 +18,11 @@ use crate::types::{EdgeIndex, EdgeKind, NodeIndex};
 /// Parameters controlling the k-hop layered focus layout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FocusParams {
+    /// Maximum undirected BFS hop distance included around the focus node.
     pub hops: u32,
+    /// Maximum number of nodes admitted into the neighbourhood before truncation.
     pub cap: usize,
+    /// Circle radius assigned to each node in the focus view.
     pub node_radius: f32,
     /// Horizontal distance between consecutive layers.
     pub layer_gap: f32,
@@ -62,6 +65,7 @@ pub struct FocusEdge {
 /// Layered k-hop focus layout result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FocusLayout {
+    /// Focal node around which the neighbourhood was collected.
     pub focus: NodeIndex,
     /// Graph node indices in this view (index `0` is always `focus` when non-empty).
     pub nodes: Vec<NodeIndex>,

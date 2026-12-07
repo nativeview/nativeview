@@ -14,20 +14,34 @@ use nativeview_store::{FlatResource, Rgba, ValidatedWords};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Series0)]
 pub enum ChartColorSlot {
+    /// Categorical series palette slot 0 (primary sky/blue).
     #[default]
     Series0 = 0,
+    /// Categorical series palette slot 1 (emerald).
     Series1 = 1,
+    /// Categorical series palette slot 2 (amber).
     Series2 = 2,
+    /// Categorical series palette slot 3 (violet).
     Series3 = 3,
+    /// Categorical series palette slot 4 (rose).
     Series4 = 4,
+    /// Categorical series palette slot 5 (slate).
     Series5 = 5,
+    /// Chart outer canvas background color.
     Bg = 6,
+    /// Elevated plot or tooltip card surface color.
     Surface = 7,
+    /// Translucent background gridline color.
     Grid = 8,
+    /// Axis baseline and tick mark stroke color.
     Axis = 9,
+    /// Primary chart text and title color.
     Text = 10,
+    /// Muted tick label and secondary caption color.
     TextMuted = 11,
+    /// Keyboard focus ring / active selection outline color.
     Focus = 12,
+    /// Reference / threshold marker line color.
     Threshold = 13,
 }
 
@@ -87,14 +101,23 @@ pub const CHART_PALETTE_WORDS: usize = 14;
 /// Resolved 14-slot chart color palette stored as a compact 56-byte `FlatResource`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ChartPalette {
+    /// Outer chart canvas background color.
     pub bg: Rgba,
+    /// Elevated card / tooltip surface color.
     pub surface: Rgba,
+    /// Plot gridline color.
     pub grid: Rgba,
+    /// Axis line and tick stroke color.
     pub axis: Rgba,
+    /// Primary label and title text color.
     pub text: Rgba,
+    /// Secondary/muted tick label text color.
     pub text_muted: Rgba,
+    /// Focus / active selection highlight color.
     pub focus: Rgba,
+    /// Reference threshold line color.
     pub threshold: Rgba,
+    /// Six categorical series colors (`Series0..=Series5`).
     pub series: [Rgba; 6],
 }
 

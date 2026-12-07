@@ -1,22 +1,69 @@
-//! Generic retained instanced 2D GPU canvas over `wgpu` (`packages/modules/gpu-canvas`).
+//! Generic retained instanced 2D GPU canvas for **Native View Engine**.
 //!
-//! Designed for 10k–100k interactive 2D primitives at 60–120 fps across Metal, Vulkan, D3D12,
-//! Android, and WebGPU/WebGL2 with zero Skia dependency:
-//! - [`Camera2D`] / [`CameraUniform`]: O(1) pan/zoom uniform buffer with zero CPU geometry replay.
-//! - [`CircleInstance`], [`RoundedRectInstance`], [`EdgeInstance`]: 64-byte `bytemuck` GPU
-//!   primitives rendered via anti-aliased SDF WGSL shaders.
-//! - [`SpatialGrid2D`]: pure-Rust deterministic CSR spatial hash grid for hover/click picking and
-//!   viewport frustum culling.
-//! - [`LodPolicy`]: screen-space pixel thresholds and edge-bundle zoom helpers.
-//! - [`nativeview-gpu-canvas-wgpu`](../wgpu): 4-draw-call retained `wgpu` renderer leaf
-//!   (edges, rounded rectangles, circles, and instanced SDF/bitmap glyph labels).
-//! - [`GlyphAtlas`] / [`LabelInstance`] / [`place_labels`]: on-demand R8/SDF glyph atlas with
-//!   greedy O(visible) non-overlapping screen-space label placement and pluggable
-//!   [`GlyphRasterizer`].
-//! - [`bridge::graph_layout`] (`feature = "graph-layout"`): one-pass uploader from
-//!   `nativeview-graph-layout` `OverviewLayout` / `FocusLayout` into [`GpuScene2D`].
+//! `nativeview-gpu-canvas` provides the renderer-agnostic scene graph, 64-byte `bytemuck` GPU
+//! instance structs, portable WGSL SDF shaders, O(1) pan/zoom [`Camera2D`], deterministic CSR
+//! [`SpatialGrid2D`] picking/culling, LOD helpers, and an on-demand R8/SDF [`GlyphAtlas`] with
+//! greedy non-overlapping label placement — designed for 10k–100k interactive primitives at
+//! 60–120 FPS with zero Skia dependency.
+//!
+//! Pair this crate with [`nativeview-gpu-canvas-wgpu`](https://docs.rs/nativeview-gpu-canvas-wgpu)
+//! to render across Metal, Vulkan, D3D12, OpenGL ES, and WebGPU/WebGL2 inside
+//! [`nativeview`](https://crates.io/crates/nativeview) apps.
+//!
+//! ![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Populate a retained [`GpuScene2D`], pan/zoom the O(1) camera without rebuilding geometry, and
+//! hit-test primitives via the deterministic [`SpatialGrid2D`]:
+//!
+//! ```rust
+//! use nativeview_gpu_canvas::{
+//!     Camera2D, CircleInstance, ColorRgba32, GpuScene2D, LabelInstance, PrimitiveId,
+//! };
+//!
+//! let mut scene = GpuScene2D::new(Camera2D::new([800.0, 600.0]));
+//! let id = PrimitiveId(1);
+//! scene.push_circle(CircleInstance::new(
+//!     id,
+//!     [0.0, 0.0],
+//!     24.0,
+//!     ColorRgba32::from_hex(0x4F8EF7, 1.0),
+//!     ColorRgba32::WHITE,
+//!     2.0,
+//! ));
+//! scene.push_label(LabelInstance::new(id, [0.0, 0.0], "Root", 14.0, ColorRgba32::WHITE));
+//!
+//! let geo_before = scene.geometry_generation();
+//! scene.pan_by_screen([40.0, -20.0]);
+//! assert_eq!(scene.geometry_generation(), geo_before); // O(1) camera-only update
+//!
+//! let hit = scene.pick_world([4.0, 4.0], 2.0).expect("circle hit");
+//! assert_eq!(hit.id, id);
+//! assert_eq!(scene.layout_labels(), 1);
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Enables |
+//! | :--- | :---: | :--- |
+//! | `graph-layout` | No | `bridge::graph_layout` one-pass uploader from `nativeview-graph-layout` `OverviewLayout` and `FocusLayout` |
+//!
+//! ## Modules & Key Types
+//!
+//! - [`scene`] — Retained [`GpuScene2D`] and frustum [`VisibleCounts`].
+//! - [`camera`] — O(1) [`Camera2D`] and 32-byte [`CameraUniform`].
+//! - [`primitives`] — 64-byte GPU structs ([`CircleInstance`], [`RoundedRectInstance`], [`EdgeInstance`]) and analytical 2D SDF math.
+//! - [`spatial`] — Deterministic CSR [`SpatialGrid2D`] picking ([`PickHit`], [`PickRef`]) and frustum culling.
+//! - [`lod`] — Screen-space [`LodPolicy`] and [`smoothstep`].
+//! - [`atlas`] / [`font`] / [`labels`] — On-demand R8/SDF [`GlyphAtlas`], [`BuiltinSdfFont`], [`GlyphRasterizer`], and [`place_labels`].
+//! - [`shaders`] — Portable WGSL shaders for circles, rounded rects, quadratic Bézier edges, and glyph labels.
+//! - [`bridge`] — Domain-agnostic [`Scene2DTarget`] upload trait (and optional `graph-layout` bridge).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod atlas;
 pub mod bridge;

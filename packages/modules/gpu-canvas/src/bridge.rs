@@ -1,5 +1,5 @@
 //! Generic one-pass upload trait ([`Scene2DTarget`]) and optional `feature = "graph-layout"`
-//! adapter for uploading [`nativeview_graph_layout::OverviewLayout`] / [`FocusLayout`] directly
+//! adapter for uploading `nativeview_graph_layout::OverviewLayout` / `FocusLayout` directly
 //! into [`GpuScene2D`].
 
 use crate::labels::LabelInstance;
@@ -9,10 +9,15 @@ use crate::scene::GpuScene2D;
 /// Domain-agnostic sink trait implemented by [`GpuScene2D`] so external layout engines can stream
 /// circles, rounded rectangles, Bézier edges, and labels in a single pass without coupling to `wgpu`.
 pub trait Scene2DTarget {
+    /// Clears existing geometry and preallocates space for the incoming primitive counts.
     fn reset_scene(&mut self, circles: usize, rects: usize, edges: usize);
+    /// Appends one [`CircleInstance`] to the scene.
     fn add_circle(&mut self, circle: CircleInstance);
+    /// Appends one [`RoundedRectInstance`] to the scene.
     fn add_rounded_rect(&mut self, rect: RoundedRectInstance);
+    /// Appends one [`EdgeInstance`] to the scene.
     fn add_edge(&mut self, edge: EdgeInstance);
+    /// Appends one optional [`LabelInstance`] to the scene (no-op by default).
     fn add_label(&mut self, label: LabelInstance) {
         let _ = label;
     }
@@ -53,18 +58,31 @@ pub mod graph_layout {
     /// Visual styling parameters for uploading an [`OverviewLayout`].
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct OverviewStyle {
+        /// Fill color for leaf nodes.
         pub leaf_fill: ColorRgba32,
+        /// Stroke color for leaf nodes.
         pub leaf_stroke: ColorRgba32,
+        /// Stroke width in world units for leaf nodes.
         pub leaf_stroke_width: f32,
+        /// Translucent fill color for parent cluster circles.
         pub cluster_fill: ColorRgba32,
+        /// Perimeter stroke color for parent cluster circles.
         pub cluster_stroke: ColorRgba32,
+        /// Perimeter stroke width for parent cluster circles.
         pub cluster_stroke_width: f32,
+        /// Stroke color for inter-cluster edge bundles and edges.
         pub edge_color: ColorRgba32,
+        /// Base edge thickness in world units.
         pub edge_width: f32,
+        /// Base edge opacity in `0.0..=1.0`.
         pub edge_opacity: f32,
+        /// Fractional perpendicular curvature offset for quadratic Bézier edges.
         pub curve_bend: f32,
+        /// Foreground text color for node and cluster labels.
         pub label_color: ColorRgba32,
+        /// Screen-pixel font size for leaf node labels.
         pub label_font_size_px: f32,
+        /// Screen-pixel font size for cluster header labels.
         pub cluster_label_font_size_px: f32,
     }
 
@@ -91,14 +109,23 @@ pub mod graph_layout {
     /// Visual styling parameters for uploading a [`FocusLayout`].
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct FocusStyle {
+        /// Accent fill color for the focal node.
         pub focus_fill: ColorRgba32,
+        /// Fill color for non-focal neighbourhood nodes.
         pub node_fill: ColorRgba32,
+        /// Stroke color for neighbourhood nodes.
         pub node_stroke: ColorRgba32,
+        /// Stroke width in world units for neighbourhood nodes.
         pub node_stroke_width: f32,
+        /// Stroke color for routed focus edges.
         pub edge_color: ColorRgba32,
+        /// Stroke width in world units for routed focus edges.
         pub edge_width: f32,
+        /// Base opacity for routed focus edges.
         pub edge_opacity: f32,
+        /// Foreground text color for node labels.
         pub label_color: ColorRgba32,
+        /// Screen-pixel font size for focus node labels.
         pub label_font_size_px: f32,
     }
 

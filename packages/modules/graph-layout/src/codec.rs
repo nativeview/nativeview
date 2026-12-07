@@ -24,15 +24,32 @@ pub const FORMAT: &str = "nv-graph-layout/1";
 /// Errors returned by [`decode`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CodecError {
+    /// Input buffer ended before the minimum required bytes or record fields.
     Truncated,
+    /// Trailing 64-bit `XXH64` checksum did not match the payload bytes.
     ChecksumMismatch,
+    /// Header line was missing its terminating `\n` delimiter.
     MissingHeaderLine,
+    /// Header line bytes were not valid UTF-8.
     InvalidHeaderUtf8,
+    /// Header line did not start with [`FORMAT`] followed by a space.
     InvalidFormatHeader,
+    /// Payload ended before the 4-byte node count.
     MissingNodeCount,
+    /// Declared node count overflowed byte-length calculation.
     NodeCountOverflow,
-    PayloadLengthMismatch { expected: usize, found: usize },
-    InvalidNodeGeometry { index: usize },
+    /// Remaining payload bytes did not equal `node_count * 12`.
+    PayloadLengthMismatch {
+        /// Expected payload byte count.
+        expected: usize,
+        /// Actual remaining byte count.
+        found: usize,
+    },
+    /// A decoded node had non-finite coordinates or a non-positive radius.
+    InvalidNodeGeometry {
+        /// 0-based index of the invalid node record.
+        index: usize,
+    },
 }
 
 impl fmt::Display for CodecError {

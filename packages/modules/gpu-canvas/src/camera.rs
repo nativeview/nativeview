@@ -27,6 +27,7 @@ impl Default for Camera2D {
 }
 
 impl Camera2D {
+    /// Creates a camera centered at `(0, 0)` with zoom `1.0` for `viewport` pixels.
     #[must_use]
     pub fn new(viewport: [f32; 2]) -> Self {
         Self {
@@ -38,11 +39,13 @@ impl Camera2D {
         }
     }
 
+    /// Updates viewport dimensions in pixels (clamped to `>= 1.0`).
     #[inline]
     pub fn set_viewport(&mut self, width: f32, height: f32) {
         self.viewport = [width.max(1.0), height.max(1.0)];
     }
 
+    /// Sets zoom clamped to `[min_zoom, max_zoom]`, ignoring non-finite inputs.
     #[inline]
     pub fn set_zoom(&mut self, zoom: f32) {
         if zoom.is_finite() {

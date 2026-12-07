@@ -28,18 +28,26 @@ pub(crate) const OP_TREEMAP_GROUP: u32 = 5;
 pub(crate) const OP_TREEMAP_TILE: u32 = 6;
 pub(crate) const OP_HEATMAP_CELL: u32 = 7;
 
-/// Axis target constants for `AxisLabel` and `ReferenceLine`.
+/// Target X-axis category labels / reference lines.
 pub const AXIS_X: u32 = 0;
+/// Target Y-axis category labels / reference lines.
 pub const AXIS_Y: u32 = 1;
+/// Target X-axis title string.
 pub const AXIS_X_TITLE: u32 = 2;
+/// Target Y-axis title string.
 pub const AXIS_Y_TITLE: u32 = 3;
 
-/// `ChartSpec` header `flags` bitmask constants.
+/// `ChartSpec` header flag: render bar charts horizontally.
 pub const CHART_FLAG_HORIZONTAL: u32 = 1 << 0;
+/// `ChartSpec` header flag: draw background plot gridlines.
 pub const CHART_FLAG_SHOW_GRID: u32 = 1 << 1;
+/// `ChartSpec` header flag: draw axis lines and tick labels.
 pub const CHART_FLAG_SHOW_AXES: u32 = 1 << 2;
+/// `ChartSpec` header flag: draw series color legend.
 pub const CHART_FLAG_SHOW_LEGEND: u32 = 1 << 3;
+/// `ChartSpec` header flag: explicit `y_min` domain lower bound is set.
 pub const CHART_FLAG_HAS_Y_MIN: u32 = 1 << 4;
+/// `ChartSpec` header flag: explicit `y_max` domain upper bound is set.
 pub const CHART_FLAG_HAS_Y_MAX: u32 = 1 << 5;
 pub(crate) const ALL_CHART_FLAGS: u32 = CHART_FLAG_HORIZONTAL
     | CHART_FLAG_SHOW_GRID
@@ -48,16 +56,17 @@ pub(crate) const ALL_CHART_FLAGS: u32 = CHART_FLAG_HORIZONTAL
     | CHART_FLAG_HAS_Y_MIN
     | CHART_FLAG_HAS_Y_MAX;
 
-/// `SeriesMeta.flags` bitmask constants.
+/// `SeriesMeta.flags` bit: fill area beneath the series line.
 pub const SERIES_FLAG_AREA_FILL: u32 = 1 << 0;
+/// `SeriesMeta.flags` bit: stroke the series line with dashes.
 pub const SERIES_FLAG_DASHED: u32 = 1 << 1;
 pub(crate) const ALL_SERIES_FLAGS: u32 = SERIES_FLAG_AREA_FILL | SERIES_FLAG_DASHED;
 
-/// `ReferenceLine.flags` bitmask constants.
+/// `ReferenceLine.flags` bit: draw the reference line with dashes.
 pub const REF_LINE_FLAG_DASHED: u32 = 1 << 0;
 pub(crate) const ALL_REF_LINE_FLAGS: u32 = REF_LINE_FLAG_DASHED;
 
-/// `TreemapTile.flags` bitmask constants.
+/// `TreemapTile.flags` bit: overlay diagonal hatch pattern on the tile.
 pub const TILE_FLAG_HATCHED: u32 = 1 << 0;
 pub(crate) const ALL_TILE_FLAGS: u32 = TILE_FLAG_HATCHED;
 
@@ -66,13 +75,20 @@ pub(crate) const ALL_TILE_FLAGS: u32 = TILE_FLAG_HATCHED;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Bar)]
 pub enum ChartKind {
+    /// Grouped vertical or horizontal bar chart.
     #[default]
     Bar = 0,
+    /// Stacked vertical or horizontal bar chart.
     StackedBar = 1,
+    /// Multi-series polyline chart.
     Line = 2,
+    /// Multi-series filled area chart.
     Area = 3,
+    /// Compact inline trendline without axes or chrome.
     Sparkline = 4,
+    /// 2-level nested squarified treemap.
     Treemap = 5,
+    /// 2D matrix / heatmap grid.
     Heatmap = 6,
 }
 

@@ -13,6 +13,7 @@ pub const DEFAULT_SEED: u64 = const_id("nv.graph_layout.force");
 /// Tuning parameters for the circle force solver.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ForceParams {
+    /// Number of velocity-Verlet simulation iterations.
     pub iterations: u32,
     /// Barnes–Hut opening angle: approximate a cell when `side / distance < theta`.
     pub theta: f32,
@@ -48,8 +49,11 @@ impl Default for ForceParams {
 /// A weighted undirected spring link between circle indices `a` and `b`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Link {
+    /// First local circle index.
     pub a: u32,
+    /// Second local circle index.
     pub b: u32,
+    /// Positive spring weight pulling `a` and `b` together.
     pub w: f32,
 }
 

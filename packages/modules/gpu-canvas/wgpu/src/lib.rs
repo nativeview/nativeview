@@ -1,7 +1,54 @@
-//! `wgpu`-powered instanced 2D SDF renderer (`GpuCanvasRenderer`) with retained grow-only GPU
-//! buffers and O(1) camera uniform updates.
+//! `wgpu`-powered instanced 2D SDF renderer ([`GpuCanvasRenderer`]) for **Native View Engine**.
+//!
+//! `nativeview-gpu-canvas-wgpu` is the hardware GPU backend leaf for
+//! [`nativeview-gpu-canvas`](https://docs.rs/nativeview-gpu-canvas), rendering anti-aliased
+//! quadratic Bezier edges, rounded rectangles, circles, and SDF/bitmap glyph labels in at most
+//! **4 instanced draw calls per frame** across Metal, Vulkan, D3D12, OpenGL ES, and WebGPU/WebGL2.
+//!
+//! Retained grow-only GPU vertex buffers upload only when `scene.geometry_generation()` or
+//! `scene.glyphs_generation()` changes, making pure pan/zoom camera frames an O(1) 32-byte uniform
+//! write with zero geometry uploads.
+//!
+//! ![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Configure [`RendererConfig`] for your swapchain/surface texture format, synchronize a
+//! [`GpuScene2D`], and record draw calls into any `wgpu::RenderPass`:
+//!
+//! ```rust
+//! use nativeview_gpu_canvas_wgpu::{RenderStats, RendererConfig};
+//!
+//! let config = RendererConfig::new(wgpu::TextureFormat::Bgra8UnormSrgb);
+//! assert_eq!(config.target_format, wgpu::TextureFormat::Bgra8UnormSrgb);
+//! assert_eq!(config.sample_count, 1);
+//! assert_eq!(RenderStats::default().circle_count, 0);
+//! ```
+//!
+//! ```rust,no_run
+//! # fn draw<'a>(
+//! #     renderer: &'a mut nativeview_gpu_canvas_wgpu::GpuCanvasRenderer,
+//! #     device: &wgpu::Device,
+//! #     queue: &wgpu::Queue,
+//! #     pass: &mut wgpu::RenderPass<'a>,
+//! #     scene: &nativeview_gpu_canvas::scene::GpuScene2D,
+//! # ) {
+//! let stats = renderer.sync(device, queue, scene);
+//! renderer.render(pass);
+//! # let _ = stats;
+//! # }
+//! ```
+//!
+//! ## Key Types
+//!
+//! - [`GpuCanvasRenderer`] — Retained 4-pipeline instanced SDF renderer (`edges` → `rects` → `circles` → `labels`).
+//! - [`RendererConfig`] — Surface texture format and MSAA sample count configuration.
+//! - [`RenderStats`] — Per-frame instance counts and upload flags returned by [`GpuCanvasRenderer::sync`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 use core::mem::size_of;
 
@@ -17,11 +64,14 @@ use nativeview_gpu_canvas::shaders::{CIRCLES_WGSL, EDGES_WGSL, LABELS_WGSL, ROUN
 /// Configuration for creating a [`GpuCanvasRenderer`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RendererConfig {
+    /// Color attachment pixel format of the target `wgpu::RenderPass`.
     pub target_format: wgpu::TextureFormat,
+    /// Multisample anti-aliasing sample count (`1` for single-sampled SDF rendering).
     pub sample_count: u32,
 }
 
 impl RendererConfig {
+    /// Creates a single-sampled (`sample_count = 1`) config for `target_format`.
     #[must_use]
     pub const fn new(target_format: wgpu::TextureFormat) -> Self {
         Self {
@@ -34,9 +84,13 @@ impl RendererConfig {
 /// Statistics returned by [`GpuCanvasRenderer::sync`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderStats {
+    /// Number of instanced SDF circles queued for draw.
     pub circle_count: u32,
+    /// Number of instanced SDF rounded rectangles queued for draw.
     pub rect_count: u32,
+    /// Number of instanced quadratic Bezier edges queued for draw.
     pub edge_count: u32,
+    /// Number of instanced glyph quads queued for draw.
     pub glyph_count: u32,
     /// `true` iff retained GPU circle/rect/edge instance buffers were re-uploaded this frame;
     /// `false` on pure pan/zoom frames where only the 32-byte camera uniform updated.

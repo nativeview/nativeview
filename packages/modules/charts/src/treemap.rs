@@ -11,9 +11,12 @@ use crate::palette::ChartColorSlot;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Sqrt)]
 pub enum TreemapWeighting {
+    /// Proportional directly to raw tile weight.
     Raw = 0,
+    /// Square-root balanced weighting keeping small tiles legible beside large outliers.
     #[default]
     Sqrt = 1,
+    /// Equal area assigned to every positive-weight tile.
     Equal = 2,
 }
 
@@ -35,15 +38,21 @@ impl TreemapWeighting {
 /// Normalized `[0..1]×[0..1]` rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct NormRect {
+    /// Normalized left origin in `[0.0, 1.0]`.
     pub x: f32,
+    /// Normalized top origin in `[0.0, 1.0]`.
     pub y: f32,
+    /// Normalized width in `[0.0, 1.0]`.
     pub w: f32,
+    /// Normalized height in `[0.0, 1.0]`.
     pub h: f32,
 }
 
 impl NormRect {
+    /// Full unit square `(0, 0, 1, 1)`.
     pub const UNIT: Self = Self { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
 
+    /// Insets this rectangle by `(dx, dy)` on all sides, clamping width and height to `>= 0`.
     #[inline]
     pub fn inset(self, dx: f32, dy: f32) -> Self {
         let nx = self.x + dx;
@@ -72,52 +81,79 @@ impl NormRect {
 /// One group input for [`layout_treemap`].
 #[derive(Debug, Clone, Copy)]
 pub struct TreemapGroupInput<'a> {
+    /// 0-based group index matching [`TreemapTileInput::group_idx`].
     pub group_idx: usize,
+    /// Semantic color slot for the group container and header.
     pub color_slot: ChartColorSlot,
+    /// Display header label for this group.
     pub label: &'a str,
 }
 
 /// One leaf tile input for [`layout_treemap`].
 #[derive(Debug, Clone, Copy)]
 pub struct TreemapTileInput<'a> {
+    /// Owning group index.
     pub group_idx: usize,
+    /// 0-based item index within the owning group.
     pub item_idx: usize,
+    /// Non-negative raw area weight.
     pub weight: f32,
+    /// Semantic color slot for the tile fill.
     pub color_slot: ChartColorSlot,
+    /// Whether the tile renders with diagonal hatching.
     pub hatched: bool,
+    /// Primary tile label.
     pub label: &'a str,
+    /// Optional secondary detail caption.
     pub detail: &'a str,
 }
 
 /// Computed layout for one treemap group container.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TreemapGroupLayout {
+    /// Source group index.
     pub group_idx: usize,
+    /// Outer normalized bounds of the group.
     pub rect: NormRect,
+    /// Normalized bounds of the group's header band.
     pub header_rect: NormRect,
+    /// Normalized bounds containing the group's child tiles.
     pub content_rect: NormRect,
+    /// Semantic color slot for the group.
     pub color_slot: ChartColorSlot,
+    /// Whether the group header band is tall/wide enough to render legibly.
     pub show_header: bool,
+    /// Inclusive start index into [`TreemapLayout::tiles`].
     pub tile_start: usize,
+    /// Exclusive end index into [`TreemapLayout::tiles`].
     pub tile_end: usize,
 }
 
 /// Computed layout for one leaf treemap tile.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TreemapTileLayout {
+    /// Source group index.
     pub group_idx: usize,
+    /// Source item index within its group.
     pub item_idx: usize,
+    /// Normalized tile bounds within `[0..1]×[0..1]`.
     pub rect: NormRect,
+    /// Semantic color slot for the tile.
     pub color_slot: ChartColorSlot,
+    /// Whether diagonal hatching is enabled.
     pub hatched: bool,
+    /// Whether the tile is large enough to show its primary label.
     pub show_label: bool,
+    /// Whether the tile is large enough to show its secondary detail caption.
     pub show_detail: bool,
 }
 
 /// Complete 2-level nested squarified treemap layout.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TreemapLayout {
+    /// Laid-out top-level groups.
     pub groups: Vec<TreemapGroupLayout>,
+    /// Laid-out leaf tiles grouped contiguously by `[group.tile_start..group.tile_end]`.
     pub tiles: Vec<TreemapTileLayout>,
 }
 

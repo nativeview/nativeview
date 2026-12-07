@@ -20,8 +20,11 @@ use crate::spatial::{PickHit, PickRef, SpatialGrid2D};
 /// Summary of visible primitives intersecting the current camera frustum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VisibleCounts {
+    /// Visible circle instances passing frustum and LOD checks.
     pub circles: usize,
+    /// Visible rounded-rectangle instances passing frustum and LOD checks.
     pub rects: usize,
+    /// Visible edge instances passing frustum and LOD checks.
     pub edges: usize,
 }
 
@@ -61,6 +64,7 @@ impl Default for GpuScene2D {
 }
 
 impl GpuScene2D {
+    /// Creates an empty retained 2D scene initialized with `camera`.
     #[must_use]
     pub fn new(camera: Camera2D) -> Self {
         Self {
@@ -86,100 +90,117 @@ impl GpuScene2D {
         }
     }
 
+    /// Generation counter incremented whenever geometry buffers change.
     #[inline]
     #[must_use]
     pub fn geometry_generation(&self) -> u64 {
         self.geometry_generation
     }
 
+    /// Generation counter incremented whenever camera pan, zoom, or viewport changes.
     #[inline]
     #[must_use]
     pub fn camera_generation(&self) -> u64 {
         self.camera_generation
     }
 
+    /// Returns the active [`Camera2D`].
     #[inline]
     #[must_use]
     pub fn camera(&self) -> &Camera2D {
         &self.camera
     }
 
+    /// Returns the active [`LodPolicy`].
     #[inline]
     #[must_use]
     pub fn lod(&self) -> &LodPolicy {
         &self.lod
     }
 
+    /// Replaces the [`LodPolicy`] and invalidates placed labels.
     #[inline]
     pub fn set_lod(&mut self, lod: LodPolicy) {
         self.lod = lod;
         self.label_generation = self.label_generation.wrapping_add(1);
     }
 
+    /// Returns the active [`LabelPlacementConfig`].
     #[inline]
     #[must_use]
     pub fn label_config(&self) -> &LabelPlacementConfig {
         &self.label_config
     }
 
+    /// Replaces the [`LabelPlacementConfig`] and invalidates placed labels.
     #[inline]
     pub fn set_label_config(&mut self, config: LabelPlacementConfig) {
         self.label_config = config;
         self.label_generation = self.label_generation.wrapping_add(1);
     }
 
+    /// Generation counter incremented whenever packed [`GlyphQuadInstance`]s change.
     #[inline]
     #[must_use]
     pub fn glyphs_generation(&self) -> u64 {
         self.glyphs_generation
     }
 
+    /// Retained CPU [`LabelInstance`] slice.
     #[inline]
     #[must_use]
     pub fn labels(&self) -> &[LabelInstance] {
         &self.labels
     }
 
+    /// Labels accepted during the most recent layout pass.
     #[inline]
     #[must_use]
     pub fn placed_labels(&self) -> &[PlacedLabel] {
         &self.placed_labels
     }
 
+    /// Packed GPU glyph quads produced by the most recent label layout pass.
     #[inline]
     #[must_use]
     pub fn glyph_quads(&self) -> &[GlyphQuadInstance] {
         &self.glyph_quads
     }
 
+    /// Shared R8/SDF [`GlyphAtlas`] backing rendered labels.
     #[inline]
     #[must_use]
     pub fn atlas(&self) -> &GlyphAtlas {
         &self.atlas
     }
 
+    /// Mutable access to the shared R8/SDF [`GlyphAtlas`].
     #[inline]
     pub fn atlas_mut(&mut self) -> &mut GlyphAtlas {
         &mut self.atlas
     }
 
+    /// Background clear color used by GPU render passes.
     #[inline]
     #[must_use]
     pub fn clear_color(&self) -> ColorRgba32 {
         self.clear_color
     }
 
+    /// Sets the background clear color.
     #[inline]
     pub fn set_clear_color(&mut self, color: ColorRgba32) {
         self.clear_color = color;
     }
 
+    /// Replaces the active [`Camera2D`] (O(1) camera-only update).
     #[inline]
     pub fn set_camera(&mut self, camera: Camera2D) {
         self.camera = camera;
         self.camera_generation = self.camera_generation.wrapping_add(1);
     }
 
+    /// Resizes the camera viewport in pixels (O(1) camera-only update).
     #[inline]
     pub fn set_viewport(&mut self, width: f32, height: f32) {
         self.camera.set_viewport(width, height);
@@ -210,36 +231,42 @@ impl GpuScene2D {
         true
     }
 
+    /// Retained [`CircleInstance`] buffer.
     #[inline]
     #[must_use]
     pub fn circles(&self) -> &[CircleInstance] {
         &self.circles
     }
 
+    /// Retained [`RoundedRectInstance`] buffer.
     #[inline]
     #[must_use]
     pub fn rects(&self) -> &[RoundedRectInstance] {
         &self.rects
     }
 
+    /// Retained [`EdgeInstance`] buffer.
     #[inline]
     #[must_use]
     pub fn edges(&self) -> &[EdgeInstance] {
         &self.edges
     }
 
+    /// Total count of circles, rounded rectangles, and edges currently in the scene.
     #[inline]
     #[must_use]
     pub fn primitive_count(&self) -> usize {
         self.circles.len() + self.rects.len() + self.edges.len()
     }
 
+    /// Preallocates capacity for circles, rounded rectangles, and edges.
     pub fn reserve(&mut self, circles: usize, rects: usize, edges: usize) {
         self.circles.reserve(circles);
         self.rects.reserve(rects);
         self.edges.reserve(edges);
     }
 
+    /// Clears all primitives, labels, glyph quads, and the spatial index.
     pub fn clear(&mut self) {
         self.circles.clear();
         self.rects.clear();
@@ -253,6 +280,7 @@ impl GpuScene2D {
         self.glyphs_generation = self.glyphs_generation.wrapping_add(1);
     }
 
+    /// Clears all labels and packed glyph quads while keeping geometry intact.
     pub fn clear_labels(&mut self) {
         self.labels.clear();
         self.placed_labels.clear();
@@ -261,6 +289,7 @@ impl GpuScene2D {
         self.glyphs_generation = self.glyphs_generation.wrapping_add(1);
     }
 
+    /// Appends a [`LabelInstance`] and returns its index.
     #[inline]
     pub fn push_label(&mut self, label: LabelInstance) -> usize {
         let idx = self.labels.len();
@@ -269,6 +298,7 @@ impl GpuScene2D {
         idx
     }
 
+    /// Mutates the label at `idx` in place, returning `false` if out of bounds.
     pub fn update_label(&mut self, idx: usize, f: impl FnOnce(&mut LabelInstance)) -> bool {
         let Some(lbl) = self.labels.get_mut(idx) else {
             return false;
@@ -313,6 +343,7 @@ impl GpuScene2D {
         true
     }
 
+    /// Appends a [`CircleInstance`] and returns its buffer index.
     #[inline]
     pub fn push_circle(&mut self, circle: CircleInstance) -> usize {
         let idx = self.circles.len();
@@ -321,6 +352,7 @@ impl GpuScene2D {
         idx
     }
 
+    /// Appends a [`RoundedRectInstance`] and returns its buffer index.
     #[inline]
     pub fn push_rounded_rect(&mut self, rect: RoundedRectInstance) -> usize {
         let idx = self.rects.len();
@@ -329,6 +361,7 @@ impl GpuScene2D {
         idx
     }
 
+    /// Appends an [`EdgeInstance`] and returns its buffer index.
     #[inline]
     pub fn push_edge(&mut self, edge: EdgeInstance) -> usize {
         let idx = self.edges.len();
@@ -337,6 +370,7 @@ impl GpuScene2D {
         idx
     }
 
+    /// Appends a straight line edge from `start` to `end` and returns its buffer index.
     #[inline]
     pub fn push_line(
         &mut self,
@@ -349,6 +383,7 @@ impl GpuScene2D {
         self.push_edge(EdgeInstance::line(id, start, end, width, color))
     }
 
+    /// Appends a quadratic Bézier edge defined by `pts = [p0, p1, p2]` and returns its index.
     #[inline]
     pub fn push_quad_bezier(
         &mut self,
@@ -363,6 +398,7 @@ impl GpuScene2D {
         ))
     }
 
+    /// Mutates the circle at `idx` in place, returning `false` if out of bounds.
     pub fn update_circle(&mut self, idx: usize, f: impl FnOnce(&mut CircleInstance)) -> bool {
         let Some(c) = self.circles.get_mut(idx) else {
             return false;
@@ -372,6 +408,7 @@ impl GpuScene2D {
         true
     }
 
+    /// Mutates the rounded rectangle at `idx` in place, returning `false` if out of bounds.
     pub fn update_rounded_rect(
         &mut self,
         idx: usize,
@@ -385,6 +422,7 @@ impl GpuScene2D {
         true
     }
 
+    /// Mutates the edge at `idx` in place, returning `false` if out of bounds.
     pub fn update_edge(&mut self, idx: usize, f: impl FnOnce(&mut EdgeInstance)) -> bool {
         let Some(e) = self.edges.get_mut(idx) else {
             return false;

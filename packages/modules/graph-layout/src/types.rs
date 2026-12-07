@@ -11,21 +11,25 @@ impl NodeIndex {
     /// Sentinel representing an invalid/absent node index (`u32::MAX`).
     pub const INVALID: Self = Self(u32::MAX);
 
+    /// Wraps a raw 0-based `u32` node index.
     #[inline]
     pub const fn new(raw: u32) -> Self {
         Self(raw)
     }
 
+    /// Returns the raw `u32` index.
     #[inline]
     pub const fn raw(self) -> u32 {
         self.0
     }
 
+    /// Returns the index widened to `usize` for slice indexing.
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
     }
 
+    /// Returns `true` when this index is not [`Self::INVALID`].
     #[inline]
     pub const fn is_valid(self) -> bool {
         self.0 != u32::MAX
@@ -44,16 +48,19 @@ impl fmt::Display for NodeIndex {
 pub struct EdgeIndex(u32);
 
 impl EdgeIndex {
+    /// Wraps a raw 0-based `u32` edge index.
     #[inline]
     pub const fn new(raw: u32) -> Self {
         Self(raw)
     }
 
+    /// Returns the raw `u32` index.
     #[inline]
     pub const fn raw(self) -> u32 {
         self.0
     }
 
+    /// Returns the index widened to `usize` for slice indexing.
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
@@ -75,11 +82,13 @@ impl EdgeKind {
     /// Default uncategorized edge kind (`0`).
     pub const DEFAULT: Self = Self(0);
 
+    /// Wraps a raw numeric edge category tag.
     #[inline]
     pub const fn new(raw: u32) -> Self {
         Self(raw)
     }
 
+    /// Returns the raw `u32` category tag.
     #[inline]
     pub const fn raw(self) -> u32 {
         self.0
@@ -95,8 +104,11 @@ impl fmt::Display for EdgeKind {
 /// One directed edge between two nodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Edge {
+    /// Source node index.
     pub from: NodeIndex,
+    /// Target node index.
     pub to: NodeIndex,
+    /// Category tag used for filtering and LOD bundling.
     pub kind: EdgeKind,
 }
 
@@ -180,41 +192,49 @@ impl Graph {
         EdgeIndex::new(idx)
     }
 
+    /// Total number of nodes in the graph.
     #[inline]
     pub fn node_count(&self) -> usize {
         self.parent.len()
     }
 
+    /// Total number of directed edges in the graph.
     #[inline]
     pub fn edge_count(&self) -> usize {
         self.edge_from.len()
     }
 
+    /// Returns `true` when the graph contains zero nodes.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.parent.is_empty()
     }
 
+    /// Parallel slice of optional parent indices for each node.
     #[inline]
     pub fn parents(&self) -> &[Option<NodeIndex>] {
         &self.parent
     }
 
+    /// Parallel slice of deterministic sibling sort keys for each node.
     #[inline]
     pub fn orders(&self) -> &[u64] {
         &self.order
     }
 
+    /// Parallel slice of source node indices for each edge.
     #[inline]
     pub fn edge_from(&self) -> &[NodeIndex] {
         &self.edge_from
     }
 
+    /// Parallel slice of target node indices for each edge.
     #[inline]
     pub fn edge_to(&self) -> &[NodeIndex] {
         &self.edge_to
     }
 
+    /// Parallel slice of edge category tags for each edge.
     #[inline]
     pub fn edge_kind(&self) -> &[EdgeKind] {
         &self.edge_kind

@@ -9,9 +9,13 @@ use crate::types::{EdgeKind, Graph, NodeIndex};
 /// One aggregated cluster-to-cluster edge bundle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Bundle {
+    /// Source cluster node index.
     pub from: NodeIndex,
+    /// Target cluster node index.
     pub to: NodeIndex,
+    /// Shared edge category tag for all bundled edges.
     pub kind: EdgeKind,
+    /// Number of individual edges aggregated into this bundle.
     pub count: u32,
 }
 
