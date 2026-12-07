@@ -433,4 +433,27 @@ class SceneReader {
   SceneFacts facts_;
 };
 
+/// Returns `v` if finite and strictly positive, else `fallback`.
+[[nodiscard]] inline float positive_or(float v, float fallback) noexcept {
+  return std::isfinite(v) && v > 0.0f ? v : fallback;
+}
+
+/// Fetches a scene resource's payload bytes if `scene` is active, `id != 0`, and its kind matches.
+template <class Guard>
+[[nodiscard]] inline std::span<const uint8_t> scene_resource_bytes(
+    const Guard* scene, uint32_t id, Key64 kind) noexcept {
+  if (scene == nullptr || id == 0u) return {};
+  const auto res = scene->resource(id);
+  return res && res->kind == kind ? res->bytes : std::span<const uint8_t>{};
+}
+
+/// Submits an NV02 frame to `rt` and invokes `pump()` on success.
+template <class Runtime, class Pump>
+[[nodiscard]] inline bool submit_frame_and_pump(
+    Runtime& rt, std::span<const uint8_t> nv02, Pump&& pump) {
+  if (rt.submit_nv02(nv02) != NV_RUNTIME_OK) return false;
+  (void)pump();
+  return true;
+}
+
 }  // namespace nv::host

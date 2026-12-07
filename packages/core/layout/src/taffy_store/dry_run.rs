@@ -77,18 +77,6 @@ impl DryMeasureKey {
     }
 }
 
-#[inline]
-pub(super) fn valid_size_constraints(c: SizeConstraints) -> bool {
-    c.min_w.is_finite()
-        && c.min_w >= 0.0
-        && c.min_h.is_finite()
-        && c.min_h >= 0.0
-        && !c.max_w.is_nan()
-        && c.max_w >= c.min_w
-        && !c.max_h.is_nan()
-        && c.max_h >= c.min_h
-}
-
 #[derive(Default)]
 pub(super) struct DryRunScratch {
     caches: Vec<Cache>,
@@ -323,7 +311,7 @@ impl DryRunScratch {
             first_baseline: f32::NAN,
             last_baseline: f32::NAN,
         };
-        if !store.is_live(root) || !valid_size_constraints(constraints) {
+        if !store.is_live(root) || !constraints.is_finite_valid() {
             return empty;
         }
         let rev = (store.instance_id(), store.frame());

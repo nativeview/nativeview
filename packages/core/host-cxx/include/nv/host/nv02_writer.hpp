@@ -27,6 +27,12 @@
 
 namespace nv::host {
 
+/// Appends `bytes` to `out` and zero-pads to a 4-byte boundary.
+inline void append_padded_u32_bytes(std::vector<uint8_t>& out, std::span<const uint8_t> bytes) {
+  out.insert(out.end(), bytes.begin(), bytes.end());
+  while ((out.size() & 3u) != 0u) out.push_back(0u);
+}
+
 /// `nativeview_store::Length` word encodings (`f32` bits with a 2-bit unit tag in the low mantissa bits).
 [[nodiscard]] inline uint32_t length_points(float px) noexcept {
   return (std::bit_cast<uint32_t>(px) & ~uint32_t{NV_LENGTH_TAG_MASK}) | NV_LENGTH_POINTS;
@@ -294,10 +300,7 @@ class Nv02Writer {
   void put_at(size_t off, uint32_t v) {
     for (uint32_t s = 0; s < 4u; ++s) out_[off + s] = static_cast<uint8_t>(v >> (s * 8u));
   }
-  void bytes(std::span<const uint8_t> b) {
-    out_.insert(out_.end(), b.begin(), b.end());
-    while ((out_.size() & 3u) != 0u) out_.push_back(0u);
-  }
+  void bytes(std::span<const uint8_t> b) { append_padded_u32_bytes(out_, b); }
   void begin(uint8_t op, uint8_t table, uint32_t count) {
     op_start_ = out_.size();
     u32(uint32_t{op} | (uint32_t{table} << 8u) | (std::min<uint32_t>(count, 0xFFFFu) << 16u));

@@ -12,9 +12,7 @@ namespace nv::gtk {
 using gtk_internal::positive_or;
 
 std::span<const uint8_t> NvGtkHost::scene_resource(uint32_t id, host::Key64 kind) const noexcept {
-  if (scene_ == nullptr || id == 0u) return {};
-  const auto res = scene_->resource(id);
-  return res && res->kind == kind ? res->bytes : std::span<const uint8_t>{};
+  return host::scene_resource_bytes(scene_, id, kind);
 }
 
 void NvGtkHost::measure_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,

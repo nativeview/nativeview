@@ -13,7 +13,7 @@ namespace nv::win {
 
 namespace {
 
-float positive_or(float v, float fallback) noexcept { return std::isfinite(v) && v > 0.0f ? v : fallback; }
+using host::positive_or;
 
 bool is_click_focusable(const NvWinVisualTree& tree, const WinNodeVisual& v) noexcept {
   if (v.interaction.disabled) return false;
@@ -115,9 +115,7 @@ void NvWinHost::disconnect_paired() {
 bool NvWinHost::is_paired() const noexcept { return session_->runtime().pair_is_connected(); }
 
 bool NvWinHost::submit_frame(std::span<const uint8_t> nv02) {
-  if (session_->runtime().submit_nv02(nv02) != NV_RUNTIME_OK) return false;
-  (void)pump();
-  return true;
+  return host::submit_frame_and_pump(session_->runtime(), nv02, [this] { return pump(); });
 }
 
 // --- App state & dev loop ----------------------------------------------------------------------

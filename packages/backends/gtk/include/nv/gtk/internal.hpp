@@ -87,9 +87,7 @@ struct GtkNodeView {
 
 namespace gtk_internal {
 
-[[nodiscard]] inline float positive_or(float v, float fallback) noexcept {
-  return std::isfinite(v) && v > 0.0f ? v : fallback;
-}
+using host::positive_or;
 
 struct MappedKey {
   std::string key;

@@ -25,12 +25,7 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("examples/nativeview-docs-site/src/bin/nativeview_docs_site/build.rs", "normalize_base_path"), ("packages/framework/docs/src/config.rs", "normalize_base_path"), ("packages/framework/server/src/config.rs", "normalize_prefix")],
     &[("examples/nativeview-docs-site/src/wasm/chrome.rs", "document"), ("packages/modules/tv/web/src/dom.rs", "document")],
     &[("examples/studio-workspace/server/src/http_service.rs", "now_ms"), ("examples/studio-workspace/server/src/native_peer.rs", "now_ms"), ("packages/framework/sync-server/src/registry/encode.rs", "current_epoch_ms")],
-    &[("hosts/android-shell/RuntimeJni.cpp", "positive_or"), ("packages/backends/gtk/include/nv/gtk/internal.hpp", "positive_or"), ("packages/backends/qt/Host.cpp", "positive_or"), ("packages/backends/windows/Host.cpp", "positive_or")],
-    &[("packages/backends/gtk/Host.cpp", "NvGtkHost::submit_frame"), ("packages/backends/qt/Host.cpp", "QtHost::submit_frame"), ("packages/backends/windows/Host.cpp", "NvWinHost::submit_frame")],
-    &[("packages/backends/gtk/Text.cpp", "NvGtkHost::scene_resource"), ("packages/backends/qt/Host.cpp", "QtHost::scene_resource"), ("packages/backends/windows/VisualTree.cpp", "NvWinVisualTree::resource")],
     &[("packages/core/codegen/templates/dart/abi_const.dart", "fromCode"), ("packages/core/codegen/templates/dart/runtime_abi.dart", "fromCode")],
-    &[("packages/core/host-cxx/include/nv/host/nv02_builder.hpp", "Nv02FrameBuilder::push_bytes"), ("packages/core/host-cxx/include/nv/host/nv02_writer.hpp", "Nv02Writer::bytes")],
-    &[("packages/core/layout/src/taffy_store/dry_run.rs", "valid_size_constraints"), ("packages/modules/layout-yoga/src/measure_root.rs", "valid_constraints")],
     &[("packages/framework/i18n/src/format/calendar.rs", "days_in_month"), ("packages/framework/ui/src/components/date/input.rs", "days_in_month")],
     &[("packages/modules/clipboard/android/src/main/kotlin/io/github/nativeview/clipboard/AndroidClipboardHost.kt", "object::defaultMainExecutor"), ("packages/modules/filesystem/android/src/main/kotlin/io/github/nativeview/filesystem/AndroidFilesystemHost.kt", "object::defaultMainExecutor")],
 ];

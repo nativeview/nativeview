@@ -21,7 +21,7 @@ namespace nv::qt {
 
 namespace {
 
-float positive_or(float v, float fallback) noexcept { return std::isfinite(v) && v > 0.0f ? v : fallback; }
+using host::positive_or;
 
 }  // namespace
 
@@ -163,9 +163,7 @@ void QtHost::disconnect_paired() {
 bool QtHost::is_paired() const noexcept { return session_->runtime().pair_is_connected(); }
 
 bool QtHost::submit_frame(std::span<const uint8_t> nv02) {
-  if (session_->runtime().submit_nv02(nv02) != NV_RUNTIME_OK) return false;
-  (void)pump();
-  return true;
+  return host::submit_frame_and_pump(session_->runtime(), nv02, [this] { return pump(); });
 }
 
 bool QtHost::register_paint_component(std::unique_ptr<QtPaintComponent> component) {
@@ -492,9 +490,7 @@ void QtHost::set_surface_id(uint32_t surface_id) {
 }
 
 std::span<const uint8_t> QtHost::scene_resource(uint32_t id, host::Key64 kind) const noexcept {
-  if (scene_ == nullptr || id == 0u) return {};
-  const auto res = scene_->resource(id);
-  return res && res->kind == kind ? res->bytes : std::span<const uint8_t>{};
+  return host::scene_resource_bytes(scene_, id, kind);
 }
 
 bool QtHost::resource_unchanged(uint32_t id, uint32_t applied) const noexcept {

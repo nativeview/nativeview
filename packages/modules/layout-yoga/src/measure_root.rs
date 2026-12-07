@@ -14,17 +14,6 @@ use crate::ffi::{nv_yg_config_set_point_scale_factor, nv_yg_node_measure_layout}
 use crate::real::YogaLayoutEngine;
 
 #[inline]
-fn valid_constraints(c: SizeConstraints) -> bool {
-    c.min_w.is_finite()
-        && c.min_w >= 0.0
-        && c.min_h.is_finite()
-        && c.min_h >= 0.0
-        && !c.max_w.is_nan()
-        && c.max_w >= c.min_w
-        && !c.max_h.is_nan()
-        && c.max_h >= c.min_h
-}
-
 pub(crate) fn measure_root_dry_run(
     engine: &YogaLayoutEngine,
     store: &NodeStore,
@@ -38,7 +27,7 @@ pub(crate) fn measure_root_dry_run(
         first_baseline: f32::NAN,
         last_baseline: f32::NAN,
     };
-    if !store.is_live(root) || !valid_constraints(constraints) {
+    if !store.is_live(root) || !constraints.is_finite_valid() {
         return empty;
     }
     let Ok(mut scratch) = YogaLayoutEngine::with_text_measurer(Arc::clone(&engine.text_measurer))

@@ -115,8 +115,6 @@ std::string utf8_of(JNIEnv* env, jstring str) {
 
 namespace {
 
-float positive_or(float v, float fallback) noexcept { return std::isfinite(v) && v > 0.0f ? v : fallback; }
-
 }  // namespace
 
 extern "C" {
@@ -126,8 +124,9 @@ JNIEXPORT jlong JNICALL Java_io_github_nativeview_host_NativeRuntime_create(JNIE
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   const uint32_t id = surface_id > 0 ? static_cast<uint32_t>(surface_id) : 1u;
   std::optional<nv::host::RuntimeSession> session = nv::host::RuntimeSession::create(
-      api, nv::host::RuntimeSession::default_config(id, positive_or(width, 412.0f), positive_or(height, 915.0f),
-                                                     positive_or(scale, 1.0f)));
+      api, nv::host::RuntimeSession::default_config(id, nv::host::positive_or(width, 412.0f),
+                                                     nv::host::positive_or(height, 915.0f),
+                                                     nv::host::positive_or(scale, 1.0f)));
   if (!session) return 0;
   auto* s = new AndroidSurface();
   s->session = std::move(*session);

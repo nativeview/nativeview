@@ -157,9 +157,7 @@ WinNodeVisual* NvWinVisualTree::find_mut(uint32_t id) noexcept {
 }
 
 std::span<const uint8_t> NvWinVisualTree::resource(uint32_t id, host::Key64 kind) const noexcept {
-  if (scene_ == nullptr || id == 0u) return {};
-  const auto res = scene_->resource(id);
-  return res && res->kind == kind ? res->bytes : std::span<const uint8_t>{};
+  return host::scene_resource_bytes(scene_, id, kind);
 }
 
 void NvWinVisualTree::resort(std::vector<uint32_t>& paint_order, std::span<const uint32_t> children) const {

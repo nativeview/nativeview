@@ -223,6 +223,20 @@ impl NvSizeConstraints {
             max_h,
         }
     }
+
+    /// Returns `true` when minimums are finite and non-negative, maximums are non-NaN, and
+    /// `max >= min` on both axes.
+    #[inline]
+    pub fn is_finite_valid(self) -> bool {
+        self.min_w.is_finite()
+            && self.min_w >= 0.0
+            && self.min_h.is_finite()
+            && self.min_h >= 0.0
+            && !self.max_w.is_nan()
+            && self.max_w >= self.min_w
+            && !self.max_h.is_nan()
+            && self.max_h >= self.min_h
+    }
 }
 
 /// Measured intrinsic dimensions returned by `NvLayoutApi::measure`.

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "../generated/nv_tables.generated.h"
+#include "nv02_writer.hpp"
 #include "xxh64.hpp"
 
 namespace nv::host {
@@ -179,10 +180,7 @@ class Nv02FrameBuilder {
     for (uint32_t s = 0u; s < 32u; s += 8u) out_.push_back(static_cast<uint8_t>((v >> s) & 0xFFu));
   }
 
-  void push_bytes(std::span<const uint8_t> bytes) {
-    out_.insert(out_.end(), bytes.begin(), bytes.end());
-    while ((out_.size() & 3u) != 0u) out_.push_back(0u);
-  }
+  void push_bytes(std::span<const uint8_t> bytes) { append_padded_u32_bytes(out_, bytes); }
 
   void write_at(size_t off, uint32_t v) {
     for (uint32_t i = 0u; i < 4u; ++i) out_[off + i] = static_cast<uint8_t>((v >> (8u * i)) & 0xFFu);

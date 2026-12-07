@@ -342,9 +342,7 @@ void NvGtkHost::disconnect_paired() {
 bool NvGtkHost::is_paired() const noexcept { return session_->runtime().pair_is_connected(); }
 
 bool NvGtkHost::submit_frame(std::span<const uint8_t> nv02) {
-  if (session_->runtime().submit_nv02(nv02) != NV_RUNTIME_OK) return false;
-  (void)pump();
-  return true;
+  return host::submit_frame_and_pump(session_->runtime(), nv02, [this] { return pump(); });
 }
 
 bool NvGtkHost::register_paint_component(std::unique_ptr<GtkPaintComponent> component) {
