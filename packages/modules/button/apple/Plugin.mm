@@ -44,35 +44,29 @@
   _pressEnabled = NO;
 }
 
-- (void)_dispatchPressAtPoint:(CGPoint)point {
-  NvAppleComponentHost *host = self.host;
-  if (host == nil || self.nodeId == 0u || !self.pressEnabled) return;
-  [host dispatchPressOnNodeId:self.nodeId x:static_cast<float>(point.x) y:static_cast<float>(point.y)];
-}
-
 #if TARGET_OS_OSX
 - (void)handleButtonAction:(id)sender {
   if ([self.host consumeRawPointerRelease]) return;
   NSView *view = [sender isKindOfClass:[NSView class]] ? (NSView *)sender : nil;
   const CGPoint mid = view != nil ? CGPointMake(NSMidX(view.bounds), NSMidY(view.bounds)) : CGPointZero;
-  [self _dispatchPressAtPoint:mid];
+  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, mid);
 }
 
 - (void)handleContainerClick:(NvAppleNodePressRecognizer *)recognizer {
   if (recognizer.view == nil || [self.host consumeRawPointerRelease]) return;
   const NSPoint pt = [recognizer locationInView:recognizer.view];
-  [self _dispatchPressAtPoint:CGPointMake(pt.x, pt.y)];
+  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, CGPointMake(pt.x, pt.y));
 }
 #else
 - (void)handleButtonAction:(UIButton *)sender {
   if ([self.host consumeRawPointerRelease]) return;
   const CGPoint mid = sender != nil ? CGPointMake(CGRectGetMidX(sender.bounds), CGRectGetMidY(sender.bounds)) : CGPointZero;
-  [self _dispatchPressAtPoint:mid];
+  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, mid);
 }
 
 - (void)handleContainerTap:(NvAppleNodePressRecognizer *)recognizer {
   if (recognizer.view == nil || [self.host consumeRawPointerRelease]) return;
-  [self _dispatchPressAtPoint:[recognizer locationInView:recognizer.view]];
+  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, [recognizer locationInView:recognizer.view]);
 }
 #endif
 
@@ -81,54 +75,6 @@
 namespace nv::button::apple {
 
 namespace {
-
-void remove_container_press_recognizers(NvPlatformView *view) {
-  if (view == nil) return;
-#if TARGET_OS_OSX
-  for (NSGestureRecognizer *gr in [view.gestureRecognizers copy]) {
-    if ([gr isKindOfClass:[NvAppleNodePressRecognizer class]]) [view removeGestureRecognizer:gr];
-  }
-#else
-  for (UIGestureRecognizer *gr in [view.gestureRecognizers copy]) {
-    if ([gr isKindOfClass:[NvAppleNodePressRecognizer class]]) [view removeGestureRecognizer:gr];
-  }
-#endif
-}
-
-void sync_container_press_recognizer(NvPlatformView *view, NvAppleButtonTarget *target, bool enabled) {
-  target.pressEnabled = enabled ? YES : NO;
-  if (enabled) {
-    if (!nv::apple::takes_node_presses(view)) {
-#if TARGET_OS_OSX
-      [view addGestureRecognizer:[[NvAppleNodePressRecognizer alloc] initWithTarget:target
-                                                                             action:@selector(handleContainerClick:)]];
-#else
-      [view addGestureRecognizer:[[NvAppleNodePressRecognizer alloc] initWithTarget:target
-                                                                             action:@selector(handleContainerTap:)]];
-#endif
-    }
-  } else if (nv::apple::takes_node_presses(view)) {
-    remove_container_press_recognizers(view);
-  }
-}
-
-bool is_platform_view_focused(NvPlatformView *view) {
-#if TARGET_OS_OSX
-  return view.window != nil && view.window.firstResponder == view;
-#else
-  return [view isFirstResponder];
-#endif
-}
-
-bool blur_platform_view(NvPlatformView *view) {
-#if TARGET_OS_OSX
-  if (!is_platform_view_focused(view)) return false;
-  NSWindow *window = view.window;
-  return window != nil && [window makeFirstResponder:nil];
-#else
-  return [view resignFirstResponder];
-#endif
-}
 
 class ButtonViewComponent final : public nv::apple::NativeViewComponent {
  public:
@@ -216,7 +162,14 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
       container.tag = static_cast<NSInteger>(ctx.node_id);
       container.userInteractionEnabled = YES;
 #endif
-      if (target != nil) sync_container_press_recognizer(container, target, !props.effectively_disabled());
+      if (target != nil) {
+        target.pressEnabled = !props.effectively_disabled();
+#if TARGET_OS_OSX
+        nv::apple::sync_node_press_recognizer(container, target, @selector(handleContainerClick:), !props.effectively_disabled());
+#else
+        nv::apple::sync_node_press_recognizer(container, target, @selector(handleContainerTap:), !props.effectively_disabled());
+#endif
+      }
       apply_button_accessibility(container, sem, props.label, props.effectively_disabled(), props.loading);
       return;
     }
@@ -250,7 +203,7 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
         btn.nvLoading = NO;
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
-        remove_container_press_recognizers(view);
+        nv::apple::remove_node_press_recognizers(view);
       }
 #else
       if ([view isKindOfClass:[UIButton class]]) {
@@ -259,7 +212,7 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
                       forControlEvents:UIControlEventPrimaryActionTriggered];
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
-        remove_container_press_recognizers(view);
+        nv::apple::remove_node_press_recognizers(view);
       }
 #endif
       [target invalidate];
@@ -268,8 +221,8 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
   }
 
   bool focus_view(NvPlatformView *_Nonnull view) override { return nv::apple::focus_platform_view(view); }
-  bool blur_view(NvPlatformView *_Nonnull view) override { return blur_platform_view(view); }
-  bool is_view_focused(NvPlatformView *_Nonnull view) const override { return is_platform_view_focused(view); }
+  bool blur_view(NvPlatformView *_Nonnull view) override { return nv::apple::blur_platform_view(view); }
+  bool is_view_focused(NvPlatformView *_Nonnull view) const override { return nv::apple::is_platform_view_focused(view); }
 
   void clear() noexcept override {
     for (auto &[_, target] : targets_) [target invalidate];

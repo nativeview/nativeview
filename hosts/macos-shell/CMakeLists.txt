@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;image;text-input;button" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;camera;blur;video;webview)")
 
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
@@ -97,7 +97,7 @@ target_link_libraries(nv_macos_shortcuts_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_blur_test PRIVATE nv::blur_apple)
 target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_paint_components_test PRIVATE
-  nv::toggle_apple nv::gauge_apple nv::progress_apple nv::date_text_apple nv::charts_apple)
+  nv::gauge_apple nv::date_text_apple nv::charts_apple)
 
 add_executable(nv_macos_window_manager_test tests/window_manager.mm)
 target_compile_options(nv_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -189,6 +189,20 @@ target_compile_options(nv_apple_button_plugin_test PRIVATE -fobjc-arc -Wall -Wex
 target_link_libraries(nv_apple_button_plugin_test PRIVATE nv::button_apple nv_test_macos_shell)
 add_test(NAME apple_button_plugin_test COMMAND nv_apple_button_plugin_test)
 
+add_executable(nv_apple_toggle_plugin_test
+  "${NV_MODULES_DIR}/toggle/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_toggle_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_toggle_plugin_test PRIVATE nv::toggle_apple nv_test_macos_shell)
+add_test(NAME apple_toggle_plugin_test COMMAND nv_apple_toggle_plugin_test)
+
+add_executable(nv_apple_progress_plugin_test
+  "${NV_MODULES_DIR}/progress/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_progress_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_progress_plugin_test PRIVATE nv::progress_apple nv_test_macos_shell)
+add_test(NAME apple_progress_plugin_test COMMAND nv_apple_progress_plugin_test)
+
 add_executable(nv_apple_native_component_test
   "${NV_MODULES_DIR}/native-component/apple/Tests/behavior.mm")
 target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -237,6 +251,8 @@ nv_host_sanitize(
   nv_apple_image_plugin_test
   nv_apple_text_input_plugin_test
   nv_apple_button_plugin_test
+  nv_apple_toggle_plugin_test
+  nv_apple_progress_plugin_test
   nv_native_component_apple
   nv_apple_native_component_test
 )

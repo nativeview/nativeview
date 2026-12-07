@@ -1,181 +1,352 @@
 #import <nv/toggle/apple/plugin.h>
 
-#include <nv/host/apple_cg.h>
+#import <nv/apple/component_host.h>
+#import <nv/apple/component_view_base.h>
+#import <nv/apple/node_press.h>
+
 #include <nv/host/bound_table.hpp>
+#include <nv/host/scene_nodes.hpp>
+#include <nv/paint_helpers.hpp>
 #include <nv/toggle/nv_toggle_tables.generated.h>
 
-#include <algorithm>
-#include <cmath>
-#include <optional>
+#include <cstdint>
+#include <memory>
+#include <string_view>
 #include <unordered_map>
+
+#if TARGET_OS_OSX
+/// Native `NSSwitch` subclass preserving first-click activation and runtime focus forwarding.
+@interface NvMacSwitch : NSSwitch
+@property (nonatomic, assign) uint32_t nvNodeId;
+@property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
+@end
+
+@implementation NvMacSwitch
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)becomeFirstResponder {
+  return nv::apple::notify_responder_focus([super becomeFirstResponder], self.nvFocusHost, self.nvNodeId, YES);
+}
+
+- (BOOL)resignFirstResponder {
+  return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
+}
+
+@end
+#endif
+
+@interface NvAppleToggleTarget : NSObject
+@property (nonatomic, weak, nullable) NvAppleComponentHost *host;
+@property (nonatomic, assign) uint32_t nodeId;
+@property (nonatomic, assign) BOOL pressEnabled;
+@property (nonatomic, assign) BOOL checked;
+@property (nonatomic, assign) BOOL syncing;
+
+- (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId checked:(BOOL)checked;
+- (void)invalidate;
+#if TARGET_OS_OSX
+- (void)handleSwitchAction:(id)sender;
+- (void)handleContainerClick:(NvAppleNodePressRecognizer *)recognizer;
+#else
+- (void)handleSwitchAction:(UISwitch *)sender;
+- (void)handleContainerTap:(NvAppleNodePressRecognizer *)recognizer;
+#endif
+@end
+
+@implementation NvAppleToggleTarget
+
+- (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId checked:(BOOL)checked {
+  if ((self = [super init])) {
+    _host = host;
+    _nodeId = nodeId;
+    _checked = checked;
+    _pressEnabled = YES;
+  }
+  return self;
+}
+
+- (void)invalidate {
+  _host = nil;
+  _nodeId = 0u;
+  _pressEnabled = NO;
+  _syncing = NO;
+}
+
+#if TARGET_OS_OSX
+- (void)handleSwitchAction:(id)sender {
+  if (self.syncing) return;
+  NSSwitch *sw = [sender isKindOfClass:[NSSwitch class]] ? (NSSwitch *)sender : nil;
+  const BOOL consumed = [self.host consumeRawPointerRelease];
+  if (!consumed) {
+    const CGPoint mid = sw != nil ? CGPointMake(NSMidX(sw.bounds), NSMidY(sw.bounds)) : CGPointZero;
+    nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, mid);
+  }
+  if (sw != nil) {
+    const NSControlStateValue desired = self.checked ? NSControlStateValueOn : NSControlStateValueOff;
+    if (sw.state != desired) {
+      self.syncing = YES;
+      sw.state = desired;
+      self.syncing = NO;
+    }
+  }
+}
+
+- (void)handleContainerClick:(NvAppleNodePressRecognizer *)recognizer {
+  if (self.syncing || recognizer.view == nil || [self.host consumeRawPointerRelease]) return;
+  const NSPoint pt = [recognizer locationInView:recognizer.view];
+  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, CGPointMake(pt.x, pt.y));
+}
+#else
+- (void)handleSwitchAction:(UISwitch *)sender {
+  if (self.syncing) return;
+  const BOOL consumed = [self.host consumeRawPointerRelease];
+  if (!consumed) {
+    const CGPoint mid = sender != nil ? CGPointMake(CGRectGetMidX(sender.bounds), CGRectGetMidY(sender.bounds)) : CGPointZero;
+    nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, mid);
+  }
+  if (sender != nil && sender.isOn != self.checked) {
+    self.syncing = YES;
+    [sender setOn:self.checked animated:NO];
+    self.syncing = NO;
+  }
+}
+
+- (void)handleContainerTap:(NvAppleNodePressRecognizer *)recognizer {
+  if (self.syncing || recognizer.view == nil || [self.host consumeRawPointerRelease]) return;
+  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, [recognizer locationInView:recognizer.view]);
+}
+#endif
+
+@end
 
 namespace nv::toggle::apple {
 
 namespace {
 
-bool has_visual_children(const nv::host::SceneReader &scene, uint32_t node_index) noexcept {
-  const NvNodeRow *row = scene.row(node_index);
-  if (row == nullptr || row->child_len == 0u) return false;
-  const auto kids = scene.children(row->child_off, row->child_len);
-  if (!kids) return false;
-  for (const uint32_t raw_child : *kids) {
-    const uint32_t cidx = nv::host::node_index(raw_child);
-    if (!scene.is_live(cidx) || scene.node_id(cidx) != raw_child) continue;
-    if (nv::host::is_display_none(scene, cidx)) continue;
-    return true;
+void apply_toggle_accessibility(NvPlatformView *view,
+                                const nv::apple::NodeSemantics *sem,
+                                const ToggleProps &props) {
+  if (view == nil) return;
+  const bool hidden = sem != nullptr && sem->hidden;
+  const bool explicit_role = sem != nullptr && sem->explicit_role;
+  const bool explicit_label = sem != nullptr && sem->has_explicit_label;
+  const bool explicit_value = sem != nullptr && sem->has_explicit_value;
+  const bool default_role = sem == nullptr || sem->role == nv::apple::A11yRole::Group ||
+                            sem->role == nv::apple::A11yRole::Switch ||
+                            sem->role == nv::apple::A11yRole::CheckBox;
+#if TARGET_OS_OSX
+  if (!hidden && !explicit_role && default_role) {
+    view.accessibilityElement = YES;
+    view.accessibilityRole = NSAccessibilityCheckBoxRole;
+    view.accessibilitySubrole = NSAccessibilitySwitchSubrole;
   }
-  return false;
+  if (!explicit_label && !props.label.empty()) {
+    view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(props.label);
+  }
+  view.accessibilityEnabled = !props.disabled;
+  if (!explicit_value) {
+    view.accessibilityValue = @(props.checked ? 1 : 0);
+  }
+#else
+  if (!hidden && !explicit_role && default_role) {
+    view.isAccessibilityElement = YES;
+    if (@available(iOS 17.0, *)) {
+      view.accessibilityTraits |= UIAccessibilityTraitToggleButton;
+    } else {
+      view.accessibilityTraits |= UIAccessibilityTraitButton;
+    }
+  }
+  if (!hidden) {
+    UIAccessibilityTraits traits = view.accessibilityTraits;
+    if (props.disabled) traits |= UIAccessibilityTraitNotEnabled;
+    else traits &= ~UIAccessibilityTraitNotEnabled;
+    view.accessibilityTraits = traits;
+  }
+  if (!explicit_label && !props.label.empty()) {
+    view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(props.label);
+  }
+  if (!explicit_value) {
+    view.accessibilityValue = props.checked ? @"1" : @"0";
+  }
+#endif
 }
 
-struct ToggleNodeState {
-  bool checked = false;
-  bool disabled = false;
-  std::optional<uint32_t> tint;
-  bool has_visual_children = false;
-  bool operator==(const ToggleNodeState &) const noexcept = default;
-};
-
-class TogglePaintComponent final : public nv::apple::PaintComponent {
+class ToggleViewComponent final : public nv::apple::NativeViewComponent {
  public:
   uint64_t table_key() const noexcept override { return NV_TABLE_TOGGLE_KEY; }
+  bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
+    scene_ = &scene;
     table_.bind(scene, NV_TABLE_TOGGLE_DESC);
   }
 
-  void prune_inactive(const nv::host::SceneReader &scene) noexcept override {
-    nv::host::prune_inactive_primary_nodes(scene, table_, nodes_);
+  uint8_t subtag(uint32_t node_index) const noexcept override {
+    return (scene_ != nullptr && nv::host::has_visual_children(*scene_, node_index)) ? 1u : 0u;
   }
 
-  void prepare_batch(const nv::host::SceneReader &scene,
-                     const nv::host::SceneTables &tables,
-                     const nv::host::TableReader &table,
-                     std::span<const uint32_t> dirty_owners,
-                     std::span<const uint32_t> detached_owners,
-                     std::span<const uint32_t> resource_dirty_owners,
-                     nv::host::ResourceBinder &binder,
-                     NvAppleResourceProvider _Nullable resources,
-                     NvAppleInvalidateNode _Nullable invalidate_node,
-                     bool full) override {
-    (void)tables;
-    (void)binder;
-    (void)resources;
-    const uint8_t my_slot = static_cast<uint8_t>(table.slot());
-    if (full) prune_inactive(scene);
-    for (const uint32_t nid : detached_owners) nodes_.erase(nid);
+  NvPlatformView *_Nullable create_view(const nv::apple::TablePluginContext &ctx) override {
+    const bool composite = ctx.scene != nullptr && nv::host::has_visual_children(*ctx.scene, ctx.node_index);
+    const nv::host::RowRef init_row = table_.at(ctx.node_index);
+    const BOOL init_checked = (init_row.present() && init_row.boolean(NV_TABLE_TOGGLE_CHECKED)) ? YES : NO;
+    NvAppleToggleTarget *target = [[NvAppleToggleTarget alloc] initWithHost:ctx.host nodeId:ctx.node_id checked:init_checked];
+    targets_[ctx.node_id] = target;
 
-    auto sync_node = [&](uint32_t nid, bool) {
-      const uint32_t idx = nv::host::node_index(nid);
-      const NvNodeRow *node_row = scene.row(idx);
-      if (node_row == nullptr || node_row->primary_slot != my_slot || !table_.has(idx)) {
-        if (nodes_.erase(nid) > 0u && invalidate_node) invalidate_node(nid);
-        return;
+    if (composite) {
+      NvAppleContainerView *container = [[NvAppleContainerView alloc] initWithFrame:CGRectZero];
+      container.nvNodeId = ctx.node_id;
+      container.nvFocusHost = ctx.host;
+#if TARGET_OS_OSX
+      container.wantsLayer = YES;
+#else
+      container.tag = static_cast<NSInteger>(ctx.node_id);
+      container.userInteractionEnabled = YES;
+#endif
+      return container;
+    }
+
+#if TARGET_OS_OSX
+    NvMacSwitch *sw = [[NvMacSwitch alloc] initWithFrame:NSZeroRect];
+    sw.nvNodeId = ctx.node_id;
+    sw.nvFocusHost = ctx.host;
+    sw.target = target;
+    sw.action = @selector(handleSwitchAction:);
+    sw.wantsLayer = YES;
+    return sw;
+#else
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectZero];
+    sw.tag = static_cast<NSInteger>(ctx.node_id);
+    sw.userInteractionEnabled = YES;
+    [sw addTarget:target action:@selector(handleSwitchAction:) forControlEvents:UIControlEventValueChanged];
+    return sw;
+#endif
+  }
+
+  void update_view(NvPlatformView *_Nonnull view, const nv::apple::TablePluginContext &ctx) override {
+    if (ctx.scene == nullptr) return;
+    const nv::host::RowRef row = table_.at(ctx.node_index);
+    if (!row.present()) return;
+
+    ToggleProps props{};
+    props.label = row.str(NV_TABLE_TOGGLE_LABEL, *ctx.scene);
+    props.checked = row.boolean(NV_TABLE_TOGGLE_CHECKED);
+    const bool core_disabled = ctx.view_data != nullptr && ctx.view_data->semantics.disabled;
+    props.disabled = row.boolean(NV_TABLE_TOGGLE_DISABLED) || core_disabled;
+    if (const auto c = row.opt_color(NV_TABLE_TOGGLE_TINT)) props.tint = c->packed;
+
+    NvAppleToggleTarget *target = nil;
+    if (const auto it = targets_.find(ctx.node_id); it != targets_.end()) {
+      target = it->second;
+      target.host = ctx.host;
+      target.nodeId = ctx.node_id;
+      target.pressEnabled = !props.disabled;
+      target.checked = props.checked;
+    }
+
+    const nv::apple::NodeSemantics *sem = ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr;
+
+    if ([view isKindOfClass:[NvAppleContainerView class]]) {
+      NvAppleContainerView *container = (NvAppleContainerView *)view;
+      container.nvNodeId = ctx.node_id;
+      container.nvFocusHost = ctx.host;
+      container.nvFocusable = (sem == nullptr || sem->focusable) && !props.disabled;
+#if !TARGET_OS_OSX
+      container.tag = static_cast<NSInteger>(ctx.node_id);
+      container.userInteractionEnabled = YES;
+#endif
+      if (target != nil) {
+        target.pressEnabled = !props.disabled;
+#if TARGET_OS_OSX
+        nv::apple::sync_node_press_recognizer(container, target, @selector(handleContainerClick:), !props.disabled);
+#else
+        nv::apple::sync_node_press_recognizer(container, target, @selector(handleContainerTap:), !props.disabled);
+#endif
       }
-      const nv::host::RowRef row = table_.at(idx);
-      ToggleNodeState next{};
-      next.checked = row.boolean(NV_TABLE_TOGGLE_CHECKED);
-      next.disabled = row.boolean(NV_TABLE_TOGGLE_DISABLED);
-      if (const auto c = row.opt_color(NV_TABLE_TOGGLE_TINT)) next.tint = c->packed;
-      next.has_visual_children = has_visual_children(scene, idx);
+      apply_toggle_accessibility(container, sem, props);
+      return;
+    }
 
-      auto [it, inserted] = nodes_.emplace(nid, next);
-      if (inserted || !(it->second == next)) {
-        it->second = next;
-        if (invalidate_node) invalidate_node(nid);
+#if TARGET_OS_OSX
+    if ([view isKindOfClass:[NvMacSwitch class]]) {
+      NvMacSwitch *sw = (NvMacSwitch *)view;
+      sw.nvNodeId = ctx.node_id;
+      sw.nvFocusHost = ctx.host;
+      if (target != nil) target.syncing = YES;
+      const NSControlStateValue next_state = props.checked ? NSControlStateValueOn : NSControlStateValueOff;
+      if (sw.state != next_state) sw.state = next_state;
+      if (target != nil) target.syncing = NO;
+      sw.enabled = !props.disabled;
+      sw.refusesFirstResponder = (sem != nullptr && !sem->focusable) ? YES : NO;
+      apply_toggle_accessibility(sw, sem, props);
+    }
+#else
+    if ([view isKindOfClass:[UISwitch class]]) {
+      UISwitch *sw = (UISwitch *)view;
+      sw.tag = static_cast<NSInteger>(ctx.node_id);
+      if (target != nil) target.syncing = YES;
+      if (sw.isOn != props.checked) [sw setOn:props.checked animated:NO];
+      if (target != nil) target.syncing = NO;
+      sw.enabled = !props.disabled;
+      sw.onTintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
+      sw.userInteractionEnabled = YES;
+      apply_toggle_accessibility(sw, sem, props);
+    }
+#endif
+  }
+
+  void destroy_view(NvPlatformView *_Nonnull view, uint32_t node_id) override {
+    if (const auto it = targets_.find(node_id); it != targets_.end()) {
+      NvAppleToggleTarget *target = it->second;
+#if TARGET_OS_OSX
+      if ([view isKindOfClass:[NvMacSwitch class]]) {
+        NvMacSwitch *sw = (NvMacSwitch *)view;
+        sw.target = nil;
+        sw.action = nullptr;
+        sw.nvFocusHost = nil;
+      } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
+        ((NvAppleContainerView *)view).nvFocusHost = nil;
+        nv::apple::remove_node_press_recognizers(view);
       }
-    };
-
-    nv::apple::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_node);
+#else
+      if ([view isKindOfClass:[UISwitch class]]) {
+        [(UISwitch *)view removeTarget:target
+                                action:@selector(handleSwitchAction:)
+                      forControlEvents:UIControlEventValueChanged];
+      } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
+        ((NvAppleContainerView *)view).nvFocusHost = nil;
+        nv::apple::remove_node_press_recognizers(view);
+      }
+#endif
+      [target invalidate];
+      targets_.erase(it);
+    }
   }
 
-  void paint(const nv::apple::PaintContext &paint) const noexcept override {
-    if (paint.phase != nv::apple::PaintPhase::BeforeBorders) return;
-    const auto it = nodes_.find(paint.node_id);
-    if (it == nodes_.end() || it->second.has_visual_children) return;
-    (void)render_toggle_to_cgcontext(
-        paint.ctx, paint.bounds, it->second.checked, it->second.disabled, it->second.tint, paint.corner_radius);
-  }
+  bool focus_view(NvPlatformView *_Nonnull view) override { return nv::apple::focus_platform_view(view); }
+  bool blur_view(NvPlatformView *_Nonnull view) override { return nv::apple::blur_platform_view(view); }
+  bool is_view_focused(NvPlatformView *_Nonnull view) const override { return nv::apple::is_platform_view_focused(view); }
 
-  void clear() noexcept override { nodes_.clear(); }
-
-  bool has_payload(uint32_t node_id) const noexcept override {
-    const auto it = nodes_.find(node_id);
-    return it != nodes_.end() && !it->second.has_visual_children;
-  }
-
-  size_t payload_byte_length(uint32_t node_id) const noexcept override {
-    return has_payload(node_id) ? sizeof(ToggleNodeState) : 0u;
+  void clear() noexcept override {
+    for (auto &[_, target] : targets_) [target invalidate];
+    targets_.clear();
+    scene_ = nullptr;
   }
 
  private:
+  const nv::host::SceneReader *scene_ = nullptr;
   nv::host::BoundTable table_;
-  std::unordered_map<uint32_t, ToggleNodeState> nodes_;
+  std::unordered_map<uint32_t, NvAppleToggleTarget *> targets_;
 };
 
 }  // namespace
 
-bool render_toggle_to_cgcontext(CGContextRef ctx, CGRect bounds, bool checked, bool disabled,
-                                std::optional<uint32_t> tint, CGFloat corner_radius) noexcept {
-  if (ctx == nullptr) return false;
-  const CGFloat w = bounds.size.width;
-  const CGFloat h = bounds.size.height;
-  if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0 || h <= 0.0) return false;
-
-  const CGFloat track_h = std::fmin(h, w / 1.5);
-  const CGFloat track_w = std::fmin(track_h * 1.8, w);
-  if (track_h <= 0.0 || track_w <= 0.0) return false;
-
-  CGContextSaveGState(ctx);
-  if (std::isfinite(corner_radius) && corner_radius > 0.0) {
-    const CGFloat cr = std::fmin(corner_radius, std::fmin(w * 0.5, h * 0.5));
-    if (cr > 0.0) {
-      CGPathRef clip = CGPathCreateWithRoundedRect(bounds, cr, cr, nullptr);
-      if (clip != nullptr) {
-        CGContextAddPath(ctx, clip);
-        CGContextClip(ctx);
-        CGPathRelease(clip);
-      }
-    }
-  }
-
-  const CGFloat ox = bounds.origin.x + (w - track_w) * 0.5;
-  const CGFloat oy = bounds.origin.y + (h - track_h) * 0.5;
-  const CGFloat radius = track_h * 0.5;
-
-  uint32_t track_rgba = 0u;
-  if (checked) {
-    const uint32_t base = tint.value_or(0xFFFF7A00u);
-    const uint8_t a = static_cast<uint8_t>((base >> 24u) & 0xFFu);
-    const uint8_t eff_a = disabled ? static_cast<uint8_t>(a / 2u) : a;
-    track_rgba = (base & 0x00FFFFFFu) | (static_cast<uint32_t>(eff_a) << 24u);
-  } else {
-    track_rgba = disabled ? 0x30938E8Eu : 0x60938E8Eu;
-  }
-
-  const CGRect track_rect = CGRectMake(ox, oy, track_w, track_h);
-  CGPathRef track_path = CGPathCreateWithRoundedRect(track_rect, radius, radius, nullptr);
-  if (track_path != nullptr) {
-    nv_cg_set_rgb_fill(ctx, track_rgba);
-    CGContextAddPath(ctx, track_path);
-    CGContextFillPath(ctx);
-    CGPathRelease(track_path);
-  }
-
-  const CGFloat inset = std::fmin(std::clamp(track_h * 0.1, 1.5, 3.0), track_h * 0.4);
-  const CGFloat thumb_r = std::fmax(track_h * 0.5 - inset, 1.0);
-  const CGFloat thumb_cx = checked ? (ox + track_w - inset - thumb_r) : (ox + inset + thumb_r);
-  const CGFloat thumb_cy = oy + track_h * 0.5;
-  const CGRect thumb_rect = CGRectMake(thumb_cx - thumb_r, thumb_cy - thumb_r, thumb_r * 2.0, thumb_r * 2.0);
-  nv_cg_set_rgb_fill(ctx, disabled ? 0xB4FFFFFFu : 0xFFFFFFFFu);
-  CGContextFillEllipseInRect(ctx, thumb_rect);
-
-  CGContextRestoreGState(ctx);
-  return true;
-}
-
-std::shared_ptr<nv::apple::PaintComponent> make_toggle_paint_component() {
-  return std::make_shared<TogglePaintComponent>();
+std::shared_ptr<nv::apple::NativeViewComponent> make_toggle_view_component() {
+  return std::make_shared<ToggleViewComponent>();
 }
 
 }  // namespace nv::toggle::apple

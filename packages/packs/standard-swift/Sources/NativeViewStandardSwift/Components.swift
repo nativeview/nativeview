@@ -16,16 +16,16 @@ import NativeViewWebViewSwiftUI
 /// `nv.image`, `nv.toggle`, `nv.gauge`, `nv.progress`, `nv.date_text`, `nv.chart`,
 /// `nv.text_input`, `nv.button`, `nv.blur_surface`, `nv.web_view`, and `nv.video_player`).
 public enum NvStandardComponents {
-    /// Registers all 7 standard visual `PaintComponent` modules and the 5 overlay components (`nv.text_input`, `nv.button`, `nv.blur_surface`, `nv.web_view`, `nv.video_player`) onto `registry`.
+    /// Registers all 5 standard visual `PaintComponent` modules and the 7 overlay components (`nv.text_input`, `nv.button`, `nv.toggle`, `nv.progress`, `nv.blur_surface`, `nv.web_view`, `nv.video_player`) onto `registry`.
     public static func register(on registry: NvSwiftUIComponentRegistry) {
         registry.register([
-            NvSvgPaintComponent(), NvImagePaintComponent(),
-            NvTogglePaintComponent(), NvGaugePaintComponent(), NvProgressPaintComponent(),
+            NvSvgPaintComponent(), NvImagePaintComponent(), NvGaugePaintComponent(),
             NvDateTextPaintComponent(), NvChartPaintComponent(),
         ])
         registry.registerOverlays([
-            NvTextInputOverlayComponent(), NvButtonOverlayComponent(), NvBlurOverlayComponent(),
-            NvWebViewOverlayComponent(), NvVideoOverlayComponent(),
+            NvTextInputOverlayComponent(), NvButtonOverlayComponent(), NvToggleOverlayComponent(),
+            NvProgressOverlayComponent(), NvBlurOverlayComponent(), NvWebViewOverlayComponent(),
+            NvVideoOverlayComponent(),
         ])
     }
 

@@ -1,16 +1,13 @@
 // Apple `PaintComponent` parity tests (`nv_macos_paint_components_test`):
-// Exercises `toggle`, `gauge`, `progress`, `date-text`, and `charts` plugins through live
+// Exercises `gauge`, `date-text`, and `charts` plugins through live
 // `RCTNvMacComponentView` -> `NvApplePaintHostView` mounting, AppKit `drawRect:` pixel output,
-// ancestor typography & child visibility re-sync, 1 Hz live timers, unmount/reuse/prune,
-// dirty-resource updates, and all 7 chart kinds + Log10.
+// ancestor typography re-sync, 1 Hz live timers, dirty-resource updates, and all 7 chart kinds + Log10.
 #import <AppKit/AppKit.h>
 #import <nv/charts/apple/plugin.h>
 #import <nv/apple/component_host.h>
 #import <nv/date_text/apple/plugin.h>
 #import <nv/gauge/apple/plugin.h>
 #import <nv/apple/paint_host_view.h>
-#import <nv/progress/apple/plugin.h>
-#import <nv/toggle/apple/plugin.h>
 #import <nv/macos_shell/component_view.h>
 
 #include <nv/charts/model.hpp>
@@ -19,8 +16,6 @@
 #include <nv/gauge/nv_gauge_tables.generated.h>
 #include <nv/host/nv02_builder.hpp>
 #include <nv/host/xxh64.hpp>
-#include <nv/progress/nv_progress_tables.generated.h>
-#include <nv/toggle/nv_toggle_tables.generated.h>
 
 #include <algorithm>
 #include <array>
@@ -80,13 +75,6 @@ void set_layout(Nv02FrameBuilder &b, uint32_t nid, float w, float h, uint32_t di
                         set_field(lay, NV_TABLE_LAYOUT_HEIGHT, f32_bits(h)) |
                         set_field(lay, NV_TABLE_LAYOUT_DISPLAY, display);
   b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_LAYOUT_KEY}), nid, mask, lay);
-}
-
-void set_visual_bg(Nv02FrameBuilder &b, uint32_t nid, uint32_t rgba) {
-  std::array<uint32_t, NV_TABLE_VISUAL_WORDS> vis{};
-  std::copy(std::begin(NV_TABLE_VISUAL_DEFAULTS), std::end(NV_TABLE_VISUAL_DEFAULTS), vis.begin());
-  b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_VISUAL_KEY}), nid,
-          set_field(vis, NV_TABLE_VISUAL_BACKGROUND, rgba), vis);
 }
 
 void set_typo(Nv02FrameBuilder &b, uint32_t nid, uint32_t rgba, float size = 0.0f, uint16_t weight = 0u, bool italic = false) {
@@ -177,93 +165,6 @@ bool submit(RCTNvMacComponentView *host, const std::vector<uint8_t> &raw) {
   return [host.nvHost submitNv02Frame:[NSData dataWithBytes:raw.data() length:raw.size()]];
 }
 
-void test_toggle_lifecycle_children_and_disabled() {
-  constexpr uint8_t kSlot = 30u;
-  auto make_row = [](bool checked, bool disabled, uint32_t tint) {
-    std::array<uint32_t, NV_TABLE_TOGGLE_WORDS> r{};
-    std::copy(std::begin(NV_TABLE_TOGGLE_DEFAULTS), std::end(NV_TABLE_TOGGLE_DEFAULTS), r.begin());
-    const uint32_t m = set_field(r, NV_TABLE_TOGGLE_CHECKED, checked ? 1u : 0u) |
-                       set_field(r, NV_TABLE_TOGGLE_DISABLED, disabled ? 1u : 0u) |
-                       set_field(r, NV_TABLE_TOGGLE_TINT, tint);
-    return std::pair{m, r};
-  };
-
-  Nv02FrameBuilder f1(1u);
-  f1.declare_core_tables();
-  declare_mod_table(f1, kSlot, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_DEFAULTS, NV_TABLE_TOGGLE_WORD_EFFECTS);
-  f1.create_nodes({1u, 2u, 3u, 4u, 5u, 6u});
-  set_layout(f1, 2u, 60.0f, 32.0f);
-  set_layout(f1, 3u, 60.0f, 32.0f);
-  set_layout(f1, 4u, 60.0f, 32.0f);  // visible child of toggle 3
-  set_layout(f1, 5u, 60.0f, 32.0f);
-  {
-    std::array<uint32_t, NV_TABLE_LAYOUT_WORDS> lay{};
-    std::copy(std::begin(NV_TABLE_LAYOUT_DEFAULTS), std::end(NV_TABLE_LAYOUT_DEFAULTS), lay.begin());
-    f1.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_LAYOUT_KEY}), 6u,
-             set_field(lay, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE), lay);
-  }
-  set_visual_bg(f1, 4u, pack_rgba(15u, 40u, 230u));
-  auto [m2, r2] = make_row(true, false, pack_rgba(25u, 210u, 80u));
-  auto [m3, r3] = make_row(true, false, pack_rgba(240u, 30u, 30u));
-  auto [m5, r5] = make_row(true, true, pack_rgba(240u, 30u, 30u));
-  f1.patch(kSlot, 2u, m2, r2);
-  f1.patch(kSlot, 3u, m3, r3);
-  f1.patch(kSlot, 5u, m5, r5);
-  f1.set_children(1u, {2u, 3u, 5u});
-  f1.set_children(3u, {4u});
-  f1.set_children(5u, {6u});
-
-  auto plugin = nv::toggle::apple::make_toggle_paint_component();
-  RCTNvMacComponentView *host = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 200, 120)];
-  [host registerTablePlugin:plugin];
-  CHECK(submit(host, f1.finish()));
-
-  NvApplePaintHostView *v2 = (NvApplePaintHostView *)[host nativeViewForNodeId:2u];
-  NvApplePaintHostView *v3 = (NvApplePaintHostView *)[host nativeViewForNodeId:3u];
-  NvApplePaintHostView *v5 = (NvApplePaintHostView *)[host nativeViewForNodeId:5u];
-  CHECK([v2 isKindOfClass:[NvApplePaintHostView class]] && v2.hasPaintPayload);
-  CHECK([v3 isKindOfClass:[NvApplePaintHostView class]] && !v3.hasPaintPayload);  // deferred to visible child 4!
-  CHECK([v5 isKindOfClass:[NvApplePaintHostView class]] && v5.hasPaintPayload);   // InputKind::Hidden ignored!
-  if (!v2 || !v3 || !v5) return;
-
-  NSBitmapImageRep *rep2 = render_view(v2);
-  CHECK(rep_at(rep2, 15, 16).g > 170u && rep_at(rep2, 43, 16).r > 230u);
-  // Disabled checked toggle 5 has attenuated track alpha (~127)
-  NSBitmapImageRep *rep5 = render_view(v5);
-  const Rgba8 disTrack = rep_at(rep5, 15, 16);
-  CHECK(disTrack.a > 80u && disTrack.a < 170u);
-
-  // Frame 2: toggle child 4 to `display: none` WITHOUT touching toggle 3's row -> must re-sync & paint red capsule!
-  Nv02FrameBuilder f2(2u);
-  set_layout(f2, 4u, 60.0f, 32.0f, NV_DISPLAY_NONE);
-  CHECK(submit(host, f2.finish()));
-  CHECK(v3.hasPaintPayload);
-  NSBitmapImageRep *rep3 = render_view(v3);
-  CHECK(rep_at(rep3, 15, 16).r > 180u && rep_at(rep3, 15, 16).b < 60u);
-
-  // Frame 3: unmount node 2 -> removed; Frame 4: reuse new node 7 -> mounts cleanly; Frame 8 (non-incremental gap): prune!
-  Nv02FrameBuilder f3(3u);
-  f3.set_children(1u, {3u, 5u});
-  f3.remove_nodes({2u});
-  CHECK(submit(host, f3.finish()));
-  CHECK([host nativeViewForNodeId:2u] == nil && !plugin->has_payload(2u));
-
-  Nv02FrameBuilder f4(4u);
-  f4.create_nodes({7u});
-  set_layout(f4, 7u, 60.0f, 32.0f);
-  f4.patch(kSlot, 7u, m2, r2);
-  f4.set_children(1u, {3u, 5u, 7u});
-  CHECK(submit(host, f4.finish()));
-  CHECK([host nativeViewForNodeId:7u] != nil && plugin->has_payload(7u));
-
-  // Non-incremental frame gap (frame 4 -> 8) removing node 5 -> `prune_inactive_primary_nodes` cleans plugin state!
-  Nv02FrameBuilder f8(8u);
-  f8.set_children(1u, {3u, 7u});
-  f8.remove_nodes({5u});
-  CHECK(submit(host, f8.finish()));
-  CHECK([host nativeViewForNodeId:5u] == nil && !plugin->has_payload(5u));
-}
-
 void test_gauge_value_text_narrow_bar_and_ancestor_typography() {
   CHECK(nv::gauge::apple::normalize_gauge(0.5f, 0.0f, 1.0f) == 0.5);
   CHECK(nv::gauge::apple::normalize_gauge(std::numeric_limits<float>::quiet_NaN(), 0.0f, 1.0f) == 0.0);
@@ -325,85 +226,6 @@ void test_gauge_value_text_narrow_bar_and_ancestor_typography() {
   CHECK(vLin.redrawCount > redrawsBefore);
   NSBitmapImageRep *linAfter = render_view(vLin);
   CHECK(rep_at(linAfter, 20, 6).g > 180u && rep_at(linAfter, 20, 6).r < 60u);
-}
-
-void test_progress_determinate_countdown_degenerate_and_live_timer() {
-  using nv::progress::apple::compute_progress_fraction;
-  CHECK(compute_progress_fraction(std::numeric_limits<float>::quiet_NaN(), 1.0f, false, false, 0, 0, 0).value_or(-1.0) == 0.0);
-  CHECK(compute_progress_fraction(0.5f, 0.0f, false, false, 0, 0, 0).value_or(-1.0) == 0.0);
-  CHECK(compute_progress_fraction(0.5f, -2.0f, false, false, 0, 0, 0).value_or(-1.0) == 0.0);
-  CHECK(compute_progress_fraction(0.25f, 1.0f, false, true, 0, 0, 0).value_or(-1.0) == 0.75);
-
-  constexpr uint8_t kSlot = 32u;
-  Nv02FrameBuilder f1(1u);
-  f1.declare_core_tables();
-  declare_mod_table(f1, kSlot, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_DEFAULTS, NV_TABLE_PROGRESS_WORD_EFFECTS);
-  f1.create_nodes({1u, 2u, 3u, 4u});
-  set_layout(f1, 2u, 100.0f, 12.0f);  // determinate 50%
-  set_layout(f1, 3u, 100.0f, 12.0f);  // counts_down timer [1000..1100] at 1025 -> 75%
-  set_layout(f1, 4u, 4.0f, 10.0f);    // narrow 4x10 untinted bar inheriting ancestor color
-  set_typo(f1, 1u, pack_rgba(30u, 110u, 240u));
-
-  std::array<uint32_t, NV_TABLE_PROGRESS_WORDS> det{};
-  std::copy(std::begin(NV_TABLE_PROGRESS_DEFAULTS), std::end(NV_TABLE_PROGRESS_DEFAULTS), det.begin());
-  f1.patch(kSlot, 2u,
-           set_field(det, NV_TABLE_PROGRESS_VALUE, f32_bits(0.5f)) |
-               set_field(det, NV_TABLE_PROGRESS_TOTAL, f32_bits(1.0f)) |
-               set_field(det, NV_TABLE_PROGRESS_TINT, pack_rgba(25u, 210u, 80u)),
-           det);
-
-  std::array<uint32_t, NV_TABLE_PROGRESS_WORDS> cd{};
-  std::copy(std::begin(NV_TABLE_PROGRESS_DEFAULTS), std::end(NV_TABLE_PROGRESS_DEFAULTS), cd.begin());
-  set_i64_field(cd, NV_TABLE_PROGRESS_TIMER_START_S, 1000);
-  set_i64_field(cd, NV_TABLE_PROGRESS_TIMER_END_S, 1100);
-  const uint32_t cdMask = (1u << NV_TABLE_PROGRESS_TIMER_START_S.word) |
-                          (1u << (NV_TABLE_PROGRESS_TIMER_START_S.word + 1u)) |
-                          (1u << NV_TABLE_PROGRESS_TIMER_END_S.word) |
-                          (1u << (NV_TABLE_PROGRESS_TIMER_END_S.word + 1u)) |
-                          set_field(cd, NV_TABLE_PROGRESS_COUNTS_DOWN, 1u) |
-                          set_field(cd, NV_TABLE_PROGRESS_TINT, pack_rgba(235u, 45u, 45u));
-  f1.patch(kSlot, 3u, cdMask, cd);
-
-  std::array<uint32_t, NV_TABLE_PROGRESS_WORDS> nar{};
-  std::copy(std::begin(NV_TABLE_PROGRESS_DEFAULTS), std::end(NV_TABLE_PROGRESS_DEFAULTS), nar.begin());
-  f1.patch(kSlot, 4u, set_field(nar, NV_TABLE_PROGRESS_VALUE, f32_bits(1.0f)) | set_field(nar, NV_TABLE_PROGRESS_TOTAL, f32_bits(1.0f)), nar);
-  f1.set_children(1u, {2u, 3u, 4u});
-
-  RCTNvMacComponentView *host = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
-  [host registerTablePlugin:nv::progress::apple::make_progress_paint_component(1025)];
-  CHECK(submit(host, f1.finish()));
-
-  NvApplePaintHostView *vDet = (NvApplePaintHostView *)[host nativeViewForNodeId:2u];
-  NvApplePaintHostView *vCd = (NvApplePaintHostView *)[host nativeViewForNodeId:3u];
-  NvApplePaintHostView *vNar = (NvApplePaintHostView *)[host nativeViewForNodeId:4u];
-  CHECK(vDet && vCd && vNar);
-  if (!vDet || !vCd || !vNar) return;
-
-  NSBitmapImageRep *detRep = render_view(vDet);
-  CHECK(rep_at(detRep, 25, 6).g > 170u && rep_at(detRep, 80, 6).a < 100u);
-  NSBitmapImageRep *cdRep = render_view(vCd);
-  CHECK(rep_at(cdRep, 65, 6).r > 180u && rep_at(cdRep, 90, 6).a < 100u);
-  NSBitmapImageRep *narRep = render_view(vNar);
-  CHECK(rep_at(narRep, 1, 5).b > 170u);
-
-  // Live 1 Hz timer check with `fixed_now_s = std::nullopt`
-  const int64_t now_s = static_cast<int64_t>(std::time(nullptr));
-  Nv02FrameBuilder fl(1u);
-  fl.declare_core_tables();
-  declare_mod_table(fl, kSlot, NV_TABLE_PROGRESS_DESC, NV_TABLE_PROGRESS_DEFAULTS, NV_TABLE_PROGRESS_WORD_EFFECTS);
-  fl.create_nodes({1u, 2u});
-  set_layout(fl, 2u, 100.0f, 12.0f);
-  set_i64_field(cd, NV_TABLE_PROGRESS_TIMER_START_S, now_s - 10);
-  set_i64_field(cd, NV_TABLE_PROGRESS_TIMER_END_S, now_s + 60);
-  fl.patch(kSlot, 2u, cdMask, cd);
-  fl.set_children(1u, {2u});
-  RCTNvMacComponentView *liveHost = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 120, 40)];
-  [liveHost registerTablePlugin:nv::progress::apple::make_progress_paint_component()];
-  CHECK(submit(liveHost, fl.finish()));
-  NvApplePaintHostView *liveView = (NvApplePaintHostView *)[liveHost nativeViewForNodeId:2u];
-  const uint64_t beforeTick = liveView.redrawCount;
-  [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.2]];
-  CHECK(liveView.redrawCount > beforeTick);
 }
 
 void test_date_text_ancestor_typography_extremes_and_live_timer() {
@@ -625,9 +447,7 @@ void test_charts_all_seven_kinds_log10_dirty_palette_and_malformed() {
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
-    test_toggle_lifecycle_children_and_disabled();
     test_gauge_value_text_narrow_bar_and_ancestor_typography();
-    test_progress_determinate_countdown_degenerate_and_live_timer();
     test_date_text_ancestor_typography_extremes_and_live_timer();
     test_charts_all_seven_kinds_log10_dirty_palette_and_malformed();
   }

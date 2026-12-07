@@ -1,239 +1,397 @@
 #import <nv/progress/apple/plugin.h>
 
-#include <nv/host/apple_cg.h>
-#include <nv/host/bound_table.hpp>
-#include <nv/progress/nv_progress_tables.generated.h>
+#import <nv/apple/component_host.h>
+#import <nv/apple/component_view_base.h>
 
-#include <algorithm>
+#include <nv/host/bound_table.hpp>
+#include <nv/host/scene_nodes.hpp>
+#include <nv/progress/nv_progress_tables.generated.h>
+#include <nv/progress/paint_state.hpp>
+
 #include <cmath>
-#include <cstring>
+#include <cstdint>
 #include <ctime>
 #include <memory>
 #include <optional>
 #include <unordered_map>
-#include <unordered_set>
+
+#if TARGET_OS_OSX
+/// Native `NSProgressIndicator` subclass pausing indeterminate animations whenever hidden or off-window.
+@interface NvMacProgressIndicator : NSProgressIndicator
+@property (nonatomic, assign) BOOL nvShouldAnimate;
+@property (nonatomic, assign, readonly) BOOL nvAnimating;
+@end
+
+@implementation NvMacProgressIndicator
+
+- (void)setNvShouldAnimate:(BOOL)nvShouldAnimate {
+  if (_nvShouldAnimate == nvShouldAnimate) return;
+  _nvShouldAnimate = nvShouldAnimate;
+  [self _syncAnimation];
+}
+
+- (void)setHidden:(BOOL)hidden {
+  [super setHidden:hidden];
+  [self _syncAnimation];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [self _syncAnimation];
+}
+
+- (void)layout {
+  [super layout];
+  if (self.indeterminate) {
+    const CGSize sz = self.bounds.size;
+    const NSProgressIndicatorStyle target_style =
+        (sz.width > 0.0 && sz.height > 0.0 && sz.width <= sz.height * 1.5 && sz.height >= 16.0)
+            ? NSProgressIndicatorStyleSpinning
+            : NSProgressIndicatorStyleBar;
+    if (self.style != target_style) {
+      const BOOL was_animating = _nvAnimating;
+      if (was_animating) {
+        [self stopAnimation:nil];
+        _nvAnimating = NO;
+      }
+      self.style = target_style;
+      [self _syncAnimation];
+    }
+  }
+}
+
+- (void)_syncAnimation {
+  const BOOL want = _nvShouldAnimate && self.indeterminate && !self.hidden && self.window != nil;
+  if (want && !_nvAnimating) {
+    [self startAnimation:nil];
+    _nvAnimating = YES;
+  } else if (!want && _nvAnimating) {
+    [self stopAnimation:nil];
+    _nvAnimating = NO;
+  }
+}
+
+@end
+#else
+/// Native `UIActivityIndicatorView` subclass pausing animation whenever hidden or off-window.
+@interface NvIosActivityIndicator : UIActivityIndicatorView
+@property (nonatomic, assign) BOOL nvShouldAnimate;
+@end
+
+@implementation NvIosActivityIndicator
+
+- (void)setNvShouldAnimate:(BOOL)nvShouldAnimate {
+  if (_nvShouldAnimate == nvShouldAnimate) return;
+  _nvShouldAnimate = nvShouldAnimate;
+  [self _syncAnimation];
+}
+
+- (void)setHidden:(BOOL)hidden {
+  [super setHidden:hidden];
+  [self _syncAnimation];
+}
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  [self _syncAnimation];
+}
+
+- (void)_syncAnimation {
+  const BOOL want = _nvShouldAnimate && !self.hidden && self.window != nil;
+  if (want) {
+    if (!self.isAnimating) [self startAnimating];
+  } else {
+    if (self.isAnimating) [self stopAnimating];
+  }
+}
+
+@end
+#endif
 
 namespace nv::progress::apple {
 
 namespace {
 
-struct ProgressNodeState {
-  float value = 0.0f;
-  float total = 1.0f;
-  bool indeterminate = false;
-  bool counts_down = false;
-  int64_t timer_start_s = 0;
-  int64_t timer_end_s = 0;
-  std::optional<uint32_t> tint;
-  uint32_t fallback_rgba = 0xFF000000u;
-
-  [[nodiscard]] bool is_time_varying() const noexcept {
-    return !indeterminate && timer_end_s > timer_start_s;
+void apply_progress_accessibility(NvPlatformView *view,
+                                  const nv::apple::NodeSemantics *sem,
+                                  std::optional<float> fraction) {
+  if (view == nil) return;
+  const bool hidden = sem != nullptr && sem->hidden;
+  const bool explicit_role = sem != nullptr && sem->explicit_role;
+  const bool explicit_value = sem != nullptr && sem->has_explicit_value;
+  const bool has_value_now = sem != nullptr && sem->value_now.has_value();
+  const bool default_role = sem == nullptr || sem->role == nv::apple::A11yRole::Group ||
+                            sem->role == nv::apple::A11yRole::ProgressBar;
+#if TARGET_OS_OSX
+  if (!hidden && !explicit_role && default_role) {
+    view.accessibilityElement = YES;
+    view.accessibilityRole = NSAccessibilityProgressIndicatorRole;
   }
-
-  bool operator==(const ProgressNodeState &o) const noexcept {
-    return std::memcmp(&value, &o.value, sizeof(float)) == 0 &&
-           std::memcmp(&total, &o.total, sizeof(float)) == 0 &&
-           indeterminate == o.indeterminate && counts_down == o.counts_down &&
-           timer_start_s == o.timer_start_s && timer_end_s == o.timer_end_s &&
-           tint == o.tint && fallback_rgba == o.fallback_rgba;
+  if (!explicit_value && !has_value_now) {
+    if (fraction.has_value()) {
+      view.accessibilityMinValue = @(0.0);
+      view.accessibilityMaxValue = @(1.0);
+      view.accessibilityValue = @(static_cast<double>(*fraction));
+    } else {
+      view.accessibilityMinValue = nil;
+      view.accessibilityMaxValue = nil;
+      view.accessibilityValue = nil;
+    }
   }
+#else
+  if (!hidden && !explicit_role && default_role) {
+    view.isAccessibilityElement = YES;
+  }
+  if (!explicit_value && !has_value_now) {
+    if (fraction.has_value()) {
+      const int pct = static_cast<int>(std::lround(static_cast<double>(*fraction) * 100.0));
+      view.accessibilityValue = [NSString stringWithFormat:@"%d%%", pct];
+    } else {
+      view.accessibilityValue = nil;
+    }
+  }
+#endif
+}
+
+struct TimerNode {
+  __weak NvPlatformView *view = nil;
+  nv::progress::ProgressEntry entry{};
+  bool update_default_a11y_value = true;
 };
 
-class ProgressPaintComponent final : public nv::apple::PaintComponent {
+class ProgressViewComponent final : public nv::apple::NativeViewComponent {
  public:
-  explicit ProgressPaintComponent(std::optional<int64_t> fixed_now_s) noexcept : fixed_now_s_(fixed_now_s) {}
+  explicit ProgressViewComponent(std::optional<int64_t> fixed_now_s) noexcept : fixed_now_s_(fixed_now_s) {
+    ticker_.set_invalidate(^(uint32_t nid) {
+      this->tick_timer_node(nid);
+    });
+  }
 
   uint64_t table_key() const noexcept override { return NV_TABLE_PROGRESS_KEY; }
-  bool watches_typography() const noexcept override { return true; }
+  bool needs_view_data() const noexcept override { return true; }
+  bool invalidates_on_children() const noexcept override { return true; }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
+    scene_ = &scene;
     table_.bind(scene, NV_TABLE_PROGRESS_DESC);
   }
 
-  void prune_inactive(const nv::host::SceneReader &scene) noexcept override {
-    nv::host::prune_inactive_primary_nodes(scene, table_, nodes_);
-    ticker_.prune_against(nodes_, !fixed_now_s_.has_value());
+  uint8_t subtag(uint32_t node_index) const noexcept override {
+    if (scene_ != nullptr && nv::host::has_visual_children(*scene_, node_index)) return 2u;
+    const nv::host::RowRef row = table_.at(node_index);
+    return (row.present() && row.boolean(NV_TABLE_PROGRESS_INDETERMINATE)) ? 1u : 0u;
   }
 
-  void prepare_batch(const nv::host::SceneReader &scene,
-                     const nv::host::SceneTables &tables,
-                     const nv::host::TableReader &table,
-                     std::span<const uint32_t> dirty_owners,
-                     std::span<const uint32_t> detached_owners,
-                     std::span<const uint32_t> resource_dirty_owners,
-                     nv::host::ResourceBinder &binder,
-                     NvAppleResourceProvider _Nullable resources,
-                     NvAppleInvalidateNode _Nullable invalidate_node,
-                     bool full) override {
-    (void)binder;
-    (void)resources;
-    ticker_.set_invalidate(invalidate_node);
-    const uint8_t my_slot = static_cast<uint8_t>(table.slot());
-    if (full) prune_inactive(scene);
-    for (const uint32_t nid : detached_owners) {
-      nodes_.erase(nid);
-      ticker_.erase(nid);
+  NvPlatformView *_Nullable create_view(const nv::apple::TablePluginContext &ctx) override {
+    const uint8_t tag = subtag(ctx.node_index);
+    if (tag == 2u) {
+      NvAppleContainerView *container = [[NvAppleContainerView alloc] initWithFrame:CGRectZero];
+      container.nvNodeId = ctx.node_id;
+      container.nvFocusHost = ctx.host;
+#if TARGET_OS_OSX
+      container.wantsLayer = YES;
+#else
+      container.tag = static_cast<NSInteger>(ctx.node_id);
+      container.userInteractionEnabled = YES;
+#endif
+      return container;
     }
 
-    auto sync_node = [&](uint32_t nid, bool) {
-      const uint32_t idx = nv::host::node_index(nid);
-      const NvNodeRow *node_row = scene.row(idx);
-      if (node_row == nullptr || node_row->primary_slot != my_slot || !table_.has(idx)) {
-        ticker_.erase(nid);
-        if (nodes_.erase(nid) > 0u && invalidate_node) invalidate_node(nid);
-        return;
-      }
-      const nv::host::RowRef row = table_.at(idx);
-      ProgressNodeState next{};
-      next.value = row.f32(NV_TABLE_PROGRESS_VALUE);
-      next.total = row.f32(NV_TABLE_PROGRESS_TOTAL);
-      next.indeterminate = row.boolean(NV_TABLE_PROGRESS_INDETERMINATE);
-      next.counts_down = row.boolean(NV_TABLE_PROGRESS_COUNTS_DOWN);
-      next.timer_start_s = row.i64(NV_TABLE_PROGRESS_TIMER_START_S);
-      next.timer_end_s = row.i64(NV_TABLE_PROGRESS_TIMER_END_S);
-      if (const auto c = row.opt_color(NV_TABLE_PROGRESS_TINT)) next.tint = c->packed;
-      next.fallback_rgba = nv::host::resolve_inherited_text_color(scene, tables, idx);
-
-      ticker_.set_live(nid, next.is_time_varying());
-
-      auto [it, inserted] = nodes_.emplace(nid, next);
-      if (inserted || !(it->second == next)) {
-        it->second = next;
-        if (invalidate_node) invalidate_node(nid);
-      }
-    };
-
-    nv::apple::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_node);
-    ticker_.sync(!fixed_now_s_.has_value());
+#if TARGET_OS_OSX
+    NvMacProgressIndicator *indicator = [[NvMacProgressIndicator alloc] initWithFrame:NSZeroRect];
+    indicator.style = NSProgressIndicatorStyleBar;
+    indicator.indeterminate = (tag == 1u) ? YES : NO;
+    indicator.minValue = 0.0;
+    indicator.maxValue = 1.0;
+    indicator.displayedWhenStopped = YES;
+    indicator.usesThreadedAnimation = NO;
+    indicator.wantsLayer = YES;
+    return indicator;
+#else
+    if (tag == 1u) {
+      NvIosActivityIndicator *spinner =
+          [[NvIosActivityIndicator alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+      spinner.frame = CGRectZero;
+      spinner.tag = static_cast<NSInteger>(ctx.node_id);
+      spinner.hidesWhenStopped = NO;
+      return spinner;
+    }
+    UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    bar.frame = CGRectZero;
+    bar.tag = static_cast<NSInteger>(ctx.node_id);
+    return bar;
+#endif
   }
 
-  void paint(const nv::apple::PaintContext &paint) const noexcept override {
-    if (paint.phase != nv::apple::PaintPhase::BeforeBorders) return;
-    const auto it = nodes_.find(paint.node_id);
-    if (it == nodes_.end()) return;
-    const auto &st = it->second;
+  void update_view(NvPlatformView *_Nonnull view, const nv::apple::TablePluginContext &ctx) override {
+    if (ctx.scene == nullptr) return;
+    const nv::host::RowRef row = table_.at(ctx.node_index);
+    if (!row.present()) return;
+
+    nv::progress::ProgressEntry entry{};
+    entry.value = row.f32(NV_TABLE_PROGRESS_VALUE);
+    entry.total = row.f32(NV_TABLE_PROGRESS_TOTAL);
+    entry.indeterminate = row.boolean(NV_TABLE_PROGRESS_INDETERMINATE);
+    entry.counts_down = row.boolean(NV_TABLE_PROGRESS_COUNTS_DOWN);
+    entry.timer_start_s = row.i64(NV_TABLE_PROGRESS_TIMER_START_S);
+    entry.timer_end_s = row.i64(NV_TABLE_PROGRESS_TIMER_END_S);
+    if (const auto c = row.opt_color(NV_TABLE_PROGRESS_TINT)) entry.tint = nv::host::Rgba{c->packed};
+
     const int64_t now_s = fixed_now_s_.value_or(static_cast<int64_t>(std::time(nullptr)));
-    (void)render_progress_to_cgcontext(
-        paint.ctx, paint.bounds, st.value, st.total, st.indeterminate, st.counts_down,
-        st.timer_start_s, st.timer_end_s, now_s, st.tint, st.fallback_rgba, paint.corner_radius);
+    const std::optional<float> fraction = nv::progress::compute_fraction(entry, now_s);
+#if !TARGET_OS_OSX
+    const nv::apple::NodeStyle *style = ctx.view_data != nullptr ? &ctx.view_data->style : nullptr;
+#endif
+    const nv::apple::NodeSemantics *sem = ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr;
+
+    if ([view isKindOfClass:[NvAppleContainerView class]]) {
+      stop_timer_for(ctx.node_id);
+      NvAppleContainerView *container = (NvAppleContainerView *)view;
+      container.nvNodeId = ctx.node_id;
+      container.nvFocusHost = ctx.host;
+#if !TARGET_OS_OSX
+      container.tag = static_cast<NSInteger>(ctx.node_id);
+#endif
+      apply_progress_accessibility(container, sem, fraction);
+      return;
+    }
+
+#if TARGET_OS_OSX
+    if ([view isKindOfClass:[NvMacProgressIndicator class]]) {
+      NvMacProgressIndicator *indicator = (NvMacProgressIndicator *)view;
+      if (entry.indeterminate) {
+        stop_timer_for(ctx.node_id);
+        indicator.indeterminate = YES;
+        indicator.nvShouldAnimate = YES;
+      } else {
+        indicator.nvShouldAnimate = NO;
+        indicator.indeterminate = NO;
+        indicator.style = NSProgressIndicatorStyleBar;
+        indicator.minValue = 0.0;
+        indicator.maxValue = 1.0;
+        indicator.displayedWhenStopped = YES;
+        indicator.doubleValue = static_cast<double>(fraction.value_or(0.0f));
+        sync_timer_for(ctx.node_id, indicator, entry, sem);
+      }
+      apply_progress_accessibility(indicator, sem, fraction);
+    }
+#else
+    if ([view isKindOfClass:[NvIosActivityIndicator class]]) {
+      stop_timer_for(ctx.node_id);
+      NvIosActivityIndicator *spinner = (NvIosActivityIndicator *)view;
+      spinner.tag = static_cast<NSInteger>(ctx.node_id);
+      spinner.color = entry.tint.has_value() ? nv::apple::color_from_rgba(entry.tint->packed) : nil;
+      spinner.nvShouldAnimate = YES;
+      apply_progress_accessibility(spinner, sem, std::nullopt);
+    } else if ([view isKindOfClass:[UIProgressView class]]) {
+      UIProgressView *bar = (UIProgressView *)view;
+      bar.tag = static_cast<NSInteger>(ctx.node_id);
+      [bar setProgress:fraction.value_or(0.0f) animated:NO];
+      bar.progressTintColor = entry.tint.has_value() ? nv::apple::color_from_rgba(entry.tint->packed) : nil;
+      if (style != nullptr && ((style->background_rgba >> 24u) & 0xFFu) > 0u) {
+        bar.trackTintColor = nv::apple::color_from_rgba(style->background_rgba);
+        bar.layer.backgroundColor = nil;
+      } else {
+        bar.trackTintColor = nil;
+      }
+      sync_timer_for(ctx.node_id, bar, entry, sem);
+      apply_progress_accessibility(bar, sem, fraction);
+    }
+#endif
+  }
+
+  void destroy_view(NvPlatformView *_Nonnull view, uint32_t node_id) override {
+    stop_timer_for(node_id);
+#if TARGET_OS_OSX
+    if ([view isKindOfClass:[NvMacProgressIndicator class]]) {
+      ((NvMacProgressIndicator *)view).nvShouldAnimate = NO;
+    } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
+      ((NvAppleContainerView *)view).nvFocusHost = nil;
+    }
+#else
+    if ([view isKindOfClass:[NvIosActivityIndicator class]]) {
+      ((NvIosActivityIndicator *)view).nvShouldAnimate = NO;
+    } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
+      ((NvAppleContainerView *)view).nvFocusHost = nil;
+    }
+#endif
   }
 
   void clear() noexcept override {
-    nodes_.clear();
+    timer_nodes_.clear();
     ticker_.clear();
-  }
-
-  bool has_payload(uint32_t node_id) const noexcept override {
-    return nodes_.find(node_id) != nodes_.end();
-  }
-
-  size_t payload_byte_length(uint32_t node_id) const noexcept override {
-    return has_payload(node_id) ? sizeof(ProgressNodeState) : 0u;
+    scene_ = nullptr;
   }
 
  private:
+  void stop_timer_for(uint32_t node_id) {
+    if (timer_nodes_.erase(node_id) > 0u) {
+      ticker_.erase(node_id);
+      ticker_.sync(!fixed_now_s_.has_value());
+    }
+  }
+
+  void sync_timer_for(uint32_t node_id,
+                      NvPlatformView *view,
+                      const nv::progress::ProgressEntry &entry,
+                      const nv::apple::NodeSemantics *sem) {
+    if (entry.has_timer_interval()) {
+      const bool allow_a11y = sem == nullptr || (!sem->has_explicit_value && !sem->value_now.has_value());
+      timer_nodes_[node_id] = TimerNode{view, entry, allow_a11y};
+      ticker_.set_live(node_id, true);
+    } else {
+      timer_nodes_.erase(node_id);
+      ticker_.erase(node_id);
+    }
+    ticker_.sync(!fixed_now_s_.has_value());
+  }
+
+  void tick_timer_node(uint32_t node_id) {
+    const auto it = timer_nodes_.find(node_id);
+    if (it == timer_nodes_.end()) return;
+    NvPlatformView *view = it->second.view;
+    if (view == nil) {
+      stop_timer_for(node_id);
+      return;
+    }
+    if (view.hidden || view.window == nil) return;
+    const int64_t now_s = fixed_now_s_.value_or(static_cast<int64_t>(std::time(nullptr)));
+    const std::optional<float> fraction = nv::progress::compute_fraction(it->second.entry, now_s);
+    if (!fraction.has_value()) return;
+#if TARGET_OS_OSX
+    if ([view isKindOfClass:[NvMacProgressIndicator class]]) {
+      NvMacProgressIndicator *indicator = (NvMacProgressIndicator *)view;
+      if (!indicator.indeterminate) {
+        indicator.doubleValue = static_cast<double>(*fraction);
+        if (it->second.update_default_a11y_value) {
+          indicator.accessibilityValue = @(static_cast<double>(*fraction));
+        }
+      }
+    }
+#else
+    if ([view isKindOfClass:[UIProgressView class]]) {
+      UIProgressView *bar = (UIProgressView *)view;
+      [bar setProgress:*fraction animated:NO];
+      if (it->second.update_default_a11y_value) {
+        const int pct = static_cast<int>(std::lround(static_cast<double>(*fraction) * 100.0));
+        bar.accessibilityValue = [NSString stringWithFormat:@"%d%%", pct];
+      }
+    }
+#endif
+  }
+
   std::optional<int64_t> fixed_now_s_;
+  const nv::host::SceneReader *scene_ = nullptr;
   nv::host::BoundTable table_;
-  std::unordered_map<uint32_t, ProgressNodeState> nodes_;
+  std::unordered_map<uint32_t, TimerNode> timer_nodes_;
   nv::apple::LiveNodeTicker ticker_;
 };
 
 }  // namespace
 
-std::optional<double> compute_progress_fraction(float value, float total, bool indeterminate, bool counts_down,
-                                                int64_t timer_start_s, int64_t timer_end_s,
-                                                int64_t now_epoch_s) noexcept {
-  if (indeterminate) return std::nullopt;
-  double frac = 0.0;
-  if (timer_end_s > timer_start_s) {
-    const uint64_t span = static_cast<uint64_t>(timer_end_s) - static_cast<uint64_t>(timer_start_s);
-    uint64_t elapsed = 0u;
-    if (now_epoch_s <= timer_start_s) {
-      elapsed = 0u;
-    } else if (now_epoch_s >= timer_end_s) {
-      elapsed = span;
-    } else {
-      elapsed = static_cast<uint64_t>(now_epoch_s) - static_cast<uint64_t>(timer_start_s);
-    }
-    frac = static_cast<double>(elapsed) / static_cast<double>(span);
-  } else {
-    if (!std::isfinite(value) || !std::isfinite(total) || total <= 0.0f) return 0.0;
-    frac = std::clamp(static_cast<double>(value) / static_cast<double>(total), 0.0, 1.0);
-  }
-  const double resolved = counts_down ? (1.0 - frac) : frac;
-  return resolved == 0.0 ? 0.0 : resolved;
-}
-
-bool render_progress_to_cgcontext(CGContextRef ctx, CGRect bounds, float value, float total,
-                                  bool indeterminate, bool counts_down, int64_t timer_start_s, int64_t timer_end_s,
-                                  int64_t now_epoch_s, std::optional<uint32_t> tint, uint32_t fallback_rgba,
-                                  CGFloat corner_radius) noexcept {
-  if (ctx == nullptr) return false;
-  const CGFloat w = bounds.size.width;
-  const CGFloat h = bounds.size.height;
-  if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0 || h <= 0.0) return false;
-
-  const uint32_t fg = tint.value_or(fallback_rgba);
-  const uint32_t bg = (fg & 0x00FFFFFFu) | (std::max<uint32_t>((((fg >> 24u) & 0xFFu) * 51u + 127u) / 255u, 24u) << 24u);
-
-  CGContextSaveGState(ctx);
-  if (std::isfinite(corner_radius) && corner_radius > 0.0) {
-    const CGFloat cr = std::fmin(corner_radius, std::fmin(w * 0.5, h * 0.5));
-    if (cr > 0.0) {
-      CGPathRef clip = CGPathCreateWithRoundedRect(bounds, cr, cr, nullptr);
-      if (clip != nullptr) {
-        CGContextAddPath(ctx, clip);
-        CGContextClip(ctx);
-        CGPathRelease(clip);
-      }
-    }
-  }
-
-  const CGFloat bar_h = h <= 12.0 ? h : 8.0;
-  const CGFloat top = bounds.origin.y + (h - bar_h) * 0.5;
-  const CGFloat rad = std::fmin(bar_h * 0.5, w * 0.5);
-  const CGRect track_rect = CGRectMake(bounds.origin.x, top, w, bar_h);
-  CGPathRef track_path = CGPathCreateWithRoundedRect(track_rect, rad, rad, nullptr);
-  if (track_path != nullptr) {
-    nv_cg_set_rgb_fill(ctx, bg);
-    CGContextAddPath(ctx, track_path);
-    CGContextFillPath(ctx);
-
-    const auto frac = compute_progress_fraction(
-        value, total, indeterminate, counts_down, timer_start_s, timer_end_s, now_epoch_s);
-    CGFloat seg_x = bounds.origin.x;
-    CGFloat seg_w = 0.0;
-    if (!frac.has_value()) {
-      seg_x = bounds.origin.x + w * 0.325;
-      seg_w = w * 0.35;
-    } else if (*frac > 0.0) {
-      seg_w = w * static_cast<CGFloat>(*frac);
-    }
-
-    if (seg_w > 0.0) {
-      CGContextSaveGState(ctx);
-      CGContextAddPath(ctx, track_path);
-      CGContextClip(ctx);
-      const CGFloat seg_r = std::fmin(rad, seg_w * 0.5);
-      CGPathRef seg_path = CGPathCreateWithRoundedRect(CGRectMake(seg_x, top, seg_w, bar_h), seg_r, seg_r, nullptr);
-      if (seg_path != nullptr) {
-        nv_cg_set_rgb_fill(ctx, fg);
-        CGContextAddPath(ctx, seg_path);
-        CGContextFillPath(ctx);
-        CGPathRelease(seg_path);
-      }
-      CGContextRestoreGState(ctx);
-    }
-    CGPathRelease(track_path);
-  }
-
-  CGContextRestoreGState(ctx);
-  return true;
-}
-
-std::shared_ptr<nv::apple::PaintComponent> make_progress_paint_component(std::optional<int64_t> fixed_now_s) {
-  return std::make_shared<ProgressPaintComponent>(fixed_now_s);
+std::shared_ptr<nv::apple::NativeViewComponent> make_progress_view_component(
+    std::optional<int64_t> fixed_now_s) {
+  return std::make_shared<ProgressViewComponent>(fixed_now_s);
 }
 
 }  // namespace nv::progress::apple

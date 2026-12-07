@@ -47,7 +47,7 @@ target = "nv::progress_apple"
 raw_targets = ["nv_progress_apple"]
 header = "<nv/progress/apple/plugin.h>"
 objc = true
-factory = "nv::progress::apple::make_progress_paint_component"
+factory = "nv::progress::apple::make_progress_view_component"
 
 [package.metadata.nativeview.component.gtk]
 subdir = "progress/gtk"

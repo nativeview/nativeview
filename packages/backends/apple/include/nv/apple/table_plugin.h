@@ -132,14 +132,16 @@ class NativeViewComponent : public ComponentPlugin {
   [[nodiscard]] virtual bool is_view_focused(NvPlatformView *_Nonnull view) const { (void)view; return false; }
 };
 
-/// Requests platform first-responder focus on `view` (shared across Apple `NativeViewComponent` leaves).
-[[nodiscard]] inline bool focus_platform_view(NvPlatformView *_Nonnull view) {
+/// Platform first-responder focus helpers shared across Apple `NativeViewComponent` leaves.
 #if TARGET_OS_OSX
-  NSWindow *window = view.window; return window != nil && [window makeFirstResponder:view];
+[[nodiscard]] inline bool focus_platform_view(NvPlatformView *_Nonnull view) { return view.window != nil && [view.window makeFirstResponder:view]; }
+[[nodiscard]] inline bool is_platform_view_focused(NvPlatformView *_Nonnull view) { return view.window != nil && view.window.firstResponder == view; }
+inline bool blur_platform_view(NvPlatformView *_Nonnull view) { return is_platform_view_focused(view) && [view.window makeFirstResponder:nil]; }
 #else
-  return [view becomeFirstResponder];
+[[nodiscard]] inline bool focus_platform_view(NvPlatformView *_Nonnull view) { return [view becomeFirstResponder]; }
+[[nodiscard]] inline bool is_platform_view_focused(NvPlatformView *_Nonnull view) { return [view isFirstResponder]; }
+inline bool blur_platform_view(NvPlatformView *_Nonnull view) { return [view resignFirstResponder]; }
 #endif
-}
 
 /// Returns `it->second.bytes.size()` when `node_id` is cached in `nodes`, else `0`.
 template <typename NodeMap>
@@ -165,35 +167,20 @@ class LiveNodeTicker final {
     sync(enabled);
   }
   void sync(bool enabled) noexcept {
-    if (!enabled || live_nodes_.empty() || invalidate_node_ == nil) {
-      cancel();
-      return;
-    }
+    if (!enabled || live_nodes_.empty() || invalidate_node_ == nil) { cancel(); return; }
     if (timer_ != nil) return;
     timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     if (timer_ == nil) return;
     dispatch_source_set_timer(timer_, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, 50u * NSEC_PER_MSEC);
-    std::shared_ptr<bool> alive = alive_;
-    LiveNodeTicker *self = this;
-    dispatch_source_set_event_handler(timer_, ^{
-      if (!*alive) return;
-      self->on_tick();
-    });
+    std::shared_ptr<bool> alive = alive_; LiveNodeTicker *self = this;
+    dispatch_source_set_event_handler(timer_, ^{ if (*alive) self->on_tick(); });
     dispatch_resume(timer_);
   }
 
  private:
-  void cancel() noexcept {
-    if (timer_ != nil) {
-      dispatch_source_cancel(timer_);
-      timer_ = nil;
-    }
-  }
+  void cancel() noexcept { if (timer_ != nil) { dispatch_source_cancel(timer_); timer_ = nil; } }
   void on_tick() noexcept {
-    if (live_nodes_.empty() || invalidate_node_ == nil) {
-      cancel();
-      return;
-    }
+    if (live_nodes_.empty() || invalidate_node_ == nil) { cancel(); return; }
     NvAppleInvalidateNode cb = invalidate_node_;
     for (const uint32_t nid : live_nodes_) cb(nid);
   }

@@ -220,3 +220,6 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 @end
 
 NS_ASSUME_NONNULL_END
+#ifdef __cplusplus
+namespace nv::apple { inline void dispatch_control_press(NvAppleComponentHost *_Nullable h, uint32_t id, bool en, CGPoint p) { if (h != nil && id != 0u && en) [h dispatchPressOnNodeId:id x:static_cast<float>(p.x) y:static_cast<float>(p.y)]; } }
+#endif

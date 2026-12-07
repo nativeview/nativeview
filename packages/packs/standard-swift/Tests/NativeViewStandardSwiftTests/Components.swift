@@ -48,12 +48,12 @@ final class NvStandardComponentsTests: XCTestCase {
 
     func testStandardComponentsRegistersAllTwelveComponents() {
         let registry = NvStandardComponents.makeRegistry()
-        XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 5)
+        XCTAssertEqual(registry.paintCount, 5)
+        XCTAssertEqual(registry.overlayCount, 7)
         XCTAssertEqual(registry.count, 12)
         NvStandardComponents.register(on: registry)
-        XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 5)
+        XCTAssertEqual(registry.paintCount, 5)
+        XCTAssertEqual(registry.overlayCount, 7)
         XCTAssertEqual(registry.count, 12)
     }
 
@@ -397,6 +397,10 @@ final class NvStandardComponentsTests: XCTestCase {
 
         let controller = try d.makeController(surfaceId: 53, components: NvStandardComponents.makeRegistry())
         controller.store.sync()
+        XCTAssertEqual(controller.store.toggles().count, 1)
+        XCTAssertEqual(controller.store.toggles()[0].model.checked, true)
+        XCTAssertEqual(controller.store.progressIndicators().count, 1)
+        XCTAssertEqual(controller.store.progressIndicators()[0].model.value, 0.75, accuracy: 1e-4)
         let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 420, height: 60))
 
         XCTAssertGreaterThan(nvPixelAt(cg, x: 30, y: 30).1, 200)
