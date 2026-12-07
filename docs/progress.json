@@ -305,12 +305,9 @@
       },
       {
         "id": "web",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Real web-sys DOM backend directly over NodeStore: Option 5 Hybrid CSS with SsrStyleTracker streaming dedup and CSP style_nonce, generic key-interceptor hooks, LIS keyed child diffing, top-down structural hydration + atomic DSD promotion, semantic HTML5 SSR/SSG, Shadow-aware composedPath replay, gradients, inline SVG, and XXH64 SSR hashing.",
-        "gaps": [
-          "Zero in-crate wasm_bindgen_test suites (currently covered via live Chrome CDP E2E)."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Real web-sys DOM backend directly over NodeStore: Option 5 Hybrid CSS with SsrStyleTracker streaming dedup and CSP style_nonce, generic key-interceptor hooks, LIS keyed child diffing, top-down structural hydration + atomic DSD promotion, semantic HTML5 SSR/SSG, Shadow-aware composedPath replay, gradients, inline SVG, XXH64 SSR hashing, in-crate headless-Chrome wasm-bindgen-test suite (`tests/wasm_dom.rs`), and full Chrome CDP E2E coverage."
       },
       {
         "id": "web-runtime",
