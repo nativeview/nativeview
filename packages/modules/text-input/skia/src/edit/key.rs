@@ -2,7 +2,9 @@
 
 use nativeview_abi::NodeId;
 use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, EditTextExchange, SkiaEditCtx};
-use nativeview_engine::editing::clamp_grapheme_boundary;
+use nativeview_engine::editing::{
+    clamp_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary,
+};
 use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
 
 use super::ops::{
@@ -29,6 +31,7 @@ pub(crate) fn handle_key_inner(
         .map(str::to_owned);
     let composing = st.focus.ime_preedit.is_some();
     let read_only = is_read_only_node(ctx.store, node);
+    let is_secure = is_secure_node(ctx.store, node);
     let (font_size, font_weight) = resolved_typography(ctx.store, node);
 
     match classify_edit_key(key) {
@@ -87,6 +90,9 @@ pub(crate) fn handle_key_inner(
             }
             let next_caret = match selection {
                 Some((s, _)) => s,
+                None if is_secure => {
+                    prev_grapheme_boundary(&current, clamp_grapheme_boundary(&current, caret))
+                }
                 None => move_caret_visual(
                     ctx.text_engine,
                     &current,
@@ -115,6 +121,9 @@ pub(crate) fn handle_key_inner(
             }
             let next_caret = match selection {
                 Some((_, e)) => e,
+                None if is_secure => {
+                    next_grapheme_boundary(&current, clamp_grapheme_boundary(&current, caret))
+                }
                 None => move_caret_visual(
                     ctx.text_engine,
                     &current,
@@ -168,14 +177,18 @@ pub(crate) fn handle_key_inner(
             if composing {
                 return EditKeyOutcome::Ignored;
             }
-            let next_caret = move_caret_visual(
-                ctx.text_engine,
-                &current,
-                caret,
-                -1,
-                font_size,
-                font_weight,
-            );
+            let next_caret = if is_secure {
+                prev_grapheme_boundary(&current, clamp_grapheme_boundary(&current, caret))
+            } else {
+                move_caret_visual(
+                    ctx.text_engine,
+                    &current,
+                    caret,
+                    -1,
+                    font_size,
+                    font_weight,
+                )
+            };
             if next_caret == caret {
                 return EditKeyOutcome::Ignored;
             }
@@ -190,14 +203,18 @@ pub(crate) fn handle_key_inner(
             if composing {
                 return EditKeyOutcome::Ignored;
             }
-            let next_caret = move_caret_visual(
-                ctx.text_engine,
-                &current,
-                caret,
-                1,
-                font_size,
-                font_weight,
-            );
+            let next_caret = if is_secure {
+                next_grapheme_boundary(&current, clamp_grapheme_boundary(&current, caret))
+            } else {
+                move_caret_visual(
+                    ctx.text_engine,
+                    &current,
+                    caret,
+                    1,
+                    font_size,
+                    font_weight,
+                )
+            };
             if next_caret == caret {
                 return EditKeyOutcome::Ignored;
             }
@@ -241,7 +258,7 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::Copy => {
-            if is_secure_node(ctx.store, node) {
+            if is_secure {
                 return EditKeyOutcome::Ignored;
             }
             if let Some(selected) = selected_slice {
@@ -259,7 +276,7 @@ pub(crate) fn handle_key_inner(
             let Some((s, e)) = selection else {
                 return EditKeyOutcome::Ignored;
             };
-            if !is_secure_node(ctx.store, node)
+            if !is_secure
                 && let Some(selected) = selected_slice
             {
                 clipboard.set_text(&selected);

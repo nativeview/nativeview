@@ -123,6 +123,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) key_interceptors: crate::key_routing::ShellKeyInterceptors<A>,
     pub(crate) key_route: crate::key_routing::KeyRouteResult,
     pub(crate) gpu_surface: Option<GpuSurface>,
+    pub(crate) last_font_scale_x1000: Option<u16>,
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
@@ -279,6 +280,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             key_interceptors: Self::shell_key_interceptors(),
             key_route: Ok(true),
             gpu_surface: None,
+            last_font_scale_x1000: None,
         }
     }
 
@@ -328,15 +330,31 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Dispatches a direct typed [`DesktopHostEvent`] into the mounted app.
     pub fn dispatch_host_event(&mut self, event: &DesktopHostEvent) -> bool {
+        let mut scale_invalidated = false;
         if let DesktopHostEvent::DirectEvent {
-            reduce_animations: Some(rm),
+            reduce_animations,
+            font_scale_x1000,
             ..
         } = event
         {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.set_reduce_animations(store, *rm);
+            if let Some(rm) = reduce_animations {
+                let (store, backend) = self.replica.store_and_backend_mut();
+                backend.set_reduce_animations(store, *rm);
+            }
+            if let Some(fs) = font_scale_x1000 {
+                if self.last_font_scale_x1000.is_some_and(|prev| prev != *fs) {
+                    self.replica.backend_mut().invalidate_text_scale();
+                    self.pixel_buffer_dirty = true;
+                    scale_invalidated = true;
+                }
+                self.last_font_scale_x1000 = Some(*fs);
+            }
         }
-        self.app.dispatch_host_event(event)
+        let app_handled = self.app.dispatch_host_event(event);
+        if scale_invalidated && !app_handled {
+            let _ = self.replica.commit_changes(&ChangeSet::default());
+        }
+        app_handled || scale_invalidated
     }
 
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) drained from `CompletionSink`.

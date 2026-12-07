@@ -113,6 +113,7 @@ pub(crate) fn locale_to_host_event(locale: &LocaleSnapshot) -> DesktopHostEvent 
         flags: NV_DIRECT_EVENT_FLAG_RETAINED,
         payload,
         reduce_animations: None,
+        font_scale_x1000: None,
     }
 }
 

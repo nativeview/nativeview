@@ -219,9 +219,11 @@ pub(crate) fn draw_shaped_or_bitmap_styled(
             TextAlign::Left, wrap_width, 0.0, hits, misses,
         )
     {
+        sc.clear();
         canvas.draw_text_blob(&blob, (x, y), &paint);
     } else {
-        let (tw, th) = eng.measure_text_styled(text, s.font_size, s.font_weight, s.monospace, wrap_width);
+        sc.clear();
+        let (tw, th) = eng.measure_text_uncached(text, s.font_size, s.font_weight, wrap_width);
         let box_w = wrap_width.unwrap_or(tw).max(1.0);
         draw_bitmap_text_skia(canvas, &mut paint, LayoutRect { x, y, width: box_w, height: th.max(1.0) }, text, s.font_size, s.font_weight, TextAlign::Left, ColorRgba::from(s.color));
     }

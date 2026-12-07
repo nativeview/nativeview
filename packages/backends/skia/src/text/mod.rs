@@ -491,12 +491,19 @@ impl CosmicTextEngine {
         // Sort left-to-right by visual X coordinate (stable preserves HarfBuzz visual tie order).
         clusters.sort_by(|a, b| a.x_left.total_cmp(&b.x_left));
 
-        // Preserve visible advance for trailing ASCII spaces if a font/shaper drops them.
-        let space_w = (self.measure_text("a a", fs, None).0 - self.measure_text("aa", fs, None).0)
-            .max(fs * 0.28);
-        for c in &mut clusters {
-            if &text[c.byte_start..c.byte_end] == " " && (c.x_right - c.x_left) <= 0.01 {
-                c.x_right = c.x_left + space_w;
+        // Preserve visible advance for trailing ASCII spaces if a font/shaper drops them,
+        // without touching the shared `measure_cache` on sensitive/single-line shaping paths.
+        if clusters
+            .iter()
+            .any(|c| &text[c.byte_start..c.byte_end] == " " && (c.x_right - c.x_left) <= 0.01)
+        {
+            let space_w = (self.measure_text_uncached("a a", fs, weight, None).0
+                - self.measure_text_uncached("aa", fs, weight, None).0)
+                .max(fs * 0.28);
+            for c in &mut clusters {
+                if &text[c.byte_start..c.byte_end] == " " && (c.x_right - c.x_left) <= 0.01 {
+                    c.x_right = c.x_left + space_w;
+                }
             }
         }
         for c in &clusters {

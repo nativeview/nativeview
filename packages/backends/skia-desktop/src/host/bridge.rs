@@ -59,6 +59,8 @@ pub enum DesktopHostEvent {
         payload: Vec<u8>,
         /// Optional OS reduced-motion preference override carried alongside theme/system events.
         reduce_animations: Option<bool>,
+        /// Optional OS font-scale factor (`1000` = `1.0x`) carried alongside theme/system events.
+        font_scale_x1000: Option<u16>,
     },
     /// Batch of OS window lifecycle events (focus, resize, close, state transitions).
     WindowLifecycle(Vec<WindowLifecycleEvent>),

@@ -45,6 +45,16 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 sw.request_redraw();
             }
         }
+        if !self.headless_surfaces.is_empty()
+            && let Some(global) = self.host_services.current_global_theme_event()
+        {
+            for session in self.headless_surfaces.values_mut() {
+                if session.dispatch_host_event(&global) {
+                    any_handled = true;
+                    let _ = session.ingest_frame();
+                }
+            }
+        }
         any_handled
     }
 

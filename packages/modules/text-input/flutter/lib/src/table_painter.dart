@@ -5,11 +5,14 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 import 'hints.dart';
+
+typedef _PainterCacheKey = (String, NvTextStyle, double, int?, int?);
 
 /// Paints `nv.text_input` rows onto Flutter's [Canvas] and provides text-field semantics when no
 /// live [NvTextInputFlutterOverlay] widget is mounted for the node.
@@ -18,10 +21,24 @@ final class NvTextInputTablePainter extends NvTablePainter {
 
   static const int _placeholderColor = 0xB4B8A394; // rgba(148, 163, 184, 180)
 
-  final Map<(String, NvTextStyle, double, int?, int?), TextPainter> _cache =
-      <(String, NvTextStyle, double, int?, int?), TextPainter>{};
-  final Set<(String, NvTextStyle, double, int?, int?)> _used =
-      <(String, NvTextStyle, double, int?, int?)>{};
+  final Map<_PainterCacheKey, TextPainter> _cache = <_PainterCacheKey, TextPainter>{};
+  final Set<_PainterCacheKey> _used = <_PainterCacheKey>{};
+  final Map<int, _PainterCacheKey> _nodeKeys = <int, _PainterCacheKey>{};
+
+  @visibleForTesting
+  int get cachedPainterCount => _cache.length;
+
+  @visibleForTesting
+  bool containsCachedText(String text) => _cache.keys.any((k) => k.$1 == text);
+
+  void _evictNodeKey(int nodeId) {
+    final prev = _nodeKeys.remove(nodeId);
+    if (prev == null) return;
+    if (!_nodeKeys.containsValue(prev)) {
+      _used.remove(prev);
+      _cache.remove(prev)?.dispose();
+    }
+  }
 
   @override
   Key64 get tableKey => TextInputTable.key;
@@ -34,6 +51,9 @@ final class NvTextInputTablePainter extends NvTablePainter {
         if (stale) p.dispose();
         return stale;
       });
+    }
+    if (_nodeKeys.isNotEmpty) {
+      _nodeKeys.removeWhere((_, k) => !_used.contains(k));
     }
     _used.clear();
   }
@@ -60,11 +80,17 @@ final class NvTextInputTablePainter extends NvTablePainter {
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     final s = ctx.tree.s;
+    final nodeId = s.nodeId(index);
     final value = s.str(table, row, TextInputTable.value);
     final secure = isSecureInput(
       table.boolean(row, TextInputTable.secure),
       table.enumValue(row, TextInputTable.inputKind),
     );
+    if (secure) {
+      // Immediately evict any previously cached plaintext TextPainter when a node toggles
+      // `secure: false -> true` (or carries `InputKind.password`).
+      _evictNodeKey(nodeId);
+    }
     final multiline = table.boolean(row, TextInputTable.multiline) && !secure;
     final shown = value.isEmpty
         ? s.str(table, row, TextInputTable.placeholder)
@@ -98,6 +124,7 @@ final class NvTextInputTablePainter extends NvTablePainter {
       return;
     }
     final key = (shown, style, inner.width, maxLines, colorOverride);
+    _nodeKeys[nodeId] = key;
     _used.add(key);
     final painter = _cache[key] ??= TextPainter(
       text: TextSpan(text: shown, style: style.toTextStyle(colorOverride: colorOverride)),
@@ -121,5 +148,6 @@ final class NvTextInputTablePainter extends NvTablePainter {
     }
     _cache.clear();
     _used.clear();
+    _nodeKeys.clear();
   }
 }

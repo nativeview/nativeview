@@ -436,9 +436,43 @@ mod tests {
             flags: 0,
             payload: b"ping-skia".to_vec(),
             reduce_animations: None,
+            font_scale_x1000: None,
         };
         let _ = host.session_mut().app_mut().dispatch_host_event(&ev);
         assert_eq!(direct_seen.lock().unwrap().as_slice(), &[b"ping-skia".to_vec()]);
+
+        // Live OS font_scale_x1000 changes delivered via `DesktopHostEvent::DirectEvent` must
+        // invalidate `SkiaBackend`'s text caches and advance `font_epoch`.
+        let scale_init = DesktopHostEvent::DirectEvent {
+            service_id: HostServiceId(0x0044),
+            event_id: 10,
+            flags: 0,
+            payload: Vec::new(),
+            reduce_animations: None,
+            font_scale_x1000: Some(1000),
+        };
+        let _ = host.session_mut().dispatch_host_event(&scale_init);
+        let text_engine = host.session().backend().text_engine().clone();
+        let _ = text_engine.measure_text("Scale invalidation probe", 16.0, None);
+        assert!(text_engine.measure_cache_len() >= 1);
+        let epoch_before = text_engine.font_epoch();
+        let scale_bumped = DesktopHostEvent::DirectEvent {
+            service_id: HostServiceId(0x0044),
+            event_id: 10,
+            flags: 0,
+            payload: Vec::new(),
+            reduce_animations: None,
+            font_scale_x1000: Some(1500),
+        };
+        assert!(host.session_mut().dispatch_host_event(&scale_bumped));
+        assert_eq!(text_engine.font_epoch(), epoch_before + 1);
+        let len_after_commit = text_engine.measure_cache_len();
+        let _ = text_engine.measure_text("Scale invalidation probe", 16.0, None);
+        assert_eq!(
+            text_engine.measure_cache_len(),
+            len_after_commit + 1,
+            "prior measure_cache probe must have been evicted on font_scale_x1000 change"
+        );
 
         let patch_bytes = HotPatchMsg::TemplatePatch {
             generation: 2,

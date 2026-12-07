@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_abi::{ColorRgba, EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{
-    CosmicTextEngine, CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend,
-    FOCUS_RING_COLOR,
+    CosmicTextEngine, CpuSkiaSurface, EditKeyInput, EditTextExchange, GpuSurfaceBackend,
+    PixelBuffer, SkiaBackend, FOCUS_RING_COLOR,
 };
 use nativeview_engine::{is_focusable_self, is_text_entry_node, LayoutRect, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -540,9 +540,10 @@ fn sensitive_password_inputs_never_populate_shared_text_or_picture_caches_and_te
         (l, p1, p2, t)
     };
 
+    let ti_sys = TextInputSkiaSystem::new();
     let engine = Arc::new(CosmicTextEngine::new());
     let mut backend = SkiaBackend::with_text_engine(Arc::clone(&engine));
-    backend.register_table_system(TextInputSkiaSystem::new());
+    backend.register_table_system(ti_sys.clone());
     backend.set_viewport(
         SurfaceId::ROOT,
         Viewport {
@@ -552,16 +553,7 @@ fn sensitive_password_inputs_never_populate_shared_text_or_picture_caches_and_te
         },
     );
     backend.commit(&store, &changes).unwrap();
-
-    // Measure sensitive strings via uncached API: must never insert into shared `measure_cache`.
     engine.clear_caches();
-    let (uw, uh) = engine.measure_text_uncached("TopSecret#1!", 14.0, 400, None);
-    assert!(uw > 0.0 && uh > 0.0);
-    assert_eq!(
-        engine.measure_cache_len(),
-        0,
-        "uncached sensitive measurement must never populate CosmicTextEngine::measure_cache"
-    );
 
     let mut cpu = CpuSkiaSurface::with_text_engine(240, 200, 1.0, Arc::clone(&engine)).unwrap();
     let (scene, registry) = backend.scene_paint_parts();
@@ -569,7 +561,7 @@ fn sensitive_password_inputs_never_populate_shared_text_or_picture_caches_and_te
         .unwrap();
 
     // Plain label populates `text_blobs`, while password inputs never insert into `measure_cache`
-    // or `text_blobs` (only fixed space probes may touch `measure_cache` when focused).
+    // or `text_blobs`.
     assert_eq!(
         engine.measure_cache_len(),
         0,
@@ -604,11 +596,77 @@ fn sensitive_password_inputs_never_populate_shared_text_or_picture_caches_and_te
     assert!(backend.is_editable_node(&store, pwd_secure));
     assert!(backend.is_editable_node(&store, pwd_kind));
 
-    // Focus password input + set IME preedit: still must never leak raw secret into measure_cache.
+    // Focus password input + drive real production keyboard editing (typing, ArrowLeft/Right,
+    // Shift+ArrowLeft/Right selection, Backspace) + IME preedit + paint: NONE may leak plaintext
+    // or populate `measure_cache` or `para_hit_cache`.
+    struct NoopClipboard;
+    impl EditTextExchange for NoopClipboard {
+        fn get_text(&mut self) -> Option<String> { None }
+        fn set_text(&mut self, _text: &str) -> bool { false }
+    }
+    let mut clip = NoopClipboard;
+    let mut evs = EventBatchBuf::new();
     backend.set_focused_node(&store, Some(pwd_secure));
+    let key_steps = [
+        EditKeyInput { key: "x", code: "KeyX", text: Some("x"), flags: EventFlags::default() },
+        EditKeyInput { key: "ArrowLeft", code: "ArrowLeft", text: None, flags: EventFlags::default() },
+        EditKeyInput { key: "ArrowLeft", code: "ArrowLeft", text: None, flags: EventFlags::MOD_SHIFT },
+        EditKeyInput { key: "ArrowRight", code: "ArrowRight", text: None, flags: EventFlags::MOD_SHIFT },
+        EditKeyInput { key: "ArrowRight", code: "ArrowRight", text: None, flags: EventFlags::default() },
+        EditKeyInput { key: "Backspace", code: "Backspace", text: None, flags: EventFlags::default() },
+    ];
+    for step in key_steps {
+        let _ = backend.handle_focused_key(
+            &store,
+            SurfaceId::ROOT,
+            TimestampUs(1),
+            step,
+            &mut clip,
+            &mut evs,
+        );
+        let (scene, registry) = backend.scene_paint_parts();
+        cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, registry)))
+            .unwrap();
+        assert_eq!(
+            engine.measure_cache_len(),
+            0,
+            "focused password key {:?} + paint must never populate measure_cache",
+            step.key
+        );
+        assert_eq!(engine.para_hit_cache_len(), 0);
+    }
+    // Active IME preedit on focused password input must also bypass measure_cache.
+    ti_sys.set_ime_preedit(Some("かな".into()), Some((0, 6)));
     let (scene, registry) = backend.scene_paint_parts();
     cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, registry)))
         .unwrap();
+    assert_eq!(
+        engine.measure_cache_len(),
+        0,
+        "focused password IME preedit paint must never populate measure_cache"
+    );
+    assert_eq!(engine.para_hit_cache_len(), 0);
+    ti_sys.set_ime_preedit(None, None);
+
+    // Bitmap-font fallback path (zero system fonts) must also keep measure_cache empty.
+    let fontless = Arc::new(CosmicTextEngine::new_without_system_fonts());
+    let mut fb_backend = SkiaBackend::with_text_engine(Arc::clone(&fontless));
+    fb_backend.register_table_system(TextInputSkiaSystem::new());
+    fb_backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 240.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        },
+    );
+    fb_backend.commit(&store, &changes).unwrap();
+    let mut fb_cpu = CpuSkiaSurface::with_text_engine(240, 200, 1.0, Arc::clone(&fontless)).unwrap();
+    let (fb_scene, fb_reg) = fb_backend.scene_paint_parts();
+    fb_cpu
+        .render_scene_cached_with_plugins(fb_scene, 1.0, ColorRgba::BLACK, Some((&store, fb_reg)))
+        .unwrap();
+    assert_eq!(fontless.measure_cache_len(), 0);
 
     // Live OS font-scale invalidation bumps font_epoch and flushes both `CosmicTextEngine` caches,
     // Taffy layout caches, and renderer-side `text_blobs` / plugin caches on the next frame.

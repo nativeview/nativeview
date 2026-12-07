@@ -95,6 +95,7 @@ pub(crate) fn theme_to_host_event(theme: ThemeSnapshot) -> DesktopHostEvent {
         flags: NV_DIRECT_EVENT_FLAG_RETAINED,
         payload: theme.to_repr_c_bytes().to_vec(),
         reduce_animations: Some(theme.reduced_motion),
+        font_scale_x1000: Some(theme.font_scale_x1000),
     }
 }
 
