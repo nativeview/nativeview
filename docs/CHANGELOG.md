@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native Darwin & Android Rich Clipboard Flutter Plugin (`packages/modules/clipboard/flutter`)
+
+- **Single-source `CLIPBOARD_POLICY` (`packages/modules/clipboard/src/contract.rs`)**:
+  - Declared `CLIPBOARD_POLICY` via `nv_policy!` (`CLIPBOARD_PNG_SIGNATURE`, `CLIPBOARD_MAX_IMAGE_PNG_BYTES`, `CLIPBOARD_MAX_FILE_LIST_COUNT`) and registered it in `packages/tools/xtask/src/policy_registry.rs`, replacing hand-copied constants across C++, Apple Objective-C, Windows C, Web JS, Android Kotlin, Dart, and the new Darwin Swift plugin.
+- **Flutter plugin leaf (`packages/modules/clipboard/flutter`, `nativeview_clipboard_flutter`)**:
+  - Added `FlutterRichClipboardChannel` (`MethodChannel('dev.nativeview.clipboard')`) supporting `readText`, `writeText`, `hasText`, `clear`, `readRich`, `writeRich`, `readImagePng`, `writeImagePng`, `readFiles`, `writeFiles`, and `hasFormat`, reusing `nativeview_clipboard_dart` validators and `NV_*` status mapping.
+  - Implemented shared Darwin iOS + macOS Swift `NvClipboardFlutterPlugin` (`darwin/Classes/Plugin.swift`) over `NSPasteboard` (with TIFF-to-PNG fallback and isolated named pasteboards) and `UIPasteboard`, verified on macOS + iOS Simulator with `-warnings-as-errors` and live isolated `NSPasteboard` runtime tests (`darwin/Tests/Runtime.swift` in `scripts/test-flutter-darwin.sh`).
+  - Implemented Android Kotlin `NvClipboardFlutterPlugin` (`android/.../NvClipboardFlutterPlugin.kt`) composing `AndroidClipboardHost` (`ClipboardManager`) with Robolectric unit tests (`NvClipboardFlutterPluginTest.kt`, registered in `gradle/test-settings.gradle.kts`).
+- **`standard-flutter` wiring (`packages/packs/standard-flutter/lib/src/adapters/clipboard.dart`)**:
+  - Wired `FlutterClipboardAdapter` to `FlutterRichClipboardChannel` for full plain-text, HTML/RTF, `ImagePng`, `FileList`, `hasFormat`, and `clear` support, keeping automatic `MissingPluginException` fallback to `services.Clipboard` for text operations when the native plugin is not registered.
+
+---
+
 ## Bidirectional Apple VoiceOver & Android TalkBack Screen-Reader Actions
 
 - **Apple VoiceOver (`packages/backends/apple/{include/nv/apple/support.h,SceneNodes.mm,Support.mm}`)**:

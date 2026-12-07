@@ -23,6 +23,7 @@ dependencies:
     sdk: flutter
   nativeview_charts_flutter: ^0.1.0-rc.1
   nativeview_clipboard_dart: ^0.1.0-rc.1
+  nativeview_clipboard_flutter: ^0.1.0-rc.1
   nativeview_date_text_flutter: ^0.1.0-rc.1
   nativeview_filesystem_dart: ^0.1.0-rc.1
   nativeview_flutter: ^0.1.0-rc.1

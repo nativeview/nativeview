@@ -30,6 +30,7 @@ workspace:
   # Wave 1 Flutter Module Leaves
   - packages/modules/camera/flutter
   - packages/modules/charts/flutter
+  - packages/modules/clipboard/flutter
   - packages/modules/date-text/flutter
   - packages/modules/gauge/flutter
   - packages/modules/image/flutter

@@ -101,7 +101,8 @@ use std::sync::Mutex;
 
 pub use contract::{
     has_non_empty_text, payload_has_format, validate_clipboard_files, validate_clipboard_png,
-    validate_clipboard_text, validate_rich_payload, ClipboardRules, MAX_FILE_LIST_COUNT,
+    validate_clipboard_text, validate_rich_payload, ClipboardRules, CLIPBOARD_MAX_FILE_LIST_COUNT,
+    CLIPBOARD_MAX_IMAGE_PNG_BYTES, CLIPBOARD_PNG_SIGNATURE, CLIPBOARD_POLICY, MAX_FILE_LIST_COUNT,
     MAX_IMAGE_PNG_BYTES, PNG_SIGNATURE,
 };
 pub use spec::{

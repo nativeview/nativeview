@@ -10,6 +10,8 @@
  * capture listeners keep it current.
  */
 
+import { NvClipboardPolicy } from './nv_clipboard_policy.generated.js';
+
 /** @typedef {import('../ts/clipboard_hybrid.generated.js').ClipboardFormat} ClipboardFormat */
 /** @typedef {import('../ts/clipboard_hybrid.generated.js').HybridClipboardHost} HybridClipboardHost */
 /** @typedef {import('../ts/clipboard_hybrid.generated.js').RichClipboardPayload} RichClipboardPayload */
@@ -18,10 +20,8 @@
 const FMT_PLAIN_TEXT = 1;
 const FMT_HTML = 2;
 const FMT_RTF = 3;
-const FMT_IMAGE_PNG = 4;
-const FMT_FILE_LIST = 5;
-const MAX_IMAGE_PNG_BYTES = 64 * 1024 * 1024;
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const FMT_PNG = 4;
+const FMT_FILES = 5;
 
 /**
  * Verify 8-byte PNG signature and bounded size.
@@ -29,11 +29,12 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
  * @returns {boolean}
  */
 function hasPngSignature(bytes) {
-  if (bytes.byteLength < PNG_SIGNATURE.length || bytes.byteLength > MAX_IMAGE_PNG_BYTES) {
+  const sig = NvClipboardPolicy.clipboardPngSignature;
+  if (bytes.byteLength < sig.length || bytes.byteLength > NvClipboardPolicy.clipboardMaxImagePngBytes) {
     return false;
   }
-  for (let i = 0; i < PNG_SIGNATURE.length; i += 1) {
-    if (bytes[i] !== PNG_SIGNATURE[i]) return false;
+  for (let i = 0; i < sig.length; i += 1) {
+    if (bytes[i] !== sig[i]) return false;
   }
   return true;
 }
@@ -87,7 +88,10 @@ class WebClipboardHost {
     const rtf = dt.getData('text/rtf');
     const hasRich = Boolean(plain || html || rtf);
     const names = dt.files && dt.files.length > 0
-      ? Array.from(dt.files).map((f) => f.name).filter((n) => n.length > 0)
+      ? Array.from(dt.files)
+          .map((f) => f.name)
+          .filter((n) => n.length > 0)
+          .slice(0, NvClipboardPolicy.clipboardMaxFileListCount)
       : [];
     const hasFiles = names.length > 0;
     if (!hasRich && !hasFiles) return false;
@@ -225,10 +229,10 @@ class WebClipboardHost {
 
   /** @param {ClipboardFormat} format */
   hasFormat(format) {
-    if (format === FMT_IMAGE_PNG) {
-      return this.shadowPng !== null && this.shadowPng.byteLength >= 8;
+    if (format === FMT_PNG) {
+      return this.shadowPng !== null && this.shadowPng.byteLength >= NvClipboardPolicy.clipboardPngSignature.length;
     }
-    if (format === FMT_FILE_LIST) {
+    if (format === FMT_FILES) {
       return this.shadowFiles !== null && this.shadowFiles.length > 0;
     }
     if (this.shadow === null) return false;
@@ -366,7 +370,10 @@ class WebClipboardHost {
         for (const item of items) {
           if (item.types.includes('image/png')) {
             const blob = await item.getType('image/png');
-            if (blob.size < PNG_SIGNATURE.length || blob.size > MAX_IMAGE_PNG_BYTES) {
+            if (
+              blob.size < NvClipboardPolicy.clipboardPngSignature.length ||
+              blob.size > NvClipboardPolicy.clipboardMaxImagePngBytes
+            ) {
               throw this.rt.fail(this.rt.Codec, 'clipboard image/png blob size is out of bounds');
             }
             const bytes = new Uint8Array(await blob.arrayBuffer());

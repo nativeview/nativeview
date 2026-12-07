@@ -7,6 +7,7 @@ library;
 
 export 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
 export 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
+export 'package:nativeview_clipboard_flutter/nativeview_clipboard_flutter.dart';
 export 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
 export 'package:nativeview_filesystem_dart/nativeview_filesystem_dart.dart';
 export 'package:nativeview_flutter/nativeview_flutter.dart';

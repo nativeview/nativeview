@@ -8,6 +8,7 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 
 import 'clipboard_hybrid.generated.dart';
+import 'nv_clipboard_policy.generated.dart';
 
 /// Platform clipboard backend bound by a Dart/Flutter host (e.g. Flutter `ServicesBinding`).
 abstract interface class ClipboardPlatformAdapter {
@@ -69,20 +70,17 @@ abstract interface class ClipboardPlatformAdapter {
   Future<void> writeFilesAsync(List<String> paths);
 }
 
-const int _maxImagePngBytes = 64 * 1024 * 1024;
-const int _maxFileListCount = 4096;
-const List<int> _pngSignature = <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-
 /// Validates PNG bytes per the shared NV clipboard contract (8-byte PNG signature & <= 64 MiB).
 void validateClipboardPng(Uint8List png) {
-  if (png.length < _pngSignature.length || png.length > _maxImagePngBytes) {
+  const sig = NvClipboardPolicy.clipboardPngSignature;
+  if (png.length < sig.length || png.length > NvClipboardPolicy.clipboardMaxImagePngBytes) {
     throw DirectException(
       ModStatus.invalidArg.code,
       'clipboard PNG must be between 8 bytes and 64 MiB',
     );
   }
-  for (var i = 0; i < _pngSignature.length; i++) {
-    if (png[i] != _pngSignature[i]) {
+  for (var i = 0; i < sig.length; i++) {
+    if (png[i] != sig[i]) {
       throw DirectException(
         ModStatus.invalidArg.code,
         'clipboard PNG does not start with valid PNG signature',
@@ -93,10 +91,11 @@ void validateClipboardPng(Uint8List png) {
 
 /// Validates a file-path list per the shared NV clipboard contract (1..=4096 non-empty, no NULs).
 void validateClipboardFiles(List<String> paths) {
-  if (paths.isEmpty || paths.length > _maxFileListCount) {
+  const maxFiles = NvClipboardPolicy.clipboardMaxFileListCount;
+  if (paths.isEmpty || paths.length > maxFiles) {
     throw DirectException(
       ModStatus.invalidArg.code,
-      'clipboard file list must contain 1..=$_maxFileListCount entries',
+      'clipboard file list must contain 1..=$maxFiles entries',
     );
   }
   for (final p in paths) {
@@ -359,7 +358,8 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
           _payload?.plainText != null && _payload!.plainText!.isNotEmpty,
         ClipboardFormat.html => _payload?.html != null && _payload!.html!.isNotEmpty,
         ClipboardFormat.rtf => _payload?.rtf != null && _payload!.rtf!.isNotEmpty,
-        ClipboardFormat.imagePng => _png != null && _png!.length >= _pngSignature.length,
+        ClipboardFormat.imagePng =>
+          _png != null && _png!.length >= NvClipboardPolicy.clipboardPngSignature.length,
         ClipboardFormat.fileList => _files != null && _files!.isNotEmpty,
       };
 

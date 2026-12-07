@@ -3,6 +3,7 @@
 #pragma once
 
 #include <nv/host/direct_hybrid.hpp>
+#include "nv_clipboard_policy.generated.h"
 
 #include <algorithm>
 #include <array>
@@ -20,10 +21,8 @@
 
 namespace nv::clipboard_detail {
 
-inline constexpr std::array<uint8_t, 8> kPngSignature = {
-    0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n'};
-inline constexpr size_t kMaxImagePngBytes = 64u * 1024u * 1024u;
-inline constexpr size_t kMaxFileListCount = 4096u;
+inline constexpr size_t kMaxImagePngBytes = static_cast<size_t>(NV_CLIPBOARD_MAX_IMAGE_PNG_BYTES);
+inline constexpr size_t kMaxFileListCount = static_cast<size_t>(NV_CLIPBOARD_MAX_FILE_LIST_COUNT);
 
 inline void collect_utf8_bytes(void* ctx, const uint8_t* ptr, size_t len) noexcept {
   auto* out = static_cast<std::string*>(ctx);
@@ -40,8 +39,8 @@ inline void collect_raw_bytes(void* ctx, const uint8_t* ptr, size_t len) noexcep
 }
 
 inline void validate_png_bytes(std::span<const uint8_t> png) {
-  if (png.size() < kPngSignature.size() || png.size() > kMaxImagePngBytes ||
-      std::memcmp(png.data(), kPngSignature.data(), kPngSignature.size()) != 0) {
+  if (png.size() < NV_CLIPBOARD_PNG_SIGNATURE_COUNT || png.size() > kMaxImagePngBytes ||
+      std::memcmp(png.data(), NV_CLIPBOARD_PNG_SIGNATURE, NV_CLIPBOARD_PNG_SIGNATURE_COUNT) != 0) {
     throw nv::host::DirectError(
         NV_MOD_INVALID_ARG, "clipboard PNG must start with 8-byte PNG signature and be <= 64 MiB");
   }

@@ -27,9 +27,8 @@ extern "C" {
 #define NV_CLIP_APPLE_FMT_IMAGE_PNG 4u
 #define NV_CLIP_APPLE_FMT_FILE_LIST 5u
 
-/* Payload bounds matching `ClipboardRules` in `src/contract.rs`. */
-#define NV_CLIP_APPLE_MAX_IMAGE_PNG_BYTES (64u * 1024u * 1024u)
-#define NV_CLIP_APPLE_MAX_FILE_LIST_COUNT 4096u
+/* Payload bounds live in single-source `nv_clipboard_policy.generated.h` (`CLIPBOARD_POLICY`). */
+size_t nv_clip_apple_max_file_list_count(void);
 
 /* Cargo builds rename symbols so static Rust + Swift/ObjC host linkage can never collide. */
 #ifdef NV_CLIP_APPLE_RUST_BUILD
@@ -45,6 +44,7 @@ extern "C" {
 #define nv_clip_apple_write_image_png nv_clip_apple_rs_write_image_png
 #define nv_clip_apple_read_files nv_clip_apple_rs_read_files
 #define nv_clip_apple_write_files nv_clip_apple_rs_write_files
+#define nv_clip_apple_max_file_list_count nv_clip_apple_rs_max_file_list_count
 #endif
 
 /* Invoked synchronously while UTF-8 bytes remain valid (`ptr` is non-NULL; `len` may be 0). */

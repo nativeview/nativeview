@@ -352,7 +352,7 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
 
     public func writeFiles(surface: NvSurfaceToken, paths: [String]) throws {
         _ = surface
-        guard !paths.isEmpty && paths.count <= Int(NV_CLIP_APPLE_MAX_FILE_LIST_COUNT) else {
+        guard !paths.isEmpty && paths.count <= Int(nv_clip_apple_max_file_list_count()) else {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
         var nulBuf: [UInt8] = []

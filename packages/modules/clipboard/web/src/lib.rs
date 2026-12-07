@@ -14,7 +14,11 @@ use std::sync::Arc;
 use nativeview_abi::OwnedHostOps;
 use nativeview_clipboard::{ClipboardService, NvModClipboardHostOps};
 
-nativeview_clipboard::export_clipboard_web_host!(nativeview_clipboard::spec, "/js/host.js");
+nativeview_clipboard::export_clipboard_web_host!(
+    nativeview_clipboard::spec,
+    "/js/host.js",
+    files = ["/js/nv_clipboard_policy.generated.js"]
+);
 
 /// The browser clipboard backend of this target.
 #[cfg(target_arch = "wasm32")]

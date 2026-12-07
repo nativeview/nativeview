@@ -3,3 +3,4 @@ library;
 
 export 'src/clipboard_hybrid.generated.dart';
 export 'src/host.dart';
+export 'src/nv_clipboard_policy.generated.dart';

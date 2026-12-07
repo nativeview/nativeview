@@ -6,6 +6,11 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#if defined(__has_include) && __has_include("../cxx/include/nv/clipboard/nv_clipboard_policy.generated.h")
+#include "../cxx/include/nv/clipboard/nv_clipboard_policy.generated.h"
+#else
+#include "nv_clipboard_policy.generated.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,9 +32,9 @@ extern "C" {
 #define NV_CLIP_WIN_FMT_IMAGE_PNG 4u
 #define NV_CLIP_WIN_FMT_FILE_LIST 5u
 
-/* Payload bounds matching `ClipboardRules` in `src/contract.rs`. */
-#define NV_CLIP_WIN_MAX_IMAGE_PNG_BYTES (64u * 1024u * 1024u)
-#define NV_CLIP_WIN_MAX_FILE_LIST_COUNT 4096u
+/* Payload bounds from single-source `nv_clipboard_policy.generated.h` (`CLIPBOARD_POLICY`). */
+#define NV_CLIP_WIN_MAX_IMAGE_PNG_BYTES NV_CLIPBOARD_MAX_IMAGE_PNG_BYTES
+#define NV_CLIP_WIN_MAX_FILE_LIST_COUNT NV_CLIPBOARD_MAX_FILE_LIST_COUNT
 
 /* Cargo builds rename symbols so static Rust + C++ host linkage can never collide. */
 #ifdef NV_CLIP_WIN_RUST_BUILD

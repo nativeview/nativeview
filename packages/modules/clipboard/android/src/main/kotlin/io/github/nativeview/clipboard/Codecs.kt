@@ -1,6 +1,7 @@
 package io.github.nativeview.clipboard
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.NvClipboardPolicy
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -8,12 +9,12 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 
 internal object Codecs {
-    const val MAX_IMAGE_PNG_BYTES = 64 * 1024 * 1024
-    const val MAX_FILE_LIST_COUNT = 4096
+    const val MAX_IMAGE_PNG_BYTES = NvClipboardPolicy.CLIPBOARD_MAX_IMAGE_PNG_BYTES
+    const val MAX_FILE_LIST_COUNT = NvClipboardPolicy.CLIPBOARD_MAX_FILE_LIST_COUNT
 
-    private val PNG_SIGNATURE = byteArrayOf(
-        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-    )
+    private val PNG_SIGNATURE = ByteArray(NvClipboardPolicy.CLIPBOARD_PNG_SIGNATURE.size) { i ->
+        NvClipboardPolicy.CLIPBOARD_PNG_SIGNATURE[i].toByte()
+    }
 
     private fun hexVal(b: Int): Int = when (b) {
         in '0'.code..'9'.code -> b - '0'.code

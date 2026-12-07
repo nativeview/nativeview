@@ -1,4 +1,9 @@
 #import "nv/clipboard/apple/core.h"
+#if defined(__has_include) && __has_include("../../../cxx/include/nv/clipboard/nv_clipboard_policy.generated.h")
+#include "../../../cxx/include/nv/clipboard/nv_clipboard_policy.generated.h"
+#else
+#include "nv_clipboard_policy.generated.h"
+#endif
 
 #if !__has_feature(objc_arc)
 #error "core.m requires Objective-C ARC (-fobjc-arc)"
@@ -270,10 +275,14 @@ static NSString * _Nullable uti_for_format(uint8_t format) {
   }
 }
 
+size_t nv_clip_apple_max_file_list_count(void) {
+  return (size_t)NV_CLIPBOARD_MAX_FILE_LIST_COUNT;
+}
+
 static int is_valid_png_bytes(const uint8_t * _Nullable bytes, size_t len) {
-  static const uint8_t kPngSig[8] = {0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n'};
-  return bytes != NULL && len >= 8u && len <= NV_CLIP_APPLE_MAX_IMAGE_PNG_BYTES &&
-         memcmp(bytes, kPngSig, 8u) == 0;
+  return bytes != NULL && len >= (size_t)NV_CLIPBOARD_PNG_SIGNATURE_COUNT &&
+         len <= (size_t)NV_CLIPBOARD_MAX_IMAGE_PNG_BYTES &&
+         memcmp(bytes, NV_CLIPBOARD_PNG_SIGNATURE, (size_t)NV_CLIPBOARD_PNG_SIGNATURE_COUNT) == 0;
 }
 
 static int is_hex_digit(uint8_t c) {
@@ -302,7 +311,7 @@ static int32_t append_file_url_path(NSURL * _Nullable url, NSMutableData * _Nonn
   if ([url.absoluteString rangeOfString:@"%00"].length > 0u) return NV_CLIP_APPLE_CODEC;
   NSString *path = [url.path precomposedStringWithCanonicalMapping];
   if (path == nil || path.length == 0u) return NV_CLIP_APPLE_OK;
-  if (++(*count) > NV_CLIP_APPLE_MAX_FILE_LIST_COUNT) return NV_CLIP_APPLE_CODEC;
+  if (++(*count) > (NSUInteger)NV_CLIPBOARD_MAX_FILE_LIST_COUNT) return NV_CLIP_APPLE_CODEC;
   NSData *utf8 = [path dataUsingEncoding:NSUTF8StringEncoding];
   if (utf8 == nil || utf8.length == 0u || memchr(utf8.bytes, 0, (size_t)utf8.length) != NULL) {
     return NV_CLIP_APPLE_CODEC;
@@ -574,7 +583,7 @@ int32_t nv_clip_apple_write_files(
       const uint8_t *nul = (const uint8_t *)memchr(nul_paths + i, 0, total_len - i);
       const size_t end = (nul != NULL) ? (size_t)(nul - nul_paths) : total_len;
       const size_t seg_len = end - i;
-      if (seg_len == 0u || urls.count >= NV_CLIP_APPLE_MAX_FILE_LIST_COUNT) {
+      if (seg_len == 0u || urls.count >= (NSUInteger)NV_CLIPBOARD_MAX_FILE_LIST_COUNT) {
         return NV_CLIP_APPLE_INVALID_ARG;
       }
       int32_t err = NV_CLIP_APPLE_OK;

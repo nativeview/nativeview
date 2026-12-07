@@ -37,10 +37,13 @@ WEBVIEW_CLASSES="$REPO_ROOT/packages/modules/webview/flutter/darwin/Classes"
 WEBVIEW_TESTS="$REPO_ROOT/packages/modules/webview/flutter/darwin/Tests"
 VIDEO_CLASSES="$REPO_ROOT/packages/modules/video/flutter/darwin/Classes"
 VIDEO_TESTS="$REPO_ROOT/packages/modules/video/flutter/darwin/Tests"
+CLIPBOARD_CLASSES="$REPO_ROOT/packages/modules/clipboard/flutter/darwin/Classes"
+CLIPBOARD_TESTS="$REPO_ROOT/packages/modules/clipboard/flutter/darwin/Tests"
 
 for generated in \
   "$WEBVIEW_CLASSES/NvWebviewPolicy.generated.swift" \
-  "$VIDEO_CLASSES/NvVideoPolicy.generated.swift"; do
+  "$VIDEO_CLASSES/NvVideoPolicy.generated.swift" \
+  "$CLIPBOARD_CLASSES/NvClipboardPolicy.generated.swift"; do
   if [ ! -f "$generated" ]; then
     echo "[flutter-darwin] error: missing generated policy file $generated (run \`cargo xtask codegen abi\`)" >&2
     exit 1
@@ -78,6 +81,20 @@ xcrun swiftc -typecheck -warnings-as-errors \
   -F "$IOS_SIM_FW_DIR" \
   "$VIDEO_CLASSES"/*.swift
 
+echo "[flutter-darwin] typechecking clipboard plugin (macOS $MACOS_TARGET)..."
+xcrun swiftc -typecheck -warnings-as-errors \
+  -sdk "$MACOS_SDK" \
+  -target "$MACOS_TARGET" \
+  -F "$MACOS_FW_DIR" \
+  "$CLIPBOARD_CLASSES"/*.swift
+
+echo "[flutter-darwin] typechecking clipboard plugin (iOS Simulator $IOS_SIM_TARGET)..."
+xcrun swiftc -typecheck -warnings-as-errors \
+  -sdk "$IOS_SIM_SDK" \
+  -target "$IOS_SIM_TARGET" \
+  -F "$IOS_SIM_FW_DIR" \
+  "$CLIPBOARD_CLASSES"/*.swift
+
 echo "[flutter-darwin] building & running live macOS WKWebView runtime tests..."
 xcrun swiftc -warnings-as-errors -parse-as-library \
   -sdk "$MACOS_SDK" \
@@ -101,3 +118,15 @@ xcrun swiftc -warnings-as-errors -parse-as-library \
   "$VIDEO_TESTS/Runtime.swift" \
   -o "$WORK_DIR/video_darwin_tests"
 "$WORK_DIR/video_darwin_tests"
+
+echo "[flutter-darwin] building & running live macOS NSPasteboard runtime tests..."
+xcrun swiftc -warnings-as-errors -parse-as-library \
+  -sdk "$MACOS_SDK" \
+  -target "$MACOS_TARGET" \
+  -F "$MACOS_FW_DIR" \
+  -Xlinker -rpath -Xlinker "$MACOS_FW_DIR" \
+  -framework FlutterMacOS -framework AppKit -framework Foundation \
+  "$CLIPBOARD_CLASSES"/*.swift \
+  "$CLIPBOARD_TESTS/Runtime.swift" \
+  -o "$WORK_DIR/clipboard_darwin_tests"
+"$WORK_DIR/clipboard_darwin_tests"

@@ -10,19 +10,60 @@
 //!   where inspecting clipboard contents would trigger a system paste privacy prompt and the OS
 //!   metadata check (`hasStrings` / `primaryClipDescription`) is used instead.
 
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
 
 use crate::spec::{ClipboardContract, ClipboardFormat, RichClipboardPayload};
 
+nativeview_abi::nv_policy! {
+    /// Clipboard binary image and file-list payload caps (`nativeview_clipboard::contract`).
+    pub policy CLIPBOARD_POLICY = "clipboard" in PolicyHome::Module("clipboard"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/clipboard/cxx/include/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/clipboard/apple/Sources/NativeViewClipboardAppleCore/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/clipboard/windows/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/clipboard/flutter/darwin/Classes/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Kotlin,
+            path: "packages/modules/clipboard/android/src/main/kotlin/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::JavaScript,
+            path: "packages/modules/clipboard/web/js/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/clipboard/dart/lib/",
+        },
+    ];
+    /// Standard 8-byte PNG file signature (`\x89PNG\r\n\x1a\n`).
+    pub const CLIPBOARD_PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    /// Maximum PNG image clipboard payload size in bytes (64 MiB).
+    pub const CLIPBOARD_MAX_IMAGE_PNG_BYTES: usize = 64 * 1024 * 1024;
+    /// Maximum number of file entries accepted in a single clipboard file list.
+    pub const CLIPBOARD_MAX_FILE_LIST_COUNT: usize = 4_096;
+}
+
 /// Standard 8-byte PNG file signature (`\x89PNG\r\n\x1a\n`).
-pub const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
+pub const PNG_SIGNATURE: [u8; 8] = CLIPBOARD_PNG_SIGNATURE;
 
 /// Maximum PNG image clipboard payload size in bytes (64 MiB).
-pub const MAX_IMAGE_PNG_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_IMAGE_PNG_BYTES: usize = CLIPBOARD_MAX_IMAGE_PNG_BYTES;
 
 /// Maximum number of file entries accepted in a single clipboard file list.
-pub const MAX_FILE_LIST_COUNT: usize = 4_096;
+pub const MAX_FILE_LIST_COUNT: usize = CLIPBOARD_MAX_FILE_LIST_COUNT;
 
 /// Clipboard's spec contract (`contract = "crate::ClipboardRules"`): every write is validated once,
 /// in Rust, for every platform leaf and every in-process caller.

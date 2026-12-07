@@ -347,11 +347,13 @@ int32_t nv_clip_win_decode_cf_html(
 }
 
 int32_t nv_clip_win_validate_png(const uint8_t* png, size_t png_len) {
-  static const uint8_t kPngSig[8] = {0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n'};
-  if (png == NULL || png_len < 8u || png_len > NV_CLIP_WIN_MAX_IMAGE_PNG_BYTES) {
+  if (png == NULL || png_len < (size_t)NV_CLIPBOARD_PNG_SIGNATURE_COUNT ||
+      png_len > (size_t)NV_CLIPBOARD_MAX_IMAGE_PNG_BYTES) {
     return NV_CLIP_WIN_INVALID_ARG;
   }
-  return memcmp(png, kPngSig, 8u) == 0 ? NV_CLIP_WIN_OK : NV_CLIP_WIN_INVALID_ARG;
+  return memcmp(png, NV_CLIPBOARD_PNG_SIGNATURE, (size_t)NV_CLIPBOARD_PNG_SIGNATURE_COUNT) == 0
+             ? NV_CLIP_WIN_OK
+             : NV_CLIP_WIN_INVALID_ARG;
 }
 
 static uint32_t read_le32(const uint8_t* src) {

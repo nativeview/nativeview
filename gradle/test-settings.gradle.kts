@@ -57,6 +57,7 @@ val testProjects = linkedMapOf(
     "nativeview-charts-android" to "packages/modules/charts/android",
     "nativeview-charts-compose" to "packages/modules/charts/compose",
     "nativeview-clipboard-android" to "packages/modules/clipboard/android",
+    "nativeview-clipboard-flutter-android" to "packages/modules/clipboard/flutter/android",
     "nativeview-date-text-android" to "packages/modules/date-text/android",
     "nativeview-date-text-compose" to "packages/modules/date-text/compose",
     "nativeview-filesystem-android" to "packages/modules/filesystem/android",
