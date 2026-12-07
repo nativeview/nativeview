@@ -1,6 +1,8 @@
 //! Action and display components: [`ControlAction`], [`PressAction`], [`ToggleAction`],
 //! [`Button`], [`IconButton`], and [`Badge`].
 
+mod types;
+
 use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
@@ -9,8 +11,8 @@ use nativeview_store::ValidatedEvent;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction, TextAlign};
 use nativeview_view::{
-    component, AnyModifier, AnyView, AriaProps, Modifier, ModifierList, Node, OptProp, OptTextProp,
-    Prop, Show, Text, TextProp, TypedEventModifier, View,
+    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    TextProp, TypedEventModifier, View,
 };
 
 use crate::components::interactive::{with_pressable_states, InteractionProps};
@@ -20,99 +22,9 @@ use crate::components::tooltip::{
 };
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Theme};
-
-/// Declarative action bound to an interactive control (`Button`, `IconButton`, `Checkbox`,
-/// `Switch`), pairing a node [`AnyModifier`] with an optional in-process [`Callback<Arg>`].
-///
-/// - [`Self::from_modifier`] attaches declarative node table rows (for example `nv.widget.action`
-///   for host-dispatched WidgetKit/AppIntent actions) without subscribing to in-process press/key
-///   events, keeping `Interaction::LISTENERS` free of `InteractionEvent::Press`.
-/// - `invoke` handles gated in-process interactive callbacks (invoked only when the control is not
-///   `disabled`/`loading`).
-pub struct ControlAction<Arg: 'static = ()> {
-    pub modifier: AnyModifier,
-    pub invoke: Option<Callback<Arg>>,
-}
-
-/// Press action bound to [`Button`] / [`IconButton`].
-pub type PressAction = ControlAction<()>;
-
-/// Toggle action bound to [`crate::Checkbox`] / [`crate::Switch`].
-pub type ToggleAction = ControlAction<bool>;
-
-impl<Arg: 'static> ControlAction<Arg> {
-    /// Creates a table-only / host-dispatched action with no in-process callback.
-    #[inline]
-    pub fn from_modifier(modifier: impl Modifier + 'static) -> Self {
-        Self {
-            modifier: AnyModifier::new(modifier),
-            invoke: None,
-        }
-    }
-
-    /// Creates a dual-mode action pairing a node modifier with an in-process callback.
-    #[inline]
-    pub fn new(modifier: impl Modifier + 'static, invoke: impl Into<Callback<Arg>>) -> Self {
-        Self {
-            modifier: AnyModifier::new(modifier),
-            invoke: Some(invoke.into()),
-        }
-    }
-
-    /// Creates an in-process callback action with a no-op modifier.
-    #[inline]
-    pub fn on_invoke(invoke: impl Into<Callback<Arg>>) -> Self {
-        Self {
-            modifier: AnyModifier::new(()),
-            invoke: Some(invoke.into()),
-        }
-    }
-
-    /// Splits this action into its `(modifier, invoke)` components on mount.
-    #[inline]
-    pub fn into_parts(self) -> (AnyModifier, Option<Callback<Arg>>) {
-        (self.modifier, self.invoke)
-    }
-
-    /// Invokes the optional callback, if present.
-    #[inline]
-    pub fn call(&self, arg: Arg) {
-        if let Some(cb) = self.invoke {
-            let _ = cb.try_call(arg);
-        }
-    }
-}
-
-/// Visual hierarchy variants for [`Button`] and [`IconButton`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ButtonVariant {
-    #[default]
-    Primary,
-    Secondary,
-    Ghost,
-    Destructive,
-    Outline,
-}
-
-/// Control sizing tokens for [`Button`] and [`IconButton`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ButtonSize {
-    Sm,
-    #[default]
-    Md,
-    Lg,
-}
-
-/// Semantic status tone for [`Badge`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BadgeVariant {
-    #[default]
-    Neutral,
-    Accent,
-    Success,
-    Warning,
-    Danger,
-}
+pub use types::{
+    BadgeVariant, ButtonSize, ButtonVariant, ControlAction, PressAction, ToggleAction,
+};
 
 fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32, f32) {
     let pad_scale = match theme.density {
@@ -148,6 +60,19 @@ fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32, f32) 
 /// Accessible button supporting 5 variants, 3 sizes, loading/disabled guards, focus ring,
 /// declarative [`PressAction`] / `with: ModifierList` composition, and `Enter`/`Space` keyboard
 /// activation.
+///
+/// # Examples
+///
+/// ```
+/// use nativeview_ui::{Button, ButtonSize, ButtonVariant};
+/// use nativeview_view::{view, IntoAnyView};
+///
+/// let _btn = view! {
+///     Button(variant: ButtonVariant::Primary, size: ButtonSize::Md) {
+///         "Save changes"
+///     }
+/// };
+/// ```
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Button(

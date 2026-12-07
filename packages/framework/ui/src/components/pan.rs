@@ -31,27 +31,35 @@ pub enum PanPhase {
 /// Snapshot delivered to [`PanNodeExt::on_pan`] callbacks (plain `Copy`, zero heap allocations).
 #[derive(Debug, Clone, Copy)]
 pub struct PanEvent {
+    /// Current lifecycle phase of the pan gesture.
     pub phase: PanPhase,
-    /// Current pointer coordinates in logical surface pixels.
+    /// Current horizontal pointer coordinate in logical surface pixels.
     pub x: f32,
+    /// Current vertical pointer coordinate in logical surface pixels.
     pub y: f32,
-    /// Coordinates where the pan began.
+    /// Horizontal coordinate where the pan began.
     pub start_x: f32,
+    /// Vertical coordinate where the pan began.
     pub start_y: f32,
-    /// Incremental delta since the previous sample (`0.0` on [`PanPhase::Start`]).
+    /// Incremental horizontal delta since the previous sample (`0.0` on [`PanPhase::Start`]).
     pub dx: f32,
+    /// Incremental vertical delta since the previous sample (`0.0` on [`PanPhase::Start`]).
     pub dy: f32,
-    /// Total displacement from the start point (`x - start_x`, `y - start_y`).
+    /// Total horizontal displacement from the start point (`x - start_x`).
     pub total_dx: f32,
+    /// Total vertical displacement from the start point (`y - start_y`).
     pub total_dy: f32,
-    /// Peak absolute X / Y displacement reached during the gesture (for click suppression).
+    /// Peak absolute horizontal displacement reached during the gesture (for click suppression).
     pub max_abs_dx: f32,
+    /// Peak absolute vertical displacement reached during the gesture (for click suppression).
     pub max_abs_dy: f32,
-    /// Smoothed horizontal / vertical pointer velocity (`px/s`, `0.0` on `Start` and `Cancel`).
+    /// Smoothed horizontal pointer velocity (`px/s`, `0.0` on `Start` and `Cancel`).
     pub vx: f32,
+    /// Smoothed vertical pointer velocity (`px/s`, `0.0` on `Start` and `Cancel`).
     pub vy: f32,
-    /// Capture-owner target-local normalized `(norm_x, norm_y)` when `TARGET_LOCAL_NORM` is set.
+    /// Capture-owner target-local normalized horizontal coordinate when `TARGET_LOCAL_NORM` is set.
     pub norm_x: Option<f32>,
+    /// Capture-owner target-local normalized vertical coordinate when `TARGET_LOCAL_NORM` is set.
     pub norm_y: Option<f32>,
     /// Pointer ID owning this pan gesture.
     pub pointer_id: u32,
@@ -100,7 +108,7 @@ fn sample_ms(ev_ts_us: u64) -> u64 {
 /// Extension adding [`Self::on_pan`] to [`Node`].
 pub trait PanNodeExt {
     /// Attaches a unified primary-pointer pan gesture listener (`PointerDown` / `PointerMove` /
-    /// `PointerUp` / `PointerCancel` / `LostPointerCapture`) backed by [`VelocityTracker::DRAG`].
+    /// `PointerUp` / `PointerCancel` / `LostPointerCapture`) backed by [`VelocityTrackerConfig::DRAG`].
     ///
     /// Pair with `.capture_on_primary_down()` in the node's style when the drag should stay
     /// captured past the node's bounds.

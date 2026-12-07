@@ -6,9 +6,13 @@ const EPS: f32 = 1e-4;
 /// Snap detent representing the sheet's height as a fraction (`0.0..=1.0`) of the viewport.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SheetDetent {
+    /// Compact peek detent (`25%` of viewport height).
     Peek,
+    /// Half-height detent (`50%` of viewport height).
     Half,
+    /// Expanded near-full detent (`92%` of viewport height).
     Full,
+    /// Custom viewport height fraction (clamped to `0.05..=1.0`).
     Custom(f32),
 }
 
@@ -38,22 +42,33 @@ impl SheetDetent {
 pub enum DragHandoff {
     /// The sheet absorbed part or all of the drag gesture (plus any overflow passed to inner scroll).
     SheetMoved {
+        /// New sheet height as a fraction of viewport height.
         height_fraction: f32,
+        /// Vertical drag delta consumed by resizing the sheet.
         consumed_dy: f32,
+        /// Remaining vertical delta forwarded to inner content scrolling.
         remaining_scroll_dy: f32,
     },
     /// The drag gesture was handed off entirely to the inner scroll container.
-    InnerScroll { delta_y: f32 },
+    InnerScroll {
+        /// Vertical scroll delta forwarded to inner content.
+        delta_y: f32,
+    },
 }
 
 /// Resolution returned by [`BottomSheetState::end_drag`] after velocity & position snapping.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SheetSnapOutcome {
+    /// Sheet settled at a configured detent.
     Snapped {
+        /// Index into [`BottomSheetState::detents`].
         index: usize,
+        /// Target [`SheetDetent`].
         detent: SheetDetent,
+        /// Resolved viewport height fraction.
         fraction: f32,
     },
+    /// Sheet was dismissed below the lowest detent.
     Dismissed,
 }
 
@@ -103,11 +118,13 @@ impl BottomSheetState {
         }
     }
 
+    /// Configures whether dragging below the lowest detent can dismiss the sheet.
     pub fn with_dismissible(mut self, dismissible: bool) -> Self {
         self.dismissible = dismissible;
         self
     }
 
+    /// Sets the flick velocity threshold in logical pixels per second.
     pub fn with_flick_threshold(mut self, px_per_sec: f32) -> Self {
         if px_per_sec.is_finite() && px_per_sec > 0.0 {
             self.flick_velocity_threshold = px_per_sec;
@@ -115,6 +132,7 @@ impl BottomSheetState {
         self
     }
 
+    /// Sets the initial open state.
     pub fn with_open(mut self, open: bool) -> Self {
         self.open = open;
         if !open {
@@ -123,62 +141,74 @@ impl BottomSheetState {
         self
     }
 
+    /// Returns `true` while the bottom sheet is open.
     #[inline]
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// Returns `true` while a vertical drag gesture is actively resizing the sheet.
     #[inline]
     pub fn is_dragging(&self) -> bool {
         self.dragging
     }
 
+    /// Returns the sorted, deduplicated list of configured [`SheetDetent`] stops.
     #[inline]
     pub fn detents(&self) -> &[SheetDetent] {
         &self.detents
     }
 
+    /// Returns the index of the currently active detent.
     #[inline]
     pub fn active_index(&self) -> usize {
         self.active_index
     }
 
+    /// Returns the currently active [`SheetDetent`].
     #[inline]
     pub fn active_detent(&self) -> SheetDetent {
         self.detents[self.active_index]
     }
 
+    /// Returns the current sheet height as a fraction of viewport height.
     #[inline]
     pub fn height_fraction(&self) -> f32 {
         self.height_fraction
     }
 
+    /// Returns the lowest configured detent fraction.
     #[inline]
     pub fn min_fraction(&self) -> f32 {
         self.detents[0].fraction()
     }
 
+    /// Returns the highest configured detent fraction.
     #[inline]
     pub fn max_fraction(&self) -> f32 {
         self.detents[self.detents.len() - 1].fraction()
     }
 
+    /// Returns the viewport height in logical pixels used for drag scaling.
     #[inline]
     pub fn viewport_height(&self) -> f32 {
         self.viewport_height
     }
 
+    /// Returns `true` when the sheet can be dismissed by dragging or pressing `Escape`.
     #[inline]
     pub fn is_dismissible(&self) -> bool {
         self.dismissible
     }
 
+    /// Updates the viewport height in logical pixels (ignoring non-finite or non-positive values).
     pub fn set_viewport_height(&mut self, viewport_height: f32) {
         if viewport_height.is_finite() && viewport_height > 0.0 {
             self.viewport_height = viewport_height;
         }
     }
 
+    /// Updates whether the sheet can be dismissed.
     pub fn set_dismissible(&mut self, dismissible: bool) {
         self.dismissible = dismissible;
     }
@@ -262,6 +292,7 @@ impl BottomSheetState {
         }
     }
 
+    /// Returns the current rendered sheet height in logical pixels (`0.0` when closed).
     #[inline]
     pub fn sheet_height_px(&self) -> f32 {
         if self.open {
@@ -271,6 +302,7 @@ impl BottomSheetState {
         }
     }
 
+    /// Opens the sheet snapped to the detent at `index` (clamped to the valid range).
     pub fn open_at(&mut self, index: usize) {
         let idx = index.min(self.detents.len() - 1);
         self.active_index = idx;
@@ -279,6 +311,7 @@ impl BottomSheetState {
         self.dragging = false;
     }
 
+    /// Dismisses the sheet if it is open and dismissible; returns `true` if closed.
     pub fn dismiss(&mut self) -> bool {
         if !self.dismissible || !self.open {
             return false;

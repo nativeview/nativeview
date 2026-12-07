@@ -12,11 +12,15 @@ use crate::theme::{composite, wcag_contrast};
 /// One visible text run or state indicator below the requested contrast.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContrastViolation {
+    /// Node in the [`NodeStore`] that failed the contrast check.
     pub node: NodeId,
     /// The text run, or the indicator's state (`checked` / `selected` / `pressed`).
     pub text: String,
+    /// Computed WCAG 2.1 contrast ratio (`1.0..=21.0`).
     pub ratio: f64,
+    /// Effective composited foreground color.
     pub fg: ColorRgba,
+    /// Effective composited background color.
     pub bg: ColorRgba,
 }
 
@@ -100,8 +104,8 @@ fn indicator_mark(store: &NodeStore, id: NodeId) -> Option<ColorRgba> {
 
 /// WCAG 1.4.11: every visible `checked` / `selected` / `pressed` node must show its state through
 /// a boundary of at least `min` contrast against the page background the control sits on: the
-/// node's own border or fill when it paints one, else its indicator (see [`indicator_mark`]). A
-/// control painting nothing at all fails at 1:1.
+/// node's own border or fill when it paints one, else its first visible painted indicator
+/// descendant. A control painting nothing at all fails at 1:1.
 pub fn indicator_contrast_violations(store: &NodeStore, min: f64) -> Vec<ContrastViolation> {
     let mut out = Vec::new();
     let mut layers = Vec::new();

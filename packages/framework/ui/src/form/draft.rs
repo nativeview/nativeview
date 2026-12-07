@@ -37,9 +37,18 @@ pub const DEFAULT_MAX_FORM_DRAFT_BYTES: usize = 128 * 1024;
 /// Errors returned by [`FormDraftStorage`] and [`FormDraftStore`] operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormDraftError {
-    SizeLimitExceeded { bytes: usize, limit: usize },
+    /// Serialized draft payload exceeded the configured byte ceiling.
+    SizeLimitExceeded {
+        /// Actual encoded byte length.
+        bytes: usize,
+        /// Configured maximum byte limit.
+        limit: usize,
+    },
+    /// Backing storage rejected the write due to quota exhaustion.
     StorageQuotaExceeded,
+    /// Backing storage is unavailable in the current environment.
     StorageUnavailable,
+    /// Underlying I/O or codec persistence failure.
     Persistence(String),
 }
 
@@ -104,8 +113,11 @@ pub fn decode_form_draft(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
 
 /// Pluggable persistence backend for [`FormDraftStore`] and [`FormController`].
 pub trait FormDraftStorage {
+    /// Loads raw persisted draft bytes for `key`, if present.
     fn load_draft(&self, key: &str) -> Option<Vec<u8>>;
+    /// Persists raw draft `bytes` under `key`.
     fn save_draft(&mut self, key: &str, bytes: &[u8]) -> Result<(), FormDraftError>;
+    /// Deletes any persisted draft stored under `key`.
     fn clear_draft(&mut self, key: &str);
 }
 
@@ -116,14 +128,17 @@ pub struct MemoryFormDraftStorage {
 }
 
 impl MemoryFormDraftStorage {
+    /// Creates an empty in-memory draft storage.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Returns the number of stored draft entries.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` when no drafts are stored.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -147,8 +162,11 @@ impl FormDraftStorage for MemoryFormDraftStorage {
 /// Minimal string key-value store trait bridging `WebSnapshotStore` / `SnapshotStorage` /
 /// browser `localStorage` into [`FormDraftStorage`] without circular crate dependencies.
 pub trait StringKeyValueDraftBackend {
+    /// Reads the string stored under `key`, if present.
     fn get_string(&self, key: &str) -> Option<String>;
+    /// Writes `value` under `key`.
     fn set_string(&mut self, key: &str, value: &str) -> Result<(), FormDraftError>;
+    /// Removes any value stored under `key`.
     fn remove_string(&mut self, key: &str);
 }
 
@@ -160,18 +178,22 @@ pub struct StringKeyValueFormDraftStorage<S> {
 }
 
 impl<S: StringKeyValueDraftBackend> StringKeyValueFormDraftStorage<S> {
+    /// Wraps `backend` as a binary [`FormDraftStorage`].
     pub fn new(backend: S) -> Self {
         Self { backend }
     }
 
+    /// Computes the namespaced storage key for `persist_key`.
     pub fn storage_key(persist_key: &str) -> String {
         format!("{FORM_DRAFT_KEY_PREFIX}{persist_key}")
     }
 
+    /// Returns a shared reference to the underlying string KV backend.
     pub fn inner(&self) -> &S {
         &self.backend
     }
 
+    /// Returns a mutable reference to the underlying string KV backend.
     pub fn inner_mut(&mut self) -> &mut S {
         &mut self.backend
     }
@@ -204,6 +226,7 @@ pub struct BrowserLocalStorageFormDraftStorage {
 
 #[cfg(target_arch = "wasm32")]
 impl BrowserLocalStorageFormDraftStorage {
+    /// Opens `window.localStorage`, returning `None` if unavailable or blocked.
     pub fn open() -> Option<Self> {
         let storage = web_sys::window()?.local_storage().ok()??;
         Some(Self { storage })
@@ -247,6 +270,7 @@ impl NativeFileFormDraftStorage {
         })
     }
 
+    /// Returns the monotonic write generation of the underlying [`StateFile`].
     pub fn generation(&self) -> u64 {
         self.store.generation()
     }
@@ -325,6 +349,7 @@ pub struct FormDraftStore<S: FormDraftStorage> {
 }
 
 impl<S: FormDraftStorage> FormDraftStore<S> {
+    /// Creates a draft store backed by `storage` with [`DEFAULT_MAX_FORM_DRAFT_BYTES`].
     pub fn new(storage: S) -> Self {
         Self {
             storage,
@@ -332,19 +357,23 @@ impl<S: FormDraftStorage> FormDraftStore<S> {
         }
     }
 
+    /// Overrides the maximum permitted serialized draft size in bytes.
     pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes;
         self
     }
 
+    /// Returns a shared reference to the underlying [`FormDraftStorage`].
     pub fn storage(&self) -> &S {
         &self.storage
     }
 
+    /// Returns a mutable reference to the underlying [`FormDraftStorage`].
     pub fn storage_mut(&mut self) -> &mut S {
         &mut self.storage
     }
 
+    /// Encodes and saves `fields` under `persist_key`, returning the encoded byte length.
     pub fn save_fields(
         &mut self,
         persist_key: &str,
@@ -367,11 +396,13 @@ impl<S: FormDraftStorage> FormDraftStore<S> {
         Ok(encoded.len())
     }
 
+    /// Loads and decodes persisted fields for `persist_key`, returning `None` if absent or corrupt.
     pub fn load_fields(&self, persist_key: &str) -> Option<BTreeMap<String, String>> {
         let bytes = self.storage.load_draft(persist_key)?;
         decode_form_draft(&bytes)
     }
 
+    /// Deletes any persisted draft stored under `persist_key`.
     pub fn clear(&mut self, persist_key: &str) {
         self.storage.clear_draft(persist_key);
     }

@@ -7,7 +7,7 @@
 //! [`NativeContextMenuDispatcher`]) and returns `true`, [`ContextMenu`] delegates to the OS popup
 //! menu and delivers item selection (`on_select`) and dismissal (`on_open_change(false)`) through
 //! [`NativeContextMenuCallbacks`]. When no native provider is active or the provider declines, it
-//! falls back seamlessly to the shared accessible top-layer menu panel ([`build_menu_panel`]).
+//! falls back seamlessly to the shared accessible top-layer menu panel.
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -32,19 +32,28 @@ static NEXT_CONTEXT_MENU_REQ_ID: AtomicU64 = AtomicU64::new(1);
 /// One item passed to a [`NativeContextMenuProvider`] (1-based `native_item_id = index + 1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeContextMenuItem {
+    /// Stable application-defined action identifier.
     pub id: String,
+    /// Localized display label shown in the OS menu.
     pub label: String,
+    /// When `true`, the item is rendered disabled and cannot be invoked.
     pub disabled: bool,
+    /// When `true`, hints destructive styling where supported by the OS.
     pub destructive: bool,
 }
 
 /// Request delivered to [`NativeContextMenuProvider::show_context_menu`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct NativeContextMenuRequest {
+    /// Monotonic identifier correlating dismissal callbacks with this menu open.
     pub request_id: u64,
+    /// Surface identifier on which the context menu was invoked.
     pub surface_id: u32,
+    /// Horizontal anchor coordinate in surface-local logical pixels.
     pub x: f32,
+    /// Vertical anchor coordinate in surface-local logical pixels.
     pub y: f32,
+    /// Ordered menu items to display.
     pub items: Vec<NativeContextMenuItem>,
 }
 
@@ -57,6 +66,7 @@ pub struct NativeContextMenuCallbacks {
 }
 
 impl NativeContextMenuCallbacks {
+    /// Creates a new callback pair delivering item selection and dismissal events.
     pub fn new(on_select: impl Fn(&str) + 'static, on_close: impl Fn() + 'static) -> Self {
         Self {
             on_select: Box::new(on_select),
@@ -83,6 +93,7 @@ impl NativeContextMenuCallbacks {
 /// Return `true` when a native OS popup menu was opened and will report selection / dismissal via
 /// `callbacks`; return `false` to fall back to the in-scene top-layer popover panel.
 pub trait NativeContextMenuProvider: 'static {
+    /// Displays an OS-native context menu for `request`, returning `true` if handled natively.
     fn show_context_menu(
         &self,
         request: NativeContextMenuRequest,
@@ -111,6 +122,7 @@ pub struct NativeContextMenuDispatcher {
 }
 
 impl NativeContextMenuDispatcher {
+    /// Creates an empty native context-menu dispatcher with no active request.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

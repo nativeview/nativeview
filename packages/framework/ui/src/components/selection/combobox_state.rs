@@ -8,12 +8,19 @@ pub type ComboboxOption = crate::components::listbox::ListOption;
 /// Outcome produced by [`ComboboxState::handle_key`] or [`ComboboxState::select_value`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ComboboxAction {
+    /// No state transition occurred.
     None,
+    /// Listbox popup opened.
     Opened,
+    /// Listbox popup closed.
     Closed,
+    /// Highlighted option value changed (or cleared).
     Highlighted(Option<String>),
+    /// Option with the given value was selected.
     Selected(String),
+    /// Option with the given value was deselected (multi-select mode).
     Deselected(String),
+    /// Last selected tag was removed via `Backspace` on an empty query.
     RemovedLastTag(String),
 }
 
@@ -56,6 +63,7 @@ pub struct ComboboxState {
 }
 
 impl ComboboxState {
+    /// Creates a closed combobox state over `options` in single-select or `multi`-select mode.
     pub fn new(options: Vec<ComboboxOption>, multi: bool) -> Self {
         let filtered_indices: Vec<usize> = (0..options.len()).collect();
         let highlighted = filtered_indices
@@ -74,6 +82,7 @@ impl ComboboxState {
         }
     }
 
+    /// Initializes the selected values (deduped in multi-select, at most one in single-select).
     pub fn with_selected(mut self, selected: Vec<String>) -> Self {
         self.set_selected(selected);
         self
@@ -94,16 +103,19 @@ impl ComboboxState {
         };
     }
 
+    /// Returns the full unfiltered list of options.
     #[inline]
     pub fn options(&self) -> &[ComboboxOption] {
         &self.options
     }
 
+    /// Returns indices into [`Self::options`] matching the current query filter.
     #[inline]
     pub fn filtered_indices(&self) -> &[usize] {
         &self.filtered_indices
     }
 
+    /// Collects references to all options matching the current query filter.
     pub fn filtered_options(&self) -> Vec<&ComboboxOption> {
         self.filtered_indices
             .iter()
@@ -111,61 +123,73 @@ impl ComboboxState {
             .collect()
     }
 
+    /// Returns the current search input text.
     #[inline]
     pub fn query(&self) -> &str {
         &self.query
     }
 
+    /// Returns `true` while the listbox popup is open.
     #[inline]
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// Returns `true` when multi-select tag mode is enabled.
     #[inline]
     pub fn is_multi(&self) -> bool {
         self.multi
     }
 
+    /// Returns the currently selected option values.
     #[inline]
     pub fn selected(&self) -> &[String] {
         &self.selected
     }
 
+    /// Returns `true` if `value` is currently selected.
     #[inline]
     pub fn is_selected(&self, value: &str) -> bool {
         self.selected.iter().any(|v| v == value)
     }
 
+    /// Returns `true` while an IME composition session is active.
     #[inline]
     pub fn is_composing(&self) -> bool {
         self.composing
     }
 
+    /// Sets whether an IME composition session is active (suppressing Enter/Escape/Backspace).
     #[inline]
     pub fn set_composing(&mut self, composing: bool) {
         self.composing = composing;
     }
 
+    /// Returns `true` while asynchronous options are loading.
     #[inline]
     pub fn is_loading(&self) -> bool {
         self.loading
     }
 
+    /// Updates the asynchronous loading state.
     #[inline]
     pub fn set_loading(&mut self, loading: bool) {
         self.loading = loading;
     }
 
+    /// Returns `true` when not loading and zero options match the current query.
     #[inline]
     pub fn is_empty(&self) -> bool {
         !self.loading && self.filtered_indices.is_empty()
     }
 
+    /// Returns the index within [`Self::filtered_indices`] of the currently highlighted option.
     #[inline]
     pub fn highlighted_filtered_index(&self) -> Option<usize> {
         self.highlighted
     }
 
+    /// Returns the currently highlighted enabled option, if any.
     pub fn highlighted_option(&self) -> Option<&ComboboxOption> {
         let fidx = self.highlighted?;
         let opt_idx = *self.filtered_indices.get(fidx)?;
@@ -182,6 +206,7 @@ impl ComboboxState {
             .map(|opt| format!("{id_prefix}-option-{}", opt.value))
     }
 
+    /// Opens the listbox popup and highlights the first enabled match if none is highlighted.
     pub fn open(&mut self) {
         self.open = true;
         if self.highlighted_option().is_none() {
@@ -189,14 +214,17 @@ impl ComboboxState {
         }
     }
 
+    /// Closes the listbox popup.
     pub fn close(&mut self) {
         self.open = false;
     }
 
+    /// Replaces the option list and re-runs [`default_combobox_filter`].
     pub fn set_options(&mut self, options: Vec<ComboboxOption>) {
         self.set_options_with_filter(options, default_combobox_filter);
     }
 
+    /// Replaces the option list and filters it using `filter`.
     pub fn set_options_with_filter<F>(&mut self, options: Vec<ComboboxOption>, filter: F)
     where
         F: Fn(&ComboboxOption, &str) -> bool,
@@ -205,10 +233,12 @@ impl ComboboxState {
         self.apply_filter(filter);
     }
 
+    /// Updates the query text, opens the popup, and filters with [`default_combobox_filter`].
     pub fn set_query(&mut self, query: impl Into<String>) {
         self.set_query_with_filter(query, default_combobox_filter);
     }
 
+    /// Updates the query text, opens the popup, and filters with a custom predicate `filter`.
     pub fn set_query_with_filter<F>(&mut self, query: impl Into<String>, filter: F)
     where
         F: Fn(&ComboboxOption, &str) -> bool,
@@ -316,6 +346,7 @@ impl ComboboxState {
         }
     }
 
+    /// Removes `value` from the selected set, returning `true` if it was present.
     pub fn remove_selected(&mut self, value: &str) -> bool {
         if let Some(pos) = self.selected.iter().position(|v| v == value) {
             self.selected.remove(pos);

@@ -25,9 +25,12 @@ use crate::theme::use_theme;
 /// Visual elevation and border style for [`Card`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CardVariant {
+    /// Raised surface with border and subtle light-mode drop shadow.
     #[default]
     Elevated,
+    /// Base surface framed with a crisp 1px border and no shadow.
     Outlined,
+    /// Soft tinted surface without drop shadow.
     Subtle,
 }
 
@@ -348,6 +351,19 @@ pub fn Separator(
 }
 
 /// Elevated, outlined, or subtle surface card container with explicit full-property styling.
+///
+/// # Examples
+///
+/// ```
+/// use nativeview_ui::{Card, CardVariant};
+/// use nativeview_view::{view, IntoAnyView};
+///
+/// let _card = view! {
+///     Card(variant: CardVariant::Outlined) {
+///         "Account settings"
+///     }
+/// };
+/// ```
 #[component]
 pub fn Card(
     #[prop(default)] variant: Prop<CardVariant>,

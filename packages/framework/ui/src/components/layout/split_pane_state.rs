@@ -8,11 +8,14 @@ use crate::focus::Orientation;
 /// usable split axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SplitBound {
+    /// Fixed bound in logical pixels.
     Pixels(f32),
+    /// Proportional bound (`0.0..=1.0`) of the usable split axis.
     Ratio(f32),
 }
 
 impl SplitBound {
+    /// Resolves this bound into logical pixels against `usable_px`.
     #[inline]
     pub fn resolve(self, usable_px: f32) -> f32 {
         let usable = if usable_px.is_finite() {
@@ -56,6 +59,7 @@ pub struct SplitPaneState {
 }
 
 impl SplitPaneState {
+    /// Creates a split-pane state along `orientation` with total `container_size` and `initial_ratio`.
     pub fn new(orientation: Orientation, container_size: f32, initial_ratio: f32) -> Self {
         let size = if container_size.is_finite() {
             container_size.max(0.0)
@@ -81,6 +85,7 @@ impl SplitPaneState {
         }
     }
 
+    /// Sets the separator thickness in logical pixels and reclamps pane sizes.
     pub fn with_divider_size(mut self, divider_size: f32) -> Self {
         self.divider_size = if divider_size.is_finite() {
             divider_size.max(0.0)
@@ -91,24 +96,28 @@ impl SplitPaneState {
         self
     }
 
+    /// Sets the minimum size bound for the primary pane.
     pub fn with_min_primary(mut self, bound: SplitBound) -> Self {
         self.min_primary = bound;
         self.reclamp();
         self
     }
 
+    /// Sets the maximum size bound for the primary pane.
     pub fn with_max_primary(mut self, bound: SplitBound) -> Self {
         self.max_primary = Some(bound);
         self.reclamp();
         self
     }
 
+    /// Sets the minimum size bound for the secondary pane.
     pub fn with_min_secondary(mut self, bound: SplitBound) -> Self {
         self.min_secondary = bound;
         self.reclamp();
         self
     }
 
+    /// Configures whether the primary pane can collapse to `0px`.
     pub fn with_collapsible(mut self, collapsible: bool) -> Self {
         self.collapsible = collapsible;
         if !collapsible && self.collapsed {
@@ -164,31 +173,37 @@ impl SplitPaneState {
         self.reclamp();
     }
 
+    /// Returns the split axis [`Orientation`].
     #[inline]
     pub fn orientation(&self) -> Orientation {
         self.orientation
     }
 
+    /// Returns the total container extent along the split axis in logical pixels.
     #[inline]
     pub fn container_size(&self) -> f32 {
         self.container_size
     }
 
+    /// Returns the divider thickness in logical pixels.
     #[inline]
     pub fn divider_size(&self) -> f32 {
         self.divider_size
     }
 
+    /// Returns `true` when the primary pane supports collapse/restore.
     #[inline]
     pub fn is_collapsible(&self) -> bool {
         self.collapsible
     }
 
+    /// Returns `true` while the primary pane is collapsed to `0px`.
     #[inline]
     pub fn is_collapsed(&self) -> bool {
         self.collapsed
     }
 
+    /// Returns the space available to both panes after subtracting divider thickness.
     #[inline]
     pub fn usable_size(&self) -> f32 {
         (self.container_size - self.divider_size).max(0.0)
@@ -222,6 +237,7 @@ impl SplitPaneState {
         self.reclamp();
     }
 
+    /// Returns the current primary pane extent in logical pixels (`0.0` when collapsed).
     #[inline]
     pub fn primary_px(&self) -> f32 {
         if self.collapsed {
@@ -232,11 +248,13 @@ impl SplitPaneState {
         (self.primary_ratio * usable).clamp(min_p, max_p)
     }
 
+    /// Returns the current secondary pane extent in logical pixels.
     #[inline]
     pub fn secondary_px(&self) -> f32 {
         (self.usable_size() - self.primary_px()).max(0.0)
     }
 
+    /// Returns the effective primary pane ratio (`0.0..=1.0`) of usable space.
     #[inline]
     pub fn primary_ratio(&self) -> f32 {
         let usable = self.usable_size();

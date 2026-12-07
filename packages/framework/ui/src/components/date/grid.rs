@@ -18,10 +18,12 @@ const MAX_DISABLED_SCAN_DAYS: i64 = 366;
 pub struct DisabledDatePredicate(Arc<dyn Fn(CalendarDate) -> bool + Send + Sync>);
 
 impl DisabledDatePredicate {
+    /// Wraps `pred` in a cheaply cloneable, `PartialEq`-compatible predicate handle.
     pub fn new(pred: impl Fn(CalendarDate) -> bool + Send + Sync + 'static) -> Self {
         Self(Arc::new(pred))
     }
 
+    /// Returns `true` when `date` is disabled by this predicate.
     #[inline]
     pub fn is_disabled(&self, date: CalendarDate) -> bool {
         (self.0)(date)
@@ -43,8 +45,11 @@ impl PartialEq for DisabledDatePredicate {
 /// Date bounds (`min_date` / `max_date`) and optional custom disabled-date predicate.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DateConstraints {
+    /// Inclusive lower selectable date bound, if any.
     pub min_date: Option<CalendarDate>,
+    /// Inclusive upper selectable date bound, if any.
     pub max_date: Option<CalendarDate>,
+    /// Optional custom predicate disabling individual dates.
     pub disabled_predicate: Option<DisabledDatePredicate>,
 }
 
@@ -59,11 +64,13 @@ impl DateConstraints {
         changed
     }
 
+    /// Returns `true` when `date` falls outside `[min_date, max_date]`.
     #[inline]
     pub fn is_out_of_bounds(&self, date: CalendarDate) -> bool {
         self.min_date.is_some_and(|min| date < min) || self.max_date.is_some_and(|max| date > max)
     }
 
+    /// Returns `true` when `date` is out of bounds or rejected by `disabled_predicate`.
     #[inline]
     pub fn is_disabled(&self, date: CalendarDate) -> bool {
         self.is_out_of_bounds(date)
@@ -73,6 +80,7 @@ impl DateConstraints {
                 .is_some_and(|pred| pred.is_disabled(date))
     }
 
+    /// Clamps `date` into `[min_date, max_date]` when bounds are configured.
     #[inline]
     pub fn clamp_bounds(&self, mut date: CalendarDate) -> CalendarDate {
         if let Some(min) = self.min_date
@@ -146,25 +154,40 @@ impl DateConstraints {
 /// One day cell inside a 6×7 [`CalendarMonthGrid`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CalendarCell {
+    /// Civil calendar date represented by this cell.
     pub date: CalendarDate,
+    /// `true` when `date` belongs to the currently viewed month.
     pub in_current_month: bool,
+    /// `true` when `date` matches the highlighted "today" reference date.
     pub is_today: bool,
+    /// `true` when this cell is selected (or is a range endpoint).
     pub is_selected: bool,
+    /// `true` when this cell lies within the active date range or preview.
     pub is_in_range: bool,
+    /// `true` when this cell is the start endpoint of the active range.
     pub is_range_start: bool,
+    /// `true` when this cell is the end endpoint of the active range.
     pub is_range_end: bool,
+    /// `true` when keyboard focus currently rests on this cell.
     pub is_focused: bool,
+    /// `true` when this date cannot be selected.
     pub is_disabled: bool,
 }
 
 /// Complete 6×7 (42-cell) calendar grid ordered by `locale`'s CLDR `first_day_of_week`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarMonthGrid {
+    /// Displayed calendar year.
     pub year: i32,
+    /// Displayed calendar month (`1..=12`).
     pub month: u8,
+    /// Locale used for weekday order and formatting.
     pub locale: LocaleId,
+    /// First weekday column of the grid according to `locale`.
     pub first_day_of_week: Weekday,
+    /// Seven weekdays in left-to-right column order.
     pub weekdays: [Weekday; 7],
+    /// Forty-two cells covering 6 full calendar weeks.
     pub cells: [CalendarCell; 42],
 }
 

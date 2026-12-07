@@ -30,20 +30,25 @@ pub(crate) fn reset_tooltip_warm_group_for_test() {
     LAST_TOOLTIP_CLOSE_MS.with(|c| c.set(None));
 }
 
-/// Tracks active pointer/keyboard reasons for showing a [`Tooltip`].
+/// Tracks active pointer/keyboard reasons for showing a [`super::tooltip::Tooltip`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct TooltipTriggerState {
+    /// `true` while the pointer is inside the trigger bounds.
     pub pointer_over_trigger: bool,
+    /// `true` while the pointer is inside the tooltip bubble bounds.
     pub pointer_over_bubble: bool,
+    /// `true` while keyboard focus rests on the trigger control.
     pub keyboard_focus: bool,
 }
 
 impl TooltipTriggerState {
+    /// Returns `true` when the pointer is over either the trigger or the tooltip bubble.
     #[inline]
     pub const fn pointer_over_any(self) -> bool {
         self.pointer_over_trigger || self.pointer_over_bubble
     }
 
+    /// Returns `true` when any hover or keyboard-focus condition is active.
     #[inline]
     pub const fn any_active(self) -> bool {
         self.pointer_over_any() || self.keyboard_focus
@@ -68,14 +73,20 @@ pub enum TooltipDelayAction {
 /// Pure deterministic tooltip visibility and delay state machine.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TooltipDelayState {
+    /// Whether the tooltip bubble is currently visible.
     pub is_open: bool,
+    /// Cold-hover open delay in milliseconds.
     pub open_delay_ms: u32,
+    /// Warm-group skip window after another tooltip closes, in milliseconds.
     pub warm_window_ms: u32,
+    /// Grace period for moving the pointer from trigger to bubble, in milliseconds.
     pub hover_grace_ms: u32,
+    /// Current pointer and keyboard trigger state.
     pub trigger: TooltipTriggerState,
 }
 
 impl TooltipDelayState {
+    /// Creates a closed delay state with the given `open_delay_ms` and `hover_grace_ms`.
     #[inline]
     pub const fn new(open_delay_ms: u32, hover_grace_ms: u32) -> Self {
         Self {

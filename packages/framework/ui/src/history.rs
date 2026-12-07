@@ -21,6 +21,17 @@ struct GroupFrame<T> {
 ///   window into a single undoable step.
 /// - Nested transaction grouping (`begin_group` / `commit_group` / `abort_group`) with full
 ///   rollback on abort.
+///
+/// # Examples
+///
+/// ```
+/// use nativeview_ui::UndoRedoStack;
+///
+/// let mut history = UndoRedoStack::new("draft".to_string(), 32);
+/// history.push("draft v2".to_string());
+/// assert_eq!(history.undo().map(String::as_str), Some("draft"));
+/// assert_eq!(history.redo().map(String::as_str), Some("draft v2"));
+/// ```
 #[derive(Debug, Clone)]
 pub struct UndoRedoStack<T> {
     entries: VecDeque<T>,

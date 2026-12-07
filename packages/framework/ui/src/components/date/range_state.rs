@@ -15,21 +15,32 @@ use crate::components::date_picker_input::{
 /// Active endpoint in a [`DateRangePickerState`] segmented input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RangeEndpoint {
+    /// Start date endpoint of the range.
     Start,
+    /// End date endpoint of the range.
     End,
 }
 
 /// Outcome produced by [`DateRangePickerState`] interactions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateRangeAction {
+    /// No state transition occurred.
     None,
+    /// Calendar popover opened.
     Opened,
+    /// Calendar popover closed.
     Closed,
+    /// Keyboard focus moved to the given date.
     Focused(CalendarDate),
+    /// First range endpoint anchor was chosen; waiting for second endpoint.
     AnchorSet(CalendarDate),
+    /// Hover preview target changed while selecting a range.
     Hovered(Option<CalendarDate>),
+    /// Normalized date range was committed.
     Selected(DateRange),
+    /// Selection and anchor were cleared.
     Cleared,
+    /// A segmented input field or active segment changed without committing a range.
     SegmentUpdated,
 }
 
@@ -52,6 +63,7 @@ pub struct DateRangePickerState {
 }
 
 impl DateRangePickerState {
+    /// Creates a closed range picker state for `locale` focused on `initial_focus`.
     pub fn new(locale: LocaleId, initial_focus: CalendarDate) -> Self {
         let start_segments = DateSegmentInput::new(locale.clone());
         let end_segments = DateSegmentInput::new(locale.clone());
@@ -71,11 +83,13 @@ impl DateRangePickerState {
         }
     }
 
+    /// Sets the highlighted "today" reference date.
     pub fn with_today(mut self, today: Option<CalendarDate>) -> Self {
         self.today = today;
         self
     }
 
+    /// Initializes the selected range (normalized and validated against constraints).
     pub fn with_selected(mut self, range: Option<DateRange>) -> Self {
         self.set_selected(range);
         self
@@ -101,18 +115,21 @@ impl DateRangePickerState {
         }
     }
 
+    /// Sets the minimum selectable date and reconciles focus and selection.
     pub fn with_min_date(mut self, min_date: CalendarDate) -> Self {
         self.constraints.min_date = Some(min_date);
         self.reconcile_focus();
         self
     }
 
+    /// Sets the maximum selectable date and reconciles focus and selection.
     pub fn with_max_date(mut self, max_date: CalendarDate) -> Self {
         self.constraints.max_date = Some(max_date);
         self.reconcile_focus();
         self
     }
 
+    /// Installs a custom disabled-date predicate and reconciles focus and selection.
     pub fn with_disabled_predicate(
         mut self,
         pred: impl Fn(CalendarDate) -> bool + Send + Sync + 'static,
@@ -122,12 +139,14 @@ impl DateRangePickerState {
         self
     }
 
+    /// Replaces the full [`DateConstraints`] and reconciles focus and selection.
     pub fn with_constraints(mut self, constraints: DateConstraints) -> Self {
         self.constraints = constraints;
         self.reconcile_focus();
         self
     }
 
+    /// Sets the initial open state of the calendar popover.
     pub fn with_open(mut self, open: bool) -> Self {
         self.open = open;
         self
@@ -158,57 +177,68 @@ impl DateRangePickerState {
         }
     }
 
+    /// Returns the active [`LocaleId`] used for weekday ordering and formatting.
     #[inline]
     pub fn locale(&self) -> &LocaleId {
         &self.locale
     }
 
+    /// Updates the locale for the calendar grid and both segmented date inputs.
     pub fn set_locale(&mut self, locale: LocaleId) {
         self.locale = locale.clone();
         self.start_segments.set_locale(locale.clone());
         self.end_segments.set_locale(locale);
     }
 
+    /// Returns the committed [`DateRange`], if any.
     #[inline]
     pub fn selected(&self) -> Option<DateRange> {
         self.selected
     }
 
+    /// Returns the first-click anchor date while an in-progress range selection is active.
     #[inline]
     pub fn anchor(&self) -> Option<CalendarDate> {
         self.anchor
     }
 
+    /// Returns the currently hovered preview date while selecting a range.
     #[inline]
     pub fn hovered(&self) -> Option<CalendarDate> {
         self.hovered
     }
 
+    /// Returns the keyboard-focused calendar date.
     #[inline]
     pub fn focused(&self) -> CalendarDate {
         self.focused
     }
 
+    /// Returns the currently displayed calendar year.
     #[inline]
     pub fn view_year(&self) -> i32 {
         self.view_year
     }
 
+    /// Returns the currently displayed calendar month (`1..=12`).
     #[inline]
     pub fn view_month(&self) -> u8 {
         self.view_month
     }
 
+    /// Returns `true` while the calendar popover is open.
     #[inline]
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// Returns the highlighted "today" reference date, if configured.
     #[inline]
     pub fn today(&self) -> Option<CalendarDate> {
         self.today
     }
 
+    /// Updates the highlighted "today" reference date.
     pub fn set_today(&mut self, today: Option<CalendarDate>) {
         self.today = today;
     }
@@ -225,16 +255,19 @@ impl DateRangePickerState {
         }
     }
 
+    /// Returns the active [`DateConstraints`].
     #[inline]
     pub fn constraints(&self) -> &DateConstraints {
         &self.constraints
     }
 
+    /// Returns the segmented keyboard input state for the start date.
     #[inline]
     pub fn start_segments(&self) -> &DateSegmentInput {
         &self.start_segments
     }
 
+    /// Returns the segmented keyboard input state for the end date.
     #[inline]
     pub fn end_segments(&self) -> &DateSegmentInput {
         &self.end_segments
@@ -250,6 +283,7 @@ impl DateRangePickerState {
         }
     }
 
+    /// Opens the calendar popover, focusing the start of the selected range if present.
     pub fn open(&mut self) -> DateRangeAction {
         if !self.open {
             self.open = true;
@@ -264,6 +298,7 @@ impl DateRangePickerState {
         }
     }
 
+    /// Closes the calendar popover and discards any uncommitted range anchor.
     pub fn close(&mut self) -> DateRangeAction {
         if self.open {
             self.open = false;
@@ -275,10 +310,12 @@ impl DateRangePickerState {
         }
     }
 
+    /// Toggles the calendar popover open or closed.
     pub fn toggle(&mut self) -> DateRangeAction {
         if self.open { self.close() } else { self.open() }
     }
 
+    /// Shifts the visible calendar month by `delta_months`, reconciling focus to an enabled date.
     pub fn shift_view_months(&mut self, delta_months: i32) {
         let shifted = add_months_clamped(
             CalendarDate {
@@ -301,10 +338,12 @@ impl DateRangePickerState {
         }
     }
 
+    /// Navigates one month backward.
     pub fn prev_month(&mut self) {
         self.shift_view_months(-1);
     }
 
+    /// Navigates one month forward.
     pub fn next_month(&mut self) {
         self.shift_view_months(1);
     }
@@ -342,6 +381,7 @@ impl DateRangePickerState {
         }
     }
 
+    /// Clears the selected range, active anchor, hover preview, and both segmented inputs.
     pub fn clear(&mut self) -> DateRangeAction {
         self.selected = None;
         self.anchor = None;

@@ -86,16 +86,19 @@ impl SliderRange {
         Self { min, max, step, places }
     }
 
+    /// Returns the normalized lower bound of the slider domain.
     #[inline]
     pub fn min(&self) -> f64 {
         self.min
     }
 
+    /// Returns the normalized upper bound of the slider domain.
     #[inline]
     pub fn max(&self) -> f64 {
         self.max
     }
 
+    /// Returns the validated positive step size, or `None` for continuous sliders.
     #[inline]
     pub fn step(&self) -> Option<f64> {
         self.step
@@ -329,8 +332,11 @@ pub fn pick_range_thumb(low: f64, high: f64, target: f64, eps: f64) -> Option<us
 /// Keyboard intent of a slider key press (`Arrow*`, `PageUp`, `PageDown`, `Home`, `End`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SliderKeyStep {
+    /// Relative movement by the given signed number of steps.
     Steps(i32),
+    /// Jump directly to the minimum value (`Home`).
     ToMin,
+    /// Jump directly to the maximum value (`End`).
     ToMax,
 }
 

@@ -94,11 +94,13 @@ impl FenwickHeightTree {
         }
     }
 
+    /// Returns the number of rows stored in the tree.
     #[inline]
     pub fn len(&self) -> usize {
         self.heights.len()
     }
 
+    /// Returns `true` when the tree contains zero rows.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.heights.is_empty()

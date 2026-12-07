@@ -21,11 +21,17 @@ use nativeview_tables::tables::{BoxShadow, TextAlign};
 /// system colors and Light/Dark pairs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypedSurfaceStyle<C = ColorRgba> {
+    /// Background fill color.
     pub background: C,
+    /// Uniform border thickness in logical pixels.
     pub border_width: f32,
+    /// Border stroke color.
     pub border_color: C,
+    /// Uniform corner radius in logical pixels.
     pub border_radius: f32,
+    /// Surface opacity (`0.0..=1.0`).
     pub opacity: f32,
+    /// Optional drop shadow applied to the surface.
     pub box_shadow: Option<BoxShadow>,
 }
 
@@ -82,12 +88,14 @@ impl TypedSurfaceStyle<AdaptiveColor> {
         }
     }
 
+    /// Sets the adaptive background fill color.
     #[inline]
     pub fn background(mut self, color: impl Into<AdaptiveColor>) -> Self {
         self.background = color.into();
         self
     }
 
+    /// Sets both border thickness and adaptive border stroke color.
     #[inline]
     pub fn border(mut self, width: f32, color: impl Into<AdaptiveColor>) -> Self {
         self.border_width = width;
@@ -95,30 +103,35 @@ impl TypedSurfaceStyle<AdaptiveColor> {
         self
     }
 
+    /// Sets the uniform border thickness in logical pixels.
     #[inline]
     pub const fn border_width(mut self, width: f32) -> Self {
         self.border_width = width;
         self
     }
 
+    /// Sets the adaptive border stroke color.
     #[inline]
     pub fn border_color(mut self, color: impl Into<AdaptiveColor>) -> Self {
         self.border_color = color.into();
         self
     }
 
+    /// Sets the uniform corner radius in logical pixels.
     #[inline]
     pub const fn border_radius(mut self, radius: f32) -> Self {
         self.border_radius = radius;
         self
     }
 
+    /// Sets the surface opacity (`0.0..=1.0`).
     #[inline]
     pub const fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
         self
     }
 
+    /// Sets or clears the drop shadow applied to the surface.
     #[inline]
     pub const fn box_shadow(mut self, shadow: Option<BoxShadow>) -> Self {
         self.box_shadow = shadow;
@@ -130,10 +143,15 @@ impl TypedSurfaceStyle<AdaptiveColor> {
 /// No `Default`: text color always comes from the active theme or an explicit [`AdaptiveColor`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypedTextStyle<C = ColorRgba> {
+    /// Foreground text color.
     pub color: C,
+    /// Font size in logical pixels.
     pub font_size: f32,
+    /// CSS font weight (`100..=900`).
     pub font_weight: u16,
+    /// Horizontal text alignment.
     pub text_align: TextAlign,
+    /// Text opacity (`0.0..=1.0`).
     pub opacity: f32,
 }
 
@@ -165,30 +183,35 @@ impl TypedTextStyle<AdaptiveColor> {
         }
     }
 
+    /// Sets the adaptive foreground text color.
     #[inline]
     pub fn color(mut self, color: impl Into<AdaptiveColor>) -> Self {
         self.color = color.into();
         self
     }
 
+    /// Sets the font size in logical pixels.
     #[inline]
     pub const fn font_size(mut self, size: f32) -> Self {
         self.font_size = size;
         self
     }
 
+    /// Sets the CSS font weight (`100..=900`).
     #[inline]
     pub const fn font_weight(mut self, weight: u16) -> Self {
         self.font_weight = weight;
         self
     }
 
+    /// Sets the horizontal [`TextAlign`].
     #[inline]
     pub const fn text_align(mut self, align: TextAlign) -> Self {
         self.text_align = align;
         self
     }
 
+    /// Sets the text opacity (`0.0..=1.0`).
     #[inline]
     pub const fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;

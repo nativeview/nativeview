@@ -27,6 +27,7 @@ pub struct DisclosureSpring {
 }
 
 impl DisclosureSpring {
+    /// Creates a settled disclosure spring starting in the given `open` state.
     pub fn new(open: bool) -> Self {
         let initial = if open { 1.0 } else { 0.0 };
         Self {
@@ -37,16 +38,19 @@ impl DisclosureSpring {
         }
     }
 
+    /// Overrides the spring physics parameters.
     pub fn with_spec(mut self, spec: SpringSpec) -> Self {
         self.spec = spec;
         self
     }
 
+    /// Sets the active [`MotionPreference`] (full animation vs reduced motion snapping).
     pub fn with_motion_preference(mut self, pref: MotionPreference) -> Self {
         self.motion_preference = pref;
         self
     }
 
+    /// Returns the current logical open target.
     #[inline]
     pub fn is_open(&self) -> bool {
         self.open
@@ -69,11 +73,13 @@ impl DisclosureSpring {
         self.progress()
     }
 
+    /// Returns the clamped `[0.0, 1.0]` expand progress of the spring.
     #[inline]
     pub fn progress(&self) -> f32 {
         self.state.value.clamp(0.0, 1.0)
     }
 
+    /// Returns `true` when the spring has settled at its target state.
     #[inline]
     pub fn is_settled(&self) -> bool {
         self.state.is_settled(&self.spec)
@@ -252,13 +258,18 @@ pub fn Disclosure(
 /// Data item rendered inside an [`Accordion`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccordionItem {
+    /// Stable identifier used for keying and open-state callbacks.
     pub id: String,
+    /// Clickable summary heading text.
     pub summary: String,
+    /// Body copy revealed when the item is expanded.
     pub content: String,
+    /// When `true`, prevents the user from toggling this section.
     pub disabled: bool,
 }
 
 impl AccordionItem {
+    /// Creates an enabled accordion section with `id`, `summary`, and `content`.
     pub fn new(
         id: impl Into<String>,
         summary: impl Into<String>,
@@ -272,6 +283,7 @@ impl AccordionItem {
         }
     }
 
+    /// Sets whether this accordion item is disabled.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self

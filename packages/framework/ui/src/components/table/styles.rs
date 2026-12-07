@@ -21,9 +21,12 @@ use crate::theme::Theme;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableAlign {
+    /// Align cell content to the leading/left edge.
     #[default]
     Left = 0,
+    /// Center cell content horizontally.
     Center = 1,
+    /// Align cell content to the trailing/right edge (recommended for numeric columns).
     Right = 2,
 }
 
@@ -48,10 +51,14 @@ impl TableAlign {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableHeaderScope {
+    /// Header applies to all cells in its column (`scope="col"`).
     #[default]
     Col = 0,
+    /// Header applies to all cells in its row (`scope="row"`).
     Row = 1,
+    /// Header applies to a group of columns (`scope="colgroup"`).
     ColGroup = 2,
+    /// Header applies to a group of rows (`scope="rowgroup"`).
     RowGroup = 3,
 }
 

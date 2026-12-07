@@ -14,12 +14,19 @@ use crate::theme::{wcag_contrast, Theme, Tone};
 /// Resolved paint of one control state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ControlColors {
+    /// Control background fill color.
     pub bg: ColorRgba,
+    /// Primary foreground ink color (label or glyph).
     pub fg: ColorRgba,
+    /// Border stroke thickness in logical pixels.
     pub border_width: f32,
+    /// Border stroke color.
     pub border: ColorRgba,
+    /// Layout-neutral focus outline thickness in logical pixels.
     pub outline_width: f32,
+    /// Focus outline stroke color.
     pub outline_color: ColorRgba,
+    /// Gap between the control edge and its focus outline in logical pixels.
     pub outline_offset: f32,
 }
 

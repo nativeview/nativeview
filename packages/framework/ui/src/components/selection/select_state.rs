@@ -15,7 +15,9 @@ pub const SELECT_PAGE_STEP: usize = 10;
 pub enum SelectAction {
     /// The key was not consumed.
     None,
+    /// The listbox popup opened.
     Opened,
+    /// The listbox popup closed.
     Closed,
     /// The highlight moved or was refreshed while open.
     Highlighted,
@@ -48,11 +50,13 @@ pub struct SelectState {
 }
 
 impl SelectState {
+    /// Creates a closed transient select state.
     #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Returns `true` while the listbox popup is open.
     #[inline]
     pub fn is_open(&self) -> bool {
         self.open
@@ -77,6 +81,7 @@ impl SelectState {
         SelectAction::Opened
     }
 
+    /// Closes the listbox popup and clears any buffered typeahead query.
     pub fn close(&mut self) -> SelectAction {
         if !self.open {
             return SelectAction::None;
@@ -86,6 +91,7 @@ impl SelectState {
         SelectAction::Closed
     }
 
+    /// Toggles the listbox popup open or closed.
     pub fn toggle(&mut self, options: &[ListOption], selected: Option<usize>) -> SelectAction {
         if self.open {
             self.close()

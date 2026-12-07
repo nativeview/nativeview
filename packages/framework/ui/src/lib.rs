@@ -1,8 +1,120 @@
 //! Accessible, themeable, zero-external-CSS UI component library (`nativeview-ui`) built directly
-//! on `nativeview-view`, `nativeview-reactive`, `nativeview-style`, and `nativeview-interop` theme
-//! contexts.
+//! on `nativeview-view`, `nativeview-reactive`, `nativeview-style`, and `nativeview-interop`.
+//!
+//! `nativeview-ui` provides the ready-to-use design system, accessible components, headless state
+//! machines, focus management, keyboard shortcuts, and form controllers re-exported by the
+//! `nativeview` umbrella crate. Every component derives its colors, typography, spacing, and
+//! motion from compile-time OKLCH [`Theme`] presets verified against WCAG 2.1 and APCA contrast
+//! contracts.
+//!
+//! ![NativeView UI theme tokens and component showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//!
+//! # Quick Start
+//!
+//! Wrap your root view in [`ThemeProvider`], read active tokens anywhere with [`use_theme`], and
+//! compose accessible components such as [`Card`], [`Form`], [`FormField`], [`FormSubmitButton`],
+//! and [`Button`]:
+//!
+//! ```rust
+//! use nativeview_reactive::Signal;
+//! use nativeview_ui::{
+//!     use_theme, Button, ButtonVariant, Card, CardVariant, Form, FormField, FormSubmitButton,
+//!     Row, Theme, ThemeProvider,
+//! };
+//! use nativeview_view::{view, IntoAnyView, Text};
+//!
+//! fn profile_card() -> impl nativeview_view::View {
+//!     let dark = Signal::new(true);
+//!
+//!     view! {
+//!         ThemeProvider(theme: move || if dark.get() { Theme::DARK } else { Theme::LIGHT }) {
+//!             Card(variant: CardVariant::Elevated) {
+//!                 Text(move || {
+//!                     let theme = use_theme();
+//!                     if theme.is_dark() { "Profile (Dark)" } else { "Profile (Light)" }
+//!                 })
+//!                 Form(on_submit: move |_payload| {}) {
+//!                     FormField(name: "email", label: "Work email", placeholder: "ada@nativeview.org")
+//!                     Row {
+//!                         FormSubmitButton(variant: ButtonVariant::Primary) { "Save profile" }
+//!                         Button(
+//!                             variant: ButtonVariant::Ghost,
+//!                             on_press: move |()| dark.set(!dark.get()),
+//!                         ) {
+//!                             "Toggle theme"
+//!                         }
+//!                     }
+//!                 }
+//!             }
+//!         }
+//!     }
+//! }
+//! # use nativeview_abi::{FrameId, SurfaceId};
+//! # use nativeview_backend_headless::HeadlessBackend;
+//! # use nativeview_view::ReactiveSurface;
+//! # let mut surface = ReactiveSurface::new(SurfaceId::ROOT, profile_card);
+//! # let mut headless = HeadlessBackend::new();
+//! # surface.commit_to(FrameId(1), &mut headless).unwrap();
+//! # assert!(surface.store().live_nodes().count() > 0);
+//! ```
+//!
+//! # Customizing Themes & Headless Forms
+//!
+//! [`Theme`] is `Copy` and generated in `const fn` OKLCH math, so deriving custom accents,
+//! densities, or Dynamic Type scales performs zero heap allocations:
+//!
+//! ```rust
+//! use nativeview_ui::{Accent, Appearance, AppBrand, FormState, ThemeConfig, ThemeMode, UiDensity};
+//!
+//! let mut cfg = ThemeConfig::new(AppBrand::Default);
+//! cfg.mode = ThemeMode::Dark;
+//! cfg.accent = Some(Accent::CYAN);
+//! cfg.density = UiDensity::Compact;
+//!
+//! let theme = cfg.resolve(Appearance::LIGHT);
+//! assert!(theme.is_dark());
+//!
+//! let mut form = FormState::new();
+//! form.register_field("name", String::new())
+//!     .with_validator(|s| (!s.is_empty()).then_some(()).ok_or_else(|| "Name is required".into()));
+//! assert!(!form.submit());
+//! assert_eq!(form.visible_error("name"), Some("Name is required"));
+//! ```
+//!
+//! # Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | --- | --- | --- |
+//! | `virtual-list` | Yes | O(viewport) [`VirtualList`](components::virtual_list::VirtualList), [`RowHeights`](components::virtual_list::RowHeights), and [`FenwickHeightTree`](components::virtual_list::FenwickHeightTree) |
+//! | `overlays` | Yes | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, combobox, and date pickers |
+//! | `motion` | Yes | Spring-driven disclosure and accordion components |
+//! | `web-html` | Yes | Semantic HTML5 `<form>`, `<dialog>`, `<details>`, `<table>`, and `popover` attributes on Web |
+//! | `spatial-focus` | No | Re-exports 2D geometric TV/D-pad spatial focus navigation from `nativeview-tv` |
+//!
+//! # Architecture & Key Modules
+//!
+//! - [`theme`] — Compile-time OKLCH design tokens ([`Theme`], [`ThemeConfig`], [`ThemeProvider`],
+//!   [`use_theme`], [`Accent`], [`Polarity`], WCAG & APCA contrast math).
+//! - [`components`] — Accessible UI components grouped into layout ([`Stack`], [`Row`], [`Col`],
+//!   [`Card`], [`TabsRoot`], [`SplitPane`]), inputs ([`Button`], [`IconButton`], [`Input`],
+//!   [`Checkbox`], [`Switch`], [`RadioGroup`], [`Slider`], [`RangeSlider`], [`Form`]), primitives
+//!   ([`Icon`], [`Image`], [`Link`], [`Progress`], [`Gauge`], [`ChartView`]), tables ([`Table`]),
+//!   overlays, feedback, selection, date pickers, and virtual lists.
+//! - [`form`] — Headless typed [`FormState`], [`FieldState`], [`FormController`], and binary
+//!   crash-atomic draft persistence ([`FormDraftStore`]).
+//! - [`focus`] — Deterministic [`FocusScope`], [`FocusTrap`], and [`RovingFocus`] keyboard engines.
+//! - [`shortcuts`] — Store-backed declarative keyboard shortcuts ([`ShortcutProvider`],
+//!   [`ShortcutScope`], [`use_shortcut`], [`ShortcutHint`]).
+//! - [`surface`] — Zero-allocation atomic [`TypedSurfaceStyle`] and [`TypedTextStyle`] helpers on
+//!   [`TypedStyle`].
+//! - [`history`] — Bounded, coalescing, transactional [`UndoRedoStack`].
+//! - [`audit`] — Rendered-tree WCAG contrast and Forced Colors accessibility audits.
+//! - [`prelude`] — Curated re-exports for ergonomic imports in application views.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod audit;
@@ -131,6 +243,7 @@ pub use theme::{
     ThemeProvider, Tone, TypeStyle, Typography,
 };
 
+/// Curated re-exports of the most commonly used `nativeview-ui` components, hooks, and theme tokens.
 pub mod prelude {
     pub use nativeview_style::TypedStyle;
     pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};

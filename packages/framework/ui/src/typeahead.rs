@@ -76,16 +76,19 @@ impl TypeaheadBuffer {
         }
     }
 
+    /// Returns the accumulated lowercased query string.
     #[inline]
     pub fn query(&self) -> &str {
         &self.buf
     }
 
+    /// Returns `true` when no keystrokes are currently buffered.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
 
+    /// Resets the query buffer and clears the last-keystroke timestamp.
     #[inline]
     pub fn clear(&mut self) {
         self.buf.clear();

@@ -31,6 +31,7 @@ impl Default for FormController {
 }
 
 impl FormController {
+    /// Creates an ephemeral form controller without draft persistence.
     pub fn new() -> Self {
         Self {
             state: FormState::new(),
@@ -44,6 +45,7 @@ impl FormController {
         }
     }
 
+    /// Creates a form controller persisting dirty drafts under `persist_key` in `storage`.
     pub fn with_persistence<S: FormDraftStorage + 'static>(
         persist_key: impl Into<String>,
         storage: S,
@@ -55,6 +57,7 @@ impl FormController {
         }
     }
 
+    /// Creates a form controller persisting drafts under `persist_key` with the platform default storage.
     pub fn with_default_persistence(persist_key: impl Into<String>) -> Self {
         Self {
             persist_key: Some(persist_key.into()),
@@ -62,16 +65,19 @@ impl FormController {
         }
     }
 
+    /// Returns the configured draft persistence key, if any.
     #[inline]
     pub fn persist_key(&self) -> Option<&str> {
         self.persist_key.as_deref()
     }
 
+    /// Returns a shared reference to the underlying [`FormState`].
     #[inline]
     pub fn state(&self) -> &FormState {
         &self.state
     }
 
+    /// Returns a mutable reference to the underlying [`FormState`].
     #[inline]
     pub fn state_mut(&mut self) -> &mut FormState {
         &mut self.state
@@ -145,6 +151,7 @@ impl FormController {
         self.sync_draft_persistence();
     }
 
+    /// Marks `name` as touched (on blur) and re-runs validators.
     pub fn touch(&mut self, name: &str) -> bool {
         self.state.touch(name)
     }
@@ -177,16 +184,19 @@ impl FormController {
         applied_any
     }
 
+    /// Returns `true` when any field differs from its clean baseline.
     #[inline]
     pub fn is_dirty(&self) -> bool {
         self.state.is_dirty()
     }
 
+    /// Returns `true` when the form has no unsaved edits and can safely navigate away.
     #[inline]
     pub fn can_pop(&self) -> bool {
         self.state.can_pop()
     }
 
+    /// Returns `true` when a persisted draft was restored and has not yet been cleared.
     #[inline]
     pub fn has_restored_draft(&self) -> bool {
         self.restored_draft
@@ -200,10 +210,12 @@ impl FormController {
         self.restored_draft = false;
     }
 
+    /// Returns the active validation error for `name`, regardless of touched/submitted state.
     pub fn error(&self, name: &str) -> Option<&str> {
         self.state.error(name)
     }
 
+    /// Returns the active error for `name` only after the field was touched or the form submitted.
     pub fn visible_error(&self, name: &str) -> Option<&str> {
         self.state.visible_error(name)
     }
@@ -250,10 +262,12 @@ impl FormController {
         self.state.clear_server_errors();
     }
 
+    /// Returns `true` when every registered field currently has no validation error.
     pub fn is_valid(&self) -> bool {
         self.state.is_valid()
     }
 
+    /// Returns `true` after a submission attempt has been made since the last reset or commit.
     pub fn is_submitted(&self) -> bool {
         self.state.is_submitted()
     }

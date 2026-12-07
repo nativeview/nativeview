@@ -13,13 +13,18 @@ use super::lch::{best_foreground, Oklch, MAX_CHROMA};
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Polarity {
+    /// Standard-contrast light mode.
     Light,
+    /// Standard-contrast dark mode.
     Dark,
+    /// High-contrast light mode.
     HighContrastLight,
+    /// High-contrast dark mode.
     HighContrastDark,
 }
 
 impl Polarity {
+    /// All four polarities in index order.
     pub const ALL: [Self; 4] = [
         Self::Light,
         Self::Dark,
@@ -32,6 +37,7 @@ impl Polarity {
         self as usize
     }
 
+    /// Combines a [`ColorScheme`] and [`ContrastLevel`] into a [`Polarity`].
     pub const fn new(scheme: ColorScheme, contrast: ContrastLevel) -> Self {
         match (scheme, contrast) {
             (ColorScheme::Light, ContrastLevel::Standard) => Self::Light,
@@ -41,19 +47,23 @@ impl Polarity {
         }
     }
 
+    /// Returns the underlying light or dark [`ColorScheme`].
     pub const fn scheme(self) -> ColorScheme {
         [ColorScheme::Light, ColorScheme::Dark, ColorScheme::Light, ColorScheme::Dark][self as usize]
     }
 
+    /// Returns the underlying [`ContrastLevel`].
     pub const fn contrast(self) -> ContrastLevel {
         [ContrastLevel::Standard, ContrastLevel::Standard, ContrastLevel::High, ContrastLevel::High]
             [self as usize]
     }
 
+    /// Returns `true` for dark and high-contrast dark modes.
     pub const fn is_dark(self) -> bool {
         matches!(self, Self::Dark | Self::HighContrastDark)
     }
 
+    /// Returns `true` for high-contrast light and dark modes.
     pub const fn is_high_contrast(self) -> bool {
         matches!(self, Self::HighContrastLight | Self::HighContrastDark)
     }
@@ -75,21 +85,34 @@ impl Polarity {
 /// out of that band and sanitizes non-finite or out-of-range inputs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Accent {
+    /// OKLCH hue angle in degrees (`0.0..360.0`).
     pub hue: f32,
+    /// Peak OKLCH chroma (`0.0..=MAX_CHROMA`).
     pub chroma: f32,
+    /// Solid fill (step 9) OKLCH lightness, snapped out of the low-contrast mid-band.
     pub solid_l: f32,
 }
 
 impl Accent {
+    /// Default NativeView cobalt brand accent.
     pub const COBALT: Self = Self::new(266.0, 0.22, 0.53);
+    /// Blue accent preset.
     pub const BLUE: Self = Self::new(259.0, 0.21, 0.53);
+    /// Indigo accent preset.
     pub const INDIGO: Self = Self::new(277.0, 0.2, 0.51);
+    /// Cyan accent preset (Studio default).
     pub const CYAN: Self = Self::new(225.0, 0.14, 0.75);
+    /// Violet accent preset.
     pub const VIOLET: Self = Self::new(293.0, 0.17, 0.76);
+    /// Green success accent preset.
     pub const GREEN: Self = Self::new(152.0, 0.17, 0.75);
+    /// Amber warning accent preset.
     pub const AMBER: Self = Self::new(75.0, 0.16, 0.8);
+    /// Red danger accent preset.
     pub const RED: Self = Self::new(25.0, 0.2, 0.53);
 
+    /// Constructs a contrast-safe [`Accent`], sanitizing non-finite values and snapping `solid_l`
+    /// out of the low-contrast `0.54..0.75` band.
     pub const fn new(hue: f32, chroma: f32, solid_l: f32) -> Self {
         let solid_l = if solid_l.is_nan() || solid_l < 0.0 {
             0.0
@@ -200,6 +223,7 @@ const HC_DARK: ModeProfile = ModeProfile {
 /// A generated 12-step scale (`steps[0]` is Radix step 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scale {
+    /// Twelve Radix-ordered sRGB colors (`steps[0]` is step 1, `steps[11]` is step 12).
     pub steps: [ColorRgba; 12],
 }
 
@@ -234,10 +258,15 @@ const fn solid_lightness(polarity: Polarity, accent: Accent) -> f32 {
 /// and readable tone text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tone {
+    /// High-impact solid fill (buttons, active indicators).
     pub solid: ColorRgba,
+    /// Contrasting foreground ink painted over [`Self::solid`].
     pub on_solid: ColorRgba,
+    /// Soft tinted surface background (badges, callouts).
     pub subtle: ColorRgba,
+    /// Tone-matched border color.
     pub border: ColorRgba,
+    /// High-contrast tone text on standard surfaces.
     pub text: ColorRgba,
 }
 
@@ -251,6 +280,7 @@ impl Tone {
         text: ColorRgba::TRANSPARENT,
     };
 
+    /// Derives all five tone roles for `accent` in `polarity`.
     pub const fn derive(polarity: Polarity, accent: Accent) -> Self {
         let p = polarity.profile();
         const fn at(role: (f32, f32), accent: Accent) -> ColorRgba {

@@ -52,9 +52,13 @@ use crate::theme::{use_theme, Layer};
 /// and `CursorKind::NotAllowed`.
 #[derive(Clone, Copy)]
 pub struct TooltipTriggerContext {
+    /// Reactive ID of the active tooltip bubble for `aria-describedby`.
     pub described_by: LocalSignal<Option<String>>,
+    /// `true` when the outer wrapper acts as the focusable trigger instead of the child control.
     pub wrapper_trigger: Signal<bool>,
+    /// Callback invoked by an enabled child control when it gains focus.
     pub on_focus: Callback<()>,
+    /// Callback invoked by a child control when it loses focus.
     pub on_blur: Callback<()>,
 }
 

@@ -18,15 +18,20 @@ use super::tokens::{
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppBrand {
+    /// Standard NativeView Cobalt brand preset.
     #[default]
     Default,
+    /// Documentation site brand preset.
     Docs,
+    /// Studio IDE brand preset (Cyan accent).
     Studio,
 }
 
 impl AppBrand {
+    /// All built-in brand presets in declaration order.
     pub const ALL: [Self; 3] = [Self::Default, Self::Docs, Self::Studio];
 
+    /// Returns the default [`Accent`] hue for this brand.
     pub const fn accent(self) -> Accent {
         match self {
             Self::Default => Accent::COBALT,
@@ -41,13 +46,17 @@ impl AppBrand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = System)]
 pub enum ThemeMode {
+    /// Follow the operating system's light/dark preference.
     #[default]
     System = 0,
+    /// Force light appearance.
     Light = 1,
+    /// Force dark appearance.
     Dark = 2,
 }
 
 impl ThemeMode {
+    /// Resolves this mode against the host `os` color scheme.
     pub const fn resolve(self, os: ColorScheme) -> ColorScheme {
         match self {
             Self::System => os,
@@ -83,28 +92,36 @@ impl ThemeMode {
 /// The host's current appearance (`nativeview-system-env` / trait environment).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Appearance {
+    /// Host light or dark color scheme.
     pub scheme: ColorScheme,
+    /// Host standard or high contrast preference.
     pub contrast: ContrastLevel,
 }
 
 impl Appearance {
+    /// Standard-contrast light appearance.
     pub const LIGHT: Self = Self { scheme: ColorScheme::Light, contrast: ContrastLevel::Standard };
+    /// Standard-contrast dark appearance.
     pub const DARK: Self = Self { scheme: ColorScheme::Dark, contrast: ContrastLevel::Standard };
 }
 
 /// Unresolved theme preferences: resolved against the OS [`Appearance`] by [`Self::resolve`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemeConfig {
+    /// Light, dark, or OS-following mode preference.
     pub mode: ThemeMode,
     /// `None` follows the OS contrast preference.
     pub contrast: Option<ContrastLevel>,
+    /// Product brand preset.
     pub brand: AppBrand,
     /// Runtime accent override (e.g. Studio's per-workspace accent).
     pub accent: Option<Accent>,
+    /// Spacing density preset.
     pub density: UiDensity,
 }
 
 impl ThemeConfig {
+    /// Creates a system-following [`ThemeConfig`] for `brand` at comfortable density.
     pub const fn new(brand: AppBrand) -> Self {
         Self {
             mode: ThemeMode::System,
@@ -115,6 +132,7 @@ impl ThemeConfig {
         }
     }
 
+    /// Resolves these preferences against the host `os` appearance into a [`Theme`].
     pub const fn resolve(self, os: Appearance) -> Theme {
         let contrast = match self.contrast {
             Some(c) => c,
@@ -131,24 +149,53 @@ impl ThemeConfig {
 
 /// Complete resolved design-token set consumed by every `nativeview-ui` component, `nativeview-docs`, and
 /// Studio. `Copy`: reading it from context never allocates.
+///
+/// # Examples
+///
+/// ```
+/// use nativeview_ui::{Accent, Theme, UiDensity};
+///
+/// let theme = Theme::DARK
+///     .with_accent(Accent::CYAN)
+///     .with_density(UiDensity::Compact);
+/// assert!(theme.is_dark());
+/// assert_eq!(theme.density, UiDensity::Compact);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
+    /// Resolved light/dark and contrast polarity.
     pub polarity: Polarity,
+    /// Brand family that seeded this theme.
     pub brand: AppBrand,
+    /// Active accent hue specification.
     pub accent: Accent,
+    /// Background and surface elevation colors.
     pub surface: Surface,
+    /// Translucent hover, active, and selection overlay tints.
     pub state: StateLayer,
+    /// Foreground text colors.
     pub text: Text,
+    /// Border and focus-ring colors.
     pub border: Border,
+    /// Semantic accent, success, warning, danger, and info tones.
     pub status: Status,
+    /// Syntax-highlighting token colors.
     pub syntax: Syntax,
+    /// Palette for data-visualization charts.
     pub charts: ChartPalette,
+    /// Modal backdrop scrim color.
     pub scrim: ColorRgba,
+    /// Elevation shadow presets.
     pub elevation: Elevation,
+    /// Typography scale and font stacks.
     pub typography: Typography,
+    /// Density- and text-scaled spacing rhythm.
     pub spacing: Spacing,
+    /// Corner-radius tokens.
     pub radius: Radius,
+    /// Animation durations, easing curves, and drag springs.
     pub motion: Motion,
+    /// Active layout density tier.
     pub density: UiDensity,
     /// Active sanitized Dynamic Type scale multiplier (`[0.5, 3.5]`, default `1.0`).
     pub text_scale: f32,
@@ -178,9 +225,13 @@ const fn to_rgba(c: ColorRgba) -> Rgba {
 }
 
 impl Theme {
+    /// Default standard-contrast light theme preset.
     pub const LIGHT: Self = Self::build(Polarity::Light, AppBrand::Default);
+    /// Default standard-contrast dark theme preset.
     pub const DARK: Self = Self::build(Polarity::Dark, AppBrand::Default);
+    /// Default high-contrast light theme preset.
     pub const HIGH_CONTRAST_LIGHT: Self = Self::build(Polarity::HighContrastLight, AppBrand::Default);
+    /// Default high-contrast dark theme preset.
     pub const HIGH_CONTRAST_DARK: Self = Self::build(Polarity::HighContrastDark, AppBrand::Default);
 
     const PRESETS: [[Self; 3]; 4] = {
@@ -338,12 +389,14 @@ impl Theme {
         self
     }
 
+    /// Returns a copy of this theme with spacing re-derived for `density`.
     pub const fn with_density(mut self, density: UiDensity) -> Self {
         self.density = density;
         self.spacing = Spacing::for_density(density).scaled(self.text_scale);
         self
     }
 
+    /// Returns a copy of this theme using `radius` as its base corner-radius scale.
     pub const fn with_radius(mut self, radius: Radius) -> Self {
         self.base_radius = radius;
         self.radius = radius.scaled(self.text_scale);
@@ -430,18 +483,22 @@ impl Theme {
         }
     }
 
+    /// Returns the resolved light or dark [`ColorScheme`].
     pub const fn scheme(&self) -> ColorScheme {
         self.polarity.scheme()
     }
 
+    /// Returns the resolved [`ContrastLevel`].
     pub const fn contrast(&self) -> ContrastLevel {
         self.polarity.contrast()
     }
 
+    /// Returns `true` when this theme uses a dark polarity.
     pub const fn is_dark(&self) -> bool {
         self.polarity.is_dark()
     }
 
+    /// Returns `true` when this theme uses a high-contrast polarity.
     pub const fn is_high_contrast(&self) -> bool {
         self.polarity.is_high_contrast()
     }

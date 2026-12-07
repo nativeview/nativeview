@@ -80,7 +80,9 @@ pub enum IconSource {
     Def(IconDef),
     /// Direct [`SvgPicture`] with an explicit RTL mirroring default.
     Picture {
+        /// Decoded vector picture geometry.
         picture: SvgPicture,
+        /// When `true`, mirrors the glyph horizontally in RTL layouts.
         mirror_rtl: bool,
     },
     /// Dynamic Iconify identifier (`"<prefix>:<name>"`) resolved via the scoped or global

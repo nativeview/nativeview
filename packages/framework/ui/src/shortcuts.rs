@@ -1,5 +1,5 @@
 //! Store-backed declarative keyboard shortcut registry UI primitives:
-//! [`ShortcutProvider`], [`ShortcutScope`], the modal [`ModalShortcutBarrier`], [`use_shortcut`],
+//! [`ShortcutProvider`], [`ShortcutScope`], modal shortcut barriers, [`use_shortcut`],
 //! [`ShortcutHint`], and [`use_platform_key_style`] / [`use_is_apple_platform`].
 
 use std::cell::RefCell;

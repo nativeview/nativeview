@@ -31,13 +31,18 @@ use crate::theme::{use_theme, Layer};
 /// Item entry rendered inside [`DropdownMenu`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
+    /// Stable identifier passed to `on_select` when activated.
     pub id: String,
+    /// Visible menu item text label.
     pub label: String,
+    /// When `true`, keyboard and pointer activation skip this item.
     pub disabled: bool,
+    /// When `true`, renders the label using the danger/error text color.
     pub destructive: bool,
 }
 
 impl MenuItem {
+    /// Creates an enabled, non-destructive menu item.
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -47,11 +52,13 @@ impl MenuItem {
         }
     }
 
+    /// Sets whether this menu item is disabled.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 
+    /// Sets whether this menu item represents a destructive action.
     pub fn destructive(mut self, destructive: bool) -> Self {
         self.destructive = destructive;
         self

@@ -8,19 +8,24 @@ use nativeview_view::{component, AnyView, View};
 /// Axis orientation for roving keyboard navigation and layout primitives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Orientation {
+    /// Left-to-right (or right-to-left under RTL) horizontal axis.
     #[default]
     Horizontal,
+    /// Top-to-bottom vertical axis.
     Vertical,
 }
 
 /// Ordered entry registered inside a [`FocusScope`] or [`RovingFocus`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FocusableEntry {
+    /// Unique focusable element identifier within the scope.
     pub id: String,
+    /// When `true`, keyboard traversal skips this entry.
     pub disabled: bool,
 }
 
 impl FocusableEntry {
+    /// Creates an enabled focusable entry with the given `id`.
     pub fn new(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -28,6 +33,7 @@ impl FocusableEntry {
         }
     }
 
+    /// Creates a focusable entry with an explicit `disabled` flag.
     pub fn disabled(id: impl Into<String>, disabled: bool) -> Self {
         Self {
             id: id.into(),
@@ -38,6 +44,19 @@ impl FocusableEntry {
 
 /// Ordered focus scope tracking focusable elements, disabled state, modality, fallback target,
 /// and deterministic adjacent-sibling recovery on unmount or disablement.
+///
+/// # Examples
+///
+/// ```
+/// use nativeview_ui::{FocusScope, FocusableEntry};
+///
+/// let mut scope = FocusScope::with_items([
+///     FocusableEntry::new("save"),
+///     FocusableEntry::new("cancel"),
+/// ]);
+/// assert_eq!(scope.focus_first(), Some("save"));
+/// assert_eq!(scope.focus_next(true), Some("cancel"));
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FocusScope {
     items: Vec<FocusableEntry>,
@@ -47,10 +66,12 @@ pub struct FocusScope {
 }
 
 impl FocusScope {
+    /// Creates an empty focus scope.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Creates a focus scope pre-populated with ordered `items`.
     pub fn with_items(items: impl IntoIterator<Item = FocusableEntry>) -> Self {
         Self {
             items: items.into_iter().collect(),
@@ -60,31 +81,38 @@ impl FocusScope {
         }
     }
 
+    /// Sets the fallback target focused when all siblings are removed or disabled.
     pub fn with_fallback(mut self, id: impl Into<String>) -> Self {
         self.fallback_id = Some(id.into());
         self
     }
 
+    /// Updates or clears the fallback focus target ID.
     pub fn set_fallback(&mut self, id: Option<String>) {
         self.fallback_id = id;
     }
 
+    /// Returns the configured fallback focus target ID, if any.
     pub fn fallback_id(&self) -> Option<&str> {
         self.fallback_id.as_deref()
     }
 
+    /// Returns the most recent input [`FocusModality`] observed by this scope.
     pub fn modality(&self) -> FocusModality {
         self.modality
     }
 
+    /// Records the active input [`FocusModality`] for focus-visible styling.
     pub fn set_modality(&mut self, modality: FocusModality) {
         self.modality = modality;
     }
 
+    /// Returns all registered entries in traversal order.
     pub fn items(&self) -> &[FocusableEntry] {
         &self.items
     }
 
+    /// Returns the currently focused item ID, if any.
     pub fn active(&self) -> Option<&str> {
         self.active.as_deref()
     }
@@ -140,6 +168,7 @@ impl FocusScope {
         }
     }
 
+    /// Removes `id` from the scope, recovering focus to an adjacent enabled sibling if active.
     pub fn unregister(&mut self, id: &str) {
         let prev_idx = self.items.iter().position(|e| e.id == id).unwrap_or(0);
         self.items.retain(|e| e.id != id);
@@ -148,6 +177,7 @@ impl FocusScope {
         }
     }
 
+    /// Updates whether `id` is disabled, recovering focus if the active item is disabled.
     pub fn set_disabled(&mut self, id: &str, disabled: bool) {
         if let Some(idx) = self.items.iter().position(|e| e.id == id) {
             self.items[idx].disabled = disabled;
@@ -157,6 +187,7 @@ impl FocusScope {
         }
     }
 
+    /// Moves active focus to `id` if it is registered and enabled; returns `true` on success.
     pub fn focus(&mut self, id: &str) -> bool {
         if self.items.iter().any(|e| !e.disabled && e.id == id) {
             self.active = Some(id.to_owned());
@@ -166,6 +197,7 @@ impl FocusScope {
         }
     }
 
+    /// Clears active focus within this scope.
     pub fn blur(&mut self) {
         self.active = None;
     }
@@ -185,11 +217,13 @@ impl FocusScope {
             .map(|e| e.id.as_str())
     }
 
+    /// Focuses the first enabled item in traversal order and returns its ID.
     pub fn focus_first(&mut self) -> Option<&str> {
         self.active = self.first_enabled_id().map(str::to_owned);
         self.active.as_deref()
     }
 
+    /// Focuses the last enabled item in traversal order and returns its ID.
     pub fn focus_last(&mut self) -> Option<&str> {
         self.active = self.last_enabled_id().map(str::to_owned);
         self.active.as_deref()
@@ -251,6 +285,7 @@ impl FocusScope {
         self.active.as_deref()
     }
 
+    /// Returns `0` for registered enabled items and `-1` otherwise.
     pub fn tab_index_for(&self, id: &str) -> i32 {
         match self.items.iter().find(|e| e.id == id) {
             Some(e) if !e.disabled => 0,
@@ -281,6 +316,7 @@ pub struct FocusTrap {
 }
 
 impl FocusTrap {
+    /// Creates an inactive focus trap over the ordered `items`.
     pub fn new(items: impl IntoIterator<Item = FocusableEntry>) -> Self {
         Self {
             scope: FocusScope::with_items(items),
@@ -289,6 +325,7 @@ impl FocusTrap {
         }
     }
 
+    /// Creates an inactive focus trap from an iterator of enabled item IDs.
     pub fn from_ids<I, S>(ids: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -297,22 +334,27 @@ impl FocusTrap {
         Self::new(ids.into_iter().map(FocusableEntry::new))
     }
 
+    /// Returns `true` while the trap is active.
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// Returns the currently focused item ID inside the trap, if any.
     pub fn active(&self) -> Option<&str> {
         self.scope.active()
     }
 
+    /// Returns the element ID that will receive focus when the trap deactivates.
     pub fn previous_focus(&self) -> Option<&str> {
         self.previous_focus.as_deref()
     }
 
+    /// Returns a shared reference to the underlying [`FocusScope`].
     pub fn scope(&self) -> &FocusScope {
         &self.scope
     }
 
+    /// Returns a mutable reference to the underlying [`FocusScope`].
     pub fn scope_mut(&mut self) -> &mut FocusScope {
         &mut self.scope
     }
@@ -367,6 +409,7 @@ pub struct RovingFocus {
 }
 
 impl RovingFocus {
+    /// Creates an empty roving focus controller along `orientation`.
     pub fn new(orientation: Orientation) -> Self {
         Self {
             items: Vec::new(),
@@ -377,6 +420,7 @@ impl RovingFocus {
         }
     }
 
+    /// Creates a roving focus controller pre-populated with `items`, activating the first enabled entry.
     pub fn with_items(
         orientation: Orientation,
         items: impl IntoIterator<Item = FocusableEntry>,
@@ -392,36 +436,44 @@ impl RovingFocus {
         }
     }
 
+    /// Configures the reading direction used to interpret horizontal arrow keys.
     pub fn with_direction(mut self, direction: LayoutDirection) -> Self {
         self.direction = direction;
         self
     }
 
+    /// Updates the active [`LayoutDirection`].
     pub fn set_direction(&mut self, direction: LayoutDirection) {
         self.direction = direction;
     }
 
+    /// Returns the active [`LayoutDirection`].
     pub fn direction(&self) -> LayoutDirection {
         self.direction
     }
 
+    /// Configures whether arrow navigation wraps around at either end.
     pub fn with_loop(mut self, enabled: bool) -> Self {
         self.loop_navigation = enabled;
         self
     }
 
+    /// Returns the navigation axis [`Orientation`].
     pub fn orientation(&self) -> Orientation {
         self.orientation
     }
 
+    /// Returns the ordered list of entries managed by this roving focus controller.
     pub fn items(&self) -> &[FocusableEntry] {
         &self.items
     }
 
+    /// Returns the index of the active entry, if any.
     pub fn active_index(&self) -> Option<usize> {
         self.active_index
     }
 
+    /// Returns the ID of the active enabled entry, if any.
     pub fn active_id(&self) -> Option<&str> {
         self.active_index
             .and_then(|i| self.items.get(i))
@@ -429,6 +481,7 @@ impl RovingFocus {
             .map(|e| e.id.as_str())
     }
 
+    /// Replaces the entry list while preserving the active item by ID if still enabled.
     pub fn set_items(&mut self, items: Vec<FocusableEntry>) {
         let prev_id = self.active_id().map(str::to_owned);
         self.items = items;
@@ -438,6 +491,7 @@ impl RovingFocus {
             .or_else(|| self.first_enabled());
     }
 
+    /// Activates `idx` if it exists and is enabled, returning `Some(idx)` on success.
     pub fn set_active_index(&mut self, idx: usize) -> Option<usize> {
         if self.items.get(idx).is_some_and(|e| !e.disabled) {
             self.active_index = Some(idx);
@@ -447,16 +501,19 @@ impl RovingFocus {
         }
     }
 
+    /// Activates the enabled entry matching `id` and returns its index.
     pub fn set_active_id(&mut self, id: &str) -> Option<usize> {
         let idx = self.items.iter().position(|e| !e.disabled && e.id == id)?;
         self.active_index = Some(idx);
         Some(idx)
     }
 
+    /// Returns the index of the first enabled entry, if any.
     pub fn first_enabled(&self) -> Option<usize> {
         self.items.iter().position(|e| !e.disabled)
     }
 
+    /// Returns the index of the last enabled entry, if any.
     pub fn last_enabled(&self) -> Option<usize> {
         self.items.iter().rposition(|e| !e.disabled)
     }
@@ -529,6 +586,7 @@ impl RovingFocus {
         }
     }
 
+    /// Returns `0` if `id` is the active enabled roving tab stop and `-1` otherwise.
     pub fn tab_index_for_id(&self, id: &str) -> i32 {
         self.items
             .iter()

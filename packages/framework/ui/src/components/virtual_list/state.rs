@@ -5,10 +5,14 @@ use super::engine::{clamp_scroll, sanitize_extent, RowHeights};
 /// Alignment strategy used by [`VirtualListState::scroll_to_index`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScrollAlign {
+    /// Scroll the minimum distance needed to bring the row into view.
     #[default]
     Nearest,
+    /// Align the row's top edge with the viewport's top edge.
     Start,
+    /// Center the row vertically within the viewport.
     Center,
+    /// Align the row's bottom edge with the viewport's bottom edge.
     End,
 }
 
@@ -39,6 +43,7 @@ pub struct VirtualSlice {
 }
 
 impl VirtualSlice {
+    /// Empty slice returned for a zero-row list.
     pub const EMPTY: Self = Self {
         start: 0,
         end: 0,
@@ -147,14 +152,20 @@ pub(super) fn compute_handle_key(
 /// keyboard navigation (`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct VirtualListState {
+    /// Uniform or variable row-height table backing the list.
     pub heights: RowHeights,
+    /// Visible viewport height in logical pixels.
     pub viewport_height: f64,
+    /// Current clamped vertical scroll offset in logical pixels.
     pub scroll_offset: f64,
+    /// Number of extra rows mounted above and below the visible window.
     pub overscan: usize,
+    /// Currently selected row index for keyboard navigation, if any.
     pub selected_index: Option<usize>,
 }
 
 impl VirtualListState {
+    /// Creates a virtualized list state scrolled to `0.0` with the given `heights`, `viewport_height`, and `overscan`.
     pub fn new(heights: RowHeights, viewport_height: f64, overscan: usize) -> Self {
         Self {
             heights,
@@ -165,6 +176,7 @@ impl VirtualListState {
         }
     }
 
+    /// Returns the maximum valid scroll offset (`max(0.0, total_height - viewport_height)`).
     pub fn max_scroll_offset(&self) -> f64 {
         let vp = sanitize_extent(self.viewport_height);
         ((self.heights.total_height() as f64) - vp).max(0.0)

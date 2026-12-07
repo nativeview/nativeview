@@ -27,23 +27,29 @@ use crate::theme::use_theme;
 /// combinations and ensuring `Indeterminate` always toggles to `Checked` (`true`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CheckboxState {
+    /// Checkbox is unchecked (`aria-checked="false"`).
     #[default]
     Unchecked,
+    /// Checkbox is checked (`aria-checked="true"`).
     Checked,
+    /// Checkbox is in a partially selected mixed state (`aria-checked="mixed"`).
     Indeterminate,
 }
 
 impl CheckboxState {
+    /// Returns `true` only when the state is [`Self::Checked`].
     #[inline]
     pub const fn is_checked(self) -> bool {
         matches!(self, Self::Checked)
     }
 
+    /// Returns `true` only when the state is [`Self::Indeterminate`].
     #[inline]
     pub const fn is_indeterminate(self) -> bool {
         matches!(self, Self::Indeterminate)
     }
 
+    /// Returns the ARIA `aria-checked` attribute token (`"false"`, `"true"`, or `"mixed"`).
     #[inline]
     pub const fn as_aria_str(self) -> &'static str {
         match self {

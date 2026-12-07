@@ -15,28 +15,43 @@ use super::scale::Tone;
 /// `subtle` is a filled control background (chips, segmented controls).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Surface {
+    /// Outermost application canvas background.
     pub canvas: ColorRgba,
+    /// Primary content surface.
     pub base: ColorRgba,
+    /// Elevated card or panel surface.
     pub raised: ColorRgba,
+    /// Floating overlay surface (popovers, menus, dialogs).
     pub overlay: ColorRgba,
+    /// Recessed well background (code blocks, inputs).
     pub sunken: ColorRgba,
+    /// Subtle filled control background (chips, segmented controls).
     pub subtle: ColorRgba,
 }
 
 /// Translucent interaction layers composited over any surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateLayer {
+    /// Hover overlay tint.
     pub hover: ColorRgba,
+    /// Pressed/active overlay tint.
     pub active: ColorRgba,
+    /// Selected-state overlay tint.
     pub selected: ColorRgba,
 }
 
+/// Semantic foreground text colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Text {
+    /// High-contrast primary body and heading ink.
     pub primary: ColorRgba,
+    /// Muted secondary labels and descriptions.
     pub secondary: ColorRgba,
+    /// Low-emphasis helper, placeholder, and metadata text.
     pub tertiary: ColorRgba,
+    /// Interactive hyperlink foreground.
     pub link: ColorRgba,
+    /// Foreground text painted over solid accent fills.
     pub on_accent: ColorRgba,
 }
 
@@ -44,47 +59,71 @@ pub struct Text {
 /// `focus` is the keyboard focus ring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Border {
+    /// Faint structural divider hairline.
     pub subtle: ColorRgba,
+    /// Standard component border hairline.
     pub default: ColorRgba,
+    /// High-visibility control boundary (WCAG 1.4.11 ≥ 3:1).
     pub strong: ColorRgba,
+    /// Keyboard focus ring color.
     pub focus: ColorRgba,
 }
 
 /// Semantic status tones; each carries `solid`, `on_solid`, `subtle`, `border`, and `text`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Status {
+    /// Brand accent tone.
     pub accent: Tone,
+    /// Positive / confirmation status tone.
     pub success: Tone,
+    /// Caution / attention status tone.
     pub warning: Tone,
+    /// Error / destructive status tone.
     pub danger: Tone,
+    /// Informational status tone.
     pub info: Tone,
 }
 
 /// Code syntax palette shared by docs code blocks and Studio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Syntax {
+    /// Unhighlighted source text.
     pub plain: ColorRgba,
+    /// Language keywords.
     pub keyword: ColorRgba,
+    /// Type and trait identifiers.
     pub type_name: ColorRgba,
+    /// String and character literals.
     pub string: ColorRgba,
+    /// Comments.
     pub comment: ColorRgba,
+    /// Numeric literals.
     pub number: ColorRgba,
+    /// Function and method names.
     pub function: ColorRgba,
+    /// Macro invocations.
     pub macro_name: ColorRgba,
+    /// Attributes and annotations.
     pub attribute: ColorRgba,
+    /// Delimiters and operators.
     pub punctuation: ColorRgba,
+    /// Diff insertion foreground.
     pub diff_add: ColorRgba,
+    /// Diff deletion foreground.
     pub diff_del: ColorRgba,
 }
 
 /// Hybrid font strategy: OS system UI sans + bundled monospace with `ui-monospace` fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontStack {
+    /// Native system UI sans-serif font stack.
     UiSans,
+    /// Monospace code font stack.
     Mono,
 }
 
 impl FontStack {
+    /// Returns the CSS `font-family` stack string for this font role.
     pub const fn css(self) -> &'static str {
         match self {
             Self::UiSans => {
@@ -100,10 +139,15 @@ impl FontStack {
 /// One typographic role: size (px), unitless line height, weight, and tracking (em).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypeStyle {
+    /// Font size in logical pixels.
     pub size: f32,
+    /// Unitless line-height multiplier.
     pub line_height: f32,
+    /// CSS font weight (`100..=900`).
     pub weight: u16,
+    /// Letter spacing in `em`.
     pub tracking: f32,
+    /// Font family stack.
     pub family: FontStack,
 }
 
@@ -153,20 +197,32 @@ const fn gentle_scale_factor(scale: f32) -> f32 {
 /// Type roles: dense UI (13/12/11), reading prose (15, docs 16/1.65), and display (48/36/28).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Typography {
+    /// Compact metadata and captions (11px base).
     pub caption: TypeStyle,
+    /// Form labels and badges (12px base).
     pub label: TypeStyle,
+    /// Dense interactive controls (13px base).
     pub ui: TypeStyle,
+    /// Default body copy (15px base).
     pub body: TypeStyle,
+    /// Long-form documentation prose (16px base).
     pub docs_body: TypeStyle,
+    /// Card and subsection titles (18px base).
     pub title: TypeStyle,
+    /// Section headings (24px base).
     pub heading: TypeStyle,
+    /// Small display headlines (28px base).
     pub display_sm: TypeStyle,
+    /// Medium display headlines (36px base).
     pub display_md: TypeStyle,
+    /// Hero display headlines (48px base).
     pub display_lg: TypeStyle,
+    /// Inline and block code text (13px monospace base).
     pub code: TypeStyle,
 }
 
 impl Typography {
+    /// Canonical `1.0×` typography scale.
     pub const DEFAULT: Self = Self {
         caption: TypeStyle::sans(11.0, 1.4, 500, 0.01),
         label: TypeStyle::sans(12.0, 1.35, 500, 0.0),
@@ -228,15 +284,22 @@ impl Typography {
 /// Spacing rhythm in logical px, scaled by [`UiDensity`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spacing {
+    /// Extra-small spacing step.
     pub xs: f32,
+    /// Small spacing step.
     pub sm: f32,
+    /// Medium spacing step.
     pub md: f32,
+    /// Large spacing step.
     pub lg: f32,
+    /// Extra-large spacing step.
     pub xl: f32,
+    /// Double-extra-large spacing step.
     pub xxl: f32,
 }
 
 impl Spacing {
+    /// Returns the base spacing scale for `density`.
     pub const fn for_density(density: UiDensity) -> Self {
         match density {
             UiDensity::Compact => Self { xs: 2.0, sm: 4.0, md: 6.0, lg: 10.0, xl: 14.0, xxl: 20.0 },
@@ -263,14 +326,20 @@ impl Spacing {
 /// Corner radii in logical px (concentric: nested radius = outer − padding).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Radius {
+    /// Small corner radius (4px base).
     pub sm: f32,
+    /// Medium corner radius (6px base).
     pub md: f32,
+    /// Large corner radius (10px base).
     pub lg: f32,
+    /// Extra-large corner radius (14px base).
     pub xl: f32,
+    /// Full pill / circular corner radius.
     pub full: f32,
 }
 
 impl Radius {
+    /// Default corner-radius scale.
     pub const DEFAULT: Self = Self { sm: 4.0, md: 6.0, lg: 10.0, xl: 14.0, full: 999.0 };
 
     /// Gently scales corner radii with Dynamic Type while preserving `full` pill radii.
@@ -291,22 +360,28 @@ impl Radius {
 /// reserve shadows for floating layers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Elevation {
+    /// Shadow for raised in-flow surfaces (e.g. cards).
     pub raised: Option<BoxShadow>,
+    /// Shadow for floating overlays (menus, popovers).
     pub overlay: Option<BoxShadow>,
+    /// Shadow for modal dialogs and sheets.
     pub modal: Option<BoxShadow>,
 }
 
 impl Elevation {
+    /// Standard light-mode shadow set.
     pub const LIGHT: Self = Self {
         raised: Some(BoxShadow::new(0.0, 1.0, 2.0, Rgba::new(9, 9, 11, 15))),
         overlay: Some(BoxShadow::new(0.0, 8.0, 24.0, Rgba::new(9, 9, 11, 26))),
         modal: Some(BoxShadow::new(0.0, 24.0, 48.0, Rgba::new(9, 9, 11, 41))),
     };
+    /// Standard dark-mode shadow set (flat in-flow, elevated overlays).
     pub const DARK: Self = Self {
         raised: None,
         overlay: Some(BoxShadow::new(0.0, 8.0, 24.0, Rgba::new(0, 0, 0, 115))),
         modal: Some(BoxShadow::new(0.0, 24.0, 64.0, Rgba::new(0, 0, 0, 153))),
     };
+    /// Completely flat elevation set (high-contrast modes).
     pub const FLAT: Self = Self { raised: None, overlay: None, modal: None };
 }
 
@@ -315,15 +390,22 @@ pub use nativeview_physics::{CubicBezier, SpringSpec};
 /// Functional motion: 110–150 ms ease-out for state changes, springs only for drags.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
+    /// Fast micro-interaction duration in milliseconds.
     pub fast_ms: u16,
+    /// Standard transition duration in milliseconds.
     pub base_ms: u16,
+    /// Slower structural transition duration in milliseconds.
     pub slow_ms: u16,
+    /// Standard ease-out curve for entrances and state changes.
     pub ease_out: CubicBezier,
+    /// Symmetric ease-in-out curve for in-place layout transitions.
     pub ease_in_out: CubicBezier,
+    /// Spring specification for interactive drags and detents.
     pub drag: SpringSpec,
 }
 
 impl Motion {
+    /// Default motion timings and curves.
     pub const DEFAULT: Self = Self {
         fast_ms: 110,
         base_ms: 150,
@@ -348,16 +430,24 @@ impl Motion {
 /// Stacking layers replacing ad-hoc `z-index` literals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
+    /// Base document flow (`z = 0`).
     Base,
+    /// Sticky headers and toolbars (`z = 100`).
     Sticky,
+    /// Slide-over drawers and sheets (`z = 200`).
     Drawer,
+    /// Popovers, dropdowns, and context menus (`z = 300`).
     Popover,
+    /// Blocking modal dialogs (`z = 400`).
     Modal,
+    /// Toast notification viewport (`z = 500`).
     Toast,
+    /// Topmost tooltips (`z = 600`).
     Tooltip,
 }
 
 impl Layer {
+    /// Returns the numeric `z-index` for this layer.
     pub const fn z(self) -> i32 {
         match self {
             Self::Base => 0,

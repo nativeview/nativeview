@@ -88,7 +88,9 @@ pub fn end_of_week(date: CalendarDate, first_day_of_week: Weekday) -> CalendarDa
 /// Inclusive civil date range normalized so `start <= end`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DateRange {
+    /// Inclusive start date (`start <= end` when normalized).
     pub start: CalendarDate,
+    /// Inclusive end date (`start <= end` when normalized).
     pub end: CalendarDate,
 }
 
@@ -136,8 +138,11 @@ impl DateRange {
 /// Editable date segment in a localized segmented date input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DateSegment {
+    /// Four-digit calendar year segment.
     Year,
+    /// Two-digit calendar month segment (`1..=12`).
     Month,
+    /// Two-digit day-of-month segment (`1..=31`).
     Day,
 }
 
@@ -208,10 +213,15 @@ impl DateSegmentOrder {
 /// Outcome returned by [`DateSegmentInput::handle_key`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentKeyOutcome {
+    /// Key was not handled by the segmented input.
     Ignored,
+    /// Active editing cursor moved to the specified [`DateSegment`].
     SegmentMoved(DateSegment),
+    /// Segment digits or value changed; carries the complete date when all segments are valid.
     ValueUpdated(Option<CalendarDate>),
+    /// `Shift+Tab` exited before the first segment.
     FocusExitPrev,
+    /// `Tab` exited past the last segment.
     FocusExitNext,
 }
 
@@ -230,6 +240,7 @@ pub struct DateSegmentInput {
 }
 
 impl DateSegmentInput {
+    /// Creates an empty segmented date input ordered for `locale`.
     pub fn new(locale: LocaleId) -> Self {
         let order = DateSegmentOrder::from_locale(&locale);
         Self {
@@ -243,31 +254,37 @@ impl DateSegmentInput {
         }
     }
 
+    /// Initializes the segments from an optional [`CalendarDate`].
     pub fn with_date(mut self, date: Option<CalendarDate>) -> Self {
         self.set_date(date);
         self
     }
 
+    /// Returns the active [`LocaleId`].
     #[inline]
     pub fn locale(&self) -> &LocaleId {
         &self.locale
     }
 
+    /// Returns the locale-derived [`DateSegmentOrder`].
     #[inline]
     pub fn order(&self) -> DateSegmentOrder {
         self.order
     }
 
+    /// Returns the zero-based visual index (`0..=2`) of the active segment.
     #[inline]
     pub fn active_index(&self) -> usize {
         self.active_index
     }
 
+    /// Returns the currently active [`DateSegment`].
     #[inline]
     pub fn active_segment(&self) -> DateSegment {
         self.order.segments()[self.active_index]
     }
 
+    /// Moves focus to `segment` and clears any buffered digits.
     pub fn set_active_segment(&mut self, segment: DateSegment) {
         if let Some(idx) = self.order.segments().iter().position(|&s| s == segment) {
             self.active_index = idx;
@@ -275,6 +292,7 @@ impl DateSegmentInput {
         }
     }
 
+    /// Updates the locale and recomputes segment order while keeping the active segment selected.
     pub fn set_locale(&mut self, locale: LocaleId) {
         let prev_seg = self.active_segment();
         self.order = DateSegmentOrder::from_locale(&locale);
@@ -282,6 +300,7 @@ impl DateSegmentInput {
         self.set_active_segment(prev_seg);
     }
 
+    /// Populates or clears all three date segments from `date`.
     pub fn set_date(&mut self, date: Option<CalendarDate>) {
         self.digit_buffer.clear();
         match date {
@@ -304,16 +323,19 @@ impl DateSegmentInput {
         CalendarDate::new(y, m, d).ok()
     }
 
+    /// Returns the entered year segment, if populated.
     #[inline]
     pub fn year(&self) -> Option<i32> {
         self.year
     }
 
+    /// Returns the entered month segment (`1..=12`), if populated.
     #[inline]
     pub fn month(&self) -> Option<u8> {
         self.month
     }
 
+    /// Returns the entered day segment (`1..=31`), if populated.
     #[inline]
     pub fn day(&self) -> Option<u8> {
         self.day
@@ -514,7 +536,9 @@ impl DateSegmentInput {
 /// Locale clock convention (`12h` AM/PM vs `24h`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HourCycle {
+    /// 12-hour clock with AM/PM meridiem indicator.
     H12,
+    /// 24-hour clock (`00:00..=23:59`).
     H24,
 }
 
@@ -532,8 +556,11 @@ impl HourCycle {
 /// Validated wall-clock time of day (`0..=23`, `0..=59`, `0..=59`) without timezone offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TimeOfDay {
+    /// Hour of the day (`0..=23`).
     pub hour: u8,
+    /// Minute of the hour (`0..=59`).
     pub minute: u8,
+    /// Second of the minute (`0..=59`).
     pub second: u8,
 }
 

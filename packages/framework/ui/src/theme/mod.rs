@@ -31,6 +31,7 @@ pub use tokens::{
 pub struct Hex(pub ColorRgba);
 
 impl Hex {
+    /// Fully transparent hex color (`#00000000`).
     pub const TRANSPARENT: Self = Self(ColorRgba::TRANSPARENT);
 }
 
@@ -47,6 +48,7 @@ impl fmt::Display for Hex {
 
 /// `color.hex()` color formatting helper.
 pub trait ColorHex {
+    /// Wraps `self` in a zero-allocation [`Hex`] formatter.
     fn hex(self) -> Hex;
 }
 
@@ -58,6 +60,19 @@ impl ColorHex for ColorRgba {
 }
 
 /// Provides a reactive [`Theme`] to all descendants; updates propagate without remounting subtrees.
+///
+/// # Examples
+///
+/// ```
+/// use nativeview_ui::{Card, Theme, ThemeProvider};
+/// use nativeview_view::{view, IntoAnyView};
+///
+/// let _tree = view! {
+///     ThemeProvider(theme: Theme::DARK) {
+///         Card { "Dark-themed surface" }
+///     }
+/// };
+/// ```
 #[component]
 pub fn ThemeProvider(#[prop(default)] theme: Prop<Theme>, children: AnyView) -> impl View {
     let ctx = LocalSignal::new(untrack(|| theme.get()));
@@ -75,6 +90,15 @@ pub fn ThemeProvider(#[prop(default)] theme: Prop<Theme>, children: AnyView) -> 
 /// [`nativeview_interop::traits::TextScale`] updates); falls back to [`Theme::LIGHT`] outside a provider.
 ///
 /// Strictly zero heap allocations in steady state.
+///
+/// # Examples
+///
+/// ```
+/// use nativeview_ui::use_theme;
+///
+/// let theme = use_theme();
+/// assert!(!theme.is_dark());
+/// ```
 pub fn use_theme() -> Theme {
     let base = try_use_context::<LocalSignal<Theme>>().map_or(Theme::LIGHT, |sig| sig.get());
     let (scale, is_scoped) =

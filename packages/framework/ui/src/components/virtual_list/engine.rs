@@ -149,6 +149,7 @@ impl RowHeights {
         })
     }
 
+    /// Returns `true` when backed by a variable-height [`FenwickHeightTree`].
     #[inline]
     pub fn is_variable(&self) -> bool {
         matches!(self.0, RowHeightsInner::Variable { .. })
@@ -199,6 +200,7 @@ impl RowHeights {
         }
     }
 
+    /// Borrows the underlying [`FenwickHeightTree`] if this table is in variable-height mode.
     #[inline]
     pub fn as_tree(&self) -> Option<&FenwickHeightTree> {
         match &self.0 {
@@ -216,6 +218,7 @@ impl RowHeights {
         }
     }
 
+    /// Returns the total number of rows in the list.
     #[inline]
     pub fn len(&self) -> usize {
         match &self.0 {
@@ -224,6 +227,7 @@ impl RowHeights {
         }
     }
 
+    /// Returns `true` when the list contains zero rows.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -400,6 +404,7 @@ impl RowHeights {
         }
     }
 
+    /// Returns the row index covering `offset_px` (or `len()` when past the end).
     #[inline]
     pub fn index_at_offset(&self, offset_px: f64) -> usize {
         self.index_and_offset_at(offset_px).0

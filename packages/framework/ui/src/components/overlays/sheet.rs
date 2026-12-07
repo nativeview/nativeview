@@ -1,5 +1,5 @@
 //! Accessible side-anchored slide-over [`Sheet`] (left or right drawer) built on native
-//! `<dialog closedby="...">` + `OverlayLayer::Modal` + [`FocusTrap`] + [`use_modal_close_latch_with`].
+//! `<dialog closedby="...">` + `OverlayLayer::Modal` + [`FocusTrap`].
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -29,12 +29,15 @@ use crate::theme::{use_theme, Layer};
 /// Viewport edge a [`Sheet`] anchors against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SheetSide {
+    /// Anchored to the left viewport edge.
     #[default]
     Left,
+    /// Anchored to the right viewport edge.
     Right,
 }
 
 impl SheetSide {
+    /// Returns the lowercase side token (`"left"` or `"right"`).
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {

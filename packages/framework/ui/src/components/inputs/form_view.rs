@@ -33,12 +33,15 @@ use crate::theme::use_theme;
 /// HTTP submission method emitted on `<form method="...">`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FormSubmitMethod {
+    /// HTTP `GET` query-parameter submission.
     Get,
+    /// HTTP `POST` request-body submission.
     #[default]
     Post,
 }
 
 impl FormSubmitMethod {
+    /// Returns the lowercase HTML `method` attribute value (`"get"` or `"post"`).
     #[inline]
     pub const fn as_html_method(self) -> &'static str {
         match self {
@@ -51,7 +54,9 @@ impl FormSubmitMethod {
 /// Validated field snapshot delivered to [`Form`]'s `on_submit` handler.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormSubmitPayload {
+    /// Deterministic map of submitted field names to values.
     pub values: BTreeMap<String, String>,
+    /// Draft persistence key configured on the enclosing [`Form`], if any.
     pub persist_key: Option<String>,
 }
 

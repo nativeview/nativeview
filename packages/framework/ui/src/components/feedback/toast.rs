@@ -19,22 +19,29 @@ use crate::theme::{use_theme, Layer};
 /// Visual severity for a toast item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastVariant {
+    /// Neutral informational toast.
     #[default]
     Info,
+    /// Positive completion confirmation toast.
     Success,
+    /// Caution / warning toast.
     Warning,
+    /// Error / failure alert toast (defaults to [`ToastLive::Assertive`]).
     Danger,
 }
 
 /// ARIA live region politeness level for a toast item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastLive {
+    /// Announced by assistive tech once the user is idle (`aria-live="polite"`).
     #[default]
     Polite,
+    /// Announced immediately by assistive tech (`aria-live="assertive"`).
     Assertive,
 }
 
 impl ToastLive {
+    /// Returns the ARIA attribute string (`"polite"` or `"assertive"`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Polite => "polite",
@@ -47,15 +54,20 @@ impl ToastLive {
 /// Options used to enqueue a toast notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastOptions {
+    /// Primary toast headline.
     pub title: String,
+    /// Optional supporting description text.
     pub description: Option<String>,
+    /// Visual severity variant.
     pub variant: ToastVariant,
+    /// Optional explicit ARIA live politeness override.
     pub live: Option<ToastLive>,
     /// Auto-dismiss duration in milliseconds (`None` = sticky until dismissed).
     pub duration_ms: Option<u64>,
 }
 
 impl ToastOptions {
+    /// Creates an informational toast with a default 4-second auto-dismiss timer.
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -66,21 +78,25 @@ impl ToastOptions {
         }
     }
 
+    /// Attaches a secondary description string.
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
         self
     }
 
+    /// Sets the visual [`ToastVariant`].
     pub fn with_variant(mut self, variant: ToastVariant) -> Self {
         self.variant = variant;
         self
     }
 
+    /// Overrides the ARIA live region politeness level.
     pub fn with_live(mut self, live: ToastLive) -> Self {
         self.live = Some(live);
         self
     }
 
+    /// Sets the auto-dismiss duration in milliseconds (`None` for sticky).
     pub fn with_duration_ms(mut self, duration_ms: Option<u64>) -> Self {
         self.duration_ms = duration_ms;
         self
@@ -90,12 +106,19 @@ impl ToastOptions {
 /// Active toast entry stored in [`ToastQueue`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastItem {
+    /// Monotonic identifier assigned when enqueued.
     pub id: u64,
+    /// Primary toast headline.
     pub title: String,
+    /// Optional supporting description text.
     pub description: Option<String>,
+    /// Visual severity variant.
     pub variant: ToastVariant,
+    /// Resolved ARIA live politeness level.
     pub live: ToastLive,
+    /// Configured auto-dismiss duration in milliseconds, or `None` if sticky.
     pub duration_ms: Option<u64>,
+    /// Elapsed display time accumulated via [`ToastQueue::tick`].
     pub elapsed_ms: u64,
 }
 
@@ -114,6 +137,7 @@ impl Default for ToastQueue {
 }
 
 impl ToastQueue {
+    /// Creates an empty toast queue retaining at most `max_visible` active items (clamped to `>= 1`).
     pub fn new(max_visible: usize) -> Self {
         Self {
             next_id: 1,
@@ -122,14 +146,17 @@ impl ToastQueue {
         }
     }
 
+    /// Returns active toasts in insertion order.
     pub fn items(&self) -> &[ToastItem] {
         &self.items
     }
 
+    /// Returns the number of active toasts.
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
+    /// Returns `true` when no toasts are active.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -164,6 +191,7 @@ impl ToastQueue {
         self.items.len() != before
     }
 
+    /// Removes all active toasts from the queue.
     pub fn clear(&mut self) {
         self.items.clear();
     }
@@ -193,46 +221,57 @@ pub struct ToastController {
 }
 
 impl ToastController {
+    /// Enqueues a toast with full [`ToastOptions`] and returns its ID.
     pub fn push(&self, opts: ToastOptions) -> u64 {
         self.queue.with_mut(|q| q.push(opts))
     }
 
+    /// Enqueues an informational toast and returns its ID.
     pub fn info(&self, title: impl Into<String>) -> u64 {
         self.push(ToastOptions::new(title).with_variant(ToastVariant::Info))
     }
 
+    /// Enqueues a success toast and returns its ID.
     pub fn success(&self, title: impl Into<String>) -> u64 {
         self.push(ToastOptions::new(title).with_variant(ToastVariant::Success))
     }
 
+    /// Enqueues a warning toast and returns its ID.
     pub fn warning(&self, title: impl Into<String>) -> u64 {
         self.push(ToastOptions::new(title).with_variant(ToastVariant::Warning))
     }
 
+    /// Enqueues a danger/error toast and returns its ID.
     pub fn danger(&self, title: impl Into<String>) -> u64 {
         self.push(ToastOptions::new(title).with_variant(ToastVariant::Danger))
     }
 
+    /// Dismisses the toast matching `id`, returning `true` if removed.
     pub fn dismiss(&self, id: u64) -> bool {
         self.queue.with_mut(|q| q.dismiss(id))
     }
 
+    /// Dismisses all active toasts.
     pub fn clear(&self) {
         self.queue.with_mut(|q| q.clear());
     }
 
+    /// Advances toast auto-dismiss timers by `delta_ms` and returns expired IDs.
     pub fn tick(&self, delta_ms: u64) -> Vec<u64> {
         self.queue.with_mut(|q| q.tick(delta_ms))
     }
 
+    /// Returns a snapshot of all currently active toasts.
     pub fn items(&self) -> Vec<ToastItem> {
         self.queue.with(|q| q.items().to_vec())
     }
 
+    /// Returns the number of currently active toasts.
     pub fn len(&self) -> usize {
         self.queue.with(|q| q.len())
     }
 
+    /// Returns `true` when no toasts are currently active.
     pub fn is_empty(&self) -> bool {
         self.queue.with(|q| q.is_empty())
     }

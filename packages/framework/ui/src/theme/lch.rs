@@ -164,12 +164,16 @@ const fn atan2(y: f64, x: f64) -> f64 {
 /// A perceptual OKLCH color: lightness `l ∈ [0, 1]`, chroma `c ≥ 0`, hue `h` in degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Oklch {
+    /// Perceptual lightness (`0.0..=1.0`).
     pub l: f32,
+    /// Chroma intensity (`>= 0.0`).
     pub c: f32,
+    /// Hue angle in degrees (`0.0..360.0`).
     pub h: f32,
 }
 
 impl Oklch {
+    /// Constructs a new OKLCH color from lightness, chroma, and hue in degrees.
     pub const fn new(l: f32, c: f32, h: f32) -> Self {
         Self { l, c, h }
     }

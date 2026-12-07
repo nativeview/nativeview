@@ -20,13 +20,21 @@ pub use crate::components::date_picker_range_state::{
 /// Outcome produced by [`DatePickerState`] interactions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatePickerAction {
+    /// No state transition occurred.
     None,
+    /// Calendar popover opened.
     Opened,
+    /// Calendar popover closed.
     Closed,
+    /// Keyboard focus moved to the given date.
     Focused(CalendarDate),
+    /// A date was selected and committed.
     Selected(CalendarDate),
+    /// Selection was cleared.
     Cleared,
+    /// Active segmented input cursor moved to another segment.
     SegmentMoved(DateSegment),
+    /// A segmented input value changed without committing a new enabled date.
     SegmentUpdated,
 }
 
@@ -48,6 +56,7 @@ pub struct DatePickerState {
 }
 
 impl DatePickerState {
+    /// Creates a closed single-date picker state for `locale` focused on `initial_focus`.
     pub fn new(locale: LocaleId, initial_focus: CalendarDate) -> Self {
         let segments = DateSegmentInput::new(locale.clone());
         Self {
@@ -64,11 +73,13 @@ impl DatePickerState {
         }
     }
 
+    /// Sets the highlighted "today" reference date.
     pub fn with_today(mut self, today: Option<CalendarDate>) -> Self {
         self.today = today;
         self
     }
 
+    /// Initializes the selected date (filtered against active constraints).
     pub fn with_selected(mut self, selected: Option<CalendarDate>) -> Self {
         self.set_selected(selected);
         self
@@ -85,18 +96,21 @@ impl DatePickerState {
         self.segments.set_date(self.selected);
     }
 
+    /// Sets the minimum selectable date and reconciles focus and selection.
     pub fn with_min_date(mut self, min_date: CalendarDate) -> Self {
         self.constraints.min_date = Some(min_date);
         self.reconcile_focus();
         self
     }
 
+    /// Sets the maximum selectable date and reconciles focus and selection.
     pub fn with_max_date(mut self, max_date: CalendarDate) -> Self {
         self.constraints.max_date = Some(max_date);
         self.reconcile_focus();
         self
     }
 
+    /// Installs a custom disabled-date predicate and reconciles focus and selection.
     pub fn with_disabled_predicate(
         mut self,
         pred: impl Fn(CalendarDate) -> bool + Send + Sync + 'static,
@@ -106,17 +120,20 @@ impl DatePickerState {
         self
     }
 
+    /// Replaces the full [`DateConstraints`] and reconciles focus and selection.
     pub fn with_constraints(mut self, constraints: DateConstraints) -> Self {
         self.constraints = constraints;
         self.reconcile_focus();
         self
     }
 
+    /// Sets the optional [`TimeOfDay`] paired with this date picker.
     pub fn with_time(mut self, time: Option<TimeOfDay>) -> Self {
         self.time = time;
         self
     }
 
+    /// Sets the initial open state of the calendar popover.
     pub fn with_open(mut self, open: bool) -> Self {
         self.open = open;
         self
@@ -136,46 +153,55 @@ impl DatePickerState {
         }
     }
 
+    /// Returns the active [`LocaleId`] used for weekday ordering and formatting.
     #[inline]
     pub fn locale(&self) -> &LocaleId {
         &self.locale
     }
 
+    /// Updates the locale for the calendar grid and segmented date input.
     pub fn set_locale(&mut self, locale: LocaleId) {
         self.locale = locale.clone();
         self.segments.set_locale(locale);
     }
 
+    /// Returns the committed [`CalendarDate`], if any.
     #[inline]
     pub fn selected(&self) -> Option<CalendarDate> {
         self.selected
     }
 
+    /// Returns the keyboard-focused calendar date.
     #[inline]
     pub fn focused(&self) -> CalendarDate {
         self.focused
     }
 
+    /// Returns the currently displayed calendar year.
     #[inline]
     pub fn view_year(&self) -> i32 {
         self.view_year
     }
 
+    /// Returns the currently displayed calendar month (`1..=12`).
     #[inline]
     pub fn view_month(&self) -> u8 {
         self.view_month
     }
 
+    /// Returns `true` while the calendar popover is open.
     #[inline]
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// Returns the highlighted "today" reference date, if configured.
     #[inline]
     pub fn today(&self) -> Option<CalendarDate> {
         self.today
     }
 
+    /// Updates the highlighted "today" reference date.
     pub fn set_today(&mut self, today: Option<CalendarDate>) {
         self.today = today;
     }
@@ -192,26 +218,31 @@ impl DatePickerState {
         }
     }
 
+    /// Returns the active [`DateConstraints`].
     #[inline]
     pub fn constraints(&self) -> &DateConstraints {
         &self.constraints
     }
 
+    /// Returns the segmented keyboard date input state.
     #[inline]
     pub fn segments(&self) -> &DateSegmentInput {
         &self.segments
     }
 
+    /// Returns the optional [`TimeOfDay`] value, if set.
     #[inline]
     pub fn time(&self) -> Option<TimeOfDay> {
         self.time
     }
 
+    /// Updates or clears the optional [`TimeOfDay`] value.
     #[inline]
     pub fn set_time(&mut self, time: Option<TimeOfDay>) {
         self.time = time;
     }
 
+    /// Opens the calendar popover, focusing the currently selected date if set.
     pub fn open(&mut self) -> DatePickerAction {
         if !self.open {
             self.open = true;
@@ -226,6 +257,7 @@ impl DatePickerState {
         }
     }
 
+    /// Closes the calendar popover.
     pub fn close(&mut self) -> DatePickerAction {
         if self.open {
             self.open = false;
@@ -235,6 +267,7 @@ impl DatePickerState {
         }
     }
 
+    /// Toggles the calendar popover open or closed.
     pub fn toggle(&mut self) -> DatePickerAction {
         if self.open { self.close() } else { self.open() }
     }
@@ -259,10 +292,12 @@ impl DatePickerState {
         }
     }
 
+    /// Navigates one month backward.
     pub fn prev_month(&mut self) {
         self.shift_view_months(-1);
     }
 
+    /// Navigates one month forward.
     pub fn next_month(&mut self) {
         self.shift_view_months(1);
     }
@@ -281,6 +316,7 @@ impl DatePickerState {
         DatePickerAction::Selected(date)
     }
 
+    /// Clears the selected date and resets the segmented input.
     pub fn clear(&mut self) -> DatePickerAction {
         self.selected = None;
         self.segments.set_date(None);
