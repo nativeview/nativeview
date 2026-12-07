@@ -233,9 +233,8 @@ inline void bind_chrome_resources(const SceneTables& tables, uint32_t index, con
                                   ResourceUsers& users) {
   const RowRef v = tables.visual.at(index, row);
   const RowRef a = tables.accessibility.at(index, row);
-  users.set(index, ResourceUsers::Ids{v.bits(NV_TABLE_VISUAL_CLIP_PATH), v.bits(NV_TABLE_VISUAL_BOX_SHADOWS),
-                                      v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
-                                      a.bits(NV_TABLE_ACCESSIBILITY_RELATIONS)});
+  users.set(index, ResourceUsers::Ids{v.bits(NV_TABLE_VISUAL_BOX_SHADOWS), v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
+                                      a.bits(NV_TABLE_ACCESSIBILITY_RELATIONS), v.bits(NV_TABLE_VISUAL_CLIP_PATH)});
 }
 
 template <class Adapter, class Entry>

@@ -106,15 +106,13 @@ Path nvClipShapePath(Rect rect, NvClipShapeView s) {
     case NvClipShapeKind.none:
       p.addRect(rect);
     case NvClipShapeKind.inset:
-      final l = rect.left + s.d, t = rect.top + s.a;
-      final r = rect.left + w - s.b, b = rect.top + h - s.c;
-      if (r > l && b > t) {
-        final ir = Rect.fromLTRB(l, t, r, b);
-        final cr = math.min(math.max(0.0, s.radius), math.min(ir.width, ir.height) * 0.5);
-        if (cr > 0.0) {
-          p.addRRect(RRect.fromRectAndRadius(ir, Radius.circular(cr)));
+      final ir = s.resolveInsetRect(w, h);
+      if (ir != null) {
+        final box = Rect.fromLTWH(rect.left + ir.x, rect.top + ir.y, ir.w, ir.h);
+        if (ir.radius > 0.0) {
+          p.addRRect(RRect.fromRectAndRadius(box, Radius.circular(ir.radius)));
         } else {
-          p.addRect(ir);
+          p.addRect(box);
         }
       }
     case NvClipShapeKind.circle:
@@ -126,6 +124,7 @@ Path nvClipShapePath(Rect rect, NvClipShapeView s) {
         p.addOval(Rect.fromCenter(center: Offset(rect.left + s.a * w, rect.top + s.b * h), width: rx * 2.0, height: ry * 2.0));
       }
     case NvClipShapeKind.polygon:
+      p.fillType = PathFillType.evenOdd;
       if (s.pointCount >= 3) {
         p.moveTo(rect.left + s.pointX(0) * w, rect.top + s.pointY(0) * h);
         for (var i = 1; i < s.pointCount; i++) {
@@ -137,6 +136,15 @@ Path nvClipShapePath(Rect rect, NvClipShapeView s) {
   return p;
 }
 
+/// Builds a linear alpha-mask [ui.Shader] from [stops] spanning [p0] to [p1].
+ui.Shader nvFadingEdgeShader(Offset p0, Offset p1, NvFadingEdgeStops stops) => ui.Gradient.linear(
+      p0,
+      p1,
+      [for (final a in stops.alphas) Color.fromRGBO(0, 0, 0, a)],
+      stops.positions,
+      TileMode.clamp,
+    );
+
 /// Reusable zero-per-node-`Paint` helper for outer/inset box shadows, gradients, and fading edges.
 final class NvSceneEffectsPainter {
   final Paint _shadow = Paint()..isAntiAlias = true;
@@ -146,23 +154,15 @@ final class NvSceneEffectsPainter {
   void paintFadingEdgeMask(
     Canvas canvas,
     Rect rect, {
-    required ({List<double> positions, List<double> alphas})? stopsX,
-    required ({List<double> positions, List<double> alphas})? stopsY,
+    required NvFadingEdgeStops? stopsX,
+    required NvFadingEdgeStops? stopsY,
   }) {
     if (stopsY != null) {
-      _fadeMask.shader = ui.Gradient.linear(
-        rect.topLeft, rect.bottomLeft,
-        [for (final a in stopsY.alphas) Color.fromRGBO(0, 0, 0, a)],
-        stopsY.positions, TileMode.clamp,
-      );
+      _fadeMask.shader = nvFadingEdgeShader(rect.topLeft, rect.bottomLeft, stopsY);
       canvas.drawRect(rect, _fadeMask);
     }
     if (stopsX != null) {
-      _fadeMask.shader = ui.Gradient.linear(
-        rect.topLeft, rect.topRight,
-        [for (final a in stopsX.alphas) Color.fromRGBO(0, 0, 0, a)],
-        stopsX.positions, TileMode.clamp,
-      );
+      _fadeMask.shader = nvFadingEdgeShader(rect.topLeft, rect.topRight, stopsX);
       canvas.drawRect(rect, _fadeMask);
     }
     _fadeMask.shader = null;

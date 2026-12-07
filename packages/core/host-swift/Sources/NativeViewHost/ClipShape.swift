@@ -85,6 +85,68 @@ public enum NvClipShape: Equatable, Sendable {
         guard radiusNorm.isFinite, width.isFinite, height.isFinite, radiusNorm > 0 else { return 0 }
         return radiusNorm * hypot(max(0, width), max(0, height)) * 0.7071067811865475
     }
+
+    /// Resolved non-empty local inset rectangle for `.inset(...)`.
+    public struct InsetRect: Equatable, Sendable {
+        public let x: Float, y: Float, width: Float, height: Float, radius: Float
+        public init(x: Float, y: Float, width: Float, height: Float, radius: Float) {
+            self.x = x; self.y = y; self.width = width; self.height = height; self.radius = radius
+        }
+    }
+
+    /// Resolves `.inset(...)` inside `(width, height)`, or `nil` if empty/non-inset.
+    public func resolveInsetRect(width: Float, height: Float) -> InsetRect? {
+        guard case let .inset(t, r, b, l, rad) = self, width.isFinite, height.isFinite, width > 0, height > 0 else {
+            return nil
+        }
+        let iw = width - l - r
+        let ih = height - t - b
+        guard iw.isFinite, ih.isFinite, iw > 0, ih > 0 else { return nil }
+        let cr = rad.isFinite && rad > 0 ? min(rad, min(iw * 0.5, ih * 0.5)) : 0
+        return InsetRect(x: l, y: t, width: iw, height: ih, radius: cr)
+    }
+
+    /// Point-in-shape test matching `nativeview_tables::ClipShape::contains_point` (EvenOdd polygon).
+    public func containsPoint(x: Float, y: Float, width: Float, height: Float) -> Bool {
+        guard x.isFinite, y.isFinite, width.isFinite, height.isFinite, width > 0, height > 0 else { return false }
+        switch self {
+        case .none: return true
+        case .inset:
+            guard let ir = resolveInsetRect(width: width, height: height) else { return false }
+            return Self.rrectContainsPoint(x: x, y: y, x0: ir.x, y0: ir.y, x1: ir.x + ir.width, y1: ir.y + ir.height, radius: ir.radius)
+        case let .circle(cx, cy, rad):
+            let r = Self.resolveCircleRadiusPx(rad, width: width, height: height)
+            guard r > 0 else { return false }
+            let dx = x - cx * width, dy = y - cy * height
+            return dx * dx + dy * dy <= r * r
+        case let .ellipse(cx, cy, rx, ry):
+            let rxPx = rx * width, ryPx = ry * height
+            guard rxPx > 0, ryPx > 0 else { return false }
+            let nx = (x - cx * width) / rxPx, ny = (y - cy * height) / ryPx
+            return nx * nx + ny * ny <= 1
+        case let .polygon(pts):
+            let n = pts.count
+            guard n >= 3 else { return false }
+            var inside = false
+            var j = n - 1
+            for i in 0..<n {
+                let xi = pts[i].x * width, yi = pts[i].y * height
+                let xj = pts[j].x * width, yj = pts[j].y * height
+                if ((yi > y) != (yj > y)) && (x < xi + (y - yi) * (xj - xi) / (yj - yi)) { inside = !inside }
+                j = i
+            }
+            return inside
+        }
+    }
+
+    public static func rrectContainsPoint(x: Float, y: Float, x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) -> Bool {
+        guard x.isFinite, y.isFinite, x1 > x0, y1 > y0, x >= x0, x <= x1, y >= y0, y <= y1 else { return false }
+        guard radius.isFinite, radius > 0 else { return true }
+        let r = min(radius, min((x1 - x0) * 0.5, (y1 - y0) * 0.5))
+        let dx: Float = x < x0 + r ? (x0 + r) - x : (x > x1 - r ? x - (x1 - r) : 0)
+        let dy: Float = y < y0 + r ? (y0 + r) - y : (y > y1 - r ? y - (y1 - r) : 0)
+        return dx * dx + dy * dy <= r * r
+    }
 }
 
 /// Single-axis normalized 4-stop alpha mask for scroll `fadingEdgeLength`.
@@ -113,5 +175,29 @@ public struct NvFadingEdgeStops: Equatable, Sendable {
         let e = endPx.isFinite && endPx > 0 ? min(max(endPx / viewportExtent, 0), 0.5) : 0
         guard s > 0 || e > 0 else { return nil }
         return NvFadingEdgeStops(p0: 0, p1: s, p2: 1 - e, p3: 1, a0: s > 0 ? 0 : 1, a1: 1, a2: 1, a3: e > 0 ? 0 : 1)
+    }
+}
+
+/// Two-axis scroll fading-edge stop masks resolved in one call.
+public struct NvScrollFadingStops: Equatable, Sendable {
+    public let x: NvFadingEdgeStops?
+    public let y: NvFadingEdgeStops?
+    public var isActive: Bool { x != nil || y != nil }
+
+    public static func resolve(
+        scrollX: Float, scrollY: Float, contentW: Float, contentH: Float,
+        viewportW: Float, viewportH: Float, fadingEdgeLength: Float,
+        allowX: Bool, allowY: Bool
+    ) -> NvScrollFadingStops {
+        guard fadingEdgeLength.isFinite, fadingEdgeLength > 0 else { return NvScrollFadingStops(x: nil, y: nil) }
+        let sx: NvFadingEdgeStops? = allowX && viewportW > 0 ? {
+            let (s, e) = NvFadingEdgeStops.computeExtents(scrollOffset: scrollX, contentExtent: contentW, viewportExtent: viewportW, fadingEdgeLength: fadingEdgeLength)
+            return NvFadingEdgeStops.maskStops(startPx: s, endPx: e, viewportExtent: viewportW)
+        }() : nil
+        let sy: NvFadingEdgeStops? = allowY && viewportH > 0 ? {
+            let (s, e) = NvFadingEdgeStops.computeExtents(scrollOffset: scrollY, contentExtent: contentH, viewportExtent: viewportH, fadingEdgeLength: fadingEdgeLength)
+            return NvFadingEdgeStops.maskStops(startPx: s, endPx: e, viewportExtent: viewportH)
+        }() : nil
+        return NvScrollFadingStops(x: sx, y: sy)
     }
 }

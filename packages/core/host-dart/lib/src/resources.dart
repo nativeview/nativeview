@@ -323,7 +323,62 @@ final class NvClipShapeView {
     final cw = math.max(0.0, w), ch = math.max(0.0, h);
     return radiusNorm * math.sqrt(cw * cw + ch * ch) * 0.7071067811865475;
   }
+
+  /// Resolves `NvClipShapeKind.inset` inside `(w, h)`, or `null` when empty/non-inset.
+  ({double x, double y, double w, double h, double radius})? resolveInsetRect(double w, double h) {
+    if (kind != NvClipShapeKind.inset || !w.isFinite || !h.isFinite || w <= 0.0 || h <= 0.0) return null;
+    final iw = w - d - b, ih = h - a - c;
+    if (!iw.isFinite || !ih.isFinite || iw <= 0.0 || ih <= 0.0) return null;
+    final cr = radius.isFinite && radius > 0.0 ? math.min(radius, math.min(iw * 0.5, ih * 0.5)) : 0.0;
+    return (x: d, y: a, w: iw, h: ih, radius: cr);
+  }
+
+  /// Point-in-shape test matching `nativeview_tables::ClipShape::contains_point` (EvenOdd polygon).
+  bool containsPoint(double x, double y, double w, double h) {
+    if (!x.isFinite || !y.isFinite || !w.isFinite || !h.isFinite || w <= 0.0 || h <= 0.0) return false;
+    switch (kind) {
+      case NvClipShapeKind.none:
+        return true;
+      case NvClipShapeKind.inset:
+        final ir = resolveInsetRect(w, h);
+        return ir != null && nvRRectContainsPoint(x, y, ir.x, ir.y, ir.x + ir.w, ir.y + ir.h, ir.radius);
+      case NvClipShapeKind.circle:
+        final r = resolveCircleRadiusPx(c, w, h);
+        if (r <= 0.0) return false;
+        final dx = x - a * w, dy = y - b * h;
+        return dx * dx + dy * dy <= r * r;
+      case NvClipShapeKind.ellipse:
+        final rx = c * w, ry = d * h;
+        if (rx <= 0.0 || ry <= 0.0) return false;
+        final nx = (x - a * w) / rx, ny = (y - b * h) / ry;
+        return nx * nx + ny * ny <= 1.0;
+      case NvClipShapeKind.polygon:
+        if (pointCount < 3) return false;
+        var inside = false;
+        for (var i = 0, j = pointCount - 1; i < pointCount; j = i++) {
+          final xi = pointX(i) * w, yi = pointY(i) * h;
+          final xj = pointX(j) * w, yj = pointY(j) * h;
+          if (((yi > y) != (yj > y)) && (x < xi + (y - yi) * (xj - xi) / (yj - yi))) inside = !inside;
+        }
+        return inside;
+    }
+  }
 }
+
+/// Point-in-rounded-rect test matching `nativeview_tables::rrect_contains_point`.
+bool nvRRectContainsPoint(double px, double py, double x0, double y0, double x1, double y1, double radius) {
+  if (!px.isFinite || !py.isFinite || x1 <= x0 || y1 <= y0) return false;
+  if (px < x0 || px > x1 || py < y0 || py > y1) return false;
+  if (!radius.isFinite || radius <= 0.0) return true;
+  final r = math.min(radius, math.min((x1 - x0) * 0.5, (y1 - y0) * 0.5));
+  final dx = px < x0 + r ? (x0 + r) - px : (px > x1 - r ? px - (x1 - r) : 0.0);
+  final dy = py < y0 + r ? (y0 + r) - py : (py > y1 - r ? py - (y1 - r) : 0.0);
+  return dx * dx + dy * dy <= r * r;
+}
+
+/// Convenience alias matching cross-host naming (`clip_shape_contains_point`).
+bool nvClipShapeContainsPoint(NvClipShapeView shape, double x, double y, double w, double h) =>
+    shape.containsPoint(x, y, w, h);
 
 Uint8List encodeClipShapeInset(double top, double right, double bottom, double left, [double radius = 0.0]) {
   final out = Uint8List(24);
@@ -385,12 +440,39 @@ Uint8List encodeClipShapePolygon(List<(double, double)> points) {
 }
 
 /// Normalized 4-stop alpha mask `(positions, alphas)`, or `null` when inactive.
-({List<double> positions, List<double> alphas})? nvFadingEdgeMaskStops(double startPx, double endPx, double viewportExtent) {
+typedef NvFadingEdgeStops = ({List<double> positions, List<double> alphas});
+
+NvFadingEdgeStops? nvFadingEdgeMaskStops(double startPx, double endPx, double viewportExtent) {
   if (!viewportExtent.isFinite || viewportExtent <= 0.0) return null;
   final s = startPx.isFinite && startPx > 0.0 ? (startPx / viewportExtent).clamp(0.0, 0.5).toDouble() : 0.0;
   final e = endPx.isFinite && endPx > 0.0 ? (endPx / viewportExtent).clamp(0.0, 0.5).toDouble() : 0.0;
   if (s <= 0.0 && e <= 0.0) return null;
   return (positions: <double>[0.0, s, 1.0 - e, 1.0], alphas: <double>[s > 0.0 ? 0.0 : 1.0, 1.0, 1.0, e > 0.0 ? 0.0 : 1.0]);
+}
+
+/// Resolves horizontal and vertical scroll fading-edge stop masks in one call.
+({NvFadingEdgeStops? x, NvFadingEdgeStops? y}) nvResolveScrollFadingStops({
+  required double scrollX,
+  required double scrollY,
+  required double contentW,
+  required double contentH,
+  required double viewportW,
+  required double viewportH,
+  required double fadingEdgeLength,
+  required bool allowX,
+  required bool allowY,
+}) {
+  if (!fadingEdgeLength.isFinite || fadingEdgeLength <= 0.0) return (x: null, y: null);
+  NvFadingEdgeStops? sx, sy;
+  if (allowX && viewportW > 0.0) {
+    final (ls, rs) = nvComputeFadingEdgeExtents(scrollX, contentW, viewportW, fadingEdgeLength);
+    sx = nvFadingEdgeMaskStops(ls, rs, viewportW);
+  }
+  if (allowY && viewportH > 0.0) {
+    final (ts, bs) = nvComputeFadingEdgeExtents(scrollY, contentH, viewportH, fadingEdgeLength);
+    sy = nvFadingEdgeMaskStops(ts, bs, viewportH);
+  }
+  return (x: sx, y: sy);
 }
 
 const double nvContinuousCornerExtension = 1.528665;

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
@@ -10,6 +12,44 @@ const _white = (255, 255, 255, 255);
 const _red = (255, 0, 0, 255);
 const _blue = (0, 0, 255, 255);
 
+const _dummyLayerTableKey = Key64(0x13572468, 0x9ABCDEF0);
+final _dummyLayerShape = TableShape(_dummyLayerTableKey, 1, true, const <int>[0]);
+
+final class _TestPaintingContext extends PaintingContext {
+  _TestPaintingContext(super.containerLayer, super.estimatedBounds);
+  void finish() => stopRecordingIfNeeded();
+}
+
+int _f32Bits(double v) => (ByteData(4)..setFloat32(0, v, Endian.little)).getUint32(0, Endian.little);
+
+final class _ProbeLayerPainter implements NvTableLayerPainter {
+  int painted = 0;
+
+  @override
+  Key64 get tableKey => _dummyLayerTableKey;
+
+  @override
+  Listenable? get repaint => null;
+
+  @override
+  void paintLayer(PaintingContext context, NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+    painted++;
+    context.addLayer(OpacityLayer(alpha: 255));
+  }
+}
+
+List<Layer> _collectLayers(ContainerLayer root) {
+  final out = <Layer>[];
+  void visit(Layer? node) {
+    for (var cur = node; cur != null; cur = cur.nextSibling) {
+      out.add(cur);
+      if (cur is ContainerLayer) visit(cur.firstChild);
+    }
+  }
+  visit(root.firstChild);
+  return out;
+}
+
 void _fill(SceneBuilder b, int node, int color) => b.bits(visualShape, node, VisualTable.background, color);
 
 Future<Uint8List> _paint(SceneBuilder b, {Map<int, (Key64, Uint8List)> payloads = const <int, (Key64, Uint8List)>{}}) {
@@ -19,6 +59,8 @@ Future<Uint8List> _paint(SceneBuilder b, {Map<int, (Key64, Uint8List)> payloads 
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('Clip, continuous corners, and fading edges', () {
     test('NvOverflow.clip clips children without marking node scrollable', () async {
       final b = SceneBuilder();
@@ -117,6 +159,96 @@ void main() {
       expect(topR, greaterThan(150), reason: 'top edge fades toward white background ($topR,$topG,$topB)');
       final (botR, botG, botB, _) = pixelAt(px, 100, 50, 97);
       expect(botR, greaterThan(150), reason: 'bottom edge fades toward white background ($botR,$botG,$botB)');
+    });
+
+    test('clip-path polygon uses EvenOdd fill and gates deepestAt hit-testing', () async {
+      // Classic 5-point self-intersecting star: center (0.5, 0.5) has winding 2 (excluded by EvenOdd).
+      const star = <(double, double)>[
+        (0.50, 0.00),
+        (0.20, 1.00),
+        (1.00, 0.38),
+        (0.00, 0.38),
+        (0.80, 1.00),
+      ];
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final box = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, box, packRgba(0, 0, 255));
+      b.bits(visualShape, box, VisualTable.clipPath, 9);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        9: (VisualTable.clipPathResourceKind, encodeClipShapePolygon(star)),
+      };
+      final px = await _paint(b, payloads: payloads);
+      expect(pixelAt(px, 100, 50, 50), _white, reason: 'EvenOdd star center hole is clipped out');
+      expect(pixelAt(px, 100, 50, 18), _blue, reason: 'EvenOdd star top arm stays filled');
+
+      final res = InMemorySceneResources(payloads);
+      final tree = NvSceneTree(b.build(), resources: res);
+      final boxIdx = tree.s.indexOf(box);
+      final rootIdx = tree.s.indexOf(root);
+      expect(tree.deepestAt(const Offset(50, 50), (_) => true), rootIdx,
+          reason: 'EvenOdd star center hole misses clipped box and falls through to root');
+      expect(tree.deepestAt(const Offset(50, 18), (_) => true), boxIdx,
+          reason: 'point inside star top arm hits clipped box');
+    });
+
+    test('contentSize honors ScrollTable virtualTotalWidth and virtualTotalHeight', () {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final scroller = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: root);
+      b.node(const Rect.fromLTWH(0, 0, 100, 40), parent: scroller);
+      b
+        ..bits(visualShape, scroller, VisualTable.overflowY, NvOverflow.scroll)
+        ..optBits(scrollShape, scroller, ScrollTable.virtualTotalWidth, _f32Bits(420))
+        ..optBits(scrollShape, scroller, ScrollTable.virtualTotalHeight, _f32Bits(1200));
+
+      final tree = b.tree();
+      final size = tree.contentSize(tree.s.indexOf(scroller));
+      expect(size.width, closeTo(420.0, 1e-3));
+      expect(size.height, closeTo(1200.0, 1e-3));
+    });
+
+    test('paintWithContext uses ClipPathLayer and ShaderMaskLayer without unbalanced Canvas saves', () {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final scroller = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: root);
+      final child = b.node(const Rect.fromLTWH(0, 0, 100, 260), parent: scroller);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, child, packRgba(0, 0, 255));
+      b
+        ..bits(visualShape, scroller, VisualTable.overflowY, NvOverflow.scroll)
+        ..bits(visualShape, scroller, VisualTable.clipPath, 11)
+        ..scrollOffset(scroller, 0, 60)
+        ..f32(scrollShape, scroller, ScrollTable.fadingEdgeLength, 20)
+        ..f32(visualShape, child, VisualTable.opacity, 0.5)
+        ..f32(transformShape, child, TransformTable.translateX, 4)
+        ..attach(_dummyLayerShape, child);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        11: (VisualTable.clipPathResourceKind, encodeClipShapeCircle(0.5, 0.5, 0.5)),
+      };
+      final probe = _ProbeLayerPainter();
+      final painter = NvScenePainter(layerPainters: [probe]);
+      final res = InMemorySceneResources(payloads);
+      final rootLayer = OffsetLayer();
+      final pc = _TestPaintingContext(rootLayer, const Rect.fromLTWH(0, 0, 100, 100));
+      painter.paintWithContext(pc, NvSceneTree(b.build(), resources: res), Offset.zero, resources: res);
+      pc.finish();
+
+      expect(probe.painted, 1, reason: 'layer painter executed under composited PaintingContext');
+      final layers = _collectLayers(rootLayer);
+      expect(layers.whereType<ClipPathLayer>(), isNotEmpty, reason: 'clip-path pushed a ClipPathLayer');
+      expect(layers.whereType<ShaderMaskLayer>(), isNotEmpty, reason: 'fadingEdgeLength pushed a ShaderMaskLayer');
+      expect(layers.whereType<OpacityLayer>(), isNotEmpty, reason: 'child opacity layer pushed cleanly');
+      expect(layers.whereType<TransformLayer>(), isNotEmpty, reason: 'child transform layer pushed cleanly');
+
+      // Ensure SceneBuilder can materialize the whole layer tree with zero engine assertions.
+      final sb = ui.SceneBuilder();
+      rootLayer.addToScene(sb);
+      final scene = sb.build();
+      scene.dispose();
     });
   });
 }

@@ -295,6 +295,73 @@ struct ClipShape {
   return radius_norm * std::hypot(std::max(0.0f, w), std::max(0.0f, h)) * 0.7071067811865475244f;
 }
 
+/// Resolved non-empty inset rectangle in local logical pixels for `ClipShape::Kind::Inset`.
+struct ResolvedInsetRect {
+  float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f, radius = 0.0f;
+};
+
+/// Resolves a `ClipShape::Kind::Inset` inside box `(w, h)`, returning `std::nullopt` when empty.
+[[nodiscard]] inline std::optional<ResolvedInsetRect> resolve_inset_rect(const ClipShape& s, float w, float h) noexcept {
+  if (s.kind != ClipShape::Kind::Inset || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) {
+    return std::nullopt;
+  }
+  const float iw = w - s.d - s.b;
+  const float ih = h - s.a - s.c;
+  if (!std::isfinite(iw) || !std::isfinite(ih) || iw <= 0.0f || ih <= 0.0f) return std::nullopt;
+  const float rad = (std::isfinite(s.radius) && s.radius > 0.0f) ? std::min(s.radius, std::min(iw * 0.5f, ih * 0.5f)) : 0.0f;
+  return ResolvedInsetRect{s.d, s.a, iw, ih, rad};
+}
+
+/// Point-in-rounded-rect test matching `nativeview_tables::rrect_contains_point`.
+[[nodiscard]] inline bool rrect_contains_point(float px, float py, float x0, float y0, float x1, float y1,
+                                               float radius) noexcept {
+  if (!std::isfinite(px) || !std::isfinite(py) || x1 <= x0 || y1 <= y0) return false;
+  if (px < x0 || px > x1 || py < y0 || py > y1) return false;
+  if (!std::isfinite(radius) || radius <= 0.0f) return true;
+  const float r = std::min(radius, std::min((x1 - x0) * 0.5f, (y1 - y0) * 0.5f));
+  const float dx = px < x0 + r ? (x0 + r) - px : (px > x1 - r ? px - (x1 - r) : 0.0f);
+  const float dy = py < y0 + r ? (y0 + r) - py : (py > y1 - r ? py - (y1 - r) : 0.0f);
+  return dx * dx + dy * dy <= r * r;
+}
+
+/// Point-in-`ClipShape` test matching `nativeview_tables::ClipShape::contains_point` (EvenOdd polygon).
+[[nodiscard]] inline bool clip_shape_contains_point(const ClipShape& s, float x, float y, float w, float h) noexcept {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) {
+    return false;
+  }
+  switch (s.kind) {
+    case ClipShape::Kind::None: return true;
+    case ClipShape::Kind::Inset: {
+      const auto ir = resolve_inset_rect(s, w, h);
+      return ir.has_value() && rrect_contains_point(x, y, ir->x, ir->y, ir->x + ir->w, ir->y + ir->h, ir->radius);
+    }
+    case ClipShape::Kind::Circle: {
+      const float r = resolve_circle_radius_px(s.c, w, h);
+      if (r <= 0.0f) return false;
+      const float dx = x - s.a * w, dy = y - s.b * h;
+      return dx * dx + dy * dy <= r * r;
+    }
+    case ClipShape::Kind::Ellipse: {
+      const float rx = s.c * w, ry = s.d * h;
+      if (rx <= 0.0f || ry <= 0.0f) return false;
+      const float nx = (x - s.a * w) / rx, ny = (y - s.b * h) / ry;
+      return nx * nx + ny * ny <= 1.0f;
+    }
+    case ClipShape::Kind::Polygon: {
+      const size_t n = s.points.size();
+      if (n < 3u) return false;
+      bool inside = false;
+      for (size_t i = 0u, j = n - 1u; i < n; j = i++) {
+        const float xi = s.points[i].first * w, yi = s.points[i].second * h;
+        const float xj = s.points[j].first * w, yj = s.points[j].second * h;
+        if (((yi > y) != (yj > y)) && (x < xi + (y - yi) * (xj - xi) / (yj - yi))) inside = !inside;
+      }
+      return inside;
+    }
+  }
+  return false;
+}
+
 /// Single-axis scroll fading-edge extents `(start_px, end_px)` matching `nativeview_tables::compute_fading_edge_extents`.
 [[nodiscard]] inline std::pair<float, float> compute_fading_edge_extents(
     float scroll_offset, float content_extent, float viewport_extent, float fading_edge_length) noexcept {
@@ -322,6 +389,30 @@ struct FadingEdgeStops {
   const float e = (std::isfinite(end_px) && end_px > 0.0f) ? std::clamp(end_px / viewport_extent, 0.0f, 0.5f) : 0.0f;
   if (s <= 0.0f && e <= 0.0f) return std::nullopt;
   return FadingEdgeStops{{0.0f, s, 1.0f - e, 1.0f}, {s > 0.0f ? 0.0f : 1.0f, 1.0f, 1.0f, e > 0.0f ? 0.0f : 1.0f}};
+}
+
+/// Combined two-axis scroll fading-edge stop masks.
+struct ScrollFadingStops {
+  std::optional<FadingEdgeStops> x;
+  std::optional<FadingEdgeStops> y;
+  [[nodiscard]] bool active() const noexcept { return x.has_value() || y.has_value(); }
+};
+
+/// Resolves horizontal and vertical scroll fading-edge masks in one call across all C++ backends.
+[[nodiscard]] inline ScrollFadingStops resolve_scroll_fading_stops(
+    float scroll_x, float scroll_y, float content_w, float content_h, float viewport_w, float viewport_h,
+    float fading_edge_length, bool allow_x, bool allow_y) noexcept {
+  ScrollFadingStops out;
+  if (!std::isfinite(fading_edge_length) || fading_edge_length <= 0.0f) return out;
+  if (allow_x && viewport_w > 0.0f) {
+    const auto [ls, rs] = compute_fading_edge_extents(scroll_x, content_w, viewport_w, fading_edge_length);
+    out.x = fading_edge_mask_stops(ls, rs, viewport_w);
+  }
+  if (allow_y && viewport_h > 0.0f) {
+    const auto [ts, bs] = compute_fading_edge_extents(scroll_y, content_h, viewport_h, fading_edge_length);
+    out.y = fading_edge_mask_stops(ts, bs, viewport_h);
+  }
+  return out;
 }
 
 /// G2 continuous corner geometry matching `nativeview_tables::ContinuousCornerParams` (`kCACornerCurveContinuous`).

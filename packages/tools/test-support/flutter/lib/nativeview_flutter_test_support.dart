@@ -127,7 +127,7 @@ final class FakeNvCanvasController extends ChangeNotifier implements NvCanvasCon
   @override
   void sendCommand(String name, [Map<String, Object?> args = const <String, Object?>{}]) {}
   @override
-  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
+  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene, resources: _resources));
   @override
   void dispatch(List<RuntimeEvent> events) {
     dispatched.addAll(events);

@@ -53,5 +53,27 @@ final class ClipShapeTests: XCTestCase {
         // Non-overflowing content: no fade.
         let flat = NvFadingEdgeStops.computeExtents(scrollOffset: 0, contentExtent: 150, viewportExtent: 200, fadingEdgeLength: 40)
         XCTAssertNil(NvFadingEdgeStops.maskStops(startPx: flat.0, endPx: flat.1, viewportExtent: 200))
+
+        // Shared `resolveInsetRect`, `containsPoint` (EvenOdd star + inset), and `NvScrollFadingStops.resolve`.
+        let inset = NvClipShape.inset(top: 10, right: 20, bottom: 10, left: 20, radius: 12)
+        XCTAssertEqual(inset.resolveInsetRect(width: 100, height: 100), NvClipShape.InsetRect(x: 20, y: 10, width: 60, height: 80, radius: 12))
+        XCTAssertNil(inset.resolveInsetRect(width: 30, height: 100))
+        XCTAssertTrue(inset.containsPoint(x: 50, y: 50, width: 100, height: 100))
+        XCTAssertFalse(inset.containsPoint(x: 21, y: 11, width: 100, height: 100))
+
+        let star = NvClipShape.polygon([
+            NvClipPoint(x: 0.5, y: 0), NvClipPoint(x: 0.8, y: 1), NvClipPoint(x: 0, y: 0.38),
+            NvClipPoint(x: 1, y: 0.38), NvClipPoint(x: 0.2, y: 1),
+        ])
+        XCTAssertFalse(star.containsPoint(x: 50, y: 52, width: 100, height: 100))
+        XCTAssertTrue(star.containsPoint(x: 50, y: 20, width: 100, height: 100))
+
+        let both = NvScrollFadingStops.resolve(
+            scrollX: 100, scrollY: 0, contentW: 500, contentH: 500,
+            viewportW: 200, viewportH: 200, fadingEdgeLength: 40, allowX: true, allowY: true
+        )
+        XCTAssertTrue(both.isActive)
+        XCTAssertEqual(both.x?.a0, 0); XCTAssertEqual(both.x?.a3, 0)
+        XCTAssertEqual(both.y?.a0, 1); XCTAssertEqual(both.y?.a3, 0)
     }
 }

@@ -17,16 +17,7 @@ import 'scene_text_keys.dart';
 import 'scene_tree.dart';
 import 'table_dispatch.dart';
 
-/// Canonical payload bytes of published resources (`Resource::encode`), valid while the scene
-/// that referenced them is held.
-abstract interface class NvSceneResources {
-  /// Payload of [resourceId] when its kind matches [expectedKind], or `null` when unknown,
-  /// mismatched, or not exposed.
-  Uint8List? payload(int resourceId, {required Key64 expectedKind});
-
-  /// Content versions of this source's resources (owned by the source, one per runtime session).
-  ResourceVersions get versions;
-}
+export 'scene_tree.dart' show NvSceneResources;
 
 /// Everything a [NvTablePainter] or [NvTableLayerPainter] may use while painting one node.
 final class NvPaintContext {
@@ -93,6 +84,8 @@ final class NvScenePainter {
   /// Reused for every solid fill (overlay scrims from the item's `backdrop_color`, backgrounds,
   /// opacity layers): painting allocates no `Paint` per node or per frame.
   final Paint _fill = Paint();
+  /// Reused for every box border stroke (zero per-node `Paint` allocation).
+  final Paint _border = Paint()..style = PaintingStyle.stroke;
   /// Reused for every layout-neutral CSS outline stroke (zero per-node `Paint` allocation).
   final Paint _outline = Paint()..style = PaintingStyle.stroke;
   final NvSceneEffectsPainter _effects = NvSceneEffectsPainter();
@@ -269,7 +262,6 @@ final class NvScenePainter {
     final style = inherited.resolve(s, _typo, index);
 
     void paintContent() {
-      if (clipShapePath != null) _canvas..save()..clipPath(clipShapePath);
       if (!hidden && rect.width > 0 && rect.height > 0) {
         final shadows = vr >= 0 ? _boxShadows(v!, vr) : null;
         if (shadows != null) {
@@ -293,25 +285,63 @@ final class NvScenePainter {
         final childShift = shift + scrollShift;
         void paintKids() { for (final kid in kids) { _node(kid, childShift, hidden, style); } }
 
-        ({List<double> positions, List<double> alphas})? fadeX, fadeY;
+        NvFadingEdgeStops? fadeX, fadeY;
         final sr = s.rowOf(t.scroll, index);
         if (sr >= 0 && rect.width > 0 && rect.height > 0) {
           final fadeLen = t.scroll!.f32(sr, ScrollTable.fadingEdgeLength);
           if (fadeLen.isFinite && fadeLen > 0.0) {
             final axes = t.scroll!.enumValue(sr, ScrollTable.axes);
             final content = t.contentSize(index);
-            if (axes == NvScrollAxes.horizontal || axes == NvScrollAxes.both) {
-              final (ls, rs) = nvComputeFadingEdgeExtents(scrollShift.dx, content.width, rect.width, fadeLen);
-              fadeX = nvFadingEdgeMaskStops(ls, rs, rect.width);
-            }
-            if (axes == NvScrollAxes.vertical || axes == NvScrollAxes.both) {
-              final (ts, bs) = nvComputeFadingEdgeExtents(scrollShift.dy, content.height, rect.height, fadeLen);
-              fadeY = nvFadingEdgeMaskStops(ts, bs, rect.height);
-            }
+            final stops = nvResolveScrollFadingStops(
+              scrollX: scrollShift.dx,
+              scrollY: scrollShift.dy,
+              contentW: content.width,
+              contentH: content.height,
+              viewportW: rect.width,
+              viewportH: rect.height,
+              fadingEdgeLength: fadeLen,
+              allowX: axes == NvScrollAxes.horizontal || axes == NvScrollAxes.both,
+              allowY: axes == NvScrollAxes.vertical || axes == NvScrollAxes.both,
+            );
+            fadeX = stops.x;
+            fadeY = stops.y;
           }
         }
         void paintKidsWithFade() {
           if (fadeX == null && fadeY == null) { paintKids(); return; }
+          if (_paintingContext case final pc?) {
+            void pushX(PaintingContext c, Offset _) {
+              if (fadeX != null) {
+                c.pushLayer(
+                  ShaderMaskLayer(
+                    shader: nvFadingEdgeShader(Offset.zero, Offset(rect.width, 0), fadeX),
+                    maskRect: rect,
+                    blendMode: BlendMode.dstIn,
+                  ),
+                  (cc, _) => _withContext(cc, paintKids),
+                  Offset.zero,
+                  childPaintBounds: rect,
+                );
+              } else {
+                _withContext(c, paintKids);
+              }
+            }
+            if (fadeY != null) {
+              pc.pushLayer(
+                ShaderMaskLayer(
+                  shader: nvFadingEdgeShader(Offset.zero, Offset(0, rect.height), fadeY),
+                  maskRect: rect,
+                  blendMode: BlendMode.dstIn,
+                ),
+                pushX,
+                Offset.zero,
+                childPaintBounds: rect,
+              );
+            } else {
+              pushX(pc, Offset.zero);
+            }
+            return;
+          }
           _canvas.saveLayer(rect, _fill..color = const Color(0xFFFFFFFF));
           paintKids();
           _effects.paintFadingEdgeMask(_canvas, rect, stopsX: fadeX, stopsY: fadeY);
@@ -338,15 +368,16 @@ final class NvScenePainter {
       if (!hidden && vr >= 0 && rect.width > 0 && rect.height > 0) {
         _boxOutline(v!, vr, rect, radius, continuous);
       }
-      if (clipShapePath != null) _canvas.restore();
     }
 
     if (_paintingContext case final pc?) {
-      void run(PaintingContext c, Offset _) => tr >= 0
-          ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(_matrix(_transform!, tr, rect)),
-              (cc, _) => _withContext(cc, paintContent))
+      void runClip(PaintingContext c, Offset _) => clipShapePath != null
+          ? c.pushClipPath(true, Offset.zero, rect, clipShapePath, (cc, _) => _withContext(cc, paintContent))
           : _withContext(c, paintContent);
-      opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), run) : run(pc, Offset.zero);
+      void runTransform(PaintingContext c, Offset _) => tr >= 0
+          ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(_matrix(_transform!, tr, rect)), runClip)
+          : runClip(c, Offset.zero);
+      opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), runTransform) : runTransform(pc, Offset.zero);
       return;
     }
 
@@ -357,6 +388,10 @@ final class NvScenePainter {
     }
     if (tr >= 0) {
       _canvas..save()..transform(_matrix(_transform!, tr, rect));
+      saves++;
+    }
+    if (clipShapePath != null) {
+      _canvas..save()..clipPath(clipShapePath);
       saves++;
     }
     paintContent();
@@ -406,7 +441,7 @@ final class NvScenePainter {
     if (bw > 0 && (bc >>> 24) != 0) {
       final inset = rect.width > bw && rect.height > bw ? bw / 2 : 0.0;
       final r = math.max(0.0, radius - inset);
-      final paint = Paint()..style = PaintingStyle.stroke..strokeWidth = bw..color = nvColor(bc);
+      final paint = _border..strokeWidth = bw..color = nvColor(bc);
       if (continuous && r > 0.0) { _canvas.drawPath(nvBoxPath(rect.deflate(inset), r, true), paint); }
       else { _canvas.drawRRect(RRect.fromRectAndRadius(rect.deflate(inset), Radius.circular(r)), paint); }
     }

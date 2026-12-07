@@ -37,15 +37,53 @@ void main() {
     expect(stm?.alphas, [0.0, 1.0, 1.0, 0.0]);
   });
 
-  test('nvEmitContinuousRRect emits 12 cubics for non-degenerate squircle', () {
+  test('nvEmitContinuousRRect matches Rust squircle.rs golden coordinates within 1e-4', () {
     var moves = 0, lines = 0, cubics = 0, closes = 0;
+    late (double, double) movePt, linePt;
+    final cubicPts = <(double, double, double, double, double, double)>[];
     nvEmitContinuousRRect(
-      0, 0, 200, 120, 20,
-      moveTo: (_, __) => moves++,
-      lineTo: (_, __) => lines++,
-      cubicTo: (_, __, ___, ____, _____, ______) => cubics++,
+      10, 20, 200, 120, 20,
+      moveTo: (x, y) { moves++; movePt = (x, y); },
+      lineTo: (x, y) { if (lines == 0) linePt = (x, y); lines++; },
+      cubicTo: (c1x, c1y, c2x, c2y, x, y) { cubics++; cubicPts.add((c1x, c1y, c2x, c2y, x, y)); },
       close: () => closes++,
     );
     expect((moves, lines, cubics, closes), (1, 4, 12, 1));
+    expect(movePt.$1, closeTo(40.57330, 1e-4));
+    expect(movePt.$2, closeTo(20.0, 1e-4));
+    expect(linePt.$1, closeTo(179.42670, 1e-4));
+    expect(cubicPts[0].$1, closeTo(190.99283, 1e-4));
+    expect(cubicPts[0].$3, closeTo(194.80157, 1e-4));
+    expect(cubicPts[0].$5, closeTo(199.07981, 1e-4));
+    expect(cubicPts[0].$6, closeTo(22.17987, 1e-4));
+    expect(cubicPts[1].$1, closeTo(202.84305, 1e-4));
+    expect(cubicPts[1].$2, closeTo(24.09734, 1e-4));
+    expect(cubicPts[1].$5, closeTo(207.82013, 1e-4));
+    expect(cubicPts[1].$6, closeTo(30.92019, 1e-4));
+    expect(cubicPts[2].$2, closeTo(35.19842, 1e-4));
+    expect(cubicPts[2].$4, closeTo(39.00717, 1e-4));
+    expect(cubicPts[2].$6, closeTo(50.57330, 1e-4));
+  });
+
+  test('resolveInsetRect, containsPoint (EvenOdd star + inset), and nvResolveScrollFadingStops', () {
+    final inset = NvClipShapeView.tryDecode(encodeClipShapeInset(10, 20, 10, 20, 12))!;
+    final ir = inset.resolveInsetRect(100, 100);
+    expect(ir, (x: 20.0, y: 10.0, w: 60.0, h: 80.0, radius: 12.0));
+    expect(inset.resolveInsetRect(30, 100), isNull);
+    expect(nvClipShapeContainsPoint(inset, 50, 50, 100, 100), isTrue);
+    expect(nvClipShapeContainsPoint(inset, 21, 11, 100, 100), isFalse);
+
+    final star = NvClipShapeView.tryDecode(
+      encodeClipShapePolygon([(0.5, 0.0), (0.8, 1.0), (0.0, 0.38), (1.0, 0.38), (0.2, 1.0)]),
+    )!;
+    expect(star.containsPoint(50, 52, 100, 100), isFalse);
+    expect(star.containsPoint(50, 20, 100, 100), isTrue);
+
+    final both = nvResolveScrollFadingStops(
+      scrollX: 100, scrollY: 0, contentW: 500, contentH: 500,
+      viewportW: 200, viewportH: 200, fadingEdgeLength: 40, allowX: true, allowY: true,
+    );
+    expect(both.x?.alphas, [0.0, 1.0, 1.0, 0.0]);
+    expect(both.y?.alphas, [1.0, 1.0, 1.0, 0.0]);
   });
 }

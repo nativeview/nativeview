@@ -52,6 +52,68 @@ public final class ClipGeometry {
             return radiusNorm * (float) Math.hypot(Math.max(0f, w), Math.max(0f, h)) * INV_SQRT_2;
         }
 
+        /** Resolved non-empty inset rectangle in local coordinates (`[x, y, w, h, radius]`). */
+        public static final class InsetRect {
+            public final float x, y, w, h, radius;
+            public InsetRect(float x, float y, float w, float h, float radius) {
+                this.x = x; this.y = y; this.w = w; this.h = h; this.radius = radius;
+            }
+        }
+
+        /** Resolves `KIND_INSET` inside `(w, h)` (scaled by `scale`, e.g. `density` on Android), or `null` if empty. */
+        public InsetRect resolveInsetRect(float w, float h, float scale) {
+            if (kind != KIND_INSET || !Float.isFinite(w) || !Float.isFinite(h) || !Float.isFinite(scale)
+                    || w <= 0f || h <= 0f || scale <= 0f) return null;
+            final float x = d * scale, y = a * scale;
+            final float iw = w - (d + b) * scale, ih = h - (a + c) * scale;
+            if (!Float.isFinite(iw) || !Float.isFinite(ih) || iw <= 0f || ih <= 0f) return null;
+            final float rad = Float.isFinite(radius) && radius > 0f
+                    ? Math.min(radius * scale, Math.min(iw * 0.5f, ih * 0.5f)) : 0f;
+            return new InsetRect(x, y, iw, ih, rad);
+        }
+
+        /** Point-in-shape test matching `nativeview_tables::ClipShape::contains_point` (EvenOdd polygon). */
+        public boolean containsPoint(float x, float y, float w, float h, float insetScale) {
+            if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(w) || !Float.isFinite(h)
+                    || w <= 0f || h <= 0f) return false;
+            switch (kind) {
+                case KIND_NONE: return true;
+                case KIND_INSET: {
+                    final InsetRect ir = resolveInsetRect(w, h, insetScale);
+                    if (ir == null) return false;
+                    return rrectContainsPoint(x, y, ir.x, ir.y, ir.x + ir.w, ir.y + ir.h, ir.radius);
+                }
+                case KIND_CIRCLE: {
+                    final float r = resolveCircleRadiusPx(c, w, h);
+                    if (r <= 0f) return false;
+                    final float dx = x - a * w, dy = y - b * h;
+                    return dx * dx + dy * dy <= r * r;
+                }
+                case KIND_ELLIPSE: {
+                    final float rx = c * w, ry = d * h;
+                    if (rx <= 0f || ry <= 0f) return false;
+                    final float nx = (x - a * w) / rx, ny = (y - b * h) / ry;
+                    return nx * nx + ny * ny <= 1f;
+                }
+                case KIND_POLYGON: {
+                    if (points == null || points.length < 6) return false;
+                    final int n = points.length / 2;
+                    boolean inside = false;
+                    for (int i = 0, j = n - 1; i < n; j = i++) {
+                        final float xi = points[i * 2] * w, yi = points[i * 2 + 1] * h;
+                        final float xj = points[j * 2] * w, yj = points[j * 2 + 1] * h;
+                        if (((yi > y) != (yj > y)) && (x < xi + (y - yi) * (xj - xi) / (yj - yi))) inside = !inside;
+                    }
+                    return inside;
+                }
+                default: return false;
+            }
+        }
+
+        public boolean containsPoint(float x, float y, float w, float h) {
+            return containsPoint(x, y, w, h, 1f);
+        }
+
         public static ClipShape decode(ByteBuffer raw) {
             if (raw == null) return null;
             final ByteBuffer b = raw.duplicate().order(ByteOrder.LITTLE_ENDIAN);
@@ -170,6 +232,31 @@ public final class ClipGeometry {
             alpha4[0] = s > 0f ? 0f : 1f; alpha4[1] = 1f; alpha4[2] = 1f; alpha4[3] = e > 0f ? 0f : 1f;
             return true;
         }
+
+        /** Single-axis scroll fading stops written into caller-owned 4-element buffers (zero allocation). */
+        public static boolean resolveAxisStops(
+                float scrollOffset, float contentExtent, float viewportExtent, float fadingEdgeLength,
+                float[] pos4, float[] alpha4) {
+            if (!Float.isFinite(scrollOffset) || !Float.isFinite(contentExtent) || !Float.isFinite(viewportExtent)
+                    || !Float.isFinite(fadingEdgeLength) || viewportExtent <= 0f || fadingEdgeLength <= 0f) return false;
+            final float maxScroll = contentExtent - viewportExtent;
+            if (maxScroll <= 0.5f) return false;
+            final float clamped = Math.max(0f, Math.min(scrollOffset, maxScroll));
+            final float cap = Math.min(fadingEdgeLength, viewportExtent * 0.5f);
+            return maskStops(Math.min(clamped, cap), Math.min(maxScroll - clamped, cap), viewportExtent, pos4, alpha4);
+        }
+    }
+
+    /** Point-in-rounded-rect test matching `nativeview_tables::rrect_contains_point`. */
+    public static boolean rrectContainsPoint(
+            float px, float py, float x0, float y0, float x1, float y1, float radius) {
+        if (!Float.isFinite(px) || !Float.isFinite(py) || x1 <= x0 || y1 <= y0) return false;
+        if (px < x0 || px > x1 || py < y0 || py > y1) return false;
+        if (!Float.isFinite(radius) || radius <= 0f) return true;
+        final float r = Math.min(radius, Math.min((x1 - x0) * 0.5f, (y1 - y0) * 0.5f));
+        final float dx = px < x0 + r ? (x0 + r) - px : (px > x1 - r ? px - (x1 - r) : 0f);
+        final float dy = py < y0 + r ? (y0 + r) - py : (py > y1 - r ? py - (y1 - r) : 0f);
+        return dx * dx + dy * dy <= r * r;
     }
 
     /** Emits a closed clockwise G2 continuous rounded-rectangle contour (zero allocations). */

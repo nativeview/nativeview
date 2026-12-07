@@ -13,7 +13,6 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
 import 'canvas_focus.dart';
-import 'scene_painter.dart';
 import 'scene_tree.dart';
 
 /// [NvSceneResources] over the session's `resource_payload`: valid inside [NvCanvasController.withTree].
@@ -523,7 +522,7 @@ class NvCanvasController extends ChangeNotifier {
   bool isBlockedByModalBackdrop(Offset point) => !isDisposed && withTree((t) => t.isBlockedByModalBackdrop(point, walk: _walk));
 
   /// Runs [read] over the current published frame (not re-entrant; never across a tick).
-  T withTree<T>(T Function(NvSceneTree tree) read) => session.withScene((s) => read(NvSceneTree(s)));
+  T withTree<T>(T Function(NvSceneTree tree) read) => session.withScene((s) => read(NvSceneTree(s, resources: resources)));
 
   void _cancelDeferredTick() {
     _deferredTickTimer?.cancel();

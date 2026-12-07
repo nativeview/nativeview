@@ -11,7 +11,6 @@ import 'package:nativeview_host/nativeview_host.dart';
 
 import 'canvas_controller.dart';
 import 'scene_effects.dart';
-import 'scene_painter.dart' show NvSceneResources;
 import 'scene_style.dart';
 import 'scene_tree.dart';
 

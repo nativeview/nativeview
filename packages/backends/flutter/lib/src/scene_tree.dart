@@ -4,12 +4,23 @@
 /// queries. Valid only inside the `withScene` scope that produced the reader.
 library;
 
-import 'dart:typed_data' show Uint32List;
+import 'dart:typed_data' show Uint32List, Uint8List;
 import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_effects.dart';
+
+/// Canonical payload bytes of published resources (`Resource::encode`), valid while the scene
+/// that referenced them is held.
+abstract interface class NvSceneResources {
+  /// Payload of [resourceId] when its kind matches [expectedKind], or `null` when unknown,
+  /// mismatched, or not exposed.
+  Uint8List? payload(int resourceId, {required Key64 expectedKind});
+
+  /// Content versions of this source's resources (owned by the source, one per runtime session).
+  ResourceVersions get versions;
+}
 
 /// Visit marks of one recursive tree walk: [enter] admits each live slot once, so a corrupt frame
 /// whose children slab forms a cycle (or lists one child twice) ends after at most
@@ -46,7 +57,7 @@ final class NvTreeWalk {
 }
 
 final class NvSceneTree {
-  NvSceneTree(this.s)
+  NvSceneTree(this.s, {this.resources})
       : visual = s.findTable(VisualTable.key),
         layout = s.findTable(LayoutTable.key),
         scroll = s.findTable(ScrollTable.key),
@@ -54,6 +65,7 @@ final class NvSceneTree {
         transform = s.findTable(TransformTable.key);
 
   final SceneReader s;
+  final NvSceneResources? resources;
   final TableReader? visual;
   final TableReader? layout;
   final TableReader? scroll;
@@ -187,6 +199,19 @@ final class NvSceneTree {
     return Rect.fromLTWH(ov.x(k), ov.y(k), ov.width(k), ov.height(k));
   }
 
+  bool _clipPathContains(int index, Rect rect, Offset localPoint) {
+    final res = resources;
+    if (res == null) return true;
+    final vr = s.rowOf(visual, index);
+    if (vr < 0) return true;
+    final id = visual!.resource(vr, VisualTable.clipPath);
+    if (id == 0) return true;
+    final bytes = res.payload(id, expectedKind: VisualTable.clipPathResourceKind);
+    final shape = bytes == null ? null : NvClipShapeView.tryDecode(bytes);
+    if (shape == null || !shape.isActive) return true;
+    return shape.containsPoint(localPoint.dx - rect.left, localPoint.dy - rect.top, rect.width, rect.height);
+  }
+
   int? _deepestAt(NvTreeWalk w, int index, Offset point, Offset shift, bool Function(int index) accept) {
     if (!w.enter(index) || isDisplayNone(index)) {
       return null;
@@ -194,7 +219,7 @@ final class NvSceneTree {
     final rect = rectOf(index).shift(-shift);
     final tr = s.rowOf(transform, index);
     final localPoint = tr >= 0 ? nvInverseTransformPoint(transform!, tr, rect, point) : point;
-    if (localPoint == null) {
+    if (localPoint == null || !_clipPathContains(index, rect, localPoint)) {
       return null;
     }
     final inside = rect.contains(localPoint);
@@ -212,7 +237,7 @@ final class NvSceneTree {
     return inside && accept(index) ? index : null;
   }
 
-  /// Extent of [index]'s children measured from its own origin (scroll content size).
+  /// Extent of [index]'s children (or virtualized scroll totals) measured from its own origin.
   Size contentSize(int index) {
     final box = rectOf(index);
     var w = box.width, h = box.height;
@@ -220,6 +245,13 @@ final class NvSceneTree {
       final r = rectOf(child);
       w = r.right - box.left > w ? r.right - box.left : w;
       h = r.bottom - box.top > h ? r.bottom - box.top : h;
+    }
+    final sr = s.rowOf(scroll, index);
+    if (sr >= 0) {
+      final vw = scroll!.optF32(sr, ScrollTable.virtualTotalWidth);
+      if (vw != null && vw.isFinite && vw > w) w = vw;
+      final vh = scroll!.optF32(sr, ScrollTable.virtualTotalHeight);
+      if (vh != null && vh.isFinite && vh > h) h = vh;
     }
     return Size(w, h);
   }
