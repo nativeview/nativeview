@@ -56,6 +56,8 @@ workspace:
   - packages/modules/canvas/flutter
   - packages/modules/native-component/dart
   - packages/modules/native-component/flutter
+  - packages/modules/shader/dart
+  - packages/modules/shader/flutter
   - packages/modules/video/dart
   - packages/modules/video/flutter
   - packages/modules/webview/dart

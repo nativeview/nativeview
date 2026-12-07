@@ -8,27 +8,16 @@ publish_to: none
 environment:
   sdk: ^3.6.0
   flutter: ">=3.27.0"
+resolution: workspace
 
 dependencies:
   flutter:
     sdk: flutter
-  nativeview_flutter:
-    path: ../../../backends/flutter
-  nativeview_host:
-    path: ../../../core/host-dart
-  nativeview_shader_dart:
-    path: ../dart
+  nativeview_flutter: ^0.1.0-rc.1
+  nativeview_host: ^0.1.0-rc.1
+  nativeview_shader_dart: ^0.1.0-rc.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nativeview_flutter_test_support:
-    path: ../../../tools/test-support/flutter
-
-dependency_overrides:
-  nativeview_host:
-    path: ../../../core/host-dart
-  nativeview_flutter:
-    path: ../../../backends/flutter
-  nativeview_flutter_test_support:
-    path: ../../../tools/test-support/flutter
+  nativeview_flutter_test_support: ^0.1.0-rc.1

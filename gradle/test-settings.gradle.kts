@@ -74,6 +74,8 @@ val testProjects = linkedMapOf(
     "nativeview-progress-android" to "packages/modules/progress/android",
     "nativeview-progress-compose" to "packages/modules/progress/compose",
     "nativeview-secure-store-android" to "packages/modules/secure-store/android",
+    "nativeview-shader-android" to "packages/modules/shader/android",
+    "nativeview-shader-compose" to "packages/modules/shader/compose",
     "nativeview-svg-android" to "packages/modules/svg/android",
     "nativeview-svg-compose" to "packages/modules/svg/compose",
     "nativeview-system-env-android" to "packages/modules/system-env/android",

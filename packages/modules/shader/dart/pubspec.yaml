@@ -7,10 +7,10 @@ publish_to: none
 
 environment:
   sdk: ^3.6.0
+resolution: workspace
 
 dependencies:
-  nativeview_host:
-    path: ../../../core/host-dart
+  nativeview_host: ^0.1.0-rc.1
 
 dev_dependencies:
   test: ^1.25.0

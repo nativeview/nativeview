@@ -45,3 +45,35 @@ workspace = true
 swift_target = "NativeViewShaderApple"
 java_package = "io.github.nativeview.modules.shader"
 tables = ["Shader"]
+
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "shader/apple"
+target = "nv::shader_apple"
+raw_targets = ["nv_shader_apple"]
+header = "<nv/shader/apple/plugin.h>"
+objc = true
+factory = "nv::shader::apple::make_shader_paint_component"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "shader/gtk"
+target = "nv::shader_gtk"
+raw_targets = ["nv_shader_gtk"]
+header = "<nv/shader/gtk/paint_component.hpp>"
+factory = "nv::shader_gtk::make_shader_paint_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "shader/qt"
+target = "nv::shader_qt"
+raw_targets = ["nv_shader_qt"]
+header = "<nv/shader/qt/paint_component.hpp>"
+factory = "nv::shader_qt::make_shader_paint_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "shader/windows"
+target = "nv::shader_windows"
+raw_targets = ["nv_shader_windows"]
+header = "<nv/shader/windows/paint_component.hpp>"
+factory = "nv::shader_windows::make_shader_paint_component"
