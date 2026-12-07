@@ -856,9 +856,10 @@
         "direct_spec": false,
         "leaves": {},
         "disposition": "keep",
-        "summary": "Pinned React Native / facebook/yoga v3.2.2 C++20 StoreLayoutEngine injected via with_layout, fetched deterministically via scripts/fetch-yoga.sh and verified with NV_REQUIRE_YOGA=1 in CI and check-all.sh (zero skips, Taffy parity, 0-alloc guards, compile-time FFI layout locks, clean-frame self-gating).",
+        "summary": "Pinned React Native / facebook/yoga v3.2.2 C++20 StoreLayoutEngine injected via with_layout, fetched deterministically via scripts/fetch-yoga.sh and verified with NV_REQUIRE_YOGA=1 in Linux/macOS CI and check-all.sh (zero skips, Taffy parity, 0-alloc guards, compile-time FFI layout locks, clean-frame self-gating).",
         "gaps": [
-          "No position: fixed hoisting, display: contents flattening, or @media/@container evaluation."
+          "No position: fixed hoisting, display: contents flattening, or @media/@container evaluation.",
+          "Windows MSVC CI job does not yet fetch Yoga or run with NV_REQUIRE_YOGA=1 (verified on Linux/macOS; MSVC C++20 build deferred for Windows runner verification)."
         ]
       },
       {

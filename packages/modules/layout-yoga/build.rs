@@ -20,7 +20,7 @@ fn collect_cpp_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const PINNED_YOGA_REV: &str = include_str!("yoga-rev.txt");
+const PINNED_YOGA_REV: &str = include_str!("rev.txt");
 
 fn default_yoga_cache_dir() -> Option<PathBuf> {
     let rev = PINNED_YOGA_REV.trim();
@@ -42,7 +42,7 @@ fn default_yoga_cache_dir() -> Option<PathBuf> {
                 .map(|h| PathBuf::from(h).join(".cache/native-view-engine/yoga"))
         })?;
     let dir = base.join(rev);
-    dir.join("yoga/yoga/Yoga.h").is_file().then_some(dir)
+    (dir.join(".ready").is_file() && dir.join("yoga/yoga/Yoga.h").is_file()).then_some(dir)
 }
 
 fn main() {
@@ -50,9 +50,12 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RN_REACT_COMMON_DIR");
     println!("cargo:rerun-if-env-changed=RN_COMMON_DIR");
     println!("cargo:rerun-if-env-changed=NV_YOGA_CACHE_DIR");
+    println!("cargo:rerun-if-env-changed=XDG_CACHE_HOME");
+    println!("cargo:rerun-if-env-changed=HOME");
+    println!("cargo:rerun-if-env-changed=USERPROFILE");
     println!("cargo:rerun-if-env-changed=NV_DISABLE_YOGA");
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=yoga-rev.txt");
+    println!("cargo:rerun-if-changed=rev.txt");
     println!("cargo:rerun-if-changed=c_api/shim.cpp");
 
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
