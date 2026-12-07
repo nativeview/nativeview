@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Paint
@@ -25,7 +26,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.ClipGeometry
+import io.github.nativeview.host.Rgba
 
 internal fun nvBuildContinuousPath(out: Path, x: Float, y: Float, w: Float, h: Float, r: Float) {
     ClipGeometry.emitContinuousRRect(x, y, w, h, r, object : ClipGeometry.PathSink {
@@ -167,4 +170,34 @@ internal fun Modifier.nvFadingEdges(node: NvNode, across: ScrollState, down: Scr
         }
         paint.shader = null
     }
+}
+
+internal fun nvBackgroundColor(fill: BackgroundFill): Color {
+    if (fill.isSolid) return Color(Rgba.toArgb(fill.solidRgba))
+    val a = fill.a.coerceIn(0f, 1f)
+    val inUnit = fill.r in 0f..1f && fill.g in 0f..1f && fill.b in 0f..1f
+    if (inUnit) {
+        when (fill.colorSpace) {
+            BackgroundFill.ColorSpace.SRGB -> return Color(fill.r, fill.g, fill.b, a, ColorSpaces.Srgb)
+            BackgroundFill.ColorSpace.DISPLAY_P3 -> return Color(fill.r, fill.g, fill.b, a, ColorSpaces.DisplayP3)
+            BackgroundFill.ColorSpace.REC2020 -> return Color(fill.r, fill.g, fill.b, a, ColorSpaces.Bt2020)
+            else -> Unit
+        }
+    }
+    val lin = FloatArray(3)
+    fill.toLinearSrgb(lin)
+    val cs = ColorSpaces.LinearExtendedSrgb
+    return Color(
+        lin[0].coerceIn(cs.getMinValue(0), cs.getMaxValue(0)),
+        lin[1].coerceIn(cs.getMinValue(1), cs.getMaxValue(1)),
+        lin[2].coerceIn(cs.getMinValue(2), cs.getMaxValue(2)),
+        a,
+        cs,
+    )
+}
+
+internal fun nvResolveBoxFill(box: NvBox): Color? {
+    val bf = box.backgroundFill
+    if (bf != null) return if (bf.hasVisibleAlpha()) nvBackgroundColor(bf) else null
+    return if ((box.background ushr 24) != 0) argb(box.background) else null
 }

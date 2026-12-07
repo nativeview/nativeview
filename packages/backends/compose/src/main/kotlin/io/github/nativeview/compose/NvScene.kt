@@ -7,7 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.ClipGeometry
+import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.SceneReader
@@ -22,6 +24,8 @@ typealias NvNodeKind = SceneSemantics.Kind
 /** `nv.visual` box paint (`RGBA8888` colors, dp lengths). */
 data class NvBox(
     val background: Int = 0,
+    val backgroundFill: BackgroundFill? = null,
+    val backgroundFillResId: Int = 0,
     val borderColor: Int = 0,
     val borderWidth: Float = 0f,
     val radius: Float = 0f,
@@ -48,6 +52,8 @@ data class NvTextStyle(
     val fontFamily: String = "",
     val userSelect: Int = NvTables.Values.UserSelect.AUTO,
     val letterSpacing: Float = 0f,
+    val fontVariations: FontVariations? = null,
+    val fontVariationsResId: Int = 0,
 )
 
 /** One styled run of a compiled multi-run paragraph. */
@@ -206,12 +212,12 @@ class NvSceneState {
         val slot = slots[n.id]
         val old = slot?.value
         if (slot == null) slots[n.id] = mutableStateOf(n) else slot.value = n
-        rebindResources(old?.component, old?.box?.clipPathResId ?: 0, n.component, n.box.clipPathResId, n.id)
+        rebindResources(old, n, n.id)
     }
 
     internal fun remove(id: Int) {
         val old = slots.remove(id)?.value ?: return
-        rebindResources(old.component, old.box.clipPathResId, null, 0, id)
+        rebindResources(old, null, id)
     }
 
     /** Drops every node not in [live] (a full reconcile). */
@@ -271,28 +277,28 @@ class NvSceneState {
         scrolled = now
     }
 
-    private fun rebindResources(
-        old: NvComponentSnapshot?,
-        oldClip: Int,
-        next: NvComponentSnapshot?,
-        nextClip: Int,
-        id: Int,
-    ) {
-        val o1 = old?.resourceId ?: 0
-        val o2 = old?.secondaryResourceId ?: 0
-        val n1 = next?.resourceId ?: 0
-        val n2 = next?.secondaryResourceId ?: 0
-        if (o1 == n1 && o2 == n2 && oldClip == nextClip) return
-        if (o1 != 0 && o1 != n1 && o1 != n2 && o1 != nextClip) dropUser(o1, id)
-        if (o2 != 0 && o2 != o1 && o2 != n1 && o2 != n2 && o2 != nextClip) dropUser(o2, id)
-        if (oldClip != 0 && oldClip != o1 && oldClip != o2 && oldClip != n1 && oldClip != n2 && oldClip != nextClip) {
-            dropUser(oldClip, id)
-        }
-        if (n1 != 0 && n1 != o1 && n1 != o2 && n1 != oldClip) users.getOrPut(n1) { HashSet(2) }.add(id)
-        if (n2 != 0 && n2 != n1 && n2 != o1 && n2 != o2 && n2 != oldClip) users.getOrPut(n2) { HashSet(2) }.add(id)
-        if (nextClip != 0 && nextClip != n1 && nextClip != n2 && nextClip != o1 && nextClip != o2 && nextClip != oldClip) {
-            users.getOrPut(nextClip) { HashSet(2) }.add(id)
-        }
+    private fun rebindResources(old: NvNode?, next: NvNode?, id: Int) {
+        val o1 = old?.component?.resourceId ?: 0
+        val o2 = old?.component?.secondaryResourceId ?: 0
+        val o3 = old?.box?.clipPathResId ?: 0
+        val o4 = old?.box?.backgroundFillResId ?: 0
+        val o5 = old?.textStyle?.fontVariationsResId ?: 0
+        val n1 = next?.component?.resourceId ?: 0
+        val n2 = next?.component?.secondaryResourceId ?: 0
+        val n3 = next?.box?.clipPathResId ?: 0
+        val n4 = next?.box?.backgroundFillResId ?: 0
+        val n5 = next?.textStyle?.fontVariationsResId ?: 0
+        if (o1 == n1 && o2 == n2 && o3 == n3 && o4 == n4 && o5 == n5) return
+        if (o1 != 0 && o1 != n1 && o1 != n2 && o1 != n3 && o1 != n4 && o1 != n5) dropUser(o1, id)
+        if (o2 != 0 && o2 != n1 && o2 != n2 && o2 != n3 && o2 != n4 && o2 != n5) dropUser(o2, id)
+        if (o3 != 0 && o3 != n1 && o3 != n2 && o3 != n3 && o3 != n4 && o3 != n5) dropUser(o3, id)
+        if (o4 != 0 && o4 != n1 && o4 != n2 && o4 != n3 && o4 != n4 && o4 != n5) dropUser(o4, id)
+        if (o5 != 0 && o5 != n1 && o5 != n2 && o5 != n3 && o5 != n4 && o5 != n5) dropUser(o5, id)
+        if (n1 != 0) users.getOrPut(n1) { HashSet(2) }.add(id)
+        if (n2 != 0) users.getOrPut(n2) { HashSet(2) }.add(id)
+        if (n3 != 0) users.getOrPut(n3) { HashSet(2) }.add(id)
+        if (n4 != 0) users.getOrPut(n4) { HashSet(2) }.add(id)
+        if (n5 != 0) users.getOrPut(n5) { HashSet(2) }.add(id)
     }
 
     private fun dropUser(resId: Int, id: Int) {

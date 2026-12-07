@@ -1,9 +1,14 @@
 package io.github.nativeview.compose
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.font.FontListFontFamily
+import androidx.compose.ui.unit.Density
+import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.FieldKind
 import io.github.nativeview.host.FieldSpec
+import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.OptEncoding
 import io.github.nativeview.host.SceneReader
@@ -437,5 +442,76 @@ class NvSceneCaptureTest {
         resA = 9
         capture(frame(4, 0xFF445566.toInt(), childDirty = true), lookup, state, reg)
         assertEquals(9.toByte(), (state.at(0x1000002).component as DualResSnapshot).primaryByte)
+    }
+
+    @Test
+    fun capturesFontVariationsAndWideSolidAndRebuildsCleanUsersOnDirtyResources() {
+        var fv = FontVariations.of(
+            intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ),
+            floatArrayOf(650f, 24f),
+        )
+        var bg = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.DISPLAY_P3, 1f, 0f, 0f, 1f)
+        val lookup = NvResourceLookup { id ->
+            when (id) {
+                31 -> NvResource(FontVariations.KIND, ByteBuffer.wrap(fv.encode()))
+                32 -> NvResource(BackgroundFill.KIND, ByteBuffer.wrap(bg.encode()))
+                else -> null
+            }
+        }
+
+        fun frame(frameId: Long, resetChild: Boolean = true, dirtyRes: Int = 0): TestScene {
+            val s = TestScene(frameId = frameId, epoch = 1)
+                .node(2, 1, 0f, 0f, 200f, 100f)
+                .node(3, 2, 0f, 0f, 100f, 30f)
+                .node(4, 2, 0f, 30f, 100f, 30f)
+            val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            s.set(vis, 2, NvTables.Visual.BACKGROUND_FILL, 32)
+            val typo = s.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            s.set(typo, 2, NvTables.Typography.FONT_VARIATIONS, 31)
+            if (resetChild) s.set(typo, 4, NvTables.Typography.FONT_VARIATIONS, 0)
+            val txt = s.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            s.set(txt, 3, NvTables.Text.TEXT, "Inherited").set(txt, 4, NvTables.Text.TEXT, "Reset")
+            if (frameId > 1) s.dirty = IntArray(0)
+            if (dirtyRes != 0) s.dirtyResources.add(dirtyRes)
+            return s
+        }
+
+        val state = capture(frame(1), lookup)
+        val boxNode = state.at(0x1000002)
+        val inheritedNode = state.at(0x1000003)
+        val resetNode = state.at(0x1000004)
+        assertEquals(bg, boxNode.box.backgroundFill)
+        assertEquals(fv, inheritedNode.textStyle.fontVariations)
+        assertNull(resetNode.textStyle.fontVariations)
+
+        // Color conversion preserves Display P3, BT.2020, sRGB, and converts LinearDisplayP3 to LinearExtendedSrgb.
+        val p3Color = nvResolveBoxFill(boxNode.box)!!
+        assertEquals(ColorSpaces.DisplayP3, p3Color.colorSpace)
+        assertEquals(1f, p3Color.red, 1e-4f)
+        val bt2020 = nvBackgroundColor(BackgroundFill.wideSolid(BackgroundFill.ColorSpace.REC2020, 0f, 1f, 0f, 0.75f))
+        assertEquals(ColorSpaces.Bt2020, bt2020.colorSpace)
+        assertEquals(0.75f, bt2020.alpha, 1e-3f)
+        val hdrP3 = nvBackgroundColor(BackgroundFill.wideSolid(BackgroundFill.ColorSpace.LINEAR_DISPLAY_P3, 1.5f, 0.2f, 0.1f, 1f))
+        assertEquals(ColorSpaces.LinearExtendedSrgb, hdrP3.colorSpace)
+
+        // FontVariation.Settings is attached to Compose TextStyle's FontFamily.
+        val composeStyle = inheritedNode.textStyle.toCompose(Density(1f))
+        assertTrue(composeStyle.fontFamily is FontListFontFamily)
+        val varSettings = composeFontVariationSettings(inheritedNode.textStyle.fontVariations)!!
+        assertEquals(2, varSettings.settings.size)
+        assertEquals("opsz", varSettings.settings[0].axisName)
+        assertEquals("wght", varSettings.settings[1].axisName)
+
+        // In-place dirty resource 31 rebuilds clean node 3 via state.users reverse index!
+        fv = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(825f))
+        capture(frame(2, dirtyRes = 31), lookup, state)
+        assertEquals(fv, state.at(0x1000003).textStyle.fontVariations)
+        assertNull(state.at(0x1000004).textStyle.fontVariations)
+
+        // In-place dirty resource 32 rebuilds clean node 2 via state.users reverse index!
+        bg = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.REC2020, 0.2f, 0.9f, 0.3f, 0.5f)
+        capture(frame(3, dirtyRes = 32), lookup, state)
+        assertEquals(bg, state.at(0x1000002).box.backgroundFill)
+        assertEquals(ColorSpaces.Bt2020, nvResolveBoxFill(state.at(0x1000002).box)!!.colorSpace)
     }
 }

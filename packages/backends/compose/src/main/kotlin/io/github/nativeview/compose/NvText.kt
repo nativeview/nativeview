@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.DeviceFontFamilyName
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.generated.NvRuntimeAbi
@@ -46,7 +48,29 @@ internal fun composeTextDirection(baseDirection: Int): TextDirection = when (bas
     else -> TextDirection.Content
 }
 
-internal fun composeFontFamily(fontFamily: String?): FontFamily? {
+internal fun composeFontVariationSettings(fv: FontVariations?): FontVariation.Settings? {
+    if (fv == null || fv.isEmpty) return null
+    val settings = Array(fv.size()) { k -> FontVariation.Setting(fv.tagStringAt(k), fv.valueAt(k)) }
+    return FontVariation.Settings(*settings)
+}
+
+internal fun composeFontFamily(
+    fontFamily: String?,
+    weight: FontWeight = FontWeight.Normal,
+    style: FontStyle = FontStyle.Normal,
+    variationSettings: FontVariation.Settings? = null,
+): FontFamily? {
+    if (variationSettings != null) {
+        val deviceName = resolveDeviceFontFamilyName(fontFamily)
+        return FontFamily(
+            Font(
+                familyName = DeviceFontFamilyName(deviceName),
+                weight = weight,
+                style = style,
+                variationSettings = variationSettings,
+            ),
+        )
+    }
     if (fontFamily.isNullOrBlank()) return null
     var pos = 0
     val len = fontFamily.length
@@ -56,11 +80,7 @@ internal fun composeFontFamily(fontFamily: String?): FontFamily? {
         if (comma < 0) comma = len
         val raw = fontFamily.substring(pos, comma).trim()
         pos = comma + 1
-        val token = if (raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith('\'') && raw.endsWith('\'')))) {
-            raw.substring(1, raw.length - 1).trim()
-        } else {
-            raw
-        }
+        val token = stripQuotes(raw)
         if (token.isEmpty()) continue
         sawNonEmpty = true
         when (token.lowercase()) {
@@ -80,18 +100,52 @@ internal fun composeFontFamily(fontFamily: String?): FontFamily? {
     return if (sawNonEmpty) FontFamily.Default else null
 }
 
+private fun stripQuotes(raw: String): String =
+    if (raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith('\'') && raw.endsWith('\'')))) {
+        raw.substring(1, raw.length - 1).trim()
+    } else {
+        raw
+    }
+
+private fun resolveDeviceFontFamilyName(fontFamily: String?): String {
+    if (fontFamily.isNullOrBlank()) return "sans-serif"
+    var pos = 0
+    val len = fontFamily.length
+    while (pos < len) {
+        var comma = fontFamily.indexOf(',', pos)
+        if (comma < 0) comma = len
+        val token = stripQuotes(fontFamily.substring(pos, comma).trim())
+        pos = comma + 1
+        if (token.isEmpty()) continue
+        when (token.lowercase()) {
+            "monospace", "ui-monospace" -> return "monospace"
+            "serif", "ui-serif" -> return "serif"
+            "sans-serif", "ui-sans-serif", "system-ui" -> return "sans-serif"
+            "cursive" -> return "cursive"
+            else -> {
+                val created = android.graphics.Typeface.create(token, android.graphics.Typeface.NORMAL)
+                if (created != null && created != android.graphics.Typeface.DEFAULT) return token
+            }
+        }
+    }
+    return "sans-serif"
+}
+
 private fun sanitizeFontScale(scale: Float): Float =
     if (scale.isFinite() && scale > 0f) scale else 1f
 
 /** Runtime text style → Compose: sizes are dp (logical points) scaled by the active live [fontScale]. */
 fun NvTextStyle.toCompose(density: Density, fontScale: Float = 1f): TextStyle = with(density) {
     val scale = sanitizeFontScale(fontScale)
+    val weight = FontWeight(fontWeight.coerceIn(1, 1000))
+    val style = if (italic) FontStyle.Italic else FontStyle.Normal
+    val varSettings = composeFontVariationSettings(fontVariations)
     TextStyle(
         color = argb(color),
         fontSize = (fontSize * scale).dp.toSp(),  // sanitized by SceneSemantics.TextStyle
-        fontWeight = FontWeight(fontWeight.coerceIn(1, 1000)),
-        fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-        fontFamily = composeFontFamily(fontFamily),
+        fontWeight = weight,
+        fontStyle = style,
+        fontFamily = composeFontFamily(fontFamily, weight, style, varSettings),
         textAlign = composeTextAlign(align),
         textDirection = composeTextDirection(baseDirection),
         letterSpacing = if (letterSpacing != 0f) (letterSpacing * scale).dp.toSp() else TextUnit.Unspecified,
@@ -107,11 +161,11 @@ internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density:
     val style = node.textStyle.toCompose(density, fontScale)
     if (visible && isTextSelectable(node.textStyle.userSelect)) {
         SelectionContainer(modifier = base) {
-            if (node.runs.isNotEmpty()) BasicText(node.runs.toAnnotatedString(density, fontScale), Modifier.fillMaxSize(), style = style)
+            if (node.runs.isNotEmpty()) BasicText(node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontVariations), Modifier.fillMaxSize(), style = style)
             else BasicText(node.text, Modifier.fillMaxSize(), style = style)
         }
     } else if (node.runs.isNotEmpty()) {
-        BasicText(node.runs.toAnnotatedString(density, fontScale), base, style = style)
+        BasicText(node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontVariations), base, style = style)
     } else {
         BasicText(node.text, base, style = style)
     }
@@ -131,8 +185,13 @@ internal fun NvOwnText(node: NvNode, visible: Boolean, density: Density, fontSca
 }
 
 /** Compiled multi-run paragraph → Compose [AnnotatedString] with per-run colors, backgrounds, fonts, and decorations. */
-internal fun List<NvTextRun>.toAnnotatedString(density: Density, fontScale: Float = 1f): AnnotatedString = with(density) {
+internal fun List<NvTextRun>.toAnnotatedString(
+    density: Density,
+    fontScale: Float = 1f,
+    fontVariations: FontVariations? = null,
+): AnnotatedString = with(density) {
     val scale = sanitizeFontScale(fontScale)
+    val varSettings = composeFontVariationSettings(fontVariations)
     buildAnnotatedString {
         for (run in this@toAnnotatedString) {
             val start = length
@@ -142,14 +201,17 @@ internal fun List<NvTextRun>.toAnnotatedString(density: Density, fontScale: Floa
             val decos = ArrayList<TextDecoration>(2)
             if ((run.decoration and NvTables.Values.TextDecoration.UNDERLINE) != 0) decos.add(TextDecoration.Underline)
             if ((run.decoration and NvTables.Values.TextDecoration.LINE_THROUGH) != 0) decos.add(TextDecoration.LineThrough)
+            val weight = FontWeight(run.fontWeight.coerceIn(1, 1000))
+            val style = if (run.italic) FontStyle.Italic else FontStyle.Normal
+            val fam = if (run.fontFamily.isNotEmpty()) composeFontFamily(run.fontFamily, weight, style, varSettings) else null
             addStyle(
                 SpanStyle(
                     color = if (run.hidden) Color.Transparent else argb(run.color),
                     background = if (!run.hidden && (run.background ushr 24) != 0) argb(run.background) else Color.Unspecified,
                     fontSize = (run.fontSize * scale).dp.toSp(),
-                    fontWeight = FontWeight(run.fontWeight.coerceIn(1, 1000)),
-                    fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
-                    fontFamily = composeFontFamily(run.fontFamily),
+                    fontWeight = weight,
+                    fontStyle = style,
+                    fontFamily = fam,
                     letterSpacing = if (run.letterSpacing != 0f) (run.letterSpacing * scale).dp.toSp() else TextUnit.Unspecified,
                     textDecoration = if (decos.isEmpty()) TextDecoration.None else TextDecoration.combine(decos),
                 ),

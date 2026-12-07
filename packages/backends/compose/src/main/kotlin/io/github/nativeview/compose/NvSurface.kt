@@ -557,16 +557,16 @@ private fun Modifier.nvOutline(box: NvBox): Modifier {
 
 /** Background, border, outline, overflow/corner clip, and `clip-path`; plain unstyled box adds nothing. */
 private fun Modifier.nvBox(box: NvBox, density: Float): Modifier {
-    val fill = (box.background ushr 24) != 0
+    val fillColor = nvResolveBoxFill(box)
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
     val hasOutline = box.outlineWidth > 0f && (box.outlineColor ushr 24) != 0
     val hasClip = box.clipPath?.isActive() == true
-    if (!fill && !stroke && !hasOutline && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
+    if (fillColor == null && !stroke && !hasOutline && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = this
     if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!, density))
     if (hasOutline) m = m.nvOutline(box)
-    if (fill) m = m.background(argb(box.background), shape)
+    if (fillColor != null) m = m.background(fillColor, shape)
     if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     return m
@@ -579,13 +579,13 @@ private fun Modifier.nvPaintBox(
     layer: NvComposePaintLayer,
     draw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit,
 ): Modifier {
-    val fill = (box.background ushr 24) != 0
+    val fillColor = nvResolveBoxFill(box)
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = if (box.clipPath?.isActive() == true) this.clip(nvClipPathShape(box.clipPath, density)) else this
     m = m.nvOutline(box)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
-    if (fill) m = m.background(argb(box.background), shape)
+    if (fillColor != null) m = m.background(fillColor, shape)
     m = if (layer == NvComposePaintLayer.BEFORE_BORDERS) {
         m.drawBehind { draw() }
     } else {

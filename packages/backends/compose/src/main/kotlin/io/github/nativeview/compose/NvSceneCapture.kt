@@ -1,7 +1,9 @@
 package io.github.nativeview.compose
 
 import androidx.compose.runtime.snapshots.Snapshot
+import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.ClipGeometry
+import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.generated.NvRuntimeAbi
@@ -169,7 +171,11 @@ object NvSceneCapture {
             }
             // A resource rewritten in place leaves its users' rows clean: rebuild them from the index.
             for (k in 0 until s.dirtyResourceCount()) {
-                for (id in into.usersOf(s.dirtyResource(k)).toList()) {
+                val resId = s.dirtyResource(k)
+                if (resId != 0 && (resId == into.rootBox.clipPathResId || resId == into.rootBox.backgroundFillResId)) {
+                    rootDirty = true
+                }
+                for (id in into.usersOf(resId).toList()) {
                     val i = s.resolve(id)
                     if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
                     into.put(node(s, t, i, resources, components, into[id], reusable, style))
@@ -302,13 +308,13 @@ object NvSceneCapture {
             val comp = components.componentAtSlot(compSlot)
             val tr = s.tableAtSlot(compSlot)
             if (comp != null && tr != null) {
-                if (comp.watchesTypography) textStyle = textStyle(s, t, i, style)
+                if (comp.watchesTypography) textStyle = textStyle(s, t, i, style, resources, prev?.textStyle, reusable)
                 val prevSnap = if (prev != null && prev.componentSlot == compSlot) prev.component else null
                 component = comp.capture(s, tr, i, resources, prevSnap, reusable)
             }
         } else when (kind) {
             NvNodeKind.TEXT -> {
-                textStyle = textStyle(s, t, i, style)
+                textStyle = textStyle(s, t, i, style, resources, prev?.textStyle, reusable)
                 val pSlot = s.paragraphSlot(i)
                 if (pSlot >= 0) {
                     val ps = s.paragraphs()
@@ -362,7 +368,7 @@ object NvSceneCapture {
             val own = SceneSemantics.ownTextOf(s, t, i)
             if (own.isNotEmpty()) {
                 text = own
-                textStyle = textStyle(s, t, i, style)
+                textStyle = textStyle(s, t, i, style, resources, prev?.textStyle, reusable)
             }
         }
         return NvNode(
@@ -401,10 +407,21 @@ object NvSceneCapture {
                 ?.let { ClipGeometry.ClipShape.decode(it.bytes) }
                 ?.takeIf { it.isActive() }
         }
+        val bgFillResId = v.u32(r, NvTables.Visual.BACKGROUND_FILL)
+        val bgFill = when {
+            bgFillResId == 0 -> null
+            prevBox != null && prevBox.backgroundFillResId == bgFillResId && reusable(bgFillResId) -> prevBox.backgroundFill
+            else -> resources.resource(bgFillResId)
+                ?.takeIf { it.kind == BackgroundFill.KIND }
+                ?.let { BackgroundFill.decode(it.bytes) }
+        }
         val clipsOverflow = v.u32(r, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
             || v.u32(r, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE
         return NvBox(
-            background = v.color(r, NvTables.Visual.BACKGROUND), borderColor = v.color(r, NvTables.Visual.BORDER_COLOR),
+            background = v.color(r, NvTables.Visual.BACKGROUND),
+            backgroundFill = bgFill,
+            backgroundFillResId = bgFillResId,
+            borderColor = v.color(r, NvTables.Visual.BORDER_COLOR),
             borderWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_WIDTH), 0f)),
             radius = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_RADIUS), 0f)),
             continuousCorners = v.u32(r, NvTables.Visual.CORNER_CURVE) == NvTables.Values.CornerCurve.CONTINUOUS,
@@ -419,16 +436,34 @@ object NvSceneCapture {
         )
     }
 
-    private fun textStyle(s: SceneReader, t: Tables, i: Int, st: SceneSemantics.TextStyle): NvTextStyle {
+    private fun textStyle(
+        s: SceneReader,
+        t: Tables,
+        i: Int,
+        st: SceneSemantics.TextStyle,
+        resources: NvResourceLookup,
+        prev: NvTextStyle?,
+        reusable: (Int) -> Boolean,
+    ): NvTextStyle {
         st.resolve(s, t, i)
         val baseDir = if (s.facts().layoutDirectionAt(i) == NvRuntimeAbi.LAYOUT_DIR_RTL) {
             NvRuntimeAbi.BASE_DIR_RTL
         } else {
             NvRuntimeAbi.BASE_DIR_LTR
         }
+        val fvResId = st.fontVariations
+        val fv = when {
+            fvResId == 0 -> null
+            prev != null && prev.fontVariationsResId == fvResId && reusable(fvResId) -> prev.fontVariations
+            else -> resources.resource(fvResId)
+                ?.takeIf { it.kind == FontVariations.KIND }
+                ?.let { FontVariations.decode(it.bytes) }
+                ?.takeIf { !it.isEmpty() }
+        }
         return NvTextStyle(
             color = st.color, fontSize = st.fontSize, fontWeight = st.fontWeight, italic = st.italic,
             align = st.align, baseDirection = baseDir, userSelect = st.userSelect, letterSpacing = st.letterSpacing,
+            fontVariations = fv, fontVariationsResId = fvResId,
         )
     }
 
