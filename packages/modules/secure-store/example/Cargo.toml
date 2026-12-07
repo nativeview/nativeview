@@ -1,0 +1,58 @@
+[workspace]
+
+[package]
+name = "nativeview-example-secure-store-showcase"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Standalone pure-spec Desktop Skia showcase for nativeview-secure-store (DirectSecureStoreClient 0x0012, SecureStoreRules validation, and MemorySecureStore Direct-FFI)."
+publish = false
+
+[lib]
+name = "nativeview_secure_store_showcase"
+
+[[bin]]
+name = "secure-store-showcase"
+path = "src/main.rs"
+
+[dependencies]
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-app = { path = "../../../core/app" }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-secure-store = { path = ".." }
+nativeview-style = { path = "../../../core/style" }
+nativeview-tables = { path = "../../../core/tables" }
+nativeview-ui = { path = "../../../framework/ui" }
+nativeview-view = { path = "../../../core/view", features = ["macros"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-skia = { path = "../../../backends/skia" }
+nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+nv-runtime = { package = "nativeview-runtime", path = "../../../core/runtime" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-backend-headless = { path = "../../../backends/headless" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+panic = "deny"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

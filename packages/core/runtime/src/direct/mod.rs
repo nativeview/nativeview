@@ -144,6 +144,62 @@ impl Drop for DirectSurfaceBinding {
     }
 }
 
+/// Reusable headless Direct-FFI pump combining a reload-safe [`DirectSurfaceBinding`] with a
+/// reusable [`DirectDrainScratch`] so tests and desktop showcases can drive async Direct-FFI
+/// completions and push events into any [`RuntimeApp`] without duplicating queue-drain boilerplate.
+pub struct DirectHostPump {
+    binding: DirectSurfaceBinding,
+    scratch: DirectDrainScratch,
+}
+
+impl Default for DirectHostPump {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DirectHostPump {
+    /// Creates a pump bound to `SurfaceId::ROOT` with a fresh process-unique reload generation.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::for_surface(nativeview_abi::SurfaceId::ROOT)
+    }
+
+    /// Creates a pump bound to `surface` with a fresh process-unique reload generation.
+    #[must_use]
+    pub fn for_surface(surface: nativeview_abi::SurfaceId) -> Self {
+        let token = SurfaceToken::new(surface, next_global_reload_gen());
+        let (binding, _) = DirectSurfaceBinding::new(token, Arc::new(WakeBridge::new()));
+        Self { binding, scratch: DirectDrainScratch::default() }
+    }
+
+    /// Returns the C ABI [`NvDirectHostEnv`] wired to the process global ops table and async slab.
+    #[must_use]
+    #[inline]
+    pub fn env(&self) -> NvDirectHostEnv {
+        self.binding.env()
+    }
+
+    /// Drains up to 8 bounded rounds of Direct-FFI async completions and push events into `app`,
+    /// returning `true` if any delivered item dirtied `app`.
+    pub fn drain<A: RuntimeApp + ?Sized>(&mut self, app: &mut A) -> bool {
+        let mut dirty = false;
+        for _ in 0..8 {
+            let (round_dirty, has_more) = self.binding.queue().drain_with(
+                &mut self.scratch,
+                app,
+                |a, req, st, payload| a.dispatch_direct_completion(req, st, payload),
+                |a, svc, ev, flags, payload| a.dispatch_direct_event(svc, ev, flags, payload),
+            );
+            dirty |= round_dirty;
+            if !has_more {
+                break;
+            }
+        }
+        dirty
+    }
+}
+
 /// Unwind-safe guard ensuring that if attaching/initializing a new `RuntimeApp` panics after
 /// `bind_direct_host(Some(env))`, the app is unbound and dropped strictly BEFORE `direct_binding`
 /// (and its `DirectEnvState` / host-ops leases) are freed.

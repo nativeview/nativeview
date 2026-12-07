@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `modules/secure-store` & `modules/filesystem` Showcase Example Apps
+
+- **`packages/modules/secure-store/example/` (`nativeview-example-secure-store-showcase`)**:
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(760.0)`), and `nativeview-secure-store` (`DirectSecureStoreClient` `NV_MOD_SECURE_STORE_SERVICE_ID = 0x0012` exercising `set`/`get`/`delete`, `SecureStoreRules` empty-account `InvalidArg` validation, UTF-8 + binary 8-byte hex preview, and masked/revealed toggle).
+  - Pure-spec desktop Skia runner (`src/main.rs` + `src/desktop.rs` with `--headless-smoke` and `--screenshot`) driven via `SecureStoreDesktopBridge::try_new()` (`MemorySecureStore` global Direct-FFI ops registration with `NvModStatus::Ok` and post-drop unregistration check, zero `native` feature or `web-runtime` dependency).
+  - Verified across native `tests/headless.rs` (2/2), CPU-Skia `tests/skia.rs` (2/2, asserting distinct rendered pixels across set/get, reveal, and delete plus serialized global ops lifecycle), `--headless-smoke`, and 0-warning `cargo clippy --all-targets -- -D warnings`.
+- **`packages/modules/filesystem/example/` (`nativeview-example-filesystem-showcase`)**:
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(760.0)`), and `nativeview-filesystem` (`DirectFilesystemClient` `NV_MOD_FILESYSTEM_SERVICE_ID = 0x0011` exercising all 6 `StandardPathKind` resolutions plus async `pick_files` and `save_file` dialogs including `Ok(Some)`, `Ok(None)`, `Err(Cancelled)`, and `Err(PermissionDenied)`).
+  - Pure-spec desktop Skia runner (`src/main.rs` + `src/desktop.rs` with `DirectDesktopPump` over `DirectSurfaceBinding` + `DirectDrainScratch`, `--headless-smoke`, and `--screenshot`) wired to `FilesystemDesktopBridge::try_new()` (`MemoryFilesystem`, zero `native` feature or `web-runtime` dependency).
+  - Verified across native `tests/headless.rs`, CPU-Skia `tests/skia.rs` (non-blank paint, cropped inspector-card pixel diffs across path/pick/save transitions, serialized global ops lifecycle), `--headless-smoke`, and 0-warning `cargo clippy --all-targets -- -D warnings`.
+
+---
+
 ## Android `android.icu` Native Formatting Bridge for `packages/framework/i18n`
 
 - **`packages/framework/i18n` (`nativeview-i18n` + `packages/framework/i18n/android/`)**:
