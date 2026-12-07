@@ -6,6 +6,7 @@
 #include <nv/qt/quick_internal.hpp>
 
 #include <QFontMetricsF>
+#include <QLinearGradient>
 #include <QPainter>
 
 #include <algorithm>
@@ -61,6 +62,41 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
       paint_outer_box_outline(p, QRectF(QPointF(), area.size()), local, visual);
       r.shadow_rect = c.logical_rect(area.topLeft());
       r.shadow = std::move(c.image);  // uploaded into `shadow_rect` (1:1 logical coverage)
+    }
+  }
+  r.fade_overlay = QImage();
+  if (!empty && v.scrollable && v.fading_edge_length > 0.0f) {
+    qreal cw = size.width(), ch = size.height();
+    for (const QuickNodeView* c : v.children) {
+      cw = std::max(cw, c->local.right());
+      ch = std::max(ch, c->local.bottom());
+    }
+    const bool ax = v.scroll_axes == NV_SCROLL_AXES_HORIZONTAL || v.scroll_axes == NV_SCROLL_AXES_BOTH;
+    const bool ay = v.scroll_axes == NV_SCROLL_AXES_VERTICAL || v.scroll_axes == NV_SCROLL_AXES_BOTH;
+    const host::ScrollFadingStops stops = host::resolve_scroll_fading_stops(
+        static_cast<float>(v.scroll.x()), static_cast<float>(v.scroll.y()),
+        static_cast<float>(cw), static_cast<float>(ch),
+        static_cast<float>(size.width()), static_cast<float>(size.height()), v.fading_edge_length, ax, ay);
+    if (stops.x || stops.y) {
+      QColor bg = root_.paint.visual.background;
+      for (const QuickNodeView* a = &v; a != nullptr; a = a->parent) {
+        if (a->paint.visual.background.alpha() > 0) { bg = a->paint.visual.background; break; }
+      }
+      if (bg.alpha() == 0) bg = Qt::white;
+      const QRectF vp(QPointF(), size);
+      r.fade_overlay = raster(size, dpr, [&](QPainter& p) {
+        auto paint_axis = [&](const host::FadingEdgeStops& st, bool horiz) {
+          QLinearGradient grad(vp.topLeft(), horiz ? vp.topRight() : vp.bottomLeft());
+          for (int k = 0; k < 4; ++k) {
+            QColor c = bg;
+            c.setAlphaF(std::clamp(1.0 - static_cast<double>(st.alphas[k]), 0.0, 1.0) * bg.alphaF());
+            grad.setColorAt(st.positions[k], c);
+          }
+          p.fillRect(vp, grad);
+        };
+        if (stops.y) paint_axis(*stops.y, false);
+        if (stops.x) paint_axis(*stops.x, true);
+      });
     }
   }
   if (empty || v.paint.paints_only_background()) {

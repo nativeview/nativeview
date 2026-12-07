@@ -34,10 +34,13 @@ class NvQtFadingEdgeEffect final : public QGraphicsEffect {
     QImage buf = src.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
     {
       QPainter bp(&buf);
+      const QWidget* vp = view_->scroll->viewport();
       const QWidget* inner = view_->scroll->widget();
-      const QSizeF content = inner ? QSizeF(inner->size()) : QSizeF(src.size() / src.devicePixelRatio());
+      const QSizeF vp_size = vp != nullptr ? QSizeF(vp->size()) : QSizeF(buf.size()) / buf.devicePixelRatio();
+      const QSizeF content = inner ? QSizeF(inner->size()) : vp_size;
       const QPointF sc(view_->scroll->horizontalScrollBar()->value(), view_->scroll->verticalScrollBar()->value());
-      paint_fading_edges(bp, QRectF(QPointF(0, 0), QSizeF(buf.size()) / buf.devicePixelRatio()),
+      bp.translate(-offset);
+      paint_fading_edges(bp, QRectF(QPointF(0, 0), vp_size),
                          view_->axes, view_->fading_edge_length, sc, content);
     }
     painter->drawImage(offset, buf);

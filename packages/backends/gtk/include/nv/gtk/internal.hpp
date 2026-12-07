@@ -38,6 +38,7 @@ struct GtkNodeView {
   NvLayoutRect local{};
   NvLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
   float css_border_width = 0.0f;
+  uint32_t border_color = 0u;
   float border_radius = 0.0f;
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
   std::optional<host::ClipShape> clip_path;
@@ -130,6 +131,16 @@ void detach_from_parent(GtkWidget* widget);
 void unparent_children(GtkWidget* container);
 /// True when `widget` is an `NvGtkPaintFixed` container (derived directly from `GtkWidget`).
 [[nodiscard]] bool is_paint_fixed(GtkWidget* widget) noexcept;
+/// Creates a single-child scroll fade bin bound to `view` (ClipFade.cpp).
+[[nodiscard]] GtkWidget* new_fade_bin(GtkNodeView* view);
+void detach_fade_bin(GtkWidget* bin) noexcept;
+/// Creates a `GtkFixed` subclass that applies child `clip-path` and squircle masks in `snapshot`.
+[[nodiscard]] GtkWidget* new_mask_fixed();
+/// Snapshots `child` under `parent`, pushing `clip-path` / continuous squircle masks around the
+/// full child render tree (CSS background, border, content, and descendants).
+void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot);
+/// Returns `true` when `(x, y)` in `widget`-local coordinates passes `v` and all ancestor clip-paths.
+[[nodiscard]] bool view_contains_point(const GtkNodeView* v, GtkWidget* widget, double x, double y) noexcept;
 /// Disconnects every handler bound to `v` before dropping the widget's controller.
 void remove_controller(GtkNodeView& v, GtkEventController* controller);
 void on_focus_enter(GtkEventControllerFocus*, gpointer data);

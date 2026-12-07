@@ -135,13 +135,26 @@ public final class NvSceneStore: ObservableObject {
         } ?? nil
     }
 
+    private func clipPathContains(_ t: NvRuntimeTables, _ index: Int, at point: CGPoint) -> Bool {
+        let clipRes = t.clipPathResourceId(index)
+        guard clipRes != 0,
+              let bytes = flatResource(clipRes, kind: NvClipShape.resourceKind, in: t.scene),
+              let cs = NvClipShape.decode(bytes), cs.isActive
+        else { return true }
+        let rect = t.rect(index)
+        return cs.containsPoint(
+            x: Float(point.x - rect.minX), y: Float(point.y - rect.minY),
+            width: Float(rect.width), height: Float(rect.height)
+        )
+    }
+
     internal func walkScrollTarget(in t: NvRuntimeTables, start: Int, point: CGPoint) -> NodeId? {
         var target: NodeId?
         var p = point
         var index: Int? = start
-        while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i) {
+        while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i), clipPathContains(t, i, at: p) {
             if t.isScroll(i) { target = id; let o = scrollOffset(for: id); p.x += o.x; p.y += o.y }
-            index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) }
+            index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) && clipPathContains(t, $0, at: p) }
         }
         return target
     }

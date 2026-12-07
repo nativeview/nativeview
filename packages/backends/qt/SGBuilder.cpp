@@ -60,6 +60,7 @@ class NodeSG final : public QSGTransformNode {
     if (on == clipping) return;
     clipping = on;
     clip_parent->removeChildNode(scroll);
+    if (fade_overlay.node != nullptr) clip_parent->removeChildNode(fade_overlay.node);
     opacity->removeChildNode(clip_parent);
     delete clip_parent;
     clip_parent = on ? static_cast<QSGNode*>(new QSGClipNode()) : new QSGTransformNode();
@@ -69,15 +70,21 @@ class NodeSG final : public QSGTransformNode {
       opacity->appendChildNode(clip_parent);
     }
     clip_parent->appendChildNode(scroll);
+    if (fade_overlay.node != nullptr) clip_parent->appendChildNode(fade_overlay.node);
     clip_size = QSizeF();
     clip_radius = -1.0;
+    clip_curve = NV_CORNER_CURVE_CIRCULAR;
+    clip_overflow = false;
+    clip_shape.reset();
   }
 
-  /// Shows `image` at `rect` in `quad` (created before `before`), or removes the quad when null.
-  void set_quad(TextureQuad& quad, QQuickWindow& window, const QImage& image, const QRectF& rect, QSGNode* before) {
+  /// Shows `image` at `rect` in `quad` under `parent` (created before `before`), or removes it when null.
+  void set_quad(TextureQuad& quad, QQuickWindow& window, const QImage& image, const QRectF& rect, QSGNode* before,
+                QSGNode* parent = nullptr) {
+    QSGNode* host = parent != nullptr ? parent : static_cast<QSGNode*>(opacity);
     if (image.isNull()) {
       if (quad.node != nullptr) {
-        opacity->removeChildNode(quad.node);
+        if (QSGNode* cur = quad.node->parent(); cur != nullptr) cur->removeChildNode(quad.node);
         delete quad.node;
         quad.node = nullptr;
       }
@@ -90,9 +97,9 @@ class NodeSG final : public QSGTransformNode {
       quad.node->setFiltering(QSGTexture::Linear);
       quad.node->setTexture(texture.get());
       if (before != nullptr) {
-        opacity->insertChildNodeBefore(quad.node, before);
+        host->insertChildNodeBefore(quad.node, before);
       } else {
-        opacity->appendChildNode(quad.node);
+        host->appendChildNode(quad.node);
       }
     } else {
       quad.node->setTexture(texture.get());
@@ -121,7 +128,8 @@ class NodeSG final : public QSGTransformNode {
   QSGOpacityNode* opacity = new QSGOpacityNode();
   TextureQuad shadow;
   TextureQuad painted;
-  TextureQuad foreground;  // optional `PaintLayer::Foreground` quad painted after `clip_parent`
+  TextureQuad foreground;    // optional `PaintLayer::Foreground` quad painted after `clip_parent`
+  TextureQuad fade_overlay;  // optional scroll fading-edge overlay inside `clip_parent` after `scroll`
   QSGSimpleRectNode* rect = nullptr;
   QSGNode* clip_parent = new QSGTransformNode();
   QSGTransformNode* scroll = new QSGTransformNode();  // children container
@@ -130,6 +138,9 @@ class NodeSG final : public QSGTransformNode {
   qreal painted_dpr = 0.0;
   QSizeF clip_size;
   qreal clip_radius = -1.0;
+  uint8_t clip_curve = NV_CORNER_CURVE_CIRCULAR;
+  bool clip_overflow = false;
+  std::optional<host::ClipShape> clip_shape;
 };
 
 namespace {
@@ -155,46 +166,102 @@ class RootSG final : public QSGNode {
   std::unordered_map<uint32_t, std::unique_ptr<NodeSG>> index;
 };
 
-/// Convex rounded-rect clip geometry as a triangle list around its centre (one triangle per
-/// outline edge). Never a triangle fan: Metal and Direct3D have no fan topology, so the RHI
-/// renderer cannot draw one.
-QSGGeometry* rounded_clip_geometry(const QRectF& r, qreal radius) {
-  const QPolygonF outline = rounded_path(r, radius).toFillPolygon();
-  const qsizetype edges = outline.size();
-  auto* g = new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(), static_cast<int>(edges * 3));
+/// Triangulates a simple polygon (convex or concave) via ear clipping into `DrawTriangles` vertices.
+void triangulate_polygon(const QPolygonF& raw, std::vector<QPointF>& out) {
+  std::vector<QPointF> poly;
+  poly.reserve(static_cast<size_t>(raw.size()));
+  for (const QPointF& pt : raw) {
+    if (poly.empty() || std::hypot(pt.x() - poly.back().x(), pt.y() - poly.back().y()) > 1e-4) poly.push_back(pt);
+  }
+  if (poly.size() >= 2u && std::hypot(poly.front().x() - poly.back().x(), poly.front().y() - poly.back().y()) <= 1e-4) {
+    poly.pop_back();
+  }
+  if (poly.size() < 3u) return;
+  double area2 = 0.0;
+  for (size_t i = 0; i < poly.size(); ++i) {
+    const QPointF& a = poly[i];
+    const QPointF& b = poly[(i + 1u) % poly.size()];
+    area2 += a.x() * b.y() - b.x() * a.y();
+  }
+  if (std::abs(area2) <= 1e-6) return;
+  if (area2 < 0.0) std::reverse(poly.begin(), poly.end());
+  const auto cross = [](const QPointF& a, const QPointF& b, const QPointF& c) {
+    return (b.x() - a.x()) * (c.y() - a.y()) - (b.y() - a.y()) * (c.x() - a.x());
+  };
+  const auto in_tri = [&](const QPointF& p, const QPointF& a, const QPointF& b, const QPointF& c) {
+    return cross(a, b, p) >= -1e-6 && cross(b, c, p) >= -1e-6 && cross(c, a, p) >= -1e-6;
+  };
+  size_t guard = poly.size() * poly.size();
+  while (poly.size() > 3u && guard-- > 0u) {
+    bool clipped = false;
+    const size_t n = poly.size();
+    for (size_t i = 0; i < n; ++i) {
+      const QPointF& a = poly[(i + n - 1u) % n];
+      const QPointF& b = poly[i];
+      const QPointF& c = poly[(i + 1u) % n];
+      if (cross(a, b, c) <= 1e-6) continue;
+      bool contains = false;
+      for (size_t j = 0; j < n; ++j) {
+        if (j == i || j == (i + n - 1u) % n || j == (i + 1u) % n) continue;
+        if (in_tri(poly[j], a, b, c)) { contains = true; break; }
+      }
+      if (!contains) {
+        out.push_back(a); out.push_back(b); out.push_back(c);
+        poly.erase(poly.begin() + static_cast<ptrdiff_t>(i));
+        clipped = true;
+        break;
+      }
+    }
+    if (!clipped) break;
+  }
+  if (poly.size() == 3u) { out.push_back(poly[0]); out.push_back(poly[1]); out.push_back(poly[2]); }
+}
+
+/// Arbitrary `QPainterPath` clip geometry as a triangle list (Metal/D3D have no triangle fan).
+/// Empty paths produce a 0-vertex `DrawTriangles` geometry so stencil clips fail closed.
+QSGGeometry* path_clip_geometry(const QPainterPath& path) {
+  std::vector<QPointF> tris;
+  const QPainterPath resolved = path.simplified();
+  for (const QPolygonF& sub : resolved.toSubpathPolygons()) triangulate_polygon(sub, tris);
+  auto* g = new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(), static_cast<int>(tris.size()));
   g->setDrawingMode(QSGGeometry::DrawTriangles);
   QSGGeometry::Point2D* pts = g->vertexDataAsPoint2D();
-  const auto x = [](qreal v) { return static_cast<float>(v); };
-  for (qsizetype i = 0; i < edges; ++i) {
-    const QPointF& a = outline[i];
-    const QPointF& b = outline[(i + 1) % edges];
-    pts[i * 3].set(x(r.center().x()), x(r.center().y()));
-    pts[i * 3 + 1].set(x(a.x()), x(a.y()));
-    pts[i * 3 + 2].set(x(b.x()), x(b.y()));
+  for (size_t i = 0; i < tris.size(); ++i) {
+    pts[i].set(static_cast<float>(tris[i].x()), static_cast<float>(tris[i].y()));
   }
   return g;
 }
 
 void update_clip(NodeSG& sg, const QuickNodeView& v) {
-  sg.set_clipping(v.clips);
-  if (!v.clips) return;
-  const qreal radius = v.paint.clip_rounded ? v.paint.visual.radius : 0.0;
-  if (sg.clip_size == v.local.size() && sg.clip_radius == radius) return;
+  const bool has_clip_path = v.paint.visual.clip_path && v.paint.visual.clip_path->active();
+  const bool need_clip = v.clips || has_clip_path;
+  sg.set_clipping(need_clip);
+  if (!need_clip) return;
+  const qreal radius = v.clips && v.paint.clip_rounded ? v.paint.visual.radius : 0.0;
+  const uint8_t curve = v.paint.visual.corner_curve;
+  if (sg.clip_size == v.local.size() && sg.clip_radius == radius && sg.clip_curve == curve &&
+      sg.clip_overflow == v.clips && sg.clip_shape == v.paint.visual.clip_path) {
+    return;
+  }
   sg.clip_size = v.local.size();
   sg.clip_radius = radius;
+  sg.clip_curve = curve;
+  sg.clip_overflow = v.clips;
+  sg.clip_shape = v.paint.visual.clip_path;
   auto* clip = static_cast<QSGClipNode*>(sg.clip_parent);
   const QRectF r(QPointF(), v.local.size());
+  const bool rectangular = v.clips && !has_clip_path && radius <= 0.0;
   clip->setClipRect(r);  // the rectangular / software path
-  clip->setIsRectangular(radius <= 0.0);
-  // Always the current shape: a rounded geometry left over from an earlier radius would keep
-  // clipping the corners of a now-rectangular box on renderers that clip by geometry.
+  clip->setIsRectangular(rectangular);
   QSGGeometry* g = nullptr;
-  if (radius > 0.0) {
-    g = rounded_clip_geometry(r, radius);
-  } else {
+  if (rectangular) {
     g = new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(), 4);
     QSGGeometry::updateRectGeometry(g, r);
     g->setDrawingMode(QSGGeometry::DrawTriangleStrip);
+  } else {
+    QPainterPath p = v.clips ? rounded_path(r, radius, curve) : clip_shape_path(r, *v.paint.visual.clip_path);
+    if (v.clips && has_clip_path) p = p.intersected(clip_shape_path(r, *v.paint.visual.clip_path));
+    g = path_clip_geometry(p);
   }
   clip->setGeometry(g);  // deletes the previous one (owned)
   clip->setFlag(QSGNode::OwnsGeometry, true);
@@ -226,6 +293,7 @@ bool update_visual(NodeSG& sg, const QuickNodeView& v, QQuickWindow& window, Sce
     if (sg.rect == nullptr) ++stats.solidRectNodes;
     sg.set_rect(box, v.paint.visual.background);
   }
+  sg.set_quad(sg.fade_overlay, window, r.fade_overlay, box, nullptr, sg.clip_parent);  // inside clip, above scroll
   sg.set_quad(sg.foreground, window, r.foreground, box, nullptr);  // above `clip_parent` (children)
   return current;
 }

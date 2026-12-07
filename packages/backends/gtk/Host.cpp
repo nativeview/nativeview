@@ -45,7 +45,7 @@ NvGtkHost::NvGtkHost(GtkHostConfig config)
   session_ = host::HostSession::create(rc, &error);
   if (!session_) g_error("nv-gtk-shell: %s", error.c_str());  // libnv_runtime is linked in: a bug
 
-  root_widget_ = gtk_fixed_new();
+  root_widget_ = gtk_internal::new_mask_fixed();
   g_object_ref_sink(root_widget_);
   gtk_widget_set_hexpand(root_widget_, TRUE);
   gtk_widget_set_vexpand(root_widget_, TRUE);
@@ -64,7 +64,7 @@ NvGtkHost::NvGtkHost(GtkHostConfig config)
   gtk_widget_set_vexpand(viewport_widget_, TRUE);
   gtk_scrolled_window_set_child(sw, root_widget_);
 
-  top_layer_fixed_ = gtk_fixed_new();
+  top_layer_fixed_ = gtk_internal::new_mask_fixed();
   g_object_ref_sink(top_layer_fixed_);
   gtk_widget_set_hexpand(top_layer_fixed_, TRUE);
   gtk_widget_set_vexpand(top_layer_fixed_, TRUE);

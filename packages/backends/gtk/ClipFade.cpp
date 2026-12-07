@@ -1,0 +1,262 @@
+// GTK4 snapshot masking (`clip-path` with EvenOdd polygons, G2 continuous squircles with stroked
+// borders) and scroll `fading_edge_length` masking, split out of `Reconciler.cpp`.
+#include <nv/gtk/internal.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace nv::gtk {
+
+namespace {
+
+// Single-child bin inside `GtkScrolledWindow` applying `gtk_snapshot_push_mask` linear gradients
+// for `Scroll::fading_edge_length` (1-branch no-op when `fading_edge_length == 0`).
+struct NvGtkFadeBin {
+  GtkWidget parent_instance;
+  GtkNodeView* view;
+};
+struct NvGtkFadeBinClass {
+  GtkWidgetClass parent_class;
+};
+G_DEFINE_TYPE(NvGtkFadeBin, nv_gtk_fade_bin, GTK_TYPE_WIDGET)
+
+void nv_gtk_fade_bin_dispose(GObject* object) {
+  auto* self = reinterpret_cast<NvGtkFadeBin*>(object);
+  self->view = nullptr;
+  while (GtkWidget* child = gtk_widget_get_first_child(GTK_WIDGET(object))) gtk_widget_unparent(child);
+  G_OBJECT_CLASS(nv_gtk_fade_bin_parent_class)->dispose(object);
+}
+
+void nv_gtk_fade_bin_snapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
+  auto* self = reinterpret_cast<NvGtkFadeBin*>(widget);
+  GtkNodeView* v = self->view;
+#if GTK_CHECK_VERSION(4, 10, 0)
+  if (v != nullptr && v->fading_edge_length > 0.0f && v->widget != nullptr && GTK_IS_SCROLLED_WINDOW(v->widget)) {
+    GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
+    GtkAdjustment *ha = gtk_scrolled_window_get_hadjustment(sw), *va = gtk_scrolled_window_get_vadjustment(sw);
+    const float sx = ha ? static_cast<float>(gtk_adjustment_get_value(ha)) : 0.0f;
+    const float sy = va ? static_cast<float>(gtk_adjustment_get_value(va)) : 0.0f;
+    const float vw = ha ? static_cast<float>(gtk_adjustment_get_page_size(ha)) : 0.0f;
+    const float vh = va ? static_cast<float>(gtk_adjustment_get_page_size(va)) : 0.0f;
+    const float cw = ha ? static_cast<float>(gtk_adjustment_get_upper(ha)) : 0.0f;
+    const float ch = va ? static_cast<float>(gtk_adjustment_get_upper(va)) : 0.0f;
+    const bool allow_x = v->scroll_axes == NV_SCROLL_AXES_HORIZONTAL || v->scroll_axes == NV_SCROLL_AXES_BOTH;
+    const bool allow_y = v->scroll_axes == NV_SCROLL_AXES_VERTICAL || v->scroll_axes == NV_SCROLL_AXES_BOTH;
+    const host::ScrollFadingStops stops =
+        host::resolve_scroll_fading_stops(sx, sy, cw, ch, vw, vh, v->fading_edge_length, allow_x, allow_y);
+    if (stops.x || stops.y) {
+      const graphene_rect_t vp = GRAPHENE_RECT_INIT(sx, sy, vw, vh);
+      auto push_axis = [&](const host::FadingEdgeStops& st, bool horiz) {
+        GskColorStop gs[4];
+        for (int k = 0; k < 4; ++k) gs[k] = GskColorStop{st.positions[k], GdkRGBA{0.0f, 0.0f, 0.0f, st.alphas[k]}};
+        const graphene_point_t p0 = GRAPHENE_POINT_INIT(sx, sy);
+        const graphene_point_t p1 = horiz ? GRAPHENE_POINT_INIT(sx + vw, sy) : GRAPHENE_POINT_INIT(sx, sy + vh);
+        gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_ALPHA);
+        gtk_snapshot_append_linear_gradient(snapshot, &vp, &p0, &p1, gs, 4);
+        gtk_snapshot_pop(snapshot);
+      };
+      if (stops.y) push_axis(*stops.y, false);
+      if (stops.x) push_axis(*stops.x, true);
+      GTK_WIDGET_CLASS(nv_gtk_fade_bin_parent_class)->snapshot(widget, snapshot);
+      if (stops.x) gtk_snapshot_pop(snapshot);
+      if (stops.y) gtk_snapshot_pop(snapshot);
+      return;
+    }
+  }
+#endif
+  GTK_WIDGET_CLASS(nv_gtk_fade_bin_parent_class)->snapshot(widget, snapshot);
+}
+
+void nv_gtk_fade_bin_class_init(NvGtkFadeBinClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = &nv_gtk_fade_bin_dispose;
+  GTK_WIDGET_CLASS(klass)->snapshot = &nv_gtk_fade_bin_snapshot;
+}
+
+void nv_gtk_fade_bin_init(NvGtkFadeBin* self) {
+  self->view = nullptr;
+  gtk_widget_set_layout_manager(GTK_WIDGET(self), gtk_bin_layout_new());
+}
+
+// `GtkFixed` subclass whose `snapshot` routes every child through `snapshot_masked_child`, so
+// `clip-path` and continuous squircles mask CSS backgrounds, borders, and content across all
+// widget kinds (`Fixed`, `Label`, `Scrolled`, `NativeComponent`).
+struct NvGtkMaskFixed {
+  GtkFixed parent_instance;
+};
+struct NvGtkMaskFixedClass {
+  GtkFixedClass parent_class;
+};
+G_DEFINE_TYPE(NvGtkMaskFixed, nv_gtk_mask_fixed, GTK_TYPE_FIXED)
+
+void nv_gtk_mask_fixed_snapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
+  for (GtkWidget* child = gtk_widget_get_first_child(widget); child != nullptr;
+       child = gtk_widget_get_next_sibling(child)) {
+    gtk_internal::snapshot_masked_child(widget, child, snapshot);
+  }
+}
+
+void nv_gtk_mask_fixed_class_init(NvGtkMaskFixedClass* klass) {
+  GTK_WIDGET_CLASS(klass)->snapshot = &nv_gtk_mask_fixed_snapshot;
+}
+
+void nv_gtk_mask_fixed_init(NvGtkMaskFixed*) {}
+
+#if GTK_CHECK_VERSION(4, 14, 0)
+GskPath* build_clip_gsk_path(const host::ClipShape& cs, float ox, float oy, float fw, float fh) {
+  GskPathBuilder* pb = gsk_path_builder_new();
+  switch (cs.kind) {
+    case host::ClipShape::Kind::Inset:
+      if (const auto ir = host::resolve_inset_rect(cs, fw, fh)) {
+        const graphene_rect_t rect = GRAPHENE_RECT_INIT(ox + ir->x, oy + ir->y, ir->w, ir->h);
+        if (ir->radius > 0.0f) {
+          GskRoundedRect rr;
+          gsk_rounded_rect_init_from_rect(&rr, &rect, ir->radius);
+          gsk_path_builder_add_rounded_rect(pb, &rr);
+        } else {
+          gsk_path_builder_add_rect(pb, &rect);
+        }
+      }
+      break;
+    case host::ClipShape::Kind::Circle: {
+      const float rad = host::resolve_circle_radius_px(cs.c, fw, fh);
+      const graphene_point_t center = GRAPHENE_POINT_INIT(ox + cs.a * fw, oy + cs.b * fh);
+      if (rad > 0.0f) gsk_path_builder_add_circle(pb, &center, rad);
+      break;
+    }
+    case host::ClipShape::Kind::Ellipse: {
+      const float rx = std::max(0.0f, cs.c * fw), ry = std::max(0.0f, cs.d * fh);
+      if (rx > 0.0f && ry > 0.0f) {
+        const graphene_rect_t er = GRAPHENE_RECT_INIT(ox + cs.a * fw - rx, oy + cs.b * fh - ry, rx * 2.0f, ry * 2.0f);
+        const graphene_size_t cr = GRAPHENE_SIZE_INIT(rx, ry);
+        GskRoundedRect rr;
+        gsk_rounded_rect_init(&rr, &er, &cr, &cr, &cr, &cr);
+        gsk_path_builder_add_rounded_rect(pb, &rr);
+      }
+      break;
+    }
+    case host::ClipShape::Kind::Polygon:
+      if (cs.points.size() >= 3u) {
+        gsk_path_builder_move_to(pb, ox + cs.points[0].first * fw, oy + cs.points[0].second * fh);
+        for (size_t i = 1u; i < cs.points.size(); ++i) {
+          gsk_path_builder_line_to(pb, ox + cs.points[i].first * fw, oy + cs.points[i].second * fh);
+        }
+        gsk_path_builder_close(pb);
+      }
+      break;
+    default: break;
+  }
+  return gsk_path_builder_free_to_path(pb);
+}
+
+GskPath* build_squircle_gsk_path(float ox, float oy, float fw, float fh, float radius) {
+  GskPathBuilder* pb = gsk_path_builder_new();
+  host::emit_continuous_rrect(
+      ox, oy, fw, fh, radius,
+      [&](float x, float y) { gsk_path_builder_move_to(pb, x, y); },
+      [&](float x, float y) { gsk_path_builder_line_to(pb, x, y); },
+      [&](float c1x, float c1y, float c2x, float c2y, float x, float y) {
+        gsk_path_builder_cubic_to(pb, c1x, c1y, c2x, c2y, x, y);
+      },
+      [&]() { gsk_path_builder_close(pb); });
+  return gsk_path_builder_free_to_path(pb);
+}
+
+void push_gsk_path_mask(GtkSnapshot* snapshot, GskPath* path, GskFillRule rule, int& pushed) {
+  const GdkRGBA opaque{0.0f, 0.0f, 0.0f, 1.0f};
+  gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_ALPHA);
+  if (path != nullptr && !gsk_path_is_empty(path)) {
+    gtk_snapshot_append_fill(snapshot, path, rule, &opaque);
+  }
+  gtk_snapshot_pop(snapshot);
+  if (path != nullptr) gsk_path_unref(path);
+  ++pushed;
+}
+#endif
+
+}  // namespace
+
+namespace gtk_internal {
+
+GtkWidget* new_fade_bin(GtkNodeView* view) {
+  GtkWidget* bin = GTK_WIDGET(g_object_new(nv_gtk_fade_bin_get_type(), nullptr));
+  reinterpret_cast<NvGtkFadeBin*>(bin)->view = view;
+  return bin;
+}
+
+void detach_fade_bin(GtkWidget* bin) noexcept {
+  if (bin != nullptr) reinterpret_cast<NvGtkFadeBin*>(bin)->view = nullptr;
+}
+
+GtkWidget* new_mask_fixed() {
+  return GTK_WIDGET(g_object_new(nv_gtk_mask_fixed_get_type(), nullptr));
+}
+
+void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot) {
+  const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(child), kViewKey));
+  const bool has_clip_path = v != nullptr && v->clip_path.has_value() && v->clip_path->active();
+  const bool has_squircle = v != nullptr && v->corner_curve == NV_CORNER_CURVE_CONTINUOUS && v->border_radius > 0.0f;
+  if (!has_clip_path && !has_squircle) {
+    gtk_widget_snapshot_child(parent, child, snapshot);
+    return;
+  }
+#if GTK_CHECK_VERSION(4, 14, 0)
+  graphene_rect_t bounds{};
+  if (!gtk_widget_compute_bounds(child, parent, &bounds) || !(bounds.size.width > 0.0f) || !(bounds.size.height > 0.0f)) {
+    if (!has_clip_path) gtk_widget_snapshot_child(parent, child, snapshot);
+    return;
+  }
+  const float ox = bounds.origin.x, oy = bounds.origin.y;
+  const float fw = bounds.size.width, fh = bounds.size.height;
+  int pushed = 0;
+  if (has_clip_path) {
+    const GskFillRule rule =
+        v->clip_path->kind == host::ClipShape::Kind::Polygon ? GSK_FILL_RULE_EVEN_ODD : GSK_FILL_RULE_WINDING;
+    push_gsk_path_mask(snapshot, build_clip_gsk_path(*v->clip_path, ox, oy, fw, fh), rule, pushed);
+  }
+  if (has_squircle) {
+    push_gsk_path_mask(snapshot, build_squircle_gsk_path(ox, oy, fw, fh, v->border_radius), GSK_FILL_RULE_WINDING,
+                       pushed);
+  }
+  gtk_widget_snapshot_child(parent, child, snapshot);
+  if (has_squircle && v->css_border_width > 0.0f && (v->border_color >> 24u) != 0u) {
+    const float bw = std::min(v->css_border_width, std::min(fw, fh) * 0.5f);
+    const float half = bw * 0.5f;
+    const float iw = fw - bw, ih = fh - bw;
+    if (bw > 0.0f && iw > 0.0f && ih > 0.0f) {
+      GskPath* bp = build_squircle_gsk_path(ox + half, oy + half, iw, ih, std::max(0.0f, v->border_radius - half));
+      GskStroke* stroke = gsk_stroke_new(bw);
+      const GdkRGBA rgba{
+          static_cast<float>((v->border_color >> 0u) & 0xFFu) / 255.0f,
+          static_cast<float>((v->border_color >> 8u) & 0xFFu) / 255.0f,
+          static_cast<float>((v->border_color >> 16u) & 0xFFu) / 255.0f,
+          static_cast<float>((v->border_color >> 24u) & 0xFFu) / 255.0f,
+      };
+      gtk_snapshot_append_stroke(snapshot, bp, stroke, &rgba);
+      gsk_path_unref(bp);
+      gsk_stroke_free(stroke);
+    }
+  }
+  while (pushed-- > 0) gtk_snapshot_pop(snapshot);
+#else
+  gtk_widget_snapshot_child(parent, child, snapshot);
+#endif
+}
+
+bool view_contains_point(const GtkNodeView* v, GtkWidget* widget, double x, double y) noexcept {
+  if (v == nullptr || widget == nullptr) return true;
+  const graphene_point_t pt = GRAPHENE_POINT_INIT(static_cast<float>(x), static_cast<float>(y));
+  for (GtkWidget* cur = widget; cur != nullptr; cur = gtk_widget_get_parent(cur)) {
+    const auto* cv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(cur), kViewKey));
+    if (cv == nullptr || !cv->clip_path.has_value() || !cv->clip_path->active()) continue;
+    graphene_point_t local = pt;
+    if (cur != widget && !gtk_widget_compute_point(widget, cur, &pt, &local)) return false;
+    const float w = static_cast<float>(gtk_widget_get_width(cur));
+    const float h = static_cast<float>(gtk_widget_get_height(cur));
+    if (!host::clip_shape_contains_point(*cv->clip_path, local.x, local.y, w, h)) return false;
+  }
+  return true;
+}
+
+}  // namespace gtk_internal
+
+}  // namespace nv::gtk

@@ -284,6 +284,10 @@ const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
     float x, y;
     const WinNodeVisual* top = nullptr;
     bool enter(const WinNodeVisual& n, const PaintFrame& f) {
+      if (n.clip_path && n.clip_path->active() &&
+          !host::clip_shape_contains_point(*n.clip_path, x - f.rect.x, y - f.rect.y, f.rect.width, f.rect.height)) {
+        return false;
+      }
       if (f.hit(x, y)) top = &n;
       return !n.clips() || f.rect.contains(x, y);  // nothing under a clip outside its box is hit
     }

@@ -125,7 +125,7 @@ void NvQtNodeWidget::update_mask() {
     QPainterPath p = has_round ? rounded_path(r, paint_.visual.radius, paint_.visual.corner_curve)
                                : clip_shape_path(r, *paint_.visual.clip_path);
     if (has_round && has_clip) p = p.intersected(clip_shape_path(r, *paint_.visual.clip_path));
-    setMask(QRegion(p.toFillPolygon().toPolygon()));
+    setMask(QRegion(p.toFillPolygon().toPolygon(), p.fillRule()));
   } else {
     clearMask();
   }
@@ -146,6 +146,13 @@ void NvQtNodeWidget::paintEvent(QPaintEvent*) {
 }
 
 void NvQtNodeWidget::mousePressEvent(QMouseEvent* event) {
+  if (paint_.visual.clip_path && paint_.visual.clip_path->active() &&
+      !host::clip_shape_contains_point(*paint_.visual.clip_path, static_cast<float>(event->position().x()),
+                                       static_cast<float>(event->position().y()), static_cast<float>(width()),
+                                       static_cast<float>(height()))) {
+    event->ignore();
+    return;
+  }
   const bool activatable = view_ != nullptr && !view_->pointer_events_none && view_->sem.activatable && !view_->sem.disabled;
   if (event->button() != Qt::LeftButton || !activatable) {
     event->ignore();  // bubbles to the nearest pressable ancestor widget

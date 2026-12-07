@@ -36,10 +36,18 @@ std::span<QuickNodeView* const> topmost_first(QuickNodeView& v) {
 }
 
 /// `p` in `parent`'s content coordinates (its box origin, plus its scroll offset).
+bool passes_clip_path(const QuickNodeView& v, QPointF local) noexcept {
+  if (!v.paint.visual.clip_path || !v.paint.visual.clip_path->active()) return true;
+  return host::clip_shape_contains_point(*v.paint.visual.clip_path, static_cast<float>(local.x()),
+                                         static_cast<float>(local.y()), static_cast<float>(v.local.width()),
+                                         static_cast<float>(v.local.height()));
+}
+
 QuickNodeView* pick_in(QuickNodeView& parent, QPointF p) {
   for (QuickNodeView* v : topmost_first(parent)) {
     if (!v->visible) continue;
     const QPointF local = p - v->local.topLeft();
+    if (!passes_clip_path(*v, local)) continue;
     const bool inside = local.x() >= 0.0 && local.y() >= 0.0 && local.x() <= v->local.width() &&
                         local.y() <= v->local.height() && v->local.width() > 0.0 && v->local.height() > 0.0;
     if (!inside && v->clips) continue;
@@ -67,6 +75,10 @@ QuickNodeView* NvQtQuickItem::Impl::pick(QPointF item_pos) {
     if (!ov->visible) continue;
     const NvOverlayItem& item = it->item;
     const QPointF local = item_pos - QPointF(item.x, item.y);
+    if (!passes_clip_path(*ov, local)) {
+      if (host::overlay_blocks_input(item)) return nullptr;
+      continue;
+    }
     const bool inside = host::TopLayerPolicy::contains(item, static_cast<float>(item_pos.x()),
                                                        static_cast<float>(item_pos.y()));
     if (inside || !ov->clips) {

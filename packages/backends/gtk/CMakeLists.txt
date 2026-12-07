@@ -11,6 +11,7 @@ if(NOT TARGET nv_backend_gtk)
     Host.cpp
     Input.cpp
     StyleA11y.cpp
+    ClipFade.cpp
     Reconciler.cpp
     Bindings.cpp
     DropTarget.cpp

@@ -62,15 +62,12 @@ QPainterPath clip_shape_path(const QRectF& r, const host::ClipShape& s) {
   const qreal w = r.width(), h = r.height();
   if (!(w > 0.0) || !(h > 0.0)) return path;
   switch (s.kind) {
-    case host::ClipShape::Kind::Inset: {
-      const qreal l = r.x() + s.d, t = r.y() + s.a, ri = r.x() + w - s.b, b = r.y() + h - s.c;
-      if (ri > l && b > t) {
-        const QRectF ir(l, t, ri - l, b - t);
-        const qreal rad = std::clamp<qreal>(s.radius, 0.0, std::min(ir.width(), ir.height()) * 0.5);
-        if (rad > 0.0) path.addRoundedRect(ir, rad, rad); else path.addRect(ir);
+    case host::ClipShape::Kind::Inset:
+      if (const auto ir = host::resolve_inset_rect(s, static_cast<float>(w), static_cast<float>(h))) {
+        const QRectF box(r.x() + ir->x, r.y() + ir->y, ir->w, ir->h);
+        if (ir->radius > 0.0f) path.addRoundedRect(box, ir->radius, ir->radius); else path.addRect(box);
       }
       break;
-    }
     case host::ClipShape::Kind::Circle: {
       const qreal rad = host::resolve_circle_radius_px(s.c, static_cast<float>(w), static_cast<float>(h));
       if (rad > 0.0) path.addEllipse(QPointF(r.x() + s.a * w, r.y() + s.b * h), rad, rad);
@@ -82,6 +79,7 @@ QPainterPath clip_shape_path(const QRectF& r, const host::ClipShape& s) {
       break;
     }
     case host::ClipShape::Kind::Polygon:
+      path.setFillRule(Qt::OddEvenFill);
       if (s.points.size() >= 3u) {
         path.moveTo(r.x() + s.points[0].first * w, r.y() + s.points[0].second * h);
         for (size_t i = 1u; i < s.points.size(); ++i) path.lineTo(r.x() + s.points[i].first * w, r.y() + s.points[i].second * h);
@@ -97,6 +95,10 @@ void paint_fading_edges(QPainter& p, const QRectF& vp, uint8_t axes, float len, 
   if (!(len > 0.0f) || !(vp.width() > 0.0) || !(vp.height() > 0.0)) return;
   const bool ax = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
   const bool ay = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
+  const host::ScrollFadingStops stops = host::resolve_scroll_fading_stops(
+      static_cast<float>(scroll.x()), static_cast<float>(scroll.y()),
+      static_cast<float>(content.width()), static_cast<float>(content.height()),
+      static_cast<float>(vp.width()), static_cast<float>(vp.height()), len, ax, ay);
   auto apply_axis = [&](const host::FadingEdgeStops& st, bool horiz) {
     QLinearGradient grad(vp.topLeft(), horiz ? vp.topRight() : vp.bottomLeft());
     for (int k = 0; k < 4; ++k) grad.setColorAt(st.positions[k], QColor(0, 0, 0, static_cast<int>(st.alphas[k] * 255.0f)));
@@ -105,14 +107,8 @@ void paint_fading_edges(QPainter& p, const QRectF& vp, uint8_t axes, float len, 
     p.fillRect(vp, grad);
     p.restore();
   };
-  if (ay) {
-    const auto [ts, bs] = host::compute_fading_edge_extents(static_cast<float>(scroll.y()), static_cast<float>(content.height()), static_cast<float>(vp.height()), len);
-    if (const auto st = host::fading_edge_mask_stops(ts, bs, static_cast<float>(vp.height()))) apply_axis(*st, false);
-  }
-  if (ax) {
-    const auto [ls, rs] = host::compute_fading_edge_extents(static_cast<float>(scroll.x()), static_cast<float>(content.width()), static_cast<float>(vp.width()), len);
-    if (const auto st = host::fading_edge_mask_stops(ls, rs, static_cast<float>(vp.width()))) apply_axis(*st, true);
-  }
+  if (stops.y) apply_axis(*stops.y, false);
+  if (stops.x) apply_axis(*stops.x, true);
 }
 
 void paint_box_background(QPainter& p, const QRectF& box, const BoxVisual& v) {

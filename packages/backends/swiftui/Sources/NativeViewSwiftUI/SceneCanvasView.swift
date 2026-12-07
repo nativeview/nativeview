@@ -70,13 +70,10 @@ public enum NvSceneRenderer {
         let w = rect.width, h = rect.height
         switch shape {
         case .none: return Path(rect)
-        case let .inset(t, r, b, l, rad):
-            let x0 = rect.minX + CGFloat(l), y0 = rect.minY + CGFloat(t)
-            let x1 = rect.maxX - CGFloat(r), y1 = rect.maxY - CGFloat(b)
-            guard x1 > x0, y1 > y0 else { return Path() }
-            let ir = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
-            let cr = min(max(0, CGFloat(rad)), min(ir.width, ir.height) / 2)
-            return cr > 0 ? Path(roundedRect: ir, cornerRadius: cr) : Path(ir)
+        case .inset:
+            guard let ir = shape.resolveInsetRect(width: Float(w), height: Float(h)) else { return Path() }
+            let box = CGRect(x: rect.minX + CGFloat(ir.x), y: rect.minY + CGFloat(ir.y), width: CGFloat(ir.width), height: CGFloat(ir.height))
+            return ir.radius > 0 ? Path(roundedRect: box, cornerRadius: CGFloat(ir.radius)) : Path(box)
         case let .circle(cx, cy, rad):
             let px = CGFloat(NvClipShape.resolveCircleRadiusPx(rad, width: Float(w), height: Float(h)))
             return Path(ellipseIn: CGRect(x: rect.minX + CGFloat(cx) * w - px, y: rect.minY + CGFloat(cy) * h - px, width: px * 2, height: px * 2))
@@ -134,7 +131,8 @@ public enum NvSceneRenderer {
             let clipRes = t.clipPathResourceId(i)
             if clipRes != 0, let bytes = store.flatResource(clipRes, kind: NvClipShape.resourceKind, in: t.scene),
                let cs = NvClipShape.decode(bytes), cs.isActive {
-                ctx.clip(to: clipPath(cs, in: rect))
+                let eoFill: Bool = if case .polygon = cs { true } else { false }
+                ctx.clip(to: clipPath(cs, in: rect), style: FillStyle(eoFill: eoFill))
             }
         }
         let component = t.registeredPaintComponent(at: i)
@@ -180,15 +178,19 @@ public enum NvSceneRenderer {
                     contentW = max(contentW, Float(cr.maxX - rect.minX))
                     contentH = max(contentH, Float(cr.maxY - rect.minY))
                 }
+                if let vw = t.scrollVirtualTotalWidth(i) { contentW = max(contentW, vw) }
+                if let vh = t.scrollVirtualTotalHeight(i) { contentH = max(contentH, vh) }
                 let axes = t.scrollAxes(i)
-                if axes == .horizontal || axes == .both {
-                    let (ls, rs) = NvFadingEdgeStops.computeExtents(scrollOffset: Float(scrollOffset.x), contentExtent: contentW, viewportExtent: Float(rect.width), fadingEdgeLength: fadeLen)
-                    fadeX = NvFadingEdgeStops.maskStops(startPx: ls, endPx: rs, viewportExtent: Float(rect.width))
-                }
-                if axes == .vertical || axes == .both {
-                    let (ts, bs) = NvFadingEdgeStops.computeExtents(scrollOffset: Float(scrollOffset.y), contentExtent: contentH, viewportExtent: Float(rect.height), fadingEdgeLength: fadeLen)
-                    fadeY = NvFadingEdgeStops.maskStops(startPx: ts, endPx: bs, viewportExtent: Float(rect.height))
-                }
+                let stops = NvScrollFadingStops.resolve(
+                    scrollX: Float(scrollOffset.x), scrollY: Float(scrollOffset.y),
+                    contentW: contentW, contentH: contentH,
+                    viewportW: Float(rect.width), viewportH: Float(rect.height),
+                    fadingEdgeLength: fadeLen,
+                    allowX: axes == .horizontal || axes == .both,
+                    allowY: axes == .vertical || axes == .both
+                )
+                fadeX = stops.x
+                fadeY = stops.y
             }
             let paintChildren = { (target: inout GraphicsContext) in
                 if scrollOffset != .zero { target.translateBy(x: -scrollOffset.x, y: -scrollOffset.y) }

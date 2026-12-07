@@ -245,6 +245,14 @@ public struct NvRuntimeTables {
         guard let scroll, let r = row(scroll, i), let v = scroll.f32(r, NvTables.Scroll.fadingEdgeLength), v.isFinite, v > 0 else { return 0 }
         return CGFloat(v)
     }
+    public func scrollVirtualTotalWidth(_ i: Int) -> Float? {
+        guard let scroll, let r = row(scroll, i), let v = scroll.f32(r, NvTables.Scroll.virtualTotalWidth), v.isFinite, v > 0 else { return nil }
+        return v
+    }
+    public func scrollVirtualTotalHeight(_ i: Int) -> Float? {
+        guard let scroll, let r = row(scroll, i), let v = scroll.f32(r, NvTables.Scroll.virtualTotalHeight), v.isFinite, v > 0 else { return nil }
+        return v
+    }
     /// In the top layer this frame (`top_layer_states == HOISTED`): the portal paints it, so it
     /// leaves its parent's children. A closed or non-hoisted overlay root stays nested (hidden
     /// through `box_kinds`); the runtime dirties the node and its parent when hoisting flips.

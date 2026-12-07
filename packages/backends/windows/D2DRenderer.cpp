@@ -36,6 +36,7 @@ struct Pushed {
   Layer clip;        // rounded/continuous overflow clip
   Layer fade_y;      // scroll vertical fading-edge opacity brush
   Layer fade_x;      // scroll horizontal fading-edge opacity brush
+  bool clip_path_empty = false;  // degenerate active clip-path (fail closed)
   bool axis_clip = false;
   explicit operator bool() const noexcept { return true; }  // always descend
 };
@@ -55,7 +56,12 @@ class Painter {
     const Rect& r = f.rect;
     if (n.visual.opacity < 0.999f) p.group = push_layer(nullptr, n.visual.opacity, nullptr);
     if (n.clip_path && n.clip_path->active() && !r.empty()) {
-      if (ID2D1Geometry* cg = clip_shape_geometry(r, *n.clip_path)) p.clip_path = push_layer(cg, 1.0f, &r);
+      if (ID2D1Geometry* cg = clip_shape_geometry(r, *n.clip_path)) {
+        p.clip_path = push_layer(cg, 1.0f, &r);
+      } else {
+        rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED);
+        p.clip_path_empty = true;
+      }
     }
     const float radius = corner_radius(n, r);
     const bool continuous = n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
@@ -71,7 +77,7 @@ class Painter {
       const bool has_realizing = tree_.components().has_realizing_paint(n.primary_slot);
       const bool has_before_paint = (n.active_paint & tree_.components().paint_before_mask()).any();
       if (has_before_paint) {
-        paint_before_components(n, r, content, radius);
+        paint_before_components(n, r, content, radius, continuous);
       }
       if (!has_realizing && n.kind == host::NodeKind::Text) text(n, content);
     }
@@ -89,14 +95,10 @@ class Painter {
                                    : host::is_scrollable_overflow(n.visual.overflow_x);
       const bool ay = n.has_scroll ? (n.scroll.axes == NV_SCROLL_AXES_VERTICAL || n.scroll.axes == NV_SCROLL_AXES_BOTH)
                                    : (host::is_scrollable_overflow(n.visual.overflow_y) || n.kind == host::NodeKind::Scroll);
-      if (ay) {
-        const auto [ts, bs] = host::compute_fading_edge_extents(n.scroll_y, ch, r.height, n.scroll.fading_edge_length);
-        if (const auto st = host::fading_edge_mask_stops(ts, bs, r.height)) p.fade_y = push_fade_layer(r, *st, false);
-      }
-      if (ax) {
-        const auto [ls, rs] = host::compute_fading_edge_extents(n.scroll_x, cw, r.width, n.scroll.fading_edge_length);
-        if (const auto st = host::fading_edge_mask_stops(ls, rs, r.width)) p.fade_x = push_fade_layer(r, *st, true);
-      }
+      const host::ScrollFadingStops stops = host::resolve_scroll_fading_stops(
+          n.scroll_x, n.scroll_y, cw, ch, r.width, r.height, n.scroll.fading_edge_length, ax, ay);
+      if (stops.y) p.fade_y = push_fade_layer(r, *stops.y, false);
+      if (stops.x) p.fade_x = push_fade_layer(r, *stops.x, true);
     }
     return p;
   }
@@ -147,12 +149,13 @@ class Painter {
       if (!content.empty()) {
         Layer fg_clip;
         bool fg_axis = false;
-        if (push_clip(r, corner_radius(n, r), fg_clip, fg_axis)) {
+        if (push_clip(r, corner_radius(n, r), continuous, fg_clip, fg_axis)) {
           paint_components_local(n, content, host::PaintLayer::Foreground);
           pop_clip(fg_clip, fg_axis);
         }
       }
     }
+    if (p.clip_path_empty) rt_->PopAxisAlignedClip();
     pop_layer(p.clip_path);
     pop_layer(p.group);
   }
@@ -192,14 +195,12 @@ class Painter {
     if (factory_ == nullptr || r.empty()) return nullptr;
     switch (s.kind) {
       case host::ClipShape::Kind::Inset: {
-        const float l = r.x + s.d, t = r.y + s.a;
-        const float ri = r.x + r.width - s.b, b = r.y + r.height - s.c;
-        if (!(ri > l) || !(b > t)) return nullptr;
-        const Rect ir{l, t, ri - l, b - t};
-        const float rad = std::clamp(s.radius, 0.0f, std::min(ir.width, ir.height) * 0.5f);
-        if (rad > 0.0f) return rounded(ir, rad);
+        const auto ir = host::resolve_inset_rect(s, r.width, r.height);
+        if (!ir) return nullptr;
+        const Rect box{r.x + ir->x, r.y + ir->y, ir->w, ir->h};
+        if (ir->radius > 0.0f) return rounded(box, ir->radius);
         ID2D1RectangleGeometry* g = nullptr;
-        return SUCCEEDED(factory_->CreateRectangleGeometry(to_d2d(ir), &g)) ? g : nullptr;
+        return SUCCEEDED(factory_->CreateRectangleGeometry(to_d2d(box), &g)) ? g : nullptr;
       }
       case host::ClipShape::Kind::Circle: {
         const float rad = host::resolve_circle_radius_px(s.c, r.width, r.height);
@@ -221,6 +222,7 @@ class Painter {
         ID2D1PathGeometry* pg = nullptr;
         ID2D1GeometrySink* sink = nullptr;
         if (FAILED(factory_->CreatePathGeometry(&pg)) || FAILED(pg->Open(&sink))) { if (pg) pg->Release(); return nullptr; }
+        sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
         sink->BeginFigure(D2D1::Point2F(r.x + s.points[0].first * r.width, r.y + s.points[0].second * r.height), D2D1_FIGURE_BEGIN_FILLED);
         for (size_t i = 1u; i < s.points.size(); ++i)
           sink->AddLine(D2D1::Point2F(r.x + s.points[i].first * r.width, r.y + s.points[i].second * r.height));
@@ -273,15 +275,15 @@ class Painter {
     l = Layer{};
   }
 
-  /// Clips to the node's rounded rect (or its plain rect); `false` when a rounded clip could not
+  /// Clips to the node's rounded/continuous rect (or plain rect); `false` when a clip could not
   /// be built (nothing pushed: the caller must not draw unclipped).
-  bool push_clip(const Rect& r, float radius, Layer& layer, bool& axis) {
+  bool push_clip(const Rect& r, float radius, bool continuous, Layer& layer, bool& axis) {
     if (radius <= 0.0f) {
       rt_->PushAxisAlignedClip(to_d2d(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
       axis = true;
       return true;
     }
-    ID2D1Geometry* mask = rounded(r, radius);
+    ID2D1Geometry* mask = box_geometry(r, radius, continuous);
     if (mask == nullptr) return false;
     layer = push_layer(mask, 1.0f, &r);
     return layer.pushed();
@@ -327,10 +329,11 @@ class Painter {
   }
 
   /// BeforeBorders `PaintComponent` content placed in `content`, clipped to `r`.
-  void paint_before_components(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius) {
+  void paint_before_components(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius,
+                               bool continuous) {
     Layer clip;
     bool axis = false;
-    if (!push_clip(r, radius, clip, axis)) return;
+    if (!push_clip(r, radius, continuous, clip, axis)) return;
     paint_components_local(n, content, host::PaintLayer::BeforeBorders);
     pop_clip(clip, axis);
   }

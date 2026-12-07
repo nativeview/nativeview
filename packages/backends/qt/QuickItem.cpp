@@ -171,7 +171,8 @@ size_t NvQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
     const QPointF now(off.x, off.y);
     if (now != v->scroll) {
       v->scroll = now;
-      mark_dirty(*v);
+      if (v->fading_edge_length > 0.0f) bump_paint(*v);
+      else mark_dirty(*v);
     }
   }
   if (scene.reader().frame_id() != frame_id_) {
@@ -195,7 +196,8 @@ void NvQtQuickItem::Impl::after_sync() {
     if (const auto now = set_scroll_offset(id, static_cast<float>(target.x()), static_cast<float>(target.y()))) {
       if (QuickNodeView* v = find(id); v != nullptr && *now != v->scroll) {
         v->scroll = *now;
-        mark_dirty(*v);
+        if (v->fading_edge_length > 0.0f) bump_paint(*v);
+        else mark_dirty(*v);
       }
     }
   }
@@ -299,7 +301,8 @@ void NvQtQuickItem::Impl::Adapter::set_children(const host::NodeGeometry&, Quick
     parent.children.push_back(k);
   }
   mark_children_dirty(parent);
-  host->mark_dirty(parent);
+  if (parent.fading_edge_length > 0.0f) host->bump_paint(parent);
+  else host->mark_dirty(parent);
 }
 
 void NvQtQuickItem::Impl::move_record(QuickNodeView& v, const host::NodeGeometry& node) {
@@ -354,7 +357,10 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
                                                                            : NV_SCROLL_AXES_VERTICAL;
     v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
     v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
-    v.fading_edge_length = node.scroll.fading_edge_length;
+    if (v.fading_edge_length != node.scroll.fading_edge_length) {
+      v.fading_edge_length = node.scroll.fading_edge_length;
+      repaint = true;
+    }
     if (node.scroll.requested_seq == 0u) {
       v.last_requested_seq = 0u;
     } else if (node.scroll.requested_seq != v.last_requested_seq) {
@@ -365,6 +371,7 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
     }
   } else {
     scrollers_.erase(&v);
+    if (v.fading_edge_length != 0.0f) { v.fading_edge_length = 0.0f; repaint = true; }
     v.scroll = QPointF();
     v.last_requested_seq = 0u;
   }

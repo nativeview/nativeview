@@ -358,11 +358,18 @@ std::string build_css_rule(const std::string& selector, const host::NodeData& no
   d.reserve(256u);
   d += "  background-color: " + (v.background != 0u ? css_rgba(v.background) : std::string("transparent")) + ";\n";
   d += "  background-image: none;\n";
-  if (std::isfinite(v.border_radius) && v.border_radius > 0.0f) {
+#if GTK_CHECK_VERSION(4, 14, 0)
+  const bool gsk_squircle =
+      v.corner_curve == NV_CORNER_CURVE_CONTINUOUS && std::isfinite(v.border_radius) && v.border_radius > 0.0f;
+#else
+  const bool gsk_squircle = false;
+#endif
+  if (!gsk_squircle && std::isfinite(v.border_radius) && v.border_radius > 0.0f) {
     d += "  border-radius: " + css_float(v.border_radius) + "px;\n";
   }
   if (std::isfinite(v.border_width) && v.border_width > 0.0f && v.border_color != 0u) {
-    d += "  border: " + css_float(v.border_width) + "px solid " + css_rgba(v.border_color) + ";\n";
+    d += "  border: " + css_float(v.border_width) + "px solid " +
+         (gsk_squircle ? std::string("transparent") : css_rgba(v.border_color)) + ";\n";
   } else if (kind != WidgetKind::NativeComponent) {
     d += "  border: 0px none transparent;\n";
   }
