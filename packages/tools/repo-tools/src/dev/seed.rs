@@ -303,3 +303,75 @@ pub fn sync(repo: &Path, seed: &Path) -> Res<()> {
     }
     Ok(())
 }
+
+/// Paths whose tracked bytes determine whether a seeded `nativeview-xtask` binary can run
+/// `codegen abi` directly without invoking Cargo (saving ~2-3 min and preventing Cargo from
+/// churning `.fingerprint/nativeview-abi-*` before `seed sync`).
+fn is_xtask_codegen_input(path: &str) -> bool {
+    matches!(path, "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml" | ".cargo/config.toml")
+        || path.starts_with("packages/core/abi/")
+        || path.starts_with("packages/core/abi-macros/")
+        || path.starts_with("packages/core/codec/")
+        || path.starts_with("packages/core/codegen/")
+        || path.starts_with("packages/core/hash/")
+        || path.starts_with("packages/core/hybrid-macros/")
+        || path.starts_with("packages/core/hybrid-spec/")
+        || path.starts_with("packages/core/store/")
+        || path.starts_with("packages/core/tables/")
+        || path.starts_with("packages/tools/xtask/")
+        || (path.starts_with("packages/modules/")
+            && (path.ends_with("/Cargo.toml") || path.ends_with("/src/spec.rs")))
+}
+
+/// Returns `true` when `<target>/debug/nativeview-xtask` exists and every tracked codegen-input
+/// file matches the seed manifest's blob (no edits, additions, or removals).
+pub fn xtask_is_fresh(repo: &Path, target: &Path, seed: &Path) -> Res<bool> {
+    let bin = target.join(PROFILE).join("nativeview-xtask");
+    if !bin.is_file() {
+        return Ok(false);
+    }
+    let Some(manifest) = load_manifest(seed)? else {
+        return Ok(false);
+    };
+    let Some(seed_files) = manifest["files"].as_object() else {
+        return Ok(false);
+    };
+    if !modified(repo)?.into_iter().all(|p| !is_xtask_codegen_input(&p)) {
+        return Ok(false);
+    }
+    let current = tracked_blobs(repo)?;
+    let mut seed_inputs: BTreeMap<&str, &str> = BTreeMap::new();
+    for (p, v) in seed_files {
+        if is_xtask_codegen_input(p) {
+            let Some((blob, _)) = seeded_pair(Some(v)) else {
+                return Ok(false);
+            };
+            seed_inputs.insert(p.as_str(), blob);
+        }
+    }
+    let mut cur_inputs: BTreeMap<&str, &str> = BTreeMap::new();
+    for (p, blob) in &current {
+        if is_xtask_codegen_input(p) {
+            cur_inputs.insert(p.as_str(), blob.as_str());
+        }
+    }
+    Ok(!cur_inputs.is_empty() && cur_inputs == seed_inputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xtask_codegen_input_filter_matches_expected_paths() {
+        assert!(is_xtask_codegen_input("Cargo.lock"));
+        assert!(is_xtask_codegen_input("packages/core/abi/src/lib.rs"));
+        assert!(is_xtask_codegen_input("packages/core/codegen/templates/c/header.h"));
+        assert!(is_xtask_codegen_input("packages/tools/xtask/build.rs"));
+        assert!(is_xtask_codegen_input("packages/modules/camera/Cargo.toml"));
+        assert!(is_xtask_codegen_input("packages/modules/camera/src/spec.rs"));
+        assert!(!is_xtask_codegen_input("packages/modules/camera/src/lib.rs"));
+        assert!(!is_xtask_codegen_input("packages/framework/ui/src/lib.rs"));
+        assert!(!is_xtask_codegen_input("docs/iteration-speed.md"));
+    }
+}

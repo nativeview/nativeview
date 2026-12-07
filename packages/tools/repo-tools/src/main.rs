@@ -64,6 +64,7 @@ enum SeedMode {
     Save,
     Restore,
     Sync,
+    XtaskFresh,
 }
 
 #[derive(Subcommand)]
@@ -231,6 +232,7 @@ fn run_seed(mode: SeedMode, force: bool) -> Res<()> {
         SeedMode::Save => seed::save(&repo, &target, &root),
         SeedMode::Restore => seed::restore(&repo, &target, &root, force),
         SeedMode::Sync => seed::sync(&repo, &root),
+        SeedMode::XtaskFresh => check(seed::xtask_is_fresh(&repo, &target, &root)?),
     }
 }
 

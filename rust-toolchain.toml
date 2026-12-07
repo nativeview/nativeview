@@ -1,0 +1,15 @@
+# Single pinned Rust toolchain across CI, local development, and remote kache/R2 CDN caches.
+# Rust `.rlib` cache keys depend on the exact rustc commit, so pinning here guarantees cache hits
+# across Linux, macOS, Windows, worktrees, and downstream templates.
+[toolchain]
+channel = "1.98.1"
+components = ["clippy", "rustfmt"]
+targets = [
+    "wasm32-unknown-unknown",
+    "wasm32-wasip2",
+    "i686-linux-android",
+    "armv7-linux-androideabi",
+    "aarch64-linux-android",
+    "aarch64-apple-ios-sim",
+    "x86_64-pc-windows-gnu",
+]
