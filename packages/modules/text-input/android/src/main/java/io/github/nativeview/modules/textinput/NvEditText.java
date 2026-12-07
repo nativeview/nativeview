@@ -51,6 +51,7 @@ final class NvEditText extends EditText {
     private boolean suppressComposingUnderline;
     private boolean composingActive;
     private String lastComposing = "";
+    private int editGeneration;
 
     NvEditText(Context context) {
         super(context);
@@ -80,6 +81,7 @@ final class NvEditText extends EditText {
 
             @Override
             public void afterTextChanged(Editable e) {
+                editGeneration++;
                 if (batchDepth > 0) {
                     if (!hasActiveComposingSpan(e)) pendingCommit = true;
                     return;
@@ -104,6 +106,11 @@ final class NvEditText extends EditText {
 
     void clearPendingCommit() {
         pendingCommit = false;
+    }
+
+    /** Monotonic counter bumped on every text mutation (including inside IME batch edits). */
+    int editGeneration() {
+        return editGeneration;
     }
 
     void clearCompositionTracking() {

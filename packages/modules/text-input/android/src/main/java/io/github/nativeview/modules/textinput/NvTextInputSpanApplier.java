@@ -25,20 +25,22 @@ final class NvTextInputSpanApplier {
     private final List<Object> applied = new ArrayList<>();
     private Editable lastEditable;
     private String lastText = "";
+    private int lastEditGen = -1;
     private int lastResId;
     private long lastHash;
     private boolean hadSpans;
 
     /**
      * Synchronizes {@code spans} onto {@code editable} without rewriting text or modifying
-     * selection / IME composing spans. Skips work when {@code (editable, text, resId, contentHash)}
-     * is unchanged.
+     * selection / IME composing spans. Skips work when {@code (editable, editGen, text, resId,
+     * contentHash)} is unchanged.
      */
-    void apply(Editable editable, NvTextInputSpans spans, int resId) {
+    void apply(Editable editable, NvTextInputSpans spans, int resId, int editGen) {
         if (editable == null) {
             applied.clear();
             lastEditable = null;
             lastText = "";
+            lastEditGen = -1;
             lastResId = 0;
             lastHash = 0L;
             hadSpans = false;
@@ -50,11 +52,13 @@ final class NvTextInputSpanApplier {
         final String currentText = editable.toString();
 
         if (!hasSpans && !hadSpans && lastEditable == editable) {
+            lastEditGen = editGen;
             return;
         }
         if (hasSpans
                 && hadSpans
                 && lastEditable == editable
+                && lastEditGen == editGen
                 && lastResId == effectiveResId
                 && lastHash == hash
                 && currentText.equals(lastText)) {
@@ -64,6 +68,7 @@ final class NvTextInputSpanApplier {
         clearFrom(editable);
         lastEditable = editable;
         lastText = currentText;
+        lastEditGen = editGen;
         lastResId = effectiveResId;
         lastHash = hash;
         hadSpans = hasSpans;
@@ -101,6 +106,7 @@ final class NvTextInputSpanApplier {
         clearFrom(editable);
         lastEditable = null;
         lastText = "";
+        lastEditGen = -1;
         lastResId = 0;
         lastHash = 0L;
         hadSpans = false;

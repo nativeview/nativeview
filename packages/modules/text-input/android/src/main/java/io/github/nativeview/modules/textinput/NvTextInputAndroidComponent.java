@@ -116,7 +116,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             });
         });
 
-        applyRow(state, nodeId, scene, table, host);
+        applyRow(state, nodeId, scene, table, host, true);
         return edit;
     }
 
@@ -131,7 +131,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             boolean full) {
         final NodeState state = states.get(nodeId);
         if (state == null || state.edit != view) return;
-        applyRow(state, nodeId, scene, table, host);
+        applyRow(state, nodeId, scene, table, host, full);
     }
 
     @Override
@@ -166,7 +166,8 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         }
     }
 
-    private void applyRow(NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host) {
+    private void applyRow(
+            NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, boolean full) {
         st.host = host;
         final int nodeIndex = scene.resolve(nodeId);
         if (nodeIndex <= 0) return;
@@ -233,7 +234,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             st.effectiveSecure = effectiveSecure;
             st.spansDirty = true;
         }
-        if (spansResId != st.spansResId || (spansResId != 0 && scene.isResourceDirty(spansResId))) {
+        if (spansResId != st.spansResId || (spansResId != 0 && (full || scene.isResourceDirty(spansResId)))) {
             st.spansDirty = true;
         }
         syncSpans(st, spansResId, host);
@@ -244,7 +245,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             st.spansResId = 0;
             st.spans = null;
             st.spansDirty = false;
-            quietly(() -> st.spanApplier.apply(st.edit.getText(), null, 0));
+            quietly(() -> st.spanApplier.apply(st.edit.getText(), null, 0, st.edit.editGeneration()));
             return;
         }
         if (st.spansDirty || st.spansResId != spansResId) {
@@ -252,7 +253,14 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             st.spans = decodeSpansResource(host, spansResId);
             st.spansDirty = false;
         }
-        quietly(() -> st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId));
+        quietly(() -> st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration()));
+    }
+
+    private void reapplySpans(NodeState st) {
+        if (!st.effectiveSecure && st.spans != null) {
+            quietly(() -> st.spanApplier.apply(
+                    st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration()));
+        }
     }
 
     private static NvTextInputSpans decodeSpansResource(FrameHost host, int resId) {
@@ -288,13 +296,18 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             if (st.host.dispatchesSynchronously()) {
                 showVerdict(nodeId, seqBefore, fallbackValue, fallbackGen);
             }
+            if (states.get(nodeId) == st) {
+                reapplySpans(st);
+            }
         } else if (st.controlled.replayPendingPublish(text)) {
             quietly(() -> {
                 showValue(st.edit, st.controlled.appValue());
                 if (!st.effectiveSecure && st.spans != null) {
-                    st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId);
+                    st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration());
                 }
             });
+        } else {
+            reapplySpans(st);
         }
         return st.host.dispatchesSynchronously() ? st.controlled.appValue() : st.controlled.dispatched();
     }
@@ -309,7 +322,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             quietly(() -> {
                 showValue(st.edit, st.controlled.appValue());
                 if (!st.effectiveSecure && st.spans != null) {
-                    st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId);
+                    st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration());
                 }
             });
         }

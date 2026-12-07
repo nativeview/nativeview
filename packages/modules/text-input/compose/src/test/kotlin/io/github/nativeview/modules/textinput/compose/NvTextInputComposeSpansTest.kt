@@ -149,5 +149,62 @@ class NvTextInputComposeSpansTest {
         val snap4 = state[s4.id(3)]!!.component as NvTextInputSnapshot
         assertNull("InputKind.PASSWORD must suppress spans", snap4.spans)
         assertEquals(0, snap4.spansResId)
+        assertEquals(0, snap4.resourceId)
+    }
+
+    @Test
+    fun inPlaceDirtyResourceRecapturesCleanTextInputNode() {
+        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
+        val green = NvTextInputSpans.packRgba(22, 163, 74, 255)
+        var currentPayload = NvTextInputSpans.encode(listOf(Span(0, 5, blue, 0, 700, 0)))
+        var lookupCount = 0
+        val lookup = NvResourceLookup { id ->
+            if (id == 42) {
+                lookupCount++
+                NvResource(TextInput.SPANS_RESOURCE_KIND, ByteBuffer.wrap(currentPayload))
+            } else {
+                null
+            }
+        }
+        val registry = NvComposeComponentRegistry().register(NvTextInputComposeComponent())
+        val state = NvSceneState()
+
+        fun buildScene(frameId: Long): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 300f, 400f)
+                .node(3, 2, 10f, 10f, 200f, 40f)
+            val inp = s.table(TextInput.KEY, TextInput.WORDS)
+            s.set(inp, 3, TextInput.VALUE, "hello")
+            s.set(inp, 3, TextInput.SPANS, 42)
+            return s
+        }
+
+        // Frame 1: initial capture registers resourceId = 42 with NvSceneState.
+        val s1 = buildScene(1)
+        NvSceneCapture.capture(s1.reader(), lookup, state, registry)
+        val snap1 = state[s1.id(3)]!!.component as NvTextInputSnapshot
+        assertEquals(42, snap1.resourceId)
+        assertEquals(blue, snap1.spans!!.get(0).colorRgba)
+        assertEquals(1, lookupCount)
+
+        // Frame 2: resource 42 mutated in place with dirtyResources = [42] and empty dirty node list.
+        currentPayload = NvTextInputSpans.encode(listOf(Span(0, 5, green, 0, 0, NvTextInputSpans.FLAG_ITALIC)))
+        val s2 = buildScene(2).also {
+            it.dirty = intArrayOf()
+            it.dirtyResources.add(42)
+        }
+        NvSceneCapture.capture(s2.reader(), lookup, state, registry)
+        val snap2 = state[s2.id(3)]!!.component as NvTextInputSnapshot
+        assertEquals("clean node must re-capture when its resourceId is dirty", 2, lookupCount)
+        assertEquals(42, snap2.resourceId)
+        assertEquals(green, snap2.spans!!.get(0).colorRgba)
+        assertTrue(snap2.spans!!.get(0).isItalic())
+
+        // Frame 3: clean node and clean resource reuses snapshot without re-decoding.
+        val s3 = buildScene(3).also { it.dirty = intArrayOf() }
+        NvSceneCapture.capture(s3.reader(), lookup, state, registry)
+        val snap3 = state[s3.id(3)]!!.component as NvTextInputSnapshot
+        assertEquals(2, lookupCount)
+        assertSame(snap2.spans, snap3.spans)
     }
 }

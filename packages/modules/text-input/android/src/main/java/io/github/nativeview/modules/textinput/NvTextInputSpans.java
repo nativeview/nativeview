@@ -35,6 +35,8 @@ public final class NvTextInputSpans {
 
     /** Maximum span count permitted by {@link NvTextInputSpansPolicy}. */
     public static final int MAX_SPANS = NvTextInputSpansPolicy.MAX_TEXT_INPUT_SPANS;
+    /** Maximum valid byte length of an encoded {@code nv.res.text_input_spans} payload. */
+    public static final int MAX_BYTES = (HEADER_WORDS + MAX_SPANS * ENTRY_WORDS) * 4;
     /** Italic / oblique slant style flag. */
     public static final int FLAG_ITALIC = NvTextInputSpansPolicy.TEXT_INPUT_SPAN_FLAG_ITALIC;
     /** Baseline underline decoration flag. */
@@ -192,6 +194,12 @@ public final class NvTextInputSpans {
     public static NvTextInputSpans decode(ByteBuffer buf) {
         if (buf == null) return null;
         final int len = buf.remaining();
+        if (len < HEADER_WORDS * 4 || (len & 3) != 0 || len > MAX_BYTES) {
+            return null;
+        }
+        if (buf.hasArray()) {
+            return decode(buf.array(), buf.arrayOffset() + buf.position(), len);
+        }
         final byte[] copy = new byte[len];
         buf.duplicate().get(copy);
         return decode(copy, 0, len);
@@ -199,7 +207,7 @@ public final class NvTextInputSpans {
 
     /** Decodes and validates {@code bytes[offset .. offset + length)}, returning {@code null} if malformed. */
     public static NvTextInputSpans decode(byte[] bytes, int offset, int length) {
-        if (bytes == null || offset < 0 || length < HEADER_WORDS * 4
+        if (bytes == null || offset < 0 || length < HEADER_WORDS * 4 || length > MAX_BYTES
                 || offset > bytes.length - length || (length & 3) != 0) {
             return null;
         }

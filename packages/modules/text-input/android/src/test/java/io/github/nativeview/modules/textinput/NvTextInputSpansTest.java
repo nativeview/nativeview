@@ -176,6 +176,66 @@ final class NvTextInputSpansTest {
     }
 
     @Test
+    void decodesByteBuffersWithBoundsValidationAndZeroCopyHeapOffset() {
+        final int blue = NvTextInputSpans.packRgba(37, 99, 235, 255);
+        final byte[] payload = NvTextInputSpans.encode(Collections.singletonList(
+                new Span(0, 5, blue, 0, 700, NvTextInputSpans.FLAG_ITALIC)
+        ));
+        final NvTextInputSpans expected = NvTextInputSpans.decode(payload);
+        assertNotNull(expected);
+
+        // Oversized ByteBuffer (heap + direct) rejected before allocating, without mutating position.
+        final ByteBuffer oversizedHeap = ByteBuffer.allocate(NvTextInputSpans.MAX_BYTES + 4);
+        oversizedHeap.position(0);
+        assertNull(NvTextInputSpans.decode(oversizedHeap));
+        assertEquals(0, oversizedHeap.position());
+
+        final ByteBuffer oversizedDirect = ByteBuffer.allocateDirect(NvTextInputSpans.MAX_BYTES + 4);
+        oversizedDirect.position(0);
+        assertNull(NvTextInputSpans.decode(oversizedDirect));
+        assertEquals(0, oversizedDirect.position());
+
+        // Too-short and misaligned ByteBuffers rejected without mutating position.
+        final ByteBuffer shortBuf = ByteBuffer.wrap(new byte[8]);
+        assertNull(NvTextInputSpans.decode(shortBuf));
+        assertEquals(0, shortBuf.position());
+
+        final ByteBuffer misalignedBuf = ByteBuffer.wrap(new byte[13]);
+        assertNull(NvTextInputSpans.decode(misalignedBuf));
+        assertEquals(0, misalignedBuf.position());
+
+        // Heap-backed ByteBuffer with non-zero arrayOffset (via slice) AND non-zero position + trailing garbage.
+        final byte[] backing = new byte[11 + payload.length + 7];
+        Arrays.fill(backing, (byte) 0x5A);
+        System.arraycopy(payload, 0, backing, 11, payload.length);
+        final ByteBuffer base = ByteBuffer.wrap(backing);
+        base.position(5);
+        final ByteBuffer sliced = base.slice(); // arrayOffset == 5
+        assertTrue(sliced.hasArray());
+        assertEquals(5, sliced.arrayOffset());
+        sliced.position(6); // payload starts at arrayOffset(5) + position(6) == 11
+        sliced.limit(6 + payload.length);
+        assertEquals(expected, NvTextInputSpans.decode(sliced));
+        assertEquals(6, sliced.position());
+
+        // Direct ByteBuffer with non-zero position decodes via non-array fallback without mutating position.
+        final ByteBuffer direct = ByteBuffer.allocateDirect(4 + payload.length + 4);
+        direct.position(4);
+        direct.put(payload);
+        direct.position(4);
+        direct.limit(4 + payload.length);
+        assertFalse(direct.hasArray());
+        assertEquals(expected, NvTextInputSpans.decode(direct));
+        assertEquals(4, direct.position());
+
+        // Read-only heap ByteBuffer (hasArray() == false) decodes cleanly without throwing.
+        final ByteBuffer readOnly = sliced.asReadOnlyBuffer();
+        assertFalse(readOnly.hasArray());
+        assertEquals(expected, NvTextInputSpans.decode(readOnly));
+        assertEquals(6, readOnly.position());
+    }
+
+    @Test
     void clampsUtf8ByteRangesToUtf16SafelyAcrossScriptsAndEmoji() {
         // ASCII
         assertArrayEquals(new int[] { 0, 5 }, NvTextInputSpans.clampUtf8ToUtf16Range("hello world", 0, 5));

@@ -237,4 +237,101 @@ class NvTextInputAndroidSpansTest {
         assertEquals(0, edit.text!!.getSpans(0, edit.text!!.length, ForegroundColorSpan::class.java).size)
         assertEquals(0, edit.text!!.getSpans(0, edit.text!!.length, UnderlineSpan::class.java).size)
     }
+
+    @Test
+    fun inPlaceDirtyResourceUpdatesSpansOnCleanNode() {
+        val red = NvTextInputSpans.packRgba(220, 38, 38, 255)
+        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
+        host.putSpans(10, listOf(Span(0, 5, red, 0, 700, 0)))
+        val s1 = scene(1, "hello", spansId = 10)
+        apply(s1)
+        val edit = edit(s1)
+        val fgs1 = edit.text!!.getSpans(0, edit.text!!.length, ForegroundColorSpan::class.java)
+        assertEquals(1, fgs1.size)
+        assertEquals(NvTextInputSpans.rgbaToArgb(red), fgs1[0].foregroundColor)
+
+        // Mutate resource 10 in place with clean node (empty dirty array) and dirtyResources = [10].
+        host.putSpans(10, listOf(Span(0, 5, blue, 0, 0, NvTextInputSpans.FLAG_ITALIC)))
+        val s2 = scene(2, "hello", spansId = 10).also {
+            it.dirty = intArrayOf()
+            it.dirtyResources.add(10)
+        }
+        apply(s2)
+        val ed = edit.text!!
+        val fgs2 = ed.getSpans(0, ed.length, ForegroundColorSpan::class.java)
+        assertEquals(1, fgs2.size)
+        assertEquals(NvTextInputSpans.rgbaToArgb(blue), fgs2[0].foregroundColor)
+        val styles2 = ed.getSpans(0, ed.length, StyleSpan::class.java)
+        assertEquals(1, styles2.size)
+        assertEquals(Typeface.ITALIC, styles2[0].style)
+    }
+
+    @Test
+    fun frameGapFullSyncRefreshesMutatedSpansWithoutDirtyResources() {
+        val red = NvTextInputSpans.packRgba(220, 38, 38, 255)
+        val green = NvTextInputSpans.packRgba(22, 163, 74, 255)
+        host.putSpans(12, listOf(Span(0, 5, red, 0, 0, 0)))
+        val s1 = scene(1, "hello", spansId = 12)
+        apply(s1)
+        val edit = edit(s1)
+        assertEquals(
+            NvTextInputSpans.rgbaToArgb(red),
+            edit.text!!.getSpans(0, edit.text!!.length, ForegroundColorSpan::class.java).single().foregroundColor,
+        )
+
+        // Frame gap (1 -> 5) omits dirtyResources: sync(..., full = true) must re-decode resource 12.
+        host.putSpans(12, listOf(Span(0, 5, green, 0, 0, NvTextInputSpans.FLAG_UNDERLINE)))
+        val s5 = scene(5, "hello", spansId = 12).also { it.dirty = intArrayOf() }
+        apply(s5)
+        val ed = edit.text!!
+        val fgs = ed.getSpans(0, ed.length, ForegroundColorSpan::class.java)
+        assertEquals(1, fgs.size)
+        assertEquals(NvTextInputSpans.rgbaToArgb(green), fgs[0].foregroundColor)
+        assertEquals(1, ed.getSpans(0, ed.length, UnderlineSpan::class.java).size)
+    }
+
+    @Test
+    fun inPlaceUserAndBatchEditsRestoreFullSpans() {
+        val blue = NvTextInputSpans.packRgba(37, 99, 235, 255)
+        host.putSpans(20, listOf(Span(0, 5, blue, 0, 700, 0)))
+        val s1 = scene(1, "hello", spansId = 20)
+        apply(s1)
+        val edit = edit(s1)
+        val ed = edit.text!!
+
+        fun assertFullBlueSpan(label: String) {
+            val fgs = ed.getSpans(0, ed.length, ForegroundColorSpan::class.java)
+            assertEquals("$label: expected 1 foreground span", 1, fgs.size)
+            assertEquals("$label: start", 0, ed.getSpanStart(fgs[0]))
+            assertEquals("$label: end", 5, ed.getSpanEnd(fgs[0]))
+            assertEquals("$label: color", NvTextInputSpans.rgbaToArgb(blue), fgs[0].foregroundColor)
+        }
+
+        assertFullBlueSpan("initial")
+
+        // 1. Delete last char then re-type it ("hello" -> "hell" -> "hello"): SPAN_EXCLUSIVE_EXCLUSIVE
+        //    would leave the span stuck at 0..4 unless editGeneration invalidates the applier skip check.
+        ed.delete(4, 5)
+        assertEquals("hell", ed.toString())
+        ed.insert(4, "o")
+        assertEquals("hello", ed.toString())
+        assertFullBlueSpan("delete+retype immediately")
+
+        // Even a subsequent scene sync with identical value + spansId keeps the full 0..5 span intact.
+        apply(scene(2, "hello", spansId = 20).also { it.dirty = intArrayOf(4) })
+        assertFullBlueSpan("after sync")
+
+        // 2. In-place replacement ("hello" -> "hello") where controlled.userEdited returns false:
+        //    commit() must re-apply spans even though text equality is unchanged.
+        ed.replace(0, 5, "hello")
+        assertEquals("hello", ed.toString())
+        assertFullBlueSpan("in-place replace")
+
+        // 3. IME batch replacement ("hello" -> "hello" inside beginBatchEdit/endBatchEdit).
+        edit.onBeginBatchEdit()
+        ed.replace(0, 5, "hello")
+        edit.onEndBatchEdit()
+        assertEquals("hello", ed.toString())
+        assertFullBlueSpan("batch replace")
+    }
 }

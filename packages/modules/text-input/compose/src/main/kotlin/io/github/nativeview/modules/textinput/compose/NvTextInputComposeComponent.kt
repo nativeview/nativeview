@@ -53,7 +53,9 @@ data class NvTextInputSnapshot(
     val listeners: Int = 0,
     val spansResId: Int = 0,
     val spans: NvTextInputSpans? = null,
-) : NvComponentSnapshot
+) : NvComponentSnapshot {
+    override val resourceId: Int get() = spansResId
+}
 
 /** Pure IME-safe edit reconciliation outcome. */
 data class TextFieldEditOutcome(
