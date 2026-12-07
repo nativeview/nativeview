@@ -89,7 +89,12 @@ impl WindowInsetsLatch {
                 };
                 let bytes = sanitize_keyboard_payload(raw);
                 let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if g.keyboard == Some(bytes) {
+                if let Some(prev) = g.keyboard
+                    && (prev == bytes
+                        || (bytes[4..6] == [0, 0]
+                            && prev[0..4] == bytes[0..4]
+                            && prev[6..8] == bytes[6..8]))
+                {
                     return LatchIntercept::Unchanged;
                 }
                 g.keyboard = Some(bytes);
@@ -227,6 +232,24 @@ mod tests {
         explicit_hide[6..8].copy_from_slice(&(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16).to_le_bytes());
         assert_eq!(
             latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &explicit_hide),
+            LatchIntercept::Unchanged
+        );
+        // `DidHide` settle event with animation_duration_ms=0 and identical (height, flags) deduplicates.
+        let mut did_hide = explicit_hide;
+        did_hide[4..6].copy_from_slice(&0u16.to_le_bytes());
+        assert_eq!(
+            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &did_hide),
+            LatchIntercept::Unchanged
+        );
+        // `WillShow(320, 250)` followed by `DidShow(320, 0)` deduplicates cleanly.
+        assert_eq!(
+            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &open),
+            LatchIntercept::Updated
+        );
+        let mut did_show = open;
+        did_show[4..6].copy_from_slice(&0u16.to_le_bytes());
+        assert_eq!(
+            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &did_show),
             LatchIntercept::Unchanged
         );
     }

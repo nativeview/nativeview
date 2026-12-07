@@ -87,6 +87,13 @@ public enum NvWindowInsetsGeometry {
         return bytes
     }
 
+    /// Returns `true` when `next` is identical to `previous` or is a `DidShow`/`DidHide` settle
+    /// update with unchanged `(height, flags)` whose `animationDurationMs` dropped to `0`.
+    public static func isRedundantKeyboardUpdate(previous: Data?, next: Data) -> Bool {
+        guard let p = previous, p.count == Int(nvWindowKeyboardInsetsBytes), next.count == Int(nvWindowKeyboardInsetsBytes) else { return false }
+        return p == next || (next[4] == 0 && next[5] == 0 && p[0..<4] == next[0..<4] && p[6..<8] == next[6..<8])
+    }
+
     /// Encodes `(top, right, bottom, left)` into the canonical 16-byte little-endian `SafeAreaInsets` payload.
     public static func encodeSafeAreaLE(top: Float, right: Float, bottom: Float, left: Float) -> Data {
         var bytes = Data(capacity: Int(nvWindowSafeAreaInsetsBytes))
@@ -120,6 +127,8 @@ private final class NvUIKitWindowInsetsHostView: UIView {
     weak var controller: NvSurfaceController?
     private var lastKeyboardPayload: Data?
     private var lastKeyboardHeight: Float = 0
+    private var showInFlight = false
+    private var interactiveGuideActive = false
     private var lastSafeAreaPayload: Data?
     private var observersInstalled = false
 
@@ -158,102 +167,59 @@ private final class NvUIKitWindowInsetsHostView: UIView {
         NotificationCenter.default.removeObserver(self)
     }
 
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if window != nil {
-            pushSafeArea(safeAreaInsets)
-        }
-    }
-
-    override func safeAreaInsetsDidChange() {
-        super.safeAreaInsetsDidChange()
-        pushSafeArea(safeAreaInsets)
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        pushSafeArea(safeAreaInsets)
-        syncInteractiveGuide()
-    }
-
-    @objc private func onKeyboardChange(_ note: Notification) {
-        processKeyboardNotification(note, isHide: false)
-    }
-
-    @objc private func onKeyboardHide(_ note: Notification) {
-        processKeyboardNotification(note, isHide: true)
-    }
+    override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { pushSafeArea(safeAreaInsets) } }
+    override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); pushSafeArea(safeAreaInsets) }
+    override func layoutSubviews() { super.layoutSubviews(); pushSafeArea(safeAreaInsets); syncInteractiveGuide() }
+    @objc private func onKeyboardChange(_ note: Notification) { processKeyboardNotification(note, isHide: false) }
+    @objc private func onKeyboardHide(_ note: Notification) { processKeyboardNotification(note, isHide: true) }
 
     private func processKeyboardNotification(_ note: Notification, isHide: Bool) {
         guard let window else { return }
         let info = note.userInfo
-        let localEnd: CGRect
-        let effectiveHide: Bool
+        if let isLocal = (info?[UIResponder.keyboardIsLocalUserInfoKey] as? NSNumber)?.boolValue, !isLocal { return }
+        let localEnd: CGRect, effectiveHide: Bool
         if !isHide, let screenEnd = (info?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
            !screenEnd.isNull, !screenEnd.isEmpty, screenEnd.width > 0, screenEnd.height > 0 {
-            localEnd = convert(window.convert(screenEnd, from: nil), from: window)
-            effectiveHide = false
-        } else {
-            localEnd = .zero
-            effectiveHide = true
-        }
+            localEnd = convert(window.convert(screenEnd, from: nil), from: window); effectiveHide = false
+        } else { localEnd = .zero; effectiveHide = true }
+        if effectiveHide { showInFlight = false; interactiveGuideActive = false }
+        else if note.name == UIResponder.keyboardWillShowNotification { showInFlight = true; interactiveGuideActive = false }
+        else if note.name == UIResponder.keyboardDidShowNotification || note.name == UIResponder.keyboardDidChangeFrameNotification { showInFlight = false }
         let dur = (info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
-        pushKeyboard(NvWindowInsetsGeometry.computeKeyboard(
-            viewBounds: bounds, keyboardFrameInView: localEnd, isHide: effectiveHide,
-            animationDurationSeconds: dur, interactiveDismiss: true))
+        pushKeyboard(NvWindowInsetsGeometry.computeKeyboard(viewBounds: bounds, keyboardFrameInView: localEnd, isHide: effectiveHide, animationDurationSeconds: dur, interactiveDismiss: true))
     }
 
     private func syncInteractiveGuide() {
-        guard window != nil else { return }
+        guard window != nil, !showInFlight else { return }
         let guideFrame = keyboardLayoutGuide.layoutFrame
         guard !guideFrame.isNull, !guideFrame.isEmpty else {
-            if lastKeyboardHeight > 0 {
+            if interactiveGuideActive && lastKeyboardHeight > 0 {
+                interactiveGuideActive = false
                 pushKeyboard(NvKeyboardInsetsPayload(height: 0, animationDurationMs: 0, flags: UInt16(nvKeyboardInsetFlagInteractiveDismiss)))
             }
             return
         }
-        let payload = NvWindowInsetsGeometry.computeKeyboard(
-            viewBounds: bounds,
-            keyboardFrameInView: guideFrame,
-            isHide: false,
-            animationDurationSeconds: 0,
-            interactiveDismiss: true
-        )
-        if payload.height > Float(safeAreaInsets.bottom) + 1.0,
-           lastKeyboardPayload == nil || abs(payload.height - lastKeyboardHeight) > 0.5
-        {
-            pushKeyboard(payload)
+        let payload = NvWindowInsetsGeometry.computeKeyboard(viewBounds: bounds, keyboardFrameInView: guideFrame, isHide: false, animationDurationSeconds: 0, interactiveDismiss: true)
+        if payload.height > Float(safeAreaInsets.bottom) + 1.0 {
+            interactiveGuideActive = true
+            if lastKeyboardPayload == nil || abs(payload.height - lastKeyboardHeight) > 0.5 { pushKeyboard(payload) }
         }
     }
 
     private func pushKeyboard(_ payload: NvKeyboardInsetsPayload) {
         guard let controller else { return }
         let data = NvWindowInsetsGeometry.encodeKeyboardLE(payload)
-        guard data != lastKeyboardPayload else { return }
-        lastKeyboardPayload = data
-        lastKeyboardHeight = payload.height
-        controller.pushHostEvent(
-            serviceId: nvServiceWindow,
-            eventId: nvEventWindowKeyboardInsets,
-            payload: data
-        )
+        guard !NvWindowInsetsGeometry.isRedundantKeyboardUpdate(previous: lastKeyboardPayload, next: data) else { return }
+        lastKeyboardPayload = data; lastKeyboardHeight = payload.height
+        controller.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowKeyboardInsets, payload: data)
     }
 
     private func pushSafeArea(_ insets: UIEdgeInsets) {
         guard let controller else { return }
-        let data = NvWindowInsetsGeometry.encodeSafeAreaLE(
-            top: Float(insets.top),
-            right: Float(insets.right),
-            bottom: Float(insets.bottom),
-            left: Float(insets.left)
-        )
+        let data = NvWindowInsetsGeometry.encodeSafeAreaLE(top: Float(insets.top), right: Float(insets.right), bottom: Float(insets.bottom), left: Float(insets.left))
         guard data != lastSafeAreaPayload else { return }
         lastSafeAreaPayload = data
-        controller.pushHostEvent(
-            serviceId: nvServiceWindow,
-            eventId: nvEventWindowSafeAreaInsets,
-            payload: data
-        )
+        controller.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowSafeAreaInsets, payload: data)
     }
 }
 

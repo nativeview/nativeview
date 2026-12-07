@@ -105,37 +105,30 @@ void encode_safe_area_insets_le(
 @implementation NvAppleKeyboardObserver {
   __weak UIView *_view;
   __weak NvAppleComponentHost *_host;
-  bool _hasLastKb;
+  bool _hasLastKb, _showInFlight, _interactiveGuideActive, _hasLastSafeArea, _invalidated;
   float _lastKeyboardHeight;
-  uint8_t _lastKb[NV_WINDOW_KEYBOARD_INSETS_BYTES];
-  bool _hasLastSafeArea;
-  uint8_t _lastSafeArea[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
-  bool _invalidated;
+  uint8_t _lastKb[NV_WINDOW_KEYBOARD_INSETS_BYTES], _lastSafeArea[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
 }
 
 - (instancetype)initWithView:(UIView *)view host:(NvAppleComponentHost *)host {
   if ((self = [super init])) {
     _view = view;
     _host = host;
-    if (@available(iOS 15.0, *)) {
-      view.keyboardLayoutGuide.followsUndockedKeyboard = NO;
-    }
+    if (@available(iOS 15.0, *)) view.keyboardLayoutGuide.followsUndockedKeyboard = NO;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-    for (NSNotificationName name in @[
+    for (NSNotificationName n in @[
            UIKeyboardWillShowNotification, UIKeyboardDidShowNotification,
            UIKeyboardWillChangeFrameNotification, UIKeyboardDidChangeFrameNotification]) {
-      [nc addObserver:self selector:@selector(_handleKeyboardNotification:) name:name object:nil];
+      [nc addObserver:self selector:@selector(_handleKeyboardNotification:) name:n object:nil];
     }
-    for (NSNotificationName name in @[UIKeyboardWillHideNotification, UIKeyboardDidHideNotification]) {
-      [nc addObserver:self selector:@selector(_handleKeyboardHideNotification:) name:name object:nil];
+    for (NSNotificationName n in @[UIKeyboardWillHideNotification, UIKeyboardDidHideNotification]) {
+      [nc addObserver:self selector:@selector(_handleKeyboardHideNotification:) name:n object:nil];
     }
   }
   return self;
 }
 
-- (void)dealloc {
-  [self invalidate];
-}
+- (void)dealloc { [self invalidate]; }
 
 - (void)invalidate {
   if (_invalidated) return;
@@ -148,28 +141,24 @@ void encode_safe_area_insets_le(
   if (host == nil) return;
   uint8_t buf[NV_WINDOW_KEYBOARD_INSETS_BYTES];
   nv::apple::encode_keyboard_insets_le(res.height, res.animation_duration_ms, res.flags, buf);
-  if (_hasLastKb && std::memcmp(_lastKb, buf, sizeof(buf)) == 0) return;
+  if (_hasLastKb && (std::memcmp(_lastKb, buf, sizeof(buf)) == 0 ||
+      (buf[4] == 0 && buf[5] == 0 && std::memcmp(_lastKb, buf, 4) == 0 && std::memcmp(_lastKb + 6, buf + 6, 2) == 0))) {
+    return;
+  }
   std::memcpy(_lastKb, buf, sizeof(buf));
   _lastKeyboardHeight = res.height;
   _hasLastKb = true;
-  (void)[host pushHostEvent:NV_EVENT_WINDOW_KEYBOARD_INSETS
-                  serviceId:NV_SERVICE_WINDOW
-                      bytes:buf
-                     length:sizeof(buf)];
+  (void)[host pushHostEvent:NV_EVENT_WINDOW_KEYBOARD_INSETS serviceId:NV_SERVICE_WINDOW bytes:buf length:sizeof(buf)];
 }
 
-- (void)_handleKeyboardNotification:(NSNotification *)note {
-  [self _processNotification:note isHide:false];
-}
-
-- (void)_handleKeyboardHideNotification:(NSNotification *)note {
-  [self _processNotification:note isHide:true];
-}
+- (void)_handleKeyboardNotification:(NSNotification *)note { [self _processNotification:note isHide:false]; }
+- (void)_handleKeyboardHideNotification:(NSNotification *)note { [self _processNotification:note isHide:true]; }
 
 - (void)_processNotification:(NSNotification *)note isHide:(bool)isHide {
   UIView *view = _view;
   if (view == nil || view.window == nil) return;
   NSDictionary *info = note.userInfo;
+  if (NSNumber *isLocal = info[UIKeyboardIsLocalUserInfoKey]; isLocal != nil && !isLocal.boolValue) return;
   NSNumber *durNum = info[UIKeyboardAnimationDurationUserInfoKey];
   CGRect localEnd = CGRectZero;
   bool effectiveHide = isHide;
@@ -182,26 +171,35 @@ void encode_safe_area_insets_le(
       localEnd = [view convertRect:[view.window convertRect:screenEnd fromWindow:nil] fromView:view.window];
     }
   }
-  nv::apple::KeyboardGeometryInput input{view.bounds, localEnd, durNum != nil ? durNum.doubleValue : 0.0, effectiveHide, true};
+  NSNotificationName name = note.name;
+  if (effectiveHide) { _showInFlight = false; _interactiveGuideActive = false; }
+  else if ([name isEqualToString:UIKeyboardWillShowNotification]) { _showInFlight = true; _interactiveGuideActive = false; }
+  else if ([name isEqualToString:UIKeyboardDidShowNotification] || [name isEqualToString:UIKeyboardDidChangeFrameNotification]) { _showInFlight = false; }
+  nv::apple::KeyboardGeometryInput input{
+      .view_bounds = view.bounds, .kb_frame_in_view = localEnd, .is_hide = effectiveHide,
+      .animation_duration_s = durNum != nil ? durNum.doubleValue : 0.0, .interactive_dismiss = true};
   [self _pushKeyboardResult:nv::apple::compute_keyboard_geometry(input)];
 }
 
 - (void)syncInteractiveKeyboardLayoutGuide {
   UIView *view = _view;
-  if (view == nil || view.window == nil) return;
+  if (view == nil || view.window == nil || _showInFlight) return;
   if (@available(iOS 15.0, *)) {
     const CGRect guideFrame = view.keyboardLayoutGuide.layoutFrame;
     if (CGRectIsNull(guideFrame) || CGRectIsEmpty(guideFrame)) {
-      if (_hasLastKb && _lastKeyboardHeight > 0.0f) {
-        [self _pushKeyboardResult:nv::apple::KeyboardGeometryResult{0.0f, 0u, static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS)}];
+      if (_interactiveGuideActive && _hasLastKb && _lastKeyboardHeight > 0.0f) {
+        _interactiveGuideActive = false;
+        [self _pushKeyboardResult:nv::apple::KeyboardGeometryResult{
+            .height = 0.0f, .animation_duration_ms = 0u, .flags = static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS)}];
       }
       return;
     }
-    const auto res = nv::apple::compute_keyboard_geometry(nv::apple::KeyboardGeometryInput{view.bounds, guideFrame, 0.0, false, true});
-    const CGFloat bottomSafe = view.safeAreaInsets.bottom;
-    if (res.height > static_cast<float>(bottomSafe) + 1.0f &&
-        (!_hasLastKb || std::fabs(res.height - _lastKeyboardHeight) > 0.5f)) {
-      [self _pushKeyboardResult:res];
+    const auto res = nv::apple::compute_keyboard_geometry(nv::apple::KeyboardGeometryInput{
+        .view_bounds = view.bounds, .kb_frame_in_view = guideFrame, .is_hide = false,
+        .animation_duration_s = 0.0, .interactive_dismiss = true});
+    if (res.height > static_cast<float>(view.safeAreaInsets.bottom) + 1.0f) {
+      _interactiveGuideActive = true;
+      if (!_hasLastKb || std::fabs(res.height - _lastKeyboardHeight) > 0.5f) [self _pushKeyboardResult:res];
     }
   }
 }
@@ -210,19 +208,12 @@ void encode_safe_area_insets_le(
   NvAppleComponentHost *host = _host;
   if (host == nil) return;
   uint8_t buf[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
-  nv::apple::encode_safe_area_insets_le(
-      static_cast<float>(insets.top),
-      static_cast<float>(insets.right),
-      static_cast<float>(insets.bottom),
-      static_cast<float>(insets.left),
-      buf);
+  nv::apple::encode_safe_area_insets_le(static_cast<float>(insets.top), static_cast<float>(insets.right),
+                                        static_cast<float>(insets.bottom), static_cast<float>(insets.left), buf);
   if (_hasLastSafeArea && std::memcmp(_lastSafeArea, buf, sizeof(buf)) == 0) return;
   std::memcpy(_lastSafeArea, buf, sizeof(buf));
   _hasLastSafeArea = true;
-  (void)[host pushHostEvent:NV_EVENT_WINDOW_SAFE_AREA_INSETS
-                  serviceId:NV_SERVICE_WINDOW
-                      bytes:buf
-                     length:sizeof(buf)];
+  (void)[host pushHostEvent:NV_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NV_SERVICE_WINDOW bytes:buf length:sizeof(buf)];
 }
 
 @end

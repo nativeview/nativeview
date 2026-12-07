@@ -104,6 +104,18 @@ final class NvMobileHintsInsetsSelectionTests: XCTestCase {
         XCTAssertEqual(zeroShowFlags, UInt16(nvKeyboardInsetFlagInteractiveDismiss),
                        "encodeKeyboardLE clears VISIBLE when height <= 0")
 
+        // 4c. DidShow/DidHide settle updates (unchanged height+flags, duration 0) deduplicate.
+        let didShowZeroDur = NvWindowInsetsGeometry.encodeKeyboardLE(NvKeyboardInsetsPayload(
+            height: 336, animationDurationMs: 0,
+            flags: UInt16(nvKeyboardInsetFlagVisible | nvKeyboardInsetFlagInteractiveDismiss)
+        ))
+        XCTAssertTrue(NvWindowInsetsGeometry.isRedundantKeyboardUpdate(previous: kbBytes, next: didShowZeroDur))
+        let dragged = NvWindowInsetsGeometry.encodeKeyboardLE(NvKeyboardInsetsPayload(
+            height: 280, animationDurationMs: 0,
+            flags: UInt16(nvKeyboardInsetFlagVisible | nvKeyboardInsetFlagInteractiveDismiss)
+        ))
+        XCTAssertFalse(NvWindowInsetsGeometry.isRedundantKeyboardUpdate(previous: kbBytes, next: dragged))
+
         // 5. Controller pushes SERVICE_WINDOW payloads directly into runtime with zero frame churn.
         let controller = try NvSurfaceController(surfaceId: 11, getInterface: noApp, runtimeApi: MockRuntime.api)
         controller.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowKeyboardInsets, payload: kbBytes)
