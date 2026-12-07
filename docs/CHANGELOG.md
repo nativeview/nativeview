@@ -4,6 +4,23 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Off-Main-Thread Text Layout Handoff, Live Font-Scale Invalidation & Sensitive-Input Cache Isolation
+
+- **Apple (`packages/backends/apple`, `hosts/macos-shell`)**:
+  - Added a thread-safe bounded LRU handoff cache (`kMaxCachedLayouts = 256`, `kMaxCachedTextLen = 2048`) to `NvAppleTextLayout` (`TextLayout.mm`) supporting both exact-width reuse and tight-fit handoff (`cand.width >= width && ceil(cand.size.width) <= width`) for left-anchored paragraphs, guarded `drawAtPoint:` / `characterIndexAtPoint:` with `os_unfair_lock`, added `uncachedLayoutForText:width:maxLines:` for sensitive text, and added `nv_apple_text_clear_font_cache` (`Sources/NativeViewAppleCore/text.m`).
+  - Wired `NvLabelCell` (`MacLabelField.mm`) and `NvIosLabelView` (`UiKitSurfaceView.mm`) to reuse handed-off layouts across off-main-thread measurement, first draw, and hit-testing while dirty-gating `selectable`, wrap, and `maximumNumberOfLines` updates on AppKit and UIKit views (RN #59288, #59215, #60113).
+  - Added `-[NvAppleComponentHost invalidateForDynamicTypeChange]` and memory-pressure cache flushing in `ComponentHost+MemoryPressure.mm`, observing `UIContentSizeCategoryDidChangeNotification` and `UITraitPreferredContentSizeCategory` / `traitCollectionDidChange:` on iOS (`ComponentViewBase.mm`) to flush text/font caches, clear Taffy caches via measurer re-registration, and re-sync mounted text, text inputs, and top-layer modals (RN #59492, #59383).
+- **Android & Compose (`packages/backends/android`, `packages/backends/compose`, `packages/modules/text-input/{android,compose}`)**:
+  - Made `NvTextMeasurer.java` off-main-thread safe (`ThreadLocal<TextPaint>`), cached immutable pixel-space `StaticLayout` entries in bounded 1024-entry plain and 256-entry paragraph `LruCache`s shared with `hitTestParagraph`, added `NvTextView.java` to reuse handed-off layouts on `onMeasure`/`onDraw` with dirty-gated style/paragraph/`maxLines` setters, and added `measureSensitive(...)` bypassing all shared caches (RN #59288, #59215, #60113, #59472, #60576).
+  - Wired live OS `Configuration.fontScale` invalidation and memory-pressure cache flushing into `NvAndroidViewSurface.java`, `NvSceneRenderer.java`, `NvOverlayLayer.java`, `NvSurfaceController.kt`, and `NvSurface.kt` (re-keying `rememberTextMeasurer()` on `fontScaleEpoch` and `density.fontScale`) so mounted text, text inputs, and top-layer modals re-measure and re-render cleanly (RN #59492, #59383).
+  - Updated `NvTextInputHints.java`, `NvTextInputComposeHints.kt`, and `NvEditText.java` so `AutofillHint.OFF` disables suggestions (`TYPE_TEXT_FLAG_NO_SUGGESTIONS` / `autoCorrectEnabled = false`), secure fields set `IME_FLAG_NO_PERSONALIZED_LEARNING` on API 26+, and `NvEditText` strips default composing `UnderlineSpan`s when suggestions are disabled while preserving non-visual `SPAN_COMPOSING` tracking for IME composition events (RN #59470).
+- **Skia & Flutter (`packages/backends/skia`, `packages/modules/text-input/{skia,flutter}`)**:
+  - Added `CosmicTextEngine::measure_text_uncached` / `measure_metrics_uncached` (`src/text/{mod,font_source}.rs`) and `SkiaBackend::invalidate_text_scale` (`src/lib.rs`), cleared plugin & direct caches in `SkiaRendererCaches::sync_font_epoch` (`src/gpu/renderer_cache.rs`), evicted and bypassed `TextInputPictureCache` for secure/password nodes in `packages/modules/text-input/skia/src/paint.rs`, and bypassed `_cache` for secure values in `packages/modules/text-input/flutter/lib/src/table_painter.dart` (RN #59472, #60576).
+- **Verification**:
+  - Verified Rust/Skia (`cargo test -p nativeview-text-input-skia --test suite`, `cargo test -p nativeview-backend-skia --lib text::`, 0-warning `cargo clippy --no-deps -p nativeview-backend-skia -p nativeview-text-input-skia --all-targets -- -D warnings`), Android + Compose Robolectric (`:nativeview-backend-android`, `:nativeview-backend-compose`, `:nativeview-text-input-android`, `:nativeview-text-input-compose`), Flutter (`packages/modules/text-input/flutter`), macOS AppKit CTest under ASan+UBSan (`macos_shell_test`, `macos_top_layer_test`, `macos_text_fit_test`, `apple_text_input_plugin_test`), `cargo xtask codegen abi --check`, and targeted `nativeview-arch-invariants`.
+
+---
+
 ## General Element Anchoring — Slice 2: Interruptible `anchor-fill` Geometry Glide/Morph
 
 - **Publish-time layout-rect overrides & C-ABI v18 (`packages/core/{abi,engine,layout,runtime}`)**:

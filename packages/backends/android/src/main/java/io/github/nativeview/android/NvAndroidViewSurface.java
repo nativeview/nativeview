@@ -97,6 +97,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private final int surfaceId;
     private final SurfaceBackend backend;
     private final NvSceneRenderer renderer;
+    private final NvTextMeasurer textMeasurer = new NvTextMeasurer();
     private final NvBackCloseRequest back;
     private final NvWindowInsetsBridge insetsBridge;
     private final NvReducedMotionObserver reducedMotionObserver;
@@ -117,30 +118,19 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private int emittedDispatchDepth;
     private float density;
     private float lastDensity;
+    private float fontScale;
     private int lastWidthPx;
     private int lastHeightPx;
     private boolean destroyed;
 
-    /** Creates an embeddable NV surface view with an automatically assigned surface id. */
-    public NvAndroidViewSurface(Context context) {
-        this(context, NEXT_SURFACE_ID.getAndIncrement());
-    }
-
-    /** Creates an embeddable NV surface view bound to an explicit {@code surfaceId}. */
-    public NvAndroidViewSurface(Context context, int surfaceId) {
-        this(context, surfaceId, new NvAndroidComponentRegistry());
-    }
-
-    /** Creates an embeddable NV surface view bound to {@code surfaceId} and pre-registered components. */
+    public NvAndroidViewSurface(Context context) { this(context, NEXT_SURFACE_ID.getAndIncrement()); }
+    public NvAndroidViewSurface(Context context, int surfaceId) { this(context, surfaceId, new NvAndroidComponentRegistry()); }
     public NvAndroidViewSurface(Context context, int surfaceId, NvAndroidComponentRegistry components) {
         this(context, surfaceId, new Handler(Looper.getMainLooper()), components);
     }
-
     private NvAndroidViewSurface(Context context, int surfaceId, Handler mainHandler, NvAndroidComponentRegistry components) {
         this(context, surfaceId, mainHandler, RuntimeSurfaceBackend.createNative(context, surfaceId, mainHandler), components);
     }
-
-    /** Test-injectable constructor avoiding native {@code System.loadLibrary} under Robolectric. */
     NvAndroidViewSurface(Context context, int surfaceId, SurfaceBackend backend) {
         this(context, surfaceId, new Handler(Looper.getMainLooper()), backend, new NvAndroidComponentRegistry());
     }
@@ -156,7 +146,11 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.surfaceId = surfaceId > 0 ? surfaceId : 1;
         this.backend = backend;
         this.density = RuntimeSurfaceBackend.readDensity(context);
+        this.fontScale = RuntimeSurfaceBackend.readFontScale(context);
         this.renderer = new NvSceneRenderer(context, this, density, components);
+        this.textMeasurer.setDensity(density);
+        this.textMeasurer.setFontScale(fontScale);
+        this.renderer.setTextMeasurer(textMeasurer);
         this.back = new NvBackCloseRequest(context, (down, code, flags) -> sendKeyEx(down, code, 0, flags));
         this.insetsBridge = new NvWindowInsetsBridge(this, density, (serviceId, eventId, payload) -> {
             if (!destroyed) backend.pushHostEvent(serviceId, eventId, payload);
@@ -171,7 +165,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
             }
             @Override public void afterFrame(FrameHost host) { renderer.afterFrame(host); }
         });
-        backend.setTextMeasurer(new NvTextMeasurer());
+        backend.setTextMeasurer(textMeasurer);
         if (context != null) {
             final ViewConfiguration vc = ViewConfiguration.get(context);
             backend.setGestureSettings(
@@ -243,18 +237,9 @@ public final class NvAndroidViewSurface extends FrameLayout {
         return status;
     }
 
-    public boolean isPaired() {
-        return !destroyed && backend.isPaired();
-    }
-
-    public String lastError() {
-        return destroyed ? "" : backend.lastError();
-    }
-
-    /** Ticks the runtime and reconciles any pending frame into native Views. */
-    public boolean render() {
-        return !destroyed && backend.render();
-    }
+    public boolean isPaired() { return !destroyed && backend.isPaired(); }
+    public String lastError() { return destroyed ? "" : backend.lastError(); }
+    public boolean render() { return !destroyed && backend.render(); }
 
     /**
      * Broadcasts an {@code NvAbi.MEMORY_PRESSURE_*} signal to both the Rust runtime's
@@ -264,9 +249,25 @@ public final class NvAndroidViewSurface extends FrameLayout {
         if (destroyed) return NvRuntimeAbi.STATUS_INVALID_ARG;
         final int status = backend.notifyMemoryPressure(level);
         if (level >= NvAbi.MEMORY_PRESSURE_MODERATE && level <= NvAbi.MEMORY_PRESSURE_CRITICAL) {
+            textMeasurer.clearCache();
+            renderer.invalidateTextLayouts();
             renderer.components().notifyMemoryPressure(level);
         }
         return status;
+    }
+
+    /** Flushes stale text caches and triggers live re-measure/re-render after an OS font-scale change. */
+    public void onFontScaleChanged(float nextFontScale) {
+        if (destroyed || !Float.isFinite(nextFontScale) || nextFontScale <= 0f
+                || Math.abs(nextFontScale - fontScale) <= 1e-4f) {
+            return;
+        }
+        fontScale = nextFontScale;
+        textMeasurer.setFontScale(fontScale);
+        renderer.invalidateForFontScale();
+        backend.setTextMeasurer(textMeasurer);
+        requestLayout();
+        backend.render();
     }
 
     /** Maps an Android {@code ComponentCallbacks2.TRIM_MEMORY_*} level and forwards it via {@link #notifyMemoryPressure}. */
@@ -289,20 +290,11 @@ public final class NvAndroidViewSurface extends FrameLayout {
     }
 
     /** Dispatches a named {@code nv.custom} event with optional raw {@code NvBinValue} payload bytes. */
-    public int dispatchCustomEvent(String name, byte[] payload) {
-        return dispatchCustomEvent(name, payload, 0);
-    }
-
-    /** Dispatches a named {@code nv.custom} event targeted at {@code nodeId}. */
+    public int dispatchCustomEvent(String name, byte[] payload) { return dispatchCustomEvent(name, payload, 0); }
     public int dispatchCustomEvent(String name, byte[] payload, int nodeId) {
         if (destroyed || name == null || name.isEmpty()) return NvRuntimeAbi.STATUS_INVALID_ARG;
         return backend.send(ring -> ring.custom(nodeId, NvSceneRenderer.now(), name, payload));
     }
-
-    /**
-     * Installs ({@code null} clears) the listener receiving outbound app events decoded from
-     * {@code NV0V} v2 batches drained via {@code NV_IFACE_COMPONENT::drain_emitted_events}.
-     */
     public void setOnEmittedEvent(EmittedEventListener listener) {
         final boolean hadListener = emittedEventListener != null;
         emittedEventListener = listener;
@@ -311,33 +303,14 @@ public final class NvAndroidViewSurface extends FrameLayout {
             backend.setEmittedEventConsumer(hasListener ? this::dispatchEmittedBatch : null);
         }
     }
-
-    /** Manually drains pending outbound app events as a raw {@code NV0V} v2 byte array, or {@code null}. */
-    public byte[] drainEmittedEvents() {
-        return destroyed ? null : backend.drainEmittedEvents();
+    public byte[] drainEmittedEvents() { return destroyed ? null : backend.drainEmittedEvents(); }
+    public void setOnIntrinsicSizeInvalidated(Runnable listener) { onIntrinsicSizeInvalidated = listener; }
+    public SurfaceMeasure measureSurface(float minW, float minH, float maxW, float maxH, int flags) {
+        return destroyed ? null : backend.measureSurface(minW, minH, maxW, maxH, flags);
     }
-
-    /** Installs ({@code null} clears) an optional callback fired on the UI thread after intrinsic size invalidates. */
-    public void setOnIntrinsicSizeInvalidated(Runnable listener) {
-        onIntrinsicSizeInvalidated = listener;
-    }
-
-    /** Measures the surface in logical dp via {@code NV_IFACE_LAYOUT::measure_surface}. */
-    public SurfaceMeasure measureSurface(
-            float minWidthDp, float minHeightDp, float maxWidthDp, float maxHeightDp, int flags) {
-        if (destroyed) return null;
-        return backend.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags);
-    }
-
-    /** Returns the realized Android {@link View} for {@code nodeId}, or {@code null}. */
-    public View findNativeViewForNodeId(int nodeId) {
-        return renderer.viewOf(nodeId);
-    }
-
-    /** Package-private renderer accessor for Robolectric conformance tests. */
-    NvSceneRenderer renderer() {
-        return renderer;
-    }
+    public View findNativeViewForNodeId(int nodeId) { return renderer.viewOf(nodeId); }
+    NvSceneRenderer renderer() { return renderer; }
+    NvTextMeasurer textMeasurer() { return textMeasurer; }
 
     /**
      * Handles close-request keys ({@code Back} / {@code Escape}) and forwards plain W3C key events
@@ -480,6 +453,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
                 Float.isFinite(nextDensity) && nextDensity > 0f && Math.abs(nextDensity - density) > 1e-4f;
         if (densityChanged) {
             density = nextDensity;
+            textMeasurer.setDensity(density);
             renderer.setDensity(density);
             insetsBridge.setDensity(density);
             final int w = getWidth() > 0 ? getWidth() : (metrics != null ? metrics.widthPixels : 0);
@@ -491,6 +465,13 @@ public final class NvAndroidViewSurface extends FrameLayout {
                 backend.setViewport(w / density, h / density, density);
             }
             requestLayout();
+        }
+        final float nextFontScale = (newConfig != null && Float.isFinite(newConfig.fontScale) && newConfig.fontScale > 0f)
+                ? newConfig.fontScale
+                : RuntimeSurfaceBackend.readFontScale(getContext());
+        if (Math.abs(nextFontScale - fontScale) > 1e-4f) {
+            onFontScaleChanged(nextFontScale);
+            return;
         }
         backend.render();
     }
@@ -619,9 +600,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    private void sendKey(boolean down, int code, int unicodeChar, int flags) {
-        sendKeyEx(down, code, unicodeChar, flags);
-    }
+    private void sendKey(boolean down, int code, int unicodeChar, int flags) { sendKeyEx(down, code, unicodeChar, flags); }
 
     private boolean sendKeyEx(boolean down, int code, int unicodeChar, int flags) {
         if (destroyed) return false;

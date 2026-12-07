@@ -67,7 +67,7 @@ CGFloat backing_scale(NvPlatformView *_Nullable view) {
 }
 
 CGSize attributed_text_size(NSAttributedString *text, CGFloat limit, uint32_t max_lines) {
-  return [[NvAppleTextLayout alloc] initWithText:text width:limit maxLines:max_lines].size;
+  return [NvAppleTextLayout cachedLayoutForText:text width:limit maxLines:max_lines].size;
 }
 
 NvPlatformFont *platform_font(float size, uint16_t weight, bool italic, std::string_view font_family) {
@@ -116,7 +116,9 @@ void native_paragraph_measure(void *ctx, const NvTextParagraphView *para, float 
     const NvAppleTextWrap wrap = nv_apple_text_wrap_resolve(para->white_space, para->word_break, para->overflow_wrap);
     const bool is_min = max_width == 0.0f;
     const NvAppleTextWrap probe = is_min ? nv_apple_text_wrap_min_content(wrap) : wrap;
-    NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(as_core_para(*para), is_min, false, nullptr, nullptr);
+    // Include paint attributes on non-min-content layouts so the cached `NvAppleTextLayout` hands
+    // off directly to first draw (`NvLabelCell` / `NvIosLabelView`) without re-shaping.
+    NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(as_core_para(*para), is_min, !is_min, nullptr, nullptr);
     if (attr.length == 0u) return;
     CGFloat limit = CGFLOAT_MAX;
     if (probe != NV_APPLE_TEXT_WRAP_NONE) {
@@ -141,12 +143,12 @@ uint32_t native_paragraph_hit_test(void *ctx, const NvTextParagraphView *para, f
   @autoreleasepool {
     std::vector<NvAppleRunUtf16Range> ranges(para->run_count);
     size_t count = ranges.size();
-    NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(as_core_para(*para), false, false, ranges.data(), &count);
+    NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(as_core_para(*para), false, true, ranges.data(), &count);
     if (attr.length == 0u || count == 0u) return 0u;
     const CGFloat width = std::isfinite(box_width) && box_width > 0.0f
                               ? static_cast<CGFloat>(box_width)
                               : std::ceil(attributed_text_size(attr, CGFLOAT_MAX, para->max_lines).width);
-    NvAppleTextLayout *layout = [[NvAppleTextLayout alloc] initWithText:attr width:width maxLines:para->max_lines];
+    NvAppleTextLayout *layout = [NvAppleTextLayout cachedLayoutForText:attr width:width maxLines:para->max_lines];
     const NSUInteger u16 = [layout characterIndexAtPoint:CGPointMake(x, y)];
     if (u16 == NSNotFound) return 0u;
     for (size_t i = 0u; i < count; ++i) {

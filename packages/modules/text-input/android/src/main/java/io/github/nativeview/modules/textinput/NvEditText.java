@@ -3,10 +3,12 @@ package io.github.nativeview.modules.textinput;
 import android.content.Context;
 import android.text.Editable;
 import android.text.InputFilter;
+import android.text.NoCopySpan;
 import android.text.SpanWatcher;
 import android.text.Spannable;
 import android.text.Spanned;
 import android.text.TextWatcher;
+import android.text.style.UnderlineSpan;
 import android.view.inputmethod.BaseInputConnection;
 import android.widget.EditText;
 
@@ -25,11 +27,17 @@ final class NvEditText extends EditText {
         void onComposition(int eventId, String text);
     }
 
+    /** Non-visual {@code SPAN_COMPOSING} marker keeping IME composition bounds intact when underlines are omitted. */
+    private static final Object COMPOSING_MARKER = new NoCopySpan() {};
+
     private final ComposingFinishWatcher composingWatcher = new ComposingFinishWatcher();
     private Runnable onCommitReady;
     private CompositionListener onComposition;
     private int batchDepth;
     private boolean pendingCommit;
+    private boolean pendingStripUnderline;
+    private boolean strippingUnderline;
+    private boolean suppressComposingUnderline;
     private boolean composingActive;
     private String lastComposing = "";
 
@@ -108,6 +116,24 @@ final class NvEditText extends EditText {
     }
 
     @Override
+    public void setInputType(int type) {
+        super.setInputType(type);
+        setSuppressComposingUnderline(NvTextInputHints.isSuggestionsDisabled(type));
+    }
+
+    /** Omits default IME composing-text underlines when suggestions/autocorrect are disabled (RN #59470). */
+    void setSuppressComposingUnderline(boolean suppress) {
+        suppressComposingUnderline = suppress;
+        if (suppress && batchDepth == 0) {
+            stripComposingUnderlines(getText());
+        }
+    }
+
+    boolean isSuppressComposingUnderline() {
+        return suppressComposingUnderline;
+    }
+
+    @Override
     public void onBeginBatchEdit() {
         super.onBeginBatchEdit();
         batchDepth++;
@@ -117,8 +143,40 @@ final class NvEditText extends EditText {
     public void onEndBatchEdit() {
         super.onEndBatchEdit();
         if (batchDepth > 0 && --batchDepth == 0) {
+            if (pendingStripUnderline || suppressComposingUnderline) {
+                pendingStripUnderline = false;
+                stripComposingUnderlines(getText());
+            }
             syncCompositionState(getText());
             flushPendingCommit();
+        }
+    }
+
+    private void stripComposingUnderlines(Spannable text) {
+        if (!suppressComposingUnderline || strippingUnderline || text == null || text.length() == 0) return;
+        final UnderlineSpan[] underlines = text.getSpans(0, text.length(), UnderlineSpan.class);
+        if (underlines == null || underlines.length == 0) return;
+        strippingUnderline = true;
+        try {
+            int preservedStart = -1;
+            int preservedEnd = -1;
+            for (UnderlineSpan u : underlines) {
+                if ((text.getSpanFlags(u) & Spanned.SPAN_COMPOSING) == 0) continue;
+                final int s = text.getSpanStart(u);
+                final int e = text.getSpanEnd(u);
+                if (s >= 0 && e > s) {
+                    preservedStart = preservedStart < 0 ? s : Math.min(preservedStart, s);
+                    preservedEnd = Math.max(preservedEnd, e);
+                }
+                text.removeSpan(u);
+            }
+            if (preservedStart >= 0 && preservedEnd > preservedStart
+                    && BaseInputConnection.getComposingSpanStart(text) < 0) {
+                text.setSpan(COMPOSING_MARKER, preservedStart, preservedEnd,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | Spanned.SPAN_COMPOSING);
+            }
+        } finally {
+            strippingUnderline = false;
         }
     }
 
@@ -246,6 +304,13 @@ final class NvEditText extends EditText {
             if ((text.getSpanFlags(what) & Spanned.SPAN_COMPOSING) != 0) {
                 hadComposing = true;
                 pendingCommit = false;
+                if (suppressComposingUnderline && what instanceof UnderlineSpan) {
+                    if (batchDepth > 0) {
+                        pendingStripUnderline = true;
+                    } else {
+                        stripComposingUnderlines(text);
+                    }
+                }
                 if (batchDepth == 0) syncCompositionState(text);
             }
         }

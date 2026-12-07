@@ -231,9 +231,23 @@ impl SkiaBackend<TaffyStoreLayout> {
     pub fn new() -> Self {
         Self::with_layout(TaffyStoreLayout::new())
     }
+
+    /// Creates a [`SkiaBackend`] backed by [`TaffyStoreLayout`] and an explicit [`CosmicTextEngine`].
+    pub fn with_text_engine(text_engine: Arc<CosmicTextEngine>) -> Self {
+        Self::with_layout_and_text_engine(TaffyStoreLayout::new(), text_engine)
+    }
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    /// Flushes stale text-measurement, paragraph, and Taffy layout caches and bumps
+    /// [`CosmicTextEngine::font_epoch`] so mounted text, text inputs, and top-layer modals
+    /// re-measure and re-paint cleanly after a live OS font-scale / Dynamic Type change.
+    pub fn invalidate_text_scale(&mut self) {
+        self.text_engine.invalidate_text_scale();
+        self.layout_tree
+            .set_text_measurer(Arc::clone(&self.text_engine) as Arc<dyn TextMeasurer>);
+        self.viewport_dirty = true;
+    }
     /// Creates a [`SkiaBackend`] with a custom [`StoreLayoutEngine`] and the shared [`CosmicTextEngine`].
     pub fn with_layout(layout: L) -> Self {
         Self::with_layout_and_text_engine(layout, CosmicTextEngine::shared())

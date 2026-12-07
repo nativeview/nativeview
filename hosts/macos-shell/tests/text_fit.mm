@@ -5,12 +5,15 @@
 // spacing x wrap modes x widths, plus mixed-weight runs and `max_lines`. Fixed line heights place
 // glyphs as CSS does: half the leading above, half below (a button's label is vertically centered).
 #include <nv/macos_shell/testing/harness.hpp>
+#include <nv/text_input/nv_text_input_tables.generated.h>
 #import <nv/text_input/apple/plugin.h>
 #import <nv/text_input/apple/mac_input_field.h>
 #import <nv/apple/mac_label_field.h>
 #import <nv/apple/support.h>
+#import <nv/apple/text_layout.h>
 
 #include <algorithm>
+#include <dispatch/dispatch.h>
 #include <initializer_list>
 #include <string_view>
 #include <vector>
@@ -370,6 +373,152 @@ void check_input_text_in_content_box(float size, NSRect frame, NSRect content) {
   [window close];
 }
 
+void check_off_main_thread_handoff_and_reuse() {
+  [NvAppleTextLayout clearSharedCache];
+  [NvAppleTextLayout resetCacheStats];
+
+  constexpr std::string_view kText = "Off-main-thread layout handoff paragraph with truncation check";
+  const NvTextRun run = run_for(kText, 15.0f, 500u, 0.0f);
+  NvTextParagraphView pv = paragraph(kText, &run, 1u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_NORMAL);
+  pv.max_lines = 2u;
+
+  // Measure on a background thread (off-main-thread text layout).
+  __block Measured measured{0.0, 0.0};
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    measured = measure(pv, 140.0f);
+    dispatch_semaphore_signal(done);
+  });
+  CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10LL * NSEC_PER_SEC)) == 0);
+  CHECK(measured.width > 0.0 && measured.height > 0.0);
+
+  uint64_t hitsAfterMeasure = 0, missesAfterMeasure = 0;
+  NSUInteger entriesAfterMeasure = 0;
+  [NvAppleTextLayout getCacheStatsHits:&hitsAfterMeasure misses:&missesAfterMeasure entries:&entriesAfterMeasure];
+  CHECK(missesAfterMeasure == 1u);
+  CHECK(entriesAfterMeasure == 1u);
+
+  // First draw on the main thread at the measured width must reuse the handed-off layout (hit, no new miss).
+  NvLabelTextField *label = mounted_label(pv, measured);
+  (void)render_unclipped(label, measured);
+  uint64_t hitsAfterDraw = 0, missesAfterDraw = 0;
+  NSUInteger entriesAfterDraw = 0;
+  [NvAppleTextLayout getCacheStatsHits:&hitsAfterDraw misses:&missesAfterDraw entries:&entriesAfterDraw];
+  CHECK(hitsAfterDraw > hitsAfterMeasure);
+  CHECK(missesAfterDraw == missesAfterMeasure);
+
+  // Unconstrained max-content measure hands off cleanly to a single-line draw at its measured width.
+  constexpr std::string_view kSingle = "Unconstrained handoff";
+  const NvTextRun singleRun = run_for(kSingle, 14.0f, 400u, 0.0f);
+  const NvTextParagraphView singlePv = paragraph(kSingle, &singleRun, 1u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_NO_WRAP);
+  const Measured singleBox = measure(singlePv, INFINITY);
+  uint64_t hitsBeforeSingle = 0, missesBeforeSingle = 0;
+  [NvAppleTextLayout getCacheStatsHits:&hitsBeforeSingle misses:&missesBeforeSingle entries:nullptr];
+  NvLabelTextField *singleLabel = mounted_label(singlePv, singleBox);
+  singleLabel.selectable = YES;
+  (void)render_unclipped(singleLabel, singleBox);
+  uint64_t hitsAfterSingle = 0, missesAfterSingle = 0;
+  [NvAppleTextLayout getCacheStatsHits:&hitsAfterSingle misses:&missesAfterSingle entries:nullptr];
+  CHECK(hitsAfterSingle > hitsBeforeSingle);
+  CHECK(missesAfterSingle == missesBeforeSingle);
+}
+
+void check_sensitive_input_cache_isolation() {
+  [NvAppleTextLayout clearSharedCache];
+  [NvAppleTextLayout resetCacheStats];
+
+  NSAttributedString *secret = [[NSAttributedString alloc]
+      initWithString:@"TopSecret-Password-99!"
+          attributes:@{NSFontAttributeName : nv::apple::platform_font(15.0f, 400u, false)}];
+  NvAppleTextLayout *uncached = [NvAppleTextLayout uncachedLayoutForText:secret width:200.0 maxLines:1u];
+  CHECK(uncached != nil && uncached.size.width > 0.0);
+
+  // Mounting and drawing a secure password input via the text-input plugin must never touch shared text layout caches.
+  constexpr uint8_t kTextInputSlot = 20u;
+  RCTNvMacComponentView *view = macos_test::make_view();
+  [view registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
+  Nv02FrameBuilder b(1u);
+  b.declare_core_tables()
+      .declare({Key64{NV_TABLE_TEXT_INPUT_KEY}, Key64{NV_TABLE_TEXT_INPUT_SCHEMA_HASH}, kTextInputSlot,
+                NV_TABLE_TEXT_INPUT_DENSE == 0, static_cast<uint16_t>(NV_TABLE_TEXT_INPUT_FLAGS),
+                NV_TABLE_TEXT_INPUT_DEFAULTS, NV_TABLE_TEXT_INPUT_WORD_EFFECTS, NV_TABLE_TEXT_INPUT_STR_WORDS,
+                NV_TABLE_TEXT_INPUT_RESOURCE_WORDS, "nv.text_input",
+                static_cast<uint8_t>(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY)})
+      .create_nodes({1u, 2u});
+  std::array<uint32_t, NV_TABLE_TEXT_INPUT_WORDS> inp{};
+  std::copy(std::begin(NV_TABLE_TEXT_INPUT_DEFAULTS), std::end(NV_TABLE_TEXT_INPUT_DEFAULTS), inp.begin());
+  b.patch(kTextInputSlot, 2u,
+          set_field(inp, NV_TABLE_TEXT_INPUT_SECURE, 1u) |
+              set_field(inp, NV_TABLE_TEXT_INPUT_INPUT_KIND, NV_INPUT_KIND_PASSWORD),
+          inp);
+  b.set_string(kTextInputSlot, 2u, NV_TABLE_TEXT_INPUT_VALUE.word, "hunter2-never-cache");
+  b.set_children(1u, {2u});
+  const std::vector<uint8_t> frame = b.finish();
+  CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
+  (void)render_view(view);
+
+  uint64_t hits = 0, misses = 0;
+  NSUInteger entries = 0;
+  [NvAppleTextLayout getCacheStatsHits:&hits misses:&misses entries:&entries];
+  CHECK(hits == 0u && misses == 0u && entries == 0u);
+}
+
+void check_memory_pressure_and_dynamic_type_invalidation() {
+  constexpr uint8_t kTextInputSlot = 20u;
+  constexpr uint32_t kText = 2u, kInput = 3u, kOverlay = 4u, kModalText = 5u, kModalInput = 6u;
+  auto core_slot = [](uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); };
+
+  RCTNvMacComponentView *view = macos_test::make_view();
+  [view registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
+  Nv02FrameBuilder b(1u);
+  b.declare_core_tables()
+      .declare({Key64{NV_TABLE_TEXT_INPUT_KEY}, Key64{NV_TABLE_TEXT_INPUT_SCHEMA_HASH}, kTextInputSlot,
+                NV_TABLE_TEXT_INPUT_DENSE == 0, static_cast<uint16_t>(NV_TABLE_TEXT_INPUT_FLAGS),
+                NV_TABLE_TEXT_INPUT_DEFAULTS, NV_TABLE_TEXT_INPUT_WORD_EFFECTS, NV_TABLE_TEXT_INPUT_STR_WORDS,
+                NV_TABLE_TEXT_INPUT_RESOURCE_WORDS, "nv.text_input",
+                static_cast<uint8_t>(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY)})
+      .create_nodes({1u, kText, kInput, kOverlay, kModalText, kModalInput});
+  b.set_string(core_slot(NV_TABLE_TEXT_KEY), kText, NV_TABLE_TEXT_TEXT.word, "Mounted headline");
+  b.set_string(core_slot(NV_TABLE_TEXT_KEY), kModalText, NV_TABLE_TEXT_TEXT.word, "Modal headline");
+  for (const uint32_t field : {kInput, kModalInput}) {
+    std::array<uint32_t, NV_TABLE_TEXT_INPUT_WORDS> inp{};
+    std::copy(std::begin(NV_TABLE_TEXT_INPUT_DEFAULTS), std::end(NV_TABLE_TEXT_INPUT_DEFAULTS), inp.begin());
+    b.patch(kTextInputSlot, field, 0u, inp);
+    b.set_string(kTextInputSlot, field, NV_TABLE_TEXT_INPUT_VALUE.word, "Draft");
+  }
+  std::array<uint32_t, NV_TABLE_OVERLAY_WORDS> ov{};
+  std::copy(std::begin(NV_TABLE_OVERLAY_DEFAULTS), std::end(NV_TABLE_OVERLAY_DEFAULTS), ov.begin());
+  b.patch(core_slot(NV_TABLE_OVERLAY_KEY), kOverlay,
+          set_field(ov, NV_TABLE_OVERLAY_OPTIONS, NV_OVERLAY_FLAGS_OPEN | NV_OVERLAY_FLAGS_BACKDROP_SCRIM) |
+              set_field(ov, NV_TABLE_OVERLAY_LAYER, NV_OVERLAY_LAYER_MODAL),
+          ov);
+  b.set_children(1u, {kText, kInput, kOverlay});
+  b.set_children(kOverlay, {kModalText, kModalInput});
+  const std::vector<uint8_t> frame = b.finish();
+  CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
+
+  NSUInteger entries = 0;
+  [NvAppleTextLayout getCacheStatsHits:nullptr misses:nullptr entries:&entries];
+  CHECK(entries > 0u);
+
+  const uint64_t genBeforePressure = [NvAppleTextLayout cacheGeneration];
+  [view.nvHost notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL];
+  [NvAppleTextLayout getCacheStatsHits:nullptr misses:nullptr entries:&entries];
+  CHECK(entries == 0u);
+  CHECK([NvAppleTextLayout cacheGeneration] > genBeforePressure);
+
+  // Re-populate cache via draw, then trigger live Dynamic Type invalidation.
+  (void)render_view(view);
+  const uint64_t genBeforeDt = [NvAppleTextLayout cacheGeneration];
+  [view.nvHost invalidateForDynamicTypeChange];
+  CHECK([NvAppleTextLayout cacheGeneration] > genBeforeDt);
+  CHECK([view nativeViewForNodeId:kText] != nil);
+  CHECK([view nativeViewForNodeId:kInput] != nil);
+  CHECK([view nativeViewForNodeId:kModalText] != nil);
+  CHECK([view nativeViewForNodeId:kModalInput] != nil);
+  (void)render_view(view);
+}
+
 }  // namespace
 
 int main() {
@@ -475,6 +624,12 @@ int main() {
       check_input_text_in_content_box(size, NSMakeRect(0, 0, 220, 30), NSMakeRect(0, 0, 220, 30));
       cases += 3;
     }
+
+    // Off-main-thread layout handoff, sensitive-input cache isolation, memory pressure, and live Dynamic Type invalidation.
+    check_off_main_thread_handoff_and_reuse();
+    check_sensitive_input_cache_isolation();
+    check_memory_pressure_and_dynamic_type_invalidation();
+    cases += 3;
 
     std::printf("macos_text_fit_test: %s (%d case(s), %d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", cases,
                 g_failures);

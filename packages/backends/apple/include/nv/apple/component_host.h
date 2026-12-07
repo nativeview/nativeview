@@ -102,7 +102,6 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// (idempotent; releases all runtime `HostOpsKeepAlive` leases before host OS modules unregister).
 - (void)teardownSession;
 - (void)clearNativeNodeViews;
-- (void)notifyMemoryPressure:(NvMemoryPressureLevel)level;
 - (void)forceResync;
 - (void)syncNativeViewsFromHost;
 #ifdef __cplusplus
@@ -207,6 +206,15 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 - (BOOL)measureSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize;
 /// Invoked on the main queue whenever `set_intrinsic_size_invalidated_callback` fires.
 @property (nonatomic, copy, nullable) void (^onIntrinsicSizeInvalidated)(void);
+
+@end
+
+@interface NvAppleComponentHost (MemoryPressure)
+
+- (void)notifyMemoryPressure:(NvMemoryPressureLevel)level;
+/// Flushes text layout & font caches and forces re-measure/re-render across mounted text,
+/// text inputs, and top-layer modals after a live OS Dynamic Type / font-scale change.
+- (void)invalidateForDynamicTypeChange;
 
 @end
 

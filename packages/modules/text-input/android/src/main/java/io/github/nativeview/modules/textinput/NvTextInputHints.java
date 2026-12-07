@@ -116,6 +116,11 @@ public final class NvTextInputHints {
         return secure || kind == InputKind.PASSWORD;
     }
 
+    /** Returns {@code true} when {@code inputType} disables IME suggestions / autocomplete. */
+    public static boolean isSuggestionsDisabled(int inputType) {
+        return (inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0;
+    }
+
     /**
      * Android {@link InputType} bitmask for a {@code nv.text_input} row: {@code mode} (preferred)
      * with {@code kind} fallback, {@code secure}, {@code multiline}, and {@code autofill}
@@ -150,15 +155,20 @@ public final class NvTextInputHints {
                 return InputType.TYPE_CLASS_PHONE;
             case InputMode.EMAIL:
                 type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+                if (autofill == AutofillHint.OFF) type |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
                 if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
                 return type;
             case InputMode.URL:
                 type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
+                if (autofill == AutofillHint.OFF) type |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
                 if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
                 return type;
             default:
                 type = InputType.TYPE_CLASS_TEXT;
                 switch (autofill) {
+                    case AutofillHint.OFF:
+                        type |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+                        break;
                     case AutofillHint.NAME:
                     case AutofillHint.GIVEN_NAME:
                     case AutofillHint.FAMILY_NAME:
@@ -188,13 +198,25 @@ public final class NvTextInputHints {
 
     /** Android {@link EditorInfo} IME options for {@code multiline}, {@code kind}, and {@code mode}. */
     public static int imeOptions(boolean multiline, int kind, int mode) {
+        return imeOptions(multiline, kind, mode, false);
+    }
+
+    /**
+     * Android {@link EditorInfo} IME options with {@link EditorInfo#IME_FLAG_NO_PERSONALIZED_LEARNING}
+     * enabled on API 26+ for secure / password inputs.
+     */
+    public static int imeOptions(boolean multiline, int kind, int mode, boolean secure) {
         final int effMode = effectiveInputMode(mode, kind);
         final int action = multiline
                 ? EditorInfo.IME_ACTION_NONE
                 : (effMode == InputMode.SEARCH || kind == InputKind.SEARCH)
                         ? EditorInfo.IME_ACTION_SEARCH
                         : EditorInfo.IME_ACTION_DONE;
-        return action | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+        int opts = action | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+        if (isSecure(secure, kind) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            opts |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        }
+        return opts;
     }
 
     /**

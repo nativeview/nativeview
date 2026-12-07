@@ -170,6 +170,32 @@ impl CosmicTextEngine {
         }
     }
 
+    /// Flushes stale text-measurement and paragraph caches and bumps [`Self::font_epoch`] so
+    /// renderer-side `TextBlob`, `Paragraph`, and plugin picture caches invalidate on live OS
+    /// font-scale / Dynamic Type changes.
+    pub fn invalidate_text_scale(&self) {
+        self.font_epoch.fetch_add(1, Ordering::AcqRel);
+        self.clear_caches();
+    }
+
+    /// Number of live entries in the shared text-measurement LRU cache.
+    #[inline]
+    pub fn measure_cache_len(&self) -> usize {
+        self.measure_cache
+            .lock()
+            .map(|g| g.len())
+            .unwrap_or(0)
+    }
+
+    /// Number of live entries in the shared paragraph hit-test LRU cache.
+    #[inline]
+    pub fn para_hit_cache_len(&self) -> usize {
+        self.para_hit_cache
+            .lock()
+            .map(|g| g.len())
+            .unwrap_or(0)
+    }
+
     /// Trims `measure_cache` and `para_hit_cache` according to `level` and returns exact
     /// reclaimed bytes and evicted entries.
     pub fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
@@ -257,6 +283,20 @@ impl CosmicTextEngine {
             ..TextStyle::default()
         };
         let m = self.measure_metrics_styled(text, &style, max_width);
+        (m.width, m.height)
+    }
+
+    /// Measures sensitive `text` without reading from or inserting into `measure_cache`.
+    pub fn measure_text_uncached(&self, text: &str, font_size: f32, font_weight: u16, max_width: Option<f32>) -> (f32, f32) {
+        if text.is_empty() { return (0.0, 0.0); }
+        if !self.has_system_fonts() { return BitmapFontTextMeasurer.measure_text(text, font_size, max_width); }
+        let style = TextStyle {
+            font_family: "",
+            font_size: sanitize_font_size(font_size),
+            font_weight: sanitize_font_weight(font_weight),
+            ..TextStyle::default()
+        };
+        let m = self.measure_metrics_uncached(text, &style, max_width);
         (m.width, m.height)
     }
 }

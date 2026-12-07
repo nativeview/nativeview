@@ -76,6 +76,27 @@ final class NvTextInputTablePainter extends NvTablePainter {
     final inner = NvTextInputFlutterHints.innerRect(ctx.tree, index, rect, style.fontSize);
     final maxLines = multiline ? null : 1;
     final colorOverride = value.isEmpty ? _placeholderColor : null;
+    if (secure && value.isNotEmpty) {
+      // Never retain password/secure input strings (even masked length) in shared caches.
+      final transient = TextPainter(
+        text: TextSpan(text: shown, style: style.toTextStyle(colorOverride: colorOverride)),
+        textAlign: style.flutterAlign,
+        textDirection: TextDirection.ltr,
+        maxLines: maxLines,
+        ellipsis: maxLines == null ? null : '…',
+      )..layout(maxWidth: math.max(0.0, inner.width + 0.5));
+      try {
+        ctx.canvas
+          ..save()
+          ..clipRect(rect)
+          ..translate(inner.left, inner.top);
+        transient.paint(ctx.canvas, Offset.zero);
+        ctx.canvas.restore();
+      } finally {
+        transient.dispose();
+      }
+      return;
+    }
     final key = (shown, style, inner.width, maxLines, colorOverride);
     _used.add(key);
     final painter = _cache[key] ??= TextPainter(

@@ -683,4 +683,85 @@ class NvSceneRendererTest : RendererTestBase() {
         assertFalse(disabledInfo.isEnabled)
         assertFalse(disabledInfo.actionList.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK))
     }
+
+    @Test
+    fun offMainThreadStaticLayoutHandoffReusesMeasuredLayoutAndIsolatesSensitiveText() {
+        val measurer = NvTextMeasurer()
+        measurer.setDensity(1f)
+        renderer.setTextMeasurer(measurer)
+
+        // 1. Measure text off the main thread (simulating background layout worker).
+        val measured = FloatArray(2)
+        val worker = Thread {
+            measurer.measure("Hello handoff", 16f, 400, 120f, measured)
+        }
+        worker.start()
+        worker.join()
+        assertEquals(1, measurer.measureCacheMisses)
+        assertEquals(1, measurer.measureCacheSize())
+
+        // 2. Mount a TEXT node with the same text, style, and width: first draw reuses handed-off StaticLayout.
+        val s1 = TestScene(capacity = 4, frameId = 1L)
+            .node(1, 0, 0f, 0f, 300f, 200f)
+            .node(2, 1, 0f, 0f, 120f, 32f)
+        val txt = s1.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        s1.set(txt, 2, NvTables.Text.TEXT, "Hello handoff")
+        val typ = s1.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+        s1.set(typ, 2, NvTables.Typography.FONT_SIZE, 16f)
+            .set(typ, 2, NvTables.Typography.FONT_WEIGHT, 400)
+        apply(s1)
+
+        val tv = view(s1, 2) as NvTextView
+        assertTrue("first mount binds handed-off StaticLayout", tv.hasHandedOffLayout())
+        assertEquals(1, measurer.handoffHits)
+
+        // Measure + draw directly without Android TextView rebuilding a duplicate internal layout.
+        tv.measure(
+            View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(32, View.MeasureSpec.EXACTLY),
+        )
+        tv.layout(0, 0, 120, 32)
+        assertEquals("TextView must not construct duplicate internal Layout", null, tv.layout)
+        val bmp = android.graphics.Bitmap.createBitmap(120, 32, android.graphics.Bitmap.Config.ARGB_8888)
+        tv.draw(android.graphics.Canvas(bmp))
+        assertEquals(1, tv.directDrawCount)
+
+        // 3. Re-syncing unchanged style/text keeps the handed-off layout without re-triggering handoff or relayout.
+        val s2 = TestScene(capacity = 4, frameId = 2L)
+            .node(1, 0, 0f, 0f, 300f, 200f)
+            .node(2, 1, 0f, 0f, 120f, 32f)
+            .also { it.dirty = intArrayOf(2) }
+        val txt2 = s2.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        s2.set(txt2, 2, NvTables.Text.TEXT, "Hello handoff")
+        val typ2 = s2.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+        s2.set(typ2, 2, NvTables.Typography.FONT_SIZE, 16f)
+            .set(typ2, 2, NvTables.Typography.FONT_WEIGHT, 400)
+        apply(s2)
+        assertTrue("unchanged update retains handed-off StaticLayout", tv.hasHandedOffLayout())
+        assertEquals(1, measurer.handoffHits)
+
+        // 4. Paragraph measure + hit-test shares cached StaticLayout cleanly.
+        val paraOut = FloatArray(2)
+        measurer.measureParagraph(
+            "Hello world", intArrayOf(0), intArrayOf(11), floatArrayOf(16f), intArrayOf(400),
+            intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""), floatArrayOf(0f),
+            floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START, 0, 0, 0, 0, 0, 120f, paraOut,
+        )
+        assertEquals(1, measurer.paragraphCacheMisses)
+        measurer.hitTestParagraph(
+            "Hello world", intArrayOf(0), intArrayOf(11), intArrayOf(42), intArrayOf(0),
+            floatArrayOf(16f), intArrayOf(400), intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""),
+            floatArrayOf(0f), floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START,
+            0, 0, 0, 0, 0, 120f, 4f, 4f,
+        )
+        assertEquals("hitTestParagraph reuses measured paragraph StaticLayout", 1, measurer.paragraphCacheHits)
+
+        // 5. Sensitive / password text measurement NEVER enters shared caches.
+        measurer.clearCache()
+        assertEquals(0, measurer.measureCacheSize())
+        assertEquals(0, measurer.paragraphCacheSize())
+        measurer.measureSensitive("SuperSecretPass!42", 16f, 400, 120f, measured)
+        assertEquals("sensitive measurement must never populate measureCache", 0, measurer.measureCacheSize())
+        assertEquals(null, measurer.findPlainHandoff("SuperSecretPass!42", 16f, 400, false, "", 0f, NvTables.Values.TextAlign.START, 0, 120))
+    }
 }

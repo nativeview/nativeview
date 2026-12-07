@@ -6,7 +6,8 @@
 #include <cmath>
 
 @implementation NvLabelCell {
-  NvAppleTextLayout *_layout;  // the last drawn layout, reused while text, width, and line cap hold
+  NvAppleTextLayout *_layout;  // the last drawn layout, reused while text, width, line cap, and cache epoch hold
+  uint64_t _layoutGen;
   // This cell's field editor (built on first selection): the text storage owns the TextKit 1
   // stack the text view draws, which references it weakly; the layout manager's delegate is weak.
   NSTextStorage *_editorStorage;
@@ -22,8 +23,10 @@
 - (NvAppleTextLayout *)nvLayoutForWidth:(CGFloat)width {
   NSAttributedString *text = self.attributedStringValue;
   const uint32_t maxLines = self.nvMaxLines;
-  if (_layout == nil || ![_layout isLayoutOfText:text width:width maxLines:maxLines]) {
-    _layout = [[NvAppleTextLayout alloc] initWithText:text width:width maxLines:maxLines];
+  const uint64_t gen = [NvAppleTextLayout cacheGeneration];
+  if (_layout == nil || _layoutGen != gen || ![_layout isLayoutOfText:text width:width maxLines:maxLines]) {
+    _layout = [NvAppleTextLayout cachedLayoutForText:text width:width maxLines:maxLines];
+    _layoutGen = gen;
   }
   return _layout;
 }

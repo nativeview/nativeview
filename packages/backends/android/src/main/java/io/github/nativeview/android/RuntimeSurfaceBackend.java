@@ -57,6 +57,13 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
         return Float.isFinite(d) && d > 0f ? d : 1f;
     }
 
+    static float readFontScale(Context context) {
+        final android.content.res.Configuration cfg = context != null && context.getResources() != null
+                ? context.getResources().getConfiguration() : null;
+        final float fs = cfg != null ? cfg.fontScale : 1f;
+        return Float.isFinite(fs) && fs > 0f ? fs : 1f;
+    }
+
     @Override
     public void setFrameListener(FrameListener l) {
         surface.setFrameConsumer(l == null ? null : new RuntimeSurface.FrameConsumer() {

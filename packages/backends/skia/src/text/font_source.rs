@@ -117,7 +117,28 @@ impl CosmicTextEngine {
         Ok(self.load_font_face(face))
     }
 
+    /// Measures `text` without reading from or inserting into `measure_cache` (for sensitive /
+    /// password inputs so raw secrets never enter shared text-measurement LRU caches).
+    pub fn measure_metrics_uncached(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+    ) -> TextMetrics {
+        self.measure_metrics_inner(text, style, max_width, false)
+    }
+
     pub(crate) fn measure_metrics_styled(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> TextMetrics {
+        self.measure_metrics_inner(text, style, max_width, true)
+    }
+
+    fn measure_metrics_inner(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+        allow_cache: bool,
+    ) -> TextMetrics {
         if text.is_empty() || style.font_size == 0.0 { return TextMetrics::default(); }
         if !self.has_system_fonts() { return HeuristicTextMeasurer.measure_metrics(text, style, max_width); }
         let fs = sanitize_font_size(style.font_size);
@@ -142,13 +163,18 @@ impl CosmicTextEngine {
             max_lines: style.max_lines,
             max_width_bits: wrap_w.map_or(u32::MAX, |w| canonical_f32(w).to_bits()),
         };
-        let cache_hash = hash_measure_key(text, family_key, meta);
-        if let Ok(mut cache) = self.measure_cache.lock()
-            && let Some(entry) = cache.get_mut(&cache_hash)
-            && entry.matches(text, family_key, meta)
-        {
-            return entry.metrics;
-        }
+        let cache_hash = if allow_cache {
+            let h = hash_measure_key(text, family_key, meta);
+            if let Ok(mut cache) = self.measure_cache.lock()
+                && let Some(entry) = cache.get_mut(&h)
+                && entry.matches(text, family_key, meta)
+            {
+                return entry.metrics;
+            }
+            Some(h)
+        } else {
+            None
+        };
         let metrics = {
             let mut font_system = self.lock_font_system();
             let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
@@ -172,9 +198,11 @@ impl CosmicTextEngine {
                 TextMetrics { width, height, first_baseline: first_b.clamp(0.0, height), last_baseline: last_b.clamp(first_b.min(height), height), line_count: lines }
             }
         };
-        if let Ok(mut cache) = self.measure_cache.lock() {
+        if let Some(h) = cache_hash
+            && let Ok(mut cache) = self.measure_cache.lock()
+        {
             let entry_bytes = 96 + text.len() + family_key.len();
-            cache.insert(cache_hash, MeasureCacheEntry { text: text.to_owned(), family: family_key.to_owned(), meta, metrics }, entry_bytes);
+            cache.insert(h, MeasureCacheEntry { text: text.to_owned(), family: family_key.to_owned(), meta, metrics }, entry_bytes);
         }
         metrics
     }

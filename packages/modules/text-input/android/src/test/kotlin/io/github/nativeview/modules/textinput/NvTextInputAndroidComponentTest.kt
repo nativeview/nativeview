@@ -454,4 +454,66 @@ class NvTextInputAndroidComponentTest {
         apply(s2)
         assertEquals(24f, edit.textSize, 0.5f)
     }
+
+    @Test
+    fun disabledSuggestionsStripsComposingUnderlinesWithoutBreakingImeComposition() {
+        // 1. AutofillHint.OFF sets TYPE_TEXT_FLAG_NO_SUGGESTIONS and suppresses composing UnderlineSpans.
+        val s1 = scene(1, value = "").also {
+            val inp = it.table(TextInput.KEY, TextInput.WORDS)
+            it.set(inp, 4, TextInput.AUTOFILL, AutofillHint.OFF)
+            it.setEvents(
+                inp, 4, TextInput.EVENTS_WORD,
+                TextInput.Listeners.CHANGE or TextInput.Listeners.COMPOSITION_START or
+                    TextInput.Listeners.COMPOSITION_UPDATE or TextInput.Listeners.COMPOSITION_END,
+            )
+        }
+        apply(s1)
+        val edit = edit(s1) as NvEditText
+        assertTrue(
+            "AutofillHint.OFF sets TYPE_TEXT_FLAG_NO_SUGGESTIONS",
+            (edit.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0,
+        )
+        assertTrue(edit.isSuppressComposingUnderline)
+
+        val ic = edit.onCreateInputConnection(EditorInfo()) ?: BaseInputConnection(edit, true)
+        host.rings.clear()
+        val preedit = SpannableString("nihon")
+        preedit.setSpan(
+            android.text.style.UnderlineSpan(),
+            0,
+            preedit.length,
+            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or android.text.Spanned.SPAN_COMPOSING,
+        )
+        assertTrue(ic.setComposingText(preedit, 1))
+        val ed = edit.text!!
+        assertEquals("nihon", ed.toString())
+        val composingUnderlines = ed.getSpans(0, ed.length, android.text.style.UnderlineSpan::class.java)
+            .filter { (ed.getSpanFlags(it) and android.text.Spanned.SPAN_COMPOSING) != 0 }
+        assertEquals("composing UnderlineSpans must be omitted when suggestions disabled", 0, composingUnderlines.size)
+        assertTrue("IME composing range must remain intact", BaseInputConnection.getComposingSpanStart(ed) == 0)
+        assertTrue("IME composing end must remain intact", BaseInputConnection.getComposingSpanEnd(ed) == 5)
+        assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.COMPOSITION_START) })
+
+        // Non-composing UnderlineSpans are left untouched.
+        ed.setSpan(android.text.style.UnderlineSpan(), 0, 2, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(1, ed.getSpans(0, ed.length, android.text.style.UnderlineSpan::class.java).size)
+
+        // Finishing composition commits text and emits COMPOSITION_END + CHANGE cleanly.
+        assertTrue(ic.finishComposingText())
+        assertTrue(BaseInputConnection.getComposingSpanStart(ed) < 0)
+        assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.COMPOSITION_END) })
+        assertEquals("nihon", host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) }.text(0))
+
+        // 2. Secure password input disables personalized IME learning on API 26+.
+        val s2 = scene(2, value = "secret").also {
+            val inp = it.table(TextInput.KEY, TextInput.WORDS)
+            it.set(inp, 4, TextInput.SECURE, 1)
+            it.dirty = intArrayOf(4)
+        }
+        apply(s2)
+        assertTrue(
+            "secure field disables personalized IME learning",
+            (edit.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0,
+        )
+    }
 }

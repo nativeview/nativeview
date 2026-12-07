@@ -119,7 +119,8 @@ final class NvOverlayLayer {
             FrameHost surface,
             float density,
             int focusedBefore,
-            NvSceneRenderer renderer) {
+            NvSceneRenderer renderer,
+            boolean forcePlace) {
         ensureMounted();
         desired.clear();
         int scrimIdx = 0;
@@ -158,7 +159,7 @@ final class NvOverlayLayer {
             final float y = ov.y(k);
             final float w = Math.max(0f, ov.width(k));
             final float h = Math.max(0f, ov.height(k));
-            if (x != node.x || y != node.y || w != node.w || h != node.h || node.view.getParent() != overlayRoot) {
+            if (forcePlace || x != node.x || y != node.y || w != node.w || h != node.h || node.view.getParent() != overlayRoot) {
                 node.x = x;
                 node.y = y;
                 node.w = w;

@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
@@ -14,13 +13,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.SpannableStringBuilder;
-import android.text.Spanned;
-import android.text.TextPaint;
-import android.text.style.BackgroundColorSpan;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.MetricAffectingSpan;
-import android.text.style.StrikethroughSpan;
-import android.text.style.UnderlineSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -279,10 +271,7 @@ final class NvViewStyle {
     }
 
     static TextView createTextView(Context context) {
-        final TextView tv = new TextView(context);
-        tv.setIncludeFontPadding(false);
-        tv.setPadding(0, 0, 0, 0);
-        return tv;
+        return new NvTextView(context);
     }
 
     static void applyScrollOverscroll(NvViewNode n, SceneReader s, Tables t, int index, int axes) {
@@ -301,13 +290,21 @@ final class NvViewStyle {
 
     static void syncLeafText(TextView tv, SceneReader s, Tables tables, int i, float density) {
         final int pSlot = s.paragraphSlot(i);
+        final NvTextView nvTv = tv instanceof NvTextView ? (NvTextView) tv : null;
         if (pSlot >= 0) {
             final ParagraphSlabs ps = s.paragraphs();
             applyParagraphLayout(tv, ps.textAlign(pSlot), ps.baseDirection(pSlot));
             final int rOff = ps.runOffset(pSlot), rLen = ps.runCount(pSlot);
-            if (rLen > 0) tv.setText(buildParagraphSpannable(ps, pSlot, rOff, rLen, density));
-            else { final String text = ps.text(pSlot); if (!text.contentEquals(tv.getText())) tv.setText(text); }
+            if (rLen > 0) {
+                if (nvTv != null) nvTv.setPlainTextMode(false);
+                tv.setText(buildParagraphSpannable(ps, pSlot, rOff, rLen, density));
+            } else {
+                if (nvTv != null) nvTv.setPlainTextMode(true);
+                final String text = ps.text(pSlot);
+                if (!text.contentEquals(tv.getText())) tv.setText(text);
+            }
         } else {
+            if (nvTv != null) nvTv.setPlainTextMode(true);
             final String text = s.text(tables.text, s.rowOf(tables.text, i), NvTables.Text.TEXT);
             if (!text.contentEquals(tv.getText())) tv.setText(text);
         }
@@ -344,15 +341,27 @@ final class NvViewStyle {
     }
 
     static void applyText(TextView tv, TextStyle st, int layoutDir) {
+        if (tv instanceof NvTextView) {
+            ((NvTextView) tv).applyTextStyleIfChanged(st, layoutDir);
+            return;
+        }
         tv.setTextColor(Rgba.toArgb(st.color));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize);  // sanitized by SceneSemantics
-        tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic));
+        tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic, ""));
         tv.setLetterSpacing(st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f);
-        applyParagraphLayout(tv, st.align, layoutDir == NvRuntimeAbi.LAYOUT_DIR_RTL
+        applyParagraphLayoutRaw(tv, st.align, layoutDir == NvRuntimeAbi.LAYOUT_DIR_RTL
                 ? NvRuntimeAbi.BASE_DIR_RTL : NvRuntimeAbi.BASE_DIR_LTR);
     }
 
     static void applyParagraphLayout(TextView tv, int align, int baseDirection) {
+        if (tv instanceof NvTextView) {
+            ((NvTextView) tv).applyParagraphLayoutIfChanged(align, baseDirection);
+            return;
+        }
+        applyParagraphLayoutRaw(tv, align, baseDirection);
+    }
+
+    static void applyParagraphLayoutRaw(TextView tv, int align, int baseDirection) {
         if (baseDirection == NvRuntimeAbi.BASE_DIR_RTL) {
             tv.setTextDirection(View.TEXT_DIRECTION_RTL);
         } else if (baseDirection == NvRuntimeAbi.BASE_DIR_LTR) {
@@ -391,53 +400,7 @@ final class NvViewStyle {
     /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, and decorations. */
     static SpannableStringBuilder buildParagraphSpannable(
             ParagraphSlabs ps, int pSlot, int rOff, int rLen, float density) {
-        final SpannableStringBuilder sb = new SpannableStringBuilder();
-        for (int k = 0; k < rLen; k++) {
-            final int idx = rOff + k;
-            final String piece = ps.runText(pSlot, idx);
-            if (piece.isEmpty()) continue;
-            final int start = sb.length();
-            sb.append(piece);
-            final int end = sb.length();
-            final boolean hidden = (ps.runFlags(idx) & NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0;
-            final int fg = hidden ? Color.TRANSPARENT : Rgba.toArgb(ps.runColor(idx));
-            sb.setSpan(new ForegroundColorSpan(fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            final int bg = ps.runBackground(idx);
-            if (!hidden && (bg >>> 24) != 0) {
-                sb.setSpan(new BackgroundColorSpan(Rgba.toArgb(bg)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            final float rawSize = ps.runFontSize(idx);
-            final float sizePx = (Float.isFinite(rawSize) && rawSize > 0f ? rawSize : SceneSemantics.DEFAULT_FONT_SIZE) * density;
-            final int weight = ps.runFontWeight(idx);
-            final boolean italic = ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL;
-            final String family = ps.runFontFamily(idx);
-            final float ls = SceneSemantics.finite(ps.runLetterSpacing(idx), 0f);
-            sb.setSpan(new MetricAffectingSpan() {
-                @Override
-                public void updateDrawState(TextPaint tp) {
-                    apply(tp);
-                }
-
-                @Override
-                public void updateMeasureState(TextPaint tp) {
-                    apply(tp);
-                }
-
-                private void apply(TextPaint tp) {
-                    tp.setTextSize(sizePx);
-                    tp.setTypeface(NvTextMeasurer.typeface(weight, italic, family));
-                    if (ls != 0f && sizePx > 0f) tp.setLetterSpacing((ls * density) / sizePx);
-                }
-            }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            final int deco = ps.runTextDecoration(idx);
-            if ((deco & NvTables.Values.TextDecoration.UNDERLINE) != 0) {
-                sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            if ((deco & NvTables.Values.TextDecoration.LINE_THROUGH) != 0) {
-                sb.setSpan(new StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-        }
-        return sb;
+        return NvTextView.buildParagraphSpannable(ps, pSlot, rOff, rLen, density);
     }
 
     /** Applies non-editable native selection handles strictly for {@code UserSelect.TEXT | ALL}. */

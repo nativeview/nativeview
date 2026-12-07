@@ -74,6 +74,7 @@ CGFloat nv_apple_text_line_height_points(uint8_t unit, float value, CGFloat font
 CGFloat nv_apple_text_align_fraction(uint32_t align, uint8_t base_direction);
 
 CTFontRef _Nullable nv_apple_text_copy_font(CGFloat size, uint16_t weight, bool italic, const char * _Nullable family, size_t family_len) CF_RETURNS_RETAINED;
+void nv_apple_text_clear_font_cache(void);
 CTParagraphStyleRef _Nonnull nv_apple_text_create_paragraph_style(const NvAppleTextSpec * _Nonnull spec, bool for_min_content) CF_RETURNS_RETAINED;
 CFAttributedStringRef _Nullable nv_apple_text_create_attributed_string(
     const char * _Nullable text, size_t text_len, const NvAppleTextSpec * _Nonnull spec,

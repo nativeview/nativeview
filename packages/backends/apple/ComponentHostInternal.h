@@ -69,6 +69,7 @@ NS_ASSUME_NONNULL_BEGIN
 #else
   id<NSObject> _memoryWarningObserver;
   id<NSObject> _didEnterBackgroundObserver;
+  id<NSObject> _contentSizeCategoryObserver;
   UIGestureRecognizer *_topLayerPressRecognizer;
 #endif
   /// Openers focus returns to when their modal closes.
@@ -103,7 +104,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 /// OS memory pressure notifies registered component plugins (`+MemoryPressure`).
-@interface NvAppleComponentHost (MemoryPressure)
+@interface NvAppleComponentHost (MemoryPressureInternal)
 - (void)_installMemoryPressureObservers;
 - (void)_removeMemoryPressureObservers;
 @end

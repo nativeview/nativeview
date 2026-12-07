@@ -29,6 +29,25 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
 - (instancetype)initWithText:(NSAttributedString *)text width:(CGFloat)width maxLines:(uint32_t)maxLines;
 - (instancetype)init NS_UNAVAILABLE;
 
+/// Thread-safe bounded LRU handoff cache shared between off-main-thread measurement, first draw,
+/// and paragraph hit-testing (never caches sensitive/password text or oversized strings).
++ (NvAppleTextLayout *)cachedLayoutForText:(NSAttributedString *)text
+                                     width:(CGFloat)width
+                                  maxLines:(uint32_t)maxLines;
+
+/// Builds a fresh layout bypassing the shared handoff cache (for sensitive / password text).
++ (NvAppleTextLayout *)uncachedLayoutForText:(NSAttributedString *)text
+                                       width:(CGFloat)width
+                                    maxLines:(uint32_t)maxLines;
+
+/// Clears the shared layout handoff cache and bumps `cacheGeneration` (memory pressure / Dynamic Type).
++ (void)clearSharedCache;
++ (uint64_t)cacheGeneration;
++ (void)getCacheStatsHits:(nullable uint64_t *)hits
+                   misses:(nullable uint64_t *)misses
+                  entries:(nullable NSUInteger *)entries;
++ (void)resetCacheStats;
+
 @property (nonatomic, readonly) NSAttributedString *text;
 @property (nonatomic, readonly) CGFloat width;
 @property (nonatomic, readonly) uint32_t maxLines;

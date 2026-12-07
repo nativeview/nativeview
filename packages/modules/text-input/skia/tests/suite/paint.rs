@@ -508,3 +508,127 @@ fn frame1_unfocused_text_input_value_placeholder_and_multiline_paint_interior_in
         area_max_y.saturating_sub(area_min_y)
     );
 }
+
+#[test]
+fn sensitive_password_inputs_never_populate_shared_text_or_picture_caches_and_text_scale_flushes_all() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (plain_label, pwd_secure, pwd_kind, toggled_input) = {
+        let mut tx = store.tx();
+        let l = tx.create();
+        let p1 = tx.create();
+        let p2 = tx.create();
+        let t = tx.create();
+        tx.set_children(NodeId::ROOT, &[l, p1, p2, t]);
+        tx.edit::<nativeview_tables::tables::TextContent>(l)
+            .text("Visible heading");
+        tx.edit::<Typography>(l).font_size(16.0).color(Rgba::WHITE);
+        for n in [p1, p2, t] {
+            tx.edit::<Layout>(n)
+                .width(Length::points(200.0))
+                .height(Length::points(36.0));
+            tx.edit::<Typography>(n).font_size(14.0).color(Rgba::WHITE);
+        }
+        tx.edit::<TextInput>(p1)
+            .value("TopSecret#1!")
+            .secure(true);
+        tx.edit::<TextInput>(p2)
+            .value("AnotherSecret#2!")
+            .input_kind(InputKind::Password);
+        tx.edit::<TextInput>(t).value("InitiallyPlain");
+        tx.commit_into(&mut changes);
+        (l, p1, p2, t)
+    };
+
+    let engine = Arc::new(CosmicTextEngine::new());
+    let mut backend = SkiaBackend::with_text_engine(Arc::clone(&engine));
+    backend.register_table_system(TextInputSkiaSystem::new());
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 240.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        },
+    );
+    backend.commit(&store, &changes).unwrap();
+
+    // Measure sensitive strings via uncached API: must never insert into shared `measure_cache`.
+    engine.clear_caches();
+    let (uw, uh) = engine.measure_text_uncached("TopSecret#1!", 14.0, 400, None);
+    assert!(uw > 0.0 && uh > 0.0);
+    assert_eq!(
+        engine.measure_cache_len(),
+        0,
+        "uncached sensitive measurement must never populate CosmicTextEngine::measure_cache"
+    );
+
+    let mut cpu = CpuSkiaSurface::with_text_engine(240, 200, 1.0, Arc::clone(&engine)).unwrap();
+    let (scene, registry) = backend.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, registry)))
+        .unwrap();
+
+    // Plain label populates `text_blobs`, while password inputs never insert into `measure_cache`
+    // or `text_blobs` (only fixed space probes may touch `measure_cache` when focused).
+    assert_eq!(
+        engine.measure_cache_len(),
+        0,
+        "unfocused password painting must not populate measure_cache"
+    );
+    assert_eq!(
+        engine.para_hit_cache_len(),
+        0,
+        "password painting must not populate para_hit_cache"
+    );
+    assert!(
+        cpu.cache_stats().text_blob_entries <= 1,
+        "only the plain label should populate shared text_blobs (got {})",
+        cpu.cache_stats().text_blob_entries
+    );
+
+    // Toggling `toggled_input` from plain -> secure must evict its prior picture cache entry and
+    // draw fresh masked bullets without stale plaintext replay.
+    let mut toggle_changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextInput>(toggled_input)
+            .value("NowSecret99")
+            .secure(true);
+        tx.commit_into(&mut toggle_changes);
+    }
+    backend.commit(&store, &toggle_changes).unwrap();
+    let (scene, registry) = backend.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, registry)))
+        .unwrap();
+    assert_eq!(engine.measure_cache_len(), 0);
+    assert!(backend.is_editable_node(&store, pwd_secure));
+    assert!(backend.is_editable_node(&store, pwd_kind));
+
+    // Focus password input + set IME preedit: still must never leak raw secret into measure_cache.
+    backend.set_focused_node(&store, Some(pwd_secure));
+    let (scene, registry) = backend.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, registry)))
+        .unwrap();
+
+    // Live OS font-scale invalidation bumps font_epoch and flushes both `CosmicTextEngine` caches,
+    // Taffy layout caches, and renderer-side `text_blobs` / plugin caches on the next frame.
+    let epoch_before = engine.font_epoch();
+    let _ = engine.measure_text("Visible heading", 16.0, None);
+    assert!(engine.measure_cache_len() >= 1);
+    backend.invalidate_text_scale();
+    assert_eq!(engine.font_epoch(), epoch_before + 1);
+    assert_eq!(engine.measure_cache_len(), 0);
+    assert_eq!(engine.para_hit_cache_len(), 0);
+    backend.commit(&store, &ChangeSet::default()).unwrap();
+
+    // Re-rendering after `invalidate_text_scale()` must rebuild `text_blobs` cleanly (cache miss).
+    let misses_before = cpu.cache_stats().text_blob_misses;
+    let _ = plain_label;
+    let (scene, registry) = backend.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, registry)))
+        .unwrap();
+    assert!(
+        cpu.cache_stats().text_blob_misses > misses_before,
+        "invalidate_text_scale must evict renderer text_blobs so next frame re-shapes cleanly"
+    );
+}

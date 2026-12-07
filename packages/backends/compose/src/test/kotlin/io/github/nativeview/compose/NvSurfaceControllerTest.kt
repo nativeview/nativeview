@@ -624,4 +624,31 @@ class NvSurfaceControllerTest {
         assertEquals(NvRuntimeAbi.STATUS_INVALID_ARG, c.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL))
         assertEquals(3, received.size)
     }
+
+    @Test
+    fun liveFontScaleInvalidationBumpsEpochRefreshesMeasurerAndRenders() {
+        val host = FakeRuntimeHost(TestScene())
+        val controller = NvSurfaceController(host)
+        val measurer = object : NativeRuntime.TextMeasurer {
+            override fun measure(text: String, fontSize: Float, fontWeight: Int, maxWidth: Float, out: FloatArray) {
+                out[0] = 10f; out[1] = 10f
+            }
+        }
+        controller.setTextMeasurer(measurer)
+        val epoch0 = controller.fontScaleEpoch
+        val renders0 = host.renderCount
+
+        controller.onFontScaleChanged(1.5f)
+        assertEquals(epoch0 + 1, controller.fontScaleEpoch)
+        assertTrue(host.measurer === measurer)
+        assertTrue(host.renderCount > renders0)
+
+        val renders1 = host.renderCount
+        controller.onFontScaleChanged(1.5f)
+        controller.onFontScaleChanged(0f)
+        controller.onFontScaleChanged(Float.NaN)
+        assertEquals(epoch0 + 1, controller.fontScaleEpoch)
+        assertEquals(renders1, host.renderCount)
+        controller.close()
+    }
 }

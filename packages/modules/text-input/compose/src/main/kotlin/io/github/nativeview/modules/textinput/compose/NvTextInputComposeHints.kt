@@ -118,6 +118,7 @@ object NvTextInputComposeHints {
             mode != InputMode.TEL &&
             mode != InputMode.NUMERIC &&
             mode != InputMode.DECIMAL &&
+            input.autofill != AutofillHint.OFF &&
             input.autofill != AutofillHint.EMAIL &&
             input.autofill != AutofillHint.USERNAME &&
             input.autofill != AutofillHint.CURRENT_PASSWORD &&

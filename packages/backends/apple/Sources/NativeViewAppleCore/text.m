@@ -183,23 +183,44 @@ static bool nv_visit_fam(const char *name, size_t len, bool quoted, void *raw) {
   return c->res == NULL;
 }
 
+static NSLock *nv_font_cache_lock;
+static NSMutableDictionary<NSString *, id> *nv_font_cache;
+static void nv_ensure_font_cache(void) {
+  static dispatch_once_t o;
+  dispatch_once(&o, ^{
+    nv_font_cache_lock = [[NSLock alloc] init];
+    nv_font_cache = [NSMutableDictionary dictionary];
+  });
+}
+
+void nv_apple_text_clear_font_cache(void) {
+  nv_ensure_font_cache();
+  [nv_font_cache_lock lock];
+  [nv_font_cache removeAllObjects];
+  [nv_font_cache_lock unlock];
+}
+
 CTFontRef nv_apple_text_copy_font(CGFloat size, uint16_t weight, bool italic, const char *fam, size_t flen) {
   if (!isfinite(size) || size <= 0.0) return NULL;
   @autoreleasepool {
-    static NSLock *lk; static NSMutableDictionary<NSString *, id> *cache; static dispatch_once_t o;
-    dispatch_once(&o, ^{ lk = [[NSLock alloc] init]; cache = [NSMutableDictionary dictionary]; });
+    nv_ensure_font_cache();
     const float fs = (float)size; uint32_t bits = 0u; memcpy(&bits, &fs, sizeof(bits));
     NSString *fstr = (fam && flen > 0u) ? [[NSString alloc] initWithBytes:fam length:flen encoding:NSUTF8StringEncoding] : @"";
     NSString *key = [NSString stringWithFormat:@"%u|%u|%d|%@", bits, (unsigned)weight, italic ? 1 : 0, fstr ?: @""];
-    [lk lock];
-    id hit = cache[key];
-    if (hit) { CTFontRef out = (__bridge_retained CTFontRef)hit; [lk unlock]; return out; }
-    [lk unlock];
+    [nv_font_cache_lock lock];
+    id hit = nv_font_cache[key];
+    if (hit) { CTFontRef out = (__bridge_retained CTFontRef)hit; [nv_font_cache_lock unlock]; return out; }
+    [nv_font_cache_lock unlock];
     const CGFloat w = nv_apple_text_weight_trait(weight);
     NvFontCtx c = {size, w, weight, italic, NULL};
     if (fam && flen > 0u) nv_apple_text_for_each_font_family(fam, flen, &nv_visit_fam, &c);
     CTFontRef res = c.res ?: nv_sys_font(size, weight, w, italic);
-    if (res) { [lk lock]; if (cache.count >= kNvMaxFontCache) [cache removeAllObjects]; cache[key] = (__bridge id)res; [lk unlock]; }
+    if (res) {
+      [nv_font_cache_lock lock];
+      if (nv_font_cache.count >= kNvMaxFontCache) [nv_font_cache removeAllObjects];
+      nv_font_cache[key] = (__bridge id)res;
+      [nv_font_cache_lock unlock];
+    }
     return res;
   }
 }

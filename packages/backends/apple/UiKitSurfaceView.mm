@@ -25,7 +25,8 @@ using nv::apple::NodeView;
 @end
 
 @implementation NvIosLabelView {
-  NvAppleTextLayout *_layout;  // the last drawn layout, reused while text, width, and line cap hold
+  NvAppleTextLayout *_layout;  // the last drawn layout, reused while text, width, line cap, and cache epoch hold
+  uint64_t _layoutGen;
 }
 
 - (void)drawTextInRect:(CGRect)rect {
@@ -33,8 +34,10 @@ using nv::apple::NodeView;
   NSAttributedString *text = self.attributedText;
   const CGFloat width = self.bounds.size.width;
   if (text.length == 0u || width <= 0.0) return;
-  if (_layout == nil || ![_layout isLayoutOfText:text width:width maxLines:self.nvMaxLines]) {
-    _layout = [[NvAppleTextLayout alloc] initWithText:text width:width maxLines:self.nvMaxLines];
+  const uint64_t gen = [NvAppleTextLayout cacheGeneration];
+  if (_layout == nil || _layoutGen != gen || ![_layout isLayoutOfText:text width:width maxLines:self.nvMaxLines]) {
+    _layout = [NvAppleTextLayout cachedLayoutForText:text width:width maxLines:self.nvMaxLines];
+    _layoutGen = gen;
   }
   [_layout drawAtPoint:CGPointZero];
   if (self.nvOverline) {
@@ -207,8 +210,10 @@ using nv::apple::NodeView;
     NvIosSelectableTextView *tv = (NvIosSelectableTextView *)view;
     const nv::apple::TextSpec spec = nv::apple::text_spec_from_style(node.style);
     const bool singleLineNoWrap = node.style.white_space == NV_WHITE_SPACE_NO_WRAP;
-    tv.textContainer.lineBreakMode = nv::apple::line_break_mode_for(spec, false);
-    tv.textContainer.maximumNumberOfLines = singleLineNoWrap ? 1u : static_cast<NSUInteger>(node.style.max_lines);
+    const NSLineBreakMode lb = nv::apple::line_break_mode_for(spec, false);
+    const NSUInteger maxLines = singleLineNoWrap ? 1u : static_cast<NSUInteger>(node.style.max_lines);
+    if (tv.textContainer.lineBreakMode != lb) tv.textContainer.lineBreakMode = lb;
+    if (tv.textContainer.maximumNumberOfLines != maxLines) tv.textContainer.maximumNumberOfLines = maxLines;
     NSAttributedString *attributed =
         node.attributed_text != nil ? node.attributed_text : nv::apple::attributed_text(node.text, spec);
     if (![tv.attributedText isEqualToAttributedString:attributed]) {

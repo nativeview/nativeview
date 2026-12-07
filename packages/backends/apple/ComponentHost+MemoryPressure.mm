@@ -1,7 +1,33 @@
 #import "ComponentHostInternal.h"
+#import <nv/apple/text_core.h>
+#import <nv/apple/text_layout.h>
 
-/// OS memory pressure: forwards pressure / background notifications to registered component plugins.
+/// OS memory pressure & Dynamic Type: flushes text caches and notifies runtime/plugins.
 @implementation NvAppleComponentHost (MemoryPressure)
+
+- (void)notifyMemoryPressure:(NvMemoryPressureLevel)level {
+  [NvAppleTextLayout clearSharedCache];
+  nv_apple_text_clear_font_cache();
+  (void)_session.notify_memory_pressure(level);
+  [_reconciler notifyMemoryPressure:level];
+}
+
+- (void)invalidateForDynamicTypeChange {
+  if (_tornDown) return;
+  if (_reconciling) {
+    [self _deferToNextTurn:^(NvAppleComponentHost *host) { [host invalidateForDynamicTypeChange]; }];
+    return;
+  }
+  [NvAppleTextLayout clearSharedCache];
+  nv_apple_text_clear_font_cache();
+  (void)_session.set_paragraph_measurer(&nv::apple::native_paragraph_measure,
+                                        &nv::apple::native_paragraph_hit_test, nullptr);
+  [_reconciler forceResync];
+  [self renderFrame];
+  if (_reconciler.mountedViewCount > 0u) {
+    [self syncNativeViewsFromHost];
+  }
+}
 
 - (void)_installMemoryPressureObservers {
   __weak NvAppleComponentHost *weakSelf = self;
@@ -71,6 +97,16 @@
                                                     [strongSelf notifyMemoryPressure:NV_MEMORY_PRESSURE_BACKGROUND];
                                                   }
                                                 }];
+  _contentSizeCategoryObserver = [center addObserverForName:UIContentSizeCategoryDidChangeNotification
+                                                     object:nil
+                                                      queue:[NSOperationQueue mainQueue]
+                                                 usingBlock:^(NSNotification * _Nonnull note) {
+                                                   (void)note;
+                                                   NvAppleComponentHost *strongSelf = weakSelf;
+                                                   if (strongSelf != nil && !strongSelf->_tornDown) {
+                                                     [strongSelf invalidateForDynamicTypeChange];
+                                                   }
+                                                 }];
 #endif
 }
 
@@ -97,6 +133,10 @@
   if (_didEnterBackgroundObserver != nil) {
     [center removeObserver:_didEnterBackgroundObserver];
     _didEnterBackgroundObserver = nil;
+  }
+  if (_contentSizeCategoryObserver != nil) {
+    [center removeObserver:_contentSizeCategoryObserver];
+    _contentSizeCategoryObserver = nil;
   }
 #endif
 }

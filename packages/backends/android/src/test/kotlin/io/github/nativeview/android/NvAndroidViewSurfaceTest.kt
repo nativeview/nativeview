@@ -805,6 +805,83 @@ class NvAndroidViewSurfaceTest {
         android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
     }
 
+    @Test
+    fun liveFontScaleAndMemoryPressureInvalidateTextCachesInputsAndTopLayerModals() {
+        val context = RuntimeEnvironment.getApplication()
+        val backend = FakeSurfaceBackend()
+        val surface = NvAndroidViewSurface(context, 14, backend)
+        var textInputSyncCalls = 0
+        val inputKey = Key64.of("nv.test.font_scale_input")
+        surface.registerComponent(object : NvAndroidNativeViewComponent {
+            override fun tableKey(): Key64 = inputKey
+            override fun watchesTypography(): Boolean = true
+            override fun clear() = Unit
+            override fun mount(
+                ctx: android.content.Context, nodeId: Int, subtag: Int,
+                scene: io.github.nativeview.host.SceneReader, table: io.github.nativeview.host.TableReader,
+                host: FrameHost, density: Float,
+            ): android.view.View = android.widget.EditText(ctx)
+            override fun sync(
+                view: android.view.View, nodeId: Int,
+                scene: io.github.nativeview.host.SceneReader, table: io.github.nativeview.host.TableReader,
+                host: FrameHost, density: Float, full: Boolean,
+            ) { textInputSyncCalls++ }
+            override fun unmount(view: android.view.View, nodeId: Int) = Unit
+        })
+
+        // Mount text, text input, and an open top-layer modal containing text.
+        val scene = TestScene(capacity = 8, frameId = 1L)
+            .node(1, 0, 0f, 0f, 360f, 640f)
+            .node(2, 1, 10f, 10f, 120f, 32f)
+            .node(3, 1, 10f, 50f, 200f, 40f)
+            .node(4, 1, 20f, 100f, 240f, 140f)
+            .node(5, 4, 30f, 120f, 160f, 32f)
+        val txt = scene.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        scene.set(txt, 2, NvTables.Text.TEXT, "Body copy")
+            .set(txt, 5, NvTables.Text.TEXT, "Modal title")
+        val inp = scene.table(inputKey, 1)
+        val tagField = io.github.nativeview.host.FieldSpec(
+            0, 0, 32, io.github.nativeview.host.FieldKind.U32,
+            io.github.nativeview.host.OptEncoding.REQUIRED,
+            io.github.nativeview.host.FieldSpec.NO_WORD,
+            io.github.nativeview.host.FieldSpec.NO_WORD, false,
+        )
+        scene.set(inp, 3, tagField, 1).primary(3, 1)
+        scene.overlay(4, 20f, 100f, 240f, 140f, NvRuntimeAbi.OVERLAY_FLAG_MODAL, 1)
+            .facts(closeTarget = 4, topmostModal = 4)
+        backend.nextScene = scene
+        assertTrue(surface.render())
+
+        // Populate measurer cache & handoff, then verify memory pressure clears caches & pinned layouts.
+        val measurer = surface.textMeasurer()
+        val out = FloatArray(2)
+        measurer.measure("Body copy", 16f, 400, 120f, out)
+        measurer.measure("Modal title", 16f, 400, 160f, out)
+        assertTrue(measurer.measureCacheSize() >= 2)
+        val epochBeforeTrim = measurer.cacheEpoch()
+        surface.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_MODERATE)
+        assertEquals("memory pressure clears NvTextMeasurer cache", 0, measurer.measureCacheSize())
+        assertTrue(measurer.cacheEpoch() > epochBeforeTrim)
+
+        // Repopulate cache and trigger a live OS fontScale change via onConfigurationChanged.
+        measurer.measure("Body copy", 16f, 400, 120f, out)
+        assertEquals(1, measurer.measureCacheSize())
+        val syncsBefore = textInputSyncCalls
+        val rendersBefore = backend.renderCalls
+        val epochBeforeScale = measurer.cacheEpoch()
+        val cfg = Configuration(context.resources.configuration).apply { fontScale = 1.5f }
+        surface.onConfigurationChanged(cfg)
+
+        assertEquals("live fontScale change flushes stale text measurement cache", 0, measurer.measureCacheSize())
+        assertTrue("cacheEpoch advances on live fontScale change", measurer.cacheEpoch() > epochBeforeScale)
+        assertEquals(1.5f, measurer.fontScale(), 1e-4f)
+        assertTrue("backend.render() triggered on fontScale change", backend.renderCalls > rendersBefore)
+        assertTrue("mounted text input re-synced on fontScale change", textInputSyncCalls > syncsBefore)
+        assertNotNull("top-layer modal remains mounted and re-placed", surface.findNativeViewForNodeId(scene.id(4)))
+        assertNotNull("text inside top-layer modal remains mounted", surface.findNativeViewForNodeId(scene.id(5)))
+        surface.destroy()
+    }
+
     private fun findTextView(root: android.view.View, label: String): TextView? {
         if (root is TextView && root.text.toString() == label) return root
         if (root is android.view.ViewGroup) {

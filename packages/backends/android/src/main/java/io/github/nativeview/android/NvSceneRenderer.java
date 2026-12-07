@@ -51,6 +51,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final FrameLayout root;
     private float density;
     private boolean densityDirty;
+    private boolean textScaleDirty;
+    private NvTextMeasurer textMeasurer;
     private final NvOverlayLayer overlayLayer;
     private final NvViewStyle.ViewState rootStyle = new NvViewStyle.ViewState();
     private final Map<Integer, NvViewNode> nodes = new HashMap<>();
@@ -127,11 +129,25 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n != null) n.view.invalidate();
     }
 
-    /** Updates live display density and marks the next frame for full restyle/re-placement. */
+    void setTextMeasurer(NvTextMeasurer measurer) { this.textMeasurer = measurer; }
+    void invalidateTextLayouts() { resetTextNodes(false); }
+    void invalidateForFontScale() { textScaleDirty = true; resetTextNodes(true); }
+    private void resetTextNodes(boolean resetStyles) {
+        for (NvViewNode n : nodes.values()) {
+            resetTextView(n.view, resetStyles);
+            resetTextView(n.ownText, resetStyles);
+        }
+    }
+    private static void resetTextView(View v, boolean resetStyles) {
+        if (!(v instanceof NvTextView)) return;
+        if (resetStyles) ((NvTextView) v).resetStyleCache();
+        else ((NvTextView) v).clearHandedOffLayout();
+    }
     public void setDensity(float nextDensity) {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
         density = nextDensity;
         densityDirty = true;
+        invalidateTextLayouts();
     }
 
     FrameLayout contentRoot() { return overlayLayer.contentRoot(); }
@@ -143,27 +159,17 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     void clearRawPointerRelease() { overlayLayer.clearRawPointerRelease(); }
     void dispatchRawGenericMotion(MotionEvent ev) { overlayLayer.dispatchRawGenericMotion(ev); }
 
-    @Override
-    public void onFrame(SceneReader s, RuntimeSurface surface) {
-        apply(s, surface);
-    }
-
-    @Override
-    public void afterFrame(RuntimeSurface surface) {
-        afterFrame((FrameHost) surface);
-    }
-
-    /** Completes deferred overlay focus trapping once the runtime frame lock is released. */
-    public void afterFrame(FrameHost surface) {
-        overlayLayer.afterFrame(surface, this);
-    }
+    @Override public void onFrame(SceneReader s, RuntimeSurface surface) { apply(s, surface); }
+    @Override public void afterFrame(RuntimeSurface surface) { afterFrame((FrameHost) surface); }
+    public void afterFrame(FrameHost surface) { overlayLayer.afterFrame(surface, this); }
 
     /** Applies frame {@code s}; {@code surface} serves its resources and receives the input. */
     public void apply(SceneReader s, FrameHost surface) {
         final int relation = s.relationTo(lastFrameId, lastEpoch);
-        final boolean forceDensity = densityDirty;
-        if (relation == SceneReader.FRAME_SAME && !forceDensity) return;
+        final boolean forceFull = densityDirty || textScaleDirty;
+        if (relation == SceneReader.FRAME_SAME && !forceFull) return;
         densityDirty = false;
+        textScaleDirty = false;
         if (++pass == 0) {  // wrapped: no stale stamp may equal the new pass
             pass = 1;
             Arrays.fill(relinkPass, 0);
@@ -175,16 +181,16 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final boolean componentsRebound = components.bind(s);
         components.notifyReconcile(true);
         try {
-            if (relation == SceneReader.FRAME_NEXT && !forceDensity && !componentsRebound) {
+            if (relation == SceneReader.FRAME_NEXT && !forceFull && !componentsRebound) {
                 applyDelta(s, surface);
             } else {
                 if (s.sceneEpoch() != lastEpoch) {
                     clear();
                     focusedBefore = 0;
                 }
-                applyAll(s, surface, forceDensity);
+                applyAll(s, surface, forceFull);
             }
-            overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this);
+            overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this, forceFull);
             applyScrollOffsets(s);
             lastFrameId = s.frameId();
             lastEpoch = s.sceneEpoch();
@@ -417,18 +423,12 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         return created;
     }
 
-    NvViewNode install(int id, NvViewNode next) {
-        nodes.put(id, next);
-        byView.put(next.view, next);
-        return next;
-    }
+    NvViewNode install(int id, NvViewNode next) { nodes.put(id, next); byView.put(next.view, next); return next; }
 
     private NvViewNode create(Kind kind, int axes, int id, FrameHost surface) {
         switch (kind) {
-            case TEXT:
-                return new NvViewNode(id, kind, NvViewStyle.createTextView(context), null, 0);
-            case SCROLL:
-                return scroll(id, axes, surface);
+            case TEXT: return new NvViewNode(id, kind, NvViewStyle.createTextView(context), null, 0);
+            case SCROLL: return scroll(id, axes, surface);
             default: {
                 final NvBoxViews.BoxFrameLayout frame = NvBoxViews.newBoxView(context);
                 return new NvViewNode(id, kind, frame, frame, 0);
@@ -593,12 +593,13 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             final NvViewNode parent = nodes.get(s.nodeId(parentIndex));
             if (parent != null && parent.kind == Kind.SCROLL) sizeScrollOnce(parent);
         }
+        final int wPx = NvViewStyle.px(w, density);
+        if (n.view instanceof NvTextView && textMeasurer != null) {
+            ((NvTextView) n.view).bindHandoffFrom(textMeasurer, wPx);
+        }
         if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) return;
-        final int wPx = NvViewStyle.px(w, density), hPx = NvViewStyle.px(h, density);
-        n.x = x;
-        n.y = y;
-        n.w = w;
-        n.h = h;
+        final int hPx = NvViewStyle.px(h, density);
+        n.x = x; n.y = y; n.w = w; n.h = h;
         final ViewGroup.LayoutParams current = n.view.getLayoutParams();
         final FrameLayout.LayoutParams lp = current instanceof FrameLayout.LayoutParams
                 ? (FrameLayout.LayoutParams) current : new FrameLayout.LayoutParams(0, 0);

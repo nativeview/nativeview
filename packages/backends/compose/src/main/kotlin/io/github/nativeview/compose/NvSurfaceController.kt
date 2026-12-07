@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,12 +61,19 @@ fun rememberNvSurfaceController(
     }
     DisposableEffect(controller) {
         val appContext = context.applicationContext ?: context
+        var lastFontScale = appContext.resources.configuration.fontScale
         val callbacks = object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) {
                 controller.onTrimMemory(level)
             }
 
-            override fun onConfigurationChanged(newConfig: Configuration) {}
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                val next = newConfig.fontScale
+                if (next.isFinite() && next > 0f && kotlin.math.abs(next - lastFontScale) > 1e-4f) {
+                    lastFontScale = next
+                    controller.onFontScaleChanged(next)
+                }
+            }
 
             @Deprecated("Deprecated in Java")
             override fun onLowMemory() {
@@ -107,6 +115,13 @@ class NvSurfaceController(
     /** Last start / runtime failure, `null` while healthy. */
     var error: String? by mutableStateOf(null)
         private set
+
+    /** Monotonic epoch incremented on live OS `fontScale` changes to flush Compose text caches. */
+    var fontScaleEpoch: Int by mutableIntStateOf(0)
+        private set
+
+    private var activeTextMeasurer: NativeRuntime.TextMeasurer? = null
+    private var lastFontScale: Float = Float.NaN
 
     private val emittedBatchCallback: (ByteArray) -> Unit = { batch -> dispatchEmittedBatch(batch) }
     private val eventRingReader = EventRingReader()
@@ -222,7 +237,18 @@ class NvSurfaceController(
 
     fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?) {
         if (measurer == null && closed) return
+        activeTextMeasurer = measurer
         host.setTextMeasurer(measurer)
+        host.render()
+    }
+
+    /** Flushes stale text caches and triggers live re-measure/re-render after an OS font-scale change. */
+    fun onFontScaleChanged(fontScale: Float) {
+        if (closed || !fontScale.isFinite() || fontScale <= 0f) return
+        if (lastFontScale.isFinite() && kotlin.math.abs(fontScale - lastFontScale) <= 1e-4f) return
+        lastFontScale = fontScale
+        fontScaleEpoch++
+        host.setTextMeasurer(activeTextMeasurer)
         host.render()
     }
 

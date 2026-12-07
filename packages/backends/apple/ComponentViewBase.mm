@@ -121,6 +121,8 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
     if (@available(iOS 17.0, *)) {
       [self registerForTraitChanges:@[ [UITraitDisplayScale class] ]
                          withAction:@selector(_nvDisplayScaleDidChange)];
+      [self registerForTraitChanges:@[ [UITraitPreferredContentSizeCategory class] ]
+                         withAction:@selector(_nvContentSizeCategoryDidChange)];
     }
 #endif
     _nvHost = [[NvAppleComponentHost alloc] initWithAdapter:self errorDomain:[self nvErrorDomain]];
@@ -356,16 +358,20 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {
   [self propagateBoundsToNvHost];
 }
 
+- (void)_nvContentSizeCategoryDidChange {
+  [_nvHost invalidateForDynamicTypeChange];
+}
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 - (void)traitCollectionDidChange:(nullable UITraitCollection *)previousTraitCollection {
   [super traitCollectionDidChange:previousTraitCollection];
-  if (@available(iOS 17.0, *)) {
-    return;
-  }
-  if (previousTraitCollection != nil &&
-      previousTraitCollection.displayScale != self.traitCollection.displayScale) {
-    [self _nvDisplayScaleDidChange];
+  if (@available(iOS 17.0, *)) return;
+  if (previousTraitCollection == nil) return;
+  if (previousTraitCollection.displayScale != self.traitCollection.displayScale) [self _nvDisplayScaleDidChange];
+  if (![previousTraitCollection.preferredContentSizeCategory
+          isEqualToString:self.traitCollection.preferredContentSizeCategory]) {
+    [self _nvContentSizeCategoryDidChange];
   }
 }
 #pragma clang diagnostic pop

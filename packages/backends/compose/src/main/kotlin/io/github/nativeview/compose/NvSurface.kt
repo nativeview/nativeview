@@ -111,7 +111,7 @@ fun NvSurface(
     hostBridge: NvHostBridge? = null,
 ) {
     val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
+    val measurer = key(controller.fontScaleEpoch, density.fontScale) { rememberTextMeasurer() }
     DisposableEffect(controller, measurer, density) {
         controller.setTextMeasurer(NvComposeTextMeasurer(measurer, density))
         onDispose { controller.setTextMeasurer(null) }

@@ -184,7 +184,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             st.readOnly = readOnly;
         }
 
-        final int ime = NvTextInputHints.imeOptions(multiline, kind, mode);
+        final int ime = NvTextInputHints.imeOptions(multiline, kind, mode, secure);
         if (st.imeOptions != ime) {
             edit.setImeOptions(ime);
             st.imeOptions = ime;

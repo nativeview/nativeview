@@ -156,14 +156,14 @@ using nv::apple::NodeView;
     // its attributes) through `NvLabelCell`; field-level font / color / alignment setters would
     // only rewrite that string on every update. Wrapping still steers the field editor.
     const nv::apple::TextSpec spec = nv::apple::text_spec_from_style(node.style);
-    const bool singleLineNoWrap = node.style.white_space == NV_WHITE_SPACE_NO_WRAP;
-    const bool preservePre = node.style.white_space == NV_WHITE_SPACE_PRE;
-    lbl.usesSingleLineMode = singleLineNoWrap ? YES : NO;
-    lbl.cell.wraps = (singleLineNoWrap || preservePre) ? NO : YES;
-    lbl.selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
-                      node.style.user_select == NV_USER_SELECT_ALL)
-                         ? YES
-                         : NO;
+    const BOOL singleLineNoWrap = node.style.white_space == NV_WHITE_SPACE_NO_WRAP ? YES : NO;
+    const BOOL wraps = (node.style.white_space == NV_WHITE_SPACE_NO_WRAP ||
+                        node.style.white_space == NV_WHITE_SPACE_PRE) ? NO : YES;
+    const BOOL selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
+                             node.style.user_select == NV_USER_SELECT_ALL) ? YES : NO;
+    if (lbl.usesSingleLineMode != singleLineNoWrap) lbl.usesSingleLineMode = singleLineNoWrap;
+    if (lbl.cell.wraps != wraps) lbl.cell.wraps = wraps;
+    if (lbl.selectable != selectable) lbl.selectable = selectable;
     lbl.nvMaxLines = node.style.max_lines;
     const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
     if (lbl.nvOverline != overline || lbl.nvOverlineColor != color) {

@@ -553,10 +553,6 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   [_reconciler clearNativeNodeViews];
   _reconciling = prev;
 }
-- (void)notifyMemoryPressure:(NvMemoryPressureLevel)level {
-  (void)_session.notify_memory_pressure(level);
-  [_reconciler notifyMemoryPressure:level];
-}
 
 - (void)forceResync {
   if (_reconciling) {

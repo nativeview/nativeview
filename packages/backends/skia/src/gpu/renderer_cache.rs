@@ -169,8 +169,9 @@ impl SkiaRendererCaches {
         }
     }
 
-    /// Evicts cached typefaces, text blobs, and paragraph blobs whenever [`CosmicTextEngine::font_epoch`]
-    /// advances after dynamic custom font loading (`O(1)` single `u64` compare on steady frames).
+    /// Evicts cached typefaces, text blobs, paragraph blobs, and plugin pictures whenever
+    /// [`CosmicTextEngine::font_epoch`] advances after custom font loading or live OS font-scale
+    /// changes (`O(1)` single `u64` compare on steady frames).
     #[inline]
     pub(crate) fn sync_font_epoch(&mut self, epoch: u64) {
         if self.font_epoch != epoch {
@@ -178,6 +179,10 @@ impl SkiaRendererCaches {
             self.base_typefaces.clear();
             self.text_blobs.clear();
             self.paragraph_blobs.clear();
+            self.plugins.clear();
+            for c in &mut self.direct_caches {
+                c.run(CacheOp::Clear);
+            }
         }
     }
 

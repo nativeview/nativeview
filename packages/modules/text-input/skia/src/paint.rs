@@ -157,6 +157,16 @@ pub(crate) fn draw_text_input_cached(
     if ti.input_kind() == InputKind::Hidden {
         return;
     }
+    // Sensitive / password inputs (`secure` or `InputKind::Password`) must NEVER be recorded into
+    // `TextInputPictureCache` (evict any stale picture if a field toggled from plain to password).
+    if is_secure_node(store, id) {
+        ctx.with_cache::<TextInputPictureCache, _>(|cache, _| {
+            cache.entries.remove(&id);
+        });
+        let focus = read_focus();
+        draw_text_input_direct(store, id, &focus, ctx);
+        return;
+    }
     let rect = ctx.rect();
     let font_family = resolved_font_family(store, id);
     let key = InputPicKey {
