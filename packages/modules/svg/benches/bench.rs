@@ -10,7 +10,7 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nativeview_store::{FlatResource, ValidatedWords};
+    use nativeview_store::{FlatResource, ResourceStore, ValidatedWords};
     use nativeview_svg::{
         compute_svg_content_hash, parse_svg_path_data, ColorRgba, FillRule, Paint, SvgPicture,
         VectorShape,
@@ -49,6 +49,8 @@ mod native {
 
         let mut words = Vec::with_capacity(256);
         assert!(pic.write_words(&mut words));
+        let static_words: &'static [u32] = Box::leak(words.clone().into_boxed_slice());
+        let baked_pic = SvgPicture::from_static_words_const(static_words);
         let mut svg_out = String::with_capacity(512);
 
         c.bench_function("svg_flat_resource_encode_validate_and_view", |b| {
@@ -64,12 +66,47 @@ mod native {
             });
         });
 
+        let shapes = pic.shapes();
         c.bench_function("svg_compute_content_hash", |b| {
             b.iter(|| {
                 black_box(compute_svg_content_hash(
                     black_box(pic.view_box),
-                    black_box(&pic.shapes),
+                    black_box(&shapes),
                 ))
+            });
+        });
+
+        let mut warm_baked = ResourceStore::default();
+        let _ = warm_baked.intern(&baked_pic);
+        c.bench_function("svg_intern_baked_static_warm", |b| {
+            b.iter(|| {
+                let id = warm_baked.intern(black_box(&baked_pic));
+                warm_baked.release(id);
+                black_box(id)
+            });
+        });
+
+        let mut warm_dynamic = ResourceStore::default();
+        let _ = warm_dynamic.intern(&pic);
+        c.bench_function("svg_intern_dynamic_shapes_warm", |b| {
+            b.iter(|| {
+                let id = warm_dynamic.intern(black_box(&pic));
+                warm_dynamic.release(id);
+                black_box(id)
+            });
+        });
+
+        c.bench_function("svg_intern_baked_static_cold", |b| {
+            b.iter(|| {
+                let mut rs = ResourceStore::default();
+                black_box(rs.intern(black_box(&baked_pic)))
+            });
+        });
+
+        c.bench_function("svg_intern_dynamic_shapes_cold", |b| {
+            b.iter(|| {
+                let mut rs = ResourceStore::default();
+                black_box(rs.intern(black_box(&pic)))
             });
         });
     }

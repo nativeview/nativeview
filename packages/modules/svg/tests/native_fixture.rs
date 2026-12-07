@@ -84,7 +84,8 @@ fn native_paint_expectations_follow_the_tint_rule() {
     let mut lines = EXPECT.lines().filter(|l| !l.is_empty() && !l.starts_with('#'));
     let tint = hex(lines.next().and_then(|l| l.strip_prefix("tint ")).expect("first line: `tint RRGGBBAA`"));
     assert!(tint.a < 255, "a translucent tint exercises the opacity product");
-    let shapes = native_paint().shapes;
+    let pic = native_paint();
+    let shapes = pic.shapes();
     let covers: Vec<(Cover, bool)> = shapes
         .iter()
         .flat_map(|s| {

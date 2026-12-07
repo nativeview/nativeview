@@ -29,15 +29,144 @@ use crate::picture::{
 use crate::{MAX_SVG_CMDS, MAX_SVG_OPS, MAX_SVG_SHAPES};
 
 /// `[op_count, hash_lo, hash_hi, vx, vy, vw, vh]`.
-const HEADER_WORDS: usize = 7;
+pub(crate) const HEADER_WORDS: usize = 7;
 /// First word covered by `content_hash` (the `viewBox`).
 const HASHED_FROM: usize = 3;
+/// Stable `FlatResource::KIND` for `SvgPicture` (`Key64::of("nv.res.svg_picture")`).
+pub(crate) const SVG_PICTURE_KIND: Key64 = Key64::of(SVG_PICTURE_CODEC_DESC.kind_name);
+
+#[inline(always)]
+const fn is_finite_f32_bits(w: u32) -> bool {
+    (w & 0x7F80_0000) != 0x7F80_0000
+}
+
+#[inline(always)]
+const fn is_positive_finite_f32_bits(w: u32) -> bool {
+    is_finite_f32_bits(w) && (w & 0x8000_0000) == 0 && (w & 0x7FFF_FFFF) != 0
+}
+
+#[inline(always)]
+const fn is_non_negative_finite_f32_bits(w: u32) -> bool {
+    is_finite_f32_bits(w) && ((w & 0x8000_0000) == 0 || (w & 0x7FFF_FFFF) == 0)
+}
+
+/// Validates canonical flat `nv.res.svg_picture` words in `const fn`, returning
+/// `(content_hash, view_box, has_current_color)` on success.
+pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<(u64, (f32, f32, f32, f32), bool)> {
+    if words.len() < HEADER_WORDS {
+        return None;
+    }
+    if !is_finite_f32_bits(words[3])
+        || !is_finite_f32_bits(words[4])
+        || !is_positive_finite_f32_bits(words[5])
+        || !is_positive_finite_f32_bits(words[6])
+    {
+        return None;
+    }
+    let op_count = words[0] as usize;
+    if op_count > MAX_SVG_OPS {
+        return None;
+    }
+    let mut pos = HEADER_WORDS;
+    let mut shapes = 0usize;
+    let mut cmds = 0usize;
+    let mut has_current_color = false;
+    let mut op_idx = 0usize;
+    while op_idx < op_count {
+        if pos >= words.len() {
+            return None;
+        }
+        let tag = words[pos];
+        let Some(payload) = op_payload_words(tag) else {
+            return None;
+        };
+        let next = pos + 1 + payload;
+        if next > words.len() {
+            return None;
+        }
+        if tag == OP_PAINT_PATH {
+            let flags = words[pos + 1];
+            let fill = words[pos + 2];
+            let stroke = words[pos + 3];
+            let width_bits = words[pos + 4];
+            shapes += 1;
+            cmds = 0;
+            if !validate_flat_op_bit_flags(PAINT_FLAG_BITS, flags)
+                || !PaintSlot::FILL.is_canonical(flags, fill)
+                || !PaintSlot::STROKE.is_canonical(flags, stroke)
+                || !is_non_negative_finite_f32_bits(width_bits)
+                || shapes > MAX_SVG_SHAPES
+            {
+                return None;
+            }
+            if (flags & (PAINT_FILL_CURRENT_COLOR | PAINT_STROKE_CURRENT_COLOR)) != 0 {
+                has_current_color = true;
+            }
+        } else {
+            cmds += 1;
+            if cmds > MAX_SVG_CMDS {
+                return None;
+            }
+            let mut k = 0usize;
+            while k < payload {
+                if !is_finite_f32_bits(words[pos + 1 + k]) {
+                    return None;
+                }
+                k += 1;
+            }
+        }
+        pos = next;
+        op_idx += 1;
+    }
+    // Every path is painted: no dangling commands after the last `PaintPath`.
+    if pos != words.len() || cmds != 0 {
+        return None;
+    }
+    let mut h = Xxh64Hasher::new(0);
+    let mut i = HASHED_FROM;
+    while i < words.len() {
+        h.update_u32(words[i]);
+        i += 1;
+    }
+    let expected = (words[1] as u64) | ((words[2] as u64) << 32);
+    if h.digest() != expected {
+        return None;
+    }
+    Some((
+        expected,
+        (
+            f32::from_bits(words[3]),
+            f32::from_bits(words[4]),
+            f32::from_bits(words[5]),
+            f32::from_bits(words[6]),
+        ),
+        has_current_color,
+    ))
+}
+
+/// Computes the exact `ResourceStore` dedup hash (`xxh64(le_bytes(words), SvgPicture::KIND.0)`)
+/// in `const fn` so baked icons intern with zero runtime hashing.
+pub(crate) const fn compute_svg_resource_hash_const(words: &[u32]) -> u64 {
+    let mut h = Xxh64Hasher::new(SVG_PICTURE_KIND.0);
+    let mut i = 0usize;
+    while i < words.len() {
+        h.update_u32(words[i]);
+        i += 1;
+    }
+    h.digest()
+}
 
 /// Zero-copy borrowed view over validated flat [`SvgPicture`] words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SvgPictureView<'a>(&'a [u32]);
 
 impl<'a> SvgPictureView<'a> {
+    /// Internal constructor for words already validated by `validate_svg_words_const`.
+    #[inline(always)]
+    pub(crate) const fn from_validated_slice(words: &'a [u32]) -> Self {
+        Self(words)
+    }
+
     /// Canonical flat words backing this view (the cache identity of the picture).
     #[inline(always)]
     pub fn words(self) -> &'a [u32] {
@@ -125,10 +254,20 @@ impl<'a> SvgPictureView<'a> {
         view_box_transform(self.view_box(), dst_x, dst_y, dst_w, dst_h)
     }
 
-    /// Materializes an owned [`SvgPicture`] from this zero-copy view.
+    /// Materializes an owned [`SvgPicture`] from this zero-copy view without decoding into
+    /// intermediate `Vec<VectorShape>` allocations.
     pub fn to_owned(self) -> SvgPicture {
-        let shapes: Vec<VectorShape> = self
-            .shapes()
+        SvgPicture::from_prevalidated_owned_words(
+            self.content_hash(),
+            self.view_box(),
+            self.has_current_color(),
+            Arc::from(self.0),
+        )
+    }
+
+    /// Materializes decoded [`VectorShape`]s for inspection APIs (`SvgPicture::shapes`).
+    pub(crate) fn decode_shapes(self) -> Vec<VectorShape> {
+        self.shapes()
             .map(|s| VectorShape {
                 path: Arc::from(s.cmds().collect::<Vec<_>>()),
                 fill: s.fill(),
@@ -136,8 +275,7 @@ impl<'a> SvgPictureView<'a> {
                 stroke_width: s.stroke_width(),
                 fill_rule: s.fill_rule(),
             })
-            .collect();
-        SvgPicture::new(self.view_box(), shapes)
+            .collect()
     }
 }
 
@@ -346,34 +484,37 @@ pub fn compute_svg_content_hash(view_box: (f32, f32, f32, f32), shapes: &[Vector
     h.digest()
 }
 
-impl SvgPicture {
-    /// Materializes a picture from canonical flat words (e.g. the `static` words
-    /// `nativeview_svg_macros::svg_picture!` bakes from an SVG file at compile time); `None` when they
-    /// fail [`FlatResource::validate`].
-    pub fn from_words(words: &[u32]) -> Option<Self> {
-        ValidatedWords::<Self>::try_new(words).map(|w| Self::view(w).to_owned())
-    }
-}
-
 impl FlatResource for SvgPicture {
-    const KIND: Key64 = Key64::of(SVG_PICTURE_CODEC_DESC.kind_name);
+    const KIND: Key64 = SVG_PICTURE_KIND;
     type View<'a> = SvgPictureView<'a>;
 
+    #[inline]
+    fn validated_words_with_hash(&self) -> Option<(&[u32], u64)> {
+        self.prevalidated_words_and_hash()
+    }
+
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        let cmds: usize = self.shapes.iter().map(|s| s.path.len()).sum();
-        if self.shapes.len() > MAX_SVG_SHAPES
-            || self.shapes.iter().any(|s| s.path.len() > MAX_SVG_CMDS)
-            || cmds + self.shapes.len() > MAX_SVG_OPS
+        if let Some((words, _)) = self.prevalidated_words_and_hash() {
+            out.extend_from_slice(words);
+            return true;
+        }
+        let Some(shapes) = self.shapes_slice() else {
+            return false;
+        };
+        let cmds: usize = shapes.iter().map(|s| s.path.len()).sum();
+        if shapes.len() > MAX_SVG_SHAPES
+            || shapes.iter().any(|s| s.path.len() > MAX_SVG_CMDS)
+            || cmds + shapes.len() > MAX_SVG_OPS
         {
             return false;
         }
         let start = out.len();
         out.extend_from_slice(&[
-            (cmds + self.shapes.len()) as u32,
+            (cmds + shapes.len()) as u32,
             self.content_hash as u32,
             (self.content_hash >> 32) as u32,
         ]);
-        emit_body_words(self.view_box, &self.shapes, &mut |w| out.push(w));
+        emit_body_words(self.view_box, shapes, &mut |w| out.push(w));
         // Producers intern exactly what replicas accept (finite geometry, matching hash).
         if !Self::validate(&out[start..]) {
             out.truncate(start);
@@ -382,56 +523,9 @@ impl FlatResource for SvgPicture {
         true
     }
 
+    #[inline]
     fn validate(words: &[u32]) -> bool {
-        let finite = |w: &u32| f32::from_bits(*w).is_finite();
-        if words.len() < HEADER_WORDS || !words[3..HEADER_WORDS].iter().all(finite) {
-            return false;
-        }
-        let (vw, vh) = (f32::from_bits(words[5]), f32::from_bits(words[6]));
-        let op_count = words[0] as usize;
-        if !(vw > 0.0 && vh > 0.0) || op_count > MAX_SVG_OPS {
-            return false;
-        }
-        let (mut pos, mut shapes, mut cmds) = (HEADER_WORDS, 0usize, 0usize);
-        for _ in 0..op_count {
-            let Some(&tag) = words.get(pos) else {
-                return false;
-            };
-            let Some(payload) = op_payload_words(tag) else {
-                return false;
-            };
-            let next = pos + 1 + payload;
-            let Some(args) = words.get(pos + 1..next) else {
-                return false;
-            };
-            if tag == OP_PAINT_PATH {
-                let [flags, fill, stroke, width] = [args[0], args[1], args[2], args[3]];
-                let width = f32::from_bits(width);
-                shapes += 1;
-                cmds = 0;
-                if !validate_flat_op_bit_flags(PAINT_FLAG_BITS, flags)
-                    || !PaintSlot::FILL.is_canonical(flags, fill)
-                    || !PaintSlot::STROKE.is_canonical(flags, stroke)
-                    || !(width.is_finite() && width >= 0.0)
-                    || shapes > MAX_SVG_SHAPES
-                {
-                    return false;
-                }
-            } else {
-                cmds += 1;
-                if cmds > MAX_SVG_CMDS || !args.iter().all(finite) {
-                    return false;
-                }
-            }
-            pos = next;
-        }
-        // Every path is painted: no dangling commands after the last `PaintPath`.
-        if pos != words.len() || cmds != 0 {
-            return false;
-        }
-        let mut h = Xxh64Hasher::new(0);
-        words[HASHED_FROM..].iter().for_each(|&w| h.update_u32(w));
-        h.digest() == (u64::from(words[1]) | (u64::from(words[2]) << 32))
+        validate_svg_words_const(words).is_some()
     }
 
     #[inline(always)]

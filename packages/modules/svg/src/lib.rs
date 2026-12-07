@@ -222,18 +222,17 @@ mod tests {
         }
         // Degenerate extents and negative stroke widths are rejected too (on write and on read).
         // Fixtures carry a correctly recomputed hash, so only the new checks can reject them.
-        let rehashed = |view_box: (f32, f32, f32, f32), shapes: Arc<[VectorShape]>| SvgPicture {
-            content_hash: compute_svg_content_hash(view_box, &shapes),
-            view_box,
-            shapes,
+        let rehashed = |view_box: (f32, f32, f32, f32), shapes: Arc<[VectorShape]>| {
+            SvgPicture::from_raw_shapes(view_box, shapes)
         };
-        let zero_extent = rehashed((0.0, 0.0, 0.0, 24.0), rich.shapes.clone());
+        let rich_shapes: Arc<[VectorShape]> = Arc::from(rich.shapes().as_ref());
+        let zero_extent = rehashed((0.0, 0.0, 0.0, 24.0), Arc::clone(&rich_shapes));
         assert!(!zero_extent.write_words(&mut Vec::new()), "zero-width viewBox must not intern");
-        let mut neg_shapes = rich.shapes.to_vec();
+        let mut neg_shapes = rich_shapes.to_vec();
         neg_shapes[0].stroke_width = -1.0;
         let neg_stroke = rehashed(rich.view_box, Arc::from(neg_shapes));
         assert!(!neg_stroke.write_words(&mut Vec::new()), "negative stroke width must not intern");
-        let mut ok_shapes = rich.shapes.to_vec();
+        let mut ok_shapes = rich_shapes.to_vec();
         ok_shapes[0].stroke_width = 3.0;
         assert!(rehashed(rich.view_box, Arc::from(ok_shapes)).write_words(&mut Vec::new()));
 

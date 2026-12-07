@@ -1,15 +1,90 @@
-//! `svg_picture!` expands to the same picture `SvgPicture::from_markup` parses at run time.
+//! `svg_picture!` expands to a compile-time validated, zero-decode, zero-rehash static
+//! `SvgPicture` equal to `SvgPicture::from_markup` and zero-allocation on construct, clone,
+//! equality, and warm `ResourceStore` / `NodeStore` interning.
 
-use nativeview_svg::{Paint, SvgPicture};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceStore};
+use nativeview_svg::{Paint, Svg, SvgPicture};
 use nativeview_svg_macros::svg_picture;
+use nativeview_test_support::{install_counting_allocator, measure_allocs};
+
+install_counting_allocator!();
+
+/// Compile-time `const` evaluation proves zero runtime decode / validation / hashing.
+const BAKED_MIXED: SvgPicture = svg_picture!("tests/mixed.svg");
 
 #[test]
 fn baked_picture_equals_the_runtime_parse() {
     let baked: SvgPicture = svg_picture!("tests/mixed.svg");
     let parsed = SvgPicture::from_markup(include_str!("mixed.svg")).expect("valid markup");
+    assert!(baked.as_static_words().is_some(), "baked picture must borrow static words");
+    assert!(baked.has_current_color());
+    assert_eq!(baked, BAKED_MIXED);
     assert_eq!(baked, parsed);
+    assert_eq!(parsed, baked);
     assert_eq!(baked.content_hash, parsed.content_hash);
-    let paints: Vec<_> = baked.shapes.iter().map(|s| (s.fill, s.stroke)).collect();
+    let shapes = baked.shapes();
+    let paints: Vec<_> = shapes.iter().map(|s| (s.fill, s.stroke)).collect();
     assert!(paints.iter().any(|(f, _)| *f == Some(Paint::CurrentColor { alpha: 64 })), "{paints:?}");
     assert!(paints.iter().any(|(f, _)| matches!(f, Some(Paint::Color(_)))), "{paints:?}");
+}
+
+#[test]
+fn baked_picture_construct_clone_eq_and_warm_intern_are_zero_alloc() {
+    // Positive probe proving CountingAlloc is active on this thread.
+    let (_, probe) = measure_allocs(|| std::hint::black_box(vec![1u8; 32]));
+    assert!(probe.allocs >= 1, "CountingAlloc must observe heap allocations");
+
+    // Warm ResourceStore dedup slot + release work_stack once so steady-state intern/release
+    // exercises the pre-validated fast path with 0 allocations.
+    let mut resources = ResourceStore::default();
+    let first_id = resources.intern(&BAKED_MIXED);
+    assert!(!first_id.is_none());
+    let warm_dup = resources.intern(&BAKED_MIXED);
+    assert_eq!(warm_dup, first_id);
+    resources.release(warm_dup);
+
+    // Warm NodeStore + ChangeSet with one initial mount AND one steady-state edit so internal
+    // transaction scratch buffers are pre-sized before measuring.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Svg>(n).picture(Some(&BAKED_MIXED));
+        tx.commit_into(&mut changes);
+        n
+    };
+    {
+        let mut tx = store.tx();
+        tx.edit::<Svg>(node).picture(Some(&BAKED_MIXED));
+        tx.commit_into(&mut changes);
+    }
+
+    let (_, pic_stats) = measure_allocs(|| {
+        let p1 = svg_picture!("tests/mixed.svg");
+        let p2 = p1.clone();
+        assert_eq!(p1, p2);
+        assert!(p1.as_static_words().is_some());
+        let id = resources.intern(&p1);
+        assert_eq!(id, first_id);
+        resources.release(id);
+    });
+    assert_eq!(
+        (pic_stats.allocs, pic_stats.bytes),
+        (0, 0),
+        "baked svg_picture! construct/clone/eq/warm ResourceStore::intern must perform 0 heap allocations"
+    );
+
+    let (_, commit_stats) = measure_allocs(|| {
+        let p = svg_picture!("tests/mixed.svg");
+        let mut tx = store.tx();
+        tx.edit::<Svg>(node).picture(Some(&p));
+        tx.commit_into(&mut changes);
+    });
+    assert_eq!(
+        (commit_stats.allocs, commit_stats.bytes),
+        (0, 0),
+        "steady-state NodeStore commit with baked svg_picture! must perform 0 heap allocations"
+    );
 }

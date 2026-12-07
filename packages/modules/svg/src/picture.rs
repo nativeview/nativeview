@@ -2,12 +2,16 @@
 //! `FillRule`), deterministic content hashing for O(1) GPU/raster cache lookup, and XSS-safe
 //! inline `<svg>` HTML emission.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use nativeview_abi::num::write_f32;
 use nativeview_abi::ColorRgba;
 
-use crate::flat::compute_svg_content_hash;
+use crate::flat::{
+    compute_svg_content_hash, compute_svg_resource_hash_const, validate_svg_words_const,
+    SvgPictureView,
+};
 use crate::path_parser::MAX_SVG_COORD_ABS;
 pub use crate::path_parser::{parse_svg_path_data, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES};
 
@@ -297,13 +301,32 @@ pub(crate) fn write_shape_into(
     );
 }
 
-/// Immutable, content-hashed typed vector picture ready for zero-serialization native Skia
-/// caching and injection-free inline Web `<svg>` emission.
+#[derive(Debug, Clone)]
+enum SvgPictureRepr {
+    /// Compile-time baked canonical flat words + precomputed `ResourceStore` dedup hash.
+    /// Zero decode, zero rehash, zero heap allocation on construct, clone, and warm intern.
+    Static {
+        words: &'static [u32],
+        resource_hash: u64,
+    },
+    /// Dynamically validated canonical flat words + precomputed `ResourceStore` dedup hash.
+    /// Zero decode into `Vec<VectorShape>`.
+    OwnedWords {
+        words: Arc<[u32]>,
+        resource_hash: u64,
+    },
+    /// Dynamically authored typed shapes (`SvgPicture::new`, `from_paths`, `from_markup`).
+    Shapes(Arc<[VectorShape]>),
+}
+
+/// Immutable, content-hashed typed vector picture ready for zero-decode static interning,
+/// O(1) GPU/raster caching, and injection-free inline Web `<svg>` emission.
 #[derive(Debug, Clone)]
 pub struct SvgPicture {
     pub content_hash: u64,
     pub view_box: (f32, f32, f32, f32),
-    pub shapes: Arc<[VectorShape]>,
+    has_current_color: bool,
+    repr: SvgPictureRepr,
 }
 
 impl SvgPicture {
@@ -312,11 +335,162 @@ impl SvgPicture {
     pub fn new(view_box: (f32, f32, f32, f32), shapes: impl Into<Vec<VectorShape>>) -> Self {
         let vb = sanitize_view_box(view_box);
         let shapes_arc: Arc<[VectorShape]> = Arc::from(shapes.into());
-        let content_hash = compute_svg_content_hash(vb, &shapes_arc);
+        Self::from_raw_shapes(vb, shapes_arc)
+    }
+
+    pub(crate) fn from_raw_shapes(view_box: (f32, f32, f32, f32), shapes: Arc<[VectorShape]>) -> Self {
+        let content_hash = compute_svg_content_hash(view_box, &shapes);
+        let has_current_color = shapes.iter().any(|s| {
+            s.fill.is_some_and(Paint::is_current_color)
+                || s.stroke.is_some_and(Paint::is_current_color)
+        });
         Self {
             content_hash,
-            view_box: vb,
-            shapes: shapes_arc,
+            view_box,
+            has_current_color,
+            repr: SvgPictureRepr::Shapes(shapes),
+        }
+    }
+
+    /// Compile-time constructor borrowing pre-baked canonical flat `nv.res.svg_picture` words
+    /// with zero runtime decode, zero rehash, and zero heap allocation.
+    ///
+    /// Panics (failing const-eval at compile time when used in `const`) if `words` are invalid.
+    pub const fn from_static_words_const(words: &'static [u32]) -> Self {
+        let Some((content_hash, view_box, has_current_color)) = validate_svg_words_const(words) else {
+            panic!("invalid static nv.res.svg_picture words");
+        };
+        let resource_hash = compute_svg_resource_hash_const(words);
+        Self {
+            content_hash,
+            view_box,
+            has_current_color,
+            repr: SvgPictureRepr::Static {
+                words,
+                resource_hash,
+            },
+        }
+    }
+
+    /// Borrowed `const fn` constructor over canonical flat `nv.res.svg_picture` words; `None` when
+    /// `words` fail structural, flag, or hash validation.
+    pub const fn from_static_words(words: &'static [u32]) -> Option<Self> {
+        let Some((content_hash, view_box, has_current_color)) = validate_svg_words_const(words) else {
+            return None;
+        };
+        let resource_hash = compute_svg_resource_hash_const(words);
+        Some(Self {
+            content_hash,
+            view_box,
+            has_current_color,
+            repr: SvgPictureRepr::Static {
+                words,
+                resource_hash,
+            },
+        })
+    }
+
+    /// Validates and wraps canonical flat `nv.res.svg_picture` words without decoding them into
+    /// intermediate `Vec<VectorShape>` allocations; `None` when they fail validation.
+    pub fn from_words(words: &[u32]) -> Option<Self> {
+        let (content_hash, view_box, has_current_color) = validate_svg_words_const(words)?;
+        Some(Self::from_prevalidated_owned_words(
+            content_hash,
+            view_box,
+            has_current_color,
+            Arc::from(words),
+        ))
+    }
+
+    pub(crate) fn from_prevalidated_owned_words(
+        content_hash: u64,
+        view_box: (f32, f32, f32, f32),
+        has_current_color: bool,
+        words: Arc<[u32]>,
+    ) -> Self {
+        let resource_hash = compute_svg_resource_hash_const(&words);
+        Self {
+            content_hash,
+            view_box,
+            has_current_color,
+            repr: SvgPictureRepr::OwnedWords {
+                words,
+                resource_hash,
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn prevalidated_words_and_hash(&self) -> Option<(&[u32], u64)> {
+        match &self.repr {
+            SvgPictureRepr::Static {
+                words,
+                resource_hash,
+            } => Some((words, *resource_hash)),
+            SvgPictureRepr::OwnedWords {
+                words,
+                resource_hash,
+            } => Some((words, *resource_hash)),
+            SvgPictureRepr::Shapes(_) => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn shapes_slice(&self) -> Option<&[VectorShape]> {
+        match &self.repr {
+            SvgPictureRepr::Shapes(s) => Some(s),
+            SvgPictureRepr::Static { .. } | SvgPictureRepr::OwnedWords { .. } => None,
+        }
+    }
+
+    /// `true` when at least one shape uses [`Paint::CurrentColor`]; `false` pictures are
+    /// tint-invariant.
+    #[inline(always)]
+    pub const fn has_current_color(&self) -> bool {
+        self.has_current_color
+    }
+
+    /// Canonical flat words if this picture is backed by pre-validated flat words (`svg_picture!`
+    /// or [`Self::from_words`]).
+    #[inline]
+    pub fn as_words(&self) -> Option<&[u32]> {
+        self.prevalidated_words_and_hash().map(|(w, _)| w)
+    }
+
+    /// Static flat words if this picture was constructed via `svg_picture!` / [`Self::from_static_words`].
+    #[inline]
+    pub const fn as_static_words(&self) -> Option<&'static [u32]> {
+        match self.repr {
+            SvgPictureRepr::Static { words, .. } => Some(words),
+            SvgPictureRepr::OwnedWords { .. } | SvgPictureRepr::Shapes(_) => None,
+        }
+    }
+
+    /// Returns the picture's shapes (borrowed for [`Self::new`], decoded on demand for word-backed
+    /// pictures). Hot rendering and `NodeStore` interning read the flat words directly without
+    /// calling this.
+    pub fn shapes(&self) -> Cow<'_, [VectorShape]> {
+        match &self.repr {
+            SvgPictureRepr::Shapes(s) => Cow::Borrowed(s),
+            SvgPictureRepr::Static { words, .. } => {
+                Cow::Owned(SvgPictureView::from_validated_slice(words).decode_shapes())
+            }
+            SvgPictureRepr::OwnedWords { words, .. } => {
+                Cow::Owned(SvgPictureView::from_validated_slice(words).decode_shapes())
+            }
+        }
+    }
+
+    /// Number of shapes in this picture.
+    pub fn shape_count(&self) -> usize {
+        match &self.repr {
+            SvgPictureRepr::Shapes(s) => s.len(),
+            SvgPictureRepr::Static { words, .. } => {
+                SvgPictureView::from_validated_slice(words).shapes().count()
+            }
+            SvgPictureRepr::OwnedWords { words, .. } => {
+                SvgPictureView::from_validated_slice(words).shapes().count()
+            }
         }
     }
 
@@ -351,13 +525,24 @@ impl SvgPicture {
         Self::new((0.0, 0.0, width, height), shapes)
     }
 
-    /// Returns `true` if two `SvgPicture` handles share the same underlying `Arc` allocation
-    /// (the O(1) fast path of `==`).
+    /// Returns `true` if two `SvgPicture` handles share the same underlying static slice or `Arc`
+    /// allocation (the O(1) fast path of `==`).
     #[inline]
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        self.content_hash == other.content_hash
-            && self.view_box == other.view_box
-            && Arc::ptr_eq(&self.shapes, &other.shapes)
+        if self.content_hash != other.content_hash || self.view_box != other.view_box {
+            return false;
+        }
+        match (&self.repr, &other.repr) {
+            (SvgPictureRepr::Static { words: a, .. }, SvgPictureRepr::Static { words: b, .. }) => {
+                core::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len()
+            }
+            (
+                SvgPictureRepr::OwnedWords { words: a, .. },
+                SvgPictureRepr::OwnedWords { words: b, .. },
+            ) => Arc::ptr_eq(a, b),
+            (SvgPictureRepr::Shapes(a), SvgPictureRepr::Shapes(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 
     /// Writes canonical `viewBox` attribute value (`"vx vy vw vh"`) into `out`.
@@ -368,37 +553,59 @@ impl SvgPicture {
     /// Writes `<path .../>` child elements for all shapes directly into `out` (zero XSS because
     /// every coordinate and color is formatted from strictly typed numeric values).
     pub fn write_svg_children_into(&self, tint: Option<ColorRgba>, out: &mut String) {
-        for shape in self.shapes.iter() {
-            let (fill, stroke) = shape.effective_colors(tint);
-            write_shape_into(
-                shape.path.iter().copied(),
-                fill,
-                stroke,
-                shape.stroke_width,
-                shape.fill_rule,
-                out,
-            );
+        match &self.repr {
+            SvgPictureRepr::Static { words, .. } => {
+                SvgPictureView::from_validated_slice(words).write_svg_children_into(tint, out);
+            }
+            SvgPictureRepr::OwnedWords { words, .. } => {
+                SvgPictureView::from_validated_slice(words).write_svg_children_into(tint, out);
+            }
+            SvgPictureRepr::Shapes(shapes) => {
+                for shape in shapes.iter() {
+                    let (fill, stroke) = shape.effective_colors(tint);
+                    write_shape_into(
+                        shape.path.iter().copied(),
+                        fill,
+                        stroke,
+                        shape.stroke_width,
+                        shape.fill_rule,
+                        out,
+                    );
+                }
+            }
         }
     }
 
     /// Writes `<path .../>` child elements preserving `Paint::CurrentColor` as
     /// `currentColor` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`).
     pub fn write_svg_children_current_color_into(&self, out: &mut String) {
-        for shape in self.shapes.iter() {
-            write_shape_paints_into(
-                shape.path.iter().copied(),
-                shape.fill,
-                shape.stroke,
-                shape.stroke_width,
-                shape.fill_rule,
-                out,
-            );
+        match &self.repr {
+            SvgPictureRepr::Static { words, .. } => {
+                SvgPictureView::from_validated_slice(words)
+                    .write_svg_children_current_color_into(out);
+            }
+            SvgPictureRepr::OwnedWords { words, .. } => {
+                SvgPictureView::from_validated_slice(words)
+                    .write_svg_children_current_color_into(out);
+            }
+            SvgPictureRepr::Shapes(shapes) => {
+                for shape in shapes.iter() {
+                    write_shape_paints_into(
+                        shape.path.iter().copied(),
+                        shape.fill,
+                        shape.stroke,
+                        shape.stroke_width,
+                        shape.fill_rule,
+                        out,
+                    );
+                }
+            }
         }
     }
 
     /// Emits a self-contained, XSS-safe inline `<svg viewBox="...">...</svg>` HTML fragment.
     pub fn to_inline_svg_html(&self, width: f32, height: f32, tint: Option<ColorRgba>) -> String {
-        let mut out = String::with_capacity(128 + self.shapes.len() * 64);
+        let mut out = String::with_capacity(128 + self.shape_count() * 64);
         out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"");
         self.write_view_box_into(&mut out);
         out.push('"');
@@ -431,14 +638,42 @@ impl SvgPicture {
     }
 }
 
-/// Value equality, O(1) for clones of one picture (render props compare these every render):
-/// shared shapes or differing hash / viewBox decide without walking any command.
+fn words_equal_shapes(words: &[u32], shapes: &[VectorShape]) -> bool {
+    let mut iter = SvgPictureView::from_validated_slice(words).shapes();
+    for shape in shapes {
+        let Some(view) = iter.next() else {
+            return false;
+        };
+        if view.fill() != shape.fill
+            || view.stroke() != shape.stroke
+            || view.stroke_width() != shape.stroke_width
+            || view.fill_rule() != shape.fill_rule
+            || view.cmd_count() != shape.path.len()
+            || !view.cmds().eq(shape.path.iter().copied())
+        {
+            return false;
+        }
+    }
+    iter.next().is_none()
+}
+
+/// Value equality, O(1) for clones/copies of one picture (render props compare these every render):
+/// shared backing or differing hash / viewBox decide without walking any command; mixed word vs
+/// shape comparisons walk zero-allocation iterators.
 impl PartialEq for SvgPicture {
     fn eq(&self, other: &Self) -> bool {
-        self.ptr_eq(other)
-            || (self.content_hash == other.content_hash
-                && self.view_box == other.view_box
-                && self.shapes == other.shapes)
+        if self.ptr_eq(other) {
+            return true;
+        }
+        if self.content_hash != other.content_hash || self.view_box != other.view_box {
+            return false;
+        }
+        match (self.as_words(), other.as_words()) {
+            (Some(a), Some(b)) => a == b,
+            (Some(w), None) => other.shapes_slice().is_some_and(|s| words_equal_shapes(w, s)),
+            (None, Some(w)) => self.shapes_slice().is_some_and(|s| words_equal_shapes(w, s)),
+            (None, None) => self.shapes_slice() == other.shapes_slice(),
+        }
     }
 }
 

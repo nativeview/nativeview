@@ -14,7 +14,9 @@ nativeview-store = { workspace = true }
 nativeview-svg = { workspace = true, features = ["markup"] }
 
 [dev-dependencies]
+nativeview-store = { workspace = true }
 nativeview-svg = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

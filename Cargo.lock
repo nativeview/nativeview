@@ -4840,6 +4840,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-store",
  "nativeview-svg",
+ "nativeview-test-support",
 ]
 
 [[package]]

@@ -132,20 +132,22 @@ fn every_svg_node_realizes_a_parsed_picture_at_its_size() {
     assert_eq!(ids.len(), 36);
     for (id, w, h) in &ids {
         let (pic, _, rect) = g.svg(id);
-        assert!(pic.shapes.iter().all(|s| !s.path.is_empty()) && !pic.shapes.is_empty(), "{id}: empty picture");
+        let shapes = pic.shapes();
+        assert!(shapes.iter().all(|s| !s.path.is_empty()) && !shapes.is_empty(), "{id}: empty picture");
         assert_eq!((rect.width, rect.height), (*w, *h), "{id}: layout size");
     }
     // Upstream Lucide files: all on a 24x24 viewBox with 2-unit strokes and no fill.
     for name in ICONS {
         let (pic, ..) = g.svg(&format!("ks-svg-icon-{name}"));
+        let shapes = pic.shapes();
         assert_eq!(pic.view_box, (0.0, 0.0, 24.0, 24.0), "{name}");
-        assert!(pic.shapes.iter().all(|s| s.fill.is_none() && s.stroke.is_some() && s.stroke_width == 2.0), "{name}");
+        assert!(shapes.iter().all(|s| s.fill.is_none() && s.stroke.is_some() && s.stroke_width == 2.0), "{name}");
     }
     // Fill rules reach the picture.
     for (rule, want) in [("nonzero", FillRule::NonZero), ("evenodd", FillRule::EvenOdd)] {
         for kind in ["star", "rings"] {
             let (pic, ..) = g.svg(&format!("ks-svg-{kind}-{rule}"));
-            assert!(pic.shapes.iter().all(|s| s.fill_rule == want), "{kind} {rule}");
+            assert!(pic.shapes().iter().all(|s| s.fill_rule == want), "{kind} {rule}");
         }
     }
 }
@@ -193,7 +195,7 @@ fn tint_reaches_only_current_color_paints() {
     let ssr = g.web.render_ssr(g.app.surface().store());
     let html = &ssr.html;
     let (pic, ..) = g.svg("ks-svg-mixed-accent");
-    let paints: Vec<_> = pic.shapes.iter().map(|s| (s.fill, s.stroke)).collect();
+    let paints: Vec<_> = pic.shapes().iter().map(|s| (s.fill, s.stroke)).collect();
     assert_eq!(
         paints,
         [

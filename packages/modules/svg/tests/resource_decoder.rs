@@ -45,7 +45,7 @@ fn svg_decoder_chain_handles_both_flat_and_markup() {
     let markup = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2 L22 2 L22 22 Z" fill="#000"/></svg>"##;
     let from_markup = chain.decode(markup, &()).unwrap().unwrap();
     assert_eq!(from_markup.value.view_box, (0.0, 0.0, 24.0, 24.0));
-    assert_eq!(from_markup.value.shapes.len(), 1);
+    assert_eq!(from_markup.value.shapes().len(), 1);
 
     let mut words = Vec::new();
     assert!(from_markup.value.write_words(&mut words));

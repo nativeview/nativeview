@@ -12,11 +12,11 @@ use nativeview_svg::SvgPicture;
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 
 /// `svg_picture!("assets/icons/house.svg")`: the [`nativeview_svg::SvgPicture`] of an SVG file (path
-/// relative to the calling crate's `Cargo.toml`), parsed at compile time. Markup outside the
-/// static icon subset is a compile error naming the file and the reason; editing the file
-/// rebuilds the caller. The calling crate depends on `nativeview-svg` (the expansion names
-/// `::nativeview_svg`). Each evaluation decodes the embedded words, so keep the result in a
-/// `LazyLock` (clones share their shapes).
+/// relative to the calling crate's `Cargo.toml`), parsed and validated at compile time. Markup
+/// outside the static icon subset is a compile error naming the file and the reason; editing the
+/// file rebuilds the caller. The calling crate depends on `nativeview-svg` (the expansion names
+/// `::nativeview_svg`). Evaluates to a zero-decode, zero-rehash, zero-allocation static-word
+/// picture usable directly in `const` items.
 #[proc_macro]
 pub fn svg_picture(input: TokenStream) -> TokenStream {
     path_argument(input)
@@ -84,13 +84,13 @@ fn bake(path: &Path) -> Result<String, String> {
     // `include_bytes!` makes the caller depend on the file: editing it re-bakes the picture.
     let _ = write!(
         code,
-        "{{ const _: &[u8] = ::core::include_bytes!({path_lit}); static WORDS: [u32; {}] = [",
+        "{{ const _: &[u8] = ::core::include_bytes!({path_lit}); const WORDS: [u32; {}] = [",
         words.len()
     );
     for w in &words {
         let _ = write!(code, "{w:#x},");
     }
-    code.push_str("]; match ::nativeview_svg::SvgPicture::from_words(&WORDS) { ::core::option::Option::Some(p) => p, ::core::option::Option::None => ::core::unreachable!() } }");
+    code.push_str("]; const PIC: ::nativeview_svg::SvgPicture = ::nativeview_svg::SvgPicture::from_static_words_const(&WORDS); PIC }");
     Ok(code)
 }
 

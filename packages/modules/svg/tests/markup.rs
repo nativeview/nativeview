@@ -36,8 +36,9 @@ fn parse(body: &str) -> Result<SvgPicture, SvgMarkupError> {
 
 fn one(body: &str) -> VectorShape {
     let pic = parse(body).expect("valid markup");
-    assert_eq!(pic.shapes.len(), 1, "{body}");
-    pic.shapes[0].clone()
+    let shapes = pic.shapes();
+    assert_eq!(shapes.len(), 1, "{body}");
+    shapes[0].clone()
 }
 
 fn end(cmd: VectorPathCmd) -> (f32, f32) {
@@ -57,16 +58,17 @@ fn near(a: (f32, f32), b: (f32, f32)) -> bool {
 #[test]
 fn lucide_icon_parses_with_root_inherited_stroke_and_current_color() {
     let pic = SvgPicture::from_markup(LUCIDE_HOUSE).expect("lucide house");
+    let shapes = pic.shapes();
     assert_eq!(pic.view_box, (0.0, 0.0, 24.0, 24.0));
-    assert_eq!(pic.shapes.len(), 2);
-    for s in pic.shapes.iter() {
+    assert_eq!(shapes.len(), 2);
+    for s in shapes.iter() {
         assert_eq!((s.fill, s.stroke, s.stroke_width), (None, Some(Paint::CURRENT_COLOR), 2.0));
     }
     // Door: `a1 1 0 0 0-1-1` is a single quarter cubic ending exactly at (14, 12).
-    let door = &pic.shapes[0].path;
+    let door = &shapes[0].path;
     assert_eq!(door[0], VectorPathCmd::MoveTo(15.0, 21.0));
     assert!(matches!(door[2], VectorPathCmd::CubicTo(..)) && end(door[2]) == (14.0, 12.0));
-    assert_eq!(*pic.shapes[1].path.last().expect("closed"), VectorPathCmd::Close);
+    assert_eq!(*shapes[1].path.last().expect("closed"), VectorPathCmd::Close);
     // The web output keeps the native renderers' round caps / joins.
     let html = pic.to_inline_svg_html(24.0, 24.0, Some(ColorRgba::rgb(1, 2, 3)));
     assert!(html.contains(r##"stroke="#010203""##) && html.contains(r#"stroke-linecap="round""#));
@@ -85,7 +87,7 @@ fn inheritance_style_attribute_color_and_opacity() {
             </g>"##,
     )
     .expect("valid");
-    let s = &pic.shapes;
+    let s = pic.shapes();
     assert_eq!((s[0].fill, s[0].stroke, s[0].stroke_width), (fixed(ColorRgba::rgb(255, 0, 0)), fixed(ColorRgba::rgb(0, 0, 255)), 3.0));
     // `currentColor` under an authored `color` is that fixed color (CSS: the nearer `color` wins).
     assert_eq!(s[1].fill, fixed(ColorRgba::rgba(0, 255, 0, 128)));
@@ -118,7 +120,7 @@ fn current_color_takes_the_tint_only_where_no_color_is_authored() {
             </g>"##,
     )
     .expect("valid");
-    let s = &pic.shapes;
+    let s = pic.shapes();
     assert_eq!((s[0].fill, s[0].stroke), (Some(Paint::CurrentColor { alpha: 153 }), fixed(ColorRgba::rgb(255, 136, 0))));
     assert_eq!((s[1].fill, s[1].stroke), (fixed(ColorRgba::rgba(0, 0, 255, 128)), Some(Paint::CurrentColor { alpha: 64 })));
     assert_eq!(s[2].fill, Some(Paint::CURRENT_COLOR));
@@ -129,7 +131,7 @@ fn current_color_takes_the_tint_only_where_no_color_is_authored() {
     // A `color` on the root `<svg>` is authored too: nothing is left for the tint.
     let rooted = SvgPicture::from_markup(&format!(r#"<svg {NS} viewBox="0 0 4 4" color="red"><path d="M0 0H4V4Z" fill="currentColor"/></svg>"#))
         .expect("valid");
-    assert_eq!(rooted.shapes[0].fill, fixed(ColorRgba::rgb(255, 0, 0)));
+    assert_eq!(rooted.shapes()[0].fill, fixed(ColorRgba::rgb(255, 0, 0)));
 
     // Untinted `currentColor` is CSS's initial `color` (opaque black) at its opacity; a tint
     // replaces it and keeps the opacity, fixed colors stay.
@@ -190,7 +192,7 @@ fn every_ok_picture_is_internable_and_out_of_range_geometry_is_an_error() {
     assert_eq!(one(&at_cap).path.len(), MAX_SVG_PATH_COMMANDS);
     // A hidden root draws nothing.
     let hidden = SvgPicture::from_markup(&format!(r#"<svg {NS} viewBox="0 0 1 1" display="none"><path d="M0 0H1V1Z"/></svg>"#));
-    assert!(hidden.expect("hidden root").shapes.is_empty());
+    assert!(hidden.expect("hidden root").shapes().is_empty());
 }
 
 #[test]
@@ -225,7 +227,7 @@ fn geometry_elements_build_exact_outlines() {
            <path d="M0 0H4V4Z" fill="none"/><path d="M0 0H4" stroke="red" stroke-width="0" fill="none"/>"#,
     )
     .expect("valid");
-    assert!(empty.shapes.is_empty());
+    assert!(empty.shapes().is_empty());
 }
 
 #[test]
@@ -260,7 +262,7 @@ fn view_box_fallbacks_metadata_and_foreign_namespaces() {
         </svg>"#
     ))
     .expect("editor export");
-    assert_eq!(editor.shapes.len(), 1);
+    assert_eq!(editor.shapes().len(), 1);
 }
 
 #[test]

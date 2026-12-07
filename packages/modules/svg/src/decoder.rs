@@ -41,8 +41,13 @@ impl SvgPicture {
 }
 
 fn estimate_picture_bytes(pic: &SvgPicture) -> usize {
+    if let Some(words) = pic.as_words() {
+        return size_of::<SvgPicture>()
+            .saturating_add(words.len().saturating_mul(size_of::<u32>()))
+            .max(1);
+    }
     let shape_bytes: usize = pic
-        .shapes
+        .shapes()
         .iter()
         .map(|s| size_of::<VectorShape>() + s.path.len().saturating_mul(size_of::<VectorPathCmd>()))
         .sum();

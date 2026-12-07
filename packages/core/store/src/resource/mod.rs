@@ -84,6 +84,21 @@ pub trait FlatResource: 'static {
     /// retain/release transitive dependencies and topologically order `NV02` `DefineResources`.
     #[inline]
     fn child_resources(_words: &[u32], _visit: &mut dyn FnMut(ResourceId)) {}
+
+    /// Optional zero-encode, zero-validate, zero-rehash fast path for resources already backed by
+    /// canonical validated words and a precomputed [`ResourceStore`] dedup hash
+    /// (`nativeview_hash::xxh64(words_as_le_bytes(words), Self::KIND.0)`).
+    ///
+    /// # Soundness Contract
+    ///
+    /// When `Some((words, hash))` is returned:
+    /// - `Self::validate(words)` MUST be `true` and `words.len() <= MAX_RESOURCE_WORDS`.
+    /// - `hash` MUST equal `nativeview_hash::xxh64(words_as_le_bytes(words), Self::KIND.0)`.
+    /// - `Self::child_resources(words, ...)` MUST emit zero child resources.
+    #[inline]
+    fn validated_words_with_hash(&self) -> Option<(&[u32], u64)> {
+        None
+    }
 }
 
 pub(crate) struct Entry {
@@ -401,9 +416,53 @@ impl ResourceStore {
         self.finish_intern_scratch::<R>()
     }
 
+    fn finish_intern_prevalidated<R: FlatResource>(
+        &mut self,
+        words: &[u32],
+        hash: u64,
+    ) -> Option<ResourceId> {
+        debug_assert!(words.len() <= MAX_RESOURCE_WORDS && R::validate(words));
+        debug_assert_eq!(hash, xxh64(words_as_le_bytes(words), R::KIND.0));
+        let tid = TypeId::of::<R>();
+        if let Some(&rid) = self.dedup.get(&(R::KIND.0, hash))
+            && let Some(e) = self.entries.get_mut(rid.index())
+            && (e.flags & (RES_OCCUPIED | RES_EPHEMERAL)) == RES_OCCUPIED
+            && e.generation == rid.generation()
+            && e.refs > 0
+            && e.kind == R::KIND
+            && e.validated_type.get() == Some(&tid)
+            && self.words.get(e.span) == words
+        {
+            e.refs = e.refs.checked_add(1)?;
+            return Some(rid);
+        }
+
+        let rid = self.slot()?;
+        let span = self.words.replace(Span::EMPTY, words);
+        self.entries[rid.index()] = Entry {
+            kind: R::KIND,
+            validated_type: OnceLock::from(tid),
+            span,
+            children: Span::EMPTY,
+            refs: 1,
+            hash,
+            generation: rid.generation(),
+            flags: RES_OCCUPIED
+                | RES_CHILDREN_HELD
+                | RES_DEFINED_THIS_FRAME
+                | RES_CREATED_THIS_FRAME,
+        };
+        self.dedup.entry((R::KIND.0, hash)).or_insert(rid);
+        self.defined.push(rid);
+        Some(rid)
+    }
+
     /// Interns `value`, returning `None` if encoding exceeds limits, fails validation, or references
     /// a dead child resource.
     pub fn try_intern<R: FlatResource>(&mut self, value: &R) -> Option<ResourceId> {
+        if let Some((words, hash)) = value.validated_words_with_hash() {
+            return self.finish_intern_prevalidated::<R>(words, hash);
+        }
         self.try_intern_with::<R>(|out| value.write_words(out))
     }
 
