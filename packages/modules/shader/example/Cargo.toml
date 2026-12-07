@@ -1,0 +1,70 @@
+[workspace]
+
+[package]
+name = "nativeview-example-shader-showcase"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Standalone interactive shader effects showcase built on nativeview-view and nativeview-shader across Skia desktop/headless and Web WebGL2/Canvas2D."
+publish = false
+
+[lib]
+name = "nativeview_shader_showcase"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "shader-showcase"
+path = "src/main.rs"
+
+[features]
+web = [
+    "dep:nativeview-backend-web",
+    "dep:nativeview-backend-web-runtime",
+    "dep:nativeview-shader-web",
+    "dep:wasm-bindgen",
+]
+
+[dependencies]
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-engine = { path = "../../../core/engine" }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-shader = { path = "..", features = ["view"] }
+nativeview-store = { path = "../../../core/store" }
+nativeview-style = { path = "../../../core/style" }
+nativeview-tables = { path = "../../../core/tables" }
+nativeview-ui = { path = "../../../framework/ui" }
+nativeview-view = { path = "../../../core/view", features = ["macros"] }
+
+nativeview-backend-web = { path = "../../../backends/web", optional = true }
+nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
+nativeview-shader-web = { path = "../web", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-skia = { path = "../../../backends/skia" }
+nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+nativeview-shader-skia = { path = "../skia" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+panic = "deny"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
