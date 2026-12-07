@@ -30,11 +30,11 @@ inline constexpr uint64_t kDefaultFrameBudgetNs = 16'666'666u;
 
 /// Bounded pool capacities and inter-frame idle slack limits (defaults from `VIEW_PREALLOC_POLICY`).
 struct PreallocBudget {
-  size_t max_containers = NV_VIEW_PREALLOC_MAX_CONTAINERS;
-  size_t max_texts = NV_VIEW_PREALLOC_MAX_TEXTS;
-  size_t max_scrolls = NV_VIEW_PREALLOC_MAX_SCROLLS;
-  uint64_t min_idle_slack_ns = NV_VIEW_PREALLOC_MIN_IDLE_SLACK_NS;
-  uint32_t max_items_per_slice = NV_VIEW_PREALLOC_MAX_ITEMS_PER_SLICE;
+  size_t max_containers = NV_PREALLOC_MAX_CONTAINERS;
+  size_t max_texts = NV_PREALLOC_MAX_TEXTS;
+  size_t max_scrolls = NV_PREALLOC_MAX_SCROLLS;
+  uint64_t min_idle_slack_ns = NV_PREALLOC_MIN_IDLE_SLACK_NS;
+  uint32_t max_items_per_slice = NV_PREALLOC_MAX_ITEMS_PER_SLICE;
 
   [[nodiscard]] constexpr size_t cap(PreallocKind kind) const noexcept {
     switch (kind) {

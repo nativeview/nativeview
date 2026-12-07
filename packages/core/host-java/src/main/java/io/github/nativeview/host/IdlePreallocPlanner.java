@@ -51,11 +51,11 @@ public final class IdlePreallocPlanner {
         /** Default budget generated from {@code VIEW_PREALLOC_POLICY}. */
         public static PreallocBudget defaults() {
             return new PreallocBudget(
-                    NvViewPreallocPolicy.VIEW_PREALLOC_MAX_CONTAINERS,
-                    NvViewPreallocPolicy.VIEW_PREALLOC_MAX_TEXTS,
-                    NvViewPreallocPolicy.VIEW_PREALLOC_MAX_SCROLLS,
-                    NvViewPreallocPolicy.VIEW_PREALLOC_MIN_IDLE_SLACK_NS,
-                    NvViewPreallocPolicy.VIEW_PREALLOC_MAX_ITEMS_PER_SLICE);
+                    NvViewPreallocPolicy.PREALLOC_MAX_CONTAINERS,
+                    NvViewPreallocPolicy.PREALLOC_MAX_TEXTS,
+                    NvViewPreallocPolicy.PREALLOC_MAX_SCROLLS,
+                    NvViewPreallocPolicy.PREALLOC_MIN_IDLE_SLACK_NS,
+                    NvViewPreallocPolicy.PREALLOC_MAX_ITEMS_PER_SLICE);
         }
 
         public int cap(Kind kind) {

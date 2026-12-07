@@ -10,13 +10,13 @@ crate::nv_policy! {
         PolicyConsumer { lang: PolicyLang::Java, path: "packages/core/host-java/src/main/java/io/github/nativeview/host/IdlePreallocPlanner.java" },
     ];
     /// Maximum preallocated container views kept in the idle pool per surface.
-    pub const VIEW_PREALLOC_MAX_CONTAINERS: usize = 16;
+    pub const PREALLOC_MAX_CONTAINERS: usize = 16;
     /// Maximum preallocated text views kept in the idle pool per surface.
-    pub const VIEW_PREALLOC_MAX_TEXTS: usize = 16;
+    pub const PREALLOC_MAX_TEXTS: usize = 16;
     /// Maximum preallocated scroll views kept in the idle pool per surface.
-    pub const VIEW_PREALLOC_MAX_SCROLLS: usize = 4;
+    pub const PREALLOC_MAX_SCROLLS: usize = 4;
     /// Minimum remaining inter-frame slack (ns) required before preallocating another view.
-    pub const VIEW_PREALLOC_MIN_IDLE_SLACK_NS: u64 = 3_000_000;
+    pub const PREALLOC_MIN_IDLE_SLACK_NS: u64 = 3_000_000;
     /// Maximum views preallocated within a single main-thread idle slice.
-    pub const VIEW_PREALLOC_MAX_ITEMS_PER_SLICE: u32 = 2;
+    pub const PREALLOC_MAX_ITEMS_PER_SLICE: u32 = 2;
 }
