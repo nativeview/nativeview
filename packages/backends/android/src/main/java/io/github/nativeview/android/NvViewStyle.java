@@ -13,7 +13,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
-import android.text.SpannableStringBuilder;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -265,7 +264,7 @@ final class NvViewStyle {
         }
     }
 
-    static void syncLeafText(TextView tv, SceneReader s, Tables tables, int i, float density) {
+    static void syncLeafText(TextView tv, SceneReader s, Tables tables, int i, float density, float fontScale) {
         final int pSlot = s.paragraphSlot(i);
         final NvTextView nvTv = tv instanceof NvTextView ? (NvTextView) tv : null;
         if (pSlot >= 0) {
@@ -274,7 +273,7 @@ final class NvViewStyle {
             final int rOff = ps.runOffset(pSlot), rLen = ps.runCount(pSlot);
             if (rLen > 0) {
                 if (nvTv != null) nvTv.setPlainTextMode(false);
-                tv.setText(buildParagraphSpannable(ps, pSlot, rOff, rLen, density));
+                tv.setText(NvTextView.buildParagraphSpannable(ps, pSlot, rOff, rLen, density, fontScale));
             } else {
                 if (nvTv != null) nvTv.setPlainTextMode(true);
                 final String text = ps.text(pSlot);
@@ -289,7 +288,7 @@ final class NvViewStyle {
 
     /** Keeps a container/scroll node's owned {@link TextView} synced with its {@code nv.text} + {@code nv.typography}. */
     static void syncOwnText(
-            Context context, NvViewNode n, SceneReader s, Tables t, int index, TextStyle st, boolean pressable) {
+            Context context, NvViewNode n, SceneReader s, Tables t, int index, TextStyle st, boolean pressable, float fontScale) {
         final String text = n.content != null ? SceneSemantics.ownTextOf(s, t, index) : "";
         if (text.isEmpty()) {
             if (n.ownText != null) { detach(n.ownText); n.ownText = null; }
@@ -300,7 +299,7 @@ final class NvViewStyle {
             n.ownText.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START));
         }
-        applyText(n.ownText, st.resolve(s, t, index), s.facts().layoutDirectionAt(index));
+        applyText(n.ownText, st.resolve(s, t, index), s.facts().layoutDirectionAt(index), fontScale);
         n.ownText.setEnabled(!SceneSemantics.disabled(s, t, index));
         n.ownText.setImportantForAccessibility(
                 n.style.hasA11yLabel ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -317,13 +316,14 @@ final class NvViewStyle {
         if (!text.contentEquals(n.ownText.getText())) n.ownText.setText(text);
     }
 
-    static void applyText(TextView tv, TextStyle st, int layoutDir) {
+    static void applyText(TextView tv, TextStyle st, int layoutDir, float fontScale) {
         if (tv instanceof NvTextView) {
-            ((NvTextView) tv).applyTextStyleIfChanged(st, layoutDir);
+            ((NvTextView) tv).applyTextStyleIfChanged(st, layoutDir, fontScale);
             return;
         }
+        final float effScale = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
         tv.setTextColor(Rgba.toArgb(st.color));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize);  // sanitized by SceneSemantics
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize * effScale);  // sanitized by SceneSemantics
         tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic, ""));
         tv.setLetterSpacing(st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f);
         applyParagraphLayoutRaw(tv, st.align, layoutDir == NvRuntimeAbi.LAYOUT_DIR_RTL
@@ -354,10 +354,23 @@ final class NvViewStyle {
         tv.setTextAlignment(ta);
     }
 
-    /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, and decorations. */
-    static SpannableStringBuilder buildParagraphSpannable(
-            ParagraphSlabs ps, int pSlot, int rOff, int rLen, float density) {
-        return NvTextView.buildParagraphSpannable(ps, pSlot, rOff, rLen, density);
+    /** Resets cached style/handoff state on any {@link NvTextView} owned by {@code n}. */
+    static void resetTextNode(NvViewNode n, boolean resetStyles) {
+        if (n.view instanceof NvTextView) {
+            if (resetStyles) ((NvTextView) n.view).resetStyleCache();
+            else ((NvTextView) n.view).clearHandedOffLayout();
+        }
+        if (n.ownText instanceof NvTextView) {
+            if (resetStyles) ((NvTextView) n.ownText).resetStyleCache();
+            else ((NvTextView) n.ownText).clearHandedOffLayout();
+        }
+    }
+
+    /** Binds handed-off {@link android.text.StaticLayout}s to {@code n.view} and {@code n.ownText}. */
+    static void bindTextHandoff(NvViewNode n, NvTextMeasurer measurer, int widthPx) {
+        if (measurer == null) return;
+        if (n.view instanceof NvTextView) ((NvTextView) n.view).bindHandoffFrom(measurer, widthPx);
+        if (n.ownText instanceof NvTextView) ((NvTextView) n.ownText).bindHandoffFrom(measurer, widthPx);
     }
 
     static void applyTextSelectable(TextView tv, ViewState st, int userSelect) {

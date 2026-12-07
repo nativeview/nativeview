@@ -3,9 +3,12 @@ package io.github.nativeview.android;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.StaticLayout;
+import android.text.TextDirectionHeuristic;
+import android.text.TextDirectionHeuristics;
 import android.text.TextPaint;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
@@ -43,7 +46,6 @@ final class NvTextView extends TextView {
     private int lastLetterSpacingBits;
     private int lastAlign = Integer.MIN_VALUE;
     private int lastBaseDir = Integer.MIN_VALUE;
-    private int lastMaxLines = Integer.MIN_VALUE;
     private float resolvedFontSizeDp;
     private int resolvedFontWeight = 400;
     private boolean resolvedItalic;
@@ -59,9 +61,11 @@ final class NvTextView extends TextView {
         setPadding(0, 0, 0, 0);
     }
 
-    boolean applyTextStyleIfChanged(TextStyle st, int layoutDir) {
+    boolean applyTextStyleIfChanged(TextStyle st, int layoutDir, float fontScale) {
         final int argb = Rgba.toArgb(st.color);
-        final int fsBits = Float.floatToRawIntBits(st.fontSize);
+        final float effScale = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
+        final float scaledDip = st.fontSize * effScale;
+        final int fsBits = Float.floatToRawIntBits(scaledDip);
         final String family = "";
         final float ls = st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f;
         final int lsBits = Float.floatToRawIntBits(ls);
@@ -74,7 +78,7 @@ final class NvTextView extends TextView {
             lastColorArgb = argb;
         }
         if (!styleInitialized || lastFontSizeBits != fsBits) {
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize);
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, scaledDip);
             lastFontSizeBits = fsBits;
             resolvedFontSizeDp = st.fontSize;
             layoutChanged = true;
@@ -115,14 +119,6 @@ final class NvTextView extends TextView {
         return true;
     }
 
-    void applyMaxLinesIfChanged(int maxLines) {
-        final int clamped = maxLines > 0 ? maxLines : Integer.MAX_VALUE;
-        if (lastMaxLines == clamped) return;
-        lastMaxLines = clamped;
-        setMaxLines(clamped);
-        clearHandedOffLayout();
-    }
-
     void setPlainTextMode(boolean plain) {
         if (plainTextMode != plain) {
             plainTextMode = plain;
@@ -130,8 +126,16 @@ final class NvTextView extends TextView {
         }
     }
 
+    private boolean canUseHandoffGeometry() {
+        return !isTextSelectable()
+                && plainTextMode
+                && getMaxLines() == Integer.MAX_VALUE
+                && getPaddingLeft() == 0 && getPaddingRight() == 0
+                && getPaddingTop() == 0 && getPaddingBottom() == 0;
+    }
+
     void bindHandoffFrom(NvTextMeasurer measurer, int widthPx) {
-        if (measurer == null || isTextSelectable() || !plainTextMode || widthPx <= 0) {
+        if (measurer == null || !canUseHandoffGeometry() || widthPx <= 0) {
             clearHandedOffLayout();
             return;
         }
@@ -142,18 +146,12 @@ final class NvTextView extends TextView {
             clearHandedOffLayout();
             return;
         }
-        final StaticLayout hit = measurer.findPlainHandoff(
+        final StaticLayout owned = measurer.takePlainHandoff(
                 cs.toString(), resolvedFontSizeDp, resolvedFontWeight, resolvedItalic,
                 resolvedFontFamily, resolvedLetterSpacing, resolvedAlign, resolvedBaseDir, widthPx);
-        handedOffLayout = hit;
-        handedOffEpoch = hit != null ? epoch : -1;
-        handedOffWidthPx = hit != null ? widthPx : -1;
-    }
-
-    void setHandedOffLayout(StaticLayout layout, int epoch, int widthPx) {
-        handedOffLayout = layout;
-        handedOffEpoch = layout != null ? epoch : -1;
-        handedOffWidthPx = layout != null ? widthPx : -1;
+        handedOffLayout = owned;
+        handedOffEpoch = owned != null ? epoch : -1;
+        handedOffWidthPx = owned != null ? widthPx : -1;
     }
 
     void clearHandedOffLayout() {
@@ -166,7 +164,6 @@ final class NvTextView extends TextView {
         styleInitialized = false;
         lastAlign = Integer.MIN_VALUE;
         lastBaseDir = Integer.MIN_VALUE;
-        lastMaxLines = Integer.MIN_VALUE;
         clearHandedOffLayout();
     }
 
@@ -188,9 +185,10 @@ final class NvTextView extends TextView {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        if (!isTextSelectable() && handedOffLayout != null
+        if (handedOffLayout != null && canUseHandoffGeometry()
                 && MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY
-                && MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+                && MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY
+                && MeasureSpec.getSize(widthMeasureSpec) == handedOffWidthPx) {
             setMeasuredDimension(
                     MeasureSpec.getSize(widthMeasureSpec),
                     MeasureSpec.getSize(heightMeasureSpec));
@@ -202,12 +200,11 @@ final class NvTextView extends TextView {
     @Override
     protected void onDraw(Canvas canvas) {
         final StaticLayout layout = handedOffLayout;
-        if (!isTextSelectable() && layout != null) {
+        if (layout != null && canUseHandoffGeometry() && getWidth() == handedOffWidthPx) {
+            // Exclusively owned by this view via NvTextMeasurer.takePlainHandoff: no cross-view or
+            // cross-thread aliasing on its TextPaint.
             layout.getPaint().setColor(getCurrentTextColor());
-            final int saved = canvas.save();
-            canvas.translate(getPaddingLeft(), getPaddingTop());
             layout.draw(canvas);
-            canvas.restoreToCount(saved);
             directDrawCount++;
             return;
         }
@@ -216,7 +213,7 @@ final class NvTextView extends TextView {
 
     /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, and decorations. */
     static SpannableStringBuilder buildParagraphSpannable(
-            ParagraphSlabs ps, int pSlot, int rOff, int rLen, float density) {
+            ParagraphSlabs ps, int pSlot, int rOff, int rLen, float density, float fontScale) {
         final SpannableStringBuilder sb = new SpannableStringBuilder();
         for (int k = 0; k < rLen; k++) {
             final int idx = rOff + k;
@@ -232,29 +229,12 @@ final class NvTextView extends TextView {
             if (!hidden && (bg >>> 24) != 0) {
                 sb.setSpan(new BackgroundColorSpan(Rgba.toArgb(bg)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
-            final float rawSize = ps.runFontSize(idx);
-            final float sizePx = (Float.isFinite(rawSize) && rawSize > 0f ? rawSize : SceneSemantics.DEFAULT_FONT_SIZE) * density;
-            final int weight = ps.runFontWeight(idx);
-            final boolean italic = ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL;
-            final String family = ps.runFontFamily(idx);
-            final float ls = SceneSemantics.finite(ps.runLetterSpacing(idx), 0f);
-            sb.setSpan(new MetricAffectingSpan() {
-                @Override
-                public void updateDrawState(TextPaint tp) {
-                    apply(tp);
-                }
-
-                @Override
-                public void updateMeasureState(TextPaint tp) {
-                    apply(tp);
-                }
-
-                private void apply(TextPaint tp) {
-                    tp.setTextSize(sizePx);
-                    tp.setTypeface(NvTextMeasurer.typeface(weight, italic, family));
-                    if (ls != 0f && sizePx > 0f) tp.setLetterSpacing((ls * density) / sizePx);
-                }
-            }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(
+                    new RunMetricSpan(
+                            ps.runFontSize(idx), ps.runFontWeight(idx),
+                            ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
+                            ps.runFontFamily(idx), ps.runLetterSpacing(idx), density, fontScale),
+                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             final int deco = ps.runTextDecoration(idx);
             if ((deco & NvTables.Values.TextDecoration.UNDERLINE) != 0) {
                 sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -264,5 +244,97 @@ final class NvTextView extends TextView {
             }
         }
         return sb;
+    }
+
+    /** Shared per-run typography span used by both measurement and rendered paragraph {@link SpannableStringBuilder}s. */
+    static final class RunMetricSpan extends MetricAffectingSpan {
+        private final float sizePx;
+        private final int weight;
+        private final boolean italic;
+        private final String family;
+        private final float letterSpacingEm;
+
+        RunMetricSpan(float sizeDp, int weight, boolean italic, String family, float letterSpacingDp, float density, float fontScale) {
+            final float effSize = Float.isFinite(sizeDp) && sizeDp > 0f ? sizeDp : SceneSemantics.DEFAULT_FONT_SIZE;
+            this.sizePx = effSize * density * fontScale;
+            this.weight = weight;
+            this.italic = italic;
+            this.family = family != null ? family : "";
+            final float ls = SceneSemantics.finite(letterSpacingDp, 0f);
+            this.letterSpacingEm = ls != 0f && effSize > 0f ? ls / effSize : 0f;
+        }
+
+        @Override public void updateDrawState(TextPaint tp) { apply(tp); }
+        @Override public void updateMeasureState(TextPaint tp) { apply(tp); }
+
+        private void apply(TextPaint tp) {
+            tp.setTextSize(sizePx);
+            tp.setTypeface(NvTextMeasurer.typeface(weight, italic, family));
+            if (letterSpacingEm != 0f) tp.setLetterSpacing(letterSpacingEm);
+        }
+    }
+
+    static SpannableStringBuilder buildMeasureSpannable(
+            String text, int[] runStarts, int[] runEnds, float[] fontSizes, int[] fontWeights,
+            int[] fontStyles, String[] fontFamilies, float[] letterSpacings, float density, float fontScale) {
+        final SpannableStringBuilder sb = new SpannableStringBuilder(text);
+        final int len = text.length();
+        for (int k = 0; k < runStarts.length; k++) {
+            final int start = Math.max(0, Math.min(runStarts[k], len));
+            final int end = Math.max(start, Math.min(runEnds[k], len));
+            if (end <= start) continue;
+            final String family = fontFamilies != null && k < fontFamilies.length ? fontFamilies[k] : "";
+            sb.setSpan(
+                    new RunMetricSpan(fontSizes[k], fontWeights[k], fontStyles[k] != NvTables.Values.FontStyle.NORMAL,
+                            family, letterSpacings[k], density, fontScale),
+                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return sb;
+    }
+
+    static Layout.Alignment layoutAlignment(int textAlign, int baseDirection) {
+        final boolean rtl = baseDirection == NvRuntimeAbi.BASE_DIR_RTL;
+        switch (textAlign) {
+            case NvTables.Values.TextAlign.CENTER: return Layout.Alignment.ALIGN_CENTER;
+            case NvTables.Values.TextAlign.END: return Layout.Alignment.ALIGN_OPPOSITE;
+            case NvTables.Values.TextAlign.LEFT: return rtl ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;
+            case NvTables.Values.TextAlign.RIGHT: return rtl ? Layout.Alignment.ALIGN_NORMAL : Layout.Alignment.ALIGN_OPPOSITE;
+            default: return Layout.Alignment.ALIGN_NORMAL;
+        }
+    }
+
+    static TextDirectionHeuristic textDirection(int baseDirection) {
+        if (baseDirection == NvRuntimeAbi.BASE_DIR_RTL) return TextDirectionHeuristics.RTL;
+        if (baseDirection == NvRuntimeAbi.BASE_DIR_LTR) return TextDirectionHeuristics.LTR;
+        return TextDirectionHeuristics.FIRSTSTRONG_LTR;
+    }
+
+    static float longestWordSpanned(TextPaint paint, SpannableStringBuilder sb, int maxWrapPx) {
+        float longest = 0f;
+        int start = 0;
+        final int len = sb.length();
+        for (int i = 0; i <= len; i++) {
+            if (i == len || Character.isWhitespace(sb.charAt(i))) {
+                if (i > start) {
+                    final StaticLayout l = StaticLayout.Builder.obtain(sb, start, i, paint, maxWrapPx)
+                            .setIncludePad(false).build();
+                    if (l.getLineCount() > 0) longest = Math.max(longest, l.getLineWidth(0));
+                }
+                start = i + 1;
+            }
+        }
+        return longest;
+    }
+
+    static float longestWord(TextPaint paint, String text) {
+        float longest = 0f;
+        int start = 0;
+        for (int i = 0; i <= text.length(); i++) {
+            if (i == text.length() || Character.isWhitespace(text.charAt(i))) {
+                if (i > start) longest = Math.max(longest, paint.measureText(text, start, i));
+                start = i + 1;
+            }
+        }
+        return longest;
     }
 }

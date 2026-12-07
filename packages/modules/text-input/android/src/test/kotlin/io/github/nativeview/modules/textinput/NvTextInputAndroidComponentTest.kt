@@ -456,8 +456,9 @@ class NvTextInputAndroidComponentTest {
     }
 
     @Test
-    fun disabledSuggestionsStripsComposingUnderlinesWithoutBreakingImeComposition() {
-        // 1. AutofillHint.OFF sets TYPE_TEXT_FLAG_NO_SUGGESTIONS and suppresses composing UnderlineSpans.
+    fun autofillOffPreservesCjkUnderlinesWhileNoSuggestionsStripsWithoutMidCompositionFlapping() {
+        // 1. AutofillHint.OFF disables autofill ONLY — never forces TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        //    and preserves CJK IME clause-conversion UnderlineSpans.
         val s1 = scene(1, value = "").also {
             val inp = it.table(TextInput.KEY, TextInput.WORDS)
             it.set(inp, 4, TextInput.AUTOFILL, AutofillHint.OFF)
@@ -469,42 +470,87 @@ class NvTextInputAndroidComponentTest {
         }
         apply(s1)
         val edit = edit(s1) as NvEditText
-        assertTrue(
-            "AutofillHint.OFF sets TYPE_TEXT_FLAG_NO_SUGGESTIONS",
-            (edit.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0,
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, edit.importantForAutofill)
+        assertEquals(
+            "AutofillHint.OFF must NOT force TYPE_TEXT_FLAG_NO_SUGGESTIONS",
+            0,
+            edit.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
         )
-        assertTrue(edit.isSuppressComposingUnderline)
+        assertFalse("AutofillHint.OFF must NOT suppress CJK composing underlines", edit.isSuppressComposingUnderline)
 
         val ic = edit.onCreateInputConnection(EditorInfo()) ?: BaseInputConnection(edit, true)
         host.rings.clear()
-        val preedit = SpannableString("nihon")
-        preedit.setSpan(
+        val cjk = SpannableString("にほんご")
+        cjk.setSpan(
             android.text.style.UnderlineSpan(),
             0,
-            preedit.length,
+            cjk.length,
             android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or android.text.Spanned.SPAN_COMPOSING,
         )
-        assertTrue(ic.setComposingText(preedit, 1))
+        assertTrue(ic.setComposingText(cjk, 1))
+        val cjkUnderlines = edit.text!!.getSpans(0, edit.text!!.length, android.text.style.UnderlineSpan::class.java)
+            .filter { (edit.text!!.getSpanFlags(it) and android.text.Spanned.SPAN_COMPOSING) != 0 }
+        assertEquals("CJK clause-conversion underline preserved under AutofillHint.OFF", 1, cjkUnderlines.size)
+        assertTrue(ic.finishComposingText())
+
+        // 2. Explicit TYPE_TEXT_FLAG_NO_SUGGESTIONS strips composing UnderlineSpans cleanly across
+        //    multi-step batch composition AND direct SpanWatcher updates with ZERO mid-composition
+        //    COMPOSITION_END or CHANGE flapping.
+        edit.setText("")
+        edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        assertTrue(edit.isSuppressComposingUnderline)
+        host.rings.clear()
+
+        for (step in listOf("ni", "nihon", "nihongo")) {
+            val preedit = SpannableString(step)
+            preedit.setSpan(
+                android.text.style.UnderlineSpan(),
+                0,
+                preedit.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or android.text.Spanned.SPAN_COMPOSING,
+            )
+            assertTrue(ic.setComposingText(preedit, 1))
+            val ed = edit.text!!
+            assertEquals(step, ed.toString())
+            val composingUnderlines = ed.getSpans(0, ed.length, android.text.style.UnderlineSpan::class.java)
+                .filter { (ed.getSpanFlags(it) and android.text.Spanned.SPAN_COMPOSING) != 0 }
+            assertEquals("composing UnderlineSpans omitted when suggestions disabled", 0, composingUnderlines.size)
+            assertEquals("IME composing start intact", 0, BaseInputConnection.getComposingSpanStart(ed))
+            assertEquals("IME composing end intact", step.length, BaseInputConnection.getComposingSpanEnd(ed))
+        }
+        // Direct non-batch composing UnderlineSpan addition must defer stripping off SpanWatcher cleanly.
         val ed = edit.text!!
-        assertEquals("nihon", ed.toString())
-        val composingUnderlines = ed.getSpans(0, ed.length, android.text.style.UnderlineSpan::class.java)
+        ed.setSpan(
+            android.text.style.UnderlineSpan(),
+            0,
+            ed.length,
+            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or android.text.Spanned.SPAN_COMPOSING,
+        )
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val afterDeferred = ed.getSpans(0, ed.length, android.text.style.UnderlineSpan::class.java)
             .filter { (ed.getSpanFlags(it) and android.text.Spanned.SPAN_COMPOSING) != 0 }
-        assertEquals("composing UnderlineSpans must be omitted when suggestions disabled", 0, composingUnderlines.size)
-        assertTrue("IME composing range must remain intact", BaseInputConnection.getComposingSpanStart(ed) == 0)
-        assertTrue("IME composing end must remain intact", BaseInputConnection.getComposingSpanEnd(ed) == 5)
+        assertEquals("deferred strip clears direct composing UnderlineSpan without re-entrancy", 0, afterDeferred.size)
+        assertEquals(0, BaseInputConnection.getComposingSpanStart(ed))
+        assertEquals("nihongo".length, BaseInputConnection.getComposingSpanEnd(ed))
+
+        // Verify ZERO spurious COMPOSITION_END or CHANGE events mid-composition!
         assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.COMPOSITION_START) })
+        assertEquals(2, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.COMPOSITION_UPDATE) })
+        assertEquals(0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.COMPOSITION_END) })
+        assertEquals(0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) })
 
         // Non-composing UnderlineSpans are left untouched.
         ed.setSpan(android.text.style.UnderlineSpan(), 0, 2, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         assertEquals(1, ed.getSpans(0, ed.length, android.text.style.UnderlineSpan::class.java).size)
 
-        // Finishing composition commits text and emits COMPOSITION_END + CHANGE cleanly.
+        // Finishing composition commits text and emits exactly 1 COMPOSITION_END + 1 CHANGE.
         assertTrue(ic.finishComposingText())
         assertTrue(BaseInputConnection.getComposingSpanStart(ed) < 0)
         assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.COMPOSITION_END) })
-        assertEquals("nihon", host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) }.text(0))
+        assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) })
+        assertEquals("nihongo", host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) }.text(0))
 
-        // 2. Secure password input disables personalized IME learning on API 26+.
+        // 3. Secure password input disables personalized IME learning on API 26+.
         val s2 = scene(2, value = "secret").also {
             val inp = it.table(TextInput.KEY, TextInput.WORDS)
             it.set(inp, 4, TextInput.SECURE, 1)

@@ -637,11 +637,22 @@ class NvSurfaceControllerTest {
         controller.setTextMeasurer(measurer)
         val epoch0 = controller.fontScaleEpoch
         val renders0 = host.renderCount
+        assertEquals(1f, controller.fontScale, 1e-4f)
+
+        // Verify NvTextStyle.toCompose scales fontSize monotonically with live fontScale.
+        val baseDensity = androidx.compose.ui.unit.Density(density = 1f, fontScale = 1f)
+        val style1x = NvTextStyle(fontSize = 16f).toCompose(baseDensity, controller.fontScale)
 
         controller.onFontScaleChanged(1.5f)
         assertEquals(epoch0 + 1, controller.fontScaleEpoch)
+        assertEquals(1.5f, controller.fontScale, 1e-4f)
         assertTrue(host.measurer === measurer)
         assertTrue(host.renderCount > renders0)
+        val style15x = NvTextStyle(fontSize = 16f).toCompose(baseDensity, controller.fontScale)
+        assertTrue(
+            style15x.fontSize.value > style1x.fontSize.value * 1.4f,
+            "Compose resolved fontSize must scale by 1.5x (was ${style1x.fontSize.value}, now ${style15x.fontSize.value})",
+        )
 
         val renders1 = host.renderCount
         controller.onFontScaleChanged(1.5f)

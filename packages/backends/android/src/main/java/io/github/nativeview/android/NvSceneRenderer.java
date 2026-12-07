@@ -50,6 +50,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final Context context;
     private final FrameLayout root;
     private float density;
+    private float fontScale = 1f;
     private boolean densityDirty;
     private boolean textScaleDirty;
     private NvTextMeasurer textMeasurer;
@@ -95,7 +96,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Applies resolved inherited {@code nv.typography} to any Android {@link TextView} (shared with module leaves). */
     public static void applyTextStyle(TextView view, SceneSemantics.TextStyle style) {
-        if (view != null && style != null) NvViewStyle.applyText(view, style, NvRuntimeAbi.LAYOUT_DIR_LTR);
+        if (view != null && style != null) NvViewStyle.applyText(view, style, NvRuntimeAbi.LAYOUT_DIR_LTR, 1f);
     }
 
     /** Requests native focus for realized node {@code nodeId}, delegating to native-view components when present. */
@@ -130,18 +131,13 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     void setTextMeasurer(NvTextMeasurer measurer) { this.textMeasurer = measurer; }
-    void invalidateTextLayouts() { resetTextNodes(false); }
-    void invalidateForFontScale() { textScaleDirty = true; resetTextNodes(true); }
-    private void resetTextNodes(boolean resetStyles) {
-        for (NvViewNode n : nodes.values()) {
-            resetTextView(n.view, resetStyles);
-            resetTextView(n.ownText, resetStyles);
-        }
-    }
-    private static void resetTextView(View v, boolean resetStyles) {
-        if (!(v instanceof NvTextView)) return;
-        if (resetStyles) ((NvTextView) v).resetStyleCache();
-        else ((NvTextView) v).clearHandedOffLayout();
+    void bindTextHandoff(NvViewNode n, int widthPx) { NvViewStyle.bindTextHandoff(n, textMeasurer, widthPx); }
+    void invalidateTextLayouts() { for (NvViewNode n : nodes.values()) NvViewStyle.resetTextNode(n, false); }
+    void setFontScale(float nextFontScale) {
+        if (!Float.isFinite(nextFontScale) || nextFontScale <= 0f || Math.abs(nextFontScale - fontScale) <= 1e-4f) return;
+        fontScale = nextFontScale;
+        textScaleDirty = true;
+        for (NvViewNode n : nodes.values()) NvViewStyle.resetTextNode(n, true);
     }
     public void setDensity(float nextDensity) {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
@@ -408,7 +404,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         NvViewA11y.apply(n.view, n.style, tables, s, i, id, surface, pressable, focusable, false);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;
-            NvViewStyle.applyText(tv, textStyle.resolve(s, tables, i), s.facts().layoutDirectionAt(i));
+            NvViewStyle.applyText(tv, textStyle.resolve(s, tables, i), s.facts().layoutDirectionAt(i), fontScale);
             NvViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
         } else if (kind == Kind.SCROLL) {
             NvViewStyle.applyScrollOverscroll(n, s, tables, i, axes);
@@ -416,9 +412,9 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         bindPress(n, pressable, surface);
         bindFocus(n, focusable, surface);
         if (kind == Kind.TEXT) {
-            NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density);
+            NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density, fontScale);
         } else {
-            NvViewStyle.syncOwnText(context, n, s, tables, i, textStyle, pressable);
+            NvViewStyle.syncOwnText(context, n, s, tables, i, textStyle, pressable, fontScale);
         }
         return created;
     }
@@ -597,9 +593,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (parent != null && parent.kind == Kind.SCROLL) sizeScrollOnce(parent);
         }
         final int wPx = NvViewStyle.px(w, density);
-        if (n.view instanceof NvTextView && textMeasurer != null) {
-            ((NvTextView) n.view).bindHandoffFrom(textMeasurer, wPx);
-        }
+        NvViewStyle.bindTextHandoff(n, textMeasurer, wPx);
         if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) return;
         final int hPx = NvViewStyle.px(h, density);
         n.x = x; n.y = y; n.w = w; n.h = h;

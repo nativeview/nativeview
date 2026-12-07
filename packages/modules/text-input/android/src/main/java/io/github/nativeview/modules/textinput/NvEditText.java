@@ -1,6 +1,8 @@
 package io.github.nativeview.modules.textinput;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.NoCopySpan;
@@ -31,12 +33,21 @@ final class NvEditText extends EditText {
     private static final Object COMPOSING_MARKER = new NoCopySpan() {};
 
     private final ComposingFinishWatcher composingWatcher = new ComposingFinishWatcher();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable onCommitReady;
     private CompositionListener onComposition;
     private int batchDepth;
     private boolean pendingCommit;
     private boolean pendingStripUnderline;
+    private boolean stripPosted;
     private boolean strippingUnderline;
+    private final Runnable deferredStripTask = () -> {
+        stripPosted = false;
+        if (pendingStripUnderline && batchDepth == 0) {
+            pendingStripUnderline = false;
+            stripComposingUnderlines(getText());
+        }
+    };
     private boolean suppressComposingUnderline;
     private boolean composingActive;
     private String lastComposing = "";
@@ -72,6 +83,10 @@ final class NvEditText extends EditText {
                 if (batchDepth > 0) {
                     if (!hasActiveComposingSpan(e)) pendingCommit = true;
                     return;
+                }
+                if (pendingStripUnderline) {
+                    pendingStripUnderline = false;
+                    stripComposingUnderlines(e);
                 }
                 syncCompositionState(e);
                 if (!hasActiveComposingSpan(e)) notifyCommitReady();
@@ -109,10 +124,20 @@ final class NvEditText extends EditText {
     }
 
     void clearListeners() {
+        mainHandler.removeCallbacks(deferredStripTask);
+        stripPosted = false;
+        pendingStripUnderline = false;
         onCommitReady = null;
         onComposition = null;
         setOnEditorActionListener(null);
         setOnFocusChangeListener(null);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        mainHandler.removeCallbacks(deferredStripTask);
+        stripPosted = false;
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -141,12 +166,12 @@ final class NvEditText extends EditText {
 
     @Override
     public void onEndBatchEdit() {
+        if (batchDepth == 1 && (pendingStripUnderline || suppressComposingUnderline)) {
+            pendingStripUnderline = false;
+            stripComposingUnderlines(getText());
+        }
         super.onEndBatchEdit();
         if (batchDepth > 0 && --batchDepth == 0) {
-            if (pendingStripUnderline || suppressComposingUnderline) {
-                pendingStripUnderline = false;
-                stripComposingUnderlines(getText());
-            }
             syncCompositionState(getText());
             flushPendingCommit();
         }
@@ -156,24 +181,32 @@ final class NvEditText extends EditText {
         if (!suppressComposingUnderline || strippingUnderline || text == null || text.length() == 0) return;
         final UnderlineSpan[] underlines = text.getSpans(0, text.length(), UnderlineSpan.class);
         if (underlines == null || underlines.length == 0) return;
+        int preservedStart = -1;
+        int preservedEnd = -1;
+        boolean hasComposingUnderline = false;
+        for (UnderlineSpan u : underlines) {
+            if ((text.getSpanFlags(u) & Spanned.SPAN_COMPOSING) == 0) continue;
+            hasComposingUnderline = true;
+            final int s = text.getSpanStart(u);
+            final int e = text.getSpanEnd(u);
+            if (s >= 0 && e > s) {
+                preservedStart = preservedStart < 0 ? s : Math.min(preservedStart, s);
+                preservedEnd = Math.max(preservedEnd, e);
+            }
+        }
+        if (!hasComposingUnderline) return;
         strippingUnderline = true;
         try {
-            int preservedStart = -1;
-            int preservedEnd = -1;
-            for (UnderlineSpan u : underlines) {
-                if ((text.getSpanFlags(u) & Spanned.SPAN_COMPOSING) == 0) continue;
-                final int s = text.getSpanStart(u);
-                final int e = text.getSpanEnd(u);
-                if (s >= 0 && e > s) {
-                    preservedStart = preservedStart < 0 ? s : Math.min(preservedStart, s);
-                    preservedEnd = Math.max(preservedEnd, e);
-                }
-                text.removeSpan(u);
-            }
-            if (preservedStart >= 0 && preservedEnd > preservedStart
-                    && BaseInputConnection.getComposingSpanStart(text) < 0) {
+            // Insert non-visual COMPOSING_MARKER BEFORE removing composing UnderlineSpans so no
+            // observer ever sees a transient gap with getComposingSpanStart(text) < 0.
+            if (preservedStart >= 0 && preservedEnd > preservedStart) {
                 text.setSpan(COMPOSING_MARKER, preservedStart, preservedEnd,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | Spanned.SPAN_COMPOSING);
+            }
+            for (UnderlineSpan u : underlines) {
+                if ((text.getSpanFlags(u) & Spanned.SPAN_COMPOSING) != 0) {
+                    text.removeSpan(u);
+                }
             }
         } finally {
             strippingUnderline = false;
@@ -301,14 +334,17 @@ final class NvEditText extends EditText {
         }
 
         private void onComposingSpanTouched(Spannable text, Object what) {
+            if (strippingUnderline) return;
             if ((text.getSpanFlags(what) & Spanned.SPAN_COMPOSING) != 0) {
                 hadComposing = true;
                 pendingCommit = false;
                 if (suppressComposingUnderline && what instanceof UnderlineSpan) {
-                    if (batchDepth > 0) {
-                        pendingStripUnderline = true;
-                    } else {
-                        stripComposingUnderlines(text);
+                    // Never mutate Spannable synchronously inside a SpanWatcher callback: defer
+                    // to onEndBatchEdit / afterTextChanged or a coalesced main-looper post.
+                    pendingStripUnderline = true;
+                    if (batchDepth == 0 && !stripPosted) {
+                        stripPosted = true;
+                        mainHandler.post(deferredStripTask);
                     }
                 }
                 if (batchDepth == 0) syncCompositionState(text);
@@ -317,16 +353,19 @@ final class NvEditText extends EditText {
 
         @Override
         public void onSpanAdded(Spannable text, Object what, int start, int end) {
+            if (strippingUnderline) return;
             onComposingSpanTouched(text, what);
         }
 
         @Override
         public void onSpanChanged(Spannable text, Object what, int ostart, int oend, int nstart, int nend) {
+            if (strippingUnderline) return;
             onComposingSpanTouched(text, what);
         }
 
         @Override
         public void onSpanRemoved(Spannable text, Object what, int start, int end) {
+            if (strippingUnderline) return;
             if (hadComposing && BaseInputConnection.getComposingSpanStart(text) < 0) {
                 hadComposing = false;
                 if (batchDepth > 0) {

@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,8 +121,12 @@ class NvSurfaceController(
     var fontScaleEpoch: Int by mutableIntStateOf(0)
         private set
 
+    /** Live OS font-scale multiplier (`1.0f` = default) propagated to Compose text measurement and rendering. */
+    var fontScale: Float by mutableFloatStateOf(1f)
+        private set
+
     private var activeTextMeasurer: NativeRuntime.TextMeasurer? = null
-    private var lastFontScale: Float = Float.NaN
+    private var lastFontScale: Float = 1f
 
     private val emittedBatchCallback: (ByteArray) -> Unit = { batch -> dispatchEmittedBatch(batch) }
     private val eventRingReader = EventRingReader()
@@ -245,9 +250,11 @@ class NvSurfaceController(
     /** Flushes stale text caches and triggers live re-measure/re-render after an OS font-scale change. */
     fun onFontScaleChanged(fontScale: Float) {
         if (closed || !fontScale.isFinite() || fontScale <= 0f) return
-        if (lastFontScale.isFinite() && kotlin.math.abs(fontScale - lastFontScale) <= 1e-4f) return
+        if (kotlin.math.abs(fontScale - lastFontScale) <= 1e-4f) return
         lastFontScale = fontScale
+        this.fontScale = fontScale
         fontScaleEpoch++
+        (activeTextMeasurer as? NvComposeTextMeasurer)?.setFontScale(fontScale)
         host.setTextMeasurer(activeTextMeasurer)
         host.render()
     }

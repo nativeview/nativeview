@@ -159,6 +159,8 @@ final class NvOverlayLayer {
             final float y = ov.y(k);
             final float w = Math.max(0f, ov.width(k));
             final float h = Math.max(0f, ov.height(k));
+            final int wPx = NvViewStyle.px(w, density);
+            renderer.bindTextHandoff(node, wPx);
             if (forcePlace || x != node.x || y != node.y || w != node.w || h != node.h || node.view.getParent() != overlayRoot) {
                 node.x = x;
                 node.y = y;
@@ -167,7 +169,7 @@ final class NvOverlayLayer {
                 final ViewGroup.LayoutParams current = node.view.getLayoutParams();
                 final FrameLayout.LayoutParams lp = current instanceof FrameLayout.LayoutParams
                         ? (FrameLayout.LayoutParams) current : new FrameLayout.LayoutParams(0, 0);
-                lp.width = NvViewStyle.px(w, density);
+                lp.width = wPx;
                 lp.height = NvViewStyle.px(h, density);
                 lp.leftMargin = NvViewStyle.px(x, density);
                 lp.topMargin = NvViewStyle.px(y, density);

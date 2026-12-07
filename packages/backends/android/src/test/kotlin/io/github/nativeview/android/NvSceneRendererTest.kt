@@ -584,11 +584,11 @@ class NvSceneRendererTest : RendererTestBase() {
         val out1 = FloatArray(2); val out2 = FloatArray(2)
         measurer.measure("Hello world", 16f, 400, 120f, out1)
         measurer.measure("Hello world", 16f, 400, 120f, out2)
-        assertEquals(1, measurer.measureCacheMisses)
-        assertEquals(1, measurer.measureCacheHits)
+        assertEquals(1, measurer.measureCacheMisses.get())
+        assertEquals(1, measurer.measureCacheHits.get())
         assertEquals(out1[0], out2[0], 0f); assertEquals(out1[1], out2[1], 0f)
         measurer.measure("Hello world", 16f, 400, 120.25f, out2)
-        assertEquals("neighboring finite float width must not collide", 2, measurer.measureCacheMisses)
+        assertEquals("neighboring finite float width must not collide", 2, measurer.measureCacheMisses.get())
         assertSame("typeface cache reuses resolved Typeface", NvTextMeasurer.typeface(700, true, "serif"), NvTextMeasurer.typeface(700, true, "serif"))
     }
 
@@ -685,7 +685,7 @@ class NvSceneRendererTest : RendererTestBase() {
     }
 
     @Test
-    fun offMainThreadStaticLayoutHandoffReusesMeasuredLayoutAndIsolatesSensitiveText() {
+    fun offMainThreadStaticLayoutHandoffReusesMeasuredLayoutAndGuardsConcurrencyAndRtl() {
         val measurer = NvTextMeasurer()
         measurer.setDensity(1f)
         renderer.setTextMeasurer(measurer)
@@ -697,23 +697,32 @@ class NvSceneRendererTest : RendererTestBase() {
         }
         worker.start()
         worker.join()
-        assertEquals(1, measurer.measureCacheMisses)
+        assertEquals(1, measurer.measureCacheMisses.get())
         assertEquals(1, measurer.measureCacheSize())
 
-        // 2. Mount a TEXT node with the same text, style, and width: first draw reuses handed-off StaticLayout.
-        val s1 = TestScene(capacity = 4, frameId = 1L)
+        // 2. Mount a TEXT node with the same text, style, and width: first draw takes exclusive
+        //    ownership of the handed-off StaticLayout.
+        val s1 = TestScene(capacity = 6, frameId = 1L)
             .node(1, 0, 0f, 0f, 300f, 200f)
             .node(2, 1, 0f, 0f, 120f, 32f)
+            .node(3, 1, 0f, 40f, 120f, 32f)
         val txt = s1.table(NvTables.Text.KEY, NvTables.Text.WORDS)
         s1.set(txt, 2, NvTables.Text.TEXT, "Hello handoff")
+            .set(txt, 3, NvTables.Text.TEXT, "Hello handoff")
         val typ = s1.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
         s1.set(typ, 2, NvTables.Typography.FONT_SIZE, 16f)
             .set(typ, 2, NvTables.Typography.FONT_WEIGHT, 400)
+            .set(typ, 2, NvTables.Typography.COLOR, 0xFF0000FF.toInt())
+            .set(typ, 3, NvTables.Typography.FONT_SIZE, 16f)
+            .set(typ, 3, NvTables.Typography.FONT_WEIGHT, 400)
+            .set(typ, 3, NvTables.Typography.COLOR, 0x00FF00FF)
         apply(s1)
 
         val tv = view(s1, 2) as NvTextView
+        val tv2 = view(s1, 3) as NvTextView
         assertTrue("first mount binds handed-off StaticLayout", tv.hasHandedOffLayout())
-        assertEquals(1, measurer.handoffHits)
+        assertFalse("second view must NOT alias the same StaticLayout", tv2.hasHandedOffLayout())
+        assertEquals(1, measurer.handoffHits.get())
 
         // Measure + draw directly without Android TextView rebuilding a duplicate internal layout.
         tv.measure(
@@ -726,42 +735,52 @@ class NvSceneRendererTest : RendererTestBase() {
         tv.draw(android.graphics.Canvas(bmp))
         assertEquals(1, tv.directDrawCount)
 
-        // 3. Re-syncing unchanged style/text keeps the handed-off layout without re-triggering handoff or relayout.
-        val s2 = TestScene(capacity = 4, frameId = 2L)
+        // Mismatched width or non-zero padding / maxLines falls back cleanly to TextView measurement.
+        tv.measure(
+            View.MeasureSpec.makeMeasureSpec(90, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(32, View.MeasureSpec.EXACTLY),
+        )
+        assertTrue("mismatched MeasureSpec width falls back to TextView", tv.measuredWidth == 90)
+
+        // 3. Re-syncing unchanged style/text keeps the handed-off layout without re-triggering handoff.
+        val s2 = TestScene(capacity = 6, frameId = 2L)
             .node(1, 0, 0f, 0f, 300f, 200f)
             .node(2, 1, 0f, 0f, 120f, 32f)
+            .node(3, 1, 0f, 40f, 120f, 32f)
             .also { it.dirty = intArrayOf(2) }
         val txt2 = s2.table(NvTables.Text.KEY, NvTables.Text.WORDS)
         s2.set(txt2, 2, NvTables.Text.TEXT, "Hello handoff")
+            .set(txt2, 3, NvTables.Text.TEXT, "Hello handoff")
         val typ2 = s2.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
         s2.set(typ2, 2, NvTables.Typography.FONT_SIZE, 16f)
             .set(typ2, 2, NvTables.Typography.FONT_WEIGHT, 400)
+            .set(typ2, 2, NvTables.Typography.COLOR, 0xFF0000FF.toInt())
         apply(s2)
         assertTrue("unchanged update retains handed-off StaticLayout", tv.hasHandedOffLayout())
-        assertEquals(1, measurer.handoffHits)
+        assertEquals(1, measurer.handoffHits.get())
 
-        // 4. Paragraph measure + hit-test shares cached StaticLayout cleanly.
+        // 4. RTL-first text (Arabic/Hebrew) is NEVER handed off into LTR boxes (FIRSTSTRONG_LTR vs LTR).
+        measurer.measure("مرحبا بالعالم", 16f, 400, 120f, measured)
+        assertEquals(
+            "RTL text must not reuse FIRSTSTRONG_LTR handoff in LTR box",
+            null,
+            measurer.takePlainHandoff("مرحبا بالعالم", 16f, 400, false, "", 0f, NvTables.Values.TextAlign.START, 0, 120),
+        )
+
+        // 5. Paragraph measure + hit-test shares cached StaticLayout cleanly.
         val paraOut = FloatArray(2)
         measurer.measureParagraph(
             "Hello world", intArrayOf(0), intArrayOf(11), floatArrayOf(16f), intArrayOf(400),
             intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""), floatArrayOf(0f),
             floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START, 0, 0, 0, 0, 0, 120f, paraOut,
         )
-        assertEquals(1, measurer.paragraphCacheMisses)
+        assertEquals(1, measurer.paragraphCacheMisses.get())
         measurer.hitTestParagraph(
             "Hello world", intArrayOf(0), intArrayOf(11), intArrayOf(42), intArrayOf(0),
             floatArrayOf(16f), intArrayOf(400), intArrayOf(NvTables.Values.FontStyle.NORMAL), arrayOf(""),
             floatArrayOf(0f), floatArrayOf(0f), intArrayOf(0), NvTables.Values.TextAlign.START,
             0, 0, 0, 0, 0, 120f, 4f, 4f,
         )
-        assertEquals("hitTestParagraph reuses measured paragraph StaticLayout", 1, measurer.paragraphCacheHits)
-
-        // 5. Sensitive / password text measurement NEVER enters shared caches.
-        measurer.clearCache()
-        assertEquals(0, measurer.measureCacheSize())
-        assertEquals(0, measurer.paragraphCacheSize())
-        measurer.measureSensitive("SuperSecretPass!42", 16f, 400, 120f, measured)
-        assertEquals("sensitive measurement must never populate measureCache", 0, measurer.measureCacheSize())
-        assertEquals(null, measurer.findPlainHandoff("SuperSecretPass!42", 16f, 400, false, "", 0f, NvTables.Values.TextAlign.START, 0, 120))
+        assertEquals("hitTestParagraph reuses measured paragraph StaticLayout", 1, measurer.paragraphCacheHits.get())
     }
 }

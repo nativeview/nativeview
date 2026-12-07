@@ -111,9 +111,13 @@ fun NvSurface(
     hostBridge: NvHostBridge? = null,
 ) {
     val density = LocalDensity.current
-    val measurer = key(controller.fontScaleEpoch, density.fontScale) { rememberTextMeasurer() }
-    DisposableEffect(controller, measurer, density) {
-        controller.setTextMeasurer(NvComposeTextMeasurer(measurer, density))
+    LaunchedEffect(controller, density.fontScale) {
+        controller.onFontScaleChanged(density.fontScale)
+    }
+    val textScale = controller.fontScale
+    val measurer = key(controller.fontScaleEpoch, textScale, density.fontScale) { rememberTextMeasurer() }
+    DisposableEffect(controller, measurer, density, textScale) {
+        controller.setTextMeasurer(NvComposeTextMeasurer(measurer, density, textScale))
         onDispose { controller.setTextMeasurer(null) }
     }
     if (onEvent != null) {
@@ -408,10 +412,10 @@ private fun NvNodeContent(
                 .then(if (visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             when (node.kind) {
-                NvNodeKind.TEXT -> NvLeafText(node, base, visible, density)
+                NvNodeKind.TEXT -> NvLeafText(node, base, visible, density, controller.fontScale)
                 NvNodeKind.SCROLL -> NvScrollContainer(scene, node, base, controller, visible)
                 else -> Box(base) {
-                    NvOwnText(node, visible, density)
+                    NvOwnText(node, visible, density, controller.fontScale)
                     for (child in node.children) NvNodeContent(scene, child, controller, visible)
                 }
             }
@@ -475,7 +479,7 @@ private fun NvScrollContainer(scene: NvSceneState, node: NvNode, base: Modifier,
     val box = Modifier.size(contentW.dp, contentH.dp)
     Box(scroller) {
         Box(if (clipped) box.offset((-target.x).dp, (-target.y).dp) else box) {
-            NvOwnText(node, visible, densityObj)
+            NvOwnText(node, visible, densityObj, controller.fontScale)
             for (child in node.children) NvNodeContent(scene, child, controller, visible)
         }
     }

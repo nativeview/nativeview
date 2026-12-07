@@ -80,17 +80,21 @@ internal fun composeFontFamily(fontFamily: String?): FontFamily? {
     return if (sawNonEmpty) FontFamily.Default else null
 }
 
-/** Runtime text style → Compose: sizes are dp (logical points), independent of the font scale. */
-fun NvTextStyle.toCompose(density: Density): TextStyle = with(density) {
+private fun sanitizeFontScale(scale: Float): Float =
+    if (scale.isFinite() && scale > 0f) scale else 1f
+
+/** Runtime text style → Compose: sizes are dp (logical points) scaled by the active live [fontScale]. */
+fun NvTextStyle.toCompose(density: Density, fontScale: Float = 1f): TextStyle = with(density) {
+    val scale = sanitizeFontScale(fontScale)
     TextStyle(
         color = argb(color),
-        fontSize = fontSize.dp.toSp(),  // sanitized by SceneSemantics.TextStyle
+        fontSize = (fontSize * scale).dp.toSp(),  // sanitized by SceneSemantics.TextStyle
         fontWeight = FontWeight(fontWeight.coerceIn(1, 1000)),
         fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
         fontFamily = composeFontFamily(fontFamily),
         textAlign = composeTextAlign(align),
         textDirection = composeTextDirection(baseDirection),
-        letterSpacing = if (letterSpacing != 0f) letterSpacing.dp.toSp() else TextUnit.Unspecified,
+        letterSpacing = if (letterSpacing != 0f) (letterSpacing * scale).dp.toSp() else TextUnit.Unspecified,
     )
 }
 
@@ -99,15 +103,15 @@ private fun isTextSelectable(userSelect: Int): Boolean =
 
 /** Leaf `nv.text` / paragraph composable (with opt-in text selection). */
 @Composable
-internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density: Density) {
-    val style = node.textStyle.toCompose(density)
+internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density: Density, fontScale: Float = 1f) {
+    val style = node.textStyle.toCompose(density, fontScale)
     if (visible && isTextSelectable(node.textStyle.userSelect)) {
         SelectionContainer(modifier = base) {
-            if (node.runs.isNotEmpty()) BasicText(node.runs.toAnnotatedString(density), Modifier.fillMaxSize(), style = style)
+            if (node.runs.isNotEmpty()) BasicText(node.runs.toAnnotatedString(density, fontScale), Modifier.fillMaxSize(), style = style)
             else BasicText(node.text, Modifier.fillMaxSize(), style = style)
         }
     } else if (node.runs.isNotEmpty()) {
-        BasicText(node.runs.toAnnotatedString(density), base, style = style)
+        BasicText(node.runs.toAnnotatedString(density, fontScale), base, style = style)
     } else {
         BasicText(node.text, base, style = style)
     }
@@ -115,9 +119,9 @@ internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density:
 
 /** Direct `nv.text` owned by a `CONTAINER` or `SCROLL` node (mixed text + child elements). */
 @Composable
-internal fun NvOwnText(node: NvNode, visible: Boolean, density: Density) {
+internal fun NvOwnText(node: NvNode, visible: Boolean, density: Density, fontScale: Float = 1f) {
     if (node.text.isEmpty()) return
-    val style = node.textStyle.toCompose(density)
+    val style = node.textStyle.toCompose(density, fontScale)
     val textMod = if (node.semantics.label.isNotEmpty()) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()
     if (visible && !node.pressable && isTextSelectable(node.textStyle.userSelect)) {
         SelectionContainer(Modifier.fillMaxSize()) { BasicText(node.text, textMod, style = style) }
@@ -127,7 +131,8 @@ internal fun NvOwnText(node: NvNode, visible: Boolean, density: Density) {
 }
 
 /** Compiled multi-run paragraph → Compose [AnnotatedString] with per-run colors, backgrounds, fonts, and decorations. */
-internal fun List<NvTextRun>.toAnnotatedString(density: Density): AnnotatedString = with(density) {
+internal fun List<NvTextRun>.toAnnotatedString(density: Density, fontScale: Float = 1f): AnnotatedString = with(density) {
+    val scale = sanitizeFontScale(fontScale)
     buildAnnotatedString {
         for (run in this@toAnnotatedString) {
             val start = length
@@ -141,11 +146,11 @@ internal fun List<NvTextRun>.toAnnotatedString(density: Density): AnnotatedStrin
                 SpanStyle(
                     color = if (run.hidden) Color.Transparent else argb(run.color),
                     background = if (!run.hidden && (run.background ushr 24) != 0) argb(run.background) else Color.Unspecified,
-                    fontSize = run.fontSize.dp.toSp(),
+                    fontSize = (run.fontSize * scale).dp.toSp(),
                     fontWeight = FontWeight(run.fontWeight.coerceIn(1, 1000)),
                     fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
                     fontFamily = composeFontFamily(run.fontFamily),
-                    letterSpacing = if (run.letterSpacing != 0f) run.letterSpacing.dp.toSp() else TextUnit.Unspecified,
+                    letterSpacing = if (run.letterSpacing != 0f) (run.letterSpacing * scale).dp.toSp() else TextUnit.Unspecified,
                     textDecoration = if (decos.isEmpty()) TextDecoration.None else TextDecoration.combine(decos),
                 ),
                 start,
@@ -159,10 +164,22 @@ internal fun List<NvTextRun>.toAnnotatedString(density: Density): AnnotatedStrin
  * Host text / paragraph measurer over Compose's [TextMeasurer], so runtime layout sizes and
  * hit-tests single- and multi-run paragraphs identically to the [BasicText]s that draw them.
  */
-class NvComposeTextMeasurer(private val measurer: TextMeasurer, private val density: Density) : NativeRuntime.TextMeasurer {
+class NvComposeTextMeasurer(
+    private val measurer: TextMeasurer,
+    private val density: Density,
+    initialFontScale: Float = 1f,
+) : NativeRuntime.TextMeasurer {
+    @Volatile
+    private var fontScale: Float = sanitizeFontScale(initialFontScale)
+
+    /** Updates the live OS font-scale multiplier used for subsequent measurements. */
+    fun setFontScale(scale: Float) {
+        fontScale = sanitizeFontScale(scale)
+    }
+
     override fun measure(text: String, fontSize: Float, fontWeight: Int, maxWidth: Float, out: FloatArray) {
         val size = if (fontSize.isFinite() && fontSize > 0f) fontSize else SceneSemantics.DEFAULT_FONT_SIZE
-        val style = NvTextStyle(fontSize = size, fontWeight = fontWeight).toCompose(density)
+        val style = NvTextStyle(fontSize = size, fontWeight = fontWeight).toCompose(density, fontScale)
         val maxPx = when {
             // Unconstrained: +Inf, NaN, or wider than `Constraints` can encode.
             maxWidth.isNaN() || maxWidth * density.density >= MAX_CONSTRAINT_PX -> Constraints.Infinity
@@ -298,8 +315,9 @@ class NvComposeTextMeasurer(private val measurer: TextMeasurer, private val dens
         textAlign: Int,
         baseDirection: Int,
     ): Pair<AnnotatedString, TextStyle> = with(density) {
-        val baseSize = if (fontSizes[0].isFinite() && fontSizes[0] > 0f) fontSizes[0] else SceneSemantics.DEFAULT_FONT_SIZE
-        val baseLh = resolvedLineHeight(baseSize, lineHeights[0], lineHeightUnits[0])
+        val scale = fontScale
+        val baseSize = (if (fontSizes[0].isFinite() && fontSizes[0] > 0f) fontSizes[0] else SceneSemantics.DEFAULT_FONT_SIZE) * scale
+        val baseLh = resolvedLineHeight(baseSize, lineHeights[0], lineHeightUnits[0], scale)
         val baseFamily = if (fontFamilies.isNotEmpty()) composeFontFamily(fontFamilies[0]) else null
         val baseStyle = TextStyle(
             fontSize = baseSize.dp.toSp(),
@@ -316,9 +334,9 @@ class NvComposeTextMeasurer(private val measurer: TextMeasurer, private val dens
                 val start = runStarts[k].coerceIn(0, text.length)
                 val end = runEnds[k].coerceIn(start, text.length)
                 if (end <= start) continue
-                val fs = if (fontSizes[k].isFinite() && fontSizes[k] > 0f) fontSizes[k] else SceneSemantics.DEFAULT_FONT_SIZE
+                val fs = (if (fontSizes[k].isFinite() && fontSizes[k] > 0f) fontSizes[k] else SceneSemantics.DEFAULT_FONT_SIZE) * scale
                 val fam = if (k < fontFamilies.size) composeFontFamily(fontFamilies[k]) else null
-                val ls = if (letterSpacings[k].isFinite() && letterSpacings[k] != 0f) letterSpacings[k].dp.toSp() else TextUnit.Unspecified
+                val ls = if (letterSpacings[k].isFinite() && letterSpacings[k] != 0f) (letterSpacings[k] * scale).dp.toSp() else TextUnit.Unspecified
                 addStyle(
                     SpanStyle(
                         fontSize = fs.dp.toSp(),
@@ -335,10 +353,10 @@ class NvComposeTextMeasurer(private val measurer: TextMeasurer, private val dens
         annotated to baseStyle
     }
 
-    private fun resolvedLineHeight(fontSize: Float, lh: Float, unit: Int): Float {
+    private fun resolvedLineHeight(fontSize: Float, lh: Float, unit: Int, scale: Float): Float {
         if (!lh.isFinite() || lh <= 0f) return 0f
         return when (unit) {
-            NvRuntimeAbi.LINE_HEIGHT_POINTS -> lh
+            NvRuntimeAbi.LINE_HEIGHT_POINTS -> lh * scale
             NvRuntimeAbi.LINE_HEIGHT_PERCENT -> fontSize * lh / 100f
             else -> 0f
         }

@@ -150,6 +150,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.renderer = new NvSceneRenderer(context, this, density, components);
         this.textMeasurer.setDensity(density);
         this.textMeasurer.setFontScale(fontScale);
+        this.renderer.setFontScale(fontScale);
         this.renderer.setTextMeasurer(textMeasurer);
         this.back = new NvBackCloseRequest(context, (down, code, flags) -> sendKeyEx(down, code, 0, flags));
         this.insetsBridge = new NvWindowInsetsBridge(this, density, (serviceId, eventId, payload) -> {
@@ -264,7 +265,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         }
         fontScale = nextFontScale;
         textMeasurer.setFontScale(fontScale);
-        renderer.invalidateForFontScale();
+        renderer.setFontScale(fontScale);
         backend.setTextMeasurer(textMeasurer);
         requestLayout();
         backend.render();

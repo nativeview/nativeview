@@ -155,20 +155,15 @@ public final class NvTextInputHints {
                 return InputType.TYPE_CLASS_PHONE;
             case InputMode.EMAIL:
                 type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
-                if (autofill == AutofillHint.OFF) type |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
                 if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
                 return type;
             case InputMode.URL:
                 type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
-                if (autofill == AutofillHint.OFF) type |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
                 if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
                 return type;
             default:
                 type = InputType.TYPE_CLASS_TEXT;
                 switch (autofill) {
-                    case AutofillHint.OFF:
-                        type |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-                        break;
                     case AutofillHint.NAME:
                     case AutofillHint.GIVEN_NAME:
                     case AutofillHint.FAMILY_NAME:

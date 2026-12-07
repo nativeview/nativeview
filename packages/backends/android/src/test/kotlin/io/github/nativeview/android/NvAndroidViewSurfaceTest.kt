@@ -806,6 +806,7 @@ class NvAndroidViewSurfaceTest {
     }
 
     @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun liveFontScaleAndMemoryPressureInvalidateTextCachesInputsAndTopLayerModals() {
         val context = RuntimeEnvironment.getApplication()
         val backend = FakeSurfaceBackend()
@@ -863,9 +864,12 @@ class NvAndroidViewSurfaceTest {
         assertEquals("memory pressure clears NvTextMeasurer cache", 0, measurer.measureCacheSize())
         assertTrue(measurer.cacheEpoch() > epochBeforeTrim)
 
-        // Repopulate cache and trigger a live OS fontScale change via onConfigurationChanged.
-        measurer.measure("Body copy", 16f, 400, 120f, out)
+        // Repopulate cache and capture 1.0x measured text metrics + rendered TextView size before fontScale change.
+        val metrics1x = FloatArray(2)
+        measurer.measure("Body copy", 16f, 400, 240f, metrics1x)
         assertEquals(1, measurer.measureCacheSize())
+        val bodyTv = surface.findNativeViewForNodeId(scene.id(2)) as TextView
+        val textSize1x = bodyTv.textSize
         val syncsBefore = textInputSyncCalls
         val rendersBefore = backend.renderCalls
         val epochBeforeScale = measurer.cacheEpoch()
@@ -877,6 +881,16 @@ class NvAndroidViewSurfaceTest {
         assertEquals(1.5f, measurer.fontScale(), 1e-4f)
         assertTrue("backend.render() triggered on fontScale change", backend.renderCalls > rendersBefore)
         assertTrue("mounted text input re-synced on fontScale change", textInputSyncCalls > syncsBefore)
+        assertTrue(
+            "mounted TextView textSize must actually scale up after fontScale=1.5 (was $textSize1x, now ${bodyTv.textSize})",
+            bodyTv.textSize > textSize1x * 1.4f,
+        )
+        val metrics15x = FloatArray(2)
+        measurer.measure("Body copy", 16f, 400, 240f, metrics15x)
+        assertTrue(
+            "NvTextMeasurer width/height must actually grow at fontScale=1.5 (${metrics1x[0]}x${metrics1x[1]} -> ${metrics15x[0]}x${metrics15x[1]})",
+            metrics15x[0] > metrics1x[0] || metrics15x[1] > metrics1x[1],
+        )
         assertNotNull("top-layer modal remains mounted and re-placed", surface.findNativeViewForNodeId(scene.id(4)))
         assertNotNull("text inside top-layer modal remains mounted", surface.findNativeViewForNodeId(scene.id(5)))
         surface.destroy()

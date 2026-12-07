@@ -29,6 +29,7 @@ import java.nio.ByteBuffer
 /** Robolectric unit coverage for mixed text containers, scroll `ownText`, a11y dedup, RTL & letterSpacing. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class NvMixedTextComposeTest {
     @get:Rule
     val compose = createComposeRule()
@@ -40,7 +41,11 @@ class NvMixedTextComposeTest {
         override fun setEmittedEventListener(listener: ((ByteArray) -> Unit)?) {}
         override fun start(source: NvSource): Int = 0
         override fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int = 0
-        override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int = 0
+        var textMeasurer: NativeRuntime.TextMeasurer? = null
+        override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int {
+            textMeasurer = measurer
+            return 0
+        }
         override fun render(): Boolean { listener?.invoke(scene.reader(), NvResourceLookup { null }); return true }
         override fun send(write: FrameHost.EventWriter): Int {
             val w = EventRingWriter(ByteBuffer.allocate(512), 1)
@@ -149,5 +154,19 @@ class NvMixedTextComposeTest {
 
         compose.onNodeWithText("Container Updated").assertIsDisplayed()
         compose.onNodeWithText("Scroll Heading Updated").assertIsDisplayed()
+
+        // Live fontScale change via controller updates NvComposeTextMeasurer metrics genuinely.
+        val measurer1x = host.textMeasurer!!
+        val out1x = FloatArray(2)
+        measurer1x.measure("Dynamic Type Compose Sample", 16f, 400, 400f, out1x)
+        compose.runOnIdle { controller.onFontScaleChanged(1.5f) }
+        compose.waitForIdle()
+        val measurer15x = host.textMeasurer!!
+        val out15x = FloatArray(2)
+        measurer15x.measure("Dynamic Type Compose Sample", 16f, 400, 400f, out15x)
+        org.junit.Assert.assertTrue(
+            "Compose NvComposeTextMeasurer metrics must grow at fontScale=1.5 (${out1x[0]}x${out1x[1]} -> ${out15x[0]}x${out15x[1]})",
+            out15x[0] > out1x[0] || out15x[1] > out1x[1],
+        )
     }
 }
