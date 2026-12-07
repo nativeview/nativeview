@@ -11,6 +11,8 @@
 
 #include <QAccessible>
 #include <QKeyEvent>
+#include <QScrollArea>
+#include <QScrollBar>
 
 #include <memory>
 
@@ -109,6 +111,39 @@ class QtProbe final : public conf::Probe {
   std::optional<uint32_t> pixel(float x, float y) override {
     const QColor c = nv::qt::test::pixel(render(widget_.get()), int(x), int(y));
     return uint32_t(c.red()) << 24u | uint32_t(c.green()) << 16u | uint32_t(c.blue()) << 8u | uint32_t(c.alpha());
+  }
+
+  void focus(uint32_t node) override {
+    QWidget* w = widget_->nativeWidgetForNodeId(node);
+    NV_CHECK(w != nullptr);
+    w->setFocus(Qt::OtherFocusReason);
+    spin();
+  }
+
+  uint32_t focused() override { return node_at(QApplication::focusWidget()); }
+
+  std::vector<uint32_t> take_close_events() override { return app_.take_close_events(); }
+
+  void scroll(uint32_t node, float dx, float dy) override {
+    QWidget* w = widget_->nativeWidgetForNodeId(node);
+    if (w == nullptr) return;
+    auto* area = qobject_cast<QScrollArea*>(w);
+    if (area == nullptr) area = w->findChild<QScrollArea*>();
+    if (area == nullptr) return;
+    if (QScrollBar* h = area->horizontalScrollBar()) h->setValue(h->value() + static_cast<int>(dx));
+    if (QScrollBar* v = area->verticalScrollBar()) v->setValue(v->value() + static_cast<int>(dy));
+    spin();
+  }
+
+  std::optional<std::pair<float, float>> scroll_offset(uint32_t node) override {
+    QWidget* w = widget_->nativeWidgetForNodeId(node);
+    if (w == nullptr) return std::nullopt;
+    auto* area = qobject_cast<QScrollArea*>(w);
+    if (area == nullptr) area = w->findChild<QScrollArea*>();
+    if (area == nullptr) return std::nullopt;
+    const float sx = area->horizontalScrollBar() ? float(area->horizontalScrollBar()->value()) : 0.0f;
+    const float sy = area->verticalScrollBar() ? float(area->verticalScrollBar()->value()) : 0.0f;
+    return std::pair<float, float>{sx, sy};
   }
 
  private:

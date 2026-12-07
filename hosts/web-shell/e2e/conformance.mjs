@@ -243,6 +243,58 @@ export async function runHostConformanceWebSuite({ cdp, evalJs }) {
         return decodeFirstPixelRgba(Buffer.from(data, "base64"));
       },
 
+      async focus(node) {
+        const ok = await evalJs(
+          cdp,
+          `(() => {
+            const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
+            if (!el) return false;
+            el.focus({ preventScroll: true });
+            return document.activeElement === el;
+          })()`
+        );
+        if (!ok) {
+          throw new Error(`conformance focus: failed to focus node 0x${(node >>> 0).toString(16)}`);
+        }
+      },
+
+      async focused() {
+        return evalJs(
+          cdp,
+          `(() => {
+            const found = document.activeElement?.closest('#${MOUNT_ID} [data-nv-id]');
+            return found ? (Number(found.getAttribute('data-nv-id')) >>> 0) : 0;
+          })()`
+        );
+      },
+
+      async takeCloseEvents() {
+        await evalJs(cdp, `new Promise((resolve) => setTimeout(resolve, 25))`);
+        return evalJs(cdp, `Array.from(window.__nvConfProbe.take_close_events())`);
+      },
+
+      async scroll(node, dx, dy) {
+        await evalJs(
+          cdp,
+          `(() => {
+            const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
+            if (el) el.scrollBy(${dx}, ${dy});
+          })()`
+        );
+        await waitPaint(cdp, evalJs);
+      },
+
+      async scrollOffset(node) {
+        return evalJs(
+          cdp,
+          `(() => {
+            const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
+            if (!el) return null;
+            return [el.scrollLeft, el.scrollTop];
+          })()`
+        );
+      },
+
       async close() {
         await evalJs(
           cdp,

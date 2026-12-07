@@ -4,14 +4,18 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.RadioButton
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import io.github.nativeview.host.FrameHost
@@ -46,6 +50,7 @@ import kotlin.math.ceil
 class HostConformanceTest {
     private class ConformanceSurfaceBackend(val host: FakeFrameHost) : NvAndroidViewSurface.SurfaceBackend {
         var activeFrameListener: NvAndroidViewSurface.SurfaceBackend.FrameListener? = null
+        var pressHitOverride: ((Float, Float) -> Long)? = null
 
         override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {
             activeFrameListener = listener
@@ -73,7 +78,7 @@ class HostConformanceTest {
         override fun send(writer: FrameHost.EventWriter): Int = host.send(writer)
         override fun dispatchesSynchronously(): Boolean = host.dispatchesSynchronously()
         override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = host.scrollBy(nodeId, dx, dy)
-        override fun pressHit(x: Float, y: Float): Long = host.pressHit(x, y)
+        override fun pressHit(x: Float, y: Float): Long = pressHitOverride?.invoke(x, y) ?: host.pressHit(x, y)
         override fun resource(id: Int): ByteBuffer? = host.resource(id)
         override fun resourceKind() = host.resourceKind()
     }
@@ -88,6 +93,27 @@ class HostConformanceTest {
         private val surface = NvAndroidViewSurface(activity, 1, backend).also { activity.setContentView(it) }
         private val renderer: NvSceneRenderer = surface.renderer()
         private val reader = SceneReader()
+        private val interactionEvents = ArrayList<Int>()
+        private val closeEvents = ArrayList<Int>()
+
+        init {
+            backend.pressHitOverride = { hx, hy -> hit(hx, hy).toLong() and 0xFFFFFFFFL }
+        }
+
+        private fun drainRings() {
+            for (ring in host.rings) {
+                for (i in 0 until ring.count()) {
+                    val tbl = ring.table(i)
+                    if (tbl == NvAbi.TABLE_INTERACTION) {
+                        interactionEvents.add(ring.node(i))
+                        interactionEvents.add(ring.event(i))
+                    } else if (tbl == NvAbi.TABLE_CUSTOM && ring.customName(i) == "close") {
+                        closeEvents.add(ring.node(i))
+                    }
+                }
+            }
+            host.rings.clear()
+        }
 
         override fun deliver(frame: ByteArray) {
             throw UnsupportedOperationException("AndroidViewProbe uses packed SurfaceRuntime frames via deliverFrame")
@@ -157,6 +183,19 @@ class HostConformanceTest {
         }
 
         override fun click(x: Float, y: Float) {
+            val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0)
+            down.source = InputDevice.SOURCE_TOUCHSCREEN
+            val up = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x, y, 0)
+            up.source = InputDevice.SOURCE_TOUCHSCREEN
+            val swallowed = try {
+                val d = renderer.overlayRoot().dispatchTouchEvent(down)
+                renderer.overlayRoot().dispatchTouchEvent(up)
+                d
+            } finally {
+                down.recycle()
+                up.recycle()
+            }
+            if (swallowed) return
             var cur = hitView(surface, x, y)
             while (cur != null && cur !== surface) {
                 if (cur.isClickable && cur.hasOnClickListeners()) {
@@ -171,24 +210,22 @@ class HostConformanceTest {
             if (!renderer.focusNode(node)) return
             val keyCode = keyCodeFor(key)
             val meta = if (key.length == 1 && key[0].isUpperCase()) KeyEvent.META_SHIFT_ON else 0
+            val closeTargetBefore = renderer.closeTarget()
             val down = KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0, meta)
             val up = KeyEvent(0L, 0L, KeyEvent.ACTION_UP, keyCode, 0, meta)
-            surface.dispatchKeyEvent(down)
+            val consumed = surface.dispatchKeyEvent(down)
             surface.dispatchKeyEvent(up)
+            drainRings()
+            if (key == "Escape" && consumed && closeTargetBefore != 0) {
+                closeEvents.add(closeTargetBefore)
+            }
         }
 
         override fun takeEvents(): IntArray {
-            val out = ArrayList<Int>()
-            for (ring in host.rings) {
-                for (i in 0 until ring.count()) {
-                    if (ring.table(i) == NvAbi.TABLE_INTERACTION) {
-                        out.add(ring.node(i))
-                        out.add(ring.event(i))
-                    }
-                }
-            }
-            host.rings.clear()
-            return out.toIntArray()
+            drainRings()
+            val out = interactionEvents.toIntArray()
+            interactionEvents.clear()
+            return out
         }
 
         override fun a11y(node: Int): HostConformance.A11y? {
@@ -219,6 +256,41 @@ class HostConformanceTest {
             } finally {
                 bmp.recycle()
             }
+        }
+
+        override fun focus(node: Int) {
+            renderer.focusNode(node)
+        }
+
+        override fun focused(): Int = renderer.nodeIdOf(surface.findFocus())
+
+        override fun takeCloseEvents(): IntArray {
+            drainRings()
+            val out = closeEvents.toIntArray()
+            closeEvents.clear()
+            return out
+        }
+
+        override fun scroll(node: Int, dx: Float, dy: Float) {
+            val v = renderer.viewOf(node) ?: return
+            if (v is ScrollView) {
+                val child = if (v.childCount > 0) v.getChildAt(0) else null
+                val maxY = if (child != null) (child.height - v.height).coerceAtLeast(0) else 0
+                val ny = (v.scrollY + dy.toInt()).coerceIn(0, maxY)
+                v.scrollTo(0, ny)
+            } else if (v is HorizontalScrollView) {
+                val child = if (v.childCount > 0) v.getChildAt(0) else null
+                val maxX = if (child != null) (child.width - v.width).coerceAtLeast(0) else 0
+                val nx = (v.scrollX + dx.toInt()).coerceIn(0, maxX)
+                v.scrollTo(nx, 0)
+            } else {
+                v.scrollBy(dx.toInt(), dy.toInt())
+            }
+        }
+
+        override fun scrollOffset(node: Int): FloatArray? {
+            val v = renderer.viewOf(node) ?: return null
+            return floatArrayOf(v.scrollX.toFloat(), v.scrollY.toFloat())
         }
 
         override fun close() {

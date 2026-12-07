@@ -382,6 +382,11 @@ impl WebBackend {
     #[inline] pub fn drag_contributors(&self) -> &nativeview_engine::drag::DragPayloadRegistry { &self.drag_contributors }
     #[inline] pub fn resolve_internal_drag_payload(&self, id: nativeview_abi::NodeId) -> nativeview_abi::DragPayload { self.event_state.borrow().resolve_drag_payload(id) }
 
+    /// Flushes queued native DOM state changes (such as a `<dialog>` closed before its next-rAF
+    /// `close` event fires) into the pending event queue.
+    #[cfg(target_arch = "wasm32")]
+    pub fn flush_native_changes(&self) { self.event_sinks().flush_native_changes(); }
+
     /// Shared event-queue handles for listeners pushing into this backend.
     pub(crate) fn event_sinks(&self) -> events::EventSinks {
         events::EventSinks {

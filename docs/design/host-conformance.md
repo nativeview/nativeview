@@ -72,6 +72,11 @@ Step = Frame(i)                          deliver frame i (keyframe, then deltas)
      | ExpectEvents [(node, event)]      declared: interaction events the app received since the last check
      | ExpectA11y { node, role, label }  declared: generated role vocabulary (AriaRole names)
      | ExpectPixel { x, y, rgba }        declared: opaque colour at a surface point (±tolerance)
+     | Focus { node }                    moves native focus to `node` without synthesizing a key press
+     | ExpectFocus { node }              declared: currently focused node (`0`: none)
+     | ExpectCloseEvents [node]          declared: custom `"close"` events received since last check
+     | Scroll { node, dx, dy }           scrolls container `node` by `(dx, dy)` DIPs (clamped natively)
+     | ExpectScrollOffset { node, x, y } computed: reference-clamped scroll offset (±1 DIP tolerance)
 ```
 
 - **Inputs only, verdicts computed where a reference exists** (the top-layer vector pattern, [INV:top-layer-policy-conformance]): frames and hits come from `LaidOutScene` over the case's own store. Events, roles and colours are declared, because their reference is the behaviour under test.
@@ -117,6 +122,7 @@ Every deleted assertion maps to a case here; a row without a case keeps its test
 | Host | Old test (deleted or trimmed) | Case(s) | Notes |
 |---|---|---|---|
 | skia-shell | `src/window/tests.rs` `hit_test_click_dispatches_press_and_rerenders_pixels` (deleted) | `input/click_press`, `paint/solid_backgrounds` | click outside → nothing, click → `Press`, button pixel before and after the app's next frame; strengthened: repeated presses, a non-pressable box, the same checks on every host |
+| all 6 live hosts (`skia-shell`, `macos`, `gtk`, `qt`, `android-jvm`, `web`) | per-host basic popover light-dismiss, modal Escape close-request + opener focus restoration, and vertical scroll clamping / overflow-clipping smoke assertions | `top_layer/popover_light_dismiss`, `top_layer/modal_escape_and_focus`, `scroll/vertical_offset_and_clip` | single-sourced across all 6 live hosts with 0 skips; host-specific suites retain toolkit-unique tests (AppKit scrim/NSView keep-alive, Android multi-touch/TalkBack, Skia AccessKit/scroll-physics, Web DOM/CDP invariants) |
 
 ## 7. [INV:host-conformance-single-source]
 

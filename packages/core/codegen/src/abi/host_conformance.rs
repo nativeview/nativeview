@@ -65,6 +65,11 @@ const KINDS: &[&str] = &[
     "expect_events",
     "expect_a11y",
     "expect_pixel",
+    "focus",
+    "expect_focus",
+    "expect_close_events",
+    "scroll",
+    "expect_scroll_offset",
 ];
 
 /// One check as the templates see it.

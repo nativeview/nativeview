@@ -136,6 +136,32 @@ async function runCheck(probe, c, k) {
         ? null
         : `pixel (${k.x}, ${k.y}) = 0x${hex32(px)}, want 0x${hex32(k.value)}`;
     }
+    case FOCUS:
+      await probe.focus(k.node);
+      return null;
+    case EXPECT_FOCUS: {
+      const got = (await probe.focused()) >>> 0;
+      return got === k.node
+        ? null
+        : `focused = 0x${hex32(got)}, want 0x${hex32(k.node)}`;
+    }
+    case EXPECT_CLOSE_EVENTS: {
+      const got = (await probe.takeCloseEvents()).map((v) => v >>> 0);
+      const want = [];
+      for (let i = 0; i + 1 < k.events.length; i += 2) want.push(k.events[i] >>> 0);
+      const eq = got.length === want.length && got.every((v, idx) => v === want[idx]);
+      return eq ? null : `close events [${got.join(", ")}], want [${want.join(", ")}]`;
+    }
+    case SCROLL:
+      await probe.scroll(k.node, k.x, k.y);
+      return null;
+    case EXPECT_SCROLL_OFFSET: {
+      const off = await probe.scrollOffset(k.node);
+      if (off == null || off.length < 2) return `scroll_offset(0x${hex32(k.node)}) unreadable`;
+      return near(off[0], k.x) && near(off[1], k.y)
+        ? null
+        : `scroll_offset(0x${hex32(k.node)}) = (${off[0]}, ${off[1]}), want (${k.x}, ${k.y})`;
+    }
     default:
       return `unknown check kind ${k.kind}`;
   }

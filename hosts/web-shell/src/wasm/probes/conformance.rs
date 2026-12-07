@@ -12,6 +12,8 @@ use wasm_bindgen::prelude::*;
 pub struct NvWebConformanceProbe {
     replica: StoreWireReplica<WebBackend>,
     batch: EventBatchBuf,
+    interaction_events: Vec<u32>,
+    close_events: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -20,6 +22,7 @@ impl NvWebConformanceProbe {
     #[wasm_bindgen(constructor)]
     pub fn new(container_id: &str, width: f32, height: f32) -> Result<Self, JsValue> {
         register_core_tables();
+        nativeview_web_html::register_web_html_tables();
         let doc = web_sys::window()
             .and_then(|w| w.document())
             .ok_or_else(|| JsValue::from_str("missing document"))?;
@@ -27,11 +30,27 @@ impl NvWebConformanceProbe {
             .get_element_by_id(container_id)
             .ok_or_else(|| JsValue::from_str(&format!("mount '#{container_id}' not found")))?;
         let mut web = WebBackend::mount_into(container);
+        nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
         web.set_viewport(SurfaceId::ROOT, Viewport { width, height, scale_factor: 1.0 });
         Ok(Self {
             replica: StoreWireReplica::new(web, core_realization_order()),
             batch: EventBatchBuf::new(),
+            interaction_events: Vec::new(),
+            close_events: Vec::new(),
         })
+    }
+
+    fn drain_into_queues(&mut self) {
+        self.batch.clear();
+        self.replica.backend_mut().drain_events(&mut self.batch);
+        for ev in self.batch.as_validated().iter() {
+            if let Some(kind) = ev.interaction() {
+                self.interaction_events.push(ev.node().raw());
+                self.interaction_events.push(kind as u32);
+            } else if ev.is_custom() && ev.custom_name() == "close" {
+                self.close_events.push(ev.node().raw());
+            }
+        }
     }
 
     /// Applies one `NV02` keyframe or delta frame directly to the live DOM.
@@ -44,16 +63,15 @@ impl NvWebConformanceProbe {
 
     /// Drains received interaction events as flat `[node_id, event_kind, ...]` pairs.
     pub fn take_events(&mut self) -> Vec<u32> {
-        self.batch.clear();
-        self.replica.backend_mut().drain_events(&mut self.batch);
-        let mut out = Vec::new();
-        for ev in self.batch.as_validated().iter() {
-            if let Some(kind) = ev.interaction() {
-                out.push(ev.node().raw());
-                out.push(kind as u32);
-            }
-        }
-        out
+        self.drain_into_queues();
+        std::mem::take(&mut self.interaction_events)
+    }
+
+    /// Drains received custom `"close"` events as raw node ids in order.
+    pub fn take_close_events(&mut self) -> Vec<u32> {
+        self.replica.backend().flush_native_changes();
+        self.drain_into_queues();
+        std::mem::take(&mut self.close_events)
     }
 
     /// Detaches DOM event listeners and clears live state.

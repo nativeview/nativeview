@@ -15,7 +15,22 @@ fn cases_are_unique_deterministic_and_cover_every_check_kind() {
         assert!(c.frames.iter().all(|f| f.starts_with(b"NV02")), "`{}`: NV02 frames", c.name);
     }
     let kinds: HashSet<&str> = a.iter().flat_map(|c| c.checks.iter().map(Check::kind)).collect();
-    for kind in ["frame", "expect_frame", "expect_absent", "expect_hit", "click", "key", "expect_events", "expect_a11y", "expect_pixel"] {
+    for kind in [
+        "frame",
+        "expect_frame",
+        "expect_absent",
+        "expect_hit",
+        "click",
+        "key",
+        "expect_events",
+        "expect_a11y",
+        "expect_pixel",
+        "focus",
+        "expect_focus",
+        "expect_close_events",
+        "scroll",
+        "expect_scroll_offset",
+    ] {
         assert!(kinds.contains(kind), "no case uses `{kind}`");
     }
 }

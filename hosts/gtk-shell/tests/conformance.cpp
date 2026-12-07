@@ -125,6 +125,36 @@ class GtkProbe final : public conf::Probe {
     return un((argb >> 16u) & 0xFFu) << 24u | un((argb >> 8u) & 0xFFu) << 16u | un(argb & 0xFFu) << 8u | a;
   }
 
+  void focus(uint32_t node) override {
+    NV_CHECK(host_.set_focused_node(node));
+    spin();
+  }
+
+  uint32_t focused() override { return host_.focused_node_id(); }
+
+  std::vector<uint32_t> take_close_events() override { return app_.take_close_events(); }
+
+  void scroll(uint32_t node, float dx, float dy) override {
+    GtkWidget* w = host_.widget_for_node_id(node);
+    if (w == nullptr || !GTK_IS_SCROLLED_WINDOW(w)) return;
+    if (GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(w))) {
+      gtk_adjustment_set_value(hadj, gtk_adjustment_get_value(hadj) + dx);
+    }
+    if (GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(w))) {
+      gtk_adjustment_set_value(vadj, gtk_adjustment_get_value(vadj) + dy);
+    }
+    settle();
+  }
+
+  std::optional<std::pair<float, float>> scroll_offset(uint32_t node) override {
+    GtkWidget* w = host_.widget_for_node_id(node);
+    if (w == nullptr || !GTK_IS_SCROLLED_WINDOW(w)) return std::nullopt;
+    GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(w));
+    GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(w));
+    return std::pair<float, float>{hadj ? float(gtk_adjustment_get_value(hadj)) : 0.0f,
+                                   vadj ? float(gtk_adjustment_get_value(vadj)) : 0.0f};
+  }
+
  private:
   float width_, height_;
   ScriptedApp app_;  // outlives the host's runtime surface

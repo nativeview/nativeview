@@ -20,6 +20,8 @@ use super::{DesktopApp, DesktopHostError, DesktopSession, DesktopSessionTestExt}
 struct Shared {
     pending: Option<Vec<u8>>,
     events: Vec<Event>,
+    close_events: Vec<u32>,
+    close_request: bool,
 }
 
 /// Serves the frame the probe queued once, and records every interaction event.
@@ -42,10 +44,19 @@ impl DesktopApp for ReplayApp {
         let mut shared = self.shared.borrow_mut();
         for ev in events.iter() {
             if let Some(kind) = ev.interaction() {
+                if ev.is_close_request_key_down() {
+                    shared.close_request = true;
+                }
                 shared.events.push((ev.node().raw(), kind as u32));
+            } else if ev.is_custom() && ev.custom_name() == "close" {
+                shared.close_events.push(ev.node().raw());
             }
         }
         false
+    }
+
+    fn take_close_request(&mut self) -> bool {
+        std::mem::take(&mut self.shared.borrow_mut().close_request)
     }
 
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
@@ -88,8 +99,15 @@ impl Probe for SkiaProbe {
         let id = node(raw);
         let store = self.session.store();
         let scene = self.session.backend().layout_tree().scene();
-        if !store.is_live(id) || !scene.is_displayed(store, id) {
+        let mut cur = id;
+        if !store.is_live(cur) {
             return None;
+        }
+        while !cur.is_null() {
+            if !scene.is_displayed(store, cur) {
+                return None;
+            }
+            cur = store.parent(cur).unwrap_or(NodeId::NULL);
         }
         let r = self.session.layout_of(id)?;
         Some(Rect { x: r.x, y: r.y, width: r.width, height: r.height })
@@ -128,6 +146,27 @@ impl Probe for SkiaProbe {
     fn pixel(&mut self, x: f32, y: f32) -> Option<u32> {
         let (r, g, b) = self.session.render_and_rasterize().ok()?.get_rgb(x as u32, y as u32)?;
         Some(u32::from_be_bytes([r, g, b, 0xFF]))
+    }
+
+    fn focus(&mut self, raw: u32) {
+        let _ = self.session.focus_node(Some(node(raw)));
+    }
+
+    fn focused(&mut self) -> u32 {
+        self.session.focused_node().map_or(0, NodeId::raw)
+    }
+
+    fn take_close_events(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.shared.borrow_mut().close_events)
+    }
+
+    fn scroll(&mut self, raw: u32, dx: f32, dy: f32) {
+        let (store, backend) = self.session.replica_mut().store_and_backend_mut();
+        let _ = backend.apply_scroll_delta(store, node(raw), dx, dy);
+    }
+
+    fn scroll_offset(&mut self, raw: u32) -> Option<(f32, f32)> {
+        Some(self.session.backend().scroll_offset(node(raw)))
     }
 }
 

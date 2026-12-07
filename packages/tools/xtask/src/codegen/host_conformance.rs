@@ -208,5 +208,11 @@ fn flatten(check: &Check) -> ConformanceCheck {
             ConformanceCheck { node: node(n), value: u32::from(role), text: label, ..base }
         }
         Check::ExpectPixel { x, y, rgba } => ConformanceCheck { x, y, value: rgba, ..base },
+        Check::Focus { node: n } | Check::ExpectFocus { node: n } => ConformanceCheck { node: node(n), ..base },
+        Check::ExpectCloseEvents(ref nodes) => {
+            ConformanceCheck { events: nodes.iter().map(|&n| (n, 0)).collect(), ..base }
+        }
+        Check::Scroll { node: n, dx, dy } => ConformanceCheck { node: node(n), x: dx, y: dy, ..base },
+        Check::ExpectScrollOffset { node: n, x, y } => ConformanceCheck { node: node(n), x, y, ..base },
     }
 }

@@ -135,6 +135,16 @@ public final class HostConformance {
         A11y a11y(int node);
         /** {@code 0xRRGGBBAA} at the point, {@code null} when unreadable. */
         Integer pixel(float x, float y);
+        /** Moves native focus to {@code node} without synthesizing a key press. */
+        void focus(int node);
+        /** Currently focused raw node id ({@code 0}: none). */
+        int focused();
+        /** Custom {@code "close"} events received since the last call, as raw node ids in order. */
+        int[] takeCloseEvents();
+        /** Scrolls scroll container {@code node} by {@code (dx, dy)} DIPs (clamped natively). */
+        void scroll(int node, float dx, float dy);
+        /** {@code [x, y]} scroll offset of scroll container {@code node}, or {@code null} if unreadable. */
+        float[] scrollOffset(int node);
         @Override
         default void close() {}
     }
@@ -238,6 +248,28 @@ public final class HostConformance {
                 final Integer px = p.pixel(k.x, k.y);
                 if (px == null) return "pixel (" + k.x + ", " + k.y + ") unreadable";
                 return pixelNear(px, k.value) ? null : "pixel (" + k.x + ", " + k.y + ") = " + Integer.toHexString(px) + ", want " + Integer.toHexString(k.value);
+            }
+            case FOCUS:
+                p.focus(k.node);
+                return null;
+            case EXPECT_FOCUS: {
+                final int got = p.focused();
+                return got == k.node ? null : "focused = " + Integer.toHexString(got) + ", want " + Integer.toHexString(k.node);
+            }
+            case EXPECT_CLOSE_EVENTS: {
+                final int[] got = p.takeCloseEvents();
+                final int[] want = new int[k.events.length / 2];
+                for (int i = 0; i < want.length; i++) want[i] = k.events[i * 2];
+                return Arrays.equals(got, want) ? null : "close events " + Arrays.toString(got) + ", want " + Arrays.toString(want);
+            }
+            case SCROLL:
+                p.scroll(k.node, k.x, k.y);
+                return null;
+            case EXPECT_SCROLL_OFFSET: {
+                final float[] off = p.scrollOffset(k.node);
+                if (off == null || off.length < 2) return "scroll_offset(" + Integer.toHexString(k.node) + ") unreadable";
+                return near(off[0], k.x) && near(off[1], k.y) ? null
+                        : "scroll_offset(" + Integer.toHexString(k.node) + ") = (" + off[0] + ", " + off[1] + "), want (" + k.x + ", " + k.y + ")";
             }
             default:
                 return "unknown check kind " + k.kind;

@@ -463,14 +463,14 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final ViewGroup.LayoutParams wrap = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         final ViewGroup outer;
         if (axes == NvTables.Values.ScrollAxes.BOTH) {
-            outer = new ScrollView(context);
-            final HorizontalScrollView inner = new HorizontalScrollView(context);
+            outer = NvViewStyle.newScrollView(context);
+            final HorizontalScrollView inner = NvViewStyle.newHorizontalScrollView(context);
             inner.addView(content, wrap);
             outer.addView(inner, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             listen(outer, id, content, inner, outer, surface);
             listen(inner, id, content, inner, outer, surface);
         } else if (axes == NvTables.Values.ScrollAxes.HORIZONTAL || axes == NvTables.Values.ScrollAxes.VERTICAL) {
-            outer = axes == NvTables.Values.ScrollAxes.HORIZONTAL ? new HorizontalScrollView(context) : new ScrollView(context);
+            outer = axes == NvTables.Values.ScrollAxes.HORIZONTAL ? NvViewStyle.newHorizontalScrollView(context) : NvViewStyle.newScrollView(context);
             outer.addView(content, wrap);
             listen(outer, id, content, outer, outer, surface);
         } else {
@@ -571,6 +571,16 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             final NvViewNode parent = nodes.get(s.nodeId(parentIndex));
             if (parent != null && parent.kind == Kind.SCROLL) sizeScrollOnce(parent);
         }
+        final boolean clips = n.kind != Kind.SCROLL && n.style.clipsOverflow;
+        final int wPx = NvViewStyle.px(w, density), hPx = NvViewStyle.px(h, density);
+        if (clips) {
+            if (n.style.clipRect.right != wPx || n.style.clipRect.bottom != hPx || n.view.getClipBounds() == null) {
+                n.style.clipRect.set(0, 0, wPx, hPx);
+                n.view.setClipBounds(n.style.clipRect);
+            }
+        } else if (n.view.getClipBounds() != null) {
+            n.view.setClipBounds(null);
+        }
         if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) return;
         n.x = x;
         n.y = y;
@@ -579,8 +589,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final ViewGroup.LayoutParams current = n.view.getLayoutParams();
         final FrameLayout.LayoutParams lp = current instanceof FrameLayout.LayoutParams
                 ? (FrameLayout.LayoutParams) current : new FrameLayout.LayoutParams(0, 0);
-        lp.width = NvViewStyle.px(w, density);
-        lp.height = NvViewStyle.px(h, density);
+        lp.width = wPx;
+        lp.height = hPx;
         lp.leftMargin = NvViewStyle.px(x, density);
         lp.topMargin = NvViewStyle.px(y, density);
         lp.gravity = Gravity.TOP | Gravity.START;

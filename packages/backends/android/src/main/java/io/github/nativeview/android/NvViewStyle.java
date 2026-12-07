@@ -29,8 +29,10 @@ import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.RadioButton;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -63,6 +65,8 @@ final class NvViewStyle {
         boolean textSelectable;
         /** True when {@link #applyAccessibility} last applied a non-empty {@code Accessibility.LABEL}. */
         boolean hasA11yLabel;
+        boolean clipsOverflow;
+        final Rect clipRect = new Rect();
     }
 
     /**
@@ -77,6 +81,7 @@ final class NvViewStyle {
         final int row = s.rowOf(t.visual, index);
         final boolean paintView = view instanceof NvAndroidPaintView;
         if (row < 0) {
+            st.clipsOverflow = false;
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
             clearBoxOutline(view, st);
             view.setAlpha(1f);
@@ -110,6 +115,8 @@ final class NvViewStyle {
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
         }
         applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, radius, density);
+        st.clipsOverflow = v.u32(row, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
+                || v.u32(row, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE;
         view.setAlpha(Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f))));
         view.setTranslationZ(v.i32(row, NvTables.Visual.Z_INDEX) * density);
         // GONE for display:none / closed Overlay; INVISIBLE keeps space for visibility:hidden.
@@ -441,5 +448,28 @@ final class NvViewStyle {
             case NvTables.Values.AriaRole.IMAGE: return ImageView.class.getName();
             default: return null;
         }
+    }
+
+    /** ScrollView that clips to its viewport box even under a {@code setClipChildren(false)} parent. */
+    static ScrollView newScrollView(Context context) {
+        return new ScrollView(context) {
+            @Override public void draw(Canvas c) {
+                final int s = c.save();
+                c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
+                super.draw(c);
+                c.restoreToCount(s);
+            }
+        };
+    }
+
+    static HorizontalScrollView newHorizontalScrollView(Context context) {
+        return new HorizontalScrollView(context) {
+            @Override public void draw(Canvas c) {
+                final int s = c.save();
+                c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
+                super.draw(c);
+                c.restoreToCount(s);
+            }
+        };
     }
 }

@@ -108,7 +108,10 @@ class MacProbe final : public conf::Probe {
 
   std::optional<conf::Rect> frame(uint32_t node) override {
     NSView *v = [root_ nativeViewForNodeId:node];
-    if (v == nil || v == root_ || ![v isDescendantOf:root_] || v.isHiddenOrHasHiddenAncestor) return std::nullopt;
+    if (v == nil || v == root_ || ![v isDescendantOf:root_] || v.isHiddenOrHasHiddenAncestor ||
+        (v.layer != nil && v.layer.opacity == 0.0f)) {
+      return std::nullopt;
+    }
     const NSRect r = [v convertRect:v.bounds toView:root_];
     return conf::Rect{float(r.origin.x), float(r.origin.y), float(r.size.width), float(r.size.height)};
   }
@@ -124,15 +127,15 @@ class MacProbe final : public conf::Probe {
   void click(float x, float y) override {
     const NSPoint at = [root_ convertPoint:NSMakePoint(x, y) toView:nil];
     for (const NSEventType type : {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp}) {
-      [window_ sendEvent:[NSEvent mouseEventWithType:type
-                                            location:at
-                                       modifierFlags:0
-                                           timestamp:NSProcessInfo.processInfo.systemUptime
-                                        windowNumber:window_.windowNumber
-                                             context:nil
-                                         eventNumber:0
-                                          clickCount:1
-                                            pressure:type == NSEventTypeLeftMouseDown ? 1.0f : 0.0f]];
+      [NSApp sendEvent:[NSEvent mouseEventWithType:type
+                                          location:at
+                                     modifierFlags:0
+                                         timestamp:NSProcessInfo.processInfo.systemUptime
+                                      windowNumber:window_.windowNumber
+                                           context:nil
+                                       eventNumber:0
+                                        clickCount:1
+                                          pressure:type == NSEventTypeLeftMouseDown ? 1.0f : 0.0f]];
     }
     spin();
   }
@@ -184,6 +187,51 @@ class MacProbe final : public conf::Probe {
     if (c == nil) return std::nullopt;
     const auto byte = [](CGFloat f) { return uint32_t(std::lround(std::clamp(f, 0.0, 1.0) * 255.0)); };
     return byte(c.redComponent) << 24u | byte(c.greenComponent) << 16u | byte(c.blueComponent) << 8u | byte(c.alphaComponent);
+  }
+
+  void focus(uint32_t node) override {
+    NSView *v = [root_ nativeViewForNodeId:node];
+    NV_REQUIRE(v != nil && [window_ makeFirstResponder:v]);
+    spin();
+  }
+
+  uint32_t focused() override {
+    NSResponder *fr = window_.firstResponder;
+    NSView *v = nil;
+    if ([fr isKindOfClass:[NSText class]] && [((NSText *)fr).delegate isKindOfClass:[NSView class]]) {
+      v = (NSView *)((NSText *)fr).delegate;
+    } else if ([fr isKindOfClass:[NSView class]]) {
+      v = (NSView *)fr;
+    }
+    for (; v != nil && v != root_; v = v.superview) {
+      if (const uint32_t id = [root_.nvHost nodeIdForNativeView:v]; id != 0u) return id;
+    }
+    return 0u;
+  }
+
+  std::vector<uint32_t> take_close_events() override { return app_.take_close_events(); }
+
+  void scroll(uint32_t node, float dx, float dy) override {
+    NSView *v = [root_ nativeViewForNodeId:node];
+    if (![v isKindOfClass:[NSScrollView class]]) return;
+    NSScrollView *sv = (NSScrollView *)v;
+    NSClipView *clip = sv.contentView;
+    const NSSize docSize = sv.documentView.frame.size;
+    const NSSize clipSize = clip.bounds.size;
+    const CGFloat maxX = std::max<CGFloat>(0.0, docSize.width - clipSize.width);
+    const CGFloat maxY = std::max<CGFloat>(0.0, docSize.height - clipSize.height);
+    const CGFloat nx = std::clamp<CGFloat>(clip.bounds.origin.x + dx, 0.0, maxX);
+    const CGFloat ny = std::clamp<CGFloat>(clip.bounds.origin.y + dy, 0.0, maxY);
+    [clip scrollToPoint:NSMakePoint(nx, ny)];
+    [sv reflectScrolledClipView:clip];
+    spin();
+  }
+
+  std::optional<std::pair<float, float>> scroll_offset(uint32_t node) override {
+    NSView *v = [root_ nativeViewForNodeId:node];
+    if (![v isKindOfClass:[NSScrollView class]]) return std::nullopt;
+    const NSPoint o = ((NSScrollView *)v).contentView.bounds.origin;
+    return std::pair<float, float>{float(o.x), float(o.y)};
   }
 
  private:

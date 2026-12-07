@@ -5,9 +5,10 @@
 use nativeview_abi::InteractionEvent::{KeyDown, KeyUp, Press};
 use nativeview_store::{Length, NodeId, Rgba, Transaction};
 use nativeview_tables::tables::{
-    Accessibility, AlignItems, AriaRole, Display, FlexDirection, Interaction, JustifyContent, Layout, Position,
-    TextContent, Visual,
+    Accessibility, AlignItems, AriaRole, Display, FlexDirection, Interaction, JustifyContent, Layout, Overflow,
+    Overlay, OverlayFlags, OverlayLayer, Position, Scroll, ScrollAxes, TextContent, Visual,
 };
+use nativeview_web_html::{ClosedBy, HtmlSemantics, PopoverMode, SemanticElement};
 
 use crate::builder::CaseBuilder;
 use crate::model::CaseVector;
@@ -33,6 +34,9 @@ pub fn cases() -> Vec<CaseVector> {
         input_key_down_up(),
         a11y_roles_labels(),
         paint_solid_backgrounds(),
+        top_layer_popover_light_dismiss(),
+        top_layer_modal_escape_and_focus(),
+        scroll_vertical_offset_and_clip(),
     ]
 }
 
@@ -271,5 +275,133 @@ fn paint_solid_backgrounds() -> CaseVector {
         tx.edit::<Visual>(red).background(BLUE);
     });
     c.expect_pixel_at(red, BLUE);
+    c.finish()
+}
+
+fn top_layer_popover_light_dismiss() -> CaseVector {
+    let mut c = CaseBuilder::new("top_layer/popover_light_dismiss", W, H);
+    let (popover, pop_btn) = c.frame(|tx| {
+        let outside = sized(tx, 80.0, 80.0);
+        absolute(tx, outside, 10.0, 10.0);
+        tx.edit::<Visual>(outside).background(RED);
+
+        let popover = sized(tx, 120.0, 80.0);
+        tx.edit::<Layout>(popover)
+            .position(Position::Fixed)
+            .inset_left(Length::points(100.0))
+            .inset_top(Length::points(80.0));
+        tx.edit::<Visual>(popover).background(BLUE);
+        tx.edit::<Overlay>(popover)
+            .layer(OverlayLayer::Popover)
+            .options(OverlayFlags::OPEN | OverlayFlags::LIGHT_DISMISS | OverlayFlags::CLOSE_ON_ESCAPE);
+        tx.edit::<HtmlSemantics>(popover).popover(Some(PopoverMode::Auto));
+
+        let pop_btn = sized(tx, 80.0, 32.0);
+        tx.edit::<Visual>(pop_btn).background(GREEN);
+        tx.edit::<Interaction>(pop_btn).focusable(true);
+        tx.set_children(popover, &[pop_btn]);
+        background(tx, &[outside, popover]);
+        (popover, pop_btn)
+    });
+    // Popover is visible above the viewport; clicking inside never dismisses; clicking outside does.
+    c.expect_pixel(120.0, 96.0, GREEN)
+        .expect_pixel(30.0, 30.0, RED)
+        .click(120.0, 96.0)
+        .expect_close_events(&[])
+        .click(30.0, 30.0)
+        .expect_close_events(&[popover]);
+    // App responds to the close event by closing the popover: it disappears from the surface.
+    c.frame(|tx| {
+        tx.edit::<Overlay>(popover)
+            .options(OverlayFlags::LIGHT_DISMISS | OverlayFlags::CLOSE_ON_ESCAPE);
+    });
+    c.expect_absent(popover).expect_absent(pop_btn);
+    c.finish()
+}
+
+fn top_layer_modal_escape_and_focus() -> CaseVector {
+    let mut c = CaseBuilder::new("top_layer/modal_escape_and_focus", W, H);
+    let modal_closed = OverlayFlags::BACKDROP_SCRIM | OverlayFlags::LIGHT_DISMISS | OverlayFlags::CLOSE_ON_ESCAPE;
+    let (opener, modal, modal_btn) = c.frame(|tx| {
+        let opener = sized(tx, 100.0, 36.0);
+        absolute(tx, opener, 10.0, 10.0);
+        tx.edit::<Visual>(opener).background(GREEN);
+        tx.edit::<Interaction>(opener).focusable(true);
+
+        let modal = sized(tx, 180.0, 110.0);
+        tx.edit::<Layout>(modal)
+            .position(Position::Fixed)
+            .inset_left(Length::points(70.0))
+            .inset_top(Length::points(65.0));
+        tx.edit::<Visual>(modal).background(BLUE);
+        tx.edit::<Overlay>(modal).layer(OverlayLayer::Modal).options(modal_closed);
+        tx.edit::<Accessibility>(modal).modal(true);
+        tx.edit::<HtmlSemantics>(modal)
+            .element(Some(SemanticElement::Dialog))
+            .closed_by(Some(ClosedBy::Any));
+
+        let modal_btn = sized(tx, 100.0, 36.0);
+        tx.edit::<Visual>(modal_btn).background(RED);
+        tx.edit::<Interaction>(modal_btn).focusable(true);
+        tx.set_children(modal, &[modal_btn]);
+        background(tx, &[opener, modal]);
+        (opener, modal, modal_btn)
+    });
+    // Closed: modal absent, opener takes focus.
+    c.expect_absent(modal).focus(opener).expect_focus(opener);
+    // Open modal: traps focus into modal_btn; interior click never closes; Escape requests close.
+    c.frame(|tx| {
+        tx.edit::<Overlay>(modal).options(modal_closed | OverlayFlags::OPEN);
+    });
+    c.expect_focus(modal_btn)
+        .click(100.0, 80.0)
+        .expect_close_events(&[])
+        .key(modal_btn, "Escape")
+        .expect_close_events(&[modal]);
+    // Close modal: disappears and restores focus to opener.
+    c.frame(|tx| {
+        tx.edit::<Overlay>(modal).options(modal_closed);
+    });
+    c.expect_absent(modal).expect_focus(opener);
+    c.finish()
+}
+
+fn scroll_vertical_offset_and_clip() -> CaseVector {
+    let mut c = CaseBuilder::new("scroll/vertical_offset_and_clip", W, H);
+    let scroller = c.frame(|tx| {
+        let scroller = sized(tx, 200.0, 100.0);
+        absolute(tx, scroller, 20.0, 20.0);
+        tx.edit::<Layout>(scroller).flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(scroller).overflow_x(Overflow::Hidden).overflow_y(Overflow::Scroll);
+        tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical);
+
+        let top = sized(tx, 200.0, 100.0);
+        tx.edit::<Visual>(top).background(RED);
+        let mid = sized(tx, 200.0, 100.0);
+        tx.edit::<Visual>(mid).background(GREEN);
+        let bot = sized(tx, 200.0, 100.0);
+        tx.edit::<Visual>(bot).background(BLUE);
+        tx.set_children(scroller, &[top, mid, bot]);
+        background(tx, &[scroller]);
+        scroller
+    });
+    // Initial: offset (0, 0), top row visible inside (20..220, 20..120), overflow below clipped to BG.
+    c.expect_scroll_offset(scroller, 0.0, 0.0)
+        .expect_pixel(120.0, 70.0, RED)
+        .expect_pixel(120.0, 160.0, BG);
+    // Scroll down 100 DIPs: mid row (GREEN) scrolls into view, overflow below stays clipped.
+    c.scroll(scroller, 0.0, 100.0)
+        .expect_scroll_offset(scroller, 0.0, 100.0)
+        .expect_pixel(120.0, 70.0, GREEN)
+        .expect_pixel(120.0, 160.0, BG);
+    // Overshoot past content extent (300 - 100 = 200): clamps to 200, bot row (BLUE) visible.
+    c.scroll(scroller, 0.0, 500.0)
+        .expect_scroll_offset(scroller, 0.0, 200.0)
+        .expect_pixel(120.0, 70.0, BLUE)
+        .expect_pixel(120.0, 160.0, BG);
+    // Overshoot back above top: clamps to 0, top row (RED) visible again.
+    c.scroll(scroller, 0.0, -500.0)
+        .expect_scroll_offset(scroller, 0.0, 0.0)
+        .expect_pixel(120.0, 70.0, RED);
     c.finish()
 }

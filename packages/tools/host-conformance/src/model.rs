@@ -74,6 +74,16 @@ pub enum Check {
     ExpectA11y { node: u32, role: u8, label: &'static str },
     /// The opaque colour at `(x, y)`, packed `0xRRGGBBAA`.
     ExpectPixel { x: f32, y: f32, rgba: u32 },
+    /// Moves native focus to `node` without synthesizing a key press.
+    Focus { node: u32 },
+    /// Currently focused raw node id (`0`: none).
+    ExpectFocus { node: u32 },
+    /// Custom `"close"` events received since the previous `ExpectCloseEvents`, as raw node ids.
+    ExpectCloseEvents(Vec<u32>),
+    /// Scrolls scroll container `node` by `(dx, dy)` DIPs (clamped natively by the host).
+    Scroll { node: u32, dx: f32, dy: f32 },
+    /// Expected scroll offset `(x, y)` of scroll container `node` (within `FRAME_TOLERANCE`).
+    ExpectScrollOffset { node: u32, x: f32, y: f32 },
 }
 
 impl Check {
@@ -90,6 +100,11 @@ impl Check {
             Self::ExpectEvents(_) => "expect_events",
             Self::ExpectA11y { .. } => "expect_a11y",
             Self::ExpectPixel { .. } => "expect_pixel",
+            Self::Focus { .. } => "focus",
+            Self::ExpectFocus { .. } => "expect_focus",
+            Self::ExpectCloseEvents(_) => "expect_close_events",
+            Self::Scroll { .. } => "scroll",
+            Self::ExpectScrollOffset { .. } => "expect_scroll_offset",
         }
     }
 }

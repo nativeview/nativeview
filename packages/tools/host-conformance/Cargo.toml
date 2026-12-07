@@ -12,6 +12,7 @@ nativeview-engine = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-web-html = { workspace = true }
 
 [lints]
 workspace = true

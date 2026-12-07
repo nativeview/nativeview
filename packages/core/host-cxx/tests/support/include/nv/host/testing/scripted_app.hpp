@@ -81,14 +81,27 @@ class ScriptedApp {
   /// instead of `w`'s ops.
   void serve(std::span<const uint8_t> frame) { raw_.assign(frame.begin(), frame.end()); }
 
-  /// Drains the recorded interaction events as `(node, NvInteractionEvent)` pairs.
+  /// Drains the recorded interaction events as `(node, NvInteractionEvent)` pairs without dropping
+  /// pending custom `"close"` events.
   template <class Out>
   [[nodiscard]] std::vector<Out> take_interaction_events() {
     std::vector<Out> out;
-    for (const RecordedEvent& e : events) {
-      if (e.ev.table == NV_TABLE_INTERACTION) out.push_back(Out{e.ev.node, e.ev.event});
-    }
-    events.clear();
+    std::erase_if(events, [&](const RecordedEvent& e) {
+      if (e.ev.table != NV_TABLE_INTERACTION) return false;
+      out.push_back(Out{e.ev.node, e.ev.event});
+      return true;
+    });
+    return out;
+  }
+
+  /// Drains recorded custom `"close"` events as raw node ids in order.
+  [[nodiscard]] std::vector<uint32_t> take_close_events() {
+    std::vector<uint32_t> out;
+    std::erase_if(events, [&](const RecordedEvent& e) {
+      if (e.ev.table != NV_TABLE_CUSTOM || e.custom_name() != "close") return false;
+      out.push_back(e.ev.node);
+      return true;
+    });
     return out;
   }
 

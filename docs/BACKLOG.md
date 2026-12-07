@@ -64,9 +64,9 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ---
 
-- [ ] **Host conformance single spec ([docs/design/host-conformance.md](./design/host-conformance.md), [INV:host-conformance-single-source])**: spec crate, C++/Java/JS codegen, and live 10/10 0-skip runners for `skia-shell`, macOS AppKit, GTK4, Qt 6 Widgets, Android Views (Robolectric `@GraphicsMode(NATIVE)`), and Web (real Chrome CDP) landed (`PENDING_RUNNER_CEILING = 1`). Remaining:
+- [ ] **Host conformance single spec ([docs/design/host-conformance.md](./design/host-conformance.md), [INV:host-conformance-single-source])**: spec crate, C++/Java/JS codegen, and live 13/13 0-skip runners (core layout, hit-test, input, a11y, paint, top-layer light-dismiss / modal Escape + focus restore, and vertical scroll offset + overflow clipping) for `skia-shell`, macOS AppKit, GTK4, Qt 6 Widgets, Android Views (Robolectric `@GraphicsMode(NATIVE)`), and Web (real Chrome CDP) landed (`PENDING_RUNNER_CEILING = 1`). Remaining:
   - Runner for Windows (implement the a11y probe through `IUIAutomation` in the test target, not a skip).
-  - Grow the spec family by family (top layer, scroll, components paint, desktop-menu dump, Direct-FFI module calls) and delete each host's hand-written duplicates, mapping every deleted assertion in the design doc's §6.
+  - Grow the spec for remaining families (components paint, desktop-menu dump, Direct-FFI module calls) and delete each host's hand-written duplicates, mapping every deleted assertion in the design doc's §6.
 
 ## P1 — Verify on `samuel-pc`: `85dadd4bb`, `e94aeea86` (merged unbuilt from `t3/widgets-windows-verify` + `t3/windows-msvc-fixes`)
 

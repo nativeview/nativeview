@@ -25,6 +25,7 @@ impl CaseBuilder {
     #[must_use]
     pub fn new(name: &'static str, width: f32, height: f32) -> Self {
         nativeview_tables::tables::register_core_tables();
+        nativeview_web_html::register_web_html_tables();
         let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
         let _ = scene.set_viewport(Viewport { width, height, scale_factor: 1.0 });
         Self {
@@ -70,7 +71,15 @@ impl CaseBuilder {
     }
 
     pub fn expect_absent(&mut self, node: NodeId) -> &mut Self {
-        let displayed = self.store.is_live(node) && self.scene.is_displayed(&self.store, node);
+        let mut cur = node;
+        let mut displayed = self.store.is_live(cur);
+        while displayed && !cur.is_null() {
+            if !self.scene.is_displayed(&self.store, cur) {
+                displayed = false;
+                break;
+            }
+            cur = self.store.parent(cur).unwrap_or(NodeId::NULL);
+        }
         assert!(!displayed, "case `{}`: {node:?} is still displayed in the reference", self.name);
         self.checks.push(Check::ExpectAbsent { node: node.raw() });
         self
@@ -120,6 +129,40 @@ impl CaseBuilder {
     pub fn expect_pixel_at(&mut self, node: NodeId, color: Rgba) -> &mut Self {
         let (x, y) = self.rect(node).center();
         self.expect_pixel(x, y, color)
+    }
+
+    pub fn focus(&mut self, node: NodeId) -> &mut Self {
+        self.checks.push(Check::Focus { node: node.raw() });
+        self
+    }
+
+    pub fn expect_focus(&mut self, node: NodeId) -> &mut Self {
+        self.checks.push(Check::ExpectFocus { node: node.raw() });
+        self
+    }
+
+    pub fn expect_close_events(&mut self, nodes: &[NodeId]) -> &mut Self {
+        self.checks.push(Check::ExpectCloseEvents(nodes.iter().map(|n| n.raw()).collect()));
+        self
+    }
+
+    /// Scrolls `node` by `(dx, dy)` in the reference scene and emits a `Scroll` check.
+    pub fn scroll(&mut self, node: NodeId, dx: f32, dy: f32) -> &mut Self {
+        let _ = self.scene.apply_scroll_delta(&self.store, node, dx, dy);
+        self.checks.push(Check::Scroll { node: node.raw(), dx, dy });
+        self
+    }
+
+    /// Asserts `node`'s reference-clamped scroll offset matches `(want_x, want_y)` and records it.
+    pub fn expect_scroll_offset(&mut self, node: NodeId, want_x: f32, want_y: f32) -> &mut Self {
+        let (x, y) = self.scene.scroll_offset(node);
+        assert!(
+            (x - want_x).abs() <= 0.5 && (y - want_y).abs() <= 0.5,
+            "case `{}`: reference scroll_offset({node:?}) = ({x}, {y}), want ({want_x}, {want_y})",
+            self.name
+        );
+        self.checks.push(Check::ExpectScrollOffset { node: node.raw(), x, y });
+        self
     }
 
     #[must_use]

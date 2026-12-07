@@ -114,6 +114,16 @@ class Probe {
   virtual std::optional<A11y> a11y(uint32_t node) = 0;
   /// Rendered colour at `(x, y)`, `0xRRGGBBAA`.
   virtual std::optional<uint32_t> pixel(float x, float y) = 0;
+  /// Moves native focus to `node` without synthesizing a key press.
+  virtual void focus(uint32_t node) = 0;
+  /// Currently focused raw node id (0: none).
+  virtual uint32_t focused() = 0;
+  /// Custom `"close"` events received since the last call, as raw node ids in order.
+  virtual std::vector<uint32_t> take_close_events() = 0;
+  /// Scrolls scroll container `node` by `(dx, dy)` DIPs (clamped natively by the host).
+  virtual void scroll(uint32_t node, float dx, float dy) = 0;
+  /// Current scroll offset `(x, y)` of scroll container `node` in DIPs.
+  virtual std::optional<std::pair<float, float>> scroll_offset(uint32_t node) = 0;
 };
 
 struct Report {
@@ -195,6 +205,34 @@ inline std::string run_check(Probe& p, const Case& c, const Check& k) {
       const auto px = p.pixel(k.x, k.y);
       if (!px) return fmt("pixel (%g, %g) unreadable", k.x, k.y);
       return pixel_near(*px, k.value) ? std::string() : fmt("pixel (%g, %g) = 0x%08x, want 0x%08x", k.x, k.y, *px, k.value);
+    }
+    case Kind::Focus:
+      p.focus(k.node);
+      return {};
+    case Kind::ExpectFocus: {
+      const uint32_t got = p.focused();
+      return got == k.node ? std::string() : fmt("focused = 0x%x, want 0x%x", got, k.node);
+    }
+    case Kind::ExpectCloseEvents: {
+      const std::vector<uint32_t> got = p.take_close_events();
+      bool ok = got.size() == k.events.size();
+      for (size_t i = 0; ok && i < got.size(); ++i) ok = got[i] == k.events[i].node;
+      if (ok) return {};
+      std::string s = "close events [";
+      for (uint32_t n : got) s += fmt("0x%x ", n);
+      s += "], want [";
+      for (const Event& e : k.events) s += fmt("0x%x ", e.node);
+      return s + "]";
+    }
+    case Kind::Scroll:
+      p.scroll(k.node, k.x, k.y);
+      return {};
+    case Kind::ExpectScrollOffset: {
+      const auto off = p.scroll_offset(k.node);
+      if (!off) return fmt("scroll_offset(0x%x) unreadable", k.node);
+      return near(off->first, k.x) && near(off->second, k.y)
+                 ? std::string()
+                 : fmt("scroll_offset(0x%x) = (%g, %g), want (%g, %g)", k.node, off->first, off->second, k.x, k.y);
     }
   }
   return "unknown check kind";

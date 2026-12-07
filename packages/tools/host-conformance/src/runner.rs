@@ -22,6 +22,16 @@ pub trait Probe {
     fn a11y(&mut self, node: u32) -> Option<(u8, String)>;
     /// Rendered colour at `(x, y)`, packed `0xRRGGBBAA`.
     fn pixel(&mut self, x: f32, y: f32) -> Option<u32>;
+    /// Moves native focus to `node` without synthesizing a key press.
+    fn focus(&mut self, node: u32);
+    /// Currently focused raw node id (`0`: none).
+    fn focused(&mut self) -> u32;
+    /// Custom `"close"` events received since the last call, as raw node ids in order.
+    fn take_close_events(&mut self) -> Vec<u32>;
+    /// Scrolls scroll container `node` by `(dx, dy)` DIPs (clamped natively by the host).
+    fn scroll(&mut self, node: u32, dx: f32, dy: f32);
+    /// Current scroll offset `(x, y)` of scroll container `node` in DIPs.
+    fn scroll_offset(&mut self, node: u32) -> Option<(f32, f32)>;
 }
 
 /// The outcome of running every case on one host.
@@ -106,6 +116,29 @@ fn run_check<P: Probe>(p: &mut P, case: &CaseVector, check: &Check) -> Option<St
         Check::ExpectPixel { x, y, rgba } => match p.pixel(*x, *y) {
             Some(got) => fail(pixel_near(got, *rgba), format!("pixel ({x}, {y}) = {got:#010x}, want {rgba:#010x}")),
             None => Some(format!("pixel ({x}, {y}) unreadable")),
+        },
+        Check::Focus { node } => {
+            p.focus(*node);
+            None
+        }
+        Check::ExpectFocus { node } => {
+            let got = p.focused();
+            fail(got == *node, format!("focused = {got:#x}, want {node:#x}"))
+        }
+        Check::ExpectCloseEvents(want) => {
+            let got = p.take_close_events();
+            fail(got == *want, format!("close events {got:?}, want {want:?}"))
+        }
+        Check::Scroll { node, dx, dy } => {
+            p.scroll(*node, *dx, *dy);
+            None
+        }
+        Check::ExpectScrollOffset { node, x, y } => match p.scroll_offset(*node) {
+            Some((gx, gy)) => fail(
+                (gx - x).abs() <= FRAME_TOLERANCE && (gy - y).abs() <= FRAME_TOLERANCE,
+                format!("scroll_offset({node:#x}) = ({gx}, {gy}), want ({x}, {y})"),
+            ),
+            None => Some(format!("scroll_offset({node:#x}) unreadable")),
         },
     }
 }
