@@ -6,6 +6,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 if(IOS)
   set(_nv_app_scene_apple_sources
     apple/Sources/NativeViewAppSceneUiKitCore/core.m
+    apple/Sources/NativeViewAppSceneUiKitCore/present.m
     apple/UiKit.mm
   )
   set(_nv_app_scene_apple_inc apple/Sources/NativeViewAppSceneUiKitCore/include)
@@ -25,7 +26,7 @@ nv_define_os_module(
   APPLE_PRIVATE_INCLUDES ${_nv_app_scene_apple_inc}
   APPLE_FRAMEWORKS_MACOS AppKit QuartzCore
   APPLE_FRAMEWORKS_IOS   UIKit UserNotifications
-  WIN_SOURCES            windows/shell_core.c windows/Core.cpp
+  WIN_SOURCES            windows/shell_core.c windows/badge.c windows/Core.cpp
   WIN_LIBS               user32 gdi32 ole32 uuid dwmapi
   LINUX_SOURCES          linux/shell_core.c
   LINUX_GIO_DEFINE       NV_APP_SCENE_LINUX_HAS_GIO

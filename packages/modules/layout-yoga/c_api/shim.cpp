@@ -363,57 +363,47 @@ void nv_yg_node_set_children(YGNodeRef parent, const YGNodeRef* children, size_t
   YGNodeSetChildren(parent, children, count);
 }
 
+static inline void apply_dim_auto(
+    YGNodeRef node,
+    uint8_t tag,
+    float val,
+    void (*set_pt)(YGNodeRef, float),
+    void (*set_pct)(YGNodeRef, float),
+    void (*set_auto)(YGNodeRef)) noexcept {
+  if (tag == 1 && std::isfinite(val) && val >= 0.0f) {
+    set_pt(node, val);
+  } else if (tag == 2 && std::isfinite(val) && val >= 0.0f) {
+    set_pct(node, val);
+  } else {
+    set_auto(node);
+  }
+}
+
+static inline void apply_dim_opt(
+    YGNodeRef node,
+    uint8_t tag,
+    float val,
+    void (*set_pt)(YGNodeRef, float),
+    void (*set_pct)(YGNodeRef, float)) noexcept {
+  if (tag == 1 && std::isfinite(val) && val >= 0.0f) {
+    set_pt(node, val);
+  } else if (tag == 2 && std::isfinite(val) && val >= 0.0f) {
+    set_pct(node, val);
+  } else {
+    set_pt(node, YGUndefined);
+  }
+}
+
 void nv_yg_node_apply_layout(YGNodeRef node, const NvYogaLayoutProps* props) noexcept {
   if (!node || !props) {
     return;
   }
-  if (props->width_tag == 1 && std::isfinite(props->width_val) && props->width_val >= 0.0f) {
-    YGNodeStyleSetWidth(node, props->width_val);
-  } else if (props->width_tag == 2 && std::isfinite(props->width_val) && props->width_val >= 0.0f) {
-    YGNodeStyleSetWidthPercent(node, props->width_val);
-  } else {
-    YGNodeStyleSetWidthAuto(node);
-  }
-
-  if (props->height_tag == 1 && std::isfinite(props->height_val) && props->height_val >= 0.0f) {
-    YGNodeStyleSetHeight(node, props->height_val);
-  } else if (props->height_tag == 2 && std::isfinite(props->height_val) && props->height_val >= 0.0f) {
-    YGNodeStyleSetHeightPercent(node, props->height_val);
-  } else {
-    YGNodeStyleSetHeightAuto(node);
-  }
-
-  if (props->min_width_tag == 1 && std::isfinite(props->min_width_val) && props->min_width_val >= 0.0f) {
-    YGNodeStyleSetMinWidth(node, props->min_width_val);
-  } else if (props->min_width_tag == 2 && std::isfinite(props->min_width_val) && props->min_width_val >= 0.0f) {
-    YGNodeStyleSetMinWidthPercent(node, props->min_width_val);
-  } else {
-    YGNodeStyleSetMinWidth(node, YGUndefined);
-  }
-
-  if (props->min_height_tag == 1 && std::isfinite(props->min_height_val) && props->min_height_val >= 0.0f) {
-    YGNodeStyleSetMinHeight(node, props->min_height_val);
-  } else if (props->min_height_tag == 2 && std::isfinite(props->min_height_val) && props->min_height_val >= 0.0f) {
-    YGNodeStyleSetMinHeightPercent(node, props->min_height_val);
-  } else {
-    YGNodeStyleSetMinHeight(node, YGUndefined);
-  }
-
-  if (props->max_width_tag == 1 && std::isfinite(props->max_width_val) && props->max_width_val >= 0.0f) {
-    YGNodeStyleSetMaxWidth(node, props->max_width_val);
-  } else if (props->max_width_tag == 2 && std::isfinite(props->max_width_val) && props->max_width_val >= 0.0f) {
-    YGNodeStyleSetMaxWidthPercent(node, props->max_width_val);
-  } else {
-    YGNodeStyleSetMaxWidth(node, YGUndefined);
-  }
-
-  if (props->max_height_tag == 1 && std::isfinite(props->max_height_val) && props->max_height_val >= 0.0f) {
-    YGNodeStyleSetMaxHeight(node, props->max_height_val);
-  } else if (props->max_height_tag == 2 && std::isfinite(props->max_height_val) && props->max_height_val >= 0.0f) {
-    YGNodeStyleSetMaxHeightPercent(node, props->max_height_val);
-  } else {
-    YGNodeStyleSetMaxHeight(node, YGUndefined);
-  }
+  apply_dim_auto(node, props->width_tag, props->width_val, YGNodeStyleSetWidth, YGNodeStyleSetWidthPercent, YGNodeStyleSetWidthAuto);
+  apply_dim_auto(node, props->height_tag, props->height_val, YGNodeStyleSetHeight, YGNodeStyleSetHeightPercent, YGNodeStyleSetHeightAuto);
+  apply_dim_opt(node, props->min_width_tag, props->min_width_val, YGNodeStyleSetMinWidth, YGNodeStyleSetMinWidthPercent);
+  apply_dim_opt(node, props->min_height_tag, props->min_height_val, YGNodeStyleSetMinHeight, YGNodeStyleSetMinHeightPercent);
+  apply_dim_opt(node, props->max_width_tag, props->max_width_val, YGNodeStyleSetMaxWidth, YGNodeStyleSetMaxWidthPercent);
+  apply_dim_opt(node, props->max_height_tag, props->max_height_val, YGNodeStyleSetMaxHeight, YGNodeStyleSetMaxHeightPercent);
 
   YGNodeStyleSetFlexDirection(node, map_flex_direction(props->flex_direction));
   YGNodeStyleSetJustifyContent(node, map_justify(props->justify_content));
@@ -471,23 +461,13 @@ void nv_yg_node_apply_layout_ext(YGNodeRef node, const NvYogaLayoutExt* ext) noe
     return;
   }
   YGNodeStyleSetDisplay(node, ext->display == 1 ? YGDisplayNone : YGDisplayFlex);
-  if (ext->flex_basis_tag == 1 && std::isfinite(ext->flex_basis_val) && ext->flex_basis_val >= 0.0f) {
-    YGNodeStyleSetFlexBasis(node, ext->flex_basis_val);
-  } else if (ext->flex_basis_tag == 2 && std::isfinite(ext->flex_basis_val) && ext->flex_basis_val >= 0.0f) {
-    YGNodeStyleSetFlexBasisPercent(node, ext->flex_basis_val);
-  } else {
-    YGNodeStyleSetFlexBasisAuto(node);
-  }
+  apply_dim_auto(node, ext->flex_basis_tag, ext->flex_basis_val, YGNodeStyleSetFlexBasis, YGNodeStyleSetFlexBasisPercent, YGNodeStyleSetFlexBasisAuto);
   if (ext->has_aspect_ratio && std::isfinite(ext->aspect_ratio) && ext->aspect_ratio > 0.0f) {
     YGNodeStyleSetAspectRatio(node, ext->aspect_ratio);
   } else {
     YGNodeStyleSetAspectRatio(node, YGUndefined);
   }
-  if (ext->position_mode == 1) {
-    YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
-  } else {
-    YGNodeStyleSetPositionType(node, YGPositionTypeRelative);
-  }
+  YGNodeStyleSetPositionType(node, ext->position_mode == 1 ? YGPositionTypeAbsolute : YGPositionTypeRelative);
   if (ext->position_mode != 2) {
     apply_position_edge(node, YGEdgeTop, ext->top_tag, ext->top_val);
     apply_position_edge(node, YGEdgeRight, ext->right_tag, ext->right_val);
@@ -499,92 +479,26 @@ void nv_yg_node_apply_layout_ext(YGNodeRef node, const NvYogaLayoutExt* ext) noe
     YGNodeStyleSetPosition(node, YGEdgeBottom, YGUndefined);
     YGNodeStyleSetPosition(node, YGEdgeLeft, YGUndefined);
   }
-  switch (ext->direction) {
-    case 1:
-      YGNodeStyleSetDirection(node, YGDirectionLTR);
-      break;
-    case 2:
-      YGNodeStyleSetDirection(node, YGDirectionRTL);
-      break;
-    default:
-      YGNodeStyleSetDirection(node, YGDirectionInherit);
-      break;
-  }
-  YGNodeStyleSetPadding(
-      node, YGEdgeStart, ext->has_pad_start ? sanitize_non_neg(ext->pad_start) : YGUndefined);
-  YGNodeStyleSetPadding(
-      node, YGEdgeEnd, ext->has_pad_end ? sanitize_non_neg(ext->pad_end) : YGUndefined);
-  YGNodeStyleSetMargin(
-      node, YGEdgeStart, ext->has_mar_start ? sanitize_finite(ext->mar_start) : YGUndefined);
-  YGNodeStyleSetMargin(
-      node, YGEdgeEnd, ext->has_mar_end ? sanitize_finite(ext->mar_end) : YGUndefined);
-  switch (ext->flex_wrap) {
-    case 1:
-      YGNodeStyleSetFlexWrap(node, YGWrapWrap);
-      break;
-    case 2:
-      YGNodeStyleSetFlexWrap(node, YGWrapWrapReverse);
-      break;
-    default:
-      YGNodeStyleSetFlexWrap(node, YGWrapNoWrap);
-      break;
-  }
-  switch (ext->align_content) {
-    case 1:
-      YGNodeStyleSetAlignContent(node, YGAlignFlexStart);
-      break;
-    case 2:
-      YGNodeStyleSetAlignContent(node, YGAlignCenter);
-      break;
-    case 3:
-      YGNodeStyleSetAlignContent(node, YGAlignFlexEnd);
-      break;
-    case 4:
-      YGNodeStyleSetAlignContent(node, YGAlignSpaceBetween);
-      break;
-    case 5:
-      YGNodeStyleSetAlignContent(node, YGAlignSpaceAround);
-      break;
-    case 6:
-      YGNodeStyleSetAlignContent(node, YGAlignSpaceEvenly);
-      break;
-    default:
-      YGNodeStyleSetAlignContent(node, YGAlignStretch);
-      break;
-  }
-  switch (ext->align_self) {
-    case 1:
-      YGNodeStyleSetAlignSelf(node, YGAlignStretch);
-      break;
-    case 2:
-      YGNodeStyleSetAlignSelf(node, YGAlignFlexStart);
-      break;
-    case 3:
-      YGNodeStyleSetAlignSelf(node, YGAlignCenter);
-      break;
-    case 4:
-      YGNodeStyleSetAlignSelf(node, YGAlignFlexEnd);
-      break;
-    case 5:
-      YGNodeStyleSetAlignSelf(node, YGAlignBaseline);
-      break;
-    default:
-      YGNodeStyleSetAlignSelf(node, YGAlignAuto);
-      break;
-  }
-  YGNodeStyleSetBoxSizing(
-      node, ext->box_sizing == 1 ? YGBoxSizingContentBox : YGBoxSizingBorderBox);
-  switch (ext->overflow) {
-    case 1:
-      YGNodeStyleSetOverflow(node, YGOverflowHidden);
-      break;
-    case 2:
-      YGNodeStyleSetOverflow(node, YGOverflowScroll);
-      break;
-    default:
-      YGNodeStyleSetOverflow(node, YGOverflowVisible);
-      break;
-  }
+  static constexpr YGDirection kDirMap[] = {YGDirectionInherit, YGDirectionLTR, YGDirectionRTL};
+  YGNodeStyleSetDirection(node, ext->direction < 3 ? kDirMap[ext->direction] : YGDirectionInherit);
+  YGNodeStyleSetPadding(node, YGEdgeStart, ext->has_pad_start ? sanitize_non_neg(ext->pad_start) : YGUndefined);
+  YGNodeStyleSetPadding(node, YGEdgeEnd, ext->has_pad_end ? sanitize_non_neg(ext->pad_end) : YGUndefined);
+  YGNodeStyleSetMargin(node, YGEdgeStart, ext->has_mar_start ? sanitize_finite(ext->mar_start) : YGUndefined);
+  YGNodeStyleSetMargin(node, YGEdgeEnd, ext->has_mar_end ? sanitize_finite(ext->mar_end) : YGUndefined);
+  static constexpr YGWrap kWrapMap[] = {YGWrapNoWrap, YGWrapWrap, YGWrapWrapReverse};
+  YGNodeStyleSetFlexWrap(node, ext->flex_wrap < 3 ? kWrapMap[ext->flex_wrap] : YGWrapNoWrap);
+  static constexpr YGAlign kAlignContentMap[] = {
+      YGAlignStretch, YGAlignFlexStart, YGAlignCenter, YGAlignFlexEnd,
+      YGAlignSpaceBetween, YGAlignSpaceAround, YGAlignSpaceEvenly,
+  };
+  YGNodeStyleSetAlignContent(node, ext->align_content < 7 ? kAlignContentMap[ext->align_content] : YGAlignStretch);
+  static constexpr YGAlign kAlignSelfMap[] = {
+      YGAlignAuto, YGAlignStretch, YGAlignFlexStart, YGAlignCenter, YGAlignFlexEnd, YGAlignBaseline,
+  };
+  YGNodeStyleSetAlignSelf(node, ext->align_self < 6 ? kAlignSelfMap[ext->align_self] : YGAlignAuto);
+  YGNodeStyleSetBoxSizing(node, ext->box_sizing == 1 ? YGBoxSizingContentBox : YGBoxSizingBorderBox);
+  static constexpr YGOverflow kOverflowMap[] = {YGOverflowVisible, YGOverflowHidden, YGOverflowScroll};
+  YGNodeStyleSetOverflow(node, ext->overflow < 3 ? kOverflowMap[ext->overflow] : YGOverflowVisible);
   YGNodeStyleSetBorder(node, YGEdgeAll, sanitize_non_neg(ext->border_width));
 }
 
@@ -616,6 +530,42 @@ NvYogaRect nv_yg_node_get_layout_rect(YGNodeConstRef node) noexcept {
   };
 }
 
+static float apply_measure_axis(
+    YGNodeRef root,
+    float min_v,
+    float max_v,
+    bool finite_max,
+    void (*set_size)(YGNodeRef, float),
+    YGValue (*get_min)(YGNodeConstRef),
+    void (*set_min)(YGNodeRef, float),
+    YGValue (*get_max)(YGNodeConstRef),
+    void (*set_max)(YGNodeRef, float)) noexcept {
+  if (finite_max && std::fabs(max_v - min_v) <= 1e-6f) {
+    set_size(root, min_v);
+    set_min(root, min_v);
+    set_max(root, max_v);
+    return max_v;
+  }
+  const YGValue cur_min = get_min(root);
+  if (min_v > 0.0f || finite_max) {
+    float eff = (cur_min.unit == YGUnitPoint && std::isfinite(cur_min.value))
+                    ? std::fmax(cur_min.value, min_v)
+                    : min_v;
+    if (finite_max) eff = std::fmin(eff, max_v);
+    if (eff > 0.0f || (cur_min.unit == YGUnitPoint && std::isfinite(cur_min.value))) {
+      set_min(root, eff);
+    }
+  }
+  if (finite_max) {
+    const YGValue cur = get_max(root);
+    const float eff =
+        (cur.unit == YGUnitPoint && std::isfinite(cur.value)) ? std::fmin(cur.value, max_v) : max_v;
+    set_max(root, std::fmax(eff, min_v));
+    return max_v;
+  }
+  return YGUndefined;
+}
+
 NvYogaRect nv_yg_node_measure_layout(
     YGNodeRef root,
     float min_w,
@@ -629,62 +579,16 @@ NvYogaRect nv_yg_node_measure_layout(
   if (ideal != 0u) {
     YGNodeCalculateLayout(root, YGUndefined, YGUndefined, YGDirectionLTR);
   } else {
-    float avail_w = YGUndefined;
-    float avail_h = YGUndefined;
     const bool finite_max_w = std::isfinite(max_w);
     const bool finite_max_h = std::isfinite(max_h);
-    if (finite_max_w && std::fabs(max_w - min_w) <= 1e-6f) {
-      YGNodeStyleSetWidth(root, min_w);
-      YGNodeStyleSetMinWidth(root, min_w);
-      YGNodeStyleSetMaxWidth(root, max_w);
-      avail_w = max_w;
-    } else {
-      const YGValue cur_min_w = YGNodeStyleGetMinWidth(root);
-      if (min_w > 0.0f || finite_max_w) {
-        float eff = (cur_min_w.unit == YGUnitPoint && std::isfinite(cur_min_w.value))
-                        ? std::fmax(cur_min_w.value, min_w)
-                        : min_w;
-        if (finite_max_w) {
-          eff = std::fmin(eff, max_w);
-        }
-        if (eff > 0.0f || (cur_min_w.unit == YGUnitPoint && std::isfinite(cur_min_w.value))) {
-          YGNodeStyleSetMinWidth(root, eff);
-        }
-      }
-      if (finite_max_w) {
-        const YGValue cur = YGNodeStyleGetMaxWidth(root);
-        const float eff =
-            (cur.unit == YGUnitPoint && std::isfinite(cur.value)) ? std::fmin(cur.value, max_w) : max_w;
-        YGNodeStyleSetMaxWidth(root, std::fmax(eff, min_w));
-        avail_w = max_w;
-      }
-    }
-    if (finite_max_h && std::fabs(max_h - min_h) <= 1e-6f) {
-      YGNodeStyleSetHeight(root, min_h);
-      YGNodeStyleSetMinHeight(root, min_h);
-      YGNodeStyleSetMaxHeight(root, max_h);
-      avail_h = max_h;
-    } else {
-      const YGValue cur_min_h = YGNodeStyleGetMinHeight(root);
-      if (min_h > 0.0f || finite_max_h) {
-        float eff = (cur_min_h.unit == YGUnitPoint && std::isfinite(cur_min_h.value))
-                        ? std::fmax(cur_min_h.value, min_h)
-                        : min_h;
-        if (finite_max_h) {
-          eff = std::fmin(eff, max_h);
-        }
-        if (eff > 0.0f || (cur_min_h.unit == YGUnitPoint && std::isfinite(cur_min_h.value))) {
-          YGNodeStyleSetMinHeight(root, eff);
-        }
-      }
-      if (finite_max_h) {
-        const YGValue cur = YGNodeStyleGetMaxHeight(root);
-        const float eff =
-            (cur.unit == YGUnitPoint && std::isfinite(cur.value)) ? std::fmin(cur.value, max_h) : max_h;
-        YGNodeStyleSetMaxHeight(root, std::fmax(eff, min_h));
-        avail_h = max_h;
-      }
-    }
+    const float avail_w = apply_measure_axis(
+        root, min_w, max_w, finite_max_w, YGNodeStyleSetWidth,
+        YGNodeStyleGetMinWidth, YGNodeStyleSetMinWidth,
+        YGNodeStyleGetMaxWidth, YGNodeStyleSetMaxWidth);
+    const float avail_h = apply_measure_axis(
+        root, min_h, max_h, finite_max_h, YGNodeStyleSetHeight,
+        YGNodeStyleGetMinHeight, YGNodeStyleSetMinHeight,
+        YGNodeStyleGetMaxHeight, YGNodeStyleSetMaxHeight);
     YGNodeCalculateLayout(root, avail_w, avail_h, YGDirectionLTR);
     const float computed_w = YGNodeLayoutGetWidth(root);
     const float computed_h = YGNodeLayoutGetHeight(root);

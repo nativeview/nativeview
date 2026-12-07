@@ -182,10 +182,6 @@ class AdaptiveCardEmitter {
       detail::collect_visible_children_in_scene(scene_, visual_, idx, out);
     }
 
-    [[nodiscard]] bool has_border(uint32_t idx) const noexcept {
-      return detail::node_has_border(visual_, adaptive_paint_, idx);
-    }
-
     [[nodiscard]] bool has_visual_card_box(uint32_t idx) const noexcept {
       return detail::node_has_visual_card_box(ctx_, idx);
     }
@@ -365,16 +361,7 @@ class AdaptiveCardEmitter {
           writer.key("spacing");
           writer.str(item_spacing);
         }
-        std::string width_token = distribute_evenly ? "stretch" : "auto";
-        if (layout_.has(child)) {
-          const host::RowRef clr = layout_.at(child);
-          if (clr.f32(NV_TABLE_LAYOUT_FLEX_GROW) > 0.0f) {
-            width_token = "stretch";
-          } else {
-            const host::LengthValue cw = clr.length(NV_TABLE_LAYOUT_WIDTH);
-            if (cw.unit == NV_LENGTH_POINTS && cw.value > 0.0f) width_token = detail::format_px_token(cw.value);
-          }
-        }
+        const std::string width_token = detail::resolve_column_width_token(layout_, child, distribute_evenly);
         writer.key("width");
         writer.str(width_token);
         if (!v_align.empty()) {
@@ -441,10 +428,7 @@ class AdaptiveCardEmitter {
       const bool disabled = interaction_.has(idx) && interaction_.at(idx).boolean(NV_TABLE_INTERACTION_DISABLED);
       const std::string label = extract_label(idx);
       if (!disabled && is_simple_text_button(idx)) {
-        const std::string_view bg_style = detail::node_container_style(ctx_, idx);
-        const std::string_view action_style = bg_style == "accent"      ? std::string_view("positive")
-                                              : bg_style == "attention" ? std::string_view("destructive")
-                                                                        : std::string_view{};
+        const std::string_view action_style = detail::action_style_for_container_bg(detail::node_container_style(ctx_, idx));
         return detail::emit_single_action_set(writer, spacing, [&](JsonWriter& w) {
           if (!write_widget_action_execute(w, ctx_, idx, label.empty() ? std::string_view("Action") : std::string_view(label),
                                            false, false, action_style)) {
@@ -549,13 +533,7 @@ class AdaptiveCardEmitter {
       std::vector<uint32_t> kids;
       collect_visible_children(idx, kids);
 
-      bool is_zstack = kids.size() >= 2u;
-      for (size_t i = 1u; i < kids.size() && is_zstack; ++i) {
-        if (!layout_.has(kids[i]) || layout_.at(kids[i]).bits(NV_TABLE_LAYOUT_POSITION) != NV_POSITION_ABSOLUTE) {
-          is_zstack = false;
-        }
-      }
-      if (is_zstack) {
+      if (detail::is_zstack_children(layout_, kids)) {
         InheritedTextStyle bg_style = eff_style;
         const uint32_t bg_child = unwrap_redundant(kids[0], bg_style);
         const bool child0_is_img = image_.has(bg_child) && find_adapter(bg_child) == nullptr;

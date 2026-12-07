@@ -468,6 +468,34 @@ inline void write_container_chrome_fields(JsonWriter& writer, const TableEmitCon
   return writer.ok() ? EmitError::None : EmitError::PayloadTooLarge;
 }
 
+[[nodiscard]] inline std::string resolve_column_width_token(const host::BoundTable& layout, uint32_t child,
+                                                            bool distribute_evenly) {
+  if (layout.has(child)) {
+    const host::RowRef clr = layout.at(child);
+    if (clr.f32(NV_TABLE_LAYOUT_FLEX_GROW) > 0.0f) return "stretch";
+    const host::LengthValue cw = clr.length(NV_TABLE_LAYOUT_WIDTH);
+    if (cw.unit == NV_LENGTH_POINTS && cw.value > 0.0f) return format_px_token(cw.value);
+  }
+  return distribute_evenly ? "stretch" : "auto";
+}
+
+[[nodiscard]] inline bool is_zstack_children(const host::BoundTable& layout,
+                                             const std::vector<uint32_t>& kids) noexcept {
+  if (kids.size() < 2u) return false;
+  for (size_t i = 1u; i < kids.size(); ++i) {
+    if (!layout.has(kids[i]) || layout.at(kids[i]).bits(NV_TABLE_LAYOUT_POSITION) != NV_POSITION_ABSOLUTE) {
+      return false;
+    }
+  }
+  return true;
+}
+
+[[nodiscard]] inline std::string_view action_style_for_container_bg(std::string_view bg_style) noexcept {
+  if (bg_style == "accent") return "positive";
+  if (bg_style == "attention") return "destructive";
+  return {};
+}
+
 }  // namespace detail
 
 }  // namespace nv::widgets_windows
