@@ -1,5 +1,6 @@
 //! Ergonomic `nativeview-view` modifiers ([`NodeHapticExt`], [`haptic_modifier`]) and automatic
-//! zero-alloc pre-dispatch [`ViewInputInterceptor`] backed by [`DirectHostHandle`].
+//! zero-alloc pre-dispatch [`InputInterceptor`](nativeview_engine::ext::input::InputInterceptor)
+//! backed by [`DirectHostHandle`](nativeview_app::DirectHostHandle).
 //!
 //! Attaching `.haptic(...)` / `.haptic_on(...)` / `.haptic_for(...)` on any `Node` or `LeafNode`:
 //! 1. Writes the packed trigger lane into the sparse 1-word `nv.haptic` table (reactively when

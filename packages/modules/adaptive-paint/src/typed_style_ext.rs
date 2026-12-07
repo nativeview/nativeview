@@ -198,6 +198,18 @@ impl StyleExtension for AdaptivePaintSpec {
 ///
 /// Passing [`AdaptiveColor::Fixed`] writes only the core `Visual`/`Typography` RGBA with **0 heap
 /// allocations** and **0 `AdaptivePaint` rows**.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_adaptive_paint::{SystemColor, TypedStyleAdaptiveExt};
+/// use nativeview_style::TypedStyle;
+///
+/// let style = TypedStyle::new()
+///     .bg_adaptive(SystemColor::SurfaceElevated)
+///     .color_adaptive(SystemColor::LabelPrimary);
+/// assert!(style.adaptive_paint().is_some());
+/// ```
 pub trait TypedStyleAdaptiveExt: Sized {
     /// Read-only view of the attached [`AdaptivePaintSpec`] when any channel is adaptive.
     fn adaptive_paint(&self) -> Option<&AdaptivePaintSpec>;

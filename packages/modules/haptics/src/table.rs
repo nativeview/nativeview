@@ -12,13 +12,29 @@ use nativeview_store::{NodeId, NodeStore, NvTable};
 use crate::{HapticStyle, HapticsBackend, ImpactStyle, InteractionHaptic, NotificationHaptic};
 
 /// Declarative haptic feedback style attached to pressables and interactive controls.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_haptics::{HapticStyle, ImpactStyle, PressHaptic};
+///
+/// let style = PressHaptic::Impact(ImpactStyle::Rigid);
+/// assert_eq!(style.to_style(), HapticStyle::ImpactRigid);
+/// assert_eq!(PressHaptic::from_u8(style.to_u8()), Some(style));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PressHaptic {
+    /// Crisp lightweight selection tick (pickers, tabs, segmented controls).
     Selection,
+    /// Physical impact tap with the specified [`ImpactStyle`] intensity.
     Impact(ImpactStyle),
+    /// Semantic notification pattern ([`NotificationHaptic::Success`], `Warning`, or `Error`).
     Notification(NotificationHaptic),
+    /// Ascending snap-on feedback for toggles transitioning to `true`.
     ToggleOn,
+    /// Descending settle-off feedback for toggles transitioning to `false`.
     ToggleOff,
+    /// Distinct confirmation pulse for long-press / context-menu recognition.
     LongPress,
 }
 
@@ -127,6 +143,7 @@ pub enum PressPhase {
 }
 
 impl PressPhase {
+    /// Maps this press lifecycle phase to its corresponding [`HapticTrigger`] slot.
     #[inline]
     pub const fn to_trigger(self) -> HapticTrigger {
         match self {
@@ -152,6 +169,7 @@ pub enum HapticTrigger {
 }
 
 impl HapticTrigger {
+    /// Returns the bit offset (`0`, `8`, `16`, or `24`) of this trigger's byte lane inside [`Haptic::packed`].
     #[inline]
     pub const fn bit_shift(self) -> u32 {
         (self as u32) * 8
@@ -191,6 +209,7 @@ pub const fn unpack_haptic_trigger(packed: u32, trigger: HapticTrigger) -> Optio
 #[derive(NvTable)]
 #[nv_table(name = "nv.haptic", storage = "sparse", flags = "publish", priority = 50)]
 pub struct Haptic {
+    /// Bit-packed 4-lane word storing one optional [`PressHaptic`] byte per [`HapticTrigger`].
     #[effect(paint)]
     pub packed: u32,
 }

@@ -12,6 +12,7 @@ use crate::{HapticStyle, HapticsBackend, ImpactStyle, InteractionHaptic, Notific
 pub struct NativeHaptics;
 
 impl NativeHaptics {
+    /// Creates a handle to the platform's native OS haptics engine.
     pub const fn new() -> Self {
         Self
     }

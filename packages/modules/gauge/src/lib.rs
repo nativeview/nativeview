@@ -1,16 +1,76 @@
-//! Standalone bounded gauge capability (`packages/modules/gauge`).
+//! Circular and linear bounded gauge primitives for **Native View Engine**.
 //!
-//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines [`GaugeStyle`]
-//! (`#[derive(WordEnum)]`), [`Gauge`] (`#[derive(NvTable)]`, `nv.gauge`), [`GaugeValue`], and the
-//! branch-safe fraction normalizer shared across all platform leaves.
+//! `nativeview-gauge` defines the platform-agnostic [`Gauge`] (`nv.gauge`) sparse `NodeStore`
+//! table, [`GaugeStyle`] presentation variants, owned [`GaugeValue`] snapshots, and branch-safe
+//! fraction normalization shared across SwiftUI, Compose, GTK, Qt, Windows, Skia, and Web renderers.
+//!
+//! Most applications access this capability through the [`nativeview`](https://crates.io/crates/nativeview)
+//! umbrella crate (`features = ["ui"]`), or depend on `nativeview-gauge` directly when writing
+//! custom renderers, hosts, or pure-data view models.
+//!
+//! ![Gauge and Progress Primitives](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+//!
+//! ## Quick Start
+//!
+//! Normalize arbitrary ranges safely and author a [`Gauge`] row in [`NodeStore`](nativeview_store::NodeStore):
+//!
+//! ```rust
+//! use nativeview_gauge::{Gauge, GaugeStyle, GaugeValue};
+//! # use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+//!
+//! // Clamp and normalize values into [0.0, 1.0] (NaN / inverted bounds safely yield 0.0).
+//! assert_eq!(Gauge::normalize(72.0, 0.0, 100.0), 0.72);
+//! assert_eq!(Gauge::normalize(f32::NAN, 0.0, 100.0), 0.0);
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let node = tx.create();
+//! tx.set_children(NodeId::ROOT, &[node]);
+//!
+//! GaugeValue {
+//!     value: 72.0,
+//!     min: 0.0,
+//!     max: 100.0,
+//!     style: GaugeStyle::CircularCapacity,
+//!     label: "Battery".into(),
+//!     value_text: "72%".into(),
+//!     tint: Some(Rgba::rgb(52, 199, 89)),
+//! }
+//! .write(&mut tx, node);
+//! tx.commit_into(&mut ChangeSet::default());
+//!
+//! let row = store.try_row::<Gauge>(node).expect("gauge row");
+//! assert!((row.normalized_fraction() - 0.72).abs() < 1e-6);
+//! assert!(row.style().is_circular());
+//! ```
+//!
+//! ## Key Types
+//!
+//! - [`Gauge`] — Sparse `nv.gauge` table storing numeric bounds, presentation style, labels, and tint.
+//! - [`GaugeValue`] / [`GaugeRef`] / [`GaugeMut`] — Generated owned snapshot, zero-copy reader, and fluent writer.
+//! - [`GaugeStyle`] — Circular arc, circular capacity ring, linear bar, and linear capacity bar styles.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 use nativeview_store::{NvTable, Rgba, Str, WordEnum};
 
 /// Visual presentation style of a [`Gauge`].
 ///
 /// Wire discriminants `0..=3` are mirrored into foreign host headers via `nv codegen abi`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_gauge::GaugeStyle;
+///
+/// let style = GaugeStyle::LinearCapacity;
+/// assert!(style.is_linear());
+/// assert!(style.is_capacity());
+/// assert_eq!(style.as_str(), "linear-capacity");
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum GaugeStyle {
@@ -57,22 +117,50 @@ impl GaugeStyle {
 }
 
 /// Bounded gauge node table (`nv.gauge`).
+///
+/// Stores the current reading, `[min, max]` bounds, [`GaugeStyle`], accessible/display labels,
+/// and optional accent tint on a node.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_gauge::{Gauge, GaugeStyle};
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let n = tx.create();
+/// tx.set_children(NodeId::ROOT, &[n]);
+/// tx.edit::<Gauge>(n).value(0.65).style(GaugeStyle::Linear).label("CPU");
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// let row = store.try_row::<Gauge>(n).unwrap();
+/// assert_eq!(row.normalized_fraction(), 0.65);
+/// assert_eq!(row.label(), "CPU");
+/// ```
 #[derive(NvTable)]
 #[nv_table(name = "nv.gauge", storage = "sparse", flags = "publish", priority = 90)]
 pub struct Gauge {
+    /// Current gauge reading within `[min, max]`.
     #[effect(paint)]
     pub value: f32,
+    /// Lower bound of the gauge range (defaults to `0.0`).
     #[effect(paint)]
     pub min: f32,
+    /// Upper bound of the gauge range (defaults to `1.0`).
     #[effect(paint)]
     #[default(1.0)]
     pub max: f32,
+    /// Circular or linear presentation style.
     #[effect(paint)]
     pub style: GaugeStyle,
+    /// Human-readable metric title or accessibility label.
     #[effect(paint)]
     pub label: Str,
+    /// Optional formatted value string displayed inside or alongside the gauge (e.g. `"72%"`).
     #[effect(paint)]
     pub value_text: Str,
+    /// Optional custom fill tint overriding the theme accent color.
     #[effect(paint)]
     pub tint: Option<Rgba>,
 }
@@ -83,6 +171,16 @@ impl Gauge {
     /// Returns `0.0` if any input is non-finite (`NaN`, `±inf`) or `max <= min`.
     /// Uses `f64` subtraction internally so extreme finite bounds (`-f32::MAX..=f32::MAX`)
     /// never overflow `max - min`.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use nativeview_gauge::Gauge;
+    ///
+    /// assert_eq!(Gauge::normalize(25.0, 0.0, 100.0), 0.25);
+    /// assert_eq!(Gauge::normalize(150.0, 0.0, 100.0), 1.0);
+    /// assert_eq!(Gauge::normalize(5.0, 10.0, 10.0), 0.0);
+    /// ```
     #[inline]
     pub fn normalize(value: f32, min: f32, max: f32) -> f32 {
         if !value.is_finite() || !min.is_finite() || !max.is_finite() || max <= min {

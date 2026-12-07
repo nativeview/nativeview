@@ -1,25 +1,52 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-date-text`
 
-Pure-spec capability crate for live timers, bounded countdowns, relative durations, and UTC
-date/time displays: the `DateText` (`nv.date_text`) sparse `NvTable` and `DateTextMode` enum.
+[![crates.io](https://img.shields.io/crates/v/nativeview-date-text.svg)](https://crates.io/crates/nativeview-date-text)
+[![docs.rs](https://docs.rs/nativeview-date-text/badge.svg)](https://docs.rs/nativeview-date-text)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `DateText { start_epoch_s: i64, target_epoch_s: i64, mode: DateTextMode, fallback: Str }`
-  publishes flat word-table rows read uniformly by Web, Skia, Apple, Android, and Windows hosts.
-- `DateTextMode` (`Timer`, `BoundedCountdown`, `Relative`, `Time`, `Date`, `Offset`) maps 1:1
-  to native widget timers (SwiftUI `Text(timerInterval:countsDown:)`, Android `Chronometer`, etc.).
-- `DateTextRef::format_at(now_epoch_s, buf)` and `DateText::format_into(...)` provide a
-  deterministic, zero-allocation pure-Rust formatter plus ISO-8601 UTC helpers (`write_iso8601_utc`).
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-date-text) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/date-text)
 
-## Invariants
+Live date, countdown, stopwatch, and relative-time text nodes for **Native View Engine**.
 
-- Pure specification crate with zero backend, `nativeview-ui`, or platform dependencies.
-- `BoundedCountdown` clamps strictly at `0:00` once `now_epoch_s >= target_epoch_s`.
-- Leaf backend adapters live in `web/` (`nativeview-date-text-web`) and `skia/` (`nativeview-date-text-skia`).
+`nativeview-date-text` defines the sparse [`DateText`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateText) (`nv.date_text`) table, [`DateTextMode`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextMode)
+formatting styles, zero-allocation [`StackTextBuf`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=StackTextBuf) / [`DateText::format_into`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateText%3A%3Aformat_into) formatters, and
+[`DateTextTickHook`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextTickHook) — a boundary-exact `FrameTickHook` that sleeps at 0% CPU between displayed
+ticks and wakes only on the exact millisecond a visible string changes.
 
-## Verification
+Most applications access this capability via the [`nativeview`](https://crates.io/crates/nativeview)
+umbrella crate (`features = ["ui"]`), or depend on `nativeview-date-text` directly in custom
+backends and SSR pipelines.
 
-```bash
-cargo test -p nativeview-date-text -p nativeview-date-text-web -p nativeview-date-text-skia
+![Live Date, Countdown, and Gauge Primitives](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+
+## Quick Start
+
+Format countdowns and timestamps without heap allocations using [`StackTextBuf`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=StackTextBuf):
+
+```rust
+use nativeview_date_text::{write_iso8601_utc, DateText, DateTextMode, StackTextBuf};
+
+let mut buf = StackTextBuf::new();
+DateText::format_into(1_000, 1_095, DateTextMode::BoundedCountdown, "0:00", 1_030, &mut buf);
+assert_eq!(buf.as_str(), "1:05");
+
+buf.clear();
+write_iso8601_utc(1_709_215_509, &mut buf);
+assert_eq!(buf.as_str(), "2024-02-29T14:05:09Z");
 ```
+
+## Key Types
+
+- [`DateText`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateText) / [`DateTextValue`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextValue) / [`DateTextRef`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextRef) / [`DateTextMut`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextMut) — Sparse `nv.date_text` node table.
+- [`DateTextMode`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextMode) — Timer, bounded countdown, relative duration, signed offset, UTC time, or UTC date.
+- [`StackTextBuf`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=StackTextBuf) — 64-byte stack-allocated `core::fmt::Write` buffer for zero-alloc formatting.
+- [`DateTextTickHook`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextTickHook) — Exact-boundary `FrameTickHook` that dirties only rows whose output changed.
+- [`utc_components`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=utc_components) / [`write_iso8601_utc`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=write_iso8601_utc) — Exact Howard Hinnant civil-calendar UTC helpers.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -98,6 +98,28 @@ pub fn next_date_text_change_ms(
 ///
 /// Register at [`nativeview_engine::TickPriority::TIMER`] so time-varying countdowns and timers
 /// wake only on their exact displayed boundary and idle at 0% CPU once expired or absent.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_date_text::{DateText, DateTextMode, DateTextTickHook};
+/// use nativeview_engine::{FrameTickHook, TickDemand};
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+///
+/// let mut store = NodeStore::new();
+/// let mut changes = ChangeSet::default();
+/// {
+///     let mut tx = store.tx();
+///     let n = tx.create();
+///     tx.set_children(NodeId::ROOT, &[n]);
+///     tx.edit::<DateText>(n).target_epoch_s(1_060).mode(DateTextMode::Timer);
+///     tx.commit_into(&mut changes);
+/// }
+///
+/// let mut hook = DateTextTickHook::with_epoch_offset_ms(1_000_000);
+/// let mut tx = store.tx();
+/// assert_eq!(hook.tick(&mut tx, 0.016, 250), TickDemand::AfterMs(750));
+/// ```
 #[derive(Debug, Clone)]
 pub struct DateTextTickHook {
     clock: WallClock,

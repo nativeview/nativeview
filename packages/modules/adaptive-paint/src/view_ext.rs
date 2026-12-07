@@ -16,8 +16,11 @@ use crate::{AdaptiveColor, AdaptivePaint, SemanticTone, SystemColor};
 /// Target color channel written by [`AdaptivePaintModifier`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AdaptiveChannel {
+    /// Background color (`Visual::background` + `AdaptivePaint::bg_*` / `dark_bg`).
     Bg,
+    /// Foreground text color (`Typography::color` + `AdaptivePaint::fg_*` / `dark_fg`).
     Fg,
+    /// Border stroke color (`Visual::border_color` + `AdaptivePaint::border_system` / `dark_border`).
     Border,
 }
 
@@ -35,14 +38,18 @@ impl AdaptiveChannel {
 
 /// Disjoint markers for [`IntoAdaptiveColorProp`].
 pub mod markers {
+    /// Marker for values converted through `nativeview_view::IntoProp<AdaptiveColor, M>`.
     pub struct FromPropMarker;
+    /// Marker for static [`crate::SystemColor`] values.
     pub struct FromSystemColorMarker;
+    /// Marker for static [`nativeview_abi::ColorRgba`] values.
     pub struct FromColorRgbaMarker;
 }
 
 /// Converts [`AdaptiveColor`], [`SystemColor`], [`ColorRgba`], reactive `AdaptiveColor` signals,
 /// memos, or closures into a [`Prop<AdaptiveColor>`].
 pub trait IntoAdaptiveColorProp<M> {
+    /// Converts `self` into a static or reactive [`Prop<AdaptiveColor>`].
     fn into_adaptive_color_prop(self) -> Prop<AdaptiveColor>;
 }
 
@@ -153,6 +160,7 @@ pub struct AdaptivePaintModifier {
 }
 
 impl AdaptivePaintModifier {
+    /// Creates a modifier binding `color` to `channel`.
     #[inline]
     pub fn new<M>(channel: AdaptiveChannel, color: impl IntoAdaptiveColorProp<M>) -> Self {
         Self {

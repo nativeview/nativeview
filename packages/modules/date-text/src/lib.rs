@@ -1,11 +1,44 @@
-//! Standalone live date/timer text capability (`packages/modules/date-text`).
+//! Live date, countdown, stopwatch, and relative-time text nodes for **Native View Engine**.
 //!
-//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines
-//! [`DateTextMode`] (`#[derive(WordEnum)]`), [`DateText`] (`#[derive(NvTable)]`, `nv.date_text`),
-//! [`DateTextValue`], and deterministic pure-Rust formatting (`format_at`, `write_iso8601_utc`)
-//! shared by SSR, Skia, and static hosts.
+//! `nativeview-date-text` defines the sparse [`DateText`] (`nv.date_text`) table, [`DateTextMode`]
+//! formatting styles, zero-allocation [`StackTextBuf`] / [`DateText::format_into`] formatters, and
+//! [`DateTextTickHook`] — a boundary-exact `FrameTickHook` that sleeps at 0% CPU between displayed
+//! ticks and wakes only on the exact millisecond a visible string changes.
+//!
+//! Most applications access this capability via the [`nativeview`](https://crates.io/crates/nativeview)
+//! umbrella crate (`features = ["ui"]`), or depend on `nativeview-date-text` directly in custom
+//! backends and SSR pipelines.
+//!
+//! ![Live Date, Countdown, and Gauge Primitives](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+//!
+//! ## Quick Start
+//!
+//! Format countdowns and timestamps without heap allocations using [`StackTextBuf`]:
+//!
+//! ```rust
+//! use nativeview_date_text::{write_iso8601_utc, DateText, DateTextMode, StackTextBuf};
+//!
+//! let mut buf = StackTextBuf::new();
+//! DateText::format_into(1_000, 1_095, DateTextMode::BoundedCountdown, "0:00", 1_030, &mut buf);
+//! assert_eq!(buf.as_str(), "1:05");
+//!
+//! buf.clear();
+//! write_iso8601_utc(1_709_215_509, &mut buf);
+//! assert_eq!(buf.as_str(), "2024-02-29T14:05:09Z");
+//! ```
+//!
+//! ## Key Types
+//!
+//! - [`DateText`] / [`DateTextValue`] / [`DateTextRef`] / [`DateTextMut`] — Sparse `nv.date_text` node table.
+//! - [`DateTextMode`] — Timer, bounded countdown, relative duration, signed offset, UTC time, or UTC date.
+//! - [`StackTextBuf`] — 64-byte stack-allocated `core::fmt::Write` buffer for zero-alloc formatting.
+//! - [`DateTextTickHook`] — Exact-boundary `FrameTickHook` that dirties only rows whose output changed.
+//! - [`utc_components`] / [`write_iso8601_utc`] — Exact Howard Hinnant civil-calendar UTC helpers.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 mod tick_hook;
 
@@ -15,6 +48,17 @@ use nativeview_store::{NvTable, Str, WordEnum};
 
 /// Stack-allocated 64-byte UTF-8 scratch buffer shared by `nativeview-date-text-web` and
 /// `nativeview-date-text-skia` for zero-heap-allocation date/timer/ISO-8601 formatting.
+///
+/// # Examples
+///
+/// ```rust
+/// use core::fmt::Write;
+/// use nativeview_date_text::StackTextBuf;
+///
+/// let mut buf = StackTextBuf::new();
+/// write!(buf, "1:05").unwrap();
+/// assert_eq!(buf.as_str(), "1:05");
+/// ```
 pub struct StackTextBuf {
     bytes: [u8; 64],
     len: usize,
@@ -104,6 +148,27 @@ impl DateTextMode {
 }
 
 /// Live date / countdown / timer text node table (`nv.date_text`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_date_text::{DateText, DateTextMode, StackTextBuf};
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let n = tx.create();
+/// tx.set_children(NodeId::ROOT, &[n]);
+/// tx.edit::<DateText>(n)
+///     .start_epoch_s(1_000)
+///     .target_epoch_s(1_090)
+///     .mode(DateTextMode::BoundedCountdown);
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// let mut buf = StackTextBuf::new();
+/// let row = store.try_row::<DateText>(n).unwrap();
+/// assert_eq!(row.resolve_str(1_030, &mut buf), "1:00");
+/// ```
 #[derive(NvTable)]
 #[nv_table(
     name = "nv.date_text",
@@ -112,18 +177,31 @@ impl DateTextMode {
     priority = 80
 )]
 pub struct DateText {
+    /// Optional inclusive start anchor in Unix epoch seconds (`0` = unset).
     #[effect(paint)]
     pub start_epoch_s: i64,
+    /// Target or display timestamp in Unix epoch seconds (`0` = unset).
     #[effect(paint)]
     pub target_epoch_s: i64,
+    /// Formatting mode selecting timer, countdown, relative, offset, time, or date display.
     #[effect(paint)]
     pub mode: DateTextMode,
+    /// Verbatim fallback text rendered when the mode's required epoch anchor(s) are unset (`0`).
     #[effect(paint)]
     pub fallback: Str,
 }
 
 /// Converts Unix `epoch_s` into UTC `(year, month, day, hour, minute, second)` using Howard
 /// Hinnant's exact civil-from-days integer algorithm (handles leap years and negative epochs).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_date_text::utc_components;
+///
+/// assert_eq!(utc_components(1_709_215_509), (2024, 2, 29, 14, 5, 9));
+/// assert_eq!(utc_components(-1), (1969, 12, 31, 23, 59, 59));
+/// ```
 #[inline]
 pub fn utc_components(epoch_s: i64) -> (i64, u32, u32, u32, u32, u32) {
     let days = epoch_s.div_euclid(86_400);

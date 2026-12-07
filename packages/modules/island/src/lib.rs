@@ -1,21 +1,68 @@
-//! Island capability module (`packages/modules/island`): two tables sharing one trigger and one
-//! DOM vocabulary ([`attr`]):
+//! Lazy interactive island boundaries for streaming SSR and partial hydration in **Native View Engine**.
 //!
-//! - [`Island`] (`nv.island`): an independently built, lazily loaded app mounted into a host
-//!   surface's node (the island module owns everything below it).
-//! - [`IslandRegion`] (`nv.island.region`): an in-tree subtree of the host app (e.g. a docs
-//!   `<LiveDemo>`) that activates when its trigger fires; its subtree stays the host app's.
+//! `nativeview-island` provides the data-oriented tables, Astro-style client hydration directives,
+//! percent-encoded configuration codec, collision-free persistence keys, and lifecycle state
+//! machine shared between server rendering (`nativeview-ssr`) and browser hydration controllers.
 //!
-//! Plus the shared island trigger, config codec, storage key, and lifecycle state machine.
+//! Most applications use islands through the [`nativeview`](https://crates.io/crates/nativeview)
+//! umbrella crate (`features = ["web"]` or `features = ["ssr"]`), or depend on `nativeview-island`
+//! directly to author custom island loaders or SSR pipelines.
 //!
-//! An island is any ES module that exports a default `init()` (wasm-bindgen style) and
-//! `mount_island(app, mountId, config)` returning a controller with `suspend()`, `resume()`,
-//! `reset()` and `unmount()`: NV web-shell bundles and foreign-framework (`FrameworkKind`)
-//! bundles alike. The host never links the island's code; it only knows the module URL.
-//! Coordination (stylesheets, keys, focus, theme channel) runs through the per-document host of
-//! `nativeview-backend-web` (`document_host`).
+//! ![Streaming SSR and Partial Hydration Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Two Island Models
+//!
+//! - [`Island`] (`nv.island`): an independently built ES/WASM module lazily loaded and mounted into
+//!   a host leaf node (`mount_island(app, mountId, config)`). The host never links the island's code.
+//! - [`IslandRegion`] (`nv.island.region`): an in-tree subtree of the host app (such as a live
+//!   documentation demo) that stays static until its [`IslandTrigger`] fires.
+//!
+//! ## Quick Start
+//!
+//! Parse an island configuration safely, compute an unambiguous persistence key, and drive the
+//! controller lifecycle state machine:
+//!
+//! ```rust
+//! use nativeview_island::{
+//!     island_storage_key, IslandAction, IslandCommand, IslandConfig, IslandState, IslandTrigger,
+//! };
+//!
+//! // Parse client hydration directives.
+//! let trigger = IslandTrigger::parse_or("viewport", IslandTrigger::Load);
+//! assert_eq!(trigger, IslandTrigger::Visible);
+//! assert_eq!(trigger.as_str(), "visible");
+//!
+//! // Parse opaque config strings without query-injection hazards.
+//! let cfg = IslandConfig::parse("sync=wss%3A%2F%2Fsync.example.com%2Fws&room=lobby&reset=1");
+//! assert_eq!(
+//!     cfg.effective_ws_url().as_deref(),
+//!     Some("wss://sync.example.com/ws?room=lobby"),
+//! );
+//! assert!(cfg.reset);
+//!
+//! // Unambiguous per-instance persistence keys.
+//! assert_eq!(island_storage_key("studio", Some("demo-1")), "studio:demo-1");
+//!
+//! // Drive the mount controller lifecycle (Destroyed is absorbing).
+//! let mut state = IslandState::Active;
+//! assert_eq!(state.transition(IslandCommand::Suspend), IslandAction::SuspendLive);
+//! assert_eq!(state.transition(IslandCommand::Unmount), IslandAction::Unmount);
+//! assert_eq!(state.transition(IslandCommand::Resume), IslandAction::Noop);
+//! ```
+//!
+//! ## Key Types
+//!
+//! - [`Island`] / [`IslandValue`] — External lazily loaded ES/WASM island table (`nv.island`).
+//! - [`IslandRegion`] / [`IslandRegionValue`] — In-tree deferred-hydration region (`nv.island.region`).
+//! - [`IslandTrigger`] — Activation strategy (`Load`, `Visible`, `Idle`, `Interaction`).
+//! - [`IslandConfig`] — Query-encoded configuration parser and WebSocket URL builder.
+//! - [`IslandState`] / [`IslandCommand`] / [`IslandAction`] — Deterministic controller lifecycle machine.
+//! - [`attr`] — Canonical `data-nv-*` DOM attributes and `nv:island-hydrated` event name.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 use nativeview_store::{NvTable, Str, WordEnum};
 
@@ -39,6 +86,15 @@ pub mod attr {
 
 /// When an island activates (Astro-style client directives): an [`Island`] loads and mounts its
 /// module, an [`IslandRegion`] starts receiving interactions.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_island::IslandTrigger;
+///
+/// assert_eq!(IslandTrigger::parse("viewport"), Some(IslandTrigger::Visible));
+/// assert_eq!(IslandTrigger::Interaction.as_str(), "interaction");
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum IslandTrigger {
@@ -129,11 +185,28 @@ pub fn percent_decode(raw: &str) -> String {
 
 /// Typed configuration parsed from the `config` string handed to `mount_island(app, mountId, config)`
 /// (`key=value&...`, e.g. `sync=wss%3A%2F%2Fhost%2Fws&room=demo&reset=1`). Never reads `window.location`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_island::IslandConfig;
+///
+/// let cfg = IslandConfig::parse("sync=wss%3A%2F%2Fexample.test%2Fws&room=docs&token=abc");
+/// assert_eq!(cfg.room.as_deref(), Some("docs"));
+/// assert_eq!(
+///     cfg.effective_ws_url().as_deref(),
+///     Some("wss://example.test/ws?room=docs&token=abc"),
+/// );
+/// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct IslandConfig {
+    /// Base WebSocket / WebTransport sync endpoint (`sync=` or `ws=` parameter).
     pub sync_url: Option<String>,
+    /// Optional multiplayer room identifier (`room=` parameter).
     pub room: Option<String>,
+    /// Optional authentication token appended to the sync URL (`token=` parameter).
     pub token: Option<String>,
+    /// Whether the island should clear its persisted state on mount (`reset=1` / `reset=true`).
     pub reset: bool,
 }
 
@@ -187,6 +260,19 @@ impl IslandConfig {
 
 /// Unambiguous per-instance persistence storage key (`slug` for standalone; percent-encoded
 /// `slug:instance` for islands so colons in either component can never collide).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_island::island_storage_key;
+///
+/// assert_eq!(island_storage_key("notes", None), "notes");
+/// assert_eq!(island_storage_key("notes", Some("card-1")), "notes:card-1");
+/// assert_ne!(
+///     island_storage_key("a:b", Some("c")),
+///     island_storage_key("a", Some("b:c")),
+/// );
+/// ```
 pub fn island_storage_key(slug: &str, instance: Option<&str>) -> String {
     let Some(inst) = instance else {
         return slug.to_string();
@@ -201,30 +287,57 @@ pub fn island_storage_key(slug: &str, instance: Option<&str>) -> String {
 /// Explicit lifecycle state machine of a mounted island controller.
 /// Once transitioned to [`IslandState::Destroyed`], `suspend`, `resume`, and `reset` are permanent
 /// no-ops so an unmounted island can never be resurrected.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_island::{IslandAction, IslandCommand, IslandState};
+///
+/// let mut state = IslandState::Active;
+/// assert_eq!(state.transition(IslandCommand::Suspend), IslandAction::SuspendLive);
+/// assert_eq!(state.transition(IslandCommand::Reset), IslandAction::ClearAndUnmount);
+/// assert_eq!(state.transition(IslandCommand::Resume), IslandAction::RemountFresh);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IslandState {
+    /// Mounted and actively rendering, running timers, and syncing.
     Active,
-    Suspended { pending_reset: bool },
+    /// Paused while off-screen or inactive; optionally tracks a deferred reset on next resume.
+    Suspended {
+        /// When `true`, resuming remounts the island from a clean slate.
+        pending_reset: bool,
+    },
+    /// Permanently unmounted terminal state; all subsequent commands are no-ops.
     Destroyed,
 }
 
 /// Lifecycle command applied to [`IslandState::transition`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IslandCommand {
+    /// Pause rendering, timers, and network sync.
     Suspend,
+    /// Resume a suspended island (or remount fresh if reset while suspended).
     Resume,
+    /// Clear persisted state and restart the island from a clean initial state.
     Reset,
+    /// Tear down the island permanently.
     Unmount,
 }
 
 /// Side effect returned by [`IslandState::transition`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IslandAction {
+    /// State did not require any host side effect.
     Noop,
+    /// Pause the live island controller (`suspend()`).
     SuspendLive,
+    /// Resume the paused island controller (`resume()`).
     ResumeLive,
+    /// Unmount, clear persisted state, and mount a fresh instance.
     RemountFresh,
+    /// Clear persisted state and tear down the suspended instance until resumed.
     ClearAndUnmount,
+    /// Permanently unmount and dispose of the island controller.
     Unmount,
 }
 
@@ -275,6 +388,7 @@ pub struct Island {
     /// Opaque app configuration handed to `mount_island` (e.g. `sync=wss://…&room=…`).
     #[effect(realize)]
     pub config: Str,
+    /// Hydration directive controlling when the island module is loaded and mounted.
     #[effect(realize)]
     pub trigger: IslandTrigger,
     /// Bumping it resets the island in place: unmount, clear its persisted state, mount fresh.
@@ -293,6 +407,7 @@ pub struct IslandRegion {
     /// Island id, unique per document ([`attr::ISLAND`]).
     #[effect(realize)]
     pub id: Str,
+    /// Hydration directive controlling when the region becomes interactive.
     #[effect(realize)]
     pub trigger: IslandTrigger,
 }
