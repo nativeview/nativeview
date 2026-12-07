@@ -1,0 +1,16 @@
+name: nativeview_shader_dart
+description: >-
+  Pure-Dart nv.shader table mirror (ShaderTable), flat nv.res.shader_uniforms and
+  nv.res.shader_source codecs, and deterministic CPU preset evaluator.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  nativeview_host:
+    path: ../../../core/host-dart
+
+dev_dependencies:
+  test: ^1.25.0
