@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Video & WebView Web Leaves on Generated Host Bindings (ADR-018) & Haptics Overlay Cleanup
+
+- **`nativeview-video-web` & `nativeview-webview-web`**: migrated the remaining two browser `impl = "host"` leaves onto generated `export_video_web_host!` and `export_web_view_web_host!` over `// @ts-check` `web/js/host.js` (+ `video/web/js/media.js`) and `node:test` suites (`host.test.mjs`), single-sourcing `VIDEO_POLICY` and `WEBVIEW_POLICY` constants via `PolicyLang::JavaScript` (`nv_video_policy.generated.js`, `nv_webview_policy.generated.js`), turning `VideoWebSystem` and `WebViewWebSystem` into zero-state DOM event dispatchers (`nvvideoplayer` / `nvwebview`) that fix the disconnected registry in `hosts/web-shell/src/lib.rs`, and deleting 1,836 lines of hand-written `wasm.rs` / `shared.rs` / `registry.rs` glue.
+- **`nativeview-haptics-web` & `[INV:web-host-generated-bindings]`**: replaced `#[wasm_bindgen(inline_js)]` in `haptics/web/src/overlay.rs` with pure `web_sys`/`js_sys` + one shared thread-local `Closure`, tightened `arch-invariants` `web_host.rs` to reject `wasm_bindgen::closure` in non-generated `impl = "host"` web leaves, and promoted `hybrid-web` to L2 in `docs/progress.json`.
+
+---
+
+## `nv.svg` Hardening: Generated Paint Flags, Inherited `currentColor`, Tint-Invariant Caching & Zero-Decode Baked Pictures
+
+- **Single-source paint flags & validation**: extended `FlatOpStreamDesc` / `SVG_PICTURE_CODEC_DESC` with declarative `FlagBitsDesc` + `requires` / `zero_payload_words` validation relations and `resolve_tinted_color` across Rust, C++, Swift, Java, Dart, and TypeScript (`cargo xtask codegen abi`), moved rounding vectors into `native_paint.expect`, deleted hand-copied paint constants/helpers across hosts, and renamed C++ `nv::svg::Paint` to `nv::svg::ShapePaint`.
+- **Untinted `currentColor` & tint-invariant caching**: wired untinted `currentColor` to inherited text color across Skia (`PluginCanvas::inherited_text_color`), Web (CSS `color` + `fill="currentColor"` / `stroke="currentColor"` restyling without re-serializing markup), and every native host (C++ GTK/Qt/Windows, Apple/SwiftUI, Android Views/Compose, Flutter); recorded `has_current_color` once at validation to drop tint from Skia/RemoteViews cache keys and native redraw invalidation checks.
+- **Zero-decode static baked `SvgPicture`**: added `FlatResource::validated_words_with_hash` + `ResourceStore::finish_intern_prevalidated` and refactored `SvgPicture` / `svg_picture!` onto `&'static [u32]` validated words + compile-time `xxh64` hash (`28.5 ns` vs `2.94 µs` warm intern — ~103× faster, `(0, 0)` heap allocations verified via `CountingAlloc`; `557.9 ns` vs `3.61 µs` cold intern — ~6.5× faster).
+
+---
+
 ## Layout-Neutral `outline` Focus-Ring Primitive & `[INV:ui-focus-ring-outline]`
 
 - **Core tables, style, cascade & 6-language ABI**: added paint-only `outline_color`, `outline_width`, and `outline_offset` to `Visual` (`#[effect(paint)]`, zero layout impact, zero per-node heap allocations), `VisualSnapshot`, `StylePatchExt`, `TypedStyle` / `StyleMask` / `nativeview-view` fast lanes, `motion` interpolation, `host-cxx` `VisualStyle` + `outline_stroke_shape`, and regenerated all 269 ABI/table mirrors across C/C++, Swift, Java/Kotlin, Dart, TypeScript, and Rust.

@@ -368,12 +368,9 @@
       },
       {
         "id": "hybrid-web",
-        "level": "L1",
-        "disposition": "keep-and-wire",
-        "summary": "wasm32 runtime of generated export_<module>_web_host! bindings (ADR-018): thrown JS {code} -> NvModStatus, one async token table + completion closure for every module, validated JS value marshaling for structs / arrays / options / numbers.",
-        "gaps": [
-          "Only clipboard is migrated; 11 impl=host modules still hand-write wasm-bindgen inline_js glue."
-        ]
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "wasm32 runtime of generated export_<module>_web_host! bindings (ADR-018): thrown JS {code} -> NvModStatus, one async token table + completion closure for every module, validated JS value marshaling for structs / arrays / options / numbers, powering all 8 browser impl=host leaves (app-scene, camera, clipboard, haptics, linking, system-env, video, webview) under strict tsc --checkJs, node --test, and [INV:web-host-generated-bindings]."
       },
       {
         "id": "i18n",
@@ -1046,7 +1043,7 @@
           "windows": "cross-verified"
         },
         "disposition": "keep",
-        "summary": "Standalone nv.svg NvTable + nv.res.svg_picture FlatResource with compile-time svg_picture! macro baking through the svg_decoders() ResourceDecoder chain (SvgPicture::decode), CSS currentColor tint, full path + arc support, inline <svg> web leaf, cached native Skia picture leaf (1x/2x goldens), GTK4/Qt/Windows PaintComponent plugins (nv::svg_{gtk,qt,windows}), widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards), and native vector path rendering across every host.",
+        "summary": "Standalone nv.svg NvTable + nv.res.svg_picture FlatResource with zero-decode const svg_picture! static word baking (28.5 ns warm intern, 0 allocs via CountingAlloc), single-source generated paint flags/validation/resolve_tinted_color across all 6 languages (SVG_PICTURE_CODEC_DESC), inherited currentColor text-color resolution (CSS color restyling without re-serialization on Web, PluginCanvas::inherited_text_color on Skia, TypographyTable.color across all native hosts), has_current_color tint-invariant caching/invalidation across Skia and all native hosts, full path + arc support, C++ ShapePaint naming parity, GTK4/Qt/Windows PaintComponent plugins, and widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards).",
         "gaps": [
           "mirror_directional awaits resolved per-node direction in the host scene ABI.",
           "Direct2D SVG pixel suite remains to run live on Windows."
