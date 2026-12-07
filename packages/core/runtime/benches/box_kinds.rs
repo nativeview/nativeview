@@ -6,7 +6,7 @@
 //!
 //! `focusable_publish_10k`: the same tree with every leaf focusable. `relayout` frames change no
 //! focusability input (the `focusable` column is republished untouched); `commit` frames touch one
-//! leaf, which re-resolves every slot (`nativeview_engine::is_focusable_node` per slot).
+//! leaf, exercising incremental O(dirty subtree) re-derivation (`scene_facts.rs`).
 
 use std::hint::black_box;
 use std::time::Duration;

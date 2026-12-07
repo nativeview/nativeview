@@ -72,7 +72,7 @@ impl SurfaceState {
     /// Clears all borrowed pointers in `published_view` and `published_tables` so an early error,
     /// app detach/swap, or unwind can never expose dangling pointers to `scene_acquire`.
     pub(crate) fn invalidate_published_view(&mut self) {
-        let (facts, fact_count) = self.published_facts.publish(None, true, 0);
+        let (facts, fact_count) = self.published_facts.publish(None, None, 0);
         self.published_view = NvSceneView {
             schema_hash: NV_RUNTIME_SCHEMA_HASH,
             frame_id: self.frame_id.raw(),
@@ -276,7 +276,7 @@ impl SurfaceState {
             box_kinds: &self.delta.box_kinds,
         };
         let (facts, fact_count) =
-            self.published_facts.publish(Some(frame), !changes.is_empty() || laid_out, rows_slice.len());
+            self.published_facts.publish(Some(frame), Some(changes), rows_slice.len());
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
         if let Some(p) = scene.paragraphs_mut() {

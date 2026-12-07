@@ -123,4 +123,24 @@ fn focusable_fact_follows_display_disabled_closed_overlays_and_removal() {
     let f = focusable_fact(&h.rt);
     assert_eq!((at(&f, button), at(&f, disabled_btn)), (0, 0), "visibility: hidden, itself and inherited");
     assert_eq!((at(&f, hidden_btn), at(&f, overlay_btn)), (1, 1), "explicit visible under a hidden parent");
+
+    // Incremental single-leaf, unrelated-table, and detach transitions match fresh derivation.
+    {
+        let mut tx = h.store.tx();
+        tx.edit::<Visual>(button).opacity(0.4);
+        tx.commit_into(&mut h.changes);
+    }
+    h.submit();
+    assert_eq!(focusable_fact(&h.rt), f, "unrelated opacity edit keeps exact focusable fact");
+
+    {
+        let mut tx = h.store.tx();
+        tx.detach::<Visual>(disabled_box);
+        tx.detach::<Visual>(button);
+        tx.detach::<Interaction>(overlay_btn);
+        tx.commit_into(&mut h.changes);
+    }
+    h.submit();
+    let f = focusable_fact(&h.rt);
+    assert_eq!((at(&f, button), at(&f, disabled_btn), at(&f, overlay_btn)), (1, 1, 0), "detached visibility restores focusability; detached interaction drops it");
 }

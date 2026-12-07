@@ -110,6 +110,23 @@ fn layout_direction_fact_inherits_overrides_and_cascades_responsive_rules() {
     assert_eq!(dirs[ltr_override.index()], NV_LAYOUT_DIR_LTR);
     assert_eq!(dirs[responsive_node.index()], NV_LAYOUT_DIR_RTL);
 
+    // Incremental ancestor + descendant direction edits (no structural or epoch change) match exact cascade.
+    s.commit(|tx| {
+        tx.edit::<Layout>(NodeId::ROOT).direction(Direction::Ltr);
+        tx.edit::<Layout>(ltr_override).direction(Direction::Inherit);
+    });
+    let dirs = read_dirs(&s.rt);
+    assert_eq!(dirs[NodeId::ROOT.index()], NV_LAYOUT_DIR_LTR);
+    assert_eq!(dirs[rtl_box.index()], NV_LAYOUT_DIR_RTL);
+    assert_eq!(dirs[ltr_override.index()], NV_LAYOUT_DIR_RTL, "inherited back from rtl_box");
+    assert_eq!(dirs[grandchild.index()], NV_LAYOUT_DIR_RTL, "grandchild follows updated ltr_override");
+
+    // Unrelated Layout::width edit skips direction re-derivation with 0 allocs and keeps exact values.
+    s.commit(|tx| {
+        tx.edit::<Layout>(rtl_box).width(nativeview_store::Length::points(120.0));
+    });
+    assert_eq!(read_dirs(&s.rt), dirs);
+
     // Steady-state republish (no store commit, same viewport): 0 heap allocations.
     let _ = s.rt.tick(0.0).expect("tick");
     let (_, allocs) = count_allocs(|| {

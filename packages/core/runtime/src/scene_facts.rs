@@ -3,19 +3,25 @@
 //! and the published view's drift check both read it, so every registered fact is published every
 //! frame and an unpublished fact cannot exist. Scalar facts live in a boxed array whose address
 //! never moves with the surface, so the table's borrowed pointers stay valid until the next
-//! publish. Derived per-node columns (`focusable`) are owned and grow-only (zero per-frame
-//! allocations once the store stops growing) and re-derived only when their inputs change
-//! ([`DeriveInputs`] or a store commit): scrolling, animation and relayout of a stable scene
-//! republish them untouched.
+//! publish. Derived per-node columns (`focusable`, `layout_direction`) are owned and grow-only
+//! (zero per-frame allocations once the store stops growing): when [`DeriveInputs`] and tree
+//! structure / cascade rule tables are unchanged, they re-derive only the dirty subtrees touched
+//! by their input table words in `ChangeSet` (O(1) skip on unrelated commits).
 
 use nativeview_abi::{
     slab_ptr, NodeId, NvSceneFact, SceneFact, SceneFactShape, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL,
 };
-use nativeview_layout::{DynLayoutEngine, LaidOutScene};
-use nativeview_store::NodeStore;
-use nativeview_tables::tables::Direction;
+use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
+use nativeview_store::{ChangeSet, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::{Direction, Interaction, Layout, Overlay, Responsive, Visual};
 
 const FACTS: usize = SceneFact::ALL.len();
+const DIR_UNRESOLVED: u8 = 0xFF;
+
+const LAYOUT_DISPLAY_MASK: u32 = 1u32 << Layout::DISPLAY.word();
+const LAYOUT_DIRECTION_MASK: u32 = 1u32 << Layout::DIRECTION.word();
+const VISUAL_VISIBILITY_MASK: u32 = 1u32 << Visual::VISIBILITY.word();
+const INTERACTION_STATE_RULES_MASK: u32 = 1u32 << Interaction::STATE_RULES.word();
 
 /// One frame's inputs of the fact table.
 #[derive(Clone, Copy)]
@@ -26,9 +32,42 @@ pub(crate) struct FactFrame<'a> {
     pub box_kinds: &'a [u8],
 }
 
-/// Fills an owned per-node column over `capacity` slots from one frame (`reset` is `true` on the
-/// first publish after creation, scene-epoch reset, or store instance swap).
-type DeriveColumn = fn(&mut Vec<u8>, FactFrame<'_>, usize, bool);
+/// Reusable grow-only DFS & dedup scratch shared across derived columns (0 steady-state allocs).
+#[derive(Default)]
+struct DirtyScratch {
+    stack: Vec<NodeId>,
+    dirty_slots: Vec<usize>,
+    stamp: Vec<u32>,
+    epoch: u32,
+}
+
+impl DirtyScratch {
+    fn begin_visit(&mut self, capacity: usize) {
+        self.stack.clear();
+        self.dirty_slots.clear();
+        if self.stamp.len() < capacity {
+            self.stamp.resize(capacity, 0);
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.stamp.fill(0);
+            self.epoch = 1;
+        }
+    }
+
+    #[inline]
+    fn mark_visited(&mut self, index: usize, capacity: usize) -> bool {
+        if index >= capacity || self.stamp[index] == self.epoch {
+            return false;
+        }
+        self.stamp[index] = self.epoch;
+        true
+    }
+}
+
+/// Fills or incrementally updates an owned per-node column over `capacity` slots from one frame.
+/// `incremental_changes` is `Some(changes)` only when [`DeriveInputs`] matched and `out.len() == capacity`.
+type DeriveColumn = fn(&mut Vec<u8>, FactFrame<'_>, Option<&ChangeSet>, usize, &mut DirtyScratch);
 
 /// Everything besides a store commit a derived column may read: the store instance, its
 /// capacity, both cascade epochs and the topmost modal.
@@ -97,6 +136,7 @@ pub(crate) struct PublishedFacts {
     scalars: Box<[u32; FACTS]>,
     /// One grow-only buffer per fact slot (empty, unallocated, for every non-derived fact).
     derived: [DerivedColumn; FACTS],
+    scratch: DirtyScratch,
 }
 
 impl PublishedFacts {
@@ -105,6 +145,7 @@ impl PublishedFacts {
             table: Box::new([NvSceneFact::default(); FACTS]),
             scalars: Box::new([0; FACTS]),
             derived: core::array::from_fn(|_| DerivedColumn::default()),
+            scratch: DirtyScratch::default(),
         }
     }
 
@@ -115,13 +156,13 @@ impl PublishedFacts {
     }
 
     /// Rewrites every fact from `frame` for a store of `capacity` node slots (`None`: the empty
-    /// view of an invalidated, zero-capacity frame, which still carries every fact); `committed`:
-    /// the frame's store commit changed anything (derived columns re-derive). Returns the table
+    /// view of an invalidated, zero-capacity frame, which still carries every fact); `changes`:
+    /// the frame's committed `ChangeSet` (empty on clean ticks/relayouts). Returns the table
     /// pointer and entry count for `NvSceneView::{facts, fact_count}`.
     pub(crate) fn publish(
         &mut self,
         frame: Option<FactFrame<'_>>,
-        committed: bool,
+        changes: Option<&ChangeSet>,
         capacity: usize,
     ) -> (*const NvSceneFact, u32) {
         for (slot, fact) in SceneFact::ALL.into_iter().enumerate() {
@@ -131,10 +172,12 @@ impl PublishedFacts {
                 Some((frame, FactSource::Derived(derive))) => {
                     let d = &mut self.derived[slot];
                     let inputs = DeriveInputs::of(frame, capacity);
-                    let reset = d.inputs.is_none_or(|prev| prev.store != inputs.store);
-                    if committed || d.inputs != Some(inputs) {
+                    let same_inputs = d.inputs == Some(inputs) && d.column.len() == capacity;
+                    if !same_inputs {
                         d.inputs = Some(inputs);
-                        derive(&mut d.column, frame, capacity, reset);
+                        derive(&mut d.column, frame, None, capacity, &mut self.scratch);
+                    } else if let Some(cs) = changes.filter(|cs| !cs.is_empty()) {
+                        derive(&mut d.column, frame, Some(cs), capacity, &mut self.scratch);
                     }
                     per_node(fact, &d.column, capacity)
                 }
@@ -158,7 +201,13 @@ impl PublishedFacts {
     /// `true` while `(facts, count)` is this table and its borrowed per-node entries still point
     /// at `frame`'s live columns for `capacity` slots (the published view's pointer-drift check;
     /// owned columns cannot drift).
-    pub(crate) fn matches(&self, facts: *const NvSceneFact, count: u32, frame: FactFrame<'_>, capacity: usize) -> bool {
+    pub(crate) fn matches(
+        &self,
+        facts: *const NvSceneFact,
+        count: u32,
+        frame: FactFrame<'_>,
+        capacity: usize,
+    ) -> bool {
         facts == self.table.as_ptr()
             && count as usize == FACTS
             && SceneFact::ALL.into_iter().enumerate().all(|(slot, fact)| match source(fact, frame) {
@@ -188,75 +237,187 @@ fn per_node_slab(column: &[u8], capacity: usize, stride: usize) -> (*const u8, u
     (slab_ptr(column), capacity)
 }
 
+#[inline]
+fn table_word_touched(changes: &ChangeSet, slot: TableSlot, mask: u32) -> bool {
+    changes.table(slot).is_some_and(|td| {
+        !td.detached.is_empty() || td.masks.iter().any(|&m| (m & mask) != 0)
+    })
+}
+
+/// Returns `true` when tree topology or cascade-rule tables changed, requiring a full column pass.
+#[inline]
+fn needs_full_cascade_rederive(changes: &ChangeSet) -> bool {
+    !changes.created.is_empty()
+        || !changes.removed.is_empty()
+        || !changes.children.is_empty()
+        || changes.table(Responsive::slot()).is_some()
+        || table_word_touched(changes, Interaction::slot(), INTERACTION_STATE_RULES_MASK)
+}
+
+#[inline]
+fn push_table_all(changes: &ChangeSet, slot: TableSlot, stack: &mut Vec<NodeId>) {
+    if let Some(td) = changes.table(slot) {
+        stack.extend_from_slice(&td.nodes);
+        stack.extend_from_slice(&td.detached);
+    }
+}
+
+#[inline]
+fn push_table_masked(changes: &ChangeSet, slot: TableSlot, mask: u32, stack: &mut Vec<NodeId>) {
+    if let Some(td) = changes.table(slot) {
+        for (&id, &m) in td.nodes.iter().zip(&td.masks) {
+            if (m & mask) != 0 {
+                stack.push(id);
+            }
+        }
+        stack.extend_from_slice(&td.detached);
+    }
+}
+
 /// The `focusable` fact over `capacity` slots: `nativeview_engine::is_focusable_node` (the one rule
-/// engine focus moves read too) under the scene's cascade, once per slot. Focusability folds
-/// subtree inputs (an ancestor's `display: none`, `disabled`, `visibility: hidden`, a closed
-/// overlay, modal inertness), so a change re-derives every slot.
-fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _reset: bool) {
+/// engine focus moves read too) under the scene's cascade. When `changes` is `Some` and structure /
+/// cascade rules / `DeriveInputs` are unchanged, re-derives strictly the dirty subtrees whose
+/// `Interaction`, `Layout::display`, `Visual::visibility`, or `Overlay` changed (O(1) skip on
+/// unrelated commits; 0 steady-state allocations).
+fn fill_focusable(
+    out: &mut Vec<u8>,
+    frame: FactFrame<'_>,
+    changes: Option<&ChangeSet>,
+    capacity: usize,
+    scratch: &mut DirtyScratch,
+) {
+    let (store, oracle) = (frame.store, frame.scene.style_cascade());
+    if let Some(cs) = changes
+        && !needs_full_cascade_rederive(cs)
+    {
+        scratch.begin_visit(capacity);
+        push_table_all(cs, Interaction::slot(), &mut scratch.stack);
+        push_table_masked(cs, Layout::slot(), LAYOUT_DISPLAY_MASK, &mut scratch.stack);
+        push_table_masked(cs, Visual::slot(), VISUAL_VISIBILITY_MASK, &mut scratch.stack);
+        push_table_all(cs, Overlay::slot(), &mut scratch.stack);
+        while let Some(id) = scratch.stack.pop() {
+            let idx = id.index();
+            if !scratch.mark_visited(idx, capacity) {
+                continue;
+            }
+            out[idx] = store
+                .id_at(idx)
+                .is_some_and(|live| nativeview_engine::is_focusable_node(store, &oracle, live))
+                as u8;
+            if store.is_live(id) {
+                scratch.stack.extend_from_slice(store.children(id));
+            }
+        }
+        return;
+    }
+
     out.clear();
     out.resize(capacity, 0);
-    let (store, oracle) = (frame.store, frame.scene.style_cascade());
     for (index, f) in out.iter_mut().enumerate() {
-        *f = store.id_at(index).is_some_and(|id| nativeview_engine::is_focusable_node(store, &oracle, id)) as u8;
+        *f = store
+            .id_at(index)
+            .is_some_and(|id| nativeview_engine::is_focusable_node(store, &oracle, id))
+            as u8;
+    }
+}
+
+/// Resolves `out[start]` (and any unresolved ancestors along its `Direction::Inherit` chain) in
+/// O(depth) with zero heap allocations.
+fn resolve_direction_slot(
+    out: &mut [u8],
+    store: &NodeStore,
+    cascade: &StyleCascade<'_, DynLayoutEngine>,
+    capacity: usize,
+    start: usize,
+) {
+    if out[start] != DIR_UNRESOLVED {
+        return;
+    }
+    let mut chain = [0usize; nativeview_layout::MAX_TREE_DEPTH];
+    let mut depth = 0usize;
+    let mut cur = start;
+    let resolved = loop {
+        if out[cur] != DIR_UNRESOLVED {
+            break out[cur];
+        }
+        let Some(id) = store.id_at(cur) else {
+            out[cur] = NV_LAYOUT_DIR_LTR;
+            break NV_LAYOUT_DIR_LTR;
+        };
+        match cascade.own_direction(store, id) {
+            Direction::Ltr => {
+                out[cur] = NV_LAYOUT_DIR_LTR;
+                break NV_LAYOUT_DIR_LTR;
+            }
+            Direction::Rtl => {
+                out[cur] = NV_LAYOUT_DIR_RTL;
+                break NV_LAYOUT_DIR_RTL;
+            }
+            Direction::Inherit => {
+                if depth == chain.len() {
+                    break NV_LAYOUT_DIR_LTR;
+                }
+                chain[depth] = cur;
+                depth += 1;
+                match store.parent(id) {
+                    Some(p) if p != id && p.index() < capacity => {
+                        let pi = p.index();
+                        if chain[..depth].contains(&pi) {
+                            break NV_LAYOUT_DIR_LTR;
+                        }
+                        cur = pi;
+                    }
+                    _ => break NV_LAYOUT_DIR_LTR,
+                }
+            }
+        }
+    };
+    for &slot in &chain[..depth] {
+        out[slot] = resolved;
     }
 }
 
 /// The `layout_direction` fact over `capacity` slots (`NV_LAYOUT_DIR_LTR = 0`,
-/// `NV_LAYOUT_DIR_RTL = 1`): O(capacity), zero-allocation memoized resolution of inherited
-/// `Layout::direction` through the scene's `StyleCascade`.
-fn fill_layout_direction(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _reset: bool) {
-    const UNRESOLVED: u8 = 0xFF;
-    out.clear();
-    out.resize(capacity, UNRESOLVED);
+/// `NV_LAYOUT_DIR_RTL = 1`): O(dirty subtree) incremental or O(capacity) full zero-allocation
+/// memoized resolution of inherited `Layout::direction` through the scene's `StyleCascade`.
+fn fill_layout_direction(
+    out: &mut Vec<u8>,
+    frame: FactFrame<'_>,
+    changes: Option<&ChangeSet>,
+    capacity: usize,
+    scratch: &mut DirtyScratch,
+) {
     let (store, cascade) = (frame.store, frame.scene.style_cascade());
-    let mut chain = [0usize; nativeview_layout::MAX_TREE_DEPTH];
+    if let Some(cs) = changes
+        && !needs_full_cascade_rederive(cs)
+    {
+        scratch.begin_visit(capacity);
+        push_table_masked(cs, Layout::slot(), LAYOUT_DIRECTION_MASK, &mut scratch.stack);
+        if scratch.stack.is_empty() {
+            return;
+        }
+        while let Some(id) = scratch.stack.pop() {
+            let idx = id.index();
+            if !scratch.mark_visited(idx, capacity) {
+                continue;
+            }
+            out[idx] = DIR_UNRESOLVED;
+            scratch.dirty_slots.push(idx);
+            if store.is_live(id) {
+                scratch.stack.extend_from_slice(store.children(id));
+            }
+        }
+        for &start in &scratch.dirty_slots {
+            resolve_direction_slot(out, store, &cascade, capacity, start);
+        }
+        debug_assert!(out.iter().all(|&b| b <= NV_LAYOUT_DIR_RTL));
+        return;
+    }
+
+    out.clear();
+    out.resize(capacity, DIR_UNRESOLVED);
     for start in 0..capacity {
-        if out[start] != UNRESOLVED {
-            continue;
-        }
-        let mut depth = 0usize;
-        let mut cur = start;
-        let resolved = loop {
-            if out[cur] != UNRESOLVED {
-                break out[cur];
-            }
-            let Some(id) = store.id_at(cur) else {
-                out[cur] = NV_LAYOUT_DIR_LTR;
-                break NV_LAYOUT_DIR_LTR;
-            };
-            match cascade.own_direction(store, id) {
-                Direction::Ltr => {
-                    out[cur] = NV_LAYOUT_DIR_LTR;
-                    break NV_LAYOUT_DIR_LTR;
-                }
-                Direction::Rtl => {
-                    out[cur] = NV_LAYOUT_DIR_RTL;
-                    break NV_LAYOUT_DIR_RTL;
-                }
-                Direction::Inherit => {
-                    if depth == chain.len() {
-                        break NV_LAYOUT_DIR_LTR;
-                    }
-                    chain[depth] = cur;
-                    depth += 1;
-                    match store.parent(id) {
-                        Some(p) if p != id && p.index() < capacity => {
-                            let pi = p.index();
-                            if chain[..depth].contains(&pi) {
-                                break NV_LAYOUT_DIR_LTR;
-                            }
-                            cur = pi;
-                        }
-                        _ => break NV_LAYOUT_DIR_LTR,
-                    }
-                }
-            }
-        };
-        for &slot in &chain[..depth] {
-            out[slot] = resolved;
-        }
+        resolve_direction_slot(out, store, &cascade, capacity, start);
     }
     debug_assert!(out.iter().all(|&b| b <= NV_LAYOUT_DIR_RTL));
 }
-
-
