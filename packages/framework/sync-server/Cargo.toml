@@ -55,9 +55,6 @@ tokio-tungstenite = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 
-[[test]]
-name = "zero_alloc"
-
 [[bench]]
 name = "perf"
 harness = false

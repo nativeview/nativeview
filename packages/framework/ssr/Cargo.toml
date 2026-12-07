@@ -45,22 +45,6 @@ nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 
-[[test]]
-name = "pool"
-required-features = ["hyper"]
-
-[[test]]
-name = "reactive"
-required-features = ["hyper"]
-
-[[test]]
-name = "reactive_ssr_regression"
-required-features = ["hyper"]
-
-[[test]]
-name = "wasip2"
-required-features = ["wasip2"]
-
 [[bench]]
 name = "perf"
 harness = false

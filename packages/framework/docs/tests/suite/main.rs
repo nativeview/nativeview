@@ -1,0 +1,12 @@
+//! Consolidated integration test binary for `nativeview-docs`.
+
+nativeview_test_support::install_counting_allocator!();
+
+mod common;
+
+mod external_links;
+#[cfg(not(target_arch = "wasm32"))]
+mod scroll_spy_and_copy_reset;
+mod site;
+#[cfg(not(target_arch = "wasm32"))]
+mod zero_alloc;
