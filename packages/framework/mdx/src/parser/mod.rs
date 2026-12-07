@@ -16,14 +16,14 @@ mod containers;
 mod link_defs;
 mod plain_text;
 
-pub(crate) use self::blocks::dedent_common_indent;
-use self::blocks::{
-    is_table_header_and_sep, is_thematic_break, leading_indent_cols, parse_atx_heading,
-    parse_code_fence_open, parse_code_meta, parse_list_marker, parse_setext_underline,
-    split_table_cells, strip_blockquote_prefix, strip_indent_cols,
+pub(crate) use self::blocks::{
+    dedent_common_indent, is_table_header_and_sep, is_thematic_break, leading_indent_cols,
+    looks_like_table_row, parse_atx_heading, parse_code_fence_open, parse_code_meta,
+    parse_list_marker, parse_setext_underline, split_table_cells, strip_blockquote_prefix,
+    strip_indent_cols,
 };
-use self::link_defs::{collect_link_defs, parse_link_ref_def};
-use self::plain_text::collect_blocks_plain_text;
+pub(crate) use self::link_defs::{collect_link_defs, parse_link_ref_def};
+pub(crate) use self::plain_text::collect_blocks_plain_text;
 
 pub(super) const MAX_BLOCK_DEPTH: usize = 64;
 
@@ -48,6 +48,7 @@ pub(crate) struct ParseCtx<'a> {
     pub toc: Vec<TocHeading>,
     pub live_blocks: Vec<LiveBlock>,
     pub route_prefix: String,
+    pub highlight_code_blocks: bool,
 }
 
 /// Parse a Markdown/MDX document body starting at `body_start_line` (1-based).
@@ -66,6 +67,7 @@ pub fn parse_markdown_body(
         toc: Vec::new(),
         live_blocks: Vec::new(),
         route_prefix: route_prefix.to_string(),
+        highlight_code_blocks: true,
     };
     let blocks = ctx.parse_lines(&lines, body_start_line, 0);
     let plain_text = collect_blocks_plain_text(&blocks);
@@ -249,7 +251,11 @@ impl<'a> ParseCtx<'a> {
             .map(Cow::as_ref)
             .collect::<Vec<_>>()
             .join("\n");
-        let highlighted = highlight_code(None, &code, &[]);
+        let highlighted = if self.highlight_code_blocks {
+            highlight_code(None, &code, &[])
+        } else {
+            Vec::new()
+        };
         (
             Block::CodeBlock(CodeBlock {
                 lang: None,
@@ -299,7 +305,11 @@ impl<'a> ParseCtx<'a> {
             .collect::<Vec<_>>()
             .join("\n");
         let meta = parse_code_meta(info);
-        let highlighted = highlight_code(meta.lang.as_deref(), &code, &meta.highlight_lines);
+        let highlighted = if self.highlight_code_blocks {
+            highlight_code(meta.lang.as_deref(), &code, &meta.highlight_lines)
+        } else {
+            Vec::new()
+        };
 
         if meta.live {
             let live_idx = self.live_blocks.len() + 1;

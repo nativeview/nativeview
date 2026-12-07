@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Incremental Streaming Markdown Parser (`nativeview-mdx`)
+
+- **`packages/framework/mdx/src/stream/` (`StreamingMarkdownParser`, `StreamOptions`, `StreamDelta`)**:
+  - Implemented incremental `O(tail)` streaming CommonMark + GFM + MDX block/inline parsing with an append-only immutable committed prefix (`committed()`), active trailing preview (`tail()`), zero-alloc speculative inline delimiter closing (`close_unclosed_inlines`), optional deferred tail code highlighting (`highlight_streaming_code`), automatic late reference-link invalidation (`[ref]: url`), reusable buffer `reset()`, and bit-exact `finish()` equivalence with `parse_markdown_body`.
+  - Added exhaustive unit & chunk-size equivalence tests (1-byte through full-doc splits, Setext heading promotion, loose lists, blockquotes, GFM tables, directives, late link defs, buffer reuse) plus Criterion benchmarks (`stream_llm_32b_chunks_incremental` at `449 µs` vs `2.98 ms` full-reparse baseline — **6.6x faster**).
+  - Verified 37/37 unit & integration tests + 4/4 doctests, 0-warning `cargo clippy --all-targets -- -D warnings`, `wasm32-unknown-unknown`, and `cargo xtask docs sync`.
+
+---
+
 ## Standalone `modules/webview` & `modules/video` Showcase Example Apps
 
 - **`packages/modules/webview/example/` (`nativeview-example-webview-showcase`) & `packages/modules/webview/web/`**:

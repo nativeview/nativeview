@@ -575,7 +575,7 @@ pub fn slugify(input: &str) -> String {
 }
 
 /// Stateful slug generator that disambiguates duplicates (`slug`, `slug-1`, `slug-2`, ...).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SlugGenerator {
     seen: HashMap<String, usize>,
 }

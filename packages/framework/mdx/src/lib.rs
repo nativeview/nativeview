@@ -53,6 +53,8 @@
 //!   [`compile_site_with_validation`] produce [`CompiledPage`] and [`CompiledSite`].
 //! - **AST & Frontmatter** ([`ast`], [`frontmatter`], [`parser`], [`inline`]): typed [`Block`],
 //!   [`Inline`], [`DirectiveBlock`], [`ComponentNode`], and YAML/TOML [`Frontmatter`].
+//! - **Incremental Streaming** ([`stream`]): [`StreamingMarkdownParser`] with `O(tail)` per-chunk
+//!   updates, immutable committed prefix, speculative inline closing, and exact `finish()` parity.
 //! - **Syntax Highlighting** ([`highlight`]): bytecode-driven [`limn-hl`](https://crates.io/crates/limn-hl)
 //!   highlighter supporting ~85 languages ([`Language`]) with owned line output ([`highlight_code`])
 //!   and zero-allocation token streaming ([`each_highlight_token`], [`HighlightTokenRef`]).
@@ -79,6 +81,7 @@ mod meta_toml;
 pub mod nav;
 pub mod parser;
 pub mod search;
+pub mod stream;
 pub mod validate;
 
 pub use ast::{
@@ -103,6 +106,7 @@ pub use search::{
     Posting, SEARCH_INDEX_FILE_NAME, SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchDoc,
     SearchHit, SearchHitRef, SearchIndex, SearchIndexError, SearchQueryScratch,
 };
+pub use stream::{StreamDelta, StreamOptions, StreamingMarkdownParser};
 pub use validate::{
     ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity,
     DocsDiagnostic, PropSchema, MdxPropType, validate_meta_manifests, validate_site,
