@@ -18,6 +18,11 @@ public final class WireCodec {
     public static final int DEFAULT_MAX_DEPTH = 64;
 
     /** Stores {@code v} little-endian at {@code buf[at..at + 4]}: the one u32 store of every Java codec. */
+    public static void putU16(byte[] buf, int at, int v) {
+        buf[at] = (byte) v;
+        buf[at + 1] = (byte) (v >>> 8);
+    }
+
     public static void putU32(byte[] buf, int at, int v) {
         buf[at] = (byte) v;
         buf[at + 1] = (byte) (v >>> 8);
@@ -166,8 +171,8 @@ public final class WireCodec {
 
         public void putU16(int v) {
             ensure(2);
-            buf[len++] = (byte) v;
-            buf[len++] = (byte) (v >>> 8);
+            WireCodec.putU16(buf, len, v);
+            len += 2;
         }
 
         public void putU32(int v) {

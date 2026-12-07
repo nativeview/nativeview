@@ -194,17 +194,17 @@ final class HybridArena {
       ..len = byteLen;
   }
 
+  ffi.Pointer<ffi.Uint8> _copyBytes(List<int> bytes) {
+    _ensureLive();
+    if (bytes.isEmpty) return ffi.nullptr;
+    final buf = allocBytes(bytes.length, align: 1);
+    buf.asTypedList(bytes.length).setAll(0, bytes);
+    return buf;
+  }
+
   /// Copies pre-validated UTF-8 [utf8Bytes] into this arena and writes the slice into [target].
   void writeUtf8BytesSlice(NvStrSlice target, List<int> utf8Bytes) {
-    _ensureLive();
-    if (utf8Bytes.isEmpty) {
-      target
-        ..ptr = ffi.nullptr
-        ..len = 0;
-      return;
-    }
-    final buf = allocBytes(utf8Bytes.length, align: 1);
-    buf.asTypedList(utf8Bytes.length).setAll(0, utf8Bytes);
+    final buf = _copyBytes(utf8Bytes);
     target
       ..ptr = buf
       ..len = utf8Bytes.length;
@@ -212,15 +212,7 @@ final class HybridArena {
 
   /// Copies raw [bytes] into this arena and writes the slice into [target].
   void writeBytesSlice(NvBufferSlice target, List<int> bytes) {
-    _ensureLive();
-    if (bytes.isEmpty) {
-      target
-        ..ptr = ffi.nullptr
-        ..len = 0;
-      return;
-    }
-    final buf = allocBytes(bytes.length, align: 1);
-    buf.asTypedList(bytes.length).setAll(0, bytes);
+    final buf = _copyBytes(bytes);
     target
       ..ptr = buf
       ..len = bytes.length;

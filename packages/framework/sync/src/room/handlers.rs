@@ -544,7 +544,7 @@ impl<P: RoomPolicy> Room<P> {
             SyncBody::SyncReject {
                 rejected_op,
                 reason,
-                detail: truncate_utf8(detail, MAX_REJECT_DETAIL_BYTES).to_owned(),
+                detail: nativeview_codec::truncate_utf8(detail, MAX_REJECT_DETAIL_BYTES).to_owned(),
             },
         );
         let payload = frame.encode_bytes()?;
@@ -574,7 +574,7 @@ impl<P: RoomPolicy> Room<P> {
             SyncBody::SyncReject {
                 rejected_op,
                 reason,
-                detail: truncate_utf8(detail, MAX_REJECT_DETAIL_BYTES).to_owned(),
+                detail: nativeview_codec::truncate_utf8(detail, MAX_REJECT_DETAIL_BYTES).to_owned(),
             },
         );
         let payload = frame.encode_bytes()?;
@@ -594,16 +594,4 @@ impl<P: RoomPolicy> Room<P> {
         }
         self.unjoined_outbox.push_back((session_id, pkt));
     }
-}
-
-#[inline]
-fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
 }

@@ -50,8 +50,8 @@ public final class BinWriter {
 
     public void u16(int v) {
         ensure(2);
-        buf[len++] = (byte) v;
-        buf[len++] = (byte) (v >>> 8);
+        WireCodec.putU16(buf, len, v);
+        len += 2;
     }
 
     public void u32(int v) {

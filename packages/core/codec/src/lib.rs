@@ -298,3 +298,26 @@ impl From<ByteBuf> for Vec<u8> {
     }
 }
 
+/// Returns `Ok(())` when `rem == 0`, else `Err(CodecError::TrailingBytes(rem))`.
+#[inline]
+pub(crate) const fn check_no_trailing(rem: usize) -> Result<(), CodecError> {
+    if rem != 0 {
+        Err(CodecError::TrailingBytes(rem))
+    } else {
+        Ok(())
+    }
+}
+
+/// Truncates `s` to at most `max_bytes` bytes on a UTF-8 character boundary.
+#[inline]
+pub fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+

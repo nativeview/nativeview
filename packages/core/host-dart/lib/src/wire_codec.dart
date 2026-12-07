@@ -253,11 +253,7 @@ final class WireReader {
     return (BigInt.from(lo) | (BigInt.from(hi) << 32)).toSigned(64).toInt();
   }
 
-  int readI64() {
-    final lo = readU32();
-    final hi = readU32();
-    return (BigInt.from(lo) | (BigInt.from(hi) << 32)).toSigned(64).toInt();
-  }
+  int readI64() => readU64();
 
   double readF32() {
     final bits = readU32();

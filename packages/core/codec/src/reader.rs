@@ -354,11 +354,6 @@ impl<'a> ByteReader<'a> {
     /// Asserts that no trailing unread bytes remain.
     #[inline]
     pub fn finish(self) -> Result<(), CodecError> {
-        let rem = self.remaining();
-        if rem != 0 {
-            Err(CodecError::TrailingBytes(rem))
-        } else {
-            Ok(())
-        }
+        crate::check_no_trailing(self.remaining())
     }
 }

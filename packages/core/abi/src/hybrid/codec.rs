@@ -365,10 +365,16 @@ impl<T: HybridCodec> HybridCodec for Option<T> {
     }
 }
 
+#[inline]
+fn encode_slice_bin<T: HybridCodec>(items: &[T], w: &mut BinWriter) {
+    w.array(|a| items.iter().for_each(|item| item.encode_bin(a.item())));
+}
+
 /// A `Vec` prop arrives as a C `Array`, or as `Bytes` holding its `NvBinValue` encoding.
 impl<T: HybridElem> HybridCodec for Vec<T> {
+    #[inline]
     fn encode_bin(&self, w: &mut BinWriter) {
-        w.array(|a| self.iter().for_each(|item| item.encode_bin(a.item())));
+        encode_slice_bin(self, w);
     }
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError> {
         let items = view
@@ -390,8 +396,9 @@ impl<T: HybridElem> HybridCodec for Vec<T> {
 /// A fixed-size array prop arrives as a C `Array`, or as `Bytes` holding its `NvBinValue`
 /// encoding; any element type and length decode (no `Copy` / `Default` / `N <= 32` bound).
 impl<T: HybridCodec, const N: usize> HybridCodec for [T; N] {
+    #[inline]
     fn encode_bin(&self, w: &mut BinWriter) {
-        w.array(|a| self.iter().for_each(|item| item.encode_bin(a.item())));
+        encode_slice_bin(self, w);
     }
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError> {
         let items = view

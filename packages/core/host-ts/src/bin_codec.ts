@@ -12,6 +12,7 @@
  */
 import { Key64, TWO32 } from './key64.ts';
 import { UTF8_DECODER, isValidUtf8, requireWellFormed } from './utf8.ts';
+import { LeByteWriter } from './wire_codec.ts';
 
 /** `NvBinValue` tag (Rust `nativeview_abi::NvValueTag`). */
 export const BinTag = { Null: 0, Bool: 1, I64: 2, F64: 3, Str: 4, Bytes: 5, Array: 6, Map: 7 } as const;
@@ -381,10 +382,7 @@ export class BinReader {
 }
 
 /** Little-endian writer; reuse one instance with `clear()` (keeps capacity). */
-export class BinWriter {
-  private buf: Uint8Array;
-  private view: DataView;
-  private len = 0;
+export class BinWriter extends LeByteWriter {
   /** Bumped by `clear()`; marks carry it so stale ones are rejected even after a refill. */
   private generation = 1;
   /** Currently open `beginArray` / `beginMap` container nesting depth. */
@@ -393,8 +391,7 @@ export class BinWriter {
   /** `capacity` must be a non-negative integer (NaN would make growth loop forever). */
   constructor(capacity = 64) {
     if (!(Number.isSafeInteger(capacity) && capacity >= 0)) throw new RangeError(`capacity ${capacity}`);
-    this.buf = new Uint8Array(Math.max(16, capacity));
-    this.view = new DataView(this.buf.buffer);
+    super(capacity);
   }
 
   get length(): number {
@@ -411,11 +408,6 @@ export class BinWriter {
     return this.buf.subarray(0, this.len);
   }
 
-  /** Copy of the written bytes. */
-  toBytes(): Uint8Array {
-    return this.buf.slice(0, this.len);
-  }
-
   /** Empties the buffer (keeping capacity) and invalidates every outstanding `BinMark`. */
   clear(): void {
     this.len = 0;
@@ -427,20 +419,15 @@ export class BinWriter {
   // ---- raw little-endian primitives ---------------------------------------------------------
 
   u8(v: number): void {
-    this.ensure(1);
-    this.buf[this.len++] = v & 0xff;
+    this.writeLeU8(v);
   }
 
   u16(v: number): void {
-    this.ensure(2);
-    this.view.setUint16(this.len, v & 0xffff, true);
-    this.len += 2;
+    this.writeLeU16(v);
   }
 
   u32(v: number): void {
-    this.ensure(4);
-    this.view.setUint32(this.len, v >>> 0, true);
-    this.len += 4;
+    this.writeLeU32(v);
   }
 
   i32(v: number): void {
@@ -570,17 +557,11 @@ export class BinWriter {
     return mark;
   }
 
-  private ensure(extra: number): void {
+  protected override ensure(extra: number): void {
     if (!(Number.isSafeInteger(extra) && extra >= 0) || this.len + extra > 0xffff_ffff) {
       throw new BinCodecError('tooLarge', `size ${this.len} + ${extra}`);
     }
-    if (this.len + extra <= this.buf.length) return;
-    let next = this.buf.length * 2;
-    while (next < this.len + extra) next *= 2;
-    const grown = new Uint8Array(next);
-    grown.set(this.buf.subarray(0, this.len));
-    this.buf = grown;
-    this.view = new DataView(grown.buffer);
+    super.ensure(extra);
   }
 }
 

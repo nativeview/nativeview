@@ -301,12 +301,24 @@ public enum NvSelectableTextBuilder {
 
 #endif
 
+@MainActor
+private protocol NvContentRectHost: AnyObject {
+    var contentRect: CGRect { get set }
+}
+
+@MainActor
+private func applyContentRect<Host: NvContentRectHost>(_ descriptor: NvSelectableTextDescriptor, to host: Host) {
+    if let rects = NvSelectableTextGeometry.clippedRects(frame: descriptor.frame, visibleClip: descriptor.visibleClip) {
+        host.contentRect = rects.contentRect
+    }
+}
+
 #if os(macOS)
 
 /// Flipped AppKit host container enforcing true visual AND hit-test clipping to scroll/overflow
 /// viewports while positioning a full-size native overlay control at its scrolled offset.
 @MainActor
-public final class NvMacClippedOverlayHostView: NSView {
+public final class NvMacClippedOverlayHostView: NSView, NvContentRectHost {
     public let contentView: NSView
     public var contentRect: CGRect = .zero {
         didSet {
@@ -356,20 +368,14 @@ private struct NvMacSelectableTextRepresentable: NSViewRepresentable {
         tv.isHorizontallyResizable = false
         apply(to: tv)
         let host = NvMacClippedOverlayHostView(contentView: tv)
-        updateGeometry(host)
+        applyContentRect(descriptor, to: host)
         return host
     }
 
     func updateNSView(_ nsView: NvMacClippedOverlayHostView, context: Context) {
-        updateGeometry(nsView)
+        applyContentRect(descriptor, to: nsView)
         if let tv = nsView.contentView as? NSTextView {
             apply(to: tv)
-        }
-    }
-
-    private func updateGeometry(_ host: NvMacClippedOverlayHostView) {
-        if let rects = NvSelectableTextGeometry.clippedRects(frame: descriptor.frame, visibleClip: descriptor.visibleClip) {
-            host.contentRect = rects.contentRect
         }
     }
 
@@ -393,7 +399,7 @@ private struct NvMacSelectableTextRepresentable: NSViewRepresentable {
 /// UIKit host container enforcing true visual AND hit-test clipping (`clipsToBounds`) to
 /// scroll/overflow viewports while positioning a full-size native overlay control at its scrolled offset.
 @MainActor
-public final class NvUIKitClippedOverlayHostView: UIView {
+public final class NvUIKitClippedOverlayHostView: UIView, NvContentRectHost {
     public let contentView: UIView
     public var contentRect: CGRect = .zero {
         didSet {
@@ -435,20 +441,14 @@ private struct NvUIKitSelectableTextRepresentable: UIViewRepresentable {
         tv.dataDetectorTypes = []
         apply(to: tv)
         let host = NvUIKitClippedOverlayHostView(contentView: tv)
-        updateGeometry(host)
+        applyContentRect(descriptor, to: host)
         return host
     }
 
     func updateUIView(_ uiView: NvUIKitClippedOverlayHostView, context: Context) {
-        updateGeometry(uiView)
+        applyContentRect(descriptor, to: uiView)
         if let tv = uiView.contentView as? UITextView {
             apply(to: tv)
-        }
-    }
-
-    private func updateGeometry(_ host: NvUIKitClippedOverlayHostView) {
-        if let rects = NvSelectableTextGeometry.clippedRects(frame: descriptor.frame, visibleClip: descriptor.visibleClip) {
-            host.contentRect = rects.contentRect
         }
     }
 

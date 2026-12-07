@@ -309,13 +309,7 @@ public struct BinWriter: Sendable {
     /// Length-prefixed UTF-8 copied straight from the string's contiguous storage (no temporary).
     private mutating func writeUtf8(_ text: String) throws(BinError) {
         var text = text  // `withUTF8` is mutating; native strings are already contiguous (no copy)
-        try text.withUTF8 { (utf8) throws(BinError) in try appendSized(UnsafeRawBufferPointer(utf8)) }
-    }
-
-    private mutating func appendSized(_ raw: UnsafeRawBufferPointer) throws(BinError) {
-        guard let len = UInt32(exactly: raw.count) else { throw .tooLarge }
-        u32(len)
-        bytes.append(contentsOf: raw)  // one bulk copy (allocation-free once warm; see the release guard)
+        try text.withUTF8 { (utf8) throws(BinError) in try sized(UnsafeRawBufferPointer(utf8)) }
     }
 
     /// Opens an array of `count` values; close it with `end(_:)`.

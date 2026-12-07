@@ -48,26 +48,57 @@ export function canonicalF64Bits(v: number): bigint {
   return f64View.getBigUint64(0, true);
 }
 
-export class WireWriter {
-  private buf: Uint8Array;
-  private view: DataView;
-  private len = 0;
+/** Shared growable little-endian byte buffer used by both `WireWriter` and `BinWriter`. */
+export class LeByteWriter {
+  protected buf: Uint8Array;
+  protected view: DataView;
+  protected len = 0;
 
   constructor(initialCapacity = 64) {
     this.buf = new Uint8Array(Math.max(initialCapacity, 16));
     this.view = new DataView(this.buf.buffer);
   }
 
+  toBytes(): Uint8Array {
+    return this.buf.slice(0, this.len);
+  }
+
+  protected ensure(extra: number): void {
+    const needed = this.len + extra;
+    if (needed <= this.buf.length) return;
+    let next = this.buf.length;
+    while (next < needed) next *= 2;
+    const grown = new Uint8Array(next);
+    grown.set(this.buf.subarray(0, this.len));
+    this.buf = grown;
+    this.view = new DataView(grown.buffer);
+  }
+
+  protected writeLeU8(v: number): void {
+    this.ensure(1);
+    this.buf[this.len++] = v & 0xff;
+  }
+
+  protected writeLeU16(v: number): void {
+    this.ensure(2);
+    this.view.setUint16(this.len, v & 0xffff, true);
+    this.len += 2;
+  }
+
+  protected writeLeU32(v: number): void {
+    this.ensure(4);
+    this.view.setUint32(this.len, v >>> 0, true);
+    this.len += 4;
+  }
+}
+
+export class WireWriter extends LeByteWriter {
   clear(): void {
     this.len = 0;
   }
 
   get size(): number {
     return this.len;
-  }
-
-  toBytes(): Uint8Array {
-    return this.buf.slice(0, this.len);
   }
 
   asView(): Uint8Array {
@@ -86,17 +117,6 @@ export class WireWriter {
     this.view.setUint32(offset, v >>> 0, true);
   }
 
-  private ensure(extra: number): void {
-    const needed = this.len + extra;
-    if (needed <= this.buf.length) return;
-    let next = this.buf.length;
-    while (next < needed) next *= 2;
-    const grown = new Uint8Array(next);
-    grown.set(this.buf.subarray(0, this.len));
-    this.buf = grown;
-    this.view = new DataView(this.buf.buffer);
-  }
-
   putRaw(bytes: Uint8Array): void {
     if (bytes.length === 0) return;
     this.ensure(bytes.length);
@@ -105,24 +125,19 @@ export class WireWriter {
   }
 
   putU8(v: number): void {
-    this.ensure(1);
-    this.buf[this.len++] = v & 0xff;
+    this.writeLeU8(v);
   }
 
   putBool(v: boolean): void {
-    this.putU8(v ? 1 : 0);
+    this.writeLeU8(v ? 1 : 0);
   }
 
   putU16(v: number): void {
-    this.ensure(2);
-    this.view.setUint16(this.len, v & 0xffff, true);
-    this.len += 2;
+    this.writeLeU16(v);
   }
 
   putU32(v: number): void {
-    this.ensure(4);
-    this.view.setUint32(this.len, v >>> 0, true);
-    this.len += 4;
+    this.writeLeU32(v);
   }
 
   putI32(v: number): void {

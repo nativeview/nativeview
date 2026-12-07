@@ -21,17 +21,7 @@ pub(crate) fn rpc_status_from_u8(raw: u8) -> Option<RpcStatus> {
 }
 
 /// Truncates `s` to at most `max_bytes` UTF-8 bytes on a valid char boundary.
-#[inline]
-pub(crate) fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
+pub(crate) use nativeview_codec::truncate_utf8 as truncate_utf8_bytes;
 
 /// Raw wire representation of a settled query error stored in [`QueryPayload`] for zero-reencode
 /// `NV0Q` v2 dehydration and lazy client decoding.

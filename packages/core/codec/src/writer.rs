@@ -637,11 +637,6 @@ impl<'a> SliceWriter<'a> {
     /// Verifies that the destination slice was filled completely with zero unused trailing bytes.
     #[inline]
     pub fn finish(self) -> Result<(), CodecError> {
-        let rem = self.remaining();
-        if rem != 0 {
-            Err(CodecError::TrailingBytes(rem))
-        } else {
-            Ok(())
-        }
+        crate::check_no_trailing(self.remaining())
     }
 }
