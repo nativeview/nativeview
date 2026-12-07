@@ -235,7 +235,8 @@ void NvQtQuickItem::Impl::Adapter::move(QuickNodeView*& v, const host::NodeGeome
 void NvQtQuickItem::Impl::Adapter::update_root(const host::NodeData& node) {
   QuickNodeView& r = host->root_;
   const bool was_synced = r.synced;
-  const QColor bg = qcolor(node.visual.background);
+  const QColor bg = resolve_background_color(
+      node.visual.background, host->scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
   if (bg != r.paint.visual.background || !was_synced) {
     r.paint.visual.background = bg;
     r.synced = true;

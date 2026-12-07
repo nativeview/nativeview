@@ -24,6 +24,11 @@ namespace nv::qt {
 
 /// Packed RGBA8888 (`r` in the low byte) as a `QColor`.
 [[nodiscard]] QColor qcolor(uint32_t rgba) noexcept;
+/// Converts a decoded `WideColor` into a `QColor` via `QColorSpace` / OKLab gamut mapping.
+[[nodiscard]] QColor qcolor_from_wide(const host::WideColor& c) noexcept;
+/// Resolves a node's effective background `QColor` from optional `nv.res.background_fill` bytes.
+[[nodiscard]] QColor resolve_background_color(uint32_t fallback_rgba,
+                                              std::span<const uint8_t> fill_bytes) noexcept;
 
 /// Owned box visuals of one node (outer shadows paint below it, inset shadows inside it).
 struct BoxVisual {
@@ -51,7 +56,8 @@ struct BoxVisual {
 
 /// `node`'s visuals; `shadows` and `clip_path` are its decoded core resources.
 [[nodiscard]] BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> shadows,
-                                   std::optional<host::ClipShape> clip_path = std::nullopt);
+                                   std::optional<host::ClipShape> clip_path = std::nullopt,
+                                   std::optional<QColor> background_override = std::nullopt);
 
 /// Paints the background (rounded) and the inset shadows clipped to `box`; the border is separate
 /// so content can sit between them.

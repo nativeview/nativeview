@@ -555,21 +555,23 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
                                  const BoxVisual& previous) const {
   const uint32_t id = node.visual.box_shadows;
   std::vector<host::BoxShadow> shadows;
-  if (resource_unchanged(id, applied.box_shadows)) {
-    shadows = previous.shadows;
-  } else if (auto decoded = host::decode_box_shadows(scene_resource(id, host::kBoxShadowsKind))) {
-    shadows = std::move(*decoded);
-  }
+  if (resource_unchanged(id, applied.box_shadows)) shadows = previous.shadows;
+  else if (auto decoded = host::decode_box_shadows(scene_resource(id, host::kBoxShadowsKind))) shadows = std::move(*decoded);
   applied.box_shadows = id;
   const uint32_t cp_id = node.visual.clip_path;
   std::optional<host::ClipShape> clip_path;
-  if (resource_unchanged(cp_id, applied.clip_path)) {
-    clip_path = previous.clip_path;
-  } else if (cp_id != 0u) {
-    clip_path = host::decode_clip_path(scene_resource(cp_id, host::kClipPathKind));
-  }
+  if (resource_unchanged(cp_id, applied.clip_path)) clip_path = previous.clip_path;
+  else if (cp_id != 0u) clip_path = host::decode_clip_path(scene_resource(cp_id, host::kClipPathKind));
   applied.clip_path = cp_id;
-  return box_visual(node, std::move(shadows), std::move(clip_path));
+  const uint32_t bf_id = node.visual.background_fill;
+  std::optional<QColor> bg;
+  if (bf_id != 0u) {
+    bg = resource_unchanged(bf_id, applied.background_fill)
+             ? previous.background
+             : resolve_background_color(node.visual.background, scene_resource(bf_id, host::kBackgroundFillKind));
+  }
+  applied.background_fill = bf_id;
+  return box_visual(node, std::move(shadows), std::move(clip_path), bg);
 }
 
 bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {
@@ -605,20 +607,17 @@ bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::No
          (node.paragraph->run_count == 1u &&
           ((node.paragraph->runs[0].run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u ||
            (node.paragraph->runs[0].background >> 24u) != 0u)));
-    if (rich_para) {
-      build_paragraph_formats(*node.paragraph, true, text, formats);
-    } else {
-      text = display_text(node.text);
+    std::vector<host::FontVariationAxis> variations;
+    if (const uint32_t fv_id = node.text_style.font_variations; fv_id != 0u) {
+      if (auto dec = host::decode_font_variations(scene_resource(fv_id, host::kFontVariationsKind))) variations = std::move(*dec);
     }
-    QtTextStyle style = text_style(node.text_style);
+    if (rich_para) build_paragraph_formats(*node.paragraph, true, text, formats, variations);
+    else text = display_text(node.text);
+    QtTextStyle style = text_style(node.text_style, variations);
     if (paint.content == NodeContent::Text && text == paint.text && style == paint.style &&
-        formats_equal(formats, paint.text_formats)) {
-      return component_changed;
-    }
+        formats_equal(formats, paint.text_formats)) return component_changed;
     become(NodeContent::Text);
-    paint.text = std::move(text);
-    paint.style = std::move(style);
-    paint.text_formats = std::move(formats);
+    paint.text = std::move(text); paint.style = std::move(style); paint.text_formats = std::move(formats);
     return true;
   }
   if (paint.content == NodeContent::None) return component_changed;

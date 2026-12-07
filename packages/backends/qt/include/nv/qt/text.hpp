@@ -3,6 +3,7 @@
 // text measurer (so measured and painted text always wrap identically).
 #pragma once
 
+#include <nv/host/font_variations.hpp>
 #include <nv/host/scene_nodes.hpp>
 
 #include <QColor>
@@ -16,6 +17,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace nv::qt {
@@ -37,10 +39,12 @@ struct QtTextStyle {
 /// (`host::for_each_font_family`; CSS generics resolve through Qt style hints), letter spacing (px) and
 /// `NV_TEXT_DECORATION_*` bits, on top of the application font.
 [[nodiscard]] QFont make_font(float size, uint16_t weight, uint8_t font_style = NV_FONT_STYLE_NORMAL,
-                              std::string_view family = {}, float letter_spacing = 0.0f, uint8_t decoration = 0u);
+                              std::string_view family = {}, float letter_spacing = 0.0f, uint8_t decoration = 0u,
+                              std::span<const host::FontVariationAxis> variations = {});
 
 /// Paragraph style of a resolved (inherited) `TextStyle`.
-[[nodiscard]] QtTextStyle text_style(const host::TextStyle& s);
+[[nodiscard]] QtTextStyle text_style(const host::TextStyle& s,
+                                     std::span<const host::FontVariationAxis> variations = {});
 
 /// Paragraph style for a paragraph view + primary run: the same font and line metrics as the
 /// painted `text_style(host::TextStyle)` (colour, alignment and decoration do not change sizes).
@@ -63,7 +67,8 @@ QSizeF layout_text(const QString& text, const QtTextStyle& style, qreal width, Q
 /// Builds UTF-16 display text and per-run `QTextLayout::FormatRange` list for `para` (`for_paint`:
 /// also applies per-run foreground/background colors and `HIDDEN` transparency).
 void build_paragraph_formats(const NvTextParagraphView& para, bool for_paint, QString& out_text,
-                             QList<QTextLayout::FormatRange>& out_formats);
+                             QList<QTextLayout::FormatRange>& out_formats,
+                             std::span<const host::FontVariationAxis> variations = {});
 
 /// Equality check over two per-run format lists.
 [[nodiscard]] bool formats_equal(const QList<QTextLayout::FormatRange>& a,

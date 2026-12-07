@@ -45,6 +45,7 @@ struct MappedQtKey {
 struct AppliedResources {
   uint32_t box_shadows = 0u;
   uint32_t clip_path = 0u;
+  uint32_t background_fill = 0u;
 };
 
 struct QtHostConfig {

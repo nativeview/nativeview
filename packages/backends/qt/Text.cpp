@@ -75,7 +75,7 @@ Qt::Alignment alignment(uint8_t text_align) noexcept {
 }  // namespace
 
 QFont make_font(float size, uint16_t weight, uint8_t font_style, std::string_view family, float letter_spacing,
-                uint8_t decoration) {
+                uint8_t decoration, std::span<const host::FontVariationAxis> variations) {
   QFont font = QGuiApplication::instance() != nullptr ? QGuiApplication::font() : QFont();
   font.setPixelSize(std::max(1, static_cast<int>(std::lround(std::min(font_px(size), 1.0e6f)))));
   font.setWeight(static_cast<QFont::Weight>(std::clamp<int>(weight, 1, 1000)));
@@ -97,13 +97,22 @@ QFont make_font(float size, uint16_t weight, uint8_t font_style, std::string_vie
   font.setUnderline((decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u);
   font.setOverline((decoration & NV_TEXT_DECORATION_OVERLINE) != 0u);
   font.setStrikeOut((decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+  font.clearVariableAxes();
+  for (const host::FontVariationAxis& axis : variations) {
+    if (const auto tag = QFont::Tag::fromValue(axis.tag_be_u32)) font.setVariableAxis(*tag, axis.value);
+  }
+#else
+  (void)variations;
+#endif
   return font;
 }
 
-QtTextStyle text_style(const host::TextStyle& s) {
+QtTextStyle text_style(const host::TextStyle& s, std::span<const host::FontVariationAxis> variations) {
   QtTextStyle out = paragraph(s.font_size, s.wrap(), s.max_lines, static_cast<uint32_t>(s.line_height.unit),
                               s.line_height.value);
-  out.font = make_font(s.font_size, s.font_weight, s.font_style, s.font_family, s.letter_spacing, s.text_decoration);
+  out.font = make_font(s.font_size, s.font_weight, s.font_style, s.font_family, s.letter_spacing, s.text_decoration,
+                       variations);
   out.color = qcolor(s.color);
   out.align = alignment(s.text_align);
   out.justify = s.text_align == NV_TEXT_ALIGN_JUSTIFY;
@@ -243,7 +252,8 @@ bool formats_equal(const QList<QTextLayout::FormatRange>& a, const QList<QTextLa
 }
 
 void build_paragraph_formats(const NvTextParagraphView& para, bool for_paint, QString& out_text,
-                             QList<QTextLayout::FormatRange>& out_formats) {
+                             QList<QTextLayout::FormatRange>& out_formats,
+                             std::span<const host::FontVariationAxis> variations) {
   out_text.clear();
   out_formats.clear();
   if (para.runs == nullptr || para.run_count == 0u) {
@@ -259,7 +269,8 @@ void build_paragraph_formats(const NvTextParagraphView& para, bool for_paint, QS
     fr.start = static_cast<int>(out_text.size());
     fr.length = static_cast<int>(piece.size());
     fr.format.setFont(make_font(run.font_size, run.font_weight, run.font_style,
-                                host::run_font_family_view(para, run), run.letter_spacing, run.text_decoration));
+                                host::run_font_family_view(para, run), run.letter_spacing, run.text_decoration,
+                                variations));
     if (for_paint) {
       const bool hidden = (run.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
       fr.format.setForeground(QBrush(hidden ? QColor(Qt::transparent) : qcolor(run.color)));

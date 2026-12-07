@@ -252,7 +252,8 @@ void NvQtWidget::Impl::Adapter::move(QtNodeView*& v, const host::NodeGeometry& n
 }
 
 void NvQtWidget::Impl::Adapter::update_root(const host::NodeData& node) {
-  const QColor bg = qcolor(node.visual.background);
+  const QColor bg = resolve_background_color(
+      node.visual.background, host->scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
   if (bg != host->root_background_) {
     host->root_background_ = bg;
     host->owner_->update();

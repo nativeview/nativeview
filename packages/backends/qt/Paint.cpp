@@ -1,16 +1,52 @@
 #include <nv/qt/paint.hpp>
 
+#include <QColorSpace>
+#include <QColorTransform>
 #include <QLinearGradient>
 #include <QPaintDevice>
 #include <QPen>
+#include <QRgbaFloat>
 
 #include <algorithm>
+#include <cmath>
 
 namespace nv::qt {
 
 QColor qcolor(uint32_t rgba) noexcept {
   return QColor(static_cast<int>(rgba & 0xFFu), static_cast<int>((rgba >> 8u) & 0xFFu),
                 static_cast<int>((rgba >> 16u) & 0xFFu), static_cast<int>((rgba >> 24u) & 0xFFu));
+}
+
+QColor qcolor_from_wide(const host::WideColor& c) noexcept {
+  if (!c.is_visible()) return QColor(Qt::transparent);
+  const auto in_unit = [](float v) noexcept { return std::isfinite(v) && v >= 0.0f && v <= 1.0f; };
+  if (c.space != host::ColorSpace::LinearDisplayP3 && in_unit(c.r) && in_unit(c.g) && in_unit(c.b)) {
+    QColorSpace::NamedColorSpace named = QColorSpace::SRgb;
+    switch (c.space) {
+      case host::ColorSpace::Srgb: named = QColorSpace::SRgb; break;
+      case host::ColorSpace::DisplayP3: named = QColorSpace::DisplayP3; break;
+      case host::ColorSpace::Rec2020: named = QColorSpace::Bt2020; break;
+      case host::ColorSpace::LinearSrgb: named = QColorSpace::SRgbLinear; break;
+      case host::ColorSpace::LinearDisplayP3: break;
+    }
+    const QColorTransform xform = QColorSpace(named).transformationToColorSpace(QColorSpace::SRgb);
+    const QRgbaFloat32 mapped = xform.map(QRgbaFloat32{c.r, c.g, c.b, std::clamp(c.a, 0.0f, 1.0f)});
+    if (in_unit(mapped.red()) && in_unit(mapped.green()) && in_unit(mapped.blue())) {
+      return QColor::fromRgbF(mapped.red(), mapped.green(), mapped.blue(), std::clamp(mapped.alpha(), 0.0f, 1.0f));
+    }
+  }
+  const auto srgb = host::wide_color_to_srgb_gamut_mapped(c);
+  return QColor::fromRgbF(srgb[0], srgb[1], srgb[2], srgb[3]);
+}
+
+QColor resolve_background_color(uint32_t fallback_rgba, std::span<const uint8_t> fill_bytes) noexcept {
+  if (!fill_bytes.empty()) {
+    if (const auto fill = host::decode_background_fill(fill_bytes)) {
+      if (fill->kind == host::BackgroundFill::Kind::WideSolid) return qcolor_from_wide(fill->wide_solid);
+      if (fill->kind == host::BackgroundFill::Kind::Solid) return qcolor(fill->solid_rgba);
+    }
+  }
+  return qcolor(fallback_rgba);
 }
 
 bool BoxVisual::has_outer_shadow() const noexcept {
@@ -22,10 +58,10 @@ bool BoxVisual::has_inset_shadow() const noexcept {
 }
 
 BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> shadows,
-                     std::optional<host::ClipShape> clip_path) {
+                     std::optional<host::ClipShape> clip_path, std::optional<QColor> background_override) {
   const host::VisualStyle& v = node.visual;
   BoxVisual out;
-  out.background = qcolor(v.background);
+  out.background = background_override.value_or(qcolor(v.background));
   out.border_color = qcolor(v.border_color);
   out.border_width = v.border_width;  // sealed by `read_node`
   out.radius = v.border_radius;
