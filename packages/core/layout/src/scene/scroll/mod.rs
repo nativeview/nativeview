@@ -72,6 +72,7 @@ pub struct ScrollOffsets {
     pub(crate) chain_clamped_scratch: Vec<NodeId>,
     pub(crate) step_visual_scratch: Vec<NodeId>,
     pub(crate) step_clamped_scratch: Vec<NodeId>,
+    pub(crate) step_snapped_scratch: Vec<NodeId>,
     /// Set whenever an offset moves; consumed by the next overlay reconcile, so anchored
     /// top-layer geometry follows scrolling exactly once per frame.
     moved: bool,
@@ -175,6 +176,7 @@ impl ScrollOffsets {
         self.chain_clamped_scratch.clear();
         self.step_visual_scratch.clear();
         self.step_clamped_scratch.clear();
+        self.step_snapped_scratch.clear();
     }
 
     /// Clamped visual child shift for `id`, subtracting any virtualized `Scroll::virtual_top_spacer`.
@@ -321,16 +323,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn set_scroll_reduced_motion(&mut self, reduced: bool) -> bool {
         self.scroll.step_visual_scratch.clear();
         self.scroll.step_clamped_scratch.clear();
+        self.scroll.step_snapped_scratch.clear();
         let mut out_visual = std::mem::take(&mut self.scroll.step_visual_scratch);
         let mut out_clamped = std::mem::take(&mut self.scroll.step_clamped_scratch);
         let snapped = self.scroll_physics.set_reduced_motion(
-            reduced,
-            &mut self.scroll,
-            &mut out_visual,
-            &mut out_clamped,
+            reduced, &mut self.scroll, &mut out_visual, &mut out_clamped,
         );
         self.scroll.step_visual_scratch = out_visual;
         self.scroll.step_clamped_scratch = out_clamped;
+        self.scroll_physics.take_snapped_nodes(&mut self.scroll.step_snapped_scratch);
         snapped
     }
 

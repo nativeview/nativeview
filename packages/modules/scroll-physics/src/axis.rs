@@ -399,7 +399,7 @@ impl ActiveScrollAxis {
         (self.overscroll - prev).abs() > 1e-4 || self.phase == AxisPhase::Idle
     }
 
-    fn step_snap(&mut self, dt_s: f32, spring: SpringSpec) -> (bool, bool) {
+    fn step_snap(&mut self, dt_s: f32, spring: SpringSpec) -> (bool, bool, bool) {
         let prev = self.pos;
         self.elapsed_s += dt_s;
         let mut state = SpringState::with_velocity(self.start_pos, self.start_vel, self.target);
@@ -413,10 +413,10 @@ impl ActiveScrollAxis {
             self.vel = state.velocity;
         }
         let clamped_changed = (self.pos - prev).abs() > 1e-4;
-        (clamped_changed || self.phase == AxisPhase::Idle, clamped_changed)
+        (clamped_changed || settled, clamped_changed, settled)
     }
 
-    /// Advances this axis by `dt_s`. Returns `(visual_changed, clamped_changed, chain_residual)`.
+    /// Advances this axis by `dt_s`. Returns [`AxisStepOutcome`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(
         &mut self,
@@ -426,12 +426,12 @@ impl ActiveScrollAxis {
         spring: SpringSpec,
         wheel_opt: Option<SmoothWheelSpec>,
         can_chain_ancestor: bool,
-    ) -> (bool, bool, Option<(f32, f32)>) {
+    ) -> AxisStepOutcome {
         if dt_s <= 0.0 || !dt_s.is_finite() {
-            return (false, false, None);
+            return AxisStepOutcome::default();
         }
         match self.phase {
-            AxisPhase::Idle | AxisPhase::Dragging => (false, false, None),
+            AxisPhase::Idle | AxisPhase::Dragging => AxisStepOutcome::default(),
             AxisPhase::SmoothWheel => {
                 let prev = self.pos;
                 let (next, settled) = match wheel_opt {
@@ -444,13 +444,21 @@ impl ActiveScrollAxis {
                     self.phase = AxisPhase::Idle;
                 }
                 let changed = (self.pos - prev).abs() > 1e-4;
-                (changed || self.phase == AxisPhase::Idle, changed, None)
+                AxisStepOutcome {
+                    visual_changed: changed || self.phase == AxisPhase::Idle,
+                    clamped_changed: changed,
+                    snap_settled: false,
+                    chain_residual: None,
+                }
             }
             AxisPhase::Momentum => {
                 let Some(decay) = decay_opt else {
                     self.vel = 0.0;
                     self.phase = AxisPhase::Idle;
-                    return (true, false, None);
+                    return AxisStepOutcome {
+                        visual_changed: true,
+                        ..Default::default()
+                    };
                 };
                 let prev_pos = self.pos;
                 let prev_ov = self.overscroll;
@@ -475,7 +483,12 @@ impl ActiveScrollAxis {
                         self.overscroll = 0.0;
                         self.phase = AxisPhase::Idle;
                         let clamped_changed = (self.pos - prev_pos).abs() > 1e-4;
-                        return (true, clamped_changed, Some((v_hit, t_rem)));
+                        return AxisStepOutcome {
+                            visual_changed: true,
+                            clamped_changed,
+                            snap_settled: false,
+                            chain_residual: Some((v_hit, t_rem)),
+                        };
                     }
 
                     let impact_v = IMPACT_VEL_DAMPING * v_hit;
@@ -502,16 +515,35 @@ impl ActiveScrollAxis {
                 let visual_changed = clamped_changed
                     || (self.overscroll - prev_ov).abs() > 1e-4
                     || self.phase == AxisPhase::Idle;
-                (visual_changed, clamped_changed, None)
+                AxisStepOutcome {
+                    visual_changed,
+                    clamped_changed,
+                    snap_settled: false,
+                    chain_residual: None,
+                }
             }
-            AxisPhase::RubberBand => {
-                let changed = self.step_rubber_band(dt_s, spring);
-                (changed, false, None)
-            }
+            AxisPhase::RubberBand => AxisStepOutcome {
+                visual_changed: self.step_rubber_band(dt_s, spring),
+                ..Default::default()
+            },
             AxisPhase::Snap => {
-                let (vis, clamped) = self.step_snap(dt_s, spring);
-                (vis, clamped, None)
+                let (visual_changed, clamped_changed, snap_settled) = self.step_snap(dt_s, spring);
+                AxisStepOutcome {
+                    visual_changed,
+                    clamped_changed,
+                    snap_settled,
+                    chain_residual: None,
+                }
             }
         }
     }
+}
+
+/// Outcome of advancing one [`ActiveScrollAxis`] by one frame timestep.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AxisStepOutcome {
+    pub(crate) visual_changed: bool,
+    pub(crate) clamped_changed: bool,
+    pub(crate) snap_settled: bool,
+    pub(crate) chain_residual: Option<(f32, f32)>,
 }

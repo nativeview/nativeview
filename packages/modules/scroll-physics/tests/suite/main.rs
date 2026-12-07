@@ -11,4 +11,5 @@ mod gesture_and_chaining;
 mod isolation_and_reconcile;
 mod overrides_and_custom_engine;
 mod platform_presets;
+mod snap_events;
 mod zero_alloc;

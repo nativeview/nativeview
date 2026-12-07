@@ -322,6 +322,10 @@ pub trait ScrollPhysicsEngine: Send {
     /// Controls whether phased trackpad/touch releases spawn synthetic momentum (`false` on macOS
     /// by default because AppKit delivers native OS momentum via `PixelDelta`).
     fn set_synthetic_momentum(&mut self, _enabled: bool) {}
+
+    /// Drains node IDs whose scroll-snap animation or immediate snap settled since the previous
+    /// drain into `out` (deduplicated, zero steady-state allocations).
+    fn take_snapped_nodes(&mut self, _out: &mut Vec<NodeId>) {}
 }
 
 /// Zero-size, zero-allocation default [`ScrollPhysicsEngine`]: immediate clamped scroll offsets
