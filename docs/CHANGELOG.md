@@ -12,6 +12,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Tier-1 Core Controls Closure, Router Deep-Link Drain & Web TV D-Pad Verification
+
+- **Live-tree `Tabs` ordering (`packages/framework/ui/src/components/layout/tabs.rs`, `packages/core/view`)**: exposed `EventCx::store(&self)` and replaced `TabsContext::register_tab`'s render-order roster with live pre-order `NodeStore` traversal under the enclosing `AriaRole::TabList` (skipping `Display::None` and disabled subtrees), verified across keyed reorders, middle inserts, unmounts, and nested tab groups.
+- **Single-source overlay return-focus (`[INV:focus-unmount-recovery]`)**: added `Overlay::return_focus_id: Str` in `packages/core/tables`, zero-alloc `resolve_overlay_return_focus` in `packages/core/engine/src/focus.rs` (handling unmounted and `keep_mounted` modals, guarded with `CountingAlloc == 0`), wired `Dialog` / `Sheet`, deleted the Web-only `data-nv-return-focus` branch in `packages/modules/web-html/web/src/overlay.rs` (`-102` lines), and added a structural guard in `packages/tools/arch-invariants/tests/tier1_focus_shortcut.rs`.
+- **Unified target-only `Focus` / `Blur` event delivery**: added portable `resolve_focus_dispatch` in `packages/backends/web/src/events/state.rs` and updated `attach_focusin` / `attach_focusout` in `dom.rs` so Web matches `ReactiveSurface` and native hosts (target-only delivery without ancestor listener retargeting), with a cross-host test and structural guard.
+- **Studio cold-SSG zero-mismatch (`examples/studio-workspace`)**: replaced the compile-time `#[cfg(feature = "secure-store")]` DOM split around `sync-keychain-status` with a runtime capability check (`secure_store_available`) so native SSG and wasm32 emit identical DOM; renamed `StudioStyleExt::outline` to `framed` to avoid shadowing `TypedStyle::outline`.
+- **`nativeview-router` deep-link pending-URL drain (`packages/framework/router/src/linking_drain.rs`)**: added single-source bounded `take_pending_url` / `drain_pending_urls` (`MAX_PENDING_URLS`) and `LaunchUrlSync`, wired `.with_deep_links(...)` / `.with_linking_slots(...)` on `RouterProvider` and `Tabs` (mount, Direct-FFI rebind, and live `url_received` events), and deduplicated `examples/studio-workspace/src/direct_host.rs` onto `nativeview-router`.
+- **Web TV D-Pad verification & `view!` arrow-ownership guard**: rewrote the deferred dogfood guard on `view!` + `UiHarness` (`packages/framework/ui/tests/arrow_ownership_guard.rs`, zero Dioxus), fixed a `RefCell` temporary-lifetime borrow bug in `hosts/web-shell/src/wasm/shell.rs` that blocked `?tv=1` auto-enable, registered `NV_E2E_ONLY=tv-gamepad`, and verified live Chrome CDP suites (`tv-gamepad`, `core-controls`, and all 9/9 `examples/fullstack-issues/e2e/run.mjs` suites), `wasm32` clippy `-D warnings`, and `[INV:backend-prod-loc-ratchet]`.
+
+---
+
 ## Generic Retained Instanced GPU 2D Canvas (`packages/modules/gpu-canvas` over `wgpu`)
 
 - **Retained instanced 2D scene (`nativeview-gpu-canvas`, zero Skia)**: added opt-in `wgpu`-powered 2D canvas targeting Metal (Apple), Vulkan/D3D12/GLES (Windows/Linux/Android), and WebGPU/WebGL2 (`wasm32`), using 64-byte 16-byte-aligned `bytemuck` instance buffers (`CircleInstance`, `RoundedRectInstance`, `EdgeInstance` for straight lines & quadratic Bézier curves, zero `serde_json`).

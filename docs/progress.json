@@ -413,9 +413,8 @@
         "id": "router",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Typed Routable, stack/tab navigation, guards, query params, deep-link matching, binary NavPacket codec, and wasm32 web_sys::History + popstate support.",
+        "summary": "Typed Routable, stack/tab navigation, guards, query params, deep-link matching, automatic nativeview-linking pending-URL drain + url_received subscription on RouterProvider/Tabs, binary NavPacket codec, and wasm32 web_sys::History + popstate support.",
         "gaps": [
-          "RouterProvider/TabRouterProvider does not yet automatically drain nativeview-linking pending deep links on mount.",
           "Zero in-crate wasm32 browser tests (web_history exercises MemoryHistoryBackend)."
         ]
       },
@@ -1838,7 +1837,7 @@
                 "id": "mobile-navigation-polish",
                 "name": "Mobile Navigation & System Polish",
                 "status": "partial",
-                "evidence": "OS capability modules (filesystem, secure-store, linking, system-env, haptics, clipboard) and standalone storage shipped; Android Predictive Back synchronous canPop, iOS interactive edge-swipe back, and automatic router pending deep-link drain remain open.",
+                "evidence": "OS capability modules (filesystem, secure-store, linking, system-env, haptics, clipboard), standalone storage, and RouterProvider/Tabs automatic pending deep-link drain + url_received subscription shipped; Android Predictive Back synchronous canPop and iOS interactive edge-swipe back remain open.",
                 "edge_cases": "Cold-start URI intent queuing across auth gate; process-death route restoration."
               },
               {
@@ -2041,7 +2040,7 @@
         "id": 3,
         "name": "Treating Accessibility as a Bolt-On",
         "position": "partially-avoided",
-        "summary": "Focus management (FocusScope/FocusTrap/RovingFocus, zero-alloc unmount recovery, W3C :focus-visible), declarative shortcuts, ARIA semantics, standalone nativeview-accessibility, and skia-shell AccessKit sync are built in; live Windows UIA verification, gtk-shell reuse, and cross-host focus-event parity remain open."
+        "summary": "Focus management (FocusScope/FocusTrap/RovingFocus, zero-alloc unmount & overlay return-focus recovery [INV:focus-unmount-recovery], unified target-only Focus/Blur delivery across Web and native hosts, W3C :focus-visible), declarative shortcuts, ARIA semantics, standalone nativeview-accessibility, and skia-shell AccessKit sync are built in; live Windows UIA verification and gtk-shell reuse remain open."
       },
       {
         "id": 4,
