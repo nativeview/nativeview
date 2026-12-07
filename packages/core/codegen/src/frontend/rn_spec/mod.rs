@@ -447,14 +447,8 @@ impl Parser {
                 self.skip_to_statement_end();
                 return Ok(());
             }
-            let tok = self.next_tok();
-            match tok.kind {
-                TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => depth += 1,
-                TokenKind::RParen | TokenKind::RBrace | TokenKind::RBracket => {
-                    depth = depth.saturating_sub(1);
-                }
-                TokenKind::Semi if depth == 0 => break,
-                _ => {}
+            if matches!(self.advance_balanced_depth(&mut depth), TokenKind::Semi) && depth == 0 {
+                break;
             }
         }
         Ok(())
@@ -480,48 +474,46 @@ impl Parser {
                 self.turbomodule_call = Some(call);
                 continue;
             }
-            let tok = self.next_tok();
-            match tok.kind {
-                TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => depth += 1,
-                TokenKind::RParen | TokenKind::RBrace | TokenKind::RBracket => {
-                    depth = depth.saturating_sub(1);
-                }
-                TokenKind::Semi if depth == 0 => break,
-                _ => {}
+            if matches!(self.advance_balanced_depth(&mut depth), TokenKind::Semi) && depth == 0 {
+                break;
             }
         }
         Ok(())
     }
 
+    pub(super) fn advance_balanced_depth(&mut self, depth: &mut usize) -> TokenKind {
+        let kind = self.next_tok().kind;
+        match kind {
+            TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => *depth += 1,
+            TokenKind::RParen | TokenKind::RBrace | TokenKind::RBracket => {
+                *depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+        kind
+    }
+
     fn skip_to_statement_end(&mut self) {
         let mut depth = 0usize;
         while !self.at_eof() {
-            match self.peek_skip_docs().kind {
-                TokenKind::Semi if depth == 0 => {
-                    self.next_tok();
-                    break;
-                }
-                TokenKind::Ident(ref s)
-                    if depth == 0
-                        && matches!(
+            if depth == 0 {
+                match self.peek_skip_docs().kind {
+                    TokenKind::Semi => {
+                        self.next_tok();
+                        break;
+                    }
+                    TokenKind::Ident(ref s)
+                        if matches!(
                             s.as_str(),
                             "export" | "import" | "interface" | "type" | "const" | "declare"
                         ) =>
-                {
-                    break;
-                }
-                TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => {
-                    depth += 1;
-                    self.next_tok();
-                }
-                TokenKind::RParen | TokenKind::RBrace | TokenKind::RBracket => {
-                    depth = depth.saturating_sub(1);
-                    self.next_tok();
-                }
-                _ => {
-                    self.next_tok();
+                    {
+                        break;
+                    }
+                    _ => {}
                 }
             }
+            self.advance_balanced_depth(&mut depth);
         }
     }
 

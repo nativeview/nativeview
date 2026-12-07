@@ -37,28 +37,6 @@ impl AllowlistedDuplicate {
     }
 }
 
-const fn entry(
-    kind: DuplicateKind,
-    a: (&'static str, &'static str),
-    b: (&'static str, &'static str),
-    enum_name: &'static str,
-    expected_count: usize,
-    tracking: &'static str,
-    reason: &'static str,
-) -> AllowlistedDuplicate {
-    AllowlistedDuplicate {
-        kind,
-        file_a: a.0,
-        symbol_a: a.1,
-        file_b: b.0,
-        symbol_b: b.1,
-        enum_name,
-        expected_count,
-        tracking,
-        reason,
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct DuplicateMatchReport {
     /// New un-allowlisted duplicates AND stale/malformed allowlist entries (always enforced).
@@ -67,23 +45,9 @@ pub struct DuplicateMatchReport {
     pub allowlisted_violations: Vec<Violation>,
 }
 
-const SAME: DuplicateKind = DuplicateKind::SameDirection;
-
-/// Strictly sorted shrink-only baseline of verified legacy duplicate enum match/assignment tables
-/// audited on `integration` (`521f7f95`). Shrink or delete entries whenever duplicates are collapsed.
-#[rustfmt::skip]
-pub const ALLOWLISTED_DUPLICATES: &[AllowlistedDuplicate] = &[
-    // --- Same-direction duplicates (8 hits across 8 unique symbol pairs) ---
-    entry(SAME, ("packages/core/codegen/src/frontend/rn_spec/calls.rs", "Parser::parse_component_options_object"), ("packages/core/codegen/src/frontend/rn_spec/mod.rs", "Parser::skip_to_statement_end"), "TokenKind", 1, "track-codegen", "Duplicate TokenKind balanced-delimiter skipper"),
-    entry(SAME, ("packages/core/codegen/src/frontend/rn_spec/mod.rs", "Parser::parse_export_default"), ("packages/core/codegen/src/frontend/rn_spec/mod.rs", "Parser::parse_var_statement"), "TokenKind", 1, "track-codegen", "Duplicate TokenKind balanced-delimiter loop"),
-    entry(SAME, ("packages/core/codegen/src/targets/dart/hybrid/client_emitter.rs", "emit_dart_direct_prop_write"), ("packages/core/codegen/src/targets/dart/hybrid/client_emitter.rs", "emit_dart_direct_prop_write"), "HybridType", 1, "track-codegen", "Duplicate Dart direct-prop dispatch in single function"),
-    entry(SAME, ("packages/core/codegen/src/targets/dart/hybrid/type_helpers.rs", "dart_ffi_call_param_type"), ("packages/core/codegen/src/targets/dart/hybrid/type_helpers.rs", "dart_ffi_call_return_type"), "HybridType", 1, "track-codegen", "Duplicate Dart FFI call scalar type table"),
-    entry(SAME, ("packages/core/codegen/src/targets/dart/hybrid/type_helpers.rs", "dart_ffi_call_param_type"), ("packages/core/codegen/src/targets/dart/hybrid/type_helpers.rs", "dart_type"), "HybridType", 1, "track-codegen", "Duplicate Dart scalar type table"),
-    entry(SAME, ("packages/core/codegen/src/targets/dart/hybrid/type_helpers.rs", "dart_ffi_call_return_type"), ("packages/core/codegen/src/targets/dart/hybrid/type_helpers.rs", "dart_type"), "HybridType", 1, "track-codegen", "Duplicate Dart scalar type table"),
-    entry(SAME, ("packages/core/codegen/src/targets/kotlin_java/kotlin_hybrid/type_helpers.rs", "jni_cpp_param_type"), ("packages/core/codegen/src/targets/kotlin_java/kotlin_hybrid/type_helpers.rs", "jni_cpp_return_type"), "HybridType", 1, "track-codegen", "Duplicate JNI C++ param/return scalar type table"),
-    entry(SAME, ("packages/core/codegen/src/targets/kotlin_java/kotlin_hybrid/type_helpers.rs", "kotlin_jni_param_type"), ("packages/core/codegen/src/targets/kotlin_java/kotlin_hybrid/type_helpers.rs", "kotlin_jni_return_type"), "HybridType", 1, "track-codegen", "Duplicate Kotlin JNI param/return scalar type table"),
-
-];
+/// Strictly sorted shrink-only baseline of verified legacy duplicate enum match/assignment tables.
+/// Now empty (0 entries): every pre-existing duplicate enum match table has been eliminated.
+pub const ALLOWLISTED_DUPLICATES: &[AllowlistedDuplicate] = &[];
 
 type PairKey<'a> = (DuplicateKind, &'a str, &'a str, &'a str, &'a str, &'a str);
 

@@ -86,20 +86,15 @@ impl Parser {
                     // Skip unrecognized option value cleanly
                     let mut depth = 0usize;
                     while !self.at_eof() {
-                        match self.peek_skip_docs().kind {
-                            TokenKind::Comma | TokenKind::RBrace if depth == 0 => break,
-                            TokenKind::LBrace | TokenKind::LBracket | TokenKind::LParen => {
-                                depth += 1;
-                                self.next_tok();
-                            }
-                            TokenKind::RBrace | TokenKind::RBracket | TokenKind::RParen => {
-                                depth = depth.saturating_sub(1);
-                                self.next_tok();
-                            }
-                            _ => {
-                                self.next_tok();
-                            }
+                        if depth == 0
+                            && matches!(
+                                self.peek_skip_docs().kind,
+                                TokenKind::Comma | TokenKind::RBrace
+                            )
+                        {
+                            break;
                         }
+                        self.advance_balanced_depth(&mut depth);
                     }
                 }
             }

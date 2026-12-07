@@ -159,13 +159,13 @@ pub(super) fn emit_dart_client(
     writeln!(out);
 }
 
-pub(super) fn emit_dart_direct_prop_write(
+fn emit_dart_direct_scalar_prop_write(
     out: &mut CodeWriter,
     key_lit: &str,
     expr: &str,
     ty: &HybridType,
-    idx: usize,
-) {
+    optional: bool,
+) -> bool {
     match ty {
         HybridType::Bool => writeln!(out, "    _nvB.writeBool('{key_lit}', {expr});"),
         HybridType::U8
@@ -176,71 +176,55 @@ pub(super) fn emit_dart_direct_prop_write(
         | HybridType::I64
         | HybridType::U64 => writeln!(out, "    _nvB.writeInt64('{key_lit}', {expr});"),
         HybridType::Enum(_) => {
-            writeln!(out, "    _nvB.writeInt64('{key_lit}', {expr}.rawValue);")
+            let acc = if optional { "?." } else { "." };
+            writeln!(out, "    _nvB.writeInt64('{key_lit}', {expr}{acc}rawValue);");
         }
         HybridType::F32 | HybridType::F64 => {
-            writeln!(out, "    _nvB.writeDouble('{key_lit}', {expr});")
+            writeln!(out, "    _nvB.writeDouble('{key_lit}', {expr});");
         }
-        HybridType::String => {
-            writeln!(out, "    _nvB.writeString('{key_lit}', {expr});")
-        }
+        HybridType::String => writeln!(out, "    _nvB.writeString('{key_lit}', {expr});"),
         HybridType::Bytes => writeln!(out, "    _nvB.writeBytes('{key_lit}', {expr});"),
-        HybridType::Value => {
-            writeln!(out, "    _nvB.writeDynamicValue('{key_lit}', {expr});")
+        // Schema validation rejects `Option<NvValue>` because `None` and `Some(null)` both
+        // encode as `NV_VAL_NULL`; this arm remains lossless if reached programmatically.
+        HybridType::Value => writeln!(out, "    _nvB.writeDynamicValue('{key_lit}', {expr});"),
+        _ => return false,
+    }
+    true
+}
+
+pub(super) fn emit_dart_direct_prop_write(
+    out: &mut CodeWriter,
+    key_lit: &str,
+    expr: &str,
+    ty: &HybridType,
+    idx: usize,
+) {
+    if emit_dart_direct_scalar_prop_write(out, key_lit, expr, ty, false) {
+        return;
+    }
+    match ty {
+        HybridType::Optional(inner) => {
+            if emit_dart_direct_scalar_prop_write(out, key_lit, expr, inner, true) {
+                return;
+            }
+            writeln!(out, "    final _nvOpt{idx} = {expr};");
+            writeln!(out, "    if (_nvOpt{idx} == null) {{");
+            writeln!(out, "      _nvB.writeNull('{key_lit}');");
+            writeln!(out, "    }} else {{");
+            writeln!(out, "      final _nvBw{idx} = BinWriter();");
+            emit_dart_bin_write(
+                out,
+                "      ",
+                &format!("_nvBw{idx}"),
+                &format!("_nvOpt{idx}"),
+                inner,
+            );
+            writeln!(
+                out,
+                "      _nvB.writeBytes('{key_lit}', _nvBw{idx}.bytes);"
+            );
+            writeln!(out, "    }}");
         }
-        HybridType::Optional(inner) => match inner.as_ref() {
-            HybridType::Bool => {
-                writeln!(out, "    _nvB.writeBool('{key_lit}', {expr});")
-            }
-            HybridType::U8
-            | HybridType::U16
-            | HybridType::Usize
-            | HybridType::I32
-            | HybridType::U32
-            | HybridType::I64
-            | HybridType::U64 => {
-                writeln!(out, "    _nvB.writeInt64('{key_lit}', {expr});")
-            }
-            HybridType::Enum(_) => {
-                writeln!(
-                    out,
-                    "    _nvB.writeInt64('{key_lit}', {expr}?.rawValue);"
-                )
-            }
-            HybridType::F32 | HybridType::F64 => {
-                writeln!(out, "    _nvB.writeDouble('{key_lit}', {expr});")
-            }
-            HybridType::String => {
-                writeln!(out, "    _nvB.writeString('{key_lit}', {expr});")
-            }
-            HybridType::Bytes => {
-                writeln!(out, "    _nvB.writeBytes('{key_lit}', {expr});")
-            }
-            // Schema validation rejects `Option<NvValue>` because `None` and `Some(null)` both
-            // encode as `NV_VAL_NULL`; this arm remains lossless if reached programmatically.
-            HybridType::Value => {
-                writeln!(out, "    _nvB.writeDynamicValue('{key_lit}', {expr});")
-            }
-            other => {
-                writeln!(out, "    final _nvOpt{idx} = {expr};");
-                writeln!(out, "    if (_nvOpt{idx} == null) {{");
-                writeln!(out, "      _nvB.writeNull('{key_lit}');");
-                writeln!(out, "    }} else {{");
-                writeln!(out, "      final _nvBw{idx} = BinWriter();");
-                emit_dart_bin_write(
-                    out,
-                    "      ",
-                    &format!("_nvBw{idx}"),
-                    &format!("_nvOpt{idx}"),
-                    other,
-                );
-                writeln!(
-                    out,
-                    "      _nvB.writeBytes('{key_lit}', _nvBw{idx}.bytes);"
-                );
-                writeln!(out, "    }}");
-            }
-        },
         other => {
             writeln!(out, "    {{");
             writeln!(out, "      final _nvBw{idx} = BinWriter();");

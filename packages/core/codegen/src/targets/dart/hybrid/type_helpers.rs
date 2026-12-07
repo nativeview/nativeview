@@ -103,10 +103,9 @@ pub(super) fn dart_direct_method_sig(m: &HybridMethodSpec) -> String {
     format!("{ret} {mname}({})", params.join(", "))
 }
 
-pub(super) fn dart_type(ty: &HybridType) -> String {
+fn dart_scalar_type(ty: &HybridType, enum_as_int: bool) -> Option<&'static str> {
     match ty {
-        HybridType::Void => "void".to_string(),
-        HybridType::Bool => "bool".to_string(),
+        HybridType::Bool => Some("bool"),
         HybridType::U8
         | HybridType::U16
         | HybridType::Usize
@@ -114,8 +113,19 @@ pub(super) fn dart_type(ty: &HybridType) -> String {
         | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
-        | HybridType::U64 => "int".to_string(),
-        HybridType::F32 | HybridType::F64 => "double".to_string(),
+        | HybridType::U64 => Some("int"),
+        HybridType::Enum(_) if enum_as_int => Some("int"),
+        HybridType::F32 | HybridType::F64 => Some("double"),
+        _ => None,
+    }
+}
+
+pub(super) fn dart_type(ty: &HybridType) -> String {
+    if let Some(scalar) = dart_scalar_type(ty, false) {
+        return scalar.to_string();
+    }
+    match ty {
+        HybridType::Void => "void".to_string(),
         HybridType::String => "String".to_string(),
         HybridType::Bytes => "Uint8List".to_string(),
         HybridType::Optional(inner) => format!("{}?", dart_type(inner)),
@@ -128,6 +138,17 @@ pub(super) fn dart_type(ty: &HybridType) -> String {
         HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
             "ffi.Pointer<ffi.Void>".to_string()
         }
+        HybridType::Bool
+        | HybridType::U8
+        | HybridType::U16
+        | HybridType::Usize
+        | HybridType::I32
+        | HybridType::ModStatus
+        | HybridType::U32
+        | HybridType::I64
+        | HybridType::U64
+        | HybridType::F32
+        | HybridType::F64 => unreachable!("handled by dart_scalar_type"),
     }
 }
 
@@ -181,18 +202,10 @@ fn dart_ffi_array_element_type(elem: &HybridType, spec: &HybridFileSpec) -> Resu
 }
 
 pub(super) fn dart_ffi_struct_field_type(ty: &HybridType, spec: &HybridFileSpec) -> Result<String, CodegenError> {
+    if let Some(scalar) = dart_scalar_type(ty, true) {
+        return Ok(scalar.to_string());
+    }
     match ty {
-        HybridType::Bool => Ok("bool".to_string()),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
-        | HybridType::I32
-        | HybridType::ModStatus
-        | HybridType::U32
-        | HybridType::I64
-        | HybridType::U64
-        | HybridType::Enum(_) => Ok("int".to_string()),
-        HybridType::F32 | HybridType::F64 => Ok("double".to_string()),
         HybridType::Struct(name) => Ok(format!("NvHybrid{name}")),
         HybridType::FixedArray { elem, .. } => {
             Ok(format!("ffi.Array<{}>", dart_ffi_array_element_type(elem, spec)?))
@@ -250,20 +263,9 @@ pub(super) fn dart_native_param_type(ty: &HybridType, spec: &HybridFileSpec) -> 
 }
 
 pub(super) fn dart_ffi_call_param_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    match ty {
-        HybridType::Bool => "bool".to_string(),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
-        | HybridType::I32
-        | HybridType::ModStatus
-        | HybridType::U32
-        | HybridType::I64
-        | HybridType::U64
-        | HybridType::Enum(_) => "int".to_string(),
-        HybridType::F32 | HybridType::F64 => "double".to_string(),
-        other => dart_native_param_type(other, spec),
-    }
+    dart_scalar_type(ty, true)
+        .map(str::to_string)
+        .unwrap_or_else(|| dart_native_param_type(ty, spec))
 }
 
 pub(super) fn dart_native_return_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
@@ -277,18 +279,9 @@ pub(super) fn dart_ffi_call_return_type(ty: &HybridType, spec: &HybridFileSpec) 
     match ty {
         HybridType::Result { .. } => "int".to_string(),
         HybridType::Void => "void".to_string(),
-        HybridType::Bool => "bool".to_string(),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
-        | HybridType::I32
-        | HybridType::ModStatus
-        | HybridType::U32
-        | HybridType::I64
-        | HybridType::U64
-        | HybridType::Enum(_) => "int".to_string(),
-        HybridType::F32 | HybridType::F64 => "double".to_string(),
-        other => dart_native_value_type(other, spec),
+        other => dart_scalar_type(other, true)
+            .map(str::to_string)
+            .unwrap_or_else(|| dart_native_value_type(other, spec)),
     }
 }
 

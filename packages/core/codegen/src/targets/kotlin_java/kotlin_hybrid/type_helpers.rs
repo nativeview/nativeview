@@ -123,82 +123,52 @@ pub(super) fn kotlin_type(ty: &HybridType) -> String {
     }
 }
 
-pub(super) fn kotlin_jni_param_type(ty: &HybridType) -> &'static str {
-    match ty {
-        HybridType::Bool => "Boolean",
+fn jni_scalar_types(ty: &HybridType) -> Option<(&'static str, &'static str)> {
+    Some(match ty {
+        HybridType::Bool => ("Boolean", "jboolean"),
         HybridType::U8
         | HybridType::U16
         | HybridType::I32
         | HybridType::U32
         | HybridType::ModStatus
-        | HybridType::Enum(_) => "Int",
-        HybridType::Usize | HybridType::I64 | HybridType::U64 => "Long",
-        HybridType::F32 => "Float",
-        HybridType::F64 => "Double",
-        HybridType::String => "String",
-        _ => "ByteBuffer",
+        | HybridType::Enum(_) => ("Int", "jint"),
+        HybridType::Usize | HybridType::I64 | HybridType::U64 => ("Long", "jlong"),
+        HybridType::F32 => ("Float", "jfloat"),
+        HybridType::F64 => ("Double", "jdouble"),
+        HybridType::String => ("String", "jstring"),
+        _ => return None,
+    })
+}
+
+fn unwrap_result_ok(ty: &HybridType) -> &HybridType {
+    match ty {
+        HybridType::Result { ok, .. } => ok.as_ref(),
+        other => other,
     }
+}
+
+pub(super) fn kotlin_jni_param_type(ty: &HybridType) -> &'static str {
+    jni_scalar_types(ty).map_or("ByteBuffer", |(kt, _)| kt)
 }
 
 pub(super) fn kotlin_jni_return_type(ty: &HybridType) -> &'static str {
-    let eff = match ty {
-        HybridType::Result { ok, .. } => ok.as_ref(),
-        other => other,
-    };
-    match eff {
-        HybridType::Void => "Unit",
-        HybridType::Bool => "Boolean",
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::I32
-        | HybridType::U32
-        | HybridType::ModStatus
-        | HybridType::Enum(_) => "Int",
-        HybridType::Usize | HybridType::I64 | HybridType::U64 => "Long",
-        HybridType::F32 => "Float",
-        HybridType::F64 => "Double",
-        HybridType::String => "String",
-        _ => "ByteArray",
+    let eff = unwrap_result_ok(ty);
+    if matches!(eff, HybridType::Void) {
+        return "Unit";
     }
+    jni_scalar_types(eff).map_or("ByteArray", |(kt, _)| kt)
 }
 
 pub(super) fn jni_cpp_param_type(ty: &HybridType) -> &'static str {
-    match ty {
-        HybridType::Bool => "jboolean",
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::I32
-        | HybridType::U32
-        | HybridType::ModStatus
-        | HybridType::Enum(_) => "jint",
-        HybridType::Usize | HybridType::I64 | HybridType::U64 => "jlong",
-        HybridType::F32 => "jfloat",
-        HybridType::F64 => "jdouble",
-        HybridType::String => "jstring",
-        _ => "jobject",
-    }
+    jni_scalar_types(ty).map_or("jobject", |(_, cpp)| cpp)
 }
 
 pub(super) fn jni_cpp_return_type(ty: &HybridType) -> &'static str {
-    let eff = match ty {
-        HybridType::Result { ok, .. } => ok.as_ref(),
-        other => other,
-    };
-    match eff {
-        HybridType::Void => "void",
-        HybridType::Bool => "jboolean",
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::I32
-        | HybridType::U32
-        | HybridType::ModStatus
-        | HybridType::Enum(_) => "jint",
-        HybridType::Usize | HybridType::I64 | HybridType::U64 => "jlong",
-        HybridType::F32 => "jfloat",
-        HybridType::F64 => "jdouble",
-        HybridType::String => "jstring",
-        _ => "jbyteArray",
+    let eff = unwrap_result_ok(ty);
+    if matches!(eff, HybridType::Void) {
+        return "void";
     }
+    jni_scalar_types(eff).map_or("jbyteArray", |(_, cpp)| cpp)
 }
 
 pub(super) fn jni_cpp_zero_return(ty: &HybridType) -> &'static str {

@@ -217,7 +217,13 @@ fn camera_c11_rust_byte_identical_roundtrip_and_adversarial() {
     // Build generated Rust camera bindings as rlib, then build a Rust staticlib exposing
     // canonical Rust-encoded bytes and Rust decode verifiers across C ABI.
     let rustc = common::rustc::Rustc::locate();
-    let cam_rlib = rustc.build_lib(&dir, "camera_hybrid", &dir.join("camera_hybrid.generated.rs"));
+    let cam_wrapper = dir.join("camera_hybrid_wrapper.rs");
+    std::fs::write(
+        &cam_wrapper,
+        "include!(\"camera_hybrid.generated.rs\");\npub struct CameraRules;\nimpl CameraContract for CameraRules {}\n",
+    )
+    .expect("write camera hybrid wrapper");
+    let cam_rlib = rustc.build_lib(&dir, "camera_hybrid", &cam_wrapper);
 
     let rust_bridge = dir.join("rust_bridge.rs");
     std::fs::write(&rust_bridge, RUST_BRIDGE_SRC).expect("write rust bridge");
