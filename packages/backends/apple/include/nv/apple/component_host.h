@@ -216,6 +216,14 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// Flushes text layout & font caches and forces re-measure/re-render across mounted text,
 /// text inputs, and top-layer modals after a live OS Dynamic Type / font-scale change.
 - (void)invalidateForDynamicTypeChange;
+/// Number of pristine native views currently held in this host's idle preallocation pool.
+- (NSUInteger)preallocPoolCount;
+/// Runs one bounded main-thread idle preallocation slice (returns count allocated).
+- (uint32_t)runIdlePreallocSlice;
+/// Immediately drains every preallocated view not yet mounted (returns drained count).
+- (NSUInteger)drainPreallocPool;
+/// Resumes idle preallocation after a memory-pressure drain/pause and re-arms the idle observer.
+- (void)resumePreallocAfterMemoryPressure;
 
 @end
 

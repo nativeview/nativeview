@@ -13,6 +13,7 @@
 #import <nv/apple/text_layout.h>
 
 #include <algorithm>
+#include <chrono>
 #include <dispatch/dispatch.h>
 #include <initializer_list>
 #include <string_view>
@@ -599,6 +600,67 @@ void check_memory_pressure_and_dynamic_type_invalidation() {
   (void)render_view(view);
 }
 
+void check_coretext_prewarm_and_idle_view_prealloc() {
+  // 1. Utility-QoS CoreText prewarm is idempotent and completes off the main thread.
+  nv::apple::prewarm_text_stack_async();
+  nv::apple::prewarm_text_stack_async();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!nv::apple::is_text_stack_prewarmed() && std::chrono::steady_clock::now() < deadline) {
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+  }
+  CHECK(nv::apple::is_text_stack_prewarmed());
+
+  // 2. Bounded idle-time preallocation fills up to budget (16 + 16 + 4 = 36) in capped slices.
+  RCTNvMacComponentView *view = macos_test::make_view();
+  (void)[view.nvHost drainPreallocPool];
+  CHECK([view.nvHost preallocPoolCount] == 0u);
+  const uint32_t firstSlice = [view.nvHost runIdlePreallocSlice];
+  CHECK(firstSlice >= 1u && firstSlice <= 2u);
+  uint32_t totalAllocated = firstSlice;
+  for (int i = 0; i < 64 && [view.nvHost preallocPoolCount] < 36u; ++i) {
+    const uint32_t n = [view.nvHost runIdlePreallocSlice];
+    CHECK(n <= 2u);
+    totalAllocated += n;
+  }
+  CHECK([view.nvHost preallocPoolCount] == 36u);
+  CHECK(totalAllocated == 36u);
+  CHECK([view.nvHost runIdlePreallocSlice] == 0u);
+
+  // 3. Reconciling new Container + Text + Scroll nodes acquires from the prealloc pool.
+  auto core_slot = [](uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); };
+  constexpr uint32_t kBox = 2u, kText = 3u, kScroll = 4u;
+  Nv02FrameBuilder b(1u);
+  b.declare_core_tables().create_nodes({1u, kBox, kText, kScroll});
+  b.set_string(core_slot(NV_TABLE_TEXT_KEY), kText, NV_TABLE_TEXT_TEXT.word, "Pooled text");
+  std::array<uint32_t, NV_TABLE_SCROLL_WORDS> sc{};
+  std::copy(std::begin(NV_TABLE_SCROLL_DEFAULTS), std::end(NV_TABLE_SCROLL_DEFAULTS), sc.begin());
+  b.patch(core_slot(NV_TABLE_SCROLL_KEY), kScroll,
+          set_field(sc, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL), sc);
+  b.set_children(1u, {kBox, kText, kScroll});
+  const std::vector<uint8_t> frame = b.finish();
+  CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
+  CHECK([view.nvHost preallocPoolCount] == 33u);
+  CHECK([view nativeViewForNodeId:kBox] != nil);
+  CHECK([view nativeViewForNodeId:kText] != nil);
+  NSView *scrollView = [view nativeViewForNodeId:kScroll];
+  CHECK([scrollView isKindOfClass:[NSScrollView class]]);
+  NSView *doc = ((NSScrollView *)scrollView).documentView;
+  CHECK([doc isKindOfClass:[NvAppleContainerView class]] && ((NvAppleContainerView *)doc).nvNodeId == kScroll);
+
+  // 4. Memory pressure drains and pauses preallocation until explicitly resumed.
+  [view.nvHost notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL];
+  CHECK([view.nvHost preallocPoolCount] == 0u);
+  CHECK([view.nvHost runIdlePreallocSlice] == 0u);
+
+  [view.nvHost resumePreallocAfterMemoryPressure];
+  CHECK([view.nvHost runIdlePreallocSlice] >= 1u);
+  CHECK([view.nvHost preallocPoolCount] >= 1u);
+
+  // 5. Session teardown immediately drains any remaining pooled views.
+  [view.nvHost teardownSession];
+  CHECK([view.nvHost preallocPoolCount] == 0u);
+}
+
 }  // namespace
 
 int main() {
@@ -709,7 +771,8 @@ int main() {
     check_off_main_thread_handoff_and_reuse();
     check_sensitive_input_cache_isolation();
     check_memory_pressure_and_dynamic_type_invalidation();
-    cases += 3;
+    check_coretext_prewarm_and_idle_view_prealloc();
+    cases += 4;
 
     std::printf("macos_text_fit_test: %s (%d case(s), %d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", cases,
                 g_failures);

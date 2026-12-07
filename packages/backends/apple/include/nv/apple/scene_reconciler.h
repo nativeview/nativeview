@@ -62,6 +62,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) uint32_t lastReconciledMovedCount;
 @property (nonatomic, readonly) uint32_t lastReconciledRemovedCount;
 @property (nonatomic, readonly) NSUInteger mountedViewCount;
+@property (nonatomic, readonly) NSUInteger preallocPoolCount;
+@property (nonatomic, readonly) BOOL needsIdlePrealloc;
 @property (nonatomic, readonly, nullable) NvPlatformView *contentContainerView;
 @property (nonatomic, readonly, nullable) NvAppleOverlayContainerView *overlayContainerView;
 
@@ -79,6 +81,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)blurNodeId:(uint32_t)nodeId;
 - (uint32_t)focusedPluginNodeId;
 - (void)clearNativeNodeViews;
+/// Runs one bounded main-thread idle preallocation slice within `frameBudgetNs`.
+- (uint32_t)preallocateIdleViewsWithBudgetNs:(uint64_t)frameBudgetNs;
+/// Immediately drains every preallocated view not yet mounted.
+- (NSUInteger)drainPreallocPool;
+/// Resumes idle preallocation after a memory-pressure drain/pause.
+- (void)resumePreallocAfterMemoryPressure;
 /// Forwards OS memory pressure or backgrounding to all registered component plugins.
 - (void)notifyMemoryPressure:(NvMemoryPressureLevel)level;
 /// Forces the next `syncFromScene:` to run a full pass (re-evaluating plugin tags without

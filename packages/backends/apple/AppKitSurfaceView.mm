@@ -192,6 +192,9 @@ using nv::apple::NodeView;
 
   if (node.kind == NodeKind::Scroll && [view isKindOfClass:[NSScrollView class]]) {
     NSScrollView *scroll = (NSScrollView *)view;
+    if ([scroll.documentView isKindOfClass:[NvAppleContainerView class]]) {
+      ((NvAppleContainerView *)scroll.documentView).nvNodeId = node.node_id;
+    }
     if ([scroll isKindOfClass:[NvMacScrollView class]]) {
       NvMacScrollView *nvScroll = (NvMacScrollView *)scroll;
       nvScroll.nvNodeId = node.node_id;

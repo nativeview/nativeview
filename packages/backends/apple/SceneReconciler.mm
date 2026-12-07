@@ -1,6 +1,7 @@
 #import <nv/apple/scene_reconciler.h>
 #import <nv/apple/component_host.h>
 #import <nv/apple/paint_host_view.h>
+#import <nv/apple/prealloc_pool.h>
 #import <nv/apple/scene_nodes.h>
 #import <nv/apple/scroll_sync.h>
 #import <nv/apple/table_plugin_registry.h>
@@ -86,6 +87,7 @@ struct NvAppleAdapter {
   std::vector<uint32_t> extra_paint_dirty;
   std::unordered_set<uint32_t> prepared_paint_nodes;
   host::ResourceUsers extra_paint_res_users;
+  nv::apple::PreallocPoolHost prealloc;
 
   void ensure_containers() { top_layer.ensure([views nvHostRootView]); }
   void resolve_clip_path(NodeView &v) const {
@@ -369,7 +371,7 @@ struct NvAppleAdapter {
     }
     const NodeView v = nv::apple::node_view(n);
     AppleView h;
-    h.view = [views nvCreateNativeViewForNode:v] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
+    h.view = prealloc.acquire_for_node(v) ?: [views nvCreateNativeViewForNode:v] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
     h.kind = v.kind;
     h.node_id = n.id;
     ids[(__bridge const void *)h.view] = n.id;
@@ -556,6 +558,8 @@ struct NvAppleAdapter {
 - (nullable NvAppleComponentHost *)componentHost { return _adapter.host; }
 - (void)setComponentHost:(nullable NvAppleComponentHost *)componentHost { _adapter.host = componentHost; }
 - (NSUInteger)mountedViewCount { return _tree.size(); }
+- (NSUInteger)preallocPoolCount { return _adapter.prealloc.count(); }
+- (BOOL)needsIdlePrealloc { return _adapter.prealloc.needs_prealloc() ? YES : NO; }
 - (nullable NvPlatformView *)contentContainerView { return _adapter.top_layer.content; }
 - (nullable NvAppleOverlayContainerView *)overlayContainerView { return _adapter.top_layer.overlay; }
 - (nv::host::TopLayerPolicy)topLayer { return _tree.top_layer(); }
@@ -603,12 +607,18 @@ struct NvAppleAdapter {
 
 - (void)clearNativeNodeViews {
   _tree.clear(_adapter);
+  _adapter.prealloc.drain(_adapter.views, false);
   _adapter.plugins.clear_all_plugins();
   _adapter.has_paint_epoch = false;
   _adapter.top_layer.clear();
 }
 
+- (uint32_t)preallocateIdleViewsWithBudgetNs:(uint64_t)frameBudgetNs { return _adapter.prealloc.run_idle_slice(_adapter.views, frameBudgetNs); }
+- (NSUInteger)drainPreallocPool { return _adapter.prealloc.drain(_adapter.views, false); }
+- (void)resumePreallocAfterMemoryPressure { _adapter.prealloc.resume(); }
+
 - (void)notifyMemoryPressure:(NvMemoryPressureLevel)level {
+  _adapter.prealloc.drain(_adapter.views, true);
   _adapter.plugins.notify_memory_pressure(level);
 }
 

@@ -21,6 +21,7 @@ namespace {
 
 constexpr size_t kMaxCachedLayouts = 256u;
 constexpr NSUInteger kMaxCachedTextLen = 2048u;
+std::atomic<bool> g_text_stack_prewarmed{false};
 
 /// The fixed line height of `para` (`minimumLineHeight == maximumLineHeight`), or `0` (auto).
 CGFloat fixed_line_height(NSParagraphStyle *para) {
@@ -197,6 +198,46 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
   container.lineFragmentPadding = 0.0;
   container.maximumNumberOfLines = static_cast<NSUInteger>(max_lines);
   container.lineBreakMode = max_lines > 0u ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
+}
+
+void prewarm_text_stack_async() noexcept {
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      CTFontRef sysFont = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 14.0, nullptr);
+      if (sysFont != nullptr) {
+        if (CTFontDescriptorRef desc = CTFontCopyFontDescriptor(sysFont); desc != nullptr) {
+          if (CTFontRef matched = CTFontCreateWithFontDescriptor(desc, 14.0, nullptr); matched != nullptr) {
+            CFRelease(matched);
+          }
+          CFRelease(desc);
+        }
+        const void *keys[] = {kCTFontAttributeName};
+        const void *vals[] = {sysFont};
+        CFDictionaryRef attrs = CFDictionaryCreate(
+            kCFAllocatorDefault, keys, vals, 1,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (attrs != nullptr) {
+          if (CFAttributedStringRef str = CFAttributedStringCreate(kCFAllocatorDefault, CFSTR("Ag"), attrs);
+              str != nullptr) {
+            if (CTFramesetterRef fs = CTFramesetterCreateWithAttributedString(str); fs != nullptr) {
+              (void)CTFramesetterSuggestFrameSizeWithConstraints(
+                  fs, CFRangeMake(0, 0), nullptr, CGSizeMake(200.0, 200.0), nullptr);
+              CFRelease(fs);
+            }
+            CFRelease(str);
+          }
+          CFRelease(attrs);
+        }
+        CFRelease(sysFont);
+      }
+      g_text_stack_prewarmed.store(true, std::memory_order_release);
+    });
+  });
+}
+
+bool is_text_stack_prewarmed() noexcept {
+  return g_text_stack_prewarmed.load(std::memory_order_acquire);
 }
 
 }  // namespace nv::apple

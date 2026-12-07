@@ -1,4 +1,5 @@
 #import "ComponentHostInternal.h"
+#import <nv/apple/text_layout.h>
 
 #include <nv/host/drag_events.hpp>
 
@@ -73,6 +74,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [self _syncIntrinsicSizeCallback];
     [self _installMemoryPressureObservers];
     [self _installTopLayerInput];
+    nv::apple::prewarm_text_stack_async();
   }
   return self;
 }
@@ -606,6 +608,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   _reconciling = NO;
   ++_syncGeneration;
   [self _settleOverlayFocusFrom:focusedBefore];
+  [self _armIdlePreallocObserver];
 }
 
 /// Payload of resource `id` matching `expectedKind` (copied: it borrows the scene guard).

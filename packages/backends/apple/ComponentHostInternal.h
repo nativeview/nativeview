@@ -64,6 +64,7 @@ NS_ASSUME_NONNULL_BEGIN
   uint32_t _trackedFocusedNodeId;
   uint32_t _virtualFocusedNodeId;
   id<NSObject> _Nullable _reduceMotionObserver;
+  CFRunLoopObserverRef _Nullable _idlePreallocObserver;
 #if TARGET_OS_OSX
   dispatch_source_t _memoryPressureSource;
   /// App-local event monitors: top-layer press on pointer DOWN, Tab trapped in the topmost modal.
@@ -112,6 +113,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NvAppleComponentHost (MemoryPressureInternal)
 - (void)_installMemoryPressureObservers;
 - (void)_removeMemoryPressureObservers;
+- (void)_armIdlePreallocObserver;
+- (void)_disarmIdlePreallocObserver;
 @end
 
 /// Top-layer input and focus hooks, implemented by `NvAppleComponentHost (TopLayer)`.

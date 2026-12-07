@@ -2,14 +2,88 @@
 #import <nv/apple/text_core.h>
 #import <nv/apple/text_layout.h>
 
+#include <nv/host/view_prealloc.hpp>
+
+#include <algorithm>
+
+namespace {
+
+uint64_t nv_apple_frame_budget_ns() noexcept {
+  NSInteger fps = 60;
+#if TARGET_OS_OSX
+  if (@available(macOS 12.0, *)) {
+    if (NSScreen *screen = NSScreen.mainScreen; screen != nil && screen.maximumFramesPerSecond > 0) {
+      fps = screen.maximumFramesPerSecond;
+    }
+  }
+#else
+  if (UIScreen *screen = UIScreen.mainScreen; screen != nil && screen.maximumFramesPerSecond > 0) {
+    fps = screen.maximumFramesPerSecond;
+  }
+#endif
+  const NSInteger clamped = std::clamp<NSInteger>(fps, 60, 120);
+  return 1'000'000'000ULL / static_cast<uint64_t>(clamped);
+}
+
+}  // namespace
+
 /// OS memory pressure & Dynamic Type: flushes text caches and notifies runtime/plugins.
 @implementation NvAppleComponentHost (MemoryPressure)
 
 - (void)notifyMemoryPressure:(NvMemoryPressureLevel)level {
+  [self _disarmIdlePreallocObserver];
   [NvAppleTextLayout clearSharedCache];
   nv_apple_text_clear_font_cache();
   (void)_session.notify_memory_pressure(level);
   [_reconciler notifyMemoryPressure:level];
+}
+
+- (NSUInteger)preallocPoolCount { return _reconciler.preallocPoolCount; }
+
+- (uint32_t)runIdlePreallocSlice {
+  if (_tornDown || _reconciling) return 0u;
+  return [_reconciler preallocateIdleViewsWithBudgetNs:nv_apple_frame_budget_ns()];
+}
+
+- (NSUInteger)drainPreallocPool {
+  [self _disarmIdlePreallocObserver];
+  return [_reconciler drainPreallocPool];
+}
+
+- (void)resumePreallocAfterMemoryPressure {
+  if (_tornDown) return;
+  [_reconciler resumePreallocAfterMemoryPressure];
+  [self _armIdlePreallocObserver];
+}
+
+- (void)_armIdlePreallocObserver {
+  if (_tornDown || _idlePreallocObserver != nullptr || !_reconciler.needsIdlePrealloc) return;
+  __weak NvAppleComponentHost *weakSelf = self;
+  _idlePreallocObserver = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, LONG_MAX,
+      ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+        (void)activity;
+        NvAppleComponentHost *strongSelf = weakSelf;
+        if (strongSelf == nil || strongSelf->_tornDown) {
+          if (observer != nullptr) CFRunLoopObserverInvalidate(observer);
+          return;
+        }
+        if (strongSelf->_reconciling) return;
+        (void)[strongSelf->_reconciler preallocateIdleViewsWithBudgetNs:nv_apple_frame_budget_ns()];
+        if (!strongSelf->_reconciler.needsIdlePrealloc) [strongSelf _disarmIdlePreallocObserver];
+      });
+  if (_idlePreallocObserver != nullptr) {
+    CFRunLoopAddObserver(CFRunLoopGetMain(), _idlePreallocObserver, kCFRunLoopCommonModes);
+  }
+}
+
+- (void)_disarmIdlePreallocObserver {
+  if (_idlePreallocObserver != nullptr) {
+    CFRunLoopRemoveObserver(CFRunLoopGetMain(), _idlePreallocObserver, kCFRunLoopCommonModes);
+    CFRunLoopObserverInvalidate(_idlePreallocObserver);
+    CFRelease(_idlePreallocObserver);
+    _idlePreallocObserver = nullptr;
+  }
 }
 
 - (void)invalidateForDynamicTypeChange {
@@ -99,9 +173,11 @@
                                                   }
                                                 }];
 #endif
+  [self _armIdlePreallocObserver];
 }
 
 - (void)_removeMemoryPressureObservers {
+  [self _disarmIdlePreallocObserver];
 #if TARGET_OS_OSX
   if (_memoryPressureSource != nil) {
     dispatch_source_cancel(_memoryPressureSource);
