@@ -1,6 +1,8 @@
 package io.github.nativeview.notifications.flutter
 
 import android.app.Activity
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -9,7 +11,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.notifications.NativeNotificationsHost
-import io.github.nativeview.notifications.generated.NvNotificationsPolicy
+import io.github.nativeview.notifications.NotificationValidator
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -17,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Native Android Flutter plugin bridging `io.github.nativeview.notifications/host` directly onto
  * [NativeNotificationsHost] (`NotificationManager`, `NotificationChannel`, `POST_NOTIFICATIONS`,
- * and `NotificationActionReceiver`) with zero duplicated OS notification logic.
+ * and `NotificationActionReceiver`) with zero duplicated OS notification or validation logic.
  */
 class NotificationsFlutterPlugin(
     private val hostFactory: ((android.content.Context) -> NativeNotificationsHost)? = null,
@@ -32,6 +34,8 @@ class NotificationsFlutterPlugin(
     private var nativeHost: NativeNotificationsHost? = null
     private var activityBinding: ActivityPluginBinding? = null
     private var activityRef: WeakReference<Activity>? = null
+    private val mainLooper: Looper = Looper.getMainLooper()
+    private val mainHandler: Handler = Handler(mainLooper)
 
     @Volatile
     private var detached: Boolean = true
@@ -44,6 +48,34 @@ class NotificationsFlutterPlugin(
         val result: MethodChannel.Result,
     ) {
         val replied = AtomicBoolean(false)
+    }
+
+    private fun replyOnMain(action: () -> Unit) {
+        if (Looper.myLooper() == mainLooper) {
+            action()
+        } else {
+            mainHandler.post(action)
+        }
+    }
+
+    private fun drainAndFailPendingPermissions(
+        host: NativeNotificationsHost?,
+        statusCode: Int,
+        message: String,
+    ) {
+        val pending: List<Pair<Int, PendingPermission>>
+        synchronized(permLock) {
+            pending = pendingPermResults.entries.map { it.key to it.value }
+            pendingPermResults.clear()
+        }
+        for ((reqCode, entry) in pending) {
+            host?.cancelPermissionRequest(reqCode)
+            if (entry.replied.compareAndSet(false, true)) {
+                replyOnMain {
+                    entry.result.error("NV_$statusCode", message, null)
+                }
+            }
+        }
     }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -60,22 +92,13 @@ class NotificationsFlutterPlugin(
         channel?.setMethodCallHandler(null)
         channel = null
 
-        val pending: List<PendingPermission>
-        synchronized(permLock) {
-            pending = ArrayList(pendingPermResults.values)
-            pendingPermResults.clear()
-        }
-        for (entry in pending) {
-            if (entry.replied.compareAndSet(false, true)) {
-                entry.result.error(
-                    "NV_${WireCodec.ModStatus.NULL_HANDLE.code}",
-                    "Notifications plugin detached",
-                    null,
-                )
-            }
-        }
-
-        nativeHost?.dispose()
+        val host = nativeHost
+        drainAndFailPendingPermissions(
+            host,
+            WireCodec.ModStatus.NULL_HANDLE.code,
+            "Notifications plugin detached",
+        )
+        host?.dispose()
         nativeHost = null
     }
 
@@ -97,6 +120,11 @@ class NotificationsFlutterPlugin(
 
     override fun onDetachedFromActivity() {
         onDetachedFromActivityForConfigChanges()
+        drainAndFailPendingPermissions(
+            nativeHost,
+            WireCodec.ModStatus.CANCELLED.code,
+            "Activity detached while requesting notification permission",
+        )
     }
 
     override fun onRequestPermissionsResult(
@@ -113,11 +141,18 @@ class NotificationsFlutterPlugin(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val host = if (detached) null else nativeHost
         if (host == null) {
-            result.error(
-                "NV_${WireCodec.ModStatus.NULL_HANDLE.code}",
-                "Notifications plugin detached",
-                null,
-            )
+            replyOnMain {
+                result.error(
+                    "NV_${WireCodec.ModStatus.NULL_HANDLE.code}",
+                    "Notifications plugin detached",
+                    null,
+                )
+            }
+            return
+        }
+
+        if (call.method == "requestPermission") {
+            handleRequestPermission(host, result)
             return
         }
 
@@ -126,7 +161,6 @@ class NotificationsFlutterPlugin(
                 "checkPermission" -> {
                     result.success(host.checkPermission(activityRef?.get()))
                 }
-                "requestPermission" -> handleRequestPermission(host, result)
                 "scheduleOrShow" -> handleScheduleOrShow(host, call, result)
                 "cancelNotification" -> handleCancelNotification(host, call, result)
                 "cancelAll" -> {
@@ -182,20 +216,40 @@ class NotificationsFlutterPlugin(
                 }
             }
             if (defer) return@PermissionCallback
-            synchronized(permLock) {
-                pendingPermResults.remove(reqCode)
-            }
-            if (!detached && pending.replied.compareAndSet(false, true)) {
-                result.success(perm)
+            val removed = synchronized(permLock) { pendingPermResults.remove(reqCode) }
+            if (removed != null && !detached && pending.replied.compareAndSet(false, true)) {
+                replyOnMain {
+                    result.success(perm)
+                }
             }
         }
 
         val status = try {
             host.requestPermission(activityRef?.get(), reqCode, callback)
+        } catch (e: WireCodec.DirectException) {
+            synchronized(callLock) { inCall = false }
+            synchronized(permLock) { pendingPermResults.remove(reqCode) }
+            host.cancelPermissionRequest(reqCode)
+            if (pending.replied.compareAndSet(false, true)) {
+                replyOnMain {
+                    result.error("NV_${e.statusCode()}", e.message, null)
+                }
+            }
+            return
         } catch (e: Throwable) {
             synchronized(callLock) { inCall = false }
             synchronized(permLock) { pendingPermResults.remove(reqCode) }
-            throw e
+            host.cancelPermissionRequest(reqCode)
+            if (pending.replied.compareAndSet(false, true)) {
+                replyOnMain {
+                    result.error(
+                        "NV_${WireCodec.ModStatus.INTERNAL_ERROR.code}",
+                        e.message ?: "notifications requestPermission failed",
+                        null,
+                    )
+                }
+            }
+            return
         }
 
         val immediatePerm = synchronized(callLock) {
@@ -205,8 +259,11 @@ class NotificationsFlutterPlugin(
 
         if (status != NativeNotificationsHost.STATUS_OK) {
             synchronized(permLock) { pendingPermResults.remove(reqCode) }
+            host.cancelPermissionRequest(reqCode)
             if (pending.replied.compareAndSet(false, true)) {
-                result.error("NV_$status", "requestPermission failed (status=$status)", null)
+                replyOnMain {
+                    result.error("NV_$status", "requestPermission failed (status=$status)", null)
+                }
             }
             return
         }
@@ -214,7 +271,9 @@ class NotificationsFlutterPlugin(
         if (immediatePerm != null) {
             synchronized(permLock) { pendingPermResults.remove(reqCode) }
             if (pending.replied.compareAndSet(false, true)) {
-                result.success(immediatePerm)
+                replyOnMain {
+                    result.success(immediatePerm)
+                }
             }
         }
     }
@@ -226,49 +285,27 @@ class NotificationsFlutterPlugin(
     ) {
         val id = call.argument<Any?>("id") as? String
             ?: throw invalidArg("scheduleOrShow requires string argument 'id'")
-        if (!isValidIdentifier(id)) {
-            throw invalidArg("invalid notification id")
-        }
-
         val title = call.argument<Any?>("title") as? String
             ?: throw invalidArg("scheduleOrShow requires string argument 'title'")
-        if (title.indexOf('\u0000') >= 0 || !hasVisibleContent(title)) {
-            throw invalidArg("notification title must have visible content without NUL bytes")
-        }
 
         val rawBody = call.argument<Any?>("body")
         val body = when (rawBody) {
             null -> ""
-            is String -> {
-                if (rawBody.indexOf('\u0000') >= 0) {
-                    throw invalidArg("notification body must not contain NUL bytes")
-                }
-                rawBody
-            }
+            is String -> rawBody
             else -> throw invalidArg("notification body must be a string")
         }
 
         val rawSubtitle = call.argument<Any?>("subtitle")
         val subtitle = when (rawSubtitle) {
             null -> null
-            is String -> {
-                if (rawSubtitle.indexOf('\u0000') >= 0) {
-                    throw invalidArg("notification subtitle must not contain NUL bytes")
-                }
-                rawSubtitle
-            }
+            is String -> rawSubtitle
             else -> throw invalidArg("notification subtitle must be a string or null")
         }
 
         val rawTag = call.argument<Any?>("tag")
         val tag = when (rawTag) {
             null -> null
-            is String -> {
-                if (!isValidIdentifier(rawTag)) {
-                    throw invalidArg("invalid notification tag")
-                }
-                rawTag
-            }
+            is String -> rawTag
             else -> throw invalidArg("notification tag must be a string or null")
         }
 
@@ -296,15 +333,10 @@ class NotificationsFlutterPlugin(
         val actionLabels = when (rawActions) {
             null -> emptyList()
             is List<*> -> {
-                if (rawActions.size > NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS) {
-                    throw invalidArg(
-                        "notification actionLabels exceeded ${NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS}",
-                    )
-                }
                 val parsed = ArrayList<String>(rawActions.size)
                 for (entry in rawActions) {
-                    if (entry !is String || entry.indexOf('\u0000') >= 0 || !hasVisibleContent(entry)) {
-                        throw invalidArg("notification action label must have visible content without NUL bytes")
+                    if (entry !is String) {
+                        throw invalidArg("notification actionLabels must be a list of strings")
                     }
                     parsed.add(entry)
                 }
@@ -313,15 +345,24 @@ class NotificationsFlutterPlugin(
             else -> throw invalidArg("notification actionLabels must be a list of strings")
         }
 
-        val status = host.scheduleOrShow(
+        val clean = NotificationValidator.validateAndSanitize(
             id,
             title,
             body,
             subtitle,
             tag,
+            actionLabels,
+        ) ?: throw invalidArg("invalid notification request")
+
+        val status = host.scheduleOrShow(
+            clean.id,
+            clean.title,
+            clean.body,
+            clean.subtitle,
+            clean.tag,
             urgency,
             silent,
-            actionLabels,
+            clean.actionLabels,
         )
         requireOk(status, "scheduleOrShow failed")
         result.success(null)
@@ -334,7 +375,7 @@ class NotificationsFlutterPlugin(
     ) {
         val id = call.argument<Any?>("id") as? String
             ?: throw invalidArg("cancelNotification requires string argument 'id'")
-        if (!isValidIdentifier(id)) {
+        if (!NotificationValidator.isValidId(id)) {
             throw invalidArg("invalid notification id")
         }
         requireOk(host.cancel(id), "cancelNotification failed")
@@ -361,56 +402,6 @@ class NotificationsFlutterPlugin(
             if (status != NativeNotificationsHost.STATUS_OK) {
                 throw WireCodec.DirectException(status, "$message (status=$status)")
             }
-        }
-
-        private fun isDisallowedControlOrBidi(cp: Int): Boolean =
-            (cp in 0x0080..0x009F) ||
-                cp == 0x061C ||
-                (cp in 0x200E..0x200F) ||
-                (cp in 0x2028..0x202E) ||
-                (cp in 0x2066..0x2069)
-
-        private fun isZeroWidthInvisible(cp: Int): Boolean =
-            cp == 0x00AD ||
-                cp == 0x034F ||
-                cp == 0x180E ||
-                (cp in 0x200B..0x200D) ||
-                cp == 0x2060 ||
-                cp == 0xFEFF
-
-        private fun hasVisibleContent(value: String): Boolean {
-            var i = 0
-            while (i < value.length) {
-                val cp = value.codePointAt(i)
-                i += Character.charCount(cp)
-                if (cp < 0x20 || cp == 0x20 || cp == 0x7F ||
-                    isDisallowedControlOrBidi(cp) || isZeroWidthInvisible(cp) ||
-                    Character.isWhitespace(cp) || Character.isISOControl(cp)
-                ) {
-                    continue
-                }
-                return true
-            }
-            return false
-        }
-
-        private fun isValidIdentifier(value: String): Boolean {
-            if (value.isEmpty()) return false
-            if (value.toByteArray(Charsets.UTF_8).size > NvNotificationsPolicy.MAX_NOTIFICATION_ID_BYTES) {
-                return false
-            }
-            var i = 0
-            while (i < value.length) {
-                val cp = value.codePointAt(i)
-                i += Character.charCount(cp)
-                if (cp <= 0x20 || cp == 0x7F ||
-                    isDisallowedControlOrBidi(cp) || isZeroWidthInvisible(cp) ||
-                    Character.isWhitespace(cp) || Character.isISOControl(cp)
-                ) {
-                    return false
-                }
-            }
-            return true
         }
     }
 }

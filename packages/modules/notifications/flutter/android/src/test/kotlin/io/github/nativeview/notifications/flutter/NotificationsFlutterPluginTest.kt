@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.BinaryMessenger
@@ -347,6 +348,120 @@ class NotificationsFlutterPluginTest {
         assertEquals(
             "NV_${WireCodec.ModStatus.NULL_HANDLE.code}",
             invoke("checkPermission").errorCode,
+        )
+    }
+
+    @Test
+    fun inFlightRequestPermissionHandlesActivityDetachConfigChangesEngineDetachAndThrowsWithoutDoubleReply() {
+        // 1. onDetachedFromActivity() fails in-flight requestPermission with NV_-6 and suppresses late result.
+        val act1 = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val bind1 = FakeActivityBinding(act1)
+        plugin.onAttachedToActivity(bind1)
+
+        val detachActRes = invoke("requestPermission")
+        assertEquals(0, detachActRes.replyCount)
+        val req1 = shadowOf(act1).lastRequestedPermission
+        plugin.onDetachedFromActivity()
+        assertEquals(1, detachActRes.replyCount)
+        assertEquals("NV_${WireCodec.ModStatus.CANCELLED.code}", detachActRes.errorCode)
+
+        // Late OS result must be ignored (no double reply).
+        assertFalse(
+            plugin.onRequestPermissionsResult(
+                req1.requestCode,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                intArrayOf(PackageManager.PERMISSION_GRANTED),
+            ),
+        )
+        assertEquals(1, detachActRes.replyCount)
+
+        // 2. onDetachedFromActivityForConfigChanges() preserves in-flight request across rotation.
+        val act2 = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val bind2 = FakeActivityBinding(act2)
+        plugin.onAttachedToActivity(bind2)
+
+        val configRes = invoke("requestPermission")
+        assertEquals(0, configRes.replyCount)
+        val req2 = shadowOf(act2).lastRequestedPermission
+        plugin.onDetachedFromActivityForConfigChanges()
+        assertEquals(0, configRes.replyCount)
+
+        val act2New = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val bind2New = FakeActivityBinding(act2New)
+        plugin.onReattachedToActivityForConfigChanges(bind2New)
+
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        // Dispatch callback from a background thread to verify main-looper marshalling.
+        val bg = Thread {
+            plugin.onRequestPermissionsResult(
+                req2.requestCode,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                intArrayOf(PackageManager.PERMISSION_GRANTED),
+            )
+        }
+        bg.start()
+        bg.join()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, configRes.replyCount)
+        assertTrue(configRes.successCalled)
+        assertEquals(NativeNotificationsHost.PERM_GRANTED, configRes.successValue)
+        plugin.onDetachedFromActivity()
+
+        // 3. Throwing Activity.requestPermissions replies exactly ONCE with NV_-8 (no double reply).
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val throwingActivity = object : Activity() {
+            override fun startActivityForResult(intent: Intent, requestCode: Int) {
+                throw IllegalStateException("boom")
+            }
+            override fun startActivityForResult(
+                intent: Intent,
+                requestCode: Int,
+                options: android.os.Bundle?,
+            ) {
+                throw IllegalStateException("boom")
+            }
+        }
+        plugin.onAttachedToActivity(FakeActivityBinding(throwingActivity))
+        val errRes = invoke("requestPermission")
+        assertEquals(1, errRes.replyCount)
+        assertEquals("NV_${WireCodec.ModStatus.INTERNAL_ERROR.code}", errRes.errorCode)
+        plugin.onDetachedFromActivity()
+
+        // 4. onDetachedFromEngine() fails in-flight requestPermission once with NV_-10.
+        val act3 = Robolectric.buildActivity(Activity::class.java).setup().get()
+        plugin.onAttachedToActivity(FakeActivityBinding(act3))
+        val engineDetachRes = invoke("requestPermission")
+        assertEquals(0, engineDetachRes.replyCount)
+        val req3 = shadowOf(act3).lastRequestedPermission
+        plugin.onDetachedFromEngine(binding)
+        assertEquals(1, engineDetachRes.replyCount)
+        assertEquals("NV_${WireCodec.ModStatus.NULL_HANDLE.code}", engineDetachRes.errorCode)
+        assertFalse(
+            plugin.onRequestPermissionsResult(
+                req3.requestCode,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                intArrayOf(PackageManager.PERMISSION_GRANTED),
+            ),
+        )
+        assertEquals(1, engineDetachRes.replyCount)
+    }
+
+    @Test
+    fun manifestDeclaresPostNotificationsPermissionAndActionReceiver() {
+        val pm = context.packageManager
+        val pkgInfo = pm.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS,
+        )
+        assertTrue(
+            "POST_NOTIFICATIONS must be declared in Flutter Android manifest",
+            pkgInfo.requestedPermissions?.contains(Manifest.permission.POST_NOTIFICATIONS) == true,
+        )
+        assertTrue(
+            "NotificationActionReceiver must be declared in Flutter Android manifest",
+            pkgInfo.receivers?.any {
+                it.name == NotificationActionReceiver::class.java.name && !it.exported
+            } == true,
         )
     }
 }

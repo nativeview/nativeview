@@ -10,7 +10,6 @@ import io.github.nativeview.hybrid.NotificationEventKind
 import io.github.nativeview.hybrid.NotificationEventRecord
 import io.github.nativeview.hybrid.NotificationPermission
 import io.github.nativeview.hybrid.NotificationRequest
-import io.github.nativeview.notifications.generated.NvNotificationsPolicy
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -87,9 +86,14 @@ class AndroidNotificationsHost(
     /** Detaches listeners, suppresses pending permission callbacks, and disposes [nativeHost]. */
     fun dispose() {
         disposed = true
+        val pendingCodes: List<Int>
         synchronized(lock) {
+            pendingCodes = ArrayList(inFlight.values)
             inFlight.clear()
             cancelled.clear()
+        }
+        for (code in pendingCodes) {
+            nativeHost.cancelPermissionRequest(code)
         }
         nativeHost.dispose()
     }
@@ -109,13 +113,17 @@ class AndroidNotificationsHost(
             return
         }
         val reqCode = allocateRequestCode()
+        var supersededCode: Int? = null
         val alreadyCancelled = synchronized(lock) {
-            if (cancelled.remove(requestId)) {
+            if (disposed || cancelled.remove(requestId)) {
                 true
             } else {
-                inFlight[requestId] = reqCode
+                supersededCode = inFlight.put(requestId, reqCode)
                 false
             }
+        }
+        if (supersededCode != null) {
+            nativeHost.cancelPermissionRequest(supersededCode!!)
         }
         if (alreadyCancelled) return
 
@@ -147,15 +155,15 @@ class AndroidNotificationsHost(
                 nativeHost.requestPermission(activityRef?.get(), reqCode, cb)
             } catch (e: WireCodec.DirectException) {
                 synchronized(callLock) { inCall = false }
-                synchronized(lock) { inFlight.remove(requestId) }
-                if (completed.compareAndSet(false, true)) {
+                val active = synchronized(lock) { !disposed && inFlight.remove(requestId) == reqCode }
+                if (active && completed.compareAndSet(false, true)) {
                     onDone(e.statusCode(), null)
                 }
                 return@execute
             } catch (_: Throwable) {
                 synchronized(callLock) { inCall = false }
-                synchronized(lock) { inFlight.remove(requestId) }
-                if (completed.compareAndSet(false, true)) {
+                val active = synchronized(lock) { !disposed && inFlight.remove(requestId) == reqCode }
+                if (active && completed.compareAndSet(false, true)) {
                     onDone(WireCodec.ModStatus.INTERNAL_ERROR.code, null)
                 }
                 return@execute
@@ -166,8 +174,8 @@ class AndroidNotificationsHost(
                 syncPerm
             }
             if (status != NativeNotificationsHost.STATUS_OK) {
-                synchronized(lock) { inFlight.remove(requestId) }
-                if (completed.compareAndSet(false, true)) {
+                val active = synchronized(lock) { !disposed && inFlight.remove(requestId) == reqCode }
+                if (active && completed.compareAndSet(false, true)) {
                     onDone(status, null)
                 }
                 return@execute
@@ -182,22 +190,32 @@ class AndroidNotificationsHost(
     }
 
     override fun scheduleOrShow(surfaceToken: Long, request: NotificationRequest) {
-        validateRequest(request)
-        val status = nativeHost.scheduleOrShow(
+        val clean = NotificationValidator.validateAndSanitize(
             request.id,
             request.title,
             request.body,
             request.subtitle,
             request.tag,
+            request.actionLabels,
+        ) ?: throw WireCodec.DirectException(
+            WireCodec.ModStatus.INVALID_ARG.code,
+            "invalid notification request",
+        )
+        val status = nativeHost.scheduleOrShow(
+            clean.id,
+            clean.title,
+            clean.body,
+            clean.subtitle,
+            clean.tag,
             request.urgency.rawValue,
             request.silent,
-            request.actionLabels,
+            clean.actionLabels,
         )
         requireOk(status, "scheduleOrShow failed")
     }
 
     override fun cancelNotification(surfaceToken: Long, id: String) {
-        if (!isValidIdentifier(id)) {
+        if (!NotificationValidator.isValidId(id)) {
             throw WireCodec.DirectException(
                 WireCodec.ModStatus.INVALID_ARG.code,
                 "invalid notification id",
@@ -227,15 +245,21 @@ class AndroidNotificationsHost(
     }
 
     override fun cancel(surfaceToken: Long, requestId: Long) {
-        synchronized(lock) {
-            if (inFlight.remove(requestId) != null) {
-                return
+        val cancelledCode: Int? = synchronized(lock) {
+            val active = inFlight.remove(requestId)
+            if (active != null) {
+                active
+            } else {
+                if (cancelled.size >= MAX_CANCEL_TOMBSTONES) {
+                    val first = cancelled.iterator().next()
+                    cancelled.remove(first)
+                }
+                cancelled.add(requestId)
+                null
             }
-            if (cancelled.size >= MAX_CANCEL_TOMBSTONES) {
-                val first = cancelled.iterator().next()
-                cancelled.remove(first)
-            }
-            cancelled.add(requestId)
+        }
+        if (cancelledCode != null) {
+            nativeHost.cancelPermissionRequest(cancelledCode)
         }
     }
 
@@ -255,63 +279,6 @@ class AndroidNotificationsHost(
         private fun requireOk(status: Int, message: String) {
             if (status != NativeNotificationsHost.STATUS_OK) {
                 throw WireCodec.DirectException(status, "$message (status=$status)")
-            }
-        }
-
-        private fun isValidIdentifier(value: String): Boolean {
-            if (value.isEmpty()) return false
-            val utf8 = value.toByteArray(Charsets.UTF_8)
-            if (utf8.size > NvNotificationsPolicy.MAX_NOTIFICATION_ID_BYTES) return false
-            for (ch in value) {
-                if (ch.isISOControl() || ch.isWhitespace()) return false
-            }
-            return true
-        }
-
-        private fun validateRequest(request: NotificationRequest) {
-            if (!isValidIdentifier(request.id)) {
-                throw WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    "invalid notification id",
-                )
-            }
-            if (request.title.isBlank() || request.title.indexOf('\u0000') >= 0) {
-                throw WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    "notification title must be non-blank without NUL bytes",
-                )
-            }
-            if (request.body.indexOf('\u0000') >= 0) {
-                throw WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    "notification body must not contain NUL bytes",
-                )
-            }
-            if (request.subtitle != null && request.subtitle.indexOf('\u0000') >= 0) {
-                throw WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    "notification subtitle must not contain NUL bytes",
-                )
-            }
-            if (request.tag != null && !isValidIdentifier(request.tag)) {
-                throw WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    "invalid notification tag",
-                )
-            }
-            if (request.actionLabels.size > NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS) {
-                throw WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    "notification actionLabels exceeded ${NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS}",
-                )
-            }
-            for (label in request.actionLabels) {
-                if (label.isBlank() || label.indexOf('\u0000') >= 0) {
-                    throw WireCodec.DirectException(
-                        WireCodec.ModStatus.INVALID_ARG.code,
-                        "notification action label must be non-blank without NUL bytes",
-                    )
-                }
             }
         }
     }
