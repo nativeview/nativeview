@@ -476,8 +476,9 @@ impl CosmicTextEngine {
 
         let wrap_w = wrap_width_from_rect(box_width);
         let align = effective_paragraph_align(view.text_align, view.base_direction);
-        let entry = {
+        let (entry, epoch) = {
             let mut font_system = self.lock_font_system();
+            let epoch = self.font_epoch();
             let buffer = build_paragraph_buffer(&mut font_system, view, wrap_w)?;
             let mut lines = Vec::new();
             let mut glyphs = Vec::new();
@@ -506,15 +507,12 @@ impl CosmicTextEngine {
                     glyph_len: g_len,
                 });
             }
-            CachedParagraphHitLayout {
-                layout_hash,
-                width_bits,
-                lines,
-                glyphs,
-            }
+            (CachedParagraphHitLayout { layout_hash, width_bits, lines, glyphs }, epoch)
         };
         let hit = entry.hit_test(runs, local_x, local_y);
-        if let Ok(mut cache) = self.para_hit_cache.lock() {
+        if let Ok(mut cache) = self.para_hit_cache.lock()
+            && self.font_epoch() == epoch
+        {
             let est_bytes = 96
                 + entry.lines.len() * std::mem::size_of::<CachedHitLine>()
                 + entry.glyphs.len() * std::mem::size_of::<CachedHitGlyph>();

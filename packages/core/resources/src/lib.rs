@@ -66,6 +66,7 @@ pub mod external_frame;
 pub mod font;
 pub mod memory_pressure;
 pub mod pipeline;
+pub mod sfnt;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use asset::{read_bounded_file, read_contained_file, FileAssetSource};
@@ -92,3 +93,4 @@ pub use pipeline::{
     DEFAULT_MAX_WORKER_QUEUE_CAP,
 };
 pub use pipeline::{AsyncResourceState, CoalescedWake, ResourceClock, ResourceGeneration};
+pub use sfnt::{extract_ttc_face, sfnt_glyph_count};

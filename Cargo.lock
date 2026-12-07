@@ -3101,6 +3101,7 @@ dependencies = [
  "objc2-ui-kit 0.3.2",
  "raw-window-handle",
  "skia-safe",
+ "sys-locale",
  "unicode-script",
  "unicode-segmentation",
  "windows",

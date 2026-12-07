@@ -75,32 +75,27 @@ impl CosmicTextEngine {
     /// Loads raw TrueType/OpenType/TTC font bytes into this engine's `fontdb`, invalidating cached
     /// text measurements when at least one face is added. Returns the number of added faces.
     pub fn load_font_bytes(&self, bytes: impl Into<Vec<u8>>) -> usize {
-        let added = {
-            let mut fs = self.lock_font_system();
-            let before = fs.db().len();
-            fs.db_mut().load_font_data(bytes.into());
-            let after = fs.db().len();
-            let delta = after.saturating_sub(before);
-            if delta > 0 {
-                let sans = DbQuery { families: &[DbFamily::SansSerif], ..DbQuery::default() };
-                let fallback = if fs.db().query(&sans).is_none() {
-                    fs.db().faces().find_map(|f| f.families.first().map(|(n, _)| n.clone()))
-                } else {
-                    None
-                };
-                if let Some(first) = fallback {
-                    fs.db_mut().set_sans_serif_family(first);
-                }
-                self.loaded_font_count.store(after, Ordering::Release);
-                self.has_system_fonts.store(true, Ordering::Release);
+        let mut fs = self.lock_font_system();
+        let before = fs.db().len();
+        fs.db_mut().load_font_data(bytes.into());
+        let after = fs.db().len();
+        let delta = after.saturating_sub(before);
+        if delta > 0 {
+            let sans = DbQuery { families: &[DbFamily::SansSerif], ..DbQuery::default() };
+            let fallback = if fs.db().query(&sans).is_none() {
+                fs.db().faces().find_map(|f| f.families.first().map(|(n, _)| n.clone()))
+            } else {
+                None
+            };
+            if let Some(first) = fallback {
+                fs.db_mut().set_sans_serif_family(first);
             }
-            delta
-        };
-        if added > 0 {
+            self.loaded_font_count.store(after, Ordering::Release);
+            self.has_system_fonts.store(true, Ordering::Release);
             self.font_epoch.fetch_add(1, Ordering::AcqRel);
             self.clear_caches();
         }
-        added
+        delta
     }
 
     /// Loads a resolved [`FontFaceData`] into this engine (moves `AssetBytes::Owned` with zero copy).
@@ -177,8 +172,9 @@ impl CosmicTextEngine {
         } else {
             None
         };
-        let metrics = {
+        let (metrics, epoch) = {
             let mut font_system = self.lock_font_system();
+            let epoch = self.font_epoch();
             let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
             let (mut max_w, mut total_h, mut first_b, mut last_b, mut lines) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0u32);
             for run in buffer.layout_runs() {
@@ -191,17 +187,19 @@ impl CosmicTextEngine {
                 last_b = base;
                 lines = lines.saturating_add(1);
             }
-            if lines == 0 {
+            let m = if lines == 0 {
                 fallback_line_metrics(text, style.max_lines, fs, lh, 1.0)
             } else {
                 let ceiled_w = (max_w + 1.0).ceil().max(1.0);
                 let width = wrap_w.map_or(ceiled_w, |mw| ceiled_w.min(mw));
                 let height = total_h.max(lh).ceil();
                 TextMetrics { width, height, first_baseline: first_b.clamp(0.0, height), last_baseline: last_b.clamp(first_b.min(height), height), line_count: lines }
-            }
+            };
+            (m, epoch)
         };
         if let Some(h) = cache_hash
             && let Ok(mut cache) = self.measure_cache.lock()
+            && self.font_epoch() == epoch
         {
             let entry_bytes = 96 + text.len() + family_key.len();
             cache.insert(h, MeasureCacheEntry { text: text.to_owned(), family: family_key.to_owned(), meta, metrics }, entry_bytes);
@@ -215,7 +213,7 @@ impl CosmicTextEngine {
         let fs = sanitize_font_size(style.font_size);
         let lh = style.line_height_points().unwrap_or_else(|| line_height_for(fs));
         if text.is_empty() { return CaretRect { x: 0.0, y: 0.0, width: 1.0, height: lh }; }
-        let target = clamp_char_boundary(text, byte_offset);
+        let target = clamp_grapheme_boundary(text, byte_offset);
         let wrap_w = sanitize_wrap_width(max_width.filter(|_| style.wraps()));
         let mut font_system = self.lock_font_system();
         let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
@@ -234,13 +232,15 @@ impl CosmicTextEngine {
                 if target > line_base { pending_end = Some(lead); }
                 continue;
             }
-            if target >= run_start && target < run_end {
-                for g in run.glyphs {
-                    if target >= line_base + g.start && target < line_base + g.end {
-                        let x = caret_x_in_glyph(text, line_base, g, target);
-                        return CaretRect { x: x.max(0.0), y: run.line_top, width: 1.0, height: run_h };
-                    }
-                }
+            if target >= run_start && target < run_end
+                && let Some((x0, x1, gs, ge, rtl)) = cluster_span_for(run.glyphs, |g| {
+                    let s = line_base.saturating_add(g.start);
+                    let e = line_base.saturating_add(g.end);
+                    target >= s && target < e
+                })
+            {
+                let x = caret_x_in_span(text, line_base.saturating_add(gs), line_base.saturating_add(ge), x0, (x1 - x0).max(0.0), rtl, target);
+                return CaretRect { x: x.max(0.0), y: run.line_top, width: 1.0, height: run_h };
             }
             if target >= run_end {
                 pending_end = Some(CaretRect { x: run_edge_x(&run, false), y: run.line_top, width: 1.0, height: run_h });
@@ -270,30 +270,37 @@ impl CosmicTextEngine {
         }
         let Some((line_base, run)) = chosen else { return TextHitPosition::default(); };
         if run.glyphs.is_empty() {
-            return TextHitPosition { byte_offset: clamp_char_boundary(text, line_base), trailing: false };
+            return TextHitPosition { byte_offset: clamp_grapheme_boundary(text, line_base), trailing: false };
         }
-        let (mut leftmost, mut rightmost) = (&run.glyphs[0], &run.glyphs[0]);
-        for g in &run.glyphs[1..] {
+        let has_pos = run.glyphs.iter().any(|g| g.w > 0.0);
+        let mut candidates = run.glyphs.iter().filter(|g| !has_pos || g.w > 0.0);
+        let first = candidates.next().unwrap_or(&run.glyphs[0]);
+        let (mut leftmost, mut rightmost) = (first, first);
+        for g in candidates {
             if g.x < leftmost.x { leftmost = g; }
             if g.x + g.w.max(0.0) > rightmost.x + rightmost.w.max(0.0) { rightmost = g; }
         }
         if local_x <= leftmost.x {
             let rtl = leftmost.level.is_rtl();
-            return TextHitPosition { byte_offset: clamp_char_boundary(text, line_base + if rtl { leftmost.end } else { leftmost.start }), trailing: rtl };
+            let raw = line_base.saturating_add(if rtl { leftmost.end } else { leftmost.start });
+            return TextHitPosition { byte_offset: clamp_grapheme_boundary(text, raw), trailing: rtl };
         }
         if local_x >= rightmost.x + rightmost.w.max(0.0) {
             let rtl = rightmost.level.is_rtl();
-            return TextHitPosition { byte_offset: clamp_char_boundary(text, line_base + if rtl { rightmost.start } else { rightmost.end }), trailing: !rtl };
+            let raw = line_base.saturating_add(if rtl { rightmost.start } else { rightmost.end });
+            return TextHitPosition { byte_offset: clamp_grapheme_boundary(text, raw), trailing: !rtl };
         }
         let (mut best, mut best_dist) = (leftmost, f32::INFINITY);
         for g in run.glyphs {
-            if g.w <= 0.0 && best.w > 0.0 { continue; }
+            if has_pos && g.w <= 0.0 { continue; }
             let (x0, x1) = (g.x, g.x + g.w.max(0.0));
             if local_x >= x0 && local_x <= x1 { best = g; break; }
             let dist = (local_x - (x0 + (x1 - x0) * 0.5)).abs();
             if dist < best_dist { best_dist = dist; best = g; }
         }
-        hit_offset_in_glyph(text, line_base, best, local_x)
+        let (x0, x1, gs, ge, rtl) = cluster_span_for(run.glyphs, |g| g.start == best.start && g.end == best.end)
+            .unwrap_or((best.x, best.x + best.w.max(0.0), best.start, best.end, best.level.is_rtl()));
+        hit_offset_in_span(text, line_base.saturating_add(gs), line_base.saturating_add(ge), x0, (x1 - x0).max(0.0), rtl, local_x)
     }
 }
 
@@ -351,29 +358,48 @@ fn shape_styled_buffer(font_system: &mut FontSystem, text: &str, style: &TextSty
     buffer
 }
 
+type ClusterSpan = (f32, f32, usize, usize, bool);
+
+/// Aggregates `(min_x, max_x, min_start, max_end, rtl)` across matching glyphs, preferring
+/// positive-width glyphs so zero-width combining marks never collapse a cluster or ligature span.
 #[inline]
-fn caret_x_in_glyph(text: &str, line_base: usize, g: &cosmic_text::LayoutGlyph, target: usize) -> f32 {
-    let (gs, ge) = (clamp_char_boundary(text, line_base + g.start), clamp_char_boundary(text, line_base + g.end));
-    let w = g.w.max(0.0);
-    let rtl = g.level.is_rtl();
-    let mut total = 0usize;
-    let mut slot = 0usize;
+fn cluster_span_for(
+    glyphs: &[cosmic_text::LayoutGlyph],
+    mut pred: impl FnMut(&cosmic_text::LayoutGlyph) -> bool,
+) -> Option<ClusterSpan> {
+    let (mut pos, mut any): (Option<ClusterSpan>, Option<ClusterSpan>) = (None, None);
+    for g in glyphs {
+        if !pred(g) { continue; }
+        let (x0, x1, rtl) = (g.x, g.x + g.w.max(0.0), g.level.is_rtl());
+        let acc = if g.w > 0.0 { &mut pos } else { &mut any };
+        *acc = Some(match *acc {
+            Some((ax0, ax1, as0, ae0, artl)) => (ax0.min(x0), ax1.max(x1), as0.min(g.start), ae0.max(g.end), artl),
+            None => (x0, x1, g.start, g.end, rtl),
+        });
+    }
+    pos.or(any)
+}
+
+#[inline]
+fn caret_x_in_span(text: &str, raw_s: usize, raw_e: usize, x0: f32, w: f32, rtl: bool, target: usize) -> f32 {
+    let gs = clamp_char_boundary(text, raw_s);
+    let ge = clamp_char_boundary(text, raw_e).max(gs);
+    let (mut total, mut slot) = (0usize, 0usize);
     for (off, _) in text[gs..ge].grapheme_indices(true) {
         if gs + off < target { slot += 1; }
         total += 1;
     }
     let frac = if total > 1 { (slot as f32) / (total as f32) } else { 0.0 };
-    if rtl { g.x + w * (1.0 - frac) } else { g.x + w * frac }
+    if rtl { x0 + w * (1.0 - frac) } else { x0 + w * frac }
 }
 
 #[inline]
-fn hit_offset_in_glyph(text: &str, line_base: usize, g: &cosmic_text::LayoutGlyph, local_x: f32) -> TextHitPosition {
-    let (gs, ge) = (clamp_char_boundary(text, line_base + g.start), clamp_char_boundary(text, line_base + g.end));
-    let w = g.w.max(0.0);
-    let rtl = g.level.is_rtl();
+fn hit_offset_in_span(text: &str, raw_s: usize, raw_e: usize, x0: f32, w: f32, rtl: bool, local_x: f32) -> TextHitPosition {
+    let gs = clamp_char_boundary(text, raw_s);
+    let ge = clamp_char_boundary(text, raw_e).max(gs);
     let count = text[gs..ge].graphemes(true).count();
     if count > 1 && w > 0.0 {
-        let rel = ((local_x - g.x) / w).clamp(0.0, 1.0);
+        let rel = ((local_x - x0) / w).clamp(0.0, 1.0);
         let frac = if rtl { 1.0 - rel } else { rel };
         let idx = ((frac * count as f32).floor() as usize).min(count - 1);
         let sub_right = (frac * count as f32) - (idx as f32) >= 0.5;
@@ -382,7 +408,7 @@ fn hit_offset_in_glyph(text: &str, line_base: usize, g: &cosmic_text::LayoutGlyp
             return TextHitPosition { byte_offset, trailing: sub_right };
         }
     }
-    let right_half = local_x >= g.x + w * 0.5;
+    let right_half = local_x >= x0 + w * 0.5;
     let trailing = right_half != rtl;
     let byte_offset = clamp_grapheme_boundary(text, if trailing { ge } else { gs });
     TextHitPosition { byte_offset, trailing }
@@ -396,15 +422,22 @@ fn run_byte_span(text: &str, line_base: usize, run: &cosmic_text::LayoutRun<'_>)
     }
     let (mut min_s, mut max_e) = (usize::MAX, 0usize);
     for g in run.glyphs { min_s = min_s.min(g.start); max_e = max_e.max(g.end); }
-    (clamp_char_boundary(text, line_base + min_s), clamp_char_boundary(text, line_base + max_e))
+    let s = clamp_char_boundary(text, line_base.saturating_add(min_s));
+    let e = clamp_char_boundary(text, line_base.saturating_add(max_e)).max(s);
+    (s, e)
 }
 
 #[inline]
 fn run_edge_x(run: &cosmic_text::LayoutRun<'_>, leading: bool) -> f32 {
-    let glyph = if leading { run.glyphs.iter().min_by_key(|g| g.start) } else { run.glyphs.iter().max_by_key(|g| g.end) };
-    let Some(g) = glyph else { return 0.0; };
-    let use_right = g.level.is_rtl() == leading;
-    (if use_right { g.x + g.w.max(0.0) } else { g.x }).max(0.0)
+    let Some(edge) = (if leading {
+        run.glyphs.iter().map(|g| g.start).min()
+    } else {
+        run.glyphs.iter().map(|g| g.end).max()
+    }) else { return 0.0; };
+    let Some((x0, x1, _, _, rtl)) = cluster_span_for(run.glyphs, |g| if leading { g.start == edge } else { g.end == edge }) else {
+        return 0.0;
+    };
+    (if rtl == leading { x1 } else { x0 }).max(0.0)
 }
 
 #[cfg(test)]

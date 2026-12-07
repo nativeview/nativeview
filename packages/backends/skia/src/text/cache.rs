@@ -36,58 +36,39 @@ pub fn parse_font_weight(raw: &str) -> Option<u16> {
 
 #[inline]
 pub(crate) fn sanitize_font_size(font_size: f32) -> f32 {
-    if font_size.is_finite() && font_size > 0.0 {
-        canonical_f32(font_size.min(4096.0))
-    } else {
-        DEFAULT_FONT_SIZE
-    }
+    if font_size.is_finite() && font_size > 0.0 { canonical_f32(font_size.min(4096.0)) } else { DEFAULT_FONT_SIZE }
 }
 
 #[inline]
 pub(crate) fn sanitize_font_weight(weight: u16) -> u16 {
-    if weight == 0 {
-        DEFAULT_FONT_WEIGHT
-    } else {
-        weight.clamp(100, 900)
-    }
+    if weight == 0 { DEFAULT_FONT_WEIGHT } else { weight.clamp(100, 900) }
 }
 
 #[inline]
-pub(crate) fn line_height_for(font_size: f32) -> f32 {
-    (font_size * LINE_HEIGHT_MULTIPLIER).max(font_size + 2.0)
-}
+pub(crate) fn line_height_for(font_size: f32) -> f32 { (font_size * LINE_HEIGHT_MULTIPLIER).max(font_size + 2.0) }
 
 /// Sanitizes an optional line-wrap width (drops non-finite / `<= 0.0`, clamps huge finite values,
 /// canonicalizes `-0.0`).
 #[inline]
 pub(crate) fn sanitize_wrap_width(wrap_width: Option<f32>) -> Option<f32> {
-    wrap_width
-        .filter(|w| w.is_finite() && *w > 0.0)
-        .map(|w| canonical_f32(w.min(MAX_LAYOUT_WIDTH)))
+    wrap_width.filter(|w| w.is_finite() && *w > 0.0).map(|w| canonical_f32(w.min(MAX_LAYOUT_WIDTH)))
 }
 
 /// Computes the padded wrap width from a layout box width, shared by software & Skia text paint.
 #[inline]
 pub(crate) fn wrap_width_from_rect(rect_width: f32) -> Option<f32> {
-    if rect_width.is_finite() && rect_width > 0.0 {
-        Some(canonical_f32((rect_width.min(MAX_LAYOUT_WIDTH) + 0.25).ceil()))
-    } else {
-        None
-    }
+    (rect_width.is_finite() && rect_width > 0.0)
+        .then(|| canonical_f32((rect_width.min(MAX_LAYOUT_WIDTH) + 0.25).ceil()))
 }
 
 /// Sanitizes and quantizes `align_width` to quarter-pixel steps, guaranteed finite & `>= 0.0`
 /// (with `-0.0` canonicalized to `+0.0`).
 #[inline]
 pub(crate) fn sanitize_align_width(text_align: TextAlign, align_width: f32) -> f32 {
-    if normalize_text_align(text_align) == TextAlign::Left
-        || !align_width.is_finite()
-        || align_width <= 0.0
-    {
+    if normalize_text_align(text_align) == TextAlign::Left || !align_width.is_finite() || align_width <= 0.0 {
         0.0
     } else {
-        let clamped = align_width.min(MAX_LAYOUT_WIDTH);
-        canonical_f32((clamped * 4.0).round() * 0.25)
+        canonical_f32((align_width.min(MAX_LAYOUT_WIDTH) * 4.0).round() * 0.25)
     }
 }
 
@@ -105,13 +86,7 @@ pub(crate) struct TextLayoutParams {
 
 impl TextLayoutParams {
     #[inline]
-    pub(crate) fn new(
-        font_size: f32,
-        font_weight: u16,
-        text_align: TextAlign,
-        wrap_width: Option<f32>,
-        align_width: f32,
-    ) -> Self {
+    pub(crate) fn new(font_size: f32, font_weight: u16, text_align: TextAlign, wrap_width: Option<f32>, align_width: f32) -> Self {
         let text_align = normalize_text_align(text_align);
         Self {
             font_size: sanitize_font_size(font_size),
@@ -123,28 +98,11 @@ impl TextLayoutParams {
         }
     }
 
-    #[inline]
-    pub(crate) const fn with_monospace(mut self, monospace: bool) -> Self { self.monospace = monospace; self }
-
-    #[inline]
-    pub(crate) fn line_height(self) -> f32 {
-        line_height_for(self.font_size)
-    }
-
-    #[inline]
-    pub(crate) fn font_size_bits(self) -> u32 {
-        canonical_f32(self.font_size).to_bits()
-    }
-
-    #[inline]
-    pub(crate) fn wrap_width_bits(self) -> u32 {
-        self.wrap_width.map_or(u32::MAX, |w| canonical_f32(w).to_bits())
-    }
-
-    #[inline]
-    pub(crate) fn align_width_bits(self) -> u32 {
-        canonical_f32(self.align_width).to_bits()
-    }
+    #[inline] pub(crate) const fn with_monospace(mut self, monospace: bool) -> Self { self.monospace = monospace; self }
+    #[inline] pub(crate) fn line_height(self) -> f32 { line_height_for(self.font_size) }
+    #[inline] pub(crate) fn font_size_bits(self) -> u32 { canonical_f32(self.font_size).to_bits() }
+    #[inline] pub(crate) fn wrap_width_bits(self) -> u32 { self.wrap_width.map_or(u32::MAX, |w| canonical_f32(w).to_bits()) }
+    #[inline] pub(crate) fn align_width_bits(self) -> u32 { canonical_f32(self.align_width).to_bits() }
 }
 
 /// Single canonical `cosmic-text` shaping entry point shared by measurement, software paint,
@@ -333,12 +291,12 @@ impl crate::text::CosmicTextEngine {
         }
     }
 
-    /// Returns `(families, weight, width, slant_code)` for a TTC face (`face_index > 0`) when a
-    /// platform `FontMgr::new_from_data` rejects non-zero collection indices (e.g. macOS CoreText).
+    /// Returns `(families, post_script_name, weight, width, slant_code)` for a TTC face
+    /// (`face_index > 0`) when a platform `FontMgr::new_from_data` rejects non-zero indices.
     pub(crate) fn resolve_ttc_match_info(
         &self,
         face_id: cosmic_text::fontdb::ID,
-    ) -> Option<(Vec<String>, u16, u8, u8)> {
+    ) -> Option<(Vec<String>, String, u16, u8, u8)> {
         let fs = self.lock_font_system();
         let f = fs.db().face(face_id)?;
         let families = f.families.iter().map(|(n, _)| n.clone()).collect();
@@ -347,7 +305,7 @@ impl crate::text::CosmicTextEngine {
             cosmic_text::fontdb::Style::Oblique => 2,
             cosmic_text::fontdb::Style::Normal => 0,
         };
-        Some((families, f.weight.0, f.stretch.to_number() as u8, slant))
+        Some((families, f.post_script_name.clone(), f.weight.0, f.stretch.to_number() as u8, slant))
     }
 
     /// Invokes `f(bytes, face_index)` with the raw font file bytes backing `face_id` (tests only).
@@ -387,42 +345,24 @@ impl crate::text::CosmicTextEngine {
     }
 
     pub(crate) fn shape_for_skia_runs_with_family(
-        &self,
-        text: &str,
-        params: TextLayoutParams,
-        font_family: &str,
-        out: &mut SkiaShapedRuns,
+        &self, text: &str, params: TextLayoutParams, font_family: &str, out: &mut SkiaShapedRuns,
     ) -> bool {
         out.clear();
-        if text.is_empty() || !self.has_system_fonts() {
-            return self.has_system_fonts();
-        }
-
+        if text.is_empty() || !self.has_system_fonts() { return self.has_system_fonts(); }
         let mut font_system = self.lock_font_system();
         let buffer = layout_text_with_family(&mut font_system, text, params, font_family);
-
         for run in buffer.layout_runs() {
-            if run.line_w.is_finite() {
-                out.max_line_width = out.max_line_width.max(run.line_w);
-            }
+            if run.line_w.is_finite() { out.max_line_width = out.max_line_width.max(run.line_w); }
             let bottom = run.line_top + run.line_height;
-            if bottom.is_finite() {
-                out.total_height = out.total_height.max(bottom);
-            }
-            let align_x_logical =
-                line_align_offset_logical(params.text_align, params.align_width, run.line_w);
+            if bottom.is_finite() { out.total_height = out.total_height.max(bottom); }
+            let align_x_logical = line_align_offset_logical(params.text_align, params.align_width, run.line_w);
             for glyph in run.glyphs {
-                // `cosmic-text` stores glyph offsets in em units with Y-up sign convention
-                // (see `LayoutGlyph::physical` in `cosmic-text`).
+                // `cosmic-text` stores glyph offsets in em units with Y-up sign convention.
                 let gx = align_x_logical + glyph.x + glyph.font_size * glyph.x_offset;
                 let gy = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
                 if gx.is_finite() && gy.is_finite() && glyph.font_size.is_finite() {
                     out.glyphs.push(SkiaShapedGlyph {
-                        font_id: glyph.font_id,
-                        glyph_id: glyph.glyph_id,
-                        font_size: glyph.font_size,
-                        x: gx,
-                        y: gy,
+                        font_id: glyph.font_id, glyph_id: glyph.glyph_id, font_size: glyph.font_size, x: gx, y: gy,
                     });
                 }
             }

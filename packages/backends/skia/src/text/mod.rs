@@ -72,6 +72,7 @@ impl Default for CosmicTextEngine {
 }
 
 static SHARED_ENGINE: OnceLock<Arc<CosmicTextEngine>> = OnceLock::new();
+static SYSTEM_LOCALE: OnceLock<String> = OnceLock::new();
 
 impl CosmicTextEngine {
     /// Starts an idempotent, non-blocking background warmup of the process-wide shared
@@ -95,7 +96,9 @@ impl CosmicTextEngine {
     /// [`MemoryPressureHub::global`].
     pub fn shared() -> Arc<Self> {
         Arc::clone(SHARED_ENGINE.get_or_init(|| {
-            let engine = Arc::new(Self::new());
+            let (locale, db) = fallback::scan_system_locale_and_db();
+            let _ = SYSTEM_LOCALE.set(locale.clone());
+            let engine = Arc::new(Self::from_font_system(fallback::make_font_system(locale, db)));
             fallback::warm_font_system_fallbacks(&mut engine.lock_font_system());
             engine.hub_registered.store(true, Ordering::Release);
             MemoryPressureHub::global().register_weak(Arc::downgrade(&engine) as std::sync::Weak<dyn MemoryTrimParticipant>);
@@ -110,15 +113,18 @@ impl CosmicTextEngine {
     /// Creates a new `CosmicTextEngine` reusing the single process-wide system `fontdb` scan
     /// and OS locale with BCP-47 CJK Han unification and cross-OS script fallback.
     pub fn new() -> Self {
-        let (locale, db) = fallback::system_locale_and_db();
-        Self::from_font_system(fallback::make_font_system(locale.clone(), db.clone()))
+        let shared = Self::shared();
+        let locale = SYSTEM_LOCALE.get().cloned().unwrap_or_else(|| String::from("en-US"));
+        let db = shared.lock_font_system().db().clone();
+        Self::from_font_system(fallback::make_font_system(locale, db))
     }
 
     /// Creates a new `CosmicTextEngine` with an explicit BCP-47 `locale` (e.g. `"zh-CN"`,
     /// `"zh-TW"`, `"ja-JP"`, `"ko-KR"`) sharing the single process-wide system `fontdb` scan.
     pub fn new_with_locale(locale: impl Into<String>) -> Self {
-        let (_, db) = fallback::system_locale_and_db();
-        Self::from_font_system(fallback::make_font_system(locale.into(), db.clone()))
+        let shared = Self::shared();
+        let db = shared.lock_font_system().db().clone();
+        Self::from_font_system(fallback::make_font_system(locale.into(), db))
     }
 
     /// Creates a `CosmicTextEngine` from an explicit BCP-47 `locale` and `fontdb::Database`.
@@ -132,21 +138,29 @@ impl CosmicTextEngine {
     /// Updates the active BCP-47 locale without rescanning `fontdb`, invalidating cached
     /// text measurements and renderer blobs when the locale changes.
     pub fn set_locale(&self, locale: &str) {
-        let changed = {
-            let mut fs = self.lock_font_system();
-            if fs.locale() == locale {
-                false
-            } else {
-                let empty = FontSystem::new_with_locale_and_db(String::new(), cosmic_text::fontdb::Database::new());
-                let (_, db) = std::mem::replace(&mut *fs, empty).into_locale_and_db();
-                *fs = fallback::make_font_system(locale.to_owned(), db);
-                true
-            }
-        };
-        if changed {
-            self.font_epoch.fetch_add(1, Ordering::AcqRel);
-            self.clear_caches();
+        let mut fs = self.lock_font_system();
+        if fs.locale() == locale {
+            return;
         }
+        let new_locale = locale.to_owned();
+        let empty = FontSystem::new_with_locale_and_db(String::new(), cosmic_text::fontdb::Database::new());
+        struct UnwindGuard<'a> { engine: &'a CosmicTextEngine, armed: bool }
+        impl Drop for UnwindGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.engine.loaded_font_count.store(0, Ordering::Release);
+                    self.engine.has_system_fonts.store(false, Ordering::Release);
+                    self.engine.font_epoch.fetch_add(1, Ordering::AcqRel);
+                    self.engine.clear_caches();
+                }
+            }
+        }
+        let mut guard = UnwindGuard { engine: self, armed: true };
+        let (_, db) = std::mem::replace(&mut *fs, empty).into_locale_and_db();
+        *fs = fallback::make_font_system(new_locale, db);
+        guard.armed = false;
+        self.font_epoch.fetch_add(1, Ordering::AcqRel);
+        self.clear_caches();
     }
 
     /// Returns the primary family name of `face_id` in this engine's `fontdb`, if loaded.
@@ -454,6 +468,21 @@ impl CosmicTextEngine {
             };
 
             let mut out: Vec<VisualGraphemeCluster> = Vec::with_capacity(run.glyphs.len());
+            let push_or_merge = |out: &mut Vec<VisualGraphemeCluster>, byte_start: usize, byte_end: usize, x0: f32, x1: f32, is_rtl: bool| {
+                if let Some(existing) = out.iter_mut().find(|c| c.byte_start == byte_start && c.byte_end == byte_end) {
+                    if x1 > x0 {
+                        if existing.x_right <= existing.x_left {
+                            existing.x_left = x0;
+                            existing.x_right = x1;
+                        } else {
+                            existing.x_left = existing.x_left.min(x0);
+                            existing.x_right = existing.x_right.max(x1);
+                        }
+                    }
+                } else {
+                    out.push(VisualGraphemeCluster { byte_start, byte_end, x_left: x0, x_right: x1, is_rtl });
+                }
+            };
             for glyph in run.glyphs {
                 let g_start = glyph.start.min(text.len());
                 let g_end = glyph.end.min(text.len()).max(g_start);
@@ -467,33 +496,14 @@ impl CosmicTextEngine {
                 let gx0 = glyph.x;
                 let gx1 = glyph.x + glyph.w.max(0.0);
                 let slice = &text[gr_start..gr_end];
-                let sub_graphemes: Vec<(usize, &str)> = slice.grapheme_indices(true).collect();
+                let sub_count = slice.graphemes(true).count();
 
-                if sub_graphemes.len() <= 1 {
-                    // Merge multiple glyphs belonging to the same UAX #29 grapheme cluster
-                    // (e.g. decomposed `e` + U+0301 or multi-glyph ZWJ emoji sequences).
-                    if let Some(existing) = out
-                        .iter_mut()
-                        .find(|c| c.byte_start == gr_start && c.byte_end == gr_end)
-                    {
-                        existing.x_left = existing.x_left.min(gx0);
-                        existing.x_right = existing.x_right.max(gx1);
-                    } else {
-                        out.push(VisualGraphemeCluster {
-                            byte_start: gr_start,
-                            byte_end: gr_end,
-                            x_left: gx0,
-                            x_right: gx1,
-                            is_rtl,
-                        });
-                    }
+                if sub_count <= 1 {
+                    push_or_merge(&mut out, gr_start, gr_end, gx0, gx1, is_rtl);
                 } else {
-                    // Subdivide multi-grapheme ligatures (e.g. Latin `fi` or Arabic `لا`)
-                    // proportionally in the glyph's visual direction.
-                    let count = sub_graphemes.len() as f32;
-                    let step = (gx1 - gx0) / count;
-                    for (slot, (off, g)) in sub_graphemes.iter().enumerate() {
-                        let c_start = gr_start + *off;
+                    let step = (gx1 - gx0) / (sub_count as f32);
+                    for (slot, (off, g)) in slice.grapheme_indices(true).enumerate() {
+                        let c_start = gr_start + off;
                         let c_end = c_start + g.len();
                         let (cx0, cx1) = if is_rtl {
                             let right = gx1 - (slot as f32) * step;
@@ -502,13 +512,7 @@ impl CosmicTextEngine {
                             let left = gx0 + (slot as f32) * step;
                             (left, left + step)
                         };
-                        out.push(VisualGraphemeCluster {
-                            byte_start: c_start,
-                            byte_end: c_end,
-                            x_left: cx0,
-                            x_right: cx1,
-                            is_rtl,
-                        });
+                        push_or_merge(&mut out, c_start, c_end, cx0, cx1, is_rtl);
                     }
                 }
             }

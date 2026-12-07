@@ -56,35 +56,34 @@ pub(crate) struct BaseTypefaceEntry {
     pub(crate) wght_range: Option<(f32, f32)>,
     pub(crate) variants: Vec<(u32, Typeface)>,
     pub(crate) backing: TypefaceBacking,
-    /// `true` when the face contains color emoji/vector tables (`COLR`/`CBDT`/`sbix`/`SVG `).
-    pub(crate) is_color_font: bool,
+    /// `true` when the face contains bitmap color emoji tables (`CBDT`/`sbix`) requiring
+    /// `Font::set_embedded_bitmaps(true)` (vector `COLR`/`SVG ` stay unhinted vector outlines).
+    pub(crate) embedded_bitmaps: bool,
     /// Exact font data byte length reported in `RendererCacheStats::typeface_bytes` (even when
     /// mmap faces charge `0` bytes toward `MAX_COPIED_TYPEFACE_BYTES`).
     pub(crate) raw_bytes: usize,
 }
 
-const COLOR_FONT_TAGS: [u32; 4] = [
-    u32::from_be_bytes(*b"COLR"),
+const BITMAP_COLOR_FONT_TAGS: [u32; 2] = [
     u32::from_be_bytes(*b"CBDT"),
     u32::from_be_bytes(*b"sbix"),
-    u32::from_be_bytes(*b"SVG "),
 ];
 
 #[inline]
-fn has_color_font_tables(tf: &Typeface) -> bool {
+fn has_bitmap_color_tables(tf: &Typeface) -> bool {
     tf.read_table_tags()
-        .is_some_and(|tags| tags.iter().any(|t| COLOR_FONT_TAGS.contains(t)))
+        .is_some_and(|tags| tags.iter().any(|t| BITMAP_COLOR_FONT_TAGS.contains(t)))
 }
 
 /// Configures a Skia [`Font`] for a shaped run: unhinted grayscale AA for cross-OS metric parity,
-/// plus embedded color bitmaps enabled specifically for color emoji faces (`sbix`/`CBDT`/`COLR`).
+/// plus embedded bitmaps enabled strictly for bitmap color emoji tables (`CBDT`/`sbix`).
 #[inline]
-pub(crate) fn configure_skia_font(tf: Typeface, font_size: f32, is_color: bool) -> Font {
+pub(crate) fn configure_skia_font(tf: Typeface, font_size: f32, embedded_bitmaps: bool) -> Font {
     let mut font = Font::from_typeface(tf, font_size);
     font.set_subpixel(true);
     font.set_edging(Edging::AntiAlias);
     font.set_hinting(FontHinting::None);
-    if is_color {
+    if embedded_bitmaps {
         font.set_embedded_bitmaps(true);
     }
     font
@@ -172,24 +171,39 @@ fn decode_typeface_source(
         FontFaceSource::Shared { data, face_index, is_mmap } => (Data::new_with_owner(SharedFontBytes(data)), face_index, is_mmap),
     };
     let len = data.len();
-    if let Some(tf) = font_mgr.new_from_data(data, Some(face_index)) {
+    if let Some(tf) = font_mgr.new_from_data(data.clone(), Some(face_index)) {
         return Some((tf, len, is_mmap));
     }
     if face_index == 0 { return None; }
-    // macOS CoreText `SkFontMgr::new_from_data` rejects TTC `face_index > 0`; match the OS
-    // collection face directly by family/weight/width/slant (0 heap copy, exact glyph table).
-    let (families, weight, width, slant_code) = text_engine.resolve_ttc_match_info(face_id)?;
-    let slant = match slant_code {
-        1 => skia_safe::font_style::Slant::Italic,
-        2 => skia_safe::font_style::Slant::Oblique,
-        _ => skia_safe::font_style::Slant::Upright,
-    };
-    let style = skia_safe::FontStyle::new(
-        skia_safe::font_style::Weight::from(i32::from(weight)),
-        skia_safe::font_style::Width::from(i32::from(width)),
-        slant,
-    );
-    families.iter().find_map(|fam| font_mgr.match_family_style(fam, style)).map(|tf| (tf, len, true))
+    // macOS CoreText `SkFontMgr::new_from_data` rejects TTC `face_index > 0`. For OS-backed mmap
+    // TTCs, try zero-copy OS matching verified by `post_script_name` + `maxp.numGlyphs`; for
+    // custom `Source::Binary` TTCs (or any OS mismatch), extract a standalone SFNT sub-face.
+    if is_mmap && let Some((families, ps_name, weight, width, slant_code)) = text_engine.resolve_ttc_match_info(face_id) {
+        let expected_glyphs = nativeview_resources::sfnt_glyph_count(data.as_bytes(), face_index);
+        let slant = match slant_code {
+            1 => skia_safe::font_style::Slant::Italic,
+            2 => skia_safe::font_style::Slant::Oblique,
+            _ => skia_safe::font_style::Slant::Upright,
+        };
+        let style = skia_safe::FontStyle::new(
+            skia_safe::font_style::Weight::from(i32::from(weight)),
+            skia_safe::font_style::Width::from(i32::from(width)),
+            slant,
+        );
+        let matched = families.iter().filter(|fam| !fam.contains('\0')).find_map(|fam| {
+            let tf = font_mgr.match_family_style(fam, style)?;
+            let ps_ok = ps_name.is_empty() || tf.post_script_name().as_deref() == Some(ps_name.as_str());
+            let glyphs_ok = expected_glyphs.is_none_or(|n| tf.count_glyphs() == n);
+            (ps_ok && glyphs_ok).then_some(tf)
+        });
+        if let Some(tf) = matched {
+            return Some((tf, len, true));
+        }
+    }
+    let sfnt = nativeview_resources::extract_ttc_face(data.as_bytes(), face_index)?;
+    let sfnt_len = sfnt.len();
+    let tf = font_mgr.new_from_data(Data::new_with_owner(sfnt), Some(0))?;
+    Some((tf, sfnt_len, false))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -207,23 +221,23 @@ pub(crate) fn resolve_typeface(
             *hits = hits.saturating_add(1);
             return None;
         };
-        let is_color = entry.is_color_font;
+        let embedded_bitmaps = entry.embedded_bitmaps;
         let Some((min_w, max_w)) = entry.wght_range else {
             *hits = hits.saturating_add(1);
-            return Some((base_tf.clone(), is_color));
+            return Some((base_tf.clone(), embedded_bitmaps));
         };
         let clamped = (weight as f32).clamp(min_w, max_w);
         let wght_bits = clamped.to_bits();
         if let Some(pos) = entry.variants.iter().position(|(b, _)| *b == wght_bits) {
             entry.variants[pos..].rotate_left(1);
             *hits = hits.saturating_add(1);
-            return entry.variants.last().map(|(_, tf)| (tf.clone(), is_color));
+            return entry.variants.last().map(|(_, tf)| (tf.clone(), embedded_bitmaps));
         }
         *misses = misses.saturating_add(1);
         let varied = derive_wght_variant(base_tf, clamped);
         if entry.variants.len() >= MAX_VARIANTS_PER_FACE { entry.variants.remove(0); }
         entry.variants.push((wght_bits, varied.clone()));
-        return Some((varied, is_color));
+        return Some((varied, embedded_bitmaps));
     }
 
     *misses = misses.saturating_add(1);
@@ -237,14 +251,14 @@ pub(crate) fn resolve_typeface(
             face_id,
             BaseTypefaceEntry {
                 typeface: None, wght_range: None, variants: Vec::new(),
-                backing: TypefaceBacking::Failed, is_color_font: false, raw_bytes: FAILED_TYPEFACE_BYTES,
+                backing: TypefaceBacking::Failed, embedded_bitmaps: false, raw_bytes: FAILED_TYPEFACE_BYTES,
             },
             failed_charge,
         );
         return None;
     };
 
-    let is_color_font = has_color_font_tables(&base_tf);
+    let embedded_bitmaps = has_bitmap_color_tables(&base_tf);
     let wght_range = base_tf.variation_design_parameters().and_then(|params| {
         params.iter().find(|p| p.tag == Coordinate::wght)
             .filter(|p| p.min.is_finite() && p.max.is_finite() && p.min < p.max)
@@ -266,58 +280,65 @@ pub(crate) fn resolve_typeface(
     };
     base_typefaces.insert(
         face_id,
-        BaseTypefaceEntry { typeface: Some(base_tf), wght_range, variants, backing, is_color_font, raw_bytes },
+        BaseTypefaceEntry { typeface: Some(base_tf), wght_range, variants, backing, embedded_bitmaps, raw_bytes },
         heap_budget_bytes,
     );
-    Some((result_tf, is_color_font))
+    Some((result_tf, embedded_bitmaps))
+}
+
+/// Resolves the face, configures Skia font flags, and appends one shaped glyph run to `builder`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_glyph_run<T>(
+    builder: &mut TextBlobBuilder,
+    font_mgr: &FontMgr,
+    text_engine: &CosmicTextEngine,
+    base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
+    font_id: cosmic_text::fontdb::ID,
+    font_size: f32,
+    weight: u16,
+    run_slice: &[T],
+    glyph_pos: impl Fn(&T) -> (u16, f32, f32),
+    typeface_hits: &mut u64,
+    typeface_misses: &mut u64,
+) -> Option<()> {
+    let (tf, embedded_bitmaps) = resolve_typeface(
+        font_mgr, text_engine, base_typefaces, font_id, weight, typeface_hits, typeface_misses,
+    )?;
+    let font = configure_skia_font(tf, font_size, embedded_bitmaps);
+    let (dst_glyphs, dst_pos) = builder.alloc_run_pos(&font, run_slice.len(), None);
+    for (k, g) in run_slice.iter().enumerate() {
+        let (gid, x, y) = glyph_pos(g);
+        dst_glyphs[k] = gid;
+        dst_pos[k] = Point::new(x, y);
+    }
+    Some(())
 }
 
 #[allow(clippy::too_many_arguments)]
 fn assemble_text_blob_with_family(
-    font_mgr: &FontMgr,
-    text_engine: &CosmicTextEngine,
+    font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
     base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
-    shaped_scratch: &mut SkiaShapedRuns,
-    text: &str,
-    params: TextLayoutParams,
-    font_family: &str,
-    typeface_hits: &mut u64,
-    typeface_misses: &mut u64,
+    shaped_scratch: &mut SkiaShapedRuns, text: &str, params: TextLayoutParams, font_family: &str,
+    typeface_hits: &mut u64, typeface_misses: &mut u64,
 ) -> Option<TextBlob> {
-    let has_fonts = text_engine.shape_for_skia_runs_with_family(text, params, font_family, shaped_scratch);
-    if !has_fonts || shaped_scratch.glyphs.is_empty() {
+    if !text_engine.shape_for_skia_runs_with_family(text, params, font_family, shaped_scratch)
+        || shaped_scratch.glyphs.is_empty()
+    {
         return None;
     }
-
     let mut builder = TextBlobBuilder::new();
     let glyphs = &shaped_scratch.glyphs;
     let mut i = 0usize;
     while i < glyphs.len() {
-        let run_font_id = glyphs[i].font_id;
-        let run_fs_bits = glyphs[i].font_size.to_bits();
+        let (run_font_id, run_fs_bits) = (glyphs[i].font_id, glyphs[i].font_size.to_bits());
         let mut j = i + 1;
-        while j < glyphs.len()
-            && glyphs[j].font_id == run_font_id
-            && glyphs[j].font_size.to_bits() == run_fs_bits
-        {
+        while j < glyphs.len() && glyphs[j].font_id == run_font_id && glyphs[j].font_size.to_bits() == run_fs_bits {
             j += 1;
         }
-        let run_slice = &glyphs[i..j];
-        let (tf, is_color) = resolve_typeface(
-            font_mgr,
-            text_engine,
-            base_typefaces,
-            run_font_id,
-            params.font_weight,
-            typeface_hits,
-            typeface_misses,
+        append_glyph_run(
+            &mut builder, font_mgr, text_engine, base_typefaces, run_font_id, glyphs[i].font_size,
+            params.font_weight, &glyphs[i..j], |g| (g.glyph_id, g.x, g.y), typeface_hits, typeface_misses,
         )?;
-        let font = configure_skia_font(tf, glyphs[i].font_size, is_color);
-        let (dst_glyphs, dst_pos) = builder.alloc_run_pos(&font, run_slice.len(), None);
-        for (k, g) in run_slice.iter().enumerate() {
-            dst_glyphs[k] = g.glyph_id;
-            dst_pos[k] = Point::new(g.x, g.y);
-        }
         i = j;
     }
     builder.make()
@@ -334,68 +355,30 @@ pub(crate) fn build_transient_text_blob_with_family(
     typeface_hits: &mut u64, typeface_misses: &mut u64,
 ) -> Option<TextBlob> {
     if text.is_empty() { return None; }
-    let params = TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, align_width)
-        .with_monospace(monospace);
-    assemble_text_blob_with_family(
-        font_mgr, text_engine, base_typefaces, shaped_scratch, text, params, font_family,
-        typeface_hits, typeface_misses,
-    )
+    let params = TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, align_width).with_monospace(monospace);
+    assemble_text_blob_with_family(font_mgr, text_engine, base_typefaces, shaped_scratch, text, params, font_family, typeface_hits, typeface_misses)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn get_or_build_text_blob(
-    font_mgr: &FontMgr,
-    text_engine: &CosmicTextEngine,
+    font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
     base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     text_blobs: &mut SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
-    shaped_scratch: &mut SkiaShapedRuns,
-    text: &str,
-    font_size: f32,
-    font_weight: u16,
-    text_align: TextAlign,
-    wrap_width: Option<f32>,
-    align_width: f32,
-    blob_hits: &mut u64,
-    blob_misses: &mut u64,
-    typeface_hits: &mut u64,
-    typeface_misses: &mut u64,
+    shaped_scratch: &mut SkiaShapedRuns, text: &str, font_size: f32, font_weight: u16,
+    text_align: TextAlign, wrap_width: Option<f32>, align_width: f32,
+    blob_hits: &mut u64, blob_misses: &mut u64, typeface_hits: &mut u64, typeface_misses: &mut u64,
 ) -> Option<TextBlob> {
-    if text.is_empty() {
-        return None;
-    }
-    let (key, params) =
-        make_text_blob_key(text, font_size, font_weight, text_align, wrap_width, align_width);
-
-    if let Some(entry) = text_blobs.get_mut(&key)
-        && entry.text == text
-    {
+    if text.is_empty() { return None; }
+    let (key, params) = make_text_blob_key(text, font_size, font_weight, text_align, wrap_width, align_width);
+    if let Some(entry) = text_blobs.get_mut(&key) && entry.text == text {
         *blob_hits = blob_hits.saturating_add(1);
         return entry.blob.clone();
     }
     *blob_misses = blob_misses.saturating_add(1);
-
-    let blob = assemble_text_blob_with_family(
-        font_mgr,
-        text_engine,
-        base_typefaces,
-        shaped_scratch,
-        text,
-        params,
-        "",
-        typeface_hits,
-        typeface_misses,
-    );
-
+    let blob = assemble_text_blob_with_family(font_mgr, text_engine, base_typefaces, shaped_scratch, text, params, "", typeface_hits, typeface_misses);
     // Always cache the resulting entry (including `None` when any run's face failed) so broken
     // fonts never trigger per-frame HarfBuzz shaping or mmap retry storms.
     let est_bytes = 128 + text.len() + shaped_scratch.glyphs.len() * 16;
-    text_blobs.insert(
-        key,
-        CachedTextBlob {
-            text: text.to_owned(),
-            blob: blob.clone(),
-        },
-        est_bytes,
-    );
+    text_blobs.insert(key, CachedTextBlob { text: text.to_owned(), blob: blob.clone() }, est_bytes);
     blob
 }

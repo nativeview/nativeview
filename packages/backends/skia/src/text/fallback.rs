@@ -2,7 +2,6 @@
 //! process-wide system `fontdb` initialization for [`crate::text::CosmicTextEngine`].
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
 
 use cosmic_text::{Attrs, Buffer, Fallback, FontSystem, Metrics, PlatformFallback, Shaping, Wrap};
 use unicode_script::Script;
@@ -11,22 +10,29 @@ use unicode_script::Script;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CjkLocale { ZhCn, ZhTw, ZhHk, Ja, Ko }
 
-/// Classifies a BCP-47 locale tag (`-` or `_`, case-insensitive) into its CJK Han region (0-alloc).
+/// Classifies a BCP-47 / POSIX locale tag (`-` or `_`, stripping `.charset`/`@modifier`, stopping
+/// at BCP-47 singleton extensions, case-insensitive) into its CJK Han region (0-alloc).
 pub(crate) fn classify_cjk_locale(locale: &str) -> CjkLocale {
-    let mut parts = locale.trim().split(['-', '_']).filter(|s| !s.is_empty());
+    let base = locale.trim();
+    let base = base.split(['.', '@']).next().unwrap_or(base);
+    let mut parts = base.split(['-', '_']).filter(|s| !s.is_empty());
     let Some(lang) = parts.next() else { return CjkLocale::ZhCn; };
     if lang.eq_ignore_ascii_case("ja") || lang.eq_ignore_ascii_case("jpn") { return CjkLocale::Ja; }
     if lang.eq_ignore_ascii_case("ko") || lang.eq_ignore_ascii_case("kor") { return CjkLocale::Ko; }
-    if lang.eq_ignore_ascii_case("zh") || lang.eq_ignore_ascii_case("zho") {
+    let mut is_yue = lang.eq_ignore_ascii_case("yue");
+    if is_yue || lang.eq_ignore_ascii_case("zh") || lang.eq_ignore_ascii_case("zho") {
         let mut is_hant = false;
         for sub in parts {
+            if sub.len() == 1 { break; }
+            if sub.eq_ignore_ascii_case("yue") { is_yue = true; continue; }
             if sub.eq_ignore_ascii_case("hk") || sub.eq_ignore_ascii_case("mo") { return CjkLocale::ZhHk; }
-            if sub.eq_ignore_ascii_case("tw") || sub.eq_ignore_ascii_case("hant") { is_hant = true; }
+            if sub.eq_ignore_ascii_case("tw") { return CjkLocale::ZhTw; }
+            if sub.eq_ignore_ascii_case("hant") { is_hant = true; }
             else if sub.eq_ignore_ascii_case("cn") || sub.eq_ignore_ascii_case("sg") || sub.eq_ignore_ascii_case("hans") {
                 return CjkLocale::ZhCn;
             }
         }
-        return if is_hant { CjkLocale::ZhTw } else { CjkLocale::ZhCn };
+        return if is_yue { CjkLocale::ZhHk } else if is_hant { CjkLocale::ZhTw } else { CjkLocale::ZhCn };
     }
     CjkLocale::ZhCn
 }
@@ -104,14 +110,18 @@ impl Fallback for NvPlatformFallback {
 }
 
 static SYSTEM_FONT_SCAN_COUNT: AtomicUsize = AtomicUsize::new(0);
-static SYSTEM_FONTDB: OnceLock<(String, cosmic_text::fontdb::Database)> = OnceLock::new();
 
-/// Scans OS system fonts and locale at most once per process; concurrent callers join cleanly.
-pub(crate) fn system_locale_and_db() -> &'static (String, cosmic_text::fontdb::Database) {
-    SYSTEM_FONTDB.get_or_init(|| {
-        SYSTEM_FONT_SCAN_COUNT.fetch_add(1, Ordering::Relaxed);
-        FontSystem::new().into_locale_and_db()
-    })
+/// Scans OS system fonts directly into a `fontdb::Database` without constructing a throwaway
+/// `FontSystem` or retaining a permanent duplicate `fontdb::Database` copy.
+pub(crate) fn scan_system_locale_and_db() -> (String, cosmic_text::fontdb::Database) {
+    let locale = sys_locale::get_locale().unwrap_or_else(|| String::from("en-US"));
+    let mut db = cosmic_text::fontdb::Database::new();
+    db.load_system_fonts();
+    db.set_monospace_family("Noto Sans Mono");
+    db.set_sans_serif_family("Open Sans");
+    db.set_serif_family("DejaVu Serif");
+    SYSTEM_FONT_SCAN_COUNT.fetch_add(1, Ordering::Release);
+    (locale, db)
 }
 
 #[inline]
@@ -137,19 +147,29 @@ mod tests {
 
     #[test]
     fn classify_cjk_locale_handles_bcp47_regions_scripts_and_separators() {
-        for tag in ["zh", "zh-CN", "zh_CN", "zh-Hans", "zh-Hans-CN", "zh-SG", "en-US", "", "  "] {
+        for tag in [
+            "zh", "zh-CN", "zh_CN", "zh_CN.UTF-8", "zh-Hans", "zh-Hans-CN", "zh-SG",
+            "zh-x-hk", "zh-u-ca-tw", "zh-CN-u-rg-hkzzzz", "yue-Hans", "yue-CN", "yue-SG",
+            "en-US", "", "  ",
+        ] {
             assert_eq!(classify_cjk_locale(tag), CjkLocale::ZhCn, "tag={tag:?}");
         }
-        for tag in ["zh-TW", "zh_TW", "zh-Hant", "zh-Hant-TW", "ZH-hant"] {
+        for tag in [
+            "zh-TW", "zh_TW", "zh_TW.UTF-8", "zh_TW.UTF-8@euro", "zh-Hant", "zh-Hant-TW",
+            "ZH-hant", "zh-Hant-x-cn", "yue-TW", "yue-Hant-TW",
+        ] {
             assert_eq!(classify_cjk_locale(tag), CjkLocale::ZhTw, "tag={tag:?}");
         }
-        for tag in ["zh-HK", "zh_HK", "zh-Hant-HK", "zh-MO"] {
+        for tag in [
+            "zh-HK", "zh_HK", "zh_HK.UTF-8", "zh-Hant-HK", "zh-MO",
+            "yue", "yue-HK", "yue_HK.UTF-8", "yue-Hant", "yue-Hant-HK", "zh-yue",
+        ] {
             assert_eq!(classify_cjk_locale(tag), CjkLocale::ZhHk, "tag={tag:?}");
         }
-        for tag in ["ja", "ja-JP", "ja_JP", "JA-Jpan-JP", "jpn"] {
+        for tag in ["ja", "ja.UTF-8", "ja-JP", "ja_JP", "ja_JP.UTF-8@euro", "JA-Jpan-JP", "jpn"] {
             assert_eq!(classify_cjk_locale(tag), CjkLocale::Ja, "tag={tag:?}");
         }
-        for tag in ["ko", "ko-KR", "ko_KR", "KO-Kore-KR", "kor"] {
+        for tag in ["ko", "ko@modifier", "ko-KR", "ko_KR", "ko_KR.UTF-8", "KO-Kore-KR", "kor"] {
             assert_eq!(classify_cjk_locale(tag), CjkLocale::Ko, "tag={tag:?}");
         }
     }

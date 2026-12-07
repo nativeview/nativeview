@@ -134,27 +134,15 @@ pub(crate) struct SkiaRendererCaches {
 impl SkiaRendererCaches {
     pub(crate) fn new() -> Self {
         Self {
-            base_typefaces: SlabLru::with_initial_capacity_and_hasher(
-                MAX_BASE_TYPEFACES, MAX_COPIED_TYPEFACE_BYTES, 16, FastBuildHasher,
-            ),
-            text_blobs: SlabLru::with_initial_capacity_and_hasher(
-                MAX_TEXT_BLOBS, MAX_TEXT_BLOB_BYTES, 64, IdentityU64BuildHasher,
-            ),
-            paragraph_blobs: SlabLru::with_initial_capacity_and_hasher(
-                MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES, 16, IdentityU64BuildHasher,
-            ),
+            base_typefaces: SlabLru::with_initial_capacity_and_hasher(MAX_BASE_TYPEFACES, MAX_COPIED_TYPEFACE_BYTES, 16, FastBuildHasher),
+            text_blobs: SlabLru::with_initial_capacity_and_hasher(MAX_TEXT_BLOBS, MAX_TEXT_BLOB_BYTES, 64, IdentityU64BuildHasher),
+            paragraph_blobs: SlabLru::with_initial_capacity_and_hasher(MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES, 16, IdentityU64BuildHasher),
             direct_caches: Vec::new(),
             external_textures: ExternalTextureCache::new(),
             plugins: PluginPictureCache::new(),
-            mask_filters: SlabLru::with_initial_capacity_and_hasher(
-                MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, 16, FastBuildHasher,
-            ),
-            shadow_tiles: SlabLru::with_initial_capacity_and_hasher(
-                MAX_SHADOW_TILES, MAX_SHADOW_TILE_BYTES, 16, FastBuildHasher,
-            ),
-            inset_shadow_paths: SlabLru::with_initial_capacity_and_hasher(
-                MAX_INSET_SHADOW_PATHS, MAX_INSET_SHADOW_PATH_BYTES, 16, FastBuildHasher,
-            ),
+            mask_filters: SlabLru::with_initial_capacity_and_hasher(MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, 16, FastBuildHasher),
+            shadow_tiles: SlabLru::with_initial_capacity_and_hasher(MAX_SHADOW_TILES, MAX_SHADOW_TILE_BYTES, 16, FastBuildHasher),
+            inset_shadow_paths: SlabLru::with_initial_capacity_and_hasher(MAX_INSET_SHADOW_PATHS, MAX_INSET_SHADOW_PATH_BYTES, 16, FastBuildHasher),
             shaped_scratch: SkiaShapedRuns::default(),
             para_shaped_scratch: SkiaShapedParagraph::default(),
             grad_scratch: GradientScratch::default(),
@@ -209,9 +197,7 @@ impl SkiaRendererCaches {
         s.mask_filter_entries = self.mask_filters.len();
         s.shadow_tile_entries = self.shadow_tiles.len();
         s.inset_shadow_path_entries = self.inset_shadow_paths.len();
-        s.evictions = self
-            .base_typefaces
-            .evictions()
+        s.evictions = self.base_typefaces.evictions()
             .saturating_add(self.text_blobs.evictions())
             .saturating_add(self.plugins.evictions())
             .saturating_add(self.mask_filters.evictions())
@@ -223,13 +209,10 @@ impl SkiaRendererCaches {
         s.mask_filter_bytes = self.mask_filters.live_bytes();
         s.shadow_tile_bytes = self.shadow_tiles.live_bytes();
         s.inset_shadow_path_bytes = self.inset_shadow_paths.live_bytes();
-        s.live_bytes = s
-            .typeface_bytes
-            .saturating_add(s.text_blob_bytes)
-            .saturating_add(s.plugin_bytes)
-            .saturating_add(s.mask_filter_bytes)
-            .saturating_add(s.shadow_tile_bytes)
-            .saturating_add(s.inset_shadow_path_bytes);
+        s.live_bytes = [
+            s.typeface_bytes, s.text_blob_bytes, s.plugin_bytes,
+            s.mask_filter_bytes, s.shadow_tile_bytes, s.inset_shadow_path_bytes,
+        ].into_iter().fold(0usize, usize::saturating_add);
         s
     }
 
@@ -238,28 +221,12 @@ impl SkiaRendererCaches {
         self.plugins.reset_counters();
     }
 
-    pub(crate) fn inspect_direct_cache<T: DirectPluginCache, R>(
-        &self,
-        slot: TableSlot,
-        f: impl FnOnce(&T) -> R,
-    ) -> Option<R> {
-        self.direct_caches
-            .iter()
-            .find(|e| e.slot() == slot)
-            .and_then(|e| e.get::<T>())
-            .map(f)
+    pub(crate) fn inspect_direct_cache<T: DirectPluginCache, R>(&self, slot: TableSlot, f: impl FnOnce(&T) -> R) -> Option<R> {
+        self.direct_caches.iter().find(|e| e.slot() == slot).and_then(|e| e.get::<T>()).map(f)
     }
 
-    pub(crate) fn inspect_direct_cache_mut<T: DirectPluginCache, R>(
-        &mut self,
-        slot: TableSlot,
-        f: impl FnOnce(&mut T) -> R,
-    ) -> Option<R> {
-        self.direct_caches
-            .iter_mut()
-            .find(|e| e.slot() == slot)
-            .and_then(|e| e.get_mut::<T>())
-            .map(f)
+    pub(crate) fn inspect_direct_cache_mut<T: DirectPluginCache, R>(&mut self, slot: TableSlot, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        self.direct_caches.iter_mut().find(|e| e.slot() == slot).and_then(|e| e.get_mut::<T>()).map(f)
     }
 
     pub(crate) fn evict_gpu_context_and_external_textures(&mut self) {
@@ -310,23 +277,13 @@ impl SkiaRendererCaches {
     /// Returns the `context_tag` (`0` for CPU raster / abandoned context, non-zero for live GPU).
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     pub(crate) fn sync_gpu_context(&mut self, direct_context: Option<&mut DirectContext>) -> u32 {
-        let Some(dc) = direct_context else {
-            if self.active_context_id.is_some() {
-                self.evict_gpu_entries();
-            }
+        let Some(dc) = direct_context.filter(|dc| !dc.abandoned()) else {
+            if self.active_context_id.is_some() { self.evict_gpu_entries(); }
             return 0;
         };
-        if dc.abandoned() {
-            if self.active_context_id.is_some() {
-                self.evict_gpu_entries();
-            }
-            return 0;
-        }
         let id = dc.id();
         if self.active_context_id != Some(id) {
-            if self.active_context_id.is_some() {
-                self.evict_gpu_entries();
-            }
+            if self.active_context_id.is_some() { self.evict_gpu_entries(); }
             let tag = self.next_context_tag.max(1);
             self.next_context_tag = tag.wrapping_add(1).max(1);
             self.active_context_id = Some(id);
@@ -337,33 +294,15 @@ impl SkiaRendererCaches {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn get_or_build_text_blob(
-        &mut self,
-        font_mgr: &FontMgr,
-        text_engine: &CosmicTextEngine,
-        text: &str,
-        font_size: f32,
-        font_weight: u16,
-        text_align: TextAlign,
-        wrap_width: Option<f32>,
-        align_width: f32,
+        &mut self, font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
+        text: &str, font_size: f32, font_weight: u16, text_align: TextAlign, wrap_width: Option<f32>, align_width: f32,
     ) -> Option<TextBlob> {
         self.sync_font_epoch(text_engine.font_epoch());
         get_or_build_text_blob(
-            font_mgr,
-            text_engine,
-            &mut self.base_typefaces,
-            &mut self.text_blobs,
-            &mut self.shaped_scratch,
-            text,
-            font_size,
-            font_weight,
-            text_align,
-            wrap_width,
-            align_width,
-            &mut self.stats.text_blob_hits,
-            &mut self.stats.text_blob_misses,
-            &mut self.stats.typeface_hits,
-            &mut self.stats.typeface_misses,
+            font_mgr, text_engine, &mut self.base_typefaces, &mut self.text_blobs, &mut self.shaped_scratch,
+            text, font_size, font_weight, text_align, wrap_width, align_width,
+            &mut self.stats.text_blob_hits, &mut self.stats.text_blob_misses,
+            &mut self.stats.typeface_hits, &mut self.stats.typeface_misses,
         )
     }
 

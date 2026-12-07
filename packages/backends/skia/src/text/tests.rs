@@ -754,3 +754,35 @@ fn resolve_css_font_family_walks_full_fallback_list_and_matches_case_insensitive
         Family::SansSerif
     );
 }
+
+#[test]
+fn set_locale_clears_caches_and_stays_consistent_under_concurrent_measure() {
+    let eng = Arc::new(CosmicTextEngine::new_with_locale("zh-CN"));
+    if !eng.has_system_fonts() { return; }
+    let sample = "直骨海門語";
+    let _ = eng.measure_text(sample, 24.0, None);
+    assert!(eng.measure_cache_len() > 0);
+    let epoch0 = eng.font_epoch();
+    eng.set_locale("ja-JP");
+    assert_eq!(eng.font_epoch(), epoch0 + 1);
+    assert_eq!(eng.measure_cache_len(), 0);
+
+    let barrier = Arc::new(std::sync::Barrier::new(3));
+    let mut handles = Vec::new();
+    for tid in 0..3 {
+        let (e, b) = (Arc::clone(&eng), Arc::clone(&barrier));
+        handles.push(std::thread::spawn(move || {
+            b.wait();
+            for i in 0..20 {
+                if tid == 0 {
+                    e.set_locale(if i % 2 == 0 { "zh-TW" } else { "ja-JP" });
+                } else {
+                    let (w, h) = e.measure_text(sample, 24.0, None);
+                    assert!(w > 0.0 && h > 0.0);
+                }
+            }
+        }));
+    }
+    for h in handles { h.join().unwrap(); }
+    assert!(eng.has_system_fonts() && eng.loaded_font_count() > 0);
+}
