@@ -608,14 +608,18 @@ public final class NvAndroidViewSurface extends FrameLayout {
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         final int raw = destroyed ? 0 : renderer.dispatchRawTouch(ev);
-        if (raw == NvOverlayLayer.RAW_CANCEL_CHILDREN) {
-            final MotionEvent c = MotionEvent.obtain(ev);
-            c.setAction(MotionEvent.ACTION_CANCEL);
-            super.dispatchTouchEvent(c);
-            c.recycle();
-            return true;
+        try {
+            if (raw == NvOverlayLayer.RAW_CANCEL_CHILDREN) {
+                final MotionEvent c = MotionEvent.obtain(ev);
+                c.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(c);
+                c.recycle();
+                return true;
+            }
+            return raw == NvOverlayLayer.RAW_SWALLOW || super.dispatchTouchEvent(ev);
+        } finally {
+            if (!destroyed) renderer.clearRawPointerRelease();
         }
-        return raw == NvOverlayLayer.RAW_SWALLOW || super.dispatchTouchEvent(ev);
     }
 
     @Override

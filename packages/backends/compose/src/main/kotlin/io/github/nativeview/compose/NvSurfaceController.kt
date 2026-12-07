@@ -312,12 +312,23 @@ class NvSurfaceController(
         rawDispOut[1] = 0
         host.sendEx({ it.pointerRaw(kind, timestampUs, xDp, yDp, pointerId, buttons, pointerType, flags, ext) }, rawDispOut)
         val outcome = rawDispOut[1]
+        val swallowMask = NvRuntimeAbi.POINTER_OUTCOME_MODAL_BARRIER or
+            NvRuntimeAbi.POINTER_OUTCOME_CLAIMED or
+            NvRuntimeAbi.POINTER_OUTCOME_CONSUMED
         if (kind == NvAbi.INTERACTION_EVENT_POINTER_UP && button == 0 &&
-            (outcome and NvRuntimeAbi.POINTER_OUTCOME_TARGETED) != 0
+            (outcome and NvRuntimeAbi.POINTER_OUTCOME_TARGETED) != 0 &&
+            (outcome and swallowMask) == 0
         ) {
             rawPointerHandledRelease = true
+        } else if (kind != NvAbi.INTERACTION_EVENT_POINTER_UP) {
+            rawPointerHandledRelease = false
         }
         return outcome
+    }
+
+    /** Clears scoped raw pointer release suppression at `PointerEventPass.Final` / cancellation. */
+    internal fun clearRawPointerRelease() {
+        rawPointerHandledRelease = false
     }
 
     /** Called from `Modifier.clickable`: skips duplicate `Press` when raw pointer release already resolved it. */

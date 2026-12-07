@@ -182,60 +182,91 @@ fun NvSurface(
             .pointerInput(controller, densityValue) {
                 awaitPointerEventScope {
                     var prevButtons = 0
-                    while (true) {
-                        val ev = awaitPointerEvent(PointerEventPass.Initial)
-                        if (!controller.handlesRawPointer) {
-                            val p = ev.primaryPressDown() ?: continue
-                            controller.pressTopLayer(p.position.x / densityValue, p.position.y / densityValue)
-                            continue
-                        }
-                        if (ev.type != PointerEventType.Press && ev.type != PointerEventType.Move &&
-                            ev.type != PointerEventType.Enter && ev.type != PointerEventType.Release &&
-                            ev.type != PointerEventType.Exit
-                        ) {
-                            continue
-                        }
-                        val buttons =
-                            (if (ev.buttons.isPrimaryPressed) 1 else 0) or
-                                (if (ev.buttons.isSecondaryPressed) 2 else 0) or
-                                (if (ev.buttons.isTertiaryPressed) 4 else 0)
-                        val changed = buttons xor prevButtons
-                        val button = when {
-                            (changed and 2) != 0 -> 2
-                            (changed and 4) != 0 -> 1
-                            (changed and 1) != 0 -> 0
-                            (buttons and 2) != 0 -> 2
-                            (buttons and 4) != 0 -> 1
-                            else -> 0
-                        }
-                        prevButtons = buttons
-                        val consumeMask = NvRuntimeAbi.POINTER_OUTCOME_MODAL_BARRIER or
-                            NvRuntimeAbi.POINTER_OUTCOME_CLAIMED or
-                            NvRuntimeAbi.POINTER_OUTCOME_CONSUMED
-                        for (change in ev.changes) {
-                            val kind = when {
-                                ev.type == PointerEventType.Exit -> NvAbi.INTERACTION_EVENT_POINTER_LEAVE
-                                !change.previousPressed && change.pressed -> NvAbi.INTERACTION_EVENT_POINTER_DOWN
-                                change.previousPressed && !change.pressed -> NvAbi.INTERACTION_EVENT_POINTER_UP
-                                else -> NvAbi.INTERACTION_EVENT_POINTER_MOVE
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            if (!controller.handlesRawPointer) {
+                                val p = ev.primaryPressDown() ?: continue
+                                controller.pressTopLayer(p.position.x / densityValue, p.position.y / densityValue)
+                                continue
                             }
-                            val ptype = when (change.type) {
-                                PointerType.Mouse -> NvAbi.POINTER_TYPE_MOUSE
-                                PointerType.Stylus, PointerType.Eraser -> NvAbi.POINTER_TYPE_PEN
-                                else -> NvAbi.POINTER_TYPE_TOUCH
+                            if (ev.type != PointerEventType.Press && ev.type != PointerEventType.Move &&
+                                ev.type != PointerEventType.Enter && ev.type != PointerEventType.Release &&
+                                ev.type != PointerEventType.Exit
+                            ) {
+                                continue
                             }
-                            val outcome = controller.dispatchPointerRaw(
-                                kind = kind,
-                                timestampUs = change.uptimeMillis * 1000L,
-                                xDp = change.position.x / densityValue,
-                                yDp = change.position.y / densityValue,
-                                pointerId = change.id.value.toInt(),
-                                pointerType = ptype,
-                                button = button,
-                                buttons = buttons,
-                                pressure = change.pressure,
+                            val rawButtons =
+                                (if (ev.buttons.isPrimaryPressed) 1 else 0) or
+                                    (if (ev.buttons.isSecondaryPressed) 2 else 0) or
+                                    (if (ev.buttons.isTertiaryPressed) 4 else 0)
+                            val changed = rawButtons xor prevButtons
+                            val button = when {
+                                (changed and 2) != 0 -> 2
+                                (changed and 4) != 0 -> 1
+                                (changed and 1) != 0 -> 0
+                                (rawButtons and 2) != 0 -> 2
+                                (rawButtons and 4) != 0 -> 1
+                                else -> 0
+                            }
+                            prevButtons = rawButtons
+                            val consumeMask = NvRuntimeAbi.POINTER_OUTCOME_MODAL_BARRIER or
+                                NvRuntimeAbi.POINTER_OUTCOME_CLAIMED or
+                                NvRuntimeAbi.POINTER_OUTCOME_CONSUMED
+                            var awaitFinalClear = false
+                            for (change in ev.changes) {
+                                val kind = when {
+                                    ev.type == PointerEventType.Exit -> NvAbi.INTERACTION_EVENT_POINTER_LEAVE
+                                    !change.previousPressed && change.pressed -> NvAbi.INTERACTION_EVENT_POINTER_DOWN
+                                    change.previousPressed && !change.pressed -> NvAbi.INTERACTION_EVENT_POINTER_UP
+                                    ev.type == PointerEventType.Press && changed != 0 -> NvAbi.INTERACTION_EVENT_POINTER_DOWN
+                                    ev.type == PointerEventType.Release && changed != 0 -> NvAbi.INTERACTION_EVENT_POINTER_UP
+                                    else -> NvAbi.INTERACTION_EVENT_POINTER_MOVE
+                                }
+                                val ptype = when (change.type) {
+                                    PointerType.Mouse -> NvAbi.POINTER_TYPE_MOUSE
+                                    PointerType.Stylus, PointerType.Eraser -> NvAbi.POINTER_TYPE_PEN
+                                    else -> NvAbi.POINTER_TYPE_TOUCH
+                                }
+                                val buttons = if (rawButtons == 0 && ptype != NvAbi.POINTER_TYPE_MOUSE &&
+                                    (kind == NvAbi.INTERACTION_EVENT_POINTER_DOWN || kind == NvAbi.INTERACTION_EVENT_POINTER_MOVE)
+                                ) 1 else rawButtons
+                                val outcome = controller.dispatchPointerRaw(
+                                    kind = kind,
+                                    timestampUs = change.uptimeMillis * 1000L,
+                                    xDp = change.position.x / densityValue,
+                                    yDp = change.position.y / densityValue,
+                                    pointerId = change.id.value.toInt(),
+                                    pointerType = ptype,
+                                    button = button,
+                                    buttons = buttons,
+                                    pressure = change.pressure,
+                                )
+                                if ((outcome and consumeMask) != 0) {
+                                    change.consume()
+                                } else if (kind == NvAbi.INTERACTION_EVENT_POINTER_UP && button == 0) {
+                                    awaitFinalClear = true
+                                }
+                            }
+                            if (awaitFinalClear) {
+                                awaitPointerEvent(PointerEventPass.Final)
+                                controller.clearRawPointerRelease()
+                            }
+                        }
+                    } finally {
+                        controller.clearRawPointerRelease()
+                        if (controller.handlesRawPointer) {
+                            controller.dispatchPointerRaw(
+                                kind = NvAbi.INTERACTION_EVENT_POINTER_CANCEL,
+                                timestampUs = 0L,
+                                xDp = 0f,
+                                yDp = 0f,
+                                pointerId = NvAbi.POINTER_ID_ALL,
+                                pointerType = NvAbi.POINTER_TYPE_TOUCH,
+                                button = 0,
+                                buttons = 0,
+                                pressure = 0f,
                             )
-                            if ((outcome and consumeMask) != 0) change.consume()
                         }
                     }
                 }

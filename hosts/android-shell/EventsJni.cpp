@@ -327,6 +327,7 @@ static jint dispatch_events_jni(JNIEnv* env, jlong handle, jobject ring, jint le
   release_scene(*s);
   bool changed = false;
   uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+  uint32_t outcome = 0u;
   const NvEventBatch batch{
       s->events.empty() ? nullptr : s->events.data(),
       arena.empty() ? nullptr : arena.data(),
@@ -334,10 +335,11 @@ static jint dispatch_events_jni(JNIEnv* env, jlong handle, jobject ring, jint le
       static_cast<uint32_t>(arena.size()),
   };
   const NvRuntimeStatus st = use_ex
-      ? s->session.dispatch_events_ex(batch, &changed, out_disposition != nullptr ? &disp : nullptr)
+      ? s->session.dispatch_events_ex(batch, &changed, out_disposition != nullptr ? &disp : nullptr,
+                                      out_disposition != nullptr ? &outcome : nullptr)
       : s->session.dispatch_events(batch, &changed);
   write_out(env, out_changed, changed ? 1 : 0);
-  write_out(env, out_disposition, static_cast<jint>(disp));
+  write_out(env, out_disposition, static_cast<jint>(disp | outcome));
   return status_of(*s, st);
 }
 

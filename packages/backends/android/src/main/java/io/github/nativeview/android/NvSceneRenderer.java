@@ -140,6 +140,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     /** The last frame's {@code close_target} scene fact: Back is consumed iff it is non-zero. */
     int closeTarget() { return overlayLayer.closeTarget(); }
     int dispatchRawTouch(MotionEvent ev) { return overlayLayer.dispatchRawTouch(ev); }
+    void clearRawPointerRelease() { overlayLayer.clearRawPointerRelease(); }
     void dispatchRawGenericMotion(MotionEvent ev) { overlayLayer.dispatchRawGenericMotion(ev); }
 
     @Override

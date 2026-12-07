@@ -7,7 +7,11 @@ import android.view.WindowManager
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -24,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
@@ -535,5 +540,62 @@ class NvSurfaceComposeTest {
         compose.onNodeWithTag("nav-item")
             .assertIsSelected()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+    }
+
+    @Test
+    fun rawPointerInitialPassSynthesizesTouchButtonsScopesReleaseAndCancelsOnDispose() {
+        val host = FakeRuntimeHost(scene()).apply {
+            rawPointerEnabled = true
+            rawOutcomeHandler = { NvRuntimeAbi.POINTER_OUTCOME_TARGETED }
+        }
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var mounted by mutableStateOf(true)
+        compose.setContent {
+            if (mounted) NvSurface(controller, Modifier.size(300.dp, 400.dp))
+        }
+
+        // 1. Touch down/move/up over non-pressable region (node 3 text) synthesizes buttons=1 on DOWN/MOVE
+        // and clears rawPointerHandledRelease at PointerEventPass.Final.
+        host.rings.clear()
+        compose.onNodeWithText("Hello NV").performTouchInput {
+            down(Offset(20f, 10f))
+            moveBy(Offset(5f, 5f))
+            up()
+        }
+        compose.waitForIdle()
+        val downRing = host.rings.firstOrNull { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_POINTER_DOWN) }
+        val moveRing = host.rings.firstOrNull { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_POINTER_MOVE) }
+        val upRing = host.rings.firstOrNull { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_POINTER_UP) }
+        assertTrue("expected raw POINTER_DOWN", downRing != null)
+        assertTrue("expected raw POINTER_MOVE", moveRing != null)
+        assertTrue("expected raw POINTER_UP", upRing != null)
+        assertEquals("touch DOWN must synthesize buttons=1", 1, downRing!!.payloadU32(0, 3) and 0xFFFF)
+        assertEquals("touch MOVE must synthesize buttons=1", 1, moveRing!!.payloadU32(0, 3) and 0xFFFF)
+
+        // 2. Subsequent TalkBack / accessibility semantics click on submit-btn must NOT be dropped by sticky release flag.
+        host.rings.clear()
+        compose.onNodeWithTag("submit-btn").performSemanticsAction(SemanticsActions.OnClick)
+        assertTrue(
+            "expected PRESS after raw release over non-pressable node: ${host.rings.map { it.event(0) }}",
+            host.rings.any { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS) },
+        )
+
+        // 3. Touch performClick() on submit-btn forwards raw DOWN/UP and suppresses duplicate Modifier.clickable PRESS.
+        host.rings.clear()
+        compose.onNodeWithTag("submit-btn").performClick()
+        assertTrue(host.rings.any { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_POINTER_UP) })
+        assertFalse(
+            "touch click handled by raw pointer path must not double-emit Modifier.clickable PRESS",
+            host.rings.any { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS) },
+        )
+
+        // 4. Disposing NvSurface cancels the pointerInput coroutine and emits POINTER_CANCEL(POINTER_ID_ALL).
+        host.rings.clear()
+        compose.runOnIdle { mounted = false }
+        compose.waitForIdle()
+        val cancelRing = host.rings.lastOrNull { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_POINTER_CANCEL) }
+        assertTrue("expected POINTER_CANCEL on dispose", cancelRing != null)
+        assertEquals(NvAbi.POINTER_ID_ALL, cancelRing!!.payloadU32(0, 2))
     }
 }

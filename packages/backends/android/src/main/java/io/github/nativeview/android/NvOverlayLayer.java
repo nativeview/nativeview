@@ -76,6 +76,11 @@ final class NvOverlayLayer {
         return overlayRoot.consumeRawPointerRelease();
     }
 
+    /** Clears scoped raw touch release suppression once `dispatchTouchEvent` unwinds. */
+    void clearRawPointerRelease() {
+        overlayRoot.clearRawPointerRelease();
+    }
+
     /** Forwards a surface-level touch event to core before any child View sees it. */
     int dispatchRawTouch(MotionEvent ev) {
         return overlayRoot.dispatchRawTouch(ev, root);
@@ -262,6 +267,10 @@ final class NvOverlayLayer {
             return handled;
         }
 
+        void clearRawPointerRelease() {
+            rawHandledRelease = false;
+        }
+
         private static int pointerTypeOf(MotionEvent ev, int idx) {
             final int tool = ev.getToolType(idx);
             if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
@@ -359,19 +368,22 @@ final class NvOverlayLayer {
             }
             final boolean terminal = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
             if ((outcome & NvRuntimeAbi.POINTER_OUTCOME_MODAL_BARRIER) != 0) {
-                final boolean cancelChildren = !rawClaimed && rawForwardedToChildren && !terminal;
+                final boolean cancelChildren = !rawClaimed && rawForwardedToChildren;
                 rawClaimed = !terminal;
+                rawHandledRelease = false;
                 return cancelChildren ? RAW_CANCEL_CHILDREN : RAW_SWALLOW;
             }
             if ((outcome & (NvRuntimeAbi.POINTER_OUTCOME_CLAIMED | NvRuntimeAbi.POINTER_OUTCOME_CONSUMED)) != 0) {
                 final ViewParent parent = surfaceRoot.getParent();
                 if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
-                final boolean cancelChildren = !rawClaimed && rawForwardedToChildren && !terminal;
+                final boolean cancelChildren = !rawClaimed && rawForwardedToChildren;
                 rawClaimed = !terminal;
+                rawHandledRelease = false;
                 return cancelChildren ? RAW_CANCEL_CHILDREN : RAW_SWALLOW;
             }
             if (rawClaimed) {
                 if (terminal) rawClaimed = false;
+                rawHandledRelease = false;
                 return RAW_SWALLOW;
             }
             rawForwardedToChildren = !terminal;
@@ -386,6 +398,13 @@ final class NvOverlayLayer {
                 forwardPointerSample(ev, 0, NvAbi.INTERACTION_EVENT_POINTER_MOVE, 0, 0);
             } else if (action == MotionEvent.ACTION_HOVER_EXIT) {
                 forwardPointerSample(ev, 0, NvAbi.INTERACTION_EVENT_POINTER_LEAVE, 0, 0);
+            } else if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
+                final int kind = action == MotionEvent.ACTION_BUTTON_PRESS
+                        ? NvAbi.INTERACTION_EVENT_POINTER_DOWN : NvAbi.INTERACTION_EVENT_POINTER_UP;
+                final int buttons = buttonsOf(ev, kind);
+                final int btn = buttonCodeOf(ev, buttons);
+                prevButtons = buttons;
+                forwardPointerSample(ev, 0, kind, btn, buttons);
             }
         }
 

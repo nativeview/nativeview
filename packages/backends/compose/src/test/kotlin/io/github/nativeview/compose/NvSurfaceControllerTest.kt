@@ -55,6 +55,8 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
     var measurer: NativeRuntime.TextMeasurer? = null
     var closed = false
     var synchronous = true
+    var rawPointerEnabled = false
+    var rawOutcomeHandler: ((EventRingReader) -> Int)? = null
     var emittedListenerInstalled = false
         private set
     private var listener: ((SceneReader, NvResourceLookup) -> Unit)? = null
@@ -119,10 +121,26 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
         return true
     }
 
+    override val handlesRawPointer: Boolean get() = rawPointerEnabled
+
     override fun send(write: FrameHost.EventWriter): Int {
         val ring = EventRingWriter(ByteBuffer.allocate(4096), 1)
         write.write(ring)
         rings.add(EventRingReader().attach(ring.buffer().array().copyOf(ring.length())))
+        flushEmitted()
+        return 0
+    }
+
+    override fun sendEx(write: FrameHost.EventWriter, outDisposition: IntArray?): Int {
+        val ring = EventRingWriter(ByteBuffer.allocate(4096), 1)
+        write.write(ring)
+        val reader = EventRingReader().attach(ring.buffer().array().copyOf(ring.length()))
+        rings.add(reader)
+        val outcome = rawOutcomeHandler?.invoke(reader) ?: 0
+        if (outDisposition != null && outDisposition.size >= 2) {
+            outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+            outDisposition[1] = outcome
+        }
         flushEmitted()
         return 0
     }

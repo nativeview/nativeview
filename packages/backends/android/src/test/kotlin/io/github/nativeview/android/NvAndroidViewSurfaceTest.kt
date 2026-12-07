@@ -3,6 +3,7 @@ package io.github.nativeview.android
 import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View.MeasureSpec
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -67,6 +68,8 @@ class NvAndroidViewSurfaceTest {
         var refuseCloseOffThread: Boolean = false
         val sentRings = ArrayList<EventRingReader>()
         var onSendHook: (() -> Unit)? = null
+        var rawPointerEnabled: Boolean = false
+        var rawOutcomeHandler: ((EventRingReader) -> Int)? = null
         var focusTraverseCalls: Int = 0
         var lastFocusTraverseFlags: Int = 0
         var focusTraverseHandler: ((Int, Int, Int) -> Pair<Int, Int>)? = null
@@ -223,10 +226,26 @@ class NvAndroidViewSurfaceTest {
         override fun resource(id: Int): ByteBuffer? = null
         override fun resourceKind(): Key64 = Key64.ZERO
 
+        override fun handlesRawPointer(): Boolean = rawPointerEnabled
+
         override fun send(writer: FrameHost.EventWriter): Int {
             val ring = EventRingWriter(ByteBuffer.allocate(1024), 1)
             writer.write(ring)
             sentRings.add(EventRingReader().attach(ring.buffer().array().copyOf(ring.length())))
+            onSendHook?.invoke()
+            return NvRuntimeAbi.STATUS_OK
+        }
+
+        override fun sendEx(writer: FrameHost.EventWriter, outDisposition: IntArray?): Int {
+            val ring = EventRingWriter(ByteBuffer.allocate(1024), 1)
+            writer.write(ring)
+            val reader = EventRingReader().attach(ring.buffer().array().copyOf(ring.length()))
+            sentRings.add(reader)
+            val outcome = rawOutcomeHandler?.invoke(reader) ?: 0
+            if (outDisposition != null && outDisposition.size >= 2) {
+                outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+                outDisposition[1] = outcome
+            }
             onSendHook?.invoke()
             return NvRuntimeAbi.STATUS_OK
         }
@@ -671,5 +690,92 @@ class NvAndroidViewSurfaceTest {
         surface.destroy()
         assertEquals(NvRuntimeAbi.STATUS_INVALID_ARG, surface.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL))
         assertEquals(3, received.size)
+    }
+
+    @Test
+    fun rawPointerForwardingScopedReleaseTerminalCancelAndMouseButtons() {
+        val context = RuntimeEnvironment.getApplication()
+        val backend = FakeSurfaceBackend().apply { rawPointerEnabled = true }
+        val scene = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 50f, 100f, 40f)
+        val interaction = scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        scene.setEvents(interaction, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        val text = scene.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        scene.set(text, 3, NvTables.Text.TEXT, "Action")
+        backend.nextScene = scene
+
+        val surface = NvAndroidViewSurface(context, 7, backend)
+        surface.attachApp("/libnv_app.so", false)
+        surface.measure(MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(100, MeasureSpec.EXACTLY))
+        surface.layout(0, 0, 200, 100)
+
+        // 1. Raw touch release over a non-pressable area returning TARGETED must NOT block a subsequent performClick().
+        backend.sentRings.clear()
+        backend.rawOutcomeHandler = { NvRuntimeAbi.POINTER_OUTCOME_TARGETED }
+        val down = MotionEvent.obtain(100L, 100L, MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+        val up = MotionEvent.obtain(100L, 125L, MotionEvent.ACTION_UP, 10f, 10f, 0)
+        surface.dispatchTouchEvent(down)
+        surface.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+        assertEquals(2, backend.sentRings.size)
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_DOWN, backend.sentRings[0].event(0))
+        assertEquals(100_000L, backend.sentRings[0].timestamp(0))
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_UP, backend.sentRings[1].event(0))
+        assertEquals(125_000L, backend.sentRings[1].timestamp(0))
+
+        // Immediately clicking the pressable view programmatically / via TalkBack must still emit PRESS.
+        backend.sentRings.clear()
+        val buttonView = findTextView(surface, "Action")
+        assertNotNull(buttonView)
+        assertTrue(buttonView!!.performClick())
+        assertEquals(1, backend.sentRings.size)
+        assertEquals(NvAbi.INTERACTION_EVENT_PRESS, backend.sentRings[0].event(0))
+
+        // 2. Terminal ACTION_UP claimed/consumed after ACTION_DOWN reached children must dispatch ACTION_CANCEL to children.
+        var childSawCancel = false
+        buttonView.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_CANCEL) childSawCancel = true
+            ev.actionMasked == MotionEvent.ACTION_DOWN
+        }
+        backend.rawOutcomeHandler = { reader ->
+            if (reader.event(0) == NvAbi.INTERACTION_EVENT_POINTER_UP) NvRuntimeAbi.POINTER_OUTCOME_CONSUMED else 0
+        }
+        val d2 = MotionEvent.obtain(200L, 200L, MotionEvent.ACTION_DOWN, 20f, 60f, 0)
+        val u2 = MotionEvent.obtain(200L, 230L, MotionEvent.ACTION_UP, 20f, 60f, 0)
+        surface.dispatchTouchEvent(d2)
+        surface.dispatchTouchEvent(u2)
+        d2.recycle()
+        u2.recycle()
+        assertTrue("swallowed terminal UP must cancel child touch state", childSawCancel)
+
+        // 3. Mouse ACTION_BUTTON_PRESS / ACTION_BUTTON_RELEASE via dispatchGenericMotionEvent forwards button=2.
+        backend.sentRings.clear()
+        backend.rawOutcomeHandler = { 0 }
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { x = 15f; y = 15f })
+        val btnDown = MotionEvent.obtain(300L, 300L, MotionEvent.ACTION_BUTTON_PRESS, 1, props, coords, 0, MotionEvent.BUTTON_SECONDARY, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0)
+        val btnUp = MotionEvent.obtain(300L, 310L, MotionEvent.ACTION_BUTTON_RELEASE, 1, props, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0)
+        surface.dispatchGenericMotionEvent(btnDown)
+        surface.dispatchGenericMotionEvent(btnUp)
+        btnDown.recycle()
+        btnUp.recycle()
+        assertEquals(2, backend.sentRings.size)
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_DOWN, backend.sentRings[0].event(0))
+        assertEquals(2, (backend.sentRings[0].flags(0) and NvAbi.EVENT_FLAG_BUTTON_MASK) ushr NvAbi.EVENT_FLAG_BUTTON_SHIFT)
+        assertEquals(NvAbi.INTERACTION_EVENT_POINTER_UP, backend.sentRings[1].event(0))
+        assertEquals(2, (backend.sentRings[1].flags(0) and NvAbi.EVENT_FLAG_BUTTON_MASK) ushr NvAbi.EVENT_FLAG_BUTTON_SHIFT)
+    }
+
+    private fun findTextView(root: android.view.View, label: String): TextView? {
+        if (root is TextView && root.text.toString() == label) return root
+        if (root is android.view.ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findTextView(root.getChildAt(i), label)
+                if (found != null) return found
+            }
+        }
+        return null
     }
 }
