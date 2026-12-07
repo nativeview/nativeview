@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Qt 6 Conformance (`15/15` 0-Skip) & Web `ReactiveRuntimeApp` Viewport `SizeClass` Root-Cause Fixes
+
+- **Qt 6 Widgets & Quick (`15/15` 0-skip conformance + 5/5 ASan/UBSan CTest green)**:
+  - Fixed Qt 6 unaccepted mouse/touch propagation double-dispatch in `packages/backends/qt/WidgetTopLayer.cpp` (`PressFilter::eventFilter`): Qt 6 constructs fresh stack `QMouseEvent` copies when propagating to ancestor widgets, bypassing `event == last_` on the first parent hop and emitting double light-dismiss closes (`[0x3 0x3]` in `top_layer/popover_light_dismiss`). Tracked target/parent `QPointer<QWidget>` ancestry, accepted swallowed mouse events, handled `QEvent::HoverEnter`, symmetrically deduplicated Qt's paired `HoverMove` <-> `MouseMove(NoButton)` delivery at identical `(timestamp, globalPosition)`, and removed dead stub overrides in `CustomWidgets.cpp` / `widget_internal.hpp`.
+  - Updated `hosts/qt-shell/tests/input_scroll.cpp` to verify surface `QHoverEvent` + child `MouseMove` propagation deduplication through `dispatch_pointer_raw`, and updated `hosts/qt-shell/tests/quick_input.cpp` to assert core `apply_scroll_chain` residual-delta chaining (`20px` + `30px` = `50px`) after `QuickInput` unified onto `dispatch_wheel`.
+
+---
+
 ## `backends/apple` & `hosts/macos-shell` (`L2` → `L3`) & Standalone `modules/motion` Showcase Example App
 
 - **`packages/backends/apple` & `hosts/macos-shell` (`L2` → `L3`)**:

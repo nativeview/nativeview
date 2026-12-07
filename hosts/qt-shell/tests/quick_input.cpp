@@ -187,10 +187,12 @@ void test_wheel_and_programmatic_scroll() {
   NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kInner) == 1u &&
             approx(h::event_payload_f32(app.last(NV_SCROLL_EVENT_SCROLL)->ev, 3u), 100.0));
   q.wheel(QPointF(100, 30), QPoint(0, -30));
-  NV_CHECK(approx(item.scrollOffsetForNode(kInner).y(), 40.0, 0.01));  // clamped
-  q.wheel(QPointF(100, 30), QPoint(0, -30));                         // inner at its end: chains out
-  NV_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 30.0, 0.01) &&
+  NV_CHECK(approx(item.scrollOffsetForNode(kInner).y(), 40.0, 0.01));  // clamped (10px consumed, 20px chains out)
+  NV_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 20.0, 0.01) &&
             app.count(NV_SCROLL_EVENT_SCROLL, kOuter) == 1u);
+  q.wheel(QPointF(100, 30), QPoint(0, -30));                         // inner at its end: full 30px chains out
+  NV_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 50.0, 0.01) &&
+            app.count(NV_SCROLL_EVENT_SCROLL, kOuter) == 2u);
   // Angle deltas (one notch = 48 px) over the outer view, clamped to content 300 - viewport 100.
   q.wheel(QPointF(100, 90), QPoint(), QPoint(0, -600));
   NV_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 200.0, 0.01));

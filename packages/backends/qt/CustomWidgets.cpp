@@ -161,18 +161,6 @@ void NvQtNodeWidget::mouseReleaseEvent(QMouseEvent* event) {
   if (view_ != nullptr && rect().contains(event->position().toPoint())) view_activate(view_, event->position());
 }
 
-void NvQtNodeWidget::mouseMoveEvent(QMouseEvent* event) {
-  QWidget::mouseMoveEvent(event);
-}
-
-void NvQtNodeWidget::enterEvent(QEnterEvent* event) {
-  QWidget::enterEvent(event);
-}
-
-void NvQtNodeWidget::leaveEvent(QEvent* event) {
-  QWidget::leaveEvent(event);
-}
-
 void NvQtNodeWidget::focusInEvent(QFocusEvent* event) {
   QWidget::focusInEvent(event);
   view_focus(view_, true);

@@ -16,7 +16,7 @@
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
-#include <QEnterEvent>
+#include <QHoverEvent>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMimeData>
@@ -376,23 +376,28 @@ void test_pointer_cursor_links_and_removal() {
   NV_CHECK(widget.nativeWidgetForNodeId(kText)->cursor().shape() == Qt::IBeamCursor);
   NV_CHECK(widget.nativeWidgetForNodeId(kLink)->cursor().shape() == Qt::PointingHandCursor);
 
-  // Enter / move / leave with node-local points; a repeated enter is deduplicated.
-  QEnterEvent enter(QPointF(3, 4), QPointF(3, 4), hover->mapToGlobal(QPointF(3, 4)));
-  QApplication::sendEvent(hover, &enter);
-  QApplication::sendEvent(hover, &enter);
+  // Hover enter / move / leave via surface raw pointer routing; a repeated enter is deduplicated
+  // and unaccepted child `MouseMove` propagation never double-fires `POINTER_MOVE`.
+  const QPointF enter_surface = hover->mapTo(&widget, QPointF(3, 4));
+  QHoverEvent hover_enter(QEvent::HoverEnter, enter_surface, widget.mapToGlobal(enter_surface), enter_surface);
+  QApplication::sendEvent(&widget, &hover_enter);
+  QApplication::sendEvent(&widget, &hover_enter);
   QMouseEvent move(QEvent::MouseMove, QPointF(7, 8), hover->mapToGlobal(QPointF(7, 8)), Qt::NoButton, Qt::NoButton,
                    Qt::NoModifier);
   QApplication::sendEvent(hover, &move);
   QEvent leave(QEvent::Leave);
-  QApplication::sendEvent(hover, &leave);
+  QApplication::sendEvent(&widget, &leave);
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) == 1u &&
             app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 1u);
-  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_MOVE, kHover) == 1u);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_MOVE, kHover) == 3u);
   const RecordedEvent* mv = app.last(NV_INTERACTION_EVENT_POINTER_MOVE);
   NV_CHECK(h::event_payload_f32(mv->ev, 0u) == 7.0f && h::event_payload_f32(mv->ev, 1u) == 8.0f &&
             h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_ENTER)->ev, 0u) == 3.0f);
   // Unsubscribed nodes send no pointer events.
-  QApplication::sendEvent(widget.nativeWidgetForNodeId(kText), &enter);
+  QWidget* text_w = widget.nativeWidgetForNodeId(kText);
+  const QPointF text_surface = text_w->mapTo(&widget, QPointF(2, 2));
+  QHoverEvent hover_text(QEvent::HoverMove, text_surface, widget.mapToGlobal(text_surface), text_surface);
+  QApplication::sendEvent(&widget, &hover_text);
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_ENTER) == 1u);
 
   // Pressable links deliver Press to the app and expose QAccessible::Link.

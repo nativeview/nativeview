@@ -86,9 +86,6 @@ class NvQtNodeWidget final : public QWidget, public SemanticsCarrier {
   void resizeEvent(QResizeEvent* event) override;
   void mousePressEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
-  void mouseMoveEvent(QMouseEvent* event) override;
-  void enterEvent(QEnterEvent* event) override;
-  void leaveEvent(QEvent* event) override;
   void focusInEvent(QFocusEvent* event) override;
   void focusOutEvent(QFocusEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
@@ -225,9 +222,6 @@ class NvQtWidget::Impl final : public QtHost {
   class PressFilter;
   void install_top_layer();
   void teardown_top_layer();
-  /// Primary pointer DOWN at owner `(x, y)` over node `hit`: light dismiss per
-  /// `host::TopLayerPolicy::press_outcome`; `true` when a modal swallows the press.
-  bool press_top_layer(float x, float y, uint32_t hit);
   /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) and syncs; returns
   /// `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER` swallows the Qt event).
   uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,

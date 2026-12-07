@@ -144,9 +144,6 @@ class QtHost {
   /// Dispatches custom event `name` with payload `data` (e.g. `nv.native_component` events) and re-syncs views.
   bool dispatch_custom(uint32_t node_id, std::string_view name, std::span<const uint8_t> data = {},
                        uint32_t flags = NV_EVENT_FLAG_NO_BUBBLE);
-  /// Primary pointer DOWN against the top layer (`HostSession::press_top_layer`: every
-  /// light-dismissed overlay closes in one batch), resynced after a dismiss.
-  host::PressResult press_top_layer_at(float x, float y, uint32_t hit);
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
   bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
                                  uint32_t flags = 0u);

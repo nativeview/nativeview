@@ -420,14 +420,6 @@ bool QtHost::dispatch_custom(uint32_t node_id, std::string_view name, std::span<
   return changed;
 }
 
-host::PressResult QtHost::press_top_layer_at(float x, float y, uint32_t hit) {
-  if (syncing_) return {};
-  const auto alive = alive_;
-  const host::PressResult r = session_->press_top_layer(x, y, hit);
-  if (r.outcome == host::PressOutcome::LightDismiss && alive->load(std::memory_order_acquire)) (void)sync();
-  return r;
-}
-
 bool QtHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
                                        std::string_view text, uint32_t flags) {
   if (syncing_) return false;
