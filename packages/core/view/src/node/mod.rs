@@ -194,7 +194,7 @@ impl View for LeafNode {
 /// Single-node leaf text view mounted by [`Text`].
 ///
 /// Shares every fast-lane style, layout, ARIA, identity, ref, conditional modifier, and event
-/// builder with [`LeafNode`] and [`Node`] via [`ElementCore`].
+/// builder with [`LeafNode`] and [`Node`] via `ElementCore`.
 pub struct TextView {
     content: TextProp,
     pub(crate) core: ElementCore,

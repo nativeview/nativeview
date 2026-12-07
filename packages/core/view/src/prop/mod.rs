@@ -14,9 +14,13 @@ pub use text::{IntoOptTextProp, IntoTextProp};
 
 /// Required value prop: static value, reactive handle (`ReadSignal`/`Memo`), or derived closure.
 pub enum Prop<T: 'static> {
+    /// Constant value applied once on mount with zero effect allocation.
     Static(T),
+    /// Reactive read-only signal handle.
     Signal(ReadSignal<T>),
+    /// Reactive memoized derived handle.
     Memo(Memo<T>),
+    /// Boxed reactive closure evaluated inside an effect.
     Derived(Box<dyn Fn() -> T>),
 }
 
@@ -79,11 +83,17 @@ impl<T: 'static> Prop<T> {
 
 /// Optional value prop with zero-Box, zero-`T: Clone` `SignalSome` / `MemoSome` fast variants.
 pub enum OptProp<T: 'static> {
+    /// Constant optional value applied once on mount.
     Static(Option<T>),
+    /// Reactive signal holding `Option<T>`.
     Signal(ReadSignal<Option<T>>),
+    /// Reactive signal holding `T`, treated as always `Some(v)` without cloning.
     SignalSome(ReadSignal<T>),
+    /// Reactive memo holding `Option<T>`.
     Memo(Memo<Option<T>>),
+    /// Reactive memo holding `T`, treated as always `Some(v)` without cloning.
     MemoSome(Memo<T>),
+    /// Boxed reactive closure returning `Option<T>`.
     Derived(Box<dyn Fn() -> Option<T>>),
 }
 
@@ -156,14 +166,23 @@ impl<T: 'static> OptProp<T> {
 /// Required string prop with zero-allocation static `&'static str`, zero-allocation
 /// `Signal<FlatStr>`, and zero-allocation `ReadSignal<String>` / `Memo<String>` reads.
 pub enum TextProp {
+    /// Constant borrowed or owned string.
     Static(Cow<'static, str>),
+    /// Reactive slab-backed [`FlatStr`] signal read without allocation.
     SignalFlat(Signal<FlatStr>),
+    /// Reactive `ReadSignal<String>`.
     SignalString(ReadSignal<String>),
+    /// Reactive `ReadSignal<Cow<'static, str>>`.
     SignalCow(ReadSignal<Cow<'static, str>>),
+    /// Reactive `ReadSignal<&'static str>`.
     SignalStaticStr(ReadSignal<&'static str>),
+    /// Reactive `Memo<String>`.
     MemoString(Memo<String>),
+    /// Reactive `Memo<Cow<'static, str>>`.
     MemoCow(Memo<Cow<'static, str>>),
+    /// Reactive `Memo<&'static str>`.
     MemoStaticStr(Memo<&'static str>),
+    /// Boxed reactive closure returning `Cow<'static, str>`.
     Derived(Box<dyn Fn() -> Cow<'static, str>>),
 }
 
@@ -241,20 +260,35 @@ impl TextProp {
 /// Optional string prop where `Option<String>` is the sole `Option<_>` conversion impl so bare
 /// `None` infers cleanly with zero type annotations.
 pub enum OptTextProp {
+    /// Constant optional string.
     Static(Option<Cow<'static, str>>),
+    /// Reactive `Signal<FlatStr>` treated as `Some(&str)`.
     SignalFlat(Signal<FlatStr>),
+    /// Reactive `ReadSignal<String>` treated as `Some(&str)`.
     SignalString(ReadSignal<String>),
+    /// Reactive `ReadSignal<Option<String>>`.
     SignalOptString(ReadSignal<Option<String>>),
+    /// Reactive `ReadSignal<Cow<'static, str>>` treated as `Some(&str)`.
     SignalCow(ReadSignal<Cow<'static, str>>),
+    /// Reactive `ReadSignal<Option<Cow<'static, str>>>`.
     SignalOptCow(ReadSignal<Option<Cow<'static, str>>>),
+    /// Reactive `ReadSignal<&'static str>` treated as `Some(&str)`.
     SignalStaticStr(ReadSignal<&'static str>),
+    /// Reactive `ReadSignal<Option<&'static str>>`.
     SignalOptStaticStr(ReadSignal<Option<&'static str>>),
+    /// Reactive `Memo<String>` treated as `Some(&str)`.
     MemoString(Memo<String>),
+    /// Reactive `Memo<Option<String>>`.
     MemoOptString(Memo<Option<String>>),
+    /// Reactive `Memo<Cow<'static, str>>` treated as `Some(&str)`.
     MemoCow(Memo<Cow<'static, str>>),
+    /// Reactive `Memo<Option<Cow<'static, str>>>`.
     MemoOptCow(Memo<Option<Cow<'static, str>>>),
+    /// Reactive `Memo<&'static str>` treated as `Some(&str)`.
     MemoStaticStr(Memo<&'static str>),
+    /// Reactive `Memo<Option<&'static str>>`.
     MemoOptStaticStr(Memo<Option<&'static str>>),
+    /// Boxed reactive closure returning `Option<Cow<'static, str>>`.
     Derived(Box<dyn Fn() -> Option<Cow<'static, str>>>),
 }
 

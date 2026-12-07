@@ -23,10 +23,15 @@ use crate::region::{ChildGroupTree, RegionId};
 #[cfg(any(test, feature = "probe"))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct RenderProbe {
+    /// Total number of `NodeStore` nodes mounted.
     pub nodes_mounted: u64,
+    /// Total number of `NodeStore` nodes removed.
     pub nodes_removed: u64,
+    /// Total number of parent child-list commits flushed.
     pub parent_commits: u64,
+    /// Total number of events dispatched through `EventRegistry`.
     pub events_dispatched: u64,
+    /// Total number of reactive effects executed during reconciliation.
     pub effects_run: u64,
 }
 
@@ -158,6 +163,7 @@ pub(crate) fn with_mount_cx<R>(
 /// Mutable mount and reconcile context threaded directly into [`crate::View::mount`],
 /// [`crate::Modifier::apply`], and payload-receiving reactive effects.
 pub struct MountCx<'a> {
+    /// Active `NodeStore` transaction accumulating mutations for the current mount or flush pass.
     pub tx: Transaction<'a>,
     pub(crate) regions: &'a mut ChildGroupTree,
     pub(crate) events: &'a mut EventRegistry,
@@ -563,13 +569,13 @@ impl<'a> ChildTarget<'a> {
         }
     }
 
-    /// Allocates and appends a nested [`Region::Group`] under this target.
+    /// Allocates and appends a nested [`crate::region::Region::Group`] under this target.
     pub fn push_group(&mut self, cx: &mut MountCx<'_>) -> RegionId {
         let owner = self.ensure_region(cx);
         cx.regions.create_child_group(self.parent, owner)
     }
 
-    /// Allocates and appends a nested [`Region::Switch`] (`[branch0, branch1]`) under this target.
+    /// Allocates and appends a nested [`crate::region::Region::Switch`] (`[branch0, branch1]`) under this target.
     pub fn push_switch(
         &mut self,
         cx: &mut MountCx<'_>,

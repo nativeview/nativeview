@@ -24,6 +24,7 @@ pub struct Set<T>(pub T);
 /// supports arbitrary format specifiers (`{h}`, `{h:?}`, `{h:x}`, `{h:.2}`, `{h:.prec$}`, etc.)
 /// across every `nativeview-reactive` handle type.
 pub trait ReactiveHandle: Clone + 'static {
+    /// Underlying value type held by this reactive handle.
     type Value: ?Sized;
 
     /// Tracks the reactive dependency and passes `&Self::Value` to `f`.
@@ -142,8 +143,10 @@ impl<T: Clone + Send + Sync + 'static> ReactiveHandle for SharedSignalHandle<T> 
 /// Extracts an owned [`ReactiveHandle`] from a handle value or reference (`H`, `&H`, `&mut H`,
 /// `&&H`) so `"{sig_ref}"` upgrades reactively alongside `"{sig}"`.
 pub trait AsReactiveHandle {
+    /// Owned [`ReactiveHandle`] type extracted from `self`.
     type Handle: ReactiveHandle;
 
+    /// Clones the underlying reactive handle.
     fn clone_reactive_handle(&self) -> Self::Handle;
 }
 
@@ -241,6 +244,7 @@ impl<T: ?Sized, F: Fn(&T, &mut fmt::Formatter<'_>) -> fmt::Result> fmt::Display
 pub struct InterpWrap<'a, T: ?Sized>(pub &'a T);
 
 impl<T: AsReactiveHandle> InterpWrap<'_, T> {
+    /// Captures a reactive handle slot paired with its formatter function.
     #[inline]
     pub fn capture_slot<F>(&self, fmt_fn: F) -> (bool, ReactiveSlot<T::Handle, F>)
     where
@@ -253,6 +257,7 @@ impl<T: AsReactiveHandle> InterpWrap<'_, T> {
 
 /// Low-priority fallback trait formatting plain non-reactive values eagerly at mount.
 pub trait EagerInterpCapture<T: ?Sized> {
+    /// Eagerly formats a plain value into an [`EagerSlot`].
     fn capture_slot<F>(&self, fmt_fn: F) -> (bool, EagerSlot)
     where
         F: Fn(&T, &mut fmt::Formatter<'_>) -> fmt::Result;
@@ -274,8 +279,10 @@ impl<T: ?Sized> EagerInterpCapture<T> for InterpWrap<'_, T> {
 /// `RangeInclusive<T>`, or any reactive `Vec<T>` handle) into either `Vec<T>` or a direct
 /// [`Prop<Vec<T>>`] (specializing static collections to `Prop::Static` with zero effect overhead).
 pub trait IntoForVec<T: 'static>: Sized {
+    /// Converts `self` into an owned `Vec<T>` for list iteration.
     fn into_for_vec(self) -> Vec<T>;
 
+    /// Converts `self` into a static or reactive [`Prop<Vec<T>>`].
     #[inline]
     fn into_for_prop(self) -> Prop<Vec<T>> {
         Prop::Static(self.into_for_vec())
@@ -545,6 +552,7 @@ impl<K: ?Sized + ToOwned> ForKeyWrap<&K>
 where
     K::Owned: Eq + Hash + Clone + 'static,
 {
+    /// Converts a borrowed key into its owned `'static` form via `ToOwned`.
     #[inline]
     pub fn into_for_key(self) -> K::Owned {
         self.0.to_owned()
@@ -553,8 +561,10 @@ where
 
 /// Low-priority fallback trait passing already-owned `'static` keys through with zero clones.
 pub trait OwnedForKey {
+    /// Owned `'static` key type produced by [`Self::into_for_key`].
     type Key: Eq + Hash + Clone + 'static;
 
+    /// Returns the owned key value.
     fn into_for_key(self) -> Self::Key;
 }
 

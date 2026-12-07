@@ -3,6 +3,7 @@
 //! ARIA ([`AriaProps`], [`merge_aria_ids`]), drag, and scroll modifiers.
 
 mod aria;
+mod drag_scroll;
 
 use core::marker::PhantomData;
 
@@ -16,7 +17,8 @@ use smallvec::SmallVec;
 use crate::context::{with_mount_cx, MountCx};
 use crate::prop::{IntoProp, Prop};
 
-pub use aria::{merge_aria_ids, AriaProps, DragProps, ScrollProps};
+pub use aria::{merge_aria_ids, AriaProps};
+pub use drag_scroll::{DragProps, ScrollProps};
 
 /// Attaches word tables, reactive bindings, listeners, or side-table metadata onto a mounted
 /// [`NodeId`].
@@ -33,6 +35,7 @@ pub struct AnyModifier {
 }
 
 impl AnyModifier {
+    /// Boxes any `'static` [`Modifier`] into a type-erased [`AnyModifier`].
     #[inline]
     pub fn new<M: Modifier + 'static>(modifier: M) -> Self {
         Self {
@@ -56,6 +59,7 @@ pub struct ModifierList {
 }
 
 impl ModifierList {
+    /// Creates an empty [`ModifierList`].
     #[inline]
     pub fn new() -> Self {
         Self::default()
@@ -80,11 +84,13 @@ impl ModifierList {
         self.items.extend(other.items);
     }
 
+    /// Returns the number of modifiers stored in this list.
     #[inline]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
+    /// Returns `true` when this list contains no modifiers.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
@@ -159,6 +165,7 @@ pub struct WhenModifier<Mod, F> {
 }
 
 impl<Mod: Modifier + 'static, F: Fn() -> Mod + 'static> WhenModifier<Mod, F> {
+    /// Creates a conditional modifier that runs `factory` whenever `cond` becomes `true`.
     #[inline]
     pub fn new<M>(cond: impl IntoProp<bool, M>, factory: F) -> Self {
         Self {
@@ -233,6 +240,7 @@ pub struct WhenTableModifier<T: NvTable, Mod, F> {
 }
 
 impl<T: NvTable, Mod: Modifier + 'static, F: Fn() -> Mod + 'static> WhenTableModifier<T, Mod, F> {
+    /// Creates a conditional modifier that runs `factory` while `cond` is `true` and detaches `T` otherwise.
     #[inline]
     pub fn new<M>(cond: impl IntoProp<bool, M>, factory: F) -> Self {
         Self {

@@ -1,17 +1,84 @@
-//! `NodeStore`-native fine-grained Push-Pull UI view layer (`nativeview-view`).
+//! `NodeStore`-native fine-grained Push-Pull UI view layer with zero virtual DOM overhead.
 //!
-//! - Zero VDOM: [`Node`], child-free [`LeafNode`], and single-node [`Text`] write directly into
-//!   `NodeStore` word tables.
-//! - 4-type marker-parameterized props: [`Prop`], [`OptProp`], [`TextProp`], [`OptTextProp`].
-//! - Deferred batched [`ChildGroupTree`] with zero overhead on static containers and isolated
-//!   inactive `Region::Switch` branches (`Show`, `Match`, `For`, `ForKeyed`, `KeyedRemount`,
-//!   `SuspenseBoundary`, `ErrorBoundary`).
-//! - Uniform zero-alloc [`EventRegistry`] with stack-allocated bubbling and re-entrant
-//!   `EventBatchBuf`.
-//! - [`ReactiveSurface`] with strict `poll_work` / `wait_for_work` / `reconcile` split and
-//!   optional `hot-reload` `HotPatchIndex` integration.
+//! `nativeview-view` connects the reactive graph (`nativeview-reactive`) directly to columnar
+//! `NodeStore` word tables (`nativeview-store` / `nativeview-tables` / `nativeview-style`). Every
+//! signal update patches only the affected table words inside a single transaction—no VDOM tree
+//! diffing, no string-encoded styles, and zero heap allocations on steady-state event bubbling.
+//! Most application authors import this layer through the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`nativeview::prelude::*`).
+//!
+//! ![Native View Engine Reactivity & View Pipeline](https://nativeview.org/assets/docs/reactivity-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! Mount a reactive view tree onto a [`ReactiveSurface`], mutate a signal, and reconcile directly
+//! into `NodeStore` with zero VDOM diffing:
+//!
+//! ```rust
+//! use std::cell::Cell;
+//! use std::rc::Rc;
+//! use nativeview_abi::{FrameId, SurfaceId};
+//! use nativeview_reactive::Signal;
+//! use nativeview_style::TypedStyle;
+//! use nativeview_tables::tables::{register_core_tables, TextContent};
+//! use nativeview_view::{Node, ReactiveSurface, Text};
+//!
+//! # register_core_tables();
+//! let count_slot: Rc<Cell<Option<Signal<i32>>>> = Rc::new(Cell::new(None));
+//! let slot = Rc::clone(&count_slot);
+//! let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(1), move || {
+//!     let count = Signal::new(0i32);
+//!     slot.set(Some(count));
+//!     Node::new()
+//!         .style(TypedStyle::col().gap(8.0))
+//!         .children(Text(move || format!("Count: {}", count.get())))
+//! });
+//!
+//! surface.reconcile(FrameId(1));
+//! {
+//!     let _enter = surface.runtime().enter();
+//!     count_slot.get().unwrap().set(42);
+//! }
+//! let changes = surface.reconcile(FrameId(2));
+//! assert!(!changes.is_empty());
+//! let has_updated_text = surface.store().live_nodes().any(|id| {
+//!     surface
+//!         .store()
+//!         .try_row::<TextContent>(id)
+//!         .is_some_and(|t| t.text() == "Count: 42")
+//! });
+//! assert!(has_updated_text);
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :---: | :--- |
+//! | `macros` | **Yes** | Re-exports `view!`, `#[component]`, `#[derive(FlatState)]`, and `#[derive(ReactiveStore)]` from `nativeview-view-macros`. |
+//! | `hot-reload` | No | Enables `HotPatchIndex` template-anchor registration and Tier-1 hot patching on [`ReactiveSurface`]. |
+//! | `probe` | No | Exposes `RenderProbe` mount/remove/effect/event counters on [`ReactiveSurface`]. |
+//!
+//! ## Architecture & Key Types
+//!
+//! - [`ReactiveSurface`] — owns a `NodeStore`, `ReactiveRuntime`, [`ChildGroupTree`], and
+//!   [`EventRegistry`] with a strict `poll_work` / `wait_for_work` / `reconcile` split.
+//! - [`View`], [`AnyView`], [`ChildrenFn`], & [`LazyChildren`] — zero-cost mountable UI traits
+//!   and type-erased/repeatable child factories.
+//! - [`Node`], [`LeafNode`], [`Text`], & [`TextView`] — direct `NodeStore` node builders sharing
+//!   fast-lane style, layout, ARIA, identity, ref, and event modifiers.
+//! - [`Prop`], [`OptProp`], [`TextProp`], & [`OptTextProp`] — 4-type marker-parameterized reactive
+//!   prop system accepting literals, reactive handles, and closures without inference ambiguity.
+//! - [`Show`], [`Match`], [`MatchSwitch`], [`For`], [`ForKeyed`], [`KeyedRemount`],
+//!   [`SuspenseBoundary`], & [`ErrorBoundary`] — fine-grained control flow backed by
+//!   [`ChildGroupTree`] with zero wrapper nodes in `NodeStore`.
+//! - [`Modifier`], [`ModifierList`], [`AriaProps`], [`DragProps`], [`ScrollProps`], &
+//!   [`EventRegistry`] — composable table/event/accessibility modifiers with automatic scope
+//!   cleanup.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod context;
 pub mod control;

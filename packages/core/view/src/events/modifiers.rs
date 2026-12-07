@@ -14,7 +14,9 @@ use super::EventListener;
 
 /// Typed event listener [`Modifier`] synchronizing `T::LISTENERS` on mount and scope dispose.
 pub struct TypedEventModifier<T: HasEvents> {
+    /// Strongly typed table event variant to listen for.
     pub event: T::Event,
+    /// Shared listener callback invoked when `event` fires on the node.
     pub listener: EventListener,
 }
 
@@ -48,8 +50,11 @@ impl<T: HasEvents> Modifier for TypedEventModifier<T> {
 
 /// Raw `(TableKey, EventId)` listener [`Modifier`].
 pub struct RawEventModifier {
+    /// Target table key emitting the event.
     pub table: TableKey,
+    /// Raw numeric event identifier within `table`.
     pub event: EventId,
+    /// Shared listener callback invoked when `(table, event)` fires on the node.
     pub listener: EventListener,
 }
 
@@ -71,7 +76,9 @@ impl Modifier for RawEventModifier {
 
 /// Named custom event (`NV_TABLE_CUSTOM`) listener [`Modifier`].
 pub struct CustomEventModifier {
+    /// Custom event name matched against incoming `NV_TABLE_CUSTOM` events.
     pub name: Cow<'static, str>,
+    /// Shared listener callback invoked when `name` fires on the node.
     pub listener: EventListener,
 }
 

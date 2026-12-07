@@ -36,6 +36,7 @@ pub struct Show<V, F, FB = fn() -> ()> {
 }
 
 impl<V: View + 'static, F: Fn() -> V + 'static> Show<V, F, fn() -> ()> {
+    /// Creates a conditional [`Show`] view mounting `view()` whenever `when` is `true`.
     #[inline]
     pub fn new<M>(when: impl IntoProp<bool, M>, view: F) -> Self {
         Self {
@@ -134,6 +135,7 @@ pub struct Match<T: PartialEq + Clone + 'static, V, F> {
 }
 
 impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static> Match<T, V, F> {
+    /// Creates a [`Match`] view remounting `render(&value)` whenever `value` changes.
     #[inline]
     pub fn new<M>(value: impl IntoProp<T, M>, render: F) -> Self {
         Self {
@@ -213,6 +215,7 @@ pub struct MatchSwitch<F, V> {
 }
 
 impl<V: View + 'static, F: FnMut() -> BranchUpdate<V> + 'static> MatchSwitch<F, V> {
+    /// Creates a [`MatchSwitch`] driven by reactive branch evaluator `eval`.
     #[inline]
     pub fn new(eval: F) -> Self {
         Self {
@@ -269,6 +272,7 @@ pub struct KeyedRemount<K: PartialEq + Clone + 'static, V, F> {
 impl<K: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&K) -> V + 'static>
     KeyedRemount<K, V, F>
 {
+    /// Creates a [`KeyedRemount`] view that disposes and remounts `render(&key)` on key change.
     #[inline]
     pub fn new<M>(key: impl IntoProp<K, M>, render: F) -> Self {
         Self {
@@ -297,11 +301,11 @@ impl<K: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&K) -> V + 'static
 // SuspenseBoundary
 // ===========================================================================
 
+type OnSuspendFn = Box<dyn Fn(&SuspenseContext)>;
+
 /// Suspense boundary using `Region::Switch` (zero wrapper node in `NodeStore`) so `content`'s
 /// `ScopeId` and all live `NodeStore` nodes stay alive across suspend/resolve cycles while
 /// cleanly toggling `NodeStore::is_connected`.
-type OnSuspendFn = Box<dyn Fn(&SuspenseContext)>;
-
 pub struct SuspenseBoundary<V, FB, FV> {
     content: V,
     fallback: FB,
@@ -310,6 +314,7 @@ pub struct SuspenseBoundary<V, FB, FV> {
 }
 
 impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> SuspenseBoundary<V, FB, FV> {
+    /// Creates a [`SuspenseBoundary`] displaying `content` or `fallback()` while suspended.
     #[inline]
     pub fn new(content: V, fallback: FB) -> Self {
         Self {
@@ -397,14 +402,14 @@ impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> View
 // ErrorBoundary
 // ===========================================================================
 
+type OnErrorFn = Box<dyn Fn(&UiErrorReport)>;
+
 /// Fault-isolating boundary capturing errors from `mount()`, `flush()`, and `dispatch_events()`
 /// identically on native (`catch_unwind` + `Result`/`throw_error`) and `wasm32`
 /// (`Result`/`throw_error`).
 ///
 /// Ordering guarantee: invokes `on_error(&report)` **before** disposing `child_scope`, clears its
 /// `RegionId`, and mounts `fallback(report, reset)` inside the same `Transaction`.
-type OnErrorFn = Box<dyn Fn(&UiErrorReport)>;
-
 pub struct ErrorBoundary {
     children: Box<dyn Fn() -> AnyView>,
     fallback: Box<dyn Fn(UiErrorReport, ErrorBoundaryReset) -> AnyView>,

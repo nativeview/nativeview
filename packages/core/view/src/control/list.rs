@@ -352,6 +352,7 @@ where
     VF: Fn(K) -> V + 'static,
     V: View + 'static,
 {
+    /// Creates a keyed list reconciler mounting `render_row(key)` once per unique key in `each`.
     #[inline]
     pub fn new<M>(each: impl IntoProp<Vec<K>, M>, render_row: VF) -> Self {
         Self {

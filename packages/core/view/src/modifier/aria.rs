@@ -1,14 +1,11 @@
-//! Typed WAI-ARIA ([`AriaProps`], [`merge_aria_ids`]), drag-and-drop ([`DragProps`]), and
-//! scroll-container ([`ScrollProps`]) modifiers writing directly into `Accessibility`, `DragDrop`,
-//! and `Scroll` word tables.
+//! Typed WAI-ARIA ([`AriaProps`], [`merge_aria_ids`]) modifiers writing directly into the
+//! `Accessibility` and `AriaRelations` word tables.
 
 use nativeview_reactive::{create_effect_with_payload_in_scope, current_scope_id};
 use nativeview_store::{NodeId, Transaction};
-use nativeview_style::{OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y};
 use nativeview_tables::tables::{
     Accessibility, AriaAutoComplete, AriaCurrent, AriaHasPopup, AriaLive, AriaOrientation,
-    AriaRelations, AriaRole, AriaTriState, DragAcceptMask, DragDrop, DropEffect, OverflowAnchor,
-    OverscrollBehavior, Scroll, ScrollAxes, Scrollbars,
+    AriaRelations, AriaRole, AriaTriState,
 };
 
 use crate::context::{with_mount_cx, MountCx};
@@ -42,190 +39,243 @@ pub fn merge_aria_ids(a: Option<&str>, b: Option<&str>) -> Option<String> {
 /// Typed, optionally reactive WAI-ARIA properties applied directly to [`Accessibility`].
 #[derive(Default)]
 pub struct AriaProps {
+    /// Semantic WAI-ARIA role (`button`, `dialog`, `tab`, etc.).
     pub role: Option<OptProp<AriaRole>>,
+    /// Heading or tree-item hierarchical level (`aria-level`).
     pub level: Option<OptProp<u8>>,
+    /// Whether an overlay/dialog is modal (`aria-modal`).
     pub modal: Option<Prop<bool>>,
+    /// Live-region politeness setting (`aria-live`).
     pub live: Option<OptProp<AriaLive>>,
+    /// Widget orientation (`aria-orientation`).
     pub orientation: Option<OptProp<AriaOrientation>>,
+    /// Autocomplete behavior (`aria-autocomplete`).
     pub autocomplete: Option<OptProp<AriaAutoComplete>>,
+    /// Popup menu/dialog kind triggered by this control (`aria-haspopup`).
     pub has_popup: Option<OptProp<AriaHasPopup>>,
+    /// Current item indicator in a navigation or step set (`aria-current`).
     pub current: Option<OptProp<AriaCurrent>>,
+    /// Checked tri-state (`aria-checked`).
     pub checked: Option<OptProp<AriaTriState>>,
+    /// Selected tri-state (`aria-selected`).
     pub selected: Option<OptProp<AriaTriState>>,
+    /// Expanded/collapsed tri-state (`aria-expanded`).
     pub expanded: Option<OptProp<AriaTriState>>,
+    /// Toggle-button pressed tri-state (`aria-pressed`).
     pub pressed: Option<OptProp<AriaTriState>>,
+    /// Whether the element is hidden from assistive technologies (`aria-hidden`).
     pub hidden: Option<Prop<bool>>,
+    /// Whether the input value failed validation (`aria-invalid`).
     pub invalid: Option<Prop<bool>>,
+    /// Whether multiple items can be selected (`aria-multiselectable`).
     pub multiselectable: Option<Prop<bool>>,
+    /// Whether the region is currently updating (`aria-busy`).
     pub busy: Option<Prop<bool>>,
+    /// Accessible name string (`aria-label`).
     pub label: Option<OptTextProp>,
+    /// Accessible description or usage hint.
     pub hint: Option<OptTextProp>,
+    /// Human-readable text alternative for a range value (`aria-valuetext`).
     pub value_text: Option<OptTextProp>,
+    /// Current numeric value for range widgets (`aria-valuenow`).
     pub value_now: Option<OptProp<f32>>,
+    /// Minimum numeric value for range widgets (`aria-valuemin`).
     pub value_min: Option<OptProp<f32>>,
+    /// Maximum numeric value for range widgets (`aria-valuemax`).
     pub value_max: Option<OptProp<f32>>,
+    /// Space-separated IDREF list of controlled elements (`aria-controls`).
     pub controls: Option<OptTextProp>,
+    /// Space-separated IDREF list of labelling elements (`aria-labelledby`).
     pub labelled_by: Option<OptTextProp>,
+    /// Space-separated IDREF list of describing elements (`aria-describedby`).
     pub described_by: Option<OptTextProp>,
+    /// IDREF of the currently active descendant inside a composite widget (`aria-activedescendant`).
     pub active_descendant: Option<OptTextProp>,
 }
 
 impl AriaProps {
+    /// Creates an empty [`AriaProps`] builder.
     #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Sets the semantic [`AriaRole`].
     #[inline]
     pub fn role<M>(mut self, v: impl IntoOptProp<AriaRole, M>) -> Self {
         self.role = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-level`.
     #[inline]
     pub fn level<M>(mut self, v: impl IntoOptProp<u8, M>) -> Self {
         self.level = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-modal`.
     #[inline]
     pub fn modal<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.modal = Some(v.into_prop());
         self
     }
 
+    /// Sets `aria-live`.
     #[inline]
     pub fn live<M>(mut self, v: impl IntoOptProp<AriaLive, M>) -> Self {
         self.live = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-orientation`.
     #[inline]
     pub fn orientation<M>(mut self, v: impl IntoOptProp<AriaOrientation, M>) -> Self {
         self.orientation = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-autocomplete`.
     #[inline]
     pub fn autocomplete<M>(mut self, v: impl IntoOptProp<AriaAutoComplete, M>) -> Self {
         self.autocomplete = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-haspopup`.
     #[inline]
     pub fn has_popup<M>(mut self, v: impl IntoOptProp<AriaHasPopup, M>) -> Self {
         self.has_popup = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-current`.
     #[inline]
     pub fn current<M>(mut self, v: impl IntoOptProp<AriaCurrent, M>) -> Self {
         self.current = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-checked`.
     #[inline]
     pub fn checked<M>(mut self, v: impl IntoOptProp<AriaTriState, M>) -> Self {
         self.checked = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-selected`.
     #[inline]
     pub fn selected<M>(mut self, v: impl IntoOptProp<AriaTriState, M>) -> Self {
         self.selected = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-expanded`.
     #[inline]
     pub fn expanded<M>(mut self, v: impl IntoOptProp<AriaTriState, M>) -> Self {
         self.expanded = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-pressed`.
     #[inline]
     pub fn pressed<M>(mut self, v: impl IntoOptProp<AriaTriState, M>) -> Self {
         self.pressed = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-hidden`.
     #[inline]
     pub fn hidden<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.hidden = Some(v.into_prop());
         self
     }
 
+    /// Sets `aria-invalid`.
     #[inline]
     pub fn invalid<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.invalid = Some(v.into_prop());
         self
     }
 
+    /// Sets `aria-multiselectable`.
     #[inline]
     pub fn multiselectable<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.multiselectable = Some(v.into_prop());
         self
     }
 
+    /// Sets `aria-busy`.
     #[inline]
     pub fn busy<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.busy = Some(v.into_prop());
         self
     }
 
+    /// Sets `aria-label`.
     #[inline]
     pub fn label<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
         self.label = Some(v.into_opt_text_prop());
         self
     }
 
+    /// Sets the accessible description / hint string.
     #[inline]
     pub fn hint<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
         self.hint = Some(v.into_opt_text_prop());
         self
     }
 
+    /// Sets `aria-valuetext`.
     #[inline]
     pub fn value_text<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
         self.value_text = Some(v.into_opt_text_prop());
         self
     }
 
+    /// Sets `aria-valuenow`.
     #[inline]
     pub fn value_now<M>(mut self, v: impl IntoOptProp<f32, M>) -> Self {
         self.value_now = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-valuemin`.
     #[inline]
     pub fn value_min<M>(mut self, v: impl IntoOptProp<f32, M>) -> Self {
         self.value_min = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-valuemax`.
     #[inline]
     pub fn value_max<M>(mut self, v: impl IntoOptProp<f32, M>) -> Self {
         self.value_max = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `aria-controls` IDREF list.
     #[inline]
     pub fn controls<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
         self.controls = Some(v.into_opt_text_prop());
         self
     }
 
+    /// Sets `aria-labelledby` IDREF list.
     #[inline]
     pub fn labelled_by<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
         self.labelled_by = Some(v.into_opt_text_prop());
         self
     }
 
+    /// Sets `aria-describedby` IDREF list.
     #[inline]
     pub fn described_by<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
         self.described_by = Some(v.into_opt_text_prop());
         self
     }
 
+    /// Sets `aria-activedescendant` IDREF.
     #[inline]
     pub fn active_descendant<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
         self.active_descendant = Some(v.into_opt_text_prop());
@@ -258,7 +308,7 @@ fn bind_opt_prop<T: Copy + 'static>(
     }
 }
 
-fn bind_prop<T: Copy + 'static>(
+pub(super) fn bind_prop<T: Copy + 'static>(
     cx: &mut MountCx<'_>,
     node: NodeId,
     prop: Option<Prop<T>>,
@@ -283,7 +333,7 @@ fn bind_prop<T: Copy + 'static>(
     }
 }
 
-fn bind_opt_text(
+pub(super) fn bind_opt_text(
     cx: &mut MountCx<'_>,
     node: NodeId,
     prop: Option<OptTextProp>,
@@ -432,182 +482,6 @@ impl Modifier for AriaProps {
         });
         bind_opt_text(cx, node, self.active_descendant, |tx, n, v| {
             set_aria_relation(tx, n, RelationField::ActiveDescendant, v);
-        });
-    }
-}
-
-/// Typed drag-and-drop configuration modifier writing directly to [`DragDrop`].
-#[derive(Default)]
-pub struct DragProps {
-    pub draggable: Option<Prop<bool>>,
-    pub accept: Option<Prop<DragAcceptMask>>,
-    pub drop_effect: Option<Prop<DropEffect>>,
-    pub drag_mime: Option<OptTextProp>,
-    pub drag_data: Option<OptTextProp>,
-}
-
-impl DragProps {
-    #[inline]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    #[inline]
-    pub fn draggable<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
-        self.draggable = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub fn accept<M>(mut self, v: impl IntoProp<DragAcceptMask, M>) -> Self {
-        self.accept = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub fn drop_effect<M>(mut self, v: impl IntoProp<DropEffect, M>) -> Self {
-        self.drop_effect = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub fn drag_mime<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
-        self.drag_mime = Some(v.into_opt_text_prop());
-        self
-    }
-
-    #[inline]
-    pub fn drag_data<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
-        self.drag_data = Some(v.into_opt_text_prop());
-        self
-    }
-}
-
-impl Modifier for DragProps {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        bind_prop(cx, node, self.draggable, |tx, n, v| {
-            tx.edit::<DragDrop>(n).draggable(v);
-        });
-        bind_prop(cx, node, self.accept, |tx, n, v| {
-            tx.edit::<DragDrop>(n).accept(v);
-        });
-        bind_prop(cx, node, self.drop_effect, |tx, n, v| {
-            tx.edit::<DragDrop>(n).drop_effect(v);
-        });
-        bind_opt_text(cx, node, self.drag_mime, |tx, n, v| {
-            if v.is_some() || tx.store().has::<DragDrop>(n) {
-                tx.edit::<DragDrop>(n).drag_mime(v.unwrap_or(""));
-            }
-        });
-        bind_opt_text(cx, node, self.drag_data, |tx, n, v| {
-            if v.is_some() || tx.store().has::<DragDrop>(n) {
-                tx.edit::<DragDrop>(n).drag_data(v.unwrap_or(""));
-            }
-        });
-    }
-}
-
-/// Typed scroll-container configuration modifier writing directly to [`Scroll`].
-#[derive(Default)]
-pub struct ScrollProps {
-    pub axes: Option<Prop<ScrollAxes>>,
-    pub scrollbars: Option<Prop<Scrollbars>>,
-    pub overscroll_behavior_x: Option<Prop<OverscrollBehavior>>,
-    pub overscroll_behavior_y: Option<Prop<OverscrollBehavior>>,
-    pub overflow_anchor: Option<Prop<OverflowAnchor>>,
-    pub paging: Option<Prop<bool>>,
-    pub bounce: Option<Prop<bool>>,
-}
-
-impl ScrollProps {
-    #[inline]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    #[inline]
-    pub fn axes<M>(mut self, v: impl IntoProp<ScrollAxes, M>) -> Self {
-        self.axes = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub fn scrollbars<M>(mut self, v: impl IntoProp<Scrollbars, M>) -> Self {
-        self.scrollbars = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub fn overscroll_behavior_x<M>(mut self, v: impl IntoProp<OverscrollBehavior, M>) -> Self {
-        self.overscroll_behavior_x = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub fn overscroll_behavior_y<M>(mut self, v: impl IntoProp<OverscrollBehavior, M>) -> Self {
-        self.overscroll_behavior_y = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub fn overflow_anchor<M>(mut self, v: impl IntoProp<OverflowAnchor, M>) -> Self {
-        self.overflow_anchor = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub fn paging<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
-        self.paging = Some(v.into_prop());
-        self
-    }
-
-    #[inline]
-    pub fn bounce<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
-        self.bounce = Some(v.into_prop());
-        self
-    }
-}
-
-impl Modifier for ScrollProps {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let mut extra = 0u32;
-        if self.overscroll_behavior_x.is_some() {
-            extra |= OVERRIDE_OVERSCROLL_X;
-        }
-        if self.overscroll_behavior_y.is_some() {
-            extra |= OVERRIDE_OVERSCROLL_Y;
-        }
-        if self.overflow_anchor.is_some() {
-            extra |= OVERRIDE_OVERFLOW_ANCHOR;
-        }
-        if extra != 0 {
-            cx.mark_style_override(node, |m| {
-                m.extra |= extra;
-            });
-        }
-        // A `ScrollProps` modifier declares a scroll container: materialise the `Scroll` row even
-        // when every field keeps its default.
-        cx.tx.edit::<Scroll>(node);
-        bind_prop(cx, node, self.axes, |tx, n, v| {
-            tx.edit::<Scroll>(n).axes(v);
-        });
-        bind_prop(cx, node, self.scrollbars, |tx, n, v| {
-            tx.edit::<Scroll>(n).scrollbars(v);
-        });
-        bind_prop(cx, node, self.overscroll_behavior_x, |tx, n, v| {
-            tx.edit::<Scroll>(n).overscroll_behavior_x(v);
-        });
-        bind_prop(cx, node, self.overscroll_behavior_y, |tx, n, v| {
-            tx.edit::<Scroll>(n).overscroll_behavior_y(v);
-        });
-        bind_prop(cx, node, self.overflow_anchor, |tx, n, v| {
-            tx.edit::<Scroll>(n).overflow_anchor(v);
-        });
-        bind_prop(cx, node, self.paging, |tx, n, v| {
-            tx.edit::<Scroll>(n).paging(v);
-        });
-        bind_prop(cx, node, self.bounce, |tx, n, v| {
-            tx.edit::<Scroll>(n).bounce(v);
         });
     }
 }

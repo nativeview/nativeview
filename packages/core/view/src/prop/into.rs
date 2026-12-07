@@ -15,59 +15,113 @@ use super::{OptProp, Prop};
 pub mod markers {
     use core::marker::PhantomData;
 
+    /// Marker for identity prop conversions (`Prop<T> -> Prop<T>`, etc.).
     pub struct IdentityMarker;
+    /// Marker for bare static `T` values.
     pub struct StaticMarker;
+    /// Marker for bare static `Option<T>` values.
     pub struct OptStaticMarker;
+    /// Marker for `Signal<T>` handles.
     pub struct SignalMarker;
+    /// Marker for `Signal<Option<T>>` handles.
     pub struct SignalOptMarker;
+    /// Marker for `LocalSignal<T>` handles.
     pub struct LocalSignalMarker;
+    /// Marker for `LocalSignal<Option<T>>` handles.
     pub struct LocalSignalOptMarker;
+    /// Marker for `ReadSignal<T>` handles.
     pub struct ReadSignalMarker;
+    /// Marker for `ReadSignal<Option<T>>` handles.
     pub struct ReadSignalOptMarker;
+    /// Marker for `Memo<T>` handles.
     pub struct MemoMarker;
+    /// Marker for `Memo<Option<T>>` handles.
     pub struct MemoOptMarker;
+    /// Marker for `FieldSignal<T>` handles.
     pub struct FieldSignalMarker;
+    /// Marker for `FieldSignal<Option<T>>` handles.
     pub struct FieldSignalOptMarker;
+    /// Marker for `CopyProp<T>` handles.
     pub struct CopyPropMarker;
+    /// Marker for `CopyProp<Option<T>>` handles.
     pub struct CopyPropOptMarker;
+    /// Marker for `SharedAtomHandle<T>` handles.
     pub struct SharedAtomMarker;
+    /// Marker for `SharedAtomHandle<Option<T>>` handles.
     pub struct SharedAtomOptMarker;
+    /// Marker for `SharedSignalHandle<T>` handles.
     pub struct SharedSignalHandleMarker;
+    /// Marker for `SharedSignalHandle<Option<T>>` handles.
     pub struct SharedSignalHandleOptMarker;
+    /// Marker for owned `SharedSignal<T>` handles.
     pub struct SharedSignalOwnedMarker;
+    /// Marker for owned `SharedSignal<Option<T>>` handles.
     pub struct SharedSignalOwnedOptMarker;
+    /// Marker for `Fn() -> T` closures.
     pub struct FnMarker;
+    /// Marker for `Fn() -> Option<T>` closures.
     pub struct FnOptMarker;
+    /// Marker for static `&'static str` literals.
     pub struct StaticStrMarker;
+    /// Marker for owned `String` values.
     pub struct OwnedStringMarker;
+    /// Marker for `Cow<'static, str>` values.
     pub struct CowStrMarker;
+    /// Marker for lifting `TextProp` into `OptTextProp`.
     pub struct TextPropToOptMarker;
+    /// Marker for `Signal<FlatStr>` handles.
     pub struct FlatStrMarker;
+    /// Marker for `Signal<Cow<'static, str>>` handles.
     pub struct SignalCowMarker;
+    /// Marker for `Signal<Option<Cow<'static, str>>>` handles.
     pub struct SignalOptCowMarker;
+    /// Marker for `Signal<&'static str>` handles.
     pub struct SignalStaticStrMarker;
+    /// Marker for `Signal<Option<&'static str>>` handles.
     pub struct SignalOptStaticStrMarker;
+    /// Marker for `LocalSignal<String>` handles.
     pub struct LocalStringMarker;
+    /// Marker for `LocalSignal<Option<String>>` handles.
     pub struct LocalOptStringMarker;
+    /// Marker for `LocalSignal<Cow<'static, str>>` handles.
     pub struct LocalCowMarker;
+    /// Marker for `LocalSignal<Option<Cow<'static, str>>>` handles.
     pub struct LocalOptCowMarker;
+    /// Marker for `LocalSignal<&'static str>` handles.
     pub struct LocalStaticStrMarker;
+    /// Marker for `LocalSignal<Option<&'static str>>` handles.
     pub struct LocalOptStaticStrMarker;
+    /// Marker for `ReadSignal<Cow<'static, str>>` handles.
     pub struct ReadCowMarker;
+    /// Marker for `ReadSignal<Option<Cow<'static, str>>>` handles.
     pub struct ReadOptCowMarker;
+    /// Marker for `ReadSignal<&'static str>` handles.
     pub struct ReadStaticStrMarker;
+    /// Marker for `ReadSignal<Option<&'static str>>` handles.
     pub struct ReadOptStaticStrMarker;
+    /// Marker for `Memo<Cow<'static, str>>` handles.
     pub struct MemoCowMarker;
+    /// Marker for `Memo<Option<Cow<'static, str>>>` handles.
     pub struct MemoOptCowMarker;
+    /// Marker for `Memo<&'static str>` handles.
     pub struct MemoStaticStrMarker;
+    /// Marker for `Memo<Option<&'static str>>` handles.
     pub struct MemoOptStaticStrMarker;
+    /// Marker for `FieldSignal<Cow<'static, str>>` handles.
     pub struct FieldCowMarker;
+    /// Marker for `FieldSignal<Option<Cow<'static, str>>>` handles.
     pub struct FieldOptCowMarker;
+    /// Marker for `CopyProp<Cow<'static, str>>` handles.
     pub struct CopyCowMarker;
+    /// Marker for `CopyProp<Option<Cow<'static, str>>>` handles.
     pub struct CopyOptCowMarker;
+    /// Marker for `CopyProp<&'static str>` handles.
     pub struct CopyStaticStrMarker;
+    /// Marker for `CopyProp<Option<&'static str>>` handles.
     pub struct CopyOptStaticStrMarker;
+    /// Marker for closures returning string type `S`.
     pub struct FnTextMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for closures returning `Option<S>`.
     pub struct FnOptTextMarker<S>(PhantomData<fn() -> S>);
 }
 
@@ -80,6 +134,7 @@ use markers::*;
 /// Converts a static value, any `nativeview-reactive` handle, or a `Fn() -> T` closure into
 /// [`Prop<T>`].
 pub trait IntoProp<T: 'static, M> {
+    /// Converts `self` into a required [`Prop<T>`].
     fn into_prop(self) -> Prop<T>;
 }
 
@@ -181,6 +236,7 @@ impl<T: 'static, F: Fn() -> T + 'static> IntoProp<T, FnMarker> for F {
 ///
 /// `Option<T>` is the **sole** `Option<_>` impl so bare `None` infers cleanly.
 pub trait IntoOptProp<T: 'static, M> {
+    /// Converts `self` into an optional [`OptProp<T>`].
     fn into_opt_prop(self) -> OptProp<T>;
 }
 

@@ -48,6 +48,7 @@ impl View for AnyView {
 
 /// Convenience conversion into [`AnyView`].
 pub trait IntoAnyView {
+    /// Type-erases `self` into an [`AnyView`].
     fn into_any_view(self) -> AnyView;
 }
 
@@ -105,6 +106,7 @@ impl View for ChildrenFn {
 pub struct LazyChildren<F>(pub F);
 
 impl<F> LazyChildren<F> {
+    /// Wraps a lazy child-builder closure `f`.
     #[inline]
     pub const fn new(f: F) -> Self {
         Self(f)
@@ -122,15 +124,20 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for LazyChildren<F> {
 pub mod children_markers {
     use core::marker::PhantomData;
 
+    /// Marker for identity `ChildrenFn -> ChildrenFn` conversions.
     pub struct IdentityMarker;
+    /// Marker for `Callback<(), AnyView>` conversions.
     pub struct CallbackMarker;
+    /// Marker for repeatable `Fn() -> V` closures.
     pub struct FnViewMarker<V>(PhantomData<fn() -> V>);
+    /// Marker for repeatable `LazyChildren<F>` wrappers.
     pub struct LazyChildrenMarker<V>(PhantomData<fn() -> V>);
 }
 
 /// Ergonomic conversion into [`ChildrenFn`] from [`ChildrenFn`], `Callback<(), AnyView>`,
 /// repeatable `Fn() -> V` closures, and `view!`-emitted [`LazyChildren`].
 pub trait IntoChildrenFn<M> {
+    /// Converts `self` into a repeatable [`ChildrenFn`].
     fn into_children_fn(self) -> ChildrenFn;
 }
 
@@ -171,11 +178,14 @@ impl<V: View + 'static, F: Fn() -> V + 'static>
 ///
 /// Compiles to a zero-cost inline no-op registration when `not(feature = "hot-reload")`.
 pub struct AnchoredView<V> {
+    /// Collision-free `xxh64` template identity key registered in `HotPatchIndex`.
     pub key: u64,
+    /// Wrapped inner view whose first mounted node is anchored under `key`.
     pub inner: V,
 }
 
 impl<V> AnchoredView<V> {
+    /// Wraps `inner` with hot-patch anchor key `key`.
     #[inline]
     pub const fn new(key: u64, inner: V) -> Self {
         Self { key, inner }

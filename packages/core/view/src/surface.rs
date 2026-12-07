@@ -188,36 +188,43 @@ impl ReactiveSurface {
         *core::mem::replace(&mut surface.store, Box::new(NodeStore::new()))
     }
 
+    /// Returns the surface identifier bound to this [`ReactiveSurface`].
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Borrows the surface's [`NodeStore`].
     #[inline]
     pub fn store(&self) -> &NodeStore {
         &self.store
     }
 
+    /// Mutably borrows the surface's [`NodeStore`].
     #[inline]
     pub fn store_mut(&mut self) -> &mut NodeStore {
         &mut self.store
     }
 
+    /// Borrows the [`ChangeSet`] committed by the most recent reconcile pass.
     #[inline]
     pub fn last_changes(&self) -> &ChangeSet {
         &self.last_changes
     }
 
+    /// Borrows this surface's [`ReactiveRuntime`].
     #[inline]
     pub fn runtime(&self) -> &ReactiveRuntime {
         &self.runtime
     }
 
+    /// Borrows this surface's cross-thread [`SharedAtomBridge`].
     #[inline]
     pub fn shared_bridge(&self) -> &SharedAtomBridge {
         &self.shared_bridge
     }
 
+    /// Returns `true` after the root view factory has been mounted at least once.
     #[inline]
     pub fn is_mounted(&self) -> bool {
         self.root_mounted
@@ -252,11 +259,13 @@ impl ReactiveSurface {
             .set_wake_sink(Arc::new(move || bridge.trigger()));
     }
 
+    /// Installs a host wake callback triggered when cross-thread shared atoms change.
     #[inline]
     pub fn set_wake_sink(&self, cb: WakeCallback) {
         self.shared_bridge.set_wake_sink(cb);
     }
 
+    /// Clears any installed cross-thread wake callback.
     #[inline]
     pub fn clear_wake_sink(&self) {
         self.shared_bridge.clear_wake_sink();
@@ -269,6 +278,7 @@ impl ReactiveSurface {
         self.regions.dynamic_parent_count()
     }
 
+    /// Returns a snapshot of instrumentation counters collected on this surface.
     #[cfg(any(test, feature = "probe"))]
     #[inline]
     pub fn probe(&self) -> RenderProbe {
@@ -514,10 +524,8 @@ impl ReactiveSurface {
         self.node_rects.update_rect(node, rect)
     }
 
-    // -----------------------------------------------------------------------
     // Hot-Reload Helpers (`feature = "hot-reload"`)
-    // -----------------------------------------------------------------------
-
+    /// Queues a Tier-1 [`HotPatchMsg`] to be applied on the next reconcile pass.
     #[cfg(feature = "hot-reload")]
     #[inline]
     pub fn enqueue_hot_patch(&mut self, patch: &HotPatchMsg) -> bool {
@@ -528,6 +536,7 @@ impl ReactiveSurface {
         ok
     }
 
+    /// Immediately applies a Tier-1 [`HotPatchMsg`] directly into `NodeStore` and updates `last_changes`.
     #[cfg(feature = "hot-reload")]
     pub fn apply_hot_patch_now(&mut self, patch: &HotPatchMsg) -> bool {
         let mut tx = self.store.tx();
@@ -536,41 +545,45 @@ impl ReactiveSurface {
         applied
     }
 
+    /// Borrows this surface's [`HotPatchIndex`] mapping template anchors to live `NodeId`s.
     #[cfg(feature = "hot-reload")]
     #[inline]
     pub fn hot_patch_index(&self) -> &HotPatchIndex {
         &self.hot_patches
     }
 
-    // -----------------------------------------------------------------------
     // StateSlab Snapshot / Hot-Reload Staging Helpers
-    // -----------------------------------------------------------------------
-
+    /// Runs `f` with shared access to this surface's [`StateSlab`].
     #[inline]
     pub fn with_state_slab<R>(&self, f: impl FnOnce(&StateSlab) -> R) -> R {
         self.runtime.with_state_slab(f)
     }
 
+    /// Runs `f` with mutable access to this surface's [`StateSlab`].
     #[inline]
     pub fn with_state_slab_mut<R>(&self, f: impl FnOnce(&mut StateSlab) -> R) -> R {
         self.runtime.with_state_slab_mut(f)
     }
 
+    /// Serializes all slab-backed state entries (for hot-reload transfer).
     #[inline]
     pub fn dump_all_state(&self) -> Vec<u8> {
         self.runtime.dump_all_state()
     }
 
+    /// Serializes persisted slab-backed state entries (for durable disk storage).
     #[inline]
     pub fn dump_persisted_state(&self) -> Vec<u8> {
         self.runtime.dump_persisted_state()
     }
 
+    /// Restores slab-backed state from a previously serialized snapshot buffer.
     #[inline]
     pub fn load_state_snapshot(&self, raw: &[u8]) -> Result<(), SnapshotError> {
         self.runtime.load_state_snapshot(raw)
     }
 
+    /// Stages a hot-reload state snapshot with 3-way conflict resolution according to `policy`.
     #[inline]
     pub fn stage_hot_reload(
         &self,

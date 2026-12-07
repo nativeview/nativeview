@@ -204,12 +204,14 @@ impl Modifier for GlobalKeyTargetMod {
 macro_rules! impl_element_builders {
     ($Ty:ty) => {
         impl $Ty {
+            /// Applies a static or reactive [`TypedStyle`] to this node.
             #[inline]
             pub fn style<M>(mut self, style: impl IntoProp<TypedStyle, M>) -> Self {
                 self.core.set_style(style);
                 self
             }
 
+            /// Sets the node's visual opacity (`0.0..=1.0`), overriding `.style(...)` opacity.
             #[inline]
             pub fn opacity<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_opacity();
@@ -219,6 +221,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's 2D [`Transform2D`], overriding `.style(...)` transform.
             #[inline]
             pub fn transform<M>(mut self, value: impl IntoProp<Transform2D, M>) -> Self {
                 self.core.override_mask.mark_transform();
@@ -228,6 +231,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's background [`ColorRgba`], overriding `.style(...)` background.
             #[inline]
             pub fn bg<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_bg();
@@ -237,6 +241,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's text foreground [`ColorRgba`], overriding `.style(...)` color.
             #[inline]
             pub fn color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_color();
@@ -246,6 +251,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's border [`ColorRgba`], overriding `.style(...)` border color.
             #[inline]
             pub fn border_color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_border_color();
@@ -255,6 +261,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's uniform border width in logical points.
             #[inline]
             pub fn border_width<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_BORDER_WIDTH);
@@ -264,6 +271,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's corner border radius in logical points.
             #[inline]
             pub fn border_radius<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_BORDER_RADIUS);
@@ -273,6 +281,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's focus/outline ring [`ColorRgba`].
             #[inline]
             pub fn outline_color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_COLOR);
@@ -282,6 +291,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's outline stroke width in logical points (clamped to `>= 0.0`).
             #[inline]
             pub fn outline_width<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_WIDTH);
@@ -291,6 +301,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's outline offset distance in logical points.
             #[inline]
             pub fn outline_offset<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_OFFSET);
@@ -300,6 +311,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets an optional stacking `z_index` override on `Visual`.
             #[inline]
             pub fn z_index<M>(mut self, value: impl IntoOptProp<i32, M>) -> Self {
                 self.core.override_mask.mark_style(S_Z_INDEX);
@@ -311,6 +323,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's font size in logical points.
             #[inline]
             pub fn font_size<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_FONT_SIZE);
@@ -320,6 +333,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's layout width [`Length`], overriding `.style(...)` width.
             #[inline]
             pub fn width<M>(mut self, value: impl IntoProp<Length, M>) -> Self {
                 self.core.override_mask.mark_width();
@@ -329,6 +343,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's layout height [`Length`], overriding `.style(...)` height.
             #[inline]
             pub fn height<M>(mut self, value: impl IntoProp<Length, M>) -> Self {
                 self.core.override_mask.mark_height();
@@ -338,6 +353,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's layout [`Display`] mode, overriding `.style(...)` display.
             #[inline]
             pub fn display<M>(mut self, value: impl IntoProp<Display, M>) -> Self {
                 self.core.override_mask.mark_display();
@@ -347,6 +363,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Conditionally displays the node only when the given [`MediaQuery`] matches.
             #[inline]
             pub fn show_on<M>(mut self, value: impl IntoOptProp<MediaQuery, M>) -> Self {
                 self.core.override_mask.mark_show_on();
@@ -356,6 +373,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Appends an arbitrary [`Modifier`] onto this node.
             #[inline]
             pub fn with<Mod: Modifier + 'static>(mut self, modifier: Mod) -> Self {
                 self.core.modifiers.push(modifier);
@@ -370,6 +388,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Conditionally applies the modifier returned by `factory` whenever `cond` is `true`.
             #[inline]
             pub fn when<M, Mod: Modifier + 'static>(
                 mut self,
@@ -380,6 +399,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Conditionally applies a modifier for table `T`, detaching `T` when `cond` becomes `false`.
             #[inline]
             pub fn when_table<T: NvTable, M, Mod: Modifier + 'static>(
                 mut self,
@@ -392,6 +412,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Registers a typed event listener for `T::Event`, syncing `T::LISTENERS` automatically.
             #[inline]
             pub fn on_event<T: HasEvents>(
                 mut self,
@@ -405,6 +426,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Registers a raw `(TableKey, EventId)` event listener on this node.
             #[inline]
             pub fn on_event_raw(
                 mut self,
@@ -420,6 +442,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Registers a named custom event (`NV_TABLE_CUSTOM`) listener on this node.
             #[inline]
             pub fn on_custom(
                 mut self,
@@ -433,6 +456,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Registers a primary press/click (`InteractionEvent::Press`) listener.
             #[inline]
             pub fn on_press(
                 self,
@@ -441,6 +465,7 @@ macro_rules! impl_element_builders {
                 self.on_event::<Interaction>(InteractionEvent::Press, handler)
             }
 
+            /// Registers a context-menu (`InteractionEvent::ContextMenu`) listener.
             #[inline]
             pub fn on_context_menu(
                 self,
@@ -449,6 +474,7 @@ macro_rules! impl_element_builders {
                 self.on_event::<Interaction>(InteractionEvent::ContextMenu, handler)
             }
 
+            /// Registers a pointer [`InteractionEvent`] listener on this node.
             #[inline]
             pub fn on_pointer(
                 self,
@@ -458,6 +484,7 @@ macro_rules! impl_element_builders {
                 self.on_event::<Interaction>(kind, handler)
             }
 
+            /// Registers a keyboard [`InteractionEvent`] listener on this node.
             #[inline]
             pub fn on_key(
                 self,
@@ -467,6 +494,7 @@ macro_rules! impl_element_builders {
                 self.on_event::<Interaction>(kind, handler)
             }
 
+            /// Registers a focus (`InteractionEvent::Focus`) listener on this node.
             #[inline]
             pub fn on_focus(
                 self,
@@ -475,6 +503,7 @@ macro_rules! impl_element_builders {
                 self.on_event::<Interaction>(InteractionEvent::Focus, handler)
             }
 
+            /// Registers a blur (`InteractionEvent::Blur`) listener on this node.
             #[inline]
             pub fn on_blur(
                 self,
@@ -483,6 +512,7 @@ macro_rules! impl_element_builders {
                 self.on_event::<Interaction>(InteractionEvent::Blur, handler)
             }
 
+            /// Registers a drag-and-drop [`DragDropEvent`] listener on this node.
             #[inline]
             pub fn on_drag(
                 self,
@@ -492,6 +522,7 @@ macro_rules! impl_element_builders {
                 self.on_event::<DragDrop>(kind, handler)
             }
 
+            /// Registers a scroll (`ScrollEvent::Scroll`) listener on this node.
             #[inline]
             pub fn on_scroll(
                 self,
@@ -500,6 +531,7 @@ macro_rules! impl_element_builders {
                 self.on_event::<Scroll>(ScrollEvent::Scroll, handler)
             }
 
+            /// Registers a layout-change (`LayoutEvent::Layout`) listener on this node.
             #[inline]
             pub fn on_layout(
                 self,
@@ -508,6 +540,7 @@ macro_rules! impl_element_builders {
                 self.on_event::<Layout>(LayoutEvent::Layout, handler)
             }
 
+            /// Opts this node into receiving surface-wide keyboard events when `enabled` is `true`.
             #[inline]
             pub fn global_key_target<M>(mut self, enabled: impl IntoProp<bool, M>) -> Self {
                 self.core
@@ -516,12 +549,14 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Binds a [`NodeRef`] to capture this node's [`NodeId`] on mount and clear it on unmount.
             #[inline]
             pub fn node_ref(mut self, node_ref: NodeRef) -> Self {
                 self.core.modifiers.push(NodeRefMod(node_ref));
                 self
             }
 
+            /// Sets the node's optional `DebugId::test_id` string for UI tests and hot-patch targeting.
             #[inline]
             pub fn test_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
                 self.core
@@ -534,6 +569,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's optional `DebugId::id` identifier (also used by ARIA IDREFs).
             #[inline]
             pub fn debug_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
                 self.core
@@ -546,6 +582,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Sets the node's optional `DebugId::slot` diagnostic label.
             #[inline]
             pub fn slot<M>(mut self, slot: impl IntoOptTextProp<M>) -> Self {
                 self.core
@@ -558,6 +595,7 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Applies typed WAI-ARIA [`AriaProps`] to this node's `Accessibility` row.
             #[inline]
             pub fn aria(mut self, props: AriaProps) -> Self {
                 self.core.modifiers.push(props);

@@ -20,6 +20,7 @@ use super::{OptTextProp, TextProp};
 /// Converts string literals (`&'static str`, 0 alloc), owned `String`, `Cow<'static, str>`,
 /// `Signal<FlatStr>`, reactive string handles, or closures into [`TextProp`].
 pub trait IntoTextProp<M> {
+    /// Converts `self` into a required [`TextProp`].
     fn into_text_prop(self) -> TextProp;
 }
 
@@ -198,6 +199,7 @@ where
 /// Converts strings, `Option<String>` (the **sole** `Option<_>` impl so bare `None` infers
 /// cleanly), reactive string handles, or closures into [`OptTextProp`].
 pub trait IntoOptTextProp<M> {
+    /// Converts `self` into an optional [`OptTextProp`].
     fn into_opt_text_prop(self) -> OptTextProp;
 }
 

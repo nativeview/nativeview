@@ -12,20 +12,29 @@ pub struct RegionId(u32);
 /// Element stored inside a [`Region::Group`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegionChild {
+    /// Concrete `NodeStore` child node.
     Node(NodeId),
+    /// Nested dynamic child group or switch region.
     Group(RegionId),
 }
 
 /// Public representation of a region entry in [`ChildGroupTree`].
 #[derive(Debug)]
 pub enum Region {
+    /// Single concrete `NodeStore` node.
     Node(NodeId),
+    /// Ordered sequence of nodes and nested regions.
     Group {
+        /// Direct child entries belonging to this group.
         children: SmallVec<[RegionChild; 4]>,
+        /// Cached count of flattened concrete `NodeId`s under this group.
         total_nodes: u32,
     },
+    /// Two-branch switch toggling visibility without unmounting the inactive branch.
     Switch {
+        /// Index (`0` or `1`) of the currently active branch.
         active: u8,
+        /// Branch region handles `[branch0, branch1]`.
         branches: [RegionId; 2],
     },
 }
@@ -64,6 +73,7 @@ pub struct ChildGroupTree {
 }
 
 impl ChildGroupTree {
+    /// Creates an empty [`ChildGroupTree`].
     #[inline]
     pub fn new() -> Self {
         Self::default()

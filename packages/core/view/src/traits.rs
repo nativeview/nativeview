@@ -24,6 +24,7 @@ pub struct TraitProvider<V> {
 }
 
 impl<V: View> TraitProvider<V> {
+    /// Creates a [`TraitProvider`] exposing `store` to `children`.
     #[inline]
     pub fn new(store: ReactiveTraitStore, children: V) -> Self {
         Self { store, children }
@@ -50,6 +51,7 @@ pub struct TraitScope<V> {
 }
 
 impl<V: View> TraitScope<V> {
+    /// Creates a [`TraitScope`] applying static or reactive `overrides` around `children`.
     #[inline]
     pub fn new<M>(overrides: impl IntoProp<TraitOverrides, M>, children: V) -> Self {
         Self {
@@ -94,6 +96,7 @@ pub struct TraitValueScope<K: TraitKey, V> {
 }
 
 impl<K: TraitKey, V: View> TraitValueScope<K, V> {
+    /// Creates a [`TraitValueScope`] overriding trait `K` with `value` for `children`.
     #[inline]
     pub fn new<M>(value: impl IntoProp<K::Value, M>, children: V) -> Self {
         Self {
@@ -130,6 +133,7 @@ pub struct TraitSwitch<K: TraitKey> {
 }
 
 impl<K: TraitKey> TraitSwitch<K> {
+    /// Creates a [`TraitSwitch`] matching `use_trait::<K>()` against `cases` with optional `fallback`.
     #[inline]
     pub fn new(cases: Vec<(K::Value, ChildrenFn)>, fallback: Option<ChildrenFn>) -> Self {
         Self { cases, fallback }
@@ -168,6 +172,7 @@ pub struct PlatformOnly {
 }
 
 impl PlatformOnly {
+    /// Creates a [`PlatformOnly`] guard matching optional `os` and `toolkit` criteria.
     #[inline]
     pub fn new(
         os: Option<PlatformOs>,

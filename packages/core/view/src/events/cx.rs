@@ -1,0 +1,172 @@
+//! Per-dispatch event context ([`EventCx`]) and zero-alloc borrowed [`DragPayloadView`].
+
+use nativeview_abi::{DragFileEntry, DragPayload, EventBatchBuf, ValidatedEvent};
+use nativeview_engine::tracker::PointerCaptureRequests;
+use nativeview_store::{NodeId, NodeStore};
+
+use super::{capture, EventRegistry};
+
+/// Zero-alloc borrowed view over a decoded [`DragPayload`] backed by [`EventRegistry`]'s reusable
+/// scratch buffer.
+#[derive(Debug, Clone, Copy)]
+pub struct DragPayloadView<'a> {
+    payload: &'a DragPayload,
+}
+
+impl<'a> DragPayloadView<'a> {
+    /// Returns the primary MIME type carried by this drag payload.
+    #[inline]
+    pub fn mime(&self) -> &'a str {
+        &self.payload.mime
+    }
+
+    /// Returns the optional plain-text string carried by this drag payload.
+    #[inline]
+    pub fn text(&self) -> Option<&'a str> {
+        self.payload.text.as_deref()
+    }
+
+    /// Returns the list of URI strings attached to this drag payload.
+    #[inline]
+    pub fn uris(&self) -> &'a [String] {
+        &self.payload.uris
+    }
+
+    /// Returns opaque application-defined binary payload bytes.
+    #[inline]
+    pub fn custom(&self) -> &'a [u8] {
+        &self.payload.custom
+    }
+
+    /// Returns metadata entries for dropped OS files.
+    #[inline]
+    pub fn files(&self) -> &'a [DragFileEntry] {
+        &self.payload.files
+    }
+
+    /// Returns `true` when the payload carries no text, URIs, files, or custom bytes.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.payload.is_empty()
+    }
+}
+
+/// Mutable per-dispatch event context passed to every [`super::EventListener`].
+pub struct EventCx<'a, E> {
+    pub(super) event: E,
+    pub(super) target: NodeId,
+    pub(super) current_target: NodeId,
+    pub(super) store: &'a NodeStore,
+    pub(super) propagation_stopped: bool,
+    pub(super) default_prevented: bool,
+    pub(super) drag_scratch: &'a mut DragPayload,
+    pub(super) reentrant_buf: &'a mut EventBatchBuf,
+    pub(super) capture_requests: &'a mut PointerCaptureRequests,
+    pub(super) captures: &'a mut capture::CaptureMirror,
+}
+
+impl<'a, E> EventCx<'a, E> {
+    #[inline]
+    pub(crate) fn new(
+        event: E,
+        target: NodeId,
+        current_target: NodeId,
+        store: &'a NodeStore,
+        registry: &'a mut EventRegistry,
+    ) -> Self {
+        Self {
+            event,
+            target,
+            current_target,
+            store,
+            propagation_stopped: false,
+            default_prevented: false,
+            drag_scratch: &mut registry.drag_scratch,
+            reentrant_buf: &mut registry.reentrant_buf,
+            capture_requests: &mut registry.capture_requests,
+            captures: &mut registry.pointer_captures,
+        }
+    }
+
+    /// Borrows the surface's live [`NodeStore`] during dispatch.
+    #[inline]
+    pub fn store(&self) -> &'a NodeStore {
+        self.store
+    }
+
+    /// Borrows the underlying event payload.
+    #[inline]
+    pub fn event(&self) -> &E {
+        &self.event
+    }
+
+    /// Original hit-tested target [`NodeId`].
+    #[inline]
+    pub fn target(&self) -> NodeId {
+        self.target
+    }
+
+    /// Ancestor (or target) [`NodeId`] whose listener is currently executing.
+    #[inline]
+    pub fn current_target(&self) -> NodeId {
+        self.current_target
+    }
+
+    /// Stops bubbling to further ancestor nodes after the current node finishes.
+    #[inline]
+    pub fn stop_propagation(&mut self) {
+        self.propagation_stopped = true;
+    }
+
+    /// Returns `true` if a listener called [`Self::stop_propagation`].
+    #[inline]
+    pub fn is_propagation_stopped(&self) -> bool {
+        self.propagation_stopped
+    }
+
+    /// Marks the event's default host action (e.g. close request) as prevented.
+    #[inline]
+    pub fn prevent_default(&mut self) {
+        self.default_prevented = true;
+    }
+
+    /// Returns `true` if a listener called [`Self::prevent_default`].
+    #[inline]
+    pub fn is_default_prevented(&self) -> bool {
+        self.default_prevented
+    }
+
+    /// Mutable access to the reusable re-entrant [`EventBatchBuf`] drained immediately after the
+    /// active dispatch pass completes.
+    #[inline]
+    pub fn reentrant_buf(&mut self) -> &mut EventBatchBuf {
+        self.reentrant_buf
+    }
+
+    /// Enqueues a re-entrant [`ValidatedEvent`] to be dispatched after the current pass finishes.
+    #[inline]
+    pub fn emit_reentrant(&mut self, ev: ValidatedEvent<'_>) {
+        self.reentrant_buf.push_validated(ev);
+    }
+
+    #[inline]
+    pub(crate) fn set_current_target(&mut self, node: NodeId) {
+        self.current_target = node;
+    }
+}
+
+impl<'a> EventCx<'a, ValidatedEvent<'_>> {
+    /// Decodes a `NV_TABLE_DRAG_DROP` payload into the registry's reusable scratch buffer and
+    /// returns a zero-alloc [`DragPayloadView`] (`None` if payload bytes are malformed).
+    pub fn decode_drag_payload(&mut self) -> Option<DragPayloadView<'_>> {
+        if self.event.bytes().is_empty() {
+            self.drag_scratch.clear();
+        } else if self.event.decode_drag_payload_into(self.drag_scratch).is_err() {
+            self.drag_scratch.clear();
+            return None;
+        }
+        Some(DragPayloadView {
+            payload: self.drag_scratch,
+        })
+    }
+}
