@@ -17,10 +17,12 @@ use super::MAX_ITEMS;
 
 const SHADOW_STRIDE: usize = 6;
 
+/// Owned ordered list of [`BoxShadow`]s stored as a flat `FlatResource`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoxShadows(pub Arc<[BoxShadow]>);
 
 impl BoxShadows {
+    /// Wraps a sequence of [`BoxShadow`] entries in a [`BoxShadows`] resource.
     pub fn new(shadows: impl Into<Arc<[BoxShadow]>>) -> Self {
         Self(shadows.into())
     }
@@ -31,6 +33,7 @@ impl BoxShadows {
 pub struct BoxShadowsView<'a>(&'a [u32]);
 
 impl<'a> BoxShadowsView<'a> {
+    /// Returns the number of shadows in this view.
     #[inline(always)]
     pub const fn len(self) -> usize {
         if self.0.is_empty() {
@@ -42,11 +45,13 @@ impl<'a> BoxShadowsView<'a> {
         }
     }
 
+    /// Returns `true` when this view contains no shadows.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.len() == 0
     }
 
+    /// Decodes the [`BoxShadow`] at `index`, or `None` if out of bounds.
     #[inline]
     pub fn get(self, index: usize) -> Option<BoxShadow> {
         if index >= self.len() {
@@ -63,6 +68,7 @@ impl<'a> BoxShadowsView<'a> {
         })
     }
 
+    /// Returns a zero-allocation iterator over every [`BoxShadow`] in this view.
     #[inline]
     pub fn iter(self) -> BoxShadowsIter<'a> {
         super::IndexedViewIter::new(self)
@@ -77,6 +83,7 @@ impl super::IndexedView for BoxShadowsView<'_> {
     fn view_get(self, index: usize) -> Option<Self::Item> { self.get(index) }
 }
 
+/// Zero-alloc `ExactSizeIterator` over [`BoxShadow`]s in a [`BoxShadowsView`].
 pub type BoxShadowsIter<'a> = super::IndexedViewIter<BoxShadowsView<'a>>;
 
 impl FlatResource for BoxShadows {
@@ -141,6 +148,7 @@ impl FlatResource for BoxShadows {
 // BackgroundFillRes
 // ---------------------------------------------------------------------------------------------
 
+/// Owned [`BackgroundFill`] wrapper stored as a flat `FlatResource`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackgroundFillRes(pub BackgroundFill);
 
@@ -149,16 +157,19 @@ pub struct BackgroundFillRes(pub BackgroundFill);
 pub struct GradientStopsView<'a>(&'a [u32]);
 
 impl<'a> GradientStopsView<'a> {
+    /// Returns the number of gradient color stops in this view.
     #[inline(always)]
     pub const fn len(self) -> usize {
         self.0.len() / 2
     }
 
+    /// Returns `true` when this view contains no gradient stops.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.len() == 0
     }
 
+    /// Decodes the [`GradientStop`] at `index`, or `None` if out of bounds.
     #[inline]
     pub fn get(self, index: usize) -> Option<GradientStop> {
         let b = index.checked_mul(2)?;
@@ -170,11 +181,13 @@ impl<'a> GradientStopsView<'a> {
         })
     }
 
+    /// Returns a zero-allocation iterator over every [`GradientStop`] in this view.
     #[inline]
     pub fn iter(self) -> GradientStopsIter<'a> {
         super::IndexedViewIter::new(self)
     }
 
+    /// Collects all gradient stops into an owned `Vec`.
     pub fn to_vec(self) -> Vec<GradientStop> {
         self.iter().collect()
     }
@@ -188,20 +201,30 @@ impl super::IndexedView for GradientStopsView<'_> {
     fn view_get(self, index: usize) -> Option<Self::Item> { self.get(index) }
 }
 
+/// Zero-alloc `ExactSizeIterator` over [`GradientStop`]s in a [`GradientStopsView`].
 pub type GradientStopsIter<'a> = super::IndexedViewIter<GradientStopsView<'a>>;
 
 /// Zero-copy borrowed view over flat [`BackgroundFillRes`] words.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BackgroundFillView<'a> {
+    /// Solid RGBA fill color.
     Solid(ColorRgba),
+    /// Linear gradient with clockwise angle in degrees and borrowed stops.
     Linear {
+        /// Clockwise gradient direction angle in degrees (`180.0` = top to bottom).
         angle_deg: f32,
+        /// Zero-copy view of color stops along the gradient line.
         stops: GradientStopsView<'a>,
     },
+    /// Radial gradient with normalized center, radius, and borrowed stops.
     Radial {
+        /// Normalized horizontal center (`0.0..=1.0`).
         center_x: f32,
+        /// Normalized vertical center (`0.0..=1.0`).
         center_y: f32,
+        /// Normalized radial extent relative to box dimensions.
         radius: f32,
+        /// Zero-copy view of color stops from center outward.
         stops: GradientStopsView<'a>,
     },
 }

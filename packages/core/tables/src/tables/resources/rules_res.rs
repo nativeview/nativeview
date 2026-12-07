@@ -35,10 +35,12 @@ const fn unpack_media_query(w0: u32, w1: u32) -> MediaQuery {
 // ResponsiveRules: [count, (mq_w0, mq_w1, patch_words_len, patch_words...)*]
 // ---------------------------------------------------------------------------------------------
 
+/// Owned ordered list of `@media` [`ResponsiveRule`]s stored as a flat `FlatResource`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResponsiveRules(pub Arc<[ResponsiveRule]>);
 
 impl ResponsiveRules {
+    /// Wraps a sequence of [`ResponsiveRule`]s in a [`ResponsiveRules`] resource.
     pub fn new(rules: impl Into<Arc<[ResponsiveRule]>>) -> Self {
         Self(rules.into())
     }
@@ -49,18 +51,22 @@ impl ResponsiveRules {
 pub struct ResponsiveRulesView<'a>(&'a [u32]);
 
 impl<'a> ResponsiveRulesView<'a> {
+    /// Empty [`ResponsiveRulesView`] with zero rules.
     pub const EMPTY: Self = Self(&[0]);
 
+    /// Returns the number of responsive rules in this view.
     #[inline(always)]
     pub const fn len(self) -> usize {
         if self.0.is_empty() { 0 } else { self.0[0] as usize }
     }
 
+    /// Returns `true` when this view contains no responsive rules.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.len() == 0
     }
 
+    /// Returns a zero-allocation iterator yielding `(MediaQuery, RowPatchView)` pairs.
     #[inline]
     pub fn iter(self) -> ResponsiveRulesIter<'a> {
         ResponsiveRulesIter {
@@ -71,6 +77,7 @@ impl<'a> ResponsiveRulesView<'a> {
     }
 }
 
+/// Zero-allocation iterator over `(MediaQuery, RowPatchView)` entries in a [`ResponsiveRulesView`].
 #[derive(Debug, Clone)]
 pub struct ResponsiveRulesIter<'a> {
     words: &'a [u32],
@@ -190,10 +197,12 @@ impl FlatResource for ResponsiveRules {
 // StateRules: [count, (state_bits_u32, patch_words_len, patch_words...)*]
 // ---------------------------------------------------------------------------------------------
 
+/// Owned ordered list of pseudo-state [`StateStyleRule`]s stored as a flat `FlatResource`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StateRules(pub Arc<[StateStyleRule]>);
 
 impl StateRules {
+    /// Wraps a sequence of [`StateStyleRule`]s in a [`StateRules`] resource.
     pub fn new(rules: impl Into<Arc<[StateStyleRule]>>) -> Self {
         Self(rules.into())
     }
@@ -204,18 +213,22 @@ impl StateRules {
 pub struct StateRulesView<'a>(&'a [u32]);
 
 impl<'a> StateRulesView<'a> {
+    /// Empty [`StateRulesView`] with zero rules.
     pub const EMPTY: Self = Self(&[0]);
 
+    /// Returns the number of state style rules in this view.
     #[inline(always)]
     pub const fn len(self) -> usize {
         if self.0.is_empty() { 0 } else { self.0[0] as usize }
     }
 
+    /// Returns `true` when this view contains no state style rules.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.len() == 0
     }
 
+    /// Returns a zero-allocation iterator yielding `(InteractionState, RowPatchView)` pairs.
     #[inline]
     pub fn iter(self) -> StateRulesIter<'a> {
         StateRulesIter {
@@ -226,6 +239,7 @@ impl<'a> StateRulesView<'a> {
     }
 }
 
+/// Zero-allocation iterator over `(InteractionState, RowPatchView)` entries in a [`StateRulesView`].
 #[derive(Debug, Clone)]
 pub struct StateRulesIter<'a> {
     words: &'a [u32],

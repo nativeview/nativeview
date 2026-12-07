@@ -10,7 +10,7 @@ use crate::tables::Typography;
 pub const STYLE_LAYER_LAYOUT: u8 = 1 << 0;
 /// Style-layer bit for [`Visual`](crate::tables::Visual).
 pub const STYLE_LAYER_VISUAL: u8 = 1 << 1;
-/// Style-layer bit for [`Typography`](crate::tables::Typography).
+/// Style-layer bit for [`Typography`].
 pub const STYLE_LAYER_TYPOGRAPHY: u8 = 1 << 2;
 /// Style-layer mask covering all three core style tables (`Layout`, `Visual`, `Typography`).
 pub const STYLE_LAYER_ALL: u8 = STYLE_LAYER_LAYOUT | STYLE_LAYER_VISUAL | STYLE_LAYER_TYPOGRAPHY;

@@ -23,12 +23,19 @@ fn sanitize(v: f32, fallback: f32) -> f32 {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform2D {
+    /// Horizontal translation in logical points.
     pub translate_x: f32,
+    /// Vertical translation in logical points.
     pub translate_y: f32,
+    /// Horizontal scale multiplier (`1.0` = unscaled).
     pub scale_x: f32,
+    /// Vertical scale multiplier (`1.0` = unscaled).
     pub scale_y: f32,
+    /// Clockwise rotation angle in degrees.
     pub rotate_deg: f32,
+    /// Normalized horizontal transform origin (`0.0..=1.0`, default `0.5`).
     pub origin_x: f32,
+    /// Normalized vertical transform origin (`0.0..=1.0`, default `0.5`).
     pub origin_y: f32,
 }
 
@@ -51,26 +58,31 @@ impl Transform2D {
         origin_y: 0.5,
     };
 
+    /// Creates a pure 2D translation transform `(x, y)`.
     #[inline]
     pub fn translate(x: f32, y: f32) -> Self {
         Self::IDENTITY.with_translate(x, y)
     }
 
+    /// Creates a uniform 2D scale transform `(s, s)`.
     #[inline]
     pub fn scale(s: f32) -> Self {
         Self::IDENTITY.with_scale(s)
     }
 
+    /// Creates a non-uniform 2D scale transform `(sx, sy)`.
     #[inline]
     pub fn scale_xy(sx: f32, sy: f32) -> Self {
         Self::IDENTITY.with_scale_xy(sx, sy)
     }
 
+    /// Creates a clockwise rotation transform by `deg` degrees.
     #[inline]
     pub fn rotate(deg: f32) -> Self {
         Self::IDENTITY.with_rotate(deg)
     }
 
+    /// Replaces the translation components `(x, y)` (sanitizing non-finite inputs to `0.0`).
     #[inline]
     pub fn with_translate(mut self, x: f32, y: f32) -> Self {
         self.translate_x = sanitize(x, 0.0);
@@ -78,6 +90,7 @@ impl Transform2D {
         self
     }
 
+    /// Replaces both scale factors uniformly with `s` (sanitizing non-finite inputs to `1.0`).
     #[inline]
     pub fn with_scale(mut self, s: f32) -> Self {
         let v = sanitize(s, 1.0);
@@ -86,6 +99,7 @@ impl Transform2D {
         self
     }
 
+    /// Replaces the independent horizontal/vertical scale factors `(sx, sy)`.
     #[inline]
     pub fn with_scale_xy(mut self, sx: f32, sy: f32) -> Self {
         self.scale_x = sanitize(sx, 1.0);
@@ -93,12 +107,14 @@ impl Transform2D {
         self
     }
 
+    /// Replaces the clockwise rotation angle in degrees.
     #[inline]
     pub fn with_rotate(mut self, deg: f32) -> Self {
         self.rotate_deg = sanitize(deg, 0.0);
         self
     }
 
+    /// Replaces the normalized transform origin `(ox, oy)`, clamped to `0.0..=1.0`.
     #[inline]
     pub fn with_origin(mut self, ox: f32, oy: f32) -> Self {
         self.origin_x = sanitize(ox, 0.5).clamp(0.0, 1.0);

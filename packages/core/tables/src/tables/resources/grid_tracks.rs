@@ -175,6 +175,7 @@ fn validate_track(hdr: u32, w1: u32, w2: u32) -> bool {
 pub struct GridTracks(pub Arc<[GridTrack]>);
 
 impl GridTracks {
+    /// Wraps a sequence of [`GridTrack`] definitions in a [`GridTracks`] resource.
     pub fn new(tracks: impl Into<Arc<[GridTrack]>>) -> Self {
         Self(tracks.into())
     }
@@ -185,8 +186,10 @@ impl GridTracks {
 pub struct GridTracksView<'a>(&'a [u32]);
 
 impl<'a> GridTracksView<'a> {
+    /// Empty [`GridTracksView`] with zero tracks.
     pub const EMPTY: Self = Self(&[0]);
 
+    /// Returns the number of grid tracks in this view.
     #[inline(always)]
     pub const fn len(self) -> usize {
         if self.0.is_empty() {
@@ -198,11 +201,13 @@ impl<'a> GridTracksView<'a> {
         }
     }
 
+    /// Returns `true` when this view contains no grid tracks.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.len() == 0
     }
 
+    /// Decodes the [`GridTrack`] at `index`, or `None` if out of bounds.
     #[inline]
     pub fn get(self, index: usize) -> Option<GridTrack> {
         if index >= self.len() {
@@ -212,6 +217,7 @@ impl<'a> GridTracksView<'a> {
         Some(unpack_track(self.0[base], self.0[base + 1], self.0[base + 2]))
     }
 
+    /// Returns a zero-allocation iterator over every [`GridTrack`] in this view.
     #[inline]
     pub fn iter(self) -> GridTracksIter<'a> {
         super::IndexedViewIter::new(self)

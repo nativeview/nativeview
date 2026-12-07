@@ -5,6 +5,7 @@
 //! (SVG, Canvas, Blur, WebView, Video, Camera, WebElement, WebHtml, 3P plugins) define their own
 //! tables in standalone crates under `packages/modules/<cap>/`.
 
+pub mod accessibility;
 pub mod box_shadow;
 pub mod drag_drop;
 pub mod interaction;

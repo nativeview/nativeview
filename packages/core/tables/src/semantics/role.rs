@@ -101,7 +101,9 @@ pub enum NativeRole {
     /// No refinement: the ARIA role (or `GenericContainer` when `aria == None`) is the whole story.
     #[default]
     None,
+    /// Top-level window container (`NodeId::ROOT`).
     Window,
+    /// Rich text paragraph container holding interactive/semantic inline children.
     Paragraph,
 }
 
@@ -110,7 +112,9 @@ pub enum NativeRole {
 /// [`NativeRole`] refinement, both decided once by [`resolve_node_role`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ResolvedRole {
+    /// Canonical WAI-ARIA role (`None` for root window or generic container).
     pub aria: Option<AriaRole>,
+    /// Platform-specific structural role refinement.
     pub native: NativeRole,
 }
 

@@ -34,6 +34,7 @@ pub struct SemanticScratch {
 }
 
 impl SemanticScratch {
+    /// Creates an empty reusable scratch buffer set.
     #[inline]
     pub fn new() -> Self {
         Self::default()

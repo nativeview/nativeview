@@ -263,6 +263,7 @@ pub struct SemanticTree<'a, O: SemanticStyleOracle = StaticSemanticOracle> {
 }
 
 impl<'a> SemanticTree<'a, StaticSemanticOracle> {
+    /// Creates a [`SemanticTree`] reading static committed table rows directly from `store`.
     #[inline]
     pub const fn new(store: &'a NodeStore) -> Self {
         Self {
@@ -273,11 +274,13 @@ impl<'a> SemanticTree<'a, StaticSemanticOracle> {
 }
 
 impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
+    /// Creates a [`SemanticTree`] parameterized by a live [`SemanticStyleOracle`] (e.g. `StyleCascade`).
     #[inline]
     pub const fn with_oracle(store: &'a NodeStore, oracle: O) -> Self {
         Self { store, oracle }
     }
 
+    /// Returns the underlying [`NodeStore`] reference.
     #[inline]
     pub fn store(&self) -> &'a NodeStore {
         self.store
@@ -295,6 +298,7 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         visit_by_role_with_oracle(self.store, &self.oracle, query, scratch, on_match);
     }
 
+    /// Returns the first accessible node matching `role` and accessible name `label`.
     pub fn find_by_role<'q>(
         &self,
         role: AriaRole,
@@ -309,6 +313,7 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         found
     }
 
+    /// Collects all accessible nodes matching `query` in document order.
     pub fn find_all_by_role(&self, query: RoleQuery<'_>) -> Vec<NodeId> {
         let mut scratch = SemanticScratch::new();
         let mut out = Vec::new();
@@ -319,6 +324,8 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         out
     }
 
+    /// Strictly finds the single accessible node matching `role` and `label`, returning a rich
+    /// [`SemanticQueryError`] on zero or multiple matches.
     pub fn get_by_role<'q>(
         &self,
         role: AriaRole,
@@ -327,6 +334,8 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         self.get_by_role_query(RoleQuery::new(role).name(label))
     }
 
+    /// Strictly finds the single accessible node matching `query`, returning a rich
+    /// [`SemanticQueryError`] on zero or multiple matches.
     pub fn get_by_role_query(&self, query: RoleQuery<'_>) -> Result<NodeId, SemanticQueryError> {
         let matches = self.find_all_by_role(query);
         match matches.len() {
@@ -343,6 +352,7 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         }
     }
 
+    /// Finds the first accessible control whose computed accessible name matches `label`.
     pub fn find_by_label<'q>(&self, label: impl Into<TextMatch<'q>>) -> Option<NodeId> {
         let matcher = label.into();
         let mut scratch = SemanticScratch::new();
@@ -377,6 +387,7 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         found
     }
 
+    /// Finds the first visible text or paragraph node whose normalized text matches `text`.
     pub fn find_by_text<'q>(&self, text: impl Into<TextMatch<'q>>) -> Option<NodeId> {
         let matcher = text.into();
         let mut scratch = SemanticScratch::new();
@@ -405,6 +416,7 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         found
     }
 
+    /// Computes the W3C AccName 1.2 accessible name of `id`.
     pub fn accessible_name(&self, id: NodeId) -> String {
         let mut scratch = SemanticScratch::new();
         let mut out = String::new();
@@ -413,16 +425,19 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         out
     }
 
+    /// Resolves the canonical WAI-ARIA role of `id`, if any.
     #[inline]
     pub fn semantic_role(&self, id: NodeId) -> Option<AriaRole> {
         resolve_semantic_role(self.store, id)
     }
 
+    /// Resolves both the WAI-ARIA and native platform role of `id`.
     #[inline]
     pub fn resolved_role(&self, id: NodeId) -> ResolvedRole {
         resolve_node_role(self.store, id)
     }
 
+    /// Formats a human-readable summary of visible semantic nodes for query diagnostics.
     pub fn format_tree_summary(&self) -> String {
         let mut scratch = SemanticScratch::new();
         let mut out = String::new();

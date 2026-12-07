@@ -226,6 +226,7 @@ pub fn topmost_open_modal<O: SemanticStyleOracle + ?Sized>(
 /// pure-store callers (`ReactiveSurface`, focus management) use zero-cost static table reads via
 /// [`StaticSemanticOracle`].
 pub trait SemanticStyleOracle {
+    /// Returns `true` when `id` is effectively excluded from layout and semantics (`display: none` or closed overlay).
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
         is_node_display_none(store, id)
@@ -237,6 +238,7 @@ pub trait SemanticStyleOracle {
         id != NodeId::ROOT && is_display_contents(store, id)
     }
 
+    /// Returns the effective [`Visibility`] of `id`.
     #[inline]
     fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
         store
@@ -244,6 +246,7 @@ pub trait SemanticStyleOracle {
             .map_or(Visibility::Inherit, |v| v.visibility())
     }
 
+    /// Returns `true` when `id` is marked disabled in its [`Interaction`] row.
     #[inline]
     fn is_node_disabled(&self, store: &NodeStore, id: NodeId) -> bool {
         store

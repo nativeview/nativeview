@@ -1,10 +1,80 @@
-//! Cross-platform core word tables (`tables::*`), responsive/state style patches, paint fills,
-//! and 2D transforms (zero runtime CSS string parsing).
+//! Cross-platform core word tables ([`tables`]), responsive/state style patches ([`StylePatchExt`]),
+//! typed paint fills ([`paint`]), 2D transforms ([`transform`]), and accessibility semantics
+//! ([`semantics`]) for Native View Engine.
 //!
-//! Zero dependencies on optional capability modules (`motion`, `svg`, `canvas`, `blur`, `webview`,
-//! `video`, `camera`, `web-element`, `web-html`).
+//! ![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate. Depend on `nativeview-tables` directly when building layout engines, compositors,
+//! accessibility adapters, or capability modules that read/write core [`nativeview_store::NodeStore`]
+//! tables (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `Overlay`,
+//! `Transform`, `Responsive`, `Accessibility`, `DragDrop`) with zero runtime CSS string parsing.
+//!
+//! ## Quick Start
+//!
+//! Build a typed [`RowPatch`] using [`StylePatchExt`] and apply it directly to a
+//! [`nativeview_store::NodeStore`] node:
+//!
+//! ```rust
+//! use nativeview_abi::ColorRgba;
+//! use nativeview_store::{ChangeSet, FlatResource, Length, NodeStore, Rgba, RowPatch, RowPatchView};
+//! use nativeview_tables::tables::{register_core_tables, FlexDirection, Layout, Visual};
+//! use nativeview_tables::StylePatchExt;
+//!
+//! register_core_tables();
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//!
+//! let patch = RowPatch::new()
+//!     .width_pct(100.0)
+//!     .height_px(64.0)
+//!     .flex_row()
+//!     .padding(16.0)
+//!     .bg(ColorRgba::rgb(15, 23, 42))
+//!     .radius(8.0);
+//!
+//! let mut words = Vec::new();
+//! assert!(patch.write_words(&mut words));
+//! let view = RowPatchView::from_words(&words).expect("valid patch");
+//!
+//! let node = {
+//!     let mut tx = store.tx();
+//!     let node = tx.create();
+//!     tx.apply_row_patch(node, view);
+//!     tx.commit_into(&mut changes);
+//!     node
+//! };
+//!
+//! let layout = store.row::<Layout>(node);
+//! assert_eq!(layout.width(), Length::percent(100.0));
+//! assert_eq!(layout.flex_direction(), FlexDirection::Row);
+//! assert_eq!(store.row::<Visual>(node).background(), Rgba::rgb(15, 23, 42));
+//! ```
+//!
+//! ## Architecture & Key Modules
+//!
+//! - [`tables`] — Core `#[derive(NvTable)]` schemas (`Layout`, `Visual`, `Typography`,
+//!   `TextContent`, `Transform`, `Scroll`, `Overlay`, `Interaction`, `Accessibility`, `DragDrop`,
+//!   `Responsive`, `DebugId`) and their flat resources.
+//! - [`style`] — Ergonomic [`StylePatchExt`] fluent builder over [`RowPatch`] and cascade layer
+//!   helpers ([`style_layers`]).
+//! - [`media`] & [`container`] — Zero-string CSS `@media` and `@container` size/name query
+//!   predicates and flat rule tables.
+//! - [`interaction`] — Pseudo-state [`InteractionState`] bitflags, [`CursorKind`],
+//!   `:focus-visible` modality rules, and zero-alloc cascade traversal.
+//! - [`paint`] & [`transform`] — Linear/radial gradients, premultiplied color interpolation, and
+//!   2D affine transforms.
+//! - [`semantics`] & [`a11y_action`] — WAI-ARIA role/accname resolution, semantic queries, and
+//!   platform-independent assistive-technology actions.
+//! - [`snapshots`] & [`layout_ext`] — Compact layout/visual snapshots, CSS Grid types, and
+//!   `position: sticky` clamping math.
+//! - [`keyboard`] & [`client_hints`] — Cross-platform soft-keyboard insets and RFC 8941 SSR
+//!   `Sec-CH-*` Client Hints parsing.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod a11y_action;
 pub mod client_hints;

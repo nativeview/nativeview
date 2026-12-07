@@ -1,6 +1,5 @@
 //! First-class, zero-serialization interactive pseudo-state styling (`:hover`, `:focus`,
-//! `:focus-visible`, `:active`, `:disabled`), [`CursorKind`], deterministic cascade resolution,
-//! and an O(1) stateful [`InteractionTracker`] shared by native backends (Headless / Skia).
+//! `:focus-visible`, `:active`, `:disabled`), [`CursorKind`], and deterministic cascade resolution.
 
 use nativeview_abi::define_bitflags;
 use nativeview_store::{RowPatch, RowPatchView};
@@ -19,11 +18,17 @@ define_bitflags! {
     /// subset while remaining below higher-priority tiers (`ACTIVE`, `DRAG_OVER`, `DISABLED`).
     #[derive(Default)]
     pub struct InteractionState(u8) {
+        /// Pointer is hovering over the node (`:hover`).
         const HOVER = 1 << 0;
+        /// Node holds keyboard/accessibility focus (`:focus`).
         const FOCUS = 1 << 1;
+        /// Node holds visible focus ring (`:focus-visible`).
         const FOCUS_VISIBLE = 1 << 2;
+        /// Primary pointer or activation key is pressed (`:active`).
         const ACTIVE = 1 << 3;
+        /// Active drag session is hovering over this drop target (`:drag-over`).
         const DRAG_OVER = 1 << 4;
+        /// Node or an ancestor is disabled (`:disabled`).
         const DISABLED = 1 << 5;
     }
 }
@@ -69,21 +74,36 @@ impl InteractionState {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_store::WordEnum)]
 pub enum CursorKind {
+    /// Host determines cursor automatically based on element role (`auto`).
     #[default]
     Auto = 0,
+    /// Platform default arrow pointer (`default`).
     Default = 1,
+    /// Interactive hand/link pointer (`pointer`).
     Pointer = 2,
+    /// Text selection I-beam (`text`).
     Text = 3,
+    /// Open hand indicating draggable surface (`grab`).
     Grab = 4,
+    /// Closed hand during active drag (`grabbing`).
     Grabbing = 5,
+    /// Prohibited action indicator (`not-allowed`).
     NotAllowed = 6,
+    /// Horizontal column resize indicator (`col-resize`).
     ColResize = 7,
+    /// Vertical row resize indicator (`row-resize`).
     RowResize = 8,
+    /// Four-way move/pan indicator (`move`).
     Move = 9,
+    /// Precision crosshair (`crosshair`).
     Crosshair = 10,
+    /// Background activity arrow+spinner (`progress`).
     Progress = 11,
+    /// Blocking busy spinner (`wait`).
     Wait = 12,
+    /// Drag-and-drop copy indicator (`copy`).
     Copy = 13,
+    /// Drag-and-drop alias/shortcut indicator (`alias`).
     Alias = 14,
 }
 
@@ -132,8 +152,10 @@ impl CursorKind {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum FocusModality {
+    /// Focus moved via mouse, touch, or pen click/tap.
     #[default]
     Pointer = 0,
+    /// Focus moved via keyboard navigation (`Tab`, arrows, shortcuts).
     Keyboard = 1,
     /// Focus moved programmatically (e.g. `autofocus`, unmount focus recovery, modal focus return).
     Programmatic = 2,
@@ -166,11 +188,14 @@ pub const fn resolve_focus_visible(
 /// with a table-generic [`RowPatch`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct StateStyleRule {
+    /// Required [`InteractionState`] bitmask that must all be active for this rule to match.
     pub state: InteractionState,
+    /// Table-generic style patch applied when [`Self::state`] matches.
     pub patch: RowPatch,
 }
 
 impl StateStyleRule {
+    /// Creates a new pseudo-state rule pairing `state` with `patch`.
     #[inline]
     pub const fn new(state: InteractionState, patch: RowPatch) -> Self {
         Self { state, patch }

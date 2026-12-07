@@ -29,7 +29,9 @@ pub const MEDIA_FLAG_REDUCED_MOTION_VAL: u8 = 1 << 3;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum MediaPointer {
+    /// Accurate primary pointer such as a mouse or trackpad (`pointer: fine`).
     Fine = 1,
+    /// Limited-accuracy primary pointer such as touch (`pointer: coarse`).
     Coarse = 2,
 }
 
@@ -37,10 +39,15 @@ pub enum MediaPointer {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MediaEnv {
+    /// Active viewport width in logical CSS points.
     pub width_pt: f32,
+    /// Active viewport height in logical CSS points.
     pub height_pt: f32,
+    /// `true` when the user/OS prefers dark mode (`prefers-color-scheme: dark`).
     pub dark_mode: bool,
+    /// `true` when the user/OS requests reduced motion (`prefers-reduced-motion: reduce`).
     pub reduced_motion: bool,
+    /// `true` when the primary pointer is coarse/touch (`pointer: coarse`).
     pub coarse_pointer: bool,
 }
 
@@ -65,13 +72,17 @@ impl Default for MediaEnv {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct MediaQuery {
+    /// Inclusive lower viewport width bound in CSS pixels (active when [`MEDIA_FLAG_HAS_MIN_WIDTH`] is set).
     pub min_width_px: u16,
+    /// Inclusive upper viewport width bound in CSS pixels (active when [`MEDIA_FLAG_HAS_MAX_WIDTH`] is set).
     pub max_width_px: u16,
+    /// Bitmask of `MEDIA_FLAG_*` bits selecting active width and reduced-motion predicates.
     pub flags: u8,
     /// `0` = unconstrained, `1` = [`ColorScheme::Light`], `2` = [`ColorScheme::Dark`].
     pub color_scheme: u8,
     /// `0` = unconstrained, `1` = [`MediaPointer::Fine`], `2` = [`MediaPointer::Coarse`].
     pub pointer: u8,
+    /// Explicit zero-initialized ABI padding byte.
     pub _pad: u8,
 }
 
@@ -81,6 +92,7 @@ const _: () = {
 };
 
 impl MediaQuery {
+    /// Empty media query matching every [`MediaEnv`].
     pub const EMPTY: Self = Self {
         min_width_px: 0,
         max_width_px: 0,
@@ -90,6 +102,7 @@ impl MediaQuery {
         _pad: 0,
     };
 
+    /// Creates a `(min-width: px)` media query.
     #[inline]
     pub const fn min_width(px: u16) -> Self {
         Self {
@@ -99,6 +112,7 @@ impl MediaQuery {
         }
     }
 
+    /// Creates a `(max-width: px)` media query.
     #[inline]
     pub const fn max_width(px: u16) -> Self {
         Self {
@@ -108,6 +122,7 @@ impl MediaQuery {
         }
     }
 
+    /// Creates a `(min_px <= width <= max_px)` media query.
     #[inline]
     pub const fn width_range(min_px: u16, max_px: u16) -> Self {
         Self {
@@ -127,6 +142,7 @@ impl MediaQuery {
     /// Non-compact width class (`>= 600pt`: Medium or Expanded).
     #[inline] pub const fn not_compact() -> Self { Self::min_width(600) }
 
+    /// Creates a `(prefers-color-scheme: dark)` media query.
     #[inline]
     pub const fn dark() -> Self {
         Self {
@@ -135,6 +151,7 @@ impl MediaQuery {
         }
     }
 
+    /// Creates a `(prefers-color-scheme: light)` media query.
     #[inline]
     pub const fn light() -> Self {
         Self {
@@ -143,6 +160,7 @@ impl MediaQuery {
         }
     }
 
+    /// Creates a `(prefers-reduced-motion: reduce)` media query.
     #[inline]
     pub const fn reduced_motion() -> Self {
         Self {
@@ -151,6 +169,7 @@ impl MediaQuery {
         }
     }
 
+    /// Creates a `(pointer: coarse)` media query.
     #[inline]
     pub const fn coarse_pointer() -> Self {
         Self {
@@ -159,6 +178,7 @@ impl MediaQuery {
         }
     }
 
+    /// Adds or replaces the `min-width` bound on `self`.
     #[inline]
     pub const fn and_min_width(mut self, px: u16) -> Self {
         self.min_width_px = px;
@@ -166,6 +186,7 @@ impl MediaQuery {
         self
     }
 
+    /// Adds or replaces the `max-width` bound on `self`.
     #[inline]
     pub const fn and_max_width(mut self, px: u16) -> Self {
         self.max_width_px = px;
@@ -173,12 +194,14 @@ impl MediaQuery {
         self
     }
 
+    /// Adds or replaces the `prefers-color-scheme` predicate on `self`.
     #[inline]
     pub const fn and_color_scheme(mut self, scheme: ColorScheme) -> Self {
         self.color_scheme = scheme as u8;
         self
     }
 
+    /// Adds or replaces the `prefers-reduced-motion` predicate on `self`.
     #[inline]
     pub const fn and_reduced_motion(mut self, reduced: bool) -> Self {
         self.flags |= MEDIA_FLAG_HAS_REDUCED_MOTION;
@@ -190,12 +213,14 @@ impl MediaQuery {
         self
     }
 
+    /// Adds or replaces the `pointer` precision predicate on `self`.
     #[inline]
     pub const fn and_pointer(mut self, pointer: MediaPointer) -> Self {
         self.pointer = pointer as u8;
         self
     }
 
+    /// Returns the active `min-width` bound in CSS pixels, if set.
     #[inline]
     pub const fn min_width_opt(&self) -> Option<u16> {
         if (self.flags & MEDIA_FLAG_HAS_MIN_WIDTH) != 0 {
@@ -205,6 +230,7 @@ impl MediaQuery {
         }
     }
 
+    /// Returns the active `max-width` bound in CSS pixels, if set.
     #[inline]
     pub const fn max_width_opt(&self) -> Option<u16> {
         if (self.flags & MEDIA_FLAG_HAS_MAX_WIDTH) != 0 {
@@ -214,11 +240,13 @@ impl MediaQuery {
         }
     }
 
+    /// Returns the active `prefers-color-scheme` constraint, if set.
     #[inline]
     pub const fn color_scheme_opt(&self) -> Option<ColorScheme> {
         ColorScheme::try_from_u8(self.color_scheme)
     }
 
+    /// Returns the active `prefers-reduced-motion` constraint, if set.
     #[inline]
     pub const fn reduced_motion_opt(&self) -> Option<bool> {
         if (self.flags & MEDIA_FLAG_HAS_REDUCED_MOTION) != 0 {
@@ -228,11 +256,13 @@ impl MediaQuery {
         }
     }
 
+    /// Returns the active `pointer` precision constraint, if set.
     #[inline]
     pub const fn pointer_opt(&self) -> Option<MediaPointer> {
         MediaPointer::try_from_u8(self.pointer)
     }
 
+    /// Returns `true` if no width, color-scheme, reduced-motion, or pointer predicate is active.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         (self.flags
@@ -287,7 +317,9 @@ impl MediaQuery {
 /// rules apply after (and beat) `@media` rules on the same node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConditionalTier {
+    /// Viewport / user-preference `@media` rule tier.
     Media,
+    /// Enclosing container-size `@container` rule tier (wins over `@media`).
     Container,
 }
 
@@ -346,11 +378,14 @@ pub fn px_range_matches(v: f32, min: Option<u16>, max: Option<u16>) -> bool {
 /// One conditional responsive style rule pairing a [`MediaQuery`] with a table-generic [`RowPatch`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResponsiveRule {
+    /// Predicate evaluated against the active [`MediaEnv`].
     pub query: MediaQuery,
+    /// Table-generic style patch applied when [`Self::query`] matches.
     pub patch: RowPatch,
 }
 
 impl ResponsiveRule {
+    /// Creates a new `@media` rule pairing `query` and `patch`.
     #[inline]
     pub const fn new(query: MediaQuery, patch: RowPatch) -> Self {
         Self { query, patch }

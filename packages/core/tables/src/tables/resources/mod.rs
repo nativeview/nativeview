@@ -30,8 +30,11 @@ const MAX_STRING_BYTES: usize = 256 * 1024;
 
 /// Zero-cost indexed view protocol shared by flat resource slice iterators.
 pub trait IndexedView: Copy {
+    /// Element value decoded on each index lookup.
     type Item;
+    /// Returns the number of elements in the view.
     fn view_len(self) -> usize;
+    /// Decodes the element at `index`, or `None` if out of bounds.
     fn view_get(self, index: usize) -> Option<Self::Item>;
 }
 
@@ -80,9 +83,13 @@ impl<V: IndexedView> ExactSizeIterator for IndexedViewIter<V> {}
 /// `aria-activedescendant`). Empty strings are omitted on emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AriaRelations {
+    /// Space-separated IDs of elements controlled by this node (`aria-controls`).
     pub controls: String,
+    /// Space-separated IDs of elements labeling this node (`aria-labelledby`).
     pub labelled_by: String,
+    /// Space-separated IDs of elements describing this node (`aria-describedby`).
     pub described_by: String,
+    /// ID of the currently active descendant within a composite widget (`aria-activedescendant`).
     pub active_descendant: String,
 }
 
@@ -91,6 +98,7 @@ pub struct AriaRelations {
 pub struct AriaRelationsView<'a>(&'a [u32]);
 
 impl<'a> AriaRelationsView<'a> {
+    /// Returns the borrowed `aria-controls` ID list string.
     #[inline]
     pub fn controls(self) -> &'a str {
         // SAFETY: `AriaRelationsView` is only constructed from `ValidatedWords<AriaRelations>`,
@@ -98,6 +106,7 @@ impl<'a> AriaRelationsView<'a> {
         unsafe { read_fixed_str_pack_unchecked::<4>(self.0, 0) }
     }
 
+    /// Returns the borrowed `aria-labelledby` ID list string.
     #[inline]
     pub fn labelled_by(self) -> &'a str {
         // SAFETY: `AriaRelationsView` is only constructed from `ValidatedWords<AriaRelations>`,
@@ -105,6 +114,7 @@ impl<'a> AriaRelationsView<'a> {
         unsafe { read_fixed_str_pack_unchecked::<4>(self.0, 1) }
     }
 
+    /// Returns the borrowed `aria-describedby` ID list string.
     #[inline]
     pub fn described_by(self) -> &'a str {
         // SAFETY: `AriaRelationsView` is only constructed from `ValidatedWords<AriaRelations>`,
@@ -112,6 +122,7 @@ impl<'a> AriaRelationsView<'a> {
         unsafe { read_fixed_str_pack_unchecked::<4>(self.0, 2) }
     }
 
+    /// Returns the borrowed `aria-activedescendant` ID string.
     #[inline]
     pub fn active_descendant(self) -> &'a str {
         // SAFETY: `AriaRelationsView` is only constructed from `ValidatedWords<AriaRelations>`,
@@ -119,6 +130,7 @@ impl<'a> AriaRelationsView<'a> {
         unsafe { read_fixed_str_pack_unchecked::<4>(self.0, 3) }
     }
 
+    /// Returns `true` when all four ARIA relation strings are empty.
     #[inline]
     pub fn is_empty(self) -> bool {
         self.controls().is_empty()
@@ -127,6 +139,7 @@ impl<'a> AriaRelationsView<'a> {
             && self.active_descendant().is_empty()
     }
 
+    /// Allocates an owned [`AriaRelations`] copy of this borrowed view.
     pub fn to_owned(self) -> AriaRelations {
         AriaRelations {
             controls: self.controls().to_owned(),

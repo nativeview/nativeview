@@ -18,9 +18,13 @@ pub(crate) fn sanitize(v: f32) -> f32 {
 /// Optional CSS positioning edge insets (`top`, `right`, `bottom`, `left`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PositionInsets {
+    /// Top inset (`Dimension::Auto` when unset).
     pub top: Dimension,
+    /// Right inset (`Dimension::Auto` when unset).
     pub right: Dimension,
+    /// Bottom inset (`Dimension::Auto` when unset).
     pub bottom: Dimension,
+    /// Left inset (`Dimension::Auto` when unset).
     pub left: Dimension,
 }
 
@@ -32,6 +36,7 @@ impl Default for PositionInsets {
 }
 
 impl PositionInsets {
+    /// All four insets set to `Dimension::Auto`.
     pub const AUTO: Self = Self {
         top: Dimension::Auto,
         right: Dimension::Auto,
@@ -39,6 +44,7 @@ impl PositionInsets {
         left: Dimension::Auto,
     };
 
+    /// Returns `true` when all four insets are `Dimension::Auto`.
     #[inline]
     pub fn is_auto(&self) -> bool {
         self.top == Dimension::Auto
@@ -52,12 +58,15 @@ impl PositionInsets {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum LayoutDirection {
+    /// Left-to-right writing and layout flow.
     #[default]
     Ltr = 0,
+    /// Right-to-left writing and layout flow.
     Rtl = 1,
 }
 
 impl LayoutDirection {
+    /// Returns `true` if this direction is [`Self::Rtl`].
     #[inline]
     pub const fn is_rtl(self) -> bool {
         matches!(self, Self::Rtl)
@@ -69,16 +78,20 @@ impl LayoutDirection {
 /// `left`/`right` under [`LayoutDirection::Ltr`] and `right`/`left` under [`LayoutDirection::Rtl`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LogicalInlineEdges {
+    /// Optional inline-start edge length in logical points.
     pub start: Option<f32>,
+    /// Optional inline-end edge length in logical points.
     pub end: Option<f32>,
 }
 
 impl LogicalInlineEdges {
+    /// Empty inline edge overrides (`start: None, end: None`).
     pub const EMPTY: Self = Self {
         start: None,
         end: None,
     };
 
+    /// Returns `true` when neither `start` nor `end` is specified.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.start.is_none() && self.end.is_none()
@@ -112,50 +125,67 @@ impl LogicalInlineEdges {
 /// Atomic track sizing unit used inside [`GridTrack::MinMax`] and [`GridSingleTrack`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GridTrackUnit {
+    /// Automatic intrinsic track sizing (`auto`).
     Auto,
+    /// Fixed logical pixel size (`<v>px`).
     Px(f32),
+    /// Percentage of the grid container's axis extent (`<v>%`).
     Percent(f32),
+    /// Flexible fraction of remaining free space (`<v>fr`).
     Fr(f32),
+    /// Minimum intrinsic content contribution (`min-content`).
     MinContent,
+    /// Maximum intrinsic content contribution (`max-content`).
     MaxContent,
 }
 
 /// Non-recursive single CSS Grid track sizing function (valid inside [`GridTrack::Repeat`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GridSingleTrack {
+    /// Automatic intrinsic track sizing (`auto`).
     Auto,
+    /// Fixed logical pixel size (`<v>px`).
     Px(f32),
+    /// Percentage of the grid container's axis extent (`<v>%`).
     Percent(f32),
+    /// Flexible fraction of remaining free space (`<v>fr`).
     Fr(f32),
+    /// Bounded track size range (`minmax(min, max)`).
     MinMax(GridTrackUnit, GridTrackUnit),
 }
 
 impl GridSingleTrack {
+    /// Constructs a fixed-pixel single track (clamping non-finite/negative values to `0.0`).
     #[inline]
     pub fn px(v: f32) -> Self {
         Self::Px(sanitize(v).max(0.0))
     }
 
+    /// Constructs a percentage single track (clamping non-finite/negative values to `0.0`).
     #[inline]
     pub fn percent(v: f32) -> Self {
         Self::Percent(sanitize(v).max(0.0))
     }
 
+    /// Constructs a flexible fraction (`fr`) single track.
     #[inline]
     pub fn fr(v: f32) -> Self {
         Self::Fr(sanitize(v).max(0.0))
     }
 
+    /// Constructs an `auto` single track.
     #[inline]
     pub const fn auto() -> Self {
         Self::Auto
     }
 
+    /// Constructs a `minmax(min, max)` single track.
     #[inline]
     pub const fn minmax(min: GridTrackUnit, max: GridTrackUnit) -> Self {
         Self::MinMax(min, max)
     }
 
+    /// Constructs a blowout-safe `minmax(0, <fr>fr)` single track.
     #[inline]
     pub fn minmax_zero_fr(fr: f32) -> Self {
         Self::MinMax(GridTrackUnit::Px(0.0), GridTrackUnit::Fr(sanitize(fr).max(0.0)))
@@ -166,35 +196,46 @@ impl GridSingleTrack {
 /// Strictly typed CSS Grid template track component (`Copy`, zero per-track heap allocation).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GridTrack {
+    /// Automatic intrinsic track sizing (`auto`).
     Auto,
+    /// Fixed logical pixel size (`<v>px`).
     Px(f32),
+    /// Percentage of the grid container's axis extent (`<v>%`).
     Percent(f32),
+    /// Flexible fraction of remaining free space (`<v>fr`).
     Fr(f32),
+    /// Bounded track size range (`minmax(min, max)`).
     MinMax(GridTrackUnit, GridTrackUnit),
+    /// Repetition of a single track (`repeat(count, track)`).
     Repeat(u16, GridSingleTrack),
 }
 
 impl GridTrack {
+    /// Constructs an `auto` grid track.
     #[inline]
     pub const fn auto() -> Self {
         Self::Auto
     }
 
+    /// Constructs a fixed-pixel grid track.
     #[inline]
     pub fn px(v: f32) -> Self {
         Self::Px(sanitize(v).max(0.0))
     }
 
+    /// Constructs a percentage grid track.
     #[inline]
     pub fn percent(v: f32) -> Self {
         Self::Percent(sanitize(v).max(0.0))
     }
 
+    /// Constructs a flexible fraction (`fr`) grid track.
     #[inline]
     pub fn fr(v: f32) -> Self {
         Self::Fr(sanitize(v).max(0.0))
     }
 
+    /// Constructs a `minmax(min, max)` grid track.
     #[inline]
     pub const fn minmax(min: GridTrackUnit, max: GridTrackUnit) -> Self {
         Self::MinMax(min, max)
@@ -206,6 +247,7 @@ impl GridTrack {
         Self::MinMax(GridTrackUnit::Px(0.0), GridTrackUnit::Fr(sanitize(fr).max(0.0)))
     }
 
+    /// Constructs a `repeat(count.max(1), track)` grid track list component.
     #[inline]
     pub fn repeat(count: u16, track: GridSingleTrack) -> Self {
         Self::Repeat(count.max(1), track)
@@ -231,21 +273,26 @@ pub use nativeview_store::GridLine;
 /// Start/end placement along a single CSS Grid axis (`grid-column` or `grid-row`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct GridTrackPlacement {
+    /// Starting grid line or span.
     pub start: GridLine,
+    /// Ending grid line or span.
     pub end: GridLine,
 }
 
 impl GridTrackPlacement {
+    /// Automatic grid placement on both start and end (`auto / auto`).
     pub const AUTO: Self = Self {
         start: GridLine::Auto,
         end: GridLine::Auto,
     };
 
+    /// Returns [`Self::AUTO`].
     #[inline]
     pub const fn auto() -> Self {
         Self::AUTO
     }
 
+    /// Places the item starting at explicit 1-based grid line `start` (`start / auto`).
     #[inline]
     pub const fn line(start: i16) -> Self {
         Self {
@@ -254,6 +301,7 @@ impl GridTrackPlacement {
         }
     }
 
+    /// Places the item from explicit grid line `start` to `end` (`start / end`).
     #[inline]
     pub const fn range(start: i16, end: i16) -> Self {
         Self {
@@ -262,6 +310,7 @@ impl GridTrackPlacement {
         }
     }
 
+    /// Spans `count.max(1)` tracks from the auto-placed start (`span N / auto`).
     #[inline]
     pub const fn span(count: u16) -> Self {
         Self {
@@ -270,6 +319,7 @@ impl GridTrackPlacement {
         }
     }
 
+    /// Starts at explicit line `start` and spans `count.max(1)` tracks (`start / span N`).
     #[inline]
     pub const fn line_span(start: i16, count: u16) -> Self {
         Self {
@@ -278,6 +328,7 @@ impl GridTrackPlacement {
         }
     }
 
+    /// Returns `true` when both start and end are `GridLine::Auto`.
     #[inline]
     pub const fn is_auto(self) -> bool {
         matches!((self.start, self.end), (GridLine::Auto, GridLine::Auto))
@@ -288,11 +339,14 @@ impl GridTrackPlacement {
 /// Grid item placement (`grid-column` + `grid-row`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct GridItemPlacement {
+    /// Horizontal track placement (`grid-column`).
     pub column: GridTrackPlacement,
+    /// Vertical track placement (`grid-row`).
     pub row: GridTrackPlacement,
 }
 
 impl GridItemPlacement {
+    /// Returns `true` when both column and row placements are automatic.
     #[inline]
     pub const fn is_auto(self) -> bool {
         self.column.is_auto() && self.row.is_auto()
@@ -302,13 +356,18 @@ impl GridItemPlacement {
 /// CSS Grid container track templates and independent axis gaps (allocated only on grid nodes).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GridLayout {
+    /// Column track template list (`grid-template-columns`).
     pub template_columns: Vec<GridTrack>,
+    /// Row track template list (`grid-template-rows`).
     pub template_rows: Vec<GridTrack>,
+    /// Optional column gutter width in logical points (`column-gap`).
     pub column_gap: Option<f32>,
+    /// Optional row gutter height in logical points (`row-gap`).
     pub row_gap: Option<f32>,
 }
 
 impl GridLayout {
+    /// Returns `true` when no column/row templates or explicit gaps are set.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.template_columns.is_empty()
@@ -322,20 +381,32 @@ impl GridLayout {
 /// that opt into `flex-basis`, `aspect-ratio`, `position` + insets, CSS Grid, or RTL logical edges.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutExt {
+    /// Effective CSS `display` mode.
     pub display: Display,
+    /// Flex item initial main size (`flex-basis`).
     pub flex_basis: Dimension,
+    /// Optional preferred `width / height` aspect ratio.
     pub aspect_ratio: Option<f32>,
+    /// CSS `position` scheme (`Static`, `Relative`, `Absolute`, `Sticky`, `Fixed`).
     pub position: PositionMode,
+    /// Positioning edge offsets (`top`, `right`, `bottom`, `left`).
     pub insets: PositionInsets,
+    /// Optional explicit writing direction override (`Ltr` or `Rtl`).
     pub direction: Option<LayoutDirection>,
+    /// Direction-aware logical inline padding overrides.
     pub padding_inline: LogicalInlineEdges,
+    /// Direction-aware logical inline margin overrides.
     pub margin_inline: LogicalInlineEdges,
+    /// Optional CSS Grid container track configuration.
     pub grid: Option<Box<GridLayout>>,
+    /// CSS Grid child item column/row placement.
     pub grid_item: GridItemPlacement,
+    /// CSS `@container` query container type (`Normal`, `InlineSize`, `Size`).
     pub container_type: ContainerType,
 }
 
 impl LayoutExt {
+    /// Returns `true` if every extended layout property equals its CSS initial value.
     #[inline]
     pub fn is_default(&self) -> bool {
         self.display == Display::Flex
@@ -351,6 +422,7 @@ impl LayoutExt {
             && self.container_type == ContainerType::Normal
     }
 
+    /// Lazily allocates and returns a mutable reference to [`Self::grid`].
     #[inline]
     pub fn grid_mut(&mut self) -> &mut GridLayout {
         self.grid.get_or_insert_with(|| Box::new(GridLayout::default()))

@@ -10,10 +10,14 @@ pub const DEFAULT_OVERLAY_BACKDROP: Rgba = Rgba::new(15, 23, 42, 140);
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum OverlayLayer {
+    /// Non-modal anchored popover layer.
     #[default]
     Popover = 0,
+    /// Modal dialog layer blocking interaction with underlying content.
     Modal = 1,
+    /// Floating tooltip layer.
     Tooltip = 2,
+    /// Context or dropdown menu layer.
     Menu = 3,
 }
 
@@ -61,14 +65,19 @@ const _: () = {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum Side {
+    /// Above the anchor.
     Top = 0,
+    /// Below the anchor.
     #[default]
     Bottom = 1,
+    /// To the left of the anchor.
     Left = 2,
+    /// To the right of the anchor.
     Right = 3,
 }
 
 impl Side {
+    /// Returns the opposite side (`Top <-> Bottom`, `Left <-> Right`).
     #[inline]
     pub const fn opposite(self) -> Self {
         match self {
@@ -79,6 +88,7 @@ impl Side {
         }
     }
 
+    /// Returns `true` for [`Side::Top`] and [`Side::Bottom`].
     #[inline]
     pub const fn is_vertical(self) -> bool {
         matches!(self, Self::Top | Self::Bottom)
@@ -89,13 +99,17 @@ impl Side {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum Alignment {
+    /// Align with the start edge of the anchor.
     Start = 0,
+    /// Center along the anchor's cross axis.
     #[default]
     Center = 1,
+    /// Align with the end edge of the anchor.
     End = 2,
 }
 
 impl Alignment {
+    /// Flips [`Alignment::Start`] and [`Alignment::End`], leaving [`Alignment::Center`] unchanged.
     #[inline]
     pub const fn opposite(self) -> Self {
         match self {
@@ -110,32 +124,47 @@ impl Alignment {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum OverlayPlacement {
+    /// Centered above the anchor.
     Top = 0,
+    /// Above the anchor, aligned to its start edge.
     TopStart = 1,
+    /// Above the anchor, aligned to its end edge.
     TopEnd = 2,
+    /// Centered below the anchor.
     #[default]
     Bottom = 3,
+    /// Below the anchor, aligned to its start edge.
     BottomStart = 4,
+    /// Below the anchor, aligned to its end edge.
     BottomEnd = 5,
+    /// Centered to the left of the anchor.
     Left = 6,
+    /// To the left of the anchor, aligned to its start edge.
     LeftStart = 7,
+    /// To the left of the anchor, aligned to its end edge.
     LeftEnd = 8,
+    /// Centered to the right of the anchor.
     Right = 9,
+    /// To the right of the anchor, aligned to its start edge.
     RightStart = 10,
+    /// To the right of the anchor, aligned to its end edge.
     RightEnd = 11,
 }
 
 impl OverlayPlacement {
+    /// Extracts the primary [`Side`] component of this placement.
     #[inline]
     pub const fn side(self) -> Side {
         [Side::Top, Side::Bottom, Side::Left, Side::Right][(self as usize) / 3]
     }
 
+    /// Extracts the cross-axis [`Alignment`] component of this placement.
     #[inline]
     pub const fn alignment(self) -> Alignment {
         [Alignment::Center, Alignment::Start, Alignment::End][(self as usize) % 3]
     }
 
+    /// Combines a primary [`Side`] and cross-axis [`Alignment`] into an [`OverlayPlacement`].
     #[inline]
     pub const fn from_side_align(side: Side, align: Alignment) -> Self {
         const TABLE: [[OverlayPlacement; 3]; 4] = [
@@ -183,10 +212,15 @@ impl core::fmt::Display for OverlayPlacement {
 word_flags! {
     /// Floating overlay behavioral flags packed into 8 bits.
     pub struct OverlayFlags(u8) {
+        /// Overlay is currently open and hoisted into the top layer.
         const OPEN = 1 << 0;
+        /// Flip to the opposite side when the preferred side overflows the viewport.
         const FLIP = 1 << 1;
+        /// Shift along the cross axis to remain inside viewport padding.
         const SHIFT = 1 << 2;
+        /// Shrink overlay max dimensions to fit within the available viewport space.
         const AUTO_SIZE = 1 << 3;
+        /// Paint a modal backdrop scrim behind the overlay.
         const BACKDROP_SCRIM = 1 << 4;
         /// Non-modal, non-light-dismiss top-layer region (`popover="manual"` on Web; e.g. `ToastViewport`).
         const MANUAL = 1 << 5;
@@ -221,19 +255,24 @@ impl OverlayFlags {
 #[derive(NvTable)]
 #[nv_table(name = "nv.overlay", storage = "sparse", flags = "publish")]
 pub struct Overlay {
+    /// Semantic top-layer tier (`Popover`, `Modal`, `Tooltip`, or `Menu`).
     #[effect(realize, layout, paint)]
     pub layer: OverlayLayer,
     /// Anchor node `DebugId::id` (`""` = unanchored / viewport-centered modal).
     #[effect(layout, paint)]
     pub anchor_id: Str,
+    /// Preferred side and cross-axis alignment relative to the anchor rectangle.
     #[effect(layout, paint)]
     pub placement: OverlayPlacement,
+    /// Distance in logical pixels between the anchor and overlay along the primary axis.
     #[effect(layout, paint)]
     #[default(8.0)]
     pub offset_px: f32,
+    /// Minimum inset margin in logical pixels kept between the overlay and viewport edges.
     #[effect(layout, paint)]
     #[default(8.0)]
     pub viewport_padding_px: f32,
+    /// Behavioral bitflags controlling open state, collision avoidance, scrim, and dismiss rules.
     #[effect(realize, layout, paint)]
     pub options: OverlayFlags,
     /// Backdrop scrim color painted behind the overlay when it has a scrim (theme `scrim` token).

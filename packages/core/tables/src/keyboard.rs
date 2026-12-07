@@ -19,6 +19,7 @@ use nativeview_abi::{
 pub struct KeyboardInsetFlags(pub u16);
 
 impl KeyboardInsetFlags {
+    /// Empty bitmask with no keyboard flags set.
     pub const NONE: Self = Self(0);
     /// Soft keyboard is currently visible or interactively presenting.
     pub const VISIBLE: Self = Self(NV_KEYBOARD_INSET_FLAG_VISIBLE as u16);
@@ -31,21 +32,25 @@ impl KeyboardInsetFlags {
         Self::VISIBLE.0 | Self::INTERACTIVE_DISMISS.0 | Self::OS_ADJUSTS_RESIZE.0,
     );
 
+    /// Returns the raw `u16` bitmask.
     #[inline(always)]
     pub const fn bits(self) -> u16 {
         self.0
     }
 
+    /// Constructs flags from raw bits, truncating unknown bits.
     #[inline(always)]
     pub const fn from_bits_truncate(bits: u16) -> Self {
         Self(bits & Self::ALL.0)
     }
 
+    /// Returns `true` when every flag in `other` is set in `self`.
     #[inline(always)]
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
     }
 
+    /// Returns the bitwise union (`self | other`).
     #[inline(always)]
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)

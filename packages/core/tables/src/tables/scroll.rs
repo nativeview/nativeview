@@ -2,13 +2,18 @@
 
 use nativeview_store::{NvTable, WordEnum};
 
+/// Permitted scroll axes for a [`Scroll`] container.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum ScrollAxes {
+    /// Scroll vertically only.
     #[default]
     Vertical = 0,
+    /// Scroll horizontally only.
     Horizontal = 1,
+    /// Scroll along both horizontal and vertical axes.
     Both = 2,
+    /// Disable scrolling on both axes.
     None = 3,
 }
 
@@ -38,12 +43,16 @@ impl ScrollAxes {
     }
 }
 
+/// Scrollbar visibility policy for a [`Scroll`] container.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum Scrollbars {
+    /// Show scrollbars automatically when content overflows (platform default).
     #[default]
     Auto = 0,
+    /// Always reserve or display scrollbars.
     Always = 1,
+    /// Hide scrollbars visually while keeping scrolling functional.
     Never = 2,
 }
 
@@ -51,13 +60,17 @@ pub enum Scrollbars {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum OverscrollBehavior {
+    /// Default browser/OS scroll chaining and boundary bounce.
     #[default]
     Auto = 0,
+    /// Prevent scroll chaining to ancestors while keeping local overscroll effects.
     Contain = 1,
+    /// Prevent both scroll chaining and local overscroll bounce/glow effects.
     None = 2,
 }
 
 impl OverscrollBehavior {
+    /// Parses a CSS `overscroll-behavior` keyword (`"auto"`, `"contain"`, `"none"`).
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();
         if s.eq_ignore_ascii_case("auto") {
@@ -76,12 +89,15 @@ impl OverscrollBehavior {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum OverflowAnchor {
+    /// Allow scroll anchoring adjustments when content above the viewport changes height.
     #[default]
     Auto = 0,
+    /// Disable automatic scroll anchoring on this scroll container.
     None = 1,
 }
 
 impl OverflowAnchor {
+    /// Parses a CSS `overflow-anchor` keyword (`"auto"`, `"none"`).
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();
         if s.eq_ignore_ascii_case("auto") {
@@ -104,18 +120,25 @@ impl OverflowAnchor {
     events = nativeview_abi::ScrollEvent
 )]
 pub struct Scroll {
+    /// Axes along which user scrolling is enabled.
     #[effect(realize, layout, composite)]
     pub axes: ScrollAxes,
+    /// Scrollbar visibility policy.
     #[effect(paint)]
     pub scrollbars: Scrollbars,
+    /// Horizontal overscroll chaining/bounce policy.
     #[effect(paint)]
     pub overscroll_behavior_x: OverscrollBehavior,
+    /// Vertical overscroll chaining/bounce policy.
     #[effect(paint)]
     pub overscroll_behavior_y: OverscrollBehavior,
+    /// Scroll-anchoring policy (`overflow-anchor`).
     #[effect(paint)]
     pub overflow_anchor: OverflowAnchor,
+    /// Whether scrolling snaps page-by-page.
     #[effect(composite)]
     pub paging: bool,
+    /// Whether elastic boundary overscroll bounce is enabled.
     #[effect(composite)]
     pub bounce: bool,
     /// Optional virtualized top spacer offset in px (`None` = none).

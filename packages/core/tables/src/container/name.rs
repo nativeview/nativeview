@@ -57,6 +57,7 @@ pub struct ContainerNameBuf {
 }
 
 impl ContainerNameBuf {
+    /// Returns the validated container name as a UTF-8 string slice.
     #[inline]
     pub fn as_str(&self) -> &str {
         // Every constructed `ContainerNameBuf` has validated ASCII bytes (`is_valid_container_name`).

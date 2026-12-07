@@ -1,28 +1,88 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-tables`
 
-Stateless cross-platform core word tables, pure value types, and resources (`packages/core/tables`, **Core layer**): layout extensions, paint/gradients, box shadows, transforms, media queries, keyboard insets, and interaction states. Zero CSS/HTML formatting (that lives in `nativeview-backend-web`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-tables.svg)](https://crates.io/crates/nativeview-tables)
+[![docs.rs](https://docs.rs/nativeview-tables/badge.svg)](https://docs.rs/nativeview-tables)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `interaction::{InteractionState, CursorKind, StateStyleRule}`
-- `layout_ext::{LayoutExt, GridLayout, PositionMode}`, `paint::{BackgroundFill, LinearGradient}`, `transform::Transform2D`
-- `tables::*` (`Layout`, `Visual`, `Typography`, …), `keyboard::KeyboardInsets`, `media::MediaQuery`
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-tables) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/tables)
+
+Cross-platform core word tables ([`tables`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=tables)), responsive/state style patches ([`StylePatchExt`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=StylePatchExt)),
+typed paint fills ([`paint`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=paint)), 2D transforms ([`transform`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=transform)), and accessibility semantics
+([`semantics`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=semantics)) for Native View Engine.
+
+![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate. Depend on `nativeview-tables` directly when building layout engines, compositors,
+accessibility adapters, or capability modules that read/write core [`nativeview_store::NodeStore`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=nativeview_store%3A%3ANodeStore)
+tables (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `Overlay`,
+`Transform`, `Responsive`, `Accessibility`, `DragDrop`) with zero runtime CSS string parsing.
+
+## Quick Start
+
+Build a typed [`RowPatch`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=RowPatch) using [`StylePatchExt`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=StylePatchExt) and apply it directly to a
+[`nativeview_store::NodeStore`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=nativeview_store%3A%3ANodeStore) node:
 
 ```rust
-use nativeview_tables::interaction::{CursorKind, InteractionState};
+use nativeview_abi::ColorRgba;
+use nativeview_store::{ChangeSet, FlatResource, Length, NodeStore, Rgba, RowPatch, RowPatchView};
+use nativeview_tables::tables::{register_core_tables, FlexDirection, Layout, Visual};
+use nativeview_tables::StylePatchExt;
 
-let cursor = CursorKind::Pointer;
-let state = InteractionState::HOVER;
-assert!(!state.is_empty() && cursor == CursorKind::Pointer);
+register_core_tables();
+let mut store = NodeStore::new();
+let mut changes = ChangeSet::default();
+
+let patch = RowPatch::new()
+    .width_pct(100.0)
+    .height_px(64.0)
+    .flex_row()
+    .padding(16.0)
+    .bg(ColorRgba::rgb(15, 23, 42))
+    .radius(8.0);
+
+let mut words = Vec::new();
+assert!(patch.write_words(&mut words));
+let view = RowPatchView::from_words(&words).expect("valid patch");
+
+let node = {
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.apply_row_patch(node, view);
+    tx.commit_into(&mut changes);
+    node
+};
+
+let layout = store.row::<Layout>(node);
+assert_eq!(layout.width(), Length::percent(100.0));
+assert_eq!(layout.flex_direction(), FlexDirection::Row);
+assert_eq!(store.row::<Visual>(node).background(), Rgba::rgb(15, 23, 42));
 ```
 
-## Dependency Invariants
+## Architecture & Key Modules
 
-- **Depends on**: `nativeview-abi`, `nativeview-codec`, `nativeview-store`.
-- **Must NOT depend on**: `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- [`tables`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=tables) — Core `#[derive(NvTable)]` schemas (`Layout`, `Visual`, `Typography`,
+  `TextContent`, `Transform`, `Scroll`, `Overlay`, `Interaction`, `Accessibility`, `DragDrop`,
+  `Responsive`, `DebugId`) and their flat resources.
+- [`style`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=style) — Ergonomic [`StylePatchExt`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=StylePatchExt) fluent builder over [`RowPatch`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=RowPatch) and cascade layer
+  helpers ([`style_layers`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=style_layers)).
+- [`media`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=media) & [`container`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=container) — Zero-string CSS `@media` and `@container` size/name query
+  predicates and flat rule tables.
+- [`interaction`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=interaction) — Pseudo-state [`InteractionState`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=InteractionState) bitflags, [`CursorKind`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=CursorKind),
+  `:focus-visible` modality rules, and zero-alloc cascade traversal.
+- [`paint`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=paint) & [`transform`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=transform) — Linear/radial gradients, premultiplied color interpolation, and
+  2D affine transforms.
+- [`semantics`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=semantics) & [`a11y_action`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=a11y_action) — WAI-ARIA role/accname resolution, semantic queries, and
+  platform-independent assistive-technology actions.
+- [`snapshots`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=snapshots) & [`layout_ext`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=layout_ext) — Compact layout/visual snapshots, CSS Grid types, and
+  `position: sticky` clamping math.
+- [`keyboard`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=keyboard) & [`client_hints`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=client_hints) — Cross-platform soft-keyboard insets and RFC 8941 SSR
+  `Sec-CH-*` Client Hints parsing.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-tables
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

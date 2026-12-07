@@ -31,11 +31,17 @@ const MAX_DPR: f32 = 16.0;
 /// Parsed MDN `Sec-CH-*` Client Hints snapshot driving initial SSR [`MediaEnv`] evaluation.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClientHintsSnapshot {
+    /// Synthesized [`MediaEnv`] derived from viewport, color-scheme, reduced-motion, and mobile hints.
     pub media: MediaEnv,
+    /// Parsed `Sec-CH-DPR` device pixel ratio, if valid.
     pub dpr: Option<f32>,
+    /// Parsed `Sec-CH-Prefers-Reduced-Transparency` preference (`true` = `reduce`), if present.
     pub reduced_transparency: Option<bool>,
+    /// Parsed `Sec-CH-UA-Mobile` mobile user-agent flag, if present.
     pub mobile: Option<bool>,
+    /// Parsed `Sec-CH-UA-Platform` OS platform token (e.g. `"macOS"`, `"Android"`), if present.
     pub platform: Option<String>,
+    /// `true` when the client sent `Save-Data: on`.
     pub save_data: bool,
 }
 

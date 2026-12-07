@@ -10,7 +10,9 @@ use nativeview_abi::{ColorRgba, Xxh64Hasher};
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GradientStop {
+    /// Normalized stop position along the gradient axis (`0.0..=1.0`).
     pub offset: f32,
+    /// Stop color in RGBA8888.
     pub color: ColorRgba,
 }
 
@@ -34,7 +36,9 @@ impl GradientStop {
 /// `0°` = bottom → top, `90°` = left → right, `180°` = top → bottom, `270°` = right → left.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinearGradient {
+    /// CSS gradient direction angle in degrees (`180°` = top to bottom).
     pub angle_deg: f32,
+    /// Normalized, ascending color stops along the gradient line.
     pub stops: Arc<[GradientStop]>,
 }
 
@@ -85,9 +89,13 @@ impl LinearGradient {
 /// relative to box half-extent (`1.0` reaches the box edges: `rx = radius * w/2`, `ry = radius * h/2`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RadialGradient {
+    /// Normalized horizontal center (`0.0..=1.0` of box width).
     pub center_x: f32,
+    /// Normalized vertical center (`0.0..=1.0` of box height).
     pub center_y: f32,
+    /// Radius relative to box half-extent (`1.0` reaches the box edges).
     pub radius: f32,
+    /// Normalized, ascending color stops from center to edge.
     pub stops: Arc<[GradientStop]>,
 }
 
@@ -156,8 +164,11 @@ impl RadialGradient {
 /// Unified typed background fill: solid color, linear gradient, or radial gradient.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackgroundFill {
+    /// Uniform solid color fill.
     Solid(ColorRgba),
+    /// Linear color gradient fill.
     Linear(LinearGradient),
+    /// Radial color gradient fill.
     Radial(RadialGradient),
 }
 

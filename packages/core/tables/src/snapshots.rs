@@ -16,16 +16,27 @@ use crate::transform::Transform2D;
 /// interpolation and pseudo-state resolution; derived directly from `NodeStore` word tables).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VisualSnapshot {
+    /// Background fill color.
     pub background: ColorRgba,
+    /// Foreground text color.
     pub text_color: ColorRgba,
+    /// Border stroke color.
     pub border_color: ColorRgba,
+    /// Border stroke width in logical points.
     pub border_width: f32,
+    /// Uniform corner radius in logical points.
     pub border_radius: f32,
+    /// Layout-neutral outline color.
     pub outline_color: ColorRgba,
+    /// Layout-neutral outline stroke thickness in logical points.
     pub outline_width: f32,
+    /// Layout-neutral outline offset from the border box edge.
     pub outline_offset: f32,
+    /// Element opacity (`0.0..=1.0`).
     pub opacity: f32,
+    /// Effective font size in logical points.
     pub font_size: f32,
+    /// Optional explicit stacking context `z-index`.
     pub z_index: Option<ZIndex>,
 }
 
@@ -62,20 +73,35 @@ impl Default for VisualSnapshot {
 /// Resolved value-type snapshot of core box-layout properties (derived from `tables::Layout`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutSnapshot {
+    /// Preferred outer width (`Dimension::Auto` when unconstrained).
     pub width: Dimension,
+    /// Preferred outer height (`Dimension::Auto` when unconstrained).
     pub height: Dimension,
+    /// Minimum outer width constraint.
     pub min_width: Dimension,
+    /// Minimum outer height constraint.
     pub min_height: Dimension,
+    /// Maximum outer width constraint.
     pub max_width: Dimension,
+    /// Maximum outer height constraint.
     pub max_height: Dimension,
+    /// Flex container main-axis direction.
     pub flex_direction: FlexDirection,
+    /// Flex container main-axis content alignment.
     pub justify_content: FlexJustify,
+    /// Flex container default cross-axis item alignment.
     pub align_items: FlexAlign,
+    /// Item-level cross-axis alignment override (`align-self`).
     pub align_self: AlignSelf,
+    /// Flex grow factor.
     pub flex_grow: f32,
+    /// Flex shrink factor.
     pub flex_shrink: f32,
+    /// Uniform flex/grid gutter gap in logical points.
     pub gap: f32,
+    /// Resolved physical padding edge insets.
     pub padding: EdgeInsets,
+    /// Resolved physical margin edge insets.
     pub margin: EdgeInsets,
 }
 
