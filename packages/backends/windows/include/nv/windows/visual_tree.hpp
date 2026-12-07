@@ -74,6 +74,7 @@ struct TextPaint {
   uint8_t overflow_wrap = NV_OVERFLOW_WRAP_NORMAL;
   uint8_t text_align = NV_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
+  std::vector<host::FontVariationAxis> font_variations;
 
   [[nodiscard]] static TextPaint from(const host::TextStyle& s);
   /// Resolved typography from a paragraph view + primary run (no colour / alignment / decoration).
@@ -111,6 +112,8 @@ struct WinNodeVisual {
   Rect content;  // content box (inside border and padding), relative to `local`'s origin: text
                  // and paint components draw here
   host::VisualStyle visual;
+  std::optional<host::WideColor> background_wide_color;
+  std::optional<uint32_t> background_solid_override;
   std::vector<host::BoxShadow> shadows;
   std::optional<host::ClipShape> clip_path;
   float shadow_reach = 0.0f;  // how far outer shadows paint beyond the rect
@@ -119,6 +122,8 @@ struct WinNodeVisual {
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
   uint32_t clip_path_res = 0u;
+  uint32_t background_fill_res = 0u;
+  uint32_t font_variations_res = 0u;
   uint64_t redraw_count = 0u;  // paint-component invalidation count
   host::ScrollData scroll;
   host::InteractionData interaction;
@@ -222,6 +227,9 @@ class NvWinVisualTree {
   [[nodiscard]] size_t size() const noexcept { return tree_.size(); }
   [[nodiscard]] uint32_t root_id() const noexcept { return root_id_; }
   [[nodiscard]] uint32_t root_background() const noexcept { return root_background_; }
+  [[nodiscard]] const std::optional<host::WideColor>& root_background_wide_color() const noexcept {
+    return root_background_wide_color_;
+  }
   [[nodiscard]] const Rect& root_rect() const noexcept { return root_rect_; }
   [[nodiscard]] std::span<const uint32_t> root_children() const noexcept { return root_children_; }
   /// The shared top-layer policy over the open overlays of the last sync (paint order, bottom -> top).
@@ -372,6 +380,7 @@ class NvWinVisualTree {
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync`
   uint32_t root_id_ = 0u;
   uint32_t root_background_ = 0u;
+  std::optional<host::WideColor> root_background_wide_color_;
   Rect root_rect_;
   std::vector<uint32_t> root_children_;
   std::vector<uint32_t> root_paint_order_;

@@ -143,6 +143,7 @@ void NvWinVisualTree::clear() {
   resort_.clear();
   root_id_ = 0u;
   root_background_ = 0u;
+  root_background_wide_color_.reset();
   full_damage_ = true;
   ++revision_;
 }
@@ -468,13 +469,38 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
                       ? host::decode_clip_path(tree->resource(node.visual.clip_path, host::kClipPathKind))
                       : std::nullopt;
   }
+  if (tree->reread(v, v.background_fill_res, node.visual.background_fill)) {
+    v.background_fill_res = node.visual.background_fill;
+    v.background_wide_color.reset();
+    v.background_solid_override.reset();
+    if (node.visual.background_fill != 0u) {
+      if (const auto fill = host::decode_background_fill(
+              tree->resource(node.visual.background_fill, host::kBackgroundFillKind))) {
+        if (fill->kind == host::BackgroundFill::Kind::WideSolid) v.background_wide_color = fill->wide_solid;
+        else if (fill->kind == host::BackgroundFill::Kind::Solid) v.background_solid_override = fill->solid_rgba;
+      }
+    }
+  }
   const float outline_reach =
       (node.visual.outline_width > 0.0f && (node.visual.outline_color >> 24u) != 0u)
           ? std::max(0.0f, node.visual.outline_offset + node.visual.outline_width)
           : 0.0f;
   v.shadow_reach = std::max(shadow_reach(v.shadows), outline_reach);
   v.visual = node.visual;
+  if (v.background_solid_override.has_value()) v.visual.background = *v.background_solid_override;
+  std::vector<host::FontVariationAxis> prev_fv = std::move(v.text_style.font_variations);
   v.text_style = TextPaint::from(node.text_style);
+  if (tree->reread(v, v.font_variations_res, node.text_style.font_variations)) {
+    v.font_variations_res = node.text_style.font_variations;
+    if (node.text_style.font_variations != 0u) {
+      if (auto dec = host::decode_font_variations(
+              tree->resource(node.text_style.font_variations, host::kFontVariationsKind))) {
+        v.text_style.font_variations = std::move(*dec);
+      }
+    }
+  } else {
+    v.text_style.font_variations = std::move(prev_fv);
+  }
   v.text.assign(node.text);
   v.text_runs.clear();
   if (node.paragraph.has_value() && node.paragraph->runs != nullptr &&
@@ -523,6 +549,14 @@ void NvWinVisualTree::Adapter::move(Handle& handle, const host::NodeGeometry& no
 void NvWinVisualTree::Adapter::update_root(const host::NodeData& node) {
   tree->root_id_ = node.id;
   tree->root_background_ = node.visual.background;
+  tree->root_background_wide_color_.reset();
+  if (node.visual.background_fill != 0u) {
+    if (const auto fill = host::decode_background_fill(
+            tree->resource(node.visual.background_fill, host::kBackgroundFillKind))) {
+      if (fill->kind == host::BackgroundFill::Kind::WideSolid) tree->root_background_wide_color_ = fill->wide_solid;
+      else if (fill->kind == host::BackgroundFill::Kind::Solid) tree->root_background_ = fill->solid_rgba;
+    }
+  }
   tree->root_rect_ = rect_of(node.rect);
   tree->full_damage_ = true;
   ++tree->revision_;

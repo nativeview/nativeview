@@ -18,9 +18,11 @@
 
 #include <dwrite.h>
 #include <dwrite_1.h>
+#include <dwrite_3.h>
 #include <windows.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <list>
@@ -319,6 +321,9 @@ class DirectWriteTextMeasurer {
     std::wstring key = host::utf8_to_wstring_lossy(s.font_family);  // the authored list: resolved once per format
     key += L'|' + std::to_wstring(std::lround(size * 100.0f)) + L'|' + std::to_wstring(s.font_weight) + L'|' +
            std::to_wstring(s.font_style);
+    for (const host::FontVariationAxis& a : s.font_variations) {
+      key += L'|' + std::to_wstring(a.tag_be_u32) + L':' + std::to_wstring(std::bit_cast<uint32_t>(a.value));
+    }
     if (const auto it = formats_.find(key); it != formats_.end()) {
       lru_.splice(lru_.begin(), lru_, it->second.at);
       return it->second.format;
@@ -332,6 +337,20 @@ class DirectWriteTextMeasurer {
                                           static_cast<DWRITE_FONT_WEIGHT>(std::clamp<int>(s.font_weight, 1, 999)), style,
                                           DWRITE_FONT_STRETCH_NORMAL, size, locale_.c_str(), &fmt))) {
       return nullptr;
+    }
+    if (!s.font_variations.empty()) {
+      IDWriteTextFormat3* fmt3 = nullptr;
+      if (SUCCEEDED(fmt->QueryInterface(__uuidof(IDWriteTextFormat3), reinterpret_cast<void**>(&fmt3))) &&
+          fmt3 != nullptr) {
+        std::vector<DWRITE_FONT_AXIS_VALUE> axes;
+        axes.reserve(s.font_variations.size());
+        for (const host::FontVariationAxis& a : s.font_variations) {
+          const auto ch = a.tag_chars();
+          axes.push_back(DWRITE_FONT_AXIS_VALUE{DWRITE_MAKE_FONT_AXIS_TAG(ch[0], ch[1], ch[2], ch[3]), a.value});
+        }
+        (void)fmt3->SetFontAxisValues(axes.data(), static_cast<UINT32>(axes.size()));
+        fmt3->Release();
+      }
     }
     (void)fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     if (formats_.size() >= kMaxFormats) {  // evict the least recently used (layouts keep their own copy)

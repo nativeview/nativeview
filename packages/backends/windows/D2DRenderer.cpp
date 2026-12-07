@@ -47,9 +47,9 @@ class Painter {
  public:
   Painter(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
           const NvWinVisualTree& tree, const DirectWriteTextMeasurer& text, D2DPaintCache& cache,
-          const Rect* dirty, bool offscreen) noexcept
+          const Rect* dirty, bool offscreen, bool scrgb_linear) noexcept
       : rt_(rt), dc_(dc), factory_(factory), brush_(brush), tree_(tree), text_(text), cache_(cache),
-        dirty_(dirty), offscreen_(offscreen) {}
+        dirty_(dirty), offscreen_(offscreen), scrgb_linear_(scrgb_linear) {}
 
   Pushed enter(const WinNodeVisual& n, const PaintFrame& f) {
     Pushed p;
@@ -67,7 +67,11 @@ class Painter {
     const bool continuous = n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
     if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
       cache_.paint_shadows(rt_, dc_, n, r, radius, false);
-      if ((n.visual.background >> 24u) != 0u) fill(r, radius, n.visual.background, 1.0f, continuous);
+      if (n.background_wide_color && n.background_wide_color->is_visible()) {
+        fill_color(r, radius, d2d_internal::to_d2d_wide(*n.background_wide_color, scrgb_linear_), continuous);
+      } else if ((n.visual.background >> 24u) != 0u) {
+        fill(r, radius, n.visual.background, 1.0f, continuous);
+      }
       // CSS: inset shadows are cast into the padding box (the border box minus the border).
       const float bw = std::min(n.visual.border_width, 0.5f * std::min(r.width, r.height));
       cache_.paint_shadows(rt_, dc_, n, Rect{r.x + bw, r.y + bw, r.width - 2.0f * bw, r.height - 2.0f * bw},
@@ -304,8 +308,8 @@ class Painter {
     }
   }
 
-  void fill(const Rect& r, float radius, uint32_t rgba, float alpha, bool continuous = false) {
-    brush_->SetColor(to_d2d(rgba, alpha));
+  void fill_color(const Rect& r, float radius, D2D1_COLOR_F color, bool continuous = false) {
+    brush_->SetColor(color);
     if (radius > 0.0f && continuous) {
       if (ID2D1Geometry* g = box_geometry(r, radius, true)) { rt_->FillGeometry(g, brush_); g->Release(); }
     } else if (radius > 0.0f) {
@@ -313,6 +317,10 @@ class Painter {
     } else {
       rt_->FillRectangle(to_d2d(r), brush_);
     }
+  }
+
+  void fill(const Rect& r, float radius, uint32_t rgba, float alpha, bool continuous = false) {
+    fill_color(r, radius, to_d2d(rgba, alpha), continuous);
   }
 
   /// Translates `rt_` to `content` origin and invokes `PaintComponent::paint` with node-local
@@ -401,6 +409,7 @@ class Painter {
   D2DPaintCache& cache_;
   const Rect* dirty_;
   bool offscreen_;
+  bool scrgb_linear_;
 };
 
 }  // namespace
@@ -415,8 +424,11 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
   rt->BeginDraw();
   rt->SetTransform(D2D1::Matrix3x2F::Identity());
   if (dirty != nullptr) rt->PushAxisAlignedClip(to_d2d(*dirty), D2D1_ANTIALIAS_MODE_ALIASED);
+  const bool scrgb_linear = rt->GetPixelFormat().format == DXGI_FORMAT_R16G16B16A16_FLOAT;
   const uint32_t bg = tree.root_background();
-  if ((bg >> 24u) != 0u) {
+  if (tree.root_background_wide_color() && tree.root_background_wide_color()->is_visible()) {
+    rt->Clear(d2d_internal::to_d2d_wide(*tree.root_background_wide_color(), scrgb_linear));
+  } else if ((bg >> 24u) != 0u) {
     rt->Clear(to_d2d(bg));  // (Clear honours the axis-aligned clip)
   } else {  // a transparent root shows the system window colour
     const COLORREF c = ::GetSysColor(COLOR_WINDOW);
@@ -424,7 +436,7 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
   }
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc;  // every render target is one since Windows 8
   (void)rt->QueryInterface(IID_PPV_ARGS(&dc));
-  Painter painter(rt, dc.Get(), factory, brush, tree, text, cache, dirty, offscreen);
+  Painter painter(rt, dc.Get(), factory, brush, tree, text, cache, dirty, offscreen, scrgb_linear);
   tree.walk(painter);
   for (const NvOverlayItem& ov : tree.top_layer().overlays()) {
     if (const host::ScrimColor scrim = host::ScrimColor::of(ov); scrim.painted()) {
