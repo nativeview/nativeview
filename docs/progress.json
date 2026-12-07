@@ -1290,12 +1290,9 @@
       },
       {
         "id": "scaffold",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "nv new module and nv new scene-fact generator using embedded include_str! OS-first templates, validated kebab/snake names, next free interface_id discovery, sorted root Cargo.toml edits, canonical docs/progress.json updates, and atomic rollback writes backed by [INV:module-scaffold-roundtrip].",
-        "gaps": [
-          "Host-language leaves are structurally validated but not compiled by the roundtrip (Swift/Gradle/CMake/Dart); native hosts still register leaves manually."
-        ]
+        "summary": "nv new module and nv new scene-fact generator using embedded include_str! OS-first templates, validated kebab/snake names, next free interface_id discovery, sorted root Cargo.toml edits, canonical docs/progress.json updates, and atomic rollback writes backed by [INV:module-scaffold-roundtrip] compiling and testing Rust plus all 5 scaffolded host-language leaves (CMake Apple ObjC++/C11, CMake MinGW-w64 Windows, SwiftPM Swift 6 -warnings-as-errors, Dart analyze/test, Android Gradle compileDebugKotlin)."
       },
       {
         "id": "test-support",

@@ -4,8 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## Wave 3.10: `backends/flutter` Live Keyboard/IME E2E & Paint/Sync Benchmarks (`L3`)
+## Wave 3.10: `backends/flutter` Live Keyboard/IME E2E & Paint/Sync Benchmarks (`L3`), `tools/scaffold` All-Host Roundtrip (`L3`), & DRY Baseline Elimination
 
+- **`packages/tools/scaffold` (`L2` → `L3`) & `[INV:module-scaffold-roundtrip]` all-host leaf compilation**: extended `packages/tools/arch-invariants/tests/module_scaffold_roundtrip` (`host_leaves.rs`) to stage workspace host SDKs and compile/test every scaffolded host-language leaf (CMake Apple ObjC++/C11 `-Werror`, CMake MinGW-w64 Windows `-Werror`, SwiftPM Swift 6 `-warnings-as-errors`, Dart `analyze --fatal-infos` + `test`, Android Gradle `compileDebugKotlin` on JDK 17–23) alongside Rust `check`/`test`/`clippy`/`bench`/`codegen abi`.
+- **Workspace DRY baseline elimination (`ast_enums` `8 → 0`, `dup_functions` `43 → 6`)**: eliminated all 8 remaining duplicate enum match tables in `packages/core/codegen` (locking `ast_enums/baseline.rs` to `0`) and 37 of 43 duplicate function groups across Rust, C++20, Swift 6, Dart, Java, and TypeScript (`read_le<const N>`, `IndexedView`/`PatchSource`, `encode_gen_slot_id`/`decode_gen_slot_id`, shared `StrPairsIter`, `LeByteWriter`, `NvContentRectHost`, `NvSizeConstraints::is_finite_valid`, shared `scene_reader.hpp` helpers).
 - **`packages/backends/flutter` (`L2` → `L3`) & `packages/modules/text-input/flutter` / `packages/packs/standard-flutter` live keyboard + IME E2E and paint/sync benchmark harness**:
   - Wired `NV_EVENT_FLAG_IN_TEXT_INPUT` into `RuntimeEvent.key` (`packages/core/host-dart`) and `NvCanvasController.forwardKey` (`InteractionTable.capturesTextKeys`) so global shortcuts (e.g. `/`) stay suppressed while text-entry nodes hold focus.
   - Fixed synchronous controlled-text verdict flushing in `NvTextInputFlutterOverlay` (`widget.controller.tick()` before reading the published `TextInputTable` verdict when `dispatchIsSynchronous` is true) so live `libnv_runtime` typing never snaps back against a stale frame.
