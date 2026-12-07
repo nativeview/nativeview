@@ -325,3 +325,27 @@ fn recorded_svg_bytes_count_path_points() {
     assert!(recorded.approximate_bytes_used() < SEGMENTS, "Skia alone undercounts");
     assert!(bytes >= SEGMENTS * 6, "{bytes} bytes undercount {SEGMENTS} segments");
 }
+
+#[test]
+fn icon_raster_cache_hits_on_steady_state_and_trims_under_memory_pressure() {
+    let cache = SvgCache::new(16, 1024 * 1024);
+    let pic = SvgPicture::from_paths(24.0, 24.0, &["M4 4 H20 V20 H4 Z"]);
+    let (store, nodes) = svg_store(&[pic], None);
+    let view = store
+        .resource::<SvgPicture>(store.try_row::<Svg>(nodes[0]).unwrap().picture())
+        .unwrap();
+    let red = Some(ColorRgba::rgb(255, 0, 0));
+    let (scale, ox, oy) = view.view_box_transform(0.0, 0.0, 24.0, 24.0).expect("xform");
+    let img1 = cache
+        .get_or_rasterize_icon(view, red, 48, 48, 2.0, 2.0, 24.0, scale, ox, oy, false)
+        .expect("rasterized");
+    let img2 = cache
+        .get_or_rasterize_icon(view, red, 48, 48, 2.0, 2.0, 24.0, scale, ox, oy, false)
+        .expect("cache hit");
+    assert_eq!(img1.unique_id(), img2.unique_id());
+    assert_eq!(cache.raster_hit_miss(), (1, 1));
+    assert_eq!(cache.raster_len(), 1);
+    let trimmed = cache.trim_memory(MemoryPressureLevel::Critical);
+    assert!(trimmed.entries_evicted >= 2 && trimmed.bytes_freed > 0);
+    assert_eq!(cache.raster_len(), 0);
+}

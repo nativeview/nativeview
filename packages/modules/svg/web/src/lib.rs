@@ -2,10 +2,13 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+use std::sync::{Arc, Mutex, OnceLock};
+
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
-use nativeview_svg::{ColorRgba, Svg, SvgPicture};
+use nativeview_svg::{ColorRgba, Svg, SvgPicture, SvgPictureView};
 
 const PICTURE_WORD_MASK: u32 = 1u32 << Svg::PICTURE.word();
 const MIRROR_WORD_MASK: u32 = 1u32 << Svg::MIRROR_DIRECTIONAL.word();
@@ -14,16 +17,66 @@ const _: () = {
     assert!(Svg::TINT.word() != Svg::PICTURE.word());
 };
 
+const WEB_SVG_CACHE_MAX_ENTRIES: usize = 512;
+const WEB_SVG_CACHE_MAX_BYTES: usize = 256 * 1024;
+
+#[derive(Clone)]
+struct CachedSvgHtml {
+    words: Arc<[u32]>,
+    view_box: Arc<str>,
+    inner: Arc<str>,
+}
+
+fn web_svg_cache() -> &'static Mutex<SlabLru<u64, CachedSvgHtml, FastBuildHasher>> {
+    static CACHE: OnceLock<Mutex<SlabLru<u64, CachedSvgHtml, FastBuildHasher>>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(SlabLru::with_initial_capacity_and_hasher(
+            WEB_SVG_CACHE_MAX_ENTRIES,
+            WEB_SVG_CACHE_MAX_BYTES,
+            32,
+            FastBuildHasher,
+        ))
+    })
+}
+
+fn cached_svg_html(pic: SvgPictureView<'_>) -> (Arc<str>, Arc<str>) {
+    let hash = pic.content_hash();
+    let words = pic.words();
+    {
+        let mut cache = web_svg_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = cache.get_mut(&hash).filter(|e| *e.words == *words) {
+            return (Arc::clone(&hit.view_box), Arc::clone(&hit.inner));
+        }
+    }
+    let mut vb = String::with_capacity(24);
+    pic.write_view_box_into(&mut vb);
+    let mut inner = String::with_capacity(128);
+    pic.write_svg_children_current_color_into(&mut inner);
+    let view_box: Arc<str> = Arc::from(vb);
+    let inner: Arc<str> = Arc::from(inner);
+    let bytes = words.len() * 4 + view_box.len() + inner.len();
+    let mut cache = web_svg_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(
+        hash,
+        CachedSvgHtml {
+            words: Arc::from(words),
+            view_box: Arc::clone(&view_box),
+            inner: Arc::clone(&inner),
+        },
+        bytes,
+    );
+    (view_box, inner)
+}
+
 /// `WebTableSystem` plugin for [`Svg`] (`nv.svg`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SvgWebSystem;
 
 impl SvgWebSystem {
-    fn write_view_box_and_mirror(store: &NodeStore, node: NodeId) -> Option<(String, bool)> {
+    fn write_view_box_and_mirror(store: &NodeStore, node: NodeId) -> Option<(Arc<str>, bool)> {
         let row = store.try_row::<Svg>(node)?;
         let pic = store.resource::<SvgPicture>(row.picture())?;
-        let mut vb = String::with_capacity(24);
-        pic.write_view_box_into(&mut vb);
+        let (vb, _) = cached_svg_html(pic);
         Some((vb, row.mirror_directional()))
     }
 
@@ -34,7 +87,8 @@ impl SvgWebSystem {
         let Some(pic) = store.resource::<SvgPicture>(row.picture()) else {
             return false;
         };
-        pic.write_svg_children_current_color_into(out);
+        let (_, inner) = cached_svg_html(pic);
+        out.push_str(&inner);
         true
     }
 
@@ -115,12 +169,9 @@ impl WebTableSystem for SvgWebSystem {
         };
         if picture_dirty {
             if let Some(pic) = store.resource::<SvgPicture>(row.picture()) {
-                let mut vb = String::with_capacity(24);
-                pic.write_view_box_into(&mut vb);
+                let (vb, inner) = cached_svg_html(pic);
                 ctx.set_attr(node, "viewBox", &vb);
-                let mut inner = String::new();
-                pic.write_svg_children_current_color_into(&mut inner);
-                ctx.set_inner_html(node, inner);
+                ctx.set_inner_html(node, inner.to_string());
             } else {
                 ctx.remove_attr(node, "viewBox");
                 ctx.remove_attr(node, "data-nv-mirror");
