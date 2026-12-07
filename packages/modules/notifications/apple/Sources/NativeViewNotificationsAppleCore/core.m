@@ -1,6 +1,9 @@
 #import "nv/notifications/apple/core.h"
 
 #if defined(__has_include) && \
+    __has_include(<nv/notifications/nv_notifications_policy.generated.h>)
+#include <nv/notifications/nv_notifications_policy.generated.h>
+#elif defined(__has_include) && \
     __has_include("../../../cxx/include/nv/notifications/nv_notifications_policy.generated.h")
 #include "../../../cxx/include/nv/notifications/nv_notifications_policy.generated.h"
 #else

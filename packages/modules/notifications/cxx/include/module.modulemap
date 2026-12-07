@@ -1,0 +1,10 @@
+module NotificationsPolicy [system] {
+  header "nv/notifications/nv_notifications_policy.generated.h"
+  export *
+}
+
+module NotificationsHybridAbi [system] {
+  header "nv/notifications/NotificationsHybridAbi.generated.h"
+  header "nv/notifications/NotificationsHybridWire.generated.h"
+  export *
+}

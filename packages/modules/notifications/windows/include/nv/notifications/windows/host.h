@@ -1,0 +1,43 @@
+#pragma once
+
+#include <nv/notifications/NotificationsHybridSpec.generated.hpp>
+#include <nv/notifications/host_helpers.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <string_view>
+#include <vector>
+
+struct NvNotificationsWinHost;
+
+namespace nv::notifications::windows {
+
+/// Windows (`Shell_NotifyIconW` `NIF_INFO` over `HWND_MESSAGE`) Direct-FFI Notifications host leaf,
+/// delegating all Win32 work to the canonical `windows/core.c` pure-C11 core.
+class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHost {
+ public:
+  WindowsNotificationsHost();
+  ~WindowsNotificationsHost() override;
+
+  WindowsNotificationsHost(const WindowsNotificationsHost&) = delete;
+  WindowsNotificationsHost& operator=(const WindowsNotificationsHost&) = delete;
+
+  nv::hybrid::NotificationPermission checkPermission(NvSurfaceToken surface) override;
+  void requestPermission(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::function<void(int32_t, nv::hybrid::NotificationPermission)> on_done) override;
+  void scheduleOrShow(NvSurfaceToken surface,
+                      const nv::hybrid::NotificationRequest& request) override;
+  void cancelNotification(NvSurfaceToken surface, std::string_view id) override;
+  void cancelAll(NvSurfaceToken surface) override;
+  std::vector<nv::hybrid::NotificationEventRecord> pollEvents(NvSurfaceToken surface) override;
+  void cancel(NvSurfaceToken surface, uint64_t request_id) override;
+
+ private:
+  NvNotificationsWinHost* raw_ = nullptr;
+  nv::notifications_detail::PendingEventRing events_;
+  nv::notifications_detail::PermCancelTracker cancel_tracker_;
+};
+
+}  // namespace nv::notifications::windows

@@ -1,0 +1,2 @@
+extern module NotificationsPolicy "../../../../cxx/include/module.modulemap"
+extern module NotificationsHybridAbi "../../../../cxx/include/module.modulemap"
