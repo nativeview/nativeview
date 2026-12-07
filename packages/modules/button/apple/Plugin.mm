@@ -5,6 +5,7 @@
 
 #include <nv/button/nv_button_tables.generated.h>
 #include <nv/host/bound_table.hpp>
+#include <nv/paint_helpers.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -79,20 +80,6 @@ namespace nv::button::apple {
 
 namespace {
 
-bool has_visual_children(const nv::host::SceneReader &scene, uint32_t node_index) noexcept {
-  const NvNodeRow *row = scene.row(node_index);
-  if (row == nullptr || row->child_len == 0u) return false;
-  const auto kids = scene.children(row->child_off, row->child_len);
-  if (!kids) return false;
-  for (const uint32_t raw_child : *kids) {
-    const uint32_t cidx = nv::host::node_index(raw_child);
-    if (!scene.is_live(cidx) || scene.node_id(cidx) != raw_child) continue;
-    if (nv::host::is_display_none(scene, cidx)) continue;
-    return true;
-  }
-  return false;
-}
-
 void remove_container_press_recognizers(NvPlatformView *view) {
   if (view == nil) return;
 #if TARGET_OS_OSX
@@ -121,15 +108,6 @@ void sync_container_press_recognizer(NvPlatformView *view, NvAppleButtonTarget *
   } else if (nv::apple::takes_node_presses(view)) {
     remove_container_press_recognizers(view);
   }
-}
-
-bool focus_platform_view(NvPlatformView *view) {
-#if TARGET_OS_OSX
-  NSWindow *window = view.window;
-  return window != nil && [window makeFirstResponder:view];
-#else
-  return [view becomeFirstResponder];
-#endif
 }
 
 bool is_platform_view_focused(NvPlatformView *view) {
@@ -161,11 +139,11 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
   }
 
   uint8_t subtag(uint32_t node_index) const noexcept override {
-    return (scene_ != nullptr && has_visual_children(*scene_, node_index)) ? 1u : 0u;
+    return (scene_ != nullptr && nv::host::has_visual_children(*scene_, node_index)) ? 1u : 0u;
   }
 
   NvPlatformView *_Nullable create_view(const nv::apple::TablePluginContext &ctx) override {
-    const bool composite = ctx.scene != nullptr && has_visual_children(*ctx.scene, ctx.node_index);
+    const bool composite = ctx.scene != nullptr && nv::host::has_visual_children(*ctx.scene, ctx.node_index);
     NvAppleButtonTarget *target = [[NvAppleButtonTarget alloc] initWithHost:ctx.host nodeId:ctx.node_id];
     targets_[ctx.node_id] = target;
 
@@ -286,7 +264,7 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
     }
   }
 
-  bool focus_view(NvPlatformView *_Nonnull view) override { return focus_platform_view(view); }
+  bool focus_view(NvPlatformView *_Nonnull view) override { return nv::apple::focus_platform_view(view); }
   bool blur_view(NvPlatformView *_Nonnull view) override { return blur_platform_view(view); }
   bool is_view_focused(NvPlatformView *_Nonnull view) const override { return is_platform_view_focused(view); }
 
@@ -365,7 +343,7 @@ class PressableViewComponent final : public nv::apple::NativeViewComponent {
     }
   }
 
-  bool focus_view(NvPlatformView *_Nonnull view) override { return focus_platform_view(view); }
+  bool focus_view(NvPlatformView *_Nonnull view) override { return nv::apple::focus_platform_view(view); }
   bool blur_view(NvPlatformView *_Nonnull view) override { return blur_platform_view(view); }
   bool is_view_focused(NvPlatformView *_Nonnull view) const override { return is_platform_view_focused(view); }
 

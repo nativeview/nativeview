@@ -350,14 +350,7 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     state_->clear_node(node_id);
   }
 
-  bool focus_view(NvPlatformView *_Nonnull view) override {
-#if TARGET_OS_OSX
-    NSWindow *window = view.window;
-    return window != nil && [window makeFirstResponder:view];
-#else
-    return [view becomeFirstResponder];
-#endif
-  }
+  bool focus_view(NvPlatformView *_Nonnull view) override { return nv::apple::focus_platform_view(view); }
 
   bool blur_view(NvPlatformView *_Nonnull view) override {
 #if TARGET_OS_OSX

@@ -15,7 +15,7 @@ public final class NvTogglePaintComponent: NvSwiftUIPaintComponent, Sendable {
     public init() {}
 
     public func paint(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
-        if hasVisualChildren(paintContext.tables, nodeIndex: paintContext.nodeIndex) {
+        if paintContext.tables.hasVisualChildren(paintContext.nodeIndex) {
             return
         }
         guard let model = NvToggleModel.decode(
@@ -72,15 +72,5 @@ public final class NvTogglePaintComponent: NvSwiftUIPaintComponent, Sendable {
             Path(ellipseIn: thumbRect),
             with: .color(NvSceneRenderer.color(NvColor(Rgba(r: 255, g: 255, b: 255, a: thumbAlpha))) ?? .clear)
         )
-    }
-
-    private func hasVisualChildren(_ tables: NvRuntimeTables, nodeIndex: Int) -> Bool {
-        guard let kids = tables.scene.children(of: nodeIndex) else { return false }
-        for raw in kids {
-            guard let childIdx = tables.scene.index(of: NodeId(raw: raw)) else { continue }
-            if tables.isDisplayNone(childIdx) { continue }
-            return true
-        }
-        return false
     }
 }

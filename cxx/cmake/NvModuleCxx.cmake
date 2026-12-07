@@ -229,6 +229,7 @@ function(nv_define_apple_view_module)
     target_include_directories(${_t} PUBLIC
       "${CMAKE_CURRENT_SOURCE_DIR}/include"
       "${_repo_root}/packages/modules/${ARG_CAP_DIR}/cxx/include"
+      "${_repo_root}/cxx/include"
       "${_repo_root}/packages/backends/apple/include")
     if(ARG_PUBLIC_INCLUDES)
       foreach(_inc IN LISTS ARG_PUBLIC_INCLUDES)

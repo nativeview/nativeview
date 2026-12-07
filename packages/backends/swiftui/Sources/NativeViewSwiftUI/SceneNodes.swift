@@ -390,25 +390,22 @@ public struct NvRuntimeTables {
 
     // MARK: Tree
 
+    /// `true` when node `i` has at least one live child that is not `display: none`.
+    public func hasVisualChildren(_ i: Int) -> Bool {
+        scene.children(of: i)?.contains { scene.index(of: NodeId(raw: $0)).map { !isDisplayNone($0) } == true } == true
+    }
+
     /// Live non-inline child slots of `i` in paint order (stable by `z_index`).
     /// Paragraph roots own their inline descendants as compiled runs and return no box children.
     public func paintOrderedChildren(_ i: Int) -> [Int] {
         if scene.paragraphSpan(forNode: i) != nil { return [] }
         guard let ids = scene.children(of: i) else { return [] }
-        var out: [Int] = []
-        out.reserveCapacity(ids.count)
-        var needsSort = false
-        var lastZ: Int32 = .min
+        var out: [Int] = []; out.reserveCapacity(ids.count)
+        var needsSort = false; var lastZ: Int32 = .min
         for raw in ids {
             guard let c = scene.index(of: NodeId(raw: raw)), !scene.isInline(c), !isHoisted(c) else { continue }
-            let z = zIndex(c)
-            needsSort = needsSort || z < lastZ
-            lastZ = max(lastZ, z)
-            out.append(c)
+            let z = zIndex(c); needsSort = needsSort || z < lastZ; lastZ = max(lastZ, z); out.append(c)
         }
-        if needsSort {
-            out = out.enumerated().sorted { (zIndex($0.element), $0.offset) < (zIndex($1.element), $1.offset) }.map(\.element)
-        }
-        return out
+        return needsSort ? out.enumerated().sorted { (zIndex($0.element), $0.offset) < (zIndex($1.element), $1.offset) }.map(\.element) : out
     }
 }

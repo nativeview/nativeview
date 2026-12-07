@@ -359,7 +359,7 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         visibleClip: CGRect?,
         opacity: Double
     ) -> NvAnyOverlayDescriptor? {
-        if Self.hasVisualChildren(tables, nodeIndex: nodeIndex) {
+        if tables.hasVisualChildren(nodeIndex) {
             return nil
         }
         let clipped = visibleClip.map { borderBox.intersection($0) } ?? borderBox
@@ -395,7 +395,7 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
     }
 
     public func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
-        if Self.hasVisualChildren(paintContext.tables, nodeIndex: paintContext.nodeIndex) {
+        if paintContext.tables.hasVisualChildren(paintContext.nodeIndex) {
             return
         }
         guard let model = NvButtonModel.decode(
@@ -490,7 +490,7 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         rowIndex: Int,
         nodeIndex: Int
     ) -> NvOverlayAccessibilityInfo? {
-        if Self.hasVisualChildren(tables, nodeIndex: nodeIndex) {
+        if tables.hasVisualChildren(nodeIndex) {
             return nil
         }
         guard let model = NvButtonModel.decode(
@@ -511,16 +511,6 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             return AnyView(EmptyView())
         }
         return AnyView(NvSwiftUIButtonView(descriptor: desc, controller: controller).id(desc.id))
-    }
-
-    private static func hasVisualChildren(_ tables: NvRuntimeTables, nodeIndex: Int) -> Bool {
-        guard let kids = tables.scene.children(of: nodeIndex) else { return false }
-        for raw in kids {
-            guard let childIdx = tables.scene.index(of: NodeId(raw: raw)) else { continue }
-            if tables.isDisplayNone(childIdx) { continue }
-            return true
-        }
-        return false
     }
 }
 

@@ -74,10 +74,6 @@ let package = Package(
     ] + (osModules + visualModules).map { .package(path: "../../modules/\($0)") },
     targets: [
         .target(name: "NativeViewStandardSwift", dependencies: sharedTargetDeps, path: "Sources/NativeViewStandardSwift"),
-        .testTarget(
-            name: "NativeViewStandardSwiftTests",
-            dependencies: testOnlyVisualAppleDeps + sharedTargetDeps,
-            path: "Tests/NativeViewStandardSwiftTests"
-        ),
+        .testTarget(name: "NativeViewStandardSwiftTests", dependencies: testOnlyVisualAppleDeps + sharedTargetDeps, path: "Tests/NativeViewStandardSwiftTests"),
     ]
 )

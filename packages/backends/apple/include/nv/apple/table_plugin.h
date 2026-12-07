@@ -126,43 +126,38 @@ class NativeViewComponent : public ComponentPlugin {
   virtual void update_view(NvPlatformView *_Nonnull view, const TablePluginContext &ctx) = 0;
   [[nodiscard]] virtual NvPlatformView *_Nullable child_container(NvPlatformView *_Nonnull view) const { return view; }
   virtual void destroy_view(NvPlatformView *_Nonnull view, uint32_t node_id) { (void)view; (void)node_id; }
-  /// Requests platform focus on `view`; returns `true` when handled.
   virtual bool focus_view(NvPlatformView *_Nonnull view) { (void)view; return false; }
-  /// Releases platform focus from `view`; returns `true` when handled.
   virtual bool blur_view(NvPlatformView *_Nonnull view) { (void)view; return false; }
-  /// Returns `true` when `view` currently holds platform focus.
   [[nodiscard]] virtual bool is_view_focused(NvPlatformView *_Nonnull view) const { (void)view; return false; }
 };
+
+/// Requests platform first-responder focus on `view` (shared across Apple `NativeViewComponent` leaves).
+[[nodiscard]] inline bool focus_platform_view(NvPlatformView *_Nonnull view) {
+#if TARGET_OS_OSX
+  NSWindow *window = view.window; return window != nil && [window makeFirstResponder:view];
+#else
+  return [view becomeFirstResponder];
+#endif
+}
 
 /// Returns `it->second.bytes.size()` when `node_id` is cached in `nodes`, else `0`.
 template <typename NodeMap>
 [[nodiscard]] inline size_t payload_byte_length_for(const NodeMap &nodes, uint32_t node_id) noexcept {
-  const auto it = nodes.find(node_id);
-  return it != nodes.end() ? it->second.bytes.size() : 0u;
+  const auto it = nodes.find(node_id); return it != nodes.end() ? it->second.bytes.size() : 0u;
 }
 
 /// Coalesced 1 Hz main-queue repaint timer shared by live time-varying Apple paint plugins.
 class LiveNodeTicker final {
  public:
   LiveNodeTicker() = default;
-  ~LiveNodeTicker() {
-    *alive_ = false;
-    cancel();
-  }
+  ~LiveNodeTicker() { *alive_ = false; cancel(); }
   LiveNodeTicker(const LiveNodeTicker &) = delete;
   LiveNodeTicker &operator=(const LiveNodeTicker &) = delete;
 
-  void set_invalidate(NvAppleInvalidateNode _Nullable cb) noexcept {
-    if (cb != nil) invalidate_node_ = [cb copy];
-  }
-  void set_live(uint32_t nid, bool live) {
-    if (live) live_nodes_.insert(nid); else live_nodes_.erase(nid);
-  }
+  void set_invalidate(NvAppleInvalidateNode _Nullable cb) noexcept { if (cb != nil) invalidate_node_ = [cb copy]; }
+  void set_live(uint32_t nid, bool live) { if (live) live_nodes_.insert(nid); else live_nodes_.erase(nid); }
   void erase(uint32_t nid) noexcept { live_nodes_.erase(nid); }
-  void clear() noexcept {
-    live_nodes_.clear();
-    cancel();
-  }
+  void clear() noexcept { live_nodes_.clear(); cancel(); }
   template <typename NodeMap>
   void prune_against(const NodeMap &nodes, bool enabled) noexcept {
     std::erase_if(live_nodes_, [&](uint32_t nid) { return nodes.find(nid) == nodes.end(); });
