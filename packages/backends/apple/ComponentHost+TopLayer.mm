@@ -261,14 +261,9 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
     const uint32_t nodeId = [_reconciler nodeIdForNativeView:view];
     if (nodeId != 0u && [_reconciler focusNodeId:nodeId]) {
 #if !TARGET_OS_OSX
-      const uint32_t prev = _trackedFocusedNodeId;
-      _trackedFocusedNodeId = nodeId;
-      if (prev != 0u && prev != nodeId) {
-        _keyEvents.clear();
-        if (_keyEvents.push_blur(_surfaceId, prev, nv::host::EventFactory::now_us())) {
-          [self _dispatchBatch:_keyEvents.batch()];
-        }
-      }
+      // Plugin controls own their own responder focus and Focus/Blur events; clear any prior
+      // non-text tracked focus so `_focusedNodeId` never falls back to a stale node on resign.
+      if (_trackedFocusedNodeId != 0u) [self _setTrackedFocusNodeId:0u];
       UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
 #endif
       return YES;
@@ -284,7 +279,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
     const uint32_t nodeId = [_reconciler nodeIdForNativeView:view];
     if (!view.canBecomeFirstResponder && !view.canBecomeFocused) return NO;
     if ([_reconciler focusedPluginNodeId] != 0u) [[_adapter nvHostRootView] endEditing:YES];
-    (void)[view becomeFirstResponder];
+    if (view.canBecomeFirstResponder && ![view becomeFirstResponder]) return NO;
     if (nodeId != 0u) [self _setTrackedFocusNodeId:nodeId];
     UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
     return YES;
@@ -401,8 +396,14 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
     if (target != cur) {
       if (target == 0u) {
         [self _focusView:nil];
-      } else if (NvPlatformView *v = [_reconciler nativeViewForNodeId:target]; v != nil && [v isKindOfClass:[NvAppleContainerView class]]) {
-        [self _focusView:v];
+      } else if (NvPlatformView *v = [_reconciler nativeViewForNodeId:target]; v != nil) {
+        if ([v isKindOfClass:[NvAppleContainerView class]]) {
+          [self _focusView:v];
+        } else if (_trackedFocusedNodeId != 0u) {
+          // Tapping a plugin control (e.g. UITextField) hands focus to its own responder: clear
+          // tracked non-text focus and dispatch Blur so `_trackedFocusedNodeId` stays in sync.
+          [self _setTrackedFocusNodeId:0u];
+        }
       }
     }
   }

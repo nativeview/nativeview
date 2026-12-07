@@ -300,7 +300,7 @@ final class NvTopLayerPortalTests: XCTestCase {
         b.setChildren(root, [opener, keepFocus, modal])
         b.setChildren(opener, [openerChild])
         b.setChildren(modal, [modalBtn])
-        b.focusable = [opener.raw, modalBtn.raw]
+        b.focusable = [opener.raw]
         MockRuntime.shared.scene = b
         let ctrl = try! NvSurfaceController(getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil)
         ctrl.pump()
@@ -325,6 +325,7 @@ final class NvTopLayerPortalTests: XCTestCase {
 
         // 4. Opening a modal traps focus into the modal's first focusable (`NV_FOCUS_DIR_FIRST`).
         b.addOverlay(modal, rect: CGRect(x: 60, y: 60, width: 200, height: 120), flags: modalFlags, layer: 2)
+        b.focusable = [opener.raw, modalBtn.raw]
         MockRuntime.shared.scene = b
         MockRuntime.shared.frameId += 1
         MockRuntime.shared.focusTraverseHandler = { _, dir, _ in
@@ -333,8 +334,9 @@ final class NvTopLayerPortalTests: XCTestCase {
         ctrl.pump()
         XCTAssertEqual(ctrl.focusedNodeId, modalBtn.raw, "opening a modal traps focus into its first focusable")
 
-        // 5. Closing the modal restores focus to `opener` and dispatches Blur + Focus.
+        // 5. Closing the modal makes `modalBtn` non-focusable, restores focus to `opener`, and dispatches Blur(modalBtn) + Focus(opener).
         b.overlays = []
+        b.focusable = [opener.raw]
         MockRuntime.shared.scene = b
         MockRuntime.shared.frameId += 1
         let mark = MockRuntime.shared.dispatched.count

@@ -445,8 +445,8 @@ public final class NvSurfaceController: ObservableObject {
         if outcome.changed {
             let focusedBefore = focusedNodeId
             store.sync()
-            if focusedNodeId != 0, !store.isFocusable(focusedNodeId) { focusedNodeId = 0 }
             settleOverlayFocus(focusedBefore: focusedBefore)
+            if focusedNodeId != 0, !store.isFocusable(focusedNodeId) { setFocusedNode(0) }
         }
         isPaired = session.isPaired
         syncTickPacing(demand: outcome.demand, nextTickMs: outcome.nextTickMs)

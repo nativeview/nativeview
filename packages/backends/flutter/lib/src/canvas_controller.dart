@@ -594,10 +594,10 @@ class NvCanvasController extends ChangeNotifier {
         final focusedBefore = _focusedNode.value;
         _frames++;
         _closeRequestTarget.value = withTree((t) => t.s.facts.closeTarget);
-        if (_focusedNode.value != 0 && !withTree((t) => t.s.isFocusable(_focusedNode.value))) {
-          _focusedNode.value = 0;
-        }
         _settleOverlayFocus(focusedBefore);
+        if (_focusedNode.value != 0 && !withTree((t) => t.s.isFocusable(_focusedNode.value))) {
+          _setFocusedNode(0);
+        }
         notifyListeners();
       }
     }

@@ -365,6 +365,7 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {
         return [_nvHost forwardKey:NvEscapeKey() code:NvEscapeCode() keyCode:0u flags:0u down:down];
       }
       if (down && key.keyCode == UIKeyboardHIDUsageKeyboardTab) {
+        if ([_nvHost hasOpenModalOverlay]) return NO;  // handled once via `keyCommands` modal trap
         const UIKeyModifierFlags blocked = UIKeyModifierCommand | UIKeyModifierControl | UIKeyModifierAlternate;
         if ((key.modifierFlags & blocked) == 0) {
           return [_nvHost handleTabKeyReverse:(key.modifierFlags & UIKeyModifierShift) != 0];
