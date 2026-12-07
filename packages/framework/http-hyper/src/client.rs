@@ -1,5 +1,5 @@
-//! Native plain HTTP/1.1 `HyperTransport` implementing `nativeview_rpc::Transport` for Skia, Desktop,
-//! Headless, and integration tests.
+//! Native plain HTTP/1.1 and prior-knowledge HTTP/2 (`h2c`) `HyperTransport` implementing
+//! `nativeview_rpc::Transport` for Skia, Desktop, Headless, and integration tests.
 
 use core::future::Future;
 use core::pin::Pin;
@@ -21,6 +21,7 @@ use nativeview_rpc::{
 };
 
 use crate::body::{collect_body_limited, BodyReadError};
+use crate::{DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL, DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT};
 
 const HDR_ERROR_KIND: HeaderName = HeaderName::from_static(HEADER_ERROR_KIND);
 const HDR_INVALIDATE: HeaderName = HeaderName::from_static(HEADER_INVALIDATE);
@@ -96,22 +97,66 @@ impl<T> Future for AbortOnDropJoinHandle<T> {
     }
 }
 
-/// Native Hyper plain HTTP/1.1 (`http://`) client implementing [`nativeview_rpc::Transport`].
+/// Wire protocol used by [`HyperTransport`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HttpProtocol {
+    /// Plain HTTP/1.1 with bounded keep-alive connection pooling (`http://`).
+    #[default]
+    Http1,
+    /// Prior-knowledge cleartext HTTP/2 (`h2c`) multiplexing concurrent RPC calls over a single
+    /// persistent TCP connection (`http://`).
+    Http2PriorKnowledge,
+}
+
+fn build_hyper_client(
+    protocol: HttpProtocol,
+    connect_timeout: Duration,
+    http2_keep_alive_interval: Option<Duration>,
+    http2_keep_alive_timeout: Duration,
+) -> Client<HttpConnector, Full<Bytes>> {
+    let mut connector = HttpConnector::new();
+    connector.set_nodelay(true);
+    connector.set_connect_timeout(Some(connect_timeout));
+    let mut builder = Client::builder(TokioExecutor::new());
+    builder
+        .timer(TokioTimer::new())
+        .pool_timer(TokioTimer::new())
+        .pool_idle_timeout(DEFAULT_POOL_IDLE_TIMEOUT)
+        .pool_max_idle_per_host(DEFAULT_POOL_MAX_IDLE_PER_HOST);
+    if matches!(protocol, HttpProtocol::Http2PriorKnowledge) {
+        builder
+            .http2_only(true)
+            .http2_adaptive_window(true)
+            .http2_keep_alive_interval(http2_keep_alive_interval)
+            .http2_keep_alive_timeout(http2_keep_alive_timeout)
+            .http2_keep_alive_while_idle(true);
+    }
+    builder.build(connector)
+}
+
+/// Native Hyper plain HTTP/1.1 & prior-knowledge HTTP/2 (`h2c`) (`http://`) client implementing
+/// [`nativeview_rpc::Transport`].
 ///
 /// Configured with `TCP_NODELAY`, bounded idle pool timer, connect timeout, and per-call request
-/// timeout. For TLS/QUIC over the public internet, pair with an HTTPS reverse proxy or
-/// `nativeview-wire` transport.
+/// timeout. Call [`Self::new_http2`] or [`Self::with_http2_prior_knowledge`] to multiplex
+/// concurrent RPC calls over a single HTTP/2 connection with adaptive flow control and keep-alive
+/// pings. For TLS/QUIC over the public internet, pair with an HTTPS reverse proxy or
+/// `nativeview-rpc-wire`.
 ///
 /// # Examples
 ///
 /// ```rust
 /// use core::time::Duration;
-/// use nativeview_http_hyper::HyperTransport;
+/// use nativeview_http_hyper::{HttpProtocol, HyperTransport};
 ///
 /// let transport = HyperTransport::new("http://127.0.0.1:8080/")
 ///     .with_rpc_prefix("/rpc")
 ///     .with_request_timeout(Duration::from_secs(10));
 /// assert_eq!(transport.base_url(), "http://127.0.0.1:8080");
+/// assert_eq!(transport.protocol(), HttpProtocol::Http1);
+///
+/// let h2 = HyperTransport::new_http2("http://127.0.0.1:8080/");
+/// assert_eq!(h2.protocol(), HttpProtocol::Http2PriorKnowledge);
 /// ```
 #[derive(Clone)]
 pub struct HyperTransport {
@@ -120,35 +165,101 @@ pub struct HyperTransport {
     rpc_prefix: String,
     default_headers: HeaderMap,
     max_response_bytes: usize,
+    connect_timeout: Duration,
     request_timeout: Duration,
+    protocol: HttpProtocol,
+    http2_keep_alive_interval: Option<Duration>,
+    http2_keep_alive_timeout: Duration,
     runtime: Option<HyperRuntime>,
 }
 
 impl HyperTransport {
-    /// Creates a transport targeting `base_url` (e.g. `"http://127.0.0.1:8080"`).
+    /// Creates an HTTP/1.1 transport targeting `base_url` (e.g. `"http://127.0.0.1:8080"`).
     ///
     /// When polled inside an existing Tokio runtime, uses `Handle::try_current()`. When polled
     /// from a non-Tokio UI thread (e.g. Skia's `winit` loop), attach a runtime via
     /// [`Self::with_runtime`] or [`Self::with_background_runtime`].
     pub fn new(base_url: impl Into<String>) -> Self {
+        Self::with_protocol_and_url(base_url, HttpProtocol::Http1)
+    }
+
+    /// Creates a prior-knowledge HTTP/2 (`h2c`) transport targeting `base_url`, multiplexing
+    /// concurrent RPC exchanges over a single TCP connection with adaptive flow control and
+    /// keep-alive pings.
+    pub fn new_http2(base_url: impl Into<String>) -> Self {
+        Self::with_protocol_and_url(base_url, HttpProtocol::Http2PriorKnowledge)
+    }
+
+    fn with_protocol_and_url(base_url: impl Into<String>, protocol: HttpProtocol) -> Self {
         let base_url = base_url.into().trim().trim_end_matches('/').to_owned();
-        let mut connector = HttpConnector::new();
-        connector.set_nodelay(true);
-        connector.set_connect_timeout(Some(DEFAULT_CONNECT_TIMEOUT));
-        let client = Client::builder(TokioExecutor::new())
-            .pool_timer(TokioTimer::new())
-            .pool_idle_timeout(DEFAULT_POOL_IDLE_TIMEOUT)
-            .pool_max_idle_per_host(DEFAULT_POOL_MAX_IDLE_PER_HOST)
-            .build(connector);
+        let connect_timeout = DEFAULT_CONNECT_TIMEOUT;
+        let http2_keep_alive_interval = Some(DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL);
+        let http2_keep_alive_timeout = DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT;
+        let client = build_hyper_client(
+            protocol,
+            connect_timeout,
+            http2_keep_alive_interval,
+            http2_keep_alive_timeout,
+        );
         Self {
             client,
             base_url,
             rpc_prefix: DEFAULT_RPC_PREFIX.to_owned(),
             default_headers: HeaderMap::new(),
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            connect_timeout,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
+            protocol,
+            http2_keep_alive_interval,
+            http2_keep_alive_timeout,
             runtime: None,
         }
+    }
+
+    fn rebuild_client(&mut self) {
+        self.client = build_hyper_client(
+            self.protocol,
+            self.connect_timeout,
+            self.http2_keep_alive_interval,
+            self.http2_keep_alive_timeout,
+        );
+    }
+
+    /// Selects the HTTP wire protocol ([`HttpProtocol::Http1`] or
+    /// [`HttpProtocol::Http2PriorKnowledge`]).
+    pub fn with_protocol(mut self, protocol: HttpProtocol) -> Self {
+        if self.protocol != protocol {
+            self.protocol = protocol;
+            self.rebuild_client();
+        }
+        self
+    }
+
+    /// Switches this transport to prior-knowledge HTTP/2 (`h2c`) multiplexing.
+    pub fn with_http2_prior_knowledge(self) -> Self {
+        self.with_protocol(HttpProtocol::Http2PriorKnowledge)
+    }
+
+    /// Overrides the TCP connect timeout (default: [`DEFAULT_CONNECT_TIMEOUT`]).
+    pub fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self.rebuild_client();
+        self
+    }
+
+    /// Configures client-side HTTP/2 keep-alive `PING` interval and ACK timeout (used when
+    /// [`Self::protocol`] is [`HttpProtocol::Http2PriorKnowledge`]).
+    pub fn with_http2_keep_alive(
+        mut self,
+        interval: Option<Duration>,
+        timeout: Duration,
+    ) -> Self {
+        self.http2_keep_alive_interval = interval;
+        self.http2_keep_alive_timeout = timeout;
+        if matches!(self.protocol, HttpProtocol::Http2PriorKnowledge) {
+            self.rebuild_client();
+        }
+        self
     }
 
     /// Runs HTTP exchanges on an explicit Tokio runtime handle (safe to poll from non-Tokio UI
@@ -227,6 +338,12 @@ impl HyperTransport {
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
+
+    /// Returns the wire protocol configured for this transport.
+    #[inline]
+    pub fn protocol(&self) -> HttpProtocol {
+        self.protocol
+    }
 }
 
 impl Transport for HyperTransport {
@@ -249,12 +366,16 @@ impl Transport for HyperTransport {
             url.push_str(&self.base_url);
             format_rpc_path_into(&self.rpc_prefix, req.name, &mut url);
 
-            let mut http_req = Request::builder()
-                .method(Method::POST)
-                .uri(&url)
+            let mut builder = Request::builder().method(Method::POST).uri(&url);
+            if matches!(self.protocol, HttpProtocol::Http2PriorKnowledge) {
+                builder = builder.version(http::Version::HTTP_2);
+            }
+            let mut http_req = builder
                 .body(Full::new(req.body))
                 .map_err(|err| TransportError::config(format!("failed to build request: {err}")))?;
-            *http_req.headers_mut() = self.default_headers.clone();
+            if !self.default_headers.is_empty() {
+                *http_req.headers_mut() = self.default_headers.clone();
+            }
             http_req
                 .headers_mut()
                 .insert(CONTENT_TYPE, HeaderValue::from_static(req.content_type));

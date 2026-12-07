@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `framework/http-hyper` (`L2` → `L3`): Prior-Knowledge HTTP/2 (`h2c`) Multiplexed Client, Hardened Server Tuning & Live Streaming E2E
+
+- **`packages/framework/http-hyper` (`L2` → `L3`)**:
+  - Added prior-knowledge HTTP/2 (`h2c`) client multiplexing to `HyperTransport` (`HttpProtocol::{Http1, Http2PriorKnowledge}`, `HyperTransport::new_http2`, `with_protocol`, `with_http2_prior_knowledge`, `with_connect_timeout`, `with_http2_keep_alive`, `protocol()`, and `TokioTimer` + adaptive flow control + idle keep-alive pings, plus skipping empty `HeaderMap` clones on the hot path).
+  - Hardened `ServeConfig` with `http2_max_concurrent_streams` (`DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS = 256`), `http2_keep_alive_interval`, `http2_keep_alive_timeout`, and `http2_adaptive_window` wired into `hyper_util::server::conn::auto::Builder`.
+  - Added live HTTP/2 streaming tests (`tests/streaming_body.rs`: single-socket HTTP/2 `DATA` flushing, zero head-of-line blocking concurrent multiplexing, and per-stream `RST_STREAM` cancellation keeping the connection healthy) and `tests/h2c_multiplex.rs` (16-way barrier-synchronized RPCs multiplexed on `max_connections: 1`, `Version::HTTP_2` verification, typed domain errors, `Tag64` & wildcard invalidations, `413` / response byte caps, non-Tokio background runtime, and graceful HTTP/2 `GOAWAY` drain of in-flight RPCs).
+  - Verified 11/11 tests, 5/5 doctests, 0-warning `clippy -D warnings` across `--all-features`, `server`-only, and `client`-only, and Criterion benches (`88.7 µs` HTTP/1.1, `139.3 µs` HTTP/2 single, `1.19 ms` 16-way multiplexed batch).
+
+---
+
 ## Wave 3.21: `framework/sync-server` (`L2` → `L3`) — Horizontal Multi-Node Pub/Sub Room Broker
 
 - **`packages/framework/sync-server`**:

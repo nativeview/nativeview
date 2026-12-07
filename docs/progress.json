@@ -322,12 +322,9 @@
       },
       {
         "id": "http-hyper",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Hyper HTTP/1.1 NvHyperService (hyper::Service + tower_service::Service, Axum verified), streaming ChannelBody + disconnect cancellation, zero-alloc single-frame body collection with 408 timeouts, ServeConfig, and client-only HyperTransport.",
-        "gaps": [
-          "Plain HTTP/1.1 only; multiplexed QUIC/WebTransport/WSS RPC lives in nativeview-rpc-wire."
-        ]
+        "summary": "Hyper HTTP/1.1 & HTTP/2 (h2c) NvHyperService (hyper::Service + tower_service::Service, Axum verified), hardened ServeConfig (max concurrent streams, adaptive flow control, HTTP/2 keep-alive pings, graceful GOAWAY drain), streaming ChannelBody + HTTP/1.1 & HTTP/2 multiplexed DATA streaming and per-stream RST_STREAM disconnect cancellation, zero-alloc single-frame body collection with 408 timeouts + CountingAlloc guards, HTTP/1.1 & prior-knowledge HTTP/2 multiplexed HyperTransport (16-way single-socket barrier E2E + non-Tokio background runtime), and Criterion loopback benches."
       },
       {
         "id": "http-wasip2",

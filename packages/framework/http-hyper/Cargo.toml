@@ -3,7 +3,7 @@ name = "nativeview-http-hyper"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Thin Hyper HTTP/1.1 + HTTP/2 server adapter (tower_service::Service mountable in Axum) and native HTTP/1.1 client Transport for nativeview-server / nativeview-rpc."
+description = "Thin Hyper HTTP/1.1 + HTTP/2 server adapter (tower_service::Service mountable in Axum) and native HTTP/1.1 + HTTP/2 (h2c) client Transport for nativeview-server / nativeview-rpc."
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
@@ -31,8 +31,10 @@ server = [
 client = [
     "hyper/client",
     "hyper/http1",
+    "hyper/http2",
     "hyper-util/client-legacy",
     "hyper-util/http1",
+    "hyper-util/http2",
     "hyper-util/tokio",
 ]
 
@@ -54,6 +56,10 @@ minicbor = { workspace = true }
 
 [[test]]
 name = "axum_adapter"
+required-features = ["server", "client"]
+
+[[test]]
+name = "h2c_multiplex"
 required-features = ["server", "client"]
 
 [[bench]]

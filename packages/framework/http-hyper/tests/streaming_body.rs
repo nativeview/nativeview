@@ -1,5 +1,5 @@
 #![cfg(feature = "server")]
-//! Unit and real loopback HTTP/1.1 TCP streaming tests for [`ChannelBody`] and [`HttpBody`].
+//! Unit and real loopback HTTP/1.1 & HTTP/2 TCP streaming tests for [`ChannelBody`] and [`HttpBody`].
 
 use core::convert::Infallible;
 use core::future::Future;
@@ -255,5 +255,131 @@ async fn hyper_http1_streams_incrementally_and_cancels_producer_on_client_drop()
     }
 
     let _ = shutdown_tx.send(());
+    server_task.await.unwrap();
+}
+
+#[cfg(feature = "client")]
+#[tokio::test]
+async fn hyper_http2_streams_multiplexed_and_cancels_single_stream_on_reset() {
+    use http::Version;
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let (release_tx, release_rx) = oneshot::channel();
+    let (cancel_tx, cancel_rx) = oneshot::channel();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+
+    let svc = StreamingTestService {
+        release_second_chunk: Arc::new(Mutex::new(Some(release_rx))),
+        disconnect_cancelled: Arc::new(Mutex::new(Some(cancel_tx))),
+    };
+    let config = ServeConfig {
+        max_connections: 1,
+        graceful_shutdown_timeout: Duration::from_secs(2),
+        http2_keep_alive_interval: Some(Duration::from_secs(5)),
+        http2_keep_alive_timeout: Duration::from_secs(2),
+        ..ServeConfig::default()
+    };
+    let server_task = tokio::spawn(async move {
+        serve_service_with_config(listener, svc, config, async {
+            let _ = shutdown_rx.await;
+        })
+        .await
+        .unwrap();
+    });
+
+    // Establish ONE persistent HTTP/2 (h2c prior-knowledge) TCP connection.
+    let tcp = TcpStream::connect(addr).await.unwrap();
+    let _ = tcp.set_nodelay(true);
+    let (mut sender, conn) =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(tcp))
+            .await
+            .expect("HTTP/2 handshake must succeed");
+    let conn_task = tokio::spawn(async move {
+        let _ = conn.await;
+    });
+
+    // 1. Start gated `/stream` over HTTP/2 and receive chunk 1 BEFORE chunk 2 is released.
+    let stream_req = Request::builder()
+        .version(Version::HTTP_2)
+        .uri(format!("http://{addr}/stream"))
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let mut stream_resp = sender.send_request(stream_req).await.unwrap();
+    assert_eq!(stream_resp.version(), Version::HTTP_2);
+    assert_eq!(stream_resp.status(), StatusCode::OK);
+
+    let first = tokio::time::timeout(Duration::from_secs(2), stream_resp.frame())
+        .await
+        .expect("HTTP/2 chunk 1 must arrive immediately")
+        .expect("stream must stay open")
+        .expect("valid HTTP/2 frame")
+        .into_data()
+        .expect("data frame");
+    assert_eq!(first, Bytes::from_static(b"SHELL-CHUNK-1\n"));
+
+    // 2. While `/stream` is paused mid-flight, multiplex `/full` on the EXACT SAME TCP connection
+    //    (zero HTTP/1.1 head-of-line blocking!).
+    let full_req = Request::builder()
+        .version(Version::HTTP_2)
+        .uri(format!("http://{addr}/full"))
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let full_resp = sender.send_request(full_req).await.unwrap();
+    assert_eq!(full_resp.version(), Version::HTTP_2);
+    assert_eq!(full_resp.status(), StatusCode::OK);
+    let full_bytes = full_resp.collect().await.unwrap().to_bytes();
+    assert_eq!(full_bytes, Bytes::from_static(b"buffered-ok"));
+
+    // 3. Now release `/stream` and drain chunks 2 & 3 cleanly over the same HTTP/2 connection.
+    release_tx.send(()).unwrap();
+    let rest = stream_resp.collect().await.unwrap().to_bytes();
+    assert_eq!(rest, Bytes::from_static(b"SLOT-CHUNK-2\nTRAILER-CHUNK-3\n"));
+
+    // 4. Start `/keepalive`, read FIRST-FRAME, then drop ONLY that HTTP/2 response stream
+    //    (sending RST_STREAM without closing the TCP connection). The server producer must cancel
+    //    promptly AND the connection must remain usable for subsequent streams.
+    {
+        let ka_req = Request::builder()
+            .version(Version::HTTP_2)
+            .uri(format!("http://{addr}/keepalive"))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let mut ka_resp = sender.send_request(ka_req).await.unwrap();
+        assert_eq!(ka_resp.version(), Version::HTTP_2);
+        let frame = tokio::time::timeout(Duration::from_secs(2), ka_resp.frame())
+            .await
+            .expect("first keepalive frame")
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap();
+        assert_eq!(frame, Bytes::from_static(b"FIRST-FRAME\n"));
+        // Drop ONLY this stream (HTTP/2 RST_STREAM), keeping `sender` alive!
+        drop(ka_resp);
+    }
+    tokio::time::timeout(Duration::from_secs(2), cancel_rx)
+        .await
+        .expect("server producer must cancel promptly on HTTP/2 RST_STREAM")
+        .expect("producer exit notification");
+
+    // 5. Same HTTP/2 TCP connection still serves fresh requests cleanly after RST_STREAM.
+    let post_reset_req = Request::builder()
+        .version(Version::HTTP_2)
+        .uri(format!("http://{addr}/full"))
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let post_reset_resp = sender.send_request(post_reset_req).await.unwrap();
+    assert_eq!(post_reset_resp.version(), Version::HTTP_2);
+    assert_eq!(
+        post_reset_resp.collect().await.unwrap().to_bytes(),
+        Bytes::from_static(b"buffered-ok")
+    );
+
+    drop(sender);
+    let _ = shutdown_tx.send(());
+    let _ = conn_task.await;
     server_task.await.unwrap();
 }

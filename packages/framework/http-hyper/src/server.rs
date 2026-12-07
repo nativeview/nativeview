@@ -21,6 +21,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
 use crate::body::{collect_body_limited_timeout, BodyReadError};
+use crate::{DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL, DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT};
 
 /// Default HTTP/1.1 header read timeout protecting against slowloris connections.
 pub const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -30,6 +31,9 @@ pub const DEFAULT_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Default concurrent TCP connection limit guarding FD and task exhaustion.
 pub const DEFAULT_MAX_CONNECTIONS: usize = 4096;
+
+/// Default maximum concurrent HTTP/2 streams accepted per TCP connection.
+pub const DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS: u32 = 256;
 
 /// Default graceful shutdown drain timeout waiting for in-flight connections to close.
 pub const DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -48,6 +52,14 @@ pub struct ServeConfig {
     pub graceful_shutdown_timeout: Duration,
     /// Backoff duration after resource-exhaustion `accept()` errors (`EMFILE`/`ENFILE`).
     pub accept_error_backoff: Duration,
+    /// Maximum concurrent HTTP/2 streams permitted per connection (`SETTINGS_MAX_CONCURRENT_STREAMS`).
+    pub http2_max_concurrent_streams: u32,
+    /// Optional interval between server-initiated HTTP/2 keep-alive `PING` frames.
+    pub http2_keep_alive_interval: Option<Duration>,
+    /// Timeout waiting for an HTTP/2 keep-alive `PING` ACK before closing the connection.
+    pub http2_keep_alive_timeout: Duration,
+    /// Enables Hyper's adaptive HTTP/2 flow-control window sizing (recommended for streaming SSR).
+    pub http2_adaptive_window: bool,
 }
 
 impl Default for ServeConfig {
@@ -57,6 +69,10 @@ impl Default for ServeConfig {
             max_connections: DEFAULT_MAX_CONNECTIONS,
             graceful_shutdown_timeout: DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT,
             accept_error_backoff: DEFAULT_ACCEPT_ERROR_BACKOFF,
+            http2_max_concurrent_streams: DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS,
+            http2_keep_alive_interval: Some(DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL),
+            http2_keep_alive_timeout: DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT,
+            http2_adaptive_window: true,
         }
     }
 }
@@ -332,7 +348,6 @@ where
         let io = TokioIo::new(stream);
         let svc = service.clone();
         let watcher = graceful.watcher();
-        let header_read_timeout = config.header_read_timeout;
 
         tokio::spawn(async move {
             let _permit = permit;
@@ -340,8 +355,14 @@ where
             builder
                 .http1()
                 .timer(TokioTimer::new())
-                .header_read_timeout(header_read_timeout);
-            builder.http2().timer(TokioTimer::new());
+                .header_read_timeout(config.header_read_timeout);
+            builder
+                .http2()
+                .timer(TokioTimer::new())
+                .adaptive_window(config.http2_adaptive_window)
+                .max_concurrent_streams(config.http2_max_concurrent_streams.max(1))
+                .keep_alive_interval(config.http2_keep_alive_interval)
+                .keep_alive_timeout(config.http2_keep_alive_timeout);
             let conn = builder.serve_connection(io, svc);
             let _ = watcher.watch(conn).await;
         });
