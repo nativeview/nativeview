@@ -1,6 +1,7 @@
 //! Repository hygiene invariants: open-only BACKLOG, generated-file naming & zero tracked
 //! artifacts, `Zero-JSON` ban, personal paths/endpoints ratchet, crate `README.md` + doctest
-//! hook enforcement, and the monotonic 650-line production `.rs` ratchet across `packages/` + `hosts/`.
+//! hook enforcement, and the monotonic 650-line production source ratchet across all languages
+//! (`CODE_EXTS`) in `packages/`, `hosts/`, and `examples/`.
 
 pub mod bench;
 pub mod component_dispatch;
@@ -33,7 +34,8 @@ use crate::{
 
 pub const MAX_PROD_LINES: usize = 650;
 
-/// Strictly sorted monotonic allowlist of production `.rs` files > 650 lines across `packages/`, `hosts/` and `examples/`.
+/// Strictly sorted monotonic allowlist of production source files > 650 lines across `packages/`,
+/// `hosts/`, and `examples/` (all languages in `CODE_EXTS`).
 /// Fails if any listed file exceeds its ceiling OR drops to <= 650 lines (forcing ratchet downward to zero).
 pub const EXISTING_OVERSIZE_ALLOWLIST: &[(&str, usize)] = &[];
 
@@ -418,8 +420,41 @@ fn has_readme_doctest_attr(ast: &syn::File) -> bool {
     })
 }
 
-/// Monotonic 650-line production `.rs` file ratchet across `packages/`, `hosts/` and `examples/`.
+/// Monotonic 650-line production source file ratchet across `packages/`, `hosts/`, and `examples/`
+/// covering every language in [`crate::source_files::CODE_EXTS`] (excluding tests, benches, e2e,
+/// generated outputs, and `.gradle.kts` via [`RepoIndex::is_production_source`]).
 pub fn check_production_file_sizes(idx: &RepoIndex) -> Vec<Violation> {
+    let mut files = idx.files_under("packages");
+    files.extend(idx.files_under("hosts"));
+    files.extend(idx.files_under("examples"));
+    assert!(
+        !files.is_empty(),
+        "expected source files under packages/, hosts/ and examples/"
+    );
+
+    let mut checked = 0usize;
+    let violations = check_production_file_sizes_with(
+        files.iter().map(String::as_str),
+        |rel| idx.is_production_source(rel),
+        |rel| {
+            let text = idx.read_text(rel)?;
+            checked += 1;
+            Some(text)
+        },
+    );
+    assert!(
+        checked > 0,
+        "expected production source files under packages/, hosts/ and examples/"
+    );
+    violations
+}
+
+/// Pure file-size ratchet core used by [`check_production_file_sizes`] and unit tests.
+pub fn check_production_file_sizes_with<'a>(
+    files: impl IntoIterator<Item = &'a str>,
+    is_prod: impl Fn(&str) -> bool,
+    mut read_text: impl FnMut(&str) -> Option<String>,
+) -> Vec<Violation> {
     assert!(
         EXISTING_OVERSIZE_ALLOWLIST
             .windows(2)
@@ -430,25 +465,17 @@ pub fn check_production_file_sizes(idx: &RepoIndex) -> Vec<Violation> {
     let mut still_oversize = BTreeSet::new();
     let mut violations = Vec::new();
 
-    let mut rs_files = idx.rs_files_under("packages");
-    rs_files.extend(idx.rs_files_under("hosts"));
-    rs_files.extend(idx.rs_files_under("examples"));
-    assert!(
-        !rs_files.is_empty(),
-        "expected Rust files under packages/, hosts/ and examples/"
-    );
-
-    for rel in rs_files {
-        if !idx.is_production_source(&rel) {
+    for rel in files {
+        if !is_prod(rel) {
             continue;
         }
-        let Some(content) = idx.read_text(&rel) else {
+        let Some(content) = read_text(rel) else {
             continue;
         };
         let lines = content.lines().count();
         if lines > MAX_PROD_LINES {
-            if let Some(&max_lines) = allowlist.get(rel.as_str()) {
-                still_oversize.insert(rel.clone());
+            if let Some(&max_lines) = allowlist.get(rel) {
+                still_oversize.insert(rel.to_owned());
                 if lines > max_lines {
                     violations.push(Violation::new(
                         rel,
@@ -462,7 +489,7 @@ pub fn check_production_file_sizes(idx: &RepoIndex) -> Vec<Violation> {
                     rel,
                     0,
                     format!("{lines} lines (limit {MAX_PROD_LINES})"),
-                    "Production Rust file exceeds 650 lines; split into focused submodules",
+                    "Production source file exceeds 650 lines; split into focused submodules",
                 ));
             }
         }

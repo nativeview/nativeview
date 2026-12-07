@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Multi-Language `[INV:max-650-lines]` Enforcement & Monolith Splitting
+
+- **Multi-language mechanical guard (`packages/tools/arch-invariants/src/hygiene/mod.rs`)**: extended `check_production_file_sizes` from `.rs`-only to every production language in `CODE_EXTS` (`.rs`, `.c`/`.cpp`/`.h`/`.hpp`, `.m`/`.mm`, `.swift`, `.kt`/`.kts`, `.java`, `.dart`, `.ts`/`.tsx`/`.js`/`.mjs`/`.cjs`/`.jsx`, `.qml`, `.cs`) across `packages/`, `hosts/`, and `examples/` with an empty `EXISTING_OVERSIZE_ALLOWLIST` (`&[]`), reusing `RepoIndex::is_production_source` (test/bench/e2e/`*.generated.*`/generated Java/`.gradle.kts` exemptions) and backed by unit & `RepoIndex::overlaid` tests in `tests/suite/unit_tests/file_sizes.rs`.
+- **Multi-file C/ObjC module builds (`packages/tools/module-build/src/lib.rs`)**: added `extra_files` to `WinCoreConfig`, `LinuxCoreConfig`, and `LinuxPkgCoreConfig` so split C platform cores compile cleanly in both Cargo `build.rs` and CMake without duplicating build glue.
+- **26 monoliths split strictly `<= 650` lines (zero allowlist entries)**: split all 25 oversize non-Rust production files across OS modules (`desktop-menu` Apple/Linux/Windows/GTK/Qt/C helpers, `app-scene` C++/Windows/UIKit/Android, `clipboard` Windows, `filesystem` Apple/Linux/Windows, `charts` Android/Dart, `layout-yoga` C shim, `video` Apple, `widgets` Windows), core host libraries (`host-cxx` `direct_hybrid.hpp`, `host-java` `RuntimeSurface.java`, `host-dart` `hybrid_ffi.dart` & `runtime_session.dart`), and native backends/hosts (`android-shell` `EventsJni.cpp`, `backends/gtk` `Host.cpp`, `backends/qt` `Host.cpp`, `backends/apple` `ComponentHost.mm`, `backends/compose` `NvSurfaceController.kt`, `backends/android` `NvAndroidViewSurface.java`), plus split `hosts/web-shell/e2e/run.mjs` (2,745 → 266 lines across 7 focused suite modules).
+
+---
+
 ## `AriaCurrent` Multi-Platform Parity, C ABI Async `poll_work` + Wake Callback, `view!`-Aware `solid_sinks`, & Hygiene Cleanup
 
 - **Pre-existing hygiene & clippy closure (`fb5b8710fe`)**: wired `README.md` doctests in `packages/modules/graph-layout/src/lib.rs`, renamed stutter-named `packages/modules/gpu-canvas/tests/scene_and_gpu.rs` → `scene.rs` and `packages/modules/haptics/windows/NvHapticsWin.cpp` → `Core.cpp`, added a colocated Criterion benchmark in `packages/modules/gpu-canvas/benches/bench.rs`, migrated `outline` / `outline_pixels` tests to `nativeview_test_support::install_counting_allocator!()`, and verified `nativeview-hybrid-spec` and `wasm32` `nativeview-studio-workspace-app` clippy clean.

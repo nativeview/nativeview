@@ -41,7 +41,7 @@ fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_
         &v_doctest,
     );
     assert_no_violations(
-        "Production Rust file size <= 650 lines across packages/, hosts/ and examples/ (monotonic ratchet)",
+        "Production source file size <= 650 lines across all languages in packages/, hosts/ and examples/ (monotonic ratchet)",
         &hygiene::check_production_file_sizes(idx),
     );
     assert_no_violations(
@@ -75,6 +75,15 @@ fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_
         }
     }
     assert_no_violations("Zero hardcoded *_SCHEMA_HASH hex literals", &v_hashes);
+}
+
+/// Enforces [INV:max-650-lines] across every production language in `packages/`, `hosts/`, and `examples/`.
+#[test]
+fn production_file_sizes_all_languages_under_650_lines() {
+    assert_no_violations(
+        "Production source file size <= 650 lines across all languages in packages/, hosts/ and examples/ ([INV:max-650-lines])",
+        &hygiene::check_production_file_sizes(repo_index()),
+    );
 }
 
 /// Enforces [INV:single-scene-abi].

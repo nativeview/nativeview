@@ -12,6 +12,7 @@ mod app_export;
 mod ast;
 mod dup_functions;
 mod example_deps;
+mod file_sizes;
 mod graph;
 mod layout_and_specs;
 mod manifest_boundaries;
