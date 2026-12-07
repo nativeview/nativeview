@@ -347,7 +347,7 @@ pub(crate) fn use_form_value<M>(
         }
         c.ensure_text_field(&field, init_val.as_ref());
         let d = c.take_restored_draft(&field).filter(|d| d != init_val.as_ref());
-        if c.text_ref(&field) != Some(init_val.as_ref()) {
+        if d.is_none() && c.text_ref(&field) != Some(init_val.as_ref()) {
             c.set_text(&field, init_val.as_ref());
         }
         d
@@ -374,12 +374,15 @@ pub(crate) fn use_form_value<M>(
                 c.take_restored_draft(&field).filter(|d| d != next.as_ref())
             });
         }
-        let differs = ctrl.with_untracked(|c| c.text_ref(&field) != Some(next.as_ref()));
-        if differs {
-            ctrl.with_mut(|c| c.set_text(&field, next.as_ref()));
-        }
-        if let Some(d) = swapped_draft {
+        let target = if let Some(d) = swapped_draft {
             untrack(|| (on_draft.borrow_mut())(d));
+            untrack(|| value_copy.get())
+        } else {
+            next
+        };
+        let differs = ctrl.with_untracked(|c| c.text_ref(&field) != Some(target.as_ref()));
+        if differs {
+            ctrl.with_mut(|c| c.set_text(&field, target.as_ref()));
         }
     });
 }
@@ -414,20 +417,20 @@ pub(crate) fn use_form_value_pair(
         ctrl.with_mut(|c| {
             let d1 = first_name.and_then(|field| {
                 c.ensure_text_field(field, f_val);
-                let d = c.take_restored_draft(field).filter(|d| d != f_val);
-                if c.text_ref(field) != Some(f_val) {
-                    c.set_text(field, f_val);
-                }
-                d
+                c.take_restored_draft(field).filter(|d| d != f_val)
             });
             let d2 = second_name.and_then(|field| {
                 c.ensure_text_field(field, s_val);
-                let d = c.take_restored_draft(field).filter(|d| d != s_val);
-                if c.text_ref(field) != Some(s_val) {
+                c.take_restored_draft(field).filter(|d| d != s_val)
+            });
+            if d1.is_none() && d2.is_none() {
+                if let Some(field) = first_name && c.text_ref(field) != Some(f_val) {
+                    c.set_text(field, f_val);
+                }
+                if let Some(field) = second_name && c.text_ref(field) != Some(s_val) {
                     c.set_text(field, s_val);
                 }
-                d
-            });
+            }
             (d1, d2)
         })
     }
@@ -461,22 +464,33 @@ pub(crate) fn use_form_value_pair(
             );
             (pair.0.is_some() || pair.1.is_some()).then_some(pair)
         } else {
-            ctrl.with_mut(|c| {
-                if let Some(ref field) = first_name
-                    && c.text_ref(field) != Some(next_first.as_ref())
-                {
-                    c.set_text(field, next_first.as_ref());
-                }
-                if let Some(ref field) = second_name
-                    && c.text_ref(field) != Some(next_second.as_ref())
-                {
-                    c.set_text(field, next_second.as_ref());
-                }
-            });
             None
         };
-        if let Some((v1, v2)) = swapped {
+        let (target_first, target_second) = if let Some((v1, v2)) = swapped {
             untrack(|| (on_drafts.borrow_mut())(v1, v2));
+            untrack(|| (first_value.get(), second_value.get()))
+        } else {
+            (next_first, next_second)
+        };
+        let (diff1, diff2) = ctrl.with_untracked(|c| {
+            (
+                first_name
+                    .as_deref()
+                    .is_some_and(|f| c.text_ref(f) != Some(target_first.as_ref())),
+                second_name
+                    .as_deref()
+                    .is_some_and(|f| c.text_ref(f) != Some(target_second.as_ref())),
+            )
+        });
+        if diff1 || diff2 {
+            ctrl.with_mut(|c| {
+                if diff1 && let Some(ref field) = first_name {
+                    c.set_text(field, target_first.as_ref());
+                }
+                if diff2 && let Some(ref field) = second_name {
+                    c.set_text(field, target_second.as_ref());
+                }
+            });
         }
     });
 }

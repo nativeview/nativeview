@@ -139,7 +139,7 @@ fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
 }
 
 #[inline]
-fn is_dom_focusable(el: &web_sys::Element) -> bool {
+pub(crate) fn is_dom_focusable(el: &web_sys::Element) -> bool {
     if el.has_attribute("hidden") || el.has_attribute("disabled") || !is_dom_rendered(el) {
         return false;
     }
@@ -150,6 +150,22 @@ fn is_dom_focusable(el: &web_sys::Element) -> bool {
         || (tag.eq_ignore_ascii_case("A") && el.has_attribute("href"))
         || el.has_attribute("tabindex")
         || el.dyn_ref::<web_sys::HtmlElement>().is_some_and(|h| h.is_content_editable())
+}
+
+/// Returns `true` when `el` or any ancestor strictly inside `keeper` is DOM-focusable, matching
+/// native [`nativeview_engine::press_focus_target`].
+pub(crate) fn has_focusable_inside(el: &web_sys::Element, keeper: &web_sys::Element) -> bool {
+    let mut cur = Some(el.clone());
+    while let Some(node) = cur {
+        if node.is_same_node(Some(keeper)) {
+            return false;
+        }
+        if is_dom_focusable(&node) {
+            return true;
+        }
+        cur = node.parent_element();
+    }
+    false
 }
 
 #[inline]

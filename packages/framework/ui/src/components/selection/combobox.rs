@@ -511,7 +511,7 @@ pub fn Combobox(
                         .role(AriaRole::ListBox)
                         .multiselectable(multi),
                 )
-                .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+                .with(InteractionProps::new().keep_focus_on_press(true))
                 .style(move || listbox_popover_style(&use_theme()))
                 .on_custom("close", move |_| {
                     state.with_mut(|s| s.close());

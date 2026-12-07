@@ -416,7 +416,13 @@ pub fn Tooltip(
                     let _ = apply_action.try_call(act);
                 })
                 .on_key(InteractionEvent::KeyDown, move |cx| {
-                    if !matches!(cx.event().key(), "Escape" | "Esc") {
+                    let ev = cx.event();
+                    if ev.is_composing()
+                        || ev.meta()
+                        || ev.ctrl()
+                        || ev.alt()
+                        || !matches!(ev.key(), "Escape" | "Esc")
+                    {
                         return;
                     }
                     if untrack(is_open) {

@@ -3,7 +3,7 @@
 //! - Calendar single-step keyboard navigation (`ArrowRight` +1 day, not +2), `DateRangePicker`
 //!   single-Enter anchor set, guarded hover & `onpointerleave` clearing, and nested `Escape`
 //!   stop-propagation isolation inside an open `Dialog`
-//! - `Combobox` closed single-select label display, `tab_index: -1` on listbox, and nested `Escape`
+//! - `Combobox` closed single-select label display, `keep_focus_on_press` on listbox, and nested `Escape`
 //! - `Tooltip` hover + keyboard focus coordination
 //! - Drift-free pointer drags & live prop synchronization on `SplitPane` and `BottomSheet`
 //! - `VirtualList` `scroll_seq` `1 -> 0 -> 1` reset
@@ -177,10 +177,23 @@ fn calendar_single_step_nav_range_hover_leave_and_nested_escape_isolation() {
     // 1. Combobox closed single-select input shows selected option's label!
     let cb_input = h.find("nested-cb-input");
     assert_eq!(h.raw_str(cb_input, "value"), Some("Rust (Native + WASM)"));
-    // Open Combobox -> listbox has tab_index == -1; Escape closes ONLY Combobox, NOT Dialog!
+    // Open Combobox -> listbox keeps focus on press (never steals input focus); Escape closes ONLY Combobox, NOT Dialog!
     h.press("nested-cb-input");
     let lb = h.find("nested-cb-listbox");
-    assert_eq!(h.raw_str(lb, "tabIndex"), Some("-1"));
+    let lb_inter = h.surface.store().row::<nativeview_tables::tables::Interaction>(lb);
+    assert!(!lb_inter.focusable(), "combobox listbox container must not be focusable");
+    assert!(lb_inter.keep_focus_on_press(), "combobox listbox container must keep focus on press");
+    assert_eq!(h.raw_str(lb, "tabIndex"), None);
+    assert_eq!(
+        nativeview_engine::press_focus_target(
+            h.surface.store(),
+            &nativeview_tables::semantics::StaticSemanticOracle,
+            Some(lb),
+            Some(cb_input),
+        ),
+        Some(cb_input),
+        "pressing combobox listbox must keep focus on the combobox input"
+    );
     h.keydown("nested-cb-input", "Escape", false);
     assert!(h.maybe_find("nested-cb-listbox").is_none());
     assert!(

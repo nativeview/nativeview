@@ -241,9 +241,6 @@ pub fn RangeSlider(
         },
     );
 
-    let label_id_low = label_id_str.clone();
-    let label_id_high = label_id_str;
-
     let low_hidden = low_name.map(|field| {
         HiddenInput::builder()
             .name(field)
@@ -358,12 +355,13 @@ pub fn RangeSlider(
                             AriaProps::new()
                                 .role(AriaRole::Slider)
                                 .label(OptTextProp::Derived(Box::new(move || {
-                                    Some(low_label_copy.get())
-                                })))
-                                .labelled_by(OptTextProp::Derived(Box::new(move || {
-                                    label_copy
-                                        .get()
-                                        .map(|_| Cow::Owned(label_id_low.clone()))
+                                    let thumb = low_label_copy.get();
+                                    Some(match label_copy.get() {
+                                        Some(group) if !group.is_empty() => {
+                                            Cow::Owned(format!("{group} — {thumb}"))
+                                        }
+                                        _ => thumb,
+                                    })
                                 })))
                                 .described_by(OptTextProp::Derived(Box::new(move || {
                                     merge_aria_describedby(None, tip_ctx).map(Cow::Owned)
@@ -424,12 +422,13 @@ pub fn RangeSlider(
                             AriaProps::new()
                                 .role(AriaRole::Slider)
                                 .label(OptTextProp::Derived(Box::new(move || {
-                                    Some(high_label_copy.get())
-                                })))
-                                .labelled_by(OptTextProp::Derived(Box::new(move || {
-                                    label_copy
-                                        .get()
-                                        .map(|_| Cow::Owned(label_id_high.clone()))
+                                    let thumb = high_label_copy.get();
+                                    Some(match label_copy.get() {
+                                        Some(group) if !group.is_empty() => {
+                                            Cow::Owned(format!("{group} — {thumb}"))
+                                        }
+                                        _ => thumb,
+                                    })
                                 })))
                                 .described_by(OptTextProp::Derived(Box::new(move || {
                                     merge_aria_describedby(None, tip_ctx).map(Cow::Owned)

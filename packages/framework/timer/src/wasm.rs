@@ -10,13 +10,25 @@ use js_sys::Function;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
+const MAX_TIMEOUT_MS = 2147483647;
 export function nvStartTimer(ms, cb) {
   let active = true;
-  const id = setTimeout(() => {
-    if (!active) return;
-    active = false;
-    cb(true);
-  }, ms);
+  let remaining = ms;
+  let id = 0;
+  const schedule = () => {
+    const chunk = remaining > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : remaining;
+    remaining -= chunk;
+    id = setTimeout(() => {
+      if (!active) return;
+      if (remaining > 0) {
+        schedule();
+        return;
+      }
+      active = false;
+      cb(true);
+    }, chunk);
+  };
+  schedule();
   return () => {
     if (!active) return;
     active = false;

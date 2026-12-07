@@ -112,20 +112,21 @@ pub fn RadioGroup(
     let error_id_str = format!("{base_id}-error");
     let helper_id_str = format!("{base_id}-helper");
 
-    let on_nav = Callback::new(move |(from, key): (usize, String)| {
+    let on_nav = Callback::new(move |(from, key): (usize, &'static str)| {
         if untrack(|| disabled_copy.get()) {
             return;
         }
+        let Some(handler) = on_change else {
+            return;
+        };
         let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
         let next_val = untrack(|| {
             options_copy.with(|opts| {
-                radio_nav_index(opts, Some(from), &key, is_rtl)
+                radio_nav_index(opts, Some(from), key, is_rtl)
                     .map(|idx| opts[idx].value.clone())
             })
         });
-        if let Some(v) = next_val
-            && let Some(handler) = on_change
-        {
+        if let Some(v) = next_val {
             let _ = handler.try_call(v);
         }
     });
@@ -259,7 +260,10 @@ pub fn RadioGroup(
                     AriaProps::new()
                         .role(AriaRole::RadioGroup)
                         .label(OptTextProp::Derived(Box::new(move || {
-                            a11y_copy.get().or_else(|| label_copy.get())
+                            a11y_copy
+                                .get()
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| label_copy.get())
                         })))
                         .orientation(move || {
                             Some(match orientation_copy.get() {
@@ -268,9 +272,13 @@ pub fn RadioGroup(
                             })
                         })
                         .labelled_by(OptTextProp::Derived(Box::new(move || {
-                            label_copy
-                                .get()
-                                .map(|_| Cow::Owned(label_id_aria.clone()))
+                            if a11y_copy.get().is_some_and(|s| !s.is_empty()) {
+                                None
+                            } else {
+                                label_copy
+                                    .get()
+                                    .map(|_| Cow::Owned(label_id_aria.clone()))
+                            }
                         })))
                         .described_by(OptTextProp::Derived(Box::new(move || {
                             if error_copy.get().is_some() {
@@ -317,7 +325,7 @@ fn RadioOption(
     disabled: Prop<bool>,
     #[prop(default)] aria_describedby: OptTextProp,
     on_select: Callback<String>,
-    on_nav: Callback<(usize, String)>,
+    on_nav: Callback<(usize, &'static str)>,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
     let index = index.into_copy();
@@ -450,17 +458,22 @@ fn RadioOption(
             {
                 return;
             }
-            match ev.key() {
+            let nav_key = match ev.key() {
                 " " | "Space" => {
                     cx.stop_propagation();
                     let _ = on_select.try_call(key_val.clone());
+                    return;
                 }
-                k @ ("ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End") => {
-                    cx.stop_propagation();
-                    let _ = on_nav.try_call((untrack(|| index.get()), k.to_owned()));
-                }
-                _ => {}
-            }
+                "ArrowUp" => "ArrowUp",
+                "ArrowDown" => "ArrowDown",
+                "ArrowLeft" => "ArrowLeft",
+                "ArrowRight" => "ArrowRight",
+                "Home" => "Home",
+                "End" => "End",
+                _ => return,
+            };
+            cx.stop_propagation();
+            let _ = on_nav.try_call((untrack(|| index.get()), nav_key));
         })
         .child(ring)
         .child(Text(move || label.get()).style(move || {

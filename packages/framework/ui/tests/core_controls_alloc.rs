@@ -112,3 +112,90 @@ fn typeahead_and_radio_navigation_are_allocation_free_when_warm() {
     assert_eq!(allocs, 0, "typeahead/radio navigation allocated {allocs} times");
     assert!(hits >= 200, "expected matches, got {hits}");
 }
+
+#[test]
+fn select_and_radio_component_keydown_handlers_are_allocation_free() {
+    use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_tables::TestIdExt;
+    use nativeview_ui::{RadioGroup, Select, Theme, ThemeProvider};
+    use nativeview_view::{view, ReactiveSurface};
+
+    let mut backend = HeadlessBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 },
+    );
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let opts = vec![
+            ListOption::new("a", "Alpha"),
+            ListOption::new("b", "Beta"),
+            ListOption::new("c", "Gamma"),
+        ];
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Select(test_id: "sel", options: opts.clone())
+                RadioGroup(test_id: "rg", options: opts)
+            }
+        }
+    });
+    surface
+        .commit_to(FrameId::ZERO.next(), &mut backend)
+        .expect("initial commit");
+
+    let sel_trigger = surface.store().find_by_test_id("sel-trigger").expect("select trigger");
+    let rg_a = surface.store().find_by_test_id("rg-a").expect("radio option a");
+
+    // Open Select once and warm dispatch buffers.
+    let mut open_batch = EventBatchBuf::new();
+    open_batch.push_key_down(
+        SurfaceId::ROOT,
+        sel_trigger,
+        TimestampUs(1_000),
+        "ArrowDown",
+        "",
+        EventFlags::EMPTY,
+        0,
+    );
+    assert!(surface.dispatch_events(open_batch.as_validated()));
+    surface
+        .commit_to(FrameId::ZERO.next().next(), &mut backend)
+        .expect("open commit");
+
+    let mut sel_down = EventBatchBuf::new();
+    sel_down.push_key_down(
+        SurfaceId::ROOT,
+        sel_trigger,
+        TimestampUs(2_000),
+        "ArrowDown",
+        "",
+        EventFlags::EMPTY,
+        0,
+    );
+    let mut rg_down = EventBatchBuf::new();
+    rg_down.push_key_down(
+        SurfaceId::ROOT,
+        rg_a,
+        TimestampUs(3_000),
+        "ArrowDown",
+        "",
+        EventFlags::EMPTY,
+        0,
+    );
+
+    // Warm one dispatch on each so any lazy runtime Vec capacity is already reserved.
+    assert!(surface.dispatch_events(sel_down.as_validated()));
+    assert!(surface.dispatch_events(rg_down.as_validated()));
+
+    let (ok, allocs) = count_allocs(|| {
+        let mut ok = true;
+        for _ in 0..100 {
+            ok &= surface.dispatch_events(sel_down.as_validated());
+            ok &= surface.dispatch_events(rg_down.as_validated());
+        }
+        ok
+    });
+    assert!(ok);
+    assert_eq!(allocs, 0, "Select/RadioGroup component keydown allocated {allocs} times");
+}

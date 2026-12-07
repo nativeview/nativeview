@@ -22,13 +22,18 @@ const GRID_EPS: f64 = 1e-9;
 /// of a non-terminating value (`1/3 * 10^p` stays `≈ .33` off a whole number).
 const DECIMAL_EPS: f64 = 4.0 * f64::EPSILON;
 
+/// Upper bound on scaled integer magnitude (`1e15 < 2^53 ≈ 9e15`) so `round()` never loses exact
+/// integer precision and `scaled * DECIMAL_EPS` never reaches `0.5`.
+const MAX_EXACT_SCALED: f64 = 1e15;
+
 #[inline]
 fn positive_zero(v: f64) -> f64 {
     if v == 0.0 { 0.0 } else { v }
 }
 
 /// Smallest number of decimal places (`0..=15`) that represents `v` exactly up to a relative
-/// tolerance, or `None` when `v` needs more (e.g. `1.0 / 3.0`).
+/// tolerance inside the exact `f64` integer range, or `None` when `v` needs more (e.g. `2.0 / 3.0`,
+/// `PI`) or overflows exact integer representation.
 #[inline]
 fn decimal_places(v: f64) -> Option<u8> {
     if v == 0.0 {
@@ -38,7 +43,9 @@ fn decimal_places(v: f64) -> Option<u8> {
     (0..=MAX_PLACES).find(|&p| {
         let scaled = a * POW10[p as usize];
         let whole = scaled.round();
-        whole != 0.0 && (scaled - whole).abs() <= scaled * DECIMAL_EPS
+        whole != 0.0
+            && whole < MAX_EXACT_SCALED
+            && (scaled - whole).abs() <= (scaled * DECIMAL_EPS).min(1e-3)
     })
 }
 
@@ -62,13 +69,20 @@ impl SliderRange {
             (0.0, 0.0)
         };
         let span = max - min;
-        let step = (step.is_finite() && step > 0.0 && span > 0.0 && step >= span * MIN_STEP_FRACTION)
+        let min_step = if span.is_finite() {
+            span * MIN_STEP_FRACTION
+        } else {
+            (max * 0.5 - min * 0.5) * (2.0 * MIN_STEP_FRACTION)
+        };
+        let step = (step.is_finite() && step > 0.0 && max > min && step >= min_step)
             .then_some(step);
         let bound_places = decimal_places(min).zip(decimal_places(max)).map(|(a, b)| a.max(b));
-        let places = match step {
-            Some(s) => decimal_places(s).zip(bound_places).map(|(a, b)| a.max(b)),
-            None => None,
-        };
+        let places = step.and_then(|s| {
+            let p = decimal_places(s)?.max(bound_places?);
+            let scale = POW10[p as usize];
+            let in_range = |v: f64| (v.abs() * scale) < MAX_EXACT_SCALED;
+            (in_range(min) && in_range(max) && in_range(s)).then_some(p)
+        });
         Self { min, max, step, places }
     }
 
@@ -107,7 +121,23 @@ impl SliderRange {
     /// Grid value `min + n * step`, clamped into the range (the top stop is `max` itself).
     #[inline]
     fn grid_value(&self, n: f64, step: f64) -> f64 {
-        let v = self.min + n * step;
+        if !n.is_finite() {
+            return if n.is_sign_positive() { self.max } else { self.min };
+        }
+        if n <= 0.0 {
+            return self.min;
+        }
+        let delta = n * step;
+        let v = if delta.is_finite() {
+            self.min + delta
+        } else {
+            let half = (n * 0.5) * step;
+            if half.is_finite() {
+                (self.min + half) + half
+            } else {
+                self.max
+            }
+        };
         if v >= self.max {
             self.max
         } else if v <= self.min {
@@ -117,10 +147,15 @@ impl SliderRange {
         }
     }
 
-    /// `(v - min) / step` grid coordinate.
+    /// `(v - min) / step` grid coordinate (overflow-safe when `v - min` exceeds `f64::MAX`).
     #[inline]
     fn grid_coord(&self, v: f64, step: f64) -> f64 {
-        (v - self.min) / step
+        let diff = v - self.min;
+        if diff.is_finite() {
+            diff / step
+        } else {
+            v / step - self.min / step
+        }
     }
 
     /// Clamps `raw` into the range and snaps it to the nearest grid stop (`max` is always a stop,
@@ -179,7 +214,18 @@ impl SliderRange {
         };
         let d = f64::from(delta);
         let Some(s) = self.step else {
-            return self.round((cur + d * self.span() / 100.0).clamp(self.min, self.max));
+            if delta == 0 || self.max <= self.min {
+                return self.round(cur);
+            }
+            let frac = d / 100.0;
+            let span = self.span();
+            let next = if span.is_finite() {
+                cur + frac * span
+            } else {
+                let half = (self.max * 0.5 - self.min * 0.5) * frac;
+                (cur + half) + half
+            };
+            return self.round(next.clamp(self.min, self.max));
         };
         let k = self.grid_coord(cur, s);
         let nearest = k.round();
@@ -207,18 +253,30 @@ impl SliderRange {
         } else if frac >= 1.0 {
             self.max
         } else {
-            self.quantize(self.min + frac * self.span())
+            let span = self.span();
+            let v = if span.is_finite() {
+                self.min + frac * span
+            } else {
+                self.min * (1.0 - frac) + self.max * frac
+            };
+            self.quantize(v)
         }
     }
 
     /// Position of `value` along the track in `0.0..=100.0`.
     #[inline]
     pub fn percent(&self, value: f64) -> f32 {
-        let span = self.span();
-        if span <= 0.0 || !value.is_finite() {
+        if self.max <= self.min || !value.is_finite() {
             return 0.0;
         }
-        (((value - self.min) / span).clamp(0.0, 1.0) * 100.0) as f32
+        let span = self.span();
+        let frac = if span.is_finite() {
+            (value - self.min) / span
+        } else {
+            let half_span = self.max * 0.5 - self.min * 0.5;
+            (value * 0.5 - self.min * 0.5) / half_span
+        };
+        (frac.clamp(0.0, 1.0) * 100.0) as f32
     }
 
     /// Formats `value` with exactly the precision quantization uses (`min=0.25, step=0.5` shows
@@ -378,5 +436,61 @@ mod tests {
         assert_eq!(pick_range_thumb(0.0, 0.0, 5.0, 1e-6), Some(1));
         assert_eq!(pick_range_thumb(20.0, 80.0, 70.0, 1e-6), Some(1));
         assert_eq!(pick_range_thumb(20.0, 80.0, 50.0, 1e-6), Some(0), "equidistant picks low");
+    }
+
+    #[test]
+    fn non_terminating_and_large_bound_steps_do_not_pick_fake_decimal_places() {
+        assert_eq!(decimal_places(2.0 / 3.0), None);
+        assert_eq!(decimal_places(10.0 / 3.0), None);
+        assert_eq!(decimal_places(std::f64::consts::PI), None);
+        assert_eq!(decimal_places(1e15), None);
+
+        let two_thirds = SliderRange::new(0.0, 10.0, 2.0 / 3.0);
+        assert_eq!(two_thirds.places, None);
+        assert_eq!(two_thirds.format(two_thirds.quantize(0.67)), (2.0_f64 / 3.0).to_string());
+
+        let ten_thirds = SliderRange::new(0.0, 20.0, 10.0 / 3.0);
+        assert_eq!(ten_thirds.places, None);
+
+        let pi = SliderRange::new(0.0, 10.0, std::f64::consts::PI);
+        assert_eq!(pi.places, None);
+        assert_eq!(pi.format(pi.quantize(3.1)), std::f64::consts::PI.to_string());
+
+        // Large bounds where `max * 10^p` exceeds exact f64 integer range fall back to `places = None`.
+        let large_decimal = SliderRange::new(0.0, 1e14, 0.1);
+        assert_eq!(large_decimal.places, None);
+        let large_irrational = SliderRange::new(0.0, 1e14, 2.0 / 3.0);
+        assert_eq!(large_irrational.places, None);
+    }
+
+    #[test]
+    fn overflowing_span_stays_finite_and_accurate() {
+        // Continuous range with non-finite `max - min` (2e308 overflows f64::MAX).
+        let cont = SliderRange::new(-1e308, 1e308, 0.0);
+        assert_eq!(cont.step(), None);
+        assert_eq!(cont.percent(-1e308), 0.0);
+        assert_eq!(cont.percent(0.0), 50.0);
+        assert_eq!(cont.percent(1e308), 100.0);
+        assert_eq!(cont.percent(0.5e308), 75.0);
+        assert_eq!(cont.value_from_norm(0.5, false), 0.0);
+        assert!((cont.value_from_norm(0.75, false) - 0.5e308).abs() < 1e295);
+        assert!((cont.value_from_norm(0.25, true) - 0.5e308).abs() < 1e295);
+        assert_eq!(cont.step_by(0.0, 0), 0.0);
+        let up = cont.step_by(0.0, 1);
+        assert!(up.is_finite() && (up - 2e306).abs() < 1e294, "up={up}");
+        let mid = cont.step_by(-1e308, 50);
+        assert!(mid.is_finite() && mid.abs() < 1e295, "mid={mid}");
+
+        // Stepped range with non-finite `max - min`.
+        let stepped = SliderRange::new(-1e308, 1e308, 1e307);
+        assert_eq!(stepped.step(), Some(1e307));
+        let s1 = stepped.step_by(0.0, 1);
+        assert!(s1.is_finite() && (s1 - 1e307).abs() < 1e294, "s1={s1}");
+        let near_max = stepped.step_by(1e308, -1);
+        assert!(near_max.is_finite() && (near_max - 9e307).abs() < 1e294, "near_max={near_max}");
+        let q = stepped.quantize(0.9e308);
+        assert!(q.is_finite() && (q - 0.9e308).abs() < 1e294, "q={q}");
+        let norm = stepped.value_from_norm(0.75, false);
+        assert!(norm.is_finite() && (norm - 0.5e308).abs() < 1e294, "norm={norm}");
     }
 }

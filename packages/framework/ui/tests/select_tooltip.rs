@@ -276,4 +276,36 @@ fn tooltip_describes_the_focusable_control_and_handles_disabled_triggers() {
         h.pointer_events(h.find("lonely")),
         Some(PointerEvents::None)
     );
+    h.blur("tip-off-trigger");
+
+    // IME composing or modified Escape (Ctrl/Alt/Meta) must NOT dismiss the open tooltip
+    // or call `stop_propagation()` in `Tooltip`'s key handler.
+    h.focus("copy");
+    assert!(h.maybe_find("tip-bubble").is_some());
+    let copy_id = h.find("copy");
+    let guarded_flags = [
+        nativeview_abi::EventFlags::COMPOSING,
+        nativeview_abi::EventFlags::MOD_CTRL,
+        nativeview_abi::EventFlags::MOD_ALT,
+        nativeview_abi::EventFlags::MOD_META,
+    ];
+    for flags in guarded_flags {
+        let ts = nativeview_abi::TimestampUs(h.next_ts());
+        let mut batch = nativeview_abi::EventBatchBuf::new();
+        batch.push_key_down(nativeview_abi::SurfaceId::ROOT, copy_id, ts, "Escape", "", flags, 0);
+        let _ = h.surface.dispatch_events(batch.as_validated());
+        let _ = h.surface.take_close_request();
+        assert!(
+            h.surface.take_unconsumed_key(),
+            "guarded Escape ({flags:?}) must not call stop_propagation"
+        );
+        h.render();
+        assert!(
+            h.maybe_find("tip-bubble").is_some(),
+            "guarded Escape ({flags:?}) must not dismiss tooltip"
+        );
+    }
+    h.keydown("copy", "Escape", false);
+    assert!(!h.last_close_request, "plain Escape consumed by tooltip");
+    assert!(h.maybe_find("tip-bubble").is_none());
 }

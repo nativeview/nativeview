@@ -158,7 +158,10 @@ pub fn Select(
             AriaProps::new()
                 .role(AriaRole::ComboBox)
                 .label(OptTextProp::Derived(Box::new(move || {
-                    a11y_copy.get().or_else(|| label_copy.get())
+                    a11y_copy
+                        .get()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| label_copy.get())
                 })))
                 .has_popup(AriaHasPopup::Listbox)
                 .expanded(move || {
@@ -178,9 +181,13 @@ pub fn Select(
                     hl.map(|i| Cow::Owned(format!("{base_id_active}-opt{i}")))
                 })))
                 .labelled_by(OptTextProp::Derived(Box::new(move || {
-                    label_copy
-                        .get()
-                        .map(|_| Cow::Owned(label_id_aria.clone()))
+                    if a11y_copy.get().is_some_and(|s| !s.is_empty()) {
+                        None
+                    } else {
+                        label_copy
+                            .get()
+                            .map(|_| Cow::Owned(label_id_aria.clone()))
+                    }
                 })))
                 .described_by(merged_desc)
                 .invalid(move || error_copy.get().is_some()),
@@ -252,18 +259,19 @@ pub fn Select(
             if untrack(|| disabled_copy.get()) || ev.is_composing() || ev.meta() || ev.ctrl() {
                 return;
             }
-            let key = ev.key().to_owned();
+            let key = ev.key();
             let alt = ev.alt();
             let act = untrack(|| {
                 let cur = value_copy.get();
                 options_copy.with(|opts| {
                     let selected = enabled_index_of(opts, cur.as_deref());
                     state.with_mut(|s| {
-                        s.handle_key(opts, selected, &key, alt, monotonic_now_ms() as u64)
+                        s.handle_key(opts, selected, key, alt, monotonic_now_ms() as u64)
                     })
                 })
             });
-            if act.consumed() && key != "Tab" {
+            let should_stop = act.consumed() && key != "Tab";
+            if should_stop {
                 cx.stop_propagation();
             }
             if let SelectAction::Commit(i) = act {

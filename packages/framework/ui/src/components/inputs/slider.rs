@@ -253,12 +253,19 @@ pub fn Slider(
                     AriaProps::new()
                         .role(AriaRole::Slider)
                         .label(OptTextProp::Derived(Box::new(move || {
-                            a11y_copy.get().or_else(|| label_copy.get())
+                            a11y_copy
+                                .get()
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| label_copy.get())
                         })))
                         .labelled_by(OptTextProp::Derived(Box::new(move || {
-                            label_copy
-                                .get()
-                                .map(|_| Cow::Owned(label_id_str.clone()))
+                            if a11y_copy.get().is_some_and(|s| !s.is_empty()) {
+                                None
+                            } else {
+                                label_copy
+                                    .get()
+                                    .map(|_| Cow::Owned(label_id_str.clone()))
+                            }
                         })))
                         .described_by(merged_desc)
                         .orientation(move || {

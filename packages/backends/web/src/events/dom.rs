@@ -108,18 +108,10 @@ impl EventSinks {
         notify_event(&self.on_event);
     }
 
-    /// Delivers the native changes the browser already applied but has not fired the bridged
-    /// DOM event for yet ([`crate::NativeEventSweep`]), in their own host dispatch and render, so
-    /// the key down or focus change about to be handled sees them: a key down's
-    /// `preventDefault()` decisions read committed key hooks, and a focus change reopening
-    /// a light-dismissed `[popover]` (whose `toggle` Chromium fires in a later task) must not be
-    /// undone by that late close. A change seen at a key down always happened in an earlier task
-    /// (close watchers act after it); one seen at a focus change happened before it (the
-    /// pointer's focus comes at `mousedown`, before `pointerup`'s light dismiss; a hidden
-    /// popover restores focus after closing). Never at pointer input: a pointer's light dismiss
-    /// and its `click` share one task and must reach the app in DOM order (a trigger press that
-    /// also light-dismissed its popover closes it, never reopens it), and pointer input is
-    /// hit-tested against the live DOM anyway. Allocation-free when nothing changed.
+    /// Delivers native changes the browser already applied before firing bridged DOM events
+    /// ([`crate::NativeEventSweep`]), in their own host dispatch/render so keydowns and focus
+    /// changes see committed state (never called on pointer input so light-dismiss + click stay in
+    /// DOM order). Allocation-free when nothing changed.
     pub(crate) fn flush_native_changes(&self) {
         let mut queued = false;
         {
@@ -181,9 +173,9 @@ pub(crate) struct RootEventDelegator {
     /// One browser pointer capture per `pointerId`.
     captures: SharedCaptures,
     entered_chain: crate::pointer_dom::SharedHover,
-    /// `click` delegate plus the `mousedown` keep-focus guard (`data-nv-keep-focus` press
-    /// targets are pressable, so both live exactly while any `Press` listener does).
-    click: Option<[DomListenerGuard; 2]>,
+    click: Option<DomListenerGuard>,
+    /// `mousedown` keep-focus guard (attached whenever `Press` or pointer/pan listeners exist).
+    keep_focus: Option<DomListenerGuard>,
     contextmenu: Option<DomListenerGuard>,
     focusin: Option<DomListenerGuard>,
     focusout: Option<DomListenerGuard>,
@@ -234,6 +226,7 @@ impl RootEventDelegator {
             captures: Rc::new(RefCell::new(PointerCaptures::default())),
             entered_chain: crate::pointer_dom::SharedHover::default(),
             click: None,
+            keep_focus: None,
             contextmenu: None,
             focusin: None,
             focusout: None,
@@ -356,7 +349,12 @@ impl RootEventDelegator {
             st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerEnter)
                 || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerLeave);
 
-        sync_listener_slot!(self.click, want_click, [self.attach_click(), self.attach_keep_focus_mousedown()]);
+        sync_listener_slot!(self.click, want_click, self.attach_click());
+        sync_listener_slot!(
+            self.keep_focus,
+            want_click || want_pointer_core,
+            self.attach_keep_focus_mousedown()
+        );
         sync_listener_slot!(self.contextmenu, want_contextmenu, crate::pointer_dom::attach_contextmenu(&self.root, &self.sinks));
         sync_listener_slot!(self.focusin, want_focusin, self.attach_focusin());
         sync_listener_slot!(self.focusout, want_focusout, self.attach_focusout());
@@ -443,10 +441,15 @@ impl RootEventDelegator {
     fn attach_keep_focus_mousedown(&self) -> DomListenerGuard {
         let r = self.root.clone();
         self.on_root("mousedown", false, move |ev| {
+            let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() else { return };
+            if me.button() != 0 {
+                return;
+            }
             if let Some(el) = target_to_element(ev.target())
                 && crate::events::owned_target(&el, &r)
                 && let Ok(Some(keeper)) = el.closest("[data-nv-keep-focus]")
                 && r.contains(Some(&keeper))
+                && !crate::wasm::focus_recovery::has_focusable_inside(&el, &keeper)
             {
                 ev.prevent_default();
             }

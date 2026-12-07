@@ -379,3 +379,223 @@ fn range_slider_resolves_stacked_thumbs_and_keeps_order() {
     let (lo, hi) = out.split_once('-').unwrap();
     assert!(lo.parse::<f64>().unwrap() <= hi.parse::<f64>().unwrap(), "{out}");
 }
+
+#[derive(Clone)]
+struct RecordingDraftStorage {
+    inner: std::rc::Rc<std::cell::RefCell<(MemoryFormDraftStorage, usize, usize)>>,
+}
+
+impl RecordingDraftStorage {
+    fn new(key: &str, fields: &[(&str, &str)]) -> Self {
+        let mut mem = MemoryFormDraftStorage::new();
+        let map = fields
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let bytes = encode_form_draft(&map).expect("encode draft");
+        mem.save_draft(key, &bytes).expect("seed draft");
+        Self {
+            inner: std::rc::Rc::new(std::cell::RefCell::new((mem, 0, 0))),
+        }
+    }
+
+    fn writes(&self) -> usize {
+        self.inner.borrow().1
+    }
+
+    fn clears(&self) -> usize {
+        self.inner.borrow().2
+    }
+
+    fn load(&self, key: &str) -> Option<Vec<u8>> {
+        self.inner.borrow().0.load_draft(key)
+    }
+}
+
+impl FormDraftStorage for RecordingDraftStorage {
+    fn load_draft(&self, key: &str) -> Option<Vec<u8>> {
+        self.inner.borrow().0.load_draft(key)
+    }
+    fn save_draft(&mut self, key: &str, bytes: &[u8]) -> Result<(), nativeview_ui::FormDraftError> {
+        let mut st = self.inner.borrow_mut();
+        st.1 += 1;
+        st.0.save_draft(key, bytes)
+    }
+    fn clear_draft(&mut self, key: &str) {
+        let mut st = self.inner.borrow_mut();
+        st.2 += 1;
+        st.0.clear_draft(key);
+    }
+}
+
+#[test]
+fn mounting_controls_with_restored_draft_preserves_flag_storage_and_skips_unchanged_pair_writes() {
+    let storage = RecordingDraftStorage::new(
+        "restore-keep",
+        &[("agree", "yes"), ("vol", "70"), ("lo", "20"), ("hi", "80")],
+    );
+    let initial_bytes = storage.load("restore-keep").expect("seeded bytes");
+    let storage_clone = storage.clone();
+    let ctrl_notifications = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let ctrl_notifications_app = std::rc::Rc::clone(&ctrl_notifications);
+
+    let mut h = UiHarness::new(move || {
+        let agree = LocalSignal::new(CheckboxState::Unchecked);
+        let vol = Signal::new(0.0_f64);
+        let pair = LocalSignal::new((0.0_f64, 100.0_f64));
+        let unrelated = Signal::new(0u32);
+        let ctrl: LocalSignal<FormController> = LocalSignal::new({
+            let mut c = FormController::with_persistence("restore-keep", storage_clone);
+            assert!(c.restore_draft());
+            c
+        });
+
+        let notif_counter = std::rc::Rc::clone(&ctrl_notifications_app);
+        nativeview_reactive::create_effect(move || {
+            let _ = ctrl.with(|c| c.has_restored_draft());
+            notif_counter.set(notif_counter.get() + 1);
+        });
+
+        let has_draft_txt =
+            Text(move || ctrl.with(|c| c.has_restored_draft().to_string())).test_id("has-draft");
+        let vol_txt = Text(move || vol.get().to_string()).test_id("restored-vol");
+        let pair_txt =
+            Text(move || format!("{}-{}", pair.get().0, pair.get().1)).test_id("restored-pair");
+        let tick_txt = Text(move || unrelated.get().to_string()).test_id("tick");
+
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Form(test_id: "f", controller: ctrl) {
+                    {has_draft_txt}
+                    {vol_txt}
+                    {pair_txt}
+                    {tick_txt}
+                    Checkbox(
+                        test_id: "r-cb",
+                        name: "agree",
+                        value: "yes",
+                        checked: agree,
+                        on_change: move |v: bool| agree.set(v.into()),
+                    )
+                    Slider(
+                        test_id: "r-sl",
+                        name: "vol",
+                        value: vol,
+                        on_change: move |v: f64| vol.set(v),
+                    )
+                    RangeSlider(
+                        test_id: "r-rs",
+                        low_name: "lo",
+                        high_name: "hi",
+                        low: move || {
+                            let _ = unrelated.get();
+                            pair.get().0
+                        },
+                        high: move || pair.get().1,
+                        on_change: move |p: (f64, f64)| pair.set(p),
+                    )
+                    Button(test_id: "bump", on_press: move |()| unrelated.update(|n| *n += 1)) {
+                        "bump"
+                    }
+                }
+            }
+        }
+    });
+    h.render();
+
+    assert_eq!(h.text_of("has-draft"), "true", "has_restored_draft must survive mount");
+    assert_eq!(h.raw_str(h.find("r-cb"), "ariaChecked"), Some("true"));
+    assert_eq!(h.text_of("restored-vol"), "70");
+    assert_eq!(h.text_of("restored-pair"), "20-80");
+    assert_eq!(storage.writes(), 0, "persisted draft must not be overwritten on mount");
+    assert_eq!(storage.clears(), 0, "persisted draft must not be cleared on mount");
+    assert_eq!(storage.load("restore-keep").as_deref(), Some(initial_bytes.as_slice()));
+
+    // Triggering `RangeSlider`'s pair effect with unchanged formatted values must NOT notify `ctrl`.
+    let before = ctrl_notifications.get();
+    h.press("bump");
+    assert_eq!(h.text_of("tick"), "1");
+    assert_eq!(
+        ctrl_notifications.get(),
+        before,
+        "use_form_value_pair must not call ctrl.with_mut when pair values are unchanged"
+    );
+}
+
+#[test]
+fn aria_label_is_not_clobbered_by_aria_labelledby_on_controls() {
+    let h = UiHarness::new(|| {
+        let opts = vec![ListOption::new("a", "Alpha"), ListOption::new("b", "Beta")];
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                RangeSlider(
+                    test_id: "rs-labeled",
+                    label: "Price",
+                    low_label: "Min",
+                    high_label: "Max",
+                    low: 10.0,
+                    high: 90.0,
+                )
+                RangeSlider(
+                    test_id: "rs-bare",
+                    low: 10.0,
+                    high: 90.0,
+                )
+                Slider(
+                    test_id: "sl-label-only",
+                    label: "Volume",
+                    value: 50.0,
+                )
+                Slider(
+                    test_id: "sl-a11y",
+                    label: "Volume",
+                    accessibility_label: "Master volume",
+                    value: 50.0,
+                )
+                nativeview_ui::Select(
+                    test_id: "sel-label-only",
+                    label: "Lang",
+                    options: opts.clone(),
+                )
+                nativeview_ui::Select(
+                    test_id: "sel-a11y",
+                    label: "Lang",
+                    accessibility_label: "Preferred language",
+                    options: opts.clone(),
+                )
+                RadioGroup(
+                    test_id: "rg-label-only",
+                    label: "Mode",
+                    options: opts.clone(),
+                )
+                RadioGroup(
+                    test_id: "rg-a11y",
+                    label: "Mode",
+                    accessibility_label: "Render mode",
+                    options: opts,
+                )
+            }
+        }
+    });
+
+    // RangeSlider thumbs compose group + thumb label and never emit clobbering aria-labelledby.
+    assert_eq!(h.raw_str(h.find("rs-labeled-low"), "accessibilityLabel"), Some("Price — Min"));
+    assert_eq!(h.raw_str(h.find("rs-labeled-low"), "ariaLabelledBy"), None);
+    assert_eq!(h.raw_str(h.find("rs-labeled-high"), "accessibilityLabel"), Some("Price — Max"));
+    assert_eq!(h.raw_str(h.find("rs-labeled-high"), "ariaLabelledBy"), None);
+    assert_eq!(h.raw_str(h.find("rs-bare-low"), "accessibilityLabel"), Some("Minimum"));
+    assert_eq!(h.raw_str(h.find("rs-bare-low"), "ariaLabelledBy"), None);
+
+    // Explicit `accessibility_label` suppresses `aria-labelledby`; visible-label-only keeps it.
+    assert_eq!(h.raw_str(h.find("sl-label-only-track"), "ariaLabelledBy"), Some("sl-label-only-label"));
+    assert_eq!(h.raw_str(h.find("sl-a11y-track"), "accessibilityLabel"), Some("Master volume"));
+    assert_eq!(h.raw_str(h.find("sl-a11y-track"), "ariaLabelledBy"), None);
+
+    assert_eq!(h.raw_str(h.find("sel-label-only-trigger"), "ariaLabelledBy"), Some("sel-label-only-label"));
+    assert_eq!(h.raw_str(h.find("sel-a11y-trigger"), "accessibilityLabel"), Some("Preferred language"));
+    assert_eq!(h.raw_str(h.find("sel-a11y-trigger"), "ariaLabelledBy"), None);
+
+    assert_eq!(h.raw_str(h.find("rg-label-only"), "ariaLabelledBy"), Some("rg-label-only-label"));
+    assert_eq!(h.raw_str(h.find("rg-a11y"), "accessibilityLabel"), Some("Render mode"));
+    assert_eq!(h.raw_str(h.find("rg-a11y"), "ariaLabelledBy"), None);
+}
