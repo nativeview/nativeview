@@ -113,7 +113,7 @@ pub fn LandingHero() -> impl View {
                         .aria(AriaProps::new().role(AriaRole::Heading).level(1))
                         .style(TypedStyle::new().width_pct(100.0).flex_col().gap(4.0))
                         .child(
-                            Text("Native-speed UI in Rust. One binary ABI, 10 hosts.").style(
+                            Text("Cross-platform UI in Rust. One binary ABI, 10 hosts.").style(
                                 move || {
                                     TypedStyle::new()
                                         .font_size(44.0)

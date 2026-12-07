@@ -359,3 +359,13 @@ fn theme_token_and_solid_fill_hygiene() {
     assert_no_violations("Tone::solid is only a fill (WCAG 1.4.11)", &theme_hygiene::check_solid_only_as_fill(idx));
     assert_no_violations("No theme mode scraped from the rendered tree", &theme_hygiene::check_no_theme_tree_scraping(idx));
 }
+
+/// Enforces [INV:honest-user-docs].
+#[test]
+fn user_facing_docs_honesty_hygiene() {
+    let idx = repo_index();
+    assert_no_violations(
+        "User-facing docs use factual prose without promotional adjectives, L0-L4 marketing badges, or raw internal hex service IDs ([INV:honest-user-docs])",
+        &hygiene::docs_prose::check_user_facing_docs_honesty(idx),
+    );
+}

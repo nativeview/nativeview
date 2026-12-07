@@ -11,7 +11,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-system-env) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/system-env)
 
 Live system theme ([`ThemeSnapshot`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=ThemeSnapshot)) and locale ([`LocaleSnapshot`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=LocaleSnapshot)) capability module
-(`NV_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014`) for [Native View Engine](https://docs.rs/nativeview).
+for [Native View Engine](https://docs.rs/nativeview).
 
 `nativeview-system-env` provides a single-source hybrid spec (`src/spec.rs`) that exposes OS
 appearance, contrast, reduced-motion, font scaling, accent color, locale, text direction, and

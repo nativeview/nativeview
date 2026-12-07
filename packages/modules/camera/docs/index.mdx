@@ -1,72 +1,74 @@
 ---
 title: "Camera (nativeview-camera)"
-description: "High-performance cross-platform camera capture for Native View Engine: Direct-FFI control plane (0x0019), slim 3-word preview table, zero-copy NvVideoFrame leases, frame processors, HDR/RAW/ProRAW capture, OS Video Effects, and deterministic headless testing."
-badge: "L4"
+description: "Cross-platform camera capture for Native View Engine: live preview, photo capture, snapshots, video recording, manual exposure and white balance, OS video effects, and frame processing."
 order: 0
 ---
 
 # Camera (`nativeview-camera`)
 
-`nativeview-camera` is a flagship, opt-in cross-platform camera engine for **Native View Engine**. It drives native OS capture pipelines directly — **AVFoundation** on iOS/macOS, **CameraX/Camera2** on Android, **Windows Media Foundation** on Windows, **PipeWire + V4L2** on Linux, and **`MediaDevices.getUserMedia`** on Web — without JavaScript bridges, JSON serialization, or per-frame pixel copies.
+`nativeview-camera` provides camera preview, still photo capture, video recording, live optical/exposure controls, OS video effects, and frame processing across iOS, macOS, Android, Windows, Linux, and Web.
 
-![nativeview-camera Architecture](/assets/docs/module-camera.svg)
+![nativeview-camera overview](/assets/docs/module-camera.svg)
 
-## Why Split Control Plane & Render Plane?
+## What You Can Build
 
-Traditional cross-platform camera wrappers cram session setup, permissions, zoom, torch, photo capture, and video recording into view props and imperative view commands. `nativeview-camera` separates the two concerns cleanly:
+- **Live camera preview** inside any `view!` layout with aspect fit (`Cover`, `Contain`, `Fill`), mirroring, and orientation lock.
+- **Device & format selection** across front, back, ultra-wide, telephoto, virtual multi-camera, and external USB/Continuity cameras.
+- **Photo, snapshot, and video capture** — JPEG, HEIF, RAW DNG, Apple ProRAW, RAW+JPEG, preview snapshots, and video recording with pause/resume.
+- **Live controls** — optical/digital zoom and smooth zoom ramps, torch, tap-to-focus, exposure bias, manual ISO/shutter, manual Kelvin white balance, and independent AF/AE/AWB locks.
+- **OS video effects** — Center Stage, Portrait blur aperture, Studio Light, Background Replacement, and live reactions on supported platforms.
+- **Frame processing** — receive live frames as `FrameLease` handles for barcode scanning, OCR, or ML inference without copying pixel buffers.
+- **Headless testing** — test camera flows in CI without hardware using `MemoryCameraBackend`.
 
-- **Control plane (`NV_MOD_CAMERA_SERVICE_ID = 0x0019`, `SLOT_CAMERA`)** — Generated from `packages/modules/camera/src/spec.rs` via `#[nativeview_hybrid_spec]`. Exposes **27 typed Direct-FFI methods** (`DirectCameraClient`) and **7 push events** (`CameraEvent`) over binary slots. Real-time controls (`set_zoom`, `ramp_zoom`, `set_torch`, `focus_point`, `set_exposure_bias`, `set_manual_exposure`, `set_white_balance`, `set_3a_lock`) are **0-alloc POD calls**.
-- **Render plane (`CameraPreviewTable` = `"nv.camera.preview"`)** — A lean **3-word (`12-byte`) sparse `NodeStore` table** with **0 strings** and **0 commands**. It carries only `session_id`, `fit`, `mirror`, `orientation_lock`, `sampling`, and the `Ready`/`Error` event mask.
-- **Zero-copy frame plane (`NvVideoFrame` / `FrameLease`)** — Delivers GPU textures (`CVPixelBuffer`/Metal, `HardwareBuffer`/Vulkan, D3D11, DMA-BUF) or on-demand CPU planes (`CpuPlanesGuard`) to [`CameraFrameProcessor`](/modules/camera/frame-processors) with bounded backpressure (`FrameBackpressureGate`) and drop-oldest preview delivery (`LatestFrameSlot`).
-- **Single-source pure-Rust policy** — Format negotiation, clamping, sensor/view coordinate transforms, thermal degradation, interruption state machines, and disk-space guards run identically on every OS.
+## Supported Platforms
 
-## Platform Matrix
+| Platform | Underlying API | Preview | Notes |
+| :--- | :--- | :--- | :--- |
+| **iOS & macOS** | AVFoundation | Native preview layer / Skia | Photo (JPEG/HEIF/RAW/ProRAW), video, multi-cam, Center Stage, Portrait, Studio Light, Reactions |
+| **Android** | CameraX / Camera2 | `PreviewView` / Skia | Photo (JPEG/RAW), video with pause/resume, HDR, multi-cam |
+| **Windows** | Media Foundation | Direct2D / Skia | Photo, video recording, zoom & 3A controls |
+| **Linux** | PipeWire + V4L2 | GTK4 / Qt 6 / Skia | XDG Camera Portal support in sandboxed environments, V4L2 fallback |
+| **Web (WASM)** | `MediaDevices.getUserMedia` | HTML `<video>` | Live preview, snapshots, recording in secure contexts (`https://` / `localhost`) |
+| **Headless / Tests** | `MemoryCameraBackend` | In-memory | Virtual back/front devices and formats for unit and UI tests |
 
-| Platform | Native Capture Core | Zero-Copy Frame Backing | Preview Surface | Video Effects & Extras |
-| :--- | :--- | :--- | :--- | :--- |
-| **iOS / macOS** | `AppleCameraCore` (AVFoundation) | `CVPixelBuffer` / Metal texture | `AVCaptureVideoPreviewLayer` / Skia Metal | ProRAW, RAW DNG, HEIF, Multi-Cam, Center Stage, Portrait, Studio Light, Reactions |
-| **Android** | CameraX / Camera2 (`android/`) | `SurfaceTexture` / `HardwareBuffer` | `PreviewView` / Skia Vulkan | HDR, RAW DNG, Multi-Cam, Pause/Resume recording |
-| **Windows** | `WinCameraCore` (Media Foundation) | D3D11 texture / `IMFMediaBuffer` | Direct2D / Skia D3D12 | Hardware H.264/HEVC encoding, zoom/3A controls |
-| **Linux** | `LinuxCameraCore` (PipeWire + V4L2) | DMA-BUF / `mmap` YUV | GTK4 / Qt 6 / Skia Vulkan | XDG Camera Portal permissions, V4L2 controls |
-| **Web (WASM)** | `MediaDevices.getUserMedia` (`web/`) | `<video>` compositor texture | HTML `<video>` (`CameraWebConfig`) | Live stream binding, mirror auto-detection, snapshots |
-| **Headless / CI** | `MemoryCameraBackend` | Synthetic `CpuFrameDesc` leases | In-memory `NodeStore` | Deterministic devices, formats, errors, and lifecycle tests |
-
-## Explore the Guides
+## Guides
 
 <Cards cols={2}>
   <Card
     title="Installation & Permissions"
     href="/modules/camera/getting-started"
-    description="Cargo feature split (spec vs native), OS privacy manifests for iOS, macOS, Android, Windows, Linux, and Web, and permission flows."
+    description="Add the crate, declare permissions in nativeview.toml, check hardware capabilities, and prompt for camera and microphone access."
   />
   <Card
-    title="Devices & Format Negotiation"
+    title="Devices & Formats"
     href="/modules/camera/devices-and-formats"
-    description="Multi-cam enumeration, priority-ordered soft constraints, 0-alloc negotiation, and hardware clamping."
+    description="List cameras, choose lenses, negotiate resolution/FPS/HDR formats with constraints, and clamp hardware ranges."
   />
   <Card
     title="Preview & Coordinates"
     href="/modules/camera/preview-and-coordinates"
-    description="Binding CameraPreviewTable, aspect fit modes, mirroring, orientation locks, and invertible tap-to-focus / overlay mapping."
+    description="Render a camera preview in view!, configure fit and mirroring, and convert tap coordinates or bounding boxes between view and sensor space."
   />
   <Card
     title="Photo, Video & Snapshots"
     href="/modules/camera/capture-photo-and-video"
-    description="Still photo capture (JPEG, HEIF, RAW DNG, ProRAW), zero-shutter snapshots, pausable video recording, and disk guards."
+    description="Take still photos, capture fast preview snapshots, record pausable video, and enforce disk-space limits."
   />
   <Card
     title="Controls, 3A & Video Effects"
     href="/modules/camera/controls-and-effects"
-    description="0-alloc zoom ramps, manual ISO/shutter, Kelvin white balance, AF/AE/AWB lock, and OS Center Stage / Portrait / Reactions."
+    description="Control zoom, torch, tap-to-focus, manual ISO/shutter, Kelvin white balance, 3A locks, and OS video effects."
   />
   <Card
-    title="Zero-Copy Frame Processors"
+    title="Frame Processors"
     href="/modules/camera/frame-processors"
-    description="Process 60–120 fps camera frames with FrameLease, CameraFrameProcessor, FrameBackpressureGate, and LatestFrameSlot."
+    description="Process live camera frames on the callback thread or offload to worker threads with FrameLease, LatestFrameSlot, and FrameBackpressureGate."
   />
   <Card
     title="Lifecycle, Errors & Testing"
     href="/modules/camera/lifecycle-and-testing"
-    description="InterruptionStateMachine, ThermalDegradationPolicy, structured CameraErrorCode, and MemoryCameraBackend CI tests."
+    description="Handle camera events, OS interruptions, thermal pressure, error codes, and run tests with MemoryCameraBackend."
   />
 </Cards>
+
+A complete runnable app lives in `packages/modules/camera/example/`.

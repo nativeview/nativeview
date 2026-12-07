@@ -1,75 +1,70 @@
 ---
-title: "Preview Surface & Coordinate Mapping"
-description: "Mount the slim 3-word CameraPreviewTable in NodeStore, configure resize/mirror/orientation modes, and convert tap-to-focus & ML overlay coordinates accurately across aspect ratios."
+title: "Preview & Coordinates"
+description: "Display a live camera preview inside view!, configure aspect fit and mirroring, and map tap-to-focus or ML bounding boxes between view and sensor coordinates."
 order: 3
 ---
 
-# Preview Surface & Coordinate Mapping
+# Preview & Coordinates
 
-The camera preview renders via `CameraPreviewTable` (`"nv.camera.preview"`), a sparse `NodeStore` table containing **exactly 3 `u32` words (12 bytes)**, **0 strings**, and **0 commands**. Every native host (SwiftUI/AppKit/UIKit, Android Compose, Windows Direct2D, Linux GTK4/Qt 6, Skia GPU, Web `<video>`) reads the same 3 words directly out of `NvSceneView`.
+## Opening a Session & Rendering the Preview
 
-## Mounting a Camera Preview Node
-
-Bind a node to an open `session_id` returned by `open_session`:
+Opening a session with `client.open_session` returns a `session_id: u32`. Pass that `session_id` into `CameraPreviewTable` using `table_effect` on a `Node` inside `view!`:
 
 ```rust
 use nativeview_camera::{
-    CameraMirrorMode, CameraOrientationLock, CameraPreviewEvent,
-    CameraPreviewTable, CameraResizeMode, ImageSampling,
+    CameraMirrorMode, CameraOrientationLock, CameraPreviewTable,
+    CameraResizeMode, ImageSampling,
 };
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_view::{AriaProps, View, component, table_effect, view};
 
-let mut store = NodeStore::new();
-let mut tx = store.tx();
-let preview_node = tx.create();
-tx.set_children(NodeId::ROOT, &[preview_node]);
+#[component]
+pub fn CameraViewport(
+    session_id: LocalSignal<u32>,
+    fit: LocalSignal<CameraResizeMode>,
+    mirror: LocalSignal<CameraMirrorMode>,
+) -> impl View {
+    let preview = table_effect(
+        move || (session_id.get(), fit.get(), mirror.get()),
+        |tx, node, &(sid, fit_mode, mirror_mode)| {
+            tx.edit::<CameraPreviewTable>(node)
+                .session_id(sid)
+                .fit(fit_mode)
+                .mirror(mirror_mode)
+                .orientation_lock(CameraOrientationLock::Auto)
+                .sampling(ImageSampling::Auto);
+        },
+    );
 
-tx.edit::<CameraPreviewTable>(preview_node)
-    .session_id(session_id)
-    .fit(CameraResizeMode::Cover)
-    .mirror(CameraMirrorMode::Auto)
-    .orientation_lock(CameraOrientationLock::Auto)
-    .sampling(ImageSampling::High);
-
-let mut changes = ChangeSet::default();
-tx.commit_into(&mut changes);
+    view! {
+        Node(
+            aria: AriaProps::new().label("Camera preview"),
+            with: preview,
+            style: TypedStyle::new().width_pct(100.0).height_px(360.0),
+        )
+    }
+}
 ```
 
-### Presentation Word Options
+When `session_id` is `0`, the preview node renders empty until a session opens. Setting `session_id` back to `0` after `close_session` detaches the preview.
 
-| Field | Enum | Default | Behavior |
+### Preview Display Options
+
+| Option | Type | Default | Values |
 | :--- | :--- | :--- | :--- |
-| `session_id` | `u32` | `0` | Live session handle from `open_session` (`0` = unbound blank surface) |
-| `fit` | `CameraResizeMode` | `Cover` | `Cover` (aspect-fill crop), `Contain` (letterbox), `Fill` (stretch to bounds) |
+| `fit` | `CameraResizeMode` | `Cover` | `Cover` (fill bounds, cropping overflow), `Contain` (fit entire frame with letterboxing), `Fill` (stretch to bounds) |
 | `mirror` | `CameraMirrorMode` | `Auto` | `Auto` (mirrors front-facing cameras only), `Never`, `Always` |
 | `orientation_lock` | `CameraOrientationLock` | `Auto` | `Auto`, `Portrait`, `LandscapeLeft`, `LandscapeRight`, `PortraitUpsideDown` |
-| `sampling` | `ImageSampling` | `Auto` | Texture filter quality (`Auto`, `Nearest`, `Linear`, `High`) for GPU/Skia preview blits |
+| `sampling` | `ImageSampling` | `Auto` | `Auto`, `Nearest`, `Linear`, `High` |
 
-Subscribe to `CameraPreviewEvent::Ready` (first frame presented on screen) and `CameraPreviewEvent::Error` (preview surface realization error) to fade out placeholders smoothly without flickering.
+`CameraPreviewEvent::Ready` fires when the preview surface presents its first frame, and `CameraPreviewEvent::Error` fires if the surface fails to bind.
 
-## Sensor Rotation & Mirror Resolution
+## Mapping Coordinates Between View and Sensor Space
 
-Use `resolve_preview_transform` to compute the exact upright clockwise rotation (`0 | 90 | 180 | 270`) and horizontal mirror flag from hardware sensor mounting angle and display rotation:
+Tap-to-focus needs normalized sensor coordinates `(0.0..=1.0, 0.0..=1.0)`, while QR/face overlays need to convert sensor-space bounding boxes back into view-space coordinates. Because sensors are often rotated relative to the display, front cameras are mirrored, and `Cover` crops the edges of the image, dividing tap coordinates by view width/height directly will miss the target.
 
-```rust
-use nativeview_camera::{resolve_preview_transform, CameraMirrorMode};
-
-// Typical back phone sensor mounted at 90° clockwise in portrait (display = 0°):
-let back = resolve_preview_transform(90, 0, false, CameraMirrorMode::Auto);
-assert_eq!(back.rotation_deg, 90);
-assert!(!back.mirror_x);
-
-// Front selfie sensor mounted at 270° in portrait:
-let front = resolve_preview_transform(270, 0, true, CameraMirrorMode::Auto);
-assert_eq!(front.rotation_deg, 270);
-assert!(front.mirror_x);
-```
-
-## Tap-to-Focus & ML Overlay Coordinate Mapping
-
-When a user taps a preview view (or when a QR/face detector returns a bounding box in raw sensor coordinates), aspect-ratio cropping (`Cover`), letterboxing (`Contain`), sensor rotation (`90°`/`270°`), and front-camera mirroring all distort naive `(x / width, y / height)` math.
-
-`nativeview-camera` provides **exact, invertible transforms** between normalized view coordinates and normalized sensor coordinates:
+Use `resolve_preview_transform` together with `map_view_point_to_sensor`, `map_sensor_point_to_view`, and `map_sensor_rect_to_view`:
 
 ```rust
 use nativeview_camera::{
@@ -77,11 +72,11 @@ use nativeview_camera::{
     CameraMirrorMode, CameraResizeMode, NormalizedRect,
 };
 
-let view_size = (390.0_f32, 844.0_f32);    // iPhone portrait preview bounds (pt)
-let buffer_size = (1920_u32, 1080_u32);    // Raw landscape 16:9 sensor buffer (px)
+let view_size = (390.0_f32, 844.0_f32);
+let buffer_size = (1920_u32, 1080_u32); // Raw unrotated sensor frame dimensions
 let xform = resolve_preview_transform(90, 0, false, CameraMirrorMode::Auto);
 
-// 1. Tap-to-focus: convert a user tap at view (0.25, 0.40) -> sensor (sx, sy) for `focus_point()`
+// Convert a tap at normalized view position (0.25, 0.40) into sensor space for `focus_point`:
 if let Some((sx, sy)) = map_view_point_to_sensor(
     (0.25, 0.40),
     view_size,
@@ -89,14 +84,14 @@ if let Some((sx, sy)) = map_view_point_to_sensor(
     CameraResizeMode::Cover,
     xform,
 ) {
-    // Pass directly to `client.focus_point(session_id, sx, sy)`
+    // client.focus_point(session_id, sx, sy)
     assert!((0.0..=1.0).contains(&sx) && (0.0..=1.0).contains(&sy));
 }
 
-// 2. ML Overlay: map a detected QR/face box in sensor space -> view space for UI drawing
-let sensor_face = NormalizedRect::new(0.30, 0.25, 0.20, 0.30);
+// Convert a detected bounding box in sensor space back to view space for drawing an overlay:
+let sensor_box = NormalizedRect::new(0.30, 0.25, 0.20, 0.30);
 if let Some(view_box) = map_sensor_rect_to_view(
-    sensor_face,
+    sensor_box,
     view_size,
     buffer_size,
     CameraResizeMode::Cover,
@@ -106,6 +101,4 @@ if let Some(view_box) = map_sensor_rect_to_view(
 }
 ```
 
-<Callout kind="tip" title="Always Pass the Raw Unrotated Buffer Dimensions">
-Pass the raw sensor `buffer_size` (e.g. `(1920, 1080)`) along with `ResolvedPreviewTransform`. Both `map_view_point_to_sensor` and `map_sensor_point_to_view` automatically swap aspect dimensions when `xform.rotation_deg` is `90` or `270`, undo `Cover`/`Contain` scaling, and apply `xform.mirror_x`.
-</Callout>
+Pass the raw unrotated sensor dimensions for `buffer_size` (e.g. `(1920, 1080)`). The transform functions account for `90°`/`270°` rotation, `Cover`/`Contain` scaling, and `xform.mirror_x`.

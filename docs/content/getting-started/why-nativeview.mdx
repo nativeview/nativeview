@@ -12,7 +12,7 @@ Cross-platform UI toolkits force an uncomfortable trade-off between **native pla
 
 ### 1. Per-Prop FFI & JS VM Tax (React Native)
 
-React Native renders real native views (`UIView`, `android.view.View`), which gives unmatched OS text editing, IME, VoiceOver/TalkBack, and scroll physics. However, standard React Native executes reconciliation in Hermes/JSC, allocates JS shadow objects, converts props across JSI into `folly::dynamic` maps, and runs string-key `RawProps` lookups in C++ Fabric.
+React Native renders real native views (`UIView`, `android.view.View`), which preserves OS text editing, IME, VoiceOver/TalkBack, and scroll physics. However, standard React Native executes reconciliation in Hermes/JSC, allocates JS shadow objects, converts props across JSI into `folly::dynamic` maps, and runs string-key `RawProps` lookups in C++ Fabric.
 
 NV deletes the JavaScript VM entirely and runs one Rust runtime (`libnv_runtime`) with a pluggable layout engine (Taffy by default, real React Native Yoga via `nativeview-layout-yoga`):
 

@@ -11,7 +11,7 @@ pub(super) fn render_svg_module_svg(t: DocTheme) -> String {
     let mut b = String::with_capacity(5_200);
     rect(&mut b, 0.5, 0.5, w - 1.0, h - 1.0, 14.0, t.canvas, Some(t.border));
     text(&mut b, 24.0, 32.0, 14, 800, false, t.text, "start", "nativeview-svg — Flat-Op Vector Paths, Fill Rules & RTL Mirroring");
-    text(&mut b, w - 24.0, 32.0, 10, 600, true, t.muted, "end", "nv.svg · Zero-Alloc Replay");
+    text(&mut b, w - 24.0, 32.0, 10, 600, true, t.muted, "end", "nv.svg · Vector Path Rendering");
 
     // Card 1: Cubic Beziers
     rect(&mut b, 24.0, 48.0, 260.0, 156.0, 10.0, t.card, Some(t.border));

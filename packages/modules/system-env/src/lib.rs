@@ -1,5 +1,5 @@
 //! Live system theme ([`ThemeSnapshot`]) and locale ([`LocaleSnapshot`]) capability module
-//! (`NV_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014`) for [Native View Engine](https://docs.rs/nativeview).
+//! for [Native View Engine](https://docs.rs/nativeview).
 //!
 //! `nativeview-system-env` provides a single-source hybrid spec (`src/spec.rs`) that exposes OS
 //! appearance, contrast, reduced-motion, font scaling, accent color, locale, text direction, and
