@@ -58,7 +58,7 @@ name = "reactive_ssr_regression"
 required-features = ["hyper"]
 
 [[test]]
-name = "wasip2_ssr"
+name = "wasip2"
 required-features = ["wasip2"]
 
 [[bench]]
