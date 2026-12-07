@@ -69,6 +69,8 @@ final class NvViewStyle {
         boolean hasA11yLabel;
         /** True when {@link NvSceneRenderer#bindFocus} has installed an {@link View.OnFocusChangeListener}. */
         boolean focusBound;
+        boolean boxStyled, hasBoxDrawable, lastClipToOutline;
+        int lastBgArgb, lastBorderArgb, lastBorderPx, lastRadiusBits, lastPaintBorderBits;
     }
 
     /**
@@ -86,9 +88,11 @@ final class NvViewStyle {
             if (view instanceof BoxFrameLayout) ((BoxFrameLayout) view).setClipOverflow(false);
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
             clearBoxOutline(view, st);
-            view.setAlpha(1f);
-            view.setTranslationZ(0f);
-            view.setVisibility(displayNone ? View.GONE : View.VISIBLE);
+            if (view.getAlpha() != 1f) view.setAlpha(1f);
+            if (view.getTranslationZ() != 0f) view.setTranslationZ(0f);
+            final int vis = displayNone ? View.GONE : View.VISIBLE;
+            if (view.getVisibility() != vis) view.setVisibility(vis);
+            st.boxStyled = true;
             return;
         }
         final TableReader v = t.visual;
@@ -101,18 +105,40 @@ final class NvViewStyle {
         final float outlineOffset = SceneSemantics.finite(v.f32(row, NvTables.Visual.OUTLINE_OFFSET), 0f);
         final boolean stroke = Rgba.a(border) != 0 && borderWidth > 0f;
         if (Rgba.a(bg) != 0 || stroke || radius > 0f) {
-            if (st.background == null) st.background = new GradientDrawable();
+            final int bgArgb = Rgba.toArgb(bg);
+            final int borderArgb = Rgba.toArgb(border);
+            final float radiusPx = radius * density;
+            final int radiusBits = Float.floatToRawIntBits(radiusPx);
+            final int strokePx = stroke ? Math.max(1, Math.round(borderWidth * density)) : 0;
+            final float paintStrokePx = stroke ? Math.max(1f, borderWidth * density) : 0f;
+            final int paintStrokeBits = Float.floatToRawIntBits(paintStrokePx);
+            final boolean clipOutline = radius > 0f;
+            if (st.background == null) { st.background = new GradientDrawable(); st.hasBoxDrawable = false; }
             final GradientDrawable d = st.background;
-            d.setColor(Rgba.toArgb(bg));
-            d.setCornerRadius(radius * density);
+            final boolean wasStyled = st.hasBoxDrawable && view.getBackground() == d;
+            if (!wasStyled || st.lastBgArgb != bgArgb) { d.setColor(bgArgb); st.lastBgArgb = bgArgb; }
+            if (!wasStyled || st.lastRadiusBits != radiusBits) d.setCornerRadius(radiusPx);
             if (paintView) {
-                d.setStroke(0, 0);
-                ((NvAndroidPaintView) view).setBoxBorder(stroke ? Rgba.toArgb(border) : 0, stroke ? Math.max(1f, borderWidth * density) : 0f, radius * density);
-            } else {
-                d.setStroke(stroke ? Math.max(1, Math.round(borderWidth * density)) : 0, Rgba.toArgb(border));
+                if (!wasStyled || st.lastBorderPx != 0) { d.setStroke(0, 0); st.lastBorderPx = 0; }
+                final int paintColor = stroke ? borderArgb : 0;
+                if (!wasStyled || st.lastBorderArgb != paintColor
+                        || st.lastPaintBorderBits != paintStrokeBits || st.lastRadiusBits != radiusBits) {
+                    ((NvAndroidPaintView) view).setBoxBorder(paintColor, paintStrokePx, radiusPx);
+                    st.lastBorderArgb = paintColor;
+                    st.lastPaintBorderBits = paintStrokeBits;
+                }
+            } else if (!wasStyled || st.lastBorderPx != strokePx || st.lastBorderArgb != borderArgb) {
+                d.setStroke(strokePx, borderArgb);
+                st.lastBorderPx = strokePx;
+                st.lastBorderArgb = borderArgb;
             }
+            st.lastRadiusBits = radiusBits;
+            st.hasBoxDrawable = true;
             if (view.getBackground() != d) view.setBackground(d);
-            view.setClipToOutline(radius > 0f);
+            if (!st.boxStyled || st.lastClipToOutline != clipOutline) {
+                view.setClipToOutline(clipOutline);
+                st.lastClipToOutline = clipOutline;
+            }
         } else {
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
         }
@@ -122,20 +148,35 @@ final class NvViewStyle {
                     || v.u32(row, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE;
             ((BoxFrameLayout) view).setClipOverflow(clipsOverflow);
         }
-        view.setAlpha(Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f))));
-        view.setTranslationZ(v.i32(row, NvTables.Visual.Z_INDEX) * density);
+        final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
+        if (view.getAlpha() != alpha) view.setAlpha(alpha);
+        final float z = v.i32(row, NvTables.Visual.Z_INDEX) * density;
+        if (view.getTranslationZ() != z) view.setTranslationZ(z);
         // GONE for display:none / closed Overlay; INVISIBLE keeps space for visibility:hidden.
-        view.setVisibility(displayNone
+        final int vis = displayNone
                 ? View.GONE
                 : (v.u32(row, NvTables.Visual.VISIBILITY) == NvTables.Values.Visibility.HIDDEN
                         ? View.INVISIBLE
-                        : View.VISIBLE));
+                        : View.VISIBLE);
+        if (view.getVisibility() != vis) view.setVisibility(vis);
+        st.boxStyled = true;
     }
 
     private static void clearBoxBackground(View view, ViewState st, boolean paintView, boolean preserveDefaultBackground) {
-        if (!preserveDefaultBackground || (st.background != null && view.getBackground() == st.background)) view.setBackground(null);
-        view.setClipToOutline(false);
-        if (paintView) ((NvAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
+        if ((!preserveDefaultBackground && view.getBackground() != null)
+                || (st.background != null && view.getBackground() == st.background)) {
+            view.setBackground(null);
+        }
+        if (!st.boxStyled || st.lastClipToOutline) {
+            view.setClipToOutline(false);
+            st.lastClipToOutline = false;
+        }
+        if (paintView && (!st.boxStyled || st.lastBorderArgb != 0 || st.lastPaintBorderBits != 0)) {
+            ((NvAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
+            st.lastBorderArgb = 0;
+            st.lastPaintBorderBits = 0;
+        }
+        st.hasBoxDrawable = false;
     }
 
     static void clearBoxOutline(View view, ViewState st) {
@@ -170,6 +211,8 @@ final class NvViewStyle {
         private final RectF rect = new RectF();
         private final SceneSemantics.OutlineShape shape = new SceneSemantics.OutlineShape();
         private float widthPx, offsetPx, radiusPx;
+        private int colorArgb;
+        private boolean initialized;
 
         OutlineDrawable(View host) {
             this.host = host;
@@ -182,11 +225,18 @@ final class NvViewStyle {
         }
 
         void update(int argb, float wPx, float offPx, float rPx) {
+            if (initialized && colorArgb == argb
+                    && Float.floatToRawIntBits(widthPx) == Float.floatToRawIntBits(wPx)
+                    && Float.floatToRawIntBits(offsetPx) == Float.floatToRawIntBits(offPx)
+                    && Float.floatToRawIntBits(radiusPx) == Float.floatToRawIntBits(rPx)) {
+                syncBounds(host.getWidth(), host.getHeight());
+                return;
+            }
+            initialized = true;
+            colorArgb = argb;
             paint.setColor(argb);
             paint.setStrokeWidth(wPx);
-            widthPx = wPx;
-            offsetPx = offPx;
-            radiusPx = rPx;
+            widthPx = wPx; offsetPx = offPx; radiusPx = rPx;
             syncBounds(host.getWidth(), host.getHeight());
             invalidateSelf();
         }
