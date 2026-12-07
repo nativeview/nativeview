@@ -1,24 +1,92 @@
-//! Standalone HTML5 / Web-specific tables (`packages/modules/web-html`).
+//! Semantic HTML5 element, form, data-attribute, and streaming SSR boundary tables for
+//! [Native View Engine](https://docs.rs/nativeview).
 //!
-//! Pure-spec root crate owning strictly HTML5/Web tables so `packages/core/tables` stays 100%
-//! cross-platform:
-//! - [`WebHtml`] (`nv.web_html`): raw/sanitized HTML fragments
-//! - [`HtmlSemantics`] (`nv.html.semantics`): HTML5 tag overrides (`<dialog>`, `<details>`, `<nav>`,
-//!   `<table>`, etc.), `open`, `closedby`, and `[popover]`
-//! - [`HtmlInvoker`] (`nv.html.invoker`): HTML5 Invoker Commands (`command`, `commandfor`, `popovertarget`)
-//! - [`HtmlForm`] (`nv.html.form`): `<form>` metadata (`action`, `method`, `enctype`, `novalidate`, `target`, `name`)
-//! - [`HtmlFormControl`] (`nv.html.form_control`): form-associated control attributes (`name`, `form`, `value`, `formaction`, `type`, `formmethod`)
-//! - [`HtmlDataAttrs`] (`nv.html.data_attrs`): custom `data-*` DOM attributes via [`DataAttrList`]
+//! `nativeview-web-html` keeps strictly Web/HTML5 table schemas out of the cross-platform
+//! `nativeview-tables` crate while letting SSR and browser apps author native `<dialog>`,
+//! `[popover]`, `<form>`, `<table>`, `data-*`, trusted raw HTML fragments, and Declarative Shadow
+//! DOM streaming boundaries directly in `NodeStore`. Its companion web leaf,
+//! [`nativeview-web-html-web`](https://docs.rs/nativeview-web-html-web), realizes every table
+//! uniformly across live WASM DOM and streaming SSR through `WebTableSystem`.
 //!
-//! Its leaf web adapter (`nativeview-web-html-web`) implements BOTH live DOM and SSR hooks uniformly via
-//! `WebTableSystem`, with zero special-casing inside `nativeview-backend-web`.
+//! ![Native View Engine Fullstack Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! Attach HTML5 semantics, custom `data-*` attributes, and streaming SSR boundary metadata to
+//! `NodeStore` nodes:
+//!
+//! ```rust
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//! use nativeview_web_html::{
+//!     DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement, StreamBoundary, StreamSlotRole,
+//! };
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let dialog = tx.create();
+//! let slot = tx.create();
+//! tx.set_children(NodeId::ROOT, &[dialog, slot]);
+//!
+//! tx.edit::<HtmlSemantics>(dialog)
+//!     .element(Some(SemanticElement::Dialog))
+//!     .open(true);
+//! let attrs = DataAttrList::from_pairs(vec![("state".into(), "open".into())]);
+//! tx.edit::<HtmlDataAttrs>(dialog).entries(Some(&attrs));
+//! tx.edit::<StreamBoundary>(slot)
+//!     .stream_slot("feed")
+//!     .slot_role(Some(StreamSlotRole::Output));
+//! tx.commit_into(&mut ChangeSet::default());
+//!
+//! assert_eq!(
+//!     store.try_row::<HtmlSemantics>(dialog).unwrap().element(),
+//!     Some(SemanticElement::Dialog),
+//! );
+//! assert_eq!(
+//!     store.try_row::<StreamBoundary>(slot).unwrap().stream_slot(),
+//!     "feed",
+//! );
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Enables |
+//! | :--- | :--- |
+//! | `view` | Direct `nativeview-view` builders (`RawHtml`, `StreamSlot`, `StreamBoundaryView`) and modifiers in `view`. |
+//!
+//! ## Key Tables & Types
+//!
+//! - [`WebHtml`] (`nv.web_html`) — trusted inner-HTML fragment escape hatch with wrapper tag.
+//! - [`HtmlSemantics`] (`nv.html.semantics`) & [`SemanticElement`] — HTML5 element overrides,
+//!   `<dialog>`/`<details>` `open`, [`ClosedBy`], and [`PopoverMode`].
+//! - [`HtmlInvoker`] (`nv.html.invoker`) — HTML5 Declarative Invoker Commands (`command`, `commandfor`, `popovertarget`).
+//! - [`HtmlForm`] (`nv.html.form`) & [`HtmlFormControl`] (`nv.html.form_control`) — native `<form>`
+//!   metadata, [`HtmlFormEvent`], and form-associated button controls.
+//! - [`HtmlTableCell`] (`nv.html.table_cell`) & [`HtmlCellScope`] — `<th>`/`<td>` attributes (`scope`, `colspan`, `rowspan`).
+//! - [`HtmlDataAttrs`] (`nv.html.data_attrs`) & [`DataAttrList`] — zero-copy sorted `data-*` attribute pairs.
+//! - [`StreamBoundary`] (`nv.stream_boundary`) & [`StreamSlotRole`] — Declarative Shadow DOM
+//!   out-of-order streaming slot and suspense markers.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
+mod form;
+mod semantics;
 pub mod stream_boundary;
 #[cfg(feature = "view")]
 pub mod view;
 
+pub use form::{
+    html_form_event, ButtonType, FormEnctype, FormMethod, HtmlForm, HtmlFormControl,
+    HtmlFormControlMut, HtmlFormControlRef, HtmlFormControlValue, HtmlFormEvent,
+    HtmlFormEventBufExt, HtmlFormMut, HtmlFormRef, HtmlFormValue,
+};
+pub use semantics::{
+    ClosedBy, HtmlInvoker, HtmlInvokerMut, HtmlInvokerRef, HtmlInvokerValue, HtmlSemantics,
+    HtmlSemanticsMut, HtmlSemanticsRef, HtmlSemanticsValue, PopoverAction, PopoverMode,
+    SemanticElement,
+};
 pub use stream_boundary::{
     StreamBoundary, StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole, NV_STREAM_SLOT_ATTR,
     NV_STREAM_SLOT_ROLE_ATTR, NV_SUSPENSE_ATTR,
@@ -32,7 +100,7 @@ pub use view::{
 
 use std::sync::Arc;
 
-use nativeview_abi::{EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
+use nativeview_abi::Key64;
 use nativeview_store::{
     sort_dedup_str_pairs, validate_str_pairs_words, write_str_pairs_words, FlatResource, NvTable,
     Res, Str, StrPairsIter, ValidatedWords, WordEnum,
@@ -45,6 +113,22 @@ use nativeview_store::{
 /// `html` is an explicit trusted-HTML escape hatch emitted verbatim into SSR output and live DOM
 /// `innerHTML`. Callers MUST only supply trusted static/author-controlled markup or HTML sanitized
 /// with an allow-list HTML sanitizer; never write untrusted user input directly into `WebHtml::html`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+/// use nativeview_web_html::WebHtml;
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let node = tx.create();
+/// tx.set_children(NodeId::ROOT, &[node]);
+/// tx.edit::<WebHtml>(node).tag("article").html("<p>Static trusted prose</p>");
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// assert_eq!(store.try_row::<WebHtml>(node).unwrap().tag(), "article");
+/// ```
 #[derive(NvTable)]
 #[nv_table(name = "nv.web_html", storage = "sparse", flags = "publish", priority = 118)]
 pub struct WebHtml {
@@ -56,337 +140,27 @@ pub struct WebHtml {
     pub html: Str,
 }
 
-/// Structural HTML5 element tag override; wrap in `Option<SemanticElement>` (`None` = derive
-/// from cross-platform core tables).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
-pub enum SemanticElement {
-    Dialog = 0,
-    Details = 1,
-    Summary = 2,
-    Form = 3,
-    Paragraph = 4,
-    Span = 5,
-    Strong = 6,
-    Em = 7,
-    Strike = 8,
-    Code = 9,
-    Kbd = 10,
-    Br = 11,
-    Pre = 12,
-    Table = 13,
-    Thead = 14,
-    Tbody = 15,
-    Tr = 16,
-    Th = 17,
-    Td = 18,
-    Nav = 19,
-    Main = 20,
-    Article = 21,
-    Aside = 22,
-    Header = 23,
-    Footer = 24,
-    Section = 25,
-    Button = 26,
-    Label = 27,
-    Tfoot = 28,
-    Caption = 29,
-    Colgroup = 30,
-    Col = 31,
-}
-
-impl SemanticElement {
-    /// Canonical HTML tag name.
-    #[inline]
-    pub const fn as_html_tag(self) -> &'static str {
-        match self {
-            Self::Dialog => "dialog",
-            Self::Details => "details",
-            Self::Summary => "summary",
-            Self::Form => "form",
-            Self::Paragraph => "p",
-            Self::Span => "span",
-            Self::Strong => "strong",
-            Self::Em => "em",
-            Self::Strike => "s",
-            Self::Code => "code",
-            Self::Kbd => "kbd",
-            Self::Br => "br",
-            Self::Pre => "pre",
-            Self::Table => "table",
-            Self::Thead => "thead",
-            Self::Tbody => "tbody",
-            Self::Tr => "tr",
-            Self::Th => "th",
-            Self::Td => "td",
-            Self::Nav => "nav",
-            Self::Main => "main",
-            Self::Article => "article",
-            Self::Aside => "aside",
-            Self::Header => "header",
-            Self::Footer => "footer",
-            Self::Section => "section",
-            Self::Button => "button",
-            Self::Label => "label",
-            Self::Tfoot => "tfoot",
-            Self::Caption => "caption",
-            Self::Colgroup => "colgroup",
-            Self::Col => "col",
-        }
-    }
-
-    /// Case-insensitive inverse of [`Self::as_html_tag`] (`None` for unknown tags).
-    pub fn parse(raw: &str) -> Option<Self> {
-        let s = raw.trim();
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|e| s.eq_ignore_ascii_case(e.as_html_tag()))
-    }
-}
-
-/// HTML `<dialog closedby="...">` attribute value; wrap in `Option<ClosedBy>` for unset.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
-pub enum ClosedBy {
-    Any = 0,
-    CloseRequest = 1,
-    None = 2,
-}
-
-impl ClosedBy {
-    #[inline]
-    pub const fn as_html_attr(self) -> &'static str {
-        match self {
-            Self::Any => "any",
-            Self::CloseRequest => "closerequest",
-            Self::None => "none",
-        }
-    }
-}
-
-/// HTML `[popover="..."]` attribute value; wrap in `Option<PopoverMode>` for unset.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
-pub enum PopoverMode {
-    Auto = 0,
-    Manual = 1,
-    Hint = 2,
-}
-
-impl PopoverMode {
-    #[inline]
-    pub const fn as_html_attr(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Manual => "manual",
-            Self::Hint => "hint",
-        }
-    }
-}
-
-/// HTML `[popovertargetaction="..."]` attribute value; wrap in `Option<PopoverAction>` for unset.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
-pub enum PopoverAction {
-    Toggle = 0,
-    Show = 1,
-    Hide = 2,
-}
-
-impl PopoverAction {
-    #[inline]
-    pub const fn as_html_attr(self) -> &'static str {
-        match self {
-            Self::Toggle => "toggle",
-            Self::Show => "show",
-            Self::Hide => "hide",
-        }
-    }
-}
-
-/// HTML5 structural semantics, `<dialog>`/`<details>` `open` state, and `[popover]`.
-#[derive(NvTable)]
-#[nv_table(name = "nv.html.semantics", storage = "sparse", flags = "publish")]
-pub struct HtmlSemantics {
-    #[effect(realize, semantics)]
-    pub element: Option<SemanticElement>,
-    #[effect(semantics)]
-    pub open: bool,
-    #[effect(semantics)]
-    pub closed_by: Option<ClosedBy>,
-    #[effect(semantics, realize)]
-    pub popover: Option<PopoverMode>,
-    #[effect(semantics)]
-    pub popover_action: Option<PopoverAction>,
-    #[effect(semantics)]
-    pub data_nv_open: bool,
-}
-
-/// HTML5 Declarative Invoker Commands (`command`, `commandfor`, `popovertarget`).
-#[derive(NvTable)]
-#[nv_table(name = "nv.html.invoker", storage = "sparse", flags = "publish")]
-pub struct HtmlInvoker {
-    #[effect(semantics)]
-    pub popover_target: Str,
-    #[effect(semantics)]
-    pub command_for: Str,
-    #[effect(semantics)]
-    pub command: Str,
-}
-
-/// HTML `<form method="...">` / `formmethod` value; wrap in `Option<FormMethod>` for unset.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
-pub enum FormMethod {
-    Get = 0,
-    Post = 1,
-    Dialog = 2,
-}
-
-impl FormMethod {
-    #[inline]
-    pub const fn as_html_attr(self) -> &'static str {
-        match self {
-            Self::Get => "get",
-            Self::Post => "post",
-            Self::Dialog => "dialog",
-        }
-    }
-}
-
-/// HTML `<form enctype="...">` value; wrap in `Option<FormEnctype>` for unset.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
-pub enum FormEnctype {
-    UrlEncoded = 0,
-    Multipart = 1,
-    Plain = 2,
-}
-
-impl FormEnctype {
-    #[inline]
-    pub const fn as_html_attr(self) -> &'static str {
-        match self {
-            Self::UrlEncoded => "application/x-www-form-urlencoded",
-            Self::Multipart => "multipart/form-data",
-            Self::Plain => "text/plain",
-        }
-    }
-}
-
-/// Events emitted by the [`HtmlForm`] table (`nv.html.form`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum)]
-pub enum HtmlFormEvent {
-    Submit = 0,
-}
-
-/// HTML `<form>` container metadata.
-#[derive(NvTable)]
-#[nv_table(
-    name = "nv.html.form",
-    storage = "sparse",
-    flags = "publish",
-    events = HtmlFormEvent
-)]
-pub struct HtmlForm {
-    #[effect(semantics)]
-    pub action: Str,
-    #[effect(semantics)]
-    pub target: Str,
-    #[effect(semantics)]
-    pub name: Str,
-    #[effect(semantics)]
-    pub method: Option<FormMethod>,
-    #[effect(semantics)]
-    pub enctype: Option<FormEnctype>,
-    #[effect(semantics)]
-    pub novalidate: bool,
-}
-
-/// Extension helpers for emitting [`HtmlFormEvent`] records into an [`EventBatchBuf`].
-pub trait HtmlFormEventBufExt {
-    fn push_form_submit(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        text: &str,
-    );
-}
-
-impl HtmlFormEventBufExt for EventBatchBuf {
-    #[inline]
-    fn push_form_submit(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        text: &str,
-    ) {
-        self.push_event_text(
-            HtmlForm::KEY,
-            surface,
-            node,
-            timestamp,
-            HtmlFormEvent::Submit,
-            EventFlags::EMPTY,
-            [0; 6],
-            text,
-        );
-    }
-}
-
-/// Decodes a [`ValidatedEvent`] as an [`HtmlFormEvent`] when its table key is [`HtmlForm::KEY`].
-#[inline(always)]
-pub fn html_form_event(ev: &ValidatedEvent<'_>) -> Option<HtmlFormEvent> {
-    ev.as_event(HtmlForm::KEY)
-}
-
-/// HTML `<button type="...">` value; wrap in `Option<ButtonType>` for unset.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
-pub enum ButtonType {
-    Button = 0,
-    Submit = 1,
-    Reset = 2,
-}
-
-impl ButtonType {
-    #[inline]
-    pub const fn as_html_attr(self) -> &'static str {
-        match self {
-            Self::Button => "button",
-            Self::Submit => "submit",
-            Self::Reset => "reset",
-        }
-    }
-}
-
-/// HTML form-associated button/control attributes (`name`, `form`, `type`, `value`, `formaction`, `formmethod`).
-#[derive(NvTable)]
-#[nv_table(name = "nv.html.form_control", storage = "sparse", flags = "publish")]
-pub struct HtmlFormControl {
-    #[effect(semantics)]
-    pub name: Str,
-    #[effect(semantics)]
-    pub form: Str,
-    #[effect(semantics)]
-    pub value: Str,
-    #[effect(semantics)]
-    pub form_action: Str,
-    #[effect(semantics)]
-    pub button_type: Option<ButtonType>,
-    #[effect(semantics)]
-    pub form_method: Option<FormMethod>,
-}
-
 /// Custom `data-*` attribute pairs (HTML5 DOM passthrough).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_web_html::DataAttrList;
+///
+/// let list = DataAttrList::from_pairs(vec![
+///     ("theme".into(), "dark".into()),
+///     ("theme".into(), "light".into()),
+/// ]);
+/// assert_eq!(list.0.len(), 1);
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DataAttrList(pub Arc<[(String, String)]>);
+pub struct DataAttrList(
+    /// Sorted, deduplicated `(key, value)` custom attribute pairs.
+    pub Arc<[(String, String)]>,
+);
 
 impl DataAttrList {
+    /// Sorts and deduplicates `(key, value)` pairs into a canonical [`DataAttrList`].
     pub fn from_pairs(pairs: Vec<(String, String)>) -> Self {
         Self(sort_dedup_str_pairs(pairs))
     }
@@ -400,16 +174,19 @@ const MAX_DATA_ATTR_STR_BYTES: usize = 64 * 1024;
 pub struct DataAttrListView<'a>(&'a [u32]);
 
 impl<'a> DataAttrListView<'a> {
+    /// Returns the number of `(key, value)` pairs stored in this view.
     #[inline(always)]
     pub const fn len(self) -> usize {
         if self.0.is_empty() { 0 } else { self.0[0] as usize }
     }
 
+    /// Returns `true` when there are no attribute pairs.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.len() == 0
     }
 
+    /// Iterates over borrowed `(&str, &str)` attribute pairs with zero heap allocation.
     #[inline]
     pub fn iter(self) -> DataAttrListIter<'a> {
         // SAFETY: `DataAttrListView` is only constructible from `ValidatedWords<DataAttrList>`.
@@ -417,6 +194,7 @@ impl<'a> DataAttrListView<'a> {
     }
 }
 
+/// Iterator yielding `(&str, &str)` pairs from a [`DataAttrListView`].
 pub type DataAttrListIter<'a> = StrPairsIter<'a>;
 
 impl FlatResource for DataAttrList {
@@ -444,9 +222,13 @@ impl FlatResource for DataAttrList {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
 pub enum HtmlCellScope {
+    /// Header applies to all cells in its column (`"col"`).
     Col = 0,
+    /// Header applies to all cells in its row (`"row"`).
     Row = 1,
+    /// Header applies to all cells in its column group (`"colgroup"`).
     ColGroup = 2,
+    /// Header applies to all cells in its row group (`"rowgroup"`).
     RowGroup = 3,
 }
 
@@ -454,6 +236,7 @@ pub enum HtmlCellScope {
 pub type TableCellScope = HtmlCellScope;
 
 impl HtmlCellScope {
+    /// Canonical HTML `scope` attribute value.
     #[inline]
     pub const fn as_html_attr(self) -> &'static str {
         match self {
@@ -470,6 +253,7 @@ impl HtmlCellScope {
 #[derive(NvTable)]
 #[nv_table(name = "nv.html.table_cell", storage = "sparse", flags = "publish")]
 pub struct HtmlTableCell {
+    /// Header association scope for `<th>` cells (`col`, `row`, `colgroup`, `rowgroup`).
     #[effect(semantics)]
     pub scope: Option<HtmlCellScope>,
     /// Column span (`0` or `1` = default/omitted).
@@ -478,8 +262,10 @@ pub struct HtmlTableCell {
     /// Row span (`0` or `1` = default/omitted).
     #[effect(layout, semantics)]
     pub rowspan: u16,
+    /// Space-separated IDs of associated `<th>` header cells (`headers` attribute).
     #[effect(semantics)]
     pub headers: Str,
+    /// Short abbreviated description of a header cell (`abbr` attribute).
     #[effect(semantics)]
     pub abbr: Str,
 }
@@ -488,11 +274,18 @@ pub struct HtmlTableCell {
 #[derive(NvTable)]
 #[nv_table(name = "nv.html.data_attrs", storage = "sparse", flags = "publish")]
 pub struct HtmlDataAttrs {
+    /// Flat resource handle containing sorted `(key, value)` `data-*` attribute pairs.
     #[effect(semantics)]
     pub entries: Res<DataAttrList>,
 }
 
 /// Registers every `nativeview-web-html` table in the process-global registry.
+///
+/// # Examples
+///
+/// ```rust
+/// nativeview_web_html::register_web_html_tables();
+/// ```
 pub fn register_web_html_tables() {
     let _ = WebHtml::slot();
     let _ = HtmlSemantics::slot();

@@ -51,6 +51,26 @@ pub fn next_progress_tick_ms(
 struct EpochMs(i64);
 
 /// Production [`FrameTickHook`] for timer-interval [`Progress`] (`nv.progress`) rows.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_engine::{FrameTickHook, TickDemand};
+/// use nativeview_progress::{ProgressTickHook, ProgressValue};
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let node = tx.create();
+/// tx.set_children(NodeId::ROOT, &[node]);
+/// ProgressValue { timer_start_s: 1_000, timer_end_s: 1_010, ..Default::default() }
+///     .write(&mut tx, node);
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// let mut hook = ProgressTickHook::with_epoch_offset_ms(1_000_000);
+/// let mut tx = store.tx();
+/// assert_eq!(hook.tick(&mut tx, 0.016, 500), TickDemand::AfterMs(250));
+/// ```
 #[derive(Debug, Clone)]
 pub struct ProgressTickHook {
     clock: WallClock,

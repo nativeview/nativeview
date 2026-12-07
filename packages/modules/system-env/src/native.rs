@@ -26,6 +26,7 @@ use crate::parse::parse_positive_scale_env;
 pub struct NativeSystemEnv;
 
 impl NativeSystemEnv {
+    /// Creates a new [`NativeSystemEnv`] handle.
     pub const fn new() -> Self {
         Self
     }

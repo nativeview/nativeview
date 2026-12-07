@@ -16,6 +16,15 @@ pub(crate) fn parse_positive_scale_env(raw: Option<&str>) -> Option<u16> {
 /// 2. `GTK_TEXT_SCALE` environment hint (float multiplier, e.g. `"1.25"`).
 /// 3. `gtk-xft-dpi` inside `[Settings]` of GTK 3 `settings.ini` (`dpi / (1024 * 96)`, where `98304` = `1.0×`).
 /// 4. Default `1000` (`1.0×`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_system_env::parse_linux_text_scale;
+///
+/// assert_eq!(parse_linux_text_scale(Some("1.25"), None, None), 1250);
+/// assert_eq!(parse_linux_text_scale(None, None, Some("[Settings]\ngtk-xft-dpi=147456\n")), 1500);
+/// ```
 pub fn parse_linux_text_scale(
     env_nv: Option<&str>,
     env_gtk: Option<&str>,
@@ -60,6 +69,16 @@ pub fn parse_linux_text_scale(
 
 /// Parses a POSIX (`en_US.UTF-8`, `ar_EG@euro`) or BCP-47 (`en-US`, `he-IL`) locale string
 /// into a normalized [`LocaleSnapshot`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_system_env::{parse_locale_tag, TextDirection};
+///
+/// let en = parse_locale_tag("en_US.UTF-8", Some("UTC".into()), false);
+/// assert_eq!(en.tag, "en-US");
+/// assert_eq!(en.text_direction, TextDirection::Ltr);
+/// ```
 pub fn parse_locale_tag(
     raw: &str,
     timezone: Option<String>,

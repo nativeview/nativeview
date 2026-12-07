@@ -1,8 +1,45 @@
-//! Skia leaf of `nativeview-native-component`: Skia has no native widgets, so its component factory
-//! is an app-registered painter (`name` → `Fn(props, canvas)`). Unregistered names paint the shared
-//! placeholder (fill, dashed border, label) and log once.
+//! Skia rendering leaf for [`nativeview-native-component`](https://docs.rs/nativeview-native-component)
+//! in [Native View Engine](https://docs.rs/nativeview).
+//!
+//! Because the Skia GPU/CPU backend renders directly to a canvas without OS widgets, this leaf
+//! realizes `nv.native_component` rows through an app-registered painter map
+//! (`name` → `Fn(&[u8], &PluginCanvas<'_>) -> bool`) plugged into [`SkiaTableRegistry`]. Any
+//! component name without a registered painter renders the shared translucent magenta placeholder
+//! (fill, dashed stroke, and label) and logs a single warning per name.
+//!
+//! ![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Register custom Skia painters for component names and install the system on a
+//! [`SkiaTableRegistry`]:
+//!
+//! ```rust
+//! use nativeview_backend_skia::SkiaTableRegistry;
+//! use nativeview_native_component_skia::{register, NativeComponentSkiaSystem};
+//!
+//! let system = NativeComponentSkiaSystem::new().with_painter("SparklineView", |_props, canvas| {
+//!     // Draw custom Skia geometry using `canvas.canvas()`, `canvas.width()`, and `canvas.height()`.
+//!     canvas.width() > 0.0 && canvas.height() > 0.0
+//! });
+//!
+//! let mut registry = SkiaTableRegistry::new();
+//! register(&mut registry, system);
+//! ```
+//!
+//! ## Key Types & Functions
+//!
+//! - [`NativeComponentSkiaSystem`] — [`SkiaTableSystem`] implementation dispatching
+//!   `nv.native_component` rows to registered [`NativePainter`] callbacks or the shared placeholder.
+//! - [`NativePainter`] — thread-safe callback type receiving encoded `NvBinValue` props and a
+//!   [`PluginCanvas`].
+//! - [`register`] — convenience helper to install [`NativeComponentSkiaSystem`] on a
+//!   [`SkiaTableRegistry`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -19,6 +56,15 @@ use skia_safe::{Color, Paint, PaintStyle, PathEffect, Rect};
 pub type NativePainter = Arc<dyn Fn(&[u8], &PluginCanvas<'_>) -> bool + Send + Sync>;
 
 /// [`SkiaTableSystem`] of `nv.native_component`: component name → painter registry.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_native_component_skia::NativeComponentSkiaSystem;
+///
+/// let _system = NativeComponentSkiaSystem::new()
+///     .with_painter("CustomBadge", |_props, _canvas| true);
+/// ```
 #[derive(Default)]
 pub struct NativeComponentSkiaSystem {
     painters: HashMap<String, NativePainter>,
@@ -93,7 +139,17 @@ impl SkiaTableSystem for NativeComponentSkiaSystem {
     }
 }
 
-/// Installs the `native-component` skia leaf (with its painter registry) on a renderer's table registry.
+/// Installs the `native-component` Skia leaf (with its painter registry) on a renderer's table registry.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_backend_skia::SkiaTableRegistry;
+/// use nativeview_native_component_skia::{register, NativeComponentSkiaSystem};
+///
+/// let mut registry = SkiaTableRegistry::new();
+/// register(&mut registry, NativeComponentSkiaSystem::new());
+/// ```
 pub fn register(registry: &mut SkiaTableRegistry, system: NativeComponentSkiaSystem) {
     registry.register(system);
 }

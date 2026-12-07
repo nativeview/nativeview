@@ -1,15 +1,45 @@
-//! Web leaf of `nativeview-native-component`: realizes `nv.native_component` nodes as app-registered
-//! Custom Elements.
+//! Web and SSR leaf for [`nativeview-native-component`](https://docs.rs/nativeview-native-component)
+//! in [Native View Engine](https://docs.rs/nativeview).
 //!
-//! The browser's native component factory is `customElements.define`: the app maps each
-//! component name to the tag of a Custom Element it defined ([`NativeComponentWebSystem::with_element`]).
-//! The leaf creates that element, hands it the encoded props as the `nvProps` property
-//! (`Uint8Array` of the `NvBinValue` map, re-assigned on every change), and turns the bubbling
-//! `nv-native-component` `CustomEvent`s it dispatches on itself (`detail = { name: string, data:
-//! Uint8Array }`) into custom named events on the node. Unregistered names render a visible
-//! placeholder and warn once.
+//! Realizes `nv.native_component` nodes as app-registered Web Custom Elements through
+//! [`WebTableRegistry`]. Map each host component name to a Custom Element tag defined via
+//! `customElements.define` using [`NativeComponentWebSystem::with_element`]. On WASM targets the
+//! leaf assigns the encoded `NvBinValue` props buffer to `el.nvProps` (`Uint8Array`) on every
+//! commit and bridges bubbling `nv-native-component` `CustomEvent`s back into NativeView custom
+//! events. Unregistered names render the shared magenta placeholder (both in SSR and live DOM)
+//! and log a single warning per name.
+//!
+//! ![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Map component names to Custom Element tags and install the leaf on a [`WebTableRegistry`]:
+//!
+//! ```rust
+//! use nativeview_backend_web::WebTableRegistry;
+//! use nativeview_native_component_web::{register, NativeComponentWebSystem};
+//!
+//! let system = NativeComponentWebSystem::new()
+//!     .with_element("MapView", "app-map-view")
+//!     .with_element("VideoPlayer", "app-video-player");
+//!
+//! let mut registry = WebTableRegistry::new();
+//! register(&mut registry, system);
+//! ```
+//!
+//! ## Key Types & Functions
+//!
+//! - [`NativeComponentWebSystem`] — [`WebTableSystem`] implementation resolving component names to
+//!   Custom Element tags, SSR attributes, placeholder markup, and live WASM property/event bridges.
+//! - [`register`] — installs [`NativeComponentWebSystem`] onto a [`WebTableRegistry`].
+//! - [`placeholder_css`] — generates inline CSS matching the shared placeholder colors.
+//! - [`COMPONENT_ATTR`] & [`UNREGISTERED_ATTR`] — DOM data attributes emitted during SSR and live
+//!   commits.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -34,6 +64,14 @@ pub const COMPONENT_ATTR: &str = "data-nv-component";
 pub const UNREGISTERED_ATTR: &str = "data-nv-unregistered";
 
 /// [`WebTableSystem`] of `nv.native_component`: component name → Custom Element tag registry.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_native_component_web::NativeComponentWebSystem;
+///
+/// let _system = NativeComponentWebSystem::new().with_element("MapView", "my-map-view");
+/// ```
 #[derive(Debug, Default)]
 pub struct NativeComponentWebSystem {
     elements: HashMap<String, &'static str>,
@@ -93,6 +131,15 @@ fn css_rgba(word: u32) -> String {
 }
 
 /// Inline CSS of the placeholder box.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_native_component_web::placeholder_css;
+///
+/// let css = placeholder_css();
+/// assert!(css.contains("border:1px dashed"));
+/// ```
 pub fn placeholder_css() -> String {
     format!(
         "background:{};border:1px dashed {};color:{};font:12px system-ui,sans-serif;padding:4px;box-sizing:border-box;overflow:hidden;",
@@ -185,6 +232,16 @@ impl WebTableSystem for NativeComponentWebSystem {
 }
 
 /// Installs the `native-component` web leaf (with its element registry) on a renderer's table registry.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_backend_web::WebTableRegistry;
+/// use nativeview_native_component_web::{register, NativeComponentWebSystem};
+///
+/// let mut registry = WebTableRegistry::new();
+/// register(&mut registry, NativeComponentWebSystem::new());
+/// ```
 pub fn register(registry: &mut WebTableRegistry, system: NativeComponentWebSystem) {
     registry.register(system);
 }

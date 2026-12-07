@@ -266,10 +266,13 @@ pub(crate) fn emit(e: &ParsedWordEnum) -> String {
 
     format!(
         r#"
-#[allow(dead_code)]
+#[allow(dead_code, missing_docs)]
 impl {id} {{
+    /// Total number of variants in `{id}`.
     pub const COUNT: usize = {count};
+    /// Minimum bit width required to pack `{id}` into a word table.
     pub const BITS: u8 = {bits};
+    /// Slice containing every variant of `{id}` in discriminant order.
     pub const ALL: &'static [Self] = &[{all_items}];
     /// Named variants mirrored to hosts as `NV_<TYPE>_<VARIANT>`.
     pub const VALUE_SET: {s}::__private::ValueSetDesc = {s}::__private::ValueSetDesc {{
@@ -278,11 +281,13 @@ impl {id} {{
         values: &[{value_items}],
     }};
 
+    /// Encodes this variant as its raw `u32` word discriminant.
     #[inline(always)]
     pub const fn to_word(self) -> u32 {{
         self as u32
     }}
 
+    /// Decodes a raw `u32` word discriminant, returning `None` if out of range.
     #[inline(always)]
     pub const fn try_from_word(__nv_bits: u32) -> ::core::option::Option<Self> {{
         match __nv_bits {{
@@ -290,6 +295,7 @@ impl {id} {{
         }}
     }}
 
+    /// Decodes a raw `u32` word discriminant, falling back to the default variant if out of range.
     #[inline(always)]
     pub const fn from_word(__nv_bits: u32) -> Self {{
         match __nv_bits {{
@@ -297,6 +303,7 @@ impl {id} {{
         }}
     }}
 
+    /// Encodes an optional variant (`None` as `0`, `Some(v)` as `v + 1`).
     #[inline(always)]
     pub const fn opt_to_word(__nv_v: ::core::option::Option<Self>) -> u32 {{
         match __nv_v {{

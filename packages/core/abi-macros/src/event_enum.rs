@@ -225,26 +225,32 @@ pub(crate) fn emit(e: &ParsedEventEnum) -> String {
 
     format!(
         r#"
-#[allow(dead_code)]
+#[allow(dead_code, missing_docs)]
 impl {id} {{
+    /// Total number of event variants in `{id}`.
     pub const COUNT: usize = {count};
+    /// Slice containing every variant of `{id}` in discriminant order.
     pub const ALL: &'static [Self] = &[{all_items}];
 
+    /// Returns the `EventId` corresponding to this event variant.
     #[inline(always)]
     pub const fn event_id(self) -> {cp}::EventId {{
         {cp}::EventId(self as u32)
     }}
 
+    /// Returns the single-bit mask (`1 << discriminant`) for this event variant.
     #[inline(always)]
     pub const fn bit(self) -> u32 {{
         1u32 << (self as u32)
     }}
 
+    /// Returns a singleton `EventSet` containing only this event variant.
     #[inline(always)]
     pub const fn set(self) -> {cp}::EventSet<Self> {{
         {cp}::EventSet::from_bit_index(self as u32)
     }}
 
+    /// Decodes an `EventId` back into `{id}`, returning `None` if out of range.
     #[inline(always)]
     pub const fn from_event_id(__nv_id: {cp}::EventId) -> ::core::option::Option<Self> {{
         match __nv_id.raw() {{

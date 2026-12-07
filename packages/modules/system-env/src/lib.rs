@@ -1,12 +1,66 @@
-//! Live System Theme ([`ThemeSnapshot`]) and Locale ([`LocaleSnapshot`]) capability
-//! (`NV_MOD_SYSTEM_ENV_SERVICE_ID`) backed by `src/spec.rs`.
+//! Live system theme ([`ThemeSnapshot`]) and locale ([`LocaleSnapshot`]) capability module
+//! (`NV_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014`) for [Native View Engine](https://docs.rs/nativeview).
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
-//! (`SLOT_SYSTEM_ENV`), wire-free Direct-First C-ABI ops ([`NvModSystemEnvHostOps`] /
-//! [`DirectSystemEnvClient`]), generated retained snapshot events (`theme_changed`,
-//! `locale_changed`), and direct typed in-process delivery ([`SystemEnvEvent`] / [`SystemEnvBridge`]).
+//! `nativeview-system-env` provides a single-source hybrid spec (`src/spec.rs`) that exposes OS
+//! appearance, contrast, reduced-motion, font scaling, accent color, locale, text direction, and
+//! timezone through:
+//! - Lock-free [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch (`SLOT_SYSTEM_ENV`).
+//! - Wire-free Direct-First C-ABI ops ([`NvModSystemEnvHostOps`] / [`DirectSystemEnvClient`]).
+//! - Zero-serialization typed updates with retained replay via [`SystemEnvBridge`] and
+//!   [`TypedEventBus`].
+//! - Pure-Rust POSIX/BCP-47 locale and Linux text-scale parsers ([`parse_locale_tag`],
+//!   [`parse_linux_text_scale`]) plus deterministic [`MemorySystemEnv`] for headless tests.
+//!
+//! ![Native View Engine Platform Host Integration](https://nativeview.org/assets/docs/module-platform-host.svg)
+//!
+//! ## Quick Start
+//!
+//! Publish and observe live system theme and locale snapshots through [`MemorySystemEnv`] and
+//! [`SystemEnvBridge`]:
+//!
+//! ```rust
+//! use nativeview_host_services::TypedEventBus;
+//! use nativeview_system_env::{
+//!     parse_locale_tag, ColorScheme, MemorySystemEnv, SystemEnvBridge, TextDirection, ThemeSnapshot,
+//! };
+//!
+//! let env = MemorySystemEnv::new();
+//! let bus = TypedEventBus::new();
+//!
+//! // Update the in-memory theme and publish a retained snapshot onto the event bus.
+//! let dark = ThemeSnapshot {
+//!     color_scheme: Some(ColorScheme::Dark),
+//!     reduced_motion: true,
+//!     ..ThemeSnapshot::default()
+//! };
+//! env.set_theme_and_publish(&bus, dark);
+//! assert_eq!(env.theme().color_scheme, Some(ColorScheme::Dark));
+//!
+//! // Parse POSIX or BCP-47 locale identifiers into a normalized snapshot.
+//! let locale = parse_locale_tag("ar_EG.UTF-8", Some("Africa/Cairo".into()), true);
+//! assert_eq!(locale.tag, "ar-EG");
+//! assert_eq!(locale.text_direction, TextDirection::Rtl);
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Enables |
+//! | :--- | :--- |
+//! | `spec` *(default)* | Pure-Rust ABI types, codecs, [`MemorySystemEnv`], [`SystemEnvBridge`], and parsers. |
+//! | `native` | Links the canonical Apple/Win32/Linux OS cores and exposes `native::NativeSystemEnv`. |
+//!
+//! ## Key Types & Modules
+//!
+//! - [`ThemeSnapshot`] & [`RawThemeSnapshot`] — 12-byte `#[repr(C)]` POD theme/accessibility snapshot.
+//! - [`LocaleSnapshot`] & [`TextDirection`] — normalized BCP-47 language/region, clock, and timezone info.
+//! - [`SystemEnvBridge`] & [`SystemEnvEvent`] — zero-serialization [`TypedEventBus`] publisher and subscriber helpers.
+//! - [`MemorySystemEnv`] — deterministic in-memory [`SystemEnvBackend`] for tests and headless surfaces.
+//! - [`spec`] — generated hybrid C-ABI contract, host ops table, and event codecs.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod spec;
 #[cfg(feature = "native")]
@@ -44,6 +98,16 @@ pub const FONT_SCALE_MAX_X1000: u16 = 3500;
 
 /// Clamps a raw floating-point font-scale multiplier into `[500, 3500]` (`0.5×..=3.5×`),
 /// mapping `NaN`, `±Inf`, and non-positive values (`<= 0.0`) back to `1000` (`1.0×`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_system_env::clamp_font_scale_x1000;
+///
+/// assert_eq!(clamp_font_scale_x1000(1.25), 1250);
+/// assert_eq!(clamp_font_scale_x1000(f64::NAN), 1000);
+/// assert_eq!(clamp_font_scale_x1000(10.0), 3500);
+/// ```
 #[inline]
 pub fn clamp_font_scale_x1000(factor: f64) -> u16 {
     if !factor.is_finite() || factor <= 0.0 {
@@ -52,10 +116,14 @@ pub fn clamp_font_scale_x1000(factor: f64) -> u16 {
     (factor.clamp(0.5, 3.5) * 1000.0).round() as u16
 }
 
+/// Method ID for `SystemEnvSpec::get_theme`.
 pub const METHOD_GET_THEME: u32 = spec::NV_MOD_SYSTEM_ENV_METHOD_GET_THEME;
+/// Method ID for `SystemEnvSpec::get_locale`.
 pub const METHOD_GET_LOCALE: u32 = spec::NV_MOD_SYSTEM_ENV_METHOD_GET_LOCALE;
 
+/// Event ID for `SystemEnvSpec::theme_changed`.
 pub const EVENT_THEME_CHANGED: u32 = spec::NV_MOD_SYSTEM_ENV_EVENT_THEME_CHANGED;
+/// Event ID for `SystemEnvSpec::locale_changed`.
 pub const EVENT_LOCALE_CHANGED: u32 = spec::NV_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED;
 
 /// Exact C-ABI POD size in bytes of [`ThemeSnapshot`] and [`RawThemeSnapshot`].
@@ -65,15 +133,35 @@ pub const THEME_SNAPSHOT_REPR_C_LEN: usize = 12;
 ///
 /// `color_scheme: Option<ColorScheme>` uses niche optimization (`size_of == 1`: `None = 0`,
 /// `Some(Light) = 1`, `Some(Dark) = 2`), matching [`RawThemeSnapshot`]'s 12-byte C-ABI layout.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_system_env::ThemeSnapshot;
+///
+/// let snap = ThemeSnapshot { font_scale_x1000: 1500, scale_factor_x100: 200, ..Default::default() };
+/// assert_eq!(snap.font_scale(), 1.5);
+/// assert_eq!(snap.scale_factor(), 2.0);
+///
+/// let bytes = snap.to_repr_c_bytes();
+/// assert_eq!(ThemeSnapshot::from_repr_c_bytes(&bytes).unwrap(), snap);
+/// ```
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ThemeSnapshot {
+    /// Preferred OS appearance (`None` when unspecified).
     pub color_scheme: Option<ColorScheme>,
+    /// System contrast preference (`Standard` or `High`).
     pub contrast: ContrastLevel,
+    /// Whether the user prefers reduced motion animations.
     pub reduced_motion: bool,
+    /// Whether the user prefers reduced transparency / frosted effects.
     pub reduced_transparency: bool,
+    /// System accent color packed as `0xRRGGBBAA` RGBA bytes.
     pub accent_rgba: u32,
+    /// User typography scale multiplied by `1000` (e.g. `1000` = `1.0×`).
     pub font_scale_x1000: u16,
+    /// Display backing scale factor multiplied by `100` (e.g. `200` = `2.0×`).
     pub scale_factor_x100: u16,
 }
 
@@ -172,6 +260,7 @@ impl ThemeSnapshot {
         (f32::from(self.font_scale_x1000) / 1000.0).clamp(0.5, 3.5)
     }
 
+    /// Returns the display scale factor as a floating-point ratio (`scale_factor_x100 / 100.0`).
     pub fn scale_factor(&self) -> f32 {
         f32::from(self.scale_factor_x100) / 100.0
     }
@@ -244,7 +333,9 @@ pub fn decode_locale_changed_event(bytes: &[u8]) -> Result<LocaleSnapshot, Servi
 /// Direct typed system environment update event delivered with zero serialization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemEnvEvent {
+    /// Emitted when system appearance, contrast, motion, accent, or scale factor changes.
     ThemeChanged(ThemeSnapshot),
+    /// Emitted when system language, region, clock preference, or timezone changes.
     LocaleChanged(LocaleSnapshot),
 }
 
@@ -262,10 +353,28 @@ impl SystemEnvService {
 
 /// Zero-serialization bridge delivering live [`ThemeSnapshot`] and [`LocaleSnapshot`] updates
 /// over [`TypedEventBus`] with retained snapshot replay.
+///
+/// # Examples
+///
+/// ```rust
+/// use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+/// use nativeview_host_services::TypedEventBus;
+/// use nativeview_system_env::{SystemEnvBridge, ThemeSnapshot};
+///
+/// let bus = TypedEventBus::new();
+/// let saw_dark = Arc::new(AtomicBool::new(false));
+/// let flag = Arc::clone(&saw_dark);
+/// let _sub = SystemEnvBridge::subscribe_theme(&bus, false, move |t| {
+///     flag.store(t.reduced_motion, Ordering::Relaxed);
+/// });
+/// SystemEnvBridge::publish_theme(&bus, ThemeSnapshot { reduced_motion: true, ..Default::default() });
+/// assert!(saw_dark.load(Ordering::Relaxed));
+/// ```
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemEnvBridge;
 
 impl SystemEnvBridge {
+    /// Creates a new [`SystemEnvBridge`] handle.
     pub const fn new() -> Self {
         Self
     }
@@ -316,6 +425,7 @@ impl SystemEnvBridge {
         Ok((theme, locale))
     }
 
+    /// Subscribes to [`ThemeSnapshot`] updates on `bus`, optionally replaying the latest retained snapshot.
     pub fn subscribe_theme<F>(
         bus: &TypedEventBus,
         replay_retained: bool,
@@ -327,6 +437,7 @@ impl SystemEnvBridge {
         bus.subscribe::<ThemeSnapshot, F>(replay_retained, handler)
     }
 
+    /// Subscribes to [`LocaleSnapshot`] updates on `bus`, optionally replaying the latest retained snapshot.
     pub fn subscribe_locale<F>(
         bus: &TypedEventBus,
         replay_retained: bool,
@@ -338,6 +449,7 @@ impl SystemEnvBridge {
         bus.subscribe::<LocaleSnapshot, F>(replay_retained, handler)
     }
 
+    /// Subscribes to combined [`SystemEnvEvent`] notifications on `bus`.
     pub fn subscribe_events<F>(bus: &TypedEventBus, handler: F) -> TypedEventSubscription
     where
         F: Fn(&SystemEnvEvent) + Send + Sync + 'static,
@@ -355,6 +467,16 @@ struct MemorySystemEnvState {
 }
 
 /// Deterministic in-memory [`SystemEnvBackend`] for tests and headless environments.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_system_env::{ColorScheme, MemorySystemEnv, ThemeSnapshot};
+///
+/// let env = MemorySystemEnv::new();
+/// env.set_theme(ThemeSnapshot { color_scheme: Some(ColorScheme::Dark), ..Default::default() });
+/// assert_eq!(env.theme().color_scheme, Some(ColorScheme::Dark));
+/// ```
 pub struct MemorySystemEnv {
     state: Mutex<MemorySystemEnvState>,
 }
@@ -366,6 +488,7 @@ impl Default for MemorySystemEnv {
 }
 
 impl MemorySystemEnv {
+    /// Creates an in-memory backend seeded with [`ThemeSnapshot::default`] and [`LocaleSnapshot::default`].
     pub fn new() -> Self {
         Self {
             state: Mutex::new(MemorySystemEnvState {
@@ -376,6 +499,7 @@ impl MemorySystemEnv {
         }
     }
 
+    /// Creates an in-memory backend seeded with explicit `theme` and `locale` snapshots.
     pub fn with_initial(theme: ThemeSnapshot, locale: LocaleSnapshot) -> Self {
         Self {
             state: Mutex::new(MemorySystemEnvState {
@@ -399,6 +523,7 @@ impl MemorySystemEnv {
             .push(Arc::new(listener));
     }
 
+    /// Replaces the current theme snapshot and notifies registered listeners.
     pub fn set_theme(&self, theme: ThemeSnapshot) {
         let listeners = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -413,6 +538,7 @@ impl MemorySystemEnv {
         }
     }
 
+    /// Replaces the current locale snapshot and notifies registered listeners.
     pub fn set_locale(&self, locale: LocaleSnapshot) {
         let listeners = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -427,20 +553,24 @@ impl MemorySystemEnv {
         }
     }
 
+    /// Updates the theme snapshot and publishes it onto `bus` via [`SystemEnvBridge::publish_theme`].
     pub fn set_theme_and_publish(&self, bus: &TypedEventBus, theme: ThemeSnapshot) -> usize {
         self.set_theme(theme);
         SystemEnvBridge::publish_theme(bus, theme)
     }
 
+    /// Updates the locale snapshot and publishes it onto `bus` via [`SystemEnvBridge::publish_locale`].
     pub fn set_locale_and_publish(&self, bus: &TypedEventBus, locale: LocaleSnapshot) -> usize {
         self.set_locale(locale.clone());
         SystemEnvBridge::publish_locale(bus, locale)
     }
 
+    /// Returns the currently stored [`ThemeSnapshot`].
     pub fn theme(&self) -> ThemeSnapshot {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).theme
     }
 
+    /// Returns a clone of the currently stored [`LocaleSnapshot`].
     pub fn locale(&self) -> LocaleSnapshot {
         self.state
             .lock()

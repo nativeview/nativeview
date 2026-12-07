@@ -5,20 +5,46 @@ use crate::{ImageFit, ImageSampling};
 
 /// Source-to-destination mapping produced by [`compute_placement`] / [`compute_placement_scaled`]
 /// for a given [`ImageFit`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_media_fit::{compute_placement, ImageFit};
+///
+/// let p = compute_placement(10.0, 20.0, 100.0, 100.0, 200, 100, ImageFit::Contain).unwrap();
+/// assert_eq!((p.dst_x, p.dst_y, p.dst_w, p.dst_h), (10.0, 45.0, 100.0, 50.0));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImagePlacement {
+    /// Left offset in source image pixels.
     pub src_x: f32,
+    /// Top offset in source image pixels.
     pub src_y: f32,
+    /// Width of the sampled source region in pixels.
     pub src_w: f32,
+    /// Height of the sampled source region in pixels.
     pub src_h: f32,
+    /// Left coordinate of the destination rectangle in layout space.
     pub dst_x: f32,
+    /// Top coordinate of the destination rectangle in layout space.
     pub dst_y: f32,
+    /// Width of the destination rectangle in layout space.
     pub dst_w: f32,
+    /// Height of the destination rectangle in layout space.
     pub dst_h: f32,
 }
 
 /// Computes aspect-preserving target dimensions for scaling `(nat_w, nat_h)` down to `max_edge`
 /// (never upscaling; `max_edge == 0` returns `(nat_w, nat_h)`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_media_fit::compute_scaled_dimensions;
+///
+/// assert_eq!(compute_scaled_dimensions(4000, 2000, 512), (512, 256));
+/// assert_eq!(compute_scaled_dimensions(100, 50, 512), (100, 50));
+/// ```
 #[inline]
 pub const fn compute_scaled_dimensions(nat_w: u32, nat_h: u32, max_edge: u32) -> (u32, u32) {
     if max_edge == 0 || nat_w == 0 || nat_h == 0 {
@@ -47,6 +73,17 @@ pub const fn compute_scaled_dimensions(nat_w: u32, nat_h: u32, max_edge: u32) ->
 /// Unlike [`compute_placement`], `ImageFit::Cover` and oversized `ImageFit::None` extend outside
 /// `(0, 0, dw, dh)` so hosts drawing the full source image inside a clipped box never stretch or
 /// require a separate source-crop rect.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_media_fit::{unclipped_image_dest_rect, ImageFit};
+///
+/// assert_eq!(
+///     unclipped_image_dest_rect(100.0, 100.0, 200.0, 100.0, ImageFit::Cover),
+///     Some([-50.0, 0.0, 200.0, 100.0]),
+/// );
+/// ```
 #[inline]
 pub fn unclipped_image_dest_rect(
     dw: f32,
@@ -89,6 +126,15 @@ pub fn unclipped_image_dest_rect(
 /// Computes exact source crop and destination rect for rendering an `(img_w, img_h)` image into
 /// `(dst_x, dst_y, dst_w, dst_h)` under `fit`. The resulting destination rectangle is guaranteed
 /// to lie inside `(dst_x, dst_y, dst_w, dst_h)`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_media_fit::{compute_placement, ImageFit};
+///
+/// let p = compute_placement(0.0, 0.0, 100.0, 100.0, 200, 100, ImageFit::Cover).unwrap();
+/// assert_eq!((p.src_x, p.src_w, p.dst_w), (50.0, 100.0, 100.0));
+/// ```
 pub fn compute_placement(
     dst_x: f32,
     dst_y: f32,
@@ -200,6 +246,16 @@ pub fn compute_placement(
 ///
 /// `ImageFit::ScaleDown` and `ImageFit::None` evaluate against natural dimensions while `src_x/y/w/h`
 /// are scaled into decoded texture coordinates so downscaling never shrinks layout placement.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_media_fit::{compute_placement_scaled, ImageFit};
+///
+/// let p = compute_placement_scaled(0.0, 0.0, 100.0, 100.0, 400, 200, 200, 100, ImageFit::Cover)
+///     .unwrap();
+/// assert_eq!((p.src_x, p.src_w, p.src_h), (50.0, 100.0, 100.0));
+/// ```
 #[allow(clippy::too_many_arguments)]
 pub fn compute_placement_scaled(
     dst_x: f32,
@@ -230,14 +286,27 @@ pub fn compute_placement_scaled(
 /// Platform-agnostic resolved resampling mode for raster/GPU backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedSampling {
+    /// Nearest-neighbor point sampling.
     Nearest,
+    /// Bilinear texture filtering.
     Linear,
+    /// Linear filtering with mipmap blending for minification.
     Trilinear,
+    /// High-quality bicubic resampling for magnification.
     Cubic,
 }
 
 /// Resolves a semantic [`ImageSampling`] intent into a concrete sampling mode given whether the
 /// draw is an exact 1:1 pixel copy (`is_exact`) or downscaling (`is_minifying`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_media_fit::{resolve_sampling_mode, ImageSampling, ResolvedSampling};
+///
+/// assert_eq!(resolve_sampling_mode(ImageSampling::Auto, true, false), ResolvedSampling::Nearest);
+/// assert_eq!(resolve_sampling_mode(ImageSampling::Auto, false, true), ResolvedSampling::Trilinear);
+/// ```
 #[inline]
 pub const fn resolve_sampling_mode(
     sampling: ImageSampling,
@@ -258,6 +327,18 @@ pub const fn resolve_sampling_mode(
 
 /// Computes `(is_exact, is_minifying)` from a 4x4 local-to-device transform's 2D linear terms
 /// `(m00, m10, m01, m11)` and bottom perspective row `(m30, m31, m33)`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_media_fit::compute_matrix_sampling_flags;
+///
+/// // Identity transform with matching 64x64 source and destination is an exact 1:1 draw.
+/// assert_eq!(
+///     compute_matrix_sampling_flags(1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 64.0, 64.0, 64.0, 64.0, true),
+///     (true, false),
+/// );
+/// ```
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn compute_matrix_sampling_flags(

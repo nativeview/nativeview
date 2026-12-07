@@ -21,15 +21,30 @@
 //! order. The `pointerdown` listener exists only while such an overlay is open.
 
 /// An overlay's border box in client (viewport) coordinates.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_web_html_web::ClientRect;
+///
+/// let rect = ClientRect { left: 10.0, top: 20.0, right: 110.0, bottom: 70.0 };
+/// assert!(rect.contains(50.0, 40.0));
+/// assert!(!rect.contains(5.0, 40.0));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClientRect {
+    /// Left edge in viewport pixels.
     pub left: f64,
+    /// Top edge in viewport pixels.
     pub top: f64,
+    /// Right edge in viewport pixels.
     pub right: f64,
+    /// Bottom edge in viewport pixels.
     pub bottom: f64,
 }
 
 impl ClientRect {
+    /// Returns `true` when client coordinates `(x, y)` lie inside (or on the border of) this box.
     #[inline]
     pub fn contains(&self, x: f64, y: f64) -> bool {
         (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)

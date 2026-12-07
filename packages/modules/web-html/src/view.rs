@@ -63,6 +63,7 @@ pub struct WebHtmlModifier {
 }
 
 impl WebHtmlModifier {
+    /// Creates a [`WebHtmlModifier`] writing `tag` and trusted `html` onto a node.
     #[inline]
     pub fn new<M1, M2>(tag: impl IntoOptTextProp<M1>, html: impl IntoTextProp<M2>) -> Self {
         Self {
@@ -92,14 +93,15 @@ pub fn web_html_modifier<M1, M2>(
     WebHtmlModifier::new(tag, html)
 }
 
-/// Direct [`Modifier`] writing [`StreamBoundary::stream_slot`] and [`StreamBoundary::slot_role`]
-/// (`data-nv-stream-slot` + `data-nv-slot-role`) into `Transaction`.
+/// Direct [`Modifier`] writing [`crate::StreamBoundary::stream_slot`] and
+/// [`crate::StreamBoundary::slot_role`] (`data-nv-stream-slot` + `data-nv-slot-role`) into `Transaction`.
 pub struct StreamSlotModifier {
     slot_id: TextProp,
     role: Prop<StreamSlotRole>,
 }
 
 impl StreamSlotModifier {
+    /// Creates a [`StreamSlotModifier`] for `slot_id` and `role`.
     #[inline]
     pub fn new<M1, M2>(
         slot_id: impl IntoTextProp<M1>,
@@ -161,12 +163,13 @@ pub fn stream_slot_modifier<M1, M2>(
     StreamSlotModifier::new(slot_id, role)
 }
 
-/// Direct [`Modifier`] writing [`StreamBoundary::suspense`] (`data-nv-suspense`) into `Transaction`.
+/// Direct [`Modifier`] writing [`crate::StreamBoundary::suspense`] (`data-nv-suspense`) into `Transaction`.
 pub struct SuspenseBoundaryModifier {
     slot_id: TextProp,
 }
 
 impl SuspenseBoundaryModifier {
+    /// Creates a [`SuspenseBoundaryModifier`] for `slot_id`.
     #[inline]
     pub fn new<M>(slot_id: impl IntoTextProp<M>) -> Self {
         Self {
@@ -197,6 +200,14 @@ pub fn suspense_boundary_modifier<M>(slot_id: impl IntoTextProp<M>) -> SuspenseB
 ///
 /// Compile-time child-free so callers cannot accidentally attach `NodeStore` children to a node
 /// whose inner DOM is owned by `WebHtml::html`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_web_html::RawHtml;
+///
+/// let _article = RawHtml::new("<p>Trusted markup</p>").tag("article");
+/// ```
 pub struct RawHtml {
     tag: OptTextProp,
     html: TextProp,

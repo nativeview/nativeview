@@ -1,7 +1,62 @@
-//! Zero-platform-dependency shared [`ImageFit`], [`ImageSampling`], and pure placement/sampling
-//! math consumed by `nativeview-image`, `nativeview-video`, `nativeview-camera`, and native hosts.
+//! Pure, zero-platform-dependency media placement and sampling math for
+//! [Native View Engine](https://docs.rs/nativeview).
+//!
+//! `nativeview-media-fit` defines the canonical [`ImageFit`] and [`ImageSampling`] enums alongside
+//! exact source-crop, destination-rectangle, downscaling, and resampling resolution routines shared
+//! by `nativeview-image`, `nativeview-video`, `nativeview-camera`, and every native rendering host.
+//! Keeping this math in a dependency-free leaf guarantees identical visual framing across Skia,
+//! Web, Apple, Android, GTK, Qt, Windows, and Flutter without pulling layout or GPU crates.
+//!
+//! ![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Compute exact source and destination rectangles for fitting a media frame into a viewport, or
+//! resolve a semantic [`ImageSampling`] policy into a concrete GPU filter mode:
+//!
+//! ```rust
+//! use nativeview_media_fit::{
+//!     compute_placement, compute_scaled_dimensions, resolve_sampling_mode, ImageFit,
+//!     ImageSampling, ResolvedSampling,
+//! };
+//!
+//! // Fit a 200x100 frame into a 100x100 square with CSS `object-fit: cover`.
+//! let placement = compute_placement(0.0, 0.0, 100.0, 100.0, 200, 100, ImageFit::Cover)
+//!     .expect("valid positive dimensions");
+//! assert_eq!((placement.src_x, placement.src_w), (50.0, 100.0));
+//! assert_eq!((placement.dst_w, placement.dst_h), (100.0, 100.0));
+//!
+//! // Cap decoded texture edges to 512px while preserving aspect ratio.
+//! assert_eq!(compute_scaled_dimensions(4000, 2000, 512), (512, 256));
+//!
+//! // Resolve `Auto` sampling when minifying (not an exact 1:1 pixel copy).
+//! assert_eq!(
+//!     resolve_sampling_mode(ImageSampling::Auto, false, true),
+//!     ResolvedSampling::Trilinear,
+//! );
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Enables |
+//! | :--- | :--- |
+//! | `serde` | `Serialize` and `Deserialize` implementations for [`ImageFit`] and [`ImageSampling`]. |
+//!
+//! ## Key Types & Functions
+//!
+//! - [`ImageFit`] — CSS/NV `object-fit` modes (`Cover`, `Contain`, `Fill`, `None`, `ScaleDown`).
+//! - [`ImageSampling`] & [`ResolvedSampling`] — semantic resampling intent and concrete GPU filter
+//!   resolution via [`resolve_sampling_mode`] and [`compute_matrix_sampling_flags`].
+//! - [`ImagePlacement`] — exact clipped source/destination rects from [`compute_placement`] and
+//!   [`compute_placement_scaled`].
+//! - [`unclipped_image_dest_rect`] — unclipped destination bounds for hosts that clip at the view
+//!   boundary.
+//! - [`compute_scaled_dimensions`] — aspect-preserving downscale target calculation.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod place;
 
@@ -14,20 +69,44 @@ pub use place::{
 };
 
 /// Aspect-preserving media fit mode shared across `nv.image`, video, and camera surfaces.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_media_fit::ImageFit;
+///
+/// assert_eq!(ImageFit::default(), ImageFit::Cover);
+/// assert_eq!(ImageFit::parse("scale-down"), Some(ImageFit::ScaleDown));
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ImageFit {
+    /// Scales uniformly to fill the destination box, cropping overflow along one axis.
     #[default]
     Cover = 0,
+    /// Scales uniformly to fit entirely inside the destination box, letterboxing if needed.
     Contain = 1,
+    /// Stretches independently along X and Y to match the destination box exactly.
     Fill = 2,
+    /// Keeps natural pixel dimensions centered in the destination box without scaling.
     None = 3,
+    /// Behaves like [`Self::Contain`] when larger than the destination box, or [`Self::None`] otherwise.
     ScaleDown = 4,
 }
 
 impl ImageFit {
-    /// Parses a CSS/NV `object-fit` / `fit` string token.
+    /// Parses a CSS/NV `object-fit` / `fit` string token (case-insensitive, trimmed).
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use nativeview_media_fit::ImageFit;
+    ///
+    /// assert_eq!(ImageFit::parse("contain"), Some(ImageFit::Contain));
+    /// assert_eq!(ImageFit::parse("stretch"), Some(ImageFit::Fill));
+    /// assert_eq!(ImageFit::parse("unknown"), None);
+    /// ```
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();
         if s.eq_ignore_ascii_case("cover") {
@@ -47,19 +126,45 @@ impl ImageFit {
 }
 
 /// Image and external-texture resampling filter policy.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_media_fit::{resolve_sampling_mode, ImageSampling, ResolvedSampling};
+///
+/// assert_eq!(ImageSampling::parse("pixelated"), Some(ImageSampling::Nearest));
+/// assert_eq!(
+///     resolve_sampling_mode(ImageSampling::High, false, false),
+///     ResolvedSampling::Cubic,
+/// );
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ImageSampling {
+    /// Chooses nearest for exact 1:1 draws, trilinear when minifying, and linear when magnifying.
     #[default]
     Auto = 0,
+    /// Always uses nearest-neighbor sampling (crisp pixel art / integer scaling).
     Nearest = 1,
+    /// Always uses bilinear filtering.
     Linear = 2,
+    /// Chooses nearest for 1:1 draws, trilinear when minifying, and cubic filtering when magnifying.
     High = 3,
 }
 
 impl ImageSampling {
-    /// Parses a CSS/NV `image-rendering` / `sampling` string token.
+    /// Parses a CSS/NV `image-rendering` / `sampling` string token (case-insensitive, trimmed).
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use nativeview_media_fit::ImageSampling;
+    ///
+    /// assert_eq!(ImageSampling::parse("crisp-edges"), Some(ImageSampling::Nearest));
+    /// assert_eq!(ImageSampling::parse("high-quality"), Some(ImageSampling::High));
+    /// assert_eq!(ImageSampling::parse("invalid"), None);
+    /// ```
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();
         if s.eq_ignore_ascii_case("auto") {

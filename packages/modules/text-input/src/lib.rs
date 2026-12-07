@@ -1,7 +1,64 @@
-//! Standalone `nv.text_input` capability module: [`TextInput`], [`TextInputEvent`],
-//! [`InputKind`], [`InputMode`], and [`AutofillHint`].
+//! Cross-platform text input schema (`nv.text_input`) and keyboard/autofill hints for
+//! [Native View Engine](https://docs.rs/nativeview).
+//!
+//! `nativeview-text-input` defines the published [`TextInput`] table, [`TextInputEvent`] ABI enum,
+//! and zero-allocation [`InputKind`], [`InputMode`], and [`AutofillHint`] vocabularies consumed by
+//! the Skia, Web, Apple, Android, GTK, Qt, Windows, and Flutter text-input leaves. Centralizing
+//! the single password rule ([`is_password_input`]) and multiline rule ([`effective_multiline`])
+//! keeps security and IME semantics identical across every backend.
+//!
+//! ![Native View Engine UI & Theme Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//!
+//! ## Quick Start
+//!
+//! Populate a [`TextInput`] row inside a `NodeStore`, enforce password/multiline rules, and emit
+//! [`TextInputEvent`] records into an [`EventBatchBuf`]:
+//!
+//! ```rust
+//! use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//! use nativeview_text_input::{
+//!     effective_multiline, is_password_input, AutofillHint, InputKind, InputMode, TextInput,
+//!     TextInputEvent, TextInputEventBufExt,
+//! };
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let node = tx.create();
+//! tx.set_children(NodeId::ROOT, &[node]);
+//! tx.edit::<TextInput>(node)
+//!     .placeholder("Passphrase")
+//!     .secure(true)
+//!     .multiline(true) // Ignored because secure password inputs stay single-line.
+//!     .input_kind(InputKind::Password)
+//!     .input_mode(InputMode::Text)
+//!     .autofill(Some(AutofillHint::CurrentPassword))
+//!     .listen(TextInputEvent::Change)
+//!     .listen(TextInputEvent::Submit);
+//! tx.commit_into(&mut ChangeSet::default());
+//!
+//! let row = store.try_row::<TextInput>(node).expect("text input row");
+//! assert!(is_password_input(row));
+//! assert!(!effective_multiline(row));
+//!
+//! let mut events = EventBatchBuf::new();
+//! events.push_text_change(SurfaceId::ROOT, node, TimestampUs(100), "secret");
+//! assert!(!events.is_empty());
+//! ```
+//!
+//! ## Key Types & Functions
+//!
+//! - [`TextInput`] & [`TextInputValue`] — published sparse `nv.text_input` table inheriting typography.
+//! - [`TextInputEvent`], [`TextInputEventBufExt`], & [`text_input_event`] — typed change, submit,
+//!   and IME composition events.
+//! - [`hints`] ([`InputKind`], [`InputMode`], [`AutofillHint`]) — zero-allocation mappings to
+//!   WHATWG HTML, Apple UIKit/AppKit, and Android keyboard/autofill identifiers.
+//! - [`is_password_input`] & [`effective_multiline`] — canonical cross-backend security/layout predicates.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod hints;
 
@@ -14,18 +71,52 @@ use nativeview_store::{NvTable, Str};
 pub use hints::{AutofillHint, InputKind, InputMode};
 
 /// Events emitted by the [`TextInput`] table (`nv.text_input`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_abi::EventSet;
+/// use nativeview_text_input::TextInputEvent;
+///
+/// let listening: EventSet<TextInputEvent> = TextInputEvent::Change | TextInputEvent::Submit;
+/// assert!(listening.contains(TextInputEvent::Change));
+/// assert!(!listening.contains(TextInputEvent::CompositionStart));
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
 #[nativeview_abi(name = "NvTextInputEvent", c_prefix = "NV_TEXT_INPUT_EVENT_")]
 pub enum TextInputEvent {
+    /// Text value changed after user editing or committed IME input.
     Change = 0,
+    /// User submitted the input (e.g. pressing Return/Enter on single-line fields).
     Submit = 1,
+    /// IME composition session started.
     CompositionStart = 2,
+    /// IME pre-edit composition string updated.
     CompositionUpdate = 3,
+    /// IME composition session finished and committed text.
     CompositionEnd = 4,
 }
 
 /// Text input field (`nv.text_input`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+/// use nativeview_text_input::{InputKind, TextInput};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let node = tx.create();
+/// tx.set_children(NodeId::ROOT, &[node]);
+/// tx.edit::<TextInput>(node).value("hello@example.com").input_kind(InputKind::Email);
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// let row = store.try_row::<TextInput>(node).unwrap();
+/// assert_eq!(row.value(), "hello@example.com");
+/// assert_eq!(row.input_kind(), InputKind::Email);
+/// ```
 #[derive(NvTable)]
 #[nv_table(
     name = "nv.text_input",
@@ -35,24 +126,34 @@ pub enum TextInputEvent {
     events = TextInputEvent
 )]
 pub struct TextInput {
+    /// Current text value displayed in the input field.
     #[effect(paint, semantics)]
     pub value: Str,
+    /// Placeholder hint shown when [`Self::value`] is empty.
     #[effect(paint, semantics)]
     pub placeholder: Str,
+    /// Optional regular-expression validation pattern.
     #[effect(semantics)]
     pub pattern: Str,
+    /// Whether the input accepts multiple lines of text (suppressed for password fields).
     #[effect(realize, measure, semantics)]
     pub multiline: bool,
+    /// Whether entered characters are masked as a password field.
     #[effect(realize, paint, semantics)]
     pub secure: bool,
+    /// Whether the text can be focused and selected but not edited.
     #[effect(semantics)]
     pub read_only: bool,
+    /// Whether the field must be non-empty for form validation.
     #[effect(semantics)]
     pub required: bool,
+    /// Semantic field kind (`Text`, `Email`, `Password`, `Search`, etc.).
     #[effect(layout, paint, semantics)]
     pub input_kind: InputKind,
+    /// Virtual keyboard layout hint (`Text`, `Numeric`, `Decimal`, `Email`, etc.).
     #[effect(semantics)]
     pub input_mode: InputMode,
+    /// Optional platform autofill / password-manager / OTP hint.
     #[effect(semantics)]
     pub autofill: Option<AutofillHint>,
     /// Optional minimum character length (`None` = unconstrained).
@@ -68,7 +169,19 @@ pub struct TextInput {
 }
 
 /// Extension helpers for emitting [`TextInputEvent`] records into an [`EventBatchBuf`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+/// use nativeview_text_input::TextInputEventBufExt;
+///
+/// let mut buf = EventBatchBuf::new();
+/// buf.push_submit(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(42), "query");
+/// assert_eq!(buf.len(), 1);
+/// ```
 pub trait TextInputEventBufExt {
+    /// Appends a [`TextInputEvent::Change`] record carrying the updated `text`.
     fn push_text_change(
         &mut self,
         surface: SurfaceId,
@@ -76,6 +189,7 @@ pub trait TextInputEventBufExt {
         timestamp: TimestampUs,
         text: &str,
     );
+    /// Appends a [`TextInputEvent::Submit`] record carrying the submitted `text`.
     fn push_submit(
         &mut self,
         surface: SurfaceId,
@@ -83,6 +197,7 @@ pub trait TextInputEventBufExt {
         timestamp: TimestampUs,
         text: &str,
     );
+    /// Appends an IME composition event (`CompositionStart`, `CompositionUpdate`, or `CompositionEnd`).
     fn push_composition(
         &mut self,
         surface: SurfaceId,
@@ -164,6 +279,22 @@ pub fn text_input_event(ev: &ValidatedEvent<'_>) -> Option<TextInputEvent> {
 
 /// The single password rule: a [`TextInput`] is a password field when it is `secure` **or** has
 /// [`InputKind::Password`] (`secure` can be cleared while `type="password"` stays).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+/// use nativeview_text_input::{is_password_input, InputKind, TextInput};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let node = tx.create();
+/// tx.set_children(NodeId::ROOT, &[node]);
+/// tx.edit::<TextInput>(node).input_kind(InputKind::Password);
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// assert!(is_password_input(store.try_row::<TextInput>(node).unwrap()));
+/// ```
 #[inline]
 pub fn is_password_input(ti: TextInputRef<'_>) -> bool {
     ti.secure() || ti.input_kind() == InputKind::Password
@@ -172,6 +303,22 @@ pub fn is_password_input(ti: TextInputRef<'_>) -> bool {
 /// The single multiline rule: a [`TextInput`] is effectively multiline only when `multiline` is
 /// set **and** it is not a password input (so `secure && multiline` or `Password && multiline`
 /// never degrades to plaintext `<textarea>` or accepts pasted `\n`/`\t`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+/// use nativeview_text_input::{effective_multiline, TextInput};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let node = tx.create();
+/// tx.set_children(NodeId::ROOT, &[node]);
+/// tx.edit::<TextInput>(node).multiline(true).secure(true);
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// assert!(!effective_multiline(store.try_row::<TextInput>(node).unwrap()));
+/// ```
 #[inline]
 pub fn effective_multiline(ti: TextInputRef<'_>) -> bool {
     ti.multiline() && !is_password_input(ti)
@@ -189,352 +336,4 @@ const _: () = assert!(TextInputEvent::COUNT == 5);
 const _: () = assert!(TextInputEvent::EVENT_SET.flags);
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nativeview_abi::schema::NvEnumSchema;
-    use nativeview_abi::{EventId, EventSet, ValidatedEvents};
-    use nativeview_store::{ChangeSet, NodeId, NodeStore};
-    use nativeview_test_support::count_allocs;
-
-    nativeview_test_support::install_counting_allocator!();
-
-    #[test]
-    fn text_input_table_key_words_defaults_and_roundtrip() {
-        assert_eq!(TextInput::DESC.name, "nv.text_input");
-        assert_eq!(TextInput::DESC.key, Key64::of("nv.text_input"));
-        assert_eq!(TextInput::DESC.words(), 13);
-        assert_eq!(TextInput::DESC.events_word, 0);
-        assert_eq!(TextInput::DESC.realization_priority, 40);
-        assert_ne!(
-            TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY,
-            0
-        );
-
-        let layout: Vec<(&str, u8, u8, u8)> = TextInput::DESC
-            .fields
-            .iter()
-            .map(|f| (f.name, f.word, f.shift, f.bits))
-            .collect();
-        assert_eq!(
-            layout,
-            vec![
-                ("value", 1, 0, 64),
-                ("placeholder", 3, 0, 64),
-                ("pattern", 5, 0, 64),
-                ("multiline", 7, 0, 1),
-                ("secure", 8, 0, 1),
-                ("read_only", 9, 0, 1),
-                ("required", 9, 1, 1),
-                ("input_kind", 10, 0, 4),
-                ("input_mode", 9, 2, 3),
-                ("autofill", 9, 5, 5),
-                ("min_length", 9, 10, 17),
-                ("max_length", 11, 0, 17),
-                ("value_gen", 12, 0, 32),
-            ]
-        );
-
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-
-        // Default row values.
-        let n_def = {
-            let mut tx = store.tx();
-            let n = tx.create();
-            tx.set_children(NodeId::ROOT, &[n]);
-            tx.edit::<TextInput>(n);
-            tx.commit_into(&mut changes);
-            n
-        };
-        let def = store.try_row::<TextInput>(n_def).expect("default row");
-        assert_eq!(def.value(), "");
-        assert_eq!(def.placeholder(), "");
-        assert_eq!(def.pattern(), "");
-        assert!(!def.multiline());
-        assert!(!def.secure());
-        assert!(!def.read_only());
-        assert!(!def.required());
-        assert_eq!(def.input_kind(), InputKind::Text);
-        assert_eq!(def.input_mode(), InputMode::Text);
-        assert_eq!(def.autofill(), None);
-        assert_eq!(def.min_length(), None);
-        assert_eq!(def.max_length(), None);
-        assert_eq!(def.value_gen(), 0);
-        assert_eq!(def.listeners(), EventSet::EMPTY);
-
-        // Full field + event set round-trip.
-        let n_full = {
-            let mut tx = store.tx();
-            let n = tx.create();
-            tx.set_children(NodeId::ROOT, &[n_def, n]);
-            tx.edit::<TextInput>(n)
-                .value("hunter2")
-                .placeholder("Password")
-                .pattern("[A-Za-z0-9]{8,}")
-                .multiline(false)
-                .secure(true)
-                .read_only(true)
-                .required(true)
-                .input_kind(InputKind::Password)
-                .input_mode(InputMode::Numeric)
-                .autofill(Some(AutofillHint::CurrentPassword))
-                .min_length(Some(8))
-                .max_length(Some(64))
-                .value_gen(42)
-                .listen(TextInputEvent::Change)
-                .listen(TextInputEvent::Submit)
-                .listen(TextInputEvent::CompositionEnd);
-            tx.commit_into(&mut changes);
-            n
-        };
-        let row = store.try_row::<TextInput>(n_full).expect("populated row");
-        assert_eq!(row.value(), "hunter2");
-        assert_eq!(row.placeholder(), "Password");
-        assert_eq!(row.pattern(), "[A-Za-z0-9]{8,}");
-        assert!(!row.multiline());
-        assert!(row.secure());
-        assert!(row.read_only());
-        assert!(row.required());
-        assert_eq!(row.input_kind(), InputKind::Password);
-        assert_eq!(row.input_mode(), InputMode::Numeric);
-        assert_eq!(row.autofill(), Some(AutofillHint::CurrentPassword));
-        assert_eq!(row.min_length(), Some(8));
-        assert_eq!(row.max_length(), Some(64));
-        assert_eq!(row.value_gen(), 42);
-        assert!(row.listeners().contains(TextInputEvent::Change));
-        assert!(row.listeners().contains(TextInputEvent::Submit));
-        assert!(!row.listeners().contains(TextInputEvent::CompositionStart));
-        assert!(row.listeners().contains(TextInputEvent::CompositionEnd));
-
-        // Mutating listeners and flags preserves all other fields.
-        {
-            let mut tx = store.tx();
-            tx.edit::<TextInput>(n_full)
-                .read_only(false)
-                .unlisten(TextInputEvent::Submit);
-            tx.commit_into(&mut changes);
-        }
-        let updated = store.try_row::<TextInput>(n_full).expect("updated row");
-        assert!(!updated.read_only());
-        assert_eq!(updated.value(), "hunter2");
-        assert!(!updated.listeners().contains(TextInputEvent::Submit));
-        assert!(updated.listeners().contains(TextInputEvent::Change));
-    }
-
-    #[test]
-    fn text_input_row_write_and_event_batch_roundtrip() {
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-        let row = TextInputValue {
-            value: "seed".to_owned(),
-            placeholder: "Type".to_owned(),
-            pattern: "[a-z]+".to_owned(),
-            multiline: true,
-            secure: false,
-            read_only: true,
-            required: true,
-            input_kind: InputKind::Search,
-            input_mode: InputMode::Search,
-            autofill: Some(AutofillHint::Username),
-            min_length: Some(1),
-            max_length: Some(64),
-            value_gen: 7,
-        };
-        let node = {
-            let mut tx = store.tx();
-            let n = tx.create();
-            tx.set_children(NodeId::ROOT, &[n]);
-            row.write(&mut tx, n);
-            tx.commit_into(&mut changes);
-            n
-        };
-        let r = store.try_row::<TextInput>(node).expect("row");
-        assert_eq!(r.value(), "seed");
-        assert_eq!(r.placeholder(), "Type");
-        assert_eq!(r.pattern(), "[a-z]+");
-        assert!(r.multiline());
-        assert!(!r.secure());
-        assert!(r.read_only());
-        assert!(r.required());
-        assert_eq!(r.input_kind(), InputKind::Search);
-        assert_eq!(r.input_mode(), InputMode::Search);
-        assert_eq!(r.autofill(), Some(AutofillHint::Username));
-        assert_eq!(r.min_length(), Some(1));
-        assert_eq!(r.max_length(), Some(64));
-        assert_eq!(r.value_gen(), 7);
-        assert!(store.inherits_typography_slots().contains(TextInput::slot()));
-
-        // Wire & FFI event batch round-trip for Change / Submit / Composition*.
-        let mut buf = EventBatchBuf::new();
-        buf.push_text_change(SurfaceId::ROOT, node, TimestampUs(10), "hello");
-        buf.push_submit(SurfaceId::ROOT, node, TimestampUs(20), "hello");
-        buf.push_composition(SurfaceId::ROOT, node, TimestampUs(30), TextInputEvent::CompositionStart, "ni");
-        buf.push_composition(SurfaceId::ROOT, node, TimestampUs(40), TextInputEvent::CompositionUpdate, "nihao");
-        buf.push_composition(SurfaceId::ROOT, node, TimestampUs(50), TextInputEvent::CompositionEnd, "你好");
-        let wire = buf.to_wire_bytes();
-        let decoded = EventBatchBuf::decode_wire(&wire).expect("decode");
-        let raw = decoded.as_raw_batch();
-        // SAFETY: `decoded` stays alive for `view`.
-        let view = unsafe { ValidatedEvents::try_from_raw(raw) }.expect("validate");
-        assert_eq!(view.len(), 5);
-        assert_eq!(text_input_event(&view.get(0).unwrap()), Some(TextInputEvent::Change));
-        assert_eq!(view.get(0).unwrap().text(), "hello");
-        assert_eq!(text_input_event(&view.get(1).unwrap()), Some(TextInputEvent::Submit));
-        assert_eq!(text_input_event(&view.get(2).unwrap()), Some(TextInputEvent::CompositionStart));
-        assert_eq!(text_input_event(&view.get(3).unwrap()), Some(TextInputEvent::CompositionUpdate));
-        assert_eq!(text_input_event(&view.get(4).unwrap()), Some(TextInputEvent::CompositionEnd));
-        assert_eq!(view.get(4).unwrap().text(), "你好");
-    }
-
-    #[test]
-    fn steady_state_row_reads_and_writes_allocate_zero_times() {
-        let (_, probe) = count_allocs(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
-        assert!(probe >= 1, "CountingAlloc must observe allocations");
-
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-        let node = {
-            let mut tx = store.tx();
-            let n = tx.create();
-            tx.set_children(NodeId::ROOT, &[n]);
-            tx.edit::<TextInput>(n)
-                .value("hello")
-                .placeholder("Type here")
-                .pattern(".*")
-                .input_kind(InputKind::Email)
-                .input_mode(InputMode::Email)
-                .autofill(Some(AutofillHint::Email))
-                .min_length(Some(1))
-                .max_length(Some(120))
-                .listen(TextInputEvent::Change);
-            tx.commit_into(&mut changes);
-            n
-        };
-        // Prime steady-state edit + ChangeSet buffers once before measuring.
-        {
-            let mut tx = store.tx();
-            tx.edit::<TextInput>(node).read_only(true);
-            tx.commit_into(&mut changes);
-        }
-
-        let (_, allocs) = count_allocs(|| {
-            for i in 0..64u16 {
-                let row = store.try_row::<TextInput>(node).expect("row");
-                std::hint::black_box((
-                    row.value(),
-                    row.placeholder(),
-                    row.pattern(),
-                    row.multiline(),
-                    row.secure(),
-                    row.read_only(),
-                    row.required(),
-                    row.input_kind(),
-                    row.input_mode(),
-                    row.autofill(),
-                    row.min_length(),
-                    row.max_length(),
-                    row.value_gen(),
-                    row.listeners(),
-                ));
-                let mut tx = store.tx();
-                let edit = tx
-                    .edit::<TextInput>(node)
-                    .read_only(i % 2 == 0)
-                    .secure(i % 3 == 0)
-                    .min_length(Some(i))
-                    .max_length(Some(i + 10))
-                    .value_gen(u32::from(i));
-                if i % 2 == 0 {
-                    edit.listen(TextInputEvent::Submit);
-                } else {
-                    edit.unlisten(TextInputEvent::Submit);
-                }
-                tx.commit_into(&mut changes);
-            }
-        });
-        assert_eq!(allocs, 0, "steady-state TextInput row reads/writes must allocate 0 times");
-    }
-
-    #[test]
-    fn text_input_event_abi_and_event_set() {
-        assert_eq!(TextInputEvent::COUNT, 5);
-        assert_eq!(TextInputEvent::SCHEMA.name, "NvTextInputEvent");
-        assert_eq!(TextInputEvent::SCHEMA.c_prefix, Some("NV_TEXT_INPUT_EVENT_"));
-        assert_eq!(TextInputEvent::EVENT_SET.name, "TextInputEventSet");
-
-        let expected = [
-            (TextInputEvent::Change, 0u32),
-            (TextInputEvent::Submit, 1u32),
-            (TextInputEvent::CompositionStart, 2u32),
-            (TextInputEvent::CompositionUpdate, 3u32),
-            (TextInputEvent::CompositionEnd, 4u32),
-        ];
-        for (ev, id) in expected {
-            assert_eq!(ev.event_id(), EventId(id));
-            assert_eq!(ev.bit(), 1u32 << id);
-            assert_eq!(TextInputEvent::from_event_id(EventId(id)), Some(ev));
-        }
-        assert_eq!(TextInputEvent::from_event_id(EventId(5)), None);
-
-        let set: EventSet<TextInputEvent> = TextInputEvent::Change
-            | TextInputEvent::CompositionStart
-            | TextInputEvent::CompositionEnd;
-        assert_eq!(set.raw(), (1 << 0) | (1 << 2) | (1 << 4));
-        assert_eq!(set.len(), 3);
-        assert!(set.contains(TextInputEvent::Change));
-        assert!(!set.contains(TextInputEvent::Submit));
-        assert!(set.contains(TextInputEvent::CompositionStart));
-        assert!(set.contains(TextInputEvent::CompositionEnd));
-    }
-
-    #[test]
-    fn input_kind_mode_and_autofill_roundtrips() {
-        let kinds = [
-            ("text", InputKind::Text),
-            ("EMAIL", InputKind::Email),
-            ("password", InputKind::Password),
-            ("tel", InputKind::Tel),
-            ("url", InputKind::Url),
-            ("number", InputKind::Number),
-            ("search", InputKind::Search),
-            ("date", InputKind::Date),
-            ("time", InputKind::Time),
-            ("hidden", InputKind::Hidden),
-        ];
-        for (tok, expected) in kinds {
-            assert_eq!(InputKind::parse(tok), Some(expected));
-        }
-        assert_eq!(InputKind::parse("bogus"), None);
-
-        for &mode in InputMode::ALL {
-            let tok = mode.whatwg_token();
-            assert_eq!(InputMode::from_whatwg_token(tok), Some(mode));
-            assert_eq!(
-                InputMode::from_whatwg_token(&format!(" {} ", tok.to_ascii_uppercase())),
-                Some(mode)
-            );
-            assert_eq!(mode.to_string(), tok);
-            assert!(!mode.as_apple_keyboard_type().is_empty());
-            assert!(!mode.as_android_input_type().is_empty());
-        }
-        assert_eq!(InputMode::from_whatwg_token("invalid"), None);
-
-        for &hint in AutofillHint::ALL {
-            let tok = hint.whatwg_token();
-            assert_eq!(AutofillHint::from_whatwg_token(tok), Some(hint));
-            assert_eq!(
-                AutofillHint::from_whatwg_token(&format!("  {}  ", tok.to_ascii_uppercase())),
-                Some(hint)
-            );
-            assert_eq!(hint.to_string(), tok);
-            if hint == AutofillHint::Off {
-                assert_eq!(hint.as_apple_content_type(), None);
-                assert_eq!(hint.as_android_autofill_hint(), None);
-            } else {
-                assert!(hint.as_apple_content_type().is_some());
-                assert!(hint.as_android_autofill_hint().is_some());
-            }
-        }
-        assert_eq!(AutofillHint::from_whatwg_token("unknown"), None);
-    }
-}
+mod tests;

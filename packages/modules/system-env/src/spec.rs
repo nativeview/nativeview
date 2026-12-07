@@ -1,11 +1,17 @@
+//! Single-source hybrid C-ABI specification for `nativeview-system-env`.
+
+/// Generated FFI contract, host ops table, and event codecs for `system_env`.
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "system_env")]
 pub mod ffi {
     /// Raw C-ABI color scheme discriminant matching `nativeview_abi::ColorScheme::opt_to_u8` (`None = 0`, `Light = 1`, `Dark = 2`).
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum RawColorScheme {
+        /// No explicit light/dark preference reported by the OS.
         Unspecified = 0,
+        /// Light appearance.
         Light = 1,
+        /// Dark appearance.
         Dark = 2,
     }
 
@@ -13,7 +19,9 @@ pub mod ffi {
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum RawContrastLevel {
+        /// Standard OS contrast.
         Standard = 0,
+        /// Increased / high contrast accessibility mode.
         High = 1,
     }
 
@@ -21,18 +29,25 @@ pub mod ffi {
     #[repr(C)]
     #[nv_hybrid_struct(size = 12)]
     pub struct RawThemeSnapshot {
+        /// Raw color scheme discriminant.
         #[offset(0)]
         pub color_scheme: RawColorScheme,
+        /// Raw contrast preference.
         #[offset(1)]
         pub contrast: RawContrastLevel,
+        /// Whether reduced motion is enabled.
         #[offset(2)]
         pub reduced_motion: bool,
+        /// Whether reduced transparency is enabled.
         #[offset(3)]
         pub reduced_transparency: bool,
+        /// Packed `0xRRGGBBAA` system accent color.
         #[offset(4)]
         pub accent_rgba: u32,
+        /// Font scale multiplied by `1000`.
         #[offset(8)]
         pub font_scale_x1000: u16,
+        /// Display scale factor multiplied by `100`.
         #[offset(10)]
         pub scale_factor_x100: u16,
     }
@@ -41,18 +56,26 @@ pub mod ffi {
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum TextDirection {
+        /// Left-to-right writing direction.
         Ltr = 0,
+        /// Right-to-left writing direction.
         Rtl = 1,
     }
 
     /// System locale & regional formatting snapshot.
     #[nv_hybrid_struct(default = false)]
     pub struct LocaleSnapshot {
+        /// Normalized BCP-47 locale tag (e.g. `"en-US"` or `"ar-EG"`).
         pub tag: String,
+        /// Lowercase ISO-639 language subtag (e.g. `"en"`).
         pub language: String,
+        /// Uppercase ISO-3166/UN-M.49 region subtag (empty if unspecified).
         pub region: String,
+        /// Primary script writing direction ([`TextDirection::Ltr`] or [`TextDirection::Rtl`]).
         pub text_direction: TextDirection,
+        /// Whether the user prefers a 24-hour clock format.
         pub uses_24h_clock: bool,
+        /// IANA timezone identifier (e.g. `"UTC"` or `"America/New_York"`).
         pub timezone: String,
     }
 

@@ -11,19 +11,38 @@ use core::fmt;
 use nativeview_store::WordEnum;
 
 /// Semantic kind of a text input field (`<input type="...">` on web, native keyboard/masking hints).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_text_input::InputKind;
+///
+/// assert_eq!(InputKind::Email.keyword(), "email");
+/// assert_eq!(InputKind::parse("PASSWORD"), Some(InputKind::Password));
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum InputKind {
+    /// Standard single- or multi-line plain text input.
     #[default]
     Text = 0,
+    /// Email address input.
     Email = 1,
+    /// Masked password input.
     Password = 2,
+    /// Telephone number input.
     Tel = 3,
+    /// URL input.
     Url = 4,
+    /// Numeric input.
     Number = 5,
+    /// Search query input.
     Search = 6,
+    /// Calendar date input.
     Date = 7,
+    /// Time-of-day input.
     Time = 8,
+    /// Non-visible hidden form input.
     Hidden = 9,
 }
 
@@ -78,24 +97,51 @@ impl InputKind {
 ///
 /// Maps directly to canonical browser HTML `autocomplete`, Apple `UITextContentType`, and
 /// Android `AUTOFILL_HINT_*` identifiers with zero heap allocation or JSON serialization.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_text_input::AutofillHint;
+///
+/// let otp = AutofillHint::OneTimeCode;
+/// assert_eq!(otp.whatwg_token(), "one-time-code");
+/// assert_eq!(otp.as_apple_content_type(), Some("oneTimeCode"));
+/// assert_eq!(otp.as_android_autofill_hint(), Some("smsOTPCode"));
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
 pub enum AutofillHint {
+    /// Explicitly disables platform autofill.
     Off = 0,
+    /// Full person name.
     Name = 1,
+    /// Given / first name.
     GivenName = 2,
+    /// Family / last name.
     FamilyName = 3,
+    /// Email address.
     Email = 4,
+    /// Account username or handle.
     Username = 5,
+    /// Existing account password.
     CurrentPassword = 6,
+    /// Newly created password (signup / password reset).
     NewPassword = 7,
+    /// SMS or authenticator one-time verification code.
     OneTimeCode = 8,
+    /// Telephone number.
     Tel = 9,
+    /// Street mailing address.
     StreetAddress = 10,
+    /// Postal / ZIP code.
     PostalCode = 11,
+    /// Country name or code.
     Country = 12,
+    /// Payment card number.
     CcNumber = 13,
+    /// Payment card expiration date.
     CcExp = 14,
+    /// Payment card security code (CVV/CVC).
     CcCsc = 15,
 }
 
@@ -220,16 +266,32 @@ impl fmt::Display for AutofillHint {
 }
 
 /// Virtual keyboard layout hint for text inputs (WHATWG HTML `inputmode` + native OS keyboards).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_text_input::InputMode;
+///
+/// assert_eq!(InputMode::Decimal.whatwg_token(), "decimal");
+/// assert_eq!(InputMode::Decimal.as_apple_keyboard_type(), "decimalPad");
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum InputMode {
+    /// Standard locale-appropriate text keyboard.
     #[default]
     Text = 0,
+    /// Keyboard optimized for email entry (`@`, `.`).
     Email = 1,
+    /// Telephone keypad (`0-9`, `*`, `#`).
     Tel = 2,
+    /// Keyboard optimized for URL entry (`/`, `.com`).
     Url = 3,
+    /// Whole-number numeric keypad.
     Numeric = 4,
+    /// Fractional numeric keypad with locale decimal separator.
     Decimal = 5,
+    /// Text keyboard with a search submit action key.
     Search = 6,
 }
 

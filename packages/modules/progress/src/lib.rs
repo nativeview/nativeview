@@ -1,10 +1,65 @@
-//! Standalone progress indicator capability (`packages/modules/progress`).
+//! Determinate, indeterminate, and timer-interval progress indicators (`nv.progress`) for
+//! [Native View Engine](https://docs.rs/nativeview).
 //!
-//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines [`Progress`]
-//! (`#[derive(NvTable)]`, `nv.progress`), [`ProgressValue`], and deterministic `fraction_at`
-//! evaluation for determinate, indeterminate, and timer-interval progress.
+//! `nativeview-progress` is a pure-spec capability module with zero backend or UI-kit dependencies.
+//! It defines the published [`Progress`] word table (`#[derive(NvTable)]`), deterministic fraction
+//! evaluation ([`Progress::compute_fraction`], [`ProgressRef::fraction_at`]), and the
+//! zero-allocation [`ProgressTickHook`] that wakes frames on an adaptive cadence only while
+//! timer-interval bars are active. Native rendering leaves (Skia, Web, Apple, Android, GTK, Qt,
+//! Windows, and Flutter) consume this schema directly.
+//!
+//! ![Native View Engine Gauge & Progress Modules](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+//!
+//! ## Quick Start
+//!
+//! Author a [`Progress`] row into a `NodeStore`, evaluate its fraction at any timestamp, and drive
+//! timer-interval updates with [`ProgressTickHook`]:
+//!
+//! ```rust
+//! use nativeview_engine::{FrameTickHook, TickDemand};
+//! use nativeview_progress::{Progress, ProgressTickHook, ProgressValue};
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+//!
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//! let node = {
+//!     let mut tx = store.tx();
+//!     let n = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[n]);
+//!     ProgressValue {
+//!         value: 35.0,
+//!         total: 100.0,
+//!         tint: Some(Rgba::rgb(0, 122, 255)),
+//!         ..ProgressValue::default()
+//!     }
+//!     .write(&mut tx, n);
+//!     tx.commit_into(&mut changes);
+//!     n
+//! };
+//!
+//! let row = store.try_row::<Progress>(node).expect("progress row");
+//! assert_eq!(row.fraction_at(0), Some(0.35));
+//!
+//! // Determinate progress bars require zero background ticks.
+//! let mut hook = ProgressTickHook::with_epoch_offset_ms(1_700_000_000_000);
+//! let mut tx = store.tx();
+//! assert_eq!(hook.tick(&mut tx, 0.016, 0), TickDemand::Idle);
+//! ```
+//!
+//! ## Key Types
+//!
+//! - [`Progress`] — published sparse `nv.progress` table schema supporting determinate values,
+//!   indeterminate spinners, and `[timer_start_s, timer_end_s]` intervals with optional countdown.
+//! - [`ProgressValue`] — owned authoring struct for writing a complete [`Progress`] row.
+//! - [`ProgressRef`] — zero-copy row reader with [`ProgressRef::fraction_at`] and
+//!   [`ProgressRef::has_timer_interval`].
+//! - [`ProgressTickHook`] — zero-allocation `FrameTickHook` scheduling repaints for active
+//!   timer-interval progress bars.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 mod tick_hook;
 
@@ -13,22 +68,46 @@ pub use tick_hook::ProgressTickHook;
 use nativeview_store::{NvTable, Rgba};
 
 /// Progress indicator node table (`nv.progress`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_progress::{Progress, ProgressValue};
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let node = tx.create();
+/// tx.set_children(NodeId::ROOT, &[node]);
+/// ProgressValue { value: 25.0, total: 100.0, ..Default::default() }.write(&mut tx, node);
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// let row = store.try_row::<Progress>(node).unwrap();
+/// assert_eq!(row.fraction_at(0), Some(0.25));
+/// ```
 #[derive(NvTable)]
 #[nv_table(name = "nv.progress", storage = "sparse", flags = "publish", priority = 85)]
 pub struct Progress {
+    /// Current determinate progress value (evaluated against [`Self::total`]).
     #[effect(paint)]
     pub value: f32,
+    /// Upper bound for determinate progress (`1.0` by default).
     #[effect(paint)]
     #[default(1.0)]
     pub total: f32,
+    /// When `true`, renders an indeterminate indicator and ignores value/timer fractions.
     #[effect(paint)]
     pub indeterminate: bool,
+    /// When `true`, inverts the resolved fraction (`1.0 - fraction`) to display remaining progress.
     #[effect(paint)]
     pub counts_down: bool,
+    /// Inclusive Unix-epoch start timestamp (seconds) for timer-driven progress.
     #[effect(paint)]
     pub timer_start_s: i64,
+    /// Exclusive Unix-epoch end timestamp (seconds) for timer-driven progress (active when `> timer_start_s`).
     #[effect(paint)]
     pub timer_end_s: i64,
+    /// Optional custom fill/accent color for the progress track indicator.
     #[effect(paint)]
     pub tint: Option<Rgba>,
 }
@@ -43,6 +122,16 @@ impl Progress {
     /// 3. Otherwise computes `value / total` clamped to `[0.0, 1.0]`, returning `Some(0.0)` when
     ///    either operand is non-finite or `total <= 0.0`.
     /// 4. When `counts_down == true` (on a valid timer or determinate range), returns `1.0 - frac`.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use nativeview_progress::Progress;
+    ///
+    /// assert_eq!(Progress::compute_fraction(25.0, 100.0, false, false, 0, 0, 0), Some(0.25));
+    /// assert_eq!(Progress::compute_fraction(0.0, 1.0, false, true, 100, 200, 125), Some(0.75));
+    /// assert_eq!(Progress::compute_fraction(50.0, 100.0, true, false, 0, 0, 0), None);
+    /// ```
     #[inline]
     pub fn compute_fraction(
         value: f32,

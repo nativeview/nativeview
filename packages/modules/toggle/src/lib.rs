@@ -1,23 +1,93 @@
-//! Standalone semantic toggle switch capability (`packages/modules/toggle`).
+//! Semantic toggle switch schema (`nv.toggle`) for [Native View Engine](https://docs.rs/nativeview).
 //!
-//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines [`Toggle`]
-//! (`#[derive(NvTable)]`, `nv.toggle`) and [`ToggleValue`]. Carrying `label: Str` directly on the
-//! table lets widget lowerers read all toggle data in O(1) and skip fallback visual children.
+//! `nativeview-toggle` is a pure-spec capability module with zero backend or UI-kit dependencies.
+//! It defines the [`Toggle`] word table (`#[derive(NvTable)]`) and [`ToggleValue`] authoring
+//! struct consumed by the Skia, Web, Apple, Android, GTK, Qt, Windows, and Flutter host leaves.
+//! Carrying `label` and `tint` directly on the published row lets native widget lowerers read every
+//! toggle property in O(1) and skip synthetic fallback children.
+//!
+//! ![Native View Engine Gauge & Progress Modules](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+//!
+//! ## Quick Start
+//!
+//! Author a [`Toggle`] row into a `NodeStore` using [`ToggleValue`] and read it back via the
+//! generated typed row handle:
+//!
+//! ```rust
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+//! use nativeview_toggle::{Toggle, ToggleValue};
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let node = tx.create();
+//! tx.set_children(NodeId::ROOT, &[node]);
+//!
+//! ToggleValue {
+//!     checked: true,
+//!     disabled: false,
+//!     label: "Airplane Mode".to_owned(),
+//!     tint: Some(Rgba::rgb(52, 199, 89)),
+//! }
+//! .write(&mut tx, node);
+//! tx.commit_into(&mut ChangeSet::default());
+//!
+//! let row = store.try_row::<Toggle>(node).expect("toggle row");
+//! assert!(row.checked());
+//! assert!(!row.disabled());
+//! assert_eq!(row.label(), "Airplane Mode");
+//! assert_eq!(row.tint(), Some(Rgba::rgb(52, 199, 89)));
+//! ```
+//!
+//! ## Key Types
+//!
+//! - [`Toggle`] — published sparse `nv.toggle` table schema with `checked`, `disabled`, `label`,
+//!   and optional `tint` columns.
+//! - [`ToggleValue`] — ergonomic owned value struct for writing a complete [`Toggle`] row in a
+//!   single `Transaction` call.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 use nativeview_store::{NvTable, Rgba, Str};
 
 /// Semantic toggle switch node table (`nv.toggle`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+/// use nativeview_toggle::{Toggle, ToggleValue};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let node = tx.create();
+/// tx.set_children(NodeId::ROOT, &[node]);
+/// ToggleValue {
+///     checked: true,
+///     disabled: false,
+///     label: "Wi-Fi".to_owned(),
+///     tint: None,
+/// }
+/// .write(&mut tx, node);
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// assert!(store.try_row::<Toggle>(node).unwrap().checked());
+/// ```
 #[derive(NvTable)]
 #[nv_table(name = "nv.toggle", storage = "sparse", flags = "publish", priority = 95)]
 pub struct Toggle {
+    /// Whether the switch is currently in the "on" / active state.
     #[effect(paint)]
     pub checked: bool,
+    /// Whether user interaction is disabled on the switch.
     #[effect(paint)]
     pub disabled: bool,
+    /// Accessible and/or visible text label attached directly to the switch row.
     #[effect(paint)]
     pub label: Str,
+    /// Optional custom accent tint color for the active track.
     #[effect(paint)]
     pub tint: Option<Rgba>,
 }

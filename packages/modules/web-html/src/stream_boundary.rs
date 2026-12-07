@@ -50,13 +50,36 @@ impl StreamSlotRole {
 /// Streaming SSR boundary markers ([`NV_STREAM_SLOT_ATTR`], [`NV_SUSPENSE_ATTR`],
 /// [`NV_STREAM_SLOT_ROLE_ATTR`]) consumed by web streaming shell rendering, slot resolution
 /// checks, and structural hydration.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+/// use nativeview_web_html::{StreamBoundary, StreamSlotRole};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let node = tx.create();
+/// tx.set_children(NodeId::ROOT, &[node]);
+/// tx.edit::<StreamBoundary>(node)
+///     .stream_slot("comments")
+///     .slot_role(Some(StreamSlotRole::Output));
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// let row = store.try_row::<StreamBoundary>(node).unwrap();
+/// assert_eq!(row.stream_slot(), "comments");
+/// assert_eq!(row.slot_role(), Some(StreamSlotRole::Output));
+/// ```
 #[derive(NvTable)]
 #[nv_table(name = "nv.stream_boundary", storage = "sparse", flags = "publish")]
 pub struct StreamBoundary {
+    /// Streaming slot identifier emitted as [`NV_STREAM_SLOT_ATTR`].
     #[effect(semantics)]
     pub stream_slot: Str,
+    /// Suspense boundary identifier emitted as [`NV_SUSPENSE_ATTR`].
     #[effect(semantics)]
     pub suspense: Str,
+    /// Slot role (`Output` vs `Input`) emitted as [`NV_STREAM_SLOT_ROLE_ATTR`].
     #[effect(semantics)]
     pub slot_role: Option<StreamSlotRole>,
 }

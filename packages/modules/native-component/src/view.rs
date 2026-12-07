@@ -18,6 +18,21 @@ type EncodeProps = Box<dyn Fn() -> Result<Vec<u8>, DecodeError>>;
 /// `encode` runs inside the row's effect, so every signal it reads re-encodes the props. Props
 /// that fail to encode (or exceed [`crate::MAX_PROPS_BYTES`]) write no props resource: hosts see
 /// an empty map.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_abi::BinWriter;
+/// use nativeview_native_component::NativeComponentView;
+///
+/// let _view = NativeComponentView::new("MapView", || {
+///     let mut w = BinWriter::new();
+///     w.map(|m| {
+///         m.key("style").str("standard");
+///     });
+///     w.finish()
+/// });
+/// ```
 pub struct NativeComponentView {
     name: &'static str,
     encode: EncodeProps,

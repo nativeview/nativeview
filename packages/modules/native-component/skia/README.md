@@ -1,19 +1,53 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-native-component-skia`
 
-Skia leaf of `nativeview-native-component` (Host-native components by name (React Native Fabric imports): nv.native_component table, typed view! bindings, per-host factory registries.).
+[![crates.io](https://img.shields.io/crates/v/nativeview-native-component-skia.svg)](https://crates.io/crates/nativeview-native-component-skia)
+[![docs.rs](https://docs.rs/nativeview-native-component-skia/badge.svg)](https://docs.rs/nativeview-native-component-skia)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `NativeComponentSkiaSystem`: the `SkiaTableSystem` of the `nv.native_component` table.
-- `register(&mut SkiaTableRegistry)`: installs it on a renderer's table registry.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-native-component-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/native-component/skia)
 
-## Dependency Invariants
+Skia rendering leaf for [`nativeview-native-component`](https://docs.rs/nativeview-native-component)
+in [Native View Engine](https://docs.rs/nativeview).
 
-- Depends only on `nativeview-backend-skia`, `nativeview-native-component` and `nativeview-store`.
-- Never depended on by `packages/core/*` or `packages/backends/*`.
+Because the Skia GPU/CPU backend renders directly to a canvas without OS widgets, this leaf
+realizes `nv.native_component` rows through an app-registered painter map
+(`name` → `Fn(&[u8], &PluginCanvas<'_>) -> bool`) plugged into [`SkiaTableRegistry`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=SkiaTableRegistry). Any
+component name without a registered painter renders the shared translucent magenta placeholder
+(fill, dashed stroke, and label) and logs a single warning per name.
 
-## Verification
+![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
 
-```bash
-cargo test -p nativeview-native-component-skia
+## Quick Start
+
+Register custom Skia painters for component names and install the system on a
+[`SkiaTableRegistry`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=SkiaTableRegistry):
+
+```rust
+use nativeview_backend_skia::SkiaTableRegistry;
+use nativeview_native_component_skia::{register, NativeComponentSkiaSystem};
+
+let system = NativeComponentSkiaSystem::new().with_painter("SparklineView", |_props, canvas| {
+    // Draw custom Skia geometry using `canvas.canvas()`, `canvas.width()`, and `canvas.height()`.
+    canvas.width() > 0.0 && canvas.height() > 0.0
+});
+
+let mut registry = SkiaTableRegistry::new();
+register(&mut registry, system);
 ```
+
+## Key Types & Functions
+
+- [`NativeComponentSkiaSystem`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=NativeComponentSkiaSystem) — [`SkiaTableSystem`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=SkiaTableSystem) implementation dispatching
+  `nv.native_component` rows to registered [`NativePainter`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=NativePainter) callbacks or the shared placeholder.
+- [`NativePainter`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=NativePainter) — thread-safe callback type receiving encoded `NvBinValue` props and a
+  [`PluginCanvas`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=PluginCanvas).
+- [`register`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=register) — convenience helper to install [`NativeComponentSkiaSystem`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=NativeComponentSkiaSystem) on a
+  [`SkiaTableRegistry`](https://docs.rs/nativeview-native-component-skia/latest/nativeview_native_component_skia/?search=SkiaTableRegistry).
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).
