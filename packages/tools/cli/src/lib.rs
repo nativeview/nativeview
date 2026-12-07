@@ -43,6 +43,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 /// Cargo metadata, `CARGO_TARGET_DIR`, and `NvSdkRoot` environment discovery helpers.
 pub mod cargo_env;

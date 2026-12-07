@@ -26,9 +26,13 @@ pub use artifact::parse_bin_artifact_from_json;
 /// Parsed subset of `cargo metadata --format-version 1` (with or without `--no-deps`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CargoMetadata {
+    /// Resolved Cargo `target` directory path.
     pub target_directory: PathBuf,
+    /// Absolute workspace root directory path.
     pub workspace_root: PathBuf,
+    /// Package IDs belonging to the current Cargo workspace.
     pub workspace_members: Vec<String>,
+    /// Parsed package metadata records returned by `cargo metadata`.
     pub packages: Vec<CargoPackageInfo>,
     /// Resolved dependency graph (`package_id -> direct dep package_ids`), populated when loaded
     /// without `--no-deps`.
@@ -38,14 +42,23 @@ pub struct CargoMetadata {
 /// Package metadata relevant to `nv` (`cdylib` / `bin` targets, features, `[package.metadata.nativeview]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CargoPackageInfo {
+    /// Opaque Cargo package identifier.
     pub id: String,
+    /// Cargo package name.
     pub name: String,
+    /// SemVer package version string.
     pub version: String,
+    /// Path to the package's `Cargo.toml`.
     pub manifest_path: PathBuf,
+    /// Library crate name when the package exposes a `cdylib` target.
     pub cdylib_name: Option<String>,
+    /// Names of all `[[bin]]` targets declared by the package.
     pub bin_names: Vec<String>,
+    /// Names of Cargo features declared under `[features]`.
     pub features: Vec<String>,
+    /// Local filesystem paths of non-dev path dependencies.
     pub path_deps: Vec<PathBuf>,
+    /// Optional `[package.metadata.nativeview].host_module` identifier.
     pub host_module: Option<String>,
 }
 
@@ -130,14 +143,17 @@ pub fn preserve_relative_cargo_target_dir_from(cmd: &mut ProcessCommand, cwd: Op
     }
 }
 
+/// Propagates a relative `CARGO_TARGET_DIR` as an absolute path on `cmd` using the current directory.
 pub fn preserve_relative_cargo_target_dir(cmd: &mut ProcessCommand) {
     preserve_relative_cargo_target_dir_from(cmd, None);
 }
 
+/// Resolves `path` against `cwd` if it is relative, or returns `path` unchanged when already absolute.
 pub fn absolutize_path_from(path: &Path, cwd: &Path) -> PathBuf {
     if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) }
 }
 
+/// Resolves `path` against the process current working directory when relative.
 pub fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());

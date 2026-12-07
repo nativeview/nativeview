@@ -41,10 +41,15 @@ pub enum ViewDiffOutcome {
     /// Static text/style/prop edits on direct-root patchable `view!` nodes, lowered directly to
     /// `AnchorKey`-addressed binary `HotPatchMsg::TemplatePatch` messages (`node_path: vec![]`).
     Tier1Patch {
+        /// Typed attribute and text diffs extracted from the edit.
         patch: TypedViewPatch,
+        /// Lowered binary `HotPatchMsg::TemplatePatch` wire payloads.
         messages: Vec<HotPatchMsg>,
     },
     /// Non-`view!` Rust edit, structural/control-flow/dynamic change, composite component edit,
     /// or syntax error requiring a Tier-2 rebuild.
-    NeedsRebuild { reason: String },
+    NeedsRebuild {
+        /// Human-readable explanation of why Tier-1 patching could not handle the edit.
+        reason: String,
+    },
 }

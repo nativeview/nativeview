@@ -99,8 +99,11 @@ fn visit_asset_files(path: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(
 /// Classified Tier-1 hot-patch output for one watched `.rs` file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClassifiedFilePatch {
+    /// Path to the modified Rust source file.
     pub path: PathBuf,
+    /// Human-readable Tier-1 patch summary lines for watch output.
     pub logs: Vec<String>,
+    /// Binary `HotPatchMsg` payloads lowered from the edit.
     pub messages: Vec<nativeview_engine::HotPatchMsg>,
 }
 
@@ -118,6 +121,7 @@ pub struct WatchCache {
 }
 
 impl WatchCache {
+    /// Creates an empty watch cache without a pinned workspace root.
     pub fn new() -> Self {
         Self::default()
     }

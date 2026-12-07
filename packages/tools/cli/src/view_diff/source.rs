@@ -49,6 +49,7 @@ impl ViewSource {
         }
     }
 
+    /// Returns the raw Rust source text held by this baseline.
     #[inline]
     pub fn src(&self) -> &str {
         &self.src

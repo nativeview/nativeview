@@ -16,7 +16,9 @@ const DEFAULT_ROOT_WORKSPACE_APP: &str = "nativeview-studio-workspace";
 /// Selector identifying which NV app crate to build, run, or watch.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct AppSelector {
+    /// Optional explicit directory or `Cargo.toml` path of the app crate.
     pub app_path: Option<PathBuf>,
+    /// Optional Cargo package name inside the workspace.
     pub package: Option<String>,
 }
 
@@ -26,6 +28,7 @@ pub struct AppSelector {
 pub struct NvSdkRoot(pub PathBuf);
 
 impl NvSdkRoot {
+    /// Returns the underlying SDK root filesystem path.
     pub fn path(&self) -> &Path {
         &self.0
     }
@@ -53,21 +56,34 @@ impl NvSdkRoot {
 /// and transitive non-dev path-dependency package directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppContext {
+    /// Absolute path to the app crate's `Cargo.toml`.
     pub manifest_path: PathBuf,
+    /// Directory containing the app crate's `Cargo.toml`.
     pub manifest_dir: PathBuf,
+    /// Absolute root directory of the owning Cargo workspace.
     pub workspace_root: PathBuf,
+    /// Resolved Cargo `target` directory for builds.
     pub target_directory: PathBuf,
+    /// Opaque Cargo package identifier.
     pub package_id: String,
+    /// Cargo package name of the selected app.
     pub package_name: String,
+    /// SemVer version of the selected app package.
     pub package_version: String,
+    /// Rust library identifier (hyphens normalized to underscores).
     pub lib_name: String,
+    /// Whether the app package declares a `web` Cargo feature.
     pub has_web_feature: bool,
+    /// Whether the workspace root contains a `Cargo.lock`.
     pub has_lockfile: bool,
+    /// Transitive `[package.metadata.nativeview].host_module` names required by this app.
     pub host_modules: Vec<String>,
+    /// Transitive non-dev path-dependency crate directories watched during `nv dev`.
     pub path_deps: Vec<PathBuf>,
 }
 
 impl AppContext {
+    /// Builds [`crate::manifest::ManifestAppInfo`] from this resolved app context.
     pub fn manifest_app_info(&self) -> crate::manifest::ManifestAppInfo {
         crate::manifest::ManifestAppInfo {
             package_name: self.package_name.clone(),

@@ -12,36 +12,57 @@ use super::{
 /// Result of resolving and building a Cargo package's `cdylib`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuiltCdylib {
+    /// Cargo package name that produced the dynamic library.
     pub package_name: String,
+    /// Library crate name (`lib<lib_name>`).
     pub lib_name: String,
+    /// Absolute path to the compiled `.dylib` / `.so` / `.dll` artifact.
     pub dylib_path: PathBuf,
 }
 
 /// Artifact kind built by [`build_artifact`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtifactKind {
+    /// Dynamic library (`cdylib`).
     Cdylib,
+    /// Static archive (`staticlib`).
     Staticlib,
+    /// Executable binary (`bin`).
     Bin,
 }
 
 /// Declarative specification for building any Cargo `cdylib`, `staticlib`, or `bin` artifact.
 #[derive(Debug, Clone)]
 pub struct BuildArtifactSpec {
+    /// Optional explicit `--manifest-path` override.
     pub manifest_path: Option<PathBuf>,
+    /// Working directory in which `cargo` is invoked.
     pub working_dir: PathBuf,
+    /// Cargo package name passed to `-p`.
     pub package: String,
+    /// Cargo package ID matched against JSON compiler-artifact records.
     pub package_id: String,
+    /// Target name (`lib` or `bin`) expected in Cargo's output.
     pub artifact_name: String,
+    /// Artifact target kind to build.
     pub kind: ArtifactKind,
+    /// Optional `--crate-type` override passed through `cargo rustc`.
     pub crate_type_override: Option<&'static str>,
+    /// Optional `--target` triple.
     pub target_triple: Option<String>,
+    /// Whether to pass `--no-default-features`.
     pub no_default_features: bool,
+    /// Feature names passed via `--features`.
     pub features: Vec<String>,
+    /// Whether to build with `--release`.
     pub release: bool,
+    /// Whether to pass `--locked`.
     pub locked: bool,
+    /// Optional `CARGO_TARGET_DIR` override.
     pub target_dir: Option<PathBuf>,
+    /// Extra environment variables injected into the `cargo` subprocess.
     pub env: BTreeMap<String, String>,
+    /// Expected filename suffix (e.g. `.dylib`, `.so`, `.wasm`, `.exe`).
     pub expected_suffix: String,
 }
 

@@ -1,0 +1,323 @@
+//! Typed schema structs, enums, and error types for validated `nativeview.toml` manifests.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::Deserialize;
+
+use super::{DocsSection, ExportSection};
+
+/// Cargo package metadata passed to platform manifest emitters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestAppInfo {
+    /// Cargo package name.
+    pub package_name: String,
+    /// SemVer package version string.
+    pub package_version: String,
+    /// Rust library identifier (`-` normalized to `_`).
+    pub lib_name: String,
+}
+
+impl ManifestAppInfo {
+    /// Creates a [`ManifestAppInfo`] from package name, version, and library identifier.
+    pub fn new(
+        package_name: impl Into<String>,
+        package_version: impl Into<String>,
+        lib_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            package_name: package_name.into(),
+            package_version: package_version.into(),
+            lib_name: lib_name.into(),
+        }
+    }
+}
+
+/// Build-time process presence declared in `[app].presence`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AppPresenceConfig {
+    /// Normal foreground app (`LSUIElement = false`).
+    #[default]
+    Standard,
+    /// Resident background / menu-bar app (`LSUIElement = true`).
+    Accessory,
+    /// Starts as Accessory without a Dock launch bounce (`LSUIElement = true`) and promotes when windows open.
+    Adaptive,
+}
+
+impl AppPresenceConfig {
+    /// Parses a `[app].presence` string (`"standard"`, `"accessory"`, or `"adaptive"`).
+    pub fn parse(raw: &str) -> Result<Self, ManifestError> {
+        match raw {
+            "standard" => Ok(Self::Standard),
+            "accessory" => Ok(Self::Accessory),
+            "adaptive" => Ok(Self::Adaptive),
+            other => Err(ManifestError::InvalidField {
+                field: "app.presence",
+                reason: format!(
+                    "invalid value '{other}' (expected \"standard\", \"accessory\", or \"adaptive\")"
+                ),
+            }),
+        }
+    }
+
+    /// Returns the canonical lowercase string spelling of this presence mode.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Accessory => "accessory",
+            Self::Adaptive => "adaptive",
+        }
+    }
+
+    /// Returns `true` when macOS `Info.plist` must set `LSUIElement = true`.
+    #[must_use]
+    pub const fn requires_macos_ls_ui_element(self) -> bool {
+        matches!(self, Self::Accessory | Self::Adaptive)
+    }
+}
+
+/// Typed Apple entitlement plist value (`Bool`, `String`, or `Array<String>`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum EntitlementValue {
+    /// Boolean entitlement flag.
+    Bool(bool),
+    /// Single string entitlement value.
+    String(String),
+    /// List of string entitlement values.
+    Array(Vec<String>),
+}
+
+/// Android host shell backend declared in `[app.shell].android`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AndroidShell {
+    /// Zero-Gradle native Android View host (`hosts/android-shell`).
+    #[default]
+    View,
+    /// Jetpack Compose host (`packages/backends/compose` + `packages/packs/standard-android`).
+    Compose,
+}
+
+impl AndroidShell {
+    /// Parses an `[app.shell].android` value (`"view"` or `"compose"`).
+    pub fn parse(raw: &str) -> Result<Self, ManifestError> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("view") {
+            Ok(Self::View)
+        } else if trimmed.eq_ignore_ascii_case("compose") {
+            Ok(Self::Compose)
+        } else {
+            Err(ManifestError::InvalidField {
+                field: "app.shell.android",
+                reason: format!("invalid shell '{raw}' (expected one of: view, compose)"),
+            })
+        }
+    }
+
+    /// Returns the canonical lowercase name of this Android shell backend.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::View => "view",
+            Self::Compose => "compose",
+        }
+    }
+}
+
+/// Optional per-OS default host shell overrides (`[app.shell]`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AppShellSection {
+    /// Default macOS host shell (e.g. `"macos"` or `"skia"`).
+    pub macos: Option<String>,
+    /// Default Linux host shell (e.g. `"gtk"`, `"qt"`, or `"skia"`).
+    pub linux: Option<String>,
+    /// Default Windows host shell (e.g. `"windows"` or `"skia"`).
+    pub windows: Option<String>,
+    /// Default Android host shell (`View` or `Compose`).
+    pub android: Option<AndroidShell>,
+}
+
+/// `[app]` section of `nativeview.toml`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AppSection {
+    /// Human-readable application display name.
+    pub name: Option<String>,
+    /// Reverse-DNS bundle / application identifier (e.g. `"org.nativeview.demo"`).
+    pub id: Option<String>,
+    /// Optional executable binary name override.
+    pub executable: Option<String>,
+    /// Desktop process presence mode (`Standard`, `Accessory`, or `Adaptive`).
+    pub presence: AppPresenceConfig,
+    /// Optional default desktop window logical width in points.
+    pub width: Option<u32>,
+    /// Optional default desktop window logical height in points.
+    pub height: Option<u32>,
+    /// Enables multi-window / multi-scene support on desktop & iPadOS.
+    pub multi_scene: bool,
+    /// Enables Picture-in-Picture background playback metadata on Apple/Android.
+    pub pip: bool,
+    /// Per-OS default host shell overrides.
+    pub shell: AppShellSection,
+}
+
+/// `[apple]` section of `nativeview.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppleSection {
+    /// Minimum macOS deployment target (default `"13.0"`).
+    pub min_macos: String,
+    /// Minimum iOS deployment target (default `"17.0"`).
+    pub min_ios: String,
+    /// `true` when `[apple].min_ios` was explicitly set in `nativeview.toml`.
+    pub min_ios_explicit: bool,
+    /// Custom URL schemes registered in `CFBundleURLTypes`.
+    pub url_schemes: Vec<String>,
+    /// Privacy usage description keys (e.g. `NSCameraUsageDescription`) emitted to `Info.plist`.
+    pub usage_descriptions: BTreeMap<String, String>,
+    /// Key-value entries emitted to the Apple `.entitlements` plist.
+    pub entitlements: BTreeMap<String, EntitlementValue>,
+}
+
+impl Default for AppleSection {
+    fn default() -> Self {
+        Self {
+            min_macos: "13.0".to_owned(),
+            min_ios: "17.0".to_owned(),
+            min_ios_explicit: false,
+            url_schemes: Vec::new(),
+            usage_descriptions: BTreeMap::new(),
+            entitlements: BTreeMap::new(),
+        }
+    }
+}
+
+impl AppleSection {
+    /// Minimum iOS deployment target for React Native `rn-pkg` exports: defaults to `"16.0"`
+    /// (matching `NativeViewReactNative.podspec` and `Package.swift` `.iOS(.v16)`) unless
+    /// `[apple].min_ios` was explicitly set.
+    pub fn resolved_rn_min_ios(&self) -> &str {
+        if self.min_ios_explicit { &self.min_ios } else { "16.0" }
+    }
+
+    /// Minimum iOS deployment target for NitroUI `nitro-ui-pkg` exports: defaults to `"16.0"`
+    /// (matching NitroUI 0.3.0 `.nitro/app/Package.swift`), and clamps any explicit `[apple].min_ios`
+    /// above `16.0` to `"16.0"` so SwiftPM's `NitroUIApp` (`[.iOS(.v16)]`) accepts the package.
+    pub fn resolved_nitro_min_ios(&self) -> &str {
+        if self.min_ios_explicit {
+            let mut parts = self.min_ios.split('.');
+            let major = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(16);
+            let minor = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            let patch = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            if (major, minor, patch) <= (16, 0, 0) {
+                return &self.min_ios;
+            }
+        }
+        "16.0"
+    }
+}
+
+/// `[android]` section of `nativeview.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidSection {
+    /// Minimum Android API level (`minSdk`, default `24`).
+    pub min_sdk: u32,
+    /// Target Android API level (`targetSdk`, default `35`).
+    pub target_sdk: u32,
+    /// Android `<uses-permission>` names emitted into `AndroidManifest.xml`.
+    pub permissions: Vec<String>,
+}
+
+impl Default for AndroidSection {
+    fn default() -> Self {
+        Self { min_sdk: 24, target_sdk: 35, permissions: Vec::new() }
+    }
+}
+
+/// `[web.extension]` section of `nativeview.toml` (Manifest V3 browser extension).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebExtensionSection {
+    /// Optional extension name override for MV3 `manifest.json`.
+    pub name: Option<String>,
+    /// Relative path to the extension popup HTML page (default `"popup.html"`).
+    pub popup: String,
+    /// Relative path to the MV3 background service worker script (default `"background.js"`).
+    pub service_worker: String,
+    /// Additional static asset paths copied into the extension bundle.
+    pub assets: Vec<String>,
+}
+
+impl Default for WebExtensionSection {
+    fn default() -> Self {
+        Self {
+            name: None,
+            popup: "popup.html".to_owned(),
+            service_worker: "background.js".to_owned(),
+            assets: Vec::new(),
+        }
+    }
+}
+
+/// `[web]` section of `nativeview.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebSection {
+    /// Static web asset root directory (default `"web"`).
+    pub root: String,
+    /// Entry HTML filename inside `root` (default `"index.html"`).
+    pub index: String,
+    /// Optional browser extension (Manifest V3) configuration.
+    pub extension: Option<WebExtensionSection>,
+}
+
+impl Default for WebSection {
+    fn default() -> Self {
+        Self { root: "web".to_owned(), index: "index.html".to_owned(), extension: None }
+    }
+}
+
+/// Root validated `nativeview.toml` manifest.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct NvManifest {
+    /// Core `[app]` identity, window, and shell configuration.
+    pub app: AppSection,
+    /// `[apple]` deployment targets, URL schemes, usage descriptions, and entitlements.
+    pub apple: AppleSection,
+    /// `[android]` SDK levels and permissions.
+    pub android: AndroidSection,
+    /// `[web]` static asset and optional browser-extension configuration.
+    pub web: WebSection,
+    /// Optional `[export]` embeddable component packaging configuration.
+    pub export: Option<ExportSection>,
+    /// Optional `[docs]` documentation site build configuration.
+    pub docs: Option<DocsSection>,
+}
+
+/// Errors returned when parsing, validating, or emitting `nativeview.toml` manifests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManifestError {
+    /// Filesystem read/write failure.
+    Io(String),
+    /// TOML syntax or unknown-field deserialization failure.
+    TomlParse(String),
+    /// Semantic validation failure on a specific manifest field.
+    InvalidField {
+        /// Dotted manifest field name (e.g. `"app.id"`).
+        field: &'static str,
+        /// Human-readable explanation of why validation failed.
+        reason: String,
+    },
+}
+
+impl fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(msg) => write!(f, "failed to read nativeview.toml: {msg}"),
+            Self::TomlParse(msg) => write!(f, "invalid nativeview.toml: {msg}"),
+            Self::InvalidField { field, reason } => {
+                write!(f, "invalid nativeview.toml field '{field}': {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ManifestError {}

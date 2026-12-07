@@ -22,46 +22,66 @@ pub use archive::{
 };
 pub use sha256::sha256_file_hex;
 
+/// Canonical manifest filename inside a packaged NativeView SDK root.
 pub const SDK_MANIFEST_FILENAME: &str = "sdk-manifest.json";
+/// Compile-time version of the `nativeview-cli` crate.
 pub const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Download URL and SHA-256 digest of a single prebuilt SDK release artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SdkArtifactRef {
+    /// HTTPS download URL for the archive.
     pub url: String,
+    /// Lowercase hex SHA-256 checksum verified before extraction.
     pub sha256: String,
 }
 
+/// Map of prebuilt host/runtime artifacts indexed by platform target triple.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SdkArtifacts {
+    /// Prebuilt Apple `NvRuntime.xcframework.zip` archive.
     #[serde(default)]
     pub xcframework: Option<SdkArtifactRef>,
+    /// Prebuilt `libnv_runtime` archives keyed by target triple.
     #[serde(default)]
     pub runtime: BTreeMap<String, SdkArtifactRef>,
+    /// Prebuilt Windows UIA accessibility bridge archives keyed by target triple.
     #[serde(default)]
     pub win_a11y: BTreeMap<String, SdkArtifactRef>,
+    /// Prebuilt `nv-skia-shell` desktop runner archives keyed by target triple.
     #[serde(default)]
     pub skia_shell: BTreeMap<String, SdkArtifactRef>,
 }
 
+/// Parsed `sdk-manifest.json` metadata shipped at the root of a packaged NativeView SDK.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SdkManifest {
+    /// Manifest schema version (currently `1`).
     pub schema_version: u32,
+    /// SemVer release version of the SDK.
     pub version: String,
+    /// Universal NativeView C ABI version supported by this SDK.
     #[serde(default)]
     pub abi_version: u32,
+    /// Git commit SHA from which the SDK was packaged.
     #[serde(default)]
     pub git_sha: String,
+    /// Whether generated ABI headers are already materialized inside the SDK tarball.
     #[serde(default)]
     pub prebuilt_codegen: bool,
+    /// Optional relative path to the generated-files inventory manifest.
     #[serde(default)]
     pub generated_files_manifest: Option<String>,
+    /// Optional relative path to `nativeviewConfig.cmake`.
     #[serde(default)]
     pub cmake_config: Option<String>,
+    /// Prebuilt binary artifacts associated with this SDK release.
     #[serde(default)]
     pub artifacts: SdkArtifacts,
 }
 
 impl SdkManifest {
+    /// Loads and validates `sdk-manifest.json` from `sdk_dir`, returning `Ok(None)` if absent.
     pub fn load_from_dir(sdk_dir: &Path) -> Result<Option<Self>, String> {
         let path = sdk_dir.join(SDK_MANIFEST_FILENAME);
         if !path.is_file() {
@@ -106,6 +126,7 @@ pub fn default_cache_root() -> PathBuf {
     env::temp_dir().join("nativeview-cache")
 }
 
+/// Normalizes a version string into a leading-`v` release tag (e.g. `"0.1.0"` -> `"v0.1.0"`).
 pub fn normalize_version_tag(version: &str) -> String {
     let trimmed = version.trim();
     if trimmed.starts_with('v') {

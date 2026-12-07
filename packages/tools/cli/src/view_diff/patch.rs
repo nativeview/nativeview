@@ -29,28 +29,38 @@ pub struct ViewAnchorTarget {
 /// One changed static style/layout/visual/typography attribute on a direct-root `view!` element.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewAttrChange {
+    /// Target element anchor inside the `view!` tree.
     pub target: ViewAnchorTarget,
+    /// Descriptor of the changed style or layout attribute.
     pub attr: &'static AttrSpec,
+    /// Previous literal attribute value.
     pub old: TypedAttrValue,
+    /// Updated literal attribute value.
     pub new: TypedAttrValue,
 }
 
 /// One changed static string literal on a direct-root `view!` `Text(...)` or bare string child.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewTextChange {
+    /// Target text node anchor inside the `view!` tree.
     pub target: ViewAnchorTarget,
+    /// Previous string literal content.
     pub old: String,
+    /// Updated string literal content.
     pub new: String,
 }
 
 /// Every typed change of one Tier-1 `view!` save, in source order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TypedViewPatch {
+    /// Changed literal attributes.
     pub attr_changes: Vec<ViewAttrChange>,
+    /// Changed literal text nodes.
     pub text_changes: Vec<ViewTextChange>,
 }
 
 impl TypedViewPatch {
+    /// Returns `true` when neither attributes nor text literals changed.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.attr_changes.is_empty() && self.text_changes.is_empty()

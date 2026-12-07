@@ -8,6 +8,7 @@ use super::{
     ManifestAppInfo, ManifestError, NvManifest,
 };
 
+/// Default relative path to a crate's hybrid view specification file (`"src/spec.rs"`).
 pub const DEFAULT_EXPORT_SPEC_PATH: &str = "src/spec.rs";
 
 /// Validated `[export]` section of `nativeview.toml`.

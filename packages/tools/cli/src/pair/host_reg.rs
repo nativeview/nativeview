@@ -61,18 +61,22 @@ impl PairHostRegistration {
         }
     }
 
+    /// Returns the underlying `nv pair` RPC byte transport.
     pub fn transport(&self) -> &PairByteTransport {
         &self.transport
     }
 
+    /// Returns the registered clipboard Direct-FFI host operations table.
     pub fn clipboard_ops(&self) -> &OwnedHostOps<NvModClipboardHostOps> {
         &self.clipboard
     }
 
+    /// Returns the registered deep-linking Direct-FFI host operations table.
     pub fn linking_ops(&self) -> &OwnedHostOps<NvModLinkingHostOps> {
         &self.linking
     }
 
+    /// Returns the registered system-environment Direct-FFI host operations table.
     pub fn system_env_ops(&self) -> &OwnedHostOps<NvModSystemEnvHostOps> {
         &self.system_env
     }

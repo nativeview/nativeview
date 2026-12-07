@@ -9,6 +9,7 @@ use nativeview_codegen::{ExportTarget, HybridTarget};
 
 use crate::cargo_env::NvSdkRoot;
 
+/// CLI subcommands under `nv codegen`.
 #[derive(Subcommand)]
 pub enum CodegenAction {
     /// Parse a declarative Rust `#[nativeview_hybrid_spec]` spec file and emit binary FFI bindings.
@@ -43,6 +44,7 @@ pub enum CodegenAction {
     },
 }
 
+/// Parses a comma-separated list of export framework targets (or `"all"`).
 pub fn parse_export_targets(target: &str) -> Result<Vec<ExportTarget>, String> {
     if target.trim().eq_ignore_ascii_case("all") {
         return Ok(ExportTarget::ALL.to_vec());
@@ -60,6 +62,7 @@ pub fn parse_export_targets(target: &str) -> Result<Vec<ExportTarget>, String> {
     Ok(out)
 }
 
+/// Parses a comma-separated list of hybrid binding language targets (or `"all"`).
 pub fn parse_hybrid_targets(target: &str) -> Result<Vec<HybridTarget>, String> {
     if target.trim().eq_ignore_ascii_case("all") {
         return Ok(HybridTarget::ALL.to_vec());
@@ -120,6 +123,7 @@ pub fn ensure_sdk_abi_headers(sdk_root: &NvSdkRoot) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs `nv codegen export` for `spec_path`, emitting framework wrappers into `out_root`.
 pub fn run_codegen_export(
     spec_path: &Path,
     target: &str,
@@ -148,6 +152,7 @@ pub fn run_codegen_export(
     Ok(summary)
 }
 
+/// Runs `nv codegen hybrid` for `spec_path`, emitting generated bindings into `out_root`.
 pub fn run_codegen_hybrid(
     spec_path: &Path,
     target: &str,
@@ -170,6 +175,7 @@ pub fn run_codegen_hybrid(
     Ok(summary)
 }
 
+/// Executes a parsed [`CodegenAction`] subcommand and prints a file summary to stdout.
 pub fn cmd_codegen(action: CodegenAction) {
     match action {
         CodegenAction::Hybrid { spec, target, out } => {
