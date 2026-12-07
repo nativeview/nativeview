@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `modules/haptics` Showcase Example App
+
+- **`packages/modules/haptics/example/` — standalone interactive Haptics showcase app**:
+  - Shipped standalone `[workspace]` crate `nativeview-example-haptics-showcase` built on `nativeview-view` (`view!`), `nativeview-ui` (`Switch`, `Button`, `Badge`), and `nativeview-haptics` (`Haptic` 1-word 4-trigger table, `NodeHapticExt` `haptic:` / `haptic_down:` / `haptic_long_press:` props, `HapticTrigger::{PressActivate, PressDown, LongPress, Snap}`, `PressHaptic` presets `Selection` / `ImpactLight` / `ImpactMedium` / `ImpactHeavy` / `Success` / `Warning` / `Error`, `Switch` C1 `ToggleOn`/`ToggleOff` haptics, and a `Mute Haptics` toggle that detaches `nv.haptic` cleanly).
+  - Reused `nativeview-backend-web-runtime::mount_reactive_app_with` + `WebSurfaceController` with `HapticWebSystem` in `src/web_mount.rs` and `web/index.html`; verified with native `HeadlessBackend` + `MemoryHaptics` pre-dispatch + Web decoration mirror tests (`tests/headless.rs`) and live headless-Chrome `wasm-bindgen-test` (`tests/wasm_browser.rs`: live `label[data-nv-decoration][data-nv-haptic]` + `<input type="checkbox" switch>` overlay attachment/detachment across triggers, preset switches, `Switch` toggles, mute teardown, and clean `Drop` unmount).
+
+---
+
 ## Standalone `modules/blur` Showcase Example App
 
 - **`packages/modules/blur/example/` — standalone interactive Blur showcase app**:
