@@ -280,6 +280,7 @@ impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transfor
         if rect.width <= 0.0 || rect.height <= 0.0 || pt.0 < wx || pt.0 > wx + rect.width || pt.1 < wy || pt.1 > wy + rect.height {
             return None;
         }
+        let cascade = self.scene.style_cascade();
         if (has_full_fg
             && self.scene.leaf_hit_test(
                 self.store,
@@ -289,7 +290,17 @@ impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transfor
                 rect.width,
                 rect.height,
             ))
-            || point_in_text_foreground(self.store, &*self.scene.text_measurer, id, wx, wy, rect, pt)
+            || point_in_text_foreground(
+                self.store,
+                &*self.scene.text_measurer,
+                self.scene.paragraphs(),
+                &cascade,
+                id,
+                wx,
+                wy,
+                rect,
+                pt,
+            )
         {
             return Some(off);
         }

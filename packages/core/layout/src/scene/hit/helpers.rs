@@ -111,16 +111,42 @@ pub(crate) fn bubble_dom_ancestors(
 }
 
 /// Returns `true` when `pt` falls inside the measured Step 7 [`TextContent`] foreground rect of
-/// `id` inside its world-space `rect` at `(wx, wy)`. Zero heap allocations.
-pub(crate) fn point_in_text_foreground(
+/// `id` inside its world-space `rect` at `(wx, wy)`, resolving typography through the compiled
+/// [`crate::ParagraphStore`] or [`crate::StyleCascade`]. Zero heap allocations.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn point_in_text_foreground<R: crate::scene::ResponsivePatches + ?Sized>(
     store: &NodeStore,
     measurer: &dyn TextMeasurer,
+    paragraphs: Option<&crate::ParagraphStore>,
+    cascade: &crate::scene::StyleCascade<'_, R>,
     id: NodeId,
     wx: f32,
     wy: f32,
     rect: LayoutRect,
     pt: (f32, f32),
 ) -> bool {
+    if let Some(para) = paragraphs.and_then(|p| p.paragraph_view(store, id)) {
+        if para.text.len == 0 || para.run_count == 0 {
+            return false;
+        }
+        let (cl, ct, cr, cb) = cascade.paragraph_content_insets(store, id, rect.width);
+        let content_w = (rect.width - cl - cr).max(0.0);
+        let content_h = (rect.height - ct - cb).max(0.0);
+        let (tw, th) = measurer.measure_paragraph(&para, Some(content_w));
+        if !(tw > 0.0 && th > 0.0) {
+            return false;
+        }
+        let cw = tw.min(content_w);
+        let ch = th.min(content_h);
+        let align = TextAlign::from_word(u32::from(para.text_align));
+        let tx = match align {
+            TextAlign::Center => wx + cl + (content_w - cw) * 0.5,
+            TextAlign::Right => wx + cl + (content_w - cw),
+            _ => wx + cl,
+        };
+        let ty = wy + ct;
+        return pt.0 >= tx && pt.0 <= tx + cw && pt.1 >= ty && pt.1 <= ty + ch;
+    }
     let Some(text) = store
         .try_row::<TextContent>(id)
         .map(|t| t.text())
@@ -148,6 +174,12 @@ pub(crate) fn point_in_text_foreground(
         {
             align = ty.text_align();
         }
+        cascade.visit(store, anc, |_, pv| {
+            crate::taffy_store::responsive::text::apply_patch_to_resolved_text_style(pv, &mut resolved);
+            if let Some(a) = pv.get_prop(Typography::TEXT_ALIGN) {
+                align = a;
+            }
+        });
     }
     let (tw, th) = measurer.measure(text, &resolved.in_store(store), Some(rect.width));
     if !(tw > 0.0 && th > 0.0) {

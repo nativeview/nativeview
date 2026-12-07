@@ -148,8 +148,15 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         "packages/backends/skia-desktop/src/",
         "hosts/skia-shell/src/",
     ];
-    const BASE_DISPLAY_READS: &[&str] =
-        &["is_node_display_none(", "is_subtree_display_none(", "is_display_contents("];
+    const BASE_DISPLAY_READS: &[&str] = &[
+        "is_node_display_none(",
+        "is_subtree_display_none(",
+        "is_display_contents(",
+        "generates_box(",
+        "box_visual(",
+        "node_clips_overflow(",
+        "paint_of_box(",
+    ];
     let is_test = |rel: &str| rel.contains("/tests/") || rel.ends_with("tests.rs");
     // A free-function call: not a method (`.name(` / `SemanticStyleOracle::name(`), definition
     // (`fn name(`) or longer ident.
@@ -168,8 +175,6 @@ fn scene_consumers_read_style_only_through_the_cascade() {
     const BASE_STYLE_ROW_READS: &[(&str, usize)] = &[
         // Seeds every bypass-free fold: `EffectiveBox::base`, `stacking_style`, oracle visibility.
         ("packages/core/layout/src/scene/style_cascade.rs", 3),
-        // Sticky position + insets: base row, then one cascade visit.
-        ("packages/core/layout/src/scene/hit/mod.rs", 1),
         // `layout_snapshot_of`: the base snapshot callers fold patches onto.
         ("packages/core/layout/src/scene/snapshot.rs", 1),
         // Background fill: cascade visit first, base row only when no patch set it (`effective_background_fill_res`).

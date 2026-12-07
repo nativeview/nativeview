@@ -222,11 +222,26 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         self.fold_state(store, id, effective, |pv| also(None, pv))
     }
 
-    /// The cascade's state tier over an already responsive-resolved `base` (Taffy feeds its
-    /// per-pass responsive memo here; [`Self::effective_box`] feeds the visited patches).
     #[inline]
     pub(crate) fn apply_state(&self, store: &NodeStore, id: NodeId, base: EffectiveBox) -> EffectiveBox {
         self.fold_state(store, id, base, |_| {})
+    }
+
+    /// Resolves whether `id`'s active `StateRules` override `Transform` to non-identity.
+    #[inline]
+    pub(crate) fn resolve_state_transform(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        base_has_tf: bool,
+    ) -> bool {
+        let mut out = base_has_tf;
+        self.visit_state(store, id, |pv| {
+            if let Some(tf) = transform_from_patch_view(pv) {
+                out = !tf.is_identity();
+            }
+        });
+        out
     }
 
     #[inline]
@@ -512,8 +527,6 @@ impl EffectiveBox {
         forced_hidden: true,
     };
 
-    /// `id`'s base box from `layout` (its own row, or a responsive-resolved one), before state
-    /// rules; `show_on_hidden` is the already-evaluated `show_on` gate.
     #[inline]
     pub(crate) fn from_layout(
         store: &NodeStore,
@@ -524,20 +537,11 @@ impl EffectiveBox {
         if show_on_hidden || is_closed_overlay(store, id) {
             return Self::FORCED_HIDDEN;
         }
-        layout.map_or(
-            Self {
-                display: Display::default(),
-                position: Position::Static,
-                container_type: ContainerType::Normal,
-                forced_hidden: false,
-            },
-            |l| Self {
-                display: l.display(),
-                position: l.position(),
-                container_type: l.container_type(),
-                forced_hidden: false,
-            },
-        )
+        let (display, position, container_type) = layout.map_or(
+            (Display::default(), Position::Static, ContainerType::Normal),
+            |l| (l.display(), l.position(), l.container_type()),
+        );
+        Self { display, position, container_type, forced_hidden: false }
     }
 
     #[inline]
@@ -583,8 +587,6 @@ impl EffectiveBox {
     }
 }
 
-/// Whether any of `id`'s `StateRules` patches a box-generating property (`display`,
-/// `position`, or `container_type`): a pseudo-state change on `id` then reflows it (Web parity).
 pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
     state_rules_of(store, id).is_some_and(|rules| {
         rules.iter().any(|(_, pv)| {
@@ -595,17 +597,22 @@ pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
     })
 }
 
-/// Whether any of `id`'s `StateRules` (active or not) patches a layout-affecting table, so a
-/// state change on `id` needs a layout pass.
+/// Whether any of `id`'s `StateRules` patches `Transform` (containing-block candidacy).
+pub(crate) fn state_rules_patch_transform(store: &NodeStore, id: NodeId) -> bool {
+    state_rules_of(store, id)
+        .is_some_and(|rules| rules.iter().any(|(_, pv)| pv.has_table::<TransformTable>()))
+}
+
 pub(crate) fn state_rules_touch_layout(store: &NodeStore, id: NodeId) -> bool {
     state_rules_of(store, id).is_some_and(|rules| {
-            rules.iter().any(|(_, pv)| {
-                pv.has_table::<Layout>()
-                    || pv.has_table::<GridLayout>()
-                    || pv.has_table::<GridItem>()
-                    || pv.has_table::<Typography>()
-            })
+        rules.iter().any(|(_, pv)| {
+            pv.has_table::<Layout>()
+                || pv.has_table::<GridLayout>()
+                || pv.has_table::<GridItem>()
+                || pv.has_table::<Typography>()
+                || pv.has_table::<TransformTable>()
         })
+    })
 }
 
 /// `id`'s `StateRules` resource: the one place the cascade's state tier is looked up.

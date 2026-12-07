@@ -10,7 +10,7 @@ use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_tables::tables::{Layout as NvLayout, Responsive};
 
-use crate::scene::state_rules_patch_box;
+use crate::scene::{state_rules_patch_box, state_rules_patch_transform};
 
 use super::super::TaffyStoreLayout;
 use super::super::container::scope::committed_container_scope;
@@ -45,6 +45,8 @@ define_bitflags! {
         const SIZE_CONTAINER = 1 << 4;
         /// Uses a container-relative length unit (`cqw`/`cqh`/`cqi`/`cqb`).
         const HAS_CQ_UNIT = 1 << 5;
+        /// Has `StateRules` that patch `Transform` (containing-block candidacy).
+        const HAS_STATE_TRANSFORM = 1 << 6;
     }
 }
 
@@ -56,12 +58,11 @@ impl NodeStyleFlags {
         flags.set(Self::RESPONSIVE, store.has::<Responsive>(id));
         flags.set(Self::CONTAINER, node_may_be_container(store, id));
         flags.set(Self::OUT_OF_FLOW, node_may_be_out_of_flow(store, id));
-        flags.set(
-            Self::HAS_STATE_BOX_PATCH,
-            store.is_live(id) && !store.is_inline(id) && state_rules_patch_box(store, id),
-        );
+        let box_node = store.is_live(id) && !store.is_inline(id);
+        flags.set(Self::HAS_STATE_BOX_PATCH, box_node && state_rules_patch_box(store, id));
         flags.set(Self::SIZE_CONTAINER, node_may_be_size_container(store, id));
         flags.set(Self::HAS_CQ_UNIT, node_has_cq_unit(store, id));
+        flags.set(Self::HAS_STATE_TRANSFORM, box_node && state_rules_patch_transform(store, id));
         flags
     }
 }
@@ -269,6 +270,7 @@ impl TaffyStoreLayout {
             }
             self.media_reshapes_boxes |= responsive_rules_any(store, id, RuleLists::Media, |pv| {
                 pv.get_prop(NvLayout::DISPLAY).is_some()
+                    || pv.get_prop(NvLayout::DIRECTION).is_some()
             });
             if store.has::<Responsive>(id) {
                 if self.resp_memo_slot.len() < cap {

@@ -132,8 +132,10 @@ pub fn is_composite_aria_group(store: &NodeStore, id: NodeId) -> bool {
 }
 
 /// Finds the first node inside `root`'s subtree matching `predicate` in document pre-order,
-/// pruning dead, `display: none` (per `oracle`), closed-overlay and disabled subtrees, so the
-/// predicate only judges the node itself (e.g. [`is_focusable_self`]).
+/// pruning dead, `display: none` (per `oracle`), closed-overlay and disabled subtrees, and
+/// skipping `visibility: hidden` (CSS-inherited, descending so `visibility: visible` children are
+/// still reached) and inert nodes, so the predicate only judges the node itself (e.g.
+/// [`is_focusable_self`]). Zero heap allocations.
 pub fn first_matching_in_subtree<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
     oracle: &O,
@@ -141,6 +143,7 @@ pub fn first_matching_in_subtree<O: SemanticStyleOracle + ?Sized>(
     dfs_scratch: &mut Vec<NodeId>,
     mut predicate: impl FnMut(&NodeStore, NodeId) -> bool,
 ) -> Option<NodeId> {
+    dfs_scratch.clear();
     if !store.is_live(root)
         || oracle.is_subtree_display_none(store, root)
         || is_subtree_closed_overlay(store, root)
@@ -148,28 +151,43 @@ pub fn first_matching_in_subtree<O: SemanticStyleOracle + ?Sized>(
     {
         return None;
     }
-    dfs_scratch.clear();
-    dfs_scratch.push(root);
-    while let Some(cur) = dfs_scratch.pop() {
-        if !store.is_live(cur) {
+    let root_hidden = resolve_effective_visibility_hidden(store, oracle, root);
+    if !root_hidden && !oracle.is_inert(store, root) && predicate(store, root) {
+        return Some(root);
+    }
+    let mut stack = [(NodeId::NULL, 0usize, false); MAX_TREE_DEPTH];
+    let mut sp = 0usize;
+    if !store.children(root).is_empty() {
+        stack[0] = (root, 0, root_hidden);
+        sp = 1;
+    }
+    while sp > 0 {
+        let (parent, child_idx, parent_hidden) = stack[sp - 1];
+        let children = store.children(parent);
+        if child_idx >= children.len() {
+            sp -= 1;
             continue;
         }
-        if cur != root
-            && (oracle.is_display_none(store, cur)
-                || store
-                    .try_row::<Overlay>(cur)
-                    .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
-                || store
-                    .try_row::<Interaction>(cur)
-                    .is_some_and(|i| i.disabled()))
+        stack[sp - 1].1 = child_idx + 1;
+        let cur = children[child_idx];
+        if !store.is_live(cur)
+            || oracle.is_display_none(store, cur)
+            || store
+                .try_row::<Overlay>(cur)
+                .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
+            || store
+                .try_row::<Interaction>(cur)
+                .is_some_and(|i| i.disabled())
         {
             continue;
         }
-        if predicate(store, cur) {
+        let eff_hidden = oracle.visibility(store, cur).resolve(parent_hidden);
+        if !eff_hidden && !oracle.is_inert(store, cur) && predicate(store, cur) {
             return Some(cur);
         }
-        for &child in store.children(cur).iter().rev() {
-            dfs_scratch.push(child);
+        if !store.children(cur).is_empty() && sp < MAX_TREE_DEPTH {
+            stack[sp] = (cur, 0, eff_hidden);
+            sp += 1;
         }
     }
     None

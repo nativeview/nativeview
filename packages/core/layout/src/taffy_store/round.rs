@@ -180,13 +180,18 @@ impl TaffyStoreLayout {
                 self.resolved_container_scope.set(id, scope);
             }
             let effective = self.box_of(store, id, scope, interaction);
-            if self.responsive_node_count > 0 && store.has::<Responsive>(id) {
+            if (self.responsive_node_count > 0 && store.has::<Responsive>(id))
+                || self.style_flags.get(idx).is_some_and(|f| {
+                    f.contains(super::responsive::sync::NodeStyleFlags::HAS_STATE_TRANSFORM)
+                })
+            {
                 let pass = PassPatches {
                     media: &self.media_env,
                     container_scope: scope,
                     container_records: Some(&self.container_records),
                 };
-                self.was_transformed[idx] = has_effective_transform(store, id, &pass);
+                self.was_transformed[idx] =
+                    has_effective_transform(store, id, &pass, interaction);
             }
             let is_contents = id != root && effective.is_contents();
             let is_hidden_self = effective.is_none();

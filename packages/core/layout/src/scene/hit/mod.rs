@@ -5,11 +5,12 @@
 //! DOM ancestor bubbling.
 
 use nativeview_engine::LayoutRect;
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::layout_ext::compute_sticky_offset;
+use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::snapshots::transform_from_patch_view;
 use nativeview_tables::tables::{
-    Interaction, Layout as NvLayout, Overflow, Position, Scroll, generates_box,
+    Interaction, Layout as NvLayout, Overflow, Position, Scroll,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -24,12 +25,13 @@ use super::stacking::{SceneStackingStyleSource, StackingPlan};
 use super::LaidOutScene;
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
-    /// Nearest ancestor of `id` that generates a box (skips `display: contents` ancestors).
-    fn box_parent(store: &NodeStore, id: NodeId) -> Option<NodeId> {
+    /// Nearest ancestor of `id` that generates a box (skips cascaded `display: contents` ancestors).
+    fn box_parent(&self, store: &NodeStore, id: NodeId) -> Option<NodeId> {
+        let cascade = self.style_cascade();
         let mut cur = store.parent(id);
         for _ in 0..MAX_TREE_DEPTH {
             let anc = cur?;
-            if generates_box(store, anc) {
+            if !cascade.is_display_contents(store, anc) {
                 return Some(anc);
             }
             cur = store.parent(anc);
@@ -39,16 +41,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Computes sticky offset `(dx, dy)` for `id` against its nearest scroll ancestor.
     pub fn compute_sticky_delta(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
-        if !generates_box(store, id) {
+        if self.style_cascade().is_display_contents(store, id) {
             return (0.0, 0.0);
         }
         self.sticky_delta_of_box(store, id)
     }
 
     pub(crate) fn sticky_delta_of_box(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
-        let Some(l) = store.try_row::<NvLayout>(id) else {
+        if !store.is_live(id) {
             return (0.0, 0.0);
-        };
+        }
+        let l = store.row::<NvLayout>(id);
         // Position and insets through the cascade, in one visit.
         let (mut position, mut top, mut right, mut bottom, mut left) =
             (l.position(), l.inset_top(), l.inset_right(), l.inset_bottom(), l.inset_left());
@@ -65,7 +68,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some(node_rect) = self.layout.layout_of(id) else {
             return (0.0, 0.0);
         };
-        let Some(parent_id) = Self::box_parent(store, id) else {
+        let Some(parent_id) = self.box_parent(store, id) else {
             return (0.0, 0.0);
         };
         let Some(cb_rect) = self.layout.layout_of(parent_id) else {
@@ -95,7 +98,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 scroll = self.compositor_scroll_offset(raw);
                 break;
             }
-            cur = Self::box_parent(store, anc);
+            cur = self.box_parent(store, anc);
         }
 
         let vp_rect = self.layout.layout_of(scroller).unwrap_or(LayoutRect {
@@ -104,11 +107,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             width: self.viewport.width,
             height: self.viewport.height,
         });
+        let (cq_w, cq_h) = self.layout.committed_cq_basis(id);
+        let resolve = |len: Length, vp_axis: f32| {
+            len.resolve_with_container(vp_axis, cq_w, cq_h).map_or(
+                nativeview_abi::Dimension::Auto,
+                nativeview_abi::Dimension::Points,
+            )
+        };
         let insets = nativeview_tables::layout_ext::PositionInsets {
-            top: top.to_dimension(),
-            right: right.to_dimension(),
-            bottom: bottom.to_dimension(),
-            left: left.to_dimension(),
+            top: resolve(top, vp_rect.height),
+            right: resolve(right, vp_rect.width),
+            bottom: resolve(bottom, vp_rect.height),
+            left: resolve(left, vp_rect.width),
         };
         compute_sticky_offset(
             (node_rect.x, node_rect.y, node_rect.width, node_rect.height),
@@ -122,7 +132,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Reads the `Transform2D` of `id` from `NodeStore`'s `Transform` table (including active
     /// `StateRules` overrides), if `id` generates a box.
     pub fn effective_transform(&self, store: &NodeStore, id: NodeId) -> Option<Transform2D> {
-        if !generates_box(store, id) {
+        if self.style_cascade().is_display_contents(store, id) {
             return None;
         }
         let mut base = crate::scene::style_cascade::transform_of_row(store, id);

@@ -59,6 +59,23 @@ impl SemanticStyleOracle for CommittedDomOracle<'_> {
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
         StaticSemanticOracle.is_display_contents(store, id)
     }
+
+    fn visibility(&self, store: &NodeStore, id: NodeId) -> nativeview_tables::tables::Visibility {
+        if let Some((w, el)) = self.window.as_ref().zip(self.live_elements.get(&id))
+            && let Some(vis) = w
+                .get_computed_style(el)
+                .ok()
+                .flatten()
+                .and_then(|cs| cs.get_property_value("visibility").ok())
+        {
+            return match vis.as_str() {
+                "hidden" | "collapse" => nativeview_tables::tables::Visibility::Hidden,
+                "visible" => nativeview_tables::tables::Visibility::Visible,
+                _ => StaticSemanticOracle.visibility(store, id),
+            };
+        }
+        StaticSemanticOracle.visibility(store, id)
+    }
 }
 
 #[inline]

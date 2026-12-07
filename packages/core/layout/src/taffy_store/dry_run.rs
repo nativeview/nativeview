@@ -326,8 +326,29 @@ impl DryRunScratch {
             Some(c) => c.media_signature,
             None => self.media_breakpoints.signature(&media_env),
         };
-        let key = DryMeasureKey::new(root, constraints, ideal, signature);
-        if let Some((_, hit)) = self.root_results.iter().flatten().find(|(k, _)| *k == key) {
+        let key_with = |has_cq_unit: bool| {
+            let mut hash = signature;
+            if has_cq_unit {
+                let vw = u64::from(media_env.width_pt.to_bits());
+                let vh = u64::from(media_env.height_pt.to_bits());
+                hash = super::responsive::mix64(hash, vw | (vh << 32));
+            }
+            DryMeasureKey::new(root, constraints, ideal, hash)
+        };
+        let pre_cq_unit = committed_inherit.map_or_else(
+            || {
+                (self.subtree_has_responsive.get(root.index()).copied().unwrap_or(0)
+                    & SUBTREE_CQ_UNIT)
+                    != 0
+            },
+            |c| {
+                (c.subtree_has_responsive.get(root.index()).copied().unwrap_or(0)
+                    & SUBTREE_CQ_UNIT)
+                    != 0
+            },
+        );
+        let pre_key = key_with(pre_cq_unit);
+        if let Some((_, hit)) = self.root_results.iter().flatten().find(|(k, _)| *k == pre_key) {
             return *hit;
         }
 
@@ -378,7 +399,7 @@ impl DryRunScratch {
             root_index: root.index() as u32,
             root_fills_viewport: false,
             dry_run: true,
-            viewport: (0.0, 0.0),
+            viewport: (media_env.width_pt, media_env.height_pt),
             media_env,
             media_signature: inherit.media_signature,
             responsive_node_count: inherit.responsive_node_count,
@@ -409,6 +430,14 @@ impl DryRunScratch {
             measure_hooks,
         };
         let measured = measure_root_dry_run(&mut view, root, constraints, ideal);
+        let has_cq_unit = (inherit
+            .subtree_has_responsive
+            .get(root.index())
+            .copied()
+            .unwrap_or(0)
+            & SUBTREE_CQ_UNIT)
+            != 0;
+        let key = key_with(has_cq_unit);
         if let Some((_, final_gen)) = view.cache_gen {
             self.pass_gen = final_gen;
         }

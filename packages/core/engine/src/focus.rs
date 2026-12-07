@@ -350,8 +350,11 @@ fn recover_from_trail<O: SemanticStyleOracle + ?Sized>(
                 return Some(found);
             }
         }
-        // `anc`'s own subtree checks ran above.
-        if is_focusable_self(store, anc) {
+        // `anc`'s own subtree checks ran above; still guard visibility and inertness.
+        if is_focusable_self(store, anc)
+            && !nativeview_tables::semantics::resolve_effective_visibility_hidden(store, oracle, anc)
+            && !oracle.is_inert(store, anc)
+        {
             return Some(anc);
         }
     }

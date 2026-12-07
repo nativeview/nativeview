@@ -169,6 +169,7 @@ impl<'s> LayoutView<'s> {
             };
 
             let mut saved_active = None;
+            let mut saved_record: Option<Option<ContainerRecord>> = None;
             if p_ct != ContainerType::Normal && !is_contents {
                 let contained =
                     compute_leaf_layout(inputs, &p_style, |_, _| 0.0, |_, _| Size::ZERO);
@@ -215,6 +216,10 @@ impl<'s> LayoutView<'s> {
                 }
                 // Recorded on every entry so ancestor lookups (`scope_seen_by`, out-of-flow
                 // descendants, named `@container <name>`) read the scope of this very descent.
+                // Speculative `ComputeSize` probes save/restore any prior committed record.
+                if inputs.run_mode != RunMode::PerformLayout {
+                    saved_record = Some(tree.container_records.get(id));
+                }
                 tree.container_records.set(
                     id,
                     ContainerRecord {
@@ -263,6 +268,12 @@ impl<'s> LayoutView<'s> {
             };
             if let Some(saved) = saved_active {
                 tree.active_container = saved;
+            }
+            if let Some(prev) = saved_record {
+                match prev {
+                    Some(rec) => tree.container_records.set(id, rec),
+                    None => tree.container_records.clear_slot(id.index()),
+                }
             }
             if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
                 compute_oof_layout(tree, n, &mut out);

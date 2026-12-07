@@ -25,7 +25,6 @@ mod grid;
 
 use super::responsive::ResolvedResponsiveStyle;
 use crate::scene::EffectiveBox;
-use super::transform_cb::has_store_transform;
 
 define_bitflags! {
     /// Compact boolean flags of [`StyleView`].
@@ -36,6 +35,8 @@ define_bitflags! {
         const HOISTED = 1 << 1;
         const ROOT_FILLS_VIEWPORT = 1 << 2;
         const RTL = 1 << 3;
+        /// Non-identity resolved `Transform` (base -> `@media` -> `@container` -> `StateRules`).
+        const HAS_TRANSFORM = 1 << 4;
     }
 }
 
@@ -282,12 +283,8 @@ impl CoreStyle for StyleView<'_> {
     fn is_containing_block(&self) -> ContainingBlockClaims {
         let is_open_ov = self.is_hoisted_open_overlay();
         let is_contents = !self.is_root() && self.effective_display() == NvDisplay::Contents;
-        let has_tf = !self.is_hidden()
-            && !is_contents
-            && match self.responsive() {
-                Some(r) => r.has_transform,
-                None => has_store_transform(self.store, self.id),
-            };
+        let has_tf =
+            !self.is_hidden() && !is_contents && self.flags.contains(StyleViewFlags::HAS_TRANSFORM);
         ContainingBlockClaims {
             absolute: has_tf || is_open_ov || self.position().is_positioned(),
             fixed: has_tf || is_open_ov,

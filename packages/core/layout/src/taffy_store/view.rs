@@ -113,43 +113,40 @@ impl<'s> LayoutView<'s> {
             None
         };
         let is_root = i as u32 == self.root_index;
-        // The shared cascade: this pass's memoized `@media` / `@container` resolution as the
-        // base, then the state tier (gated on `HAS_STATE_BOX_PATCH` to skip the sparse
-        // `Interaction` lookup for nodes without box-patching state rules).
-        let (source, mut effective) = match responsive {
+        let (source, mut effective, mut has_tf) = match responsive {
             Some(r) => {
                 let layout = Some(self.store.row_from_words::<NvLayout>(&r.layout_words));
                 let base = EffectiveBox::from_layout(self.store, id, layout, r.show_on_hidden);
-                (LayoutSource::Responsive(r), base)
+                let tf = r.has_transform;
+                (LayoutSource::Responsive(r), base, tf)
             }
             None => {
-                let raw = self
-                    .store
-                    .words(id, NvLayout::slot())
-                    .and_then(|w| w.first_chunk::<26>());
+                let raw = self.store.words(id, NvLayout::slot()).and_then(|w| w.first_chunk::<26>());
                 let layout = raw.map(|w| self.store.row_from_words::<NvLayout>(w));
                 let base = EffectiveBox::from_layout(self.store, id, layout, false);
-                (
-                    LayoutSource::Direct(raw.unwrap_or(DEFAULT_LAYOUT_WORDS)),
-                    base,
-                )
+                let tf = super::transform_cb::has_store_transform(self.store, id);
+                (LayoutSource::Direct(raw.unwrap_or(DEFAULT_LAYOUT_WORDS)), base, tf)
             }
         };
+        let state_cascade = StyleCascade {
+            responsive: &NoResponsivePatches,
+            interaction: self.interaction,
+            inert: None,
+        };
         if self.interaction.is_some() && node_flags.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH) {
-            effective = StyleCascade {
-                responsive: &NoResponsivePatches,
-                interaction: self.interaction,
-                inert: None,
-            }
-            .apply_state(self.store, id, effective);
+            effective = state_cascade.apply_state(self.store, id, effective);
         } else if effective.display == NvDisplay::None {
             effective.container_type = ContainerType::Normal;
+        }
+        if self.interaction.is_some() && node_flags.contains(NodeStyleFlags::HAS_STATE_TRANSFORM) {
+            has_tf = state_cascade.resolve_state_transform(self.store, id, has_tf);
         }
         let mut flags = StyleViewFlags::empty();
         flags.set(StyleViewFlags::IS_ROOT, is_root);
         flags.set(StyleViewFlags::HOISTED, !is_root && self.top_layer.is_hoisted(id));
         flags.set(StyleViewFlags::ROOT_FILLS_VIEWPORT, self.root_fills_viewport);
         flags.set(StyleViewFlags::RTL, self.resolved_rtl[i]);
+        flags.set(StyleViewFlags::HAS_TRANSFORM, has_tf);
         StyleView {
             store: self.store,
             source,

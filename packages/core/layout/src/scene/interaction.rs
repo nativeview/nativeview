@@ -7,11 +7,12 @@ use nativeview_store::{NodeId, NodeStore, ResolvedRow, ResourceId, Rgba, RowPatc
 use nativeview_tables::interaction::{
     CursorKind, FocusModality, InteractionState,
 };
+use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::snapshots::{
     LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
 };
 use nativeview_tables::tables::{
-    DragDrop, Interaction, PointerCaptureMode, TextAlign, Typography, Visual, paint_of_box,
+    DragDrop, Interaction, PointerCaptureMode, TextAlign, Typography, Visual,
 };
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -211,7 +212,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn effective_visual(&self, store: &NodeStore, id: NodeId) -> VisualSnapshot {
         let mut visual = visual_snapshot_of(store, id);
         self.visit_effective_patches(store, id, |pv| apply_patch_view_to_visual(pv, &mut visual));
-        paint_of_box(store, id, visual)
+        if self.style_cascade().is_display_contents(store, id) {
+            visual.without_box_paint()
+        } else {
+            visual
+        }
     }
 
     /// Resolves both [`LayoutSnapshot`] and [`VisualSnapshot`] for `id` with responsive and
@@ -227,7 +232,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             apply_patch_view_to_layout(pv, &mut layout);
             apply_patch_view_to_visual(pv, &mut visual);
         });
-        (layout, paint_of_box(store, id, visual))
+        let visual = if self.style_cascade().is_display_contents(store, id) {
+            visual.without_box_paint()
+        } else {
+            visual
+        };
+        (layout, visual)
     }
 
     /// Resolves the effective `BoxShadows` resource id for `id`, respecting responsive and

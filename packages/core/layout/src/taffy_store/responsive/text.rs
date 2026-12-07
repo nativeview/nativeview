@@ -4,12 +4,12 @@
 
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
 use nativeview_tables::container::ContainerRules;
-use nativeview_tables::media::MediaEnv;
+use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_tables::tables::{Layout, Responsive, ResponsiveRules, Typography, Visual};
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
 use super::super::container::scope::{ContainerRecord, ContainerScope, GenSlots};
-use super::{mix64, visit_node_responsive_patches};
+use super::{is_node_show_on_hidden, mix64, visit_node_responsive_patches};
 
 /// Active responsive environment threaded into paragraph compilation: the `@media` environment
 /// plus the `@container` scope and container records each node resolves against.
@@ -20,6 +20,30 @@ pub struct ResponsiveTextEnv<'a> {
     pub(crate) container_records: Option<&'a GenSlots<ContainerRecord>>,
 }
 
+impl crate::scene::ResponsivePatches for ResponsiveTextEnv<'_> {
+    #[inline]
+    fn visit_responsive_patches<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+    ) {
+        visit_node_responsive_patches(
+            store,
+            id,
+            self.media,
+            (self.container_scope_of)(id),
+            self.container_records,
+            f,
+        );
+    }
+
+    #[inline]
+    fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        is_node_show_on_hidden(store, id, self.media)
+    }
+}
+
 /// Most `Typography`/`Responsive`-bearing ancestors folded for one paragraph root; deeper chains
 /// start the fold from the default style at the topmost recorded node.
 const MAX_STYLED_ANCESTORS: usize = 128;
@@ -27,6 +51,8 @@ const MAX_STYLED_ANCESTORS: usize = 128;
 #[inline]
 fn patch_touches_typography(pv: RowPatchView<'_>) -> bool {
     pv.has_table::<Typography>()
+        || pv.get_prop(Visual::VISIBILITY).is_some()
+        || pv.get_prop(Layout::DIRECTION).is_some()
 }
 
 /// Returns `true` if `id` carries a `Responsive` rule patching any `Typography` property.

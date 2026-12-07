@@ -11,9 +11,10 @@ use nativeview_abi::{
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeStore, Rgba, Span};
 use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
+use nativeview_tables::semantics::resolve_effective_visibility_hidden;
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Direction, Interaction, Layout, PointerCaptureMode, TextContent,
-    Visual, WhiteSpace,
+    Accessibility, AriaRole, Direction, Interaction, PointerCaptureMode, TextContent, Visual,
+    WhiteSpace,
 };
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
@@ -47,12 +48,21 @@ impl ParagraphStore {
         let run_scope = responsive.map(|env| (env.container_scope_of)(pid));
         apply_root_interaction_state_rules(store, pid, interaction, &mut root_style);
 
-        let base_direction = match store.try_row::<Layout>(pid).map(|l| l.direction()) {
-            Some(Direction::Ltr) => NV_BASE_DIR_LTR,
-            Some(Direction::Rtl) => NV_BASE_DIR_RTL,
-            _ if parent_rtl => NV_BASE_DIR_RTL,
-            _ => NV_BASE_DIR_AUTO,
+        let root_cascade = StyleCascade {
+            responsive: match &responsive {
+                Some(env) => env as &dyn ResponsivePatches,
+                None => &NoResponsivePatches,
+            },
+            interaction,
+            inert: None,
         };
+        let base_direction = match root_cascade.own_direction(store, pid) {
+            Direction::Ltr => NV_BASE_DIR_LTR,
+            Direction::Rtl => NV_BASE_DIR_RTL,
+            Direction::Inherit if parent_rtl => NV_BASE_DIR_RTL,
+            Direction::Inherit => NV_BASE_DIR_AUTO,
+        };
+        let root_hidden_inline = resolve_effective_visibility_hidden(store, &root_cascade, pid);
 
         let children = store.children(pid);
         let single_run_fast = children.is_empty();
@@ -71,7 +81,7 @@ impl ParagraphStore {
                     &root_style,
                     Rgba::TRANSPARENT,
                     false,
-                    false,
+                    root_hidden_inline,
                 );
                 if run.text_decoration != 0 {
                     flags |= NV_PARAGRAPH_FLAG_MULTI_STYLE;
@@ -96,14 +106,10 @@ impl ParagraphStore {
                         &root_style,
                         Rgba::TRANSPARENT,
                         false,
-                        false,
+                        root_hidden_inline,
                     ));
                 }
             }
-
-            let root_hidden_inline = store
-                .try_row::<Visual>(pid)
-                .is_some_and(|v| v.visibility().resolve(false));
 
             for &cid in children.iter().rev() {
                 self.dfs_stack.push(InlineDfsFrame {

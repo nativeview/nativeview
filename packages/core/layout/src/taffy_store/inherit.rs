@@ -10,7 +10,7 @@
 
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Direction as NvDirection, Layout as NvLayout};
+use nativeview_tables::tables::Direction as NvDirection;
 
 use crate::{ResolvedTextStyle, resolve_inherited_text};
 
@@ -207,14 +207,10 @@ impl TaffyStoreLayout {
             }
             self.inherit_nodes_visited = self.inherit_nodes_visited.wrapping_add(1);
             let idx = id.index();
-            let rtl = if let Some(l) = store.try_row::<NvLayout>(id) {
-                match l.direction() {
-                    NvDirection::Inherit => parent_rtl,
-                    NvDirection::Ltr => false,
-                    NvDirection::Rtl => true,
-                }
-            } else {
-                parent_rtl
+            let rtl = match display_env!(self, interaction).own_direction(store, id) {
+                NvDirection::Inherit => parent_rtl,
+                NvDirection::Ltr => false,
+                NvDirection::Rtl => true,
             };
 
             let text = resolve_inherited_text(store, id, parent_text);
@@ -264,28 +260,49 @@ impl TaffyStoreLayout {
                 }
             }
             self.was_transformed[idx] =
-                has_effective_transform(store, id, &display_env!(self, interaction));
+                has_effective_transform(store, id, &display_env!(self, interaction), interaction);
             self.resolved_text[idx] = text;
 
             if store.is_inline_context_root(id) {
                 let scopes = &self.resolved_container_scope;
                 let lookup = |n: NodeId| committed_container_scope(scopes, n);
-                let (para_layout_changed, _) = self.paragraphs.sync_inherited_paragraph(
-                    store,
-                    id,
-                    parent_text,
-                    parent_rtl,
-                    interaction,
-                    (self.responsive_node_count > 0).then_some(ResponsiveTextEnv {
-                        media: &self.media_env,
-                        container_scope_of: &lookup,
-                        container_records: Some(&self.container_records),
-                    }),
-                );
+                let resp_env = (self.responsive_node_count > 0).then_some(ResponsiveTextEnv {
+                    media: &self.media_env,
+                    container_scope_of: &lookup,
+                    container_records: Some(&self.container_records),
+                });
+                let force_resp = self.responsive_changed_this_pass;
+                let (para_layout_changed, _) = if force_resp {
+                    self.paragraphs.recompile_paragraph(
+                        store,
+                        id,
+                        parent_text,
+                        parent_rtl,
+                        interaction,
+                        resp_env,
+                    )
+                } else {
+                    self.paragraphs.sync_inherited_paragraph(
+                        store,
+                        id,
+                        parent_text,
+                        parent_rtl,
+                        interaction,
+                        resp_env,
+                    )
+                };
                 if idx < self.para_last_env_hash.len() {
                     self.para_last_env_hash[idx] = 0;
                 }
-                if dir_changed || para_layout_changed {
+                if force_resp {
+                    if idx < self.caches.len() {
+                        self.caches[idx].clear();
+                    }
+                    if idx < self.cached_env_hash.len() {
+                        self.cached_env_hash[idx] = 0;
+                    }
+                }
+                if dir_changed || para_layout_changed || force_resp {
                     self.mark_dirty(store, id);
                 }
                 self.box_children.release(idx);

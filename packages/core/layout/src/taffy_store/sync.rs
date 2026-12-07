@@ -101,7 +101,7 @@ impl TaffyStoreLayout {
                         && self.display_change_reshapes_boxes(store, id, interaction)
                     {
                         self.enqueue_inherit_root(store, id, true, interaction);
-                    } else if m & dir_bit != 0 && self.direction_changed(store, id) {
+                    } else if m & dir_bit != 0 && self.direction_changed(store, id, interaction) {
                         self.enqueue_inherit_root(store, id, false, interaction);
                     }
                 }
@@ -110,17 +110,12 @@ impl TaffyStoreLayout {
         for (slot, bit) in [(Overlay::slot(), 1u32 << Overlay::OPTIONS.word())] {
             if let Some(td) = changes.table(slot) {
                 for (&id, &m) in td.nodes.iter().zip(&td.masks) {
-                    if m & bit != 0
-                        && !store.is_inline(id)
-                        && self.display_change_reshapes_boxes(store, id, interaction)
-                    {
+                    if m & bit != 0 && !store.is_inline(id) && self.display_change_reshapes_boxes(store, id, interaction) {
                         self.enqueue_inherit_root(store, id, true, interaction);
                     }
                 }
                 for &id in &td.detached {
-                    if !store.is_inline(id)
-                        && self.display_change_reshapes_boxes(store, id, interaction)
-                    {
+                    if !store.is_inline(id) && self.display_change_reshapes_boxes(store, id, interaction) {
                         self.enqueue_inherit_root(store, id, true, interaction);
                     }
                 }
@@ -146,14 +141,8 @@ impl TaffyStoreLayout {
             false
         };
         let box_topology_changed = changes.created.iter().any(|&id| !store.is_inline(id))
-            || changes
-                .removed
-                .iter()
-                .any(|&id| self.paragraphs.owner_paragraph(id).is_none())
-            || changes
-                .children
-                .iter()
-                .any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id));
+            || changes.removed.iter().any(|&id| self.paragraphs.owner_paragraph(id).is_none())
+            || changes.children.iter().any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id));
         if box_topology_changed {
             for &id in &changes.children {
                 if !store.is_inline(id) && !store.is_inline_context_root(id) {
@@ -164,35 +153,22 @@ impl TaffyStoreLayout {
                 if store.is_live(id) && !store.is_inline(id) {
                     if id == root_id {
                         self.mark_inherit_full();
-                    } else if store
-                        .parent(id)
-                        .is_none_or(|p| !changes.children.contains(&p))
-                    {
+                    } else if store.parent(id).is_none_or(|p| !changes.children.contains(&p)) {
                         self.enqueue_inherit_root(store, id, true, interaction);
                     }
                 }
             }
             if !changes.removed.is_empty() && !self.inherit_dirty {
-                // Removed node without a parent in `changes.children` (e.g. root or orphan).
                 self.committed_store_rev = None;
             }
         }
-        if changes
-            .children
-            .iter()
-            .any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id))
-        {
-            // Non-inline `set_children` may detach a live box without removing it; a full-root
-            // pass bumps `rect_valid_gen` so `layout_of(detached)` becomes `None`.
+        if changes.children.iter().any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id)) {
             self.full_layout_needed = true;
         }
         if box_topology_changed
             || responsive_changed
             || (self.responsive_node_count > 0
-                && changes
-                    .children
-                    .iter()
-                    .any(|&id| store.is_inline_context_root(id) || store.is_inline(id)))
+                && changes.children.iter().any(|&id| store.is_inline_context_root(id) || store.is_inline(id)))
         {
             self.responsive_tree_dirty = true;
         }
@@ -274,7 +250,7 @@ impl TaffyStoreLayout {
             self.node_gens[idx] = 0;
             self.was_contents[idx] = false;
             self.was_transformed[idx] =
-                has_effective_transform(store, id, &display_env!(self, interaction));
+                has_effective_transform(store, id, &display_env!(self, interaction), interaction);
             if idx < self.cached_env_hash.len() {
                 self.cached_env_hash[idx] = 0;
                 self.para_last_env_hash[idx] = 0;
@@ -331,10 +307,11 @@ impl TaffyStoreLayout {
         if let Some(tf_td) = changes.table(TransformTable::slot()) {
             for &id in tf_td.nodes.iter().chain(&tf_td.detached) {
                 if store.is_live(id) && !store.is_inline(id) {
-                    let now_tf = has_effective_transform(store, id, &display_env!(self, interaction));
+                    let env = display_env!(self, interaction);
+                    let now_tf = has_effective_transform(store, id, &env, interaction);
                     if self.was_transformed[id.index()] != now_tf {
                         self.was_transformed[id.index()] = now_tf;
-                        if subtree_has_out_of_flow(store, id, &display_env!(self, interaction)) {
+                        if subtree_has_out_of_flow(store, id, &env) {
                             self.mark_dirty(store, id);
                         }
                     }
@@ -490,11 +467,13 @@ impl TaffyStoreLayout {
             }
             self.dry.invalidate();
         }
-        // Pseudo-state `StateRules` that patch `display` / `position` / `container_type` reflow
-        // their node (Web parity): a `display: contents` flip reshapes box lists, any other change
-        // re-lays out.
+        // Pseudo-state `StateRules` that patch `display`/`position`/`container_type` or `Transform`
+        // (containing block for OOF descendants) reflow their node (Web parity).
         for &id in dirty_nodes {
-            if store.is_live(id) && !store.is_inline(id) && state_rules_patch_box(store, id) {
+            if !store.is_live(id) || store.is_inline(id) {
+                continue;
+            }
+            if state_rules_patch_box(store, id) {
                 if self.display_change_reshapes_boxes(store, id, Some(interaction)) {
                     self.enqueue_inherit_root(store, id, true, Some(interaction));
                 }
@@ -503,6 +482,20 @@ impl TaffyStoreLayout {
                     self.mark_dirty(store, parent);
                 }
                 self.dry.invalidate();
+            }
+            let idx = id.index();
+            if self.style_flags.get(idx).is_some_and(|f| f.contains(NodeStyleFlags::HAS_STATE_TRANSFORM)) {
+                let env = display_env!(self, Some(interaction));
+                let now_tf = has_effective_transform(store, id, &env, Some(interaction));
+                if self.was_transformed.get(idx).copied().unwrap_or(false) != now_tf {
+                    if idx < self.was_transformed.len() {
+                        self.was_transformed[idx] = now_tf;
+                    }
+                    if subtree_has_out_of_flow(store, id, &env) {
+                        self.mark_dirty(store, id);
+                        self.dry.invalidate();
+                    }
+                }
             }
         }
         // The same patches on an overlay's chain re-hoist it.
@@ -520,17 +513,19 @@ impl TaffyStoreLayout {
         )
     }
 
-    /// Whether `id`'s resolved direction differs from the one recorded by the last inheritance
-    /// walk (its parent's recorded direction stands in for `inherit`; a parent whose own
-    /// direction changed in the same frame triggers the walk itself).
-    fn direction_changed(&self, store: &NodeStore, id: NodeId) -> bool {
+    fn direction_changed(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
         let parent_rtl = store
             .parent(id)
             .is_some_and(|p| self.resolved_rtl.get(p.index()).copied().unwrap_or(false));
-        let rtl = match store.try_row::<NvLayout>(id).map(|l| l.direction()) {
-            Some(NvDirection::Ltr) => false,
-            Some(NvDirection::Rtl) => true,
-            _ => parent_rtl,
+        let rtl = match display_env!(self, interaction).own_direction(store, id) {
+            NvDirection::Ltr => false,
+            NvDirection::Rtl => true,
+            NvDirection::Inherit => parent_rtl,
         };
         self.resolved_rtl.get(id.index()).copied() != Some(rtl)
     }

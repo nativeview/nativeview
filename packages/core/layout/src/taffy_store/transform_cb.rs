@@ -3,6 +3,7 @@
 //! A box-generating node with a non-identity `Transform` row establishes a containing block for
 //! both `position: absolute` and `position: fixed` descendants.
 
+use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore, Word};
 use nativeview_tables::tables::{
     Responsive, Transform as TransformTable, TransformRef,
@@ -10,7 +11,7 @@ use nativeview_tables::tables::{
 use nativeview_tables::transform::Transform2D;
 
 use crate::DisplayEnv;
-use crate::scene::ResponsivePatches;
+use crate::scene::{NoResponsivePatches, ResponsivePatches, StyleCascade};
 
 #[inline]
 fn transform_ref_non_identity(t: TransformRef<'_>) -> bool {
@@ -45,27 +46,38 @@ pub(super) fn has_store_transform(store: &NodeStore, id: NodeId) -> bool {
 }
 
 /// Returns `true` when `id`'s resolved `Transform` (base row plus matching `@media`/`@container`
-/// patches from `responsive`) is non-identity.
+/// patches from `responsive` and active `StateRules` from `interaction`) is non-identity.
 #[inline]
 pub(super) fn has_effective_transform(
     store: &NodeStore,
     id: NodeId,
     responsive: &impl ResponsivePatches,
+    interaction: Option<&InteractionTracker>,
 ) -> bool {
-    if !store.has::<Responsive>(id) {
-        return has_store_transform(store, id);
-    }
-    let mut words = [0u32; 7];
-    store.copy_row_words::<TransformTable>(id, &mut words);
-    let mut patched = false;
-    responsive.visit_responsive_patches(store, id, &mut |_, pv| {
-        patched |= pv.apply_table::<TransformTable>(&mut words);
-    });
-    if patched {
-        transform_words_non_identity(store, &words)
-    } else {
+    let resp_tf = if !store.has::<Responsive>(id) {
         has_store_transform(store, id)
+    } else {
+        let mut words = [0u32; 7];
+        store.copy_row_words::<TransformTable>(id, &mut words);
+        let mut patched = false;
+        responsive.visit_responsive_patches(store, id, &mut |_, pv| {
+            patched |= pv.apply_table::<TransformTable>(&mut words);
+        });
+        if patched {
+            transform_words_non_identity(store, &words)
+        } else {
+            has_store_transform(store, id)
+        }
+    };
+    if interaction.is_none() {
+        return resp_tf;
     }
+    StyleCascade {
+        responsive: &NoResponsivePatches,
+        interaction,
+        inert: None,
+    }
+    .resolve_state_transform(store, id, resp_tf)
 }
 
 /// Returns `true` iff any live effectively visible descendant of `id` is out-of-flow

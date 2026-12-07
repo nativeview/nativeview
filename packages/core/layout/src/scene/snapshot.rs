@@ -2,7 +2,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
-use nativeview_tables::tables::{Layout as NvLayout, Typography, box_visual};
+use nativeview_tables::tables::{Layout as NvLayout, Typography, Visual};
 use nativeview_store::{Length, NodeId, NodeStore};
 
 /// Extracts a value-type [`LayoutSnapshot`] from `store` for `id`.
@@ -43,7 +43,8 @@ pub fn layout_snapshot_of(store: &NodeStore, id: NodeId) -> LayoutSnapshot {
 /// Extracts a value-type [`VisualSnapshot`] from `store` for `id`.
 pub fn visual_snapshot_of(store: &NodeStore, id: NodeId) -> VisualSnapshot {
     let mut snap = VisualSnapshot::default();
-    if let Some(v) = box_visual(store, id) {
+    if store.is_live(id) {
+        let v = store.row::<Visual>(id);
         snap.background = ColorRgba::from(v.background());
         snap.border_color = ColorRgba::from(v.border_color());
         snap.border_width = v.border_width();

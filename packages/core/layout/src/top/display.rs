@@ -7,7 +7,7 @@ use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_tables::semantics::SemanticStyleOracle;
-use nativeview_tables::tables::Display;
+use nativeview_tables::tables::{Direction, Display};
 
 use crate::scene::{EffectiveBox, ResponsivePatches, StyleCascade};
 use crate::taffy_store::container::scope::{
@@ -69,6 +69,12 @@ impl<'a> DisplayEnv<'a> {
     #[inline]
     pub fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
         self.cascade().is_display_contents(store, id)
+    }
+
+    /// Effective own `Direction` of `id` through `base -> @media -> @container -> state`.
+    #[inline]
+    pub fn own_direction(&self, store: &NodeStore, id: NodeId) -> Direction {
+        self.cascade().own_direction(store, id)
     }
 }
 

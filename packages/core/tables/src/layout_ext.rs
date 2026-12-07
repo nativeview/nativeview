@@ -357,13 +357,16 @@ impl LayoutExt {
     }
 }
 
-/// Resolves a sticky edge threshold [`Dimension`] against `viewport_extent`.
+/// Resolves a sticky edge threshold [`Dimension`] against `viewport_extent` (and scroll viewport
+/// axes `(vw, vh)` as fallback for container-relative units).
 #[inline]
-fn resolve_sticky_inset(dim: Dimension, viewport_extent: f32) -> Option<f32> {
+fn resolve_sticky_inset(dim: Dimension, viewport_extent: f32, vw: f32, vh: f32) -> Option<f32> {
     match dim {
         Dimension::Auto => None,
         Dimension::Points(v) if v.is_finite() => Some(v),
         Dimension::Percent(p) if p.is_finite() => Some(viewport_extent * (p / 100.0)),
+        Dimension::Cqw(p) | Dimension::Cqi(p) if p.is_finite() => Some(vw * (p / 100.0)),
+        Dimension::Cqh(p) | Dimension::Cqb(p) if p.is_finite() => Some(vh * (p / 100.0)),
         _ => None,
     }
 }
@@ -396,11 +399,11 @@ pub fn compute_sticky_offset(
 
     let cb_min_y = cy;
     let cb_max_y = (cy + ch - ih).max(cb_min_y);
-    let dy = if let Some(top) = resolve_sticky_inset(insets.top, vh) {
+    let dy = if let Some(top) = resolve_sticky_inset(insets.top, vh, vw, vh) {
         let sticky_y = vis_top + top;
         let clamped_y = sticky_y.clamp(iy, cb_max_y.max(iy));
         clamped_y - iy
-    } else if let Some(bottom) = resolve_sticky_inset(insets.bottom, vh) {
+    } else if let Some(bottom) = resolve_sticky_inset(insets.bottom, vh, vw, vh) {
         let sticky_y = vis_bottom - bottom - ih;
         let clamped_y = sticky_y.clamp(cb_min_y.min(iy), iy);
         clamped_y - iy
@@ -410,11 +413,11 @@ pub fn compute_sticky_offset(
 
     let cb_min_x = cx;
     let cb_max_x = (cx + cw - iw).max(cb_min_x);
-    let dx = if let Some(left) = resolve_sticky_inset(insets.left, vw) {
+    let dx = if let Some(left) = resolve_sticky_inset(insets.left, vw, vw, vh) {
         let sticky_x = vis_left + left;
         let clamped_x = sticky_x.clamp(ix, cb_max_x.max(ix));
         clamped_x - ix
-    } else if let Some(right) = resolve_sticky_inset(insets.right, vw) {
+    } else if let Some(right) = resolve_sticky_inset(insets.right, vw, vw, vh) {
         let sticky_x = vis_right - right - iw;
         let clamped_x = sticky_x.clamp(cb_min_x.min(ix), ix);
         clamped_x - ix
