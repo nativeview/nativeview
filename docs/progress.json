@@ -400,12 +400,9 @@
       },
       {
         "id": "router",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Typed Routable, stack/tab navigation, guards, query params, deep-link matching, automatic nativeview-linking pending-URL drain + url_received subscription on RouterProvider/Tabs, binary NavPacket codec, and wasm32 web_sys::History + popstate support.",
-        "gaps": [
-          "Zero in-crate wasm32 browser tests (web_history exercises MemoryHistoryBackend)."
-        ]
+        "summary": "Typed Routable, stack/tab navigation, guards, query params, deep-link matching, automatic nativeview-linking pending-URL drain + url_received subscription on RouterProvider/Tabs, binary NavPacket codec, and wasm32 web_sys::History + popstate support verified via live headless-Chrome wasm-bindgen-test suite."
       },
       {
         "id": "rpc",

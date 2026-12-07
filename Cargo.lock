@@ -4557,6 +4557,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-view",
  "wasm-bindgen",
+ "wasm-bindgen-test",
  "web-sys",
 ]
 

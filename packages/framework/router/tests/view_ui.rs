@@ -528,6 +528,7 @@ fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind(
         if ctx.is_null() {
             return std::ptr::null();
         }
+        // SAFETY: `ctx` is a live `Box<MockDirectLinkingHost>` pointer registered for the test duration.
         let host = unsafe { &*(ctx as *const MockDirectLinkingHost) };
         if interface_id == InterfaceId(NV_MOD_LINKING_SERVICE_ID.raw())
             && schema_hash == NV_MOD_LINKING_SCHEMA_HASH
