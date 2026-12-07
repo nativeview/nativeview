@@ -21,6 +21,7 @@
 #include <cstring>
 
 void test_core_first_include_order();
+void test_text_input_spans_suite();
 
 namespace {
 
@@ -486,6 +487,7 @@ int main() {
   test_controlled_text_lazy_read_and_needs_publish();
   test_text_input_state_decoder_and_subtags();
   test_spans_wire_decoder();
+  test_text_input_spans_suite();
   std::puts("nv_text_input_cxx_test: ok");
   return 0;
 }
