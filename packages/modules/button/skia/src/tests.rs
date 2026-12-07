@@ -3,6 +3,7 @@ use std::hint::black_box;
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
 use nativeview_button::ButtonSize;
 use nativeview_store::ChangeSet;
+use nativeview_tables::tables::{Display, Layout};
 
 use super::*;
 

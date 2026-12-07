@@ -15,15 +15,8 @@ use nativeview_button::policy::{
 };
 use nativeview_button::{Button, ButtonVariant};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
-use nativeview_tables::tables::{Display, Interaction, Layout, Typography, Visual};
+use nativeview_tables::tables::{Interaction, Typography, Visual, has_visual_children};
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
-
-#[inline]
-fn is_non_visual_child(store: &NodeStore, child: NodeId) -> bool {
-    store
-        .try_row::<Layout>(child)
-        .is_some_and(|l| l.display() == Display::None)
-}
 
 #[inline]
 fn scale_alpha(c: Rgba, factor: f32) -> Rgba {
@@ -32,8 +25,10 @@ fn scale_alpha(c: Rgba, factor: f32) -> Rgba {
 }
 
 #[inline]
-fn to_skia_color(c: Rgba) -> Color {
-    Color::from_argb(c.a(), c.r(), c.g(), c.b())
+fn set_paint_rgba(paint: &mut Paint, style: PaintStyle, c: Rgba) {
+    paint
+        .set_style(style)
+        .set_color(Color::from_argb(c.a(), c.r(), c.g(), c.b()));
 }
 
 /// [`SkiaTableSystem`] plugin painting standalone [`Button`] (`nv.button`) nodes via Skia.
@@ -63,11 +58,7 @@ impl SkiaTableSystem for ButtonSkiaSystem {
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         // Defer to visual children, ignoring hidden/form children (`display: none`).
-        if store
-            .children(node)
-            .iter()
-            .any(|&child| !is_non_visual_child(store, child))
-        {
+        if has_visual_children(store, node) {
             return false;
         }
         let Some(row) = store.try_row::<Button>(node) else {
@@ -157,9 +148,7 @@ impl SkiaTableSystem for ButtonSkiaSystem {
 
         let fill_eff = scale_alpha(fill, opacity);
         if fill_eff.a() > 0 {
-            paint
-                .set_style(PaintStyle::Fill)
-                .set_color(to_skia_color(fill_eff));
+            set_paint_rgba(&mut paint, PaintStyle::Fill, fill_eff);
             let rrect = RRect::new_rect_xy(Rect::from_xywh(0.0, 0.0, w, h), radius, radius);
             canvas.draw_rrect(rrect, &paint);
         }
@@ -170,10 +159,8 @@ impl SkiaTableSystem for ButtonSkiaSystem {
             let bw = (w - border_w).max(0.0);
             let bh = (h - border_w).max(0.0);
             let br = (radius - half).max(0.0);
-            paint
-                .set_style(PaintStyle::Stroke)
-                .set_stroke_width(border_w)
-                .set_color(to_skia_color(border_eff));
+            paint.set_stroke_width(border_w);
+            set_paint_rgba(&mut paint, PaintStyle::Stroke, border_eff);
             let stroke_rrect = RRect::new_rect_xy(Rect::from_xywh(half, half, bw, bh), br, br);
             canvas.draw_rrect(stroke_rrect, &paint);
         }
@@ -184,9 +171,7 @@ impl SkiaTableSystem for ButtonSkiaSystem {
             let spacing = dot_r * 3.2;
             let cx = w * 0.5;
             let cy = h * 0.5;
-            paint
-                .set_style(PaintStyle::Fill)
-                .set_color(to_skia_color(fg_eff));
+            set_paint_rgba(&mut paint, PaintStyle::Fill, fg_eff);
             for offset in [-spacing, 0.0, spacing] {
                 canvas.draw_circle((cx + offset, cy), dot_r, &paint);
             }

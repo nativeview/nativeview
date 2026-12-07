@@ -25,7 +25,7 @@ use nativeview_button::policy::{
 };
 use nativeview_button::{Button, ButtonVariant, Pressable};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
-use nativeview_tables::tables::{Display, Interaction, Layout};
+use nativeview_tables::tables::{Interaction, has_visual_children};
 
 /// CSS chrome reset emitted in `@layer nv-base` for [`PressableWebSystem`].
 ///
@@ -37,21 +37,6 @@ pub const PRESSABLE_RESET_CSS: &str = "appearance:none;background:transparent;bo
 
 /// Class name for [`PressableWebSystem`]'s `@layer nv-base` chrome-reset rule.
 pub const PRESSABLE_RESET_CLASS: &str = "nv-pressable";
-
-#[inline]
-fn is_non_visual_child(store: &NodeStore, child: NodeId) -> bool {
-    store
-        .try_row::<Layout>(child)
-        .is_some_and(|l| l.display() == Display::None)
-}
-
-#[inline]
-fn has_visual_children(store: &NodeStore, node: NodeId) -> bool {
-    store
-        .children(node)
-        .iter()
-        .any(|&child| !is_non_visual_child(store, child))
-}
 
 #[inline]
 fn core_interaction_disabled(store: &NodeStore, node: NodeId) -> bool {
@@ -352,7 +337,7 @@ mod tests {
     use nativeview_button::{ButtonRole, ButtonSize};
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, Length};
-    use nativeview_tables::tables::{TextContent, Typography, Visual};
+    use nativeview_tables::tables::{Layout, TextContent, Typography, Visual};
 
     #[test]
     fn button_web_emits_attrs_tint_label_and_defers_text_when_visual_children_exist() {

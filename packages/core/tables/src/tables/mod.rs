@@ -30,6 +30,7 @@ pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
     FlexDirection, FlexWrap, GridItem, GridItemMut, GridItemRef, GridLayout, GridLayoutMut,
     GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
+    has_visual_children,
 };
 pub use overlay::{
     Alignment, AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch, Overlay,

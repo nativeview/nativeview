@@ -539,6 +539,7 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "cxx": "stub",
           "skia": "verified",
           "web": "verified"
         },

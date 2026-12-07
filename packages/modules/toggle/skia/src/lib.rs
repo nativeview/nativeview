@@ -8,16 +8,9 @@
 
 use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
-use nativeview_tables::tables::{Display, Layout};
+use nativeview_tables::tables::has_visual_children;
 use nativeview_toggle::Toggle;
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
-
-#[inline]
-fn is_non_visual_child(store: &NodeStore, child: NodeId) -> bool {
-    store
-        .try_row::<Layout>(child)
-        .is_some_and(|l| l.display() == Display::None)
-}
 
 /// `SkiaTableSystem` plugin painting standalone [`Toggle`] (`nv.toggle`) nodes natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
@@ -39,11 +32,7 @@ impl SkiaTableSystem for ToggleSkiaSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         // Defer to visual fallback children (e.g. `nativeview-ui::Switch` track/thumb), but ignore
         // non-visual form/hidden children (`HiddenInput` or `display: none`).
-        if store
-            .children(node)
-            .iter()
-            .any(|&child| !is_non_visual_child(store, child))
-        {
+        if has_visual_children(store, node) {
             return false;
         }
         let Some(row) = store.try_row::<Toggle>(node) else {

@@ -1,6 +1,6 @@
 //! `Layout` (dense) and the CSS Grid tables.
 
-use nativeview_store::{Length, NvTable, Res, WordEnum};
+use nativeview_store::{Length, NodeId, NodeStore, NvTable, Res, WordEnum};
 
 pub use nativeview_abi::FlexDirection;
 pub use nativeview_store::GridLine;
@@ -378,6 +378,16 @@ abi_layout_enum_bridge! {
     AlignItems <-> nativeview_abi::FlexAlign {
         Stretch, FlexStart, Center, FlexEnd, Baseline,
     }
+}
+
+/// Returns `true` if `node` has at least one direct child that is not hidden with `Display::None`.
+#[inline]
+pub fn has_visual_children(store: &NodeStore, node: NodeId) -> bool {
+    store.children(node).iter().any(|&child| {
+        !store
+            .try_row::<Layout>(child)
+            .is_some_and(|l| l.display() == Display::None)
+    })
 }
 
 const _: () = {
