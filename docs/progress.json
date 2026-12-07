@@ -1024,6 +1024,21 @@
         ]
       },
       {
+        "id": "shader",
+        "category": "graphics",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "keep",
+        "summary": "Standalone portable fragment shader module (`nv.shader` NvTable, `nv.res.shader_uniforms` xxh64-sorted finite-sanitized FlatResource with 0-alloc ShaderUniformsView, `nv.res.shader_source` validated multi-target bundle, 5 built-in presets lowered to SkSL/GLSL ES 3.00/WGSL/MSL + 0-alloc CPU reference evaluator `eval_preset_rgba`), paired with `nativeview-shader-skia` (`SkRuntimeEffect` + byte-budgeted `SlabLru` `ShaderEffectCache` + `Visual::border_radius` clipping + pixel parity vs CPU reference) and `nativeview-shader-web` (SSR `<canvas>` attributes + CSS gradient fallbacks + `wasm32` WebGL2/Canvas2D renderer).",
+        "gaps": [
+          "Native host shader leaves (Apple Metal/SwiftUI, Android AGSL, GTK4, Qt 6, Windows, Flutter Impeller) and build-time `naga` compiler integration remain open."
+        ]
+      },
+      {
         "id": "shortcuts",
         "category": "input",
         "level": "L3",
@@ -1938,8 +1953,8 @@
               {
                 "id": "variable-fonts-runtime-shaders",
                 "name": "Analytical Squircles, Variable Fonts & Lottie/Rive/Runtime Shaders",
-                "status": "planned",
-                "evidence": "Tracked as Flagship / Vision items in docs/BACKLOG.md."
+                "status": "partial",
+                "evidence": "Analytical squircles (`CornerCurve::Continuous`) and standalone portable fragment shaders (`packages/modules/shader`, `nativeview-shader-skia` SkRuntimeEffect with pixel parity vs 0-alloc CPU reference, `nativeview-shader-web` WebGL2/Canvas2D/SSR) are shipped; variable fonts, Lottie/Rive, and Apple/Android/GTK/Qt/Windows/Flutter shader leaves remain planned."
               }
             ]
           },

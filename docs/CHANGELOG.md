@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone Portable Shader Effects Module (`packages/modules/shader`)
+
+- **Core Pure-Spec Crate (`nativeview-shader`)**:
+  - Added sparse `Shader` (`nv.shader`) `NvTable` (`preset`, `source`, `uniforms`, `time_s`, `flags` with `ShaderFlags` for `animate`, `clip_to_bounds`, `paused`), `ShaderView` fluent `Transaction` builder, and opt-in `view` feature (`NodeShaderExt`, `ShaderModifier`).
+  - Added canonical `ShaderUniforms` (`nv.res.shader_uniforms`) `FlatResource` sorted by `const fn xxh64` (`UniformNameHash`), finite-sanitized, bounded to 32 uniforms (`Float`, `Vec2`, `Vec3`, `Vec4`, `Color`, `Int`), with zero-allocation `ShaderUniformsView` iteration and hash lookup (`CountingAlloc == 0`).
+  - Added validated multi-target `ShaderSource` (`nv.res.shader_source`) `FlatResource` (`SkSL`, `GLSL ES 3.00`, `WGSL`, `MSL`) with UTF-8, byte-cap, control-character, balanced-delimiter, and entry-point validation.
+  - Added 5 built-in presets (`MeshGradient`, `AuroraGlow`, `RippleWave`, `NoiseGrain`, `ChromaticGlass`) lowered single-source into SkSL, GLSL ES 3.00, WGSL, and MSL (`lower_preset`), paired with a zero-allocation CPU reference evaluator (`eval_preset_rgba`, `render_preset_rgba_buffer`).
+- **Skia `SkRuntimeEffect` Leaf (`nativeview-shader-skia`)**:
+  - Added opt-in `ShaderSkiaSystem` (`SkiaTableSystem`) registering `nv.shader` on `SkiaBackend` with zero core/backend edits, backed by a byte-budgeted `SlabLru` `ShaderEffectCache` (`MemoryTrimParticipant`), zero-allocation stack uniform packing on cache hit (`CountingAlloc == 0`), and `Visual::border_radius` clipping.
+- **Web WebGL2/Canvas2D & SSR Leaf (`nativeview-shader-web`)**:
+  - Added opt-in `ShaderWebSystem` (`WebTableSystem`) emitting `<canvas data-nv-shader="..." data-nv-shader-preset="...">` markup and deterministic CSS gradient fallbacks for zero-JS SSR, plus a `wasm32` WebGL2 fragment renderer with automatic Canvas2D CPU-reference fallback.
+- **Verification**: Verified all unit, `CountingAlloc == 0`, Skia-vs-CPU pixel parity, and Web SSR/live-commit tests; `-D warnings` clippy across all targets; `wasm32-unknown-unknown` compilation for `nativeview-shader` and `nativeview-shader-web`; and `nativeview-arch-invariants` placement/file-size/hygiene checks.
+
+---
+
 ## Standalone Cross-Platform Native OS Notifications Module (`packages/modules/notifications`, `packages/modules/notifications/web`)
 
 - **Direct-FFI Spec, Policy & Deterministic Memory Backend (`packages/modules/notifications`)**:

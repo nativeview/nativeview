@@ -4933,6 +4933,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-shader"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-hash",
+ "nativeview-store",
+ "nativeview-test-support",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-shader-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-resources",
+ "nativeview-shader",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-shader-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-shader",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nativeview-shortcuts"
 version = "0.1.0-rc.1"
 dependencies = [

@@ -136,6 +136,9 @@ members = [
     "packages/modules/progress/web",
     "packages/modules/scroll-physics",
     "packages/modules/secure-store",
+    "packages/modules/shader",
+    "packages/modules/shader/skia",
+    "packages/modules/shader/web",
     "packages/modules/shortcuts",
     "packages/modules/shortcuts/web",
     "packages/modules/storage",
@@ -327,6 +330,9 @@ nativeview-progress-skia = { version = "0.1.0-rc.1", path = "packages/modules/pr
 nativeview-progress-web = { version = "0.1.0-rc.1", path = "packages/modules/progress/web" }
 nativeview-scroll-physics = { version = "0.1.0-rc.1", path = "packages/modules/scroll-physics" }
 nativeview-secure-store = { path = "packages/modules/secure-store" }
+nativeview-shader = { version = "0.1.0-rc.1", path = "packages/modules/shader" }
+nativeview-shader-skia = { path = "packages/modules/shader/skia" }
+nativeview-shader-web = { path = "packages/modules/shader/web" }
 nativeview-shortcuts = { version = "0.1.0-rc.1", path = "packages/modules/shortcuts" }
 nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
 nativeview-storage = { path = "packages/modules/storage" }

@@ -1,0 +1,41 @@
+[package]
+name = "nativeview-shader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Standalone portable shader effects table (nv.shader), typed FlatResource uniform buffers, multi-target lowering (SkSL, GLSL ES 3.00, WGSL, MSL), and zero-alloc CPU reference evaluation for Native View Engine."
+keywords = ["nativeview", "shader", "graphics", "sksl", "wgsl"]
+categories = ["graphics", "rendering", "gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = []
+# Opt-in `nativeview-view` node builder extension (`NodeShaderExt`, `shader_modifier`).
+view = ["dep:nativeview-view"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-view = { workspace = true, optional = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

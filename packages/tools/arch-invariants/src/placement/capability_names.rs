@@ -50,6 +50,7 @@ pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[
     shares_word("packages/backends/skia/src/gpu/cpu_surface.rs", "canvas", 1, "the raster surface hands out its SkCanvas; not the nv.canvas drawing capability"),
     shares_word("packages/backends/skia/src/gpu/renderer_cache.rs", "blur", 1, "caches Skia blur image filters for box-shadow painting, not the blur module"),
     shares_word("packages/backends/skia/src/gpu/shadow_geometry.rs", "blur", 4, "box-shadow blur sigma geometry of the core shadow style, not the blur module"),
+    shares_word("packages/backends/skia/src/gpu/skia/graphics.rs", "shader", 2, "builds core linear and radial gradient SkShader fills, not the nv.shader module"),
     shares_word("packages/backends/skia/src/gpu/skia/primitives.rs", "blur", 1, "scales shadow blur radii by the canvas transform; core shadow rendering"),
     shares_word("packages/backends/skia/src/gpu/skia/renderer.rs", "canvas", 1, "renders the scene onto an SkCanvas; not the nv.canvas drawing capability"),
     shares_word("packages/backends/skia/src/retained/replay/skia.rs", "canvas", 2, "replays retained layers onto an SkCanvas; not the nv.canvas capability"),
