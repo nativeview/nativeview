@@ -265,13 +265,21 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
     );
     check.require_tokens(
         "packages/modules/desktop-menu/windows/core.c",
+        &["dm_emit_tray_availability("],
+        "Win32 desktop-menu core must emit tray availability callbacks",
+    );
+    check.require_tokens(
+        "packages/modules/desktop-menu/windows/tray_anchor.c",
+        &["Shell_NotifyIconGetRect("],
+        "Win32 desktop-menu tray anchor helper must query Shell_NotifyIconGetRect",
+    );
+    check.require_tokens(
+        "packages/modules/desktop-menu/windows/tray.c",
         &[
-            "Shell_NotifyIconGetRect(",
             "nv_dm_win_get_tray_anchor_rect(",
             "menu_on_left_click",
-            "dm_emit_tray_availability(",
         ],
-        "Win32 desktop-menu core must resolve screen-space TrayAnchorRect and split clicks",
+        "Win32 desktop-menu tray core must resolve screen-space TrayAnchorRect and split clicks",
     );
     check.require_tokens(
         "packages/modules/desktop-menu/linux/sni_core.c",

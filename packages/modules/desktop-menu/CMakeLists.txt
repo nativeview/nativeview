@@ -5,7 +5,9 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
 nv_define_os_module(
   NAME desktop_menu
-  WIN_SOURCES            windows/core.c windows/Core.cpp
+  WIN_SOURCES            windows/core.c windows/state.c windows/ui.c
+                         windows/window.c windows/menu.c windows/tray_anchor.c
+                         windows/tray.c windows/Core.cpp
   WIN_LIBS               user32 gdi32 shell32
   LINUX_SOURCES          linux/sni_core.c linux/sni_dbusmenu.c linux/sni_tray.c
   LINUX_GIO_DEFINE       NV_DESKTOP_MENU_LINUX_HAS_GIO

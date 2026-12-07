@@ -13,6 +13,7 @@ fn main() {
         "cxx/include/nv/desktop_menu/helpers_c.h",
         "cxx/include/nv/desktop_menu/accel_c.h",
         "apple/Sources/NativeViewDesktopMenuAppleCore/internal.h",
+        "windows/internal.h",
         "linux/sni_internal.h",
     ]);
     compile_apple_core(&AppleCoreConfig {
@@ -36,7 +37,14 @@ fn main() {
         source: "windows/core.c",
         header: "windows/core.h",
         include_dir: "windows",
-        extra_files: &[],
+        extra_files: &[
+            "windows/state.c",
+            "windows/ui.c",
+            "windows/window.c",
+            "windows/menu.c",
+            "windows/tray_anchor.c",
+            "windows/tray.c",
+        ],
         extra_includes: &[Path::new("../../../cxx/include")],
         defines: &[("NV_DESKTOP_MENU_WIN_RUST_BUILD", "1")],
         lib_name: "nv_desktop_menu_win_core",
