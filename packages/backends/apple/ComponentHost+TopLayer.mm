@@ -334,8 +334,9 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   const char *utf8 = key.UTF8String;
   if (utf8 == nullptr) return NO;
   const std::string_view k{utf8};
+  const bool is_close = nv::host::is_close_request_key(k);
   bool consumed = false;
-  if (nv::host::is_close_request_key(k)) {
+  if (is_close) {
     if (down) {
       consumed = _closeKeyPress.down(k, (flags & NV_EVENT_FLAG_MOD_REPEAT) != 0u, [_reconciler topLayer].close_target());
     } else {
@@ -350,10 +351,14 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   const uint32_t target = focused != 0u ? focused : nv::host::kRootIndex;
   const char *code_utf8 = code.UTF8String;
   _keyEvents.clear();  // reused: no per-key allocation
+  uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
   if (_keyEvents.push_key(_surfaceId, target, nv::host::EventFactory::now_us(),
                           down ? NV_INTERACTION_EVENT_KEY_DOWN : NV_INTERACTION_EVENT_KEY_UP, k,
                           code_utf8 != nullptr ? std::string_view{code_utf8} : std::string_view{}, flags, keyCode)) {
-    [self _dispatchBatch:_keyEvents.batch()];
+    disp = [self _dispatchBatch:_keyEvents.batch()];
+  }
+  if (!is_close && disp != NV_INPUT_DISPOSITION_PASS_THROUGH) {
+    consumed = true;
   }
   return consumed ? YES : NO;
 }

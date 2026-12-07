@@ -190,13 +190,16 @@ static NSString *NvW3cKey(NSEvent *event) {
   }
   NSString *const code = NvW3cCode(event.keyCode);
   if ([code hasPrefix:@"F"] && code.length <= 3u) return code;  // F1..F20
+  auto is_printable = [](NSString *s) -> BOOL {
+    if (s.length == 0u) return NO;
+    const unichar ch = [s characterAtIndex:0];
+    return ch >= 0x20u && !(ch >= 0xF700u && ch <= 0xF8FFu);
+  };
   NSString *const text = event.characters;
-  // Control characters and AppKit's private-use function-key range are not text.
-  if (text.length == 0u || [text characterAtIndex:0] < 0x20u ||
-      ([text characterAtIndex:0] >= 0xF700u && [text characterAtIndex:0] <= 0xF8FFu)) {
-    return @"Unidentified";
-  }
-  return text;
+  if (is_printable(text)) return text;
+  // Control-chorded keys (e.g. Ctrl+K -> 0x0B) fall back to charactersIgnoringModifiers.
+  NSString *const raw = event.charactersIgnoringModifiers;
+  return is_printable(raw) ? raw : @"Unidentified";
 }
 
 static uint32_t NvKeyFlags(NSEvent *event) {
@@ -233,6 +236,34 @@ static uint32_t NvKeyFlags(NSEvent *event) {
       [super cancelOperation:self];
     }
   }
+}
+
+static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {
+  const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  if ((mods & NSEventModifierFlagCommand) == 0u ||
+      (mods & (NSEventModifierFlagControl | NSEventModifierFlagOption)) != 0u) {
+    return NO;
+  }
+  NSString *const key = event.charactersIgnoringModifiers.lowercaseString;
+  return [key isEqualToString:@"c"] || [key isEqualToString:@"v"] || [key isEqualToString:@"x"] ||
+         [key isEqualToString:@"a"] || [key isEqualToString:@"z"];
+}
+
+/// Forwards Cmd/Ctrl key equivalents to the runtime even outside text fields, returning YES iff
+/// the runtime consumed the shortcut; preserves standard NSText field-editor editing shortcuts
+/// (Cmd+C/V/X/A/Z) and delegates unconsumed shortcuts (e.g. Cmd+Q/W) to AppKit.
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+  if (event.type == NSEventTypeKeyDown) {
+    const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if ((mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0u) {
+      NSResponder *const fr = self.window.firstResponder;
+      if ([fr isKindOfClass:[NSText class]] && NvIsFieldEditorEditingShortcut(event)) {
+        return [super performKeyEquivalent:event];
+      }
+      if ([self _nvForwardKey:event down:YES]) return YES;
+    }
+  }
+  return [super performKeyEquivalent:event];
 }
 
 - (void)keyUp:(NSEvent *)event {

@@ -243,9 +243,11 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   return st == NV_RUNTIME_OK && changed;
 }
 
-- (void)_dispatchBatch:(NvEventBatch)batch {
-  (void)_session.dispatch_events(batch);
+- (uint32_t)_dispatchBatch:(NvEventBatch)batch {
+  uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+  (void)_session.dispatch_events_ex(batch, nullptr, &disp);
   [self renderFrame];
+  return disp;
 }
 
 - (void)_dispatchEvent:(const NvEvent &)ev {

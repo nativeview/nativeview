@@ -89,7 +89,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Runs `block` with this host on the next main-queue turn, unless the host is gone by then (the
 /// block never retains it). For calls made during reconcile, which must not re-enter the runtime.
 - (void)_deferToNextTurn:(void (^)(NvAppleComponentHost *host))block;
-- (void)_dispatchBatch:(NvEventBatch)batch;
+- (uint32_t)_dispatchBatch:(NvEventBatch)batch;
 
 @end
 

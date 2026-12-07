@@ -1357,7 +1357,6 @@
         "disposition": "keep-and-harden",
         "summary": "CMake -Werror NSWindow/NSPanel/NSView multi-surface host on libnv_runtime v14 + WindowManagerHost: headless controller, Accessory/Adaptive activation policy, NSPanel vibrancy flyouts, transient dismiss, Frame-0 + state restore, unified -DNV_MODULES build-dir codegen, macOS .app bundle launch, Direct-FFI OS leaves, and real-dylib ASan/UBSan CTests.",
         "gaps": [
-          "Global keyboard shortcuts outside text fields are not yet wired.",
           "RN Fabric RCTViewComponentView path compiles only when React headers are supplied."
         ]
       },

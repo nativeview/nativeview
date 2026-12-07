@@ -132,7 +132,8 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// `flags`. For a close-request key (`Escape` / `GoBack`) the runtime sends `close` on an
 /// unconsumed first DOWN ([INV:close-request-single-path]) and the result says whether the press
 /// is consumed: decided on its first DOWN (an open overlay owns the close request) and kept for
-/// its repeats and UP. Other keys are never consumed.
+/// its repeats and UP. Other keys return YES iff the runtime reported a non-pass-through
+/// disposition (`NV_INPUT_DISPOSITION_CONSUMED*`).
 - (BOOL)forwardKey:(NSString *)key
               code:(nullable NSString *)code
            keyCode:(uint32_t)keyCode
