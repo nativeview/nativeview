@@ -479,22 +479,18 @@ private fun Modifier.nvPaintBox(
 private fun Modifier.nvSemantics(node: NvNode, visible: Boolean): Modifier {
     val s = node.semantics
     if (s.hidden || !visible) return clearAndSetSemantics {}
-    if (s.label.isEmpty() && s.testId.isEmpty() && !s.disabled && s.role == null && s.current == null) return this
+    if (s.label.isEmpty() && s.testId.isEmpty() && !s.disabled && s.role == null &&
+        s.current == null && s.selected == null && s.valueText.isEmpty()
+    ) return this
     return semantics {
         if (s.label.isNotEmpty()) contentDescription = s.label
         if (s.testId.isNotEmpty()) testTag = s.testId
         if (s.disabled) disabled()
-        if (s.current != null) {
-            selected = true
-            stateDescription = when (s.current) {
-                NvTables.Values.AriaCurrent.PAGE -> "current page"
-                NvTables.Values.AriaCurrent.STEP -> "current step"
-                NvTables.Values.AriaCurrent.LOCATION -> "current location"
-                NvTables.Values.AriaCurrent.DATE -> "current date"
-                NvTables.Values.AriaCurrent.TIME -> "current time"
-                else -> "current"
-            }
+        if (s.selected != null || s.current != null) {
+            selected = s.selected == NvTables.Values.AriaTriState.TRUE || s.current != null
         }
+        val sd = SceneSemantics.stateDescription(s.valueText, s.current ?: -1)
+        if (sd.isNotEmpty()) stateDescription = sd
         when (s.role) {
             NvTables.Values.AriaRole.BUTTON, NvTables.Values.AriaRole.LINK -> role = Role.Button
             NvTables.Values.AriaRole.CHECKBOX -> role = Role.Checkbox

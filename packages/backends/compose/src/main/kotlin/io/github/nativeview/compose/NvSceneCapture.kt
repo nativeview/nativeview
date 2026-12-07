@@ -401,6 +401,8 @@ object NvSceneCapture {
             hidden = a.bool(r, NvTables.Accessibility.HIDDEN),
             disabled = disabled,
             current = if (a.isPresent(r, NvTables.Accessibility.CURRENT)) a.u32(r, NvTables.Accessibility.CURRENT) else null,
+            valueText = s.text(a, r, NvTables.Accessibility.VALUE_TEXT),
+            selected = if (a.isPresent(r, NvTables.Accessibility.SELECTED)) a.u32(r, NvTables.Accessibility.SELECTED) else null,
         )
     }
 }

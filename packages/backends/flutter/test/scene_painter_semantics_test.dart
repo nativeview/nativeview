@@ -456,6 +456,25 @@ void main() {
       expect(identical(again.first, saveNode), isTrue, reason: 'stable SemanticsNode per NodeId');
       expect(taps, isEmpty);
       expect(asm.build(NvSceneTree(SceneBuilder().build()), Rect.zero, (_, __) {}), isEmpty);
+
+      // Multi-frame clear-back: clearing `NvAriaCurrent.page` on frame 2 clears `isSelected`.
+      final c1 = SceneBuilder();
+      final cr1 = c1.node(const Rect.fromLTWH(0, 0, 200, 100));
+      final nav1 = c1.node(const Rect.fromLTWH(0, 0, 100, 40), parent: cr1);
+      c1
+        ..str(a11yShape, nav1, AccessibilityTable.label, 'Docs')
+        ..optBits(a11yShape, nav1, AccessibilityTable.current, NvAriaCurrent.page);
+      final asmClear = NvCanvasSemanticsAssembler();
+      final f1 = asmClear.build(c1.tree(frameId: const Key64(1, 0)), const Rect.fromLTWH(0, 0, 200, 100), (_, __) {});
+      expect(f1.single.getSemanticsData().flagsCollection.isSelected, Tristate.isTrue);
+
+      final c2 = SceneBuilder();
+      final cr2 = c2.node(const Rect.fromLTWH(0, 0, 200, 100));
+      final nav2 = c2.node(const Rect.fromLTWH(0, 0, 100, 40), parent: cr2);
+      c2.str(a11yShape, nav2, AccessibilityTable.label, 'Docs');
+      final f2 = asmClear.build(c2.tree(frameId: const Key64(2, 0)), const Rect.fromLTWH(0, 0, 200, 100), (_, __) {});
+      expect(identical(f2.single, f1.single), isTrue, reason: 'same NodeId reuses SemanticsNode');
+      expect(f2.single.getSemanticsData().flagsCollection.isSelected, Tristate.none);
     });
   });
 }

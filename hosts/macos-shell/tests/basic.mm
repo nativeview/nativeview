@@ -851,6 +851,36 @@ int main() {
       std::printf("  real app %s: %u nodes, %lu labels\n", env, real.nvNodeCount, static_cast<unsigned long>(labels));
     }
 
+    // 10. Apple accessibility: `aria-current` and `aria-selected` expose element + selected state,
+    //     and clearing `aria-current` across frames clears both `accessibilitySelected` and element exposure.
+    {
+      NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 80, 32)];
+      nv::apple::NodeSemantics sem{};
+      sem.role = nv::apple::A11yRole::Group;
+      sem.current = NV_ARIA_CURRENT_PAGE;
+      nv::apple::apply_node_accessibility(v, nv::apple::NodeKind::Container, sem);
+      CHECK(v.accessibilityElement == YES);
+      CHECK(v.accessibilitySelected == YES);
+
+      // Frame 2: clear `current` -> accessibilitySelected clears back to NO and plain Group hides.
+      sem.current.reset();
+      nv::apple::apply_node_accessibility(v, nv::apple::NodeKind::Container, sem);
+      CHECK(v.accessibilitySelected == NO);
+      CHECK(v.accessibilityElement == NO);
+
+      // Frame 3: explicit `selected = TRUE` without `current` exposes element + selected=YES;
+      // `selected = FALSE` clears selected back to NO while staying exposed.
+      sem.selected = NV_ARIA_TRI_STATE_TRUE;
+      nv::apple::apply_node_accessibility(v, nv::apple::NodeKind::Container, sem);
+      CHECK(v.accessibilityElement == YES);
+      CHECK(v.accessibilitySelected == YES);
+
+      sem.selected = NV_ARIA_TRI_STATE_FALSE;
+      nv::apple::apply_node_accessibility(v, nv::apple::NodeKind::Container, sem);
+      CHECK(v.accessibilityElement == YES);
+      CHECK(v.accessibilitySelected == NO);
+    }
+
     std::printf("macos_shell_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

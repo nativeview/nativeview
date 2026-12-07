@@ -255,8 +255,7 @@ static NSAccessibilityRole appkit_role_for(A11yRole role) {
   switch (role) {
     case A11yRole::Button: return NSAccessibilityButtonRole;
     case A11yRole::Text: return NSAccessibilityStaticTextRole;
-    // AppKit defines no constant; `AXHeading` is the role WebKit exposes and VoiceOver's heading
-    // rotor reads.
+    // AppKit defines no constant; `AXHeading` matches WebKit and VoiceOver's heading rotor.
     case A11yRole::Header: return @"AXHeading";
     case A11yRole::TextBox: return NSAccessibilityTextFieldRole;
     case A11yRole::ScrollArea: return NSAccessibilityScrollAreaRole;
@@ -274,25 +273,24 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   if (view == nil) return;
   if ([view isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)view).nvFocusable = sem.focusable;
   const BOOL isElement = !sem.hidden && sem.role != A11yRole::None &&
-                         (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role);
+      (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role || sem.current.has_value() || sem.selected.has_value());
+  const bool isSelected = (sem.selected.has_value() && *sem.selected == NV_ARIA_TRI_STATE_TRUE) || sem.current.has_value();
   NSString *labelStr = nsstring_or_nil_from_utf8(sem.label);
-  NSString *hintStr = nsstring_or_nil_from_utf8(sem.hint);
-  NSString *valueStr = sem.has_explicit_value ? nsstring_or_nil_from_utf8(sem.value) : nil;
 #if TARGET_OS_OSX
   view.accessibilityElement = isElement;
   view.accessibilityRole = appkit_role_for(sem.role);
   view.accessibilityLabel = labelStr;
-  view.accessibilityHelp = hintStr;
+  view.accessibilityHelp = nsstring_or_nil_from_utf8(sem.hint);
   view.accessibilityEnabled = !sem.disabled;
-  view.accessibilitySelected = sem.current.has_value() ? YES : NO;
-  if (sem.has_explicit_value) view.accessibilityValue = valueStr ?: @"";
+  view.accessibilitySelected = isSelected ? YES : NO;
+  if (sem.has_explicit_value) view.accessibilityValue = nsstring_or_nil_from_utf8(sem.value) ?: @"";
   else if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
 #else
   view.isAccessibilityElement = isElement;
   view.accessibilityElementsHidden = sem.hidden;
   view.accessibilityLabel = labelStr;
-  view.accessibilityHint = hintStr;
-  if (sem.has_explicit_value) view.accessibilityValue = valueStr ?: @"";
+  view.accessibilityHint = nsstring_or_nil_from_utf8(sem.hint);
+  if (sem.has_explicit_value) view.accessibilityValue = nsstring_or_nil_from_utf8(sem.value) ?: @"";
   else if (![view isKindOfClass:[UIControl class]]) view.accessibilityValue = nil;
   UIAccessibilityTraits traits = UIAccessibilityTraitNone;
   switch (sem.role) {
@@ -305,7 +303,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
     default: break;
   }
   if (sem.disabled) traits |= UIAccessibilityTraitNotEnabled;
-  if (sem.current.has_value()) traits |= UIAccessibilityTraitSelected;
+  if (isSelected) traits |= UIAccessibilityTraitSelected;
   view.accessibilityTraits = traits;
   if ([view isKindOfClass:[UIControl class]]) ((UIControl *)view).enabled = !sem.disabled;
 #endif

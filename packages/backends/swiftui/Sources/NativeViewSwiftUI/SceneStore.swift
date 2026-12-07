@@ -20,6 +20,7 @@ public struct NvSceneAccessibilityElement: Identifiable, Equatable, Sendable {
     public let isInteractive: Bool
     public let isSecure: Bool
     public let current: NvAriaCurrent?
+    public let isSelected: Bool
 
     public var isHeading: Bool { role == .header }
     public var isTextField: Bool { role == .textField }

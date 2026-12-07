@@ -384,6 +384,53 @@ final class NvRuntimeHostTests: XCTestCase {
         XCTAssertEqual(byId[ids.badge]?.label, "Brand logo")
         XCTAssertEqual(byId[ids.badge]?.role, .image)
         XCTAssertEqual(byId[ids.badge]?.current, .page)
+        XCTAssertEqual(byId[ids.badge]?.isSelected, true)
+
+        // Multi-frame clear-back: node with ONLY `current = .page` (no label, no role) is exposed
+        // with `isSelected == true`, and clearing `current` on frame 3 clears both `current` and `isSelected`.
+        func sceneWithCurrent(_ current: NvAriaCurrent?, selected: NvAriaTriState?) -> (NodeId, NodeId) {
+            var s = SceneBuilder()
+            let r = s.node(rect: CGRect(x: 0, y: 0, width: 200, height: 300))
+            let bareCurrent = s.node(parent: r, rect: CGRect(x: 10, y: 10, width: 80, height: 30))
+            let labelled = s.node(parent: r, rect: CGRect(x: 10, y: 50, width: 80, height: 30))
+            s.setChildren(r, [bareCurrent, labelled])
+            if let current {
+                s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, bareCurrent) {
+                    SceneBuilder.put(&$0, NvTables.Accessibility.current, current.rawValue)
+                }
+            }
+            let lbl = s.str("Nav")
+            s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, labelled) {
+                SceneBuilder.put(&$0, NvTables.Accessibility.label, lbl)
+                if let current { SceneBuilder.put(&$0, NvTables.Accessibility.current, current.rawValue) }
+                if let selected { SceneBuilder.put(&$0, NvTables.Accessibility.selected, selected.rawValue) }
+            }
+            m.scene = s
+            return (bareCurrent, labelled)
+        }
+        let (bare1, lbl1) = sceneWithCurrent(.page, selected: nil)
+        m.frameId = 3
+        store.sync()
+        let f3 = Dictionary(uniqueKeysWithValues: store.accessibilityElements().map { ($0.id, $0) })
+        XCTAssertEqual(f3[bare1]?.current, .page)
+        XCTAssertEqual(f3[bare1]?.isSelected, true)
+        XCTAssertEqual(f3[lbl1]?.current, .page)
+        XCTAssertEqual(f3[lbl1]?.isSelected, true)
+
+        let (bare2, lbl2) = sceneWithCurrent(nil, selected: nil)
+        m.frameId = 4
+        store.sync()
+        let f4 = Dictionary(uniqueKeysWithValues: store.accessibilityElements().map { ($0.id, $0) })
+        XCTAssertNil(f4[bare2], "clearing sole aria-current removes bare container from a11y elements")
+        XCTAssertNil(f4[lbl2]?.current)
+        XCTAssertEqual(f4[lbl2]?.isSelected, false)
+
+        let (_, lbl3) = sceneWithCurrent(nil, selected: .true_)
+        m.frameId = 5
+        store.sync()
+        let f5 = Dictionary(uniqueKeysWithValues: store.accessibilityElements().map { ($0.id, $0) })
+        XCTAssertNil(f5[lbl3]?.current)
+        XCTAssertEqual(f5[lbl3]?.isSelected, true)
 
         let expectedKind = Key64.of("nv.res.test_blob")
         let wrongKind = Key64.of("nv.res.other_blob")

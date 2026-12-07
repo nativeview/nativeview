@@ -10,8 +10,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -489,5 +493,47 @@ class NvSurfaceComposeTest {
         val lastSafe = ByteBuffer.wrap(safePushes.last().third!!).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(48f, lastSafe.getFloat(0), 1f)
         assertEquals("120Hz IME inset updates must cause 0 sibling recompositions", beforeCounts, HashMap(counts))
+    }
+
+    @Test
+    fun ariaCurrentValueTextAndSelectedCombineAndClearAcrossFrames() {
+        fun buildFrame(frameId: Long, current: Int?, valueText: String?, selected: Int?): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 300f, 200f)
+                .node(3, 2, 10f, 10f, 120f, 40f)
+            val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            s.set(dbg, 3, NvTables.DebugId.TEST_ID, "nav-item")
+            val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            s.set(a11y, 3, NvTables.Accessibility.LABEL, "Settings")
+            if (current != null) s.set(a11y, 3, NvTables.Accessibility.CURRENT, current)
+            if (valueText != null) s.set(a11y, 3, NvTables.Accessibility.VALUE_TEXT, valueText)
+            if (selected != null) s.set(a11y, 3, NvTables.Accessibility.SELECTED, selected)
+            return s
+        }
+
+        val host = FakeRuntimeHost(buildFrame(1L, NvTables.Values.AriaCurrent.PAGE, "Step 2 of 4", null))
+        val ctrl = NvSurfaceController(host)
+        ctrl.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(ctrl, Modifier.size(300.dp, 200.dp)) }
+
+        compose.onNodeWithTag("nav-item")
+            .assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Step 2 of 4, current page"))
+
+        // Frame 2: clear current & valueText, verify selected & stateDescription clear cleanly.
+        host.scene = buildFrame(2L, null, null, null).also { it.dirty = intArrayOf(3) }
+        compose.runOnIdle { ctrl.render() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("nav-item")
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+
+        // Frame 3: explicit selected=TRUE without current still exposes selected=true.
+        host.scene = buildFrame(3L, null, null, NvTables.Values.AriaTriState.TRUE).also { it.dirty = intArrayOf(3) }
+        compose.runOnIdle { ctrl.render() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("nav-item")
+            .assertIsSelected()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
     }
 }

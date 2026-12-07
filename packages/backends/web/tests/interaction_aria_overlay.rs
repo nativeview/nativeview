@@ -1,5 +1,5 @@
 //! Verification tests for:
-//! 1. Full 21-field Web ARIA parity (`visit_accessibility_attrs` == SSR HTML).
+//! 1. Full 23-field Web ARIA parity (`visit_accessibility_attrs` == SSR HTML).
 //! 2. Declarative pointer capture (`data-nv-capture="primary"`, `WebEventState::capture_count`,
 //!    CSS touch-action/user-select reset) & disabled cursor CSS reset.
 //! 3. CSS Anchor Positioning (`anchor-name`, `position-anchor`, `position-area`,
@@ -26,7 +26,7 @@ use nativeview_tables::tables::{
 };
 
 #[test]
-fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
+fn all_23_accessibility_fields_emit_identically_in_visitor_and_ssr() {
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -76,7 +76,7 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
         visited.insert(name, val.to_owned());
     });
 
-    // Every single one of the 25 HTML attributes backed by the 22 `Accessibility` fields must be present.
+    // Every single one of the 26 HTML attributes backed by the 23 `Accessibility` fields must be present.
     assert_eq!(visited.len(), ALL_ACCESSIBILITY_ATTRS.len());
     let expected: &[(&str, &str)] = &[
         ("role", "combobox"),
@@ -114,7 +114,7 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
         );
     }
 
-    // SSR output must emit the exact same 24 attributes verbatim.
+    // SSR output must emit the exact same 26 attributes verbatim.
     let mut web = WebBackend::new();
     web.commit(&store, &changes).unwrap();
     let ssr = web.renderer().render_ssr(&store, NodeId::ROOT);
@@ -125,6 +125,25 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
             "SSR missing `{needle}` in output: {ssr}"
         );
     }
+
+    // Multi-frame clear-back: clearing `aria-current` removes `aria-current` in both visitor & SSR
+    // while keeping the remaining Accessibility attributes intact.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(target).current(None);
+        tx.commit_into(&mut changes);
+    }
+    let mut visited2 = BTreeMap::new();
+    visit_accessibility_attrs(&store, target, |name, val| {
+        visited2.insert(name, val.to_owned());
+    });
+    assert!(!visited2.contains_key("aria-current"));
+    assert_eq!(visited2.get("aria-label").map(String::as_str), Some("Country"));
+
+    web.commit(&store, &changes).unwrap();
+    let ssr2 = web.renderer().render_ssr(&store, NodeId::ROOT);
+    assert!(!ssr2.contains("aria-current="), "clearing current must drop aria-current from SSR: {ssr2}");
+    assert!(ssr2.contains("aria-label=\"Country\""));
 }
 
 #[test]

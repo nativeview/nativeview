@@ -473,7 +473,7 @@ public struct NvSceneCanvasView: View {
         if element.isHeading { _ = result.insert(.isHeader) }
         if element.isImage { _ = result.insert(.isImage) }
         if element.role == .link { _ = result.insert(.isLink) }
-        if element.current != nil { _ = result.insert(.isSelected) }
+        if element.isSelected || element.current != nil { _ = result.insert(.isSelected) }
         if element.isInteractive && !element.isTextField && element.role != .link { _ = result.insert(.isButton) }
         if !element.isInteractive && !element.isImage { _ = result.insert(.isStaticText) }
         return result

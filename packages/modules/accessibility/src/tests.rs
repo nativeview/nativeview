@@ -492,6 +492,21 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
     assert_eq!(lnk.role(), Role::Link);
     assert_eq!(lnk.aria_current(), Some(accesskit::AriaCurrent::Page));
 
+    // Multi-frame clear-back: clearing `current` on `link` transitions `aria_current()` to `None`.
+    let mut clear_changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(link).current(None);
+        tx.commit_into(&mut clear_changes);
+    }
+    let cleared = bridge
+        .sync_changes(&store, &clear_changes, &geo, "Prefs Window", false)
+        .expect("clearing aria-current must produce an incremental tree update");
+    let cleared_map: HashMap<_, _> = cleared.nodes.into_iter().collect();
+    let lnk_cleared = &cleared_map[&bridge.encode_store_node_id(link)];
+    assert_eq!(lnk_cleared.role(), Role::Link);
+    assert_eq!(lnk_cleared.aria_current(), None);
+
     // PasswordInput: NEVER leaks plaintext; emits bullet mask + synthetic TextRun + selection!
     let pw = &by_id[&bridge.encode_store_node_id(password)];
     assert_eq!(pw.role(), Role::PasswordInput);

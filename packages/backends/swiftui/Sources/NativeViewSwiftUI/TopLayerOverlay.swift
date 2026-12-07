@@ -193,12 +193,12 @@ public extension NvSceneStore {
             label = interactive ? collectText(t, i) : (t.text(i) ?? fallback?.label ?? "")
             if label.isEmpty, interactive, let fb = fallback { label = fb.label }
         }
-        let expose = isVisible && (interactive || role == .header || (!label.isEmpty && role != .none) || a11y?.label != nil)
+        let expose = isVisible && (interactive || role == .header || (!label.isEmpty && role != .none) || a11y?.label != nil || a11y?.current != nil || a11y?.selected != nil)
         if expose {
             out.append(NvSceneAccessibilityElement(
                 id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
                 role: role, isInteractive: interactive, isSecure: overlayInfo?.isSecure == true,
-                current: a11y?.current))
+                current: a11y?.current, isSelected: a11y?.selected == .true_ || a11y?.current != nil))
             if interactive { return }  // A control's subtree is its label.
         }
         let clipsChildren = t.clipsChildren(i)

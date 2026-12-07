@@ -22,7 +22,7 @@ pub const ALL_ACCESSIBILITY_ATTRS: [&str; 26] = [
     "aria-activedescendant",
 ];
 
-/// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 22 fields,
+/// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 23 fields,
 /// including all 4 [`AriaRelations`] ID-ref attributes) in canonical order.
 pub fn visit_accessibility_attrs(
     store: &NodeStore,

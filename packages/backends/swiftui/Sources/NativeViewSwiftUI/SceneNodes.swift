@@ -374,7 +374,7 @@ public struct NvRuntimeTables {
 
     // MARK: Accessibility
 
-    public func accessibility(_ i: Int) -> (role: NvAriaRole?, level: Int, label: String?, hint: String?, value: String?, hidden: Bool, current: NvAriaCurrent?)? {
+    public func accessibility(_ i: Int) -> (role: NvAriaRole?, level: Int, label: String?, hint: String?, value: String?, hidden: Bool, current: NvAriaCurrent?, selected: NvAriaTriState?)? {
         guard let accessibility, let r = row(accessibility, i) else { return nil }
         return (
             accessibility.enumValue(r, NvTables.Accessibility.role).flatMap(NvAriaRole.init(rawValue:)),
@@ -383,7 +383,8 @@ public struct NvRuntimeTables {
             string(accessibility, i, NvTables.Accessibility.hint),
             string(accessibility, i, NvTables.Accessibility.valueText),
             accessibility.bool(r, NvTables.Accessibility.hidden) == true,
-            accessibility.enumValue(r, NvTables.Accessibility.current).flatMap(NvAriaCurrent.init(rawValue:))
+            accessibility.enumValue(r, NvTables.Accessibility.current).flatMap(NvAriaCurrent.init(rawValue:)),
+            accessibility.enumValue(r, NvTables.Accessibility.selected).flatMap(NvAriaTriState.init(rawValue:))
         )
     }
 

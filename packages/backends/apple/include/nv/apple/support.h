@@ -30,7 +30,6 @@ typedef UIFont NvPlatformFont;
 #include <nv/host/apple_objc.hpp>
 
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
 
@@ -74,6 +73,7 @@ struct NodeSemantics {
   bool hidden{false};
   bool modal{false};
   std::optional<uint8_t> current;
+  std::optional<uint8_t> selected;
 };
 
 /// Paint style of one node resolved from `nv.visual` + inherited `nv.typography`.
