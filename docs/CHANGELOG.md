@@ -16,10 +16,26 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## Wave 3.53 — Skia Backdrop Blur Leaf (`nativeview-blur-skia`) & Desktop Skia Blur Showcase (`packages/modules/blur`)
+## Wave 3.51 — Native OS Notifications (`packages/modules/notifications`) Across All Platforms & Adversarial Review Closure
 
-- Added standalone `packages/modules/blur/skia` (`BlurSkiaSystem`, `SkiaPaintPhase::BeforeBorders`, `paints_directly = true`) rendering live Gaussian backdrop blur via `SaveLayerRec::backdrop` + `image_filters::blur(..., TileMode::Clamp)` with circular `Visual::border_radius` and `CornerCurve::Continuous` squircle clipping, optional translucent tint overlay, fixed-capacity `BlurFilterCache` (`0` Rust heap allocations on warm direct frames), and sharp child rendering above the blur layer.
-- Single-sourced `sanitize_blur_intensity` and `BlurMaterial::blur_radius_px` in `packages/modules/blur` across Web, Skia, and example code, and added a runnable Desktop Skia target (`blur-showcase` + `--headless-smoke`: `materials=6 distinct=6 tints=4`) to `packages/modules/blur/example`.
+- **Single-Source Policy & Pure-Rust Core (`packages/modules/notifications`, `packages/core/codegen`)**:
+  - Extended `nv_policy! NOTIFICATIONS_POLICY` with `MAX_NOTIFICATION_TITLE_BYTES` (256), `MAX_NOTIFICATION_BODY_BYTES` (2048), `MAX_NOTIFICATION_SUBTITLE_BYTES` (256), `MAX_NOTIFICATION_TAG_BYTES` (128), and `MAX_NOTIFICATION_ACTION_LABEL_BYTES` (64), generated across Rust, C, Swift, Java, Dart, and JS.
+  - Hardened `NativeNotificationsInner` with a `Condvar` + `in_flight_emits` + TLS re-entrancy drain barrier and ingress ID filtering, and wired `NativeNotifications` sink teardown on `Drop` in `hosts/skia-shell`.
+  - Extended `nativeview-codegen` to emit web-safe pure-Dart `<stem>_hybrid_types.generated.dart` (zero `dart:ffi`) re-exported by `<stem>_hybrid.generated.dart`, and extracted web-safe `platform_errors.dart` in `packages/backends/flutter`.
+- **All-Platform Native Leaves & Standalone Showcase**:
+  - **C11 / C++20 & Native Shells (`notifications/{cxx,apple,linux,windows}`, `hosts/{macos,ios,gtk,qt,windows,skia}-shell`)**: Single-source C11 `nv/notifications/validation.h` (strict RFC 3629 UTF-8, NUL/control/Bidi/zero-width/Unicode whitespace, policy byte caps), `PendingEventRing` `std::condition_variable` drain barrier, superseded duplicate `requestId` cancellation in `PermCancelTracker`, Apple `UNUserNotificationCenter` FIFO cancel/show queue ordering, pure-C11 Linux GIO D-Bus `org.freedesktop.Notifications` core, and Win32 `Shell_NotifyIconW` `NIF_INFO` core.
+  - **Swift 6 & Darwin Flutter (`notifications/{apple,flutter/darwin}`)**: `NativeViewNotificationsApple` Swift 6 host with pthread drain barrier + C11 validator, and Darwin Flutter `Plugin.m` with `teardownCore` drain barrier, pending permission tracking (`NV_-10` on detach), and ASan/UBSan runtime tests.
+  - **Android & Flutter Android (`notifications/{android,flutter/android}`)**: Single-source `NotificationValidator.java`, `NativeNotificationsHost.cancelPermissionRequest`, `AndroidNotificationsHost` permission error/non-OK guards, `NotificationsFlutterPlugin` single-reply atomic CAS + main-looper dispatch + config-change preservation + `POST_NOTIFICATIONS` / non-exported receiver manifest, verified via Robolectric.
+  - **Pure Dart, Flutter Dart & Web (`notifications/{dart,flutter,web,example}`)**: Split web-safe `web.dart` from `ffi.dart` (verified via `dart compile js` + `node`), serialized `pollEvents` FIFO chain in Flutter, policy-enforced Browser Notification `host.js` (`8/8` node tests), and standalone Skia desktop + Web WASM showcase (`packages/modules/notifications/example`).
+- **Adversarial Review**: Fresh-eyes review identified 19 findings (4 P0, 10 P1, 5 P2); all 19 were fixed at root cause and verified across every touched toolchain.
+
+---
+
+## Wave 3.53 — Skia Backdrop Blur Leaf (`nativeview-blur-skia`), `BeforeBackground` Phase, `skia-shell` Wiring & Desktop Blur Showcase (`packages/core/compositor`, `packages/backends/skia`, `packages/modules/blur`, `hosts/skia-shell`)
+
+- Added standalone `packages/modules/blur/skia` (`BlurSkiaSystem`, `SkiaPaintPhase::BeforeBackground`, `paints_directly = true`) rendering live Gaussian backdrop blur via `SaveLayerRec::backdrop` + `image_filters::blur(..., TileMode::Clamp)` with circular `Visual::border_radius` and `CornerCurve::Continuous` squircle clipping, optional translucent tint overlay, fixed-capacity `BlurFilterCache` (`0` Rust heap allocations on warm direct frames for both `Circular` and `Continuous`), and sharp node background/border/child rendering on top.
+- Added `PluginPaintPhase::BeforeBackground` / `PaintOp::PluginBeforeBackground` in `nativeview-compositor` and shared `ScopeStack::flush_for_before_background` + `DirectPaintCtx::opacity()` across `SkiaReplaySink` and flat `DisplayList` `SkiaRenderer` so `Visual::opacity < 1.0` samples the live parent backdrop and composites the blurred layer at group opacity.
+- Registered `BlurSkiaSystem` and `ShaderSkiaSystem` in `hosts/skia-shell`, single-sourced `sanitize_blur_intensity` and `BlurMaterial::blur_radius_px` in `packages/modules/blur` (with Web zero-alpha tint parity matching Skia and Flutter), and added a runnable Desktop Skia target (`blur-showcase` + `--headless-smoke`: `materials=6 distinct=6 tints=4`) to `packages/modules/blur/example`.
 
 ---
 
