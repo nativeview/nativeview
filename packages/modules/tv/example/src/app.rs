@@ -1,0 +1,323 @@
+//! Interactive 10-foot `view!` UI exercising `nativeview-tv` (`SpatialFocusEngine`, group LRU
+//! memory, modal focus trap, `TvOverscanInsets`, `map_web_tv_key`, and `GamepadRepeater`).
+
+use std::rc::Rc;
+
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::FlexWrap;
+use nativeview_tv::{FocusDirection, WebTvPlatform};
+use nativeview_ui::{
+    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    ThemeConfig, ThemeProvider,
+};
+use nativeview_view::{component, view, AnyView, View};
+
+use crate::state::{TvController, TvTileSpec, TvUiSnapshot, MODAL_TILES, SHELF_TILES};
+
+fn tile_card_view(tile: TvTileSpec, snap: LocalSignal<TvUiSnapshot>) -> AnyView {
+    AnyView::new(view! {
+        Node(
+            test_id: tile.test_id,
+            style: move || {
+                let t = use_theme();
+                let is_focused = snap.get().focused_raw_id == tile.raw_id;
+                TypedStyle::col()
+                    .padding(12.0)
+                    .gap(4.0)
+                    .min_width_px(180.0)
+                    .radius(8.0)
+                    .bg(if is_focused { t.surface.overlay } else { t.surface.raised })
+                    .border(
+                        if is_focused { 2.0 } else { 1.0 },
+                        if is_focused { t.text.link } else { t.border.default },
+                    )
+            },
+        ) {
+            Text(
+                tile.title,
+                style: move || {
+                    let t = use_theme();
+                    TypedStyle::new().font_size(14.0).color(t.text.primary)
+                },
+            )
+            Text(
+                move || {
+                    if snap.get().focused_raw_id == tile.raw_id {
+                        format!("FOCUSED #{}", tile.raw_id)
+                    } else {
+                        format!("{} #{}", tile.shelf, tile.raw_id)
+                    }
+                },
+                style: move || {
+                    let t = use_theme();
+                    let is_focused = snap.get().focused_raw_id == tile.raw_id;
+                    TypedStyle::new()
+                        .font_size(11.0)
+                        .color(if is_focused { t.text.link } else { t.text.tertiary })
+                },
+            )
+        }
+    })
+}
+
+/// Root `view!` showcase exercising `SpatialFocusEngine`, per-group LRU memory, modal traps,
+/// title-safe overscan geometry, TV browser key normalization, and gamepad edge repeat.
+#[component]
+pub fn TvShowcaseApp() -> impl View {
+    let controller = Rc::new(TvController::new());
+    let snap = LocalSignal::new(controller.snapshot());
+
+    let featured_nodes: Vec<AnyView> = SHELF_TILES[0..3]
+        .iter()
+        .map(|&tile| tile_card_view(tile, snap))
+        .collect();
+    let continue_nodes: Vec<AnyView> = SHELF_TILES[3..6]
+        .iter()
+        .map(|&tile| tile_card_view(tile, snap))
+        .collect();
+    let modal_nodes: Vec<AnyView> = MODAL_TILES
+        .iter()
+        .map(|&tile| tile_card_view(tile, snap))
+        .collect();
+
+    let c_up = Rc::clone(&controller);
+    let c_down = Rc::clone(&controller);
+    let c_left = Rc::clone(&controller);
+    let c_right = Rc::clone(&controller);
+    let c_modal = Rc::clone(&controller);
+    let c_tizen = Rc::clone(&controller);
+    let c_webos = Rc::clone(&controller);
+    let c_pad = controller;
+    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+
+    view! {
+        ThemeProvider(theme: theme) {
+            Node(
+                test_id: "tv-showcase-root",
+                style: move || {
+                    let t = use_theme();
+                    TypedStyle::col()
+                        .width_pct(100.0)
+                        .max_width_px(760.0)
+                        .padding(18.0)
+                        .gap(14.0)
+                        .bg(t.surface.base)
+                        .radius(14.0)
+                        .border(1.0, t.border.default)
+                },
+            ) {
+                Node(
+                    style: TypedStyle::row()
+                        .width_pct(100.0)
+                        .justify(FlexJustify::SpaceBetween)
+                        .align(FlexAlign::Center)
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(8.0),
+                ) {
+                    Text(
+                        "TV Spatial Focus & Remote Showcase",
+                        test_id: "tv-title",
+                        style: move || {
+                            let t = use_theme();
+                            TypedStyle::new().font_size(18.0).color(t.text.primary)
+                        },
+                    )
+                    Badge(
+                        label: move || {
+                            if snap.get().modal_open { "Trap Active" } else { "10-Foot Ready" }
+                        },
+                        variant: move || {
+                            if snap.get().modal_open {
+                                BadgeVariant::Warning
+                            } else {
+                                BadgeVariant::Success
+                            }
+                        },
+                    )
+                }
+
+                Node(
+                    test_id: "tv-inspector",
+                    style: move || {
+                        let t = use_theme();
+                        TypedStyle::col()
+                            .width_pct(100.0)
+                            .padding(14.0)
+                            .gap(6.0)
+                            .bg(t.surface.raised)
+                            .radius(10.0)
+                            .border(1.0, t.border.default)
+                    },
+                ) {
+                    Text(
+                        move || {
+                            let s = snap.get();
+                            format!(
+                                "Focused: {} (#{}) | Shelf: {} | Moves: {} | Trap: {}",
+                                s.focused_title,
+                                s.focused_raw_id,
+                                s.focused_shelf,
+                                s.moves_count,
+                                if s.modal_open { "ACTIVE" } else { "OFF" }
+                            )
+                        },
+                        test_id: "tv-focus-summary",
+                        style: move || {
+                            let t = use_theme();
+                            TypedStyle::new().font_size(13.0).color(t.text.primary)
+                        },
+                    )
+                    Text(
+                        move || snap.get().last_event,
+                        test_id: "tv-last-event",
+                        style: move || {
+                            let t = use_theme();
+                            TypedStyle::new().font_size(12.0).color(t.text.secondary)
+                        },
+                    )
+                    Text(
+                        move || snap.get().overscan_summary,
+                        test_id: "tv-overscan",
+                        style: move || {
+                            let t = use_theme();
+                            TypedStyle::new().font_size(12.0).color(t.text.tertiary)
+                        },
+                    )
+                    Text(
+                        move || snap.get().key_probe_summary,
+                        test_id: "tv-key-probe",
+                        style: move || {
+                            let t = use_theme();
+                            TypedStyle::new().font_size(12.0).color(t.text.tertiary)
+                        },
+                    )
+                }
+
+                Node(
+                    style: move || {
+                        let t = use_theme();
+                        TypedStyle::col()
+                            .width_pct(100.0)
+                            .padding(14.0)
+                            .gap(8.0)
+                            .bg(t.surface.raised)
+                            .radius(10.0)
+                            .border(1.0, t.border.default)
+                    },
+                ) {
+                    Node(
+                        style: TypedStyle::row()
+                            .flex_wrap(FlexWrap::Wrap)
+                            .align(FlexAlign::Center)
+                            .gap(8.0),
+                    ) {
+                        Button(
+                            test_id: "dpad-up",
+                            size: ButtonSize::Sm,
+                            variant: ButtonVariant::Secondary,
+                            on_press: move |()| snap.set(c_up.move_direction(FocusDirection::Up, "D-Pad")),
+                        ) { Text("Up") }
+                        Button(
+                            test_id: "dpad-down",
+                            size: ButtonSize::Sm,
+                            variant: ButtonVariant::Secondary,
+                            on_press: move |()| snap.set(c_down.move_direction(FocusDirection::Down, "D-Pad")),
+                        ) { Text("Down") }
+                        Button(
+                            test_id: "dpad-left",
+                            size: ButtonSize::Sm,
+                            variant: ButtonVariant::Secondary,
+                            on_press: move |()| snap.set(c_left.move_direction(FocusDirection::Left, "D-Pad")),
+                        ) { Text("Left") }
+                        Button(
+                            test_id: "dpad-right",
+                            size: ButtonSize::Sm,
+                            variant: ButtonVariant::Primary,
+                            on_press: move |()| snap.set(c_right.move_direction(FocusDirection::Right, "D-Pad")),
+                        ) { Text("Right") }
+                        Button(
+                            test_id: "action-toggle-modal",
+                            size: ButtonSize::Sm,
+                            variant: ButtonVariant::Outline,
+                            on_press: move |()| snap.set(c_modal.toggle_modal()),
+                        ) {
+                            Text(move || if snap.get().modal_open { "Close Modal Trap" } else { "Open Modal Trap" })
+                        }
+                    }
+                    Node(
+                        style: TypedStyle::row()
+                            .flex_wrap(FlexWrap::Wrap)
+                            .align(FlexAlign::Center)
+                            .gap(8.0),
+                    ) {
+                        Button(
+                            test_id: "probe-tizen-back",
+                            size: ButtonSize::Sm,
+                            variant: ButtonVariant::Ghost,
+                            on_press: move |()| snap.set(c_tizen.probe_tv_key(WebTvPlatform::Tizen, 10009)),
+                        ) { Text("Tizen Back (10009)") }
+                        Button(
+                            test_id: "probe-webos-back",
+                            size: ButtonSize::Sm,
+                            variant: ButtonVariant::Ghost,
+                            on_press: move |()| snap.set(c_webos.probe_tv_key(WebTvPlatform::WebOs, 461)),
+                        ) { Text("webOS Back (461)") }
+                        Button(
+                            test_id: "probe-gamepad-right",
+                            size: ButtonSize::Sm,
+                            variant: ButtonVariant::Secondary,
+                            on_press: move |()| snap.set(c_pad.probe_gamepad_right()),
+                        ) { Text("Gamepad Right") }
+                    }
+                }
+
+                Node(
+                    test_id: "tv-shelves",
+                    style: move || {
+                        let t = use_theme();
+                        TypedStyle::col()
+                            .width_pct(100.0)
+                            .padding(14.0)
+                            .gap(10.0)
+                            .bg(t.surface.raised)
+                            .radius(10.0)
+                            .border(1.0, t.border.default)
+                    },
+                ) {
+                    Text(
+                        "Shelf 1: Featured (LRU Group 1)",
+                        style: move || {
+                            let t = use_theme();
+                            TypedStyle::new().font_size(12.0).color(t.text.secondary)
+                        },
+                    )
+                    Node(style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(10.0)) {
+                        {featured_nodes}
+                    }
+                    Text(
+                        "Shelf 2: Continue Watching (LRU Group 2)",
+                        style: move || {
+                            let t = use_theme();
+                            TypedStyle::new().font_size(12.0).color(t.text.secondary)
+                        },
+                    )
+                    Node(style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(10.0)) {
+                        {continue_nodes}
+                    }
+                    Text(
+                        "Modal Trap Group (Group 9)",
+                        style: move || {
+                            let t = use_theme();
+                            TypedStyle::new().font_size(12.0).color(t.text.secondary)
+                        },
+                    )
+                    Node(style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(10.0)) {
+                        {modal_nodes}
+                    }
+                }
+            }
+        }
+    }
+}

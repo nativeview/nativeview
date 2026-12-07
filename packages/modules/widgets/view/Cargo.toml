@@ -26,6 +26,7 @@ nativeview-ui = { version = "0.1.0-rc.1", path = "../../../framework/ui", defaul
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "bench"

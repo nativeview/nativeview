@@ -64,18 +64,7 @@ axum = { workspace = true, features = ["http1", "tokio"] }
 criterion = { workspace = true }
 minicbor = { workspace = true }
 rcgen = { workspace = true }
-
-[[test]]
-name = "panic_and_tls"
-required-features = ["server", "client"]
-
-[[test]]
-name = "axum_adapter"
-required-features = ["server", "client"]
-
-[[test]]
-name = "h2c_multiplex"
-required-features = ["server", "client"]
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "perf"

@@ -330,6 +330,18 @@ pub trait StylePatchExt: Sized {
             .set(Visual::OVERFLOW_Y, ov);
         self
     }
+    /// Sets `Visual::overflow_x`.
+    #[inline]
+    fn overflow_x(mut self, ov: Overflow) -> Self {
+        self.row_patch_mut().set(Visual::OVERFLOW_X, ov);
+        self
+    }
+    /// Sets `Visual::overflow_y`.
+    #[inline]
+    fn overflow_y(mut self, ov: Overflow) -> Self {
+        self.row_patch_mut().set(Visual::OVERFLOW_Y, ov);
+        self
+    }
     /// Sets `Typography::text_align`.
     #[inline]
     fn text_align(mut self, align: TextAlign) -> Self {

@@ -700,6 +700,11 @@ export async function runKitchenSinkBehavioralSuite({
   );
   await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await waitForCondition(cdp, "Dialog closed on Escape", () => !document.querySelector('[data-testid="ks-dialog"]'));
+  await waitForCondition(
+    cdp,
+    "Dialog Escape restored focus to ks-open-dialog",
+    () => document.activeElement?.getAttribute("data-testid") === "ks-open-dialog"
+  );
 
   // BottomSheet: opens in top layer docked at bottom, grab cursor, downward pointer drag dismisses/snaps!
   await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet Half");
@@ -1371,15 +1376,19 @@ export async function runKitchenSinkBehavioralSuite({
           const root = document.querySelector('[data-testid="ks-split-pane"]');
           const pri = document.querySelector('[data-testid="ks-split-pane-primary"]');
           const sec = document.querySelector('[data-testid="ks-split-pane-secondary"]');
+          const cqSize = document.querySelector('[data-testid="ks-cq-size"]');
           if (!root || !pri || !sec) return null;
           const rr = root.getBoundingClientRect();
           const pr = pri.getBoundingClientRect();
           const sr = sec.getBoundingClientRect();
+          const cqr = cqSize ? cqSize.getBoundingClientRect() : null;
           return {
             rootRight: rr.right,
             priWidth: pr.width,
+            priRight: pr.right,
             secWidth: sr.width,
             secRight: sr.right,
+            cqSizeRight: cqr ? cqr.right : 0,
             iw: window.innerWidth,
             rootOverflow: root.scrollWidth > root.clientWidth + 2,
           };
@@ -1390,9 +1399,100 @@ export async function runKitchenSinkBehavioralSuite({
         mobileSp.priWidth < 60 ||
         mobileSp.secWidth < 60 ||
         mobileSp.secRight > mobileSp.iw + 2 ||
+        mobileSp.cqSizeRight > mobileSp.priRight + 1 ||
         mobileSp.rootOverflow
       ) {
         throw new Error(`Mobile SplitPane clipping/overflow detected: ${JSON.stringify(mobileSp)}`);
+      }
+    }
+    if (secTid === "section-forms") {
+      // Mobile (390x844) Forms interaction: reset -> Needs Fix -> submit error -> Fill Sample -> Valid -> Submit success -> Reset.
+      await clickElement(cdp, findByTestId("ks-form-reset"), "Mobile reset form before validation QA");
+      await waitForCondition(
+        cdp,
+        "Mobile form shows Needs Fix and no error banner after reset",
+        () => {
+          const card = document.querySelector('[data-testid="ks-form-card"]')?.textContent || "";
+          return card.includes("Needs Fix") && !document.querySelector('[data-testid="ks-form-status"]');
+        }
+      );
+      await clickElement(cdp, findByTestId("ks-form-submit"), "Mobile submit empty form");
+      await waitForCondition(
+        cdp,
+        "Mobile form validation errors and role=status banner visible",
+        () => {
+          const st = document.querySelector('[data-testid="ks-form-status"]');
+          return Boolean(
+            document.getElementById("ks-input-email-error") &&
+              st &&
+              st.getAttribute("role") === "status" &&
+              (st.textContent || "").includes("first: email")
+          );
+        }
+      );
+      await clickElement(cdp, findByTestId("ks-form-fill-valid"), "Mobile Fill Sample");
+      await waitForCondition(
+        cdp,
+        "Mobile form shows Valid after Fill Sample",
+        () => (document.querySelector('[data-testid="ks-form-card"]')?.textContent || "").includes("Valid")
+      );
+      await clickElement(cdp, findByTestId("ks-form-submit"), "Mobile submit valid form");
+      await waitForCondition(
+        cdp,
+        "Mobile form submitted cleanly",
+        () =>
+          (document.querySelector('[data-testid="ks-form-status"]')?.textContent || "").includes(
+            "Form validated and submitted cleanly!"
+          )
+      );
+      await clickElement(cdp, findByTestId("ks-form-reset"), "Mobile reset form after submit");
+      const mobileAutofill = await evalJs(
+        cdp,
+        `(() => {
+          const ids = ["ks-input-cc-number", "ks-input-cc-exp", "ks-input-cc-csc"];
+          const rects = ids.map((id) => {
+            const el = document.querySelector('[data-testid="' + id + '"]');
+            const r = el?.getBoundingClientRect();
+            return r ? { id, left: r.left, right: r.right, width: r.width } : null;
+          });
+          return {
+            rects,
+            searchLabel: document.querySelector('[data-testid="ks-search-input"]')?.getAttribute('aria-label') || '',
+            inspectorLabel: document.querySelector('[data-testid="ks-inspector-toggle"]')?.getAttribute('aria-label') || '',
+          };
+        })()`
+      );
+      if (
+        mobileAutofill.rects.some((r) => !r || r.left < -1 || r.right > 391 || r.width < 80) ||
+        mobileAutofill.searchLabel !== "Filter gallery components" ||
+        mobileAutofill.inspectorLabel !== "Toggle visual layout inspector"
+      ) {
+        throw new Error(`Mobile autofill/a11y check failed: ${JSON.stringify(mobileAutofill)}`);
+      }
+      // Appearance polarity switch on mobile: Auto -> Light -> Dark -> Auto visibly changes root backgroundColor.
+      const bgBefore = await evalJs(
+        cdp,
+        `getComputedStyle(document.querySelector('[data-testid="kitchen-sink-root"]')).backgroundColor`
+      );
+      await clickElement(cdp, findByTestId("ks-theme-toggle"), "Mobile theme Auto -> Light");
+      await clickElement(cdp, findByTestId("ks-theme-toggle"), "Mobile theme Light -> Dark");
+      await waitForCondition(
+        cdp,
+        "Mobile theme switched to Dark",
+        () => (document.querySelector('[data-testid="ks-theme-toggle"]')?.textContent || "").includes("Theme: Dark")
+      );
+      const bgDark = await evalJs(
+        cdp,
+        `getComputedStyle(document.querySelector('[data-testid="kitchen-sink-root"]')).backgroundColor`
+      );
+      await clickElement(cdp, findByTestId("ks-theme-toggle"), "Mobile theme Dark -> Auto");
+      await waitForCondition(
+        cdp,
+        "Mobile theme restored to Auto",
+        () => (document.querySelector('[data-testid="ks-theme-toggle"]')?.textContent || "").includes("Theme: Auto")
+      );
+      if (bgDark === bgBefore) {
+        throw new Error(`Expected Theme: Dark background (${bgDark}) to differ from initial light OS Auto background (${bgBefore})`);
       }
     }
   }

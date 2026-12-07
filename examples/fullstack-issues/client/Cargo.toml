@@ -37,5 +37,8 @@ nativeview-view = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["Document", "Element", "Event", "Location", "MutationObserver", "MutationObserverInit", "Node", "NodeList", "Window", "console"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
 [lints]
 workspace = true

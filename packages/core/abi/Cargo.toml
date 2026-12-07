@@ -29,6 +29,7 @@ rustc-hash = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 trybuild = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "bench"

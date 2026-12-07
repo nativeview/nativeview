@@ -343,6 +343,16 @@ fn publish_closure_clean() {
     );
 }
 
+/// Enforces [INV:workspace-hack-clean].
+#[test]
+fn workspace_hack_feature_unification_is_clean_and_wired() {
+    let idx = repo_index();
+    assert_no_violations(
+        "`packages/tools/workspace-hack` (`nativeview-workspace-hack`) is `publish = false`, `.config/hakari.toml` keeps banned/platform crates in `[final-excludes]`, its transitive closure is clean, and every other workspace crate wires it strictly as a path-only non-wasm32 dev-dependency ([INV:workspace-hack-clean])",
+        &hygiene::workspace_hack::check_workspace_hack_clean(idx),
+    );
+}
+
 /// Enforces `cargo xtask docs sync --check --require-all` parity across all publishable crates.
 #[test]
 fn crate_docs_sync_parity() {

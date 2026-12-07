@@ -10,7 +10,9 @@
 
 use nativeview_abi::format_u32_ascii;
 use nativeview_backend_web::html::write_attr;
-use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_backend_web::{
+    WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
+};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_webview::{validate_webview_url, WebView};
 
@@ -27,6 +29,18 @@ pub const WEBVIEW_INITIAL_URL_ATTR: &str = "data-nv-webview-initial-url";
 /// Zero-state `WebTableSystem` plugin for [`WebView`] (`nv.web_view`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebViewWebSystem;
+
+/// Registers [`WebViewWebSystem`] into a [`WebTableRegistry`].
+#[inline]
+pub fn register_webview_web_tables(registry: &mut WebTableRegistry) {
+    registry.register(WebViewWebSystem);
+}
+
+/// Installs [`WebViewWebSystem`] on a [`WebBackend`].
+#[inline]
+pub fn install_webview_web(backend: &mut WebBackend) {
+    backend.register_table_system(WebViewWebSystem);
+}
 
 impl WebViewWebSystem {
     #[must_use]

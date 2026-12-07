@@ -4,6 +4,71 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Incremental Streaming Markdown Parser (`nativeview-mdx`)
+
+- **`packages/framework/mdx/src/stream/` (`StreamingMarkdownParser`, `StreamOptions`, `StreamDelta`)**:
+  - Implemented incremental `O(tail)` streaming CommonMark + GFM + MDX block/inline parsing with an append-only immutable committed prefix (`committed()`), active trailing preview (`tail()`), zero-alloc speculative inline delimiter closing (`close_unclosed_inlines`), optional deferred tail code highlighting (`highlight_streaming_code`), automatic late reference-link invalidation (`[ref]: url`), reusable buffer `reset()`, and bit-exact `finish()` equivalence with `parse_markdown_body`.
+  - Added exhaustive unit & chunk-size equivalence tests (1-byte through full-doc splits, Setext heading promotion, loose lists, blockquotes, GFM tables, directives, late link defs, buffer reuse) plus Criterion benchmarks (`stream_llm_32b_chunks_incremental` at `449 µs` vs `2.98 ms` full-reparse baseline — **6.6x faster**).
+  - Verified 37/37 unit & integration tests + 4/4 doctests, 0-warning `cargo clippy --all-targets -- -D warnings`, `wasm32-unknown-unknown`, and `cargo xtask docs sync`.
+
+---
+
+## Standalone `modules/webview` & `modules/video` Showcase Example Apps
+
+- **`packages/modules/webview/example/` (`nativeview-example-webview-showcase`) & `packages/modules/webview/web/`**:
+  - Added `register_webview_web_tables` and `install_webview_web` convenience installers to `nativeview-webview-web`.
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia + Web/WASM showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(760.0)`), and `nativeview-webview` (`DirectWebViewClient` `NV_MOD_WEB_VIEW_SERVICE_ID = 0x001B`: `capabilities`, `create_session`, `navigate` across safe `https://`/`about:blank` and blocked `javascript:alert(1)`/`file:///etc/passwd` surfacing exact `InvalidArg`, `load_html`, `go_back`/`go_forward`/`set_allows_back_forward`, `navigation_state`, `current_url`, `post_message`, async `evaluate_script` preserving exact `NvModStatus`, `close_session`, live `nv.web_view` `WebView` table mutation via `table_effect`, and `WebViewDirectEvent::read_direct` push events).
+  - Pure-spec desktop Skia runner (`src/main.rs` + `src/desktop.rs` with fallible `WebViewDesktopBridge::try_new() -> Result<Self, NvModStatus>`, `--headless-smoke` with cropped inspector-card pixel diffs, and `--screenshot`) plus Web/WASM mount (`src/web_mount.rs` + `web/index.html`) wiring real `WebWebView` Direct-FFI + `install_webview_web` (`<iframe>`) via `start_surface_app_with_mode` + `WebDirectState::teardown` + `WebHostDrainGuard`.
+  - Verified across native `tests/headless.rs` (incl. `install_webview_web` SSR `<iframe>` & XSS stripping), CPU-Skia `tests/skia.rs` + `--headless-smoke`, 0-warning native & `wasm32-unknown-unknown --features web` `clippy --all-targets -- -D warnings`, and live headless-Chrome `tests/wasm_browser.rs`.
+- **`packages/modules/video/example/` (`nativeview-example-video-showcase`) & `packages/modules/video/web/`**:
+  - Added `register_video_web_tables` and `install_video_web` convenience installers to `nativeview-video-web`.
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia + Web/WASM showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(760.0)`), and `nativeview-video` (`DirectVideoClient` `NV_MOD_VIDEO_SERVICE_ID = 0x001C`: `capabilities`, `create_session`, `set_source` across safe `https://` and blocked `javascript:`/`data:` surfacing exact `InvalidArg`, `play`, `pause`, `seek_ms`, `set_volume`, `set_muted`, `set_looping`, `set_playback_rate` incl. invalid `0.0`/`-1.0` -> `InvalidArg`, 48-byte POD `playback_state` snapshot, `close_session`, live `nv.video_player` `VideoPlayer` table mutation via `table_effect`, and `VideoEvent::read_direct` push events).
+  - Pure-spec desktop Skia runner (`src/main.rs` + `src/desktop.rs` with fallible `VideoDesktopBridge::try_new() -> Result<Self, NvModStatus>`, `--headless-smoke` with cropped inspector-card pixel diffs, and `--screenshot`) plus Web/WASM mount (`src/web_mount.rs` + `web/index.html`) wiring real `WebVideo` Direct-FFI + `install_video_web` (`<video>`) via `start_surface_app_with_mode` + `WebDirectState::teardown` + `WebHostDrainGuard`.
+  - Verified across native `tests/headless.rs` (incl. `install_video_web` SSR `<video>` & blocked URI stripping), CPU-Skia `tests/skia.rs` + `--headless-smoke`, 0-warning native & `wasm32-unknown-unknown --features web` `clippy --all-targets -- -D warnings`, and live headless-Chrome `tests/wasm_browser.rs`.
+
+---
+
+## Wave 3.28: Dart & Flutter Leaves for `packages/modules/webview` and `packages/modules/video`
+
+- **`packages/modules/webview/{dart,flutter}` (`nativeview_webview_dart`, `nativeview_webview_flutter`)**:
+  - Wired `PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/webview/dart/lib/" }` in `packages/modules/webview/src/policy.rs`, generating single-source `nv_webview_policy.generated.dart` alongside `nv_webview_tables.generated.dart` (`WebViewTable`) and `webview_hybrid.generated.dart` (`HybridWebViewHost`).
+  - Implemented `NvWebviewUrlPolicy` (strict parity with `policy.rs`: `https://`/`http://`/`about:blank` allowlist, UTF-8 byte-length bounds before trimming, control/protocol-relative rejection, UTF-8 boundary-safe `clampMessageBody`, safe JSON literal escaping, and JS eval result decoding), `NvWebViewHost` (surface-scoped `HybridWebViewHost` with anti-oracle `NOT_FOUND` ownership, navigation/progress/main-frame error handling, `evaluateScript` + `cancel` tombstone queue, 1-to-1 view mount lock, and Direct-FFI push-event emission), `InMemoryWebViewBackend`, `FlutterWebViewChannelBackend` (`MethodChannel` bridge), and `NvWebViewTableOverlay` (`NvTableOverlay<NvWebViewSnapshot>` keyed on `WebViewTable.key` mounting `UiKitView`/`AndroidView`/`HtmlElementView` with unmanaged SSR `initial_url` bootstrap cleanup and live session rebinding).
+- **`packages/modules/video/{dart,flutter}` (`nativeview_video_dart`, `nativeview_video_flutter`)**:
+  - Wired `PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/video/dart/lib/" }` in `packages/modules/video/src/policy.rs`, generating single-source `nv_video_policy.generated.dart` alongside `nv_video_tables.generated.dart` (`VideoPlayerTable`, `NvVideoResizeMode`) and `video_hybrid.generated.dart` (`HybridVideoHost`).
+  - Implemented `NvVideoUriPolicy` (strict parity with `policy.rs`: Native `https://`/`http://`/`file://` + Web `blob:` policy, UTF-8 byte bounds, volume & playback-rate clamping), `NvManagedVideoSession` + `NvVideoHost` (surface-scoped `HybridVideoHost` with anti-oracle `NOT_FOUND`, full `Idle`→`Loading`→`Ready`→`Playing`→`Buffering`→`Paused`→`Ended`→manual loop→`Failed` state machine, playback-rate restore to `1.0`, seek clearing `atEnd`, multi-view detach + `allowBackgroundAudio` auto-pause, and zero-idle progress timers), `InMemoryVideoBackend`, `FlutterVideoChannelBackend`, and `NvVideoPlayerTableOverlay` (`NvTableOverlay<NvVideoPlayerSnapshot>` keyed on `VideoPlayerTable.key` with `contain`/`cover`/`fill` `FittedBox` layout, SSR `initial_src` bootstrap cleanup, and live session rebinding).
+- **Shared test support & CI wiring**:
+  - Added reusable `FakeNvCanvasController` in `packages/tools/test-support/flutter`, registered all 4 packages in root `pubspec.yaml`, wired `video` and `webview` Dart/Flutter suites into `scripts/check-suites.sh`, and marked `modules.webview.leaves.{dart,flutter} = "verified"` and `modules.video.leaves.{dart,flutter} = "verified"` in `docs/progress.json`.
+
+---
+
+## `examples/kitchen-sink` (`L2` → `L3`): Visual, Mobile Form, Overlay Anchor & Live Inspector Dogfooding
+
+- **Engine & UI root-cause fixes exposed by dogfooding**:
+  - `packages/backends/web/src/overlay_anchor.rs`: Fixed two anchored-overlay bugs in `OverlayAnchorFallbackManager::reposition_entries`: (1) filtered the window capture `scroll` listener to only reposition entries whose anchor is inside the scrolled element (`st.contains(anchor) && st != anchor`) and preserved `scrollTop`/`scrollLeft` across passes, preventing scrolling inside an `AUTO_SIZE` `Select`/`Combobox` popover from resetting `scrollTop` to `0`; (2) cleared CSS `position-area: none` and `margin: 0` in Phase 0 before Phase 1 `getBoundingClientRect()` reads so Pass 1 flips cleanly when space below is insufficient.
+  - `packages/framework/ui/src/components/inputs/slider.rs`: Sized vertical `Slider` root containers to content (`align_items(FlexAlign::Center)`) instead of forcing `width_pct(100.0)` so vertical sliders pair cleanly beside horizontal controls without wrapping or track overlap.
+  - `packages/core/tables/src/style/ext.rs`: Added independent `overflow_x(Overflow)` and `overflow_y(Overflow)` patch helpers on `StylePatchExt`.
+  - `packages/core/engine/src/persistence/mod.rs` & `packages/core/runtime/src/module.rs`: Documented `wasm32` persistence and module-loading stubs for clean `wasm32` `-D missing-docs` builds.
+- **`examples/kitchen-sink` (`nativeview-example-kitchen-sink-app` `L2` → `L3`)**:
+  - `src/shell.rs`, `src/sidebar.rs`, `src/toolbar.rs`: Switched mobile (`max_width(899)`) to natural full-page vertical scroll (`overflow_y(Overflow::Auto)` on root + `Overflow::Visible` on `ks-main-scroll`), reset scroll to `y = 0` on every section switch via `table_effect` + `Scroll::requested_scroll_seq`, widened desktop sidebar to `276px` (preventing label/badge wrapping and resolving `parity_yoga` desktop+mobile parity), added `AriaRole::Navigation` landmark on sidebar nav (preserving TV spatial-nav arrows), tightened mobile toolbar spacing, and added explicit accessibility labels on search and inspector controls.
+  - `src/sections/{forms,core_controls_card,layout,overlays,portal_clip_card}.rs`: Initialized and reset `FormState` with `validate_all()` so initial/reset validity badges honestly report `Needs Fix`, wired `on_blur`/`on_submit`/`required`/`input_type: "email"` + `AriaRole::Status`/`AriaLive::Polite` semantic form banners, balanced desktop 2-column Forms cards, removed the clipping `140px` height override on `ks-slider-vertical`, constrained `ks-cq-size` and `ks-portal-clip-box` to `max_width_pct(100.0)` for 320px/390px reflow, and wired `previous_focus` opener restoration across `ks-dialog`, `ks-modal`, `ks-sticky-dialog`, `ks-portal-clipped-dialog`, and `ks-cc-dialog`.
+- **Verification & E2E coverage**:
+  - Added `examples/kitchen-sink/tests/dogfood.rs` (FormState lifecycle + scroll reset, Skia distinct frames across Dark/Light/HC + 200% Dynamic Type `ScaledRow` reflow, a11y labels & Dialog/Modal close) and `hosts/skia-shell/src/window/kitchen_sink_dogfood_tests.rs` (live `DesktopSession` `F12` Inspector + `PICKER_MODE` click-to-pin RGBA pixel diff + `Escape` unpin, Theme polarity pixels, Forms validation flow).
+  - Extended `hosts/web-shell/e2e/kitchen_sink_behavioral.mjs` with desktop Dialog `Escape` focus restore, mobile SplitPane no-clip, mobile Forms validation/fill/submit/reset + autofill + a11y + Theme polarity assertions, and hardened `hosts/web-shell/e2e/camera.mjs` photo dimension checks for non-640x480 fake cameras (`1920x1080` PNG).
+  - Verified 20/20 `nativeview-example-kitchen-sink-app` tests (incl. `NV_REQUIRE_YOGA=1` `parity_yoga`), 5/5 Skia `DesktopSession` Kitchen Sink + Inspector tests, 0-warning native + `wasm32` `clippy --no-deps ... -D warnings`, all 8 live Chrome CDP suites (`core-controls`, `kitchen-sink`, `tv-gamepad`, `close-requests`, `camera`, `forced-colors`, `container-queries`, `vector`) with 0 console errors, visual inspection of desktop & mobile screenshots, and promoted `examples.kitchen-sink` to `L3` in `docs/progress.json`.
+
+---
+
+## Standalone `modules/tv` & `modules/accessibility` Showcase Example Apps
+
+- **`packages/modules/tv/example/` (`nativeview-example-tv-showcase`)**:
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia 10-foot TV showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `max_width_px(760.0)`), and `nativeview-tv` (`SpatialFocusEngine` across two LRU shelf groups, modal focus trap confinement, `TvOverscanInsets::STANDARD_1080P_DP` title-safe geometry, `map_web_tv_key` Tizen `10009` / webOS `461` normalization, and zero-heap `GamepadRepeater::update` edge dispatch).
+  - Verified across headless reactive tests (`tests/headless.rs`), CPU-Skia pixel-diff smoke (`tests/skia.rs` & `--headless-smoke`), and 0-warning `cargo clippy --all-targets -- -D warnings`.
+- **`packages/modules/accessibility/example/` (`nativeview-example-accessibility-showcase`)**:
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia accessibility showcase app built on `nativeview-view` (`view!`, `AriaProps`), `nativeview-ui` (100% `use_theme()` tokens), and `nativeview-accessibility` (`AccessKitTreeBridge`, live `SkiaBackend` `A11yGeometryProvider` tree projection, `TableSemantics` / `AriaSortDirection` live sorting, disclosure & ARIA live region toggles, `Action::Click` translation, and `StoreEpoch` stale-action rejection via `advance_epoch()`).
+  - Verified across headless reactive & `AccessKitTreeBridge` unit tests (`tests/headless.rs`), CPU-Skia + live AccessKit projection smoke (`tests/skia.rs` & `--headless-smoke`), and 0-warning `cargo clippy --all-targets -- -D warnings`.
+
+---
+
 ## Standalone `modules/secure-store` & `modules/filesystem` Showcase Example Apps
 
 - **`packages/modules/secure-store/example/` (`nativeview-example-secure-store-showcase`)**:

@@ -26,6 +26,7 @@ wasip2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 minicbor = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

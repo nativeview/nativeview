@@ -28,6 +28,7 @@ nativeview-runtime = { version = "0.1.0-rc.1", path = "../../core/runtime", defa
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "bench"

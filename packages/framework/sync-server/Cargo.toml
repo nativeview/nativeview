@@ -54,9 +54,7 @@ tokio-tungstenite = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
-
-[[test]]
-name = "zero_alloc"
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "perf"

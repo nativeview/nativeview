@@ -6,14 +6,14 @@
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{OverflowWrap, UserSelect};
+use nativeview_tables::tables::{AriaLive, AriaRole, OverflowWrap, UserSelect};
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_theme, AutofillHint, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, Checkbox, CheckboxState, FormState, Input, InputMode, ScaledRow, Separator,
     Switch, UndoRedoStack,
 };
-use nativeview_view::{component, view, View};
+use nativeview_view::{component, view, AriaProps, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::core_controls_card::CoreControlsCard;
@@ -66,13 +66,49 @@ fn build_demo_form() -> FormState {
             Ok(())
         }
     });
+    // Populate underlying validity honestly without marking fields touched/submitted.
+    form.validate_all();
     form
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FormBannerTone {
+    Info,
+    Success,
+    Error,
+}
+
+fn submit_demo_form(
+    form: LocalSignal<FormState>,
+    submit_status: LocalSignal<Option<(FormBannerTone, String)>>,
+) {
+    let (ok, first_err) = form.with_mut(|f| {
+        let ok = f.submit();
+        let first = f.first_visible_error_field().map(str::to_owned);
+        (ok, first)
+    });
+    submit_status.set(Some(if ok {
+        (
+            FormBannerTone::Success,
+            "Form validated and submitted cleanly!".to_owned(),
+        )
+    } else if let Some(field) = first_err {
+        (
+            FormBannerTone::Error,
+            format!("Validation failed — review highlighted fields (first: {field})."),
+        )
+    } else {
+        (
+            FormBannerTone::Error,
+            "Validation failed — review highlighted fields.".to_owned(),
+        )
+    }));
 }
 
 #[component]
 pub fn FormsSection(handle: AppHandle) -> impl View {
     let form = LocalSignal::new(build_demo_form());
-    let submit_status = LocalSignal::new(Option::<String>::None);
+    let submit_status = LocalSignal::new(Option::<(FormBannerTone, String)>::None);
     let initial_notes = handle.peek_state().notes;
     let history = LocalSignal::new(UndoRedoStack::new(initial_notes, 32));
     let cc_number = LocalSignal::new(String::new());
@@ -97,8 +133,8 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
             )
 
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
-                // Live FormState Validation Card
-                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                // Left Column: Live FormState Validation + UndoRedoStack + Mobile Autofill
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale).flex_col().gap(14.0)) {
                     Card(
                         test_id: "ks-form-card",
                         variant: CardVariant::Outlined,
@@ -166,6 +202,8 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                             test_id: "ks-input-email",
                             label: move || Some(copy("Email (AutofillHint::Email / InputMode::Email)", pseudo())),
                             placeholder: "engineer@nv.rs",
+                            input_type: "email",
+                            required: true,
                             value: move || form.with(|f| f.value::<String>("email").cloned().unwrap_or_default()),
                             error: move || form.with(|f| f.visible_error("email").map(str::to_owned)),
                             autocomplete: AutofillHint::Email,
@@ -177,12 +215,19 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                                     f.validate_field("email");
                                 });
                             },
+                            on_blur: move |()| {
+                                form.with_mut(|f| {
+                                    f.touch("email");
+                                });
+                            },
+                            on_submit: move |_| submit_demo_form(form, submit_status),
                         )
 
                         Input(
                             test_id: "ks-input-password",
                             label: move || Some(copy("New Password (AutofillHint::NewPassword)", pseudo())),
                             placeholder: "At least 8 characters",
+                            required: true,
                             value: move || form.with(|f| f.value::<String>("password").cloned().unwrap_or_default()),
                             error: move || form.with(|f| f.visible_error("password").map(str::to_owned)),
                             secure: true,
@@ -194,12 +239,19 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                                     f.validate_all();
                                 });
                             },
+                            on_blur: move |()| {
+                                form.with_mut(|f| {
+                                    f.touch("password");
+                                });
+                            },
+                            on_submit: move |_| submit_demo_form(form, submit_status),
                         )
 
                         Input(
                             test_id: "ks-input-confirm",
                             label: move || Some(copy("Confirm Password (Cross-Field Validator)", pseudo())),
                             placeholder: "Repeat password",
+                            required: true,
                             value: move || form.with(|f| f.value::<String>("confirm").cloned().unwrap_or_default()),
                             error: move || form.with(|f| f.visible_error("confirm").map(str::to_owned)),
                             secure: true,
@@ -211,6 +263,12 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                                     f.validate_all();
                                 });
                             },
+                            on_blur: move |()| {
+                                form.with_mut(|f| {
+                                    f.touch("confirm");
+                                });
+                            },
+                            on_submit: move |_| submit_demo_form(form, submit_status),
                         )
 
                         Input(
@@ -229,6 +287,12 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                                     f.validate_field("otp");
                                 });
                             },
+                            on_blur: move |()| {
+                                form.with_mut(|f| {
+                                    f.touch("otp");
+                                });
+                            },
+                            on_submit: move |_| submit_demo_form(form, submit_status),
                         )
 
                         Node(
@@ -242,14 +306,7 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                                 test_id: "ks-form-submit",
                                 variant: ButtonVariant::Primary,
                                 size: ButtonSize::Sm,
-                                on_press: move |()| {
-                                    let ok = form.with_mut(|f| f.submit());
-                                    submit_status.set(Some(if ok {
-                                        "Form validated and submitted cleanly!".to_owned()
-                                    } else {
-                                        "Validation failed — review highlighted fields.".to_owned()
-                                    }));
-                                },
+                                on_press: move |()| submit_demo_form(form, submit_status),
                             ) {
                                 Text(move || copy("Submit Form", pseudo()))
                             }
@@ -265,7 +322,10 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                                         f.set_value("otp", "482910".to_owned());
                                         f.validate_all();
                                     });
-                                    submit_status.set(Some("Populated valid sample credentials.".to_owned()));
+                                    submit_status.set(Some((
+                                        FormBannerTone::Info,
+                                        "Populated valid sample credentials.".to_owned(),
+                                    )));
                                 },
                             ) {
                                 Text(move || copy("Fill Sample", pseudo()))
@@ -275,7 +335,10 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                                 variant: ButtonVariant::Outline,
                                 size: ButtonSize::Sm,
                                 on_press: move |()| {
-                                    form.with_mut(|f| f.reset_to_clean());
+                                    form.with_mut(|f| {
+                                        f.reset_to_clean();
+                                        f.validate_all();
+                                    });
                                     submit_status.set(None);
                                 },
                             ) {
@@ -283,88 +346,29 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                             }
                         }
 
-                        if let Some(msg) = submit_status.get() {
+                        if let Some((tone, msg)) = submit_status.get() {
                             Text(
                                 msg,
                                 test_id: "ks-form-status",
+                                aria: AriaProps::new()
+                                    .role(AriaRole::Status)
+                                    .live(AriaLive::Polite),
                                 style: move || {
                                     let theme = use_theme();
+                                    let col = match tone {
+                                        FormBannerTone::Success => theme.status.success.text,
+                                        FormBannerTone::Error => theme.status.danger.text,
+                                        FormBannerTone::Info => theme.text.tertiary,
+                                    };
                                     TypedStyle::new()
                                         .font_size(theme.typography.ui.size)
                                         .line_height_ratio(theme.typography.ui.line_height)
-                                        .color(theme.text.tertiary)
+                                        .font_weight(if tone == FormBannerTone::Info { 400 } else { 600 })
+                                        .color(col)
                                 },
                             )
                         }
                     }
-                }
-
-                // Right Column: Checkbox + Switch + CoreControls + UndoRedoStack
-                Node(style: move || responsive_two_col_cell(use_theme().text_scale).flex_col().gap(14.0)) {
-                    Card(
-                        test_id: "ks-toggles-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 10.0,
-                    ) {
-                        Text(
-                            move || copy("Checkbox & Switch", pseudo()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.title.size)
-                                    .line_height_ratio(theme.typography.title.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
-                        )
-                        Checkbox(
-                            test_id: "ks-checkbox-terms",
-                            checked: move || CheckboxState::from(handle.read_state().checkbox_terms),
-                            label: move || Some(copy("Accept binary ABI contract", pseudo())),
-                            on_change: move |v: bool| {
-                                handle.update(|st| st.checkbox_terms = v);
-                            },
-                        )
-                        Checkbox(
-                            test_id: "ks-checkbox-indeterminate",
-                            checked: move || {
-                                if handle.read_state().checkbox_indeterminate {
-                                    CheckboxState::Indeterminate
-                                } else {
-                                    CheckboxState::Unchecked
-                                }
-                            },
-                            label: move || Some(copy("Indeterminate partial selection", pseudo())),
-                            on_change: move |_| {
-                                handle.update(|st| st.checkbox_indeterminate = !st.checkbox_indeterminate);
-                            },
-                        )
-                        Checkbox(
-                            checked: CheckboxState::Checked,
-                            disabled: true,
-                            label: move || Some(copy("Disabled checked option", pseudo())),
-                        )
-                        Separator()
-                        Switch(
-                            test_id: "ks-switch-notifications",
-                            checked: move || handle.read_state().switch_notifications,
-                            label: move || Some(copy("Live hot-reload notifications", pseudo())),
-                            on_change: move |v: bool| {
-                                handle.update(|st| st.switch_notifications = v);
-                            },
-                        )
-                        Switch(
-                            test_id: "ks-switch-telemetry",
-                            checked: move || handle.read_state().switch_telemetry,
-                            label: move || Some(copy("Frame timing telemetry", pseudo())),
-                            on_change: move |v: bool| {
-                                handle.update(|st| st.switch_telemetry = v);
-                            },
-                        )
-                    }
-
-                    CoreControlsCard(pseudo: pseudo)
 
                     Card(
                         test_id: "ks-history-card",
@@ -483,7 +487,7 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                             max_length: 19u16,
                             on_change: move |v: String| cc_number.set(v),
                         )
-                        ScaledRow(gap: 8.0) {
+                        ScaledRow(gap: 8.0, align: "flex-end", stack_below_width: 360u16) {
                             Node(style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0)) {
                                 Input(
                                     test_id: "ks-input-cc-exp",
@@ -559,6 +563,74 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                             )
                         }
                     }
+                }
+
+                // Right Column: Checkbox + Switch + CoreControls
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale).flex_col().gap(14.0)) {
+                    Card(
+                        test_id: "ks-toggles-card",
+                        variant: CardVariant::Outlined,
+                        padding: 16.0,
+                        gap: 10.0,
+                    ) {
+                        Text(
+                            move || copy("Checkbox & Switch", pseudo()),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.title.size)
+                                    .line_height_ratio(theme.typography.title.line_height)
+                                    .font_weight(700)
+                                    .color(theme.text.primary)
+                            },
+                        )
+                        Checkbox(
+                            test_id: "ks-checkbox-terms",
+                            checked: move || CheckboxState::from(handle.read_state().checkbox_terms),
+                            label: move || Some(copy("Accept binary ABI contract", pseudo())),
+                            on_change: move |v: bool| {
+                                handle.update(|st| st.checkbox_terms = v);
+                            },
+                        )
+                        Checkbox(
+                            test_id: "ks-checkbox-indeterminate",
+                            checked: move || {
+                                if handle.read_state().checkbox_indeterminate {
+                                    CheckboxState::Indeterminate
+                                } else {
+                                    CheckboxState::Unchecked
+                                }
+                            },
+                            label: move || Some(copy("Indeterminate partial selection", pseudo())),
+                            on_change: move |_| {
+                                handle.update(|st| st.checkbox_indeterminate = !st.checkbox_indeterminate);
+                            },
+                        )
+                        Checkbox(
+                            checked: CheckboxState::Checked,
+                            disabled: true,
+                            label: move || Some(copy("Disabled checked option", pseudo())),
+                        )
+                        Separator()
+                        Switch(
+                            test_id: "ks-switch-notifications",
+                            checked: move || handle.read_state().switch_notifications,
+                            label: move || Some(copy("Live hot-reload notifications", pseudo())),
+                            on_change: move |v: bool| {
+                                handle.update(|st| st.switch_notifications = v);
+                            },
+                        )
+                        Switch(
+                            test_id: "ks-switch-telemetry",
+                            checked: move || handle.read_state().switch_telemetry,
+                            label: move || Some(copy("Frame timing telemetry", pseudo())),
+                            on_change: move |v: bool| {
+                                handle.update(|st| st.switch_telemetry = v);
+                            },
+                        )
+                    }
+
+                    CoreControlsCard(pseudo: pseudo)
                 }
             }
         }

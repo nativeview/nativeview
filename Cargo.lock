@@ -2871,6 +2871,7 @@ dependencies = [
  "nativeview-web-html-web",
  "nativeview-wire",
  "nativeview-wire-core",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -2882,6 +2883,7 @@ dependencies = [
  "nativeview-codec",
  "nativeview-hash",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "rustc-hash 2.1.3",
  "serde",
  "trybuild",
@@ -2890,6 +2892,9 @@ dependencies = [
 [[package]]
 name = "nativeview-abi-macros"
 version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-workspace-hack",
+]
 
 [[package]]
 name = "nativeview-accessibility"
@@ -2905,6 +2910,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-text-input",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -2919,6 +2925,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -2937,6 +2944,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-text-input",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -2951,6 +2959,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -2968,6 +2977,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -2983,6 +2993,7 @@ dependencies = [
  "nativeview-interop",
  "nativeview-module-build",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -2996,6 +3007,7 @@ dependencies = [
  "nativeview-hybrid-web",
  "nativeview-interop",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3021,6 +3033,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-ui",
  "nativeview-view",
+ "nativeview-workspace-hack",
  "nativeview-xtask",
  "proc-macro2",
  "quote",
@@ -3038,6 +3051,7 @@ dependencies = [
  "nativeview-module-build",
  "nativeview-resources",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3051,6 +3065,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3074,6 +3089,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -3108,6 +3124,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-view",
  "nativeview-wire",
+ "nativeview-workspace-hack",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -3135,6 +3152,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",
@@ -3159,6 +3177,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-view",
  "nativeview-wire-core",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3200,6 +3219,7 @@ dependencies = [
  "nativeview-tv",
  "nativeview-view",
  "nativeview-view-syntax",
+ "nativeview-workspace-hack",
  "serde",
  "serde_json",
  "taffy",
@@ -3210,6 +3230,7 @@ dependencies = [
 name = "nativeview-bench-schema"
 version = "0.1.0-rc.1"
 dependencies = [
+ "nativeview-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -3221,6 +3242,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3231,6 +3253,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-blur",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3248,6 +3271,7 @@ dependencies = [
  "nativeview-resources",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "serde",
 ]
 
@@ -3265,6 +3289,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3280,6 +3305,7 @@ dependencies = [
  "nativeview-hybrid-web",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "web-sys",
 ]
 
@@ -3293,6 +3319,7 @@ dependencies = [
  "nativeview-hash",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3308,6 +3335,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -3323,6 +3351,7 @@ dependencies = [
  "nativeview-host-services",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3336,6 +3365,7 @@ dependencies = [
  "nativeview-codec",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3352,6 +3382,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -3366,6 +3397,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3398,6 +3430,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-view-syntax",
  "nativeview-wire",
+ "nativeview-workspace-hack",
  "notify",
  "serde",
  "serde_json",
@@ -3418,6 +3451,7 @@ dependencies = [
  "nativeview-hybrid-macros",
  "nativeview-module-build",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "wayland-backend",
  "wayland-client",
  "x11rb",
@@ -3432,6 +3466,7 @@ dependencies = [
  "nativeview-clipboard",
  "nativeview-host-services",
  "nativeview-hybrid-web",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3441,6 +3476,7 @@ dependencies = [
  "criterion",
  "nativeview-abi-macros",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3456,6 +3492,7 @@ dependencies = [
  "nativeview-hybrid-spec",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "serde",
  "syn 2.0.119",
  "toml",
@@ -3472,6 +3509,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3482,6 +3520,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3496,6 +3535,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -3509,6 +3549,7 @@ dependencies = [
  "nativeview-date-text",
  "nativeview-engine",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3522,6 +3563,7 @@ dependencies = [
  "nativeview-hybrid-macros",
  "nativeview-module-build",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3532,6 +3574,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-desktop-menu",
  "nativeview-host-services",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3565,6 +3608,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3620,6 +3664,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
+ "nativeview-workspace-hack",
  "serde_json",
  "wasm-bindgen",
  "web-sys",
@@ -3631,6 +3676,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-docs-site",
  "nativeview-engine",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3653,6 +3699,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-view",
  "nativeview-view-syntax",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3670,6 +3717,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "serde",
  "serde_json",
  "unicode-segmentation",
@@ -3681,6 +3729,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "minicbor",
  "nativeview-rpc",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3705,6 +3754,7 @@ dependencies = [
  "nativeview-ui",
  "nativeview-view",
  "nativeview-web-html-web",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3740,6 +3790,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-shell",
+ "nativeview-workspace-hack",
  "tokio",
  "tower-service",
 ]
@@ -3754,6 +3805,7 @@ dependencies = [
  "nativeview-http-wasip2",
  "nativeview-rpc",
  "nativeview-server",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3762,6 +3814,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-engine",
  "nativeview-example-kitchen-sink-app",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3807,6 +3860,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3823,6 +3877,7 @@ dependencies = [
  "nativeview-module-build",
  "nativeview-resources",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3831,6 +3886,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3845,6 +3901,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -3859,6 +3916,7 @@ dependencies = [
  "nativeview-gauge",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3867,6 +3925,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "png",
 ]
 
@@ -3878,6 +3937,7 @@ dependencies = [
  "criterion",
  "nativeview-graph-layout",
  "nativeview-hash",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3896,6 +3956,7 @@ dependencies = [
  "nativeview-style",
  "nativeview-tables",
  "nativeview-view",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3908,6 +3969,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-gpu-canvas",
  "nativeview-resources",
+ "nativeview-workspace-hack",
  "objc2-io-surface",
  "objc2-metal 0.3.2",
  "wgpu",
@@ -3920,6 +3982,7 @@ dependencies = [
  "criterion",
  "nativeview-codec",
  "nativeview-hash",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3941,6 +4004,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3956,6 +4020,7 @@ dependencies = [
  "nativeview-hybrid-web",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3966,6 +4031,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3978,6 +4044,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-web-html",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -3997,6 +4064,7 @@ dependencies = [
  "nativeview-system-env",
  "nativeview-tables",
  "nativeview-text-input",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4008,6 +4076,7 @@ dependencies = [
  "nativeview-codec",
  "nativeview-interop",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4021,6 +4090,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "rustc-hash 2.1.3",
 ]
 
@@ -4039,6 +4109,7 @@ dependencies = [
  "nativeview-rpc",
  "nativeview-server",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "rcgen",
  "rustls",
  "rustls-native-certs",
@@ -4057,6 +4128,7 @@ dependencies = [
  "nativeview-rpc",
  "nativeview-server",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "wasip2",
 ]
 
@@ -4072,6 +4144,7 @@ dependencies = [
  "nativeview-query",
  "nativeview-rpc",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -4082,6 +4155,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-abi",
  "nativeview-hybrid-spec",
+ "nativeview-workspace-hack",
  "proc-macro2",
  "syn 2.0.119",
 ]
@@ -4093,6 +4167,7 @@ dependencies = [
  "criterion",
  "nativeview-hash",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "proc-macro2",
  "syn 2.0.119",
 ]
@@ -4105,6 +4180,7 @@ dependencies = [
  "js-sys",
  "nativeview-abi",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
 ]
 
@@ -4114,6 +4190,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -4130,6 +4207,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-svg",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4140,6 +4218,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-svg",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4158,6 +4237,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4174,6 +4254,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -4188,6 +4269,7 @@ dependencies = [
  "nativeview-image",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4201,6 +4283,7 @@ dependencies = [
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-view",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4209,6 +4292,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-layout",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4225,6 +4309,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -4241,6 +4326,7 @@ dependencies = [
  "nativeview-layout",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -4257,6 +4343,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "serde",
 ]
 
@@ -4267,6 +4354,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4277,6 +4365,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-island",
  "nativeview-store",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -4291,6 +4380,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "taffy",
 ]
 
@@ -4308,6 +4398,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4323,6 +4414,7 @@ dependencies = [
  "nativeview-module-build",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4339,6 +4431,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4351,6 +4444,7 @@ dependencies = [
  "nativeview-hash",
  "nativeview-island",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4359,6 +4453,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-store",
+ "nativeview-workspace-hack",
  "serde",
 ]
 
@@ -4369,6 +4464,7 @@ dependencies = [
  "cc",
  "criterion",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4383,6 +4479,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4390,6 +4487,7 @@ name = "nativeview-motion-cdylib"
 version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-motion",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4404,6 +4502,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4416,6 +4515,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-motion",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4428,6 +4528,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-view",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4440,6 +4541,7 @@ dependencies = [
  "nativeview-native-component",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -4453,6 +4555,7 @@ dependencies = [
  "nativeview-native-component",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -4463,6 +4566,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4473,12 +4577,14 @@ dependencies = [
  "nativeview-engine",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
 name = "nativeview-progress-schema"
 version = "0.1.0-rc.1"
 dependencies = [
+ "nativeview-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -4492,6 +4598,7 @@ dependencies = [
  "nativeview-progress",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -4506,6 +4613,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-progress",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4519,6 +4627,7 @@ dependencies = [
  "nativeview-hash",
  "nativeview-rpc",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4541,6 +4650,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4552,6 +4662,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "rustc-hash 2.1.3",
 ]
 
@@ -4562,6 +4673,7 @@ dependencies = [
  "clap",
  "flate2",
  "libc",
+ "nativeview-workspace-hack",
  "regex",
  "serde_json",
  "serde_yaml_ng",
@@ -4580,6 +4692,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4601,6 +4714,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",
@@ -4616,6 +4730,7 @@ dependencies = [
  "nativeview-codec",
  "nativeview-hash",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -4637,6 +4752,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-wire",
  "nativeview-wire-core",
+ "nativeview-workspace-hack",
  "tokio",
 ]
 
@@ -4656,6 +4772,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-wire",
+ "nativeview-workspace-hack",
  "tokio",
 ]
 
@@ -4664,6 +4781,7 @@ name = "nativeview-runtime-cdylib"
 version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-runtime",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4671,6 +4789,7 @@ name = "nativeview-scaffold"
 version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-progress-schema",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4687,6 +4806,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "winit",
 ]
 
@@ -4701,6 +4821,7 @@ dependencies = [
  "nativeview-module-build",
  "nativeview-secure-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4713,6 +4834,7 @@ dependencies = [
  "minicbor",
  "nativeview-rpc",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4725,6 +4847,7 @@ dependencies = [
  "nativeview-runtime",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4738,6 +4861,7 @@ dependencies = [
  "nativeview-shortcuts",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "web-sys",
 ]
 
@@ -4789,6 +4913,7 @@ dependencies = [
  "nativeview-text-input-skia",
  "nativeview-view",
  "nativeview-wire",
+ "nativeview-workspace-hack",
  "tungstenite",
  "winit",
 ]
@@ -4819,6 +4944,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
+ "nativeview-workspace-hack",
  "tokio",
 ]
 
@@ -4832,6 +4958,7 @@ dependencies = [
  "nativeview-hash",
  "nativeview-hybrid-macros",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4842,6 +4969,7 @@ dependencies = [
  "criterion",
  "js-sys",
  "nativeview-storage",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
 ]
 
@@ -4855,6 +4983,7 @@ dependencies = [
  "nativeview-codec",
  "nativeview-hash",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "rustc-hash 2.1.3",
  "trybuild",
 ]
@@ -4878,6 +5007,7 @@ dependencies = [
  "nativeview-sync-server",
  "nativeview-sync-view",
  "nativeview-wire",
+ "nativeview-workspace-hack",
  "rustls",
  "tokio",
  "tokio-rustls",
@@ -4889,6 +5019,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-engine",
  "nativeview-studio-workspace-app",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4942,6 +5073,7 @@ dependencies = [
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-wire",
+ "nativeview-workspace-hack",
  "serde",
  "web-sys",
 ]
@@ -4955,6 +5087,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4971,6 +5104,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-svg",
  "nativeview-tables",
+ "nativeview-workspace-hack",
  "roxmltree",
 ]
 
@@ -4981,6 +5115,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-svg",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -4996,6 +5131,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-svg",
  "nativeview-tables",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -5008,6 +5144,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-svg",
  "nativeview-tables",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5023,6 +5160,7 @@ dependencies = [
  "nativeview-interop",
  "nativeview-test-support",
  "nativeview-wire-core",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5056,6 +5194,7 @@ dependencies = [
  "nativeview-web-html-web",
  "nativeview-wire",
  "nativeview-wire-core",
+ "nativeview-workspace-hack",
  "tokio",
  "tokio-tungstenite",
 ]
@@ -5077,6 +5216,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5090,6 +5230,7 @@ dependencies = [
  "nativeview-sync-view",
  "nativeview-test-support",
  "nativeview-wire-core",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -5105,6 +5246,7 @@ dependencies = [
  "nativeview-module-build",
  "nativeview-system-env",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5117,6 +5259,7 @@ dependencies = [
  "nativeview-hybrid-web",
  "nativeview-system-env",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5128,12 +5271,16 @@ dependencies = [
  "nativeview-codec",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "serde",
 ]
 
 [[package]]
 name = "nativeview-test-support"
 version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-workspace-hack",
+]
 
 [[package]]
 name = "nativeview-text-input"
@@ -5143,6 +5290,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5158,6 +5306,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-text-input",
+ "nativeview-workspace-hack",
  "skia-safe",
  "winit",
 ]
@@ -5173,6 +5322,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-text-input",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -5184,6 +5334,7 @@ dependencies = [
  "criterion",
  "js-sys",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
 ]
 
@@ -5193,6 +5344,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5205,6 +5357,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-toggle",
+ "nativeview-workspace-hack",
  "skia-safe",
 ]
 
@@ -5218,6 +5371,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-toggle",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5232,6 +5386,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5246,6 +5401,7 @@ dependencies = [
  "nativeview-hash",
  "nativeview-test-support",
  "nativeview-tv",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -5297,6 +5453,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -5312,6 +5469,7 @@ dependencies = [
  "nativeview-media-fit",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5328,6 +5486,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-video",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5343,6 +5502,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-video",
+ "nativeview-workspace-hack",
  "web-sys",
 ]
 
@@ -5362,6 +5522,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view-macros",
+ "nativeview-workspace-hack",
  "rustc-hash 2.1.3",
  "smallvec",
 ]
@@ -5380,6 +5541,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-view",
  "nativeview-view-syntax",
+ "nativeview-workspace-hack",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -5392,6 +5554,7 @@ dependencies = [
  "criterion",
  "nativeview-hash",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5409,6 +5572,7 @@ dependencies = [
  "nativeview-web-element-web",
  "nativeview-web-html",
  "nativeview-web-html-web",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -5421,6 +5585,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-store",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5431,6 +5596,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-store",
  "nativeview-web-element",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5445,6 +5611,7 @@ dependencies = [
  "nativeview-style",
  "nativeview-tables",
  "nativeview-view",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5459,6 +5626,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-web-html",
+ "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -5532,6 +5700,7 @@ dependencies = [
  "nativeview-webview",
  "nativeview-webview-web",
  "nativeview-wire",
+ "nativeview-workspace-hack",
  "talc",
  "tungstenite",
  "wasm-bindgen",
@@ -5549,6 +5718,7 @@ dependencies = [
  "nativeview-hybrid-macros",
  "nativeview-store",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5564,6 +5734,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-webview",
+ "nativeview-workspace-hack",
  "web-sys",
 ]
 
@@ -5588,6 +5759,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-toggle",
  "nativeview-widgets-macros",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5595,6 +5767,7 @@ name = "nativeview-widgets-macros"
 version = "0.1.0-rc.1"
 dependencies = [
  "nativeview-hash",
+ "nativeview-workspace-hack",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -5619,6 +5792,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-widgets",
  "nativeview-widgets-macros",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5631,6 +5805,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-widgets",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5648,6 +5823,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-wire-core",
+ "nativeview-workspace-hack",
  "quinn",
  "rcgen",
  "rind-rustls",
@@ -5668,6 +5844,91 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-workspace-hack"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "base64",
+ "bitflags 2.13.2",
+ "block2 0.5.1",
+ "block2 0.6.2",
+ "bytemuck",
+ "clap",
+ "clap_builder",
+ "concurrent-queue",
+ "crc32fast",
+ "crossbeam-utils",
+ "errno",
+ "fastrand",
+ "futures-channel",
+ "futures-core",
+ "futures-io",
+ "futures-sink",
+ "futures-task",
+ "futures-util",
+ "getrandom 0.4.3",
+ "half",
+ "hashbrown 0.17.2",
+ "indexmap",
+ "libc",
+ "limn-hl",
+ "linux-raw-sys 0.12.1",
+ "memchr",
+ "mio",
+ "num-traits",
+ "objc2 0.5.3",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.2.2",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.2.2",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "once_cell",
+ "percent-encoding",
+ "phf_shared",
+ "proc-macro2",
+ "quote",
+ "raw-window-handle",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "rustix 1.1.6",
+ "rustls-pki-types",
+ "security-framework-sys",
+ "serde",
+ "serde_core",
+ "simd-adler32",
+ "siphasher",
+ "slab",
+ "smallvec",
+ "socket2",
+ "subtle",
+ "syn 2.0.119",
+ "syn 3.0.10",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "toml_datetime",
+ "toml_parser",
+ "tracing",
+ "ttf-parser",
+ "tungstenite",
+ "uuid",
+ "wayland-sys",
+ "windows",
+ "windows-core 0.62.2",
+ "windows-sys 0.61.2",
+ "winnow",
+ "x11rb",
+ "x11rb-protocol",
+ "zerocopy",
 ]
 
 [[package]]
@@ -5721,6 +5982,7 @@ dependencies = [
  "nativeview-webview",
  "nativeview-widgets",
  "nativeview-wire",
+ "nativeview-workspace-hack",
  "serde",
  "serde_json",
  "toml",

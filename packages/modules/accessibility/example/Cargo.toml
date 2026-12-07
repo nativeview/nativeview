@@ -1,0 +1,60 @@
+[workspace]
+
+[package]
+name = "nativeview-example-accessibility-showcase"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Standalone pure-spec Desktop Skia showcase for nativeview-accessibility (AccessKitTreeBridge projection, incremental diffing, TableSemantics, and StoreEpoch action validation)."
+publish = false
+
+[lib]
+name = "nativeview_accessibility_showcase"
+
+[[bin]]
+name = "accessibility-showcase"
+path = "src/main.rs"
+
+[dependencies]
+accesskit = "0.25.2"
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-accessibility = { path = ".." }
+nativeview-app = { path = "../../../core/app" }
+nativeview-engine = { path = "../../../core/engine", default-features = false }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-store = { path = "../../../core/store" }
+nativeview-style = { path = "../../../core/style" }
+nativeview-tables = { path = "../../../core/tables" }
+nativeview-ui = { path = "../../../framework/ui" }
+nativeview-view = { path = "../../../core/view", features = ["macros"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-skia = { path = "../../../backends/skia" }
+nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-backend-headless = { path = "../../../backends/headless" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+panic = "deny"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

@@ -114,7 +114,7 @@ class AndroidAppSceneHost(
         }
     }
 
-    internal fun activeDialogCount(): Int = synchronized(lock) { dialogs.size }
+    fun activeDialogCount(): Int = synchronized(lock) { dialogs.size }
 
     override fun capabilities(surfaceToken: Long): AppSceneCapabilities {
         val multiSurface = detectSupportsMultiSurface()
@@ -604,7 +604,7 @@ class AndroidAppSceneHost(
     internal fun detectSupportsMultiSurface(): Boolean =
         AndroidAppSceneHelpers.detectSupportsMultiSurface(appContext, currentActivity(), LARGE_SCREEN_MIN_SW_DP)
 
-    internal fun enterActivityPip(activity: Activity, width: Float, height: Float): Boolean =
+    fun enterActivityPip(activity: Activity, width: Float, height: Float): Boolean =
         AndroidAppSceneHelpers.enterActivityPip(activity, width, height)
 
     private fun emitLifecycle(targetToken: Long, surfaceId: Int, kind: SurfaceLifecycleKind): Int {
@@ -630,7 +630,7 @@ class AndroidAppSceneHost(
 
         internal fun defaultMainExecutor(): Executor = AndroidAppSceneHelpers.defaultMainExecutor()
 
-        internal fun clampPipAspectRatio(width: Int, height: Int): Rational =
+        fun clampPipAspectRatio(width: Int, height: Int): Rational =
             AndroidAppSceneHelpers.clampPipAspectRatio(width, height)
 
         internal fun parseBadgeCount(label: String?): Int =

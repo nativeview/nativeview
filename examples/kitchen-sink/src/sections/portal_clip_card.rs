@@ -56,6 +56,7 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
                     let theme = use_theme();
                     TypedStyle::new()
                         .width_px(280.0)
+                        .max_width_pct(100.0)
                         .min_height_px(104.0)
                         .overflow(Overflow::Hidden)
                         .padding(10.0)
@@ -114,6 +115,7 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
                     }
                 }
                 Button(
+                    id: "ks-sticky-dialog-trigger",
                     test_id: "ks-sticky-dialog-trigger",
                     variant: ButtonVariant::Outline,
                     size: ButtonSize::Sm,
@@ -124,6 +126,7 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
                 Dialog(
                     test_id: "ks-sticky-dialog",
                     open: sticky_dialog_open,
+                    previous_focus: "ks-sticky-dialog-trigger",
                     close_on_escape: false,
                     close_on_backdrop: true,
                     title: "Ignores Escape",
@@ -142,6 +145,7 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
                     }
                 }
                 Button(
+                    id: "ks-portal-clipped-dialog-trigger",
                     test_id: "ks-portal-clipped-dialog-trigger",
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
@@ -168,6 +172,7 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
                 Dialog(
                     test_id: "ks-portal-clipped-dialog",
                     open: clipped_dialog_open,
+                    previous_focus: "ks-portal-clipped-dialog-trigger",
                     title: "Hoisted Modal Dialog",
                     description: "Declared inside ks-portal-clip-box (overflow: hidden) yet centered in the root top layer with backdrop scroll lock.",
                     on_open_change: move |next: bool| clipped_dialog_open.set(next),

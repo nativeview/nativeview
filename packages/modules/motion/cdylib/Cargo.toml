@@ -15,5 +15,8 @@ doctest = false
 [dependencies]
 motion = { package = "nativeview-motion", path = ".." }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
 [lints]
 workspace = true

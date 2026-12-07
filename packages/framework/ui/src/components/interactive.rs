@@ -278,7 +278,6 @@ pub(crate) fn use_instance_id(prefix: &str, explicit: Option<&str>) -> String {
 }
 
 /// Monotonic timestamp in milliseconds, safe on both native targets and `wasm32-unknown-unknown`.
-#[cfg(feature = "overlays")]
 pub(crate) fn monotonic_now_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]
     {

@@ -13,8 +13,8 @@
 pub mod system;
 
 pub use system::{
-    WebViewWebSystem, WEBVIEW_BIND_EVENT, WEBVIEW_INITIAL_URL_ATTR, WEBVIEW_SANDBOX_ATTR,
-    WEBVIEW_SESSION_ATTR,
+    install_webview_web, register_webview_web_tables, WebViewWebSystem, WEBVIEW_BIND_EVENT,
+    WEBVIEW_INITIAL_URL_ATTR, WEBVIEW_SANDBOX_ATTR, WEBVIEW_SESSION_ATTR,
 };
 
 use std::sync::Arc;

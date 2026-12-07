@@ -1,0 +1,18 @@
+//! Consolidated integration test suite for `nativeview-repo-tools`.
+
+mod common;
+
+mod bump_version;
+#[cfg(unix)]
+mod check_scripts;
+#[cfg(unix)]
+mod cmake_configure;
+#[cfg(unix)]
+mod host_runtimes;
+mod npm_pub;
+#[cfg(unix)]
+mod publish_scripts;
+mod release_bundle1;
+mod release_workflow;
+#[cfg(unix)]
+mod worktree_seed;

@@ -1,4 +1,7 @@
 pluginManagement {
+    plugins {
+        id("com.android.library") version "8.8.2"
+    }
     repositories {
         google()
         mavenCentral()

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NativeView Video Showcase</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: #0b101b;
+        color: #e2e8f0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        max-width: 780px;
+        margin: 24px auto;
+        padding: 0 16px;
+      }
+      header {
+        margin-bottom: 12px;
+        font-size: 13px;
+        color: #94a3b8;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #e2e8f0;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        Standalone <code>nativeview-video</code> Web showcase (<code>WebVideo</code> Direct-FFI <code>0x001C</code> + <code>VideoWebSystem</code> <code>&lt;video&gt;</code>).
+      </header>
+      <div id="video-root">Loading WASM bundle...</div>
+    </main>
+    <script type="module">
+      import init, { mount_video_showcase } from "./pkg/nativeview_video_showcase.js";
+
+      async function boot() {
+        await init();
+        window.__nvVideoHandle = mount_video_showcase("video-root");
+      }
+
+      boot().catch((err) => {
+        const el = document.getElementById("video-root");
+        if (el) el.textContent = `Failed to start Video showcase: ${String(err)}`;
+      });
+    </script>
+  </body>
+</html>

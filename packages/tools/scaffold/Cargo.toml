@@ -9,5 +9,8 @@ description = "`nv new module`: renders a capability module (spec root crate, Ru
 [dependencies]
 nativeview-progress-schema = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
 [lints]
 workspace = true

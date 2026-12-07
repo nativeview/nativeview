@@ -490,9 +490,13 @@ fn popover_geometry_debounce_and_escape_dismiss_are_deterministic() {
         "nativeview-interop window/flyout.rs must own compute_flyout_rect and ToggleDebounce",
     );
     check.require_tokens(
-        "packages/core/interop/tests/flyout_zero_alloc.rs",
+        "packages/core/interop/tests/suite/main.rs",
+        &["install_counting_allocator!()", "mod flyout_zero_alloc;"],
+        "nativeview-interop consolidated test suite must install CountingAlloc and mount flyout_zero_alloc",
+    );
+    check.require_tokens(
+        "packages/core/interop/tests/suite/flyout_zero_alloc.rs",
         &[
-            "install_counting_allocator!()",
             "count_allocs(",
             "compute_flyout_rect(",
             "ToggleDebounce",
@@ -546,8 +550,13 @@ fn cross_surface_shared_atom_wakes_without_polling_or_allocs() {
         "nativeview-app must expose ReactiveMultiSurfaceApp",
     );
     check.require_tokens(
-        "packages/core/reactive/tests/zero_alloc.rs",
-        &["install_counting_allocator!()", "SharedAtomBridge"],
+        "packages/core/reactive/tests/suite/main.rs",
+        &["install_counting_allocator!()", "mod zero_alloc;"],
+        "nativeview-reactive test suite must install CountingAlloc and mount zero_alloc",
+    );
+    check.require_tokens(
+        "packages/core/reactive/tests/suite/zero_alloc.rs",
+        &["SharedAtomBridge"],
         "nativeview-reactive must enforce zero-alloc SharedAtomBridge wake fan-out via CountingAlloc",
     );
     check.require_tokens(

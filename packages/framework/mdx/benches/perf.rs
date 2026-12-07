@@ -10,8 +10,9 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nativeview_mdx::{
-        CompileOptions, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource,
-        compile_document, compile_site, each_highlight_token, highlight_code, warm_highlighter,
+        CompileOptions, Frontmatter, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource,
+        StreamOptions, StreamingMarkdownParser, compile_document, compile_site,
+        each_highlight_token, highlight_code, parse_markdown_body, warm_highlighter,
     };
 
     const SAMPLE_MDX: &str = r#"---
@@ -184,6 +185,50 @@ pub fn submit_frame(buf: &[u8], flags: u32) -> Result<usize, &'static str> {
             b.iter(|| {
                 let lines = highlight_code(Some("rust"), black_box(&rust_sample), &[1, 5, 10]);
                 black_box(lines.len())
+            });
+        });
+
+        let stream_doc = format!(
+            "{}\n\n{}\n\n{}\n\n{}\n",
+            "# Stream Section\n\nParagraph with **bold**, *italic*, and `code` tokens streaming live.\n\n```rust\npub fn add(a: u32, b: u32) -> u32 { a + b }\n```",
+            "## Second Section\n\n- Task one with `inline` code\n- Task two with ~~strike~~\n",
+            "## Third Section\n\n| Col A | Col B |\n| :--- | ---: |\n| 1 | 2 |\n| 3 | 4 |\n",
+            "## Fourth Section\n\n> Quoted summary of incremental streaming performance.\n"
+        )
+        .repeat(6);
+        let stream_chunks: Vec<&str> = stream_doc
+            .as_bytes()
+            .chunks(32)
+            .map(|c| std::str::from_utf8(c).expect("ASCII benchmark doc"))
+            .collect();
+
+        g.bench_function("stream_llm_32b_chunks_incremental", |b| {
+            let mut parser = StreamingMarkdownParser::with_options(StreamOptions {
+                close_unclosed_inlines: true,
+                highlight_streaming_code: false,
+            });
+            b.iter(|| {
+                parser.reset();
+                for &chunk in &stream_chunks {
+                    let _ = parser.push_chunk(black_box(chunk));
+                }
+                let _ = parser.finish();
+                black_box(parser.committed().len())
+            });
+        });
+
+        g.bench_function("stream_llm_32b_chunks_full_reparse_baseline", |b| {
+            let fm = Frontmatter::default();
+            let mut acc = String::with_capacity(stream_doc.len());
+            b.iter(|| {
+                acc.clear();
+                let mut total = 0usize;
+                for &chunk in &stream_chunks {
+                    acc.push_str(black_box(chunk));
+                    let parsed = parse_markdown_body(&acc, 1, &fm, "");
+                    total = parsed.blocks.len();
+                }
+                black_box(total)
             });
         });
 

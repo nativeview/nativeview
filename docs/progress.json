@@ -1125,13 +1125,18 @@
           "android": "verified",
           "apple": "verified",
           "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "skia": "verified",
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Skia external-texture leaf, and Web <video> leaf.",
+        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Flutter NvVideoPlayerTableOverlay + Dart control-plane leaf, Skia external-texture leaf, Web <video> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/video/example).",
         "gaps": [
-          "Windows MediaFoundation, Linux GStreamer/VA-API, and Flutter video leaves are not yet implemented."
+          "Windows MediaFoundation and Linux GStreamer/VA-API video leaves are not yet implemented."
         ]
       },
       {
@@ -1166,12 +1171,17 @@
           "android": "verified",
           "apple": "verified",
           "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), and Web <iframe> leaf.",
+        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), Flutter NvWebViewTableOverlay + Dart control-plane leaf, Web <iframe> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/webview/example).",
         "gaps": [
-          "Windows WebView2, Linux WebKitGTK, and Flutter leaves are not yet implemented."
+          "Windows WebView2 and Linux WebKitGTK leaves are not yet implemented."
         ]
       },
       {
@@ -1395,12 +1405,9 @@
       },
       {
         "id": "kitchen-sink",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Multi-section view! interaction testbed on nativeview-ui covering controls, overlays, SVG vector graphics, Dynamic Type reflow, TV D-Pad/Gamepad navigation, and camera showcase, verified with Skia E2E and live Chrome CDP desktop + mobile behavioral assertions.",
-        "gaps": [
-          "Ongoing visual, mobile form, and inspector dogfooding."
-        ]
+        "summary": "Hardened multi-section view! dogfood gallery on nativeview-ui (100% use_theme() tokens, zero Yoga/Taffy desktop+mobile parity drift) covering full-page mobile scroll & responsive forms (FormState blur/submit validation, mobile autofill, core controls, vertical Slider & anchored Select popover flip/scroll), overlays & opener focus restore, live Skia + Web layout inspector (F12, picker click-to-pin, Escape unpin), SVG/Canvas, Dynamic Type reflow, Forced Colors, @container queries, TV D-Pad/Gamepad, and camera showcase — verified across native headless, Skia DesktopSession E2E, and 8 live Chrome CDP desktop + mobile suites."
       },
       {
         "id": "nativeview-docs-site",

@@ -78,113 +78,15 @@ nativeview-web-html-web = { workspace = true }
 criterion = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 accesskit = { workspace = true }
-
-[[test]]
-name = "arrow_ownership_guard"
-required-features = ["overlays", "virtual-list", "web-html"]
-
-[[test]]
-name = "close_request"
-required-features = ["overlays"]
-
-[[test]]
-name = "core_controls_alloc"
-required-features = ["overlays"]
-
-[[test]]
-name = "date_picker"
-required-features = ["overlays"]
-
-[[test]]
-name = "focus_ring_outline"
-required-features = ["overlays"]
-
-[[test]]
-name = "dynamic_type_reflow"
-required-features = ["overlays", "motion"]
-
-[[test]]
-name = "m4a_review_fixes"
-required-features = ["overlays", "motion", "web-html"]
-
-[[test]]
-name = "pan_and_context_menu"
-required-features = ["overlays"]
-
-[[test]]
-name = "modal_shortcut_barrier"
-required-features = ["overlays"]
-
-[[test]]
-name = "overlay_key_parity"
-required-features = ["overlays"]
-
-[[test]]
-name = "overlay_native_close"
-required-features = ["overlays", "web-html"]
-
-[[test]]
-name = "positioning_form_history"
-required-features = ["overlays"]
-
-[[test]]
-name = "production_controls"
-required-features = ["overlays", "web-html"]
-
-[[test]]
-name = "select_tooltip"
-required-features = ["overlays"]
-
-[[test]]
-name = "shortcuts_and_focus"
-required-features = ["overlays"]
-
-[[test]]
-name = "slice2c_regression"
-required-features = ["overlays", "motion", "virtual-list"]
+nativeview-workspace-hack = { workspace = true }
 
 [[test]]
 name = "spatial_focus"
 required-features = ["spatial-focus"]
 
 [[test]]
-name = "theme_audit"
-required-features = ["overlays", "motion"]
-
-[[test]]
-name = "theme_contrast"
-required-features = ["overlays"]
-
-[[test]]
-name = "theme_toast_style"
-required-features = ["overlays"]
-
-[[test]]
-name = "table_component"
-
-[[test]]
-name = "components"
-required-features = ["overlays", "virtual-list", "web-html"]
-
-[[test]]
-name = "virtual_list_geometry"
-required-features = ["virtual-list"]
-
-[[test]]
 name = "virtual_list_perf"
 required-features = ["virtual-list"]
-
-[[test]]
-name = "virtual_list_prepend"
-required-features = ["virtual-list"]
-
-[[test]]
-name = "wave_s1_native_web_form"
-required-features = ["overlays", "motion", "web-html"]
-
-[[test]]
-name = "wave3_primitives"
-required-features = ["overlays", "web-html"]
 
 [[bench]]
 name = "virtual_list"

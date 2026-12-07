@@ -665,45 +665,9 @@ suite_android_jni_host() {
 }
 
 suite_android_compose_kit() {
-  local gradlew="$REPO_ROOT/packages/backends/compose/gradlew"
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/backends/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/packages/backends/compose/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/media-fit/android" testDebugUnitTest --no-daemon --console=plain
-  for cap in image svg canvas toggle gauge progress date-text charts text-input; do
-    JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-      ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-      "$gradlew" -p "$REPO_ROOT/packages/modules/$cap/android" testDebugUnitTest --no-daemon --console=plain
-    JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-      ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-      "$gradlew" -p "$REPO_ROOT/packages/modules/$cap/compose" testDebugUnitTest --no-daemon --console=plain
-  done
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/packs/standard-android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/linking/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/webview/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/framework/i18n/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/widgets/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/video/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
+    "$REPO_ROOT/scripts/test-android.sh" --no-daemon --console=plain
 }
 
 # The live runtime tests (`NvLiveRuntimeTests`) need libnv_runtime + the host fixture app.
@@ -756,13 +720,13 @@ suite_flutter_plugin() {
   fi
   if [ "$status" -eq 0 ] && command -v dart >/dev/null 2>&1; then
     local cap
-    for cap in blur camera canvas charts clipboard date-text filesystem gauge haptics image linking media-fit progress secure-store svg system-env text-input toggle; do
+    for cap in blur camera canvas charts clipboard date-text filesystem gauge haptics image linking media-fit progress secure-store svg system-env text-input toggle video webview; do
       (cd "$REPO_ROOT/packages/modules/$cap/dart" && (dart pub get --offline || dart pub get) && dart analyze --fatal-infos && dart test) || status=1
     done
   fi
   if [ "$status" -eq 0 ]; then
     local fcap
-    for fcap in blur camera canvas charts date-text gauge image progress svg text-input toggle; do
+    for fcap in blur camera canvas charts date-text gauge image progress svg text-input toggle video webview; do
       (cd "$REPO_ROOT/packages/modules/$fcap/flutter" && (flutter pub get --offline || flutter pub get) && flutter analyze --fatal-infos && flutter test) || status=1
     done
   fi

@@ -209,7 +209,7 @@ class AndroidSecureStoreHost(
         return File(storeDir, "$hex.bin")
     }
 
-    internal fun aadFor(service: String, account: String): ByteArray {
+    fun aadFor(service: String, account: String): ByteArray {
         val svcBytes = service.toByteArray(StandardCharsets.UTF_8)
         val accBytes = account.toByteArray(StandardCharsets.UTF_8)
         val prefix = "NVSSv1:${svcBytes.size}:${accBytes.size}:".toByteArray(StandardCharsets.UTF_8)

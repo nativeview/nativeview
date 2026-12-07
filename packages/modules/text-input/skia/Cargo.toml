@@ -35,6 +35,7 @@ winit = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "bench"

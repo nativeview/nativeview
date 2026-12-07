@@ -86,6 +86,7 @@ impl RuntimeModule {
         Ok(Self::from_app_module(module))
     }
 
+    /// Stages and `dlopen`s `path` **once** (unsupported on `wasm32`).
     #[cfg(target_arch = "wasm32")]
     pub fn load(_path: &Path) -> Result<Self, RuntimeError> {
         Err(RuntimeError::Unsupported("app files need a native filesystem"))
@@ -232,6 +233,7 @@ impl RuntimeModule {
         self.commit_reload_module(new_module, targets)
     }
 
+    /// Transactionally reloads this module from `new_path` (unsupported on `wasm32`).
     #[cfg(target_arch = "wasm32")]
     pub fn reload(&self, _new_path: &Path, _carry_state: bool) -> Result<u64, RuntimeError> {
         Err(RuntimeError::Unsupported("app files need a native filesystem"))

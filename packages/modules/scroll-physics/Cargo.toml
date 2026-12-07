@@ -25,6 +25,7 @@ criterion = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-backend-skia-desktop = { workspace = true }
 winit = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [dev-dependencies]
 nativeview-abi = { workspace = true }

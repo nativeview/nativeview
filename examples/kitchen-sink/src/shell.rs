@@ -6,15 +6,17 @@ use nativeview_abi::{
 };
 use nativeview_host_services::HostServiceProvider;
 use nativeview_interop::traits::{use_trait, SafeAreaInsets, TextScale, TraitOverrides};
-use nativeview_reactive::{provide_context_in_scope, LocalSignal, Memo, ScopeId, StoredValue};
+use nativeview_reactive::{
+    create_effect, provide_context_in_scope, untrack, LocalSignal, Memo, ScopeId, StoredValue,
+};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{FlexWrap, Overflow};
+use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow, Scroll};
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, FocusScopeProvider,
     Separator, ShortcutProvider, ThemeProvider, ToastProvider,
 };
-use nativeview_view::{component, view, ScrollProps, TraitScope, View};
+use nativeview_view::{component, table_effect, view, AriaProps, ScrollProps, TraitScope, View};
 
 use crate::i18n_copy::copy;
 use crate::sections;
@@ -115,6 +117,16 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
     let search_query = LocalSignal::new(String::new());
     let pseudo_memo = Memo::new(move || handle.with_state(|st| st.pseudo_locale));
     let active_section = Memo::new(move || handle.with_state(|st| st.active_section));
+    let scroll_reset_seq = LocalSignal::new(0u32);
+    let last_scrolled_section = LocalSignal::new(untrack(|| active_section.get()));
+    create_effect(move || {
+        let cur = active_section.get();
+        if last_scrolled_section.peek() != cur {
+            last_scrolled_section.set(cur);
+            let next = scroll_reset_seq.peek().wrapping_add(1);
+            scroll_reset_seq.set(if next == 0 { 1 } else { next });
+        }
+    });
 
     let matching_sections = Memo::new(move || {
         let query_owned = search_query.get();
@@ -169,6 +181,10 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                     .bg(theme.surface.base)
                     .overflow_x(Overflow::Hidden)
                     .overflow_y(if large_text { Overflow::Auto } else { Overflow::Hidden })
+                    .at(
+                        MediaQuery::max_width(899),
+                        RowPatch::new().overflow_y(Overflow::Auto),
+                    )
             },
         ) {
             KitchenSinkToolbar(
@@ -241,7 +257,13 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                             .width_pct(100.0)
                             .flex_grow(1.0)
                             .min_height_px(0.0)
-                            .at(MediaQuery::max_width(899), RowPatch::new().flex_col())
+                            .at(
+                                MediaQuery::max_width(899),
+                                RowPatch::new()
+                                    .flex_col()
+                                    .flex_grow(0.0)
+                                    .flex_shrink(0.0),
+                            )
                     })
                     .padding_insets(body_insets)
                 },
@@ -254,7 +276,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                     style: move || {
                         let theme = use_theme();
                         TypedStyle::new()
-                            .width_px(theme.scaled_control_px(248.0).min(300.0))
+                            .width_px(theme.scaled_control_px(276.0).min(320.0))
                             .flex_shrink(0.0)
                             .flex_col()
                             .justify_content(FlexJustify::SpaceBetween)
@@ -265,7 +287,12 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                             .overflow_mode(Overflow::Auto)
                     },
                 ) {
-                    Node(style: TypedStyle::new().flex_col().gap(6.0).width_pct(100.0)) {
+                    Node(
+                        aria: AriaProps::new()
+                            .role(AriaRole::Navigation)
+                            .label("Gallery sections"),
+                        style: TypedStyle::new().flex_col().gap(6.0).width_pct(100.0),
+                    ) {
                         Text(
                             move || copy("SECTIONS", pseudo_memo.get()),
                             style: move || {
@@ -367,6 +394,16 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                 Node(
                     test_id: "ks-main-scroll",
                     with: ScrollProps::new(),
+                    with: table_effect(
+                        move || scroll_reset_seq.get(),
+                        |tx, node, &seq| {
+                            if seq != 0 {
+                                tx.edit::<Scroll>(node)
+                                    .requested_scroll_y(Some(0.0))
+                                    .requested_scroll_seq(seq);
+                            }
+                        },
+                    ),
                     style: move || {
                         let large_text = use_theme().text_scale >= 1.5;
                         if large_text {
@@ -380,7 +417,8 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                     MediaQuery::max_width(899),
                                     RowPatch::new()
                                         .flex_basis(Dimension::Auto)
-                                        .flex_grow(0.0),
+                                        .flex_grow(0.0)
+                                        .overflow_y(Overflow::Visible),
                                 )
                         } else {
                             TypedStyle::new()
@@ -390,6 +428,13 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                 .min_width_px(0.0)
                                 .min_height_px(0.0)
                                 .overflow_y(Overflow::Auto)
+                                .at(
+                                    MediaQuery::max_width(899),
+                                    RowPatch::new()
+                                        .flex_basis(Dimension::Auto)
+                                        .flex_grow(0.0)
+                                        .overflow_y(Overflow::Visible),
+                                )
                         }
                     },
                 ) {

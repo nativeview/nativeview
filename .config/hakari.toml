@@ -1,0 +1,51 @@
+# Configuration for `cargo hakari` — unifies third-party feature sets across the workspace
+# so single-crate test/check builds (`cargo test -p <crate>`, `scripts/test-affected.sh`,
+# `cargo clippy --all-targets`) share identical compiled dependency graphs and remote kache
+# cache keys with full `--workspace` builds.
+#
+# IMPORTANT: `nativeview-workspace-hack` is wired ONLY as a path-only, non-wasm32
+# `[dev-dependencies]` entry on workspace crates (never in `[dependencies]` of publishable
+# crates) to preserve `[INV:publish-closure-clean]`, `[INV:crate-dag]`, and zero WASM bloat.
+# Do NOT run `cargo hakari manage-deps` (it moves dev-dependencies to `[dependencies]`);
+# wire new crates under `[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]`
+# as `nativeview-workspace-hack = { workspace = true }` (enforced by `arch-invariants`).
+
+hakari-package = "nativeview-workspace-hack"
+dep-format-version = "4"
+resolver = "2"
+unify-target-host = "unify-if-both"
+
+platforms = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+
+# Keep these crates in `final-excludes` (NOT `traversal-excludes`) so hakari still unifies
+# the features they activate on shared transitive deps (`smallvec`, `hashbrown`, `futures-*`,
+# `half`, `num-traits`, `rustix`, `objc2-*`, `windows`, etc.) while stripping the excluded
+# crates themselves from `packages/tools/workspace-hack/Cargo.toml`:
+# - `skia-safe`, `skia-bindings`: heavy native C++ binaries + platform-specific GPU features.
+# - `wgpu`: heavy GPU stack.
+# - `web-sys`, `js-sys`, `wasm-bindgen`, `wasm-bindgen-test`, `wasip2`: WASM-only platform crates.
+# - `hyper`, `hyper-util`, `h2`, `fnv`: `hyper/http2 -> h2 -> fnv` violates `[INV:zero-fnv1a]`.
+# - `serde_json`: banned in core/backends/modules runtime graphs (`[INV:zero-runtime-serde-json]`).
+# - `memmap2`: permanently banned workspace-wide (`[INV:no-reloc-mmap-snapshot]`).
+[final-excludes]
+third-party = [
+    { name = "skia-safe" },
+    { name = "skia-bindings" },
+    { name = "wgpu" },
+    { name = "web-sys" },
+    { name = "js-sys" },
+    { name = "wasm-bindgen" },
+    { name = "wasm-bindgen-test" },
+    { name = "wasip2" },
+    { name = "hyper" },
+    { name = "hyper-util" },
+    { name = "h2" },
+    { name = "fnv" },
+    { name = "serde_json" },
+    { name = "memmap2" },
+]

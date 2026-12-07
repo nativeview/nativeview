@@ -218,6 +218,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
                                 Text(move || copy("Open Dialog", pseudo()))
                             }
                             Button(
+                                id: "ks-open-modal",
                                 test_id: "ks-open-modal",
                                 variant: ButtonVariant::Secondary,
                                 size: ButtonSize::Sm,
@@ -486,6 +487,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
             Dialog(
                 test_id: "ks-dialog",
                 open: dialog_open,
+                previous_focus: "ks-open-dialog",
                 title: move || Some(copy("Confirm Deployment", pseudo())),
                 description: move || Some(copy("Dialog isolates keyboard focus and restores focus on close.", pseudo())),
                 on_open_change: move |next: bool| dialog_open.set(next),
@@ -512,6 +514,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
             Modal(
                 test_id: "ks-modal",
                 open: modal_open,
+                previous_focus: "ks-open-modal",
                 title: move || Some(copy("Inspect NV Surface", pseudo())),
                 description: move || Some(copy("Modal alias shares the same focus-trapped Dialog surface.", pseudo())),
                 on_open_change: move |next: bool| modal_open.set(next),
