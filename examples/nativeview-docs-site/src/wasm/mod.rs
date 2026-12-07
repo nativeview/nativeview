@@ -37,7 +37,7 @@ use chrome::{
     remove_ssr_appearance_overrides, reset_custom_scroll_container, stored_theme_mode,
     sync_document_theme, sync_document_title,
 };
-use search_index::fetch_and_install_search_index;
+use search_index::{fetch_and_install_api_index, fetch_and_install_search_index};
 use toc_scroll::{initial_url_hash, measure_dom_scroll_spy_metrics, sync_url_hash};
 
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
@@ -520,13 +520,14 @@ pub fn hydrate_docs_app(
         schedule_session_repaint(Rc::downgrade(&session));
     }
 
-    // Fetch binary `search.nv-idx` asynchronously and install it with checksum validation.
+    // Fetch binary `search.nv-idx` and optional `api.nv-api` asynchronously.
     fetch_and_install_search_index(
         base_path,
         Rc::downgrade(&host),
         Rc::downgrade(&session),
         search_fetch_in_flight,
     );
+    fetch_and_install_api_index(base_path, Rc::downgrade(&host), Rc::downgrade(&session));
 
     // Intercept same-origin internal `<a href>` clicks so the reactive router navigates via pushState.
     let session_links = Rc::downgrade(&session);

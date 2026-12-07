@@ -106,11 +106,16 @@ pub(super) fn sync_document_title(route: &str, base_path: &str) {
     let cfg = nv_docs_site_config(base_path);
     let title = if let Some(meta) = custom_route_meta(route) {
         meta.title.to_owned()
-    } else {
-        match cfg.content_route_for(route).and_then(|cr| site.page(&cr)) {
-            Some(page) => format!("{} — {}", page.title, cfg.site_title),
-            None => cfg.site_title,
+    } else if let Some(cr) = cfg.content_route_for(route) {
+        if let Some(page) = site.page(&cr) {
+            format!("{} — {}", page.title, cfg.site_title)
+        } else if nativeview_docs::is_api_content_route(&cr) {
+            format!("API Reference — {}", cfg.site_title)
+        } else {
+            cfg.site_title
         }
+    } else {
+        cfg.site_title
     };
     if let Some(doc) = document() {
         doc.set_title(&title);

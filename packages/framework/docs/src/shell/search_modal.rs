@@ -165,8 +165,14 @@ pub fn SearchModal() -> impl View {
             let scroll_style = results_scroll_style.clone();
 
             let results_body = Match::new(
-                move || (state.search_query(), state.search_index_source()),
-                move |(query, _): &(String, SearchIndexSource)| {
+                move || {
+                    (
+                        state.search_query(),
+                        state.search_index_source(),
+                        state.signals.api_index_rev().get(),
+                    )
+                },
+                move |(query, _, _): &(String, SearchIndexSource, u64)| {
                     let hits = hits_memo.get();
                     let hit_count = hits.len();
                     if hit_count == 0 {

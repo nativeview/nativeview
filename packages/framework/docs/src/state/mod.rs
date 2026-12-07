@@ -1,13 +1,15 @@
 //! Reactive documentation application state, zero-alloc search scratch, and responsive breakpoints.
 
+mod api_helpers;
+mod nav_helpers;
 mod viewport;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use nativeview_mdx::{
-    CompiledPage, CompiledSite, NavNode, PrevNext, SearchHit, SearchHitRef, SearchIndex,
-    SearchIndexError, SearchQueryScratch,
+    ApiIndex, ApiIndexError, CompiledPage, CompiledSite, PrevNext, SearchHit, SearchHitRef,
+    SearchIndex, SearchIndexError, SearchQueryScratch,
 };
 use nativeview_ui::{Appearance, Theme, ThemeMode};
 
@@ -21,6 +23,8 @@ use crate::route::DocsRoute;
 use crate::scroll_spy::DocsScrollSpyState;
 use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme_config, system_appearance};
 
+pub use api_helpers::{api_breadcrumbs, api_page_title, api_toc_headings, is_api_content_route};
+use nav_helpers::{collect_initially_collapsed, expand_ancestors_for_route, find_breadcrumbs};
 pub use viewport::{DocsViewport, MOBILE_BREAKPOINT_PT, SearchIndexSource, TOC_BREAKPOINT_PT};
 
 /// Complete reactive state for a mounted `nativeview-docs` application surface.
@@ -30,6 +34,8 @@ pub struct DocsAppState {
     pub site: Arc<CompiledSite>,
     /// Active full-text search index queried by the `⌘K` search modal.
     pub search_index: Arc<SearchIndex>,
+    /// Embedded Rust API reference index (`api.nv-api`) powering inline code links & `/api` pages.
+    pub api_index: Arc<ApiIndex>,
     search_index_source: SearchIndexSource,
     search_scratch: Arc<Mutex<SearchQueryScratch>>,
     /// Site title, prefixes, navigation sections, and host handle configuration.
@@ -119,8 +125,7 @@ impl DocsAppState {
         let is_known_route = custom_pages.contains(initial_route.as_str())
             || config
                 .content_route_for(initial_route.as_str())
-                .and_then(|cr| site.page(&cr))
-                .is_some();
+                .is_some_and(|cr| is_api_content_route(&cr) || site.page(&cr).is_some());
         let resolved_route = if is_known_route {
             initial_route
         } else if let Some(first) = site.pages.first() {
@@ -139,6 +144,7 @@ impl DocsAppState {
         Self {
             site,
             search_index,
+            api_index: Arc::new(ApiIndex::default()),
             search_index_source: SearchIndexSource::Embedded,
             search_scratch,
             config,
@@ -212,9 +218,38 @@ impl DocsAppState {
         self.theme_mode.get()
     }
 
-    /// Resolve the active compiled page, falling back to the first page if not found.
+    /// Builder that attaches a caller-supplied [`ApiIndex`] (`api.nv-api`).
+    pub fn with_api_index(mut self, api_index: Arc<ApiIndex>) -> Self {
+        self.api_index = api_index;
+        self
+    }
+
+    /// Replace the active [`ApiIndex`] (e.g. after async browser fetch of `/api.nv-api`).
+    pub fn replace_api_index(&mut self, api_index: Arc<ApiIndex>) {
+        self.api_index = api_index;
+    }
+
+    /// Decode a binary `api.nv-api` payload, install it, and return the indexed item count.
+    pub fn load_api_index_bytes(&mut self, bytes: &[u8]) -> Result<usize, ApiIndexError> {
+        let index = ApiIndex::decode(bytes)?;
+        let count = index.items.len();
+        self.replace_api_index(Arc::new(index));
+        Ok(count)
+    }
+
+    /// Returns `true` when the active route points into the embedded `/api` reference section.
+    pub fn is_api_route(&self) -> bool {
+        self.config
+            .content_route_for(self.active_route.as_str())
+            .is_some_and(|cr| is_api_content_route(&cr))
+    }
+
+    /// Resolve the active compiled page, returning `None` on `/api` routes.
     pub fn current_page(&self) -> Option<&CompiledPage> {
         let content_route = self.config.content_route_for(self.active_route.as_str())?;
+        if is_api_content_route(&content_route) {
+            return None;
+        }
         self.site
             .page(&content_route)
             .or_else(|| self.site.pages.first())
@@ -412,11 +447,33 @@ impl DocsAppState {
             .query_refs_into(trimmed, limit, &mut scratch, out);
     }
 
-    /// Execute a live query against the active binary [`SearchIndex`], returning owned hits.
+    /// Execute a live query against the active binary [`SearchIndex`] and [`ApiIndex`], returning
+    /// unified owned hits for the `⌘K` modal.
     pub fn search_hits(&self, limit: usize) -> Vec<SearchHit> {
         let mut refs = Vec::with_capacity(limit);
         self.query_search_into(&self.search_query, limit, &mut refs);
-        refs.iter().map(SearchHitRef::to_owned_hit).collect()
+        let mut hits: Vec<SearchHit> = refs.iter().map(SearchHitRef::to_owned_hit).collect();
+        let trimmed = self.search_query.trim();
+        if !trimmed.is_empty() && !self.api_index.is_empty() && limit > 0 {
+            let api_hits = self.api_index.search(trimmed, limit.min(6));
+            for ah in api_hits {
+                hits.push(SearchHit {
+                    route: ah.route,
+                    title: ah.title,
+                    section: format!("{} · {}", ah.item.kind.slug(), ah.krate.name),
+                    anchor: ah.anchor.unwrap_or_default(),
+                    excerpt: ah.summary.to_owned(),
+                    score: ah.score as f32 / 100.0,
+                });
+            }
+            hits.sort_by(|a, b| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            hits.truncate(limit);
+        }
+        hits
     }
 
     /// Move the active search hit cursor by `delta` with wrap-around.
@@ -487,6 +544,9 @@ impl DocsAppState {
         let Some(target) = self.config.content_route_for(self.active_route.as_str()) else {
             return Vec::new();
         };
+        if is_api_content_route(&target) {
+            return api_breadcrumbs(&self.api_index, &self.config, &target);
+        }
         let mut trail = Vec::new();
         if find_breadcrumbs(&self.site.nav.items, &target, &mut trail) {
             return trail
@@ -542,80 +602,4 @@ fn first_toc_heading(
         .iter()
         .find(|h| h.level == 2 || h.level == 3)
         .map(|h| h.id.clone())
-}
-
-fn collect_initially_collapsed(nodes: &[NavNode], out: &mut BTreeSet<String>) {
-    for node in nodes {
-        if let NavNode::Folder {
-            slug,
-            collapsed,
-            children,
-            ..
-        } = node
-        {
-            if *collapsed {
-                out.insert(slug.clone());
-            }
-            collect_initially_collapsed(children, out);
-        }
-    }
-}
-
-fn expand_ancestors_for_route(
-    nodes: &[NavNode],
-    target_route: &str,
-    collapsed: &mut BTreeSet<String>,
-) -> bool {
-    for node in nodes {
-        match node {
-            NavNode::Page { route, .. } if route == target_route => return true,
-            NavNode::Folder {
-                slug,
-                index_route,
-                children,
-                ..
-            } if index_route.as_deref() == Some(target_route)
-                || expand_ancestors_for_route(children, target_route, collapsed) =>
-            {
-                collapsed.remove(slug);
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-fn find_breadcrumbs(
-    nodes: &[NavNode],
-    target_route: &str,
-    trail: &mut Vec<(String, String)>,
-) -> bool {
-    for node in nodes {
-        match node {
-            NavNode::Page { title, route, .. } if route == target_route => {
-                trail.push((title.clone(), route.clone()));
-                return true;
-            }
-            NavNode::Folder {
-                title,
-                index_route,
-                children,
-                ..
-            } => {
-                let folder_route = index_route.clone().unwrap_or_default();
-                if index_route.as_deref() == Some(target_route) {
-                    trail.push((title.clone(), folder_route));
-                    return true;
-                }
-                trail.push((title.clone(), folder_route));
-                if find_breadcrumbs(children, target_route, trail) {
-                    return true;
-                }
-                trail.pop();
-            }
-            _ => {}
-        }
-    }
-    false
 }

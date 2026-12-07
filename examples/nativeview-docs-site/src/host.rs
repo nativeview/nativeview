@@ -20,7 +20,7 @@ use nativeview_view::ReactiveSurface;
 use nativeview_host_services::ServiceSlots;
 #[cfg(target_arch = "wasm32")]
 use nativeview_host_services::TypedEventBus;
-use nativeview_mdx::{CompiledSite, SearchIndex, SearchIndexError};
+use nativeview_mdx::{ApiIndex, ApiIndexError, CompiledSite, SearchIndex, SearchIndexError};
 #[cfg(target_arch = "wasm32")]
 use nativeview_system_env::SystemEnvEvent;
 use nativeview_system_env::{
@@ -151,6 +151,7 @@ pub struct DocsHost {
     theme_mode: ThemeModeCell,
     state_handle: DocsStateHandle,
     cached_search_index: Mutex<Option<Arc<SearchIndex>>>,
+    cached_api_index: Mutex<Option<Arc<ApiIndex>>>,
     default_dark: bool,
     #[cfg(target_arch = "wasm32")]
     _theme_watcher: Option<nativeview_system_env_web::SystemEnvObservation>,
@@ -175,6 +176,7 @@ impl DocsHost {
             theme_mode: ThemeModeCell::new(mode),
             state_handle: DocsStateHandle::new(),
             cached_search_index: Mutex::new(None),
+            cached_api_index: Mutex::new(None),
             default_dark,
             #[cfg(target_arch = "wasm32")]
             _theme_watcher: None,
@@ -221,6 +223,7 @@ impl DocsHost {
                 theme_mode: ThemeModeCell::new(ThemeMode::System),
                 state_handle: DocsStateHandle::new(),
                 cached_search_index: Mutex::new(None),
+                cached_api_index: Mutex::new(None),
                 default_dark: true,
             }
         }
@@ -276,6 +279,7 @@ impl DocsHost {
             theme_mode: ThemeModeCell::new(mode),
             state_handle: DocsStateHandle::new(),
             cached_search_index: Mutex::new(None),
+            cached_api_index: Mutex::new(None),
             default_dark,
             _theme_watcher: watcher,
             on_theme_change,
@@ -325,6 +329,36 @@ impl DocsHost {
         &self.state_handle
     }
 
+    /// Attaches a pre-decoded [`ApiIndex`] to this host (used by SSR and tests).
+    pub fn with_api_index(self, index: Arc<ApiIndex>) -> Self {
+        *self
+            .cached_api_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(index);
+        self
+    }
+
+    /// Returns the currently cached [`ApiIndex`], if loaded.
+    pub fn api_index(&self) -> Option<Arc<ApiIndex>> {
+        self.cached_api_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Decodes a binary `api.nv-api` payload, caches it across future remounts, and installs it
+    /// into the live docs state.
+    pub fn install_api_index_bytes(&self, bytes: &[u8]) -> Result<usize, ApiIndexError> {
+        let index = Arc::new(ApiIndex::decode(bytes)?);
+        let item_count = index.items.len();
+        *self
+            .cached_api_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&index));
+        let _ = self.state_handle.replace_api_index(index);
+        Ok(item_count)
+    }
+
     /// Decodes a binary `search.nv-idx` payload, caches the resulting `Arc<SearchIndex>` across
     /// future [`Self::mount`] / `popstate` rebuilds, and installs it into the live docs state.
     pub fn install_search_index_bytes(&self, bytes: &[u8]) -> Result<usize, SearchIndexError> {
@@ -368,6 +402,14 @@ impl DocsHost {
             .clone()
         {
             initial_state = initial_state.with_search_index(cached, SearchIndexSource::BinaryFetched);
+        }
+        if let Some(api) = self
+            .cached_api_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            initial_state = initial_state.with_api_index(api);
         }
         create_docs_surface_with_state(surface_id, initial_state)
     }

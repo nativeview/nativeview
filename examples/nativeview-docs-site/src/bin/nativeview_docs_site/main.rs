@@ -6,6 +6,8 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 #[cfg(not(target_arch = "wasm32"))]
+mod api_pages;
+#[cfg(not(target_arch = "wasm32"))]
 mod build;
 #[cfg(not(target_arch = "wasm32"))]
 mod check;
@@ -99,6 +101,7 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                 web_shell_dist: None,
                 with_examples: false,
                 target_dir: None,
+                api_index: None,
             };
             let mut i = 1;
             while i < args.len() {
@@ -130,6 +133,11 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                         i += 1;
                         opts.target_dir =
                             Some(PathBuf::from(require_os_arg(args, i, "--target-dir")?));
+                    }
+                    Some("--api-index") => {
+                        i += 1;
+                        opts.api_index =
+                            Some(PathBuf::from(require_os_arg(args, i, "--api-index")?));
                     }
                     _ => {
                         return Err(format!(

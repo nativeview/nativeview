@@ -19,7 +19,7 @@ use nativeview_backend_web::ssr_variants::{
 };
 use nativeview_backend_web::{SsrOutput, WebBackend};
 use nativeview_docs::{DocsViewport, docs_theme_config};
-use nativeview_mdx::CompiledSite;
+use nativeview_mdx::{ApiIndex, CompiledSite};
 use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{Appearance, ColorHex, ThemeMode};
 use nativeview_view::ReactiveSurface;
@@ -94,14 +94,18 @@ fn render(
     Ok((surface, backend))
 }
 
-fn os_host(appearance: Appearance) -> DocsHost {
+fn os_host(appearance: Appearance, api_index: Option<&Arc<ApiIndex>>) -> DocsHost {
     let snapshot = ThemeSnapshot { color_scheme: Some(appearance.scheme), contrast: appearance.contrast, ..ThemeSnapshot::default() };
-    DocsHost::new(snapshot, ThemeMode::System, true)
+    let host = DocsHost::new(snapshot, ThemeMode::System, true);
+    match api_index {
+        Some(api) => host.with_api_index(Arc::clone(api)),
+        None => host,
+    }
 }
 
 /// Renders `route` of `site` for static output: base page plus appearance `<head>` markup.
 pub fn render_docs_ssr(site: &Arc<CompiledSite>, route: &str, base_path: &str, viewport: DocsViewport) -> Result<DocsSsr, String> {
-    render_docs_ssr_with_island(site, route, base_path, viewport, None)
+    render_docs_ssr_with_api(site, None, route, base_path, viewport, None)
 }
 
 /// Renders `route` of `site` with an optional island Frame-0 SSR renderer (`IslandFrame0`).
@@ -112,12 +116,24 @@ pub fn render_docs_ssr_with_island(
     viewport: DocsViewport,
     island_frame0: Option<nativeview_island_web::IslandFrame0>,
 ) -> Result<DocsSsr, String> {
-    let (surface, backend) = render(&os_host(BASE), site, route, base_path, viewport, island_frame0)?;
+    render_docs_ssr_with_api(site, None, route, base_path, viewport, island_frame0)
+}
+
+/// Renders `route` of `site` with optional cached [`ApiIndex`] and island Frame-0 SSR renderer.
+pub fn render_docs_ssr_with_api(
+    site: &Arc<CompiledSite>,
+    api_index: Option<&Arc<ApiIndex>>,
+    route: &str,
+    base_path: &str,
+    viewport: DocsViewport,
+    island_frame0: Option<nativeview_island_web::IslandFrame0>,
+) -> Result<DocsSsr, String> {
+    let (surface, backend) = render(&os_host(BASE, api_index), site, route, base_path, viewport, island_frame0)?;
     let mut nodes = String::new();
     let mut chrome = String::new();
     write_chrome(&mut chrome, "html", BASE);
     for appearance in VARIANTS {
-        let (variant, _) = render(&os_host(appearance), site, route, base_path, viewport, None)?;
+        let (variant, _) = render(&os_host(appearance, api_index), site, route, base_path, viewport, None)?;
         let rules = ssr_style_overrides_with_naming(
             surface.store(),
             variant.store(),
@@ -142,7 +158,7 @@ pub fn render_docs_ssr_with_island(
 
 /// Renders the base appearance of an embedded route (tests and tooling).
 pub fn render_nv_docs_ssr(route: &str, base_path: &str, viewport: DocsViewport) -> Result<SsrOutput, String> {
-    let (surface, backend) = render(&os_host(BASE), &embedded_compiled_site(), route, base_path, viewport, None)?;
+    let (surface, backend) = render(&os_host(BASE, None), &embedded_compiled_site(), route, base_path, viewport, None)?;
     Ok(backend.render_ssr(surface.store()))
 }
 
@@ -210,8 +226,8 @@ fn theme_color_metas() -> String {
 pub fn appearance_overrides(route: &str, appearance: Appearance) -> Result<Vec<SsrStyleOverride>, String> {
     let site = embedded_compiled_site();
     let viewport = DocsViewport::desktop_default();
-    let (base, backend) = render(&os_host(BASE), &site, route, "", viewport, None)?;
-    let (variant, _) = render(&os_host(appearance), &site, route, "", viewport, None)?;
+    let (base, backend) = render(&os_host(BASE, None), &site, route, "", viewport, None)?;
+    let (variant, _) = render(&os_host(appearance, None), &site, route, "", viewport, None)?;
     ssr_style_overrides_with_naming(
         base.store(),
         variant.store(),

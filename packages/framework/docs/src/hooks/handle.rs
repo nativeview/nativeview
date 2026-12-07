@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nativeview_mdx::{SearchIndex, SearchIndexError};
+use nativeview_mdx::{ApiIndex, ApiIndexError, SearchIndex, SearchIndexError};
 use nativeview_reactive::SharedSignal;
 
 use crate::state::{DocsAppState, SearchIndexSource};
@@ -86,6 +86,16 @@ impl DocsStateHandle {
     ) -> bool {
         self.write_with(|s| s.replace_search_index(index, source))
             .is_some()
+    }
+
+    /// Decodes a fetched binary `api.nv-api` buffer and installs it into the mounted docs state.
+    pub fn load_api_index_bytes(&self, bytes: &[u8]) -> Option<Result<usize, ApiIndexError>> {
+        self.write_with(|s| s.load_api_index_bytes(bytes))
+    }
+
+    /// Replaces the mounted docs surface's API reference index, returning `true` if bound.
+    pub fn replace_api_index(&self, index: Arc<ApiIndex>) -> bool {
+        self.write_with(|s| s.replace_api_index(index)).is_some()
     }
 
     /// Updates the scroll-spy active ToC heading anchor, returning `true` if it changed.

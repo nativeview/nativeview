@@ -70,6 +70,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+pub mod api;
 pub mod ast;
 pub mod codegen;
 mod directive;
@@ -84,6 +85,11 @@ pub mod search;
 pub mod stream;
 pub mod validate;
 
+pub use api::{
+    API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, ApiCrate, ApiIndex, ApiIndexError,
+    ApiItem, ApiItemKind, ApiMember, ApiMemberKind, ApiRouteMatch, ApiSearchHit, ResolvedApiLink,
+    first_doc_summary,
+};
 pub use ast::{
     Block, CalloutKind, CardItem, CodeBlock, CompiledPage, CompiledSite, ComponentNode,
     ComponentProp, DirectiveBlock, Frontmatter, Inline, IslandTrigger, ListItem, LiveBlock,

@@ -173,6 +173,7 @@ pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> Do
             DocsNavSection::new("docs", "Docs", "/docs", "/docs"),
             DocsNavSection::new("modules", "Modules", "/docs/modules", "/docs/modules")
                 .with_sidebar_root("modules"),
+            DocsNavSection::new("api", "API", "/docs/api", "/docs/api"),
             DocsNavSection::new("examples", "Examples", "/examples", "/examples"),
             DocsNavSection::new("progress", "Progress", "/progress", "/progress"),
             DocsNavSection::new("benchmarks", "Benchmarks", "/benchmarks", "/benchmarks"),

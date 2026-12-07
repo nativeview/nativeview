@@ -53,6 +53,7 @@ pub fn HoverCard(
     #[prop(default = false)] open_on_click: Prop<bool>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = false)] keep_mounted: bool,
+    #[prop(default = false)] inline: bool,
     #[prop(default)] anchor_id: OptTextProp,
     #[prop(default)] placement: OptProp<Placement>,
     #[prop(default)] anchor_rect: OptProp<Rect>,
@@ -224,15 +225,24 @@ pub fn HoverCard(
         .with(with)
         .style(move || {
             let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .merge_opt(nv_style.get().as_ref())
+            let base = if inline {
+                TypedStyle::new().display(nativeview_tables::tables::Display::Inline)
+            } else {
+                TypedStyle::new().flex_col().gap(theme.spacing.xs)
+            };
+            base.merge_opt(nv_style.get().as_ref())
         })
         .child(
             Node::new()
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
+                .style(move || {
+                    if inline {
+                        TypedStyle::new().display(nativeview_tables::tables::Display::Inline)
+                    } else {
+                        TypedStyle::new()
+                    }
+                })
                 .aria(
                     AriaProps::new()
                         .expanded(move || {

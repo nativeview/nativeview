@@ -6,7 +6,7 @@ use nativeview_mdx::TocHeading;
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaCurrent, AriaRole};
+use nativeview_tables::tables::{AriaCurrent, AriaRole, OverflowWrap};
 use nativeview_ui::{
     accent_indicator, link_href_modifier, use_theme, with_subtle_nav_states, Disclosure,
     Orientation, Separator,
@@ -18,6 +18,12 @@ use crate::route::DocsRoute;
 use crate::state::{navigate_to_target, use_docs_state, DocsState};
 
 fn page_toc_headings(state: DocsState) -> Vec<TocHeading> {
+    if let Some(cr) = state.active_content_route()
+        && crate::state::is_api_content_route(&cr)
+    {
+        let api_index = state.api_index();
+        return crate::state::api_toc_headings(&api_index, &cr);
+    }
     state
         .current_page()
         .map(|page| {
@@ -36,8 +42,8 @@ pub fn DocsToc() -> impl View {
     let state = use_docs_state();
 
     let toc_body = Match::new(
-        move || state.active_route(),
-        move |_: &DocsRoute| {
+        move || (state.active_route(), state.signals.api_index_rev().get()),
+        move |_: &(DocsRoute, u64)| {
             let headings = page_toc_headings(state);
             if headings.is_empty() {
                 return AnyView::new(Text("No sections").style(move || {
@@ -130,6 +136,9 @@ pub fn DocsToc() -> impl View {
                                 };
                                 let weight = if is_active { 600 } else { 400 };
                                 TypedStyle::new()
+                                    .flex_grow(1.0)
+                                    .min_width_px(0.0)
+                                    .overflow_wrap(OverflowWrap::Anywhere)
                                     .font_size(theme.typography.label.size)
                                     .font_weight(weight)
                                     .color(fg)
@@ -213,8 +222,8 @@ pub fn DocsTocMobile() -> impl View {
     let expanded = Signal::new(false);
 
     Match::new(
-        move || state.active_route(),
-        move |_: &DocsRoute| {
+        move || (state.active_route(), state.signals.api_index_rev().get()),
+        move |_: &(DocsRoute, u64)| {
             let headings = page_toc_headings(state);
             if headings.is_empty() {
                 return AnyView::empty();
@@ -285,6 +294,9 @@ pub fn DocsTocMobile() -> impl View {
                                 };
                                 let weight = if is_active { 600 } else { 400 };
                                 TypedStyle::new()
+                                    .flex_grow(1.0)
+                                    .min_width_px(0.0)
+                                    .overflow_wrap(OverflowWrap::Anywhere)
                                     .font_size(theme.typography.label.size)
                                     .font_weight(weight)
                                     .color(fg)

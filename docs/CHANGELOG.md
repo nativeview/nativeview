@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Embedded Rust API Reference & Inline Code Auto-Linking (`nativeview-mdx`, `nativeview-docs`, `nativeview-cli`, `nativeview-docs-site`)
+
+- **Binary `api.nv-api` index & symbol resolver (`packages/framework/mdx/src/api/`)**:
+  - Added `ApiIndex`, `ApiCrate`, `ApiItem`, `ApiMember`, `ApiItemKind`, `ApiMemberKind`, `ApiRouteMatch`, XXH64-checksummed `nativeview-codec` encoder/decoder (`api.nv-api`, zero `serde_json` in WASM/runtime), crate-scoped inline-code symbol resolver (`resolve_inline_code`, `preferred_crate_for_route`), and unified API search (`ApiIndex::search`).
+- **Rustdoc JSON extractor (`packages/tools/cli/src/docs/api/`)**:
+  - Added `cargo nv docs api [-p <crate>...] [--all] [--out <path>]` running `rustdoc --output-format json` into a cached `<target-dir>/nv-docs-api/api.nv-api` artifact, resolving local items, inherent/trait methods, fields, variants, and cross-crate `pub use` re-exports (`view!`, `#[component]`, `LatestFrameSlot`, `FrameBackpressureGate`) via `paths` and companion crate JSONs while deduplicating root-exported submodule items (`prelude::*`).
+- **Native docs.rs-style views, `HoverCard` quick-doc popovers & neutral unlinked code (`packages/framework/docs/`, `packages/framework/ui/`)**:
+  - Added `.inline(bool)` support to `nativeview_ui::HoverCard` so inline popovers flow naturally inside rich-text paragraphs.
+  - Wired `ApiIndex` into `DocsAppState` / `DocsState` / `DocsStateHandle`, auto-linking unambiguous inline code spans (`view!`, `use_direct_host()`, `CameraPreviewTable`, `DirectCameraClient::take_photo()`, etc.) with quick-doc hover popovers while switching plain unlinked inline code spans to neutral ink (`theme.text.primary`).
+  - Added native `/docs/api`, `/docs/api/<crate>`, and `/docs/api/<crate>/<kind>.<Item>` views (`api_view/{mod,crate_page,item,popover,sidebar}.rs`) with rustdoc shortcut intra-doc link normalization, kind badges, syntax-highlighted signatures, `[source]` GitHub links, optional `docs.rs` links, flattened anchored Fields/Variants/Methods sections, API sidebar, right-rail ToC, and unified `⌘K` search hits.
+- **Static site & WASM hydration wiring (`examples/nativeview-docs-site/`)**:
+  - Added the **API** top-nav tab, optional cached `api.nv-api` loading + parallel multi-threaded `/docs/api/**` static SSR emission with unchanged-index skipping for fast `cargo nv docs dev` MDX reloads, and async `/api.nv-api` fetch on browser hydration.
+
+---
+
 ## Host Conformance Suite Expansion (15 → 27 0-Skip Cases Across All 6 Live Hosts)
 
 - **`packages/tools/host-conformance/src/cases/` (`[INV:host-conformance-single-source]`)**:

@@ -779,6 +779,8 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
     for page in &site.pages {
         valid_routes.insert(cfg.docs_route_for_content(&page.route).as_str().to_string());
     }
+    let api_root = cfg.docs_route_for_content("/api").as_str().to_string();
+    valid_routes.insert(api_root.clone());
 
     let mut routes_to_check: Vec<String> = nativeview_docs_site::CUSTOM_ROUTES
         .iter()
@@ -787,6 +789,7 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
     for page in &site.pages {
         routes_to_check.push(cfg.docs_route_for_content(&page.route).as_str().to_string());
     }
+    routes_to_check.push(api_root);
 
     let mut broken = Vec::new();
     for route in &routes_to_check {

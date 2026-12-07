@@ -116,11 +116,18 @@ fn build_sidebar_nav_list(state: DocsState, mobile_overlay: bool) -> AnyView {
     let nav_view = Match::new(
         move || {
             let active = state.active_route();
-            cfg_scope
+            let is_api = cfg_scope
+                .content_route_for(active.as_str())
+                .is_some_and(|cr| crate::state::is_api_content_route(&cr));
+            let root_slug = cfg_scope
                 .active_section_for(active.as_str())
-                .and_then(|s| s.sidebar_root_slug.clone())
+                .and_then(|s| s.sidebar_root_slug.clone());
+            (is_api, root_slug)
         },
-        move |root_slug: &Option<String>| {
+        move |(is_api, root_slug): &(bool, Option<String>)| {
+            if *is_api {
+                return AnyView::new(crate::api_view::ApiSidebarView::new());
+            }
             let items = state.with_untracked(|s| {
                 s.config
                     .scoped_sidebar_items(&s.site.nav.items, root_slug.as_deref())
@@ -129,9 +136,11 @@ fn build_sidebar_nav_list(state: DocsState, mobile_overlay: bool) -> AnyView {
                 .into_iter()
                 .map(|node| AnyView::new(SidebarNodeView::new(node, 0)))
                 .collect();
-            Node::new()
-                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(6.0))
-                .children(views)
+            AnyView::new(
+                Node::new()
+                    .style(TypedStyle::new().width_pct(100.0).flex_col().gap(6.0))
+                    .children(views),
+            )
         },
     );
 

@@ -3,9 +3,11 @@
 
 mod handle;
 
+use std::sync::Arc;
+
 use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::TextScale;
-use nativeview_mdx::{CompiledPage, PrevNext, SearchHit};
+use nativeview_mdx::{ApiIndex, CompiledPage, PrevNext, SearchHit};
 use nativeview_reactive::{
     batch, create_effect, on_cleanup, try_use_context, untrack, use_shared_signal, FlatStr,
     SharedSignal, SharedSignalHandle, StoredValue,
@@ -55,6 +57,8 @@ pub struct DocsUiSignals {
     pub folders_rev: u64,
     /// Revision counter bumped when the search index is replaced.
     pub search_index_rev: u64,
+    /// Revision counter bumped when the API reference index is replaced.
+    pub api_index_rev: u64,
     /// Revision counter bumped when viewport dimensions change.
     pub viewport_rev: u64,
     /// Last known host color scheme and contrast appearance.
@@ -101,6 +105,7 @@ impl DocsState {
             tabs_rev: 0,
             folders_rev: 0,
             search_index_rev: 0,
+            api_index_rev: 0,
             viewport_rev: 0,
             appearance: initial.appearance,
             active_anchor: initial.active_anchor.clone(),
@@ -206,6 +211,11 @@ impl DocsState {
     }
 
     #[inline]
+    fn bump_api_index_rev(&self) {
+        self.signals.set_api_index_rev(self.signals.api_index_rev().peek().wrapping_add(1));
+    }
+
+    #[inline]
     fn bump_viewport_rev(&self) {
         self.signals.set_viewport_rev(self.signals.viewport_rev().peek().wrapping_add(1));
     }
@@ -293,10 +303,29 @@ impl DocsState {
         self.with_untracked(DocsAppState::search_index_source)
     }
 
-    /// Reactive search hits (tracks `search_query` and `search_index_rev`).
+    /// Reactive embedded Rust API reference index (tracks `api_index_rev`).
+    pub fn api_index(&self) -> Arc<ApiIndex> {
+        let _ = self.signals.api_index_rev().get();
+        self.with_untracked(|s| Arc::clone(&s.api_index))
+    }
+
+    /// Reactive content route stripped of `docs_prefix` (tracks `route`).
+    pub fn active_content_route(&self) -> Option<String> {
+        let route = self.active_route();
+        self.with_untracked(|s| s.config.content_route_for(route.as_str()))
+    }
+
+    /// Reactive check for whether the active route targets `/api` or `/api/*`.
+    pub fn is_api_route(&self) -> bool {
+        self.active_content_route()
+            .is_some_and(|cr| crate::state::is_api_content_route(&cr))
+    }
+
+    /// Reactive search hits (tracks `search_query`, `search_index_rev`, and `api_index_rev`).
     pub fn search_hits(&self, limit: usize) -> Vec<SearchHit> {
         let _ = self.signals.search_query_signal().with_view(str::len);
         let _ = self.signals.search_index_rev().get();
+        let _ = self.signals.api_index_rev().get();
         self.with_untracked(|s| s.search_hits(limit))
     }
 
@@ -477,16 +506,27 @@ pub fn use_follow_os_appearance(state: DocsState) {
     }
 
     let last_search_src = std::cell::Cell::new(state.with_untracked(DocsAppState::search_index_source));
+    let last_api_ptr =
+        std::cell::Cell::new(state.with_untracked(|s| Arc::as_ptr(&s.api_index) as usize));
     let last_viewport = std::cell::Cell::new(state.with_untracked(|s| s.viewport));
     create_effect(move || {
         let _gen = state.handle.with(SharedSignalHandle::generation);
         untrack(|| {
             state.sync_signals_from_shared();
-            let (cur_src, cur_vp) =
-                state.with_untracked(|s| (s.search_index_source(), s.viewport));
+            let (cur_src, cur_api_ptr, cur_vp) = state.with_untracked(|s| {
+                (
+                    s.search_index_source(),
+                    Arc::as_ptr(&s.api_index) as usize,
+                    s.viewport,
+                )
+            });
             if cur_src != last_search_src.get() {
                 last_search_src.set(cur_src);
                 state.bump_search_index_rev();
+            }
+            if cur_api_ptr != last_api_ptr.get() {
+                last_api_ptr.set(cur_api_ptr);
+                state.bump_api_index_rev();
             }
             if cur_vp != last_viewport.get() {
                 last_viewport.set(cur_vp);

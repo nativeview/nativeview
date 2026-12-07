@@ -5,6 +5,7 @@
 //! playground checks delegate to the site crate's native binary (`--site-package`, defaulting to
 //! auto-detecting `nativeview-docs-site` when present in the active Cargo workspace).
 
+pub(crate) mod api;
 pub(crate) mod build;
 pub(crate) mod check;
 pub(crate) mod dev;
@@ -100,6 +101,18 @@ pub(crate) enum DocsAction {
         #[arg(long)]
         site_package: Option<String>,
     },
+    /// Extract Rust public API docs via rustdoc JSON into a cached binary `api.nv-api` index.
+    Api {
+        /// Workspace crate(s) to extract (defaults to core UI/app crates + camera).
+        #[arg(long = "package", short = 'p')]
+        packages: Vec<String>,
+        /// Index every library crate under `packages/`.
+        #[arg(long, default_value_t = false, conflicts_with = "packages")]
+        all: bool,
+        /// Output path for `api.nv-api` (defaults to `<target-dir>/nv-docs-api/api.nv-api`).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 pub(crate) fn cmd_docs(action: DocsAction) {
@@ -142,6 +155,9 @@ pub(crate) fn cmd_docs(action: DocsAction) {
         } => {
             let (content, site_package) = apply_manifest_docs_defaults(content, site_package);
             dev::run_dev(&content, port, skip_wasm, site_package)
+        }
+        DocsAction::Api { packages, all, out } => {
+            api::run_api(&api::ApiBuildOptions { packages, all, out }).map(|_| ())
         }
     };
 

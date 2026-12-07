@@ -194,25 +194,129 @@ fn InlineNodeView(
                     .children(child_views),
             )
         }
-        Inline::Code(code) => AnyView::new(
-            Text(code)
-                .test_id("docs-inline-code")
-                .aria(AriaProps::new().role(AriaRole::Code))
-                .style(move || {
-                    let theme = use_theme();
-                    let code_size = font_size.get().saturating_sub(1).max(11) as f32;
-                    let code_font = theme.typography.code.family.css();
-                    TypedStyle::new()
-                        .display(Display::Inline)
-                        .font_size(code_size)
-                        .font_family(code_font)
-                        .color(theme.text.link)
-                        .padding_xy(4.0, 1.0)
-                        .radius(4.0)
-                        .bg(theme.surface.subtle)
-                        .border(1.0, theme.border.default)
-                }),
-        ),
+        Inline::Code(code) => {
+            if use_link_color {
+                return AnyView::new(
+                    Text(code)
+                        .test_id("docs-inline-code")
+                        .aria(AriaProps::new().role(AriaRole::Code))
+                        .style(move || {
+                            let theme = use_theme();
+                            let code_size = font_size.get().saturating_sub(1).max(11) as f32;
+                            let code_font = theme.typography.code.family.css();
+                            TypedStyle::new()
+                                .display(Display::Inline)
+                                .font_size(code_size)
+                                .font_family(code_font)
+                                .color(theme.text.link)
+                                .padding_xy(4.0, 1.0)
+                                .radius(4.0)
+                                .bg(theme.surface.subtle)
+                                .border(1.0, theme.border.default)
+                        }),
+                );
+            }
+            let Some(state) = state else {
+                return AnyView::new(
+                    Text(code)
+                        .test_id("docs-inline-code")
+                        .aria(AriaProps::new().role(AriaRole::Code))
+                        .style(move || {
+                            let theme = use_theme();
+                            let code_size = font_size.get().saturating_sub(1).max(11) as f32;
+                            let code_font = theme.typography.code.family.css();
+                            TypedStyle::new()
+                                .display(Display::Inline)
+                                .font_size(code_size)
+                                .font_family(code_font)
+                                .color(theme.text.primary)
+                                .padding_xy(4.0, 1.0)
+                                .radius(4.0)
+                                .bg(theme.surface.subtle)
+                                .border(1.0, theme.border.default)
+                        }),
+                );
+            };
+            AnyView::new(Match::new(
+                move || state.signals.api_index_rev().get(),
+                move |_: &u64| {
+                    let resolved = state.with_untracked(|s| {
+                        let content_route = s.config.content_route_for(s.active_route.as_str());
+                        let preferred = content_route
+                            .as_deref()
+                            .and_then(|cr| s.api_index.preferred_crate_for_route(cr));
+                        s.api_index
+                            .resolve_inline_code(&code, preferred)
+                            .filter(|link| {
+                                !(content_route.as_deref() == Some(link.route.as_str())
+                                    && link.anchor.is_none())
+                            })
+                            .map(|link| {
+                                let target_route = s.config.docs_route_for_content(&link.route);
+                                let href = match &link.anchor {
+                                    Some(a) => format!(
+                                        "{}#{a}",
+                                        s.config.resolve_href(target_route.as_str())
+                                    ),
+                                    None => s.config.resolve_href(target_route.as_str()),
+                                };
+                                (
+                                    link.item.kind,
+                                    link.display_path,
+                                    link.signature.to_owned(),
+                                    link.summary.to_owned(),
+                                    target_route,
+                                    link.anchor,
+                                    href,
+                                )
+                            })
+                    });
+                    if let Some((
+                        kind,
+                        display_path,
+                        signature,
+                        summary,
+                        target_route,
+                        anchor,
+                        href,
+                    )) = resolved
+                    {
+                        AnyView::new(crate::api_view::ApiInlineCodeLink::new(
+                            code.clone(),
+                            move || font_size.get(),
+                            kind,
+                            display_path,
+                            signature,
+                            summary,
+                            target_route,
+                            anchor,
+                            href,
+                        ))
+                    } else {
+                        AnyView::new(
+                            Text(code.clone())
+                                .test_id("docs-inline-code")
+                                .aria(AriaProps::new().role(AriaRole::Code))
+                                .style(move || {
+                                    let theme = use_theme();
+                                    let code_size =
+                                        font_size.get().saturating_sub(1).max(11) as f32;
+                                    let code_font = theme.typography.code.family.css();
+                                    TypedStyle::new()
+                                        .display(Display::Inline)
+                                        .font_size(code_size)
+                                        .font_family(code_font)
+                                        .color(theme.text.primary)
+                                        .padding_xy(4.0, 1.0)
+                                        .radius(4.0)
+                                        .bg(theme.surface.subtle)
+                                        .border(1.0, theme.border.default)
+                                }),
+                        )
+                    }
+                },
+            ))
+        }
         Inline::Link {
             text: link_children,
             url,

@@ -68,6 +68,7 @@
 #![warn(missing_docs)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod api_view;
 pub mod config;
 pub mod hooks;
 pub mod registry;
@@ -116,8 +117,9 @@ pub use shell::{
     SearchModal,
 };
 pub use state::{
-    navigate_to, navigate_to_target, use_docs_state, DocsAppState, DocsState, DocsStateHandle,
-    DocsViewport, SearchIndexSource, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
+    api_page_title, is_api_content_route, navigate_to, navigate_to_target, use_docs_state,
+    DocsAppState, DocsState, DocsStateHandle, DocsViewport, SearchIndexSource,
+    MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
 };
 pub use theme::{
     callout_tone, docs_theme_config, snapshot_appearance, syntax_color, system_appearance,

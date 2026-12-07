@@ -24,6 +24,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, table_effect, AnyView, AriaProps, Match, Node, Show, Text, View};
 
+use crate::api_view::ApiPageView;
 use crate::render::{html_data_attrs_reactive, scroll_y, DocsArticle};
 use crate::route::DocsRoute;
 use crate::state::use_docs_state;
@@ -136,7 +137,11 @@ fn DocsShellRoot() -> impl View {
                 let article_view = Match::new(
                     move || state.active_route(),
                     move |_: &DocsRoute| {
-                        if let Some(compiled_page) = state.with_untracked(|s| s.current_page().cloned()) {
+                        if state.with_untracked(|s| s.is_api_route()) {
+                            AnyView::new(ApiPageView::new())
+                        } else if let Some(compiled_page) =
+                            state.with_untracked(|s| s.current_page().cloned())
+                        {
                             AnyView::new(DocsArticle::new(compiled_page))
                         } else {
                             AnyView::new((
@@ -207,7 +212,10 @@ fn DocsShellRoot() -> impl View {
                                 .style(container_style)
                                 .child(Show::new(toc_enabled_mobile, DocsTocMobile::new))
                                 .child(article_view)
-                                .child(PageFooter::new()),
+                                .child(Show::new(
+                                    move || !state.is_api_route(),
+                                    PageFooter::new,
+                                )),
                         ),
                     Show::new(toc_enabled_desktop, DocsToc::new),
                 ))

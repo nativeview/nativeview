@@ -20,9 +20,13 @@ use nativeview_docs::DocsViewport;
 #[cfg(feature = "island-frame0")]
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use nativeview_island_web::IslandFrame0;
-use nativeview_mdx::{CompiledSite, SEARCH_INDEX_FILE_NAME};
+use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
 use nativeview_ui::{AppBrand, Polarity, Theme};
 
+use crate::api_pages::{
+    api_pages_up_to_date, collect_api_ssr_routes, emit_api_routes_parallel,
+    load_optional_api_index,
+};
 use crate::check::validate_content_dir;
 use crate::examples::{ExamplesStageSummary, stage_example_apps};
 use crate::readme_svgs::emit_readme_svgs;
@@ -39,6 +43,7 @@ pub(crate) struct BuildOptions {
     pub web_shell_dist: Option<PathBuf>,
     pub with_examples: bool,
     pub target_dir: Option<PathBuf>,
+    pub api_index: Option<PathBuf>,
 }
 
 /// Metrics returned after a successful static + optional WASM build.
@@ -139,7 +144,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let has_wasm = !opts.skip_wasm;
     let island_frame0 = build_island_frame0(has_wasm);
 
-    // 1. Emit binary full-text search index.
+    // 1. Emit binary full-text search index + optional cached API reference index (`api.nv-api`).
     let search_bytes = site
         .search_index
         .encode()
@@ -147,12 +152,32 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     fs::write(opts.out.join(SEARCH_INDEX_FILE_NAME), &search_bytes)
         .map_err(|e| format!("failed to write {SEARCH_INDEX_FILE_NAME}: {e}"))?;
 
+    let api_index = load_optional_api_index(&target_dir, opts.api_index.as_deref())?;
+    let api_ref = api_index.as_ref().map(|(idx, _)| idx);
+    let api_routes = collect_api_ssr_routes(api_ref.map(Arc::as_ref), &site_cfg);
+    let api_cached = api_index
+        .as_ref()
+        .is_some_and(|(_, raw)| api_pages_up_to_date(&opts.out, raw, &api_routes, has_wasm));
+    if let Some((ref idx, ref raw_bytes)) = api_index {
+        if !api_cached {
+            fs::write(opts.out.join(API_INDEX_FILE_NAME), raw_bytes)
+                .map_err(|e| format!("failed to write {API_INDEX_FILE_NAME}: {e}"))?;
+        }
+        println!(
+            "  API: {API_INDEX_FILE_NAME} ({} crates, {} items, {:.1} KiB{})",
+            idx.crates.len(),
+            idx.items.len(),
+            raw_bytes.len() as f64 / 1024.0,
+            if api_cached { ", cached" } else { "" }
+        );
+    }
+
     // 2. Emit .nojekyll for GitHub Pages.
     fs::write(opts.out.join(".nojekyll"), b"")
         .map_err(|e| format!("failed to write .nojekyll: {e}"))?;
 
-    // 3. Emit sitemap.xml (Landing, Examples Gallery, Live WASM Examples, and all /docs/** pages).
-    let sitemap = build_sitemap_xml(&site, &site_cfg, &site_url);
+    // 3. Emit sitemap.xml (Landing, Examples Gallery, Live WASM Examples, /docs/**, and /docs/api/**).
+    let sitemap = build_sitemap_xml(&site, api_ref.map(Arc::as_ref), &site_cfg, &site_url);
     fs::write(opts.out.join("sitemap.xml"), &sitemap)
         .map_err(|e| format!("failed to write sitemap.xml: {e}"))?;
 
@@ -165,6 +190,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     for meta in nativeview_docs_site::CUSTOM_ROUTES {
         let (html_len, css_len) = emit_ssr_page(
             &site,
+            api_ref,
             &opts.out,
             meta.route,
             &base_path,
@@ -186,6 +212,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         let desc = (!page.description.is_empty()).then_some(page.description.as_str());
         let (html_len, css_len) = emit_ssr_page(
             &site,
+            api_ref,
             &opts.out,
             public_route.as_str(),
             &base_path,
@@ -199,6 +226,28 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         total_html_bytes += html_len;
         total_css_bytes += css_len;
         pages_emitted += 1;
+    }
+
+    if !api_cached {
+        let (api_count, api_html, api_css) =
+            emit_api_routes_parallel(&api_routes, |public_route, title, desc| {
+                emit_ssr_page(
+                    &site,
+                    api_ref,
+                    &opts.out,
+                    public_route,
+                    &base_path,
+                    &site_url,
+                    title,
+                    desc,
+                    &head_chrome,
+                    body_scripts.as_deref(),
+                    None,
+                )
+            })?;
+        total_html_bytes += api_html;
+        total_css_bytes += api_css;
+        pages_emitted += api_count;
     }
 
     // 5. Emit 404.html fallback (hydrates client-side for GitHub Pages SPA routes).
@@ -298,6 +347,7 @@ fn build_island_frame0(_enable_replay: bool) -> IslandFrame0 {
 #[allow(clippy::too_many_arguments)]
 fn emit_ssr_page(
     site: &Arc<CompiledSite>,
+    api_index: Option<&Arc<ApiIndex>>,
     out_dir: &Path,
     public_route: &str,
     base_path: &str,
@@ -308,8 +358,9 @@ fn emit_ssr_page(
     body_scripts: Option<&str>,
     island_frame0: Option<IslandFrame0>,
 ) -> Result<(usize, usize), String> {
-    let ssr = nativeview_docs_site::render_docs_ssr_with_island(
+    let ssr = nativeview_docs_site::render_docs_ssr_with_api(
         site,
+        api_index,
         public_route,
         base_path,
         DocsViewport::desktop_default(),
@@ -410,10 +461,14 @@ fn stage_history_data(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
 
 fn build_sitemap_xml(
     site: &CompiledSite,
+    api_index: Option<&ApiIndex>,
     site_cfg: &nativeview_docs::DocsSiteConfig,
     site_url: &str,
 ) -> String {
-    let mut xml = String::with_capacity((site.pages.len() + nativeview_docs_site::CUSTOM_ROUTES.len()) * 96 + 160);
+    let api_routes = collect_api_ssr_routes(api_index, site_cfg);
+    let mut xml = String::with_capacity(
+        (site.pages.len() + api_routes.len() + nativeview_docs_site::CUSTOM_ROUTES.len()) * 96 + 160,
+    );
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
     for meta in nativeview_docs_site::CUSTOM_ROUTES {
@@ -423,6 +478,10 @@ fn build_sitemap_xml(
     for page in &site.pages {
         let public_route = site_cfg.docs_route_for_content(&page.route);
         let loc = canonical_url_for(site_url, public_route.as_str());
+        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
+    }
+    for (public_route, _, _) in &api_routes {
+        let loc = canonical_url_for(site_url, public_route);
         let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
     }
     xml.push_str("</urlset>\n");
