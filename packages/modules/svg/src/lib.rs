@@ -12,6 +12,7 @@
 mod arc;
 mod decoder;
 mod desc;
+mod emit;
 mod flat;
 #[cfg(feature = "layout")]
 pub mod layout_hooks;
@@ -37,9 +38,10 @@ pub use flat::{
     compute_svg_content_hash, SvgPictureView, VectorPathCmdsIter, VectorShapeView,
     VectorShapesIter,
 };
+pub use emit::{view_box_transform, write_path_data_into};
 pub use picture::{
-    parse_svg_path_data, view_box_transform, write_path_data_into, FillRule, Paint, SvgPicture,
-    VectorPathCmd, VectorShape, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
+    parse_svg_path_data, FillRule, Paint, SvgPicture, VectorPathCmd, VectorShape,
+    MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };
 
 pub use nativeview_abi::ColorRgba;

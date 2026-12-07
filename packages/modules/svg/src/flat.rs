@@ -22,10 +22,10 @@ use crate::desc::{
     PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_FLAG_BITS, PAINT_STROKE,
     PAINT_STROKE_CURRENT_COLOR, SVG_PICTURE_CODEC_DESC,
 };
-use crate::picture::{
-    view_box_transform, write_shape_into, write_shape_paints_into, write_view_box_into, FillRule,
-    Paint, SvgPicture, VectorPathCmd, VectorShape,
+use crate::emit::{
+    view_box_transform, write_shape_into, write_shape_paints_into, write_view_box_into,
 };
+use crate::picture::{FillRule, Paint, SvgPicture, VectorPathCmd, VectorShape};
 use crate::{MAX_SVG_CMDS, MAX_SVG_OPS, MAX_SVG_SHAPES};
 
 /// `[op_count, hash_lo, hash_hi, vx, vy, vw, vh]`.
