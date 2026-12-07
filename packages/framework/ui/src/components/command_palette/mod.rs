@@ -1,9 +1,11 @@
 //! Reusable accessible `Cmd+K` / `Ctrl+K` [`CommandPalette`] built on [`crate::Dialog`],
-//! [`crate::TextInput`], and [`crate::VirtualList`] with zero-allocation fuzzy subsequence scoring
-//! ([`fuzzy_score`]), O(viewport) rendering for 1,000+ commands, and full WAI-ARIA combobox +
-//! listbox semantics.
+//! [`crate::TextInput`], and `virtual_list`'s [`RowHeights`] / `ForKeyed::range` with
+//! zero-allocation fuzzy subsequence scoring ([`fuzzy_score`]), O(viewport) rendering for 1,000+
+//! commands, and full WAI-ARIA combobox + controlled listbox semantics.
 
 mod fuzzy;
+#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+mod list;
 mod state;
 
 pub use fuzzy::fuzzy_score;
@@ -20,7 +22,7 @@ use std::rc::Rc;
 use nativeview_abi::{FlexAlign, FlexJustify};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use nativeview_reactive::{
-    batch, create_effect, untrack, Callback, LocalSignal, Memo, ReadSignal, Signal, StoredValue,
+    batch, create_effect, untrack, Callback, LocalSignal, Memo, Signal, StoredValue,
 };
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use nativeview_style::TypedStyle;
@@ -43,23 +45,17 @@ use crate::components::layout::Separator;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use crate::components::overlays::Dialog;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
-use crate::components::actions::{Badge, BadgeVariant};
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
-use crate::components::virtual_list::{RowHeights, VirtualList};
+use crate::components::virtual_list::{
+    next_nonzero_seq, virtual_clamp_scroll, virtual_sanitize_extent, virtual_scroll_to_index,
+    RowHeights, ScrollAlign,
+};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use crate::theme::use_theme;
 
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
-#[inline]
-fn next_scroll_seq(seq: u32) -> u32 {
-    let next = seq.wrapping_add(1);
-    if next == 0 { 1 } else { next }
-}
-
 /// Reusable modal command palette built on [`Dialog`] + [`TextInput`] (`AriaRole::ComboBox`) +
-/// [`VirtualList`] (`AriaRole::ListBox` / `AriaRole::Option`).
+/// a non-focusable controlled virtualized listbox (`AriaRole::ListBox` / `AriaRole::Option`).
 ///
 /// Handles 1,000+ commands in O(viewport) nodes with live zero-allocation fuzzy filtering,
 /// keyboard navigation (`ArrowUp`/`ArrowDown`/`Home`/`End`/`PageUp`/`PageDown`/`Enter`/`Escape`),
@@ -105,25 +101,48 @@ pub fn CommandPalette(
         s
     }));
     let query_sig = LocalSignal::new(String::new());
-    let scroll_to_offset = Signal::new(0.0f32);
-    let scroll_seq = Signal::new(0u32);
-    let was_open = StoredValue::new(untrack(|| open_copy.get()));
+    let scroll_offset = Signal::new(0.0f64);
+    let requested_scroll = LocalSignal::new((None::<f32>, 0u32));
+    let init_open = untrack(|| open_copy.get());
+    let was_open = StoredValue::new(init_open);
+    let close_dispatched = StoredValue::new(!init_open);
+    let first_sync = StoredValue::new(true);
 
-    // Keep filtered list synced when `items` changes or when opening resets the query.
+    let reset_scroll_to_top = Callback::new(move |()| {
+        let cur = untrack(|| scroll_offset.get());
+        if cur.abs() > f64::from(f32::EPSILON) {
+            scroll_offset.set(0.0);
+            let (_, cur_seq) = untrack(|| requested_scroll.get());
+            requested_scroll.set((Some(0.0), next_nonzero_seq(cur_seq)));
+        }
+    });
+
+    // Keep filtered list synced when `items` changes or when reopening resets the query.
+    // Skips redundant full-dataset rebuild on initial mount (state already initialized above).
     create_effect(move || {
         let is_open = open_copy.get();
+        if is_open {
+            close_dispatched.set(false);
+        }
         let reopened = was_open.with_mut(|prev| {
             let opened_now = is_open && !*prev;
             *prev = is_open;
             opened_now
         });
+        let is_first = first_sync.with_mut(|f| {
+            let was = *f;
+            *f = false;
+            was
+        });
         items_copy.with(|all| {
+            if is_first {
+                return;
+            }
             if reopened {
                 batch(|| {
                     query_sig.set(String::new());
                     state.with_mut(|s| s.reset(all));
-                    scroll_to_offset.set(0.0);
-                    scroll_seq.set(next_scroll_seq(scroll_seq.peek()));
+                    let _ = reset_scroll_to_top.try_call(());
                 });
             } else {
                 state.with_mut(|s| s.sync_items(all));
@@ -131,7 +150,23 @@ pub fn CommandPalette(
         });
     });
 
+    // Guarded close latch: fires `on_open_change(false)` and `on_close()` at most once per open
+    // cycle even when both Escape key handling and Web native `<dialog>` `close` fire together.
     let close_palette = Callback::new(move |()| {
+        if !untrack(|| open_copy.get()) {
+            return;
+        }
+        let already_closed = close_dispatched.with_mut(|closed| {
+            if *closed {
+                true
+            } else {
+                *closed = true;
+                false
+            }
+        });
+        if already_closed {
+            return;
+        }
         if let Some(cb) = on_open_change {
             let _ = cb.try_call(false);
         }
@@ -171,23 +206,38 @@ pub fn CommandPalette(
         RowHeights::uniform(len, rh)
     });
 
+    // Clamp live scroll offset whenever filtered count or viewport height shrinks.
+    create_effect(move || {
+        let vp = virtual_sanitize_extent(f64::from(list_height_copy.get()));
+        let total = list_heights.with(RowHeights::total_height);
+        let cur = untrack(|| scroll_offset.get());
+        let clamped = virtual_clamp_scroll(cur, total, vp);
+        if (clamped - cur).abs() > f64::from(f32::EPSILON) {
+            scroll_offset.set(clamped);
+        }
+    });
+
+    let slice_memo = Memo::new(move || {
+        let vp = virtual_sanitize_extent(f64::from(list_height_copy.get()));
+        let off = scroll_offset.get();
+        list_heights.with(|h| h.slice(off, vp, 3))
+    });
+
     let scroll_selected_into_view = Callback::new(move |filtered_idx: usize| {
-        let rh = untrack(|| effective_row_height.get()) as f32;
-        let vp = untrack(|| list_height_copy.get().max(1.0));
-        let cur = scroll_to_offset.peek();
-        let row_top = (filtered_idx as f32) * rh;
-        let row_bottom = row_top + rh;
-        let target = if row_top < cur {
-            row_top
-        } else if row_bottom > cur + vp {
-            (row_bottom - vp).max(0.0)
-        } else {
-            cur
-        };
-        batch(|| {
-            scroll_to_offset.set(target);
-            scroll_seq.set(next_scroll_seq(scroll_seq.peek()));
+        let vp = untrack(|| virtual_sanitize_extent(f64::from(list_height_copy.get())));
+        let cur = untrack(|| scroll_offset.get());
+        let target = untrack(|| {
+            list_heights.with(|h| {
+                virtual_scroll_to_index(h, cur, vp, filtered_idx, ScrollAlign::Nearest)
+            })
         });
+        if (target - cur).abs() > f64::from(f32::EPSILON) {
+            batch(|| {
+                scroll_offset.set(target);
+                let (_, cur_seq) = untrack(|| requested_scroll.get());
+                requested_scroll.set((Some(target as f32), next_nonzero_seq(cur_seq)));
+            });
+        }
     });
 
     let listbox_id_for_aria = listbox_id.clone();
@@ -203,14 +253,14 @@ pub fn CommandPalette(
         .close_on_escape(true)
         .close_on_backdrop(true)
         .on_open_change(Callback::new(move |next_open: bool| {
-            if let Some(cb) = on_open_change {
-                let _ = cb.try_call(next_open);
+            if !next_open {
+                let _ = close_palette.try_call(());
+            } else if let Some(cb) = on_open_change {
+                let _ = cb.try_call(true);
             }
         }))
         .on_close(Callback::new(move |()| {
-            if let Some(cb) = on_close {
-                let _ = cb.try_call(());
-            }
+            let _ = close_palette.try_call(());
         }))
         .nv_style(OptProp::Derived(Box::new(move || {
             let theme = use_theme();
@@ -276,7 +326,9 @@ pub fn CommandPalette(
                     })
                 })))
                 .aria_autocomplete(AriaAutoComplete::List)
-                .aria_controls(listbox_id_ctrl)
+                .aria_controls(OptTextProp::Derived(Box::new(move || {
+                    (filtered_len.get() > 0).then(|| Cow::Owned(listbox_id_ctrl.clone()))
+                })))
                 .aria_activedescendant(OptTextProp::Derived(Box::new(move || {
                     selected_filtered
                         .get()
@@ -318,8 +370,7 @@ pub fn CommandPalette(
                         untrack(|| {
                             items_copy.with(|all| state.with_mut(|s| s.filter_items(all, &next_q)));
                         });
-                        scroll_to_offset.set(0.0);
-                        scroll_seq.set(next_scroll_seq(scroll_seq.peek()));
+                        let _ = reset_scroll_to_top.try_call(());
                     });
                 }))
                 .on_submit(Callback::new(move |_: String| {
@@ -338,6 +389,7 @@ pub fn CommandPalette(
                 move || {
                     let eid = empty_id_node.clone();
                     Node::new()
+                        .debug_id(eid.clone())
                         .test_id(eid)
                         .style(move || {
                             let theme = use_theme();
@@ -375,168 +427,19 @@ pub fn CommandPalette(
                 },
             )
             .fallback(move || {
-                let lbid = listbox_id_list.clone();
-                VirtualList::builder()
-                    .test_id(lbid)
-                    .accessibility_label("Commands")
-                    .heights(list_heights)
-                    .viewport_height(list_height_copy)
-                    .overscan(3usize)
-                    .initial_selected(OptProp::Derived(Box::new(move || selected_filtered.get())))
-                    .scroll_to_offset(OptProp::Derived(Box::new(move || {
-                        Some(scroll_to_offset.get())
-                    })))
-                    .scroll_seq(scroll_seq)
-                    .on_select(Callback::new(move |filtered_idx: usize| {
-                        let action = untrack(|| {
-                            items_copy.with(|all| {
-                                state.with_mut(|s| s.activate_filtered(all, filtered_idx))
-                            })
-                        });
-                        if let CommandPaletteAction::Execute(orig_idx) = action {
-                            let _ = execute_orig_index.try_call(orig_idx);
-                        }
-                    }))
-                    .render_row(Callback::new(
-                        move |(filtered_idx, is_row_selected): (usize, ReadSignal<bool>)| {
-                            let item_memo = Memo::new(move || {
-                                let orig = state
-                                    .with(|s| s.filtered_indices().get(filtered_idx).copied());
-                                orig.and_then(|idx| {
-                                    items_copy.with(|all| all.get(idx).cloned())
-                                })
-                            });
-                            let is_active = Memo::new(move || {
-                                selected_filtered.get() == Some(filtered_idx)
-                                    || is_row_selected.get()
-                            });
-
-                            let cat_view = Show::new(
-                                move || item_memo.with(|it| it.as_ref().and_then(|i| i.category.as_ref()).is_some()),
-                                move || {
-                                    Badge::builder()
-                                        .label(TextProp::Derived(Box::new(move || {
-                                            item_memo.with(|it| {
-                                                Cow::Owned(
-                                                    it.as_ref()
-                                                        .and_then(|i| i.category.clone())
-                                                        .unwrap_or_default(),
-                                                )
-                                            })
-                                        })))
-                                        .variant(BadgeVariant::Neutral)
-                                        .build()
-                                },
-                            );
-
-                            let shortcut_view = Show::new(
-                                move || item_memo.with(|it| it.as_ref().and_then(|i| i.shortcut.as_ref()).is_some()),
-                                move || {
-                                    Text(move || {
-                                        item_memo.with(|it| {
-                                            it.as_ref()
-                                                .and_then(|i| i.shortcut.clone())
-                                                .unwrap_or_default()
-                                        })
-                                    })
-                                    .style(move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .flex_shrink(0.0)
-                                            .padding_xy(theme.spacing.xs, 2.0)
-                                            .line_height_ratio(theme.typography.caption.line_height)
-                                            .surface(TypedSurfaceStyle {
-                                                background: theme.surface.subtle,
-                                                border_width: 1.0,
-                                                border_color: theme.border.default,
-                                                border_radius: theme.radius.sm,
-                                                opacity: 1.0,
-                                                box_shadow: None,
-                                            })
-                                            .text_style(TypedTextStyle {
-                                                color: theme.text.secondary,
-                                                font_size: theme.typography.caption.size,
-                                                font_weight: 600,
-                                                text_align: TextAlign::Center,
-                                                opacity: 1.0,
-                                            })
-                                    })
-                                },
-                            );
-
-                            AnyView::new(
-                                Node::new()
-                                    .style(move || {
-                                        let theme = use_theme();
-                                        let disabled = item_memo
-                                            .with(|it| it.as_ref().is_some_and(|i| i.disabled));
-                                        let active = is_active.get() && !disabled;
-                                        TypedStyle::new()
-                                            .width_pct(100.0)
-                                            .min_width_px(0.0)
-                                            .flex_row()
-                                            .justify_content(FlexJustify::SpaceBetween)
-                                            .align_items(FlexAlign::Center)
-                                            .padding_xy(theme.spacing.md, theme.spacing.xs)
-                                            .gap(theme.spacing.sm)
-                                            .opacity(if disabled { 0.45 } else { 1.0 })
-                                            .bg(if active {
-                                                theme.status.accent.subtle
-                                            } else {
-                                                nativeview_abi::ColorRgba::TRANSPARENT
-                                            })
-                                    })
-                                    .child(
-                                        Node::new()
-                                            .style(move || {
-                                                let theme = use_theme();
-                                                TypedStyle::new()
-                                                    .flex_1()
-                                                    .min_width_px(0.0)
-                                                    .flex_row()
-                                                    .align_items(FlexAlign::Center)
-                                                    .gap(theme.spacing.sm)
-                                            })
-                                            .child(cat_view)
-                                            .child(
-                                                Text(move || {
-                                                    item_memo.with(|it| {
-                                                        it.as_ref()
-                                                            .map(|i| i.label.clone())
-                                                            .unwrap_or_default()
-                                                    })
-                                                })
-                                                .style(move || {
-                                                    let theme = use_theme();
-                                                    let disabled = item_memo.with(|it| {
-                                                        it.as_ref().is_some_and(|i| i.disabled)
-                                                    });
-                                                    TypedStyle::new()
-                                                        .flex_1()
-                                                        .min_width_px(0.0)
-                                                        .overflow_wrap(OverflowWrap::BreakWord)
-                                                        .line_height_ratio(
-                                                            theme.typography.ui.line_height,
-                                                        )
-                                                        .text_style(TypedTextStyle {
-                                                            color: if disabled {
-                                                                theme.text.tertiary
-                                                            } else {
-                                                                theme.text.primary
-                                                            },
-                                                            font_size: theme.typography.ui.size,
-                                                            font_weight: 500,
-                                                            text_align: TextAlign::Left,
-                                                            opacity: 1.0,
-                                                        })
-                                                }),
-                                            ),
-                                    )
-                                    .child(shortcut_view),
-                            )
-                        },
-                    ))
-                    .build()
+                list::build_palette_listbox(
+                    listbox_id_list.clone(),
+                    items_copy,
+                    state,
+                    selected_filtered,
+                    effective_row_height,
+                    list_height_copy,
+                    list_heights,
+                    slice_memo,
+                    scroll_offset,
+                    requested_scroll,
+                    execute_orig_index,
+                )
             });
 
             AnyView::new(

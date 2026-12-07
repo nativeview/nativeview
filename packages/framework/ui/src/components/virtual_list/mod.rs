@@ -310,6 +310,7 @@ pub fn VirtualList(
             let content = render_row.call((idx, is_selected.read_only()));
 
             Node::new()
+                .debug_id(row_tid.clone())
                 .test_id(row_tid)
                 .with(
                     // Selectable rows driven by Up / Down: a `listbox` of `option`s (`aria-selected`
@@ -337,24 +338,18 @@ pub fn VirtualList(
                         ColorRgba::TRANSPARENT
                     };
                     with_pressable_states(
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .height_px(row_h)
-                            .flex_shrink(0.0)
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .surface(TypedSurfaceStyle {
-                                background: row_bg,
-                                border_width: 1.0,
-                                border_color: if sel {
-                                    theme.border.focus
-                                } else {
-                                    ColorRgba::TRANSPARENT
-                                },
-                                border_radius: 0.0,
-                                opacity: 1.0,
-                                box_shadow: None,
-                            }),
+                        virtual_row_base_style(row_h).surface(TypedSurfaceStyle {
+                            background: row_bg,
+                            border_width: 1.0,
+                            border_color: if sel {
+                                theme.border.focus
+                            } else {
+                                ColorRgba::TRANSPARENT
+                            },
+                            border_radius: 0.0,
+                            opacity: 1.0,
+                            box_shadow: None,
+                        }),
                         &theme,
                         row_bg,
                         false,
@@ -372,21 +367,15 @@ pub fn VirtualList(
         },
     );
 
-    let top_spacer = Node::new().test_id(top_spacer_id).style(move || {
-        TypedStyle::new()
-            .width_pct(100.0)
-            .height_px(slice_memo.with(|s| s.top_spacer_px as f32))
-            .flex_shrink(0.0)
+    let top_spacer = virtual_spacer_node(top_spacer_id, move || {
+        slice_memo.with(|s| s.top_spacer_px as f32)
     });
-
-    let bottom_spacer = Node::new().test_id(bottom_spacer_id).style(move || {
-        TypedStyle::new()
-            .width_pct(100.0)
-            .height_px(slice_memo.with(|s| s.bottom_spacer_px as f32))
-            .flex_shrink(0.0)
+    let bottom_spacer = virtual_spacer_node(bottom_spacer_id, move || {
+        slice_memo.with(|s| s.bottom_spacer_px as f32)
     });
 
     let scroll_node = Node::new()
+        .debug_id(base_id.to_string())
         .test_id(base_id.to_string())
         .with(InteractionProps::new().tab_index(Some(0i16)))
         .with(
@@ -412,23 +401,8 @@ pub fn VirtualList(
         ))
         .with(with)
         .style(move || {
-            let theme = use_theme();
             let vp = sanitize_extent(f64::from(viewport_height.get()));
-            let base = TypedStyle::new()
-                .width_pct(100.0)
-                .height_px(vp.max(1.0) as f32)
-                .flex_col()
-                .surface(TypedSurfaceStyle {
-                    background: theme.surface.base,
-                    border_width: 1.0,
-                    border_color: theme.border.default,
-                    border_radius: theme.radius.md,
-                    opacity: 1.0,
-                    box_shadow: None,
-                });
-            nv_style
-                .with(|extra| base.merge_opt(extra.as_ref()))
-                .overflow_anchor(OverflowAnchor::None)
+            nv_style.with(|extra| virtual_viewport_style(vp, extra.as_ref()))
         })
         .on_scroll(move |cx| {
             let y = f64::from(cx.event().y());

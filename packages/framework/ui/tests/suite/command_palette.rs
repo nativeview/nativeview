@@ -3,13 +3,25 @@
 
 use std::hint::black_box;
 
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
+use nativeview_backend_web::WebBackend;
 use nativeview_reactive::{LocalSignal, Signal};
-use nativeview_store::NodeStore;
-use nativeview_tables::tables::{Accessibility, AriaRelations, AriaRole, DebugId};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{
+    Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Scroll,
+};
 use nativeview_ui::prelude::*;
 use nativeview_view::{component, view, View};
 
 use crate::common::UiHarness;
+
+struct EmptyGeo;
+impl A11yGeometryProvider for EmptyGeo {
+    fn layout_rect(&self, _id: NodeId) -> Option<nativeview_engine::LayoutRect> {
+        None
+    }
+}
 
 fn count_test_id_prefix(store: &NodeStore, prefix: &str) -> usize {
     store
@@ -169,6 +181,8 @@ fn command_palette_state_filters_skips_disabled_and_handles_keys() {
 fn CommandPaletteApp() -> impl View {
     let open = Signal::new(true);
     let last_executed = LocalSignal::new(String::new());
+    let close_count = Signal::new(0u32);
+    let open_change_false_count = Signal::new(0u32);
     let items: Vec<CommandItem> = (0..2_000usize)
         .map(|i| {
             let mut item = CommandItem::new(format!("cmd-{i}"), format!("Command Item {i:04}"))
@@ -189,13 +203,24 @@ fn CommandPaletteApp() -> impl View {
             Node {
                 Text(test_id: "exec-out", move || last_executed.get())
                 Text(test_id: "open-out", move || format!("{}", open.get()))
+                Text(test_id: "close-count", move || format!("{}:{}", close_count.get(), open_change_false_count.get()))
+                Button(
+                    test_id: "btn-reopen",
+                    on_press: move |()| open.set(true),
+                ) { "Open" }
                 CommandPalette(
                     test_id: "pal",
                     open: open,
                     items: items,
                     list_height: 220.0f32,
                     row_height: 44u32,
-                    on_open_change: move |next| open.set(next),
+                    on_open_change: move |next: bool| {
+                        if !next {
+                            open_change_false_count.set(open_change_false_count.peek() + 1);
+                        }
+                        open.set(next);
+                    },
+                    on_close: move |()| close_count.set(close_count.peek() + 1),
                     on_select: move |id: String| last_executed.set(id),
                 )
             }
@@ -214,6 +239,13 @@ fn command_palette_renders_2000_items_in_o_viewport_and_executes_via_keyboard() 
     );
 
     let input_id = h.find("pal-input");
+    let list_id = h.find("pal-listbox");
+    let row0_id = h.find("pal-listbox-row-0");
+    let row1_id = h.find("pal-listbox-row-1");
+    let row2_id = h.find("pal-listbox-row-2");
+
+    // 1. Both AccessKit (`DebugId::id()`) and Web SSR (`id="..."`) resolve aria-controls and
+    // aria-activedescendant to REAL nodes (no dangling IDREFs).
     let input_a11y = h
         .surface
         .store()
@@ -228,10 +260,68 @@ fn command_palette_renders_2000_items_in_o_viewport_and_executes_via_keyboard() 
     assert_eq!(rels.controls(), "pal-listbox");
     assert_eq!(rels.active_descendant(), "pal-listbox-row-0");
 
-    let list_id = h.find("pal-listbox");
     assert_eq!(
         h.surface.store().try_row::<Accessibility>(list_id).map(|a| a.role()),
         Some(Some(AriaRole::ListBox))
+    );
+    assert_eq!(
+        h.surface.store().try_row::<DebugId>(list_id).map(|d| d.id()),
+        Some("pal-listbox")
+    );
+    assert_eq!(
+        h.surface.store().try_row::<DebugId>(row0_id).map(|d| d.id()),
+        Some("pal-listbox-row-0")
+    );
+
+    let mut ak = AccessKitTreeBridge::new();
+    ak.activate();
+    let update = ak.build_full_tree_update(h.surface.store(), &EmptyGeo, "Palette");
+    let input_ak_id = ak.encode_store_node_id(input_id);
+    let list_ak_id = ak.encode_store_node_id(list_id);
+    let row0_ak_id = ak.encode_store_node_id(row0_id);
+    let ak_input = update
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == input_ak_id)
+        .map(|(_, n)| n)
+        .expect("AccessKit combobox node");
+    assert_eq!(ak_input.controls(), &[list_ak_id]);
+    assert_eq!(ak_input.active_descendant(), Some(row0_ak_id));
+
+    let web = WebBackend::new();
+    let ssr = web.renderer().render_ssr(h.surface.store(), NodeId::ROOT);
+    assert!(ssr.contains("aria-controls=\"pal-listbox\""), "missing aria-controls in SSR");
+    assert!(ssr.contains("id=\"pal-listbox\""), "missing id=pal-listbox in SSR");
+    assert!(
+        ssr.contains("aria-activedescendant=\"pal-listbox-row-0\""),
+        "missing aria-activedescendant in SSR"
+    );
+    assert!(
+        ssr.contains("id=\"pal-listbox-row-0\""),
+        "missing id=pal-listbox-row-0 in SSR"
+    );
+
+    // 2. Non-focusable controlled listbox: NO tabindex on listbox or rows, keep_focus_on_press,
+    // disabled row has disabled=true + aria-selected="false", and clicking it does nothing.
+    let list_inter = h.surface.store().try_row::<Interaction>(list_id).unwrap();
+    assert_eq!(list_inter.tab_index(), None);
+    assert!(list_inter.keep_focus_on_press());
+
+    let row1_inter = h.surface.store().try_row::<Interaction>(row1_id).unwrap();
+    assert_eq!(row1_inter.tab_index(), None);
+    assert!(row1_inter.disabled());
+    assert!(row1_inter.keep_focus_on_press());
+    assert_eq!(
+        h.surface.store().try_row::<Accessibility>(row1_id).unwrap().selected(),
+        Some(AriaTriState::False)
+    );
+    h.press("pal-listbox-row-1");
+    assert_eq!(h.text_of("exec-out"), "", "clicking disabled row must never execute");
+    assert_eq!(h.text_of("open-out"), "true", "clicking disabled row must not close palette");
+    assert_eq!(
+        h.surface.store().try_row::<Accessibility>(row1_id).unwrap().selected(),
+        Some(AriaTriState::False),
+        "disabled row must never become aria-selected=true"
     );
 
     // 2,000 commands virtualized into 220px / 44px = 5 visible + 3 overscan = 8 mounted rows!
@@ -241,8 +331,29 @@ fn command_palette_renders_2000_items_in_o_viewport_and_executes_via_keyboard() 
         "expected O(viewport) rows for 2,000 commands, got {mounted_rows}"
     );
 
-    // ArrowDown skips disabled item 1 -> active_descendant jumps to row 2.
+    // 3. ArrowDown skips disabled item 1 -> active_descendant jumps to row 2, NEVER executes,
+    // and does NOT spuriously bump requested_scroll_seq while target row is already visible!
+    let seq_before = h
+        .surface
+        .store()
+        .try_row::<Scroll>(list_id)
+        .map_or(0, |s| s.requested_scroll_seq());
     h.keydown("pal-input", "ArrowDown", false);
+    assert_eq!(h.text_of("exec-out"), "", "ArrowDown must never execute a command");
+    let seq_after_in_view = h
+        .surface
+        .store()
+        .try_row::<Scroll>(list_id)
+        .map_or(0, |s| s.requested_scroll_seq());
+    assert_eq!(
+        seq_after_in_view, seq_before,
+        "in-viewport ArrowDown must not spuriously bump requested_scroll_seq"
+    );
+
+    // ArrowDown on listbox node itself also must never execute a command.
+    h.keydown("pal-listbox", "ArrowDown", false);
+    assert_eq!(h.text_of("exec-out"), "");
+
     let input_a11y_after = h.surface.store().try_row::<Accessibility>(input_id).unwrap();
     let rels_after = h
         .surface
@@ -251,7 +362,53 @@ fn command_palette_renders_2000_items_in_o_viewport_and_executes_via_keyboard() 
         .unwrap();
     assert_eq!(rels_after.active_descendant(), "pal-listbox-row-2");
 
-    // Empty-state renders when query matches nothing.
+    // Verify AccessKit resolves updated active_descendant to real row 2 node.
+    let update2 = ak.build_full_tree_update(h.surface.store(), &EmptyGeo, "Palette");
+    let row2_ak_id = ak.encode_store_node_id(row2_id);
+    let ak_input2 = update2
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == input_ak_id)
+        .map(|(_, n)| n)
+        .unwrap();
+    assert_eq!(ak_input2.active_descendant(), Some(row2_ak_id));
+
+    // Navigating past viewport (PageDown from row 2 -> row 8) DOES bump scroll_seq.
+    h.keydown("pal-input", "PageDown", false);
+    let seq_after_page = h
+        .surface
+        .store()
+        .try_row::<Scroll>(list_id)
+        .map_or(0, |s| s.requested_scroll_seq());
+    assert!(
+        seq_after_page != seq_before,
+        "off-viewport PageDown must scroll active row into view"
+    );
+
+    // User wheel-scrolls far down (y=4400 = row 100); pressing ArrowDown (row 8 -> row 9)
+    // must scroll back up using the LIVE scroll offset from `on_scroll`!
+    let mut scroll_batch = EventBatchBuf::new();
+    scroll_batch.push_scroll(SurfaceId::ROOT, list_id, TimestampUs(50), 0.0, 4400.0, 0.0, 0.0);
+    let _ = h.dispatch_events(scroll_batch.as_validated());
+    h.render();
+    let seq_before_back = h
+        .surface
+        .store()
+        .try_row::<Scroll>(list_id)
+        .map_or(0, |s| s.requested_scroll_seq());
+    h.keydown("pal-input", "ArrowDown", false);
+    let scroll_after_back = h.surface.store().try_row::<Scroll>(list_id).unwrap();
+    assert_ne!(
+        scroll_after_back.requested_scroll_seq(),
+        seq_before_back,
+        "ArrowDown after user scrolled away must scroll active row back into view"
+    );
+    assert!(
+        scroll_after_back.requested_scroll_y().unwrap_or(9999.0) < 1000.0,
+        "requested_scroll_y should bring row 9 back into view"
+    );
+
+    // Empty-state renders when query matches nothing; aria-controls clears so it never dangles.
     h.change_text("pal-input", "no-such-command-xyz");
     assert!(h.maybe_find("pal-empty").is_some());
     assert!(h.maybe_find("pal-listbox").is_none());
@@ -263,4 +420,22 @@ fn command_palette_renders_2000_items_in_o_viewport_and_executes_via_keyboard() 
     h.keydown("pal-input", "Enter", false);
     assert_eq!(h.text_of("exec-out"), "cmd-1337");
     assert_eq!(h.text_of("open-out"), "false");
+    assert_eq!(h.text_of("close-count"), "1:1");
+
+    // 4. Reopen and verify Escape + native `<dialog>` `close` custom event fires callbacks AT MOST ONCE.
+    h.press("btn-reopen");
+    assert_eq!(h.text_of("open-out"), "true");
+    let dialog_id_2 = h.find("pal");
+    h.keydown("pal-input", "Escape", false);
+    // Simulate Web native `<dialog closedby="any">` close event arriving right after Escape.
+    let mut custom_batch = EventBatchBuf::new();
+    custom_batch.push_custom(SurfaceId::ROOT, dialog_id_2, TimestampUs(99), "close", &[]);
+    let _ = h.dispatch_events(custom_batch.as_validated());
+    h.render();
+    assert_eq!(h.text_of("open-out"), "false");
+    assert_eq!(
+        h.text_of("close-count"),
+        "2:2",
+        "Escape + native dialog close must fire on_close and on_open_change(false) once per cycle"
+    );
 }
