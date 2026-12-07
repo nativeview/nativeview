@@ -511,7 +511,7 @@
       {
         "id": "adaptive-paint",
         "category": "ui-primitive",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -679,7 +679,7 @@
       {
         "id": "date-text",
         "category": "ui-primitive",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -743,7 +743,7 @@
       {
         "id": "gauge",
         "category": "ui-primitive",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -764,7 +764,7 @@
       {
         "id": "gpu-canvas",
         "category": "graphics",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {},
         "disposition": "keep",
@@ -773,7 +773,7 @@
       {
         "id": "graph-layout",
         "category": "layout",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {},
         "disposition": "keep",
@@ -782,7 +782,7 @@
       {
         "id": "haptics",
         "category": "os-service",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": true,
         "interface_id": "0x0016",
         "leaves": {
@@ -796,6 +796,15 @@
         },
         "disposition": "keep-and-harden",
         "summary": "Direct-FFI + declarative press haptics (`nv.haptic` 1-word 4-trigger table, X1 pre-dispatch interceptors, `NodeHapticExt` / `view!` props, `#[batchable]` HapticsBatch, `interaction` + `prepare`): Apple singleton `UIFeedbackGenerator` cache + macOS Force Touch, Android `View.performHapticFeedback` (API 34/30) + Compose `HapticFeedbackType` leaf, Windows `SimpleHapticsController` C11/C++20 leaf, Dart/Flutter `HapticFeedback`, Web single-sourced PWM `navigator.vibrate` (`nv_policy!`) + iOS Safari lazy/pooled switch overlay (`HapticWebSystem`), and `UnsupportedHapticsHost` on Linux."
+      },
+      {
+        "id": "icons",
+        "category": "graphics",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {},
+        "disposition": "keep-and-harden",
+        "summary": "Zero-cost Iconify-compatible vector icon definitions (32 B Copy IconDef over compile-time baked nv.svg SvgPicture), 4-byte-aligned NVIP v1 binary icon packs (sorted Key64 O(log N) lookup, alias dedup, SPDX license metadata), IconRegistry with lazy AssetSourceChain loading and MemoryPressureHub trimming, and nativeview-icons-macros."
       },
       {
         "id": "image",
@@ -821,7 +830,7 @@
       {
         "id": "inspector",
         "category": "devtools",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "skia": "verified",
@@ -833,7 +842,7 @@
       {
         "id": "island",
         "category": "web-interop",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "web": "verified"
@@ -880,7 +889,7 @@
       {
         "id": "media-fit",
         "category": "media",
-        "level": "L1",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -888,7 +897,7 @@
           "cxx": "verified",
           "dart": "verified"
         },
-        "disposition": "keep-and-wire",
+        "disposition": "keep",
         "summary": "Zero-platform-dependency shared ImageFit and ImageSampling WordEnums, pure aspect-preserving placement and sampling math, and cross-module generated value-set host mirrors (C/C++, Swift, Java, Dart, TypeScript)."
       },
       {
@@ -947,7 +956,7 @@
       {
         "id": "progress",
         "category": "ui-primitive",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -968,7 +977,7 @@
       {
         "id": "scroll-physics",
         "category": "input",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {},
         "disposition": "keep",
@@ -997,7 +1006,7 @@
       {
         "id": "shortcuts",
         "category": "input",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "web": "verified"
@@ -1094,7 +1103,7 @@
       {
         "id": "toggle",
         "category": "ui-primitive",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -1148,7 +1157,7 @@
       {
         "id": "web-element",
         "category": "web-interop",
-        "level": "L1",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "web": "verified"
@@ -1159,7 +1168,7 @@
       {
         "id": "web-html",
         "category": "web-interop",
-        "level": "L1",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "web": "verified"
