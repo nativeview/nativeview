@@ -274,34 +274,7 @@ jobs:
           fi
 
       - name: Run Android & Compose backend, pack, and module unit tests
-        run: |
-          ./packages/backends/compose/gradlew -p packages/backends/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/run-tests.sh testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/media-fit/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/image/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/image/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/svg/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/svg/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/canvas/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/canvas/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/toggle/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/toggle/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/gauge/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/gauge/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/progress/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/progress/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/date-text/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/date-text/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/charts/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/charts/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/text-input/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/text-input/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/native-component/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/native-component/compose testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/packs/standard-android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/linking/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/backends/compose/gradlew -p packages/modules/widgets/android testDebugUnitTest --no-daemon --console=plain
-          ./packages/modules/camera/android/run-tests.sh testDebugUnitTest --no-daemon --console=plain
+        run: ./scripts/test-android.sh --no-daemon --console=plain
 
   macos:
     name: macOS (Rust + Skia + AppKit + iOS + SwiftUI + Flutter)

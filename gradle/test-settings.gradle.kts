@@ -1,0 +1,89 @@
+// Unified multi-project Gradle settings for running all Android & Compose unit tests
+// in a single JVM invocation instead of cold-starting Gradle per subproject.
+//
+// Usage:
+//   ./scripts/test-android.sh
+//   ./gradlew -c gradle/test-settings.gradle.kts testDebugUnitTest --parallel --no-daemon
+
+pluginManagement {
+    plugins {
+        id("com.android.library") version "8.8.2"
+        id("org.jetbrains.kotlin.android") version "2.1.10"
+        id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
+    }
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+val repoRoot = settingsDir.parentFile
+
+rootProject.name = "nativeview-android-tests"
+rootProject.projectDir = repoRoot
+rootProject.buildFileName = "gradle/test-build.gradle.kts"
+
+// All Android & Compose library projects plus internal `io.github.nativeview:*` dependencies
+// required for local project/testFixtures substitution.
+val testProjects = linkedMapOf(
+    // Core & Runtime
+    "nativeview-host-java" to "packages/core/host-java",
+    "nativeview-android-runtime" to "gradle/android-runtime",
+    // Backends
+    "nativeview-backend-android" to "packages/backends/android",
+    "nativeview-backend-compose" to "packages/backends/compose",
+    // Framework
+    "nativeview-i18n-android" to "packages/framework/i18n/android",
+    // Modules
+    "nativeview-adaptive-paint-android" to "packages/modules/adaptive-paint/android",
+    "nativeview-app-scene-android" to "packages/modules/app-scene/android",
+    "nativeview-camera-android" to "packages/modules/camera/android",
+    "nativeview-canvas-android" to "packages/modules/canvas/android",
+    "nativeview-canvas-compose" to "packages/modules/canvas/compose",
+    "nativeview-charts-android" to "packages/modules/charts/android",
+    "nativeview-charts-compose" to "packages/modules/charts/compose",
+    "nativeview-clipboard-android" to "packages/modules/clipboard/android",
+    "nativeview-date-text-android" to "packages/modules/date-text/android",
+    "nativeview-date-text-compose" to "packages/modules/date-text/compose",
+    "nativeview-filesystem-android" to "packages/modules/filesystem/android",
+    "nativeview-gauge-android" to "packages/modules/gauge/android",
+    "nativeview-gauge-compose" to "packages/modules/gauge/compose",
+    "nativeview-haptics-android" to "packages/modules/haptics/android",
+    "nativeview-haptics-compose" to "packages/modules/haptics/compose",
+    "nativeview-image-android" to "packages/modules/image/android",
+    "nativeview-image-compose" to "packages/modules/image/compose",
+    "nativeview-linking-android" to "packages/modules/linking/android",
+    "nativeview-media-fit-android" to "packages/modules/media-fit/android",
+    "nativeview-native-component-android" to "packages/modules/native-component/android",
+    "nativeview-native-component-compose" to "packages/modules/native-component/compose",
+    "nativeview-progress-android" to "packages/modules/progress/android",
+    "nativeview-progress-compose" to "packages/modules/progress/compose",
+    "nativeview-secure-store-android" to "packages/modules/secure-store/android",
+    "nativeview-svg-android" to "packages/modules/svg/android",
+    "nativeview-svg-compose" to "packages/modules/svg/compose",
+    "nativeview-system-env-android" to "packages/modules/system-env/android",
+    "nativeview-text-input-android" to "packages/modules/text-input/android",
+    "nativeview-text-input-compose" to "packages/modules/text-input/compose",
+    "nativeview-toggle-android" to "packages/modules/toggle/android",
+    "nativeview-toggle-compose" to "packages/modules/toggle/compose",
+    "nativeview-tv-android" to "packages/modules/tv/android",
+    "nativeview-video-android" to "packages/modules/video/android",
+    "nativeview-webview-android" to "packages/modules/webview/android",
+    "nativeview-widgets-android" to "packages/modules/widgets/android",
+    // Standard Pack
+    "nativeview-standard-android" to "packages/packs/standard-android",
+)
+
+for ((artifactId, relPath) in testProjects) {
+    include(":$artifactId")
+    project(":$artifactId").projectDir = repoRoot.resolve(relPath)
+}

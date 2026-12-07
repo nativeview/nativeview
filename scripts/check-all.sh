@@ -478,8 +478,8 @@ fi
 DETECTED_ANDROID_SDK=""
 DETECTED_HOTSPOT_JAVA_HOME=""
 if unselected android; then :
-elif [ ! -x "$REPO_ROOT/packages/backends/compose/run-tests.sh" ]; then
-  skip_suite "Android Compose kit" "packages/backends/compose/run-tests.sh not found"
+elif [ ! -x "$REPO_ROOT/scripts/test-android.sh" ]; then
+  skip_suite "Android Compose kit" "scripts/test-android.sh not found"
 elif ! DETECTED_ANDROID_SDK="$(detect_android_sdk)"; then
   skip_suite "Android Compose kit" "Android SDK not found"
 elif ! DETECTED_HOTSPOT_JAVA_HOME="$(detect_hotspot_java_home)"; then
