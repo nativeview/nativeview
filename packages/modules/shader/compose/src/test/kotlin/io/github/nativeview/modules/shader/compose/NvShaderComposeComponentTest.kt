@@ -45,6 +45,7 @@ class NvShaderComposeComponentTest {
         timeS: Float = 0f,
         flags: Int = ShaderFlags.CLIP_TO_BOUNDS,
         borderRadius: Float = 0f,
+        cornerCurve: Int = NvTables.Values.CornerCurve.CIRCULAR,
     ): TestScene {
         val s = TestScene(capacity = 8, frameId = frameId, epoch = 1)
         val tbl = s.table(NvShaderTables.Shader.KEY, NvShaderTables.Shader.WORDS)
@@ -55,16 +56,24 @@ class NvShaderComposeComponentTest {
             .set(2, NvShaderTables.Shader.TIME_S, java.lang.Float.floatToRawIntBits(timeS))
             .set(2, NvShaderTables.Shader.SHADER_FLAGS, flags)
         s.primary(2, 0)
-        if (borderRadius > 0f) {
+        if (borderRadius > 0f || cornerCurve != NvTables.Values.CornerCurve.CIRCULAR) {
             val v = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, true)
             v.set(2, NvTables.Visual.BORDER_RADIUS, java.lang.Float.floatToRawIntBits(borderRadius))
+                .set(2, NvTables.Visual.CORNER_CURVE, cornerCurve)
         }
         return s
     }
 
-    private fun render(painter: NvShaderComposeComponent.ShaderComposePainter, snap: NvShaderSnapshot): ImageBitmap {
-        val img = ImageBitmap(32, 32)
-        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(32f, 32f)) {
+    private fun render(
+        painter: NvShaderComposeComponent.ShaderComposePainter,
+        snap: NvShaderSnapshot,
+        canvasW: Int = 32,
+        canvasH: Int = 32,
+        drawW: Float = canvasW.toFloat(),
+        drawH: Float = canvasH.toFloat(),
+    ): ImageBitmap {
+        val img = ImageBitmap(canvasW, canvasH)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(drawW, drawH)) {
             painter.draw(this, snap)
         }
         return img
@@ -187,5 +196,58 @@ class NvShaderComposeComponentTest {
         assertEquals(3, cache.bitmapCacheSize())
         comp.onMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL)
         assertEquals(0, cache.bitmapCacheSize())
+    }
+
+    @Test
+    fun composeAnimatePauseContinuousClipFractionalBoundsAndHugeRect() {
+        var nowMs = 1000L
+        val cache = ShaderRuntimeCache(8, 8, 128, 60f, false)
+        val comp = NvShaderComposeComponent(cache, nowUptimeMillis = { nowMs }, liveTickerEnabled = false)
+        val registry = NvComposeComponentRegistry().register(comp)
+        val state = NvSceneState()
+        val painter = comp.createPainter() as NvShaderComposeComponent.ShaderComposePainter
+
+        val animClip = ShaderFlags.CLIP_TO_BOUNDS or ShaderFlags.ANIMATE
+        val f1 = makeScene(
+            1L, ShaderPreset.MESH_GRADIENT, timeS = 1.0f, flags = animClip, borderRadius = 12f,
+            cornerCurve = NvTables.Values.CornerCurve.CONTINUOUS,
+        )
+        NvSceneCapture.capture(f1.reader(), { null }, state, registry)
+        val snap1 = state[f1.id(2)]?.component as NvShaderSnapshot
+        assertTrue(snap1.continuousCorners)
+
+        // Draw at t=1000ms (resolved 1.0s); continuous corner clips (0, 0) and paints (16, 16).
+        val img1 = render(painter, snap1)
+        assertEquals(1.0f, painter.lastResolvedTimeS, 1e-4f)
+        assertEquals(0, Color.alpha(img1.toPixelMap()[0, 0].toArgb()))
+        assertEquals(255, Color.alpha(img1.toPixelMap()[16, 16].toArgb()))
+
+        // Advance monotonic clock -> 1.75s; pause -> freezes at 1.75s even at t=8000ms.
+        nowMs = 1750L
+        render(painter, snap1)
+        assertEquals(1.75f, painter.lastResolvedTimeS, 1e-4f)
+
+        val snapPaused = snap1.copy(shaderFlags = animClip or ShaderFlags.PAUSED)
+        render(painter, snapPaused)
+        nowMs = 8000L
+        render(painter, snapPaused)
+        assertEquals(1.75f, painter.lastResolvedTimeS, 1e-4f)
+
+        // Base timeS change resets accumulated clock cleanly.
+        val snapReset = snap1.copy(timeS = 4.0f)
+        render(painter, snapReset)
+        nowMs = 8250L
+        render(painter, snapReset)
+        assertEquals(4.25f, painter.lastResolvedTimeS, 1e-4f)
+
+        // P1 #16: Unclipped fractional draw (20.25 x 20.25 on 32x32 canvas) must NOT overflow pixel (22, 22).
+        val snapUnclipped = snap1.copy(shaderFlags = 0, borderRadiusDp = 0f)
+        val imgFrac = render(painter, snapUnclipped, canvasW = 32, canvasH = 32, drawW = 20.25f, drawH = 20.25f)
+        assertEquals(255, Color.alpha(imgFrac.toPixelMap()[10, 10].toArgb()))
+        assertEquals(0, Color.alpha(imgFrac.toPixelMap()[22, 22].toArgb()))
+
+        // P1 #16: Huge finite rect (1e20 x 5e19) must clamp safely in Double with aspect preservation (no crash).
+        val hugeImg = render(painter, snapUnclipped, canvasW = 32, canvasH = 32, drawW = 1e20f, drawH = 5e19f)
+        assertEquals(255, Color.alpha(hugeImg.toPixelMap()[16, 16].toArgb()))
     }
 }

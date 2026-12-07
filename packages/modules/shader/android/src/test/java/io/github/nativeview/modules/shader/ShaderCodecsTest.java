@@ -162,6 +162,19 @@ public class ShaderCodecsTest {
         assertEquals(
                 ShaderSource.ValidationError.DISALLOWED_CONTROL_CHAR,
                 ShaderSource.validateText(ShaderSource.LANG_SKSL, "// \0\nhalf4 main(float2 p) {}"));
+        // P2 #24: Control chars checked BEFORE whitespace emptiness so "\0" / "\u0007" never report EMPTY.
+        assertEquals(
+                ShaderSource.ValidationError.DISALLOWED_CONTROL_CHAR,
+                ShaderSource.validateText(ShaderSource.LANG_SKSL, "\0"));
+        assertEquals(
+                ShaderSource.ValidationError.DISALLOWED_CONTROL_CHAR,
+                ShaderSource.validateText(ShaderSource.LANG_SKSL, "\u0007"));
+        assertEquals(
+                ShaderSource.ValidationError.DISALLOWED_CONTROL_CHAR,
+                ShaderSource.validateText(ShaderSource.LANG_SKSL, "   \0   "));
+        assertEquals(
+                ShaderSource.ValidationError.EMPTY,
+                ShaderSource.validateText(ShaderSource.LANG_SKSL, "   \t\r\n "));
 
         final byte[] encoded = new ShaderSource.Builder()
                 .sksl("half4 main(float2 p) { return half4(1.0); }")
@@ -185,5 +198,70 @@ public class ShaderCodecsTest {
         final byte[] badMask = encoded.clone();
         ByteBuffer.wrap(badMask).order(ByteOrder.LITTLE_ENDIAN).putInt(8, 0x07);
         assertFalse(ShaderSource.validate(rehashSource(badMask), 0, badMask.length));
+    }
+
+    /** Exact wire words produced by Rust `nativeview_shader::ShaderUniforms::write_words`. */
+    static final int[] RUST_UNIFORM_WORDS = {
+        0xA8B71634, 0xD47E2648, 0x0000000F, 0x40C84890, 0x03B95588, 0x00000001, 0x3F000000, 0x00000007,
+        0x6F6D4175, 0x00746E75, 0x7750D1A7, 0x061F2D55, 0x00000004, 0x3DCCCCCD, 0x3E4CCCCD, 0x3E99999A,
+        0x3ECCCCCD, 0x00000006, 0x74784575, 0x00006172, 0x7D62685B, 0x0A8376AE, 0x00000001, 0x3ECCCCCD,
+        0x0000000B, 0x73694475, 0x73726570, 0x006E6F69, 0xD36746F1, 0x12189A17, 0x00000001, 0x3F4CCCCD,
+        0x0000000A, 0x706D4175, 0x7574696C, 0x00006564, 0x233F2FBB, 0x22B39B66, 0x00000005, 0xFF28B4F0,
+        0x00000008, 0x69725075, 0x7972616D, 0xDAFA7639, 0x2E023288, 0x00000001, 0x3FE00000, 0x00000006,
+        0x65705375, 0x00006465, 0x40233F16, 0x91DF2F5A, 0x00000006, 0xFFFFFFF9, 0x00000005, 0x646F4D75,
+        0x00000065, 0xF189C601, 0xA872ADA9, 0x00000005, 0xFFFFC8B4, 0x00000005, 0x6E695475, 0x00000074,
+        0x95BBECC0, 0xC2A6ECC8, 0x00000003, 0x3E800000, 0x3F000000, 0x3F400000, 0x00000004, 0x72694475,
+        0x894F8B6F, 0xC4C1D9F5, 0x00000002, 0x3E99999A, 0x3F333333, 0x00000007, 0x6E654375, 0x00726574,
+        0x78A904F1, 0xE0ABAF76, 0x00000001, 0x41400000, 0x0000000A, 0x65724675, 0x6E657571, 0x00007963,
+        0x3FA2FB8D, 0xE1D3390C, 0x00000005, 0xFF2040FF, 0x00000007, 0x6C6F4375, 0x0041726F, 0x5CD200FB,
+        0xE244D281, 0x00000005, 0xFF80DC10, 0x00000007, 0x6C6F4375, 0x0042726F, 0x03AE4AD6, 0xE478BEC7,
+        0x00000001, 0x3FA00000, 0x0000000A, 0x746E4975, 0x69736E65, 0x00007974, 0xD92BC90A, 0xE753B061,
+        0x00000001, 0x42000000, 0x00000006, 0x61635375, 0x0000656C,
+    };
+
+    /** Exact wire words produced by Rust `nativeview_shader::ShaderSource::write_words`. */
+    static final int[] RUST_SOURCE_WORDS = {
+        0xACF555D1, 0x3BB679BD, 0x0000000F, 0x0000002B, 0x0000001E, 0x0000004B, 0x00000038, 0x666C6168,
+        0x616D2034, 0x66286E69, 0x74616F6C, 0x29702032, 0x72207B20, 0x72757465, 0x6168206E, 0x2834666C,
+        0x29302E31, 0x237D203B, 0x73726576, 0x206E6F69, 0x20303033, 0x760A7365, 0x2064696F, 0x6E69616D,
+        0x7B202928, 0x7266407D, 0x656D6761, 0x6620746E, 0x7366206E, 0x69616D5F, 0x2029286E, 0x40203E2D,
+        0x61636F6C, 0x6E6F6974, 0x20293028, 0x34636576, 0x3233663C, 0x207B203E, 0x75746572, 0x76206E72,
+        0x3C346365, 0x3E323366, 0x302E3128, 0x7D203B29, 0x74735B5B, 0x68637469, 0x656C6261, 0x68205D5D,
+        0x34666C61, 0x66286620, 0x74616F6C, 0x29702032, 0x72207B20, 0x72757465, 0x6168206E, 0x2834666C,
+        0x68302E31, 0x7D203B29,
+    };
+
+    static byte[] wordsToBytes(int[] words) {
+        final byte[] out = new byte[words.length * 4];
+        final ByteBuffer bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < words.length; i++) {
+            bb.putInt(i * 4, words[i]);
+        }
+        return out;
+    }
+
+    @Test
+    public void canonicalRustWireVectorsAndDefensiveBytesCopy() {
+        final byte[] uBytes = wordsToBytes(RUST_UNIFORM_WORDS);
+        final ShaderUniforms.View uv = ShaderUniforms.View.tryDecode(uBytes);
+        assertNotNull(uv);
+        assertEquals(0xD47E2648A8B71634L, uv.contentHash());
+        assertEquals(15, uv.size());
+        assertEquals(1.75f, uv.floatByHashOr(ShaderPresetEvaluator.U_SPEED, 0f));
+        assertEquals(-7, uv.intByHashOr(Xxh64.constId("uMode"), 0));
+
+        // P2 #25: `bytes()` returns a defensive copy so caller mutation never corrupts the view.
+        final byte[] copy = uv.bytes();
+        copy[0] ^= (byte) 0xFF;
+        assertEquals(0xD47E2648A8B71634L, uv.contentHash());
+
+        final byte[] sBytes = wordsToBytes(RUST_SOURCE_WORDS);
+        final ShaderSource.View sv = ShaderSource.View.tryDecode(sBytes);
+        assertNotNull(sv);
+        assertEquals(0x3BB679BDACF555D1L, sv.contentHash());
+        assertEquals("half4 main(float2 p) { return half4(1.0); }", sv.sksl());
+        assertEquals("#version 300 es\nvoid main() {}", sv.glslEs300());
+        assertEquals("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }", sv.wgsl());
+        assertEquals("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }", sv.msl());
     }
 }

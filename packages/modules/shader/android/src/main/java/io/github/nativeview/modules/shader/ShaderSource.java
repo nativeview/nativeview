@@ -44,7 +44,7 @@ public final class ShaderSource {
 
     /** Validates custom shader source text matching Rust {@code validate_shader_text}; returns {@code null} when valid. */
     public static ValidationError validateText(int lang, String src) {
-        if (src == null || src.trim().isEmpty()) {
+        if (src == null || src.isEmpty()) {
             return ValidationError.EMPTY;
         }
         final int byteLen;

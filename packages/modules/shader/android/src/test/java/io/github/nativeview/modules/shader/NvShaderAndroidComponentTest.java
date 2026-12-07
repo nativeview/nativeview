@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.shader;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -10,6 +11,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Shader;
 import android.view.View;
 import android.widget.FrameLayout;
 import io.github.nativeview.android.NvAndroidComponentRegistry;
@@ -23,6 +25,10 @@ import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.shader.generated.NvShaderTables;
 import io.github.nativeview.modules.shader.generated.NvShaderTables.Values.ShaderPreset;
 import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -36,6 +42,18 @@ import org.robolectric.annotation.GraphicsMode;
 public class NvShaderAndroidComponentTest {
     private static TestScene shaderScene(
             long frameId, int preset, int sourceId, int uniformsId, float timeS, int flags, float borderRadius) {
+        return shaderScene(frameId, preset, sourceId, uniformsId, timeS, flags, borderRadius, NvTables.Values.CornerCurve.CIRCULAR);
+    }
+
+    private static TestScene shaderScene(
+            long frameId,
+            int preset,
+            int sourceId,
+            int uniformsId,
+            float timeS,
+            int flags,
+            float borderRadius,
+            int cornerCurve) {
         final TestScene s = new TestScene(16, frameId, 1);
         s.node(2, 1, 0f, 0f, 32f, 32f);
         final PackedTable t = s.table(NvShaderTables.Shader.KEY, NvShaderTables.Shader.WORDS, false);
@@ -45,9 +63,10 @@ public class NvShaderAndroidComponentTest {
                 .set(t, 2, NvShaderTables.Shader.TIME_S, Float.floatToRawIntBits(timeS))
                 .set(t, 2, NvShaderTables.Shader.SHADER_FLAGS, flags)
                 .primary(2, 0);
-        if (borderRadius > 0f) {
+        if (borderRadius > 0f || cornerCurve != NvTables.Values.CornerCurve.CIRCULAR) {
             final PackedTable v = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, true);
-            s.set(v, 2, NvTables.Visual.BORDER_RADIUS, Float.floatToRawIntBits(borderRadius));
+            s.set(v, 2, NvTables.Visual.BORDER_RADIUS, Float.floatToRawIntBits(borderRadius))
+                    .set(v, 2, NvTables.Visual.CORNER_CURVE, cornerCurve);
         }
         return s;
     }
@@ -170,5 +189,131 @@ public class NvShaderAndroidComponentTest {
 
         comp.onMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL);
         assertEquals(0, cache.bitmapCacheSize());
+    }
+
+    @Test
+    public void customUniformIsolationAndFailedSentinelNonPoisoning() {
+        final Map<String, String> state = new HashMap<>();
+        final AtomicBoolean failNextBind = new AtomicBoolean(false);
+        final Shader sentinelShader = new android.graphics.LinearGradient(
+                0f, 0f, 1f, 1f, 0xFF000000, 0xFFFFFFFF, Shader.TileMode.CLAMP);
+        final ShaderRuntimeCache.RuntimeShaderFactory fakeFactory = new ShaderRuntimeCache.RuntimeShaderFactory() {
+            @Override public Object tryCompile(String agsl) { return sentinelShader; }
+            @Override public Shader asShader(Object compiled) { return (Shader) compiled; }
+            @Override public ShaderRuntimeCache.UniformSink sinkFor(Object compiled) {
+                if (failNextBind.getAndSet(false)) {
+                    throw new RuntimeException("simulated transient bind failure");
+                }
+                return new ShaderRuntimeCache.UniformSink() {
+                    @Override public void setFloat1(String n, float v0) { state.put(n, "f1:" + v0); }
+                    @Override public void setFloat2(String n, float v0, float v1) { state.put(n, "f2:" + v0 + "," + v1); }
+                    @Override public void setFloat3(String n, float v0, float v1, float v2) { state.put(n, "f3:" + v0 + "," + v1 + "," + v2); }
+                    @Override public void setFloat4(String n, float v0, float v1, float v2, float v3) {
+                        state.put(n, "f4:" + v0 + "," + v1 + "," + v2 + "," + v3);
+                    }
+                    @Override public void setInt1(String n, int v0) { state.put(n, "i1:" + v0); }
+                };
+            }
+        };
+
+        final ShaderRuntimeCache cache = new ShaderRuntimeCache(8, 4, 256, 60f, true, fakeFactory);
+        final ShaderSource.View customSrc = ShaderSource.View.tryDecode(
+                new ShaderSource.Builder().sksl("half4 main(float2 p) { return half4(1.0); }").encode());
+        final ShaderUniforms.View nodeAUniforms = ShaderUniforms.View.tryDecode(
+                new ShaderUniforms.Builder()
+                        .setFloat("uGain", 0.75f)
+                        .setColor("uTint", 255, 0, 0, 255)
+                        .setInt("uMode", 42)
+                        .encode());
+        final ShaderUniforms.View nodeBUniforms = ShaderUniforms.View.tryDecode(
+                new ShaderUniforms.Builder()
+                        .setFloat("uGain", 0.25f)
+                        .encode());
+
+        // Node A sets uGain, uTint, uMode.
+        assertNotNull(cache.prepareRuntimeShader(ShaderPreset.CUSTOM, customSrc, 32f, 32f, 0f, 1f, nodeAUniforms));
+        assertEquals(1, cache.compileAttempts());
+        assertEquals("f1:0.75", state.get("uGain"));
+        assertEquals("f4:1.0,0.0,0.0,1.0", state.get("uTint"));
+        assertEquals("i1:42", state.get("uMode"));
+
+        // P0 #7: Node B omits uTint and uMode -> both MUST be zero-reset so Node B never inherits Node A's stale values!
+        assertNotNull(cache.prepareRuntimeShader(ShaderPreset.CUSTOM, customSrc, 32f, 32f, 0f, 1f, nodeBUniforms));
+        assertEquals(1, cache.compileAttempts());
+        assertEquals("f1:0.25", state.get("uGain"));
+        assertEquals("f4:0.0,0.0,0.0,0.0", state.get("uTint"));
+        assertEquals("i1:0", state.get("uMode"));
+
+        // P1 #22: Transient bind failure MUST NOT poison cached shader with FAILED_SENTINEL!
+        failNextBind.set(true);
+        assertNull(cache.prepareRuntimeShader(ShaderPreset.CUSTOM, customSrc, 32f, 32f, 0f, 1f, nodeAUniforms));
+        assertNotNull(cache.prepareRuntimeShader(ShaderPreset.CUSTOM, customSrc, 32f, 32f, 0f, 1f, nodeAUniforms));
+        assertEquals("valid compiled shader must remain cached without recompiling", 1, cache.compileAttempts());
+
+        // P1 #15: 64-bit time quantization clamps huge values safely & raster dims preserve aspect ratio.
+        assertEquals((long) 1e15, ShaderRuntimeCache.quantizeTimeS(1e30f, 60.0));
+        assertEquals((long) -1e15, ShaderRuntimeCache.quantizeTimeS(-1e30f, 60.0));
+        assertEquals(0L, ShaderRuntimeCache.quantizeTimeS(Float.NaN, 60.0));
+        final int[] dims = new int[2];
+        assertTrue(ShaderRuntimeCache.resolveRasterDimensions(1e20, 5e19, 2048, dims));
+        assertEquals(2048, dims[0]);
+        assertEquals(1024, dims[1]);
+    }
+
+    @Test
+    public void monotonicAnimatePauseResetAndContinuousCorners() {
+        final Context context = RuntimeEnvironment.getApplication();
+        final FrameLayout root = new FrameLayout(context);
+        final AtomicLong fakeClockMs = new AtomicLong(1000L);
+        final ShaderRuntimeCache cache = new ShaderRuntimeCache(8, 8, 256, 60f, false);
+        final NvShaderAndroidComponent comp = new NvShaderAndroidComponent(cache, fakeClockMs::get, false);
+        final NvSceneRenderer renderer = new NvSceneRenderer(
+                context, root, 1f, new NvAndroidComponentRegistry().register(comp));
+        final TestResourceHost host = new TestResourceHost();
+
+        // Start running at t=1000ms with base timeS=1.0 and continuous corner curve.
+        final int animClip = ShaderFlags.CLIP_TO_BOUNDS | ShaderFlags.ANIMATE;
+        final TestScene f1 = shaderScene(
+                1L, ShaderPreset.MESH_GRADIENT, 0, 0, 1.0f, animClip, 12f, NvTables.Values.CornerCurve.CONTINUOUS);
+        renderer.apply(f1.reader(), host);
+        final int nid = f1.id(2);
+        assertTrue(comp.hasLiveNodes());
+        assertEquals(1.0f, comp.resolvedTimeForTesting(nid), 1e-4f);
+
+        // Advance clock by 500ms -> resolved time advances to 1.5s.
+        fakeClockMs.set(1500L);
+        assertEquals(1.5f, comp.resolvedTimeForTesting(nid), 1e-4f);
+
+        // Render with CONTINUOUS corners: corner (0, 0) clipped, center (16, 16) opaque.
+        final Bitmap bmp = renderView(renderer.viewOf(nid), 32, 32);
+        assertEquals(0, Color.alpha(bmp.getPixel(0, 0)));
+        assertEquals(255, Color.alpha(bmp.getPixel(16, 16)));
+
+        // Pause at t=2250ms -> accumulates 1.25s, stops live nodes, freezes at 2.25s.
+        fakeClockMs.set(2250L);
+        final TestScene f2 = shaderScene(
+                2L, ShaderPreset.MESH_GRADIENT, 0, 0, 1.0f, animClip | ShaderFlags.PAUSED, 12f, NvTables.Values.CornerCurve.CONTINUOUS);
+        f2.setDirty(new int[] {2});
+        renderer.apply(f2.reader(), host);
+        assertFalse(comp.hasLiveNodes());
+        fakeClockMs.set(9000L);
+        assertEquals(2.25f, comp.resolvedTimeForTesting(nid), 1e-4f);
+
+        // Resume at t=9000ms, advance to 9500ms -> 2.75s.
+        final TestScene f3 = shaderScene(
+                3L, ShaderPreset.MESH_GRADIENT, 0, 0, 1.0f, animClip, 12f, NvTables.Values.CornerCurve.CONTINUOUS);
+        f3.setDirty(new int[] {2});
+        renderer.apply(f3.reader(), host);
+        assertTrue(comp.hasLiveNodes());
+        fakeClockMs.set(9500L);
+        assertEquals(2.75f, comp.resolvedTimeForTesting(nid), 1e-4f);
+
+        // Change base timeS to 5.0 -> resets accumulated elapsed time.
+        final TestScene f4 = shaderScene(
+                4L, ShaderPreset.MESH_GRADIENT, 0, 0, 5.0f, animClip, 12f, NvTables.Values.CornerCurve.CONTINUOUS);
+        f4.setDirty(new int[] {2});
+        renderer.apply(f4.reader(), host);
+        fakeClockMs.set(9750L);
+        assertEquals(5.25f, comp.resolvedTimeForTesting(nid), 1e-4f);
     }
 }

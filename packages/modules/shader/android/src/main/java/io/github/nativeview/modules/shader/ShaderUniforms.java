@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -119,10 +120,7 @@ public final class ShaderUniforms {
         }
 
         public byte[] bytes() {
-            if (offset == 0 && length == bytes.length) return bytes;
-            final byte[] copy = new byte[length];
-            System.arraycopy(bytes, offset, copy, 0, length);
-            return copy;
+            return Arrays.copyOfRange(bytes, offset, offset + length);
         }
 
         /** Iterates every entry in canonical sorted order. */
