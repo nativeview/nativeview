@@ -355,22 +355,25 @@ impl StudioWorkspaceModule {
         let scale_changed = fetched_env
             .as_ref()
             .is_some_and(|e| self.app.set_text_scale(e.theme.font_scale()));
-        let (state_changed, active_view, panel_open) = self.update_state(|state| {
-            let mut changed = fetched_env.is_some_and(|e| state.apply_system_env(e));
+        let (env_changed, url_changed, active_view, panel_open, frame_count) = self.update_state(|state| {
+            let env_changed = fetched_env.is_some_and(|e| state.apply_system_env(e));
+            let mut url_changed = false;
             for url in &pending_urls {
-                changed |= direct_host::apply_launch_url(state, url);
+                url_changed |= direct_host::apply_launch_url(state, url);
             }
-            (changed, state.current.active_view, state.current.studio.panel_open)
+            (env_changed, url_changed, state.current.active_view, state.current.studio.panel_open, state.frame_count)
         });
         let caps = direct_host::desktop_menu_capabilities(Some(&direct), slots);
         let items = build_studio_menu(active_view, panel_open, caps.has_app_menu_bar);
         if direct_host::install_desktop_menu(Some(&direct), slots, self.surface_id.raw(), items) {
             self.last_synced_menu_state = Some((active_view, panel_open));
         }
-        if state_changed {
+        if url_changed {
             self.persist_if_dirty();
+        } else if env_changed {
+            self.last_persisted_frame_count = frame_count;
         }
-        state_changed || scale_changed || self.mounted
+        env_changed || url_changed || scale_changed || self.mounted
     }
 
     /// Two-way incremental sync: pushes O(1) checkbox & radio patches when view or panel changes.

@@ -18,17 +18,20 @@ use super::{
     STUDIO_BROWSER_STORAGE_NAMESPACE, STUDIO_SNAPSHOT_SCHEMA_VERSION, USER_FRAME0_FILE_NAME,
 };
 
-/// Sanitizes an arbitrary path into a valid `nativeview-storage` namespace identifier.
+/// Sanitizes an arbitrary path into a collision-resistant `nativeview-storage` namespace
+/// identifier suffixed with the 64-bit XXH64 digest of the full path.
 #[must_use]
 pub fn namespace_from_path(dir: &Path) -> String {
-    let raw = dir
+    let full = dir.to_string_lossy();
+    let hash = xxh64(full.as_bytes(), 0);
+    let stem = dir
         .file_name()
         .and_then(|s| s.to_str())
         .or_else(|| dir.to_str())
         .unwrap_or(STUDIO_BROWSER_STORAGE_NAMESPACE);
-    let mut cleaned = String::with_capacity(raw.len().min(64));
-    for ch in raw.chars() {
-        if cleaned.len() >= 64 {
+    let mut cleaned = String::with_capacity(stem.len().min(47) + 17);
+    for ch in stem.chars() {
+        if cleaned.len() >= 47 {
             break;
         }
         if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
@@ -37,11 +40,14 @@ pub fn namespace_from_path(dir: &Path) -> String {
             cleaned.push('_');
         }
     }
-    let trimmed = cleaned.trim_matches('.');
-    if !trimmed.is_empty() && validate_namespace(trimmed).is_ok() {
-        trimmed.to_owned()
+    if cleaned.is_empty() {
+        cleaned.push_str("studio");
+    }
+    let candidate = format!("{cleaned}_{hash:016x}");
+    if validate_namespace(&candidate).is_ok() {
+        candidate
     } else {
-        STUDIO_BROWSER_STORAGE_NAMESPACE.to_owned()
+        format!("studio_{hash:016x}")
     }
 }
 
@@ -70,16 +76,38 @@ pub(super) fn metadata_write_ops(
     ]
 }
 
+pub(super) fn reset_write_ops() -> [StorageWriteOp; 5] {
+    [
+        StorageWriteOp::Delete {
+            key: KV_KEY_STATE_BLOB.to_vec(),
+        },
+        StorageWriteOp::Delete {
+            key: KV_KEY_GENERATION.to_vec(),
+        },
+        StorageWriteOp::Delete {
+            key: KV_KEY_SCHEMA_VERSION.to_vec(),
+        },
+        StorageWriteOp::Delete {
+            key: KV_KEY_ACTIVE_VIEW.to_vec(),
+        },
+        StorageWriteOp::Delete {
+            key: KV_KEY_CHECKSUM.to_vec(),
+        },
+    ]
+}
+
 fn read_u64_le<B: StorageBackend>(
     backend: &B,
     namespace: &str,
     key: &[u8],
-) -> Result<Option<u64>, PersistError> {
+) -> Result<Option<u64>, StorageError> {
     let Some(bytes) = backend.get(namespace, key)? else {
         return Ok(None);
     };
     let Ok(arr) = <[u8; 8]>::try_from(bytes.as_slice()) else {
-        return Ok(None);
+        return Err(StorageError::Corrupt(
+            "expected 8-byte u64 LE metadata entry".into(),
+        ));
     };
     Ok(Some(u64::from_le_bytes(arr)))
 }
@@ -88,12 +116,14 @@ fn read_u32_le<B: StorageBackend>(
     backend: &B,
     namespace: &str,
     key: &[u8],
-) -> Result<Option<u32>, PersistError> {
+) -> Result<Option<u32>, StorageError> {
     let Some(bytes) = backend.get(namespace, key)? else {
         return Ok(None);
     };
     let Ok(arr) = <[u8; 4]>::try_from(bytes.as_slice()) else {
-        return Ok(None);
+        return Err(StorageError::Corrupt(
+            "expected 4-byte u32 LE metadata entry".into(),
+        ));
     };
     Ok(Some(u32::from_le_bytes(arr)))
 }
@@ -123,51 +153,94 @@ impl<B: StorageBackend> KvWorkspaceStore<B> {
         let _ = backend.open(&namespace)?;
 
         let mut recovery = PersistRecoveryStats::default();
-        let stored_schema = read_u32_le(&backend, &namespace, KV_KEY_SCHEMA_VERSION)?;
-        let mut generation = read_u64_le(&backend, &namespace, KV_KEY_GENERATION)?.unwrap_or(0);
+        let mut generation = 0u64;
+        let mut corrupt_metadata = false;
 
-        if let Some(actual) = stored_schema {
-            if actual > STUDIO_SNAPSHOT_SCHEMA_VERSION {
-                return Err(PersistError::Persistence(PersistenceError::SchemaMismatch {
-                    expected: STUDIO_SNAPSHOT_SCHEMA_VERSION,
-                    actual,
-                }));
+        let stored_schema = match read_u32_le(&backend, &namespace, KV_KEY_SCHEMA_VERSION) {
+            Ok(v) => v,
+            Err(StorageError::Corrupt(_)) => {
+                corrupt_metadata = true;
+                None
             }
-            if actual < STUDIO_SNAPSHOT_SCHEMA_VERSION {
-                if let Some(old_blob) = backend.get(&namespace, KV_KEY_STATE_BLOB)? {
-                    let backup_key = format!("workspace/state.v{actual}").into_bytes();
-                    backend.commit_batch(
-                        &namespace,
-                        &[
-                            StorageWriteOp::Put {
-                                key: backup_key,
-                                value: old_blob,
-                            },
-                            StorageWriteOp::Delete {
-                                key: KV_KEY_STATE_BLOB.to_vec(),
-                            },
-                        ],
-                    )?;
-                }
-                recovery.rotated_from_older_schema = Some(actual);
-                generation = 0;
+            Err(err) => return Err(PersistError::Storage(err)),
+        };
+        if !corrupt_metadata {
+            match read_u64_le(&backend, &namespace, KV_KEY_GENERATION) {
+                Ok(v) => generation = v.unwrap_or(0),
+                Err(StorageError::Corrupt(_)) => corrupt_metadata = true,
+                Err(err) => return Err(PersistError::Storage(err)),
             }
         }
 
-        let initial_state = match backend.get(&namespace, KV_KEY_STATE_BLOB) {
-            Ok(Some(bytes)) => match WorkspaceState::from_bytes(&bytes) {
-                Some(decoded) => {
-                    recovery.loaded_from_disk = true;
-                    recovery.generation = generation;
-                    decoded
+        let initial_state = if corrupt_metadata {
+            Self::recover_corrupt(&backend, &namespace, None, &mut recovery, &mut generation)?
+        } else {
+            let mut rotated_corrupt = false;
+            if let Some(actual) = stored_schema {
+                if actual > STUDIO_SNAPSHOT_SCHEMA_VERSION {
+                    return Err(PersistError::Persistence(PersistenceError::SchemaMismatch {
+                        expected: STUDIO_SNAPSHOT_SCHEMA_VERSION,
+                        actual,
+                    }));
                 }
-                None => Self::recover_corrupt(&backend, &namespace, Some(bytes), &mut recovery, &mut generation)?,
-            },
-            Ok(None) => WorkspaceState::default(),
-            Err(StorageError::Corrupt(_)) => {
-                Self::recover_corrupt(&backend, &namespace, None, &mut recovery, &mut generation)?
+                if actual < STUDIO_SNAPSHOT_SCHEMA_VERSION {
+                    match backend.get(&namespace, KV_KEY_STATE_BLOB) {
+                        Ok(old_blob) => {
+                            let mut ops = Vec::with_capacity(4);
+                            if let Some(blob) = old_blob {
+                                ops.push(StorageWriteOp::Put {
+                                    key: format!("workspace/state.v{actual}").into_bytes(),
+                                    value: blob,
+                                });
+                            }
+                            ops.push(StorageWriteOp::Delete {
+                                key: KV_KEY_STATE_BLOB.to_vec(),
+                            });
+                            ops.push(StorageWriteOp::Put {
+                                key: KV_KEY_SCHEMA_VERSION.to_vec(),
+                                value: STUDIO_SNAPSHOT_SCHEMA_VERSION.to_le_bytes().to_vec(),
+                            });
+                            ops.push(StorageWriteOp::Put {
+                                key: KV_KEY_GENERATION.to_vec(),
+                                value: 0u64.to_le_bytes().to_vec(),
+                            });
+                            backend.commit_batch(&namespace, &ops)?;
+                            recovery.rotated_from_older_schema = Some(actual);
+                            generation = 0;
+                        }
+                        Err(StorageError::Corrupt(_)) => {
+                            rotated_corrupt = true;
+                        }
+                        Err(err) => return Err(PersistError::Storage(err)),
+                    }
+                }
             }
-            Err(err) => return Err(PersistError::Storage(err)),
+
+            if rotated_corrupt {
+                Self::recover_corrupt(&backend, &namespace, None, &mut recovery, &mut generation)?
+            } else {
+                match backend.get(&namespace, KV_KEY_STATE_BLOB) {
+                    Ok(Some(bytes)) => match WorkspaceState::from_bytes(&bytes) {
+                        Some(decoded) => {
+                            recovery.loaded_from_disk = true;
+                            recovery.generation = generation;
+                            decoded
+                        }
+                        None => Self::recover_corrupt(
+                            &backend,
+                            &namespace,
+                            Some(bytes),
+                            &mut recovery,
+                            &mut generation,
+                        )?,
+                    },
+                    Ok(None) => WorkspaceState::default(),
+                    Err(StorageError::Corrupt(_)) => {
+                        Self::recover_corrupt(&backend, &namespace, None, &mut recovery, &mut generation)?
+                    }
+                    Err(err) => return Err(PersistError::Storage(err)),
+                }
+            }
         };
 
         Ok(Self {
@@ -307,23 +380,7 @@ impl<B: StorageBackend> KvWorkspaceStore<B> {
 
     /// Clears persisted state and metadata entries from the underlying [`StorageBackend`].
     pub fn reset(&mut self) -> Result<(), PersistError> {
-        let ops = [
-            StorageWriteOp::Delete {
-                key: KV_KEY_STATE_BLOB.to_vec(),
-            },
-            StorageWriteOp::Delete {
-                key: KV_KEY_GENERATION.to_vec(),
-            },
-            StorageWriteOp::Delete {
-                key: KV_KEY_SCHEMA_VERSION.to_vec(),
-            },
-            StorageWriteOp::Delete {
-                key: KV_KEY_ACTIVE_VIEW.to_vec(),
-            },
-            StorageWriteOp::Delete {
-                key: KV_KEY_CHECKSUM.to_vec(),
-            },
-        ];
+        let ops = reset_write_ops();
         self.backend.commit_batch(&self.namespace, &ops)?;
         self.generation = 0;
         self.initial_state = WorkspaceState::default();

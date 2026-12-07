@@ -13,6 +13,7 @@ import { runCoreControlsSuite } from "./core_controls.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
 import { runLinkingWebSuite } from "./linking.mjs";
+import { runStudioStoragePersistenceSuite } from "./studio_views.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad.mjs";
 import { runVectorSectionSuite } from "./vector_section.mjs";
 
@@ -94,6 +95,13 @@ const ONLY_SUITES = {
   "tv-gamepad": {
     ...KITCHEN_SINK,
     run: (ctx) => runTvGamepadE2eSuite(ctx),
+  },
+  "storage-persistence": {
+    bundle: "studio",
+    url: "?app=studio&ws=off&reset=1",
+    ready: () =>
+      window.__nvBundle === "studio" && window.__nvController?.app_name === "StudioWorkspaceApp",
+    run: (ctx) => runStudioStoragePersistenceSuite(ctx),
   },
 };
 

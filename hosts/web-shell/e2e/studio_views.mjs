@@ -462,4 +462,126 @@ export async function runKitchenSinkAndStudioViewSuites({ cdp, baseUrl }) {
   console.log(
     `    PASS Studio Workbench View (presets all/desktop/tablet/mobile, 3 frames + 9 host cards non-collapsed & non-overlapping)`
   );
+
+  await runStudioStoragePersistenceSuite({ cdp, baseUrl });
+}
+
+/**
+ * Verifies real browser `window.localStorage` persistence through `nativeview-storage-web`
+ * (`BrowserLocalStorageDriver` / `nv:kv:v1:studio_workspace:*`) across a full page reload,
+ * independent of the shell's `nv:snap:`/`nv:state:` snapshot keys.
+ */
+export async function runStudioStoragePersistenceSuite({ cdp, baseUrl }) {
+  console.log("==> Testing Studio BrowserLocalStorageDriver persistence across reload...");
+  const kvPrefix = "nv:kv:v1:studio_workspace:";
+  const persistedBlockText = "Persisted via BrowserLocalStorageDriver";
+
+  // 1. Clean reset via `?reset=1` clears any stale KV entries.
+  await cdp.send("Page.navigate", { url: `${baseUrl}/?app=studio&ws=off&reset=1` });
+  await waitForCondition(
+    cdp,
+    "Studio mounted cleanly after ?reset=1",
+    () =>
+      window.__nvBundle === "studio" &&
+      window.__nvController?.app_name === "StudioWorkspaceApp" &&
+      Boolean(document.querySelector('[data-testid="nav-docs"]')) &&
+      Boolean(document.querySelector('[data-testid="nav-workbench"]'))
+  );
+
+  const keysAfterReset = await evalJs(
+    cdp,
+    `Object.keys(localStorage).filter((k) => k.startsWith(${JSON.stringify(kvPrefix)}))`
+  );
+  if (keysAfterReset.length !== 0) {
+    throw new Error(`Expected ?reset=1 to clear ${kvPrefix}*, got ${JSON.stringify(keysAfterReset)}`);
+  }
+
+  // 2. Mutate Studio state in Docs and switch active view to Workbench so BrowserStorage commits.
+  await clickElement(cdp, `document.querySelector('[data-testid="nav-docs"]')`, "nav-docs");
+  await waitForCondition(
+    cdp,
+    "Docs view mounted with clean seeded state",
+    () => (document.querySelector('[data-testid="docs-header"]')?.innerText || "").includes("7 blocks | 1/2 checks")
+  );
+  await typeIntoInput(
+    cdp,
+    `document.querySelector('[data-testid="doc-new-block-input"]')`,
+    persistedBlockText,
+    "doc-new-block-input"
+  );
+  await clickElement(
+    cdp,
+    `document.querySelector('[data-testid="doc-new-block-submit"]')`,
+    "doc-new-block-submit"
+  );
+  await waitForCondition(
+    cdp,
+    "New block persisted in Docs",
+    `() => (document.querySelector('[data-testid="docs-blocks-list"]')?.innerText || "").includes(${JSON.stringify(persistedBlockText)})`
+  );
+  await clickElement(cdp, `document.querySelector('[data-testid="doc-check-7"]')`, "doc-check-7");
+  await waitForCondition(
+    cdp,
+    "Checklist item toggled to 2/2 checks",
+    () => (document.querySelector('[data-testid="docs-header"]')?.innerText || "").includes("2/2 checks")
+  );
+  await clickElement(cdp, `document.querySelector('[data-testid="nav-workbench"]')`, "nav-workbench");
+  await waitForCondition(
+    cdp,
+    "Workbench view active and BrowserStorage committed nv:kv:v1:studio_workspace:* keys",
+    `() => Boolean(document.querySelector('[data-testid="wb-viewport-grid"]')) &&
+      Object.keys(localStorage).filter((k) => k.startsWith(${JSON.stringify(kvPrefix)})).length >= 5`
+  );
+
+  // 3. Remove shell snapshot keys so ONLY `nativeview-storage-web`'s `nv:kv:v1:studio_workspace:*`
+  //    entries can restore state, then perform a full page reload.
+  const kvSnapshot = await evalJs(
+    cdp,
+    `(() => {
+      for (const k of Object.keys(localStorage)) {
+        if (k.startsWith('nv:snap:') || k.startsWith('nv:state:')) {
+          localStorage.removeItem(k);
+        }
+      }
+      const entries = Object.keys(localStorage)
+        .filter((k) => k.startsWith(${JSON.stringify(kvPrefix)}))
+        .map((k) => [k, localStorage.getItem(k)]);
+      return entries;
+    })()`
+  );
+  if (kvSnapshot.length < 5 || !kvSnapshot.every(([, v]) => typeof v === "string" && v.startsWith("v1:"))) {
+    throw new Error(`Expected >= 5 v1:-prefixed BrowserStorage entries, got ${JSON.stringify(kvSnapshot)}`);
+  }
+
+  await cdp.send("Page.navigate", { url: `${baseUrl}/?app=studio&ws=off` });
+  await waitForCondition(
+    cdp,
+    "Reloaded Studio rehydrated directly into Workbench from BrowserLocalStorageDriver",
+    () =>
+      window.__nvBundle === "studio" &&
+      window.__nvController?.app_name === "StudioWorkspaceApp" &&
+      Boolean(document.querySelector('[data-testid="wb-viewport-grid"]'))
+  );
+
+  await clickElement(cdp, `document.querySelector('[data-testid="nav-docs"]')`, "nav-docs after reload");
+  await waitForCondition(
+    cdp,
+    "Reloaded Docs retained persisted block and 2/2 checks from BrowserLocalStorageDriver",
+    `() => {
+      const hdr = document.querySelector('[data-testid="docs-header"]')?.innerText || '';
+      const list = document.querySelector('[data-testid="docs-blocks-list"]')?.innerText || '';
+      return hdr.includes('8 blocks | 2/2 checks') && list.includes(${JSON.stringify(persistedBlockText)});
+    }`
+  );
+
+  // 4. Clean up via `?reset=1` so subsequent suites start with empty localStorage.
+  await cdp.send("Page.navigate", { url: `${baseUrl}/?app=studio&ws=off&reset=1` });
+  await waitForCondition(
+    cdp,
+    "Final ?reset=1 cleared BrowserStorage keys and restored default Board",
+    `() => window.__nvController?.app_name === 'StudioWorkspaceApp' &&
+      Boolean(document.querySelector('[data-testid="board-search-input"]')) &&
+      Object.keys(localStorage).filter((k) => k.startsWith(${JSON.stringify(kvPrefix)})).length === 0`
+  );
+  console.log("    PASS Studio BrowserLocalStorageDriver persistence across reload (5+ v1: keys, Workbench + Docs state restored, ?reset=1 cleared)");
 }

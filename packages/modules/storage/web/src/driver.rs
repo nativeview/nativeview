@@ -318,63 +318,75 @@ impl<D: KeyValueDriver> StorageBackend for LocalStorageBackend<D> {
             return Ok(());
         }
 
-        // Pre-encode every op before touching storage so invalid inputs never partially mutate.
-        enum EncodedOp {
-            Put(String, String),
-            Delete(String),
-        }
-        let mut encoded = Vec::with_capacity(ops.len());
-        let mut snapshots: HashMap<String, Option<String>> = HashMap::new();
+        // Coalesce operations last-write-wins per unique encoded key before touching storage so
+        // invalid inputs never partially mutate and redundant overwrites never inflate quota.
+        let mut coalesced: BTreeMap<String, Option<String>> = BTreeMap::new();
         for op in ops {
             match op {
                 StorageWriteOp::Put { key, value } => {
                     let full_key = encode_storage_key(&self.key_prefix, namespace, key)?;
                     let val = encode_storage_value(value)?;
-                    if !snapshots.contains_key(&full_key) {
-                        let prev = self.driver.get_item(&full_key)?;
-                        snapshots.insert(full_key.clone(), prev);
-                    }
-                    encoded.push(EncodedOp::Put(full_key, val));
+                    coalesced.insert(full_key, Some(val));
                 }
                 StorageWriteOp::Delete { key } => {
                     let full_key = encode_storage_key(&self.key_prefix, namespace, key)?;
-                    if !snapshots.contains_key(&full_key) {
-                        let prev = self.driver.get_item(&full_key)?;
-                        snapshots.insert(full_key.clone(), prev);
-                    }
-                    encoded.push(EncodedOp::Delete(full_key));
+                    coalesced.insert(full_key, None);
                 }
             }
         }
 
-        // Apply in order; roll back mutated keys to their pre-batch snapshot on any driver failure
-        // (such as QuotaExceededError mid-batch).
-        let mut applied_keys: Vec<String> = Vec::with_capacity(encoded.len());
-        for op in encoded {
-            let res = match &op {
-                EncodedOp::Put(k, v) => self.driver.set_item(k, v),
-                EncodedOp::Delete(k) => self.driver.remove_item(k),
-            };
-            match res {
-                Ok(()) => match op {
-                    EncodedOp::Put(k, _) | EncodedOp::Delete(k) => applied_keys.push(k),
-                },
-                Err(err) => {
-                    for k in applied_keys.into_iter().rev() {
-                        if let Some(prev) = snapshots.get(&k) {
-                            match prev {
-                                Some(old_val) => {
-                                    let _ = self.driver.set_item(&k, old_val);
-                                }
-                                None => {
-                                    let _ = self.driver.remove_item(&k);
-                                }
-                            }
-                        }
+        let mut snapshots: HashMap<String, Option<String>> = HashMap::with_capacity(coalesced.len());
+        let mut deletes: Vec<String> = Vec::new();
+        let mut puts: Vec<(String, String)> = Vec::new();
+        for (full_key, target) in coalesced {
+            let prev = self.driver.get_item(&full_key)?;
+            match target {
+                None => {
+                    if prev.is_some() {
+                        snapshots.insert(full_key.clone(), prev);
+                        deletes.push(full_key);
                     }
-                    return Err(err.into());
+                }
+                Some(val) => {
+                    snapshots.insert(full_key.clone(), prev);
+                    puts.push((full_key, val));
                 }
             }
+        }
+
+        // Apply Deletes BEFORE Puts so key rotations/replacements free quota before allocating.
+        let mut applied_keys: Vec<String> = Vec::with_capacity(deletes.len() + puts.len());
+        let rollback = |applied: Vec<String>, snaps: &HashMap<String, Option<String>>| {
+            // Free newly inserted keys first so restoring previous values cannot hit quota.
+            let mut to_restore: Vec<(&str, &str)> = Vec::new();
+            for k in &applied {
+                if let Some(prev) = snaps.get(k) {
+                    match prev {
+                        None => {
+                            let _ = self.driver.remove_item(k);
+                        }
+                        Some(old_val) => to_restore.push((k.as_str(), old_val.as_str())),
+                    }
+                }
+            }
+            for (k, old_val) in to_restore {
+                let _ = self.driver.set_item(k, old_val);
+            }
+        };
+
+        for k in deletes {
+            if let Err(err) = self.driver.remove_item(&k) {
+                rollback(applied_keys, &snapshots);
+                return Err(err.into());
+            }
+            applied_keys.push(k);
+        }
+        for (k, v) in puts {
+            if let Err(err) = self.driver.set_item(&k, &v) {
+                rollback(applied_keys, &snapshots);
+                return Err(err.into());
+            }
+            applied_keys.push(k);
         }
         Ok(())
     }

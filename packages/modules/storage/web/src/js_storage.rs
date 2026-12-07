@@ -1,6 +1,7 @@
 //! Zero-`web-sys` `wasm_bindgen(inline_js)` bridge to browser `window.localStorage`.
 
 use js_sys::Array;
+use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::driver::{DriverError, KeyValueDriver};
@@ -185,7 +186,7 @@ impl KeyValueDriver for BrowserLocalStorageDriver {
         if !arr.get(0).as_bool().unwrap_or(false) {
             return Err(decode_driver_error(&arr));
         }
-        let raw_list = Array::from(&arr.get(1));
+        let raw_list: Array = arr.get(1).unchecked_into();
         let len = raw_list.length();
         let mut out = Vec::with_capacity(len as usize);
         for i in 0..len {

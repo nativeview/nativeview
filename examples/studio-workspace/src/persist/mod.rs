@@ -110,8 +110,12 @@ impl From<StorageError> for PersistError {
 mod imp {
     use std::path::{Path, PathBuf};
 
+    use nativeview_abi::xxh64;
     use nativeview_engine::{Frame0File, Frame0Footer, Frame0Meta, Frame0Miss, StateFile};
-    use nativeview_storage::{NativeStorage, StorageBackend, StorageEntry, StorageWriteOp};
+    use nativeview_storage::{
+        NativeStorage, STORAGE_WAL_FILE_EXT, StorageBackend, StorageEntry, StorageError,
+        StorageWriteOp,
+    };
     use nativeview_store::NodeStore;
 
     use crate::state::WorkspaceState;
@@ -178,8 +182,7 @@ mod imp {
                 None => WorkspaceState::default(),
             };
 
-            let meta_storage = NativeStorage::with_root_dir(&dir);
-            let _ = meta_storage.open(KV_META_NAMESPACE)?;
+            let meta_storage = open_or_recover_meta_storage(&dir, &initial_state, state_file.generation())?;
 
             Ok(Self {
                 dir,
@@ -314,6 +317,36 @@ mod imp {
             Ok(())
         }
     }
+
+    fn open_or_recover_meta_storage(
+        dir: &Path,
+        initial_state: &WorkspaceState,
+        generation: u64,
+    ) -> Result<NativeStorage, PersistError> {
+        let storage = NativeStorage::with_root_dir(dir);
+        match storage.open(KV_META_NAMESPACE) {
+            Ok(_) => Ok(storage),
+            Err(StorageError::Corrupt(_)) => {
+                let wal_path = dir.join(format!("{KV_META_NAMESPACE}.{STORAGE_WAL_FILE_EXT}"));
+                let corrupt_path =
+                    dir.join(format!("{KV_META_NAMESPACE}.{STORAGE_WAL_FILE_EXT}.corrupt"));
+                if let Err(err) = std::fs::rename(&wal_path, &corrupt_path)
+                    && err.kind() != std::io::ErrorKind::NotFound
+                {
+                    let _ = std::fs::remove_file(&wal_path);
+                }
+                let recovered = NativeStorage::with_root_dir(dir);
+                let _ = recovered.open(KV_META_NAMESPACE)?;
+                if generation > 0 {
+                    let checksum = xxh64(&initial_state.to_bytes(), 0);
+                    let meta_ops = metadata_write_ops(initial_state, generation, checksum);
+                    recovered.commit_batch(KV_META_NAMESPACE, &meta_ops)?;
+                }
+                Ok(recovered)
+            }
+            Err(err) => Err(PersistError::Storage(err)),
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -321,12 +354,13 @@ mod imp {
     use std::path::{Path, PathBuf};
 
     use nativeview_engine::{Frame0Footer, Frame0Meta, Frame0Miss};
-    use nativeview_storage::StorageEntry;
+    use nativeview_storage::{StorageBackend, StorageEntry};
     use nativeview_storage_web::BrowserStorage;
     use nativeview_store::NodeStore;
 
     use crate::state::WorkspaceState;
 
+    use super::kv::reset_write_ops;
     use super::{
         KvWorkspaceStore, PersistConfig, PersistError, PersistOutcome, PersistRecoveryStats,
         STUDIO_BROWSER_STORAGE_NAMESPACE, namespace_from_path,
@@ -343,9 +377,37 @@ mod imp {
         }
 
         pub fn open_from_env() -> Option<Result<Self, PersistError>> {
+            let search = web_sys::window()
+                .and_then(|w| w.location().search().ok())
+                .unwrap_or_default();
+            let trimmed = search.trim_start_matches('?');
+            let mut reset_requested = false;
+            for pair in trimmed.split('&') {
+                let Some((k, v)) = pair.split_once('=') else {
+                    continue;
+                };
+                if k == "reset" && (v == "1" || v.eq_ignore_ascii_case("true")) {
+                    reset_requested = true;
+                } else if (k == "ssr" && (v == "1" || v.eq_ignore_ascii_case("true")))
+                    || (matches!(k, "pair" | "sync" | "wt") && !v.trim().is_empty())
+                {
+                    return None;
+                }
+            }
+            let backend = BrowserStorage::new();
+            if reset_requested {
+                if let Err(err) = backend
+                    .open(STUDIO_BROWSER_STORAGE_NAMESPACE)
+                    .and_then(|_| {
+                        backend.commit_batch(STUDIO_BROWSER_STORAGE_NAMESPACE, &reset_write_ops())
+                    })
+                {
+                    return Some(Err(PersistError::Storage(err)));
+                }
+            }
             Some(
                 KvWorkspaceStore::open_with_backend(
-                    BrowserStorage::new(),
+                    backend,
                     STUDIO_BROWSER_STORAGE_NAMESPACE,
                     PathBuf::from(STUDIO_BROWSER_STORAGE_NAMESPACE),
                 )

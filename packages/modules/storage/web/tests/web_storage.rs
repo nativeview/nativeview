@@ -189,3 +189,82 @@ fn browser_storage_validates_arguments_and_roundtrips() {
     assert_eq!(storage.get("app", b"a").unwrap(), None);
     assert_eq!(storage.get("app", b"b").unwrap(), Some(b"2".to_vec()));
 }
+
+#[test]
+fn commit_batch_coalesces_duplicates_orders_deletes_before_puts_and_frees_new_keys_on_rollback() {
+    // 1. Duplicate keys coalesce last-write-wins without hitting transient quota for overwritten values.
+    let driver = MemoryKeyValueDriver::with_quota_bytes(120);
+    let backend = LocalStorageBackend::with_driver(driver);
+    backend
+        .commit_batch(
+            "app",
+            &[
+                StorageWriteOp::Put {
+                    key: b"dup".to_vec(),
+                    value: vec![0xAA; 200],
+                },
+                StorageWriteOp::Put {
+                    key: b"dup".to_vec(),
+                    value: b"tiny".to_vec(),
+                },
+            ],
+        )
+        .expect("last-write-wins coalescing avoids oversized intermediate write");
+    assert_eq!(backend.get("app", b"dup").unwrap(), Some(b"tiny".to_vec()));
+
+    // 2. Deletes execute before Puts so replacing one large key with another fits tight quota.
+    let payload_60 = vec![0x42u8; 60];
+    let enc_k_len = encode_storage_key(DEFAULT_STORAGE_KEY_PREFIX, "app", b"old_k").unwrap().len();
+    let enc_v_len = encode_storage_value(&payload_60).unwrap().len();
+    let single_entry_bytes = enc_k_len + enc_v_len;
+    let tight_driver = MemoryKeyValueDriver::with_quota_bytes(single_entry_bytes + 8);
+    let tight = LocalStorageBackend::with_driver(tight_driver);
+    tight.put("app", b"old_k", &payload_60).unwrap();
+    tight
+        .commit_batch(
+            "app",
+            &[
+                StorageWriteOp::Put {
+                    key: b"new_k".to_vec(),
+                    value: payload_60.clone(),
+                },
+                StorageWriteOp::Delete {
+                    key: b"old_k".to_vec(),
+                },
+            ],
+        )
+        .expect("Delete must run before Put so rotation stays within quota");
+    assert_eq!(tight.get("app", b"old_k").unwrap(), None);
+    assert_eq!(tight.get("app", b"new_k").unwrap(), Some(payload_60.clone()));
+
+    // 3. Rollback deletes newly inserted keys BEFORE restoring deleted prior keys under tight quota.
+    // Quota fits `new_k` (60B) + small headroom, NOT `new_k` + `ins_a` (48B); batch deletes `new_k`,
+    // inserts `ins_a` (succeeds in freed space), then fails on `ins_b` (too big). Rollback MUST
+    // delete `ins_a` first so restoring `new_k` succeeds under the exact same quota!
+    let err = tight
+        .commit_batch(
+            "app",
+            &[
+                StorageWriteOp::Delete {
+                    key: b"new_k".to_vec(),
+                },
+                StorageWriteOp::Put {
+                    key: b"ins_a".to_vec(),
+                    value: vec![0x11; 48],
+                },
+                StorageWriteOp::Put {
+                    key: b"ins_b".to_vec(),
+                    value: vec![0x22; 48],
+                },
+            ],
+        )
+        .unwrap_err();
+    assert!(matches!(err, StorageError::QuotaExceeded(_)), "got {err:?}");
+    assert_eq!(tight.get("app", b"ins_a").unwrap(), None);
+    assert_eq!(tight.get("app", b"ins_b").unwrap(), None);
+    assert_eq!(
+        tight.get("app", b"new_k").unwrap(),
+        Some(payload_60),
+        "prior value must be restored after freeing newly inserted keys"
+    );
+}
