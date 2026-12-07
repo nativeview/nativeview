@@ -1,0 +1,14 @@
+//! Consolidated integration test suite for `nativeview-scroll-physics`.
+
+nativeview_test_support::install_counting_allocator!();
+
+mod arena_fling;
+mod composable_behaviors;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop_scroll_e2e;
+mod edge_cases;
+mod gesture_and_chaining;
+mod isolation_and_reconcile;
+mod overrides_and_custom_engine;
+mod platform_presets;
+mod zero_alloc;

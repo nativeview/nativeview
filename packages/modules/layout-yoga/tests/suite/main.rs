@@ -1,0 +1,16 @@
+//! Consolidated integration test suite for `nativeview-layout-yoga`.
+
+nativeview_test_support::install_counting_allocator!();
+
+mod rect_parity;
+mod require;
+
+mod box_kinds_parity;
+mod leaf_measure_hooks;
+mod measure_root;
+mod paragraph;
+mod parity;
+mod parity_units;
+mod top_layer_portal_parity;
+mod typography;
+mod zero_alloc;
