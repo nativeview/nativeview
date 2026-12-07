@@ -39,7 +39,7 @@ impl WebSystemCommitCtx<'_> {
         }
     }
 
-    /// Headless/native mirror of [`Self::set_decoration_element`] recording `tag` for the current
+    /// Headless/native mirror of `set_decoration_element` recording `tag` for the current
     /// plugin slot on `node` (used by native unit tests simulating live DOM commits).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_decoration_mirror(&mut self, node: NodeId, tag: &str) {

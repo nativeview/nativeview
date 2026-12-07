@@ -13,4 +13,5 @@ pub use keys::IME_PROCESS_KEY_CODE;
 #[cfg(target_arch = "wasm32")] pub(crate) mod pointer;
 pub mod replay;
 mod state;
+#[cfg(target_arch = "wasm32")] pub(crate) mod wasm_helpers;
 pub use state::*;

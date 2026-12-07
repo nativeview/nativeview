@@ -317,6 +317,7 @@ pub fn write_interaction_css(inter: InteractionRef<'_>, out: &mut String) {
     }
 }
 
+/// Appends standard and `-webkit-` `user-select` CSS declarations for `mode` into `out`.
 pub fn write_user_select_css(mode: UserSelect, out: &mut String) {
     let kw = mode.keyword();
     out.push_str("user-select:");
@@ -326,6 +327,7 @@ pub fn write_user_select_css(mode: UserSelect, out: &mut String) {
     out.push(';');
 }
 
+/// Appends CSS `transform` and `transform-origin` declarations for `tf` into `out`.
 pub fn write_transform_css(tf: nativeview_tables::tables::TransformRef<'_>, out: &mut String) {
     let tf = nativeview_tables::transform::Transform2D {
         translate_x: tf.translate_x(),

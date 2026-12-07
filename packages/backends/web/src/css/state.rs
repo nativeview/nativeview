@@ -1,5 +1,5 @@
 //! Zero-serialization, zero-JS native CSS pseudo-class compilation for interactive
-//! [`StateStyleRule`]s (`:hover`, `:focus`, `:focus-visible`, `:active`, `:disabled` /
+//! `StateStyleRule`s (`:hover`, `:focus`, `:focus-visible`, `:active`, `:disabled` /
 //! `[aria-disabled="true"]`, plus compound selectors) and base [`CursorKind`] synchronization.
 //!
 //! Hover rules are wrapped in `@media (hover:hover)` by default so touch taps on mobile/hybrid
@@ -16,9 +16,13 @@ use crate::media_css::write_row_patch_view_decls;
 /// (`nv-s-<8hex>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledStateRule {
+    /// Content-addressed CSS class name.
     pub class_name: String,
+    /// Interactive state bitflags matched by this rule.
     pub state: InteractionState,
+    /// CSS declarations applied while `state` is active.
     pub decls: String,
+    /// When `true`, wraps hover selectors inside `@media (hover:hover)`.
     pub guard_hover_media: bool,
 }
 

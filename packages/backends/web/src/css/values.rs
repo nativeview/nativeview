@@ -17,6 +17,7 @@ use nativeview_tables::transform::Transform2D;
 /// Canonical CSS / HTML keyword of a core enum (`cursor`, `display`, `overflow`, `position`,
 /// `dir`).
 pub trait Keyword: Copy {
+    /// Returns the lowercase CSS / HTML keyword string for `self`.
     fn keyword(self) -> &'static str;
 }
 
@@ -59,6 +60,7 @@ css_keywords! {
 
 /// Appends the canonical CSS value of `self`.
 pub trait WriteCss {
+    /// Serializes `self` as a CSS property value into `out`.
     fn write_css(&self, out: &mut String);
 }
 
@@ -327,6 +329,7 @@ pub fn write_background_decl(fill: &impl BackgroundValue, clear_image_on_solid: 
 
 /// Owned or borrowed background fill.
 pub trait BackgroundValue: WriteCss {
+    /// Returns the solid [`ColorRgba`] color if this fill is a solid color, or `None` for gradients.
     fn solid(&self) -> Option<ColorRgba>;
 }
 

@@ -4,7 +4,7 @@
 //! [`crate::WebBackend::add_key_default_action`] after one the app did not consume), plus the
 //! widget / `Escape` `preventDefault()` rules. Every key down (live, synthetic through
 //! [`WebKeyDispatcher`], replayed through [`crate::WebBackend::run_key_down`]) takes the one
-//! order of [`WebKeyHooks::run`].
+//! order of `WebKeyHooks::run`.
 
 use std::cell::RefCell;
 use std::rc::Weak;
@@ -139,18 +139,25 @@ pub struct WebKeyContext {
 /// synthetic key down (a gamepad's Back button, tests, benches, recorded input).
 #[derive(Debug, Clone, Default)]
 pub struct WebKeyDown<'a> {
+    /// W3C UI Events `KeyboardEvent.key` string (e.g. `"Enter"`, `"ArrowDown"`, `"a"`).
     pub key: &'a str,
+    /// W3C UI Events physical `KeyboardEvent.code` string (e.g. `"KeyA"`, `"Escape"`).
     pub code: &'a str,
+    /// Legacy DOM `KeyboardEvent.keyCode` integer (e.g. `229` for IME composition).
     pub key_code: u32,
     /// Modifier bits (`EventFlags::MOD_*`).
     pub modifiers: EventFlags,
+    /// Whether this event is an auto-repeat from a held key.
     pub repeat: bool,
+    /// Whether the keydown occurred during an active IME composition session.
     pub is_composing: bool,
     /// Target is a text-editing control (`<input>` text-like, `<textarea>`, contenteditable).
     pub in_text_input: bool,
     /// Nearest `data-nv-id` ancestor of the target (the focused node).
     pub target_node: Option<NodeId>,
+    /// Monotonic event timestamp in microseconds.
     pub timestamp_us: u64,
+    /// Host-gathered DOM context flags accompanying this keydown.
     pub cx: WebKeyContext,
 }
 
@@ -269,7 +276,7 @@ impl WebKeyHooks {
 }
 
 /// Sends synthetic key downs (a gamepad's Back button) through a surface's key path in the live
-/// listener's order ([`WebKeyHooks::run`]): interceptors, the app's `KeyDown`, default actions.
+/// listener's order (`WebKeyHooks::run`): interceptors, the app's `KeyDown`, default actions.
 /// It does not keep the hooks (and the hooks' owners) alive.
 #[derive(Clone)]
 pub struct WebKeyDispatcher {

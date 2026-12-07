@@ -1,6 +1,6 @@
 //! Zero-flicker top-down positional (structural) SSR hydration over `NodeStore`.
 //!
-//! One pairing algorithm ([`pair_ssr_dom`]) walks the client's first committed `NodeStore` tree and
+//! One pairing algorithm (`pair_ssr_dom`) walks the client's first committed `NodeStore` tree and
 //! an SSR element tree in lockstep — the live browser DOM after atomic Declarative Shadow DOM
 //! promotion (`hydrate_wasm`) or a parsed native HTML simulation (`hydrate_native`). Matching tags
 //! adopt the SSR element under the client's (possibly shifted) `NodeId`; diverging subtrees are
@@ -32,25 +32,37 @@ use crate::WebBackend;
 /// under its parent's `node_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HydrationMismatch {
+    /// Client [`NodeId`] where the structural mismatch was detected.
     pub node_id: NodeId,
+    /// Expected HTML tag resolved from the client `NodeStore`.
     pub expected_tag: String,
+    /// Actual tag found in the SSR DOM (`"<missing>"` when absent).
     pub actual_tag: String,
 }
 
 /// Telemetry report emitted during SSR hydration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HydrationReport {
+    /// `true` once a hydration pass has run on this backend.
     pub hydrated: bool,
+    /// Count of SSR DOM elements adopted in place without replacement.
     pub adopted_nodes: u32,
+    /// Count of mismatched or missing nodes replaced during hydration.
     pub replaced_nodes: u32,
+    /// Count of pre-existing SSR CSS rules reused without re-insertion.
     pub reused_css_rules: u32,
+    /// Count of pre-hydration user events replayed after hydration.
     pub replayed_events: u32,
+    /// Count of dirty form controls reconciled via 3-way `PreferLocal` merge.
     pub reconciled_dirty_controls: u32,
+    /// Expected XXH64 structural root hash read from `data-nv-ssr-hash`, if present.
     pub expected_root_hash: Option<u64>,
+    /// Detailed list of any structural mismatches encountered.
     pub mismatches: Vec<HydrationMismatch>,
 }
 
 impl HydrationReport {
+    /// Returns `true` when hydration adopted every node cleanly with zero mismatches or replacements.
     #[inline]
     pub fn is_clean(&self) -> bool {
         self.replaced_nodes == 0 && self.mismatches.is_empty()
@@ -278,6 +290,7 @@ fn remap_pre_hydration_event(
 }
 
 impl WebBackend {
+    /// Returns the telemetry [`HydrationReport`] recorded by the most recent hydration pass.
     #[inline]
     pub fn hydration_report(&self) -> &HydrationReport {
         &self.hydration_report

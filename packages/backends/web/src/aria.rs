@@ -1,5 +1,5 @@
 //! Single canonical 23-field WAI-ARIA emitter shared identically by SSR
-//! ([`crate::table_system::write_core_ssr_attrs`]) and the live `wasm32` DOM (`wasm/element.rs`) so
+//! (`write_core_ssr_attrs`) and the live `wasm32` DOM (`wasm/element.rs`) so
 //! server-rendered markup and hydrated/live DOM attributes can never drift.
 
 use nativeview_abi::num::{format_f64, format_u64};

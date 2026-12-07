@@ -4,17 +4,15 @@
 //! build-time cold SSR shell HTML injection).
 //!
 //! Works identically in native unit tests ([`MemorySnapshotStorage`]) and browser `wasm32`
-//! ([`BrowserLocalStorage`] backed by `window.localStorage`).
+//! (`BrowserLocalStorage` backed by `window.localStorage`).
 
-use core::fmt::{self, Write as _};
+use core::fmt;
 use std::collections::BTreeMap;
-
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use base64::Engine as _;
 
 use crate::css::NV_BASE_RESET_CSS;
 use crate::event_replay::{pre_hydration_replay_script_tag, ReplayScope};
 use crate::ssr::SsrOutput;
+pub use crate::ssr::snapshot_codec::{decode_state_envelope, encode_state_envelope};
 
 /// ASCII header magic for serialized 0ms frame snapshots in `localStorage`.
 pub const SNAPSHOT_ENVELOPE_MAGIC: &str = "NV_WEB_SNAPSHOT";
@@ -44,7 +42,12 @@ pub const SNAPSHOT_BOOTSTRAP_MAX_BYTES: usize = 900;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotApp<'a> {
     /// Known at build time.
-    Static { slug: &'a str, schema_version: u32 },
+    Static {
+        /// Stable app persistence slug (e.g. `"studio"`).
+        slug: &'a str,
+        /// State/snapshot schema version number.
+        schema_version: u32,
+    },
     /// Chosen by the host page at load time: read from the mount element's `data-nv-app` and
     /// `data-nv-schema` attributes (set before this script runs). No attributes: no restore.
     FromMountAttributes,
@@ -138,8 +141,16 @@ pub fn query_has_reset_param(search: &str) -> bool {
 /// Errors returned by [`WebSnapshotStore`] write operations (never panics on quota exhaustion).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnapshotError {
-    SizeLimitExceeded { bytes: usize, limit: usize },
+    /// Encoded snapshot or state payload exceeded the configured byte limit.
+    SizeLimitExceeded {
+        /// Actual encoded byte length.
+        bytes: usize,
+        /// Configured maximum byte limit.
+        limit: usize,
+    },
+    /// Backing storage rejected the write due to quota exhaustion.
     StorageQuotaExceeded,
+    /// Backing storage API is unavailable in the current environment.
     StorageUnavailable,
 }
 
@@ -160,11 +171,17 @@ impl std::error::Error for SnapshotError {}
 /// Cached Frame-0 SSR HTML/CSS + optional `.nv-s` scroll offsets persisted for 0ms pre-WASM paint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSnapshotPayload {
+    /// Persisted schema version number.
     pub schema_version: u32,
+    /// Deterministic XXH64 structural tree hash (`data-nv-ssr-hash`).
     pub root_hash: u64,
+    /// Base reset CSS emitted into `<style data-nv-base>`.
     pub base_css: String,
+    /// Structural/state/media CSS emitted into `<style data-nv-ssr>`.
     pub style_css: String,
+    /// Deduplicated CSS rule class hashes for hydration seeding.
     pub rule_hashes: Vec<String>,
+    /// Pre-rendered HTML body fragment.
     pub html: String,
     /// Optional `(scroll_view_index, scroll_top_px)` pairs for `.nv-s` containers in DOM order.
     pub scroll_offsets: Vec<(u32, u32)>,
@@ -198,161 +215,20 @@ impl WebSnapshotPayload {
             root_hash: self.root_hash,
         }
     }
-
-    /// Encodes the payload into a compact, UTF-16 length-prefixed `NV_WEB_SNAPSHOT` envelope:
-    /// `NV_WEB_SNAPSHOT|<ver>|<hash16>|<scrolls>|<hashes_u16>|<base_u16>|<style_u16>|<html_u16>\n<payload>`.
-    pub fn encode_envelope(&self) -> String {
-        let hashes_csv = self.rule_hashes.join(",");
-        let mut scrolls = String::new();
-        for &(sv_idx, top) in &self.scroll_offsets {
-            if top == 0 {
-                continue;
-            }
-            if !scrolls.is_empty() {
-                scrolls.push(';');
-            }
-            let _ = write!(&mut scrolls, "{sv_idx}:{top}");
-        }
-        let hl = utf16_len(&hashes_csv);
-        let bl = utf16_len(&self.base_css);
-        let sl = utf16_len(&self.style_css);
-        let ml = utf16_len(&self.html);
-
-        let mut out = String::with_capacity(
-            SNAPSHOT_ENVELOPE_MAGIC.len()
-                + scrolls.len()
-                + 80
-                + hashes_csv.len()
-                + self.base_css.len()
-                + self.style_css.len()
-                + self.html.len(),
-        );
-        let _ = writeln!(
-            &mut out,
-            "{SNAPSHOT_ENVELOPE_MAGIC}|{}|{:016x}|{scrolls}|{hl}|{bl}|{sl}|{ml}",
-            self.schema_version, self.root_hash
-        );
-        out.push_str(&hashes_csv);
-        out.push_str(&self.base_css);
-        out.push_str(&self.style_css);
-        out.push_str(&self.html);
-        out
-    }
-
-    /// Strictly decodes an `NV_WEB_SNAPSHOT` envelope, rejecting schema mismatches, corruption, or truncation.
-    pub fn decode_envelope(raw: &str, expected_schema_version: u32) -> Option<Self> {
-        let rest = raw.strip_prefix(SNAPSHOT_ENVELOPE_MAGIC)?.strip_prefix('|')?;
-        let nl = rest.find('\n')?;
-        let header = &rest[..nl];
-        let body = &rest[nl + 1..];
-
-        let mut parts = header.split('|');
-        let ver: u32 = parts.next()?.parse().ok()?;
-        if ver != expected_schema_version {
-            return None;
-        }
-        let root_hash = u64::from_str_radix(parts.next()?, 16).ok()?;
-        let scrolls_raw = parts.next()?;
-        let hl: usize = parts.next()?.parse().ok()?;
-        let bl: usize = parts.next()?.parse().ok()?;
-        let sl: usize = parts.next()?.parse().ok()?;
-        let ml: usize = parts.next()?.parse().ok()?;
-        if parts.next().is_some() || ml == 0 {
-            return None;
-        }
-
-        let (hashes_csv, rem) = split_utf16_prefix(body, hl)?;
-        let (base_css, rem) = split_utf16_prefix(rem, bl)?;
-        let (style_css, rem) = split_utf16_prefix(rem, sl)?;
-        let (html, trailing) = split_utf16_prefix(rem, ml)?;
-        if !trailing.is_empty() || html.is_empty() {
-            return None;
-        }
-
-        let mut scroll_offsets = Vec::new();
-        if !scrolls_raw.is_empty() {
-            for item in scrolls_raw.split(';') {
-                let (idx_s, top_s) = item.split_once(':')?;
-                let idx: u32 = idx_s.parse().ok()?;
-                let top: u32 = top_s.parse().ok()?;
-                scroll_offsets.push((idx, top));
-            }
-        }
-
-        let rule_hashes = if hashes_csv.is_empty() {
-            Vec::new()
-        } else {
-            hashes_csv
-                .split(',')
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
-
-        Some(Self {
-            schema_version: ver,
-            root_hash,
-            base_css: base_css.to_owned(),
-            style_css: style_css.to_owned(),
-            rule_hashes,
-            html: html.to_owned(),
-            scroll_offsets,
-        })
-    }
-}
-
-#[inline]
-fn utf16_len(s: &str) -> usize {
-    s.encode_utf16().count()
-}
-
-fn split_utf16_prefix(s: &str, count: usize) -> Option<(&str, &str)> {
-    if count == 0 {
-        return Some(("", s));
-    }
-    let mut seen = 0usize;
-    for (byte_idx, ch) in s.char_indices() {
-        seen += ch.len_utf16();
-        if seen == count {
-            let split = byte_idx + ch.len_utf8();
-            return Some((&s[..split], &s[split..]));
-        }
-        if seen > count {
-            return None;
-        }
-    }
-    None
-}
-
-/// Encodes binary application state bytes into a versioned `NV_WEB_STATE`
-/// base64 envelope suitable for UTF-16 `localStorage`.
-pub fn encode_state_envelope(schema_version: u32, bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(
-        STATE_ENVELOPE_MAGIC.len() + 12 + (bytes.len().div_ceil(3) * 4),
-    );
-    let _ = write!(&mut out, "{STATE_ENVELOPE_MAGIC}|{schema_version}|");
-    BASE64_STANDARD.encode_string(bytes, &mut out);
-    out
-}
-
-/// Decodes and validates a versioned `NV_WEB_STATE` binary state envelope.
-pub fn decode_state_envelope(raw: &str, expected_schema_version: u32) -> Option<Vec<u8>> {
-    let rest = raw.strip_prefix(STATE_ENVELOPE_MAGIC)?.strip_prefix('|')?;
-    let (ver_s, b64) = rest.split_once('|')?;
-    let ver: u32 = ver_s.parse().ok()?;
-    if ver != expected_schema_version {
-        return None;
-    }
-    BASE64_STANDARD.decode(b64).ok()
 }
 
 /// Abstract key-value backing store for [`WebSnapshotStore`] (`localStorage` on `wasm32`,
 /// [`MemorySnapshotStorage`] in native tests).
 pub trait SnapshotStorage {
+    /// Reads the stored string value for `key`, if present.
     fn get(&self, key: &str) -> Option<String>;
+    /// Writes `value` under `key`, returning an error on quota exhaustion.
     fn set(&mut self, key: &str, value: &str) -> Result<(), SnapshotError>;
+    /// Deletes the entry at `key` if present.
     fn remove(&mut self, key: &str);
+    /// Deletes all entries whose keys begin with `prefix`.
     fn remove_prefix(&mut self, prefix: &str);
+    /// Deletes all entries beginning with `prefix` except `keep_key`.
     fn remove_prefix_except(&mut self, _prefix: &str, _keep_key: &str) {}
 }
 
@@ -364,10 +240,12 @@ pub struct MemorySnapshotStorage {
 }
 
 impl MemorySnapshotStorage {
+    /// Creates an unbounded in-memory snapshot storage.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Creates an in-memory snapshot storage enforcing a total `quota_bytes` ceiling.
     pub fn with_quota_bytes(quota_bytes: usize) -> Self {
         Self {
             entries: BTreeMap::new(),
@@ -375,18 +253,22 @@ impl MemorySnapshotStorage {
         }
     }
 
+    /// Returns the number of stored key-value entries.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` when no entries are stored.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Iterates over all stored keys in sorted order.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
     }
 
+    /// Returns a reference to the underlying map of stored entries.
     pub fn raw_entries(&self) -> &BTreeMap<String, String> {
         &self.entries
     }
@@ -435,6 +317,7 @@ pub struct BrowserLocalStorage {
 
 #[cfg(target_arch = "wasm32")]
 impl BrowserLocalStorage {
+    /// Opens `window.localStorage` if accessible in the current browser context.
     pub fn open() -> Option<Self> {
         let storage = web_sys::window()?.local_storage().ok()??;
         Some(Self { storage })
@@ -488,6 +371,7 @@ pub struct WebSnapshotStore<S: SnapshotStorage> {
 }
 
 impl<S: SnapshotStorage> WebSnapshotStore<S> {
+    /// Creates a new snapshot store for `(app_slug, schema_version)` using default size limits.
     pub fn new(storage: S, app_slug: impl Into<String>, schema_version: u32) -> Self {
         Self {
             app_slug: app_slug.into(),
@@ -498,40 +382,48 @@ impl<S: SnapshotStorage> WebSnapshotStore<S> {
         }
     }
 
+    /// Overrides the maximum permitted encoded byte sizes for frame snapshots and binary state.
     pub fn with_limits(mut self, max_snapshot_bytes: usize, max_state_bytes: usize) -> Self {
         self.max_snapshot_bytes = max_snapshot_bytes;
         self.max_state_bytes = max_state_bytes;
         self
     }
 
+    /// Returns the configured app persistence slug.
     #[inline]
     pub fn app_slug(&self) -> &str {
         &self.app_slug
     }
 
+    /// Returns the active schema version number.
     #[inline]
     pub fn schema_version(&self) -> u32 {
         self.schema_version
     }
 
+    /// Returns a shared reference to the backing [`SnapshotStorage`].
     #[inline]
     pub fn storage(&self) -> &S {
         &self.storage
     }
 
+    /// Returns a mutable reference to the backing [`SnapshotStorage`].
     #[inline]
     pub fn storage_mut(&mut self) -> &mut S {
         &mut self.storage
     }
 
+    /// Returns the storage key used for this store's Frame-0 HTML/CSS snapshot.
     pub fn frame_key(&self) -> String {
         snapshot_storage_key(&self.app_slug, self.schema_version)
     }
 
+    /// Returns the storage key used for this store's binary state blob.
     pub fn state_key(&self) -> String {
         state_storage_key(&self.app_slug, self.schema_version)
     }
 
+    /// Returns the storage key recording the active schema version for `app_slug`.
     pub fn schema_key(&self) -> String {
         schema_storage_key(&self.app_slug)
     }

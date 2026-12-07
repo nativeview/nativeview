@@ -1,12 +1,81 @@
-//! Unified Web DOM / WASM / SSR / Hydration [`StoreBackend`] over `NodeStore` word tables and
-//! [`WebTableRegistry`].
+//! Unified Web DOM, WASM, SSR, Streaming Declarative Shadow DOM, and Hydration
+//! [`nativeview_engine::StoreBackend`] for Native View Engine.
 //!
-//! `nativeview-backend-web` has **zero dependencies** on optional capability modules (`svg`, `canvas`,
-//! `blur`, `webview`, `video`, `camera`, `web-element`, `web-html`). Every capability registers a
-//! [`WebTableSystem`] onto [`WebBackend::register_table_system`], covering live `wasm32` DOM,
-//! SSR, streaming SSR, and hydration uniformly.
+//! `nativeview-backend-web` renders [`NodeStore`] word tables directly into Semantic HTML5 +
+//! deduplicated XXH64 CSS on the server (SSR / SSG / out-of-order Declarative Shadow DOM
+//! streaming) and reconciles live browser DOM trees on `wasm32` with zero-flicker positional
+//! hydration and pre-hydration event replay.
+//!
+//! The backend has **zero dependencies** on optional capability modules: any capability
+//! registers a [`WebTableSystem`] onto [`WebBackend::register_table_system`] to participate
+//! uniformly in live DOM commits, SSR, streaming SSR, and hydration.
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate with `features = ["web"]` or `features = ["ssr"]` (re-exported as `nativeview::web`).
+//!
+//! ![Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Commit a [`NodeStore`] transaction to [`WebBackend`] and emit Semantic HTML5 + deduplicated
+//! CSS (works on both native servers and `wasm32`):
+//!
+//! ```rust
+//! use nativeview_abi::SurfaceId;
+//! use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
+//! use nativeview_engine::{StoreBackend, Viewport};
+//! use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+//! use nativeview_tables::tables::{Layout, TextContent};
+//!
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//! {
+//!     let mut tx = store.tx();
+//!     let heading = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[heading]);
+//!     tx.edit::<Layout>(heading).padding_left(Length::points(16.0));
+//!     tx.edit::<TextContent>(heading).text("Hello from WebBackend");
+//!     tx.commit_into(&mut changes);
+//! }
+//!
+//! let mut backend = WebBackend::new();
+//! backend.set_viewport(
+//!     SurfaceId::ROOT,
+//!     Viewport { width: 1280.0, height: 720.0, scale_factor: 1.0 },
+//! );
+//! backend.commit(&store, &changes).expect("commit");
+//!
+//! let ssr = backend.render_ssr(&store);
+//! assert!(ssr.html.contains("Hello from WebBackend"));
+//! let doc = backend.render_ssr_document(&store, &SsrDocumentOptions {
+//!     title: "NativeView Web".into(),
+//!     ..Default::default()
+//! });
+//! assert!(doc.starts_with("<!doctype html>"));
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Enables | Key Items |
+//! | :--- | :--- | :--- |
+//! | `ssr` *(default)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and 0ms snapshots | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `WebSnapshotStore` |
+//! | `hydrate` *(default)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, and event replay | `HydrationReport`, `HydrationMismatch`, `WebBackend::hydration_report` |
+//!
+//! ## Key Modules
+//!
+//! - [`table`]: [`WebTableSystem`] plugin trait, [`WebTableRegistry`], [`WebStoreRenderer`], and
+//!   [`DomOverlayLayer`].
+//! - [`css`]: Content-addressed structural CSS, `@media` / `@container` compilation, and native
+//!   CSS pseudo-state rules ([`StyleSheetCache`]).
+//! - [`events`]: Per-surface [`WebEventState`], WAI-ARIA arrow-key ownership ([`ArrowOwner`]),
+//!   key dispatch ([`WebKeyDispatcher`]), and pre-hydration event replay.
+//! - [`aria`], [`html`], [`sanitize`], [`document_host`], [`overlay_anchor`], and
+//!   [`visual_viewport`]: Shared WAI-ARIA, HTML escaping, scoping, and viewport utilities.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod aria;
 pub mod css;
@@ -59,7 +128,7 @@ use nativeview_abi::hash::HashMap;
 use nativeview_abi::NodeId;
 use nativeview_abi::{EventBatchBuf, SurfaceId};
 use nativeview_tables::keyboard::KeyboardInsets;
-use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend, Viewport};
+use nativeview_engine::Viewport;
 use nativeview_store::{ChangeSet, NodeStore};
 
 pub use aria::{visit_accessibility_attrs, visit_aria_attrs_scoped, ALL_ACCESSIBILITY_ATTRS};
@@ -151,7 +220,7 @@ pub use visual_viewport::{
     VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 
-/// Unified Web DOM / WASM / SSR / Hydration [`StoreBackend`].
+/// Unified Web DOM / WASM / SSR / Hydration [`nativeview_engine::StoreBackend`].
 pub struct WebBackend {
     pub(crate) surface_id: Rc<Cell<SurfaceId>>,
     pub(crate) viewport: Viewport,
@@ -267,6 +336,7 @@ impl WebBackend {
         )
     }
 
+    /// Creates a new [`WebBackend`] with an empty [`WebTableRegistry`] and stylesheet cache.
     pub fn new() -> Self {
         Self {
             surface_id: Rc::new(Cell::new(SurfaceId::ROOT)),
@@ -343,12 +413,14 @@ impl WebBackend {
         self
     }
 
+    /// Sets or clears the optional DOM `id` / ARIA IDREF / CSS anchor scope prefix.
     pub fn set_id_scope(&mut self, scope: Option<String>) {
         let norm = scope.filter(|s| !s.trim().is_empty());
         self.stylesheet.set_id_scope(norm.clone());
         self.id_scope = norm;
     }
 
+    /// Returns the active DOM `id` scope prefix, if configured.
     #[inline]
     pub fn id_scope(&self) -> Option<&str> {
         self.id_scope.as_deref()
@@ -371,15 +443,20 @@ impl WebBackend {
         self.stylesheet.class_naming()
     }
 
+    /// Registers a [`WebTableSystem`] plugin onto this backend's [`WebTableRegistry`].
     #[inline]
     pub fn register_table_system<S: WebTableSystem>(&mut self, system: S) -> &mut Self {
         self.renderer.registry_mut().register(system);
         self
     }
 
+    /// Registers a drag-payload contributor for table `slot`.
     #[inline] pub fn register_drag_contributor(&mut self, slot: nativeview_store::TableSlot, contributor: std::sync::Arc<dyn nativeview_engine::drag::DragPayloadContributor>) -> bool { self.drag_contributors.register(slot, contributor) }
+    /// Unregisters any drag-payload contributor registered for `slot`.
     #[inline] pub fn unregister_drag_contributor(&mut self, slot: nativeview_store::TableSlot) -> bool { self.drag_contributors.unregister(slot) }
+    /// Returns the registered drag-payload contributor registry.
     #[inline] pub fn drag_contributors(&self) -> &nativeview_engine::drag::DragPayloadRegistry { &self.drag_contributors }
+    /// Resolves the internal drag payload for node `id`.
     #[inline] pub fn resolve_internal_drag_payload(&self, id: nativeview_abi::NodeId) -> nativeview_abi::DragPayload { self.event_state.borrow().resolve_drag_payload(id) }
 
     /// Shared event-queue handles for listeners pushing into this backend.
@@ -394,11 +471,13 @@ impl WebBackend {
         }
     }
 
+    /// Returns a shared reference to the installed [`WebTableRegistry`].
     #[inline]
     pub fn table_registry(&self) -> &WebTableRegistry {
         self.renderer.registry()
     }
 
+    /// Returns a mutable reference to the installed [`WebTableRegistry`].
     #[inline]
     pub fn table_registry_mut(&mut self) -> &mut WebTableRegistry {
         self.renderer.registry_mut()
@@ -409,11 +488,13 @@ impl WebBackend {
         self.renderer.trim_memory(level);
     }
 
+    /// Returns events queued by registered [`WebTableSystem`] plugins.
     #[inline]
     pub fn table_events(&self) -> &EventBatchBuf {
         &self.renderer.events
     }
 
+    /// Mutably borrows events queued by registered [`WebTableSystem`] plugins.
     #[inline]
     pub fn table_events_mut(&mut self) -> &mut EventBatchBuf {
         &mut self.renderer.events
@@ -424,51 +505,65 @@ impl WebBackend {
         *self.on_event.borrow_mut() = Some(Rc::new(callback));
     }
 
+    /// Returns the live DOM mount root element when mounted (`wasm32` only).
     #[cfg(target_arch = "wasm32")]
     #[inline]
     pub fn mount_root(&self) -> Option<&web_sys::Element> { self.mount_root.as_ref() }
+    /// Looks up a retained dropped browser `File` by its handle ID (`wasm32` only).
     #[cfg(target_arch = "wasm32")]
     pub fn dropped_file(&self, handle_id: u64) -> Option<web_sys::File> {
         self.dropped_files.borrow_mut().get(handle_id).cloned()
     }
+    /// Starts an async `Blob.arrayBuffer()` read for dropped file `handle_id` (`wasm32` only).
     #[cfg(target_arch = "wasm32")]
     pub fn read_dropped_file(&self, handle_id: u64) -> Option<js_sys::Promise> {
         let file = self.dropped_file(handle_id)?;
         Some(AsRef::<web_sys::Blob>::as_ref(&file).array_buffer())
     }
+    /// Returns the number of dropped browser `File` handles currently cached (`wasm32` only).
     #[cfg(target_arch = "wasm32")]
     #[inline]
     pub fn dropped_file_count(&self) -> usize { self.dropped_files.borrow().len() }
+    /// Returns `true` when root drag-source listeners are attached (`wasm32` only).
     #[cfg(target_arch = "wasm32")]
     #[inline]
     pub fn has_drag_source_listeners(&self) -> bool {
         self.delegated_events.as_ref().is_some_and(events_dom::RootEventDelegator::has_drag_source_listeners)
     }
+    /// Returns `true` when root drop-target listeners are attached (`wasm32` only).
     #[cfg(target_arch = "wasm32")]
     #[inline]
     pub fn has_drop_target_listeners(&self) -> bool {
         self.delegated_events.as_ref().is_some_and(events_dom::RootEventDelegator::has_drop_target_listeners)
     }
+    /// Returns a shared reference to the underlying [`WebStoreRenderer`].
     #[inline]
     pub fn renderer(&self) -> &WebStoreRenderer { &self.renderer }
+    /// Returns a mutable reference to the underlying [`WebStoreRenderer`].
     #[inline]
     pub fn renderer_mut(&mut self) -> &mut WebStoreRenderer { &mut self.renderer }
+    /// Returns a shared reference to the deduplicated [`StyleSheetCache`].
     #[inline]
     pub fn stylesheet(&self) -> &StyleSheetCache { &self.stylesheet }
+    /// Returns the active surface [`Viewport`].
     #[inline]
     pub fn viewport(&self) -> Viewport { self.viewport }
+    /// Returns the active [`SurfaceId`].
     #[inline]
     pub fn surface_id(&self) -> SurfaceId { self.surface_id.get() }
+    /// Mutably accesses the backend's pending [`EventBatchBuf`] inside `f`.
     #[inline]
     pub fn with_pending_events<R>(&mut self, f: impl FnOnce(&mut EventBatchBuf) -> R) -> R {
         f(&mut self.pending_events.borrow_mut())
     }
+    /// Returns the cumulative count of `COMPOSITE`-only fast-lane updates.
     #[inline]
     pub fn composite_fast_lane_hits(&self) -> u64 { self.renderer.composite_fast_lane_hits }
+    /// Returns the cumulative count of full structural style rebuilds.
     #[inline]
     pub fn full_style_rebuilds(&self) -> u64 { self.renderer.full_style_rebuilds }
 
-    fn warm_stylesheet(&mut self, store: &NodeStore, changes: &ChangeSet) {
+    pub(crate) fn warm_stylesheet(&mut self, store: &NodeStore, changes: &ChangeSet) {
         for &id in &changes.created {
             if store.is_live(id) {
                 let _ = self.stylesheet.resolve_node(store, id, self.renderer.registry());
@@ -481,7 +576,7 @@ impl WebBackend {
         }
     }
 
-    fn sync_event_state(&mut self, store: &NodeStore, changes: &ChangeSet) {
+    pub(crate) fn sync_event_state(&mut self, store: &NodeStore, changes: &ChangeSet) {
         let reg = self.renderer.registry();
         let control_mask = reg.value_control_mask();
         let tracked_mask = reg.tracked_events_mask();
@@ -516,125 +611,5 @@ impl WebBackend {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = req;
-    }
-}
-
-impl StoreBackend for WebBackend {
-    fn name(&self) -> &'static str {
-        "web"
-    }
-
-    fn set_viewport(&mut self, surface_id: SurfaceId, viewport: Viewport) {
-        self.surface_id.set(surface_id);
-        self.viewport = viewport;
-    }
-
-    fn commit(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-    ) -> Result<BackendApplyStats, BackendError> {
-        #[cfg(feature = "hydrate")]
-        let hydration = self.pair_pending_hydration(store);
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let stats = {
-            let mut m = self.renderer.commit_core(store, changes);
-            m += self.renderer.commit_plugins(store, changes, self.id_scope.as_deref());
-            BackendApplyStats {
-                op_count: m,
-                mutation_count: m,
-                ..Default::default()
-            }
-        };
-        #[cfg(target_arch = "wasm32")]
-        let mut stats = if self.mount_root.is_some() {
-            // Live wasm32 mounts reconcile real DOM elements directly in `commit_live_dom`;
-            // skip `renderer.commit_core` to avoid allocating dead `RealizedWebNode` String mirrors.
-            BackendApplyStats::default()
-        } else {
-            let m = self.renderer.commit_core(store, changes);
-            BackendApplyStats {
-                op_count: m,
-                mutation_count: m,
-                ..Default::default()
-            }
-        };
-
-        self.sync_event_state(store, changes);
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            if self.mount_root.is_some() {
-                let dom_muts = self.commit_live_dom(store, changes);
-                stats.op_count += dom_muts;
-                stats.mutation_count += dom_muts;
-            } else {
-                let plugin_muts = self
-                    .renderer
-                    .commit_plugins(store, changes, self.id_scope.as_deref(), None, &[]);
-                stats.op_count += plugin_muts;
-                stats.mutation_count += plugin_muts;
-                self.warm_stylesheet(store, changes);
-            }
-            self.sync_dom_listeners();
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            // Keep stylesheet rules warm for newly created / non-composite-touched nodes.
-            self.warm_stylesheet(store, changes);
-            #[cfg(feature = "hydrate")]
-            self.sync_native_dom(store, changes, hydration.as_ref());
-        }
-
-        #[cfg(feature = "hydrate")]
-        self.finish_hydration(store, hydration);
-
-        if let Some(slot) = self.overlay_layer.as_deref_mut() {
-            let commit_us = stats.mount_us.0.max(stats.layout_us.0);
-            let keep = slot.0.on_commit(DomOverlayCommitCtx {
-                store,
-                changes,
-                mutation_count: stats.mutation_count,
-                commit_us,
-                #[cfg(target_arch = "wasm32")]
-                mount_root: self.mount_root.as_ref(),
-                #[cfg(target_arch = "wasm32")]
-                live_elements: &self.live_elements,
-            });
-            if !keep {
-                self.overlay_layer = None;
-            }
-        }
-
-        Ok(stats)
-    }
-
-    fn drain_events(&mut self, out: &mut EventBatchBuf) {
-        {
-            let mut pending = self.pending_events.borrow_mut();
-            if !pending.is_empty() {
-                out.extend_from_validated(pending.as_validated());
-                pending.clear();
-            }
-        }
-        if !self.renderer.events.is_empty() {
-            out.extend_from_validated(self.renderer.events.as_validated());
-            self.renderer.events.clear();
-        }
-    }
-
-    fn reset(&mut self) {
-        self.renderer.reset();
-        self.stylesheet.clear();
-        self.pending_events.borrow_mut().clear();
-        self.event_state.borrow_mut().reset();
-        self.sync_dom_listeners();
-        #[cfg(target_arch = "wasm32")]
-        self.clear_live_dom();
-        if let Some(slot) = self.overlay_layer.as_deref_mut() {
-            slot.0.on_reset();
-        }
     }
 }

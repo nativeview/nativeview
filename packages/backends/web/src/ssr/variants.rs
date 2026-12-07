@@ -23,7 +23,9 @@ use crate::table_system::WebTableRegistry;
 /// under the variant appearance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SsrStyleOverride {
+    /// CSS selector targeting nodes whose appearance diverges under this variant.
     pub selector: String,
+    /// CSS declarations applied under the variant media query.
     pub declarations: String,
 }
 
@@ -31,6 +33,7 @@ pub struct SsrStyleOverride {
 /// would restyle the wrong elements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SsrVariantMismatch {
+    /// First [`NodeId`] whose structure diverged between base and variant renders.
     pub node: NodeId,
 }
 

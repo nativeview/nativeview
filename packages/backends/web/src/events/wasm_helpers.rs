@@ -1,0 +1,120 @@
+//! `wasm32` browser DOM event target, timestamp, ancestor walk, and listener RAII helpers.
+
+use nativeview_abi::{NodeId, TimestampUs};
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
+
+pub use crate::document_host::{find_owned_by_id, owned_target};
+
+/// Returns the browser `performance.now()` timestamp in microseconds.
+pub fn now_us() -> TimestampUs {
+    let us = web_sys::window()
+        .and_then(|w| w.performance())
+        .map(|p| (p.now() * 1000.0) as u64)
+        .unwrap_or(0);
+    TimestampUs(us)
+}
+
+/// Converts a DOM [`web_sys::EventTarget`] (element or text node) into its owning [`web_sys::Element`].
+pub fn target_to_element(target: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
+    let t = target?;
+    if let Ok(el) = t.clone().dyn_into::<web_sys::Element>() {
+        Some(el)
+    } else if let Ok(node) = t.dyn_into::<web_sys::Node>() {
+        node.parent_element()
+    } else {
+        None
+    }
+}
+
+/// `data-nv-id` chain from `start` up to the surface mount `root`, innermost first. Empty when
+/// `start` lies inside a nested surface (the walk meets another mount root first) or outside
+/// `root`: every root listener resolves targets through here, so a surface never attributes a
+/// nested island's events to its own nodes ([INV:web-surface-event-ownership]).
+pub fn collect_ancestors(
+    start: &web_sys::Element,
+    root: &web_sys::Element,
+) -> Vec<(NodeId, web_sys::Element)> {
+    let mut out = Vec::with_capacity(8);
+    collect_ancestors_into(start, root, &mut out);
+    out
+}
+
+/// [`collect_ancestors`] into a reused buffer (cleared first; left empty for a foreign mount).
+pub fn collect_ancestors_into(
+    start: &web_sys::Element,
+    root: &web_sys::Element,
+    out: &mut Vec<(NodeId, web_sys::Element)>,
+) {
+    out.clear();
+    if !for_each_owned_ancestor(start, root, |id, el| out.push((id, el.clone()))) {
+        out.clear();
+    }
+}
+
+/// Visits every `data-nv-id` element from `start` up to `root` (leaf first); returns whether the
+/// walk reached `root` without crossing a nested mount root (`false`: a foreign target, whose
+/// visited elements the caller discards).
+pub fn for_each_owned_ancestor(
+    start: &web_sys::Element,
+    root: &web_sys::Element,
+    mut f: impl FnMut(NodeId, &web_sys::Element),
+) -> bool {
+    let mut cur = Some(start.clone());
+    while let Some(el) = cur {
+        let is_root = el.is_same_node(Some(root));
+        if !is_root && el.has_attribute(crate::document_host::MOUNT_ROOT_ATTR) {
+            return false;
+        }
+        if let Some(id) = el
+            .get_attribute("data-nv-id")
+            .and_then(|raw| crate::key_events::parse_dom_node_id(&raw))
+        {
+            f(id, &el);
+        }
+        if is_root {
+            return true;
+        }
+        cur = el.parent_element();
+    }
+    false
+}
+
+/// RAII guard removing a registered DOM event listener automatically on drop.
+pub struct DomListenerGuard {
+    target: web_sys::EventTarget,
+    name: &'static str,
+    capture: bool,
+    cb: Closure<dyn Fn(web_sys::Event)>,
+}
+
+impl DomListenerGuard {
+    pub(crate) fn attach(
+        target: web_sys::EventTarget,
+        name: &'static str,
+        capture: bool,
+        cb: Closure<dyn Fn(web_sys::Event)>,
+    ) -> Self {
+        let _ = target.add_event_listener_with_callback_and_bool(
+            name,
+            cb.as_ref().unchecked_ref(),
+            capture,
+        );
+        Self {
+            target,
+            name,
+            capture,
+            cb,
+        }
+    }
+}
+
+impl Drop for DomListenerGuard {
+    fn drop(&mut self) {
+        let _ = self.target.remove_event_listener_with_callback_and_bool(
+            self.name,
+            self.cb.as_ref().unchecked_ref(),
+            self.capture,
+        );
+    }
+}

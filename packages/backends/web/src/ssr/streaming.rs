@@ -36,7 +36,10 @@ pub enum FormActionResponse {
     /// Live stream is active below compaction cap: respond `204 No Content` to `target="nv-sink"`.
     NoContent204,
     /// HTTP/1.1 fallback or compaction cap reached: respond `303 See Other` PRG reload.
-    SeeOther303 { location: String },
+    SeeOther303 {
+        /// Redirect target URL placed in the `Location` response header.
+        location: String,
+    },
 }
 
 /// Prefix applied to Declarative Shadow DOM `<slot name="nv-slot-{id}">` markers.
@@ -99,11 +102,17 @@ pub const fn streaming_http_headers() -> [(&'static str, &'static str); 5] {
 /// Errors produced by [`StreamingSsrSession`] and [`WebBackend::render_ssr_streaming_shell`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamingError {
+    /// Attempted to emit chunks or finish before [`StreamingSsrSession::begin_shell`].
     ShellNotStarted,
+    /// Attempted to emit the initial streaming shell more than once.
     ShellAlreadyStarted,
+    /// Attempted to write chunks after [`StreamingSsrSession::finish`].
     StreamClosed,
+    /// Slot identifier contained no valid ASCII `[A-Za-z0-9_-]` characters.
     InvalidSlotId(String),
+    /// Attempted to overwrite a designated immutable input slot in Stage-2 live mode.
     ImmutableInputSlot(String),
+    /// Declarative Shadow DOM slot violated HTML5 parser placement hygiene rules.
     InvalidSlotPlacement(String),
 }
 
@@ -169,14 +178,23 @@ pub fn scoped_slot_hiding_css<'a>(slot_ids: impl IntoIterator<Item = &'a str>) -
 /// Document head & stylesheet configuration shared by Stage-1 and Stage-2 streaming sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamingDocumentOptions {
+    /// HTML `<title>` text.
     pub title: String,
+    /// Optional `<html lang="...">` tag (defaults to `"en"`).
     pub lang: Option<String>,
+    /// Optional `<meta name="description">` content.
     pub description: Option<String>,
+    /// Base reset CSS emitted into `<style data-nv-base>`.
     pub base_css: &'static str,
+    /// Initial shell structural/state/media CSS emitted into `<style data-nv-ssr>`.
     pub style_css: String,
+    /// Initial CSS rule hashes stamped onto `data-nv-hashes`.
     pub rule_hashes: Vec<String>,
+    /// External `<link rel="stylesheet" href="...">` URLs included in `<head>` and shadow root.
     pub stylesheet_links: Vec<String>,
+    /// Optional raw HTML appended inside `<head>`.
     pub head_extra: Option<String>,
+    /// Optional raw HTML `<script>` tags appended before `</body>`.
     pub body_scripts: Option<String>,
     /// Optional per-request CSP `nonce` stamped onto every emitted `<style>` tag.
     pub style_nonce: Option<String>,
@@ -240,6 +258,7 @@ impl StreamingDocumentOptions {
     }
 }
 
+/// Appends `<style data-nv-base>`, `<style data-nv-ssr>`, and `<link rel="stylesheet">` tags into `out`.
 pub fn write_shared_styles(opts: &StreamingDocumentOptions, out: &mut String) {
     let nonce = opts.style_nonce.as_deref();
     out.push_str("<style data-nv-base");
@@ -256,6 +275,7 @@ pub fn write_shared_styles(opts: &StreamingDocumentOptions, out: &mut String) {
     push_stylesheet_links(&opts.stylesheet_links, out);
 }
 
+/// Writes the complete `<!doctype html><html><head>...</head><body>` streaming document preamble into `out`.
 pub fn write_document_head(
     opts: &StreamingDocumentOptions,
     live_slot_css: &str,
@@ -301,6 +321,7 @@ pub fn write_document_head(
     out.push_str("</head>\n<body>\n");
 }
 
+/// Formats a Light-DOM `<div slot="nv-slot-{clean_id}">` chunk with optional CSS delta, live hiding rule, and parser-completion ack.
 pub fn format_light_dom_slot_chunk(
     clean_id: &str,
     resolved_html: &str,
@@ -350,6 +371,7 @@ pub struct StreamingSsrSession {
 }
 
 impl StreamingSsrSession {
+    /// Creates a new Stage-1 streaming SSR session expecting the given `expected_slots` IDs.
     pub fn new(
         opts: StreamingDocumentOptions,
         expected_slots: impl IntoIterator<Item = impl Into<String>>,
@@ -498,26 +520,31 @@ impl StreamingSsrSession {
         Ok(out)
     }
 
+    /// Returns the proxy keepalive HTML comment (`<!-- nv-keepalive -->\n`).
     #[inline]
     pub fn keepalive_comment(&self) -> &'static str {
         NV_STREAM_KEEPALIVE_COMMENT
     }
 
+    /// Returns the set of expected slot IDs that have not yet been resolved.
     #[inline]
     pub fn pending_slots(&self) -> &BTreeSet<String> {
         &self.pending_slots
     }
 
+    /// Returns the sanitized slot IDs in the exact order they were flushed.
     #[inline]
     pub fn resolved_order(&self) -> &[String] {
         &self.resolved_order
     }
 
+    /// Returns `true` once every expected slot has been resolved.
     #[inline]
     pub fn all_slots_resolved(&self) -> bool {
         self.pending_slots.is_empty()
     }
 
+    /// Returns `true` once [`Self::finish`] has closed the streaming HTML document.
     #[inline]
     pub fn is_closed(&self) -> bool {
         self.closed

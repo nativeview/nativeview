@@ -23,6 +23,7 @@ pub struct SsrStyleTracker {
 }
 
 impl SsrStyleTracker {
+    /// Creates an empty streaming CSS tracker with no previously sent rules.
     #[inline]
     pub fn new() -> Self {
         Self::default()
@@ -53,6 +54,7 @@ impl SsrStyleTracker {
         self.sheet.class_naming()
     }
 
+    /// Returns `true` when `class_name` has already been emitted or seeded into this tracker.
     #[inline]
     pub fn contains(&self, class_name: &str) -> bool {
         self.sheet.knows_structural(class_name)
@@ -66,6 +68,7 @@ impl SsrStyleTracker {
         self.sheet.rule_count()
     }
 
+    /// Returns `true` when no CSS rules have been recorded or seeded yet.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -92,7 +95,9 @@ impl core::fmt::Debug for SsrStyleTracker {
 /// [`WebBackend::render_ssr_streaming_shell`], paired with its `data-nv-suspense` parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingStreamSlot {
+    /// Sanitized streaming slot identifier.
     pub slot_id: String,
+    /// Parent suspense boundary [`NodeId`] in the `NodeStore`.
     pub parent_node_id: NodeId,
 }
 
@@ -110,8 +115,11 @@ pub enum StreamSlotState {
 /// Output produced by [`WebBackend::render_ssr_streaming_shell`].
 #[derive(Debug)]
 pub struct StreamingShellOutput {
+    /// Initial shell HTML, CSS, hashes, and root tree hash.
     pub ssr: SsrOutput,
+    /// Stateful CSS tracker seeded with all shell rules for subsequent delta chunks.
     pub style_tracker: SsrStyleTracker,
+    /// All pending `<slot>` placeholders discovered in the shell.
     pub pending_slots: Vec<PendingStreamSlot>,
 }
 
@@ -119,8 +127,11 @@ pub struct StreamingShellOutput {
 /// [`WebBackend::render_ssr_subtree_delta`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SsrDeltaChunk {
+    /// Rendered HTML fragment for the resolved slot/subtree.
     pub html: String,
+    /// Newly introduced CSS rules not yet emitted in earlier chunks.
     pub style_css: String,
+    /// Class hashes of the newly introduced CSS rules.
     pub rule_hashes: Vec<String>,
 }
 

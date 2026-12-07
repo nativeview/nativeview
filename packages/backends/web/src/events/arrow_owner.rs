@@ -15,23 +15,28 @@ use std::ops::{BitOr, BitOrAssign};
 pub struct ArrowAxes(u8);
 
 impl ArrowAxes {
+    /// No arrow axes owned.
     pub const NONE: Self = Self(0);
     /// Left / Right.
     pub const HORIZONTAL: Self = Self(1);
     /// Up / Down.
     pub const VERTICAL: Self = Self(2);
+    /// Both horizontal and vertical arrow axes.
     pub const BOTH: Self = Self(3);
 
+    /// Returns `true` when Left / Right arrow keys are owned.
     #[inline]
     pub const fn owns_horizontal(self) -> bool {
         self.0 & Self::HORIZONTAL.0 != 0
     }
 
+    /// Returns `true` when Up / Down arrow keys are owned.
     #[inline]
     pub const fn owns_vertical(self) -> bool {
         self.0 & Self::VERTICAL.0 != 0
     }
 
+    /// Returns `self` with all axes present in `other` cleared.
     #[inline]
     pub const fn without(self, other: Self) -> Self {
         Self(self.0 & !other.0)
@@ -136,6 +141,7 @@ impl ArrowAxes {
 /// widget `preventDefault()` axes declared on the same element or its ARIA ancestors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpatialNavBoundary {
+    /// No `data-nv-spatial-nav` attribute on this element.
     None,
     /// `data-nv-spatial-nav="off"`: the subtree handles both TV axes itself.
     Off,
@@ -146,6 +152,7 @@ pub enum SpatialNavBoundary {
 /// ARIA widget or native HTML control arrow classification for one element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlArrowOwner {
+    /// Element does not own arrow keys.
     None,
     /// A custom ARIA widget owning these axes (TV pass-through AND widget `preventDefault()`).
     Widget(ArrowAxes),
@@ -157,7 +164,9 @@ pub enum ControlArrowOwner {
     ///   `VERTICAL` for in-page `<select>`), shielded from enclosing ARIA containers so
     ///   `should_prevent_default_widget_key` never cancels native browser arrow behavior.
     NativeControl {
+        /// Axes TV spatial navigation leaves to the native control.
         tv: ArrowAxes,
+        /// Axes handled natively by the browser and shielded from enclosing ARIA containers.
         native_shield: ArrowAxes,
     },
 }
@@ -249,11 +258,14 @@ impl BitOrAssign for ArrowAxes {
 /// [`SpatialNavBoundary`] and its [`ControlArrowOwner`] (ARIA widget or native HTML control).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArrowOwner {
+    /// Spatial-navigation boundary attribute on this element.
     pub spatial_nav: SpatialNavBoundary,
+    /// ARIA widget or native HTML control arrow classification for this element.
     pub control: ControlArrowOwner,
 }
 
 impl ArrowOwner {
+    /// Classifies an element's DOM attributes (`facts`) into an [`ArrowOwner`].
     pub fn of(facts: &ArrowOwnerFacts<'_>) -> Self {
         let spatial_nav = match facts.spatial_nav {
             Some(mode) if mode.trim().eq_ignore_ascii_case("off") => SpatialNavBoundary::Off,
@@ -274,6 +286,7 @@ pub struct ArrowOwnerFacts<'a> {
     pub tag: &'a str,
     /// `<input type>` (empty for other tags).
     pub input_type: &'a str,
+    /// Explicit WAI-ARIA `role` attribute value, if present.
     pub role: Option<&'a str>,
     /// `aria-orientation`.
     pub orientation: Option<&'a str>,

@@ -43,13 +43,19 @@ pub struct CssWatermark {
 /// [`StyleSheetCache::resolve_node`] the rule fields come back empty: the cache moves them in.
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedNodeStyle {
+    /// Space-separated CSS class list attached to the element.
     pub classes: String,
+    /// Inline CSS declarations used when the dynamic rule cache hits [`MAX_DYNAMIC_RULES`].
     pub inline_fallback: String,
+    /// Optional `(class_name, decls)` structural base rule for this node.
     pub structural_rule: Option<(String, String)>,
+    /// Optional `(class_name, cursor_keyword)` base cursor rule.
     pub cursor_rule: Option<(&'static str, &'static str)>,
     /// Plugin class rules (`class`, `decls`) contributed via `WebTableSystem::resolve_style`.
     pub class_rules: Vec<(String, String)>,
+    /// Compiled `@media` and `@container` conditional rules attached to this node.
     pub media_rules: Vec<CompiledConditionalRule>,
+    /// Compiled interactive pseudo-state rules (`:hover`, `:focus`, etc.) attached to this node.
     pub state_rules: Vec<CompiledStateRule>,
     naming: CssClassNaming,
 }
@@ -158,6 +164,7 @@ pub struct StyleSheetCache {
 }
 
 impl StyleSheetCache {
+    /// Creates an empty [`StyleSheetCache`] with default class naming.
     pub fn new() -> Self {
         Self::default()
     }
@@ -185,6 +192,7 @@ impl StyleSheetCache {
         self.class_naming
     }
 
+    /// Clears all cached structural, media/container, and state rules.
     pub fn clear(&mut self) {
         self.structural.clear();
         self.structural_known.clear();
@@ -202,6 +210,7 @@ impl StyleSheetCache {
         }
     }
 
+    /// Returns the total number of distinct CSS rules currently cached.
     pub fn rule_count(&self) -> usize {
         self.structural_known.len()
             + self.media.len()

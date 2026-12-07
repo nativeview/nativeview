@@ -2,6 +2,7 @@
 //! (`render_ssr`, `render_ssr_document`, `render_html`) directly over `NodeStore` + `WebTableRegistry`,
 //! sharing one recursive emitter with streaming shells and slot deltas (`crate::ssr_stream`).
 
+pub(crate) mod snapshot_codec;
 pub mod ssg;
 pub mod stream;
 pub mod streaming;
@@ -28,10 +29,15 @@ use crate::WebBackend;
 /// Output produced by [`WebBackend::render_ssr`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SsrOutput {
+    /// Static base reset CSS emitted into `<style data-nv-base>`.
     pub base_css: &'static str,
+    /// Deduplicated structural, `@media`, `@container`, and state CSS rules.
     pub style_css: String,
+    /// Content-addressed CSS class hashes for zero-duplicate hydration seeding.
     pub rule_hashes: Vec<String>,
+    /// Semantic HTML5 fragment emitted for the store root.
     pub html: String,
+    /// Deterministic XXH64 structural tree hash (`data-nv-ssr-hash`).
     pub root_hash: u64,
 }
 
@@ -48,13 +54,21 @@ impl SsrOutput {
 /// Options for [`WebBackend::render_ssr_document`] standalone HTML5 document emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SsrDocumentOptions {
+    /// HTML `<title>` text.
     pub title: String,
+    /// Optional `<meta name="description">` content.
     pub description: Option<String>,
+    /// Optional `<link rel="canonical">` URL.
     pub canonical_url: Option<String>,
+    /// Optional `<meta property="og:image">` URL.
     pub og_image: Option<String>,
+    /// Optional `<html lang="...">` tag (defaults to `"en"`).
     pub lang: Option<String>,
+    /// Optional raw HTML appended inside `<head>`.
     pub head_extra: Option<String>,
+    /// Optional raw HTML `<script>` tags appended before `</body>`.
     pub body_scripts: Option<String>,
+    /// When `true`, injects the inline `<script data-nv-replay>` pre-hydration capture script.
     pub enable_event_replay: bool,
     /// Optional per-request CSP `nonce` stamped onto emitted `<style>` tags.
     pub style_nonce: Option<String>,

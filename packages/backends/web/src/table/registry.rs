@@ -24,17 +24,29 @@ pub const DECORATION_ATTR: &str = "data-nv-decoration";
 pub struct WebTableCaps(u16);
 
 impl WebTableCaps {
+    /// No capability hooks enabled.
     pub const NONE: Self = Self(0);
+    /// Plugin implements [`WebTableSystem::tag_name`].
     pub const TAG: Self = Self(1 << 0);
+    /// Plugin implements [`WebTableSystem::write_inline_css`].
     pub const INLINE_CSS: Self = Self(1 << 1);
+    /// Plugin implements [`WebTableSystem::write_ssr_attrs`].
     pub const SSR_ATTRS: Self = Self(1 << 2);
+    /// Plugin implements [`WebTableSystem::write_ssr_inner`].
     pub const SSR_INNER: Self = Self(1 << 3);
+    /// Plugin implements [`WebTableSystem::resolve_style`].
     pub const STYLE: Self = Self(1 << 4);
+    /// Plugin implements [`WebTableSystem::write_structural_css`].
     pub const STRUCTURAL_CSS: Self = Self(1 << 5);
+    /// Plugin implements [`WebTableSystem::remove_node`].
     pub const REMOVE_NODE: Self = Self(1 << 6);
+    /// Plugin implements [`WebTableSystem::ssr_stream_slot`] / [`WebTableSystem::is_ssr_stream_wrapper`].
     pub const SSR_SLOT: Self = Self(1 << 7);
+    /// Plugin implements [`WebTableSystem::write_ssr_text`].
     pub const SSR_TEXT: Self = Self(1 << 8);
+    /// Plugin manages a form-value control (`control_value` / `on_hydrated_control`).
     pub const VALUE_CONTROL: Self = Self(1 << 9);
+    /// Plugin handles replayed pre-hydration `Submit` events.
     pub const SUBMIT_TARGET: Self = Self(1 << 10);
     /// Plugin attaches a trailing DOM decoration child via [`WebSystemCommitCtx`] (skipped by
     /// child reconciliation and hydration; never emitted in SSR).
@@ -43,9 +55,11 @@ impl WebTableCaps {
     /// `SUBMIT_TARGET`, and `DECORATION` are opt-in).
     pub const ALL: Self = Self(0x01FF);
 
+    /// Returns the bitwise union of `self` and `other`.
     #[inline(always)]
     pub const fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
 
+    /// Returns `true` when all capability flags in `other` are set on `self`.
     #[inline(always)]
     pub const fn contains(self, other: Self) -> bool { (self.0 & other.0) == other.0 }
 }
@@ -233,6 +247,7 @@ impl Default for WebTableRegistry {
 }
 
 impl WebTableRegistry {
+    /// Creates an empty [`WebTableRegistry`] with no registered plugin systems.
     pub fn new() -> Self {
         Self {
             slots: SlotRegistry::new(),
@@ -281,27 +296,44 @@ impl WebTableRegistry {
         self
     }
 
+    /// Monotonic revision bumped on every [`Self::register`] call.
     #[inline] pub fn revision(&self) -> u32 { self.revision }
+    /// Returns `true` when no plugin systems are registered.
     #[inline] pub fn is_empty(&self) -> bool { self.slots.is_empty() }
+    /// Returns the number of registered plugin systems.
     #[inline] pub fn len(&self) -> usize { self.slots.len() }
+    /// Bitmask of all registered table slots.
     #[inline] pub fn registered_mask(&self) -> u128 { self.slots.registered_mask() }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::TAG`].
     #[inline] pub fn tag_providers_mask(&self) -> u128 { self.tag_providers }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::INLINE_CSS`].
     #[inline] pub fn inline_css_mask(&self) -> u128 { self.inline_css }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::SSR_ATTRS`].
     #[inline] pub fn ssr_attrs_mask(&self) -> u128 { self.ssr_attrs }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::SSR_INNER`].
     #[inline] pub fn ssr_inner_mask(&self) -> u128 { self.ssr_inner }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::STYLE`].
     #[inline] pub fn style_providers_mask(&self) -> u128 { self.style_providers }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::STRUCTURAL_CSS`].
     #[inline] pub fn structural_css_mask(&self) -> u128 { self.structural_css }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::REMOVE_NODE`].
     #[inline] pub fn remove_node_mask(&self) -> u128 { self.remove_node }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::SSR_TEXT`].
     #[inline] pub fn ssr_text_mask(&self) -> u128 { self.ssr_text }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::VALUE_CONTROL`].
     #[inline] pub fn value_control_mask(&self) -> u128 { self.value_control }
+    /// Bitmask of registered plugins declaring a [`WebTableSystem::tracked_events_word`].
     #[inline] pub fn tracked_events_mask(&self) -> u128 { self.tracked_events }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::SUBMIT_TARGET`].
     #[inline] pub fn submit_target_mask(&self) -> u128 { self.submit_target }
 
+    /// Returns `true` when `node` carries any registered [`WebTableCaps::VALUE_CONTROL`] table.
     #[inline]
     pub fn has_value_control_on(&self, store: &NodeStore, node: NodeId) -> bool {
         self.value_control != 0 && (store.node_tables(node).raw() & self.value_control) != 0
     }
 
+    /// Reads the store control value for `node` across registered [`WebTableCaps::VALUE_CONTROL`] plugins.
     #[inline]
     pub fn control_value<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         let mask = if self.value_control == 0 { 0 } else { store.node_tables(node).raw() & self.value_control };
@@ -309,6 +341,7 @@ impl WebTableRegistry {
         self.find_map_in_mask(mask, |sys| sys.control_value(store, node))
     }
 
+    /// Notifies registered [`WebTableCaps::VALUE_CONTROL`] plugins on `node` after 3-way hydration.
     pub fn on_hydrated_control(
         &self,
         store: &NodeStore,
@@ -331,23 +364,31 @@ impl WebTableRegistry {
         mask != 0 && self.find_map_in_mask(mask, |sys| f(sys.as_ref()).then_some(())).is_some()
     }
 
+    /// Returns `true` if any [`WebTableCaps::SUBMIT_TARGET`] plugin accepts a replayed `Submit` for `node`.
     #[inline]
     pub fn matches_submit_replay(&self, store: &NodeStore, state: &crate::events::WebEventState, node: NodeId) -> bool {
         self.any_in_mask(self.submit_target, |sys| sys.matches_submit_replay(store, state, node))
     }
 
+    /// Dispatches a replayed pre-hydration `Submit` event to the matching plugin for `node`.
     #[inline] #[allow(clippy::too_many_arguments)]
     pub fn push_submit_replay(&self, store: &NodeStore, state: &crate::events::WebEventState, surface_id: SurfaceId, node: NodeId, timestamp: TimestampUs, value: &str, events: &mut EventBatchBuf) -> bool {
         self.any_in_mask(self.submit_target, |sys| sys.matches_submit_replay(store, state, node) && sys.push_submit_replay(surface_id, node, timestamp, value, events))
     }
 
+    /// Returns `true` when any value-control plugin currently has an active IME composition.
     #[inline]
     pub fn is_composing(&self) -> bool { self.any_in_mask(self.value_control, |sys| sys.is_composing()) }
+    /// Returns the bitmask of plugin slots watching changes to `slot`.
     #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
+    /// Returns all registered plugin slots in descending priority order.
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
+    /// Looks up the plugin registered for `slot`, if any.
     #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableSystem>> { self.slots.get(slot) }
+    /// Iterates over registered plugins in descending priority order.
     #[inline] pub fn iter(&self) -> WebTableSystemsIter<'_> { self.slots.iter() }
 
+    /// Returns the bitmask of registered plugin slots currently attached to `node`.
     #[inline]
     pub fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 {
         self.slots.active_mask(store, node)

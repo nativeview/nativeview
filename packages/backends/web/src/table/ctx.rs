@@ -135,6 +135,7 @@ impl WebStoreRenderer {
 
 /// Context passed into [`super::WebTableSystem`] hooks during `commit` and command dispatch.
 pub struct WebSystemCommitCtx<'a> {
+    /// Event batch buffer plugins can push synthetic events into during commit.
     pub events: &'a mut EventBatchBuf,
     pub(crate) current_slot: TableSlot,
     pub(crate) registry: &'a WebTableRegistry,
@@ -229,6 +230,7 @@ impl<'a> WebSystemCommitCtx<'a> {
         }
     }
 
+    /// Sets or updates HTML attribute `name = value` for the current plugin slot on `node`.
     pub fn set_attr(&mut self, node: NodeId, name: &str, value: &str) {
         // Short-circuit unchanged steady-state writes ONLY for NV-owned `data-*` attributes on
         // non-retagged elements when this slot already holds the newest `OwnedAttr::seq` for
@@ -265,6 +267,7 @@ impl<'a> WebSystemCommitCtx<'a> {
         }
     }
 
+    /// Removes HTML attribute `name` owned by the current plugin slot on `node`.
     pub fn remove_attr(&mut self, node: NodeId, name: &str) {
         let removed_seq = {
             let Some(owned) = self.slot_data.attrs_mut(node, self.current_slot) else {
@@ -300,6 +303,7 @@ impl<'a> WebSystemCommitCtx<'a> {
         }
     }
 
+    /// Sets plugin-owned `innerHTML` on `node` (synced to live DOM on `wasm32` and mirrored natively).
     pub fn set_inner_html(&mut self, node: NodeId, html: String) {
         let seq = self.next_seq();
         let mirror = self.slot_data.inner_html(node);
@@ -329,6 +333,7 @@ impl<'a> WebSystemCommitCtx<'a> {
         }
     }
 
+    /// Clears plugin-owned `innerHTML` on `node`.
     pub fn clear_inner_html(&mut self, node: NodeId) {
         let _owned = self.slot_data.get_mut(node).is_some_and(|d| {
             if d.inner_html.as_ref().is_some_and(|&(_, slot, _)| slot == self.current_slot) {
@@ -352,7 +357,7 @@ impl<'a> WebSystemCommitCtx<'a> {
         }
     }
 
-    /// Queues [`super::WebTableSystem::sync_connected`] for `node` (current slot), run in Step 6
+    /// Queues `WebTableSystem::sync_connected` for `node` (current slot), run in Step 6
     /// once child reconciliation has connected and placed every element (a Step-5 move would
     /// otherwise evict state applied earlier, e.g. `:modal`). Duplicate requests coalesce at
     /// drain time. No-op when no live DOM element is mounted (prevents unbounded queue growth).

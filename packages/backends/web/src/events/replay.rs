@@ -88,29 +88,47 @@ pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> St
 /// Typed pre-hydration user interaction drained atomically from `window.__nvReplayDrain()`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CapturedPreHydrationEvent {
+    /// Captured click / pointer press before WASM hydration completed.
     Press {
+        /// SSR `data-nv-id` (later remapped to client [`NodeId`]).
         node_id: NodeId,
+        /// Viewport X coordinate in CSS pixels.
         x: f32,
+        /// Viewport Y coordinate in CSS pixels.
         y: f32,
+        /// Elapsed age in milliseconds since capture.
         age_ms: u64,
     },
+    /// Captured shortcut / navigation `keydown` before WASM hydration completed.
     KeyDown {
+        /// SSR `data-nv-id` (later remapped to client [`NodeId`]).
         node_id: NodeId,
+        /// W3C `KeyboardEvent.key` string.
         key: String,
+        /// Whether the Meta / Command modifier was held.
         meta: bool,
+        /// Whether the Control modifier was held.
         ctrl: bool,
+        /// Whether the Shift modifier was held.
         shift: bool,
+        /// Whether the Alt / Option modifier was held.
         alt: bool,
+        /// Elapsed age in milliseconds since capture.
         age_ms: u64,
     },
+    /// Captured form submission before WASM hydration completed.
     Submit {
+        /// SSR `data-nv-id` (later remapped to client [`NodeId`]).
         node_id: NodeId,
+        /// Submitted input/form control value string.
         value: String,
+        /// Elapsed age in milliseconds since capture.
         age_ms: u64,
     },
 }
 
 impl CapturedPreHydrationEvent {
+    /// Returns the target [`NodeId`] associated with this captured event.
     #[inline]
     pub fn node_id(&self) -> NodeId {
         match self {
@@ -131,6 +149,7 @@ impl CapturedPreHydrationEvent {
         self
     }
 
+    /// Returns the elapsed age of this event in milliseconds since capture.
     #[inline]
     pub fn age_ms(&self) -> u64 {
         match self {

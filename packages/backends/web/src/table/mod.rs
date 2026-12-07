@@ -21,8 +21,10 @@ use nativeview_tables::tables::{Transform, Typography, Visual};
 use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend};
 use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, TableSlot};
 
+mod backend_impl;
 mod ctx;
 mod decoration;
+mod overlay;
 mod registry;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod shadow;
@@ -44,18 +46,27 @@ pub use ctx::WebSystemCommitCtx;
 pub(crate) use ssr::effective_tab_index;
 #[cfg(feature = "ssr")]
 pub(crate) use ssr::{ssr_attrs_has_non_empty_href, write_core_ssr_attrs};
+pub use overlay::{DomOverlayCommitCtx, DomOverlayLayer};
+pub(crate) use overlay::OverlaySlot;
 pub use registry::{WebTableCaps, WebTableRegistry, WebTableSystem, DECORATION_ATTR};
 pub use crate::sanitize::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
 /// Per-node retained DOM/mirror state maintained by [`WebStoreRenderer`].
 #[derive(Debug, Clone)]
 pub struct RealizedWebNode {
+    /// Resolved HTML or SVG element tag name.
     pub tag: String,
+    /// Optional XML namespace URI (e.g. SVG namespace).
     pub namespace: Option<&'static str>,
+    /// Last committed opacity value (`0.0..=1.0`).
     pub opacity: f32,
+    /// Last committed explicit `z-index`, if any.
     pub z_index: Option<i32>,
+    /// Last committed CSS `transform:...;` declaration.
     pub transform_css: String,
+    /// Number of full structural style flushes on this node.
     pub full_style_flushes: u64,
+    /// Number of `COMPOSITE`-only fast-lane flushes on this node.
     pub composite_fast_flushes: u64,
     pub(crate) last_flushed_frame: u64,
 }
@@ -93,8 +104,11 @@ pub struct WebStoreRenderer {
     /// What the live DOM sync last wrote onto each owned element ([INV:web-no-dom-readback]).
     #[cfg(target_arch = "wasm32")]
     pub(crate) dom_shadow: shadow::DomShadow,
+    /// Pending events pushed by registered [`WebTableSystem`] plugins.
     pub events: EventBatchBuf,
+    /// Cumulative count of `COMPOSITE`-only fast-lane node updates.
     pub composite_fast_lane_hits: u64,
+    /// Cumulative count of full structural style rebuilds.
     pub full_style_rebuilds: u64,
 }
 
@@ -105,20 +119,24 @@ impl WebStoreRenderer {
         Self::default()
     }
 
+    /// Builder method registering a [`WebTableSystem`] plugin.
     pub fn with_table_system<S: WebTableSystem>(mut self, system: S) -> Self {
         self.registry.register(system);
         self
     }
 
+    /// Registers a [`WebTableSystem`] plugin onto the renderer's [`WebTableRegistry`].
     pub fn register_table_system<S: WebTableSystem>(&mut self, system: S) -> &mut Self {
         self.registry.register(system);
         self
     }
 
+    /// Returns a shared reference to the installed [`WebTableRegistry`].
     pub fn registry(&self) -> &WebTableRegistry {
         &self.registry
     }
 
+    /// Returns a mutable reference to the installed [`WebTableRegistry`].
     pub fn registry_mut(&mut self) -> &mut WebTableRegistry {
         &mut self.registry
     }
@@ -143,10 +161,12 @@ impl WebStoreRenderer {
         (&mut self.dom_shadow, self.slot_data.effective_attrs(id))
     }
 
+    /// Returns the effective plugin-written HTML attributes currently mirrored for `id`.
     pub fn plugin_attrs(&self, id: NodeId) -> &[(String, String)] {
         self.slot_data.effective_attrs(id)
     }
 
+    /// Returns the plugin-written `innerHTML` string mirrored for `id`, if any.
     pub fn plugin_inner_html(&self, id: NodeId) -> Option<&str> {
         self.slot_data.inner_html(id)
     }
@@ -602,38 +622,4 @@ impl StoreBackend for WebStoreRenderer {
         self.events.clear();
     }
 }
-
-/// Borrowed commit context passed to [`DomOverlayLayer::on_commit`].
-pub struct DomOverlayCommitCtx<'a> {
-    pub store: &'a NodeStore,
-    pub changes: &'a ChangeSet,
-    pub mutation_count: u32,
-    pub commit_us: u64,
-    #[cfg(target_arch = "wasm32")]
-    pub mount_root: Option<&'a web_sys::Element>,
-    #[cfg(target_arch = "wasm32")]
-    pub live_elements: &'a HashMap<NodeId, web_sys::Element>,
-}
-
-/// Optional post-commit DOM overlay hook (e.g. visual layout inspector).
-///
-/// [`crate::WebBackend`] stores an attached layer inside `Option<Box<OverlaySlot>>` (`8 B`, 1
-/// null-check branch when idle).
-pub trait DomOverlayLayer {
-    /// Called at the end of [`crate::WebBackend::commit`]. Returns `false` if the layer closed
-    /// itself and should be detached by [`crate::WebBackend`].
-    fn on_commit(&mut self, ctx: DomOverlayCommitCtx<'_>) -> bool;
-
-    /// Called when [`crate::WebBackend::reset`] clears the live DOM.
-    fn on_reset(&mut self);
-
-    /// Downcast handle for host-side layer control.
-    fn as_any(&self) -> &dyn std::any::Any;
-
-    /// Mutable downcast handle for host-side layer control.
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
-}
-
-/// Thin indirection so `Option<Box<OverlaySlot>>` stays 1 pointer (`8 B`) on [`crate::WebBackend`].
-pub(crate) struct OverlaySlot(pub(crate) Box<dyn DomOverlayLayer>);
 

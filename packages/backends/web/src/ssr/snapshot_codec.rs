@@ -1,0 +1,156 @@
+//! UTF-16 length-prefixed `NV_WEB_SNAPSHOT` and base64 `NV_WEB_STATE` envelope codecs.
+
+use core::fmt::Write as _;
+
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
+
+use crate::snapshot::{WebSnapshotPayload, SNAPSHOT_ENVELOPE_MAGIC, STATE_ENVELOPE_MAGIC};
+
+impl WebSnapshotPayload {
+    /// Encodes the payload into a compact, UTF-16 length-prefixed `NV_WEB_SNAPSHOT` envelope:
+    /// `NV_WEB_SNAPSHOT|<ver>|<hash16>|<scrolls>|<hashes_u16>|<base_u16>|<style_u16>|<html_u16>\n<payload>`.
+    pub fn encode_envelope(&self) -> String {
+        let hashes_csv = self.rule_hashes.join(",");
+        let mut scrolls = String::new();
+        for &(sv_idx, top) in &self.scroll_offsets {
+            if top == 0 {
+                continue;
+            }
+            if !scrolls.is_empty() {
+                scrolls.push(';');
+            }
+            let _ = write!(&mut scrolls, "{sv_idx}:{top}");
+        }
+        let hl = utf16_len(&hashes_csv);
+        let bl = utf16_len(&self.base_css);
+        let sl = utf16_len(&self.style_css);
+        let ml = utf16_len(&self.html);
+
+        let mut out = String::with_capacity(
+            SNAPSHOT_ENVELOPE_MAGIC.len()
+                + scrolls.len()
+                + 80
+                + hashes_csv.len()
+                + self.base_css.len()
+                + self.style_css.len()
+                + self.html.len(),
+        );
+        let _ = writeln!(
+            &mut out,
+            "{SNAPSHOT_ENVELOPE_MAGIC}|{}|{:016x}|{scrolls}|{hl}|{bl}|{sl}|{ml}",
+            self.schema_version, self.root_hash
+        );
+        out.push_str(&hashes_csv);
+        out.push_str(&self.base_css);
+        out.push_str(&self.style_css);
+        out.push_str(&self.html);
+        out
+    }
+
+    /// Strictly decodes an `NV_WEB_SNAPSHOT` envelope, rejecting schema mismatches, corruption, or truncation.
+    pub fn decode_envelope(raw: &str, expected_schema_version: u32) -> Option<Self> {
+        let rest = raw.strip_prefix(SNAPSHOT_ENVELOPE_MAGIC)?.strip_prefix('|')?;
+        let nl = rest.find('\n')?;
+        let header = &rest[..nl];
+        let body = &rest[nl + 1..];
+
+        let mut parts = header.split('|');
+        let ver: u32 = parts.next()?.parse().ok()?;
+        if ver != expected_schema_version {
+            return None;
+        }
+        let root_hash = u64::from_str_radix(parts.next()?, 16).ok()?;
+        let scrolls_raw = parts.next()?;
+        let hl: usize = parts.next()?.parse().ok()?;
+        let bl: usize = parts.next()?.parse().ok()?;
+        let sl: usize = parts.next()?.parse().ok()?;
+        let ml: usize = parts.next()?.parse().ok()?;
+        if parts.next().is_some() || ml == 0 {
+            return None;
+        }
+
+        let (hashes_csv, rem) = split_utf16_prefix(body, hl)?;
+        let (base_css, rem) = split_utf16_prefix(rem, bl)?;
+        let (style_css, rem) = split_utf16_prefix(rem, sl)?;
+        let (html, trailing) = split_utf16_prefix(rem, ml)?;
+        if !trailing.is_empty() || html.is_empty() {
+            return None;
+        }
+
+        let mut scroll_offsets = Vec::new();
+        if !scrolls_raw.is_empty() {
+            for item in scrolls_raw.split(';') {
+                let (idx_s, top_s) = item.split_once(':')?;
+                let idx: u32 = idx_s.parse().ok()?;
+                let top: u32 = top_s.parse().ok()?;
+                scroll_offsets.push((idx, top));
+            }
+        }
+
+        let rule_hashes = if hashes_csv.is_empty() {
+            Vec::new()
+        } else {
+            hashes_csv
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+
+        Some(Self {
+            schema_version: ver,
+            root_hash,
+            base_css: base_css.to_owned(),
+            style_css: style_css.to_owned(),
+            rule_hashes,
+            html: html.to_owned(),
+            scroll_offsets,
+        })
+    }
+}
+
+#[inline]
+fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+fn split_utf16_prefix(s: &str, count: usize) -> Option<(&str, &str)> {
+    if count == 0 {
+        return Some(("", s));
+    }
+    let mut seen = 0usize;
+    for (byte_idx, ch) in s.char_indices() {
+        seen += ch.len_utf16();
+        if seen == count {
+            let split = byte_idx + ch.len_utf8();
+            return Some((&s[..split], &s[split..]));
+        }
+        if seen > count {
+            return None;
+        }
+    }
+    None
+}
+
+/// Encodes binary application state bytes into a versioned `NV_WEB_STATE`
+/// base64 envelope suitable for UTF-16 `localStorage`.
+pub fn encode_state_envelope(schema_version: u32, bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(
+        STATE_ENVELOPE_MAGIC.len() + 12 + (bytes.len().div_ceil(3) * 4),
+    );
+    let _ = write!(&mut out, "{STATE_ENVELOPE_MAGIC}|{schema_version}|");
+    BASE64_STANDARD.encode_string(bytes, &mut out);
+    out
+}
+
+/// Decodes and validates a versioned `NV_WEB_STATE` binary state envelope.
+pub fn decode_state_envelope(raw: &str, expected_schema_version: u32) -> Option<Vec<u8>> {
+    let rest = raw.strip_prefix(STATE_ENVELOPE_MAGIC)?.strip_prefix('|')?;
+    let (ver_s, b64) = rest.split_once('|')?;
+    let ver: u32 = ver_s.parse().ok()?;
+    if ver != expected_schema_version {
+        return None;
+    }
+    BASE64_STANDARD.decode(b64).ok()
+}

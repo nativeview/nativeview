@@ -31,16 +31,25 @@ use crate::ssr::{SsrOutput, push_base_style_tag, push_ssr_style_tag};
 /// Options for [`WebBackend::render_ssg_app_document`] generic SSG + 0ms instant-restore emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebSsgDocumentOptions {
+    /// HTML `<title>` text.
     pub title: String,
+    /// Stable app persistence slug embedded in `<script data-nv-snapshot-boot>`.
     pub app_slug: String,
+    /// Snapshot/state schema version embedded in the boot script.
     pub schema_version: u32,
     /// DOM element ID for the mount container (defaults to `"app"` when empty).
     pub mount_id: String,
+    /// Optional `<meta name="description">` content.
     pub description: Option<String>,
+    /// Optional `<link rel="canonical">` URL.
     pub canonical_url: Option<String>,
+    /// Optional `<meta property="og:image">` URL.
     pub og_image: Option<String>,
+    /// Optional `<html lang="...">` tag (defaults to `"en"`).
     pub lang: Option<String>,
+    /// Optional raw HTML appended inside `<head>`.
     pub head_extra: Option<String>,
+    /// Optional raw HTML `<script>` tags appended before `</body>`.
     pub body_scripts: Option<String>,
 }
 

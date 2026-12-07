@@ -124,7 +124,7 @@ pub(crate) fn write_core_ssr_attrs(
 }
 
 impl WebStoreRenderer {
-    /// Renders deterministic SSR HTML directly from `store` + installed [`WebTableSystem`] plugins.
+    /// Renders deterministic SSR HTML directly from `store` + installed [`super::WebTableSystem`] plugins.
     pub fn render_ssr(&self, store: &NodeStore, root: NodeId) -> String {
         self.render_ssr_scoped(store, root, None)
     }

@@ -1,5 +1,5 @@
 //! Zero-serialization `@media` / `@container` CSS compilation for [`MediaQuery`] visibility (`show_on`) and
-//! table-generic [`RowPatch`] / [`RowPatchView`] responsive style overrides.
+//! table-generic `RowPatch` / `RowPatchView` responsive style overrides.
 
 use std::fmt::Write as _;
 
@@ -140,10 +140,15 @@ pub fn write_negated_media_css_conditions(query: &MediaQuery, out: &mut Vec<Stri
 /// the native `base -> @media -> @container -> state` cascade (layer order, not sheet or source
 /// order).
 pub trait ConditionalTierCss: Copy {
+    /// CSS at-rule keyword (`"@media"` or `"@container"`).
     fn at_rule(self) -> &'static str;
+    /// Cascade layer name (`"nv-m"` or `"nv-cq"`).
     fn layer(self) -> &'static str;
+    /// Debug/readable class prefix (e.g. `"nv-m-"` or `"nv-cq-"`).
     fn class_prefix(self) -> &'static str;
+    /// Compact release class prefix.
     fn compact_class_prefix(self) -> &'static str;
+    /// Returns the class prefix matching `naming`.
     fn class_prefix_for(self, naming: CssClassNaming) -> &'static str {
         match naming {
             CssClassNaming::Readable => self.class_prefix(),
@@ -188,6 +193,7 @@ impl ConditionalTierCss for ConditionalTier {
 
 /// A conditional rule predicate the Web backend can compile: its tier and its CSS condition.
 pub trait CssConditionalQuery: Copy {
+    /// Cascade tier (`ConditionalTier::Media` or `ConditionalTier::Container`).
     const TIER: ConditionalTier;
     /// Writes the deterministic, injection-free condition; `false` for invalid / empty queries.
     fn write_css_condition(&self, out: &mut String) -> bool;
@@ -213,9 +219,13 @@ impl CssConditionalQuery for ContainerQuery {
 /// (`@media|@container <condition>{.<class_name>{<decls>}}`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledConditionalRule {
+    /// Conditional rule tier (`Media` or `Container`).
     pub tier: ConditionalTier,
+    /// Content-addressed CSS class name.
     pub class_name: String,
+    /// Serialized `@media` or `@container` predicate condition.
     pub condition: String,
+    /// CSS declarations applied when the condition matches.
     pub decls: String,
 }
 
