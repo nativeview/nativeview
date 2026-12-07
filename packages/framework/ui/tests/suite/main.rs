@@ -31,6 +31,7 @@ mod dynamic_type_reflow;
 mod focus_ring_outline;
 mod focus_trap_roving;
 mod icon;
+mod infinite_canvas;
 mod link_component;
 #[cfg(all(feature = "overlays", feature = "motion", feature = "web-html"))]
 mod m4a_review_fixes;

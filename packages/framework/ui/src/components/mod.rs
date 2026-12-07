@@ -1,5 +1,6 @@
 //! Complete accessible component catalog built on `nativeview-view`.
 
+pub mod canvas_viewport;
 pub mod command_palette;
 pub(crate) mod control_chrome;
 #[cfg(feature = "virtual-list")]
@@ -47,6 +48,13 @@ pub use dock::{
     MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
 };
 
+pub use canvas_viewport::{
+    use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,
+    CanvasPoint, CanvasRect, CanvasWheelBehavior, HasCanvasBounds, InfiniteCanvas,
+    InfiniteCanvasHandle, InfiniteCanvasState, DEFAULT_KEYBOARD_PAN_STEP,
+    DEFAULT_KEYBOARD_ZOOM_FACTOR, DEFAULT_MAX_ZOOM, DEFAULT_MIN_ZOOM,
+    DEFAULT_WHEEL_ZOOM_SENSITIVITY,
+};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 pub use command_palette::CommandPalette;
 pub use command_palette::{

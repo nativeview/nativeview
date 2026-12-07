@@ -141,6 +141,13 @@ pub mod theme;
 pub mod typeahead;
 pub mod undo_redo;
 
+pub use components::{
+    use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,
+    CanvasPoint, CanvasRect, CanvasWheelBehavior, HasCanvasBounds, InfiniteCanvas,
+    InfiniteCanvasHandle, InfiniteCanvasState, DEFAULT_KEYBOARD_PAN_STEP,
+    DEFAULT_KEYBOARD_ZOOM_FACTOR, DEFAULT_MAX_ZOOM, DEFAULT_MIN_ZOOM,
+    DEFAULT_WHEEL_ZOOM_SENSITIVITY,
+};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 pub use components::CommandPalette;
 pub use components::{
@@ -272,6 +279,13 @@ pub use theme::{
 pub mod prelude {
     pub use nativeview_style::TypedStyle;
     pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
+    pub use crate::components::{
+        use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,
+        CanvasPoint, CanvasRect, CanvasWheelBehavior, HasCanvasBounds, InfiniteCanvas,
+        InfiniteCanvasHandle, InfiniteCanvasState, DEFAULT_KEYBOARD_PAN_STEP,
+        DEFAULT_KEYBOARD_ZOOM_FACTOR, DEFAULT_MAX_ZOOM, DEFAULT_MIN_ZOOM,
+        DEFAULT_WHEEL_ZOOM_SENSITIVITY,
+    };
     #[cfg(all(feature = "overlays", feature = "virtual-list"))]
     pub use crate::components::CommandPalette;
     pub use crate::components::{
