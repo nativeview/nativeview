@@ -514,3 +514,30 @@ fn bounce_container_without_overflow_does_not_claim_scroll_drag() {
     assert!(!r.outcome.contains(O::CONSUMED), "non-overflowing bounce container must not take over drag");
     f.touch(Up, 32, 550.0, 5.0);
 }
+
+#[test]
+fn scroll_handoff_never_steals_captured_or_taken_over_second_finger() {
+    let mut f = Fx::new();
+    // Finger 1 starts scrolling `list`.
+    f.send(Down, NV_POINTER_TYPE_TOUCH, 10, 0, 50.0, 80.0);
+    f.send(Move, NV_POINTER_TYPE_TOUCH, 10, 16, 50.0, 60.0);
+    let after_first = f.offset(f.list).1;
+    assert_eq!(after_first, 12.0);
+    // Finger 2 lands on `slider` (y = 400..450 -> viewport y = 400 after scroll 12), which claims capture!
+    let r_slider = f.send(Down, NV_POINTER_TYPE_TOUCH, 11, 24, 50.0, 405.0);
+    assert!(r_slider.outcome.contains(O::CLAIMED), "slider must claim Finger 2: {:?}", r_slider.outcome);
+    // Finger 1 lifts: scroll must NOT hand off to Finger 2 (slider keeps capture, no PointerCancel on slider).
+    let _ = f.send(Up, NV_POINTER_TYPE_TOUCH, 10, 32, 50.0, 60.0);
+    assert!(
+        !f.kinds().iter().any(|&(k, _)| k == Some(Cancel)),
+        "captured slider finger must not be cancelled/stolen by scroll handoff: {:?}",
+        f.kinds()
+    );
+    // Moving Finger 2 continues driving `slider`, NOT scrolling `list`.
+    let r_move = f.send(Move, NV_POINTER_TYPE_TOUCH, 11, 48, 80.0, 360.0);
+    assert!(!r_move.outcome.contains(O::CONSUMED));
+    assert!(r_move.outcome.contains(O::CLAIMED));
+    assert_eq!(f.offset(f.list).1, after_first, "list must not scroll while slider owns Finger 2");
+    assert!(f.kinds().contains(&(Some(Move), f.slider)), "slider must keep receiving Finger 2 moves: {:?}", f.kinds());
+    let _ = f.send(Up, NV_POINTER_TYPE_TOUCH, 11, 64, 80.0, 360.0);
+}

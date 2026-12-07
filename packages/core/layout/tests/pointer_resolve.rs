@@ -605,12 +605,63 @@ fn right_click_and_context_menu_keys_synthesize_context_menu_and_respect_modal()
         f.out.clear();
         f.scene.resolve_pointer(&f.store, &f.raw.as_validated().get(0).unwrap(), &mut f.out).unwrap()
     };
-    let _ = send_btn2(&mut f, Down, 20.0, 25.0, 4);
+    let _ = send_btn2(&mut f, Down, 20.0, 25.0, 2);
     let r = send_btn2(&mut f, Up, 20.0, 25.0, 0);
     assert!(r.outcome.contains(O::CONSUMED));
     let cm = f.out.as_validated().iter().find(|e| e.interaction() == Some(InteractionEvent::ContextMenu));
     assert_eq!(cm.map(|e| (e.node(), e.x(), e.y())), Some((f.a, 20.0, 25.0)));
     assert!(f.out.as_validated().iter().all(|e| e.interaction() != Some(Press)), "right-click never emits Press");
+
+    // Chorded Left+Right click (both orders) must NOT synthesize ContextMenu.
+    let send_btn = |f: &mut Fx, phase: InteractionEvent, button: u8, buttons: u16| {
+        f.raw.clear();
+        f.raw.push_pointer_raw(
+            S,
+            TimestampUs(15_000),
+            phase,
+            20.0,
+            25.0,
+            1,
+            buttons,
+            NV_POINTER_TYPE_MOUSE,
+            EventFlags::EMPTY.with_pointer_button(button),
+        );
+        f.out.clear();
+        f.scene.resolve_pointer(&f.store, &f.raw.as_validated().get(0).unwrap(), &mut f.out).unwrap()
+    };
+    let _ = send_btn(&mut f, Down, 0, 1);
+    let _ = send_btn(&mut f, Down, 2, 3);
+    let _ = send_btn(&mut f, Up, 0, 2);
+    let r_chord1 = send_btn(&mut f, Up, 2, 0);
+    assert!(!r_chord1.outcome.contains(O::CONSUMED));
+    assert!(f.out.as_validated().iter().all(|e| e.interaction() != Some(InteractionEvent::ContextMenu)));
+
+    let _ = send_btn(&mut f, Down, 2, 2);
+    let _ = send_btn(&mut f, Down, 0, 3);
+    let _ = send_btn(&mut f, Up, 0, 2);
+    let r_chord2 = send_btn(&mut f, Up, 2, 0);
+    assert!(!r_chord2.outcome.contains(O::CONSUMED));
+    assert!(f.out.as_validated().iter().all(|e| e.interaction() != Some(InteractionEvent::ContextMenu)));
+
+    // Right-click over a disabled subtree must NOT synthesize ContextMenu.
+    {
+        let mut changes = ChangeSet::default();
+        let mut tx = f.store.tx();
+        tx.edit::<Interaction>(f.a).disabled(true);
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+    }
+    let _ = send_btn2(&mut f, Down, 20.0, 25.0, 2);
+    let r_dis = send_btn2(&mut f, Up, 20.0, 25.0, 0);
+    assert!(!r_dis.outcome.contains(O::CONSUMED));
+    assert!(f.out.as_validated().iter().all(|e| e.interaction() != Some(InteractionEvent::ContextMenu)));
+    {
+        let mut changes = ChangeSet::default();
+        let mut tx = f.store.tx();
+        tx.edit::<Interaction>(f.a).disabled(false);
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+    }
 
     // Keyboard ContextMenu / Shift+F10 targets focused node at its layout box center.
     let _ = f.scene.set_focus_in_store(&f.store, Some(f.a), nativeview_tables::interaction::FocusModality::Keyboard);
@@ -631,7 +682,7 @@ fn right_click_and_context_menu_keys_synthesize_context_menu_and_respect_modal()
         tx.edit::<Interaction>(fm.a).listeners(all_pointer_events().with(InteractionEvent::ContextMenu));
         tx.commit_into(&mut changes);
     }
-    let r_down = send_btn2(&mut fm, Down, 20.0, 25.0, 4);
+    let r_down = send_btn2(&mut fm, Down, 20.0, 25.0, 2);
     assert_eq!((r_down.outcome, fm.out.len()), (O::MODAL_BARRIER, 0));
     let r_up = send_btn2(&mut fm, Up, 20.0, 25.0, 0);
     assert_eq!((r_up.outcome, fm.out.len()), (O::MODAL_BARRIER, 0));

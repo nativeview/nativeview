@@ -19,6 +19,7 @@ import {
   NV_EVENT_FLAG_NO_BUBBLE,
   NV_EVENT_FLAG_POINTER_EXT,
   NV_EVENT_FLAG_RAW_POINTER,
+  NV_EVENT_FLAG_TARGET_LOCAL_NORM,
   NV_EVENT_FLAG_UTF8_BYTES,
   NV_EVENT_LAYOUT,
   NV_EVENT_SIZE,
@@ -468,4 +469,8 @@ test('NvPointerExt and pointer ingress validation parity with Rust', () => {
   // Valid POINTER_EXT with ordered coalesced samples passes.
   const ok = EventBatchReader.decodeWire(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], extBuf([0.5, -0.5, -90, 90, 359, 4, 6], [[20, 1, 2, 0.25], [80, 3, 4, 0.75]]), 100));
   assert.equal(ok.get(0).pointerExt()?.pressure, 0.5);
+  // TARGET_LOCAL_NORM: non-finite payload[4]/[5] and conflict with INLINE_KEY_UTF8 rejected.
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_TARGET_LOCAL_NORM, [0, 0, 1, 0, 0x7fc0_0000, 0]), 'invalidTargetLocalNorm');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_TARGET_LOCAL_NORM, [0, 0, 1, 0, 0, 0x7f80_0000]), 'invalidTargetLocalNorm');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_TARGET_LOCAL_NORM | NV_EVENT_FLAG_INLINE_KEY_UTF8, [0, 0, 1, 0, 0, 0]), 'conflictingFlags');
 });

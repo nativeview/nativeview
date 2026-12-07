@@ -320,8 +320,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .pointers()
             .iter()
             .find(|s| {
+                let captured = s.claimed
+                    || (!s.key.kind.captures_implicitly() && (!s.capture.is_null() || !s.pending_capture.is_null()))
+                    || s.pending_capture != s.capture;
                 s.key.kind == kind
                     && !s.blocked
+                    && !captured
+                    && !self.gestures.get(s.key).is_some_and(|a| a.taken_over())
                     && !s.last_target.is_null()
                     && nativeview_engine::is_within_subtree(store, s.last_target, scroller)
             })

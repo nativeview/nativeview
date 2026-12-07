@@ -209,6 +209,10 @@ pub struct PointerSlot {
     /// The pressed pointer buttons the table tracks (bit `b`: pointer button `b`, `0` primary);
     /// the slot lives while any is down.
     pub buttons: u16,
+    /// Button that started this pointer slot (`0` primary, `2` secondary, etc.).
+    pub down_button: u8,
+    /// More than one button was pressed during this pointer's lifetime (chorded).
+    pub chorded: bool,
     /// Hit target of the down (the press target; `NULL` when nothing was hit).
     pub down_target: NodeId,
     /// Hit target of the latest uncaptured sample (per-pointer enter / leave).
@@ -319,8 +323,8 @@ impl PointerTable {
         ts: TimestampUs,
         target: NodeId,
     ) -> Result<&mut PointerSlot, PointerOverflow> {
-        let i = match self.index_of(key) {
-            Some(i) => i,
+        let (i, existed) = match self.index_of(key) {
+            Some(i) => (i, true),
             None => {
                 let free = (0..MAX_ACTIVE_POINTERS).find(|&i| self.live & (1 << i) == 0);
                 let Some(i) = free.filter(|_| self.len() < self.capacity()) else {
@@ -329,11 +333,14 @@ impl PointerTable {
                 };
                 let primary = self.would_be_primary(key);
                 self.live |= 1 << i;
-                self.slots[i] = PointerSlot { key, primary, ..PointerSlot::default() };
-                i
+                self.slots[i] = PointerSlot { key, primary, down_button: button, ..PointerSlot::default() };
+                (i, false)
             }
         };
         let slot = &mut self.slots[i];
+        if existed {
+            slot.chorded = true;
+        }
         slot.buttons |= button_bit(button);
         slot.down_target = target;
         slot.last_target = target;
@@ -409,7 +416,9 @@ impl PointerTable {
         if node.is_null() {
             return Err(CaptureError::InvalidTarget);
         }
-        self.get_mut(key).ok_or(CaptureError::InvalidPointer)?.pending_capture = node;
+        let slot = self.get_mut(key).ok_or(CaptureError::InvalidPointer)?;
+        slot.pending_capture = node;
+        slot.claimed = true;
         Ok(())
     }
 

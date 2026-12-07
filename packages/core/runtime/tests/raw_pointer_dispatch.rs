@@ -38,6 +38,8 @@ struct App {
     log: Log,
     /// Requested once, on the first `PointerDown` delivered to `PLAIN`.
     capture_on_plain_down: bool,
+    /// When true, `KeyDown` returns `dirty = true` with `unconsumed_key = false` (key consumed).
+    consume_keys: bool,
     requests: Vec<PointerCaptureRequest>,
 }
 
@@ -97,7 +99,7 @@ impl RuntimeApp for App {
                 self.requests.push(PointerCaptureRequest { key, node: PLAIN, capture: true });
             }
         }
-        false
+        self.consume_keys && events.iter().any(|ev| ev.interaction() == Some(InteractionEvent::KeyDown))
     }
 
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
@@ -107,7 +109,7 @@ impl RuntimeApp for App {
     }
 }
 
-fn runtime(capture_on_plain_down: bool) -> (SurfaceRuntime, Log) {
+fn runtime_with(capture_on_plain_down: bool, consume_keys: bool) -> (SurfaceRuntime, Log) {
     register_core_tables();
     let log: Log = Arc::default();
     let app = App {
@@ -115,6 +117,7 @@ fn runtime(capture_on_plain_down: bool) -> (SurfaceRuntime, Log) {
         buf: Vec::new(),
         log: Arc::clone(&log),
         capture_on_plain_down,
+        consume_keys,
         requests: Vec::new(),
     };
     let mut rt = RuntimeBuilder::new()
@@ -123,6 +126,10 @@ fn runtime(capture_on_plain_down: bool) -> (SurfaceRuntime, Log) {
         .build();
     let _ = rt.tick(0.0).expect("layout tick");
     (rt, log)
+}
+
+fn runtime(capture_on_plain_down: bool) -> (SurfaceRuntime, Log) {
+    runtime_with(capture_on_plain_down, false)
 }
 
 fn raw(
@@ -325,4 +332,22 @@ fn runtime_synthesizes_context_menu_for_unconsumed_menu_and_shift_f10_keys() {
     assert!(out2.disposition.is_consumed());
     let rows2 = take(&log);
     assert!(rows2.iter().any(|r| r.0 == InteractionEvent::ContextMenu && r.1 == PLAIN), "expected ContextMenu on PLAIN: {rows2:?}");
+
+    // Consumed ContextMenu / Shift+F10 KeyDown must NOT synthesize ContextMenu.
+    let (mut rt_consumed, log_consumed) = runtime_with(false, true);
+    let mut focus2 = EventBatchBuf::with_capacity(1, 0);
+    focus2.push_focus(SurfaceId::ROOT, PLAIN, TimestampUs(10));
+    let _ = rt_consumed.dispatch_events_with_outcome(focus2.as_validated()).expect("focus");
+    let _ = take(&log_consumed);
+    for (k, fl) in [("ContextMenu", EventFlags::EMPTY), ("F10", EventFlags::MOD_SHIFT)] {
+        keys.clear();
+        keys.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(40), k, k, fl, 0);
+        let out_c = rt_consumed.dispatch_events_with_outcome(keys.as_validated()).expect("consumed key");
+        assert!(out_c.disposition.is_consumed());
+        let rows_c = take(&log_consumed);
+        assert!(
+            rows_c.iter().all(|r| r.0 != InteractionEvent::ContextMenu),
+            "consumed {k} key must not synthesize ContextMenu: {rows_c:?}"
+        );
+    }
 }

@@ -281,7 +281,8 @@ final class EventCodecTests: XCTestCase {
         // Pointer & NvPointerExt ingress validation parity with Rust.
         func makePointerWire(
             event: InteractionEventId, node: UInt32 = 1, flags: UInt32 = 0,
-            p0: UInt32 = 0, p1: UInt32 = 0, p3: UInt32 = 0, ts: UInt64 = 100, arena: [UInt8] = []
+            p0: UInt32 = 0, p1: UInt32 = 0, p3: UInt32 = 0, p4: UInt32 = 0, p5: UInt32 = 0,
+            ts: UInt64 = 100, arena: [UInt8] = []
         ) -> [UInt8] {
             var out: [UInt8] = [0x4E, 0x56, 0x30, 0x56, 0x02, 0x00, 1, 0, 0, 0]
             withUnsafeBytes(of: UInt32(arena.count).littleEndian) { out.append(contentsOf: $0) }
@@ -297,6 +298,8 @@ final class EventCodecTests: XCTestCase {
                 buf.storeBytes(of: p1.littleEndian, toByteOffset: 36, as: UInt32.self)
                 buf.storeBytes(of: UInt32(1).littleEndian, toByteOffset: 40, as: UInt32.self)
                 buf.storeBytes(of: p3.littleEndian, toByteOffset: 44, as: UInt32.self)
+                buf.storeBytes(of: p4.littleEndian, toByteOffset: 48, as: UInt32.self)
+                buf.storeBytes(of: p5.littleEndian, toByteOffset: 52, as: UInt32.self)
                 buf.storeBytes(of: UInt32(arena.count).littleEndian, toByteOffset: 60, as: UInt32.self)
             }
             out.append(contentsOf: rec)
@@ -365,6 +368,16 @@ final class EventCodecTests: XCTestCase {
         try EventBatchReader.withValidatedWire(validExt) { r in
             XCTAssertEqual(r.pointerExt(at: 0)?.pressure, 0.5)
         }
+        // TARGET_LOCAL_NORM: non-finite payload[4]/[5] and conflict with INLINE_KEY_UTF8 rejected.
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerMove, flags: nvEventFlagTargetLocalNorm, p4: Float.nan.bitPattern)
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidTargetLocalNorm(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerMove, flags: nvEventFlagTargetLocalNorm, p5: Float.infinity.bitPattern)
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidTargetLocalNorm(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerMove, flags: nvEventFlagTargetLocalNorm | nvEventFlagInlineKeyUtf8)
+        )) { XCTAssertEqual($0 as? EventValidationError, .conflictingFlags(index: 0)) }
     }
 
     func testWarmEventBuildWireAndValidateDoNotAllocate() throws {

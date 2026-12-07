@@ -261,6 +261,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if active {
                 if let Some(s) = self.interaction.pointers_mut().get_mut(p.key) {
                     s.buttons |= button_bit(p.button);
+                    s.chorded = true;
                 }
             } else {
                 let target = p.hit.unwrap_or(NodeId::NULL);
@@ -286,6 +287,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if p.button == 2
                 && cap.is_none()
                 && let Some(slot) = slot_before
+                && !slot.chorded
+                && slot.down_button == 2
                 && slot.buttons == button_bit(2)
                 && let Some(hit) = p.hit
                 && !slot.down_target.is_null()
