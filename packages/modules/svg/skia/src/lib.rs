@@ -17,6 +17,7 @@ use nativeview_resources::{MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParti
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_svg::{FillRule, Paint as SvgPaint, Svg, SvgPicture, SvgPictureView, VectorPathCmd};
+pub use nativeview_svg::{Svg as SvgTable, SvgHitTestHook, SvgMeasureHook};
 use skia_safe::{
     Color, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, PathFillType, Picture,
     PictureRecorder, Rect,

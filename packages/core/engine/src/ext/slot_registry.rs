@@ -202,6 +202,30 @@ impl<T> SlotRegistry<T> {
         replaced
     }
 
+    /// Removes any entry registered at `slot` (clearing its order entry and watcher masks),
+    /// returning the removed value if present.
+    pub fn unregister(&mut self, slot: TableSlot) -> Option<T> {
+        let idx = usize::from(slot.0);
+        if idx >= MAX_TABLE_SLOTS {
+            return None;
+        }
+        let bit = slot.bit();
+        if (self.registered_mask & bit) == 0 {
+            return None;
+        }
+        self.registered_mask &= !bit;
+        let storage = self.storage.as_deref_mut()?;
+        let len = usize::from(storage.order_len);
+        if let Some(pos) = storage.order[..len].iter().position(|&s| s == slot) {
+            storage.order.copy_within(pos + 1..len, pos);
+            storage.order_len -= 1;
+        }
+        for mask in &mut storage.watches_slot_masks {
+            *mask &= !bit;
+        }
+        storage.slots[idx].take()
+    }
+
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.registered_mask == 0

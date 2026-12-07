@@ -99,6 +99,10 @@ impl YogaLayoutEngine {
         }
 
         let is_para = store.is_inline_context_root(id);
+        let has_leaf_hook = !is_para
+            && !self.measure_hooks.is_empty()
+            && (store.node_tables(id).raw() & self.measure_hooks.registered_mask()) != 0
+            && store.children(id).is_empty();
         if is_para {
             if !entry.is_paragraph {
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
@@ -110,6 +114,13 @@ impl YogaLayoutEngine {
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
                 unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
             }
+        } else if has_leaf_hook {
+            entry.is_paragraph = false;
+            if !entry.measure_attached {
+                entry.attach_measure_hook(id);
+            }
+            // SAFETY: `entry.yg_node` is a live owned Yoga node whose leaf hook table may have changed.
+            unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
         } else if entry.is_paragraph || entry.measure_hook.is_some() {
             entry.is_paragraph = false;
             entry.detach_and_free_measure_state();
@@ -279,6 +290,10 @@ impl YogaLayoutEngine {
                 self.child_scratch.len(),
             );
         }
+        let has_leaf_hook = !is_para
+            && !has_children
+            && !self.measure_hooks.is_empty()
+            && (store.node_tables(parent).raw() & self.measure_hooks.registered_mask()) != 0;
         if let Some(entry) = self.nodes.get_mut(&parent) {
             if epoch != 0 {
                 entry.children_synced_epoch = epoch;
@@ -291,6 +306,10 @@ impl YogaLayoutEngine {
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
                 unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
                 self.typo_dirty = true;
+            } else if has_leaf_hook && !entry.measure_attached {
+                entry.attach_measure_hook(parent);
+                // SAFETY: `entry.yg_node` is a live owned Yoga node.
+                unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
             }
         }
     }

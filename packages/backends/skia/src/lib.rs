@@ -124,6 +124,7 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) plugin_epochs: Vec<u64>,
     pub(crate) base_plugin_epoch: u64,
     pub(crate) plugin_base_epoch_dirty: bool,
+    pub(crate) synced_plugin_fg_mask: u128,
     pub(crate) motion_scratch: Vec<NodeId>,
     pub(crate) motion_paint_scratch: Vec<NodeId>,
     pub(crate) plugin_dirty_scratch: Vec<NodeId>,
@@ -165,6 +166,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             plugin_epochs: Vec::new(),
             base_plugin_epoch: next_plugin_epoch(),
             plugin_base_epoch_dirty: false,
+            synced_plugin_fg_mask: 0,
             motion_scratch: Vec::new(),
             motion_paint_scratch: Vec::new(),
             plugin_dirty_scratch: Vec::new(),
@@ -176,10 +178,41 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn register_table_system<S: SkiaTableSystem>(&mut self, system: S) -> &mut Self {
         self.table_registry.register(system);
+        self.sync_table_hit_test_hooks();
         self.base_plugin_epoch = next_plugin_epoch();
         self.plugin_base_epoch_dirty = true;
         self
     }
+
+    /// Synchronizes Step 7 foreground [`nativeview_layout::LeafHitTestHook`] registrations on
+    /// `LaidOutScene` with `table_registry.foreground_mask()` without overwriting explicit
+    /// custom hooks.
+    pub(crate) fn sync_table_hit_test_hooks(&mut self) {
+        let cur = self.table_registry.foreground_mask();
+        let prev = self.synced_plugin_fg_mask;
+        if cur == prev {
+            return;
+        }
+        let added = cur & !prev;
+        let removed = prev & !cur;
+        let scene = self.layout_tree.scene_mut();
+        for slot in nativeview_store::TableSet(added).iter_slots() {
+            if !scene.has_hit_test_hook(slot) {
+                scene.register_hit_test_hook(slot, hit_test::SkiaTableHitHook::shared());
+            }
+        }
+        for slot in nativeview_store::TableSet(removed).iter_slots() {
+            scene.unregister_hit_test_hook(slot);
+        }
+        self.synced_plugin_fg_mask = cur;
+    }
+
+    #[inline] pub fn register_measure_hook(&mut self, slot: nativeview_store::TableSlot, hook: Arc<dyn nativeview_layout::LeafMeasureHook>) -> bool { self.layout_tree.scene_mut().register_measure_hook(slot, hook) }
+    #[inline] pub fn register_drag_contributor(&mut self, slot: nativeview_store::TableSlot, contributor: Arc<dyn nativeview_engine::drag::DragPayloadContributor>) -> bool { self.layout_tree.scene_mut().register_drag_contributor(slot, contributor) }
+    #[inline] pub fn drag_contributors(&self) -> &nativeview_engine::drag::DragPayloadRegistry { self.layout_tree.scene().drag_contributors() }
+    #[inline] pub fn resolve_internal_drag_payload(&self, store: &NodeStore, node: NodeId, explicit_mime: &str, explicit_data: &str) -> nativeview_abi::DragPayload { self.layout_tree.scene().resolve_internal_drag_payload(store, node, explicit_mime, explicit_data) }
+    #[inline] pub fn register_hit_test_hook(&mut self, slot: nativeview_store::TableSlot, hook: Arc<dyn nativeview_layout::LeafHitTestHook>) -> bool { self.layout_tree.scene_mut().register_hit_test_hook(slot, hook) }
+    #[inline] pub fn unregister_hit_test_hook(&mut self, slot: nativeview_store::TableSlot) -> bool { self.layout_tree.scene_mut().unregister_hit_test_hook(slot) }
 
     #[inline] pub fn table_registry(&self) -> &SkiaTableRegistry { &self.table_registry }
     #[inline] pub fn table_registry_mut(&mut self) -> &mut SkiaTableRegistry { self.base_plugin_epoch = next_plugin_epoch(); self.plugin_base_epoch_dirty = true; &mut self.table_registry }
@@ -222,6 +255,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             plugin_epochs: self.plugin_epochs,
             base_plugin_epoch: self.base_plugin_epoch,
             plugin_base_epoch_dirty: self.plugin_base_epoch_dirty,
+            synced_plugin_fg_mask: self.synced_plugin_fg_mask,
             motion_scratch: self.motion_scratch,
             motion_paint_scratch: self.motion_paint_scratch,
             plugin_dirty_scratch: self.plugin_dirty_scratch,
@@ -469,6 +503,9 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             }
         }
         let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
+        if base_dirty {
+            self.sync_table_hit_test_hooks();
+        }
         let chunks_before = self.scene.stats().chunks_emitted;
         let dirty_kind = self.sync_scene_for_commit(
             store,

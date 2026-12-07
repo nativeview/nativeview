@@ -13,10 +13,15 @@ mod arc;
 mod decoder;
 mod desc;
 mod flat;
+#[cfg(feature = "layout")]
+pub mod layout_hooks;
 #[cfg(feature = "markup")]
 mod markup;
 pub mod path_parser;
 mod picture;
+
+#[cfg(feature = "layout")]
+pub use layout_hooks::{SvgHitTestHook, SvgMeasureHook};
 
 #[cfg(feature = "markup")]
 pub use decoder::SvgMarkupResourceDecoder;

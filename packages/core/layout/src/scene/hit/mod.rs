@@ -252,28 +252,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        self.hit_test_with_plan_and_fg(store, plan, x, y, resolve_transform, |_| false, accepts)
-    }
-
-    /// Like [`Self::hit_test_with_plan`], also accepting a predicate reporting backend-specific
-    /// Step 7 foreground content (such as registered plugin tables) painted above `NegSc` children.
-    #[allow(clippy::too_many_arguments)]
-    pub fn hit_test_with_plan_and_fg(
-        &self,
-        store: &NodeStore,
-        plan: &StackingPlan,
-        x: f32,
-        y: f32,
-        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-        has_plugin_fg: impl Fn(NodeId) -> bool,
-        accepts: impl Fn(NodeId) -> bool,
-    ) -> Option<NodeId> {
         let walk = PlanHitWalk {
             scene: self,
             store,
             plan,
             resolve_transform,
-            has_plugin_fg,
         };
         for tl in plan.top_layers.iter().rev() {
             if let Some(hit_box) = walk.walk_scope(tl.scope, (x, y)) {

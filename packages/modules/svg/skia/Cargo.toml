@@ -10,7 +10,7 @@ nativeview-abi = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
-nativeview-svg = { workspace = true }
+nativeview-svg = { workspace = true, features = ["layout"] }
 skia-safe = { workspace = true }
 
 [dev-dependencies]

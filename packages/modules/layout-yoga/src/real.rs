@@ -4,12 +4,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_layout::{
-    HeuristicTextMeasurer, MAX_TREE_DEPTH, ParagraphStore, ResolvedTextStyle, SizeConstraints,
-    DisplayEnv, StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
+    DisplayEnv, HeuristicTextMeasurer, LeafMeasureHook, MAX_TREE_DEPTH, ParagraphStore,
+    ResolvedTextStyle, SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TextMeasurer,
+    TopLayerIndex,
 };
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, TableSet, TableSlot};
 
 use crate::YogaUnavailableError;
 use crate::ffi::{
@@ -31,6 +33,8 @@ pub struct YogaLayoutEngine {
     pub(crate) warned_responsive: bool,
     pub(crate) resolved_rtl: Vec<bool>,
     pub(crate) text_measurer: Arc<dyn TextMeasurer>,
+    pub(crate) measure_hooks: SlotRegistry<Arc<dyn LeafMeasureHook>>,
+    pub(crate) hooks_dirty: bool,
     pub(crate) measurer_panicked: Arc<AtomicBool>,
     pub(crate) child_scratch: Vec<YGNodeRef>,
     /// Reusable stack for inherited typography propagation `(node_id, parent_rtl, parent_text, depth)`.
@@ -101,6 +105,8 @@ impl YogaLayoutEngine {
             warned_responsive: false,
             resolved_rtl: Vec::new(),
             text_measurer,
+            measure_hooks: SlotRegistry::new(),
+            hooks_dirty: false,
             measurer_panicked: Arc::new(AtomicBool::new(false)),
             child_scratch: Vec::new(),
             typo_stack: Vec::new(),
@@ -139,6 +145,30 @@ impl YogaLayoutEngine {
     #[inline]
     pub fn has_yoga_node(&self, id: NodeId) -> bool {
         self.nodes.contains_key(&id)
+    }
+
+    /// Re-attaches and dirties Yoga measure hooks on existing childless leaf nodes after
+    /// [`StoreLayoutEngine::register_measure_hook`] mutates `self.measure_hooks`.
+    pub(crate) fn reconcile_leaf_measure_hooks(&mut self, store: &NodeStore) {
+        let mask = self.measure_hooks.registered_mask();
+        if mask == 0 {
+            return;
+        }
+        for (&id, entry) in &mut self.nodes {
+            if entry.is_paragraph || !store.is_live(id) || store.is_inline(id) {
+                continue;
+            }
+            if !store.children(id).is_empty() {
+                continue;
+            }
+            if (store.node_tables(id).raw() & mask) != 0 {
+                if !entry.measure_attached {
+                    entry.attach_measure_hook(id);
+                }
+                // SAFETY: `entry.yg_node` is a live owned Yoga node.
+                unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
+            }
+        }
     }
 
     fn clear_all_nodes(&mut self) {
@@ -317,6 +347,10 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         }
         self.reconcile_hoisted_overlays(store, root);
         self.propagate_typography(store, root, interaction);
+        if self.hooks_dirty {
+            self.reconcile_leaf_measure_hooks(store);
+            self.hooks_dirty = false;
+        }
         if !self.layout_dirty && self.last_pass == Some(pass_key) {
             return false;
         }
@@ -331,6 +365,8 @@ impl StoreLayoutEngine for YogaLayoutEngine {
                 store,
                 &self.paragraphs,
                 &*self.text_measurer,
+                &self.measure_hooks,
+                &self.resolved_text,
                 &self.measurer_panicked,
             );
             // SAFETY: `self.config` and `root_yg` are live owned Yoga handles; `_scope` stays
@@ -385,6 +421,13 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             }
         }
         self.layout_dirty = true;
+    }
+
+    fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
+        let replaced = self.measure_hooks.register(slot, hook, TableSet::EMPTY);
+        self.hooks_dirty = true;
+        self.layout_dirty = true;
+        replaced
     }
 
     fn reset(&mut self) {

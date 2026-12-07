@@ -7,9 +7,16 @@
 
 pub mod c_api;
 pub mod cache;
+pub mod drag;
+#[cfg(feature = "layout")]
+pub mod layout_hooks;
 pub mod loader;
 pub mod policy;
 pub mod table;
+
+pub use drag::{register_image_drag_contributor, ImageDragContributor};
+#[cfg(feature = "layout")]
+pub use layout_hooks::{ImageHitTestHook, ImageMeasureHook};
 
 pub use cache::{
     decode_base64, decode_encoded_bytes_scaled, decode_image_uri, decode_image_uri_scaled,

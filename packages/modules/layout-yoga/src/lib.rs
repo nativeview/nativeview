@@ -70,9 +70,10 @@ mod unavailable_impl {
 
     use nativeview_engine::{LayoutRect, Viewport};
     use nativeview_layout::{
-        SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
+        LeafMeasureHook, SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TextMeasurer,
+        TopLayerIndex,
     };
-    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, TableSlot};
 
     use crate::YogaUnavailableError;
 
@@ -142,6 +143,14 @@ mod unavailable_impl {
         }
 
         fn set_text_measurer(&mut self, _measurer: Arc<dyn TextMeasurer>) {
+            match self._uninhabited {}
+        }
+
+        fn register_measure_hook(
+            &mut self,
+            _slot: TableSlot,
+            _hook: Arc<dyn LeafMeasureHook>,
+        ) -> bool {
             match self._uninhabited {}
         }
 

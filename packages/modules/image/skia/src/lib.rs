@@ -17,7 +17,7 @@ use nativeview_backend_skia::{
 use nativeview_engine::LayoutRect;
 use nativeview_image::{
     compute_decode_bucket, compute_matrix_sampling_flags, compute_placement_scaled,
-    format_encoded_bytes_key, read_image_src, resolve_sampling_mode, Image, ImageCache, ImageFit,
+    format_encoded_bytes_key, read_image_src, resolve_sampling_mode, ImageCache, ImageFit,
     ImageLookup, ImageSampling, ImageSlotHandle, ImageSrcView, ResolvedSampling,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
@@ -29,6 +29,10 @@ use skia_safe::{
 
 pub use cache::{ImageCacheStats, ImagePresenterCache, MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES};
 pub use codec::{register_skia_image_decoder, SkiaImageResourceDecoder};
+pub use nativeview_image::{
+    register_image_drag_contributor, Image, ImageDragContributor, ImageHitTestHook,
+    ImageMeasureHook,
+};
 
 /// Direct-paint [`SkiaTableSystem`] for [`Image`] (`nv.image`).
 ///

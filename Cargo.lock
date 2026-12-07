@@ -4043,9 +4043,12 @@ dependencies = [
  "flate2",
  "nativeview-abi",
  "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-layout",
  "nativeview-media-fit",
  "nativeview-resources",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-test-support",
 ]
 
@@ -4828,10 +4831,13 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-codec",
+ "nativeview-engine",
  "nativeview-hash",
+ "nativeview-layout",
  "nativeview-resources",
  "nativeview-store",
  "nativeview-svg",
+ "nativeview-tables",
  "roxmltree",
 ]
 

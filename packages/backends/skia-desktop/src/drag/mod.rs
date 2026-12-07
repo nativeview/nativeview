@@ -253,12 +253,16 @@ fn infer_ghost_label(store: &NodeStore, source: NodeId, drag_data: &str) -> Stri
     }
 }
 
-fn build_internal_payload(store: &NodeStore, source: NodeId) -> (DragPayload, Vec<u8>, u8, String) {
+fn build_internal_payload<L: nativeview_layout::StoreLayoutEngine>(
+    store: &NodeStore,
+    backend: &nativeview_backend_skia::SkiaBackend<L>,
+    source: NodeId,
+) -> (DragPayload, Vec<u8>, u8, String) {
     let (raw_mime, raw_data, raw_effect) = store
         .try_row::<DragDrop>(source)
         .map(|d| (d.drag_mime(), d.drag_data(), d.drop_effect()))
         .unwrap_or(("", "", DropEffect::Copy));
-    let payload = nativeview_engine::drag::build_internal_drag_payload(raw_mime, raw_data);
+    let payload = backend.resolve_internal_drag_payload(store, source, raw_mime, raw_data);
     let bytes = payload.encode_to_vec_bounded().unwrap_or_default();
     let allowed = match raw_effect {
         DropEffect::None => DropEffect::Copy.as_u8(),
@@ -311,7 +315,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
             let session_id = self.drag.alloc_session_id();
             let (payload, payload_bytes, allowed_effects, ghost_label) =
-                build_internal_payload(self.replica.store(), source);
+                build_internal_payload(self.replica.store(), self.replica.backend(), source);
             let meta = internal_drag_meta(
                 session_id,
                 source,

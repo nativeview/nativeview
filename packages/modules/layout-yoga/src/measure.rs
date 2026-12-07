@@ -6,9 +6,14 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nativeview_layout::{MAX_TREE_DEPTH, ParagraphStore, TextMeasurer};
+use nativeview_engine::ext::slot_registry::SlotRegistry;
+use nativeview_layout::{
+    AvailableSpace, LeafMeasureContext, LeafMeasureHook, MAX_TREE_DEPTH, ParagraphStore,
+    ResolvedTextStyle, Size, TextMeasurer,
+};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
     FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Visual,
@@ -135,6 +140,9 @@ struct ActiveMeasureCtx {
     store: *const NodeStore,
     paragraphs: *const ParagraphStore,
     measurer: *const dyn TextMeasurer,
+    measure_hooks: *const SlotRegistry<Arc<dyn LeafMeasureHook>>,
+    resolved_text_ptr: *const ResolvedTextStyle,
+    resolved_text_len: usize,
     panicked: *const AtomicBool,
 }
 
@@ -155,6 +163,8 @@ impl<'a> ActiveYogaMeasureScope<'a> {
         store: &'a NodeStore,
         paragraphs: &'a ParagraphStore,
         measurer: &'a dyn TextMeasurer,
+        measure_hooks: &'a SlotRegistry<Arc<dyn LeafMeasureHook>>,
+        resolved_text: &'a [ResolvedTextStyle],
         panicked: &'a AtomicBool,
     ) -> Self {
         // Transmute trait object lifetime to `'static` strictly for the duration of this guard;
@@ -167,6 +177,9 @@ impl<'a> ActiveYogaMeasureScope<'a> {
             store: store as *const NodeStore,
             paragraphs: paragraphs as *const ParagraphStore,
             measurer: measurer_ptr,
+            measure_hooks: measure_hooks as *const SlotRegistry<Arc<dyn LeafMeasureHook>>,
+            resolved_text_ptr: resolved_text.as_ptr(),
+            resolved_text_len: resolved_text.len(),
             panicked: panicked as *const AtomicBool,
         };
         let prev = ACTIVE_MEASURE_CTX.with(|cell| cell.replace(Some(ctx)));
@@ -205,49 +218,125 @@ extern "C" fn rust_measure_callback(
     };
     let id = NodeId::from_raw_or_null(user_data as usize as u32);
     // SAFETY: `ActiveYogaMeasureScope` holds shared borrows of `store`, `paragraphs`, `measurer`,
-    // and `panicked` for the entire synchronous Yoga layout call on this thread.
-    let (store, paragraphs, measurer, panicked) = unsafe {
+    // `measure_hooks`, `resolved_text`, and `panicked` for the entire synchronous Yoga layout call
+    // on this thread.
+    let (store, paragraphs, measurer, measure_hooks, resolved_text, panicked) = unsafe {
         (
             &*ctx.store,
             &*ctx.paragraphs,
             &*ctx.measurer,
+            &*ctx.measure_hooks,
+            core::slice::from_raw_parts(ctx.resolved_text_ptr, ctx.resolved_text_len),
             &*ctx.panicked,
         )
     };
 
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let Some(para_view) = paragraphs.paragraph_view(store, id) else {
-            return (0.0f32, 0.0f32);
-        };
-        if para_view.text.len == 0 || para_view.run_count == 0 {
-            return (0.0f32, 0.0f32);
+        if let Some(para_view) = paragraphs.paragraph_view(store, id)
+            && para_view.text.len > 0
+            && para_view.run_count > 0
+        {
+            let max_width = match width_mode {
+                MEASURE_MODE_EXACTLY | MEASURE_MODE_AT_MOST if width.is_finite() => {
+                    Some(width.max(0.0))
+                }
+                _ => None,
+            };
+            let (measured_w, measured_h) = measurer.measure_paragraph(&para_view, max_width);
+            let safe_w = if measured_w.is_finite() && measured_w >= 0.0 {
+                measured_w
+            } else {
+                0.0
+            };
+            let safe_h = if measured_h.is_finite() && measured_h >= 0.0 {
+                measured_h
+            } else {
+                0.0
+            };
+            let final_w = match width_mode {
+                MEASURE_MODE_EXACTLY if width.is_finite() => width.max(0.0),
+                _ => safe_w,
+            };
+            let final_h = match height_mode {
+                MEASURE_MODE_EXACTLY if height.is_finite() => height.max(0.0),
+                _ => safe_h,
+            };
+            return (final_w, final_h);
         }
-        let max_width = match width_mode {
-            MEASURE_MODE_EXACTLY | MEASURE_MODE_AT_MOST if width.is_finite() => {
-                Some(width.max(0.0))
+
+        if !measure_hooks.is_empty() {
+            let mask = store.node_tables(id).raw();
+            if (mask & measure_hooks.registered_mask()) != 0 {
+                let known = Size {
+                    width: (width_mode == MEASURE_MODE_EXACTLY && width.is_finite())
+                        .then(|| width.max(0.0)),
+                    height: (height_mode == MEASURE_MODE_EXACTLY && height.is_finite())
+                        .then(|| height.max(0.0)),
+                };
+                let available = Size {
+                    width: match width_mode {
+                        MEASURE_MODE_EXACTLY | MEASURE_MODE_AT_MOST if width.is_finite() => {
+                            AvailableSpace::Definite(width.max(0.0))
+                        }
+                        _ => AvailableSpace::MaxContent,
+                    },
+                    height: match height_mode {
+                        MEASURE_MODE_EXACTLY | MEASURE_MODE_AT_MOST if height.is_finite() => {
+                            AvailableSpace::Definite(height.max(0.0))
+                        }
+                        _ => AvailableSpace::MaxContent,
+                    },
+                };
+                let aspect_ratio = store
+                    .try_row::<Layout>(id)
+                    .and_then(|l| l.aspect_ratio())
+                    .filter(|r| r.is_finite() && *r > 0.0);
+                let default_text = ResolvedTextStyle::default();
+                let resolved = resolved_text.get(id.index()).unwrap_or(&default_text);
+                let ctx = LeafMeasureContext {
+                    store,
+                    node: id,
+                    known_dimensions: known,
+                    available_space: available,
+                    text_measurer: measurer,
+                    resolved_text: resolved,
+                    aspect_ratio,
+                };
+                if let Some(size) = measure_hooks.find_map_in_mask(mask, |hook| hook.measure(&ctx))
+                {
+                    let mut w = if size.width.is_finite() && size.width >= 0.0 {
+                        size.width
+                    } else {
+                        0.0
+                    };
+                    let mut h = if size.height.is_finite() && size.height >= 0.0 {
+                        size.height
+                    } else {
+                        0.0
+                    };
+                    if let Some(ratio) = aspect_ratio
+                        && known.width.is_none()
+                        && known.height.is_none()
+                    {
+                        if w > 0.0 && h == 0.0 {
+                            let derived = w / ratio;
+                            if derived.is_finite() {
+                                h = derived;
+                            }
+                        } else if h > 0.0 && w == 0.0 {
+                            let derived = h * ratio;
+                            if derived.is_finite() {
+                                w = derived;
+                            }
+                        }
+                    }
+                    let final_w = known.width.unwrap_or(w);
+                    let final_h = known.height.unwrap_or(h);
+                    return (final_w, final_h);
+                }
             }
-            _ => None,
-        };
-        let (measured_w, measured_h) = measurer.measure_paragraph(&para_view, max_width);
-        let safe_w = if measured_w.is_finite() && measured_w >= 0.0 {
-            measured_w
-        } else {
-            0.0
-        };
-        let safe_h = if measured_h.is_finite() && measured_h >= 0.0 {
-            measured_h
-        } else {
-            0.0
-        };
-        let final_w = match width_mode {
-            MEASURE_MODE_EXACTLY if width.is_finite() => width.max(0.0),
-            _ => safe_w,
-        };
-        let final_h = match height_mode {
-            MEASURE_MODE_EXACTLY if height.is_finite() => height.max(0.0),
-            _ => safe_h,
-        };
-        (final_w, final_h)
+        }
+        (0.0f32, 0.0f32)
     }));
     let (w, h) = match result {
         Ok(dims) => dims,

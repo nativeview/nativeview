@@ -6,13 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use nativeview_abi::{
-    HostRequestId, HostServiceId, NvBufferSlice, NvEventBatch, NvHostCallbacks, NvHostStatus,
-    NvPropsRef, NvSizeConstraints, NvSurfaceMeasure, ValidatedEvents, NV_MEASURE_FLAG_DRY_RUN,
-    NV_MEASURE_FLAG_IDEAL,
+    DragPayload, HostRequestId, HostServiceId, NodeId, NvBufferSlice, NvEventBatch,
+    NvHostCallbacks, NvHostStatus, NvPropsRef, NvSizeConstraints, NvSurfaceMeasure,
+    ValidatedEvents, NV_MEASURE_FLAG_DRY_RUN, NV_MEASURE_FLAG_IDEAL,
 };
+use nativeview_engine::drag::DragPayloadContributor;
 use nativeview_engine::{CapabilityUnsupported, HotPatchMsg};
 use nativeview_host_services::HostServiceProvider;
-use nativeview_layout::{HeuristicTextMeasurer, TextMeasurer};
+use nativeview_layout::{HeuristicTextMeasurer, LeafHitTestHook, LeafMeasureHook, TextMeasurer};
+use nativeview_store::TableSlot;
 
 use crate::app::RuntimeApp;
 use crate::builder::RuntimeError;
@@ -109,6 +111,99 @@ impl SurfaceRuntime {
         self.core.intrinsic_size.notify();
         self.core.wake.trigger();
         Ok(())
+    }
+
+    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot`, invalidates cached
+    /// layout measurements, and wakes the host so the next `tick` relayouts and republishes.
+    pub fn register_measure_hook(
+        &mut self,
+        slot: TableSlot,
+        hook: Arc<dyn LeafMeasureHook>,
+    ) -> Result<bool, RuntimeError> {
+        let replaced = self.with_write(|inner| {
+            let Some(scene) = inner.state.scene.as_mut() else {
+                return Err(RuntimeError::Unsupported(
+                    "headless surface has no layout engine",
+                ));
+            };
+            let replaced = scene.register_measure_hook(slot, hook);
+            inner.state.needs_publish = true;
+            Ok(replaced)
+        })?;
+        self.core.intrinsic_size.notify();
+        self.core.wake.trigger();
+        Ok(replaced)
+    }
+
+    /// Registers a [`DragPayloadContributor`] for nodes carrying `slot` on this surface.
+    pub fn register_drag_contributor(
+        &mut self,
+        slot: TableSlot,
+        contributor: Arc<dyn DragPayloadContributor>,
+    ) -> Result<bool, RuntimeError> {
+        self.with_write(|inner| {
+            let Some(scene) = inner.state.scene.as_mut() else {
+                return Err(RuntimeError::Unsupported(
+                    "headless surface has no scene drag registry",
+                ));
+            };
+            Ok(scene.register_drag_contributor(slot, contributor))
+        })
+    }
+
+    /// Resolves an internal drag-start [`DragPayload`] for `node` against this surface's
+    /// registered [`DragPayloadContributor`]s (explicit non-empty `explicit_data` wins).
+    pub fn resolve_internal_drag_payload(
+        &self,
+        node: NodeId,
+        explicit_mime: &str,
+        explicit_data: &str,
+    ) -> Result<DragPayload, RuntimeError> {
+        self.check_not_poisoned()?;
+        self.check_owner_thread()?;
+        let _guard = self.core.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
+        // SAFETY: Owner-thread affinity and `_guard` serialize reads against mutations.
+        let inner = unsafe { &*self.core.inner.get() };
+        let Some(scene) = inner.state.scene.as_ref() else {
+            return Ok(nativeview_engine::drag::build_internal_drag_payload(
+                explicit_mime,
+                explicit_data,
+            ));
+        };
+        Ok(scene.resolve_internal_drag_payload(
+            inner.active_store(),
+            node,
+            explicit_mime,
+            explicit_data,
+        ))
+    }
+
+    /// Registers a [`LeafHitTestHook`] for nodes carrying `slot` on this surface.
+    pub fn register_hit_test_hook(
+        &mut self,
+        slot: TableSlot,
+        hook: Arc<dyn LeafHitTestHook>,
+    ) -> Result<bool, RuntimeError> {
+        self.with_write(|inner| {
+            let Some(scene) = inner.state.scene.as_mut() else {
+                return Err(RuntimeError::Unsupported(
+                    "headless surface has no scene hit-test registry",
+                ));
+            };
+            Ok(scene.register_hit_test_hook(slot, hook))
+        })
+    }
+
+    /// Removes any [`LeafHitTestHook`] registered at `slot` on this surface.
+    pub fn unregister_hit_test_hook(&mut self, slot: TableSlot) -> Result<bool, RuntimeError> {
+        self.with_write(|inner| {
+            let Some(scene) = inner.state.scene.as_mut() else {
+                return Err(RuntimeError::Unsupported(
+                    "headless surface has no scene hit-test registry",
+                ));
+            };
+            Ok(scene.unregister_hit_test_hook(slot))
+        })
     }
 
     /// Measures the surface under `constraints` and `NV_MEASURE_FLAG_*` bits without mutating

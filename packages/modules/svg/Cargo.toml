@@ -10,17 +10,22 @@ publish = false
 # files at compile time with `nativeview_svg_macros::svg_picture!` and leave this off, so their bundles
 # carry only the encoded pictures.
 markup = ["dep:roxmltree"]
+# Opt-in layout/hit-test hooks (`SvgMeasureHook`, `SvgHitTestHook`) for `LaidOutScene` / Taffy / Yoga.
+layout = ["dep:nativeview-layout"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
+nativeview-layout = { workspace = true, optional = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 roxmltree = { workspace = true, optional = true }
 
 [dev-dependencies]
+nativeview-engine = { workspace = true }
 nativeview-svg = { workspace = true, features = ["markup"] }
+nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -47,6 +47,13 @@ pub(crate) fn measure_root_dry_run(
     };
     scratch.dry_run = true;
     scratch.active_root = root;
+    for &slot in engine.measure_hooks.order_slots() {
+        if let Some(hook) = engine.measure_hooks.get(slot) {
+            scratch
+                .measure_hooks
+                .register(slot, Arc::clone(hook), nativeview_store::TableSet::EMPTY);
+        }
+    }
     // Hoisted roots stay out of every dry-run child list (`exclude_overlay_from_dom_parent`).
     let _ = scratch
         .top_layer
@@ -69,6 +76,8 @@ pub(crate) fn measure_root_dry_run(
             store,
             &scratch.paragraphs,
             &*scratch.text_measurer,
+            &scratch.measure_hooks,
+            &scratch.resolved_text,
             &scratch.measurer_panicked,
         );
         // SAFETY: `root_yg` and all descendants live inside `scratch` for the duration of this

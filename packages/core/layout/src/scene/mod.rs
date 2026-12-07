@@ -30,14 +30,18 @@ pub use style_cascade::{
 use std::cell::Cell;
 use std::sync::Arc;
 
+use nativeview_abi::DragPayload;
+use nativeview_engine::drag::{DragPayloadContributor, DragPayloadRegistry};
+use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_engine::InteractionTracker;
 use nativeview_engine::{LayoutRect, Viewport};
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Interaction, Scroll};
 
 use crate::{
-    HeuristicTextMeasurer, ParagraphStore, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
-    TaffyStoreLayout, TextMeasurer, TopLayerIndex,
+    HeuristicTextMeasurer, LeafHitOutcome, LeafHitTestContext, LeafHitTestHook, LeafMeasureHook,
+    ParagraphStore, SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TaffyStoreLayout,
+    TextMeasurer, TopLayerIndex,
 };
 
 pub use close_request::CloseRequestAction;
@@ -102,6 +106,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) focus_policy: Box<dyn FocusTraversalPolicy>,
     pub(crate) focus_scratch: FocusTraversalScratch,
     pub(crate) last_focus_transition: Option<(Option<NodeId>, Option<NodeId>, bool)>,
+    pub(crate) drag_contributors: DragPayloadRegistry,
+    pub(crate) hit_test_hooks: SlotRegistry<Arc<dyn LeafHitTestHook>>,
 }
 
 /// [`LaidOutScene::style_cascade`] from disjoint field borrows (callers also hold `&mut`
@@ -166,6 +172,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             focus_policy: Box::new(TabOrderPolicy),
             focus_scratch: FocusTraversalScratch::default(),
             last_focus_transition: None,
+            drag_contributors: DragPayloadRegistry::new(),
+            hit_test_hooks: SlotRegistry::new(),
         }
     }
 
@@ -213,6 +221,116 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.set_text_measurer(measurer);
     }
 
+    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot` on the active layout
+    /// engine, returning `true` when an existing hook at `slot` was replaced.
+    pub fn register_measure_hook(
+        &mut self,
+        slot: TableSlot,
+        hook: Arc<dyn LeafMeasureHook>,
+    ) -> bool {
+        self.layout.register_measure_hook(slot, hook)
+    }
+
+    /// Registers a [`DragPayloadContributor`] for nodes carrying `slot`, returning `true` when
+    /// an existing contributor at `slot` was replaced.
+    pub fn register_drag_contributor(
+        &mut self,
+        slot: TableSlot,
+        contributor: Arc<dyn DragPayloadContributor>,
+    ) -> bool {
+        self.drag_contributors.register(slot, contributor)
+    }
+
+    /// Borrows this scene's [`DragPayloadRegistry`].
+    #[inline]
+    pub fn drag_contributors(&self) -> &DragPayloadRegistry {
+        &self.drag_contributors
+    }
+
+    /// Resolves an internal drag-start [`DragPayload`] for `node` via registered
+    /// [`DragPayloadContributor`]s (explicit non-empty `explicit_data` takes precedence).
+    #[inline]
+    pub fn resolve_internal_drag_payload(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        explicit_mime: &str,
+        explicit_data: &str,
+    ) -> DragPayload {
+        self.drag_contributors
+            .resolve_internal_payload(store, node, explicit_mime, explicit_data)
+    }
+
+    /// Registers a [`LeafHitTestHook`] for nodes carrying `slot`, returning `true` when an
+    /// existing hook at `slot` was replaced.
+    pub fn register_hit_test_hook(
+        &mut self,
+        slot: TableSlot,
+        hook: Arc<dyn LeafHitTestHook>,
+    ) -> bool {
+        self.hit_test_hooks.register(slot, hook, TableSet::EMPTY)
+    }
+
+    /// Removes any [`LeafHitTestHook`] registered at `slot`, returning `true` if one was removed.
+    pub fn unregister_hit_test_hook(&mut self, slot: TableSlot) -> bool {
+        self.hit_test_hooks.unregister(slot).is_some()
+    }
+
+    /// Returns `true` when a [`LeafHitTestHook`] is registered at `slot`.
+    #[inline]
+    pub fn has_hit_test_hook(&self, slot: TableSlot) -> bool {
+        self.hit_test_hooks.get(slot).is_some()
+    }
+
+    /// Returns `true` when any registered [`LeafHitTestHook`] matching `node` reports Step 7
+    /// foreground content (1-bit fast path when empty).
+    #[inline]
+    pub fn has_leaf_foreground(&self, store: &NodeStore, node: NodeId) -> bool {
+        if self.hit_test_hooks.is_empty() {
+            return false;
+        }
+        let mask = store.node_tables(node).raw();
+        self.hit_test_hooks
+            .any_in_mask(mask, |h| h.has_foreground(store, node))
+    }
+
+    /// Evaluates registered [`LeafHitTestHook::hit_test`] hooks for `node` at node-local
+    /// `(local_x, local_y)` inside `(width, height)`. Empty registry exits in 1 branch with
+    /// zero allocations and returns `true` (standard border-box hit).
+    #[inline]
+    pub fn leaf_hit_test(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        local_x: f32,
+        local_y: f32,
+        width: f32,
+        height: f32,
+    ) -> bool {
+        if self.hit_test_hooks.is_empty() {
+            return true;
+        }
+        let mask = store.node_tables(node).raw();
+        if (mask & self.hit_test_hooks.registered_mask()) == 0 {
+            return true;
+        }
+        let ctx = LeafHitTestContext {
+            store,
+            node,
+            local_x,
+            local_y,
+            width,
+            height,
+        };
+        self.hit_test_hooks
+            .find_map_in_mask(mask, |h| match h.hit_test(&ctx) {
+                LeafHitOutcome::Defer => None,
+                LeafHitOutcome::Hit => Some(true),
+                LeafHitOutcome::Miss => Some(false),
+            })
+            .unwrap_or(true)
+    }
+
     /// Hot-swaps the layout engine, keeping viewport, text measurer, scroll, and interaction
     /// state. Resolved overlays belong to the old engine's top-layer index and are dropped; follow
     /// with [`Self::commit_frame`] (empty or full `ChangeSet`) to lay out and re-resolve them.
@@ -242,6 +360,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             focus_policy: self.focus_policy,
             focus_scratch: self.focus_scratch,
             last_focus_transition: self.last_focus_transition,
+            drag_contributors: self.drag_contributors,
+            hit_test_hooks: self.hit_test_hooks,
         }
     }
 

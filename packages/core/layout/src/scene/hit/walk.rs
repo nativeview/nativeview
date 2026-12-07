@@ -1,7 +1,7 @@
 //! The reverse CSS 2.1 Appendix E stacking walk of one hit test over a [`StackingPlan`]
-//! ([`LaidOutScene::hit_test_with_plan_and_fg`]): scopes front to back, containing-block clips and
-//! scroll shifts, sticky clamping, inverse transforms, `pointer-events`, hidden scopes and
-//! paragraph runs. Zero allocations.
+//! ([`LaidOutScene::hit_test_with_plan`]): scopes front to back, containing-block clips and
+//! scroll shifts, sticky clamping, inverse transforms, `pointer-events`, hidden scopes,
+//! [`LeafHitTestHook`](crate::LeafHitTestHook) hooks, and paragraph runs. Zero allocations.
 
 use nativeview_abi::NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
 use nativeview_engine::LayoutRect;
@@ -17,19 +17,15 @@ use super::super::stacking::{ClipScrollIdx, ScopeIdx, ScopeKind, StackingPlan};
 
 const MAX_INLINE_CLIP_CHAIN: usize = 64;
 
-pub(crate) struct PlanHitWalk<'a, L: StoreLayoutEngine, T, F> {
+pub(crate) struct PlanHitWalk<'a, L: StoreLayoutEngine, T> {
     pub(crate) scene: &'a LaidOutScene<L>,
     pub(crate) store: &'a NodeStore,
     pub(crate) plan: &'a StackingPlan,
     pub(crate) resolve_transform: T,
-    pub(crate) has_plugin_fg: F,
 }
 
-impl<
-    L: StoreLayoutEngine,
-    T: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-    F: Fn(NodeId) -> bool,
-> PlanHitWalk<'_, L, T, F>
+impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>>
+    PlanHitWalk<'_, L, T>
 {
     #[inline]
     fn box_rect_and_delta(&self, id: NodeId, is_top_layer: bool, is_sticky: bool) -> Option<(LayoutRect, (f32, f32))> {
@@ -138,6 +134,14 @@ impl<
             && point.0 <= wx + rect.width
             && point.1 >= wy
             && point.1 <= wy + rect.height
+            && self.scene.leaf_hit_test(
+                self.store,
+                id,
+                point.0 - wx,
+                point.1 - wy,
+                rect.width,
+                rect.height,
+            )
     }
 
     fn make_frame(
@@ -261,7 +265,7 @@ impl<
         frame: &HitFrame,
     ) -> Option<(f32, f32)> {
         let id = scope.node_id;
-        let has_full_fg = (self.has_plugin_fg)(id)
+        let has_full_fg = self.scene.has_leaf_foreground(self.store, id)
             || self
                 .store
                 .try_row::<Interaction>(id)
@@ -276,7 +280,15 @@ impl<
         if rect.width <= 0.0 || rect.height <= 0.0 || pt.0 < wx || pt.0 > wx + rect.width || pt.1 < wy || pt.1 > wy + rect.height {
             return None;
         }
-        if has_full_fg
+        if (has_full_fg
+            && self.scene.leaf_hit_test(
+                self.store,
+                id,
+                pt.0 - wx,
+                pt.1 - wy,
+                rect.width,
+                rect.height,
+            ))
             || point_in_text_foreground(self.store, &*self.scene.text_measurer, id, wx, wy, rect, pt)
         {
             return Some(off);

@@ -12,16 +12,17 @@ use nativeview_abi::{
     SurfaceId, SurfaceToken, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_tables::tables::{core_realization_order, register_core_tables};
+use nativeview_engine::drag::DragPayloadContributor;
 use nativeview_engine::ext::frame::{FrameTickRegistry, TickPriority};
 use nativeview_engine::ext::input::{InputKinds, InputPriority};
 use nativeview_engine::Viewport;
 use nativeview_layout::{
-    DynLayoutEngine, FocusTraversalPolicy, LaidOutScene, ScrollPhysicsEngine, TaffyStoreLayout,
-    TextMeasurer,
+    DynLayoutEngine, FocusTraversalPolicy, LaidOutScene, LeafHitTestHook, LeafMeasureHook,
+    ScrollPhysicsEngine, TaffyStoreLayout, TextMeasurer,
 };
 use nativeview_resources::MemoryPressureHub;
 use nativeview_store::wire::WireDecoder;
-use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
+use nativeview_store::{ChangeSet, NodeStore, RealizationOrder, TableSlot};
 
 use crate::app::{FrameTickHook, RuntimeApp};
 use crate::delta::SceneDelta;
@@ -135,6 +136,9 @@ pub struct RuntimeBuilder {
     input_interceptors: RuntimeInterceptorChain,
     default_actions: RuntimeDefaultActionChain,
     memory_pressure_hub: Option<Arc<MemoryPressureHub>>,
+    measure_hooks: Vec<(TableSlot, Arc<dyn LeafMeasureHook>)>,
+    drag_contributors: Vec<(TableSlot, Arc<dyn DragPayloadContributor>)>,
+    hit_test_hooks: Vec<(TableSlot, Arc<dyn LeafHitTestHook>)>,
 }
 
 impl Default for RuntimeBuilder {
@@ -159,6 +163,9 @@ impl RuntimeBuilder {
             input_interceptors: RuntimeInterceptorChain::new(),
             default_actions: RuntimeDefaultActionChain::new(),
             memory_pressure_hub: None,
+            measure_hooks: Vec::new(),
+            drag_contributors: Vec::new(),
+            hit_test_hooks: Vec::new(),
         }
     }
 
@@ -271,6 +278,36 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot`.
+    pub fn register_measure_hook(
+        mut self,
+        slot: TableSlot,
+        hook: Arc<dyn LeafMeasureHook>,
+    ) -> Self {
+        self.measure_hooks.push((slot, hook));
+        self
+    }
+
+    /// Registers a [`DragPayloadContributor`] for nodes carrying `slot`.
+    pub fn register_drag_contributor(
+        mut self,
+        slot: TableSlot,
+        contributor: Arc<dyn DragPayloadContributor>,
+    ) -> Self {
+        self.drag_contributors.push((slot, contributor));
+        self
+    }
+
+    /// Registers a [`LeafHitTestHook`] for nodes carrying `slot`.
+    pub fn register_hit_test_hook(
+        mut self,
+        slot: TableSlot,
+        hook: Arc<dyn LeafHitTestHook>,
+    ) -> Self {
+        self.hit_test_hooks.push((slot, hook));
+        self
+    }
+
     pub fn build(self) -> SurfaceRuntime {
         register_core_tables();
         let scene = if self.headless {
@@ -289,6 +326,15 @@ impl RuntimeBuilder {
             }
             if let Some(physics) = self.scroll_physics {
                 s.set_scroll_physics(physics);
+            }
+            for (slot, hook) in self.measure_hooks {
+                s.register_measure_hook(slot, hook);
+            }
+            for (slot, contributor) in self.drag_contributors {
+                s.register_drag_contributor(slot, contributor);
+            }
+            for (slot, hook) in self.hit_test_hooks {
+                s.register_hit_test_hook(slot, hook);
             }
             Some(s)
         };

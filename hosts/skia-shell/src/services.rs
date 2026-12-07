@@ -32,18 +32,18 @@ use nativeview_filesystem::{
 };
 use nativeview_gauge_skia::GaugeSkiaSystem;
 use nativeview_haptics::{HapticsService, NativeHaptics};
-use nativeview_image_skia::ImageSkiaSystem;
+use nativeview_image_skia::{Image, ImageDragContributor, ImageMeasureHook, ImageSkiaSystem};
 use nativeview_host_services::ServiceSlots;
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
-use nativeview_layout::DynLayoutEngine;
-use nativeview_linking::{LinkingService, NativeLinking};
+use nativeview_layout::{DynLayoutEngine, TextDragContributor};
+use nativeview_linking::{Link, LinkDragContributor, LinkingService, NativeLinking};
 use nativeview_motion_skia::MotionDriver;
 use nativeview_progress_skia::ProgressSkiaSystem;
 use nativeview_scroll_physics::{PlatformScrollPhysics, ScrollPhysics};
 use nv_runtime::direct::nv_runtime_direct_event_sink;
 use nativeview_secure_store::{NativeSecureStore, SecureStoreService};
 use nativeview_store::NvTable;
-use nativeview_svg_skia::SvgSkiaSystem;
+use nativeview_svg_skia::{SvgMeasureHook, SvgSkiaSystem, SvgTable};
 use nativeview_text_input_skia::TextInputSkiaSystem;
 use nativeview_system_env::{
     emit_system_env_locale_changed, emit_system_env_theme_changed, ColorScheme, LocaleSnapshot,
@@ -65,13 +65,16 @@ use crate::adapters::{
 /// Registers all optional Skia component table systems and the motion frame hook on `backend`.
 pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     let _ = CameraPreviewTable::slot();
-    backend.register_table_system(ImageSkiaSystem::new());
-    backend.register_table_system(CanvasSkiaSystem::new());
-    backend.register_table_system(ChartSkiaSystem);
-    backend.register_table_system(ProgressSkiaSystem::new());
-    backend.register_table_system(GaugeSkiaSystem);
-    backend.register_table_system(SvgSkiaSystem);
-    backend.register_table_system(TextInputSkiaSystem::new());
+    backend
+        .register_table_system(ImageSkiaSystem::new()).register_table_system(CanvasSkiaSystem::new())
+        .register_table_system(ChartSkiaSystem).register_table_system(ProgressSkiaSystem::new())
+        .register_table_system(GaugeSkiaSystem).register_table_system(SvgSkiaSystem)
+        .register_table_system(TextInputSkiaSystem::new());
+    backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
+    backend.register_measure_hook(SvgTable::slot(), Arc::new(SvgMeasureHook));
+    backend.register_drag_contributor(Link::slot(), Arc::new(LinkDragContributor));
+    backend.register_drag_contributor(Image::slot(), Arc::new(ImageDragContributor));
+    backend.register_drag_contributor(nativeview_tables::tables::TextContent::slot(), Arc::new(TextDragContributor));
     backend.register_frame_hook(MotionDriver::new());
     let _ = ScrollPhysics::slot();
     backend.set_scroll_physics(Box::new(PlatformScrollPhysics::platform_default()));

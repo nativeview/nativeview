@@ -1,9 +1,12 @@
 //! Z-ordered, clip-aware, scroll-shifted, sticky-clamped, animated `Transform2D` hit testing for
 //! [`crate::SkiaBackend`] delegating directly to [`nativeview_layout::LaidOutScene`].
 
+use std::sync::{Arc, OnceLock};
+
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
 use nativeview_layout::{
-    LaidOutScene, PointerHitTest, PointerProbe, PointerResolution, ResolvedOverlay, StoreLayoutEngine,
+    LaidOutScene, LeafHitTestHook, PointerHitTest, PointerProbe, PointerResolution,
+    ResolvedOverlay, StoreLayoutEngine,
 };
 use nativeview_store::NodeStore;
 
@@ -11,6 +14,23 @@ use nativeview_engine::InteractionTracker;
 use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
 
 use crate::SkiaBackend;
+
+/// [`LeafHitTestHook`] installed automatically for every [`crate::SkiaPaintPhase::Foreground`]
+/// plugin registered in [`crate::SkiaTableRegistry`], reporting Step 7 foreground hit coverage
+/// above negative-z-index stacking-context children.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SkiaTableHitHook;
+
+impl SkiaTableHitHook {
+    /// Returns a process-wide shared `Arc<dyn LeafHitTestHook>` (zero per-registration allocation).
+    #[inline]
+    pub fn shared() -> Arc<dyn LeafHitTestHook> {
+        static SHARED: OnceLock<Arc<dyn LeafHitTestHook>> = OnceLock::new();
+        Arc::clone(SHARED.get_or_init(|| Arc::new(Self)))
+    }
+}
+
+impl LeafHitTestHook for SkiaTableHitHook {}
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
@@ -22,13 +42,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
         if self.scene.is_initialized() && self.scene.matches_store(store) {
-            self.layout_tree.scene().hit_test_with_plan_and_fg(
+            self.layout_tree.scene().hit_test_with_plan(
                 store,
                 self.scene.stacking_plan(),
                 x,
                 y,
                 |id, base| self.frame_hooks.resolve_transform(id, base),
-                |id| self.table_registry.has_foreground_on(store, id),
                 accepts,
             )
         } else {

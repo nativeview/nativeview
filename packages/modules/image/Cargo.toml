@@ -15,17 +15,22 @@ include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 default = []
 # Exports `#[unsafe(no_mangle)]` `nv_image_cache_*` C ABI symbols (enabled when linked by FFI/host shims).
 c-api = []
+# Opt-in layout/hit-test hooks (`ImageMeasureHook`, `ImageHitTestHook`) for `LaidOutScene` / Taffy / Yoga.
+layout = ["dep:nativeview-layout"]
 
 [dependencies]
 base64 = { workspace = true }
 flate2 = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
+nativeview-layout = { workspace = true, optional = true }
 nativeview-media-fit = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 
 [dev-dependencies]
+nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

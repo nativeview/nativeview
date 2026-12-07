@@ -8,9 +8,11 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod drag;
 mod engine;
 pub mod inspector;
 pub mod interaction;
+mod leaf_hit_test;
 mod leaf_measure;
 mod measure;
 pub mod overlay;
@@ -19,8 +21,14 @@ pub mod scene;
 mod taffy_store;
 mod top;
 
+pub use drag::{TextDragContributor, register_text_drag_contributor};
 pub use engine::{DynLayoutEngine, SizeConstraints, StoreLayoutEngine, SurfaceMeasure};
-pub use leaf_measure::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size};
+pub use leaf_hit_test::{
+    ForegroundLeafHitHook, LeafHitOutcome, LeafHitTestContext, LeafHitTestHook,
+};
+pub use leaf_measure::{
+    AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, replaced_intrinsic_size,
+};
 pub use inspector::{
     CompactEdges, DEFAULT_FLASH_TTL, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot,
     LayoutWarningFlags, MAX_FLASH_RECTS, NODE_HEAT_FLASHING, NODE_HEAT_OCCUPIED, NodeHeat,

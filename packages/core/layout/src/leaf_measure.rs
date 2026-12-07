@@ -42,3 +42,43 @@ pub trait LeafMeasureHook: Send + Sync {
     /// Measures a leaf node's intrinsic content size `(width, height)` in logical points.
     fn measure(&self, ctx: &LeafMeasureContext<'_>) -> Option<Size<f32>>;
 }
+
+/// Resolves a CSS replaced element's intrinsic `(intrinsic_w, intrinsic_h)` against definite
+/// `known` dimensions and an optional explicit CSS `aspect-ratio` (`width / height`), returning
+/// `None` when the intrinsic dimensions are non-positive or non-finite.
+///
+/// Shared by replaced-element [`LeafMeasureHook`] implementations (`Image`, `Svg`, `Video`, etc.)
+/// so aspect-ratio transfer stays consistent across Taffy and Yoga with zero allocations.
+#[inline]
+pub fn replaced_intrinsic_size(
+    intrinsic_w: f32,
+    intrinsic_h: f32,
+    known: Size<Option<f32>>,
+    explicit_aspect_ratio: Option<f32>,
+) -> Option<Size<f32>> {
+    if !intrinsic_w.is_finite()
+        || !intrinsic_h.is_finite()
+        || intrinsic_w <= 0.0
+        || intrinsic_h <= 0.0
+    {
+        return None;
+    }
+    let ratio = explicit_aspect_ratio
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .unwrap_or(intrinsic_w / intrinsic_h);
+    let (width, height) = match (known.width, known.height) {
+        (Some(w), Some(h)) => (w.max(0.0), h.max(0.0)),
+        (Some(w), None) => {
+            let w = w.max(0.0);
+            let h = w / ratio;
+            (w, if h.is_finite() && h >= 0.0 { h } else { 0.0 })
+        }
+        (None, Some(h)) => {
+            let h = h.max(0.0);
+            let w = h * ratio;
+            (if w.is_finite() && w >= 0.0 { w } else { 0.0 }, h)
+        }
+        (None, None) => (intrinsic_w, intrinsic_h),
+    };
+    Some(Size { width, height })
+}
