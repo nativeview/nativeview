@@ -44,6 +44,7 @@ nativeview-filesystem = { workspace = true, optional = true }
 nativeview-haptics = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-secure-store = { workspace = true, optional = true }
+nativeview-storage = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-sync = { workspace = true }
 nativeview-sync-view = { workspace = true }
@@ -52,6 +53,7 @@ minicbor = { workspace = true }
 serde = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+nativeview-storage-web = { workspace = true }
 nativeview-sync-web = { version = "0.1.0-rc.1", path = "../../packages/framework/sync-web" }
 web-sys = { workspace = true, features = ["Window", "Location", "Crypto"] }
 
@@ -68,6 +70,7 @@ nativeview-image = { workspace = true }
 nativeview-image-skia = { workspace = true }
 nativeview-image-web = { workspace = true }
 nativeview-linking-web = { workspace = true }
+nativeview-storage-web = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-text-input-skia = { workspace = true }
 nativeview-text-input-web = { workspace = true }

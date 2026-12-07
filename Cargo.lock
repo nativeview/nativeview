@@ -4755,6 +4755,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-storage-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "base64",
+ "criterion",
+ "js-sys",
+ "nativeview-storage",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "nativeview-store"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -4833,6 +4844,8 @@ dependencies = [
  "nativeview-router",
  "nativeview-runtime",
  "nativeview-secure-store",
+ "nativeview-storage",
+ "nativeview-storage-web",
  "nativeview-store",
  "nativeview-style",
  "nativeview-sync",

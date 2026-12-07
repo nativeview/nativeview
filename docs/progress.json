@@ -1016,17 +1016,15 @@
       {
         "id": "storage",
         "category": "storage",
-        "level": "L1",
+        "level": "L3",
         "direct_spec": true,
         "interface_id": "0x0018",
         "leaves": {
-          "cxx": "verified"
+          "cxx": "verified",
+          "web": "verified"
         },
-        "disposition": "keep-and-harden",
-        "summary": "Standalone pure-Rust crash-safe NV_STORAGE_WAL disk/in-memory KV library with Phase 5 #[batchable] DirectStorageEngine::execute_batch coalescing same-namespace mutations into one atomic WAL fsync, zero-copy get_ref streaming, 0-alloc guards, and Criterion benches.",
-        "gaps": [
-          "No top-level app dogfoods it yet; wasm32 backend is in-memory only."
-        ]
+        "disposition": "keep",
+        "summary": "Standalone pure-Rust crash-safe NV_STORAGE_WAL disk/in-memory KV library with Phase 5 #[batchable] DirectStorageEngine::execute_batch coalescing same-namespace mutations into one atomic WAL fsync, zero-copy get_ref streaming, zero-web-sys browser localStorage leaf (nativeview-storage-web) with atomic quota rollback, studio-workspace native+wasm32 dogfooding, 0-alloc guards, and Criterion benches."
       },
       {
         "id": "svg",
@@ -1468,10 +1466,7 @@
         "id": "studio-workspace",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Flagship multi-view app + TLS HTTP/2 + QUIC sync server on OKLCH Theme, binary WorkspaceState v4 disk persistence, unified 3-tier multiplayer (30 Hz RemoteCursorsOverlay, OnlineRoster, LiveCollabBar, WSS/WT with InProcessRoom fallback), and live Chrome CDP + Native QUIC 3-tier E2E.",
-        "gaps": [
-          "WASM local disk persistence is a no-op."
-        ]
+        "summary": "Flagship multi-view app + TLS HTTP/2 + QUIC sync server on OKLCH Theme, binary WorkspaceState v4 disk + nativeview-storage WAL metadata persistence and wasm32 browser localStorage persistence (nativeview-storage-web), unified 3-tier multiplayer (30 Hz RemoteCursorsOverlay, OnlineRoster, LiveCollabBar, WSS/WT with InProcessRoom fallback), and live Chrome CDP + Native QUIC 3-tier E2E."
       }
     ]
   },

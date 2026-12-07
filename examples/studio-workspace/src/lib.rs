@@ -54,8 +54,11 @@ pub use collab::{
 pub use live_room::{StudioLiveRoomProps, make_studio_live_room_surface, studio_live_room_root};
 pub use module::StudioWorkspaceModule;
 pub use persist::{
-    PersistConfig, PersistError, PersistOutcome, PersistRecoveryStats, STATE_FILE_NAME,
+    KV_KEY_ACTIVE_VIEW, KV_KEY_CHECKSUM, KV_KEY_GENERATION, KV_KEY_SCHEMA_VERSION,
+    KV_KEY_STATE_BLOB, KV_META_NAMESPACE, KvWorkspaceStore, PersistConfig, PersistError,
+    PersistOutcome, PersistRecoveryStats, STATE_FILE_NAME, STUDIO_BROWSER_STORAGE_NAMESPACE,
     STUDIO_PERSIST_ENV_VAR, STUDIO_SNAPSHOT_SCHEMA_VERSION, USER_FRAME0_FILE_NAME, WorkspaceStore,
+    namespace_from_path,
 };
 pub use routes::{
     STUDIO_ALT_DEEP_LINK_SCHEME, STUDIO_DEEP_LINK_HOST, STUDIO_DEEP_LINK_SCHEME,

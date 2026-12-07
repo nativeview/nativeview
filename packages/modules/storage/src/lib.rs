@@ -44,8 +44,12 @@ pub const MAX_BATCH_OPS: usize = DEFAULT_MAX_ITEMS;
 pub enum StorageError {
     /// Caller supplied an invalid namespace, key, value, prefix, or batch.
     InvalidArg(String),
-    /// Underlying filesystem I/O error.
+    /// Underlying filesystem or browser storage I/O error.
     Io(String),
+    /// Underlying storage capacity or browser `localStorage` quota was exceeded.
+    QuotaExceeded(String),
+    /// Storage backend is unavailable (e.g. private browsing, sandboxed iframe, or headless worker).
+    Unavailable(String),
     /// Corrupt or malformed storage WAL header or record payload.
     Corrupt(String),
     /// Internal storage manager failure.
@@ -71,6 +75,8 @@ impl fmt::Display for StorageError {
         match self {
             Self::InvalidArg(msg) => write!(f, "invalid storage argument: {msg}"),
             Self::Io(msg) => write!(f, "storage I/O error: {msg}"),
+            Self::QuotaExceeded(msg) => write!(f, "storage quota exceeded: {msg}"),
+            Self::Unavailable(msg) => write!(f, "storage unavailable: {msg}"),
             Self::Corrupt(msg) => write!(f, "corrupt storage WAL log: {msg}"),
             Self::Internal(msg) => write!(f, "internal storage error: {msg}"),
         }

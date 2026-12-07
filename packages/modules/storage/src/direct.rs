@@ -26,7 +26,8 @@ use crate::{
 pub fn storage_error_to_status(err: &StorageError) -> NvModStatus {
     match err {
         StorageError::InvalidArg(_) => NvModStatus::InvalidArg,
-        StorageError::Io(_) => NvModStatus::IoError,
+        StorageError::Io(_) | StorageError::QuotaExceeded(_) => NvModStatus::IoError,
+        StorageError::Unavailable(_) => NvModStatus::Unsupported,
         StorageError::Corrupt(_) => NvModStatus::Codec,
         StorageError::Internal(_) => NvModStatus::InternalError,
     }

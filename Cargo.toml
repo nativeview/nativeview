@@ -130,6 +130,7 @@ members = [
     "packages/modules/shortcuts",
     "packages/modules/shortcuts/web",
     "packages/modules/storage",
+    "packages/modules/storage/web",
     "packages/modules/svg",
     "packages/modules/svg/macros",
     "packages/modules/svg/skia",
@@ -311,6 +312,8 @@ nativeview-scroll-physics = { version = "0.1.0-rc.1", path = "packages/modules/s
 nativeview-secure-store = { path = "packages/modules/secure-store" }
 nativeview-shortcuts = { version = "0.1.0-rc.1", path = "packages/modules/shortcuts" }
 nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
+nativeview-storage = { path = "packages/modules/storage" }
+nativeview-storage-web = { path = "packages/modules/storage/web" }
 nativeview-svg = { version = "0.1.0-rc.1", path = "packages/modules/svg" }
 nativeview-svg-macros = { path = "packages/modules/svg/macros" }
 nativeview-svg-skia = { path = "packages/modules/svg/skia" }

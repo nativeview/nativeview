@@ -1,8 +1,13 @@
-//! Crash-atomic local-first binary persistence (`StateFile` + `Frame0File`) for **Aether Workspace**.
+//! Crash-atomic local-first binary persistence for **Aether Workspace**.
 //!
-//! On native targets, [`WorkspaceStore`] wraps [`nativeview_engine::StateFile`] (`state.nv`, atomic
-//! temp-file + rename + XXH64 checksum) and [`nativeview_engine::Frame0File`] (`frame0.nv02`).
-//! On `wasm32`, [`WorkspaceStore`] compiles to a zero-cost no-op stub with identical API.
+//! - On native targets, [`WorkspaceStore`] pairs [`nativeview_engine::StateFile`] (`state.nv`) and
+//!   [`nativeview_engine::Frame0File`] (`frame0.nv02`) with [`nativeview_storage::NativeStorage`]
+//!   (`studio_meta.nvwal`) for crash-safe binary workspace metadata KV persistence.
+//! - On `wasm32`, [`WorkspaceStore`] persists both full `WorkspaceState` snapshots and structured
+//!   workspace metadata directly into browser `window.localStorage` via
+//!   [`nativeview_storage_web::BrowserStorage`] ([`KvWorkspaceStore`]).
+
+mod kv;
 
 use std::fmt;
 
@@ -10,11 +15,35 @@ use nativeview_engine::{DEFAULT_FRAME0_FILE_NAME, DEFAULT_STATE_FILE_NAME, Persi
 pub use nativeview_engine::{
     StateRecoveryStats as PersistRecoveryStats, StateSaveOutcome as PersistOutcome,
 };
+use nativeview_storage::StorageError;
 
 use crate::state::WORKSPACE_SNAPSHOT_VERSION;
 
+pub use kv::{KvWorkspaceStore, namespace_from_path};
+
 /// Opt-in environment variable enabling local-first persistence for `StudioWorkspaceModule`.
 pub const STUDIO_PERSIST_ENV_VAR: &str = "NV_STUDIO_DATA_DIR";
+
+/// Default storage namespace used by browser `localStorage` persistence on `wasm32`.
+pub const STUDIO_BROWSER_STORAGE_NAMESPACE: &str = "studio_workspace";
+
+/// WAL namespace used on native targets alongside `state.nv` (`studio_meta.nvwal`).
+pub const KV_META_NAMESPACE: &str = "studio_meta";
+
+/// Binary KV key storing the latest serialized `WorkspaceState` snapshot on KV-backed stores.
+pub const KV_KEY_STATE_BLOB: &[u8] = b"workspace/state";
+
+/// Binary KV key storing the persisted save generation (`u64` LE).
+pub const KV_KEY_GENERATION: &[u8] = b"meta/generation";
+
+/// Binary KV key storing the persisted schema version (`u32` LE).
+pub const KV_KEY_SCHEMA_VERSION: &[u8] = b"meta/schema_version";
+
+/// Binary KV key storing the active view title UTF-8 bytes.
+pub const KV_KEY_ACTIVE_VIEW: &[u8] = b"meta/active_view";
+
+/// Binary KV key storing the XXH64 checksum of the latest snapshot payload (`u64` LE).
+pub const KV_KEY_CHECKSUM: &[u8] = b"meta/checksum";
 
 /// Crash-atomic `StateFile` name inside a workspace data directory.
 pub const STATE_FILE_NAME: &str = DEFAULT_STATE_FILE_NAME;
@@ -22,7 +51,7 @@ pub const STATE_FILE_NAME: &str = DEFAULT_STATE_FILE_NAME;
 /// Per-user Frame-0 `NV02` keyframe file name inside a workspace data directory.
 pub const USER_FRAME0_FILE_NAME: &str = DEFAULT_FRAME0_FILE_NAME;
 
-/// Application schema version embedded in Studio `state.nv` and `frame0.nv02` headers.
+/// Application schema version embedded in Studio `state.nv`, `frame0.nv02`, and KV metadata.
 pub const STUDIO_SNAPSHOT_SCHEMA_VERSION: u32 = WORKSPACE_SNAPSHOT_VERSION as u32;
 
 /// Durability configuration for [`WorkspaceStore`] (durable `sync_on_save: true` by default).
@@ -42,6 +71,7 @@ impl Default for PersistConfig {
 pub enum PersistError {
     Io(std::io::Error),
     Persistence(PersistenceError),
+    Storage(StorageError),
     CorruptState(&'static str),
 }
 
@@ -50,6 +80,7 @@ impl fmt::Display for PersistError {
         match self {
             Self::Io(err) => write!(f, "persistence I/O error: {err}"),
             Self::Persistence(err) => write!(f, "state file error: {err}"),
+            Self::Storage(err) => write!(f, "storage backend error: {err}"),
             Self::CorruptState(msg) => write!(f, "corrupt workspace state: {msg}"),
         }
     }
@@ -69,25 +100,36 @@ impl From<PersistenceError> for PersistError {
     }
 }
 
+impl From<StorageError> for PersistError {
+    fn from(value: StorageError) -> Self {
+        Self::Storage(value)
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use std::path::{Path, PathBuf};
 
     use nativeview_engine::{Frame0File, Frame0Footer, Frame0Meta, Frame0Miss, StateFile};
+    use nativeview_storage::{NativeStorage, StorageBackend, StorageEntry, StorageWriteOp};
     use nativeview_store::NodeStore;
 
     use crate::state::WorkspaceState;
 
+    use super::kv::metadata_write_ops;
     use super::{
-        PersistConfig, PersistError, PersistOutcome, PersistRecoveryStats, STATE_FILE_NAME,
-        STUDIO_PERSIST_ENV_VAR, STUDIO_SNAPSHOT_SCHEMA_VERSION, USER_FRAME0_FILE_NAME,
+        KV_KEY_ACTIVE_VIEW, KV_KEY_CHECKSUM, KV_KEY_GENERATION, KV_KEY_SCHEMA_VERSION,
+        KV_META_NAMESPACE, PersistConfig, PersistError, PersistOutcome, PersistRecoveryStats,
+        STATE_FILE_NAME, STUDIO_PERSIST_ENV_VAR, STUDIO_SNAPSHOT_SCHEMA_VERSION,
+        USER_FRAME0_FILE_NAME,
     };
 
-    /// Crash-atomic local-first binary store backed by [`StateFile`] (`state.nv`) and
-    /// [`Frame0File`] (`frame0.nv02`).
+    /// Crash-atomic local-first binary store backed by [`StateFile`] (`state.nv`),
+    /// [`Frame0File`] (`frame0.nv02`), and [`NativeStorage`] (`studio_meta.nvwal`).
     pub struct WorkspaceStore {
         dir: PathBuf,
         state_file: StateFile,
+        meta_storage: NativeStorage,
         frame0_path: PathBuf,
         initial_state: WorkspaceState,
         recovery: PersistRecoveryStats,
@@ -136,9 +178,13 @@ mod imp {
                 None => WorkspaceState::default(),
             };
 
+            let meta_storage = NativeStorage::with_root_dir(&dir);
+            let _ = meta_storage.open(KV_META_NAMESPACE)?;
+
             Ok(Self {
                 dir,
                 state_file,
+                meta_storage,
                 frame0_path,
                 initial_state,
                 recovery,
@@ -180,12 +226,16 @@ mod imp {
             self.state_file.generation()
         }
 
-        /// Crash-atomically persists `state` into `state.nv`.
+        /// Crash-atomically persists `state` into `state.nv` and commits metadata into `studio_meta.nvwal`.
         pub fn save(&mut self, state: &WorkspaceState) -> Result<PersistOutcome, PersistError> {
-            Ok(self.state_file.save(&state.to_bytes())?)
+            let outcome = self.state_file.save(&state.to_bytes())?;
+            let meta_ops = metadata_write_ops(state, outcome.generation, outcome.payload_checksum);
+            self.meta_storage
+                .commit_batch(KV_META_NAMESPACE, &meta_ops)?;
+            Ok(outcome)
         }
 
-        /// Crash-atomically persists both `state` (`state.nv`) and a Frame-0 `NV02` keyframe (`frame0.nv02`).
+        /// Crash-atomically persists `state` (`state.nv`), WAL metadata, and a Frame-0 `NV02` keyframe.
         pub fn save_checkpoint(
             &mut self,
             state: &WorkspaceState,
@@ -211,12 +261,50 @@ mod imp {
                 return Ok(WorkspaceState::default());
             };
             WorkspaceState::from_bytes(&bytes)
-                .ok_or(PersistError::CorruptState("WorkspaceState snapshot v3 decode failed"))
+                .ok_or(PersistError::CorruptState("WorkspaceState snapshot v4 decode failed"))
         }
 
-        /// Resets persisted state and deletes any cached `frame0.nv02`.
+        /// Reads a workspace metadata entry from the crash-safe `studio_meta.nvwal` KV store.
+        pub fn meta_get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, PersistError> {
+            Ok(self.meta_storage.get(KV_META_NAMESPACE, key)?)
+        }
+
+        /// Persists an application metadata KV entry in `studio_meta.nvwal`.
+        pub fn meta_put(&mut self, key: &[u8], value: &[u8]) -> Result<(), PersistError> {
+            Ok(self.meta_storage.put(KV_META_NAMESPACE, key, value)?)
+        }
+
+        /// Prefix-scans metadata entries in `studio_meta.nvwal`.
+        pub fn meta_scan_prefix(
+            &self,
+            prefix: &[u8],
+            limit: u32,
+        ) -> Result<Vec<StorageEntry>, PersistError> {
+            Ok(self
+                .meta_storage
+                .scan_prefix(KV_META_NAMESPACE, prefix, limit)?)
+        }
+
+        /// Resets persisted state, WAL metadata, and deletes any cached `frame0.nv02`.
         pub fn reset(&mut self) -> Result<(), PersistError> {
             self.state_file.reset()?;
+            self.meta_storage.commit_batch(
+                KV_META_NAMESPACE,
+                &[
+                    StorageWriteOp::Delete {
+                        key: KV_KEY_GENERATION.to_vec(),
+                    },
+                    StorageWriteOp::Delete {
+                        key: KV_KEY_SCHEMA_VERSION.to_vec(),
+                    },
+                    StorageWriteOp::Delete {
+                        key: KV_KEY_ACTIVE_VIEW.to_vec(),
+                    },
+                    StorageWriteOp::Delete {
+                        key: KV_KEY_CHECKSUM.to_vec(),
+                    },
+                ],
+            )?;
             match std::fs::remove_file(&self.frame0_path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -233,21 +321,20 @@ mod imp {
     use std::path::{Path, PathBuf};
 
     use nativeview_engine::{Frame0Footer, Frame0Meta, Frame0Miss};
+    use nativeview_storage::StorageEntry;
+    use nativeview_storage_web::BrowserStorage;
     use nativeview_store::NodeStore;
 
     use crate::state::WorkspaceState;
 
     use super::{
-        PersistConfig, PersistError, PersistOutcome, PersistRecoveryStats, STATE_FILE_NAME,
-        USER_FRAME0_FILE_NAME,
+        KvWorkspaceStore, PersistConfig, PersistError, PersistOutcome, PersistRecoveryStats,
+        STUDIO_BROWSER_STORAGE_NAMESPACE, namespace_from_path,
     };
 
-    /// Zero-cost no-op persistence stub for `wasm32` targets.
+    /// Browser `localStorage`-backed workspace store powered by [`BrowserStorage`].
     pub struct WorkspaceStore {
-        dir: PathBuf,
-        state_file_path: PathBuf,
-        frame0_path: PathBuf,
-        initial_state: WorkspaceState,
+        inner: KvWorkspaceStore<BrowserStorage>,
     }
 
     impl WorkspaceStore {
@@ -256,7 +343,14 @@ mod imp {
         }
 
         pub fn open_from_env() -> Option<Result<Self, PersistError>> {
-            None
+            Some(
+                KvWorkspaceStore::open_with_backend(
+                    BrowserStorage::new(),
+                    STUDIO_BROWSER_STORAGE_NAMESPACE,
+                    PathBuf::from(STUDIO_BROWSER_STORAGE_NAMESPACE),
+                )
+                .map(|inner| Self { inner }),
+            )
         }
 
         pub fn open_with_config(
@@ -264,72 +358,67 @@ mod imp {
             _config: PersistConfig,
         ) -> Result<Self, PersistError> {
             let dir = dir.as_ref().to_path_buf();
-            Ok(Self {
-                state_file_path: dir.join(STATE_FILE_NAME),
-                frame0_path: dir.join(USER_FRAME0_FILE_NAME),
-                dir,
-                initial_state: WorkspaceState::default(),
-            })
+            let namespace = namespace_from_path(&dir);
+            let inner =
+                KvWorkspaceStore::open_with_backend(BrowserStorage::new(), namespace, dir)?;
+            Ok(Self { inner })
         }
 
         #[inline]
         pub fn is_enabled(&self) -> bool {
-            false
+            self.inner.is_enabled()
         }
+
         #[inline]
         pub fn dir(&self) -> &Path {
-            &self.dir
+            self.inner.dir()
         }
+
         #[inline]
         pub fn state_file_path(&self) -> Option<&Path> {
-            Some(&self.state_file_path)
+            self.inner.state_file_path()
         }
+
         #[inline]
         pub fn user_frame0_path(&self) -> &Path {
-            &self.frame0_path
+            self.inner.user_frame0_path()
         }
+
         #[inline]
         pub fn initial_state(&self) -> &WorkspaceState {
-            &self.initial_state
+            self.inner.initial_state()
         }
+
         #[inline]
         pub fn recovery_stats(&self) -> PersistRecoveryStats {
-            PersistRecoveryStats::default()
+            self.inner.recovery_stats()
         }
+
         #[inline]
         pub fn generation(&self) -> u64 {
-            0
+            self.inner.generation()
         }
 
-        #[inline]
-        pub fn save(&mut self, _state: &WorkspaceState) -> Result<PersistOutcome, PersistError> {
-            Ok(PersistOutcome {
-                generation: 0,
-                byte_len: nativeview_engine::StateByteLen(0),
-                payload_checksum: 0,
-            })
+        pub fn save(&mut self, state: &WorkspaceState) -> Result<PersistOutcome, PersistError> {
+            self.inner.save(state)
         }
 
-        #[inline]
         pub fn save_checkpoint(
             &mut self,
-            _state: &WorkspaceState,
+            state: &WorkspaceState,
             _store: &NodeStore,
             meta: Frame0Meta,
         ) -> Result<(PersistOutcome, Frame0Footer), PersistError> {
+            let outcome = self.inner.save(state)?;
             Ok((
-                PersistOutcome {
-                    generation: 0,
-                    byte_len: nativeview_engine::StateByteLen(0),
-                    payload_checksum: 0,
-                },
+                outcome,
                 Frame0Footer {
                     node_count: 0,
                     flags: 0,
                     table_schema_hash: meta.table_schema_hash,
                     app_build_id: meta.app_build_id,
                     env_hash: meta.env_hash,
-                    payload_xxh64: 0,
+                    payload_xxh64: outcome.payload_checksum,
                 },
             ))
         }
@@ -342,15 +431,28 @@ mod imp {
             Err(Frame0Miss::NotFound)
         }
 
-        #[inline]
         pub fn load_state(&self) -> Result<WorkspaceState, PersistError> {
-            Ok(self.initial_state.clone())
+            self.inner.load_state()
         }
 
-        #[inline]
+        pub fn meta_get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, PersistError> {
+            self.inner.meta_get(key)
+        }
+
+        pub fn meta_put(&mut self, key: &[u8], value: &[u8]) -> Result<(), PersistError> {
+            self.inner.meta_put(key, value)
+        }
+
+        pub fn meta_scan_prefix(
+            &self,
+            prefix: &[u8],
+            limit: u32,
+        ) -> Result<Vec<StorageEntry>, PersistError> {
+            self.inner.meta_scan_prefix(prefix, limit)
+        }
+
         pub fn reset(&mut self) -> Result<(), PersistError> {
-            self.initial_state = WorkspaceState::default();
-            Ok(())
+            self.inner.reset()
         }
     }
 }

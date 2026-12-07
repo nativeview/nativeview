@@ -1,0 +1,25 @@
+[package]
+name = "nativeview-storage-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Browser localStorage leaf implementing nativeview-storage StorageBackend with zero web-sys dependency"
+publish = false
+
+[dependencies]
+base64 = { workspace = true }
+nativeview-storage = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true
