@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{BinValueView, BinWriter};
+use nativeview_abi::BinValueView;
 use nativeview_backend_skia::{
     CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
 };
@@ -60,16 +60,6 @@ fn registered_painter_gets_props_and_unregistered_paints_placeholder() {
     assert!(!system.paint(&store, nodes[1], &PluginCanvas::new(surf.canvas(), 0.0, 40.0, Rgba::BLACK)), "empty boxes skip");
 }
 
-fn encode_dial_props(value: i64, label: &str, enabled: bool) -> NativeComponentProps {
-    let mut w = BinWriter::new();
-    w.map(|m| {
-        m.key("value").i64(value);
-        m.key("label").str(label);
-        m.key("enabled").bool(enabled);
-    });
-    NativeComponentProps(w.finish().expect("valid NvBinValue map").into())
-}
-
 #[test]
 fn painter_decodes_nv_bin_value_props_and_tracks_updates() {
     let decoded = Arc::new(Mutex::new(Vec::new()));
@@ -88,7 +78,12 @@ fn painter_decodes_nv_bin_value_props_and_tracks_updates() {
     let dial = {
         let mut tx = store.tx();
         let node = tx.create();
-        let props = encode_dial_props(42, "Volume", true);
+        let props = NativeComponentProps::from_map(|m| {
+            m.key("value").i64(42);
+            m.key("label").str("Volume");
+            m.key("enabled").bool(true);
+        })
+        .expect("valid NvBinValue map");
         tx.edit::<NativeComponent>(node).component("Dial").props(Some(&props));
         tx.set_children(NodeId::ROOT, &[node]);
         tx.commit_into(&mut changes);
@@ -101,7 +96,12 @@ fn painter_decodes_nv_bin_value_props_and_tracks_updates() {
 
     {
         let mut tx = store.tx();
-        let props = encode_dial_props(99, "Gain", false);
+        let props = NativeComponentProps::from_map(|m| {
+            m.key("value").i64(99);
+            m.key("label").str("Gain");
+            m.key("enabled").bool(false);
+        })
+        .expect("valid NvBinValue map");
         tx.edit::<NativeComponent>(dial).props(Some(&props));
         tx.commit_into(&mut changes);
     }

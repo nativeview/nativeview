@@ -45,6 +45,17 @@ pub fn placeholder_label(name: &str) -> String {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct NativeComponentProps(pub Arc<[u8]>);
 
+impl NativeComponentProps {
+    /// Encodes one `NvBinValue` map into `NativeComponentProps` using [`nativeview_abi::BinWriter`].
+    pub fn from_map(
+        fill: impl FnOnce(&mut nativeview_abi::BinMapWriter<'_>),
+    ) -> Result<Self, nativeview_abi::DecodeError> {
+        let mut w = nativeview_abi::BinWriter::new();
+        w.map(fill);
+        Ok(Self(w.finish()?.into()))
+    }
+}
+
 impl FlatResource for NativeComponentProps {
     const KIND: Key64 = Key64::of("nv.res.native_component_props");
     type View<'a> = &'a [u8];

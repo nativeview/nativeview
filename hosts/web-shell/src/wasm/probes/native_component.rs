@@ -1,6 +1,6 @@
 //! Dev-only (`dev-probes`) live browser probe for `packages/modules/native-component/web`.
 
-use nativeview_abi::{BinWriter, EventBatchBuf, SurfaceId};
+use nativeview_abi::{EventBatchBuf, SurfaceId};
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_native_component::{NativeComponent, NativeComponentProps};
@@ -8,16 +8,6 @@ use nativeview_native_component_web::NativeComponentWebSystem;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::tables::register_core_tables;
 use wasm_bindgen::prelude::*;
-
-fn encode_dial_props(value: i64, label: &str, enabled: bool) -> NativeComponentProps {
-    let mut w = BinWriter::new();
-    w.map(|m| {
-        m.key("value").i64(value);
-        m.key("label").str(label);
-        m.key("enabled").bool(enabled);
-    });
-    NativeComponentProps(w.finish().expect("valid NvBinValue map").into())
-}
 
 /// Live `WebBackend` + `NativeComponentWebSystem` mount driven by `e2e/native_component.mjs`.
 #[wasm_bindgen]
@@ -57,7 +47,12 @@ impl NvNativeComponentWebProbe {
         let (dial, missing, outer, inner) = {
             let mut tx = store.tx();
             let dial = tx.create();
-            let props = encode_dial_props(42, "Volume", true);
+            let props = NativeComponentProps::from_map(|m| {
+                m.key("value").i64(42);
+                m.key("label").str("Volume");
+                m.key("enabled").bool(true);
+            })
+            .map_err(|e| JsValue::from_str(&format!("{e}")))?;
             tx.edit::<NativeComponent>(dial).component("TestDial").props(Some(&props));
             let missing = tx.create();
             tx.edit::<NativeComponent>(missing).component("MissingWidget");
@@ -80,9 +75,21 @@ impl NvNativeComponentWebProbe {
     pub fn inner_node_id(&self) -> u32 { self.inner.raw() }
 
     pub fn update_dial_props(&mut self, value: i64, label: &str, enabled: bool) -> Result<(), JsValue> {
-        let props = encode_dial_props(value, label, enabled);
+        let props = NativeComponentProps::from_map(|m| {
+            m.key("value").i64(value);
+            m.key("label").str(label);
+            m.key("enabled").bool(enabled);
+        })
+        .map_err(|e| JsValue::from_str(&format!("{e}")))?;
         let mut tx = self.store.tx();
         tx.edit::<NativeComponent>(self.dial).props(Some(&props));
+        tx.commit_into(&mut self.changes);
+        self.web.commit(&self.store, &self.changes).map(|_| ()).map_err(|e| JsValue::from_str(&format!("{e}")))
+    }
+
+    pub fn clear_dial_props(&mut self) -> Result<(), JsValue> {
+        let mut tx = self.store.tx();
+        tx.edit::<NativeComponent>(self.dial).props(None);
         tx.commit_into(&mut self.changes);
         self.web.commit(&self.store, &self.changes).map(|_| ()).map_err(|e| JsValue::from_str(&format!("{e}")))
     }
@@ -90,6 +97,14 @@ impl NvNativeComponentWebProbe {
     pub fn rename_dial(&mut self, component: &str) -> Result<(), JsValue> {
         let mut tx = self.store.tx();
         tx.edit::<NativeComponent>(self.dial).component(component);
+        tx.commit_into(&mut self.changes);
+        self.web.commit(&self.store, &self.changes).map(|_| ()).map_err(|e| JsValue::from_str(&format!("{e}")))
+    }
+
+    pub fn remove_dial(&mut self) -> Result<(), JsValue> {
+        let mut tx = self.store.tx();
+        tx.set_children(NodeId::ROOT, &[self.missing, self.outer]);
+        tx.remove(self.dial);
         tx.commit_into(&mut self.changes);
         self.web.commit(&self.store, &self.changes).map(|_| ()).map_err(|e| JsValue::from_str(&format!("{e}")))
     }

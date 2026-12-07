@@ -935,7 +935,7 @@
         "disposition": "keep-and-harden",
         "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings, and a name -> factory registry in every host leaf (web Custom Elements, Skia painters, C++ GTK/Qt/Windows, AppKit/UIKit, Android Views/Compose, Dart/Flutter) with a visible placeholder for unregistered names.",
         "gaps": [
-          "No live OS-host run on iOS Simulator (UIKit path compiled with -Werror only), physical/emulator Android device, Windows (Win32 HWND), GTK4, or Qt6; Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), AppKit (ASan/UBSan), C++ core (ASan/UBSan), Android Views & Compose (Robolectric), Dart, and Flutter leaves are verified."
+          "Live OS-host runs not yet executed on iOS Simulator (UIKit compiled with -Werror only), physical/emulator Android device, Windows (Win32 HWND), GTK4, or Qt6; live-host verified on Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), and macOS AppKit (ASan/UBSan), with portable C++ core (ASan/UBSan), Android Views & Compose (Robolectric), Dart VM, and Flutter widget suites verified."
         ]
       },
       {

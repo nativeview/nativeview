@@ -25,40 +25,35 @@ pub(crate) struct ModalFocus {
     pub pop_btn: NodeId,
 }
 
-fn make_box(tx: &mut Transaction<'_>, w: f32, h: f32) -> NodeId {
+fn make_btn(tx: &mut Transaction<'_>, w: f32, h: f32) -> NodeId {
     let n = tx.create();
-    tx.edit::<Layout>(n)
-        .width(Length::points(w))
-        .height(Length::points(h))
-        .flex_shrink(0.0);
+    tx.edit::<Layout>(n).width(Length::points(w)).height(Length::points(h)).flex_shrink(0.0);
+    tx.edit::<Interaction>(n).focusable(true);
     n
 }
 
-fn make_btn(tx: &mut Transaction<'_>, w: f32, h: f32) -> NodeId {
-    let n = make_box(tx, w, h);
-    tx.edit::<Interaction>(n).focusable(true);
+fn make_overlay(
+    tx: &mut Transaction<'_>,
+    w: f32,
+    h: f32,
+    layer: OverlayLayer,
+    opts: OverlayFlags,
+) -> NodeId {
+    let n = tx.create();
+    tx.edit::<Layout>(n).width(Length::points(w)).height(Length::points(h)).flex_shrink(0.0);
+    tx.edit::<Overlay>(n).layer(layer).options(opts);
     n
 }
 
 pub(crate) fn keyframe(tx: &mut Transaction<'_>) -> ModalFocus {
     tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Column);
+    let modal_opts = OverlayFlags::BACKDROP_SCRIM | OverlayFlags::LIGHT_DISMISS;
     let opener = make_btn(tx, 100.0, 36.0);
-    let outer_modal = make_box(tx, 280.0, 200.0);
-    tx.edit::<Overlay>(outer_modal)
-        .layer(OverlayLayer::Modal)
-        .options(OverlayFlags::BACKDROP_SCRIM | OverlayFlags::LIGHT_DISMISS);
+    let outer_modal = make_overlay(tx, 280.0, 200.0, OverlayLayer::Modal, modal_opts);
     let outer_btn = make_btn(tx, 100.0, 36.0);
-
-    let inner_modal = make_box(tx, 180.0, 120.0);
-    tx.edit::<Overlay>(inner_modal)
-        .layer(OverlayLayer::Modal)
-        .options(OverlayFlags::BACKDROP_SCRIM | OverlayFlags::LIGHT_DISMISS);
+    let inner_modal = make_overlay(tx, 180.0, 120.0, OverlayLayer::Modal, modal_opts);
     let inner_btn = make_btn(tx, 100.0, 36.0);
-
-    let popover = make_box(tx, 120.0, 72.0);
-    tx.edit::<Overlay>(popover)
-        .layer(OverlayLayer::Popover)
-        .options(OverlayFlags::LIGHT_DISMISS);
+    let popover = make_overlay(tx, 120.0, 72.0, OverlayLayer::Popover, OverlayFlags::LIGHT_DISMISS);
     let pop_btn = make_btn(tx, 90.0, 32.0);
 
     tx.set_children(inner_modal, &[inner_btn]);

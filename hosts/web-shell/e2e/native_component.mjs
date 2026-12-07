@@ -17,11 +17,15 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     const setup = await evalJs(
       cdp,
       `(() => {
+        window.__nvNcDisconnected = 0;
         if (!customElements.get('nv-test-dial')) {
           class NvTestDial extends HTMLElement {
             constructor() {
               super();
               this._propsLog = [];
+            }
+            disconnectedCallback() {
+              window.__nvNcDisconnected = (window.__nvNcDisconnected || 0) + 1;
             }
             set nvProps(v) {
               this._propsLog.push(Array.from(v));
@@ -70,6 +74,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
           dialTag: dialEl?.tagName?.toLowerCase() ?? null,
           dialComponent: dialEl?.getAttribute('data-nv-component') ?? null,
           dialUnregistered: dialEl?.hasAttribute('data-nv-unregistered') ?? null,
+          dialStyle: dialEl?.getAttribute('style') ?? '',
           dialPropsLog: dialEl?.propsLog ?? null,
           missingTag: missingEl?.tagName?.toLowerCase() ?? null,
           missingComponent: missingEl?.getAttribute('data-nv-component') ?? null,
@@ -83,6 +88,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     assert.equal(setup.dialTag, "nv-test-dial", "registered component must realize as Custom Element");
     assert.equal(setup.dialComponent, "TestDial");
     assert.equal(setup.dialUnregistered, false);
+    assert.doesNotMatch(setup.dialStyle, /border:1px dashed/, "registered component must not carry placeholder CSS");
     assert.equal(setup.dialPropsLog.length, 1, "initial nvProps must be delivered once");
     assert.deepEqual(
       decodeJsValue(Uint8Array.from(setup.dialPropsLog[0])),
@@ -116,33 +122,63 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
       { value: 99, label: "Gain", enabled: false }
     );
 
-    // CustomEvent('nv-native-component') bridges to a non-bubbling custom event with NvBinValue payload,
-    // and nested components stop propagation so outer components do not double-report it.
+    // CustomEvent('nv-native-component') bridges to a non-bubbling custom event with NvBinValue payload:
+    // - stopPropagation prevents bridged events from escaping past the mount root to document.body;
+    // - nested inner component events report only innerId (not outerId), while direct outerEl events report outerId;
+    // - events from non-component elements are ignored by WebBackend and still bubble to document.body.
     const payloadBytes = Array.from(encodeJsValue({ delta: 5, source: "wheel" }));
-    const events = await evalJs(
+    const eventCheck = await evalJs(
       cdp,
       `(() => {
         const root = document.getElementById(${JSON.stringify(MOUNT_ID)});
         const dialEl = root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]');
+        const outerEl = root.querySelector('[data-nv-id="' + window.__nvNcProbe.outer_node_id() + '"]');
         const innerEl = root.querySelector('[data-nv-id="' + window.__nvNcProbe.inner_node_id() + '"]');
         const payload = new Uint8Array(${JSON.stringify(payloadBytes)});
-        dialEl.dispatchEvent(new CustomEvent('nv-native-component', {
-          bubbles: true,
-          detail: { name: 'onChange', data: payload },
-        }));
-        innerEl.dispatchEvent(new CustomEvent('nv-native-component', {
-          bubbles: true,
-          detail: { name: 'onInnerTap', data: new Uint8Array([7, 9]) },
-        }));
-        return window.__nvNcProbe.take_custom_events().map(([node, name, data, bubbles]) => ({
-          node,
-          name,
-          data: Array.from(data),
-          bubbles,
-        }));
+        const bodySeen = [];
+        const onBody = (ev) => bodySeen.push(ev.detail?.name ?? null);
+        document.body.addEventListener('nv-native-component', onBody);
+        try {
+          dialEl.dispatchEvent(new CustomEvent('nv-native-component', {
+            bubbles: true,
+            detail: { name: 'onChange', data: payload },
+          }));
+          innerEl.dispatchEvent(new CustomEvent('nv-native-component', {
+            bubbles: true,
+            detail: { name: 'onInnerTap', data: new Uint8Array([7, 9]) },
+          }));
+          outerEl.dispatchEvent(new CustomEvent('nv-native-component', {
+            bubbles: true,
+            detail: { name: 'onOuterTap', data: new Uint8Array([3]) },
+          }));
+          const nonComp = document.createElement('span');
+          root.appendChild(nonComp);
+          nonComp.dispatchEvent(new CustomEvent('nv-native-component', {
+            bubbles: true,
+            detail: { name: 'onIgnored', data: new Uint8Array([1]) },
+          }));
+          nonComp.remove();
+        } finally {
+          document.body.removeEventListener('nv-native-component', onBody);
+        }
+        return {
+          bodySeen,
+          events: window.__nvNcProbe.take_custom_events().map(([node, name, data, bubbles]) => ({
+            node,
+            name,
+            data: Array.from(data),
+            bubbles,
+          })),
+        };
       })()`
     );
-    assert.equal(events.length, 2, "nested component event must stopPropagation and not duplicate on outer");
+    assert.deepEqual(
+      eventCheck.bodySeen,
+      ["onIgnored"],
+      "stopPropagation must halt bridged component events at the mount root while non-component events still bubble"
+    );
+    const events = eventCheck.events;
+    assert.equal(events.length, 3, "dial, inner (not duplicated on outer), and direct outer events must be bridged");
     assert.equal(events[0].node, setup.dialId);
     assert.equal(events[0].name, "onChange");
     assert.equal(events[0].bubbles, false);
@@ -151,8 +187,33 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     assert.equal(events[1].name, "onInnerTap");
     assert.equal(events[1].bubbles, false);
     assert.deepEqual(events[1].data, [7, 9]);
+    assert.equal(events[2].node, setup.outerId);
+    assert.equal(events[2].name, "onOuterTap");
+    assert.equal(events[2].bubbles, false);
+    assert.deepEqual(events[2].data, [3]);
 
-    // Component rename transitions between registered Custom Element and unregistered placeholder.
+    // Clearing props back to None reuses the element and delivers an empty Uint8Array to nvProps.
+    const cleared = await evalJs(
+      cdp,
+      `(() => {
+        window.__nvNcProbe.clear_dial_props();
+        const root = document.getElementById(${JSON.stringify(MOUNT_ID)});
+        const dialEl = root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]');
+        return {
+          sameElement: dialEl === window.__nvNcInitialDialEl,
+          propsLog: dialEl?.propsLog ?? null,
+        };
+      })()`
+    );
+    assert.equal(cleared.sameElement, true, "clearing props must reuse the mounted Custom Element");
+    assert.equal(cleared.propsLog.length, 3);
+    assert.deepEqual(cleared.propsLog[2], [], "clearing props to None must pass empty Uint8Array");
+
+    // Restore non-empty props before rename so recreated element verifies prop redelivery.
+    await evalJs(cdp, `window.__nvNcProbe.update_dial_props(99n, 'Gain', false)`);
+
+    // Component rename transitions between registered Custom Element and unregistered placeholder,
+    // adding/removing placeholder CSS and invoking disconnectedCallback on replacement.
     const renamed = await evalJs(
       cdp,
       `(() => {
@@ -164,6 +225,8 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
           component: placeholder?.getAttribute('data-nv-component') ?? null,
           unregistered: placeholder?.hasAttribute('data-nv-unregistered') ?? null,
           text: placeholder?.textContent ?? null,
+          style: placeholder?.getAttribute('style') ?? '',
+          disconnected: window.__nvNcDisconnected,
         };
         window.__nvNcProbe.rename_dial('TestDial');
         const restored = root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]');
@@ -173,6 +236,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
             tag: restored?.tagName?.toLowerCase() ?? null,
             component: restored?.getAttribute('data-nv-component') ?? null,
             unregistered: restored?.hasAttribute('data-nv-unregistered') ?? null,
+            style: restored?.getAttribute('style') ?? '',
             recreated: restored !== window.__nvNcInitialDialEl,
             propsLog: restored?.propsLog ?? null,
           },
@@ -183,9 +247,12 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     assert.equal(renamed.mid.component, "UnknownNow");
     assert.equal(renamed.mid.unregistered, true);
     assert.equal(renamed.mid.text, "Unregistered native component: UnknownNow");
+    assert.match(renamed.mid.style, /border:1px dashed rgba\(/, "placeholder rename must apply placeholder CSS");
+    assert.equal(renamed.mid.disconnected, 1, "replacing Custom Element with placeholder must fire disconnectedCallback");
     assert.equal(renamed.restored.tag, "nv-test-dial");
     assert.equal(renamed.restored.component, "TestDial");
     assert.equal(renamed.restored.unregistered, false);
+    assert.doesNotMatch(renamed.restored.style, /border:1px dashed/, "renaming back must clear placeholder CSS");
     assert.equal(renamed.restored.recreated, true);
     assert.equal(renamed.restored.propsLog.length, 1);
     assert.deepEqual(
@@ -193,6 +260,21 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
       { value: 99, label: "Gain", enabled: false },
       "recreated element must receive the current NvBinValue props"
     );
+
+    // Removing the node unmounts the Custom Element and triggers disconnectedCallback.
+    const removed = await evalJs(
+      cdp,
+      `(() => {
+        const root = document.getElementById(${JSON.stringify(MOUNT_ID)});
+        window.__nvNcProbe.remove_dial();
+        return {
+          stillPresent: Boolean(root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]')),
+          disconnected: window.__nvNcDisconnected,
+        };
+      })()`
+    );
+    assert.equal(removed.stillPresent, false, "removed node must be detached from the DOM");
+    assert.equal(removed.disconnected, 2, "removing mounted Custom Element must fire disconnectedCallback");
 
     console.log("==> Web NativeComponent E2E Suite PASSED.");
   } finally {

@@ -48,6 +48,7 @@ import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
 import java.lang.reflect.Method;
+import java.util.function.Consumer;
 
 /**
  * Applies the published standard tables of one node to its Android {@link View}. Per-view
@@ -455,6 +456,12 @@ final class NvViewStyle {
         }
     }
 
+    private static void drawViewportClipped(View v, Canvas c, Consumer<Canvas> drawSuper) {
+        final int s = c.save();
+        c.clipRect(v.getScrollX(), v.getScrollY(), v.getScrollX() + v.getWidth(), v.getScrollY() + v.getHeight());
+        try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
+    }
+
     /**
      * Container {@link FrameLayout} that clips child drawing to its viewport box in
      * {@link #dispatchDraw} when {@code overflow != VISIBLE}, leaving {@link View#getOverlay()}
@@ -462,6 +469,7 @@ final class NvViewStyle {
      * allocations.
      */
     static final class BoxFrameLayout extends FrameLayout {
+        private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private boolean clipOverflow;
 
         BoxFrameLayout(Context context) {
@@ -480,13 +488,8 @@ final class NvViewStyle {
 
         @Override
         protected void dispatchDraw(Canvas c) {
-            if (!clipOverflow) {
-                super.dispatchDraw(c);
-                return;
-            }
-            final int s = c.save();
-            c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
-            try { super.dispatchDraw(c); } finally { c.restoreToCount(s); }
+            if (clipOverflow) drawViewportClipped(this, c, superDispatch);
+            else super.dispatchDraw(c);
         }
     }
 
@@ -495,21 +498,15 @@ final class NvViewStyle {
     /** ScrollView that clips child drawing to its viewport box even under a {@code setClipChildren(false)} parent, without clipping {@link View#getOverlay()}. */
     static ScrollView newScrollView(Context context) {
         return new ScrollView(context) {
-            @Override protected void dispatchDraw(Canvas c) {
-                final int s = c.save();
-                c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
-                try { super.dispatchDraw(c); } finally { c.restoreToCount(s); }
-            }
+            private final Consumer<Canvas> superDispatch = super::dispatchDraw;
+            @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
         };
     }
 
     static HorizontalScrollView newHorizontalScrollView(Context context) {
         return new HorizontalScrollView(context) {
-            @Override protected void dispatchDraw(Canvas c) {
-                final int s = c.save();
-                c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
-                try { super.dispatchDraw(c); } finally { c.restoreToCount(s); }
-            }
+            private final Consumer<Canvas> superDispatch = super::dispatchDraw;
+            @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
         };
     }
 }
