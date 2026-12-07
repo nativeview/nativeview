@@ -555,7 +555,7 @@ impl SkiaTableSystem for SvgSkiaSystem {
                     scale,
                     ox,
                     oy,
-                    row.mirror_directional(),
+                    row.mirror_directional() && target.is_rtl(),
                 )
             {
                 let mut blit = Paint::default();

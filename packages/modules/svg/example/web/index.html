@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NV SVG Showcase · Web Inline SVG</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafc;
+        --fg: #0f172a;
+        --bar-bg: #ffffff;
+        --bar-border: #e2e8f0;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b1120;
+          --fg: #e2e8f0;
+          --bar-bg: #111827;
+          --bar-border: #1e293b;
+        }
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--bar-border);
+        background: var(--bar-bg);
+        font-size: 13px;
+      }
+      #app {
+        width: 100%;
+        min-height: calc(100vh - 42px);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="bar">
+      <strong>NV SVG Showcase · Web (<code>WebBackend</code> + <code>SvgWebSystem</code>)</strong>
+      <span id="status">Booting WASM…</span>
+    </header>
+    <main id="app">Loading NV SVG Showcase…</main>
+    <script type="module">
+      import init, { start_svg_showcase } from "./pkg/nativeview_svg_showcase.js";
+      async function boot() {
+        const status = document.getElementById("status");
+        try {
+          await init();
+          window.__nvSvgShowcase = start_svg_showcase("app");
+          status.textContent = "Mounted";
+        } catch (err) {
+          status.textContent = "Boot error";
+          document.getElementById("app").textContent = `Boot failed: ${err}`;
+        }
+      }
+      boot();
+    </script>
+  </body>
+</html>

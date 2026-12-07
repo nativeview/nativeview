@@ -1027,8 +1027,11 @@
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
-        "summary": "Standalone nv.svg NvTable + nv.res.svg_picture FlatResource with zero-decode const svg_picture! static word baking (28.5 ns warm intern, 0 allocs via CountingAlloc), single-source generated paint flags/validation/resolve_tinted_color across all 6 languages (SVG_PICTURE_CODEC_DESC), inherited currentColor text-color resolution (CSS color restyling without re-serialization on Web, PluginCanvas::inherited_text_color on Skia, TypographyTable.color across all native hosts), has_current_color tint-invariant caching/invalidation across Skia and all native hosts, full path + arc support, C++ ShapePaint naming parity, GTK4/Qt/Windows PaintComponent plugins, and widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards).",
+        "summary": "Standalone nv.svg NvTable + nv.res.svg_picture FlatResource with zero-decode const svg_picture! static word baking (28.5 ns warm intern, 0 allocs via CountingAlloc), single-source generated paint flags/validation/resolve_tinted_color across all 6 languages (SVG_PICTURE_CODEC_DESC), inherited currentColor text-color resolution (CSS color restyling without re-serialization on Web, PluginCanvas::inherited_text_color on Skia, TypographyTable.color across all native hosts), has_current_color tint-invariant caching/invalidation across Skia and all native hosts, full path + arc support, C++ ShapePaint naming parity, GTK4/Qt/Windows PaintComponent plugins, widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards), and standalone interactive packages/modules/svg/example showcase app (Skia desktop + --headless-smoke + wasm32 Web inline SVG).",
         "gaps": [
           "Direct2D SVG pixel suite remains to run live on Windows."
         ]

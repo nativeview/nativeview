@@ -3,7 +3,9 @@
 //! last write cross into JS and nothing is read back ([INV:web-no-dom-readback]).
 
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{DebugId, DragDrop, Interaction, InteractionRef, Overlay, PointerCaptureMode};
+use nativeview_tables::tables::{
+    DebugId, Direction, DragDrop, Interaction, InteractionRef, Layout, Overlay, PointerCaptureMode,
+};
 
 use crate::css::write_compositor_css;
 use crate::table_system::shadow::{plugin_owns, AttrWrite, CoreAttr, DomShadow};
@@ -229,6 +231,11 @@ impl WebBackend {
         let inter = store.try_row::<Interaction>(id);
         let disabled = inter.as_ref().is_some_and(|i| i.disabled());
         let draggable = !disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable());
+        let dir_attr = store.try_row::<Layout>(id).and_then(|l| match l.direction() {
+            Direction::Ltr => Some("ltr"),
+            Direction::Rtl => Some("rtl"),
+            Direction::Inherit => None,
+        });
         let id_scope = self.id_scope.as_deref();
         let (shadow, plugin_attrs) = self.renderer.shadow_and_plugin_attrs(id);
         let mut attrs = AttrSync { shadow, plugin_attrs, el, id };
@@ -240,6 +247,7 @@ impl WebBackend {
         attrs.set(CoreAttr::TestId, non_empty(dbg.map_or("", |d| d.test_id())));
         attrs.set(CoreAttr::Slot, non_empty(dbg.map_or("", |d| d.slot())));
         attrs.set(CoreAttr::Draggable, draggable.then_some("true"));
+        attrs.set(CoreAttr::Dir, dir_attr);
         let mut autofocus_added = false;
         if let Some(inter) = &inter {
             attrs.set(CoreAttr::Disabled, flag(disabled));

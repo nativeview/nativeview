@@ -48,13 +48,14 @@ pub(crate) enum CoreAttr {
     KeepFocus,
     Autofocus,
     Draggable,
+    Dir,
 }
 
 impl CoreAttr {
-    pub(crate) const ALL: [CoreAttr; 12] = [
+    pub(crate) const ALL: [CoreAttr; 13] = [
         Self::Style, Self::Overlay, Self::Id, Self::TestId, Self::Slot, Self::Disabled,
         Self::AriaDisabled, Self::TabIndex, Self::Capture, Self::KeepFocus, Self::Autofocus,
-        Self::Draggable,
+        Self::Draggable, Self::Dir,
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -71,6 +72,7 @@ impl CoreAttr {
             Self::KeepFocus => "data-nv-keep-focus",
             Self::Autofocus => "autofocus",
             Self::Draggable => "draggable",
+            Self::Dir => "dir",
         }
     }
 
