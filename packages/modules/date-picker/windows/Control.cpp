@@ -42,12 +42,25 @@ void ensure_date_picker_common_controls() noexcept {
   SYSTEMTIME st{};
   const auto civil = nv::date_picker::unpack_date(packed);
   if (!civil) return st;
-  // `SysDateTimePick32` supports Gregorian dates starting at 1752-09-14 through 9999-12-31.
-  const int32_t y = std::clamp(civil->year, 1753, 9999);
-  const uint8_t d = std::min(civil->day, nv::date_picker::days_in_month(y, civil->month));
-  st.wYear = static_cast<WORD>(y);
+  // `SysDateTimePick32` supports Gregorian dates starting at 1752-09-14 through 9999-12-31;
+  // clamp monotonically against the 1753-01-01 floor so `min <= max` never inverts.
+  if (civil->year < 1753) {
+    st.wYear = 1753u;
+    st.wMonth = 1u;
+    st.wDay = 1u;
+    st.wHour = 12u;
+    return st;
+  }
+  if (civil->year > 9999) {
+    st.wYear = 9999u;
+    st.wMonth = 12u;
+    st.wDay = 31u;
+    st.wHour = 12u;
+    return st;
+  }
+  st.wYear = static_cast<WORD>(civil->year);
   st.wMonth = static_cast<WORD>(civil->month);
-  st.wDay = static_cast<WORD>(d);
+  st.wDay = static_cast<WORD>(civil->day);
   st.wHour = 12u;
   return st;
 }
@@ -65,38 +78,7 @@ HWND WinDatePickerComponent::hwnd_for(uint32_t node_id) const noexcept {
 }
 
 void WinDatePickerComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVisualTree& tree) {
-  host_ = ctx.host;
-  parent_ = static_cast<HWND>(ctx.parent_hwnd);
-  on_tab_ = ctx.on_tab;
-  window_user_ = ctx.window_user;
-  if (host_ == nullptr || parent_ == nullptr) return;
-
-  const float safe_scale =
-      (std::isfinite(ctx.scale) && ctx.scale > 0.0f) ? std::clamp(ctx.scale, 0.25f, 16.0f) : 1.0f;
-  const BusyGuard busy(busy_);
-  nv::win_child::prune_missing_entries(tree, entries_, *this);
-
-  for (auto& [id, e] : entries_) {
-    const WinNodeVisual* v = tree.find(id);
-    if (v == nullptr) continue;
-    if (e.state.defer_to_children()) {
-      if (e.hwnd != nullptr) {
-        destroy_hwnd(e);
-        tree.set_native_view_handle(id, WinNativeViewHandle{nullptr});
-      }
-      continue;
-    }
-    const auto frame = tree.frame_of(id);
-    if (!frame) continue;
-    if (e.hwnd != nullptr && e.rtl_sent != e.state.rtl) {
-      destroy_hwnd(e);
-    }
-    if (e.hwnd == nullptr) create_hwnd(id, e, e.state.rtl);
-    if (e.hwnd != nullptr) {
-      tree.set_native_view_handle(id, WinNativeViewHandle{e.hwnd});
-      update_hwnd(e, *v, *frame, safe_scale);
-    }
-  }
+  nv::win_child::sync_rtl_child_controls<WinNativeViewHandle>(ctx, tree, *this);
 }
 
 void WinDatePickerComponent::detach_native_children() noexcept {

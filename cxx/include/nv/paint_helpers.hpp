@@ -35,6 +35,7 @@ namespace nv::host {
 /// Shared `Visual` and `Typography` overrides extracted for native control leaves (`checkbox`, `slider`, etc.).
 struct ControlStyleOverrides {
   std::optional<Rgba> visual_background;
+  bool has_background_fill = false;
   std::optional<Rgba> visual_border_color;
   std::optional<float> visual_border_width;
   std::optional<float> visual_border_radius;
@@ -66,6 +67,7 @@ inline void read_control_style_overrides(const SceneReader& scene, const SceneTa
     if (const RowRef vr = tables.visual.at(node_index, *node_row); vr.present()) {
       const Rgba bg{vr.bits(NV_TABLE_VISUAL_BACKGROUND)};
       if (bg.a() > 0u) out.visual_background = bg;
+      out.has_background_fill = vr.bits(NV_TABLE_VISUAL_BACKGROUND_FILL) != 0u;
 
       const Rgba bc{vr.bits(NV_TABLE_VISUAL_BORDER_COLOR)};
       if (bc.a() > 0u) out.visual_border_color = bc;
@@ -73,11 +75,22 @@ inline void read_control_style_overrides(const SceneReader& scene, const SceneTa
       const float bw = vr.f32(NV_TABLE_VISUAL_BORDER_WIDTH);
       if (std::isfinite(bw) && bw > 0.0f) out.visual_border_width = bw;
 
-      const float br = vr.f32(NV_TABLE_VISUAL_BORDER_RADIUS);
-      if (std::isfinite(br) && br > 0.0f) out.visual_border_radius = br;
-
       const float op = vr.f32(NV_TABLE_VISUAL_OPACITY);
       if (std::isfinite(op) && op >= 0.0f && op < 1.0f) out.has_explicit_opacity = true;
+
+      const bool has_explicit_bg = out.visual_background.has_value() || out.has_background_fill;
+      const bool has_explicit_border = out.visual_border_width.has_value();
+      const float br = vr.f32(NV_TABLE_VISUAL_BORDER_RADIUS);
+      if (std::isfinite(br) && br > 0.0f) {
+        out.visual_border_radius = br;
+      } else if (br == 0.0f && !has_explicit_bg && !has_explicit_border && !out.has_explicit_opacity &&
+                 !vr.opt_bits(NV_TABLE_VISUAL_Z_INDEX).has_value() && vr.bits(NV_TABLE_VISUAL_BOX_SHADOWS) == 0u &&
+                 vr.f32(NV_TABLE_VISUAL_OUTLINE_WIDTH) <= 0.0f &&
+                 vr.bits(NV_TABLE_VISUAL_VISIBILITY) == NV_VISIBILITY_INHERIT &&
+                 vr.bits(NV_TABLE_VISUAL_OVERFLOW_X) == NV_OVERFLOW_VISIBLE &&
+                 vr.bits(NV_TABLE_VISUAL_OVERFLOW_Y) == NV_OVERFLOW_VISIBLE) {
+        out.visual_border_radius = 0.0f;
+      }
     }
 
     if (const RowRef tr = tables.typography.at(node_index, *node_row); tr.present()) {
@@ -194,6 +207,7 @@ struct TriggerBoxLayout {
   float width = 0.0f;
   float height = 0.0f;
   float radius = 0.0f;
+  float disabled_layer_alpha = 1.0f;
   bool draw_bg = false;
   bool draw_border = false;
   float border_width = 1.0f;
@@ -217,7 +231,6 @@ struct TriggerBoxLayout {
   if (defer_to_children || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) {
     return std::nullopt;
   }
-  const float alpha = (disabled && !style.has_explicit_opacity) ? disabled_alpha : 1.0f;
   const float raw_radius = style.visual_border_radius.value_or(default_radius);
   const float exp_bw = style.visual_border_width.value_or(0.0f);
 
@@ -225,14 +238,17 @@ struct TriggerBoxLayout {
   g.width = w;
   g.height = h;
   g.radius = std::min({std::max(0.0f, raw_radius), w * 0.5f, h * 0.5f});
-  g.draw_bg = !style.visual_background.has_value();
+  g.disabled_layer_alpha =
+      (disabled && !style.has_explicit_opacity)
+          ? (std::isfinite(disabled_alpha) ? std::clamp(disabled_alpha, 0.0f, 1.0f) : 1.0f)
+          : 1.0f;
+  g.draw_bg = !style.visual_background.has_value() && !style.has_background_fill;
   g.draw_border = !style.has_visual_border();
   g.border_width = std::min({1.0f, w * 0.25f, h * 0.25f});
-  g.bg_color = scale_rgba_alpha(default_bg, alpha);
-  g.border_color = scale_rgba_alpha(tint.value_or(default_border), alpha);
-  const Rgba base_text = is_placeholder ? default_placeholder : style.text_color.value_or(default_text);
-  g.text_color = scale_rgba_alpha(base_text, alpha);
-  g.icon_color = scale_rgba_alpha(tint.value_or(default_text), alpha);
+  g.bg_color = default_bg;
+  g.border_color = tint.value_or(default_border);
+  g.text_color = is_placeholder ? default_placeholder : style.text_color.value_or(default_text);
+  g.icon_color = tint.value_or(default_text);
 
   const float inset_l = std::min(default_pad_x + exp_bw, w * 0.5f);
   const float inset_r = std::min(default_pad_x + exp_bw, w * 0.5f);

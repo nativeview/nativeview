@@ -94,10 +94,33 @@ void test_policy_codec_and_options_validation() {
   bad_pad[13] = 0xFFu;
   assert(!SelectOptions::from_bytes(bad_pad).has_value());
 
-  // Invalid UTF-8 rejected.
+  // Invalid UTF-8 rejected (raw 0xFF, overlong 2-byte, UTF-16 surrogate, > U+10FFFF).
   std::vector<uint8_t> bad_utf8 = bytes;
   bad_utf8[12] = 0xFFu;
   assert(!SelectOptions::from_bytes(bad_utf8).has_value());
+
+  const auto make_raw_one_opt = [](std::span<const uint8_t> val_bytes) {
+    std::vector<uint8_t> out;
+    const auto push32 = [&](uint32_t v) {
+      out.push_back(static_cast<uint8_t>(v & 0xFFu));
+      out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+      out.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+      out.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+    };
+    push32(1u);  // count
+    push32(0u);  // flags
+    push32(static_cast<uint32_t>(val_bytes.size()));
+    out.insert(out.end(), val_bytes.begin(), val_bytes.end());
+    out.insert(out.end(), (4u - (val_bytes.size() % 4u)) % 4u, 0u);
+    push32(0u);  // empty label
+    return out;
+  };
+  const std::array<uint8_t, 2> overlong_utf8{0xC0u, 0xAFu};
+  const std::array<uint8_t, 3> surrogate_utf8{0xEDu, 0xA0u, 0x80u};
+  const std::array<uint8_t, 4> above_max_utf8{0xF4u, 0x90u, 0x80u, 0x80u};
+  assert(!SelectOptions::from_bytes(make_raw_one_opt(overlong_utf8)).has_value());
+  assert(!SelectOptions::from_bytes(make_raw_one_opt(surrogate_utf8)).has_value());
+  assert(!SelectOptions::from_bytes(make_raw_one_opt(above_max_utf8)).has_value());
 
   // Trailing extra word rejected.
   std::vector<uint8_t> extra = bytes;
@@ -124,7 +147,20 @@ void test_geometry_and_scene_resolution() {
   const auto g_rtl = compute_select_geometry(e_rtl, 180.0f, 36.0f);
   assert(g_rtl.has_value() && g_rtl->draw_chevron);
   assert(g_rtl->box.icon_cx < 30.0f && g_rtl->box.text_left > g_rtl->box.icon_cx);
-  assert(g_rtl->box.text_color.a() == 128u);
+  assert(std::fabs(g_rtl->box.disabled_layer_alpha - policy_disabled_alpha()) < 1e-6f);
+  assert(g_rtl->box.text_color.a() == policy_text_color().a());
+
+  e_rtl.style.has_explicit_opacity = true;
+  const auto g_exp_op = compute_select_geometry(e_rtl, 180.0f, 36.0f);
+  assert(g_exp_op.has_value() && std::fabs(g_exp_op->box.disabled_layer_alpha - 1.0f) < 1e-6f);
+
+  // Tight and degenerate bounds never produce NaN/negative slots or inverted text spans.
+  assert(!compute_select_geometry(e, 0.0f, 36.0f).has_value());
+  assert(!compute_select_geometry(e, -1.0f, 36.0f).has_value());
+  assert(!compute_select_geometry(e, std::nanf(""), 36.0f).has_value());
+  const auto g_tight = compute_select_geometry(e, 12.0f, 6.0f);
+  assert(g_tight.has_value() && !g_tight->draw_chevron && g_tight->box.text_right >= g_tight->box.text_left &&
+         g_tight->box.radius <= 3.0f);
 
   e_rtl.defer_to_children = true;
   assert(!compute_select_geometry(e_rtl, 180.0f, 36.0f).has_value());
@@ -178,6 +214,8 @@ void test_geometry_and_scene_resolution() {
     write_field_bits(r, NV_TABLE_SELECT_OPTIONS, 10u);
     write_field_bits(r, NV_TABLE_SELECT_SELECTED_INDEX, static_cast<uint32_t>(-1));
     write_field_str(r, NV_TABLE_SELECT_PLACEHOLDER, 0u, 8u);  // "Pick one"
+    // Explicit `Visual::border_radius(0.0)` with all other `Visual` fields at defaults.
+    (void)visual_tbl.add_row(NV_TABLE_VISUAL_DESC, 6u, rows.data());
   }
 
   const NvTableView views[4] = {sel_tbl.view(), visual_tbl.view(), typo_tbl.view(), inter_tbl.view()};
@@ -243,6 +281,10 @@ void test_geometry_and_scene_resolution() {
   assert(resolve_select_state(*reader, tables, *tbl, 6u, cache.find(6u), s6));
   assert(!s6.defer_to_children() && s6.rtl && select_subtag(*reader, 6u) == 0u);
   assert(s6.display_text().first == "Pick one" && s6.display_text().second);
+  assert(s6.style.visual_border_radius.has_value() && *s6.style.visual_border_radius == 0.0f);
+  const auto g6 = compute_select_geometry(s6.to_paint_entry(), 180.0f, 36.0f);
+  assert(g6.has_value() && g6->box.radius == 0.0f);
+  assert(!s3.style.visual_border_radius.has_value());
 
   SelectPaintState paint_state;
   size_t invalidations = 0u;

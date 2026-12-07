@@ -274,6 +274,43 @@ inline void prune_missing_entries(const Tree& tree, Map& entries, Owner& owner) 
   }
 }
 
+/// Shared RTL-aware native child HWND reconciliation loop for Win32 control components.
+template <class Handle, class SyncCtx, class Tree, class Owner>
+inline void sync_rtl_child_controls(SyncCtx& ctx, Tree& tree, Owner& owner) {
+  owner.host_ = ctx.host;
+  owner.parent_ = static_cast<HWND>(ctx.parent_hwnd);
+  owner.on_tab_ = ctx.on_tab;
+  owner.window_user_ = ctx.window_user;
+  if (owner.host_ == nullptr || owner.parent_ == nullptr) return;
+
+  const float safe_scale =
+      (std::isfinite(ctx.scale) && ctx.scale > 0.0f) ? std::clamp(ctx.scale, 0.25f, 16.0f) : 1.0f;
+  const BusyGuard busy(owner.busy_);
+  prune_missing_entries(tree, owner.entries_, owner);
+
+  for (auto& [id, e] : owner.entries_) {
+    const auto* v = tree.find(id);
+    if (v == nullptr) continue;
+    if (e.state.defer_to_children()) {
+      if (e.hwnd != nullptr) {
+        owner.destroy_hwnd(e);
+        tree.set_native_view_handle(id, Handle{nullptr});
+      }
+      continue;
+    }
+    const auto frame = tree.frame_of(id);
+    if (!frame) continue;
+    if (e.hwnd != nullptr && e.rtl_sent != e.state.rtl) {
+      owner.destroy_hwnd(e);
+    }
+    if (e.hwnd == nullptr) owner.create_hwnd(id, e, e.state.rtl);
+    if (e.hwnd != nullptr) {
+      tree.set_native_view_handle(id, Handle{e.hwnd});
+      owner.update_hwnd(e, *v, *frame, safe_scale);
+    }
+  }
+}
+
 /// Handles `WM_NCDESTROY` bookkeeping for a subclassed child HWND.
 template <class HwndMap, class Map>
 inline void on_ncdestroy_cleanup(HWND hwnd, UINT_PTR node_id, const std::shared_ptr<std::atomic<bool>>& comp_alive,

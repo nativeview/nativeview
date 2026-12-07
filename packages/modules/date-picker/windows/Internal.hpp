@@ -71,14 +71,18 @@ class WinDatePickerComponent final : public nv::win::WinNativeViewComponent, pub
 #if defined(_WIN32)
   [[nodiscard]] HWND hwnd_for(uint32_t node_id) const noexcept;
   void destroy_hwnd(Entry& e) noexcept;
+  void create_hwnd(uint32_t node_id, Entry& e, bool rtl);
+  void update_hwnd(Entry& e, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame, float scale);
 #endif
 
  private:
+#if defined(_WIN32)
+  template <class Handle, class SyncCtx, class Tree, class Owner>
+  friend void nv::win_child::sync_rtl_child_controls(SyncCtx&, Tree&, Owner&);
+#endif
   void erase_entry(uint32_t id);
 
 #if defined(_WIN32)
-  void create_hwnd(uint32_t node_id, Entry& e, bool rtl);
-  void update_hwnd(Entry& e, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame, float scale);
   void reconcile_date(Entry& e, bool force = false) noexcept;
   bool on_notify(LPARAM lparam);
   static LRESULT CALLBACK control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,

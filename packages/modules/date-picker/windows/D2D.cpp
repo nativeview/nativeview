@@ -32,26 +32,31 @@ bool paint_date_picker_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* bru
   rt->PushAxisAlignedClip(bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
   rt->SetTransform(D2D1::Matrix3x2F::Translation(bounds.left, bounds.top) * prev);
 
-  nv::win_d2d::paint_trigger_box_base_d2d(rt, brush, dwrite, formats, geom->box, display_text,
-                                          entry.style.font_size.value_or(14.0f), entry.style.font_weight.value_or(400u),
-                                          entry.rtl);
+  {
+    const nv::win_d2d::D2DOpacityLayerGuard layer_guard(
+        rt, D2D1::RectF(0.0f, 0.0f, geom->box.width, geom->box.height), geom->box.disabled_layer_alpha);
+    nv::win_d2d::paint_trigger_box_base_d2d(rt, brush, dwrite, formats, geom->box, display_text,
+                                            entry.style.font_size.value_or(14.0f),
+                                            entry.style.font_weight.value_or(400u), entry.rtl, entry.style.font_family);
 
-  if (geom->draw_icon && geom->box.icon_color.a() > 0u) {
-    brush->SetColor(nv::win_d2d::to_d2d_color(geom->box.icon_color));
-    rt->DrawRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(geom->body_x, geom->body_y, geom->body_x + geom->body_w,
-                                      geom->body_y + geom->body_h),
-                          geom->body_radius, geom->body_radius),
-        brush, geom->stroke_width, round_stroke);
-    rt->DrawLine(D2D1::Point2F(geom->body_x, geom->bar_y), D2D1::Point2F(geom->body_x + geom->body_w, geom->bar_y),
-                 brush, geom->stroke_width, round_stroke);
-    rt->DrawLine(D2D1::Point2F(geom->ring_lx, geom->ring_top), D2D1::Point2F(geom->ring_lx, geom->ring_bot), brush,
-                 geom->stroke_width, round_stroke);
-    rt->DrawLine(D2D1::Point2F(geom->ring_rx, geom->ring_top), D2D1::Point2F(geom->ring_rx, geom->ring_bot), brush,
-                 geom->stroke_width, round_stroke);
-    for (int r = 0; r < 2; ++r) {
-      for (int c = 0; c < 2; ++c) {
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(geom->dot_x[c], geom->dot_y[r]), geom->dot_r, geom->dot_r), brush);
+    if (geom->draw_icon && geom->box.icon_color.a() > 0u) {
+      brush->SetColor(nv::win_d2d::to_d2d_color(geom->box.icon_color));
+      rt->DrawRoundedRectangle(
+          D2D1::RoundedRect(D2D1::RectF(geom->body_x, geom->body_y, geom->body_x + geom->body_w,
+                                        geom->body_y + geom->body_h),
+                            geom->body_radius, geom->body_radius),
+          brush, geom->stroke_width, round_stroke);
+      rt->DrawLine(D2D1::Point2F(geom->body_x, geom->bar_y), D2D1::Point2F(geom->body_x + geom->body_w, geom->bar_y),
+                   brush, geom->stroke_width, round_stroke);
+      rt->DrawLine(D2D1::Point2F(geom->ring_lx, geom->ring_top), D2D1::Point2F(geom->ring_lx, geom->ring_bot), brush,
+                   geom->stroke_width, round_stroke);
+      rt->DrawLine(D2D1::Point2F(geom->ring_rx, geom->ring_top), D2D1::Point2F(geom->ring_rx, geom->ring_bot), brush,
+                   geom->stroke_width, round_stroke);
+      for (int r = 0; r < 2; ++r) {
+        for (int c = 0; c < 2; ++c) {
+          rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(geom->dot_x[c], geom->dot_y[r]), geom->dot_r, geom->dot_r),
+                          brush);
+        }
       }
     }
   }

@@ -53,8 +53,7 @@ void NvWinHostWindow::execute_a11y_action(const WinA11yAction& action) {
     case WinA11yActionKind::Click:
     case WinA11yActionKind::Expand:
     case WinA11yActionKind::Collapse:
-      if (disabled || (action.kind == WinA11yActionKind::Click &&
-                       host_->visual_tree().handle_native_a11y_action(id, {action.kind, 0.0, 0u, 0u, {}}))) break;
+      if (disabled || host_->visual_tree().handle_native_a11y_action(id, {action.kind, 0.0, 0u, 0u, {}})) break;
       (void)host_->simulate_press(id, v->local.width * 0.5f, v->local.height * 0.5f);
       break;
     case WinA11yActionKind::Focus:

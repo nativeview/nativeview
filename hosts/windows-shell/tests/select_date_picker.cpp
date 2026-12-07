@@ -73,6 +73,14 @@ void test_win_select_native_state() {
   NV_CHECK(s0->display_text().first == "Pick country" && s0->display_text().second);
   NV_CHECK(s0->label == "Country" && s0->tint.has_value() && s0->tint->packed == h::rgba(37, 99, 235));
 
+  // UIA `Expand` / `Collapse` route cleanly to `WinSelectComponent` without spurious `Change` events.
+  const size_t before_exp = app.events.size();
+  NV_CHECK(host.visual_tree().handle_native_a11y_action(
+      kSel, WinNativeA11yAction{WinA11yActionKind::Expand, 0.0, 0u, 0u, {}}));
+  NV_CHECK(host.visual_tree().handle_native_a11y_action(
+      kSel, WinNativeA11yAction{WinA11yActionKind::Collapse, 0.0, 0u, 0u, {}}));
+  NV_CHECK(app.events.size() == before_exp);
+
   // UIA `SetValue` rejects disabled option "Germany" and dispatches `Change(2)` for "Japan".
   const size_t before_dis = app.events.size();
   const WinNativeA11yAction set_dis{WinA11yActionKind::SetValue, 0.0, 0u, 0u, "Germany"};

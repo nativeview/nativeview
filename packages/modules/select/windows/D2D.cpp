@@ -28,36 +28,40 @@ bool paint_select_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, I
   rt->PushAxisAlignedClip(bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
   rt->SetTransform(D2D1::Matrix3x2F::Translation(bounds.left, bounds.top) * prev);
 
-  nv::win_d2d::paint_trigger_box_base_d2d(rt, brush, dwrite, formats, geom->box, entry.display_text,
-                                          entry.style.font_size.value_or(14.0f), entry.style.font_weight.value_or(400u),
-                                          entry.rtl);
+  {
+    const nv::win_d2d::D2DOpacityLayerGuard layer_guard(
+        rt, D2D1::RectF(0.0f, 0.0f, geom->box.width, geom->box.height), geom->box.disabled_layer_alpha);
+    nv::win_d2d::paint_trigger_box_base_d2d(rt, brush, dwrite, formats, geom->box, entry.display_text,
+                                            entry.style.font_size.value_or(14.0f),
+                                            entry.style.font_weight.value_or(400u), entry.rtl, entry.style.font_family);
 
-  if (geom->draw_chevron && geom->box.icon_color.a() > 0u) {
-    brush->SetColor(nv::win_d2d::to_d2d_color(geom->box.icon_color));
-    bool drew_path = false;
-    if (factory != nullptr) {
-      ID2D1PathGeometry* path = nullptr;
-      if (SUCCEEDED(factory->CreatePathGeometry(&path)) && path != nullptr) {
-        ID2D1GeometrySink* sink = nullptr;
-        if (SUCCEEDED(path->Open(&sink)) && sink != nullptr) {
-          sink->BeginFigure(D2D1::Point2F(geom->p0x, geom->p0y), D2D1_FIGURE_BEGIN_HOLLOW);
-          sink->AddLine(D2D1::Point2F(geom->p1x, geom->p1y));
-          sink->AddLine(D2D1::Point2F(geom->p2x, geom->p2y));
-          sink->EndFigure(D2D1_FIGURE_END_OPEN);
-          if (SUCCEEDED(sink->Close())) {
-            rt->DrawGeometry(path, brush, geom->chevron_stroke_width, round_stroke);
-            drew_path = true;
+    if (geom->draw_chevron && geom->box.icon_color.a() > 0u) {
+      brush->SetColor(nv::win_d2d::to_d2d_color(geom->box.icon_color));
+      bool drew_path = false;
+      if (factory != nullptr) {
+        ID2D1PathGeometry* path = nullptr;
+        if (SUCCEEDED(factory->CreatePathGeometry(&path)) && path != nullptr) {
+          ID2D1GeometrySink* sink = nullptr;
+          if (SUCCEEDED(path->Open(&sink)) && sink != nullptr) {
+            sink->BeginFigure(D2D1::Point2F(geom->p0x, geom->p0y), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddLine(D2D1::Point2F(geom->p1x, geom->p1y));
+            sink->AddLine(D2D1::Point2F(geom->p2x, geom->p2y));
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            if (SUCCEEDED(sink->Close())) {
+              rt->DrawGeometry(path, brush, geom->chevron_stroke_width, round_stroke);
+              drew_path = true;
+            }
+            sink->Release();
           }
-          sink->Release();
+          path->Release();
         }
-        path->Release();
       }
-    }
-    if (!drew_path) {
-      rt->DrawLine(D2D1::Point2F(geom->p0x, geom->p0y), D2D1::Point2F(geom->p1x, geom->p1y), brush,
-                   geom->chevron_stroke_width, round_stroke);
-      rt->DrawLine(D2D1::Point2F(geom->p1x, geom->p1y), D2D1::Point2F(geom->p2x, geom->p2y), brush,
-                   geom->chevron_stroke_width, round_stroke);
+      if (!drew_path) {
+        rt->DrawLine(D2D1::Point2F(geom->p0x, geom->p0y), D2D1::Point2F(geom->p1x, geom->p1y), brush,
+                     geom->chevron_stroke_width, round_stroke);
+        rt->DrawLine(D2D1::Point2F(geom->p1x, geom->p1y), D2D1::Point2F(geom->p2x, geom->p2y), brush,
+                     geom->chevron_stroke_width, round_stroke);
+      }
     }
   }
 

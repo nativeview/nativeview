@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <mutex>
 #include <string>
 
 namespace nv::select_windows {
@@ -27,6 +28,16 @@ using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
 using nv::win_child::BusyGuard;
+
+void ensure_combo_common_controls() noexcept {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    INITCOMMONCONTROLSEX icc{};
+    icc.dwSize = sizeof(icc);
+    icc.dwICC = ICC_STANDARD_CLASSES;
+    (void)::InitCommonControlsEx(&icc);
+  });
+}
 
 }  // namespace
 
@@ -44,38 +55,7 @@ HWND WinSelectComponent::hwnd_for(uint32_t node_id) const noexcept {
 }
 
 void WinSelectComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVisualTree& tree) {
-  host_ = ctx.host;
-  parent_ = static_cast<HWND>(ctx.parent_hwnd);
-  on_tab_ = ctx.on_tab;
-  window_user_ = ctx.window_user;
-  if (host_ == nullptr || parent_ == nullptr) return;
-
-  const float safe_scale =
-      (std::isfinite(ctx.scale) && ctx.scale > 0.0f) ? std::clamp(ctx.scale, 0.25f, 16.0f) : 1.0f;
-  const BusyGuard busy(busy_);
-  nv::win_child::prune_missing_entries(tree, entries_, *this);
-
-  for (auto& [id, e] : entries_) {
-    const WinNodeVisual* v = tree.find(id);
-    if (v == nullptr) continue;
-    if (e.state.defer_to_children()) {
-      if (e.hwnd != nullptr) {
-        destroy_hwnd(e);
-        tree.set_native_view_handle(id, WinNativeViewHandle{nullptr});
-      }
-      continue;
-    }
-    const auto frame = tree.frame_of(id);
-    if (!frame) continue;
-    if (e.hwnd != nullptr && e.rtl_sent != e.state.rtl) {
-      destroy_hwnd(e);
-    }
-    if (e.hwnd == nullptr) create_hwnd(id, e, e.state.rtl);
-    if (e.hwnd != nullptr) {
-      tree.set_native_view_handle(id, WinNativeViewHandle{e.hwnd});
-      update_hwnd(e, *v, *frame, safe_scale);
-    }
-  }
+  nv::win_child::sync_rtl_child_controls<WinNativeViewHandle>(ctx, tree, *this);
 }
 
 void WinSelectComponent::detach_native_children() noexcept {
@@ -122,6 +102,7 @@ void WinSelectComponent::destroy_hwnd(Entry& e) noexcept {
 }
 
 void WinSelectComponent::create_hwnd(uint32_t node_id, Entry& e, bool rtl) {
+  ensure_combo_common_controls();
   const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | CBS_DROPDOWNLIST | WS_VSCROLL | CBS_HASSTRINGS;
   const DWORD ex_style = rtl ? WS_EX_LAYOUTRTL : 0u;
   const uint16_t ctrl_id = next_control_id_;
@@ -130,6 +111,9 @@ void WinSelectComponent::create_hwnd(uint32_t node_id, Entry& e, bool rtl) {
                              reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ctrl_id)), ::GetModuleHandleW(nullptr),
                              nullptr);
   if (e.hwnd == nullptr) return;
+#ifdef CB_SETMINVISIBLE
+  ::SendMessageW(e.hwnd, CB_SETMINVISIBLE, 10, 0);
+#endif
   e.rtl_sent = rtl;
   e.sel_sent = -2;
   e.props_synced = false;

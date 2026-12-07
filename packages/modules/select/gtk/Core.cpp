@@ -66,6 +66,8 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
     bool has_visual_children = false;
     bool has_placeholder_slot = false;
     bool syncing = false;
+    bool in_selected_changed = false;
+    bool restart_pending = false;
     bool synced = false;
     std::string css_class;
     std::string synced_placeholder;
@@ -234,24 +236,41 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
                              (want_ph && e.synced_placeholder != e.state.placeholder) ||
                              (e.synced_options != e.state.options);
 
+    const guint before_pos = gtk_drop_down_get_selected(dd);
+    bool emitted = false;
     e.syncing = true;
     if (model_dirty) {
-      GtkStringList* list = gtk_string_list_new(nullptr);
-      if (want_ph) {
-        gtk_string_list_append(list, e.state.placeholder.c_str());
-      }
-      for (const auto& opt : e.state.options) {
-        gtk_string_list_append(list, opt.label.c_str());
-      }
+      std::vector<const char*> strs;
+      strs.reserve(e.state.options.size() + (want_ph ? 2u : 1u));
+      if (want_ph) strs.push_back(e.state.placeholder.c_str());
+      for (const auto& opt : e.state.options) strs.push_back(opt.label.c_str());
+      strs.push_back(nullptr);
+
       e.has_placeholder_slot = want_ph;
       e.synced_placeholder = e.state.placeholder;
       e.synced_options = e.state.options;
-      gtk_drop_down_set_model(dd, G_LIST_MODEL(list));
-      g_object_unref(list);
+
+      // Mutate the existing `GtkStringList` in place rather than calling `gtk_drop_down_set_model`
+      // so GTK4 never unrefs the active `GtkSingleSelection` mid-`notify::selected` emission.
+      GListModel* existing = gtk_drop_down_get_model(dd);
+      if (existing != nullptr && GTK_IS_STRING_LIST(existing)) {
+        gtk_string_list_splice(GTK_STRING_LIST(existing), 0u, g_list_model_get_n_items(existing), strs.data());
+      } else {
+        GtkStringList* list = gtk_string_list_new(strs.data());
+        gtk_drop_down_set_model(dd, G_LIST_MODEL(list));
+        g_object_unref(list);
+      }
+      if (gtk_drop_down_get_selected(dd) != before_pos) emitted = true;
     }
     const guint want_pos = expected_widget_pos(e);
     if (gtk_drop_down_get_selected(dd) != want_pos) {
       gtk_drop_down_set_selected(dd, want_pos);
+      emitted = true;
+    }
+    // `GObject::notify::selected` is `G_SIGNAL_NO_RECURSE`: changing selection while
+    // `on_selected_changed` is on the stack schedules `EMISSION_RESTART` after `e.syncing` clears.
+    if (e.in_selected_changed && emitted) {
+      e.restart_pending = true;
     }
     e.syncing = false;
   }
@@ -315,13 +334,24 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
   static void on_selected_changed(GObject* obj, GParamSpec*, gpointer data) {
     auto* e = static_cast<Entry*>(data);
     if (e == nullptr || e->syncing || !GTK_IS_DROP_DOWN(obj)) return;
+    if (e->restart_pending) {
+      e->restart_pending = false;
+      return;
+    }
     const auto comp_alive = e->alive;
     GtkSelectComponent* const owner = e->owner;
     NvGtkHost* const host = e->host;
     const uint32_t id = e->id;
+    e->in_selected_changed = true;
+    const auto finish = [&]() noexcept {
+      if (comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr) {
+        if (Entry* cur = owner->entries_.find(id); cur != nullptr) cur->in_selected_changed = false;
+      }
+    };
 
     if (e->state.effective_disabled()) {
       reconcile_select_state(*e);
+      finish();
       return;
     }
 
@@ -332,16 +362,19 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
         next_opt = std::nullopt;
       } else {
         reconcile_select_state(*e);
+        finish();
         return;
       }
     } else if (e->has_placeholder_slot) {
       if (pos == 0u) {
         reconcile_select_state(*e);
+        finish();
         return;
       }
       const size_t opt_idx = static_cast<size_t>(pos - 1u);
       if (opt_idx >= e->state.options.size() || e->state.is_option_disabled(opt_idx)) {
         reconcile_select_state(*e);
+        finish();
         return;
       }
       next_opt = opt_idx;
@@ -349,6 +382,7 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
       const size_t opt_idx = static_cast<size_t>(pos);
       if (opt_idx >= e->state.options.size() || e->state.is_option_disabled(opt_idx)) {
         reconcile_select_state(*e);
+        finish();
         return;
       }
       next_opt = opt_idx;
@@ -363,6 +397,7 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
         reconcile_select_state(*cur);
       }
     }
+    finish();
   }
 
   uint32_t instance_id_ = 0u;

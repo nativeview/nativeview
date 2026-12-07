@@ -12,6 +12,7 @@
 #include <QEnterEvent>
 #include <QFocusEvent>
 #include <QFont>
+#include <QImage>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPalette>
@@ -268,6 +269,39 @@ inline void paint_trigger_box_base_qt(QPainter& p, const host::TriggerBoxLayout&
     p.drawText(text_rc, align | Qt::TextSingleLine, nv::qt::scene_string(text));
     p.restore();
   }
+}
+
+/// Paints `draw(painter)` in local `[0..w, 0..h]`, compositing through a DPR-scaled offscreen
+/// `QImage` when `layer_alpha < 1.0f` so overlapping strokes/fills dim as a single layer.
+template <class DrawFn>
+inline void paint_with_layer_alpha_qt(QPainter* p, const QRectF& box, float layer_alpha, DrawFn&& draw) {
+  if (p == nullptr) return;
+  p->save();
+  p->setRenderHint(QPainter::Antialiasing, true);
+  p->setClipRect(box, Qt::IntersectClip);
+  if (layer_alpha >= 0.999f) {
+    p->translate(box.topLeft());
+    draw(*p);
+  } else if (layer_alpha > 0.0f) {
+    const qreal dpr = (p->device() != nullptr && p->device()->devicePixelRatio() > 0.0)
+                          ? p->device()->devicePixelRatio()
+                          : 1.0;
+    const int pw = std::max(1, static_cast<int>(std::ceil(box.width() * dpr)));
+    const int ph = std::max(1, static_cast<int>(std::ceil(box.height() * dpr)));
+    QImage layer(pw, ph, QImage::Format_ARGB32_Premultiplied);
+    if (!layer.isNull()) {
+      layer.setDevicePixelRatio(dpr);
+      layer.fill(Qt::transparent);
+      {
+        QPainter lp(&layer);
+        lp.setRenderHint(QPainter::Antialiasing, true);
+        draw(lp);
+      }
+      p->setOpacity(p->opacity() * static_cast<qreal>(layer_alpha));
+      p->drawImage(box.topLeft(), layer);
+    }
+  }
+  p->restore();
 }
 
 }  // namespace nv::qt_util

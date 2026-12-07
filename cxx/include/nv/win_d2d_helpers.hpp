@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -22,20 +23,61 @@ namespace nv::win_d2d {
   return D2D1::ColorF(c.r() / 255.0f, c.g() / 255.0f, c.b() / 255.0f, c.a() / 255.0f);
 }
 
-/// Small bounded cache of single-line DirectWrite `IDWriteTextFormat` objects keyed by size/weight/align.
+/// RAII Direct2D single-layer opacity guard (`CreateLayer` + `PushLayer` / `PopLayer` + `Release`).
+class D2DOpacityLayerGuard {
+ public:
+  D2DOpacityLayerGuard(ID2D1RenderTarget* rt, const D2D1_RECT_F& content_bounds, float opacity) noexcept : rt_(rt) {
+    if (rt_ == nullptr || !std::isfinite(opacity) || opacity >= 0.999f) return;
+    const float clamped = std::clamp(opacity, 0.0f, 1.0f);
+    if (SUCCEEDED(rt_->CreateLayer(nullptr, &layer_)) && layer_ != nullptr) {
+      const D2D1_LAYER_PARAMETERS params = D2D1::LayerParameters(
+          content_bounds, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), clamped);
+      rt_->PushLayer(&params, layer_);
+      pushed_ = true;
+    }
+  }
+  ~D2DOpacityLayerGuard() noexcept {
+    if (pushed_ && rt_ != nullptr) rt_->PopLayer();
+    if (layer_ != nullptr) layer_->Release();
+  }
+  D2DOpacityLayerGuard(const D2DOpacityLayerGuard&) = delete;
+  D2DOpacityLayerGuard& operator=(const D2DOpacityLayerGuard&) = delete;
+  D2DOpacityLayerGuard(D2DOpacityLayerGuard&&) = delete;
+  D2DOpacityLayerGuard& operator=(D2DOpacityLayerGuard&&) = delete;
+
+ private:
+  ID2D1RenderTarget* rt_ = nullptr;
+  ID2D1Layer* layer_ = nullptr;
+  bool pushed_ = false;
+};
+
+/// Small bounded cache of single-line DirectWrite `IDWriteTextFormat` objects keyed by size/weight/align/family.
 class DWriteLineFormatCache {
  public:
+  DWriteLineFormatCache() = default;
   ~DWriteLineFormatCache() noexcept { clear(); }
+  DWriteLineFormatCache(const DWriteLineFormatCache&) = delete;
+  DWriteLineFormatCache& operator=(const DWriteLineFormatCache&) = delete;
+  DWriteLineFormatCache(DWriteLineFormatCache&&) = delete;
+  DWriteLineFormatCache& operator=(DWriteLineFormatCache&&) = delete;
 
   [[nodiscard]] IDWriteTextFormat* get(IDWriteFactory* dwrite, float fs, DWRITE_FONT_WEIGHT weight,
-                                       DWRITE_TEXT_ALIGNMENT align) noexcept {
+                                       DWRITE_TEXT_ALIGNMENT align, std::string_view font_family = {}) noexcept {
     if (dwrite == nullptr) return nullptr;
-    const int sq = std::max(4, static_cast<int>(std::lround(static_cast<double>(fs) * 4.0)));
+    const float safe_fs = (std::isfinite(fs) && fs > 0.0f) ? std::clamp(fs, 1.0f, 4096.0f) : 14.0f;
+    const int sq = std::max(4, static_cast<int>(std::lround(static_cast<double>(safe_fs) * 4.0)));
     for (const auto& e : entries_) {
-      if (e.size_q == sq && e.weight == weight && e.align == align) return e.fmt;
+      if (e.size_q == sq && e.weight == weight && e.align == align && e.family == font_family) return e.fmt;
+    }
+    std::wstring wfamily;
+    try {
+      wfamily = font_family.empty() ? std::wstring(L"Segoe UI") : host::utf8_to_wstring_lossy(font_family);
+      if (wfamily.empty()) wfamily = L"Segoe UI";
+    } catch (...) {
+      return nullptr;
     }
     IDWriteTextFormat* fmt = nullptr;
-    if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+    if (FAILED(dwrite->CreateTextFormat(wfamily.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
                                         DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(sq) / 4.0f, L"", &fmt)) ||
         fmt == nullptr) {
       return nullptr;
@@ -45,7 +87,7 @@ class DWriteLineFormatCache {
     (void)fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     try {
       if (entries_.size() >= 16u) clear();
-      entries_.push_back({sq, weight, align, fmt});
+      entries_.push_back({sq, weight, align, std::string(font_family), fmt});
     } catch (...) {
       fmt->Release();
       return nullptr;
@@ -63,6 +105,7 @@ class DWriteLineFormatCache {
     int size_q = 0;
     DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
     DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING;
+    std::string family;
     IDWriteTextFormat* fmt = nullptr;
   };
   std::vector<Entry> entries_;
@@ -71,8 +114,8 @@ class DWriteLineFormatCache {
 /// Paints trigger-box background, border, and clipped single-line DirectWrite text in local `[0..w, 0..h]`.
 inline void paint_trigger_box_base_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, IDWriteFactory* dwrite,
                                        DWriteLineFormatCache& formats, const host::TriggerBoxLayout& g,
-                                       std::string_view text, float font_size, uint16_t font_weight,
-                                       bool rtl) noexcept {
+                                       std::string_view text, float font_size, uint16_t font_weight, bool rtl,
+                                       std::string_view font_family = {}) noexcept {
   if (g.draw_bg && g.bg_color.a() > 0u) {
     brush->SetColor(to_d2d_color(g.bg_color));
     rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, g.width, g.height), g.radius, g.radius),
@@ -93,7 +136,7 @@ inline void paint_trigger_box_base_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBru
       const float fs = (std::isfinite(font_size) && font_size > 0.0f) ? font_size : 14.0f;
       const auto weight = static_cast<DWRITE_FONT_WEIGHT>(std::clamp<int>(font_weight > 0u ? font_weight : 400, 100, 950));
       const DWRITE_TEXT_ALIGNMENT align = rtl ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING;
-      if (IDWriteTextFormat* fmt = formats.get(dwrite, fs, weight, align)) {
+      if (IDWriteTextFormat* fmt = formats.get(dwrite, fs, weight, align, font_family)) {
         const D2D1_RECT_F text_rc = D2D1::RectF(g.text_left, 0.0f, g.text_right, g.height);
         rt->PushAxisAlignedClip(text_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         brush->SetColor(to_d2d_color(g.text_color));
@@ -111,7 +154,12 @@ struct D2DControlResources {
   ID2D1Factory* cached_factory = nullptr;
   ID2D1StrokeStyle* round_stroke = nullptr;
 
+  D2DControlResources() = default;
   ~D2DControlResources() noexcept { reset(); }
+  D2DControlResources(const D2DControlResources&) = delete;
+  D2DControlResources& operator=(const D2DControlResources&) = delete;
+  D2DControlResources(D2DControlResources&&) = delete;
+  D2DControlResources& operator=(D2DControlResources&&) = delete;
 
   void ensure(ID2D1Factory* factory) noexcept {
     if (dwrite == nullptr) {

@@ -109,6 +109,58 @@ void test_gtk_select_native_dropdown() {
   NV_CHECK(app.events.size() == before_sync);
   NV_CHECK(host.accessibility_info_for_node_id(kSel)->value_text == "Japan");
 
+  // `G_SIGNAL_NO_RECURSE` (`notify::selected`) regression while `selected_index >= 0` (no placeholder):
+  // 1) Selecting disabled option 1 snaps back to 2 with 0 spurious events (no `EMISSION_RESTART` leak).
+  const size_t before_dis_sel = app.events.size();
+  gtk_drop_down_set_selected(dd, 1u);
+  NV_CHECK(app.events.size() == before_dis_sel);
+  NV_CHECK(gtk_drop_down_get_selected(dd) == 2u);
+
+  // 2) Controlled snapback from 2 -> 0 emits Change(0) ONCE (never 2x) and leaves next pick active.
+  const size_t before_snap = app.events.size();
+  gtk_drop_down_set_selected(dd, 0u);
+  NV_CHECK(count_select_ev(before_snap, 0u) == 1u);
+  NV_CHECK(gtk_drop_down_get_selected(dd) == 2u);
+  const size_t before_snap2 = app.events.size();
+  gtk_drop_down_set_selected(dd, 0u);
+  NV_CHECK(count_select_ev(before_snap2, 0u) == 1u);
+  NV_CHECK(gtk_drop_down_get_selected(dd) == 2u);
+
+  // 3) Synchronous Rust acceptance from placeholder (`-1 -> 2` and `-1 -> 0`) emits Change ONCE.
+  w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_SELECTED_INDEX, static_cast<uint32_t>(-1));
+  flush(host);
+  NV_CHECK(g_list_model_get_n_items(gtk_drop_down_get_model(dd)) == 4u && gtk_drop_down_get_selected(dd) == 0u);
+  app.on_event = [&](ScriptedApp& a, const h::testing::RecordedEvent& e) {
+    if (e.ev.node == kSel && e.ev.table == NV_TABLE_SELECT_KEY &&
+        e.ev.event == static_cast<uint32_t>(NV_SELECT_EVENT_CHANGE)) {
+      if (const auto idx = nv::select::decode_select_index(e.ev.payload[0])) {
+        a.w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_SELECTED_INDEX, static_cast<uint32_t>(*idx));
+      }
+    }
+  };
+  const size_t before_accept = app.events.size();
+  gtk_drop_down_set_selected(dd, 3u);  // placeholder slot 3 -> option index 2
+  NV_CHECK(count_select_ev(before_accept, 2u) == 1u);
+  NV_CHECK(g_list_model_get_n_items(gtk_drop_down_get_model(dd)) == 3u && gtk_drop_down_get_selected(dd) == 2u);
+  // Follow-up pick after synchronous acceptance must still dispatch once (not swallowed by stale restart_pending).
+  const size_t before_accept0 = app.events.size();
+  gtk_drop_down_set_selected(dd, 0u);
+  NV_CHECK(count_select_ev(before_accept0, 0u) == 1u && gtk_drop_down_get_selected(dd) == 0u);
+  app.on_event = {};
+  w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_SELECTED_INDEX, 2u);
+  flush(host);
+
+  // Rust `KeyDown` ownership on focused `GtkDropDown`.
+  w.set_bool(kSel, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_FOCUSABLE, true);
+  w.set_events(kSel, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
+               h::event_set_bit(NV_INTERACTION_EVENT_KEY_DOWN));
+  flush(host);
+  NV_CHECK(host.set_focused_node(kSel));
+  const size_t before_kd = app.events.size();
+  (void)host.handle_gdk_key(true, GDK_KEY_Down, 0u, static_cast<GdkModifierType>(0));
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_KEY_DOWN, kSel) >= 1u);
+  NV_CHECK(count_select_ev(before_kd, 0u) == 0u && gtk_drop_down_get_selected(dd) == 2u);
+
   // In-place resource update refreshes option strings via `ResourceUsers`.
   const std::array<nv::select::SelectOptionView, 3> opts2{{
       {"us", "USA", false},

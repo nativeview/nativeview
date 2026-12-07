@@ -16,6 +16,7 @@
 #include <nv/paint_helpers.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -112,8 +113,13 @@ struct SelectOption {
 namespace detail {
 
 [[nodiscard]] inline uint32_t read_le_u32(const uint8_t* ptr) noexcept {
-  return static_cast<uint32_t>(ptr[0]) | (static_cast<uint32_t>(ptr[1]) << 8u) |
-         (static_cast<uint32_t>(ptr[2]) << 16u) | (static_cast<uint32_t>(ptr[3]) << 24u);
+  uint32_t v = 0u;
+  std::memcpy(&v, ptr, sizeof(v));
+  if constexpr (std::endian::native == std::endian::big) {
+    v = ((v & 0x000000FFu) << 24u) | ((v & 0x0000FF00u) << 8u) | ((v & 0x00FF0000u) >> 8u) |
+        ((v & 0xFF000000u) >> 24u);
+  }
+  return v;
 }
 
 inline void append_le_u32(std::vector<uint8_t>& out, uint32_t v) {
@@ -183,6 +189,7 @@ class SelectOptions {
 
   /// Validates a slice of little-endian `u32` words.
   [[nodiscard]] static std::optional<SelectOptions> from_words(std::span<const uint32_t> words) noexcept {
+    if (words.size() > std::numeric_limits<size_t>::max() / 4u) return std::nullopt;
     return from_bytes(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(words.data()), words.size() * 4u));
   }
 

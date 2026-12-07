@@ -55,29 +55,25 @@ class SelectQuickItem final : public QQuickPaintedItem {
                                                           static_cast<float>(box.height()));
     if (!geom) return;
 
-    // Host `NvQtQuickItem` already applies `Visual.opacity` via `QQuickItem::setOpacity`.
-    p->save();
-    p->setRenderHint(QPainter::Antialiasing, true);
-    p->setClipRect(box, Qt::IntersectClip);
-    p->translate(box.topLeft());
+    // Host `NvQtQuickItem` already applies `Visual.opacity` via `QQuickItem::setOpacity`;
+    // disabled dim composites in a single offscreen layer without overlap darkening.
+    nv::qt_util::paint_with_layer_alpha_qt(p, box, geom->box.disabled_layer_alpha, [&](QPainter& lp) {
+      nv::qt_util::paint_trigger_box_base_qt(lp, geom->box, entry.display_text, entry.style.font_family,
+                                             entry.style.font_size, entry.style.font_weight, entry.rtl);
 
-    nv::qt_util::paint_trigger_box_base_qt(*p, geom->box, entry.display_text, entry.style.font_family,
-                                           entry.style.font_size, entry.style.font_weight, entry.rtl);
-
-    if (geom->draw_chevron && geom->box.icon_color.a() > 0u) {
-      const host::Rgba c = geom->box.icon_color;
-      QPen pen(QColor(c.r(), c.g(), c.b(), c.a()), geom->chevron_stroke_width, Qt::SolidLine, Qt::RoundCap,
-               Qt::RoundJoin);
-      p->setBrush(Qt::NoBrush);
-      p->setPen(pen);
-      QPainterPath chev;
-      chev.moveTo(geom->p0x, geom->p0y);
-      chev.lineTo(geom->p1x, geom->p1y);
-      chev.lineTo(geom->p2x, geom->p2y);
-      p->drawPath(chev);
-    }
-
-    p->restore();
+      if (geom->draw_chevron && geom->box.icon_color.a() > 0u) {
+        const host::Rgba c = geom->box.icon_color;
+        QPen pen(QColor(c.r(), c.g(), c.b(), c.a()), geom->chevron_stroke_width, Qt::SolidLine, Qt::RoundCap,
+                 Qt::RoundJoin);
+        lp.setBrush(Qt::NoBrush);
+        lp.setPen(pen);
+        QPainterPath chev;
+        chev.moveTo(geom->p0x, geom->p0y);
+        chev.lineTo(geom->p1x, geom->p1y);
+        chev.lineTo(geom->p2x, geom->p2y);
+        lp.drawPath(chev);
+      }
+    });
   }
 
  private:

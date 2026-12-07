@@ -6,6 +6,7 @@
 #include <nv/date_picker/state.hpp>
 #include <nv/qt_component_helpers.hpp>
 
+#include <QCalendarWidget>
 #include <QDate>
 #include <QDateEdit>
 #include <QFont>
@@ -33,11 +34,11 @@ using nv::qt::QtWidgetSyncContext;
 [[nodiscard]] QDate to_qt_date(int32_t packed, const QDate& fallback) {
   const auto civil = nv::date_picker::unpack_date(packed);
   if (!civil) return fallback;
-  // `QDateTimeEdit` bounds years to `[100, 9999]`.
-  const int y = std::clamp(civil->year, 100, 9999);
-  const int m = static_cast<int>(civil->month);
-  const int d = std::min<int>(civil->day, nv::date_picker::days_in_month(y, civil->month));
-  const QDate qd(y, m, d);
+  // `QDateTimeEdit` bounds years to `[100, 9999]`; clamp monotonically against the floor/ceiling
+  // so pre-floor bounds (`min <= max`) never invert.
+  if (civil->year < 100) return QDate(100, 1, 1);
+  if (civil->year > 9999) return QDate(9999, 12, 31);
+  const QDate qd(civil->year, static_cast<int>(civil->month), static_cast<int>(civil->day));
   return qd.isValid() ? qd : fallback;
 }
 
@@ -75,21 +76,51 @@ class NvDatePickerWidget final : public nv::qt_util::NvForwardingWidget<QDateEdi
     setDisplayFormat(QStringLiteral("yyyy-MM-dd"));
     QObject::connect(this, &QDateEdit::userDateChanged, this,
                      [this](const QDate& date) { on_user_date_changed(date); });
+    if (QCalendarWidget* cal = calendarWidget()) {
+      QObject::connect(cal, &QCalendarWidget::clicked, this,
+                       [this](const QDate& date) { on_calendar_clicked(date); });
+    }
   }
 
   void reconcile_date() {
     if (entry_ == nullptr) return;
     const auto [lo, hi] = entry_->state.normalized_bounds();
-    const QDate qmin = to_qt_date(lo, QDate(100, 1, 1));
+    const QDate floor_date(100, 1, 1);
+    const QDate qmin = to_qt_date(lo, floor_date);
     const QDate qmax = to_qt_date(hi, QDate(9999, 12, 31));
     const QDate eff_max = qmax < qmin ? qmin : qmax;
-    const QDate fallback = (lo != nv::date_picker::kDateNone) ? qmin : QDate::currentDate();
-    const QDate want = std::clamp(to_qt_date(entry_->state.clamped_value(), fallback), qmin, eff_max);
+    const int32_t val = entry_->state.clamped_value();
+
+    QDate eff_min = qmin;
+    QDate want = qmin;
+    QString want_special;
+    if (val == nv::date_picker::kDateNone) {
+      const QString ph = nv::qt::scene_string(entry_->state.placeholder);
+      want_special = ph.isEmpty() ? QStringLiteral(" ") : ph;
+      if (qmin > floor_date) {
+        eff_min = qmin.addDays(-1);
+        sentinel_below_min_ = true;
+      } else {
+        eff_min = floor_date;
+        sentinel_below_min_ = false;
+      }
+      has_none_sentinel_ = true;
+      none_sentinel_ = eff_min;
+      want = eff_min;
+    } else {
+      has_none_sentinel_ = false;
+      sentinel_below_min_ = false;
+      none_sentinel_ = QDate();
+      want = std::clamp(to_qt_date(val, qmin), qmin, eff_max);
+    }
 
     entry_->syncing = true;
     const QSignalBlocker blocker(this);
-    if (minimumDate() != qmin || maximumDate() != eff_max) {
-      setDateRange(qmin, eff_max);
+    if (specialValueText() != want_special) {
+      setSpecialValueText(want_special);
+    }
+    if (minimumDate() != eff_min || maximumDate() != eff_max) {
+      setDateRange(eff_min, eff_max);
     }
     if (date() != want) {
       setDate(want);
@@ -98,7 +129,7 @@ class NvDatePickerWidget final : public nv::qt_util::NvForwardingWidget<QDateEdi
   }
 
  private:
-  void on_user_date_changed(const QDate& d) {
+  void dispatch_picked_date(const QDate& d) {
     const QPointer<NvDatePickerWidget> self(this);
     if (entry_ == nullptr || entry_->syncing || entry_->host == nullptr) return;
     if (entry_->state.effective_disabled() || !d.isValid()) {
@@ -119,6 +150,27 @@ class NvDatePickerWidget final : public nv::qt_util::NvForwardingWidget<QDateEdi
     (void)host->dispatch_table_event(NV_TABLE_DATE_PICKER_KEY, id, NV_DATE_PICKER_EVENT_CHANGE, words);
     if (!self.isNull() && entry_ != nullptr) reconcile_date();
   }
+
+  void on_user_date_changed(const QDate& d) {
+    if (entry_ == nullptr || entry_->syncing) return;
+    if (has_none_sentinel_ && sentinel_below_min_ && d == none_sentinel_) {
+      reconcile_date();
+      return;
+    }
+    dispatch_picked_date(d);
+  }
+
+  void on_calendar_clicked(const QDate& d) {
+    // When `value == kDateNone` and `qmin == QDate(100, 1, 1)`, clicking `none_sentinel_` does not
+    // change `QDateEdit::date()` so `userDateChanged` will not fire; dispatch directly.
+    if (has_none_sentinel_ && !sentinel_below_min_ && d == none_sentinel_) {
+      dispatch_picked_date(d);
+    }
+  }
+
+  bool has_none_sentinel_ = false;
+  bool sentinel_below_min_ = false;
+  QDate none_sentinel_;
 };
 
 class QtWidgetDatePickerComponent final : public QtWidgetNativeViewComponent {

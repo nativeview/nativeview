@@ -37,19 +37,24 @@ void test_policy_and_calendar_math() {
   assert(std::fabs(policy_disabled_alpha() - 0.5f) < 1e-6f);
   assert(NV_DATE_PICKER_EVENT_CHANGE == 0);
 
-  // Leap year and month lengths.
+  // Leap year and month lengths (including Gregorian century non-leap 2100 and min/max extremes).
   assert(is_leap_year(2000));
   assert(is_leap_year(2024));
   assert(!is_leap_year(1900));
+  assert(!is_leap_year(2100));
   assert(!is_leap_year(2026));
   assert(days_in_month(2024, 2) == 29u);
+  assert(days_in_month(2100, 2) == 28u);
   assert(days_in_month(2026, 2) == 28u);
   assert(days_in_month(2026, 4) == 30u);
   assert(days_in_month(2026, 12) == 31u);
   assert(days_in_month(2026, 0) == 0u);
   assert(days_in_month(2026, 13) == 0u);
 
-  // Pack & unpack validation.
+  // Pack & unpack validation (including Gregorian 0001-01-01 and 9999-12-31 extremes).
+  assert(pack_date(1, 1, 1) == 10101);
+  assert(pack_date(9999, 12, 31) == 99991231);
+  assert(!pack_date(2100, 2, 29).has_value());
   assert(pack_date(2024, 2, 29) == 20240229);
   assert(!pack_date(2026, 2, 29).has_value());
   assert(!pack_date(0, 1, 1).has_value());
@@ -105,7 +110,20 @@ void test_geometry_and_scene_resolution() {
   const auto g_rtl = compute_date_picker_geometry(e_rtl, 160.0f, 36.0f);
   assert(g_rtl.has_value() && g_rtl->draw_icon);
   assert(g_rtl->box.icon_cx < 30.0f && g_rtl->box.text_left > g_rtl->box.icon_cx);
-  assert(g_rtl->box.text_color.a() == 128u);
+  assert(std::fabs(g_rtl->box.disabled_layer_alpha - policy_disabled_alpha()) < 1e-6f);
+  assert(g_rtl->box.text_color.a() == policy_text_color().a());
+
+  e_rtl.style.has_explicit_opacity = true;
+  const auto g_exp_op = compute_date_picker_geometry(e_rtl, 160.0f, 36.0f);
+  assert(g_exp_op.has_value() && std::fabs(g_exp_op->box.disabled_layer_alpha - 1.0f) < 1e-6f);
+
+  // Tight and degenerate bounds never produce NaN/negative slots or inverted text spans.
+  assert(!compute_date_picker_geometry(e, 0.0f, 36.0f).has_value());
+  assert(!compute_date_picker_geometry(e, -1.0f, 36.0f).has_value());
+  assert(!compute_date_picker_geometry(e, std::nanf(""), 36.0f).has_value());
+  const auto g_tight = compute_date_picker_geometry(e, 14.0f, 6.0f);
+  assert(g_tight.has_value() && !g_tight->draw_icon && g_tight->box.text_right >= g_tight->box.text_left &&
+         g_tight->box.radius <= 3.0f);
 
   e_rtl.defer_to_children = true;
   assert(!compute_date_picker_geometry(e_rtl, 160.0f, 36.0f).has_value());
@@ -157,6 +175,7 @@ void test_geometry_and_scene_resolution() {
   {
     uint32_t* r = dp_tbl.add_row(NV_TABLE_DATE_PICKER_DESC, 6u, rows.data());
     write_field_str(r, NV_TABLE_DATE_PICKER_PLACEHOLDER, 0u, 11u);  // "Select date"
+    (void)visual_tbl.add_row(NV_TABLE_VISUAL_DESC, 6u, rows.data());
   }
 
   const NvTableView views[4] = {dp_tbl.view(), visual_tbl.view(), typo_tbl.view(), inter_tbl.view()};
@@ -204,6 +223,10 @@ void test_geometry_and_scene_resolution() {
   assert(resolve_date_picker_state(*reader, tables, *tbl, 6u, s6));
   assert(!s6.defer_to_children() && s6.rtl && date_picker_subtag(*reader, 6u) == 0u);
   assert(s6.display_text(iso_buf).first == "Select date" && s6.display_text(iso_buf).second);
+  assert(s6.style.visual_border_radius.has_value() && *s6.style.visual_border_radius == 0.0f);
+  const auto g6 = compute_date_picker_geometry(s6.to_paint_entry(), 160.0f, 36.0f);
+  assert(g6.has_value() && g6->box.radius == 0.0f);
+  assert(!s3.style.visual_border_radius.has_value());
 
   DatePickerPaintState paint_state;
   const uint32_t dirty[] = {3u, 4u, 6u};

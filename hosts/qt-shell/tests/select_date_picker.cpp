@@ -14,6 +14,7 @@
 #include <nv/select/nv_select_tables.generated.h>
 #include <nv/select/state.hpp>
 
+#include <QCalendarWidget>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDate>
@@ -104,6 +105,24 @@ void test_qt_widget_select_behavior() {
   NV_CHECK(cb->currentIndex() == 2 && app.events.size() == before_sync);
   NV_CHECK(widget.accessibilityInfoForNodeId(kSel)->value_text == QStringLiteral("Japan"));
 
+  // Real in-place resource mutation updates `QComboBox` items via `ResourceUsers`.
+  const std::array<nv::select::SelectOptionView, 2> opts2{{{"us", "USA", false}, {"jp", "Nippon", false}}};
+  w.define_resource(kOptsRes, nv::select::kSelectOptionsKind, nv::select::encode_select_options_bytes(opts2));
+  w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_SELECTED_INDEX, 1u);
+  flush(host);
+  NV_CHECK(cb->count() == 2 && cb->itemText(0) == QStringLiteral("USA") && cb->itemText(1) == QStringLiteral("Nippon"));
+  NV_CHECK(cb->currentIndex() == 1);
+  // Restore original 3 options + index 2 for remaining assertions.
+  w.define_resource(kOptsRes, nv::select::kSelectOptionsKind, nv::select::encode_select_options_bytes(opts));
+  w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_SELECTED_INDEX, 2u);
+  flush(host);
+  NV_CHECK(cb->count() == 3 && cb->currentIndex() == 2);
+
+  // Explicit `Visual::border_radius(0.0)` emits `border-radius: 0.00px` in QSS.
+  w.set(kSel, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 0u);
+  flush(host);
+  NV_CHECK(cb->styleSheet().contains(QStringLiteral("border-radius: 0.00px")));
+
   // Rust `KeyDown` ownership: ArrowDown dispatches KeyDown and does NOT step `QComboBox`.
   subscribe(w, kSel, {NV_INTERACTION_EVENT_KEY_DOWN});
   flush(host);
@@ -186,18 +205,67 @@ void test_qt_widget_date_picker_behavior() {
   NV_CHECK(de->minimumDate() == QDate(2026, 1, 1) && de->maximumDate() == QDate(2026, 12, 31));
   NV_CHECK(de->date() == QDate(2026, 6, 15) && de->isEnabled());
 
+  const auto count_dp_ev = [&](size_t from, int32_t expected) {
+    size_t n = 0u;
+    for (size_t i = from; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kDp && app.events[i].ev.table == NV_TABLE_DATE_PICKER_KEY &&
+          app.events[i].ev.event == static_cast<uint32_t>(NV_DATE_PICKER_EVENT_CHANGE)) {
+        NV_CHECK(nv::date_picker::decode_date_payload(app.events[i].ev.payload[0]) == expected);
+        ++n;
+      }
+    }
+    return n;
+  };
+
   // User date change clamps to bounds, emits Change, and snaps back to controlled `2026-06-15`.
   const size_t before_ch = app.events.size();
   emit de->userDateChanged(QDate(2027, 3, 10));
-  size_t dp_changes = 0u;
-  for (size_t i = before_ch; i < app.events.size(); ++i) {
-    if (app.events[i].ev.node == kDp && app.events[i].ev.table == NV_TABLE_DATE_PICKER_KEY &&
-        app.events[i].ev.event == static_cast<uint32_t>(NV_DATE_PICKER_EVENT_CHANGE)) {
-      NV_CHECK(nv::date_picker::decode_date_payload(app.events[i].ev.payload[0]) == 20261231);
-      ++dp_changes;
-    }
-  }
-  NV_CHECK(dp_changes == 1u && de->date() == QDate(2026, 6, 15));
+  NV_CHECK(count_dp_ev(before_ch, 20261231) == 1u && de->date() == QDate(2026, 6, 15));
+
+  // `kDateNone` (`value == 0`) renders placeholder via `specialValueText`, allows picking `min`,
+  // suppresses sentinel noise, and restores unbounded `[100-01-01, 9999-12-31]` when min/max clear.
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_VALUE, 0u);
+  (void)w.set_str(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_PLACEHOLDER, "Pick a day");
+  flush(host);
+  NV_CHECK(de->specialValueText() == QStringLiteral("Pick a day"));
+  NV_CHECK(de->minimumDate() == QDate(2025, 12, 31) && de->date() == QDate(2025, 12, 31));
+  const size_t before_sent = app.events.size();
+  emit de->userDateChanged(QDate(2025, 12, 31));
+  NV_CHECK(app.events.size() == before_sent);
+  const size_t before_min_pick = app.events.size();
+  emit de->userDateChanged(QDate(2026, 1, 1));
+  NV_CHECK(count_dp_ev(before_min_pick, 20260101) == 1u && de->date() == QDate(2025, 12, 31));
+
+  // Clearing bounds restores `[100-01-01, 9999-12-31]`; clicking `today` or floor `100-01-01` dispatches.
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_MIN, 0u);
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_MAX, 0u);
+  flush(host);
+  NV_CHECK(de->minimumDate() == QDate(100, 1, 1) && de->maximumDate() == QDate(9999, 12, 31));
+  NV_CHECK(de->date() == QDate(100, 1, 1) && de->specialValueText() == QStringLiteral("Pick a day"));
+  const QDate today = QDate::currentDate();
+  const auto today_packed = nv::date_picker::pack_date(today.year(), static_cast<uint8_t>(today.month()),
+                                                       static_cast<uint8_t>(today.day()));
+  NV_CHECK(today_packed.has_value());
+  const size_t before_today = app.events.size();
+  emit de->userDateChanged(today);
+  NV_CHECK(count_dp_ev(before_today, *today_packed) == 1u && de->date() == QDate(100, 1, 1));
+  NV_CHECK(de->calendarWidget() != nullptr);
+  const size_t before_floor_click = app.events.size();
+  emit de->calendarWidget()->clicked(QDate(100, 1, 1));
+  NV_CHECK(count_dp_ev(before_floor_click, 1000101) == 1u && de->date() == QDate(100, 1, 1));
+
+  // Pre-floor bounds (`0050-12-31` .. `0080-01-01`) clamp monotonically without inverting `min > max`.
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_MIN, 501231u);
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_MAX, 800101u);
+  flush(host);
+  NV_CHECK(de->minimumDate() == QDate(100, 1, 1) && de->maximumDate() == QDate(100, 1, 1));
+
+  // Restore controlled `2026-06-15` in `[2026-01-01, 2026-12-31]` for KeyDown check.
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_MIN, 20260101u);
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_MAX, 20261231u);
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_VALUE, 20260615u);
+  flush(host);
+  NV_CHECK(de->specialValueText().isEmpty() && de->date() == QDate(2026, 6, 15));
 
   // Rust `KeyDown` ownership prevents `QDateEdit` from stepping date on ArrowUp.
   subscribe(w, kDp, {NV_INTERACTION_EVENT_KEY_DOWN});

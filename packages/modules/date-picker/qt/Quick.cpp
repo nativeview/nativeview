@@ -58,35 +58,31 @@ class DatePickerQuickItem final : public QQuickPaintedItem {
     const auto [disp, is_placeholder] = state_.display_text(iso_buf);
     (void)is_placeholder;
 
-    // Host `NvQtQuickItem` already applies `Visual.opacity` via `QQuickItem::setOpacity`.
-    p->save();
-    p->setRenderHint(QPainter::Antialiasing, true);
-    p->setClipRect(box, Qt::IntersectClip);
-    p->translate(box.topLeft());
+    // Host `NvQtQuickItem` already applies `Visual.opacity` via `QQuickItem::setOpacity`;
+    // disabled dim composites in a single offscreen layer without overlap darkening.
+    nv::qt_util::paint_with_layer_alpha_qt(p, box, geom->box.disabled_layer_alpha, [&](QPainter& lp) {
+      nv::qt_util::paint_trigger_box_base_qt(lp, geom->box, disp, entry.style.font_family, entry.style.font_size,
+                                             entry.style.font_weight, entry.rtl);
 
-    nv::qt_util::paint_trigger_box_base_qt(*p, geom->box, disp, entry.style.font_family, entry.style.font_size,
-                                           entry.style.font_weight, entry.rtl);
-
-    if (geom->draw_icon && geom->box.icon_color.a() > 0u) {
-      const host::Rgba c = geom->box.icon_color;
-      const QColor qc(c.r(), c.g(), c.b(), c.a());
-      p->setBrush(Qt::NoBrush);
-      p->setPen(QPen(qc, geom->stroke_width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-      p->drawRoundedRect(QRectF(geom->body_x, geom->body_y, geom->body_w, geom->body_h), geom->body_radius,
-                         geom->body_radius);
-      p->drawLine(QPointF(geom->body_x, geom->bar_y), QPointF(geom->body_x + geom->body_w, geom->bar_y));
-      p->drawLine(QPointF(geom->ring_lx, geom->ring_top), QPointF(geom->ring_lx, geom->ring_bot));
-      p->drawLine(QPointF(geom->ring_rx, geom->ring_top), QPointF(geom->ring_rx, geom->ring_bot));
-      p->setPen(Qt::NoPen);
-      p->setBrush(qc);
-      for (int r = 0; r < 2; ++r) {
-        for (int col = 0; col < 2; ++col) {
-          p->drawEllipse(QPointF(geom->dot_x[col], geom->dot_y[r]), geom->dot_r, geom->dot_r);
+      if (geom->draw_icon && geom->box.icon_color.a() > 0u) {
+        const host::Rgba c = geom->box.icon_color;
+        const QColor qc(c.r(), c.g(), c.b(), c.a());
+        lp.setBrush(Qt::NoBrush);
+        lp.setPen(QPen(qc, geom->stroke_width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        lp.drawRoundedRect(QRectF(geom->body_x, geom->body_y, geom->body_w, geom->body_h), geom->body_radius,
+                           geom->body_radius);
+        lp.drawLine(QPointF(geom->body_x, geom->bar_y), QPointF(geom->body_x + geom->body_w, geom->bar_y));
+        lp.drawLine(QPointF(geom->ring_lx, geom->ring_top), QPointF(geom->ring_lx, geom->ring_bot));
+        lp.drawLine(QPointF(geom->ring_rx, geom->ring_top), QPointF(geom->ring_rx, geom->ring_bot));
+        lp.setPen(Qt::NoPen);
+        lp.setBrush(qc);
+        for (int r = 0; r < 2; ++r) {
+          for (int col = 0; col < 2; ++col) {
+            lp.drawEllipse(QPointF(geom->dot_x[col], geom->dot_y[r]), geom->dot_r, geom->dot_r);
+          }
         }
       }
-    }
-
-    p->restore();
+    });
   }
 
  private:
