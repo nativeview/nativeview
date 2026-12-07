@@ -14,5 +14,6 @@ mod npm_pub;
 mod publish_scripts;
 mod release_bundle1;
 mod release_workflow;
+mod workflows;
 #[cfg(unix)]
 mod worktree_seed;
