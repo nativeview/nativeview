@@ -989,6 +989,7 @@
           "apple": "verified",
           "cxx": "verified",
           "dart": "verified",
+          "flutter": "verified",
           "linux": "cross-verified",
           "web": "verified",
           "windows": "cross-verified"
@@ -997,9 +998,9 @@
           "web"
         ],
         "disposition": "keep",
-        "summary": "Standalone Direct-FFI native OS notifications capability (SLOT_NOTIFICATIONS, NOTIFICATIONS_POLICY) with zero-alloc validation & Unicode/Bidi/control-character sanitization, deterministic MemoryNotifications, Swift 6 Apple package (`NativeViewNotificationsApple`) and canonical Apple UNUserNotificationCenter core with unbundled/headless process guard and synchronized delegate teardown, shared C++20 host adapters (`host_helpers.hpp`, Apple/Linux/Windows Direct-FFI hosts, `CMakeLists.txt`), pure-C11 Linux org.freedesktop.Notifications GIO D-Bus core on a dedicated GMainLoop thread (zero libnotify/GTK3), Win32 Shell_NotifyIconW NIF_INFO core with per-notification generation IDs, zero-AndroidX Android NotificationManager/NotificationChannel host + Kotlin `AndroidNotificationsHost` (Robolectric verified), pure-Dart `nativeview_notifications_dart`, Browser Notification Web API leaf (`nativeview-notifications-web`), and standalone desktop Skia + Web showcase example.",
+        "summary": "Standalone Direct-FFI native OS notifications capability (SLOT_NOTIFICATIONS, NOTIFICATIONS_POLICY) with zero-alloc validation & Unicode/Bidi/control-character sanitization, deterministic MemoryNotifications, Swift 6 Apple package (`NativeViewNotificationsApple` in `standard-swift`) and canonical Apple UNUserNotificationCenter core, shared C++20 host adapters (`host_helpers.hpp`, Apple/Linux/Windows Direct-FFI hosts, declarative `direct_host` catalog wired into `macos-shell`, `ios-shell`, `gtk-shell`, `qt-shell`, `windows-shell`, and `skia-shell`), pure-C11 Linux org.freedesktop.Notifications GIO D-Bus core, Win32 Shell_NotifyIconW NIF_INFO core, zero-AndroidX Android NotificationManager/NotificationChannel host + Kotlin `AndroidNotificationsHost`, pure-Dart `nativeview_notifications_dart`, Flutter plugin `nativeview_notifications_flutter` (Darwin + Android Robolectric + Dart), Browser Notification Web API leaf, and standalone desktop Skia + Web showcase example.",
         "gaps": [
-          "Host-shell wiring (`hosts/*`), Flutter plugin leaf, and live bundled macOS/iOS app, live Linux D-Bus desktop daemon, live Windows desktop, and Android Emulator runtime notification delivery QA remain open."
+          "Live bundled macOS/iOS app, live Linux D-Bus desktop daemon, live Windows desktop, and Android Emulator runtime notification delivery QA remain for target-host verification."
         ]
       },
       {
