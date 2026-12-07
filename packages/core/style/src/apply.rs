@@ -428,21 +428,22 @@ impl TypedStyle {
             }
         }
 
-        if let Some(ref ext) = self.extension {
+        if !self.extension.is_empty() {
             let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
             let prev_ov_channels =
                 prev_overrides.map_or(0, StyleOverrideMask::effective_color_channels);
             let newly_unmasked = prev_ov_channels & !ov_channels;
-            let same_ext_arc = prev
-                .and_then(|p| p.extension.as_ref())
-                .is_some_and(|pe| Arc::ptr_eq(&pe.0, &ext.0));
-            if newly_unmasked != 0 || !same_ext_arc {
-                let prev_ext = if newly_unmasked != 0 {
-                    None
-                } else {
-                    prev.and_then(|p| p.extension.as_ref().map(|e| e.0.as_ref()))
-                };
-                ext.0.apply_to_tx(prev_ext, tx, node, ov_channels);
+            for ext in self.extension.as_slice() {
+                let prev_match = prev.and_then(|p| p.extension.find_by_type_id(ext.ext_type_id()));
+                let same_ext_arc = prev_match.is_some_and(|pe| Arc::ptr_eq(&pe.0, &ext.0));
+                if newly_unmasked != 0 || !same_ext_arc {
+                    let prev_ext = if newly_unmasked != 0 {
+                        None
+                    } else {
+                        prev_match.map(|e| e.0.as_ref())
+                    };
+                    ext.0.apply_to_tx(prev_ext, tx, node, ov_channels);
+                }
             }
         }
 

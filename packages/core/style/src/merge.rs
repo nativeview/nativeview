@@ -99,7 +99,7 @@ impl TypedStyle {
             if sm & S_FONT_SIZE != 0 { self.style.font_size = s.font_size; }
             self.style_mask |= sm;
             self.merge_extension(other, sm);
-        } else if other.extension.is_some() {
+        } else if !other.extension.is_empty() {
             self.merge_extension(other, 0);
         }
 

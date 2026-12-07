@@ -263,3 +263,21 @@ Rank 5 lands in three slices (`P5a` → `P5b` → `P5c`). Every host ends up sen
 - **Production Consumers (`>= 3` Crates Each) & Zero Legacy Shims**:
   - `ResourceDecoder`: `nativeview-image` (`image_decoders()` = global image chain seeded with `PngResourceDecoder`, consulted by every `ImageCache` after its per-cache chain), `nativeview-image-skia` (`SkiaImageResourceDecoder` pushed behind PNG for JPEG/WebP/GIF/...), and `nativeview-svg` (`svg_decoders()` seeded with `SvgFlatResourceDecoder` + feature-gated `SvgMarkupResourceDecoder`; `SvgPicture::decode` and the `svg_picture!` compile-time bake decode through it).
   - `AssetSource`: `nativeview-image` (`DataUriAssetSource` with a size cap, `RegisteredBytesAssetSource`, `ImageCache` resolving its own chain then `AssetSourceChain::global()`; cache state on `AsyncResourceState`, decodes on `ResourceWorkerPool`, lock-free `ImageSlotHandle` `CountingAlloc == 0`), `nativeview-filesystem` (`StandardPathAssetSource<B>` for `nv-path://data|cache|temp/<rel>`, each rooted at the app's own subdirectory of the OS directory, user/config directories opt-in, registered by `hosts/skia-shell` via `register_standard_path_assets`), and `nativeview-assets` (`BundleAssetSource` for `asset://`: Apple NSBundle core, `<exe dir>/assets` on Linux/Windows, registered by `hosts/skia-shell` via `register_bundle_assets`; the Apple, web and Android image leaves share its relative-path rules through one fixture).
+
+---
+
+## 8. Rank 6 Specification: Under-Wired `SlotRegistry` Seams & Multi-Extension `TypedStyle`
+
+Rank 6 completes the Tier-2 sparse-table `SlotRegistry` wiring across layout, hit-testing, drag payloads, and multi-extension styles with `CountingAlloc == 0`.
+
+### Slice P6a — `LeafMeasureHook`, `DragPayloadContributor`, & `LeafHitTestHook`
+
+- **`SlotRegistry::unregister`** (`packages/core/engine/src/ext/slot_registry.rs`): symmetric deregistration clearing both slot and `u128` mask bit.
+- **`LeafMeasureHook` everywhere**: shared `replaced_intrinsic_size` helper (`packages/core/layout/src/leaf_measure.rs`), forwarding through `LaidOutScene`, `RuntimeBuilder`, `SurfaceRuntime`, and `SkiaBackend`, and full `StoreLayoutEngine::register_measure_hook` support in `YogaLayoutEngine` (`packages/modules/layout-yoga`). Production module hooks: `ImageMeasureHook` (`nativeview-image`, `feature = "layout"`) and `SvgMeasureHook` (`nativeview-svg`, `feature = "layout"`), registered in `hosts/skia-shell`.
+- **`DragPayloadContributor` hosted on `LaidOutScene`**: `DragPayloadRegistry` hosted directly on `LaidOutScene` with `register_drag_contributor` / `unregister_drag_contributor` / `resolve_drag_payload` forwarded through `RuntimeBuilder`, `SurfaceRuntime`, and `SkiaBackend`, and wired into `skia-desktop` (`build_internal_payload`). Built-in `TextDragContributor` (`packages/core/layout/src/drag.rs`), `ImageDragContributor` (`packages/modules/image`), and `LinkDragContributor` (`hosts/skia-shell`).
+- **`LeafHitTestHook` replacing ad-hoc `has_plugin_fg` closure**: `LeafHitTestHook` (`LeafHitTestContext`, `LeafHitOutcome`, `ForegroundLeafHitHook`) hosted in a 32 B inline `SlotRegistry` on `LaidOutScene`; deleted `hit_test_with_plan_and_fg` and ad-hoc closures from `packages/core/layout/src/scene/hit/`. Consumers: `SkiaTableHitHook` (auto-synced with `SkiaTableRegistry::foreground_mask()`), `ImageHitTestHook`, and `SvgHitTestHook`.
+
+### Slice P6b — Multi-Extension `TypedStyle::extension` (`Empty | One | Many`)
+
+- **`StyleExtensions`** (`packages/core/style/src/ext.rs`): inline `enum StyleExtensions { Empty, One(StyleExtensionBox), Many(Arc<Vec<StyleExtensionBox>>) }` (`<= 24 B` compile-time asserted, 0-alloc `Clone` via `Arc::clone`, order-independent `PartialEq` by concrete `TypeId`, automatic collapse from `Many` back to `One`/`Empty`).
+- **API & Merge/Apply/Clear Semantics**: `TypedStyle::extension_mut<T>` coexists with distinct concrete extension types without overwriting; added `TypedStyle::extension_count()` and `TypedStyle::remove_extension<T>()`; `merge_extension` keeps a 0-`Vec` fast path for 0/1 same-type extensions and merges multi-extension sets per `TypeId`; `apply_to_tx` matches `prev` per `TypeId` with O(1) `Arc::ptr_eq` skip (`CountingAlloc == 0`); `clear_diff_from` invokes `clear_from` for each extension present in `self` and absent from `next`.

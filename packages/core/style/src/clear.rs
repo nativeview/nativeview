@@ -71,15 +71,13 @@ impl TypedStyle {
                 let _ = sc;
             }
         }
-        if let Some(ref ext) = self.extension
-            && next.is_none_or(|n| {
-                n.extension
-                    .as_ref()
-                    .is_none_or(|ne| ne.0.as_any().type_id() != ext.0.as_any().type_id())
-            })
-        {
+        if !self.extension.is_empty() {
             let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
-            ext.0.clear_from(tx, node, ov_channels);
+            for ext in self.extension.as_slice() {
+                if next.is_none_or(|n| !n.extension.contains_type_id(ext.ext_type_id())) {
+                    ext.0.clear_from(tx, node, ov_channels);
+                }
+            }
         }
         if self.transform.is_some()
             && next.is_none_or(|n| n.transform.is_none())
