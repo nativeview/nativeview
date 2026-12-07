@@ -6,6 +6,8 @@
 //! compiles, lints and runs the generated crates and runs `nv codegen abi` on them. Nothing
 //! touches the real tree.
 
+mod host_leaves;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -460,6 +462,7 @@ fn scaffolded_modules_build_lint_test_and_codegen() {
                     p = plan.name.pascal
                 ));
                 assert!(swift.is_file(), "[INV:module-scaffold-roundtrip] codegen did not discover the scaffolded spec: no {}", swift.display());
+                host_leaves::verify_host_leaves(&root, &ws, &plan);
             }
             if plan.request.component {
                 let catalog_path = ws.join(nativeview_codegen::CMAKE_CATALOG_PATH);
