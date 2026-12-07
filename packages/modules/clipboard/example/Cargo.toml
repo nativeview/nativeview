@@ -1,0 +1,82 @@
+[workspace]
+
+[package]
+name = "nativeview-example-clipboard-showcase"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Standalone interactive clipboard showcase built on nativeview-view, nativeview-ui, and nativeview-clipboard across Skia desktop and Web."
+publish = false
+
+[lib]
+name = "nativeview_clipboard_showcase"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "clipboard-showcase"
+path = "src/main.rs"
+
+[features]
+web = [
+    "dep:nativeview-backend-web",
+    "dep:nativeview-backend-web-runtime",
+    "dep:nativeview-clipboard-web",
+    "dep:wasm-bindgen",
+    "dep:web-sys",
+]
+
+[dependencies]
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-app = { path = "../../../core/app" }
+nativeview-clipboard = { path = ".." }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-style = { path = "../../../core/style" }
+nativeview-tables = { path = "../../../core/tables" }
+nativeview-ui = { path = "../../../framework/ui" }
+nativeview-view = { path = "../../../core/view", features = ["macros"] }
+
+nativeview-backend-web = { path = "../../../backends/web", optional = true }
+nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
+nativeview-clipboard-web = { path = "../web", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Window"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-skia = { path = "../../../backends/skia" }
+nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+nativeview-backend-web-runtime = { path = "../../../backends/web-runtime" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-backend-headless = { path = "../../../backends/headless" }
+nativeview-engine = { path = "../../../core/engine" }
+nativeview-store = { path = "../../../core/store" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys = "0.3.107"
+wasm-bindgen-futures = "0.4.80"
+wasm-bindgen-test = "0.3.80"
+web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Window"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+panic = "deny"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
