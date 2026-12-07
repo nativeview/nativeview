@@ -336,7 +336,9 @@ static NSAccessibilityRole appkit_role_for(A11yRole role) {
     case A11yRole::ScrollArea: return NSAccessibilityScrollAreaRole;
     case A11yRole::Image: return NSAccessibilityImageRole;
     case A11yRole::List: return NSAccessibilityListRole;
-    case A11yRole::CheckBox: return NSAccessibilityCheckBoxRole;
+    case A11yRole::CheckBox:
+    case A11yRole::Switch: return NSAccessibilityCheckBoxRole;
+    case A11yRole::Radio: return NSAccessibilityRadioButtonRole;
     case A11yRole::Link: return NSAccessibilityLinkRole;
     default: return NSAccessibilityGroupRole;
   }
@@ -354,6 +356,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
 #if TARGET_OS_OSX
   view.accessibilityElement = isElement;
   view.accessibilityRole = appkit_role_for(sem.role);
+  view.accessibilitySubrole = sem.role == A11yRole::Switch ? NSAccessibilitySwitchSubrole : nil;
   view.accessibilityLabel = labelStr;
   view.accessibilityHelp = nsstring_or_nil_from_utf8(sem.hint);
   view.accessibilityEnabled = !sem.disabled;
@@ -370,7 +373,9 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   UIAccessibilityTraits traits = UIAccessibilityTraitNone;
   switch (sem.role) {
     case A11yRole::Button:
-    case A11yRole::CheckBox: traits |= UIAccessibilityTraitButton; break;
+    case A11yRole::CheckBox:
+    case A11yRole::Switch:
+    case A11yRole::Radio: traits |= UIAccessibilityTraitButton; break;
     case A11yRole::Header: traits |= UIAccessibilityTraitHeader; break;
     case A11yRole::Text: traits |= UIAccessibilityTraitStaticText; break;
     case A11yRole::Image: traits |= UIAccessibilityTraitImage; break;

@@ -108,7 +108,11 @@ void NvGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
                               px(node.rect.height) > 0 ? px(node.rect.height) : -1);
   GtkWidget* parent = gtk_widget_get_parent(w);
   if (parent != nullptr && GTK_IS_FIXED(parent) && parent != top_layer_fixed_) {
-    gtk_fixed_move(GTK_FIXED(parent), w, static_cast<double>(node.local.x), static_cast<double>(node.local.y));
+    if (GTK_IS_FIXED_LAYOUT(gtk_widget_get_layout_manager(parent))) {
+      gtk_fixed_move(GTK_FIXED(parent), w, static_cast<double>(node.local.x), static_cast<double>(node.local.y));
+    } else {
+      gtk_widget_queue_allocate(parent);
+    }
   }
   mark_scroll_extents(parent);
 }

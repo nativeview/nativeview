@@ -30,10 +30,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.RadioButton;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -48,7 +46,6 @@ import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
 import java.lang.reflect.Method;
-import java.util.function.Consumer;
 
 /**
  * Applies the published standard tables of one node to its Android {@link View}. Per-view
@@ -85,7 +82,7 @@ final class NvViewStyle {
         final int row = s.rowOf(t.visual, index);
         final boolean paintView = view instanceof NvAndroidPaintView;
         if (row < 0) {
-            if (view instanceof BoxFrameLayout) ((BoxFrameLayout) view).setClipOverflow(false);
+            if (view instanceof NvBoxViews.BoxFrameLayout) ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f);
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
             clearBoxOutline(view, st);
             if (view.getAlpha() != 1f) view.setAlpha(1f);
@@ -100,6 +97,9 @@ final class NvViewStyle {
         final int border = v.color(row, NvTables.Visual.BORDER_COLOR);
         final float borderWidth = Math.max(0f, SceneSemantics.finite(v.f32(row, NvTables.Visual.BORDER_WIDTH), 0f));
         final float radius = Math.max(0f, SceneSemantics.finite(v.f32(row, NvTables.Visual.BORDER_RADIUS), 0f));
+        final float radiusPx = radius * density;
+        final boolean clipsOverflow = v.u32(row, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
+                || v.u32(row, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE;
         final int outline = v.color(row, NvTables.Visual.OUTLINE_COLOR);
         final float outlineWidth = Math.max(0f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OUTLINE_WIDTH), 0f));
         final float outlineOffset = SceneSemantics.finite(v.f32(row, NvTables.Visual.OUTLINE_OFFSET), 0f);
@@ -107,12 +107,11 @@ final class NvViewStyle {
         if (Rgba.a(bg) != 0 || stroke || radius > 0f) {
             final int bgArgb = Rgba.toArgb(bg);
             final int borderArgb = Rgba.toArgb(border);
-            final float radiusPx = radius * density;
             final int radiusBits = Float.floatToRawIntBits(radiusPx);
             final int strokePx = stroke ? Math.max(1, Math.round(borderWidth * density)) : 0;
             final float paintStrokePx = stroke ? Math.max(1f, borderWidth * density) : 0f;
             final int paintStrokeBits = Float.floatToRawIntBits(paintStrokePx);
-            final boolean clipOutline = radius > 0f;
+            final boolean clipOutline = clipsOverflow && radius > 0f;
             if (st.background == null) { st.background = new GradientDrawable(); st.hasBoxDrawable = false; }
             final GradientDrawable d = st.background;
             final boolean wasStyled = st.hasBoxDrawable && view.getBackground() == d;
@@ -143,10 +142,8 @@ final class NvViewStyle {
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
         }
         applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, radius, density);
-        if (view instanceof BoxFrameLayout) {
-            final boolean clipsOverflow = v.u32(row, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
-                    || v.u32(row, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE;
-            ((BoxFrameLayout) view).setClipOverflow(clipsOverflow);
+        if (view instanceof NvBoxViews.BoxFrameLayout) {
+            ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(clipsOverflow, radiusPx);
         }
         final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
         if (view.getAlpha() != alpha) view.setAlpha(alpha);
@@ -184,7 +181,7 @@ final class NvViewStyle {
             st.outline.detach();
             view.getOverlay().remove(st.outline);
             st.outline = null;
-            if (view instanceof BoxFrameLayout && view.getBackground() == null) view.setWillNotDraw(true);
+            if (view instanceof NvBoxViews.BoxFrameLayout && view.getBackground() == null) view.setWillNotDraw(true);
         }
     }
 
@@ -584,59 +581,5 @@ final class NvViewStyle {
             case NvTables.Values.AriaRole.IMAGE: return ImageView.class.getName();
             default: return null;
         }
-    }
-
-    private static void drawViewportClipped(View v, Canvas c, Consumer<Canvas> drawSuper) {
-        final int s = c.save();
-        c.clipRect(v.getScrollX(), v.getScrollY(), v.getScrollX() + v.getWidth(), v.getScrollY() + v.getHeight());
-        try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
-    }
-
-    /**
-     * Container {@link FrameLayout} that clips child drawing to its viewport box in
-     * {@link #dispatchDraw} when {@code overflow != VISIBLE}, leaving {@link View#getOverlay()}
-     * ({@link OutlineDrawable} focus rings) unclipped and avoiding per-frame {@code getClipBounds}
-     * allocations.
-     */
-    static final class BoxFrameLayout extends FrameLayout {
-        private final Consumer<Canvas> superDispatch = super::dispatchDraw;
-        private boolean clipOverflow;
-
-        BoxFrameLayout(Context context) {
-            super(context);
-            setClipChildren(false);
-        }
-
-        void setClipOverflow(boolean clip) {
-            if (clipOverflow != clip) {
-                clipOverflow = clip;
-                invalidate();
-            }
-        }
-
-        boolean clipsOverflow() { return clipOverflow; }
-
-        @Override
-        protected void dispatchDraw(Canvas c) {
-            if (clipOverflow) drawViewportClipped(this, c, superDispatch);
-            else super.dispatchDraw(c);
-        }
-    }
-
-    static BoxFrameLayout newBoxView(Context context) { return new BoxFrameLayout(context); }
-
-    /** ScrollView that clips child drawing to its viewport box even under a {@code setClipChildren(false)} parent, without clipping {@link View#getOverlay()}. */
-    static ScrollView newScrollView(Context context) {
-        return new ScrollView(context) {
-            private final Consumer<Canvas> superDispatch = super::dispatchDraw;
-            @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
-        };
-    }
-
-    static HorizontalScrollView newHorizontalScrollView(Context context) {
-        return new HorizontalScrollView(context) {
-            private final Consumer<Canvas> superDispatch = super::dispatchDraw;
-            @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
-        };
     }
 }

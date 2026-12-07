@@ -57,11 +57,14 @@ MacKey mac_key(std::string_view key) {
   std::abort();
 }
 
-/// The ARIA role of an AppKit accessibility role (0xFF: none of the spec's roles).
-uint8_t aria_role(NSAccessibilityRole role) {
+/// The ARIA role of an AppKit accessibility role/subrole (0xFF: none of the spec's roles).
+uint8_t aria_role(NSAccessibilityRole role, NSAccessibilitySubrole subrole) {
   if ([role isEqualToString:NSAccessibilityButtonRole]) return NV_ARIA_ROLE_BUTTON;
   if ([role isEqualToString:@"AXHeading"]) return NV_ARIA_ROLE_HEADING;
-  if ([role isEqualToString:NSAccessibilityCheckBoxRole]) return NV_ARIA_ROLE_CHECKBOX;
+  if ([role isEqualToString:NSAccessibilityCheckBoxRole]) {
+    return [subrole isEqualToString:NSAccessibilitySwitchSubrole] ? NV_ARIA_ROLE_SWITCH : NV_ARIA_ROLE_CHECKBOX;
+  }
+  if ([role isEqualToString:NSAccessibilityRadioButtonRole]) return NV_ARIA_ROLE_RADIO;
   if ([role isEqualToString:NSAccessibilityImageRole]) return NV_ARIA_ROLE_IMAGE;
   if ([role isEqualToString:NSAccessibilityStaticTextRole]) return NV_ARIA_ROLE_TEXT;
   if ([role isEqualToString:NSAccessibilityLinkRole]) return NV_ARIA_ROLE_LINK;
@@ -165,7 +168,8 @@ class MacProbe final : public conf::Probe {
     NSView *v = [root_ nativeViewForNodeId:node];
     if (v == nil || v.isHiddenOrHasHiddenAncestor || !v.isAccessibilityElement) return std::nullopt;
     NSString *label = v.accessibilityLabel;
-    return conf::A11y{aria_role(v.accessibilityRole), label != nil ? std::string(label.UTF8String) : std::string()};
+    return conf::A11y{aria_role(v.accessibilityRole, v.accessibilitySubrole),
+                      label != nil ? std::string(label.UTF8String) : std::string()};
   }
 
   std::optional<uint32_t> pixel(float x, float y) override {

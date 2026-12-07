@@ -60,9 +60,9 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ---
 
-- [ ] **Host conformance single spec ([docs/design/host-conformance.md](./design/host-conformance.md), [INV:host-conformance-single-source])**: spec crate, C++/Java/JS codegen, and live 15/15 0-skip runners (core layout, hit-test, input, a11y, paint, top-layer light-dismiss / modal Escape + focus restore, vertical scroll offset + overflow clipping, `@container` visual override, and `:focus` `StateRules` visual override) for `skia-shell`, macOS AppKit, GTK4, Qt 6 Widgets, Android Views (Robolectric `@GraphicsMode(NATIVE)`), and Web (real Chrome CDP) landed (`PENDING_RUNNER_CEILING = 1`). Remaining:
+- [ ] **Host conformance single spec ([docs/design/host-conformance.md](./design/host-conformance.md), [INV:host-conformance-single-source])**: spec crate (`cases/{layout,hit_input,paint_style,top_layer,a11y_components}.rs`), C++/Java/JS codegen, and live 27/27 0-skip runners (layout/flex-grow/percent deltas, hit-testing/overflow clipping/`display: contents`, input, a11y, solid/opacity/border/stacking/rounded-overflow paint, top-layer stacked popover light-dismiss, modal Escape + nested modal/popover/removed-opener focus contract, vertical + horizontal scroll clamping/clipping, `@container` visual & layout reflow, `:focus` `StateRules`, and interactive `Switch`/`Radio`/progress controls) for `skia-shell`, macOS AppKit, GTK4, Qt 6 Widgets, Android Views (Robolectric `@GraphicsMode(NATIVE)`), and Web (real Chrome CDP) landed (`PENDING_RUNNER_CEILING = 1`), with duplicated hand-written `modal_focus_contract` suites deleted across macOS, GTK4, Qt 6 Widgets, and Android. Remaining:
   - Runner for Windows (implement the a11y probe through `IUIAutomation` in the test target, not a skip).
-  - Grow the spec for remaining families (components paint, desktop-menu dump, Direct-FFI module calls) and delete each host's hand-written duplicates, mapping every deleted assertion in the design doc's §6.
+  - Optional pack-level module probes (optional-module paint components, desktop-menu dump, Direct-FFI module calls) outside the zero-module backend conformance loop.
 
 ## P1 — Verify on `samuel-pc`: `85dadd4bb`, `e94aeea86` (merged unbuilt from `t3/widgets-windows-verify` + `t3/windows-msvc-fixes`)
 

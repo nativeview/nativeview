@@ -205,12 +205,14 @@ class HostConformanceTest {
                 if (child.visibility != View.VISIBLE) continue
                 val cx = x - (child.left + child.translationX)
                 val cy = y - (child.top + child.translationY)
-                if (cx < 0f || cy < 0f || cx >= child.width || cy >= child.height) continue
+                val inside = cx >= 0f && cy >= 0f && cx < child.width && cy < child.height
+                val clips = child !is NvBoxViews.BoxFrameLayout || child.clipsOverflow()
+                if (!inside && clips) continue
                 if (child is ViewGroup) {
                     val nested = hitView(child, cx, cy)
                     if (nested != null) return nested
                 }
-                if (renderer.nodeIdOf(child) != 0) return child
+                if (inside && renderer.nodeIdOf(child) != 0) return child
             }
             return null
         }

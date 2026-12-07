@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nv/gtk/host.hpp>
+#include <nv/gtk/internal.hpp>
 
 #include <nv/host/testing/scratch_dir.hpp>
 #include <nv/host/testing/scripted_app.hpp>
@@ -42,12 +43,17 @@ inline int request_height(GtkWidget* w) {
   return height;
 }
 
-/// Position of a `GtkFixed` child (its translation transform).
+/// Position of a `GtkFixed` child (its translation transform or `NvGtkPaintFixed` local rect).
 inline std::pair<float, float> child_position(GtkWidget* fixed, GtkWidget* child) {
-  float x = 0.0f;
-  float y = 0.0f;
-  gsk_transform_to_translate(gtk_fixed_get_child_transform(GTK_FIXED(fixed), child), &x, &y);
-  return {x, y};
+  if (GTK_IS_FIXED_LAYOUT(gtk_widget_get_layout_manager(fixed))) {
+    float x = 0.0f;
+    float y = 0.0f;
+    gsk_transform_to_translate(gtk_fixed_get_child_transform(GTK_FIXED(fixed), child), &x, &y);
+    return {x, y};
+  }
+  const auto* v = gtk_internal::view_at_or_above(child);
+  return v != nullptr && v->widget == child ? std::pair<float, float>{v->local.x, v->local.y}
+                                            : std::pair<float, float>{0.0f, 0.0f};
 }
 
 /// Shows `host` in a toplevel and spins the main loop until it is allocated (bounded).

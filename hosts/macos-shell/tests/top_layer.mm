@@ -105,113 +105,6 @@ void send_tab(NSWindow *window, bool back) {
   [NSApp sendEvent:tab];
 }
 
-/// Modal focus contract on live AppKit `NvAppleComponentHost`: nested modals, a popover inside a
-/// modal, and closing a modal whose opener was removed.
-void test_modal_focus_contract() {
-  constexpr uint32_t kBgOpener = 2u, kOuterModal = 3u, kOuterField = 4u, kInnerModal = 5u, kInnerField = 6u,
-                     kPopover = 7u, kPopField = 8u;
-  RCTNvMacComponentView *view = make_view();
-  [view registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
-  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
-                                                 styleMask:NSWindowStyleMaskTitled
-                                                   backing:NSBackingStoreBuffered
-                                                     defer:NO];
-  window.contentView = view;
-  NvAppleComponentHost *host = view.nvHost;
-
-  uint64_t rev = 0u;
-  auto submit_state = [&](bool outer_open, bool inner_open, bool pop_open, bool remove_bg_opener) -> BOOL {
-    Nv02FrameBuilder b(++rev);
-    if (rev == 1u) {
-      b.declare_core_tables()
-          .declare({Key64{NV_TABLE_TEXT_INPUT_KEY}, Key64{NV_TABLE_TEXT_INPUT_SCHEMA_HASH}, kTextInputSlot,
-                    NV_TABLE_TEXT_INPUT_DENSE == 0, static_cast<uint16_t>(NV_TABLE_TEXT_INPUT_FLAGS),
-                    NV_TABLE_TEXT_INPUT_DEFAULTS, NV_TABLE_TEXT_INPUT_WORD_EFFECTS,
-                    NV_TABLE_TEXT_INPUT_STR_WORDS, NV_TABLE_TEXT_INPUT_RESOURCE_WORDS, "nv.text_input",
-                    static_cast<uint8_t>(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY)})
-          .create_nodes({1u, kBgOpener, kOuterModal, kOuterField, kInnerModal, kInnerField, kPopover, kPopField});
-      for (const uint32_t ov_id : {kOuterModal, kInnerModal, kPopover}) {
-        auto lay = defaults(NV_TABLE_LAYOUT_DEFAULTS);
-        b.patch(slot(NV_TABLE_LAYOUT_KEY), ov_id,
-                set_field(lay, NV_TABLE_LAYOUT_WIDTH, 0x43480000u) | set_field(lay, NV_TABLE_LAYOUT_HEIGHT, 0x42F00000u),
-                lay);
-      }
-      for (const uint32_t field : {kBgOpener, kOuterField, kInnerField, kPopField}) {
-        const auto input = defaults(NV_TABLE_TEXT_INPUT_DEFAULTS);
-        b.patch(kTextInputSlot, field, 0u, input);
-        b.set_string(kTextInputSlot, field, NV_TABLE_TEXT_INPUT_VALUE.word, "v");
-        auto inter = defaults(NV_TABLE_INTERACTION_DEFAULTS);
-        b.patch(slot(NV_TABLE_INTERACTION_KEY), field,
-                set_field(inter, NV_TABLE_INTERACTION_FOCUSABLE, 1u) |
-                    set_field(inter, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, 1u),
-                inter);
-      }
-      b.set_children(1u, {kBgOpener, kOuterModal});
-      b.set_children(kOuterModal, {kOuterField, kInnerModal, kPopover});
-      b.set_children(kInnerModal, {kInnerField});
-      b.set_children(kPopover, {kPopField});
-    }
-    if (remove_bg_opener) {
-      b.set_children(1u, {kOuterModal});
-      b.remove_nodes({kBgOpener});
-    }
-    auto ov = defaults(NV_TABLE_OVERLAY_DEFAULTS);
-    b.patch(slot(NV_TABLE_OVERLAY_KEY), kOuterModal,
-            set_field(ov, NV_TABLE_OVERLAY_OPTIONS, outer_open ? kModal : 0u) |
-                set_field(ov, NV_TABLE_OVERLAY_LAYER, static_cast<uint32_t>(NV_OVERLAY_LAYER_MODAL)),
-            ov);
-    ov = defaults(NV_TABLE_OVERLAY_DEFAULTS);
-    b.patch(slot(NV_TABLE_OVERLAY_KEY), kInnerModal,
-            set_field(ov, NV_TABLE_OVERLAY_OPTIONS, inner_open ? kModal : 0u) |
-                set_field(ov, NV_TABLE_OVERLAY_LAYER, static_cast<uint32_t>(NV_OVERLAY_LAYER_MODAL)),
-            ov);
-    ov = defaults(NV_TABLE_OVERLAY_DEFAULTS);
-    b.patch(slot(NV_TABLE_OVERLAY_KEY), kPopover,
-            set_field(ov, NV_TABLE_OVERLAY_OPTIONS,
-                      pop_open ? (NV_OVERLAY_FLAGS_OPEN | NV_OVERLAY_FLAGS_LIGHT_DISMISS) : 0u) |
-                set_field(ov, NV_TABLE_OVERLAY_LAYER, static_cast<uint32_t>(NV_OVERLAY_LAYER_POPOVER)),
-            ov);
-    const std::vector<uint8_t> frame = b.finish();
-    return [host submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]];
-  };
-
-  CHECK(submit_state(false, false, false, false));
-  NSTextField *bgOpener = (NSTextField *)[view nativeViewForNodeId:kBgOpener];
-  NSTextField *outerField = (NSTextField *)[view nativeViewForNodeId:kOuterField];
-  NSTextField *innerField = (NSTextField *)[view nativeViewForNodeId:kInnerField];
-  NSTextField *popField = (NSTextField *)[view nativeViewForNodeId:kPopField];
-  CHECK(bgOpener != nil && outerField != nil && innerField != nil && popField != nil);
-  CHECK([window makeFirstResponder:bgOpener] && focused(window) == bgOpener);
-
-  // 1. Outer modal opens -> traps into outerField.
-  CHECK(submit_state(true, false, false, false));
-  CHECK(focused(window) == outerField);
-
-  // 2. Nested inner modal opens -> traps into innerField; closing inner restores outerField.
-  CHECK(submit_state(true, true, false, false));
-  CHECK(focused(window) == innerField);
-  CHECK(submit_state(true, false, false, false));
-  CHECK(focused(window) == outerField);
-
-  // 3. Popover inside outer modal is in the active layer; focusing it and closing restores outerField.
-  CHECK(submit_state(true, false, true, false));
-  CHECK([window makeFirstResponder:popField] && focused(window) == popField);
-  CHECK(submit_state(true, false, false, false));
-  CHECK(focused(window) == outerField);
-
-  // 4. Closing outer modal restores bgOpener.
-  CHECK(submit_state(false, false, false, false));
-  CHECK(focused(window) == bgOpener);
-
-  // 5. Reopen outer modal, remove its opener bgOpener, then close outer modal -> blurs cleanly.
-  CHECK(submit_state(true, false, false, false));
-  CHECK(focused(window) == outerField);
-  CHECK(submit_state(false, false, false, true));
-  CHECK(focused(window) == nil);
-
-  [view.nvHost clearNativeNodeViews];
-}
-
 }  // namespace
 
 int main() {
@@ -310,7 +203,6 @@ int main() {
 
     [view.nvHost clearNativeNodeViews];
     CHECK(overlayCont.subviews.count == 0u && !host.hasOpenModalOverlay);
-    test_modal_focus_contract();
     std::printf("macos_top_layer_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

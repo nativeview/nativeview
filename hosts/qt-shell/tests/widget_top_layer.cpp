@@ -140,40 +140,6 @@ void test_widget_top_layer_contract() {
   widget.hide();
 }
 
-void test_widget_modal_focus_contract() {
-  ScriptedApp app;
-  S::mount(app.w);
-  S::mount_nested(app.w);
-  NvQtWidget widget(QtHostConfig{.width = 640.0f, .height = 420.0f});
-  nv::host_modules::register_component_plugins(widget.host());
-  NV_CHECK(widget.host().attach_interface(&ScriptedApp::get_interface));
-  widget.show();
-  spin();
-  // The focused node: the scene node whose widget holds (or contains) Qt focus.
-  const auto focused = [&]() -> uint32_t {
-    for (const QWidget* fw = widget.focusWidget(); fw != nullptr && fw != &widget; fw = fw->parentWidget()) {
-      for (const uint32_t id : {S::kTrigger, S::kModal, S::kModalBtn, S::kField, S::kInner, S::kInnerBtn, S::kMenu,
-                                S::kMenuBtn}) {
-        if (widget.nativeWidgetForNodeId(id) == fw) return id;
-      }
-    }
-    return 0u;
-  };
-  const char* failed = S::modal_focus_contract(
-      app.w,
-      [&] {
-        flush(widget.host());
-        spin();
-      },
-      focused, [&](uint32_t node) { widget.nativeWidgetForNodeId(node)->setFocus(Qt::OtherFocusReason); });
-  if (failed != nullptr) std::fprintf(stderr, "qt widget modal focus contract: %s\n", failed);
-  NV_CHECK(failed == nullptr);
-  widget.hide();
-}
-
 }  // namespace
 
-void nv_test_qt_widget_top_layer() {
-  test_widget_top_layer_contract();
-  test_widget_modal_focus_contract();
-}
+void nv_test_qt_widget_top_layer() { test_widget_top_layer_contract(); }

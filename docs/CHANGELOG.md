@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Host Conformance Suite Expansion (15 → 27 0-Skip Cases Across All 6 Live Hosts)
+
+- **`packages/tools/host-conformance/src/cases/` (`[INV:host-conformance-single-source]`)**:
+  - Split `cases.rs` into `cases/{mod,layout,hit_input,paint_style,top_layer,a11y_components}.rs` (all `< 220` lines) and expanded the single-source spec from 15 to 27 deterministic 0-skip cases verified across all 6 live hosts (`skia-shell`, macOS AppKit, GTK4, Qt 6 Widgets, Android Views Robolectric `@GraphicsMode(NATIVE)`, and Web Chrome CDP), including `-DNV_MODULES=""` zero-module builds:
+    - Layout & scroll: `layout/flex_grow_and_percent_delta`, `scroll/horizontal_offset_and_clip`.
+    - Hit-testing & display: `hit/overflow_hidden_clip`, `hit/display_contents_passthrough`.
+    - Paint & responsive: `paint/opacity_blending`, `paint/border_and_child_stacking`, `paint/rounded_overflow_clip`, `responsive/container_query_layout_reflow`.
+    - Top-layer: `top_layer/nested_modal_focus_contract`, `top_layer/stacked_popover_light_dismiss`.
+    - Interactive controls & a11y: `components/interactive_controls_a11y_and_paint` (`Switch`/`Radio`), `components/progress_bar_value_and_paint`.
+- **Root-cause host fixes exposed by the expanded suite**:
+  - **GTK4 (`packages/backends/gtk`)**: installed a `GtkCustomLayout` on `NvGtkPaintFixed` (`nv_gtk_fixed_measure` / `nv_gtk_fixed_allocate`) so `GtkFixed` containers keep their exact NV layout dimensions instead of inflating to enclose overflowing children (fixing both `GTK_OVERFLOW_HIDDEN` paint/hit clipping and exact frame sizes).
+  - **Android Views (`packages/backends/android`)**: added rounded-rect `Path` clipping in `NvBoxViews.BoxFrameLayout::dispatchDraw` when `overflow != visible` and `border_radius > 0` (leaving `ViewOverlay` focus rings unclipped and gating `setClipToOutline` on `clipsOverflow`), plus unclipped-container descent in `HostConformanceTest.kt:hitView`.
+  - **Apple (`packages/backends/apple`)**: added `A11yRole::Switch` (`NSAccessibilityCheckBoxRole` + `NSAccessibilitySwitchSubrole`) and `A11yRole::Radio` (`NSAccessibilityRadioButtonRole`) parity.
+- **Deleted duplicated hand-written host tests (mapped in `docs/design/host-conformance.md` §6)**:
+  - Removed the 4 duplicated `modal_focus_contract` suites in `hosts/macos-shell/tests/top_layer.mm`, `hosts/gtk-shell/tests/top_layer.cpp`, `hosts/qt-shell/tests/widget_top_layer.cpp`, and `packages/backends/android/src/test/kotlin/io/github/nativeview/android/NvSceneRendererTest.kt`, now single-sourced in `top_layer/nested_modal_focus_contract`.
+
+---
+
 ## Standalone `modules/native-component` React Native Fabric `import-rn` Dogfood Example & Cross-Host Factories
 
 - **`packages/modules/native-component` & `packages/core/codegen` (`import-rn` `style` / `test_id` ergonomics + `FlatResource` props unwrapping)**:

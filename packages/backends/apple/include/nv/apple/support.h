@@ -56,6 +56,8 @@ enum class A11yRole : uint8_t {
   List,
   ListItem,
   CheckBox,
+  Switch,
+  Radio,
   Link,
 };
 

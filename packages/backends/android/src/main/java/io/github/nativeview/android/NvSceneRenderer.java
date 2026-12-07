@@ -424,7 +424,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             case SCROLL:
                 return scroll(id, axes, surface);
             default: {
-                final NvViewStyle.BoxFrameLayout frame = NvViewStyle.newBoxView(context);
+                final NvBoxViews.BoxFrameLayout frame = NvBoxViews.newBoxView(context);
                 return new NvViewNode(id, kind, frame, frame, 0);
             }
         }
@@ -441,18 +441,18 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final ViewGroup.LayoutParams wrap = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         final ViewGroup outer;
         if (axes == NvTables.Values.ScrollAxes.BOTH) {
-            outer = NvViewStyle.newScrollView(context);
-            final HorizontalScrollView inner = NvViewStyle.newHorizontalScrollView(context);
+            outer = NvBoxViews.newScrollView(context);
+            final HorizontalScrollView inner = NvBoxViews.newHorizontalScrollView(context);
             inner.addView(content, wrap);
             outer.addView(inner, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             listen(outer, id, content, inner, outer, surface);
             listen(inner, id, content, inner, outer, surface);
         } else if (axes == NvTables.Values.ScrollAxes.HORIZONTAL || axes == NvTables.Values.ScrollAxes.VERTICAL) {
-            outer = axes == NvTables.Values.ScrollAxes.HORIZONTAL ? NvViewStyle.newHorizontalScrollView(context) : NvViewStyle.newScrollView(context);
+            outer = axes == NvTables.Values.ScrollAxes.HORIZONTAL ? NvBoxViews.newHorizontalScrollView(context) : NvBoxViews.newScrollView(context);
             outer.addView(content, wrap);
             listen(outer, id, content, outer, outer, surface);
         } else {
-            final NvViewStyle.BoxFrameLayout clipBox = NvViewStyle.newBoxView(context);
+            final NvBoxViews.BoxFrameLayout clipBox = NvBoxViews.newBoxView(context);
             clipBox.setClipOverflow(true);
             outer = clipBox;
             outer.addView(content, wrap);

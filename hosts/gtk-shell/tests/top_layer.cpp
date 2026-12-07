@@ -123,26 +123,6 @@ void test_top_layer_contract() {
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
-void test_modal_focus_contract() {
-  ScriptedApp app;
-  S::mount(app.w);
-  S::mount_nested(app.w);
-  NvGtkHost host;
-  nv::host_modules::register_component_plugins(host);
-  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  GtkWidget* window = present(host, 640, 420);
-  flush(host);
-  const char* failed = S::modal_focus_contract(
-      app.w, [&] { flush(host); }, [&] { return host.focused_node_id(); },
-      [&](uint32_t node) { (void)host.set_focused_node(node); });
-  if (failed != nullptr) std::fprintf(stderr, "gtk modal focus contract: %s\n", failed);
-  NV_CHECK(failed == nullptr);
-  gtk_window_destroy(GTK_WINDOW(window));
-}
-
 }  // namespace
 
-void nv_test_gtk_top_layer() {
-  test_top_layer_contract();
-  test_modal_focus_contract();
-}
+void nv_test_gtk_top_layer() { test_top_layer_contract(); }

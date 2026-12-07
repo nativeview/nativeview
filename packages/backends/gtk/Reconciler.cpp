@@ -116,7 +116,40 @@ void nv_gtk_paint_fixed_class_init(NvGtkPaintFixedClass* klass) {
   GTK_WIDGET_CLASS(klass)->snapshot = &nv_gtk_paint_fixed_snapshot;
 }
 
-void nv_gtk_paint_fixed_init(NvGtkPaintFixed* self) { self->view = nullptr; }
+void nv_gtk_fixed_measure(GtkWidget*, GtkOrientation, int, int* minimum, int* natural, int* minimum_baseline,
+                          int* natural_baseline) {
+  // NV's layout engine computes every box's exact size and sets `gtk_widget_set_size_request`.
+  // Returning 0 here keeps `GtkFixed` containers from inflating to enclose overflowing children
+  // (which would otherwise defeat `GTK_OVERFLOW_HIDDEN` clipping and exact layout frames).
+  if (minimum != nullptr) *minimum = 0;
+  if (natural != nullptr) *natural = 0;
+  if (minimum_baseline != nullptr) *minimum_baseline = -1;
+  if (natural_baseline != nullptr) *natural_baseline = -1;
+}
+
+void nv_gtk_fixed_allocate(GtkWidget* widget, int /*width*/, int /*height*/, int /*baseline*/) {
+  for (GtkWidget* child = gtk_widget_get_first_child(widget); child != nullptr;
+       child = gtk_widget_get_next_sibling(child)) {
+    if (!gtk_widget_should_layout(child)) continue;
+    GtkRequisition req{};
+    gtk_widget_get_preferred_size(child, &req, nullptr);
+    float x = 0.0f;
+    float y = 0.0f;
+    if (const GtkNodeView* cv = gtk_internal::view_at_or_above(child); cv != nullptr && cv->widget == child) {
+      x = cv->local.x;
+      y = cv->local.y;
+    }
+    const graphene_point_t pt = GRAPHENE_POINT_INIT(x, y);
+    GskTransform* transform = gsk_transform_translate(nullptr, &pt);
+    gtk_widget_allocate(child, req.width, req.height, -1, transform);
+  }
+}
+
+void nv_gtk_paint_fixed_init(NvGtkPaintFixed* self) {
+  self->view = nullptr;
+  gtk_widget_set_layout_manager(GTK_WIDGET(self),
+                                gtk_custom_layout_new(nullptr, &nv_gtk_fixed_measure, &nv_gtk_fixed_allocate));
+}
 
 GtkWidget* new_widget(WidgetKind kind, GtkAccessibleRole role) {
   switch (kind) {
@@ -164,8 +197,7 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   apply_geometry(v, node);
   gtk_widget_set_opacity(w, static_cast<double>(std::clamp(node.visual.opacity, 0.0f, 1.0f)));
   gtk_widget_set_visible(w, node.visual.visibility != NV_VISIBILITY_HIDDEN);
-  const bool clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE ||
-                     node.visual.border_radius > 0.0f;
+  const bool clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
   gtk_widget_set_overflow(w, clips ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
   gtk_widget_set_cursor_from_name(w, gtk_internal::cursor_name(node.interaction.cursor));
   if (v.dom_id != node.debug_id.id) {
@@ -418,12 +450,18 @@ void NvGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** p
     // Paint order == scene child order. (Re-inserting resets a `GtkFixed` child's position, so the
     // position is applied afterwards, always.)
     if (moved_here || gtk_widget_get_prev_sibling(k->widget) != prev) gtk_widget_insert_after(k->widget, container, prev);
-    gtk_fixed_move(GTK_FIXED(container), k->widget, static_cast<double>(k->local.x), static_cast<double>(k->local.y));
+    if (GTK_IS_FIXED_LAYOUT(gtk_widget_get_layout_manager(container))) {
+      gtk_fixed_move(GTK_FIXED(container), k->widget, static_cast<double>(k->local.x), static_cast<double>(k->local.y));
+    } else {
+      gtk_widget_queue_allocate(container);
+    }
     prev = k->widget;
   }
   // Anything after the last scene child is stale (moved away or removed from this parent).
+  const bool fixed_layout = GTK_IS_FIXED_LAYOUT(gtk_widget_get_layout_manager(container));
   while (GtkWidget* extra = prev != nullptr ? gtk_widget_get_next_sibling(prev) : gtk_widget_get_first_child(container)) {
-    gtk_fixed_remove(GTK_FIXED(container), extra);
+    if (fixed_layout) gtk_fixed_remove(GTK_FIXED(container), extra);
+    else gtk_widget_unparent(extra);
   }
 }
 

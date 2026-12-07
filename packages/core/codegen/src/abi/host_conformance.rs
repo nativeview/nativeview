@@ -204,7 +204,7 @@ pub fn generate_host_conformance_files(v: &HostConformanceVectors) -> Result<Vec
         .collect();
     let kinds: Vec<(String, String)> = KINDS.iter().map(|k| (camel(k), k.to_ascii_uppercase())).collect();
     let (cases, kinds, frame_tolerance) = (cases.as_slice(), kinds.as_slice(), F(v.frame_tolerance));
-    const CAP: usize = 512 * 1024;
+    const CAP: usize = 2 * 1024 * 1024;
     Ok(vec![
         render_with_cap(
             &CxxConformance { v, cases, kinds, frame_tolerance },
