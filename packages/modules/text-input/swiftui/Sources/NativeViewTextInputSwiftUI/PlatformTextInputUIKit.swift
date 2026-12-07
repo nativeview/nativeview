@@ -27,6 +27,7 @@ extension NvUIKitClippedOverlayHostView: NvClippedOverlayHostView {}
 
 @MainActor
 internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputPlatformRepresentable {
+    typealias PlatformCoordinator = Coordinator
     let descriptor: NvTextInputDescriptor
     let controller: NvSurfaceController
 

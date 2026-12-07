@@ -141,7 +141,6 @@ internal protocol NvTextInputPlatformCoordinator: AnyObject {
 
 @MainActor
 internal protocol NvTextInputPlatformRepresentable {
-    associatedtype HostView: NvClippedOverlayHostView
     associatedtype PlatformCoordinator: NvTextInputPlatformCoordinator
     var descriptor: NvTextInputDescriptor { get }
     func applyMultilineProps(to tv: PlatformCoordinator.PlatformTextView, coordinator: PlatformCoordinator)
@@ -150,7 +149,7 @@ internal protocol NvTextInputPlatformRepresentable {
 
 extension NvTextInputPlatformRepresentable {
     @MainActor
-    func applyUpdate(to host: HostView, coordinator: PlatformCoordinator) {
+    func applyUpdate<Host: NvClippedOverlayHostView>(to host: Host, coordinator: PlatformCoordinator) {
         coordinator.descriptor = descriptor
         host.contentRect = descriptor.contentRectInClip
         if let tv = coordinator.textView {
