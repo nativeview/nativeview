@@ -5,6 +5,10 @@
 # asserts the structured JSON pass marker and clean exit, and cleans up deterministically.
 set -euo pipefail
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# shellcheck source=scripts/lib/ios-sim-e2e.sh
+source "$REPO_ROOT/scripts/lib/ios-sim-e2e.sh"
+
 BIN="${1:-}"
 if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
   echo "usage: $0 <path/to/nv_ios_shell>" >&2
@@ -15,76 +19,14 @@ BUNDLE_ID="io.github.nativeview.ios-shell-e2e"
 TIMEOUT_SEC="${NV_IOS_E2E_TIMEOUT_SEC:-60}"
 BOOT_TIMEOUT_SEC="${NV_IOS_E2E_BOOT_TIMEOUT_SEC:-120}"
 
-# Discover available iOS Simulator devices (prefer an already-booted iPhone, else newest iPhone).
-SIM_INFO="$(xcrun simctl list devices available -j | jq -r '
-  [
-    .devices | to_entries[]
-    | select(.key | contains("iOS"))
-    | .key as $rt
-    | .value[]
-    | select(.isAvailable == true and ((.name // "") | contains("iPhone")))
-    | { rt: $rt, name: .name, udid: .udid, state: (.state // "") }
-  ]
-  | ([ .[] | select(.state == "Booted") ] | last)
-    // (sort_by(.rt, .name) | last)
-  | if . == null then empty else "\(.udid)\t\(.state)\t\(.name)\t\(.rt)" end
-')" || SIM_INFO=""
-
-if [ -z "$SIM_INFO" ]; then
-  echo "error: no available iPhone iOS Simulator device found (check 'xcrun simctl list devices available')" >&2
-  exit 1
-fi
-
-IFS=$'\t' read -r SIM_UDID SIM_INITIAL_STATE SIM_NAME SIM_RUNTIME <<<"$SIM_INFO"
-WE_BOOTED_SIM=0
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nv-ios-e2e.XXXXXX")"
 APP_BUNDLE="$TMP_DIR/NvIosShellE2E.app"
 RESULT_FILE="$TMP_DIR/result.json"
 APP_LOG="$TMP_DIR/app.log"
-ACTIVE_CHILD_PID=""
+nv_ios_sim_register_traps
+nv_ios_sim_discover
 
-run_with_timeout() {
-  local timeout_sec="$1"
-  shift
-  "$@" &
-  ACTIVE_CHILD_PID=$!
-  local elapsed=0
-  while kill -0 "$ACTIVE_CHILD_PID" 2>/dev/null; do
-    if [ "$elapsed" -ge "$timeout_sec" ]; then
-      kill "$ACTIVE_CHILD_PID" 2>/dev/null || true
-      sleep 1
-      kill -9 "$ACTIVE_CHILD_PID" 2>/dev/null || true
-      wait "$ACTIVE_CHILD_PID" 2>/dev/null || true
-      ACTIVE_CHILD_PID=""
-      return 124
-    fi
-    sleep 1
-    elapsed=$((elapsed + 1))
-  done
-  local rc=0
-  wait "$ACTIVE_CHILD_PID" || rc=$?
-  ACTIVE_CHILD_PID=""
-  return "$rc"
-}
-
-cleanup() {
-  if [ -n "${ACTIVE_CHILD_PID:-}" ]; then
-    kill -9 "$ACTIVE_CHILD_PID" 2>/dev/null || true
-    wait "$ACTIVE_CHILD_PID" 2>/dev/null || true
-    ACTIVE_CHILD_PID=""
-  fi
-  if [ -n "${SIM_UDID:-}" ]; then
-    xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-    xcrun simctl uninstall "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-    if [ "$WE_BOOTED_SIM" -eq 1 ]; then
-      xcrun simctl shutdown "$SIM_UDID" >/dev/null 2>&1 || true
-    fi
-  fi
-  rm -rf "$TMP_DIR"
-}
-trap cleanup EXIT
-
-echo "iOS Simulator E2E: device='$SIM_NAME' udid=$SIM_UDID runtime=$SIM_RUNTIME (initial=$SIM_INITIAL_STATE)"
+nv_ios_sim_log_device "iOS Simulator E2E"
 
 # 1. Assemble minimal canonical .app bundle matching `nv build -t ios-sim`.
 mkdir -p "$APP_BUNDLE"
@@ -154,74 +96,11 @@ cat >"$APP_BUNDLE/Info.plist" <<EOF
 EOF
 codesign --force --sign - "$APP_BUNDLE" >/dev/null 2>&1
 
-# 2. Boot simulator headlessly (if not already booted) and wait for SpringBoard readiness with a hard timeout.
-if [ "$SIM_INITIAL_STATE" != "Booted" ]; then
-  xcrun simctl boot "$SIM_UDID" >/dev/null 2>&1 || true
-  WE_BOOTED_SIM=1
-fi
-set +e
-run_with_timeout "$BOOT_TIMEOUT_SEC" xcrun simctl bootstatus "$SIM_UDID" -b >/dev/null
-BOOT_RC=$?
-set -e
-if [ "$BOOT_RC" -ne 0 ]; then
-  if [ "$BOOT_RC" -eq 124 ]; then
-    echo "error: iOS Simulator bootstatus timed out after ${BOOT_TIMEOUT_SEC}s (udid=$SIM_UDID)" >&2
-  else
-    echo "error: iOS Simulator bootstatus failed with exit=$BOOT_RC (udid=$SIM_UDID)" >&2
-  fi
-  exit 1
-fi
-
-# 3. Install and launch the E2E probe app synchronously with `--console`, guarded by a hard timeout.
-xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
-
-set +e
-SIMCTL_CHILD_NV_IOS_E2E_PROBE=1 \
-SIMCTL_CHILD_NV_IOS_E2E_RESULT_PATH="$RESULT_FILE" \
-  xcrun simctl launch --console --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" >"$APP_LOG" 2>&1 &
-ACTIVE_CHILD_PID=$!
-ELAPSED=0
-TIMED_OUT=0
-while kill -0 "$ACTIVE_CHILD_PID" 2>/dev/null; do
-  if [ "$ELAPSED" -ge "$TIMEOUT_SEC" ]; then
-    TIMED_OUT=1
-    kill -9 "$ACTIVE_CHILD_PID" 2>/dev/null || true
-    xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-    break
-  fi
-  sleep 1
-  ELAPSED=$((ELAPSED + 1))
-done
-wait "$ACTIVE_CHILD_PID"
-LAUNCH_RC=$?
-ACTIVE_CHILD_PID=""
-set -e
-
-if [ "$TIMED_OUT" -ne 0 ] || [ "$LAUNCH_RC" -ne 0 ]; then
-  if [ "$TIMED_OUT" -ne 0 ]; then
-    echo "error: iOS Simulator E2E timed out after ${TIMEOUT_SEC}s" >&2
-  else
-    echo "error: iOS Simulator E2E process exited non-zero (exit=$LAUNCH_RC)" >&2
-  fi
-  if [ -f "$RESULT_FILE" ]; then
-    echo "--- result marker ---" >&2
-    cat "$RESULT_FILE" >&2
-  fi
-  if [ -s "$APP_LOG" ]; then
-    echo "--- app console log ---" >&2
-    cat "$APP_LOG" >&2
-  fi
-  exit 1
-fi
-
-if [ ! -f "$RESULT_FILE" ]; then
-  echo "error: iOS Simulator E2E exited 0 but produced no result marker" >&2
-  if [ -s "$APP_LOG" ]; then
-    echo "--- app console log ---" >&2
-    cat "$APP_LOG" >&2
-  fi
-  exit 1
-fi
+# 2. Boot simulator, install, and launch E2E probe synchronously under hard timeouts.
+nv_ios_sim_boot "$BOOT_TIMEOUT_SEC"
+nv_ios_sim_install_and_launch "$APP_BUNDLE" "$TIMEOUT_SEC" "$RESULT_FILE" "$APP_LOG" \
+  SIMCTL_CHILD_NV_IOS_E2E_PROBE=1 \
+  SIMCTL_CHILD_NV_IOS_E2E_RESULT_PATH="$RESULT_FILE"
 
 echo "iOS Simulator E2E result: $(cat "$RESULT_FILE")"
 

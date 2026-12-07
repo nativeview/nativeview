@@ -157,12 +157,14 @@ private final class ProbeRunner {
       "post_props_title": "",
       "post_props_count": "",
       "post_props_badge": "",
+      "press_recognizer_attached": false,
       "hit_test_passed": false,
       "post_tap_count": "",
       "post_reset_count": "",
       "increment_event_count": 0,
       "tap_event_source": "",
       "reset_event_source": "",
+      "teardown_deallocated": false,
       "detail": "",
     ]
 
@@ -177,135 +179,158 @@ private final class ProbeRunner {
     }
     fields["runtime_anchor_resolved"] = true
 
-    let vc = UIViewController()
-    vc.view.backgroundColor = .black
-    let surface = RCTNvComponentView(frame: CGRect(x: 0, y: 0, width: 390, height: 320))
-    vc.view.addSubview(surface)
-    window.rootViewController = vc
-    window.makeKeyAndVisible()
-    vc.view.layoutIfNeeded()
-    pumpMainRunLoop(0.05)
+    weak var weakSurface: RCTNvComponentView?
+    autoreleasepool {
+      let vc = UIViewController()
+      vc.view.backgroundColor = .black
+      let surface = RCTNvComponentView(frame: CGRect(x: 0, y: 0, width: 390, height: 320))
+      weakSurface = surface
+      vc.view.addSubview(surface)
+      window.rootViewController = vc
+      window.makeKeyAndVisible()
+      vc.view.layoutIfNeeded()
+      pumpMainRunLoop(0.05)
 
-    var incrementEvents: [IncrementEvent] = []
-    surface.onNvEventBytes = { eventName, payloadBytes in
-      if eventName == "on_increment" || eventName == "increment" || eventName == "onIncrement",
-         let ev = decodeIncrementEvent(payloadBytes)
-      {
-        incrementEvents.append(ev)
+      var incrementEvents: [IncrementEvent] = []
+      surface.onNvEventBytes = { eventName, payloadBytes in
+        if eventName == "on_increment",
+           let ev = decodeIncrementEvent(payloadBytes)
+        {
+          incrementEvents.append(ev)
+        }
       }
-    }
 
-    guard surface.attachNvInterface(nv_export_interface_embed_card(), surfaceId: surface.nvSurfaceId) else {
-      fail("attachNvInterface(nv_export_interface_embed_card) failed", surface)
-    }
-    surface.renderNvFrame()
-    surface.layoutIfNeeded()
-    pumpMainRunLoop(0.05)
-
-    let initialNodeCount = Int(surface.nvNodeCount)
-    fields["node_count"] = initialNodeCount
-    guard initialNodeCount >= 5 else {
-      fail("expected >= 5 rendered EmbedCard nodes, got \(initialNodeCount)", surface)
-    }
-
-    do {
-      let propsBytes = try encodeEmbedCardProps(
-        title: "Nitro Sim E2E",
-        count: 4,
-        tone: 1,
-        tags: ["rust", "nitro-ui"],
-        badgeLabel: "LIVE",
-        badgeHighlighted: true
-      )
-      guard surface.applyNvPropsBytes(propsBytes) else {
-        fail("applyNvPropsBytes returned false", surface)
+      guard surface.attachNvInterface(nv_export_interface_embed_card(), surfaceId: surface.nvSurfaceId) else {
+        fail("attachNvInterface(nv_export_interface_embed_card) failed", surface)
       }
-    } catch {
-      fail("BinWriter props encoding failed: \(error)", surface)
-    }
+      surface.renderNvFrame()
+      surface.layoutIfNeeded()
+      pumpMainRunLoop(0.05)
 
-    surface.renderNvFrame()
-    surface.layoutIfNeeded()
+      let initialNodeCount = Int(surface.nvNodeCount)
+      fields["node_count"] = initialNodeCount
+      guard initialNodeCount >= 5 else {
+        fail("expected >= 5 rendered EmbedCard nodes, got \(initialNodeCount)", surface)
+      }
+
+      do {
+        let propsBytes = try encodeEmbedCardProps(
+          title: "Nitro Sim E2E",
+          count: 4,
+          tone: 1,
+          tags: ["rust", "nitro-ui"],
+          badgeLabel: "LIVE",
+          badgeHighlighted: true
+        )
+        guard surface.applyNvPropsBytes(propsBytes) else {
+          fail("applyNvPropsBytes returned false", surface)
+        }
+      } catch {
+        fail("BinWriter props encoding failed: \(error)", surface)
+      }
+
+      surface.renderNvFrame()
+      surface.layoutIfNeeded()
+      pumpMainRunLoop(0.05)
+
+      let allLabels = collectLabels(in: surface).map(labelText)
+      guard findLabel(in: surface, matching: "Nitro Sim E2E") != nil else {
+        fail("updated title label 'Nitro Sim E2E' not found; labels=\(allLabels)", surface)
+      }
+      guard findLabel(in: surface, matching: "Count: 4") != nil else {
+        fail("updated count label 'Count: 4' not found; labels=\(allLabels)", surface)
+      }
+      guard findLabel(in: surface, matching: "LIVE") != nil else {
+        fail("badge label 'LIVE' not found; labels=\(allLabels)", surface)
+      }
+      guard findLabel(in: surface, matching: "#rust") != nil,
+            findLabel(in: surface, matching: "#nitro-ui") != nil
+      else {
+        fail("tag labels '#rust' / '#nitro-ui' not found; labels=\(allLabels)", surface)
+      }
+      fields["post_props_title"] = "Nitro Sim E2E"
+      fields["post_props_count"] = "Count: 4"
+      fields["post_props_badge"] = "LIVE"
+
+      var measured = CGSize.zero
+      guard surface.measureNvSurface(withMaxWidth: 390.0, maxHeight: 0.0, outSize: &measured),
+            measured.width > 0, measured.height > 0
+      else {
+        fail("measureNvSurfaceWithMaxWidth failed or returned empty size: \(measured)", surface)
+      }
+      fields["measured_size"] = [Double(measured.width), Double(measured.height)]
+
+      guard let incLabel = findLabel(in: surface, matching: "+1 Increment"),
+            let incButton = incLabel.superview,
+            incButton.tag > 0
+      else {
+        fail("could not find '+1 Increment' button subview with valid node tag", surface)
+      }
+
+      guard incButton.isUserInteractionEnabled,
+            let pressRecognizer = incButton.gestureRecognizers?.first(where: {
+              NSStringFromClass(type(of: $0)) == "NvAppleNodePressRecognizer"
+            }),
+            pressRecognizer.isEnabled,
+            pressRecognizer.view === incButton
+      else {
+        fail("'+1 Increment' button missing enabled NvAppleNodePressRecognizer", surface)
+      }
+      fields["press_recognizer_attached"] = true
+
+      let tapPoint = CGPoint(x: incButton.bounds.midX, y: incButton.bounds.midY)
+      let surfacePoint = surface.convert(tapPoint, from: incButton)
+      let hitView = surface.hitTest(surfacePoint, with: nil)
+      guard isDescendant(hitView, of: incButton) else {
+        fail("UIKit hitTest at '+1 Increment' center missed button, got \(String(describing: hitView))", surface)
+      }
+      fields["hit_test_passed"] = true
+
+      surface.simulatePress(onNodeId: UInt32(incButton.tag), at: tapPoint)
+      surface.renderNvFrame()
+      pumpMainRunLoop(0.05)
+
+      guard findLabel(in: surface, matching: "Count: 5") != nil else {
+        let labels = collectLabels(in: surface).map(labelText)
+        fail("tap did not increment count to 'Count: 5'; labels=\(labels)", surface)
+      }
+      fields["post_tap_count"] = "Count: 5"
+
+      guard let tapEv = incrementEvents.last, tapEv.newCount == 5, tapEv.source == "button" else {
+        fail("missing expected binary on_increment(5, 'button') event; events=\(incrementEvents)", surface)
+      }
+      fields["tap_event_source"] = tapEv.source
+
+      do {
+        surface.dispatchNvCustomEvent("reset_count", payloadBytes: try encodeEmptyMap())
+      } catch {
+        fail("failed encoding reset_count payload: \(error)", surface)
+      }
+      surface.renderNvFrame()
+      pumpMainRunLoop(0.05)
+
+      guard findLabel(in: surface, matching: "Count: 0") != nil else {
+        let labels = collectLabels(in: surface).map(labelText)
+        fail("reset_count did not reset count to 'Count: 0'; labels=\(labels)", surface)
+      }
+      fields["post_reset_count"] = "Count: 0"
+
+      guard let resetEv = incrementEvents.last, resetEv.newCount == 0, resetEv.source == "reset" else {
+        fail("missing expected binary on_increment(0, 'reset') event; events=\(incrementEvents)", surface)
+      }
+      fields["reset_event_source"] = resetEv.source
+      fields["increment_event_count"] = incrementEvents.count
+
+      surface.onNvEventBytes = nil
+      surface.teardownNvSession()
+      surface.removeFromSuperview()
+      window.rootViewController = nil
+    }
     pumpMainRunLoop(0.05)
-
-    let allLabels = collectLabels(in: surface).map(labelText)
-    guard findLabel(in: surface, matching: "Nitro Sim E2E") != nil else {
-      fail("updated title label 'Nitro Sim E2E' not found; labels=\(allLabels)", surface)
+    guard weakSurface == nil else {
+      fail("RCTNvComponentView leaked after teardownNvSession + removeFromSuperview", nil)
     }
-    guard findLabel(in: surface, matching: "Count: 4") != nil else {
-      fail("updated count label 'Count: 4' not found; labels=\(allLabels)", surface)
-    }
-    guard findLabel(in: surface, matching: "LIVE") != nil else {
-      fail("badge label 'LIVE' not found; labels=\(allLabels)", surface)
-    }
-    guard findLabel(in: surface, matching: "#rust") != nil,
-          findLabel(in: surface, matching: "#nitro-ui") != nil
-    else {
-      fail("tag labels '#rust' / '#nitro-ui' not found; labels=\(allLabels)", surface)
-    }
-    fields["post_props_title"] = "Nitro Sim E2E"
-    fields["post_props_count"] = "Count: 4"
-    fields["post_props_badge"] = "LIVE"
-
-    var measured = CGSize.zero
-    guard surface.measureNvSurface(withMaxWidth: 390.0, maxHeight: 0.0, outSize: &measured),
-          measured.width > 0, measured.height > 0
-    else {
-      fail("measureNvSurfaceWithMaxWidth failed or returned empty size: \(measured)", surface)
-    }
-    fields["measured_size"] = [Double(measured.width), Double(measured.height)]
-
-    guard let incLabel = findLabel(in: surface, matching: "+1 Increment"),
-          let incButton = incLabel.superview,
-          incButton.tag > 0
-    else {
-      fail("could not find '+1 Increment' button subview with valid node tag", surface)
-    }
-
-    let tapPoint = CGPoint(x: incButton.bounds.midX, y: incButton.bounds.midY)
-    let surfacePoint = surface.convert(tapPoint, from: incButton)
-    let hitView = surface.hitTest(surfacePoint, with: nil)
-    guard isDescendant(hitView, of: incButton) else {
-      fail("UIKit hitTest at '+1 Increment' center missed button, got \(String(describing: hitView))", surface)
-    }
-    fields["hit_test_passed"] = true
-
-    surface.simulatePress(onNodeId: UInt32(incButton.tag), at: tapPoint)
-    surface.renderNvFrame()
-    pumpMainRunLoop(0.05)
-
-    guard findLabel(in: surface, matching: "Count: 5") != nil else {
-      let labels = collectLabels(in: surface).map(labelText)
-      fail("tap did not increment count to 'Count: 5'; labels=\(labels)", surface)
-    }
-    fields["post_tap_count"] = "Count: 5"
-
-    guard let tapEv = incrementEvents.last, tapEv.newCount == 5, tapEv.source == "button" else {
-      fail("missing expected binary on_increment(5, 'button') event; events=\(incrementEvents)", surface)
-    }
-    fields["tap_event_source"] = tapEv.source
-
-    do {
-      surface.dispatchNvCustomEvent("reset_count", payloadBytes: try encodeEmptyMap())
-    } catch {
-      fail("failed encoding reset_count payload: \(error)", surface)
-    }
-    surface.renderNvFrame()
-    pumpMainRunLoop(0.05)
-
-    guard findLabel(in: surface, matching: "Count: 0") != nil else {
-      let labels = collectLabels(in: surface).map(labelText)
-      fail("reset_count did not reset count to 'Count: 0'; labels=\(labels)", surface)
-    }
-    fields["post_reset_count"] = "Count: 0"
-
-    guard let resetEv = incrementEvents.last, resetEv.newCount == 0, resetEv.source == "reset" else {
-      fail("missing expected binary on_increment(0, 'reset') event; events=\(incrementEvents)", surface)
-    }
-    fields["reset_event_source"] = resetEv.source
-    fields["increment_event_count"] = incrementEvents.count
-
-    surface.teardownNvSession()
+    fields["teardown_deallocated"] = true
     fields["detail"] = "all NitroUI kit SwiftPM + NvRuntime.xcframework + NvEmbedCardCore.xcframework + BinWriter/BinReader + UIKit live Simulator assertions passed"
     writeMarkerAndExit(passed: true, fields: fields)
   }

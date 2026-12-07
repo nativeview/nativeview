@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
-#import "RCTNvComponentView.h"
+#import <nv/apple/node_press.h>
+#import <nv/apple/uikit_surface_view.h>
 #include <nv/host/bin_codec.hpp>
 
 #include <cmath>
@@ -10,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-@interface EmbedCardComponentView : RCTNvComponentView
+@interface EmbedCardComponentView : NvUiKitSurfaceView
 @end
 
 namespace {
@@ -144,140 +145,164 @@ void run_probe(UIWindow *window) {
       @"post_props_title" : @"",
       @"post_props_count" : @"",
       @"post_props_badge" : @"",
+      @"press_recognizer_attached" : @NO,
       @"hit_test_passed" : @NO,
       @"post_tap_count" : @"",
       @"post_reset_count" : @"",
       @"tap_event_source" : @"",
       @"reset_event_source" : @"",
       @"increment_event_count" : @0,
+      @"teardown_deallocated" : @NO,
       @"detail" : @"",
     }];
 
-    auto fail = [&](const std::string &reason, RCTNvComponentView *_Nullable view) -> void {
+    auto fail = [&](const std::string &reason, NvUiKitSurfaceView *_Nullable view) -> void {
       if (view != nil) [view teardownNvSession];
       fields[@"detail"] = @(reason.c_str());
       write_marker_and_exit(false, fields);
     };
 
-    UIViewController *vc = [[UIViewController alloc] init];
-    vc.view.backgroundColor = UIColor.blackColor;
-    EmbedCardComponentView *card =
-        [[EmbedCardComponentView alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
-    [vc.view addSubview:card];
-    window.rootViewController = vc;
-    [window makeKeyAndVisible];
-    [vc.view layoutIfNeeded];
-    pump_main_runloop(0.05);
+    __weak EmbedCardComponentView *weakCard = nil;
+    @autoreleasepool {
+      UIViewController *vc = [[UIViewController alloc] init];
+      vc.view.backgroundColor = UIColor.blackColor;
+      EmbedCardComponentView *card =
+          [[EmbedCardComponentView alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
+      weakCard = card;
+      [vc.view addSubview:card];
+      window.rootViewController = vc;
+      [window makeKeyAndVisible];
+      [vc.view layoutIfNeeded];
+      pump_main_runloop(0.05);
 
-    auto events = std::make_shared<std::vector<IncrementEvent>>();
-    card.onNvEventBytes = ^(NSString *eventName, NSData *payloadBytes) {
-      if ([eventName isEqualToString:@"on_increment"] ||
-          [eventName isEqualToString:@"increment"] ||
-          [eventName isEqualToString:@"onIncrement"]) {
-        IncrementEvent ev{};
-        if (decode_increment_event(payloadBytes, ev)) {
-          events->push_back(std::move(ev));
+      auto events = std::make_shared<std::vector<IncrementEvent>>();
+      card.onNvEventBytes = ^(NSString *eventName, NSData *payloadBytes) {
+        if ([eventName isEqualToString:@"on_increment"]) {
+          IncrementEvent ev{};
+          if (decode_increment_event(payloadBytes, ev)) {
+            events->push_back(std::move(ev));
+          }
+        }
+      };
+
+      // `ComponentViewBase::initWithFrame:` already auto-attaches `[self defaultNvGetInterface]`.
+      NvGetInterfaceFn iface = [card defaultNvGetInterface];
+      if (iface == nullptr) {
+        fail("EmbedCardComponentView defaultNvGetInterface returned NULL", card);
+        return;
+      }
+      fields[@"default_interface_resolved"] = @YES;
+
+      [card renderNvFrame];
+      [card layoutIfNeeded];
+      pump_main_runloop(0.05);
+
+      const uint32_t nodeCount = card.nvNodeCount;
+      fields[@"node_count"] = @(nodeCount);
+      if (nodeCount < 5u) {
+        fail("expected >= 5 rendered EmbedCard nodes, got " + std::to_string(nodeCount), card);
+        return;
+      }
+
+      if (![card applyNvPropsBytes:encode_embed_card_props()]) {
+        fail("applyNvPropsBytes failed", card);
+        return;
+      }
+      [card renderNvFrame];
+      [card layoutIfNeeded];
+      pump_main_runloop(0.05);
+
+      if (find_label(card, @"RN Sim E2E") == nil ||
+          find_label(card, @"Count: 3") == nil ||
+          find_label(card, @"RN") == nil ||
+          find_label(card, @"#rust") == nil ||
+          find_label(card, @"#fabric") == nil) {
+        fail("expected EmbedCard UILabel subviews not found after binary set_props", card);
+        return;
+      }
+      fields[@"post_props_title"] = @"RN Sim E2E";
+      fields[@"post_props_count"] = @"Count: 3";
+      fields[@"post_props_badge"] = @"RN";
+
+      const CGSize measured = [card sizeThatFits:CGSizeMake(390.0, 0.0)];
+      fields[@"measured_size"] = @[ @(finite_or_zero(measured.width)), @(finite_or_zero(measured.height)) ];
+      if (measured.width <= 0.0 || measured.height <= 0.0) {
+        fail("EmbedCardComponentView sizeThatFits returned invalid size", card);
+        return;
+      }
+
+      UILabel *incLabel = find_label(card, @"+1 Increment");
+      UIView *incButton = incLabel.superview;
+      if (incLabel == nil || incButton == nil || incButton.tag <= 0) {
+        fail("could not find '+1 Increment' button subview with valid node tag", card);
+        return;
+      }
+
+      NvAppleNodePressRecognizer *pressRecognizer = nil;
+      for (UIGestureRecognizer *gr in incButton.gestureRecognizers) {
+        if ([gr isKindOfClass:[NvAppleNodePressRecognizer class]]) {
+          pressRecognizer = (NvAppleNodePressRecognizer *)gr;
+          break;
         }
       }
-    };
+      if (!incButton.userInteractionEnabled || pressRecognizer == nil ||
+          !pressRecognizer.enabled || pressRecognizer.view != incButton) {
+        fail("'+1 Increment' button missing enabled NvAppleNodePressRecognizer", card);
+        return;
+      }
+      fields[@"press_recognizer_attached"] = @YES;
 
-    NvGetInterfaceFn iface = [card defaultNvGetInterface];
-    if (iface == nullptr) {
-      fail("EmbedCardComponentView defaultNvGetInterface returned NULL", card);
-      return;
-    }
-    fields[@"default_interface_resolved"] = @YES;
+      const CGPoint tapPoint = CGPointMake(CGRectGetMidX(incButton.bounds), CGRectGetMidY(incButton.bounds));
+      const CGPoint hitPoint = [card convertPoint:tapPoint fromView:incButton];
+      UIView *hitView = [card hitTest:hitPoint withEvent:nil];
+      if (!is_descendant(hitView, incButton)) {
+        fail("UIKit hitTest at '+1 Increment' center missed button", card);
+        return;
+      }
+      fields[@"hit_test_passed"] = @YES;
 
-    if (![card attachNvInterface:iface surfaceId:card.nvSurfaceId]) {
-      fail("attachNvInterface(EmbedCard) failed", card);
-      return;
+      [card simulatePressOnNodeId:static_cast<uint32_t>(incButton.tag) atPoint:tapPoint];
+      [card renderNvFrame];
+      pump_main_runloop(0.05);
+
+      if (find_label(card, @"Count: 4") == nil) {
+        fail("tap did not increment count to 'Count: 4'", card);
+        return;
+      }
+      fields[@"post_tap_count"] = @"Count: 4";
+      if (events->empty() || events->back().new_count != 4 || events->back().source != "button") {
+        fail("missing expected binary on_increment(4, 'button') event", card);
+        return;
+      }
+      fields[@"tap_event_source"] = @(events->back().source.c_str());
+
+      [card dispatchNvCustomEvent:@"reset_count" payloadBytes:encode_empty_map()];
+      [card renderNvFrame];
+      pump_main_runloop(0.05);
+
+      if (find_label(card, @"Count: 0") == nil) {
+        fail("reset_count did not reset count to 'Count: 0'", card);
+        return;
+      }
+      fields[@"post_reset_count"] = @"Count: 0";
+      if (events->empty() || events->back().new_count != 0 || events->back().source != "reset") {
+        fail("missing expected binary on_increment(0, 'reset') event", card);
+        return;
+      }
+      fields[@"reset_event_source"] = @(events->back().source.c_str());
+      fields[@"increment_event_count"] = @(static_cast<NSUInteger>(events->size()));
+
+      card.onNvEventBytes = nil;
+      [card teardownNvSession];
+      [card removeFromSuperview];
+      window.rootViewController = nil;
     }
-    [card renderNvFrame];
-    [card layoutIfNeeded];
     pump_main_runloop(0.05);
-
-    const uint32_t nodeCount = card.nvNodeCount;
-    fields[@"node_count"] = @(nodeCount);
-    if (nodeCount < 5u) {
-      fail("expected >= 5 rendered EmbedCard nodes, got " + std::to_string(nodeCount), card);
+    if (weakCard != nil) {
+      fail("EmbedCardComponentView leaked after teardownNvSession + removeFromSuperview", nil);
       return;
     }
-
-    if (![card applyNvPropsBytes:encode_embed_card_props()]) {
-      fail("applyNvPropsBytes failed", card);
-      return;
-    }
-    [card renderNvFrame];
-    [card layoutIfNeeded];
-    pump_main_runloop(0.05);
-
-    if (find_label(card, @"RN Sim E2E") == nil ||
-        find_label(card, @"Count: 3") == nil ||
-        find_label(card, @"RN") == nil ||
-        find_label(card, @"#rust") == nil ||
-        find_label(card, @"#fabric") == nil) {
-      fail("expected EmbedCard UILabel subviews not found after binary set_props", card);
-      return;
-    }
-    fields[@"post_props_title"] = @"RN Sim E2E";
-    fields[@"post_props_count"] = @"Count: 3";
-    fields[@"post_props_badge"] = @"RN";
-
-    const CGSize measured = [card sizeThatFits:CGSizeMake(390.0, 0.0)];
-    fields[@"measured_size"] = @[ @(finite_or_zero(measured.width)), @(finite_or_zero(measured.height)) ];
-    if (measured.width <= 0.0 || measured.height <= 0.0) {
-      fail("EmbedCardComponentView sizeThatFits returned invalid size", card);
-      return;
-    }
-
-    UILabel *incLabel = find_label(card, @"+1 Increment");
-    UIView *incButton = incLabel.superview;
-    if (incLabel == nil || incButton == nil || incButton.tag <= 0) {
-      fail("could not find '+1 Increment' button subview with valid node tag", card);
-      return;
-    }
-
-    const CGPoint tapPoint = CGPointMake(CGRectGetMidX(incButton.bounds), CGRectGetMidY(incButton.bounds));
-    const CGPoint hitPoint = [card convertPoint:tapPoint fromView:incButton];
-    UIView *hitView = [card hitTest:hitPoint withEvent:nil];
-    if (!is_descendant(hitView, incButton)) {
-      fail("UIKit hitTest at '+1 Increment' center missed button", card);
-      return;
-    }
-    fields[@"hit_test_passed"] = @YES;
-
-    [card simulatePressOnNodeId:static_cast<uint32_t>(incButton.tag) atPoint:tapPoint];
-    [card renderNvFrame];
-    pump_main_runloop(0.05);
-
-    if (find_label(card, @"Count: 4") == nil) {
-      fail("tap did not increment count to 'Count: 4'", card);
-      return;
-    }
-    fields[@"post_tap_count"] = @"Count: 4";
-    if (events->empty() || events->back().new_count != 4 || events->back().source != "button") {
-      fail("missing expected binary on_increment(4, 'button') event", card);
-      return;
-    }
-    fields[@"tap_event_source"] = @(events->back().source.c_str());
-
-    [card dispatchNvCustomEvent:@"reset_count" payloadBytes:encode_empty_map()];
-    [card renderNvFrame];
-    pump_main_runloop(0.05);
-
-    if (find_label(card, @"Count: 0") == nil) {
-      fail("reset_count did not reset count to 'Count: 0'", card);
-      return;
-    }
-    fields[@"post_reset_count"] = @"Count: 0";
-    if (events->empty() || events->back().new_count != 0 || events->back().source != "reset") {
-      fail("missing expected binary on_increment(0, 'reset') event", card);
-      return;
-    }
-    fields[@"reset_event_source"] = @(events->back().source.c_str());
-    fields[@"increment_event_count"] = @(static_cast<NSUInteger>(events->size()));
-
-    [card teardownNvSession];
+    fields[@"teardown_deallocated"] = @YES;
     fields[@"detail"] = @"all RN kit ObjC++ + EmbedCardComponentView + NvRuntime.xcframework + NvEmbedCardCore.xcframework + live UIKit Simulator assertions passed";
     write_marker_and_exit(true, fields);
   });

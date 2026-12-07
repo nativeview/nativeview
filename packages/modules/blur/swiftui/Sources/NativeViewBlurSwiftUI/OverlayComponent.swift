@@ -55,83 +55,57 @@ public struct NvBlurSurfaceDescriptor: Identifiable, Equatable, Sendable {
     }
 }
 
+#if !os(watchOS)
+@MainActor
+private func nvMakeBlurSurfaceView(for descriptor: NvBlurSurfaceDescriptor) -> NvAppleBlurSurfaceView {
+    let view = NvAppleBlurSurfaceView(frame: CGRect(origin: .zero, size: descriptor.frame.size))
+    nvApplyBlurSurface(descriptor, to: view)
+    return view
+}
+
+@MainActor
+private func nvApplyBlurSurface(_ descriptor: NvBlurSurfaceDescriptor, to view: NvAppleBlurSurfaceView) {
+    view.applyBlurMaterialRaw(
+        descriptor.props.material.rawValue,
+        intensity: descriptor.props.intensity,
+        hasTint: descriptor.props.tint != nil,
+        tintRgba: descriptor.props.tint?.packed ?? 0,
+        baseOpacity: Float(descriptor.baseOpacity),
+        visible: true,
+        cornerRadius: descriptor.cornerRadius
+    )
+}
+
+@MainActor
+private func nvDismantleBlurSurfaceView(_ view: NvAppleBlurSurfaceView) {
+    view.applyBlurMaterialRaw(
+        NvBlurMaterial.regular.rawValue,
+        intensity: 0,
+        hasTint: false,
+        tintRgba: 0,
+        baseOpacity: 0,
+        visible: false,
+        cornerRadius: 0
+    )
+    view.removeFromSuperview()
+}
+#endif
+
 #if os(macOS)
 private struct NvPlatformBlurView: NSViewRepresentable {
     let descriptor: NvBlurSurfaceDescriptor
 
-    func makeNSView(context: Context) -> NvAppleBlurSurfaceView {
-        let view = NvAppleBlurSurfaceView(frame: CGRect(origin: .zero, size: descriptor.frame.size))
-        apply(to: view)
-        return view
-    }
-
-    func updateNSView(_ nsView: NvAppleBlurSurfaceView, context: Context) {
-        apply(to: nsView)
-    }
-
-    static func dismantleNSView(_ nsView: NvAppleBlurSurfaceView, coordinator: ()) {
-        nsView.applyBlurMaterialRaw(
-            NvBlurMaterial.regular.rawValue,
-            intensity: 0,
-            hasTint: false,
-            tintRgba: 0,
-            baseOpacity: 0,
-            visible: false,
-            cornerRadius: 0
-        )
-        nsView.removeFromSuperview()
-    }
-
-    private func apply(to view: NvAppleBlurSurfaceView) {
-        view.applyBlurMaterialRaw(
-            descriptor.props.material.rawValue,
-            intensity: descriptor.props.intensity,
-            hasTint: descriptor.props.tint != nil,
-            tintRgba: descriptor.props.tint?.packed ?? 0,
-            baseOpacity: Float(descriptor.baseOpacity),
-            visible: true,
-            cornerRadius: descriptor.cornerRadius
-        )
-    }
+    func makeNSView(context: Context) -> NvAppleBlurSurfaceView { nvMakeBlurSurfaceView(for: descriptor) }
+    func updateNSView(_ nsView: NvAppleBlurSurfaceView, context: Context) { nvApplyBlurSurface(descriptor, to: nsView) }
+    static func dismantleNSView(_ nsView: NvAppleBlurSurfaceView, coordinator: ()) { nvDismantleBlurSurfaceView(nsView) }
 }
 #elseif canImport(UIKit) && !os(watchOS)
 private struct NvPlatformBlurView: UIViewRepresentable {
     let descriptor: NvBlurSurfaceDescriptor
 
-    func makeUIView(context: Context) -> NvAppleBlurSurfaceView {
-        let view = NvAppleBlurSurfaceView(frame: CGRect(origin: .zero, size: descriptor.frame.size))
-        apply(to: view)
-        return view
-    }
-
-    func updateUIView(_ uiView: NvAppleBlurSurfaceView, context: Context) {
-        apply(to: uiView)
-    }
-
-    static func dismantleUIView(_ uiView: NvAppleBlurSurfaceView, coordinator: ()) {
-        uiView.applyBlurMaterialRaw(
-            NvBlurMaterial.regular.rawValue,
-            intensity: 0,
-            hasTint: false,
-            tintRgba: 0,
-            baseOpacity: 0,
-            visible: false,
-            cornerRadius: 0
-        )
-        uiView.removeFromSuperview()
-    }
-
-    private func apply(to view: NvAppleBlurSurfaceView) {
-        view.applyBlurMaterialRaw(
-            descriptor.props.material.rawValue,
-            intensity: descriptor.props.intensity,
-            hasTint: descriptor.props.tint != nil,
-            tintRgba: descriptor.props.tint?.packed ?? 0,
-            baseOpacity: Float(descriptor.baseOpacity),
-            visible: true,
-            cornerRadius: descriptor.cornerRadius
-        )
-    }
+    func makeUIView(context: Context) -> NvAppleBlurSurfaceView { nvMakeBlurSurfaceView(for: descriptor) }
+    func updateUIView(_ uiView: NvAppleBlurSurfaceView, context: Context) { nvApplyBlurSurface(descriptor, to: uiView) }
+    static func dismantleUIView(_ uiView: NvAppleBlurSurfaceView, coordinator: ()) { nvDismantleBlurSurfaceView(uiView) }
 }
 #endif
 

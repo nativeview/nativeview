@@ -5,11 +5,15 @@
 # (`NvEmbedCardCore.xcframework` + `EmbedCardComponentView.generated.mm`), compiles them into
 # an iOS Simulator `.app` bundle, boots an available iPhone Simulator (never shutting down a
 # user-booted simulator), verifies dynamic framework loading, `EmbedCardComponentView`
-# rendering, binary `nv::host::BinWriter`/`BinReader` props & outbound events, `sizeThatFits`,
-# UIKit `hitTest` + tap dispatch, `reset_count`, and clean teardown, then cleans up on EXIT.
+# auto-attach & rendering, binary `nv::host::BinWriter`/`BinReader` props & outbound events,
+# `sizeThatFits`, `NvAppleNodePressRecognizer`, UIKit `hitTest` + tap dispatch, `reset_count`,
+# and ARC teardown, then cleans up on EXIT/INT/TERM.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# shellcheck source=scripts/lib/ios-sim-e2e.sh
+source "$REPO_ROOT/scripts/lib/ios-sim-e2e.sh"
+
 KIT_DIR="$REPO_ROOT/hosts/rn-kit"
 CARGO_TARGET_ROOT="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
 PKG_DIR="$CARGO_TARGET_ROOT/embed-card-rn-pkg"
@@ -18,7 +22,14 @@ SKIP_BUILD=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-build) SKIP_BUILD=1; shift ;;
-    --pkg-dir) PKG_DIR="$2"; shift 2 ;;
+    --pkg-dir)
+      if [ $# -lt 2 ]; then
+        echo "error: --pkg-dir requires a path argument" >&2
+        exit 2
+      fi
+      PKG_DIR="$2"
+      shift 2
+      ;;
     -h|--help)
       echo "usage: $0 [--skip-build] [--pkg-dir <path>]"
       exit 0
@@ -35,15 +46,15 @@ TIMEOUT_SEC="${NV_RN_E2E_TIMEOUT_SEC:-60}"
 BOOT_TIMEOUT_SEC="${NV_RN_E2E_BOOT_TIMEOUT_SEC:-120}"
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
-  RUSTC_WRAPPER= CARGO_INCREMENTAL=0 \
+  RUSTC_WRAPPER='' CARGO_INCREMENTAL=0 \
     cargo run --locked -p nativeview-cli -- build --kit rn --platforms ios-sim
-  RUSTC_WRAPPER= CARGO_INCREMENTAL=0 \
+  RUSTC_WRAPPER='' CARGO_INCREMENTAL=0 \
     cargo run --locked -p nativeview-cli -- build "$REPO_ROOT/examples/embed-card" \
       --target rn-pkg --platforms ios-sim --out "$PKG_DIR"
 fi
 
-RUNTIME_FW="$(find "$KIT_DIR/ios/NvRuntime.xcframework" -maxdepth 2 -name 'NvRuntime.framework' -path '*simulator*' | head -n 1)"
-CARD_FW="$(find "$PKG_DIR/ios/NvEmbedCardCore.xcframework" -maxdepth 2 -name 'NvEmbedCardCore.framework' -path '*simulator*' | head -n 1)"
+RUNTIME_FW="$(nv_ios_sim_find_framework "$KIT_DIR/ios/NvRuntime.xcframework" 'NvRuntime.framework')"
+CARD_FW="$(nv_ios_sim_find_framework "$PKG_DIR/ios/NvEmbedCardCore.xcframework" 'NvEmbedCardCore.framework')"
 CARD_MM="$PKG_DIR/ios/EmbedCardComponentView.generated.mm"
 HOST_DIR="$KIT_DIR/ios/nv-host"
 
@@ -54,76 +65,15 @@ for req in "$RUNTIME_FW" "$CARD_FW" "$CARD_MM" "$HOST_DIR/ios-shell/RCTNvCompone
   fi
 done
 
-SIM_INFO="$(xcrun simctl list devices available -j | jq -r '
-  [
-    .devices | to_entries[]
-    | select(.key | contains("iOS"))
-    | .key as $rt
-    | .value[]
-    | select(.isAvailable == true and ((.name // "") | contains("iPhone")))
-    | { rt: $rt, name: .name, udid: .udid, state: (.state // "") }
-  ]
-  | ([ .[] | select(.state == "Booted") ] | last)
-    // (sort_by(.rt, .name) | last)
-  | if . == null then empty else "\(.udid)\t\(.state)\t\(.name)\t\(.rt)" end
-')" || SIM_INFO=""
-
-if [ -z "$SIM_INFO" ]; then
-  echo "error: no available iPhone iOS Simulator device found" >&2
-  exit 1
-fi
-
-IFS=$'\t' read -r SIM_UDID SIM_INITIAL_STATE SIM_NAME SIM_RUNTIME <<<"$SIM_INFO"
-WE_BOOTED_SIM=0
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nv-rn-kit-e2e.XXXXXX")"
 OBJ_DIR="$TMP_DIR/obj"
 APP_BUNDLE="$TMP_DIR/NvRnKitE2E.app"
 RESULT_FILE="$TMP_DIR/result.json"
 APP_LOG="$TMP_DIR/app.log"
-ACTIVE_CHILD_PID=""
+nv_ios_sim_register_traps
+nv_ios_sim_discover
 
-run_with_timeout() {
-  local timeout_sec="$1"
-  shift
-  "$@" &
-  ACTIVE_CHILD_PID=$!
-  local elapsed=0
-  while kill -0 "$ACTIVE_CHILD_PID" 2>/dev/null; do
-    if [ "$elapsed" -ge "$timeout_sec" ]; then
-      kill "$ACTIVE_CHILD_PID" 2>/dev/null || true
-      sleep 1
-      kill -9 "$ACTIVE_CHILD_PID" 2>/dev/null || true
-      wait "$ACTIVE_CHILD_PID" 2>/dev/null || true
-      ACTIVE_CHILD_PID=""
-      return 124
-    fi
-    sleep 1
-    elapsed=$((elapsed + 1))
-  done
-  local rc=0
-  wait "$ACTIVE_CHILD_PID" || rc=$?
-  ACTIVE_CHILD_PID=""
-  return "$rc"
-}
-
-cleanup() {
-  if [ -n "${ACTIVE_CHILD_PID:-}" ]; then
-    kill -9 "$ACTIVE_CHILD_PID" 2>/dev/null || true
-    wait "$ACTIVE_CHILD_PID" 2>/dev/null || true
-    ACTIVE_CHILD_PID=""
-  fi
-  if [ -n "${SIM_UDID:-}" ]; then
-    xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-    xcrun simctl uninstall "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-    if [ "$WE_BOOTED_SIM" -eq 1 ]; then
-      xcrun simctl shutdown "$SIM_UDID" >/dev/null 2>&1 || true
-    fi
-  fi
-  rm -rf "$TMP_DIR"
-}
-trap cleanup EXIT
-
-echo "RN Kit iOS Simulator E2E: device='$SIM_NAME' udid=$SIM_UDID runtime=$SIM_RUNTIME (initial=$SIM_INITIAL_STATE)"
+nv_ios_sim_log_device "RN Kit iOS Simulator E2E"
 
 # 1. Compile staged RN kit ObjC/ObjC++ host sources + generated EmbedCardComponentView + probe.
 SDK_PATH="$(xcrun --sdk iphonesimulator --show-sdk-path)"
@@ -135,7 +85,6 @@ else
 fi
 
 INCLUDES=(
-  "-I$HOST_DIR/ios-shell"
   "-I$HOST_DIR/include"
   "-I$HOST_DIR/apple/include"
   "-I$HOST_DIR/apple/Sources/NativeViewAppleCore/include"
@@ -157,16 +106,20 @@ do
   [ -f "$src" ] || continue
   obj="$OBJ_DIR/${idx}_$(basename "$src").o"
   idx=$((idx + 1))
+  extra_inc=()
+  if [ "$src" = "$HOST_DIR/ios-shell/RCTNvComponentView.mm" ] || [ "$src" = "$CARD_MM" ]; then
+    extra_inc+=("-I$HOST_DIR/ios-shell")
+  fi
   if [[ "$src" == *.m ]]; then
     xcrun --sdk iphonesimulator clang \
       -target "$TARGET_TRIPLE" -isysroot "$SDK_PATH" \
       -std=c11 -fobjc-arc -Wall -Wextra -Werror \
-      "${INCLUDES[@]}" -c "$src" -o "$obj"
+      "${INCLUDES[@]}" "${extra_inc[@]}" -c "$src" -o "$obj"
   else
     xcrun --sdk iphonesimulator clang++ \
       -target "$TARGET_TRIPLE" -isysroot "$SDK_PATH" \
       -std=c++20 -fobjc-arc -Wall -Wextra -Werror -Wno-nullability-extension \
-      "${INCLUDES[@]}" -c "$src" -o "$obj"
+      "${INCLUDES[@]}" "${extra_inc[@]}" -c "$src" -o "$obj"
   fi
   OBJS+=("$obj")
 done
@@ -249,56 +202,10 @@ codesign --force --sign - "$APP_BUNDLE/Frameworks/NvRuntime.framework" >/dev/nul
 codesign --force --sign - "$APP_BUNDLE/Frameworks/NvEmbedCardCore.framework" >/dev/null 2>&1
 codesign --force --sign - "$APP_BUNDLE" >/dev/null 2>&1
 
-# 3. Boot simulator headlessly (if not already booted) and wait for SpringBoard readiness.
-if [ "$SIM_INITIAL_STATE" != "Booted" ]; then
-  xcrun simctl boot "$SIM_UDID" >/dev/null 2>&1 || true
-  WE_BOOTED_SIM=1
-fi
-set +e
-run_with_timeout "$BOOT_TIMEOUT_SEC" xcrun simctl bootstatus "$SIM_UDID" -b >/dev/null
-BOOT_RC=$?
-set -e
-if [ "$BOOT_RC" -ne 0 ]; then
-  echo "error: iOS Simulator bootstatus failed (exit=$BOOT_RC, udid=$SIM_UDID)" >&2
-  exit 1
-fi
-
-# 4. Install and launch synchronously with `--console` under a hard timeout.
-xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
-
-set +e
-SIMCTL_CHILD_NV_RN_E2E_RESULT_PATH="$RESULT_FILE" \
-  xcrun simctl launch --console --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" >"$APP_LOG" 2>&1 &
-ACTIVE_CHILD_PID=$!
-ELAPSED=0
-TIMED_OUT=0
-while kill -0 "$ACTIVE_CHILD_PID" 2>/dev/null; do
-  if [ "$ELAPSED" -ge "$TIMEOUT_SEC" ]; then
-    TIMED_OUT=1
-    kill -9 "$ACTIVE_CHILD_PID" 2>/dev/null || true
-    xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-    break
-  fi
-  sleep 1
-  ELAPSED=$((ELAPSED + 1))
-done
-wait "$ACTIVE_CHILD_PID"
-LAUNCH_RC=$?
-ACTIVE_CHILD_PID=""
-set -e
-
-if [ "$TIMED_OUT" -ne 0 ] || [ "$LAUNCH_RC" -ne 0 ]; then
-  echo "error: RN Kit iOS Simulator E2E failed (timed_out=$TIMED_OUT exit=$LAUNCH_RC)" >&2
-  [ -f "$RESULT_FILE" ] && cat "$RESULT_FILE" >&2
-  [ -s "$APP_LOG" ] && cat "$APP_LOG" >&2
-  exit 1
-fi
-
-if [ ! -f "$RESULT_FILE" ]; then
-  echo "error: RN Kit iOS Simulator E2E exited 0 without result marker" >&2
-  [ -s "$APP_LOG" ] && cat "$APP_LOG" >&2
-  exit 1
-fi
+# 3. Boot simulator, install, and launch synchronously under hard timeouts.
+nv_ios_sim_boot "$BOOT_TIMEOUT_SEC"
+nv_ios_sim_install_and_launch "$APP_BUNDLE" "$TIMEOUT_SEC" "$RESULT_FILE" "$APP_LOG" \
+  SIMCTL_CHILD_NV_RN_E2E_RESULT_PATH="$RESULT_FILE"
 
 echo "RN Kit iOS Simulator E2E result: $(cat "$RESULT_FILE")"
 
@@ -309,12 +216,14 @@ jq -e '
   and .post_props_title == "RN Sim E2E"
   and .post_props_count == "Count: 3"
   and .post_props_badge == "RN"
+  and .press_recognizer_attached == true
   and .hit_test_passed == true
   and .post_tap_count == "Count: 4"
   and .post_reset_count == "Count: 0"
   and .tap_event_source == "button"
   and .reset_event_source == "reset"
   and .increment_event_count >= 2
+  and .teardown_deallocated == true
   and ((.measured_size[0] - 340.0) | fabs <= 1.0)
   and ((.measured_size[1] - 172.0) | fabs <= 1.0)
 ' "$RESULT_FILE" >/dev/null || {
