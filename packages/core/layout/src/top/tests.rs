@@ -12,7 +12,8 @@ use crate::DisplayEnv;
 
 const STATIC: DisplayEnv<'static> = DisplayEnv {
     media: None,
-    container_envs: None,
+    container_scopes: None,
+    container_records: None,
     interaction: None,
 };
 

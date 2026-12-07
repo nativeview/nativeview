@@ -2,7 +2,10 @@
 //! `CompositorScene` and the DisplayList oracle, and dragging a thumb via `resolve_mouse` moves
 //! the scroll offset and updates retained compositor pixels immediately.
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId};
+use nativeview_abi::{
+    ColorRgba, EventBatchBuf, EventFlags, InteractionEvent, NodeId, ScrollEvent, SurfaceId,
+    TimestampUs, NV_POINTER_TYPE_MOUSE,
+};
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_layout::PointerOutcomeFlags;
@@ -123,12 +126,34 @@ fn skia_thumb_drag_scrolls_and_updates_compositor_pixels_without_child_press() {
     assert_eq!(pixel_at(&before, 50, 50)[0], 240);
 
     // Grab thumb at (194, 10) and drag down to bottom (y=200 -> clamped scroll_y = 300).
-    let r_down = backend.resolve_mouse(&store, InteractionEvent::PointerDown, 194.0, 10.0, &mut out);
+    let send_mouse = |backend: &mut SkiaBackend,
+                      kind: InteractionEvent,
+                      x: f32,
+                      y: f32,
+                      buttons: u16,
+                      out: &mut EventBatchBuf| {
+        let mut inp = EventBatchBuf::with_capacity(1, 0);
+        inp.push_pointer_raw(
+            SurfaceId::ROOT,
+            TimestampUs(1_000),
+            kind,
+            x,
+            y,
+            1,
+            buttons,
+            NV_POINTER_TYPE_MOUSE,
+            EventFlags::EMPTY,
+        );
+        let v = inp.as_validated();
+        let ev = v.get(0).expect("mouse sample");
+        backend.resolve_pointer(&store, &ev, out).expect("resolved")
+    };
+    let r_down = send_mouse(&mut backend, InteractionEvent::PointerDown, 194.0, 10.0, 1, &mut out);
     assert!(r_down.outcome.contains(PointerOutcomeFlags::CONSUMED));
-    let r_move = backend.resolve_mouse(&store, InteractionEvent::PointerMove, 194.0, 200.0, &mut out);
+    let r_move = send_mouse(&mut backend, InteractionEvent::PointerMove, 194.0, 200.0, 1, &mut out);
     assert!(r_move.outcome.contains(PointerOutcomeFlags::CONSUMED) && r_move.scrolled);
     assert!((backend.scroll_offset(scroll).1 - 300.0).abs() < 0.5);
-    let r_up = backend.resolve_mouse(&store, InteractionEvent::PointerUp, 194.0, 200.0, &mut out);
+    let r_up = send_mouse(&mut backend, InteractionEvent::PointerUp, 194.0, 200.0, 0, &mut out);
     assert!(r_up.outcome.contains(PointerOutcomeFlags::CONSUMED));
 
     // No Press emitted to child; Scroll event emitted to container.

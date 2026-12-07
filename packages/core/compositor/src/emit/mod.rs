@@ -116,10 +116,21 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             self.layout_scene.compositor_scroll_shift(self.store, id);
         let (scroll_raw_x, scroll_raw_y) = self.layout_scene.scroll_offset(id);
         let (overscroll_x, overscroll_y) = self.layout_scene.scroll_overscroll(id);
-        let (content_w, content_h) = self
+        let raw_content = self
             .layout_scene
             .scroll_content_size(self.store, id)
             .unwrap_or((fallback_w, fallback_h));
+        let axes = self.layout_scene.scroll_axes_allow(self.store, id);
+        let (content_w, content_h) = nativeview_layout::effective_scrollbar_content(
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: fallback_w,
+                height: fallback_h,
+            },
+            raw_content,
+            axes,
+        );
         ScrollPropertyNode {
             scroll_shift_x,
             scroll_shift_y,

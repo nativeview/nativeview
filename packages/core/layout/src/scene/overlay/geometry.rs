@@ -175,4 +175,129 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             height: (y1 - y0).max(0.0),
         })
     }
+
+    /// Inverse-maps surface point `(x, y)` into `node_id`'s untransformed local layout space,
+    /// returning `(box_rect, local_x, local_y)` with zero heap allocations.
+    ///
+    /// Exact inverse of [`Self::visual_rect_of`] across ancestor transforms, scroll shifts, sticky
+    /// offsets, and top-layer overlay positioning; returns `None` when `node_id` has no layout box
+    /// or any transform along its ancestor chain is singular.
+    pub fn surface_point_to_local_box(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+        x: f32,
+        y: f32,
+    ) -> Option<(LayoutRect, f32, f32)> {
+        self.surface_point_to_local_box_with_transform(store, node_id, x, y, |_, base| base)
+    }
+
+    /// Like [`Self::surface_point_to_local_box`], resolving live animated transforms through
+    /// `resolve_transform`.
+    pub fn surface_point_to_local_box_with_transform(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+        x: f32,
+        y: f32,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) -> Option<(LayoutRect, f32, f32)> {
+        if let Some(ro) = self.overlays.get(node_id) {
+            let (px, py) =
+                match resolve_transform(node_id, self.effective_transform(store, node_id)) {
+                    Some(tf) if !tf.is_identity() => tf.inverse_map_surface_point(
+                        x,
+                        y,
+                        ro.origin_x,
+                        ro.origin_y,
+                        ro.width,
+                        ro.height,
+                    )?,
+                    _ => (x, y),
+                };
+            let rect = LayoutRect {
+                x: ro.origin_x,
+                y: ro.origin_y,
+                width: ro.width,
+                height: ro.height,
+            };
+            return Some((rect, px, py));
+        }
+
+        let base_rect = self.layout.layout_of(node_id)?;
+        let mut chain = [NodeId::NULL; MAX_TREE_DEPTH];
+        let mut depth = 0usize;
+        let mut ancestor = store.parent(node_id).filter(|&p| p != node_id);
+        while let Some(pid) = ancestor {
+            if depth >= MAX_TREE_DEPTH {
+                break;
+            }
+            chain[depth] = pid;
+            depth += 1;
+            if self.overlays.get(pid).is_some() {
+                break;
+            }
+            ancestor = store.parent(pid).filter(|&p| p != pid);
+        }
+
+        let (mut px, mut py) = (x, y);
+        for i in (0..depth).rev() {
+            let pid = chain[i];
+            if let Some(ro) = self.overlays.get(pid) {
+                if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
+                    && !tf.is_identity()
+                {
+                    (px, py) = tf.inverse_map_surface_point(
+                        px,
+                        py,
+                        ro.origin_x,
+                        ro.origin_y,
+                        ro.width,
+                        ro.height,
+                    )?;
+                }
+                if let Some(base) = self.layout.layout_of(pid) {
+                    px -= ro.origin_x - base.x;
+                    py -= ro.origin_y - base.y;
+                }
+            } else {
+                let (stx, sty) = self.compute_sticky_delta(store, pid);
+                if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
+                    && !tf.is_identity()
+                    && let Some(p_rect) = self.layout.layout_of(pid)
+                {
+                    (px, py) = tf.inverse_map_surface_point(
+                        px,
+                        py,
+                        p_rect.x + stx,
+                        p_rect.y + sty,
+                        p_rect.width,
+                        p_rect.height,
+                    )?;
+                }
+                px -= stx;
+                py -= sty;
+            }
+            let (sx, sy) = self.compositor_scroll_shift(store, pid);
+            px += sx;
+            py += sy;
+        }
+
+        let (own_sx, own_sy) = self.compute_sticky_delta(store, node_id);
+        if let Some(tf) = resolve_transform(node_id, self.effective_transform(store, node_id))
+            && !tf.is_identity()
+        {
+            (px, py) = tf.inverse_map_surface_point(
+                px,
+                py,
+                base_rect.x + own_sx,
+                base_rect.y + own_sy,
+                base_rect.width,
+                base_rect.height,
+            )?;
+        }
+        px -= own_sx;
+        py -= own_sy;
+        Some((base_rect, px, py))
+    }
 }

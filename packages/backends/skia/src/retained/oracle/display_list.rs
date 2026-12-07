@@ -404,11 +404,14 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         if !scope.hidden
             && in_clip
             && nativeview_layout::shows_scrollbars(self.store, id)
-            && let Some((cw, ch)) = self.layout_tree.scene().scroll_content_size(self.store, id)
+            && let Some(raw_content) = self.layout_tree.scene().scroll_content_size(self.store, id)
         {
+            let axes = self.layout_tree.scene().scroll_axes_allow(self.store, id);
+            let content =
+                nativeview_layout::effective_scrollbar_content(world_rect, raw_content, axes);
             let offset = self.layout_tree.scene().scroll_offset(id);
             let overscroll = self.layout_tree.scene().scroll_overscroll(id);
-            for_each_scrollbar_thumb(world_rect, offset, (cw, ch), overscroll, |r, rad, col| {
+            for_each_scrollbar_thumb(world_rect, offset, content, overscroll, |r, rad, col| {
                 self.ops.push(PaintOp::FillRoundedRect {
                     rect: r,
                     radius: rad,

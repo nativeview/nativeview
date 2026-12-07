@@ -8,12 +8,13 @@ use nativeview_abi::{
     EventBatchBuf, InteractionEvent, NodeId, SurfaceId, TimestampUs, ValidatedEvent,
     NV_POINTER_ID_ALL,
 };
-use nativeview_engine::tracker::PointerKey;
+use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_store::NodeStore;
 
 use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
 use crate::scene::{
-    scrollbar_thumb_drag_offset, scrollbar_thumbs, shows_scrollbars, LaidOutScene,
+    effective_scrollbar_content, scrollbar_thumb_drag_offset, scrollbar_thumbs, shows_scrollbars,
+    LaidOutScene,
 };
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
@@ -80,13 +81,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut cur = painted?;
         for _ in 0..MAX_TREE_DEPTH {
             if shows_scrollbars(store, cur)
-                && let Some(rect) = self.visual_rect_of(store, cur)
-                && x >= rect.x
-                && x <= rect.x + rect.width
-                && y >= rect.y
-                && y <= rect.y + rect.height
-                && let Some(content) = self.scroll_content_size(store, cur)
+                && let Some((rect, lx, ly)) = self.surface_point_to_local_box(store, cur, x, y)
+                && lx >= rect.x
+                && lx <= rect.x + rect.width
+                && ly >= rect.y
+                && ly <= rect.y + rect.height
+                && let Some(raw_content) = self.scroll_content_size(store, cur)
             {
+                let axes = self.scroll_axes_allow(store, cur);
+                let content = effective_scrollbar_content(rect, raw_content, axes);
                 let scroll = self.scroll_offset(cur);
                 let overscroll = self.scroll_overscroll(cur);
                 let (v, h) = scrollbar_thumbs(rect, scroll, content, overscroll);
@@ -96,17 +99,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     };
                     // Strip spans from half a thumb thickness inside the thumb to the container edge.
                     let (cross, strip_start, strip_end) = if vertical {
-                        (x, th.x - 0.5 * th.width, rect.x + rect.width)
+                        (lx, th.x - 0.5 * th.width, rect.x + rect.width)
                     } else {
-                        (y, th.y - 0.5 * th.height, rect.y + rect.height)
+                        (ly, th.y - 0.5 * th.height, rect.y + rect.height)
                     };
                     if cross < strip_start || cross > strip_end {
                         continue;
                     }
                     let (along, thumb_start, thumb_len, start) = if vertical {
-                        (y, th.y, th.height, scroll.1)
+                        (ly, th.y, th.height, scroll.1)
                     } else {
-                        (x, th.x, th.width, scroll.0)
+                        (lx, th.x, th.width, scroll.0)
                     };
                     let track_jump = if along < thumb_start || along > thumb_start + thumb_len {
                         Some(scrollbar_thumb_drag_offset(
@@ -151,11 +154,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         r: &mut PointerResolution,
     ) -> bool {
         if p.phase == InteractionEvent::PointerCancel && p.key.id == NV_POINTER_ID_ALL {
-            if let Some(d) = self.scrollbar_drag
-                && d.key.kind == p.key.kind
-            {
-                self.scrollbar_drag = None;
-            }
+            self.scrollbar_drag = None;
             return false;
         }
 
@@ -168,18 +167,26 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     self.scrollbar_drag = None;
                 }
                 InteractionEvent::PointerMove => {
+                    // Uncaptured mouse released outside the window: end drag and fall through to
+                    // normal hover/move handling.
+                    if d.key.kind == PointerType::Mouse && (ev.pointer_buttons() & 1) == 0 {
+                        self.scrollbar_drag = None;
+                        return false;
+                    }
                     if !store.is_connected(d.node) || !shows_scrollbars(store, d.node) {
                         self.scrollbar_drag = None;
                         return true;
                     }
-                    let (Some(rect), Some(content)) = (
-                        self.visual_rect_of(store, d.node),
+                    let (Some((rect, lx, ly)), Some(raw_content)) = (
+                        self.surface_point_to_local_box(store, d.node, p.x, p.y),
                         self.scroll_content_size(store, d.node),
                     ) else {
                         self.scrollbar_drag = None;
                         return true;
                     };
-                    let along = if d.vertical { p.y } else { p.x };
+                    let axes = self.scroll_axes_allow(store, d.node);
+                    let content = effective_scrollbar_content(rect, raw_content, axes);
+                    let along = if d.vertical { ly } else { lx };
                     let target = scrollbar_thumb_drag_offset(
                         rect,
                         content,
@@ -202,11 +209,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
                 InteractionEvent::PointerUp if p.button == 0 => {
                     self.scrollbar_drag = None;
+                    if p.key.kind.hovers() {
+                        let _ = self.interaction.pointer_move_with(p.key, p.hit, |id| store.parent(id));
+                        self.sync_tracker(store, r);
+                    }
                     r.outcome = PointerOutcomeFlags::CONSUMED;
                     return true;
                 }
                 InteractionEvent::PointerCancel => {
                     self.scrollbar_drag = None;
+                    if p.key.kind.hovers() {
+                        let _ = self.interaction.pointer_move_with(p.key, None, |id| store.parent(id));
+                        self.sync_tracker(store, r);
+                    }
                     r.outcome = PointerOutcomeFlags::CONSUMED;
                     return true;
                 }
@@ -226,6 +241,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             && p.button == 0
             && let Some(hit) = p.scrollbar_hit
         {
+            if p.key.kind.hovers() {
+                let _ = self.interaction.pointer_move_with(p.key, None, |id| store.parent(id));
+                self.sync_tracker(store, r);
+            }
             let mut start = hit.start;
             if let Some(target) = hit.track_jump {
                 start = self.apply_scrollbar_axis_offset(

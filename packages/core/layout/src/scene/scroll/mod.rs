@@ -451,46 +451,51 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// `Scroll::axes` in `O(scroll_containers)` time with zero steady-state allocations.
     pub fn reconcile_scroll_offsets(&mut self, store: &NodeStore) -> &[NodeId] {
         self.scroll.changed_scratch.clear();
+        let mut updates = std::mem::take(&mut self.scroll.reconcile_scratch);
+        updates.clear();
+
         if !self.scroll.offsets.is_empty() {
-            let last_seq = &mut self.scroll.last_requested_seq;
-            let physics = self.scroll_physics.as_mut();
-            self.scroll.offsets.retain(|&id, _| {
-                let keep = store.is_live(id) && store.has::<Scroll>(id);
-                if !keep {
-                    physics.cancel_node(id);
-                    if let Some(slot) = last_seq.get_mut(id.index())
-                        && slot.node == id
-                    {
-                        *slot = EMPTY_SEQ_SLOT;
-                    }
+            let mut drop_ids = std::mem::take(&mut self.scroll.step_visual_scratch);
+            drop_ids.clear();
+            for &id in self.scroll.offsets.keys() {
+                let (ax, ay) = if store.is_live(id) {
+                    self.scroll_axes_allow(store, id)
+                } else {
+                    (false, false)
+                };
+                if !ax && !ay {
+                    drop_ids.push(id);
+                } else if !store.has::<Scroll>(id) {
+                    self.collect_scroll_node(store, id, &mut updates);
                 }
-                keep
-            });
+            }
+            for &id in &drop_ids {
+                self.scroll.offsets.remove(&id);
+                self.scroll_physics.cancel_node(id);
+                if let Some(slot) = self.scroll.last_requested_seq.get_mut(id.index())
+                    && slot.node == id
+                {
+                    *slot = EMPTY_SEQ_SLOT;
+                }
+            }
+            self.scroll.step_visual_scratch = drop_ids;
         }
         self.scroll_physics.prune_missing(store);
 
-        let Some(nativeview_store::TableStorage {
+        if let Some(nativeview_store::TableStorage {
             owners, row_count, ..
         }) = store.table_storage(Scroll::slot())
-        else {
-            self.scroll.captured_anchors.clear();
-            return &self.scroll.changed_scratch;
-        };
-        if row_count == 0 {
-            self.scroll.captured_anchors.clear();
-            return &self.scroll.changed_scratch;
-        }
-
-        let mut updates = std::mem::take(&mut self.scroll.reconcile_scratch);
-        updates.clear();
-        if !owners.is_empty() {
-            for &id in &owners[..row_count.min(owners.len())] {
-                self.collect_scroll_node(store, id, &mut updates);
-            }
-        } else {
-            for idx in 1..store.capacity() {
-                if let Some(id) = store.id_at(idx) {
+            && row_count > 0
+        {
+            if !owners.is_empty() {
+                for &id in &owners[..row_count.min(owners.len())] {
                     self.collect_scroll_node(store, id, &mut updates);
+                }
+            } else {
+                for idx in 1..store.capacity() {
+                    if let Some(id) = store.id_at(idx) {
+                        self.collect_scroll_node(store, id, &mut updates);
+                    }
                 }
             }
         }
@@ -524,16 +529,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if !store.is_live(id) {
             return;
         }
-        let Some(scroll) = store.try_row::<Scroll>(id) else {
+        let scroll = store.try_row::<Scroll>(id);
+        let (allow_x, allow_y) = self.scroll_axes_allow(store, id);
+        if scroll.is_none() && !allow_x && !allow_y {
             return;
-        };
+        }
         let Some(rect) = self.layout.layout_of(id) else {
             return;
         };
         let (cw, ch) = self
             .scroll_content_size(store, id)
             .unwrap_or((rect.width, rect.height));
-        let (allow_x, allow_y) = self.scroll_axes_allow(store, id);
         let max_x = if allow_x {
             (cw - rect.width).max(0.0)
         } else {
@@ -547,18 +553,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
         let (prev_x, prev_y) = self.scroll.get(id);
         let (mut sx, mut sy) = (prev_x, prev_y);
-        let seq = scroll.requested_scroll_seq();
+        let seq = scroll.as_ref().map_or(0, |s| s.requested_scroll_seq());
         let prev_seq = self.scroll.last_requested_seq(id);
         let explicit_seek = seq != 0 && seq != prev_seq;
         let mut anchor_dx = 0.0f32;
         let mut anchor_dy = 0.0f32;
 
         if explicit_seek {
-            if let Some(req_x) = scroll.requested_scroll_x().filter(|v| v.is_finite()) {
-                sx = req_x;
-            }
-            if let Some(req_y) = scroll.requested_scroll_y().filter(|v| v.is_finite()) {
-                sy = req_y;
+            if let Some(s) = scroll.as_ref() {
+                if let Some(req_x) = s.requested_scroll_x().filter(|v| v.is_finite()) {
+                    sx = req_x;
+                }
+                if let Some(req_y) = s.requested_scroll_y().filter(|v| v.is_finite()) {
+                    sy = req_y;
+                }
             }
         } else if !self.scroll.captured_anchors.is_empty() {
             let (dx, dy) = self.scroll_anchor_delta(store, id, rect, allow_x, allow_y);

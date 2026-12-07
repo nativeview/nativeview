@@ -154,11 +154,20 @@ impl PointerProbe {
             press: None,
             scrollbar_hit: None,
         };
+        let owns_scrollbar = scene.scrollbar_drag.is_some_and(|d| d.key == key);
+        let uncaptured_mouse_release = owns_scrollbar
+            && phase == InteractionEvent::PointerMove
+            && key.kind == PointerType::Mouse
+            && (ev.pointer_buttons() & 1) == 0;
         if phase != InteractionEvent::PointerDown
-            && (scene.scrollbar_drag.is_some_and(|d| d.key == key)
+            && ((owns_scrollbar && !uncaptured_mouse_release)
                 || scene.gestures.get(key).is_some_and(|a| a.taken_over()))
         {
-            // An overlay scrollbar drag or core gesture owns the contact: no hit test, capture or top-layer press.
+            // On hovering scrollbar drag release, resolve `hit` so `:hover` re-syncs immediately.
+            if owns_scrollbar && phase == InteractionEvent::PointerUp && probe.button == 0 && key.kind.hovers() {
+                probe.hit = hit.hit_interaction(store, x, y);
+            }
+            // An overlay scrollbar drag or core gesture owns the contact: no capture or top-layer press.
             return Some(probe);
         }
         let tracker = &scene.interaction;

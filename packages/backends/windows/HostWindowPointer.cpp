@@ -60,10 +60,15 @@ LRESULT NvWinHostWindow::on_mouse(UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_RBUTTONUP:
     case WM_MBUTTONUP: {
       const uint8_t button = msg == WM_LBUTTONUP ? 0u : (msg == WM_RBUTTONUP ? 2u : 1u);
-      // Forward the release before `ReleaseCapture`, whose `WM_CAPTURECHANGED` sends `POINTER_CANCEL`.
+      const auto alive = alive_;
       (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_UP, x, y, 1u, NV_POINTER_TYPE_MOUSE, button, buttons, nullptr,
                            ts_us);
-      if (buttons == 0u) ::ReleaseCapture();
+      if (!alive->load(std::memory_order_acquire)) return 0;
+      if (buttons == 0u && ::GetCapture() == hwnd_) {
+        releasing_capture_ = true;
+        ::ReleaseCapture();
+        releasing_capture_ = false;
+      }
       return 0;
     }
     case WM_MOUSEMOVE:
@@ -132,6 +137,10 @@ bool NvWinHostWindow::on_pointer(UINT msg, WPARAM wparam) {
 
 void NvWinHostWindow::cancel_pointers() {
   (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_CANCEL, 0.0f, 0.0f, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE);
+}
+
+void NvWinHostWindow::cancel_mouse_pointer() {
+  (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_CANCEL, 0.0f, 0.0f, 1u, NV_POINTER_TYPE_MOUSE);
 }
 
 void NvWinHostWindow::press_focus(float x, float y) {

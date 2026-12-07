@@ -170,6 +170,20 @@ pub fn for_each_scrollbar_thumb_geom(
     }
 }
 
+/// Clamps `content` to `rect`'s dimensions on any axis disallowed by `scroll_axes_allow` so
+/// overlay scrollbar painting and hit-testing agree on `Scroll::axes` / CSS `overflow-{x,y}`.
+#[inline]
+pub fn effective_scrollbar_content(
+    rect: LayoutRect,
+    content: (f32, f32),
+    (allow_x, allow_y): (bool, bool),
+) -> (f32, f32) {
+    (
+        if allow_x { content.0 } else { rect.width },
+        if allow_y { content.1 } else { rect.height },
+    )
+}
+
 /// `(vertical, horizontal)` overlay thumb rects of a `Scroll` container (`None` when that axis
 /// does not overflow or the container is too small for a bar); corner radius is half the
 /// thickness.

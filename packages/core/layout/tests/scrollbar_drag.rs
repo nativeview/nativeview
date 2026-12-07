@@ -8,11 +8,11 @@ use nativeview_abi::{
     TimestampUs, ValidatedEvents, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_engine::Viewport;
-use nativeview_layout::{LaidOutScene, PointerOutcomeFlags, TaffyStoreLayout};
+use nativeview_layout::{LaidOutScene, PointerOutcomeFlags, ScrollInputKind, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_tables::tables::{
-    Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
-    Scroll, ScrollAxes, Scrollbars, register_core_tables,
+    Display, FlexDirection, Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer,
+    Position, Scroll, ScrollAxes, Scrollbars, Transform, Visual, register_core_tables,
 };
 use nativeview_test_support::count_allocs;
 
@@ -232,9 +232,12 @@ fn steady_state_scrollbar_drag_allocates_zero_bytes() {
     let (store, mut scene, scroll, _) = setup_scroll_scene(true);
     let mut out = EventBatchBuf::with_capacity(16, 64);
 
-    // Warm up scroll-offset slot and output batch before counting allocations (ending back at 0).
+    // Warm up hover chains, scroll-offset slot, anchor scratch, and output batch before counting.
+    let _ = send_raw(&mut scene, &store, InteractionEvent::PointerMove, 100.0, 10.0, 1, NV_POINTER_TYPE_MOUSE, 0, &mut out);
     let _ = send_raw(&mut scene, &store, InteractionEvent::PointerDown, 194.0, 10.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
     let _ = send_raw(&mut scene, &store, InteractionEvent::PointerMove, 194.0, 30.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
+    let _ = send_raw(&mut scene, &store, InteractionEvent::PointerUp, 194.0, 30.0, 1, NV_POINTER_TYPE_MOUSE, 0, &mut out);
+    let _ = send_raw(&mut scene, &store, InteractionEvent::PointerDown, 194.0, 30.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
     let _ = send_raw(&mut scene, &store, InteractionEvent::PointerMove, 194.0, 10.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
     let _ = send_raw(&mut scene, &store, InteractionEvent::PointerUp, 194.0, 10.0, 1, NV_POINTER_TYPE_MOUSE, 0, &mut out);
     assert!(scene.scroll_offset(scroll).1.abs() < 0.01);
@@ -273,4 +276,108 @@ fn steady_state_scrollbar_drag_allocates_zero_bytes() {
     });
     assert_eq!(allocs, 0, "steady-state scrollbar thumb drag must perform 0 heap allocations");
     assert!((scene.scroll_offset(scroll).1 - 150.0).abs() < 0.5);
+}
+
+#[test]
+fn review_regressions_touch_cancel_all_overflow_reconcile_scaled_drag_uncaptured_mouse_axes_hover() {
+    // 1. (#7) `NV_POINTER_ID_ALL` cancel with MOUSE kind clears an active TOUCH scrollbar drag.
+    let (store, mut scene, _scroll, child) = setup_scroll_scene(true);
+    let mut out = EventBatchBuf::with_capacity(16, 64);
+    let r = send_raw(&mut scene, &store, InteractionEvent::PointerDown, 194.0, 10.0, 9, NV_POINTER_TYPE_TOUCH, 1, &mut out);
+    assert!(r.outcome.contains(PointerOutcomeFlags::CONSUMED) && scene.is_scrollbar_dragging());
+    let _ = send_raw(&mut scene, &store, InteractionEvent::PointerCancel, 0.0, 0.0, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, 0, &mut out);
+    assert!(!scene.is_scrollbar_dragging(), "NV_POINTER_ID_ALL cancel must clear touch scrollbar drag too");
+
+    // 2. (#10) Uncaptured mouse released outside window (`PointerMove` with buttons==0) ends drag.
+    let r = send_raw(&mut scene, &store, InteractionEvent::PointerDown, 194.0, 10.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
+    assert!(r.outcome.contains(PointerOutcomeFlags::CONSUMED) && scene.is_scrollbar_dragging());
+    let _ = send_raw(&mut scene, &store, InteractionEvent::PointerLeave, 250.0, 10.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
+    assert!(scene.is_scrollbar_dragging());
+    let r = send_raw(&mut scene, &store, InteractionEvent::PointerMove, 100.0, 50.0, 1, NV_POINTER_TYPE_MOUSE, 0, &mut out);
+    assert!(!scene.is_scrollbar_dragging(), "PointerMove with buttons==0 must release uncaptured mouse drag");
+    assert!(!r.outcome.contains(PointerOutcomeFlags::CONSUMED));
+    assert_eq!(scene.interaction_tracker().hovered(), Some(child), "normal hover must resume immediately");
+
+    // 3. (#14) Hover clears on scrollbar drag start and restores to under-cursor node on PointerUp.
+    let r = send_raw(&mut scene, &store, InteractionEvent::PointerDown, 194.0, 10.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
+    assert!(r.outcome.contains(PointerOutcomeFlags::CONSUMED) && scene.is_scrollbar_dragging());
+    assert_ne!(scene.interaction_tracker().hovered(), Some(child), ":hover must clear when scrollbar drag starts");
+    let r = send_raw(&mut scene, &store, InteractionEvent::PointerUp, 100.0, 20.0, 1, NV_POINTER_TYPE_MOUSE, 0, &mut out);
+    assert!(r.outcome.contains(PointerOutcomeFlags::CONSUMED) && !scene.is_scrollbar_dragging());
+    assert_eq!(scene.interaction_tracker().hovered(), Some(child), ":hover must re-sync on drag release");
+
+    // 4. (#14) `ScrollAxes::Vertical` ignores horizontal overflow (no bottom strip hijacking).
+    let (mut store, mut scene, scroll_v, wide_child) = setup_scroll_scene(true);
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(wide_child)
+            .width(Length::points(500.0))
+            .height(Length::points(100.0));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    // Bottom edge (y=95) would hit horizontal scrollbar if axes were ignored.
+    let r = send_raw(&mut scene, &store, InteractionEvent::PointerDown, 50.0, 95.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
+    assert!(!r.outcome.contains(PointerOutcomeFlags::CONSUMED) && !scene.is_scrollbar_dragging());
+    assert_eq!(scene.scroll_offset(scroll_v), (0.0, 0.0));
+    let _ = send_raw(&mut scene, &store, InteractionEvent::PointerUp, 50.0, 95.0, 1, NV_POINTER_TYPE_MOUSE, 0, &mut out);
+
+    // 5. (#8) CSS `Visual::overflow_y = Scroll` without a `Scroll` row survives `reconcile_scroll_offsets`
+    //    and reports true for `scroll_chain_can_consume`.
+    register_core_tables();
+    let mut store_ov = NodeStore::new();
+    let mut ch_ov = ChangeSet::default();
+    let (ov_box, ov_child) = {
+        let mut tx = store_ov.tx();
+        let b = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT).width(Length::points(200.0)).height(Length::points(200.0));
+        tx.edit::<Layout>(b).width(Length::points(200.0)).height(Length::points(100.0)).flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(b).overflow_y(Overflow::Scroll);
+        let c = tx.create();
+        tx.edit::<Layout>(c).width(Length::points(200.0)).height(Length::points(300.0)).flex_shrink(0.0);
+        tx.set_children(b, &[c]);
+        tx.set_children(NodeId::ROOT, &[b]);
+        tx.commit_into(&mut ch_ov);
+        (b, c)
+    };
+    let mut sc_ov = LaidOutScene::<TaffyStoreLayout>::default();
+    sc_ov.set_viewport(Viewport { width: 200.0, height: 200.0, scale_factor: 1.0 });
+    sc_ov.commit_frame(&store_ov, &ch_ov);
+    assert!(sc_ov.scroll_chain_can_consume(&store_ov, ov_child, 0.0, 40.0));
+    let chain = sc_ov.apply_scroll_chain(&store_ov, ov_child, 0.0, 80.0, ScrollInputKind::DiscreteLines);
+    assert!(chain.consumed_y && (sc_ov.scroll_offset(ov_box).1 - 80.0).abs() < 0.5);
+    // Reconcile after another commit must NOT wipe the scroll offset!
+    let _ = sc_ov.reconcile_scroll_offsets(&store_ov);
+    assert!((sc_ov.scroll_offset(ov_box).1 - 80.0).abs() < 0.5, "overflow-only scroll offset must survive reconcile");
+
+    // 6. (#9) Scaled (`Transform2D::scale(2.0, 2.0)`) scroll container hit-tests and drags 1:1 in local space.
+    let (mut store_tf, mut scene_tf, scroll_tf, child_tf) = setup_scroll_scene(true);
+    let mut ch_tf = ChangeSet::default();
+    {
+        let mut tx = store_tf.tx();
+        // Content height 180 > layout height 100, but 180 < 2*100 = 200 (the transformed AABB!).
+        tx.edit::<Layout>(child_tf).height(Length::points(180.0));
+        tx.edit::<Transform>(scroll_tf)
+            .scale_x(2.0)
+            .scale_y(2.0)
+            .origin_x(0.0)
+            .origin_y(0.0);
+        tx.commit_into(&mut ch_tf);
+    }
+    scene_tf.set_viewport(Viewport { width: 400.0, height: 400.0, scale_factor: 1.0 });
+    scene_tf.commit_frame(&store_tf, &ch_tf);
+    // Right-edge thumb in local space is x in [190, 200], y in [4, 55] -> in 2x surface space: x=388, y=20!
+    let r = send_raw(&mut scene_tf, &store_tf, InteractionEvent::PointerDown, 388.0, 20.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
+    assert!(r.outcome.contains(PointerOutcomeFlags::CONSUMED) && scene_tf.is_scrollbar_dragging(),
+        "scaled scroll container thumb must be clickable");
+    // Drag +40px in 2x surface space = +20px in local space; track=92, thumb=51.11, travel=40.89, max=80 -> ~39.1px!
+    let r = send_raw(&mut scene_tf, &store_tf, InteractionEvent::PointerMove, 388.0, 60.0, 1, NV_POINTER_TYPE_MOUSE, 1, &mut out);
+    assert!(r.outcome.contains(PointerOutcomeFlags::CONSUMED) && r.scrolled);
+    assert!(
+        (scene_tf.scroll_offset(scroll_tf).1 - 39.1).abs() < 2.0,
+        "scaled drag expected ~39.1px, got {}",
+        scene_tf.scroll_offset(scroll_tf).1
+    );
+    let _ = send_raw(&mut scene_tf, &store_tf, InteractionEvent::PointerUp, 388.0, 60.0, 1, NV_POINTER_TYPE_MOUSE, 0, &mut out);
 }

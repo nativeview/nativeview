@@ -66,8 +66,9 @@ pub use scene::{
     PressedOverlay, TopLayerPress, ZOrder, bucket_for_sc_z, close_request_owner, hide_popovers_until,
     top_layer_press, topmost_modal_index,
     classify_node_sc_with_parent_display, compute_scroll_content_size, default_px_per_line,
-    for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip, layout_snapshot_of,
-    scrollbar_thumb_drag_offset, scrollbar_thumbs, shows_scrollbars, SCROLLBAR_THUMB_COLOR,
+    effective_scrollbar_content, for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip,
+    layout_snapshot_of, scrollbar_thumb_drag_offset, scrollbar_thumbs, shows_scrollbars,
+    SCROLLBAR_THUMB_COLOR,
     normalize_shift_wheel, push_unique_node, resolve_node_sc_state, visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;

@@ -326,19 +326,28 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 break;
             };
             if store.is_live(id)
-                && let Some(sc) = store.try_row::<Scroll>(id)
                 && let Some((_, _, max_x, max_y)) = self.scroll_bounds(store, id)
             {
                 let (ax, ay) = self.scroll_axes_allow(store, id);
-                let (ox, oy) = self.scroll.get(id);
-                if (ax && wants(dx, ox, max_x)) || (ay && wants(dy, oy, max_y)) {
-                    return true;
-                }
-                let keeps = |b: OverscrollBehavior| b != OverscrollBehavior::Auto;
-                if (dx.abs() > 1e-4 && ax && (keeps(sc.overscroll_behavior_x()) || (sc.bounce() && max_x > 1e-3)))
-                    || (dy.abs() > 1e-4 && ay && (keeps(sc.overscroll_behavior_y()) || (sc.bounce() && max_y > 1e-3)))
-                {
-                    return true;
+                if ax || ay {
+                    let (ox, oy) = self.scroll.get(id);
+                    if (ax && wants(dx, ox, max_x)) || (ay && wants(dy, oy, max_y)) {
+                        return true;
+                    }
+                    let (ob_x, ob_y, bounce) = match store.try_row::<Scroll>(id) {
+                        Some(sc) => (
+                            sc.overscroll_behavior_x(),
+                            sc.overscroll_behavior_y(),
+                            sc.bounce(),
+                        ),
+                        None => (OverscrollBehavior::Auto, OverscrollBehavior::Auto, false),
+                    };
+                    let keeps = |b: OverscrollBehavior| b != OverscrollBehavior::Auto;
+                    if (dx.abs() > 1e-4 && ax && (keeps(ob_x) || (bounce && max_x > 1e-3)))
+                        || (dy.abs() > 1e-4 && ay && (keeps(ob_y) || (bounce && max_y > 1e-3)))
+                    {
+                        return true;
+                    }
                 }
             }
             if self.overlays.get(id).is_some() {

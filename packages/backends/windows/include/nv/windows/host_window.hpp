@@ -246,6 +246,8 @@ class NvWinHostWindow {
   bool on_pointer(UINT msg, WPARAM wparam);
   /// Window deactivation: every pointer ends (W3C `pointercancel`).
   void cancel_pointers();
+  /// Unexpected Win32 mouse capture loss (`WM_CAPTURECHANGED`): cancels only the mouse pointer.
+  void cancel_mouse_pointer();
   void press_focus(float x, float y);
   /// The live OS drag slop and double-click time for the core gesture arena.
   void report_gesture_settings();
@@ -290,6 +292,7 @@ class NvWinHostWindow {
   float active_scale_ = 0.0f;
   bool ole_initialized_ = false;
   bool tracking_leave_ = false;
+  bool releasing_capture_ = false;
   bool native_sync_posted_ = false;
   bool in_dpi_change_ = false;
   bool syncing_native_inline_ = false;
