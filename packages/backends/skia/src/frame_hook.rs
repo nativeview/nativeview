@@ -4,6 +4,7 @@
 
 use std::any::TypeId;
 
+use nativeview_abi::NvScrollContainer;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::semantics::is_subtree_closed_overlay;
 use nativeview_tables::snapshots::VisualSnapshot;
@@ -72,6 +73,7 @@ pub trait SkiaFrameHook: Send + 'static {
     /// [`Self::advance_collecting`]. Returns `true` when any painted value changed.
     fn set_reduce_animations_collecting(
         &mut self,
+        _store: &NodeStore,
         reduced: bool,
         _composite_dirty: &mut Vec<NodeId>,
         _paint_dirty: &mut Vec<NodeId>,
@@ -99,8 +101,9 @@ pub trait SkiaFrameHook: Send + 'static {
     }
 
     /// Reconciles after layout (including in-tree anchor resolution) completes; `layout_of`
-    /// returns `Some(rect)` only for effectively visible laid-out box nodes.
-    fn after_layout(&mut self, _store: &NodeStore, _layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>, _scroll_only: bool) {}
+    /// returns `Some(rect)` only for effectively visible laid-out box nodes, and `scroll_of`
+    /// returns cascaded `(NvScrollContainer, (scroll_x, scroll_y))` for visible scroll containers.
+    fn after_layout(&mut self, _store: &NodeStore, _layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>, _scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>, _scroll_only: bool, _composite_dirty: &mut Vec<NodeId>, _paint_dirty: &mut Vec<NodeId>) {}
 
     /// Notifies the hook that `scroll_id`'s logical offset moved to `(scroll_x, scroll_y)` without
     /// running layout, appending affected nodes to `composite_dirty` / `paint_dirty`.
@@ -193,13 +196,14 @@ impl SkiaFrameHooks {
     /// Returns `(any_changed, needs_full_sync)`.
     pub(crate) fn set_reduce_animations_collecting(
         &mut self,
+        store: &NodeStore,
         reduced: bool,
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
         rect_dirty: &mut Vec<NodeId>,
     ) -> (bool, bool) {
         self.collect_hooks(composite_dirty, paint_dirty, rect_dirty, |h, c, p| {
-            h.set_reduce_animations_collecting(reduced, c, p)
+            h.set_reduce_animations_collecting(store, reduced, c, p)
         })
     }
 
@@ -220,8 +224,8 @@ impl SkiaFrameHooks {
         self.hooks.iter().fold(target, |tf, (_, h)| h.resolve_transform(node, tf))
     }
 
-    pub(crate) fn after_layout(&mut self, store: &NodeStore, layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>, scroll_only: bool) {
-        for (_, h) in &mut self.hooks { h.after_layout(store, layout_of, scroll_only); }
+    pub(crate) fn after_layout(&mut self, store: &NodeStore, layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>, scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>, scroll_only: bool, comp: &mut Vec<NodeId>, paint: &mut Vec<NodeId>) {
+        for (_, h) in &mut self.hooks { h.after_layout(store, layout_of, scroll_of, scroll_only, comp, paint); }
     }
 
     pub(crate) fn on_scroll(&mut self, store: &NodeStore, scroll_id: NodeId, scroll_x: f32, scroll_y: f32, composite_dirty: &mut Vec<NodeId>, paint_dirty: &mut Vec<NodeId>) {
@@ -316,6 +320,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         paint_dirty.clear();
         rect_dirty.clear();
         let (changed, needs_full) = self.frame_hooks.set_reduce_animations_collecting(
+            store,
             reduced,
             &mut composite_dirty,
             &mut paint_dirty,
@@ -431,23 +436,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         (still_animating, stepped && needs_full)
     }
 
-    pub(crate) fn notify_frame_hooks_after_layout(&mut self, store: &NodeStore, scroll_only: bool) {
-        if self.frame_hooks.is_empty() {
-            return;
-        }
+    pub(crate) fn notify_frame_hooks_after_layout(&mut self, store: &NodeStore, scroll_only: bool, comp: &mut Vec<NodeId>, paint: &mut Vec<NodeId>) {
+        if self.frame_hooks.is_empty() { return; }
         let scene = self.layout_tree.scene();
         let layout_of = |id: NodeId| -> Option<LayoutRect> {
-            if !store.is_connected(id)
-                || store.is_inline(id)
+            if !store.is_connected(id) || store.is_inline(id)
                 || nativeview_compositor::is_subtree_display_none_effective(store, scene, id)
                 || is_subtree_closed_overlay(store, id)
                 || nativeview_compositor::is_node_display_contents_effective(store, scene, id)
-            {
-                return None;
-            }
+            { return None; }
             scene.layout_of(id)
         };
-        self.frame_hooks.after_layout(store, &layout_of, scroll_only);
+        let scroll_of = |id: NodeId| scene.scroll_container_state(store, id).map(|c| (c, scene.scroll_offset(id)));
+        self.frame_hooks.after_layout(store, &layout_of, &scroll_of, scroll_only, comp, paint);
     }
 
     pub(crate) fn sync_frame_hooks(&mut self, store: &NodeStore, dirty: &[NodeId]) {

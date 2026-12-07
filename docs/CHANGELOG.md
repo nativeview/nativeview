@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Declarative Compositor Scroll-Driven Animations Across Native, C-ABI, Skia, & Web
+
+- **Shared Timeline Solvers & Declarative `ScrollAnimations` Resource (`packages/core/physics`, `packages/modules/motion`)**:
+  - Extended `nativeview-physics` `ScrollTimeline` with RTL horizontal offset evaluation (`progress_rtl` / `progress_with_direction`) and inverted-inset guarding (`start_fraction > end_fraction`), paired with `ViewTimeline`, `ViewTimelineRange`, and `evaluate_keyframes`.
+  - Added flat `ScrollAnimations` (`nv.res.scroll_animations`), `ScrollAnimationSpec`, `ScrollTimelineSource`, `ScrollDrivenProperty`, `write_scroll_animations`, and shared zero-allocation channel evaluation with padding-box `ViewTimeline` scrollports and RTL subject mirroring.
+- **Native Runtime, C-ABI Host Shells, & Cascade Parity (`packages/core/abi`, `packages/core/layout`, `packages/core/engine`, `packages/core/runtime`, `packages/modules/motion`)**:
+  - Added single-sourced `NvScrollContainer`, `NvTickHookScrollFn`, `NvTickHookVtable::on_scroll`, and fine-grained per-channel `NV_OVERRIDE_{TRANSLATE_X,TRANSLATE_Y,SCALE_X,SCALE_Y,ROTATE_DEG}` bits so C-ABI host shells (`nv_motion_install_declarative_hook`) evaluate scroll-driven animations end-to-end with 0 steady-state allocations while preserving post-cascade `:hover` / `@media` / `@container` and authored `Transform2D` channels.
+  - Added single-sourced `LaidOutScene::scroll_container_state` (cascaded `scroll_axes_allow`, cached `scroll_content_size`, `is_rtl`, cascaded `border_width`, and `virtual_top_spacer`) and wired `DeclarativeMotionHandle::set_reduced_motion` wakeup for idle scroll-driven slots.
+- **Web CSS Level 1 & Skia Compositor Drivers (`packages/backends/web`, `packages/modules/motion/web`, `packages/backends/skia`, `packages/modules/motion/skia`)**:
+  - Compiled `Motion::scroll_animations` in `MotionWebSystem` to `@supports (animation-timeline:...)`-gated CSS Scroll-Driven Animations Level 1 rules with independent typed `@property --nv-s{tx,ty,sx,sy,rot}` channels preserving authored `Transform`, per-stop easing curves, discontinuous step jumps, `prefers-reduced-motion:reduce` overrides, and single-axis `overflow-*:clip` nested scroller traversal.
+  - Wired `MotionDriver` in `nativeview-motion-skia` for zero-allocation scroll updates, mounting into already-scrolled containers, `after_layout` dirty propagation into `CompositorScene` / `DisplayList`, hidden-scroller cleanup, O(1) epoch dirty dedup, per-layout-epoch scroller caching, and in-place `Op::DefineResources` updates.
+- **Verification**: Marked `hero-scroll-animations` done in `docs/progress.json`; verified `cargo xtask codegen abi --check`, `cargo xtask progress check`, `nativeview-{physics,abi,engine,runtime,motion,motion-skia,motion-web,backend-web}` tests (including `CountingAlloc == 0`, materialized Skia `CompositorScene`/`DisplayList`, and C-ABI integration tests), `wasm32-unknown-unknown`, `-D warnings` clippy, and `arch-invariants`.
+
+---
+
 ## CSS `overflow: clip`, Continuous Corner Curves, `clip-path`, & Scroll `fadingEdgeLength` (`RN #60476, #32017, #58535/#58543/#58568, #59003`)
 
 - **Core IR, Style, Layout & Compositor (`packages/core/{tables,style,view,layout,compositor}`, `packages/modules/layout-yoga`, `packages/modules/motion`)**:

@@ -65,14 +65,14 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             &mut frame_hook::FrameCommitHooks(&mut self.frame_hooks),
         );
         let layout_ran = outcome.layout_ran;
-        if (layout_ran || self.frame_hooks.watches_changes(changes)) && !self.frame_hooks.is_empty() {
-            self.notify_frame_hooks_after_layout(store, outcome.scroll_only_anchor_update);
-        }
         let scroll_changed = self.layout_tree.scene().last_reconciled_scroll_nodes().len();
         let mut scroll_comp = std::mem::take(&mut self.motion_scratch);
         let mut scroll_paint = std::mem::take(&mut self.motion_paint_scratch);
         scroll_comp.clear();
         scroll_paint.clear();
+        if (layout_ran || self.frame_hooks.watches_changes(changes)) && !self.frame_hooks.is_empty() {
+            self.notify_frame_hooks_after_layout(store, outcome.scroll_only_anchor_update, &mut scroll_comp, &mut scroll_paint);
+        }
         if scroll_changed > 0 && !self.frame_hooks.is_empty() {
             for i in 0..scroll_changed {
                 let sid = self.layout_tree.scene().last_reconciled_scroll_nodes()[i];

@@ -1,21 +1,23 @@
 //! Zero-allocation scroll-driven animation state (`ScrollAnimStore`) for [`crate::MotionDriver`],
-//! reusing `nativeview_motion`'s shared evaluator with zero duplicate evaluation math.
+//! reusing `nativeview_motion`'s shared evaluator with O(1) epoch-marked dirty deduplication,
+//! per-layout-epoch scroller caching, single-preference evaluation, and cascaded scroll geometry.
 
 use nativeview_abi::hash::HashSet;
+use nativeview_abi::NvScrollContainer;
 use nativeview_engine::LayoutRect;
 use nativeview_motion::{
-    compute_scroll_container_content_extent, evaluate_scroll_animation_channels_for_axes,
-    find_nearest_scroll_container, Motion, MotionPreference, ScrollAnimations,
+    evaluate_scroll_animation_channels_for_axes, Motion, MotionPreference, ScrollAnimations,
     ScrollContainerGeometry, ScrollDrivenValues, ScrollSubjectGeometry,
 };
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::snapshots::VisualSnapshot;
-use nativeview_tables::tables::{Display, Layout, Scroll, Transform};
+use nativeview_tables::tables::Transform;
 use nativeview_tables::transform::Transform2D;
 
 #[derive(Debug, Clone, Copy)]
 struct ScrollerCacheEntry {
     id: NodeId,
+    epoch: u64,
     geom: ScrollContainerGeometry,
 }
 
@@ -26,8 +28,6 @@ struct ScrollNodeEntry {
     base_origin: (f32, f32),
     v_scroller: Option<NodeId>,
     h_scroller: Option<NodeId>,
-    full: ScrollDrivenValues,
-    reduced: ScrollDrivenValues,
     active: ScrollDrivenValues,
 }
 
@@ -48,12 +48,36 @@ fn to_subject(r: LayoutRect) -> Option<ScrollSubjectGeometry> {
     })
 }
 
+#[inline]
+fn push_unique_epoch(
+    marks: &mut Vec<u64>,
+    epoch: u64,
+    id: NodeId,
+    out: &mut Vec<NodeId>,
+) {
+    let idx = id.index();
+    if idx >= marks.len() {
+        marks.resize(idx + 1, 0);
+    }
+    if marks[idx] != epoch {
+        marks[idx] = epoch;
+        out.push(id);
+    }
+}
+
 /// Dense slot-indexed store of active scroll-driven animations inside [`crate::MotionDriver`].
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ScrollAnimStore {
     entries: Vec<Option<ScrollNodeEntry>>,
     active_slots: Vec<usize>,
     scrollers: Vec<Option<ScrollerCacheEntry>>,
+    layout_epoch: u64,
+    comp_marks: Vec<u64>,
+    comp_epoch: u64,
+    paint_marks: Vec<u64>,
+    paint_epoch: u64,
+    pending_comp: Vec<NodeId>,
+    pending_paint: Vec<NodeId>,
 }
 
 impl ScrollAnimStore {
@@ -99,8 +123,15 @@ impl ScrollAnimStore {
     pub(crate) fn untrack(&mut self, id: NodeId) {
         let idx = id.index();
         if let Some(slot) = self.entries.get_mut(idx)
-            && slot.is_some_and(|e| e.id == id)
+            && let Some(prev) = *slot
+            && prev.id == id
         {
+            if prev.active.opacity.is_some() || prev.active.has_transform() {
+                self.pending_comp.push(id);
+            }
+            if prev.active.border_radius.is_some() {
+                self.pending_paint.push(id);
+            }
             *slot = None;
             if let Some(pos) = self.active_slots.iter().position(|&s| s == idx) {
                 self.active_slots.swap_remove(pos);
@@ -144,68 +175,61 @@ impl ScrollAnimStore {
             base_origin: (0.5, 0.5),
             v_scroller: None,
             h_scroller: None,
-            full: ScrollDrivenValues::default(),
-            reduced: ScrollDrivenValues::default(),
             active: ScrollDrivenValues::default(),
         });
         idx
     }
 
+    #[inline]
+    fn find_nearest_cascaded(
+        store: &NodeStore,
+        node: NodeId,
+        horizontal: bool,
+        scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
+    ) -> Option<NodeId> {
+        let mut cur = store.parent(node);
+        for _ in 0..256 {
+            let id = cur?;
+            if let Some((info, _)) = scroll_of(id) {
+                let allows = if horizontal { info.allow_x() } else { info.allow_y() };
+                if allows {
+                    return Some(id);
+                }
+            }
+            cur = store.parent(id);
+        }
+        None
+    }
+
     fn refresh_scroller(
         &mut self,
-        store: &NodeStore,
         scroller: NodeId,
+        epoch: u64,
         layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
     ) {
-        let Some(vp) = layout_of(scroller).and_then(to_subject) else {
-            return;
-        };
-        let rect_of = |cid: NodeId| layout_of(cid).and_then(to_subject);
-        let is_none = |cid: NodeId| {
-            store
-                .try_row::<Layout>(cid)
-                .is_some_and(|l| l.display() == Display::None)
-        };
-        let is_contents = |cid: NodeId| {
-            store
-                .try_row::<Layout>(cid)
-                .is_some_and(|l| l.display() == Display::Contents)
-        };
-        let (cw, ch) = compute_scroll_container_content_extent(
-            store,
-            scroller,
-            vp,
-            &rect_of,
-            &is_none,
-            &is_contents,
-        );
-        let top_spacer = store
-            .try_row::<Scroll>(scroller)
-            .and_then(|s| s.virtual_top_spacer())
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(0.0);
         let s_idx = scroller.index();
+        if let Some(Some(cached)) = self.scrollers.get(s_idx)
+            && cached.id == scroller
+            && cached.epoch == epoch
+        {
+            return;
+        }
         if self.scrollers.len() <= s_idx {
             self.scrollers.resize(s_idx + 1, None);
         }
-        let (scroll_x, scroll_y) = self.scrollers[s_idx]
-            .filter(|c| c.id == scroller)
-            .map_or((0.0, 0.0), |c| (c.geom.scroll_x, c.geom.scroll_y));
+        let Some(vp) = layout_of(scroller).and_then(to_subject) else {
+            self.scrollers[s_idx] = None;
+            return;
+        };
+        let Some((info, offset)) = scroll_of(scroller) else {
+            self.scrollers[s_idx] = None;
+            return;
+        };
         self.scrollers[s_idx] = Some(ScrollerCacheEntry {
             id: scroller,
-            geom: ScrollContainerGeometry {
-                scroll_x,
-                scroll_y,
-                viewport_x: vp.x,
-                viewport_y: vp.y,
-                viewport_width: vp.width,
-                viewport_height: vp.height,
-                content_width: cw,
-                content_height: ch,
-                virtual_top_spacer: top_spacer,
-                border_width: 0.0,
-                is_rtl: false,
-            },
+            epoch,
+            geom: ScrollContainerGeometry::from_abi(vp, &info, offset),
         });
     }
 
@@ -223,48 +247,32 @@ impl ScrollAnimStore {
         let Some(entry) = self.entries.get(idx).and_then(|e| *e) else {
             return (false, false);
         };
-        let (full, reduced) = if let Some(subject) = entry.subject
+        let next = if let Some(subject) = entry.subject
             && let Some(row) = store.try_row::<Motion>(entry.id)
             && let Some(specs) = store.resource::<ScrollAnimations>(row.scroll_animations())
         {
             let v_geom = self.scroller_geom(entry.v_scroller);
             let h_geom = self.scroller_geom(entry.h_scroller);
-            (
-                evaluate_scroll_animation_channels_for_axes(
-                    specs,
-                    v_geom,
-                    h_geom,
-                    subject,
-                    MotionPreference::Full,
-                ),
-                evaluate_scroll_animation_channels_for_axes(
-                    specs,
-                    v_geom,
-                    h_geom,
-                    subject,
-                    MotionPreference::Reduce,
-                ),
-            )
+            evaluate_scroll_animation_channels_for_axes(specs, v_geom, h_geom, subject, pref)
         } else {
-            (ScrollDrivenValues::default(), ScrollDrivenValues::default())
+            ScrollDrivenValues::default()
         };
-        let next = if pref.is_reduced() { reduced } else { full };
         let comp_changed = entry.active.compositor_differs(&next);
         let paint_changed = entry.active.paint_differs(&next);
         if let Some(slot) = self.entries[idx].as_mut() {
-            slot.full = full;
-            slot.reduced = reduced;
             slot.active = next;
         }
         (comp_changed, paint_changed)
     }
 
-    /// Reconciles scroll-driven specs after a store commit without requiring layout.
+    /// Reconciles scroll-driven slot membership after a store commit; pose diffing & scene dirty
+    /// emission happen in [`Self::sync_layout`] immediately after layout/commit so `CompositorScene`
+    /// receives every compositor/paint delta cleanly.
     pub(crate) fn sync_commit(
         &mut self,
         store: &NodeStore,
         id: NodeId,
-        pref: MotionPreference,
+        _pref: MotionPreference,
     ) {
         let has_sa = store
             .try_row::<Motion>(id)
@@ -275,38 +283,78 @@ impl ScrollAnimStore {
         }
         let idx = self.ensure_entry(id);
         let origin = read_transform_origin(store, id);
-        let v_sc = find_nearest_scroll_container(store, id, false);
-        let h_sc = find_nearest_scroll_container(store, id, true);
         if let Some(slot) = self.entries[idx].as_mut() {
             slot.base_origin = origin;
-            slot.v_scroller = v_sc;
-            slot.h_scroller = h_sc;
         }
-        let _ = self.eval_entry(store, idx, pref);
     }
 
-    /// Refreshes subject rects, nearest scrollers, content extents, and initial poses after layout.
+    /// Refreshes subject rects, nearest cascaded scrollers (once per layout epoch), live scroll
+    /// offsets, and poses after layout, pushing changed nodes into `composite_dirty` /
+    /// `paint_dirty` with O(1) epoch deduplication.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_layout(
         &mut self,
         store: &NodeStore,
         tracked: &HashSet<NodeId>,
         layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
         pref: MotionPreference,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
     ) {
         self.retain_live(store);
+        self.layout_epoch = self.layout_epoch.wrapping_add(1).max(1);
+        let epoch = self.layout_epoch;
+        self.comp_epoch = self.comp_epoch.wrapping_add(1).max(1);
+        self.paint_epoch = self.paint_epoch.wrapping_add(1).max(1);
+        let c_epoch = self.comp_epoch;
+        let p_epoch = self.paint_epoch;
+
+        for id in self.pending_comp.drain(..) {
+            if store.is_live(id) {
+                push_unique_epoch(&mut self.comp_marks, c_epoch, id, composite_dirty);
+            }
+        }
+        for id in self.pending_paint.drain(..) {
+            if store.is_live(id) {
+                push_unique_epoch(&mut self.paint_marks, p_epoch, id, paint_dirty);
+            }
+        }
+
+        // Prune scrollers that became hidden or ceased to be scroll containers.
+        for slot in &mut self.scrollers {
+            if let Some(sc) = *slot
+                && (layout_of(sc.id).is_none() || scroll_of(sc.id).is_none())
+            {
+                *slot = None;
+            }
+        }
+
         for &id in tracked {
             let has_sa = store
                 .try_row::<Motion>(id)
                 .is_some_and(|m| !m.scroll_animations().is_none());
             if !has_sa {
-                self.untrack(id);
+                if let Some(Some(prev)) = self.entries.get(id.index())
+                    && prev.id == id
+                {
+                    let had_comp = prev.active.opacity.is_some() || prev.active.has_transform();
+                    let had_paint = prev.active.border_radius.is_some();
+                    self.untrack(id);
+                    if had_comp {
+                        push_unique_epoch(&mut self.comp_marks, c_epoch, id, composite_dirty);
+                    }
+                    if had_paint {
+                        push_unique_epoch(&mut self.paint_marks, p_epoch, id, paint_dirty);
+                    }
+                }
                 continue;
             }
             let idx = self.ensure_entry(id);
             let subject = layout_of(id).and_then(to_subject);
             let origin = read_transform_origin(store, id);
-            let v_sc = find_nearest_scroll_container(store, id, false);
-            let h_sc = find_nearest_scroll_container(store, id, true);
+            let v_sc = Self::find_nearest_cascaded(store, id, false, scroll_of);
+            let h_sc = Self::find_nearest_cascaded(store, id, true, scroll_of);
             if let Some(slot) = self.entries[idx].as_mut() {
                 slot.subject = subject;
                 slot.base_origin = origin;
@@ -314,19 +362,25 @@ impl ScrollAnimStore {
                 slot.h_scroller = h_sc;
             }
             if let Some(sc) = v_sc {
-                self.refresh_scroller(store, sc, layout_of);
+                self.refresh_scroller(sc, epoch, layout_of, scroll_of);
             }
             if let Some(sc) = h_sc
                 && h_sc != v_sc
             {
-                self.refresh_scroller(store, sc, layout_of);
+                self.refresh_scroller(sc, epoch, layout_of, scroll_of);
             }
-            let _ = self.eval_entry(store, idx, pref);
+            let (comp_changed, paint_changed) = self.eval_entry(store, idx, pref);
+            if comp_changed {
+                push_unique_epoch(&mut self.comp_marks, c_epoch, id, composite_dirty);
+            }
+            if paint_changed {
+                push_unique_epoch(&mut self.paint_marks, p_epoch, id, paint_dirty);
+            }
         }
     }
 
     /// Updates cached scroll offset for `scroll_id` and re-evaluates bound scroll-driven nodes
-    /// with zero heap allocations and without running layout.
+    /// with zero heap allocations, O(1) dirty deduplication, and zero layout passes.
     pub(crate) fn on_scroll(
         &mut self,
         store: &NodeStore,
@@ -343,11 +397,20 @@ impl ScrollAnimStore {
         if let Some(Some(sc)) = self.scrollers.get_mut(s_idx)
             && sc.id == scroll_id
         {
+            if (sc.geom.scroll_x - scroll_x).abs() <= 1e-4
+                && (sc.geom.scroll_y - scroll_y).abs() <= 1e-4
+            {
+                return;
+            }
             sc.geom.scroll_x = scroll_x;
             sc.geom.scroll_y = scroll_y;
         } else {
             return;
         }
+        self.comp_epoch = self.comp_epoch.wrapping_add(1).max(1);
+        self.paint_epoch = self.paint_epoch.wrapping_add(1).max(1);
+        let c_epoch = self.comp_epoch;
+        let p_epoch = self.paint_epoch;
         let count = self.active_slots.len();
         for i in 0..count {
             let idx = self.active_slots[i];
@@ -358,51 +421,63 @@ impl ScrollAnimStore {
                 continue;
             }
             let (comp_changed, paint_changed) = self.eval_entry(store, idx, pref);
-            if comp_changed && !composite_dirty.contains(&entry.id) {
-                composite_dirty.push(entry.id);
+            if comp_changed {
+                push_unique_epoch(&mut self.comp_marks, c_epoch, entry.id, composite_dirty);
             }
-            if paint_changed && !paint_dirty.contains(&entry.id) {
-                paint_dirty.push(entry.id);
+            if paint_changed {
+                push_unique_epoch(&mut self.paint_marks, p_epoch, entry.id, paint_dirty);
             }
         }
     }
 
-    /// Switches cached scroll-driven poses immediately when `prefers-reduced-motion` toggles.
+    /// Re-evaluates all scroll-driven poses immediately when `prefers-reduced-motion` toggles
+    /// (zero heap allocations, single active-preference pass).
     pub(crate) fn set_preference(
         &mut self,
+        store: Option<&NodeStore>,
         pref: MotionPreference,
         mut composite_dirty: Option<&mut Vec<NodeId>>,
         mut paint_dirty: Option<&mut Vec<NodeId>>,
     ) -> bool {
+        if self.active_slots.is_empty() {
+            return false;
+        }
         let mut any_changed = false;
+        self.comp_epoch = self.comp_epoch.wrapping_add(1).max(1);
+        self.paint_epoch = self.paint_epoch.wrapping_add(1).max(1);
+        let c_epoch = self.comp_epoch;
+        let p_epoch = self.paint_epoch;
         let count = self.active_slots.len();
         for i in 0..count {
             let idx = self.active_slots[i];
-            let Some(slot) = self.entries[idx].as_mut() else {
+            let Some(id) = self.entries[idx].map(|e| e.id) else {
                 continue;
             };
-            let next = if pref.is_reduced() {
-                slot.reduced
+            let (comp_changed, paint_changed) = if let Some(st) = store {
+                self.eval_entry(st, idx, pref)
+            } else if pref.is_reduced() {
+                if let Some(slot) = self.entries[idx].as_mut() {
+                    let next = ScrollDrivenValues::default();
+                    let cc = slot.active.compositor_differs(&next);
+                    let pc = slot.active.paint_differs(&next);
+                    slot.active = next;
+                    (cc, pc)
+                } else {
+                    (false, false)
+                }
             } else {
-                slot.full
+                (false, false)
             };
-            let comp_changed = slot.active.compositor_differs(&next);
-            let paint_changed = slot.active.paint_differs(&next);
-            slot.active = next;
             if comp_changed {
                 any_changed = true;
-                if let Some(ref mut out) = composite_dirty
-                    && !out.contains(&slot.id)
-                {
-                    out.push(slot.id);
+                if let Some(ref mut out) = composite_dirty {
+                    push_unique_epoch(&mut self.comp_marks, c_epoch, id, out);
                 }
             }
             if paint_changed {
                 any_changed = true;
-                if let Some(ref mut out) = paint_dirty
-                    && !out.contains(&slot.id)
-                {
-                    out.push(slot.id);
+                if let Some(ref mut out) = paint_dirty {
+                    push_unique_epoch(&mut self.paint_marks, p_epoch, id, out);
                 }
             }
         }

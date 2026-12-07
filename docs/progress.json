@@ -1795,9 +1795,9 @@
               {
                 "id": "hero-scroll-animations",
                 "name": "Layout & Shared-Element (Hero) Transitions + Scroll-Driven Animations",
-                "status": "missing",
-                "evidence": "Not yet implemented; tracked in docs/BACKLOG.md.",
-                "edge_cases": "Mid-flight reversal during interactive swipe-back; compositor transforms/opacity without layout thrash."
+                "status": "done",
+                "evidence": "nativeview-physics ScrollTimeline, ViewTimeline, ViewTimelineRange, KeyframeStop, and HeroFlight; nativeview-router HeroStore, HeroRegistry, and Hero view with mid-flight reversal and swipe-back scrubbing; nativeview-motion declarative ScrollAnimations resource and shared evaluator with nativeview-motion-web CSS Scroll-Driven Animations Level 1 (@supports, @property channels, scroll()/view()), nativeview-motion-skia MotionDriver, and nativeview-runtime in-process + C-ABI NvTickHookVtable parity.",
+                "edge_cases": "Mid-flight reversal during interactive swipe-back; compositor transforms/opacity without layout thrash; RTL horizontal scrollers, padding-box viewports, and prefers-reduced-motion."
               },
               {
                 "id": "rich-graphics-primitives",
