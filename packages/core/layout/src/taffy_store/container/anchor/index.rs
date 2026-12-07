@@ -8,11 +8,21 @@ use nativeview_abi::xxh64;
 use nativeview_store::{NodeId, NodeStore, NvTable, RowPatchView, TableStorage};
 use nativeview_tables::container::ContainerRules;
 use nativeview_tables::tables::{
-    DebugId, GridItem, GridLayout, Layout as NvLayout, Overlay, Responsive,
-    Transform as TransformTable, Typography,
+    DebugId, GridItem, GridLayout, Layout as NvLayout, Overflow, Overlay, Responsive, Scroll,
+    Transform as TransformTable, Typography, Visual,
 };
 
 use crate::MAX_TREE_DEPTH;
+
+/// Returns `true` when `id` establishes a scroll container (`Scroll` row or `overflow: scroll|auto`).
+#[inline]
+pub fn is_scroll_container(store: &NodeStore, id: NodeId) -> bool {
+    store.has::<Scroll>(id)
+        || store.try_row::<Visual>(id).is_some_and(|v| {
+            matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto)
+                || matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto)
+        })
+}
 
 /// Returns the nearest ancestor-or-self establishing `anchor-scope: all`, or `NodeId::ROOT`.
 #[inline]

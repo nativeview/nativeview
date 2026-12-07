@@ -5,11 +5,10 @@ use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_layout::overlay::{
     PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
 };
-use nativeview_layout::{MAX_TREE_DEPTH, is_ancestor_of};
+use nativeview_layout::{MAX_TREE_DEPTH, is_ancestor_of, is_scroll_container};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{
-    AnchorFlags, Display, Layout as NvLayout, Overflow, Position as NvPosition, Responsive, Scroll,
-    TopLayerState, Visual,
+    AnchorFlags, Display, Layout as NvLayout, Position as NvPosition, Responsive, TopLayerState,
 };
 
 use crate::ffi::{
@@ -20,15 +19,6 @@ use crate::measure::ActiveYogaMeasureScope;
 use crate::real::YogaLayoutEngine;
 
 const MAX_ANCHOR_CHAIN_DEPTH: usize = 8;
-
-#[inline]
-fn is_scroll_container(store: &NodeStore, id: NodeId) -> bool {
-    store.has::<Scroll>(id)
-        || store.try_row::<Visual>(id).is_some_and(|v| {
-            matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto)
-                || matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto)
-        })
-}
 
 impl YogaLayoutEngine {
     #[inline]

@@ -134,7 +134,7 @@ pub use scene::{
 pub use taffy_store::TaffyStoreLayout;
 pub use taffy_store::container::anchor::index::{
     AnchorIndex, AnchoredFallbackSubtreeRules, is_after_in_tree_order, is_ancestor_of,
-    owner_anchor_scope, subtree_has_anchored_fallback_rules,
+    is_scroll_container, owner_anchor_scope, subtree_has_anchored_fallback_rules,
 };
 pub use taffy_store::responsive::text::ResponsiveTextEnv;
 pub use top::TopLayerIndex;

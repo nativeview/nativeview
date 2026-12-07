@@ -8,8 +8,8 @@ mod relayout;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{
-    AnchorFlags, Display, Layout as NvLayout, Overflow, Position as NvPosition,
-    ResolvedAnchorFallback, Responsive, Scroll, Visual,
+    AnchorFlags, Display, Layout as NvLayout, Position as NvPosition, ResolvedAnchorFallback,
+    Responsive,
 };
 
 use crate::overlay::{
@@ -17,20 +17,14 @@ use crate::overlay::{
 };
 
 pub(crate) use index::AnchorIndex;
-use index::{AnchoredFallbackSubtreeRules, is_ancestor_of, subtree_has_anchored_fallback_rules};
+use index::{
+    AnchoredFallbackSubtreeRules, is_ancestor_of, is_scroll_container,
+    subtree_has_anchored_fallback_rules,
+};
 use super::super::responsive::sync::NodeStyleFlags;
 use super::super::{TaffyStoreLayout, gen_tag};
 
 const MAX_ANCHOR_CHAIN_DEPTH: usize = 8;
-
-#[inline]
-fn is_scroll_container(store: &NodeStore, id: NodeId) -> bool {
-    store.has::<Scroll>(id)
-        || store.try_row::<Visual>(id).is_some_and(|v| {
-            matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto)
-                || matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto)
-        })
-}
 
 impl TaffyStoreLayout {
     #[inline]
