@@ -19,7 +19,6 @@ import android.widget.TextView;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.linking.ActivityLinking;
-import io.github.nativeview.modules.button.NvButtonAndroidComponent;
 import io.github.nativeview.modules.canvas.NvCanvasAndroidComponent;
 import io.github.nativeview.modules.image.NvImageAndroidComponent;
 import io.github.nativeview.modules.svg.NvSvgAndroidComponent;
@@ -55,10 +54,9 @@ public final class NvMainActivity extends Activity {
         surfaceView.registerComponent(new NvSvgAndroidComponent());
         surfaceView.registerComponent(new NvCanvasAndroidComponent());
         surfaceView.registerComponent(new NvTextInputAndroidComponent());
-        surfaceView.registerComponent(new NvButtonAndroidComponent());
+        surfaceView.registerComponent(new io.github.nativeview.modules.button.NvButtonAndroidComponent());
         surfaceView.setBackgroundColor(Color.rgb(15, 23, 42));
-        surfaceView.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        surfaceView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(surfaceView);
 
         final String what = pair != null ? pair[0] : getApplicationInfo().nativeLibraryDir + "/libnv_app.so";

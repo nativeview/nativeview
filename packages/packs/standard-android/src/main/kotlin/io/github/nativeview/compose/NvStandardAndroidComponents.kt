@@ -28,17 +28,13 @@ import io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent
 object NvStandardAndroidComponents {
     /** Creates a Compose component registry with all standard component leaves. */
     fun composeRegistry(): NvComposeComponentRegistry = NvComposeComponentRegistry()
-        .register(NvImageComposeComponent()).register(NvSvgComposeComponent())
-        .register(NvToggleComposeComponent())
-        .register(NvGaugeComposeComponent()).register(NvProgressComposeComponent())
-        .register(NvDateTextComposeComponent()).register(NvChartsComposeComponent())
-        .register(NvTextInputComposeComponent()).register(NvButtonComposeComponent())
+        .register(NvImageComposeComponent()).register(NvSvgComposeComponent()).register(NvToggleComposeComponent())
+        .register(NvGaugeComposeComponent()).register(NvProgressComposeComponent()).register(NvDateTextComposeComponent())
+        .register(NvChartsComposeComponent()).register(NvTextInputComposeComponent()).register(NvButtonComposeComponent())
 
     /** Creates an Android Views component registry with all standard component leaves. */
     fun androidRegistry(): NvAndroidComponentRegistry = NvAndroidComponentRegistry()
-        .register(NvImageAndroidComponent()).register(NvSvgAndroidComponent())
-        .register(NvToggleAndroidComponent())
-        .register(NvGaugeAndroidComponent()).register(NvProgressAndroidComponent())
-        .register(NvDateTextAndroidComponent()).register(NvChartsAndroidComponent())
-        .register(NvTextInputAndroidComponent()).register(NvButtonAndroidComponent())
+        .register(NvImageAndroidComponent()).register(NvSvgAndroidComponent()).register(NvToggleAndroidComponent())
+        .register(NvGaugeAndroidComponent()).register(NvProgressAndroidComponent()).register(NvDateTextAndroidComponent())
+        .register(NvChartsAndroidComponent()).register(NvTextInputAndroidComponent()).register(NvButtonAndroidComponent())
 }
