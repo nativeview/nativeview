@@ -2,23 +2,10 @@ package io.github.nativeview.appscene
 
 import android.app.Activity
 import android.app.Dialog
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.res.Configuration
-import android.graphics.Insets
-import android.hardware.display.DisplayManager
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.Rational
-import android.view.Display
-import android.view.Gravity
-import android.view.ViewGroup
-import android.view.WindowInsets
-import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.AppPresence
 import io.github.nativeview.hybrid.AppSceneCapabilities
@@ -33,11 +20,7 @@ import io.github.nativeview.hybrid.SurfaceLifecycleKind
 import io.github.nativeview.hybrid.SurfaceOpenSpec
 import io.github.nativeview.hybrid.SurfaceRole
 import java.lang.ref.WeakReference
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.roundToInt
 
 /** Hook allowing hosts/tests to handle platform app-icon badge updates (notifications/shortcuts). */
 fun interface AppBadgeDelegate {
@@ -327,48 +310,8 @@ class AndroidAppSceneHost(
         }
     }
 
-    override fun listDisplays(surfaceToken: Long): List<DisplayInfo> {
-        val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        val displays = dm?.displays.orEmpty()
-        val actInsets = activeActivityInsets()
-        if (displays.isEmpty()) {
-            val metrics = appContext.resources.displayMetrics
-            return listOf(AndroidAppSceneHelpers.displayInfoFromMetrics(1, metrics, isPrimary = true, insets = actInsets))
-        }
-        val primaryIdx = displays.indexOfFirst { it.displayId == Display.DEFAULT_DISPLAY }
-            .let { if (it >= 0) it else 0 }
-        return displays.mapIndexed { idx, display ->
-            val metrics = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            display.getRealMetrics(metrics)
-            if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) {
-                @Suppress("DEPRECATION")
-                display.getMetrics(metrics)
-            }
-            val effectiveMetrics = if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
-                metrics
-            } else {
-                appContext.resources.displayMetrics
-            }
-            val isPrimary = idx == primaryIdx
-            val insets = if (isPrimary) actInsets else null
-            AndroidAppSceneHelpers.displayInfoFromMetrics(display.displayId + 1, effectiveMetrics, isPrimary, insets)
-        }
-    }
-
-    private fun activeActivityInsets(): Insets? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return try {
-            val act = currentActivity() ?: return null
-            val wm = act.windowManager ?: return null
-            val wi = wm.currentWindowMetrics.windowInsets
-            wi.getInsetsIgnoringVisibility(
-                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
-            )
-        } catch (_: Throwable) {
-            null
-        }
-    }
+    override fun listDisplays(surfaceToken: Long): List<DisplayInfo> =
+        AndroidAppSceneHelpers.listDisplays(appContext, currentActivity())
 
     private fun openOrReuse(surfaceToken: Long, spec: SurfaceOpenSpec): Int {
         when (spec.role) {
@@ -474,16 +417,7 @@ class AndroidAppSceneHost(
                         WireCodec.ModStatus.UNSUPPORTED.code,
                         "no attached Activity for Secondary surface launch",
                     )
-                val intent = Intent(act, act.javaClass).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
-                    )
-                    putExtra(EXTRA_NV_SURFACE_ID, rec.id)
-                    putExtra(EXTRA_NV_SURFACE_KEY, rec.key)
-                    putExtra(EXTRA_NV_SURFACE_TITLE, rec.title)
-                }
+                val intent = AndroidAppSceneHelpers.buildSecondaryIntent(act, rec.id, rec.key, rec.title)
                 val launcher = secondaryLauncher
                 if (launcher != null) {
                     launcher(act, intent)
@@ -537,14 +471,7 @@ class AndroidAppSceneHost(
         surfaceId: Int,
         transientDismiss: Boolean,
     ) {
-        val dialog = Dialog(activity)
-        dialog.setCancelable(transientDismiss)
-        dialog.setCanceledOnTouchOutside(transientDismiss)
-        dialog.setContentView(FrameLayout(activity))
-        dialog.window?.let { win ->
-            win.setGravity(Gravity.BOTTOM)
-            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
+        val dialog = AndroidAppSceneHelpers.createBottomSheetDialog(activity, transientDismiss)
         dialog.setOnDismissListener {
             val wasTracked = synchronized(lock) {
                 if (dialogs[surfaceId] === dialog) {
@@ -665,90 +592,20 @@ class AndroidAppSceneHost(
 
     private fun currentActivity(): Activity? = activityRef?.get()?.takeUnless { it.isFinishing }
 
-    private fun isMainThread(): Boolean {
-        val main = try {
-            Looper.getMainLooper()
-        } catch (_: Throwable) {
-            null
-        }
-        return main == null || Looper.myLooper() == main
-    }
+    private fun runOnMainAsync(block: () -> Unit) =
+        AndroidAppSceneHelpers.runOnMainAsync(mainExecutor, block)
 
-    private fun runOnMainAsync(block: () -> Unit) {
-        if (isMainThread()) {
-            block()
-        } else {
-            mainExecutor.execute(block)
-        }
-    }
+    private fun <T> runOnMainSync(block: () -> T): T =
+        AndroidAppSceneHelpers.runOnMainSync(mainExecutor, block)
 
-    private fun <T> runOnMainSync(block: () -> T): T {
-        if (isMainThread()) {
-            return block()
-        }
-        val result = AtomicReference<T>()
-        val error = AtomicReference<Throwable>()
-        val latch = CountDownLatch(1)
-        mainExecutor.execute {
-            try {
-                result.set(block())
-            } catch (t: Throwable) {
-                error.set(t)
-            } finally {
-                latch.countDown()
-            }
-        }
-        if (!latch.await(MAIN_THREAD_WAIT_MS, TimeUnit.MILLISECONDS)) {
-            throw WireCodec.DirectException(
-                WireCodec.ModStatus.INTERNAL_ERROR.code,
-                "timed out waiting for Android main thread",
-            )
-        }
-        error.get()?.let { throw it }
-        @Suppress("UNCHECKED_CAST")
-        return result.get() as T
-    }
+    internal fun detectSupportsPip(): Boolean =
+        AndroidAppSceneHelpers.detectSupportsPip(appContext)
 
-    internal fun detectSupportsPip(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-        return appContext.packageManager?.hasSystemFeature(FEATURE_PICTURE_IN_PICTURE) == true
-    }
+    internal fun detectSupportsMultiSurface(): Boolean =
+        AndroidAppSceneHelpers.detectSupportsMultiSurface(appContext, currentActivity(), LARGE_SCREEN_MIN_SW_DP)
 
-    internal fun detectSupportsMultiSurface(): Boolean {
-        val act = currentActivity()
-        if (act != null && act.isInMultiWindowMode) {
-            return true
-        }
-        val config = (act ?: appContext).resources.configuration
-        if (config.smallestScreenWidthDp >= LARGE_SCREEN_MIN_SW_DP) {
-            return true
-        }
-        if ((config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK) {
-            return true
-        }
-        val pm = appContext.packageManager ?: return false
-        return pm.hasSystemFeature(FEATURE_PC) ||
-            pm.hasSystemFeature("org.chromium.arc") ||
-            pm.hasSystemFeature("org.chromium.arc.device_management")
-    }
-
-    internal fun enterActivityPip(activity: Activity, width: Float, height: Float): Boolean {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val w = width.roundToInt().coerceAtLeast(1)
-                val h = height.roundToInt().coerceAtLeast(1)
-                val clampedRatio = AndroidAppSceneHelpers.clampPipAspectRatio(w, h)
-                val params = PictureInPictureParams.Builder()
-                    .setAspectRatio(clampedRatio)
-                    .build()
-                activity.enterPictureInPictureMode(params)
-            } else {
-                false
-            }
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    internal fun enterActivityPip(activity: Activity, width: Float, height: Float): Boolean =
+        AndroidAppSceneHelpers.enterActivityPip(activity, width, height)
 
     private fun emitLifecycle(targetToken: Long, surfaceId: Int, kind: SurfaceLifecycleKind): Int {
         lifecycleEmitter?.let { return it(targetToken, surfaceId, kind) }
@@ -770,22 +627,8 @@ class AndroidAppSceneHost(
         const val EXTRA_NV_SURFACE_TITLE = "io.github.nativeview.app_scene.SURFACE_TITLE"
         const val ACTION_UPDATE_BADGE = "android.intent.action.BADGE_COUNT_UPDATE"
         const val LARGE_SCREEN_MIN_SW_DP = 600
-        private const val FEATURE_PC = "android.hardware.type.pc"
-        private const val FEATURE_PICTURE_IN_PICTURE = "android.software.picture_in_picture"
-        private const val MAIN_THREAD_WAIT_MS = 5_000L
 
-        internal fun defaultMainExecutor(): Executor = Executor { runnable ->
-            val main = try {
-                Looper.getMainLooper()
-            } catch (_: Throwable) {
-                null
-            }
-            if (main == null || Looper.myLooper() == main) {
-                runnable.run()
-            } else {
-                Handler(main).post(runnable)
-            }
-        }
+        internal fun defaultMainExecutor(): Executor = AndroidAppSceneHelpers.defaultMainExecutor()
 
         internal fun clampPipAspectRatio(width: Int, height: Int): Rational =
             AndroidAppSceneHelpers.clampPipAspectRatio(width, height)

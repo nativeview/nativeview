@@ -1,10 +1,23 @@
 package io.github.nativeview.appscene
 
+import android.app.Activity
+import android.app.Dialog
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Insets
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.Rational
+import android.view.Display
+import android.view.Gravity
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.widget.FrameLayout
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.DisplayInfo
 import io.github.nativeview.hybrid.FlyoutAnchorKind
@@ -13,9 +26,17 @@ import io.github.nativeview.hybrid.ScreenRect
 import io.github.nativeview.hybrid.Size2f
 import io.github.nativeview.hybrid.SurfaceOpenSpec
 import io.github.nativeview.hybrid.SurfaceRole
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 internal object AndroidAppSceneHelpers {
     private const val VALID_WINDOW_FLAGS_MASK = 0x1FF
+    private const val FEATURE_PC = "android.hardware.type.pc"
+    private const val FEATURE_PICTURE_IN_PICTURE = "android.software.picture_in_picture"
+    private const val MAIN_THREAD_WAIT_MS = 5_000L
 
     fun clampPipAspectRatio(width: Int, height: Int): Rational {
         val safeW = width.coerceAtLeast(1)
@@ -216,5 +237,172 @@ internal object AndroidAppSceneHelpers {
                 isReanchor = false,
             )
         }
+    }
+
+    fun activeActivityInsets(activity: Activity?): Insets? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || activity == null) return null
+        return try {
+            val wm = activity.windowManager ?: return null
+            val wi = wm.currentWindowMetrics.windowInsets
+            wi.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun listDisplays(appContext: Context, activity: Activity?): List<DisplayInfo> {
+        val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val displays = dm?.displays.orEmpty()
+        val actInsets = activeActivityInsets(activity)
+        if (displays.isEmpty()) {
+            val metrics = appContext.resources.displayMetrics
+            return listOf(displayInfoFromMetrics(1, metrics, isPrimary = true, insets = actInsets))
+        }
+        val primaryIdx = displays.indexOfFirst { it.displayId == Display.DEFAULT_DISPLAY }
+            .let { if (it >= 0) it else 0 }
+        return displays.mapIndexed { idx, display ->
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            display.getRealMetrics(metrics)
+            if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) {
+                @Suppress("DEPRECATION")
+                display.getMetrics(metrics)
+            }
+            val effectiveMetrics = if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
+                metrics
+            } else {
+                appContext.resources.displayMetrics
+            }
+            val isPrimary = idx == primaryIdx
+            val insets = if (isPrimary) actInsets else null
+            displayInfoFromMetrics(display.displayId + 1, effectiveMetrics, isPrimary, insets)
+        }
+    }
+
+    fun detectSupportsPip(appContext: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return appContext.packageManager?.hasSystemFeature(FEATURE_PICTURE_IN_PICTURE) == true
+    }
+
+    fun detectSupportsMultiSurface(appContext: Context, activity: Activity?, largeScreenMinSwDp: Int): Boolean {
+        if (activity != null && activity.isInMultiWindowMode) {
+            return true
+        }
+        val config = (activity ?: appContext).resources.configuration
+        if (config.smallestScreenWidthDp >= largeScreenMinSwDp) {
+            return true
+        }
+        if ((config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK) {
+            return true
+        }
+        val pm = appContext.packageManager ?: return false
+        return pm.hasSystemFeature(FEATURE_PC) ||
+            pm.hasSystemFeature("org.chromium.arc") ||
+            pm.hasSystemFeature("org.chromium.arc.device_management")
+    }
+
+    fun enterActivityPip(activity: Activity, width: Float, height: Float): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val w = width.roundToInt().coerceAtLeast(1)
+                val h = height.roundToInt().coerceAtLeast(1)
+                val clampedRatio = clampPipAspectRatio(w, h)
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(clampedRatio)
+                    .build()
+                activity.enterPictureInPictureMode(params)
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun isMainThread(): Boolean {
+        val main = try {
+            Looper.getMainLooper()
+        } catch (_: Throwable) {
+            null
+        }
+        return main == null || Looper.myLooper() == main
+    }
+
+    fun defaultMainExecutor(): Executor = Executor { runnable ->
+        val main = try {
+            Looper.getMainLooper()
+        } catch (_: Throwable) {
+            null
+        }
+        if (main == null || Looper.myLooper() == main) {
+            runnable.run()
+        } else {
+            Handler(main).post(runnable)
+        }
+    }
+
+    fun runOnMainAsync(mainExecutor: Executor, block: () -> Unit) {
+        if (isMainThread()) {
+            block()
+        } else {
+            mainExecutor.execute(block)
+        }
+    }
+
+    fun <T> runOnMainSync(mainExecutor: Executor, block: () -> T): T {
+        if (isMainThread()) {
+            return block()
+        }
+        val result = AtomicReference<T>()
+        val error = AtomicReference<Throwable>()
+        val latch = CountDownLatch(1)
+        mainExecutor.execute {
+            try {
+                result.set(block())
+            } catch (t: Throwable) {
+                error.set(t)
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(MAIN_THREAD_WAIT_MS, TimeUnit.MILLISECONDS)) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.INTERNAL_ERROR.code,
+                "timed out waiting for Android main thread",
+            )
+        }
+        error.get()?.let { throw it }
+        @Suppress("UNCHECKED_CAST")
+        return result.get() as T
+    }
+
+    fun buildSecondaryIntent(
+        activity: Activity,
+        surfaceId: Int,
+        surfaceKey: String,
+        title: String,
+    ): Intent = Intent(activity, activity.javaClass).apply {
+        addFlags(
+            Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
+        )
+        putExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_ID, surfaceId)
+        putExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_KEY, surfaceKey)
+        putExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_TITLE, title)
+    }
+
+    fun createBottomSheetDialog(activity: Activity, transientDismiss: Boolean): Dialog {
+        val dialog = Dialog(activity)
+        dialog.setCancelable(transientDismiss)
+        dialog.setCanceledOnTouchOutside(transientDismiss)
+        dialog.setContentView(FrameLayout(activity))
+        dialog.window?.let { win ->
+            win.setGravity(Gravity.BOTTOM)
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        return dialog
     }
 }
