@@ -37,7 +37,7 @@ uint16_t WinTextInputComponent::subtag(const host::SceneReader& scene, const hos
 }
 
 void WinTextInputComponent::mount_batch(WinNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
-                                        std::span<host::MountItem<WinNativeViewHandle>> items) {
+                                        std::span<host::MountItem<WinNativeViewHandle>> items, host::ResourceLookup) {
   host_ = ctx.host;
   for (auto& it : items) {
     fields_[it.id];

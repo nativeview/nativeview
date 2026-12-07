@@ -76,4 +76,17 @@ nv_set_desktop_warnings(nv_gtk_backend_consumer_check)
 target_link_libraries(nv_gtk_backend_consumer_check PRIVATE nv::backend_gtk)
 add_test(NAME gtk_backend_consumer_check COMMAND nv_gtk_backend_consumer_check)
 
-nv_host_sanitize(nv_backend_gtk nv_gtk_shell nv_gtk_shell_test nv_gtk_backend_consumer_check)
+if(NOT TARGET nv::native_component_gtk)
+  add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/native-component/gtk"
+    "${CMAKE_BINARY_DIR}/nv_native_component_gtk"
+  )
+endif()
+add_executable(nv_gtk_native_component_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/native-component/gtk/tests/behavior.cpp"
+)
+nv_set_desktop_warnings(nv_gtk_native_component_test)
+target_link_libraries(nv_gtk_native_component_test PRIVATE nv::native_component_gtk nv::backend_gtk nv::host_test_support)
+add_test(NAME gtk_native_component_test COMMAND nv_gtk_native_component_test)
+
+nv_host_sanitize(nv_backend_gtk nv_gtk_shell nv_gtk_shell_test nv_gtk_backend_consumer_check nv_native_component_gtk nv_gtk_native_component_test)

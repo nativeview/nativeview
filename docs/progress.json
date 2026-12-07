@@ -810,7 +810,10 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nv.image table (7 words), nv.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache on AsyncResourceState + ResourceWorkerPool with pure-Rust PNG/data-URI decoders and the process-wide image_decoders() / AssetSourceChain::global() seams, split nv_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nativeview-image-skia, nativeview-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NvAppleImagePlugin, NvImagePaintComponent, NvImageCache in standard-swift), Android Views (NvImageAndroidComponent + NvBitmapCache + JNI), Jetpack Compose (NvImageComposeComponent), Flutter (NvImageTablePainter + NvSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nv::image_{gtk,qt,windows})."
+        "summary": "Standalone nv.image table (7 words), nv.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache on AsyncResourceState + ResourceWorkerPool with pure-Rust PNG/data-URI decoders and the process-wide image_decoders() / AssetSourceChain::global() seams, split nv_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nativeview-image-skia, nativeview-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NvAppleImagePlugin, NvImagePaintComponent, NvImageCache in standard-swift), Android Views (NvImageAndroidComponent + NvBitmapCache + JNI), Jetpack Compose (NvImageComposeComponent), Flutter (NvImageTablePainter + NvSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nv::image_{gtk,qt,windows}).",
+        "gaps": [
+          "Live Windows Direct2D/MSVC verification of packages/modules/image/windows remains pending off-machine."
+        ]
       },
       {
         "id": "inspector",
@@ -909,8 +912,8 @@
           "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
-          "gtk": "cross-verified",
-          "qt": "cross-verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "cross-verified"
@@ -918,7 +921,7 @@
         "disposition": "keep-and-harden",
         "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings, and a name -> factory registry in every host leaf (web Custom Elements, Skia painters, C++ GTK/Qt/Windows, AppKit/UIKit, Android Views/Compose, Dart/Flutter) with a visible placeholder for unregistered names.",
         "gaps": [
-          "Live OS-host runs not yet executed on iOS Simulator (UIKit compiled with -Werror only), physical/emulator Android device, Windows (Win32 HWND), GTK4, or Qt6; live-host verified on Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), and macOS AppKit (ASan/UBSan), with portable C++ core (ASan/UBSan), Android Views & Compose (Robolectric), Dart VM, and Flutter widget suites verified."
+          "Live OS-host runs not yet executed on iOS Simulator (UIKit compiled with -Werror only), physical/emulator Android device, or Windows (Win32 HWND); live-host verified on Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), macOS AppKit (ASan/UBSan), GTK4 (ASan/UBSan), and Qt 6 Widgets + Quick (ASan/UBSan), with portable C++ core (ASan/UBSan), Android Views & Compose (Robolectric), Dart VM, and Flutter widget suites verified."
         ]
       },
       {

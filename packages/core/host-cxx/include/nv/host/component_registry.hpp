@@ -174,7 +174,7 @@ class NativeViewComponent {
                              bool) {}
 
   virtual void mount_batch(SyncContext& ctx, const SceneReader& scene, const SceneTables& tables,
-                           std::span<MountItem<NativeHandle>> items) = 0;
+                           std::span<MountItem<NativeHandle>> items, ResourceLookup resources) = 0;
 
   virtual void sync_batch(SyncContext& ctx, const SceneReader& scene, const SceneTables& tables,
                           const TableReader& table, std::span<const SyncItem<NativeHandle>> items,
@@ -522,7 +522,8 @@ struct ComponentBatchAdapterBase {
       sub.push_back(MountItem<NativeHandle>{items[i].id, items[i].index, items[i].tag, &handles[i]});
     }
     SyncCtx ctx = d.sync_ctx();
-    native->mount_batch(ctx, scene, tables, sub);
+    const auto res = ResourceLookup::from_guard(d.active_scene());
+    native->mount_batch(ctx, scene, tables, sub, res);
     for (size_t i = 0u; i < items.size(); ++i) {
       *items[i].handle = d.adopt_mounted(items[i].id, slot, handles[i], native);
       d.sync_node_chrome(scene, tables, *items[i].handle, items[i].index);

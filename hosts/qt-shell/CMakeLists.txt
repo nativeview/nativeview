@@ -117,3 +117,21 @@ if(TARGET nv::backend_qt_quick)
 
   nv_host_sanitize(nv_backend_qt_quick nv_qt_quick_test)
 endif()
+
+if(NOT TARGET nv::native_component_qt)
+  add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/native-component/qt"
+    "${CMAKE_BINARY_DIR}/nv_native_component_qt"
+  )
+endif()
+add_executable(nv_qt_native_component_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/native-component/qt/tests/behavior.cpp"
+)
+nv_set_desktop_warnings(nv_qt_native_component_test QT_MSVC)
+target_link_libraries(nv_qt_native_component_test PRIVATE nv::native_component_qt nv::backend_qt nv::host_test_support)
+if(TARGET nv::backend_qt_quick)
+  target_link_libraries(nv_qt_native_component_test PRIVATE nv::backend_qt_quick)
+endif()
+add_test(NAME qt_native_component_test COMMAND nv_qt_native_component_test)
+set_tests_properties(qt_native_component_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+nv_host_sanitize(nv_native_component_qt nv_qt_native_component_test)

@@ -66,7 +66,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
                                 uint32_t index) const noexcept override;
 
   void mount_batch(nv::win::WinNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
-                   std::span<host::MountItem<nv::win::WinNativeViewHandle>> items) override;
+                   std::span<host::MountItem<nv::win::WinNativeViewHandle>> items, host::ResourceLookup) override;
 
   void sync_batch(nv::win::WinNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables&,
                   const host::TableReader& table, std::span<const host::SyncItem<nv::win::WinNativeViewHandle>> items,

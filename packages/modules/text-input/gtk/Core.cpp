@@ -134,7 +134,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   }
 
   void mount_batch(GtkNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
-                   std::span<host::MountItem<GtkWidget*>> items) override {
+                   std::span<host::MountItem<GtkWidget*>> items, host::ResourceLookup) override {
     for (auto& it : items) {
       const bool multiline = (host::tag_subtag(it.tag) & 1u) != 0u;
       const auto role = static_cast<GtkAccessibleRole>((host::tag_subtag(it.tag) >> 8u) & 0xFFu);

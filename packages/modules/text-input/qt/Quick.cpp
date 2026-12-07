@@ -212,7 +212,7 @@ class QtQuickTextInputComponent final : public QtQuickNativeViewComponent {
   }
 
   void mount_batch(QtQuickSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
-                   std::span<host::MountItem<QQuickItem*>> items) override {
+                   std::span<host::MountItem<QQuickItem*>> items, host::ResourceLookup) override {
     for (auto& it : items) {
       auto* item = new NvQtQuickTextInputItem(this, ctx.host, it.id, ctx.root_item);
       items_[it.id] = item;

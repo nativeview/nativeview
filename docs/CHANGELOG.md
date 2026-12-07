@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nv.native_component` Mount-Time Resource Fix & Live GTK4 / Qt6 (Widgets + Quick) Host Verification
+
+- **Root-cause C++ `NativeViewComponent::mount_batch` resource lookup fix**:
+  - Threaded `ResourceLookup` through `NativeViewComponent::mount_batch` (`packages/core/host-cxx/include/nv/host/component_registry.hpp`) from `ComponentBatchAdapterBase::mount_batch`, and extracted shared `load_row` in `packages/modules/native-component/cxx/include/nv/native_component/core.hpp` so `mount_batch` reads the component name and verbatim `NvBinValue` props before `prepare_batch` runs in `sync_tables` (fixing live mount-as-empty-placeholder on GTK4, Qt6 Widgets, Qt6 Quick, and Windows), erases `rows_` on `detached_owners`, and renames `Emit emit` → `emit_fn` to avoid colliding with Qt's `emit` macro.
+- **Shared C++ live-host suite & verified GTK4 / Qt 6 leaves (`modules/native-component` 10/11 leaves verified)**:
+  - Added single-source `packages/modules/native-component/cxx/include/nv/native_component/testing/host_suite.hpp` plus live ASan/UBSan CTest suites `packages/modules/native-component/gtk/tests/behavior.cpp` (`gtk_native_component_test`, GTK 4.24.2) and `packages/modules/native-component/qt/tests/behavior.cpp` (`qt_native_component_test`, Qt 6.12 Widgets + Qt Quick), verifying factory create/props byte-dedup/custom-event dispatch/child container/placeholder/rename remount/late registration/unmount release, and upgraded `modules/native-component` `gtk` & `qt` leaves to `verified` in `docs/progress.json`.
+
+---
+
 ## Wave 3.13: `examples/fullstack-issues` Crash-Atomic Store (`L3`) & Standalone `modules/canvas` Example App
 
 - **`examples/fullstack-issues` (`L2` → `L3`) — crash-atomic binary persistence**:

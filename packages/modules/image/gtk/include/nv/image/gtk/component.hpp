@@ -60,7 +60,7 @@ class GtkImageComponent final : public nv::gtk::GtkNativeViewComponent {
 
   void mount_batch(nv::gtk::GtkNativeSyncContext& ctx, const host::SceneReader& scene,
                    const host::SceneTables& tables,
-                   std::span<host::MountItem<GtkWidget*>> items) override;
+                   std::span<host::MountItem<GtkWidget*>> items, host::ResourceLookup resources) override;
 
   void sync_batch(nv::gtk::GtkNativeSyncContext& ctx, const host::SceneReader& scene,
                   const host::SceneTables& tables, const host::TableReader& table,

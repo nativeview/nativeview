@@ -72,8 +72,8 @@ template <class Handle, class Parent = Handle>
 class Factory {
  public:
   virtual ~Factory() = default;
-  /// Creates the view for `props` under `parent`; `emit` stays valid until `release`.
-  [[nodiscard]] virtual Handle create(Parent parent, std::span<const uint8_t> props, Emit emit) = 0;
+  /// Creates the view for `props` under `parent`; `emit_fn` stays valid until `release`.
+  [[nodiscard]] virtual Handle create(Parent parent, std::span<const uint8_t> props, Emit emit_fn) = 0;
   virtual void update(Handle view, std::span<const uint8_t> props) = 0;
   /// Drops per-view state before the host detaches and frees `view` (default: nothing).
   virtual void release(Handle) noexcept {}
@@ -143,31 +143,26 @@ class Component : public host::NativeViewComponent<Handle, SyncContext> {
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
                      host::ResourceLookup resources, bool full) override {
-    for (const uint32_t nid : detached_owners) binder.clear(nid);
+    for (const uint32_t nid : detached_owners) {
+      binder.clear(nid);
+      rows_.erase(nid);
+    }
     host::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, [&](uint32_t nid, bool) {
       const uint32_t idx = host::node_index(nid);
-      const auto row = (scene.is_live(idx) && scene.node_id(idx) == nid) ? table.row_of_node(idx) : std::nullopt;
-      if (!row) {
+      const auto props_id = load_row(scene, table, nid, idx, resources);
+      if (!props_id) {
         binder.clear(nid);
-        rows_.erase(nid);
         return;
       }
-      Row& r = rows_[nid];
-      r.name = std::string(component_name(scene, table, idx));
-      const uint32_t props_id = table.resource(*row, NV_TABLE_NATIVE_COMPONENT_PROPS).value_or(0u);
-      binder.set_one(nid, props_id);
-      const auto bytes = resources.get(props_id, kPropsKind);
-      if (bytes.size() <= NV_NATIVE_COMPONENT_MAX_PROPS_BYTES) {
-        r.props.assign(bytes.begin(), bytes.end());
-      } else {
-        r.props.clear();
-      }
+      binder.set_one(nid, *props_id);
     });
   }
 
-  void mount_batch(SyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
-                   std::span<host::MountItem<Handle>> items) override {
+  void mount_batch(SyncContext& ctx, const host::SceneReader& scene, const host::SceneTables&,
+                   std::span<host::MountItem<Handle>> items, host::ResourceLookup resources) override {
+    const auto table = scene.find_table(kTableKey);
     for (auto& item : items) {
+      if (table) (void)load_row(scene, *table, item.id, item.index, resources);
       if (item.handle != nullptr) *item.handle = create(ctx, item.id);
     }
   }
@@ -226,6 +221,25 @@ class Component : public host::NativeViewComponent<Handle, SyncContext> {
     std::shared_ptr<Factory<Handle, Parent>> factory;  // null: placeholder
     Handle handle{};
   };
+
+  std::optional<uint32_t> load_row(const host::SceneReader& scene, const host::TableReader& table, uint32_t nid,
+                                   uint32_t idx, host::ResourceLookup resources) {
+    const auto row = (scene.is_live(idx) && scene.node_id(idx) == nid) ? table.row_of_node(idx) : std::nullopt;
+    if (!row) {
+      rows_.erase(nid);
+      return std::nullopt;
+    }
+    Row& r = rows_[nid];
+    r.name = std::string(component_name(scene, table, idx));
+    const uint32_t props_id = table.resource(*row, NV_TABLE_NATIVE_COMPONENT_PROPS).value_or(0u);
+    const auto bytes = resources.get(props_id, kPropsKind);
+    if (bytes.size() <= NV_NATIVE_COMPONENT_MAX_PROPS_BYTES) {
+      r.props.assign(bytes.begin(), bytes.end());
+    } else {
+      r.props.clear();
+    }
+    return props_id;
+  }
 
   Handle create(SyncContext& ctx, uint32_t nid) {
     release(nid);

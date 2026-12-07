@@ -159,7 +159,7 @@ struct FakeNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t
   uint32_t last_focused = 0u, last_blurred = 0u, last_before_key = 0u;
 
   void mount_batch(std::vector<uint32_t>& ctx, const SceneReader&, const SceneTables&,
-                   std::span<MountItem<uint32_t>> items) override {
+                   std::span<MountItem<uint32_t>> items, ResourceLookup) override {
     ++mounts;
     for (auto& it : items) {
       *it.handle = it.id;
@@ -196,7 +196,7 @@ struct FakeNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t
 struct DefaultFocusNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t>> {
   uint64_t table_key() const noexcept override { return kPaintBDesc.key; }
   void mount_batch(std::vector<uint32_t>&, const SceneReader&, const SceneTables&,
-                   std::span<MountItem<uint32_t>>) override {}
+                   std::span<MountItem<uint32_t>>, ResourceLookup) override {}
   void sync_batch(std::vector<uint32_t>&, const SceneReader&, const SceneTables&, const TableReader&,
                   std::span<const SyncItem<uint32_t>>, std::span<const uint32_t>) override {}
   void unmount_batch(std::vector<uint32_t>&, std::span<UnmountItem<uint32_t>>) override {}
@@ -244,7 +244,7 @@ struct RegistryAdapter {
         it.handle->primary_slot = slot;
         sub.push_back(MountItem<uint32_t>{it.id, it.index, it.tag, &it.handle->native_handle});
       }
-      n->mount_batch(native_mounted, scene, tables, sub);
+      n->mount_batch(native_mounted, scene, tables, sub, {});
     }
   }
   void unmount_batch(uint8_t slot, std::span<UnmountItem<Handle>> items) {

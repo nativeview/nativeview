@@ -238,7 +238,7 @@ void GtkImageComponent::prepare_batch(const host::SceneReader& scene, const host
 
 void GtkImageComponent::mount_batch(nv::gtk::GtkNativeSyncContext&, const host::SceneReader&,
                                     const host::SceneTables&,
-                                    std::span<host::MountItem<GtkWidget*>> items) {
+                                    std::span<host::MountItem<GtkWidget*>> items, host::ResourceLookup) {
   for (const auto& item : items) {
     const auto role = static_cast<GtkAccessibleRole>(host::tag_subtag(item.tag));
     GtkWidget* w = GTK_WIDGET(g_object_new(GTK_TYPE_PICTURE, "accessible-role", role, nullptr));

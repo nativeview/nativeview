@@ -145,7 +145,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
   }
 
   void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
-                   std::span<host::MountItem<QWidget*>> items) override {
+                   std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
     for (auto& it : items) {
       const bool multiline = (host::tag_subtag(it.tag) & 1u) != 0u;
       auto field = std::make_unique<WidgetField>();

@@ -153,10 +153,10 @@ struct Harness {
     assert(table.has_value());
     component.prepare_batch(reader, {}, *table, dirty, {}, {}, binder, scene.lookup(), false);
   }
-  void mount(const nv::host::SceneReader& reader, std::span<const uint32_t> ids) {
+  void mount(Scene& scene, const nv::host::SceneReader& reader, std::span<const uint32_t> ids) {
     std::vector<nv::host::MountItem<Handle>> items;
     for (const uint32_t id : ids) items.push_back({id, id, 0u, &handles[id]});
-    component.mount_batch(ctx, reader, {}, items);
+    component.mount_batch(ctx, reader, {}, items, scene.lookup());
   }
   void sync(const nv::host::SceneReader& reader, std::span<const uint32_t> ids) {
     std::vector<nv::host::SyncItem<Handle>> items;
@@ -185,8 +185,9 @@ void test_registered_placeholder_update_recreate_and_destroy() {
   scene.set_row(2u, std::string(NV_NATIVE_COMPONENT_MAX_NAME_BYTES + 1u, 'x'), 0u);
   auto reader = scene.open();
   const uint32_t all[3] = {1u, 2u, 3u};
+  // Real RetainedTree order: mount_batch runs BEFORE prepare_batch & sync_batch!
+  h.mount(scene, reader, all);
   h.prepare(scene, reader, all);
-  h.mount(reader, all);
 
   // Registered: factory view with verbatim props bytes; events reach the host with node + payload.
   assert(sw->created == 1);
@@ -228,8 +229,8 @@ void test_registered_placeholder_update_recreate_and_destroy() {
   assert(h.component.subtag(reader2, no_tables, 1u) == h.component.subtag(reader, no_tables, 1u));
   const uint32_t second[1] = {2u};
   h.unmount(second);
+  h.mount(renamed, reader2, second);
   h.prepare(renamed, reader2, all);
-  h.mount(reader2, second);
   assert(slider->created == 1 && h.handles[2]->kind == "RCTSlider");
   assert((h.handles[2]->props == std::vector<uint8_t>{0x03}));
   h.sync(reader2, all);
