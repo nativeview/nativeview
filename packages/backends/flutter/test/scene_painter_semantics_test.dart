@@ -91,6 +91,30 @@ void main() {
       expect(pixelAt(px, 100, 70, 10), _white, reason: 'opacity 0 skips the subtree');
     });
 
+    test('outline paints outside positive offset and inside negative offset without shifting layout', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final posBox = b.node(const Rect.fromLTWH(20, 20, 20, 20), parent: root);
+      final negBox = b.node(const Rect.fromLTWH(60, 20, 20, 20), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, posBox, packRgba(0, 0, 255));
+      _fill(b, negBox, packRgba(0, 0, 255));
+      b
+        ..f32(visualShape, posBox, VisualTable.outlineWidth, 2)
+        ..bits(visualShape, posBox, VisualTable.outlineColor, packRgba(255, 0, 0))
+        ..f32(visualShape, posBox, VisualTable.outlineOffset, 2)
+        ..f32(visualShape, negBox, VisualTable.outlineWidth, 2)
+        ..bits(visualShape, negBox, VisualTable.outlineColor, packRgba(0, 255, 0))
+        ..f32(visualShape, negBox, VisualTable.outlineOffset, -2);
+      final px = await _paint(b);
+      expect(pixelAt(px, 100, 17, 30), _red, reason: 'positive outline paints outside [16..18)');
+      expect(pixelAt(px, 100, 19, 30), _white, reason: '2px positive offset gap stays background');
+      expect(pixelAt(px, 100, 25, 30), _blue, reason: 'box interior unchanged');
+      expect(pixelAt(px, 100, 58, 30), _white, reason: 'negative offset outline does not leak outside');
+      expect(pixelAt(px, 100, 61, 30), _green, reason: 'negative offset outline paints flush inside [60..62)');
+      expect(pixelAt(px, 100, 65, 30), _blue, reason: 'negative offset box interior stays blue');
+    });
+
     testWidgets('text uses inherited typography', (tester) async {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));

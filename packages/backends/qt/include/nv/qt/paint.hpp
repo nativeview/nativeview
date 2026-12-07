@@ -31,10 +31,18 @@ struct BoxVisual {
   QColor border_color{Qt::transparent};
   qreal border_width = 0.0;
   qreal radius = 0.0;
+  QColor outline_color{Qt::transparent};
+  qreal outline_width = 0.0;
+  qreal outline_offset = 0.0;
   std::vector<host::BoxShadow> shadows;
 
   [[nodiscard]] bool has_border() const noexcept { return border_width > 0.0 && border_color.alpha() > 0; }
+  [[nodiscard]] bool has_outline() const noexcept { return outline_width > 0.0 && outline_color.alpha() > 0; }
+  [[nodiscard]] qreal outline_outset() const noexcept {
+    return has_outline() ? std::max<qreal>(0.0, outline_offset + outline_width) : 0.0;
+  }
   [[nodiscard]] bool has_outer_shadow() const noexcept;
+  [[nodiscard]] bool has_outer_decoration() const noexcept { return has_outer_shadow() || outline_outset() > 0.0; }
   [[nodiscard]] bool has_inset_shadow() const noexcept;
   friend bool operator==(const BoxVisual&, const BoxVisual&) noexcept = default;
 };
@@ -46,6 +54,8 @@ struct BoxVisual {
 /// so content can sit between them.
 void paint_box_background(QPainter& p, const QRectF& box, const BoxVisual& v);
 void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v);
+void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v);
+[[nodiscard]] QMarginsF outer_decoration_margins(const BoxVisual& v) noexcept;
 
 /// Rounded-rect path with the radius clamped to half the shorter side.
 [[nodiscard]] QPainterPath rounded_path(const QRectF& r, qreal radius);
@@ -71,7 +81,8 @@ struct NodePaint {
 
   [[nodiscard]] bool paints_only_background() const noexcept {
     return content == NodeContent::None && active_paint.empty() && !visual.has_border() &&
-           !visual.has_inset_shadow() && visual.radius <= 0.0;
+           !(visual.has_outline() && visual.outline_offset < 0.0) && !visual.has_inset_shadow() &&
+           visual.radius <= 0.0;
   }
 };
 

@@ -330,7 +330,7 @@ NvQtShadowWidget::NvQtShadowWidget(QWidget* parent) : QWidget(parent) {
 }
 
 void NvQtShadowWidget::set_shadow(const BoxVisual& visual, const QRectF& box) {
-  const QRectF area = box.marginsAdded(outer_shadow_margins(visual.shadows));
+  const QRectF area = box.marginsAdded(outer_decoration_margins(visual));
   const QRect px(QPoint(static_cast<int>(std::floor(area.left())), static_cast<int>(std::floor(area.top()))),
                  QPoint(static_cast<int>(std::ceil(area.right())) - 1, static_cast<int>(std::ceil(area.bottom())) - 1));
   if (visual == visual_ && box == box_ && geometry() == px) return;
@@ -342,7 +342,9 @@ void NvQtShadowWidget::set_shadow(const BoxVisual& visual, const QRectF& box) {
 
 void NvQtShadowWidget::paintEvent(QPaintEvent*) {
   QPainter p(this);
-  paint_outer_shadows(p, box_.translated(-QPointF(pos())), visual_.radius, visual_.shadows);
+  const QRectF local = box_.translated(-QPointF(pos()));
+  paint_outer_shadows(p, local, visual_.radius, visual_.shadows);
+  if (visual_.outline_outset() > 0.0) paint_box_outline(p, local, visual_);
 }
 
 }  // namespace nv::qt

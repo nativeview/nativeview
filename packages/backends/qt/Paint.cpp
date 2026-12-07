@@ -1,6 +1,7 @@
 #include <nv/qt/paint.hpp>
 
 #include <QPaintDevice>
+#include <QPen>
 
 #include <algorithm>
 
@@ -26,6 +27,9 @@ BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> sh
   out.border_color = qcolor(v.border_color);
   out.border_width = v.border_width;  // sealed by `read_node`
   out.radius = v.border_radius;
+  out.outline_color = qcolor(v.outline_color);
+  out.outline_width = v.outline_width;
+  out.outline_offset = v.outline_offset;
   out.shadows = std::move(shadows);
   return out;
 }
@@ -69,6 +73,37 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {
   p.restore();
 }
 
+QMarginsF outer_decoration_margins(const BoxVisual& v) noexcept {
+  QMarginsF m = outer_shadow_margins(v.shadows);
+  const qreal o = v.outline_outset();
+  if (o > 0.0) {
+    m = QMarginsF(std::max(m.left(), o), std::max(m.top(), o), std::max(m.right(), o), std::max(m.bottom(), o));
+  }
+  return m;
+}
+
+void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v) {
+  if (!v.has_outline()) return;
+  const auto os = host::outline_stroke_shape(
+      static_cast<float>(box.x()), static_cast<float>(box.y()), static_cast<float>(box.width()),
+      static_cast<float>(box.height()), static_cast<float>(v.radius),
+      static_cast<float>(v.outline_width), static_cast<float>(v.outline_offset));
+  if (os.empty()) return;
+  p.save();
+  p.setRenderHint(QPainter::Antialiasing, true);
+  QPen pen(v.outline_color, os.stroke_width);
+  pen.setJoinStyle(Qt::MiterJoin);
+  p.setPen(pen);
+  p.setBrush(Qt::NoBrush);
+  const QRectF r(os.x, os.y, os.width, os.height);
+  if (os.radius > 0.0f) {
+    p.drawRoundedRect(r, os.radius, os.radius);
+  } else {
+    p.drawRect(r);
+  }
+  p.restore();
+}
+
 namespace {
 
 void paint_node_layer(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components,
@@ -108,6 +143,7 @@ void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPain
   }
   paint_node_layer(p, box, n, components, host::PaintLayer::BeforeBorders);
   paint_box_border(p, box, n.visual);
+  if (n.visual.has_outline() && n.visual.outline_offset < 0.0) paint_box_outline(p, box, n.visual);
 }
 
 void paint_node_foreground(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components) {

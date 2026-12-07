@@ -366,6 +366,14 @@ std::string build_css_rule(const std::string& selector, const host::NodeData& no
   } else if (kind != WidgetKind::NativeComponent) {
     d += "  border: 0px none transparent;\n";
   }
+  if (std::isfinite(v.outline_width) && v.outline_width > 0.0f && (v.outline_color >> 24u) != 0u) {
+    d += "  outline: " + css_float(v.outline_width) + "px solid " + css_rgba(v.outline_color) + ";\n";
+    if (std::isfinite(v.outline_offset) && v.outline_offset != 0.0f) {
+      d += "  outline-offset: " + css_float(v.outline_offset) + "px;\n";
+    }
+  } else if (kind != WidgetKind::NativeComponent) {
+    d += "  outline: 0px none transparent;\n";
+  }
   if (!shadows.empty()) {
     d += "  box-shadow: ";
     for (size_t i = 0; i < shadows.size(); ++i) {

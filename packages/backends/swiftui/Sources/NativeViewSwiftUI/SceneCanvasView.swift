@@ -101,6 +101,16 @@ public enum NvSceneRenderer {
                 let path = radius > 0 ? Path(roundedRect: strokeRect, cornerRadius: max(0, radius - inset)) : Path(strokeRect)
                 ctx.stroke(path, with: .color(border), lineWidth: bw)
             }
+            let ow = t.outlineWidth(i)
+            if ow > 0, let oc = color(t.outlineColor(i)) {
+                let mid = t.outlineOffset(i) + ow / 2
+                let oRect = rect.insetBy(dx: -mid, dy: -mid)
+                if oRect.width > 0 && oRect.height > 0 {
+                    let oRadius = radius > 0 ? min(max(0, radius + mid), min(oRect.width, oRect.height) / 2) : 0
+                    let path = oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius) : Path(oRect)
+                    ctx.stroke(path, with: .color(oc), lineWidth: ow)
+                }
+            }
         }
 
         let children = t.paintOrderedChildren(i)

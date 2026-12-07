@@ -97,6 +97,20 @@ class Painter {
         }
       }
     }
+    if (f.visible && (n.visual.outline_color >> 24u) != 0u &&
+        (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
+      const auto os = host::outline_stroke_shape(r.x, r.y, r.width, r.height, n.visual.border_radius,
+                                                 n.visual.outline_width, n.visual.outline_offset);
+      if (!os.empty()) {
+        brush_->SetColor(to_d2d(n.visual.outline_color));
+        const Rect orect{os.x, os.y, os.width, os.height};
+        if (os.radius > 0.0f) {
+          rt_->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(orect), os.radius, os.radius), brush_, os.stroke_width);
+        } else {
+          rt_->DrawRectangle(to_d2d(orect), brush_, os.stroke_width);
+        }
+      }
+    }
     if (f.visible && !r.empty() && (n.active_paint & tree_.components().paint_foreground_mask()).any() &&
         (dirty_ == nullptr || dirty_->intersects(r))) {
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};

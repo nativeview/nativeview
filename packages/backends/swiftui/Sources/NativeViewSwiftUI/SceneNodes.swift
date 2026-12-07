@@ -179,6 +179,12 @@ public struct NvRuntimeTables {
     public func borderColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.borderColor) }) }
     public func borderWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderWidth) } ?? 0)) }
     public func borderRadius(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderRadius) } ?? 0)) }
+    public func outlineColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.outlineColor) }) }
+    public func outlineWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.outlineWidth) } ?? 0)) }
+    public func outlineOffset(_ i: Int) -> CGFloat {
+        let v = visualField(i) { $0.f32($1, NvTables.Visual.outlineOffset) } ?? 0
+        return v.isFinite ? CGFloat(v) : 0
+    }
     public func opacity(_ i: Int) -> Double { Double(min(1, max(0, visualField(i) { $0.f32($1, NvTables.Visual.opacity) } ?? 1))) }
     public func zIndex(_ i: Int) -> Int32 { visualField(i) { $0.i32($1, NvTables.Visual.zIndex) } ?? 0 }
 

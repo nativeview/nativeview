@@ -263,7 +263,10 @@ final class NvScenePainter {
           if ((bg >>> 24) != 0) _canvas.drawRRect(rrect, _fill..color = nvColor(bg));
         }
         _leaf(index, rect, rrect, radius, style);
-        if (vr >= 0) _boxBorder(v!, vr, rect, radius);
+        if (vr >= 0) {
+          _boxBorder(v!, vr, rect, radius);
+          _boxOutline(v, vr, rect, radius);
+        }
       }
       final kids = t.paintOrder(index);
       if (kids.isEmpty) return;
@@ -327,6 +330,19 @@ final class NvScenePainter {
       _canvas.drawRRect(RRect.fromRectAndRadius(rect.deflate(inset), Radius.circular(math.max(0.0, radius - inset))),
           Paint()..style = PaintingStyle.stroke..strokeWidth = bw..color = nvColor(bc));
     }
+  }
+
+  void _boxOutline(TableReader v, int row, Rect rect, double radius) {
+    final ow = v.f32(row, VisualTable.outlineWidth), oc = v.color(row, VisualTable.outlineColor).packed;
+    if (!ow.isFinite || ow <= 0 || (oc >>> 24) == 0) return;
+    final rawOff = v.f32(row, VisualTable.outlineOffset);
+    final mid = (rawOff.isFinite ? rawOff : 0.0) + ow * 0.5;
+    final oRect = rect.inflate(mid);
+    if (oRect.width <= 0 || oRect.height <= 0) return;
+    final br = math.min(math.max(0.0, radius), math.min(rect.width, rect.height) * 0.5);
+    final oRad = br > 0 ? math.min(math.max(0.0, br + mid), math.min(oRect.width, oRect.height) * 0.5) : 0.0;
+    _canvas.drawRRect(RRect.fromRectAndRadius(oRect, Radius.circular(oRad)),
+        Paint()..style = PaintingStyle.stroke..strokeWidth = ow..color = nvColor(oc));
   }
 
   void _leaf(int index, Rect rect, RRect rrect, double radius, NvTextStyle style) {

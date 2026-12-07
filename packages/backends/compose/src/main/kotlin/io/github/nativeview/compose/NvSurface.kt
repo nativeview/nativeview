@@ -36,10 +36,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -412,13 +415,38 @@ private fun Modifier.nvLayer(box: NvBox): Modifier {
     return if (alpha >= 1f) this else graphicsLayer { this.alpha = alpha }
 }
 
-/** Background, border, and corner clip; a plain unstyled box adds nothing (no shape allocated). */
+/** Layout-neutral CSS outline drawn above content and outside any corner clip. */
+private fun Modifier.nvOutline(box: NvBox): Modifier {
+    if (box.outlineWidth <= 0f || (box.outlineColor ushr 24) == 0) return this
+    return drawWithContent {
+        drawContent()
+        val wPx = box.outlineWidth.dp.toPx()
+        val mid = box.outlineOffset.dp.toPx() + wPx * 0.5f
+        val sw = size.width + 2f * mid
+        val sh = size.height + 2f * mid
+        if (sw > 0f && sh > 0f) {
+            val br = minOf(maxOf(0f, box.radius.dp.toPx()), minOf(size.width, size.height) * 0.5f)
+            val r = if (br > 0f) minOf(maxOf(0f, br + mid), minOf(sw, sh) * 0.5f) else 0f
+            drawRoundRect(
+                color = argb(box.outlineColor),
+                topLeft = Offset(-mid, -mid),
+                size = Size(sw, sh),
+                cornerRadius = CornerRadius(r, r),
+                style = Stroke(width = wPx),
+            )
+        }
+    }
+}
+
+/** Background, border, outline, and corner clip; a plain unstyled box adds nothing (no shape allocated). */
 private fun Modifier.nvBox(box: NvBox): Modifier {
     val fill = (box.background ushr 24) != 0
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    if (!fill && !stroke && box.radius <= 0f) return this
+    val hasOutline = box.outlineWidth > 0f && (box.outlineColor ushr 24) != 0
+    if (!fill && !stroke && !hasOutline && box.radius <= 0f) return this
     val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
     var m = this
+    if (hasOutline) m = m.nvOutline(box)
     if (fill) m = m.background(argb(box.background), shape)
     if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
     if (box.radius > 0f) m = m.clip(shape)
@@ -434,7 +462,7 @@ private fun Modifier.nvPaintBox(
     val fill = (box.background ushr 24) != 0
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
     val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
-    var m = this
+    var m = this.nvOutline(box)
     if (box.radius > 0f) m = m.clip(shape)
     if (fill) m = m.background(argb(box.background), shape)
     m = if (layer == NvComposePaintLayer.BEFORE_BORDERS) {

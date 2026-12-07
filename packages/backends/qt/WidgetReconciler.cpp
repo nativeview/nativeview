@@ -321,7 +321,7 @@ void NvQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) 
   v.visual = resolve_visual(node, v.applied, v.visual);
   v.clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
   QWidget* parent = v.widget->parentWidget();
-  if (!v.visual.has_outer_shadow()) {
+  if (!v.visual.has_outer_decoration()) {
     delete v.shadow;
     v.shadow = nullptr;
   } else if (v.shadow == nullptr) {

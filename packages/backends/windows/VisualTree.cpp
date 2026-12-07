@@ -451,8 +451,12 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     v.shadows_res = node.visual.box_shadows;
     auto decoded = host::decode_box_shadows(tree->resource(node.visual.box_shadows, host::kBoxShadowsKind));
     v.shadows = decoded ? std::move(*decoded) : std::vector<host::BoxShadow>{};
-    v.shadow_reach = shadow_reach(v.shadows);
   }
+  const float outline_reach =
+      (node.visual.outline_width > 0.0f && (node.visual.outline_color >> 24u) != 0u)
+          ? std::max(0.0f, node.visual.outline_offset + node.visual.outline_width)
+          : 0.0f;
+  v.shadow_reach = std::max(shadow_reach(v.shadows), outline_reach);
   v.visual = node.visual;
   v.text_style = TextPaint::from(node.text_style);
   v.text.assign(node.text);

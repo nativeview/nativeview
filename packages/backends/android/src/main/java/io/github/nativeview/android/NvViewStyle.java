@@ -3,7 +3,14 @@ package io.github.nativeview.android;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.SpannableStringBuilder;
@@ -50,6 +57,7 @@ final class NvViewStyle {
     /** Reusable per-view styling state. */
     static final class ViewState {
         GradientDrawable background;
+        OutlineDrawable outline;
         final A11y a11y = new A11y();
         /** Non-editable text selectability last applied to a {@link TextView}. */
         boolean textSelectable;
@@ -80,6 +88,9 @@ final class NvViewStyle {
         final int border = v.color(row, NvTables.Visual.BORDER_COLOR);
         final float borderWidth = Math.max(0f, SceneSemantics.finite(v.f32(row, NvTables.Visual.BORDER_WIDTH), 0f));
         final float radius = Math.max(0f, SceneSemantics.finite(v.f32(row, NvTables.Visual.BORDER_RADIUS), 0f));
+        final int outline = v.color(row, NvTables.Visual.OUTLINE_COLOR);
+        final float outlineWidth = Math.max(0f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OUTLINE_WIDTH), 0f));
+        final float outlineOffset = SceneSemantics.finite(v.f32(row, NvTables.Visual.OUTLINE_OFFSET), 0f);
         final boolean stroke = Rgba.a(border) != 0 && borderWidth > 0f;
         if (Rgba.a(bg) != 0 || stroke || radius > 0f) {
             if (st.background == null) st.background = new GradientDrawable();
@@ -97,6 +108,7 @@ final class NvViewStyle {
         } else {
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
         }
+        applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, radius, density);
         view.setAlpha(Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f))));
         view.setTranslationZ(v.i32(row, NvTables.Visual.Z_INDEX) * density);
         // GONE for display:none / closed Overlay; INVISIBLE keeps space for visibility:hidden.
@@ -111,6 +123,76 @@ final class NvViewStyle {
         if (!preserveDefaultBackground || (st.background != null && view.getBackground() == st.background)) view.setBackground(null);
         view.setClipToOutline(false);
         if (paintView) ((NvAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
+        if (st.outline != null) {
+            view.getOverlay().remove(st.outline);
+            st.outline = null;
+        }
+    }
+
+    private static void applyBoxOutline(
+            View view, ViewState st, int outlineRgba, float outlineWidthDp, float outlineOffsetDp,
+            float radiusDp, float density) {
+        if (Rgba.a(outlineRgba) == 0 || outlineWidthDp <= 0f) {
+            if (st.outline != null) {
+                view.getOverlay().remove(st.outline);
+                st.outline = null;
+            }
+            return;
+        }
+        if (st.outline == null) {
+            st.outline = new OutlineDrawable(view);
+            view.getOverlay().add(st.outline);
+        }
+        st.outline.update(Rgba.toArgb(outlineRgba), outlineWidthDp * density, outlineOffsetDp * density, radiusDp * density);
+    }
+
+    /** Layout-neutral focus/emphasis outline painted via {@link View#getOverlay()} above children and outside bounds. */
+    static final class OutlineDrawable extends Drawable {
+        private final View host;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private float widthPx, offsetPx, radiusPx;
+
+        OutlineDrawable(View host) {
+            this.host = host;
+            paint.setStyle(Paint.Style.STROKE);
+        }
+
+        void update(int argb, float wPx, float offPx, float rPx) {
+            paint.setColor(argb);
+            paint.setStrokeWidth(wPx);
+            widthPx = wPx;
+            offsetPx = offPx;
+            radiusPx = rPx;
+            final int pad = Math.max(0, (int) Math.ceil(offPx + wPx));
+            final int bw = host.getWidth() > 0 ? host.getWidth() : 16384;
+            final int bh = host.getHeight() > 0 ? host.getHeight() : 16384;
+            setBounds(-pad, -pad, bw + pad, bh + pad);
+            invalidateSelf();
+        }
+
+        @Override public void draw(Canvas canvas) {
+            final float w = host.getWidth(), h = host.getHeight();
+            if (w <= 0f || h <= 0f || widthPx <= 0f) return;
+            final int pad = Math.max(0, (int) Math.ceil(offsetPx + widthPx));
+            final Rect b = getBounds();
+            if (b.left != -pad || b.top != -pad || b.right != (int) w + pad || b.bottom != (int) h + pad) {
+                setBounds(-pad, -pad, (int) w + pad, (int) h + pad);
+            }
+            final float mid = offsetPx + widthPx * 0.5f;
+            final float sw = w + 2f * mid, sh = h + 2f * mid;
+            if (sw <= 0f || sh <= 0f) return;
+            final float br = Math.min(Math.max(0f, radiusPx), Math.min(w, h) * 0.5f);
+            final float r = br > 0f ? Math.min(Math.max(0f, br + mid), Math.min(sw, sh) * 0.5f) : 0f;
+            rect.set(-mid, -mid, w + mid, h + mid);
+            if (r > 0f) canvas.drawRoundRect(rect, r, r, paint);
+            else canvas.drawRect(rect, paint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter cf) { paint.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override protected void onBoundsChange(Rect bounds) { super.onBoundsChange(bounds); }
     }
 
     static void applyText(TextView tv, TextStyle st) {

@@ -80,6 +80,9 @@ struct NodeStyle {
   uint32_t border_rgba{0u};
   float border_width{0.0f};
   float border_radius{0.0f};
+  uint32_t outline_rgba{0u};
+  float outline_width{0.0f};
+  float outline_offset{0.0f};
   float opacity{1.0f};
   int32_t z_index{0};
   bool clips_children{false};

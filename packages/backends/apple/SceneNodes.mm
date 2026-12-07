@@ -50,6 +50,9 @@ NodeView node_view(const NodeData &n) {
   s.border_rgba = n.visual.border_color;
   s.border_width = std::max(0.0f, n.visual.border_width);
   s.border_radius = std::max(0.0f, n.visual.border_radius);
+  s.outline_rgba = n.visual.outline_color;
+  s.outline_width = std::max(0.0f, n.visual.outline_width);
+  s.outline_offset = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
   s.opacity = std::clamp(n.visual.opacity, 0.0f, 1.0f);
   s.z_index = n.visual.z_index;
   s.clips_children = n.has_scroll || n.kind == nv::host::NodeKind::Scroll ||

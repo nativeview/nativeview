@@ -48,15 +48,17 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
   const BoxVisual& visual = v.paint.visual;
   r.shadow = QImage();
   r.shadow_rect = QRectF();
-  if (!empty && visual.has_outer_shadow()) {
-    const QMarginsF m = outer_shadow_margins(visual.shadows);
+  if (!empty && visual.has_outer_decoration()) {
+    const QMarginsF m = outer_decoration_margins(visual);
     const QRectF area = QRectF(QPointF(), size).marginsAdded(m);
     ShadowCanvas c = shadow_canvas(area.size(), dpr);  // bounded; null when unallocatable
     if (!c.image.isNull()) {
       QPainter p(&c.image);
       p.setRenderHint(QPainter::Antialiasing, true);
       p.scale(c.scale, c.scale);
-      paint_outer_shadows(p, QRectF(QPointF(m.left(), m.top()), size), visual.radius, visual.shadows);
+      const QRectF local(QPointF(m.left(), m.top()), size);
+      paint_outer_shadows(p, local, visual.radius, visual.shadows);
+      if (visual.outline_outset() > 0.0) paint_box_outline(p, local, visual);
       r.shadow_rect = c.logical_rect(area.topLeft());
       r.shadow = std::move(c.image);  // uploaded into `shadow_rect` (1:1 logical coverage)
     }

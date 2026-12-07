@@ -3,6 +3,7 @@
 #import <nv/apple/text_layout.h>
 
 #import <CoreText/CoreText.h>
+#import <QuartzCore/QuartzCore.h>
 #import <nv/apple/text_core.h>
 
 #include <nv/host/runtime_session.hpp>
@@ -146,6 +147,36 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   layer.opacity = style.visible ? style.opacity : 0.0f;
   layer.zPosition = static_cast<CGFloat>(style.z_index);
   layer.masksToBounds = style.clips_children;
+  CAShapeLayer *outline = nil;
+  for (CALayer *sub in layer.sublayers) {
+    if ([sub.name isEqualToString:@"nv.outline"] && [sub isKindOfClass:[CAShapeLayer class]]) {
+      outline = static_cast<CAShapeLayer *>(sub);
+      break;
+    }
+  }
+  const auto shape = nv::host::outline_stroke_shape(
+      0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height),
+      style.border_radius, style.outline_width, style.outline_offset);
+  if ((style.outline_rgba >> 24u) != 0u && !shape.empty()) {
+    if (outline == nil) {
+      outline = [CAShapeLayer layer];
+      outline.name = @"nv.outline";
+      outline.fillColor = nil;
+      outline.masksToBounds = NO;
+      outline.zPosition = 10000.0;
+      [layer addSublayer:outline];
+    }
+    const CGRect r = CGRectMake(shape.x, shape.y, shape.width, shape.height);
+    CGPathRef p = shape.radius > 0.0f
+                      ? CGPathCreateWithRoundedRect(r, shape.radius, shape.radius, nullptr)
+                      : CGPathCreateWithRect(r, nullptr);
+    outline.path = p;
+    CGPathRelease(p);
+    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
+    outline.lineWidth = static_cast<CGFloat>(shape.stroke_width);
+  } else if (outline != nil) {
+    [outline removeFromSuperlayer];
+  }
 }
 
 #if TARGET_OS_OSX
