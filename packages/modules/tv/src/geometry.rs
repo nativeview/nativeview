@@ -43,12 +43,13 @@ impl SpatialRect {
     /// Returns `true` iff all coordinates are finite and both dimensions are strictly positive.
     #[inline]
     pub fn is_valid(&self) -> bool {
-        self.x.is_finite()
-            && self.y.is_finite()
-            && self.width.is_finite()
-            && self.height.is_finite()
-            && self.width > 0.0
-            && self.height > 0.0
+        nativeview_layout::LayoutRect {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+        .is_finite_non_empty()
     }
 
     /// Returns the right edge (`x + width`).

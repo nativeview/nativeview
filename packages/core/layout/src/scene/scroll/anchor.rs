@@ -491,7 +491,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 store,
                 list_parent,
                 search_vp,
-                sc.maintain_min_index() as usize,
+                sc.maintain_min_index().as_usize(),
                 &mut idx,
                 0,
             )

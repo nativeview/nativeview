@@ -193,6 +193,19 @@ pub struct LayoutRect {
     pub height: f32,
 }
 
+impl LayoutRect {
+    /// Returns `true` when all coordinates are finite and `width > 0.0 && height > 0.0`.
+    #[inline]
+    pub const fn is_finite_non_empty(self) -> bool {
+        self.x.is_finite()
+            && self.y.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0
+    }
+}
+
 /// Per-frame apply statistics returned by [`StoreBackend::commit`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BackendApplyStats {

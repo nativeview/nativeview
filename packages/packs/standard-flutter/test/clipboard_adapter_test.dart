@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_clipboard_flutter/nativeview_clipboard_flutter.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_standard_flutter/src/adapters/clipboard.dart';
 
 Uint8List _samplePng([int tag = 1]) => Uint8List.fromList(<int>[
       ...NvClipboardPolicy.clipboardPngSignature,

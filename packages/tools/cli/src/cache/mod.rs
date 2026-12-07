@@ -213,11 +213,7 @@ pub(crate) fn resolved_pinned_rust_channel_with(
         .unwrap_or_else(|| PINNED_RUST_CHANNEL.to_owned())
 }
 
-pub(crate) fn trim_non_empty(raw: Option<&str>) -> Option<String> {
-    raw.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-}
+pub(crate) use crate::cargo_env::public_cache::trim_non_empty;
 
 fn validate_oci_repository(repo: &str) -> Result<(), String> {
     if repo.is_empty()

@@ -136,7 +136,7 @@ impl WebBackend {
                 ax,
                 ay,
                 is_rtl,
-                sc.maintain_min_index() as usize,
+                sc.maintain_min_index().as_usize(),
                 hint,
                 is_connected,
                 |id| self.live_elements.get(&id).filter(|e| e.is_connected()).and_then(dom_rect_as_layout),

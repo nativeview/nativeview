@@ -6,7 +6,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableSystem};
+use nativeview_backend_skia::{to_skia_color, PluginCanvas, PluginTextStyle, SkiaTableSystem};
 use nativeview_charts::axes::{AxisLayout, PlotRect, select_x_tick_indices, truncate_label};
 use nativeview_charts::geometry::{
     category_count, compute_bar_rects, compute_chart_frame, compute_heatmap_layout,
@@ -24,11 +24,6 @@ use skia_safe::{
 /// `SkiaTableSystem` plugin drawing [`Chart`] (`nv.chart`) nodes natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ChartSkiaSystem;
-
-#[inline]
-fn sk_color(c: Rgba) -> Color {
-    Color::from_argb(c.a(), c.r(), c.g(), c.b())
-}
 
 #[inline]
 fn sk_color_alpha(c: Rgba, alpha_scale: f32) -> Color {
@@ -83,7 +78,7 @@ impl SkiaTableSystem for ChartSkiaSystem {
         let plot = frame.plot;
 
         // Background surface
-        let bg = fill_paint(sk_color(palette.bg));
+        let bg = fill_paint(to_skia_color(palette.bg.into()));
         target
             .canvas()
             .draw_rrect(RRect::new_rect_xy(Rect::from_wh(w, h), 6.0, 6.0), &bg);
@@ -123,7 +118,7 @@ fn paint_legend(
         if s.name.is_empty() {
             continue;
         }
-        let swatch = fill_paint(sk_color(palette.color(s.color_slot)));
+        let swatch = fill_paint(to_skia_color(palette.color(s.color_slot).into()));
         target.canvas().draw_rrect(
             RRect::new_rect_xy(Rect::from_xywh(cx, y - 4.0, 8.0, 8.0), 2.0, 2.0),
             &swatch,
@@ -143,8 +138,8 @@ fn paint_cartesian_axes(
     is_bar: bool,
     target: &PluginCanvas<'_>,
 ) {
-    let grid_p = stroke_paint(sk_color(palette.grid), 1.0);
-    let axis_p = stroke_paint(sk_color(palette.axis), 1.0);
+    let grid_p = stroke_paint(to_skia_color(palette.grid.into()), 1.0);
+    let axis_p = stroke_paint(to_skia_color(palette.axis.into()), 1.0);
     let tick_style = PluginTextStyle {
         font_size: 10.0,
         font_weight: 400,
@@ -268,7 +263,7 @@ fn paint_reference_lines(
             continue;
         }
         let color = palette.color(r.color_slot);
-        let mut paint = stroke_paint(sk_color(color), 1.5);
+        let mut paint = stroke_paint(to_skia_color(color.into()), 1.5);
         if r.dashed {
             paint.set_path_effect(PathEffect::dash(&[5.0, 4.0], 0.0));
         }
@@ -314,7 +309,7 @@ fn paint_bars(
             continue;
         }
         let rx = b.w.min(b.h).min(3.0);
-        let fill = fill_paint(sk_color(palette.color(b.color_slot)));
+        let fill = fill_paint(to_skia_color(palette.color(b.color_slot).into()));
         let rr = RRect::new_rect_xy(Rect::from_xywh(b.x, b.y, b.w, b.h), rx, rx);
         target.canvas().draw_rrect(rr, &fill);
     }
@@ -359,13 +354,13 @@ fn paint_lines(
                 pb.line_to(pt);
             }
             let path = pb.detach();
-            let mut stroke = stroke_paint(sk_color(color), stroke_w);
+            let mut stroke = stroke_paint(to_skia_color(color.into()), stroke_w);
             if s.dashed {
                 stroke.set_path_effect(PathEffect::dash(&[5.0, 3.0], 0.0));
             }
             target.draw_path(&path, &stroke);
         } else {
-            let dot = fill_paint(sk_color(color));
+            let dot = fill_paint(to_skia_color(color.into()));
             target.canvas().draw_circle(pts[0], 3.0, &dot);
         }
     }
@@ -383,8 +378,8 @@ fn paint_treemap(
 ) {
     let layout = compute_treemap_for_spec(spec, plot);
     let canvas = target.canvas();
-    let group_fill = fill_paint(sk_color(palette.surface));
-    let group_stroke = stroke_paint(sk_color(palette.grid), 1.0);
+    let group_fill = fill_paint(to_skia_color(palette.surface.into()));
+    let group_stroke = stroke_paint(to_skia_color(palette.grid.into()), 1.0);
     let hdr_style = PluginTextStyle {
         font_size: 10.0,
         font_weight: 600,
@@ -466,7 +461,7 @@ fn paint_treemap(
             canvas.restore();
         }
         let border = if is_selected {
-            stroke_paint(sk_color(palette.focus), 2.25)
+            stroke_paint(to_skia_color(palette.focus.into()), 2.25)
         } else {
             stroke_paint(sk_color_alpha(color, 0.75), 1.0)
         };
@@ -540,7 +535,7 @@ fn paint_heatmap(
         let rr = RRect::new_rect_xy(Rect::from_xywh(cell.x, cell.y, cell.w, cell.h), 4.0, 4.0);
         canvas.draw_rrect(rr, &fill_paint(sk_color_alpha(color, if is_selected { 0.42 } else { 0.28 })));
         let border = if is_selected {
-            stroke_paint(sk_color(palette.focus), 2.25)
+            stroke_paint(to_skia_color(palette.focus.into()), 2.25)
         } else {
             stroke_paint(sk_color_alpha(color, 0.8), 1.0)
         };

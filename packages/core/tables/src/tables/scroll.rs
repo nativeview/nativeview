@@ -110,6 +110,45 @@ impl OverflowAnchor {
     }
 }
 
+/// Zero-cost `#[repr(transparent)]` child index for [`Scroll::maintain_min_index`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct ScrollChildIndex(pub u16);
+
+impl ScrollChildIndex {
+    /// Returns the raw child index.
+    #[inline(always)]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
+    /// Returns the child index as `usize`.
+    #[inline(always)]
+    pub const fn as_usize(self) -> usize {
+        self.0 as usize
+    }
+}
+
+impl From<u16> for ScrollChildIndex {
+    #[inline(always)]
+    fn from(v: u16) -> Self {
+        Self(v)
+    }
+}
+
+impl nativeview_store::WordValue for ScrollChildIndex {
+    const BITS: u8 = 16;
+    const KIND: nativeview_abi::table::FieldKind = nativeview_abi::table::FieldKind::U32;
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        u32::from(self.0)
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        Self(bits as u16)
+    }
+}
+
 /// Configuration for [`Scroll`]'s `maintainVisibleContentPosition` pre-paint scroll-anchor
 /// preservation.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -177,7 +216,7 @@ pub struct Scroll {
     pub maintain_visible_content_position: bool,
     /// Minimum child index eligible for `maintainVisibleContentPosition` anchoring.
     #[effect(composite)]
-    pub maintain_min_index: u16,
+    pub maintain_min_index: ScrollChildIndex,
     /// Optional leading-edge threshold in px for `maintainVisibleContentPosition` auto-pin to 0.
     #[effect(composite)]
     pub autoscroll_to_top_threshold: Option<f32>,
@@ -207,7 +246,7 @@ impl ScrollRef<'_> {
     #[inline]
     pub fn maintain_visible_content_position_config(&self) -> Option<MaintainVisibleContentPosition> {
         self.maintain_visible_content_position().then(|| MaintainVisibleContentPosition {
-            min_index_for_visible: self.maintain_min_index(),
+            min_index_for_visible: self.maintain_min_index().get(),
             autoscroll_to_top_threshold: self.autoscroll_to_top_threshold(),
         })
     }
@@ -226,12 +265,12 @@ impl ScrollMut<'_> {
                     .autoscroll_to_top_threshold
                     .filter(|v| v.is_finite() && *v >= 0.0);
                 self.maintain_visible_content_position(true)
-                    .maintain_min_index(cfg.min_index_for_visible)
+                    .maintain_min_index(ScrollChildIndex(cfg.min_index_for_visible))
                     .autoscroll_to_top_threshold(threshold)
             }
             None => self
                 .maintain_visible_content_position(false)
-                .maintain_min_index(0)
+                .maintain_min_index(ScrollChildIndex(0))
                 .autoscroll_to_top_threshold(None),
         }
     }

@@ -29,12 +29,7 @@ fn canvas_ctm_blur_scales(canvas: &Canvas) -> (f32, f32) {
 /// Returns `true` when `rect` has finite coordinates and strictly positive width and height.
 #[inline]
 pub fn rect_is_valid(rect: LayoutRect) -> bool {
-    rect.x.is_finite()
-        && rect.y.is_finite()
-        && rect.width.is_finite()
-        && rect.height.is_finite()
-        && rect.width > 0.0
-        && rect.height > 0.0
+    rect.is_finite_non_empty()
 }
 
 #[inline]

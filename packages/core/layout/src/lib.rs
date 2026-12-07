@@ -112,6 +112,7 @@ pub use paragraph::measure::{
     single_run_text_style,
 };
 pub use nativeview_abi::FocusMove;
+pub use nativeview_engine::LayoutRect;
 pub use scene::{
     CloseRequestAction, FocusTraversalCtx, FocusTraversalOutcome, FocusTraversalPolicy,
     FocusTraversalScratch, FocusTraverseFlags, FocusTraverseOutFlags, SceneGeometry,

@@ -20,16 +20,6 @@ fn is_out_of_flow(pos: Position) -> bool {
 }
 
 #[inline]
-fn rect_finite_non_empty(r: LayoutRect) -> bool {
-    r.x.is_finite()
-        && r.y.is_finite()
-        && r.width.is_finite()
-        && r.height.is_finite()
-        && r.width > 0.0
-        && r.height > 0.0
-}
-
-#[inline]
 fn rect_visible(r: LayoutRect, vp: LayoutRect, ax: bool, ay: bool) -> bool {
     (!ay || (r.y + r.height > vp.y + 0.5 && r.y < vp.y + vp.height - 0.5))
         && (!ax || (r.x + r.width > vp.x + 0.5 && r.x < vp.x + vp.width - 0.5))
@@ -213,7 +203,7 @@ fn eligible_rect(
     if matches!(disp, Display::None | Display::Contents) || is_out_of_flow(pos) {
         return None;
     }
-    rect_of(cid).filter(|&r| rect_finite_non_empty(r))
+    rect_of(cid).filter(|&r| r.is_finite_non_empty())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -435,7 +425,7 @@ fn find_maintain_anchor_linear(
         {
             continue;
         }
-        let Some(r) = rect_of(cid).filter(|&r| rect_finite_non_empty(r)) else {
+        let Some(r) = rect_of(cid).filter(|&r| r.is_finite_non_empty()) else {
             continue;
         };
         if !rect_visible(r, vp, ax, ay) {

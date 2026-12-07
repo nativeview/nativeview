@@ -515,7 +515,21 @@ pub fn validate_flutter_pack(
     let registered_overlays: BTreeSet<String> =
         overlay_re.captures_iter(&painters_code).map(|c| normalize_stem(&c[1])).collect();
 
-    let component_pkgs: BTreeSet<&String> = deps.keys().filter(|p| p.ends_with("_flutter")).collect();
+    let component_pkgs: BTreeSet<&String> = deps
+        .iter()
+        .filter(|(pkg, mod_path)| {
+            let Some(stem) = pkg.strip_suffix("_flutter") else {
+                return false;
+            };
+            let paired_service_dart = format!("{stem}_dart");
+            let lib_prefix = format!("packages/modules/{mod_path}/lib/");
+            let ships_painter = tracked
+                .iter()
+                .any(|p| p.starts_with(&lib_prefix) && p.ends_with("painter.dart"));
+            !deps.contains_key(&paired_service_dart) || ships_painter
+        })
+        .map(|(pkg, _)| pkg)
+        .collect();
     require_non_empty(component_pkgs.is_empty(), FLUTTER_PUBSPEC, "component_pkgs", out);
     require_non_empty(registered_painters.is_empty(), FLUTTER_PAINTERS, "registered_painters", out);
     require_non_empty(registered_overlays.is_empty(), FLUTTER_PAINTERS, "registered_overlays", out);

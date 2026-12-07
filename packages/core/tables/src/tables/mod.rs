@@ -47,7 +47,7 @@ pub use resources::{
 pub use responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 pub use scroll::{
     MaintainVisibleContentPosition, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes,
-    ScrollMut, ScrollRef, Scrollbars,
+    ScrollChildIndex, ScrollMut, ScrollRef, Scrollbars,
 };
 pub use visual::{
     FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, OverflowWrap,
