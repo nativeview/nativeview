@@ -380,7 +380,7 @@ pub fn ExamplesGalleryPage() -> impl View {
                                                                 .flex_wrap(FlexWrap::Wrap)
                                                                 .gap(8.0),
                                                         )
-                                                        .child(Text("FLAGSHIP WORKBENCH").style(move || {
+                                                        .child(Text("WORKSPACE EXAMPLE").style(move || {
                                                             TypedStyle::new()
                                                                 .font_size(11.0)
                                                                 .font_weight(700)

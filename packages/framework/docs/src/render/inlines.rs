@@ -371,15 +371,7 @@ fn InlineNodeView(
                             .alt(alt.clone())
                             .fit(ImageFit::Contain)
                             .accessibility_label(label.clone())
-                            .nv_style(move || {
-                                let theme = use_theme();
-                                Some(
-                                    TypedStyle::new()
-                                        .max_width_pct(100.0)
-                                        .radius(10.0)
-                                        .border(1.0, theme.border.default),
-                                )
-                            })
+                            .nv_style(TypedStyle::new().max_width_pct(100.0))
                     },
                 ));
             }

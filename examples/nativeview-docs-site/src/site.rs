@@ -54,7 +54,7 @@ pub struct CustomRouteMeta {
 pub const CUSTOM_ROUTES: &[CustomRouteMeta] = &[
     CustomRouteMeta {
         route: "/",
-        title: "Native View Engine — Native-speed UI in Rust",
+        title: "Native View Engine — Cross-platform UI engine in Rust",
         description: "Write declarative UI once in Rust with binary FFI and one binary ABI across 12 native, GPU Skia, and Web WASM hosts.",
     },
     CustomRouteMeta {
@@ -157,7 +157,7 @@ pub fn nv_docs_site_config(base_path: &str) -> DocsSiteConfig {
 pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> DocsSiteConfig {
     DocsSiteConfig::new("Native View Engine")
         .with_tagline(
-            "Zero-overhead Rust UI runtime across Native, Skia, and Web SSR/WASM",
+            "Binary Rust UI runtime across Native, Skia, and Web SSR/WASM",
         )
         .with_brand_mark("NV")
         .with_github_repo(GITHUB_REPO_URL)

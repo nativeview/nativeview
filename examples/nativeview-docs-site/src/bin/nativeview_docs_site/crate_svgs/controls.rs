@@ -80,7 +80,7 @@ pub(super) fn render_adaptive_paint_svg(t: DocTheme) -> String {
     let mut b = String::with_capacity(4_600);
     rect(&mut b, 0.5, 0.5, w - 1.0, h - 1.0, 14.0, t.canvas, Some(t.border));
     text(&mut b, 24.0, 32.0, 14, 800, false, t.text, "start", "nativeview-adaptive-paint — OS SystemColor Roles & Light/Dark Pairs");
-    text(&mut b, w - 24.0, 32.0, 10, 600, true, t.muted, "end", "nv.adaptive_paint · Sparse 4-Word Row");
+    text(&mut b, w - 24.0, 32.0, 10, 600, true, t.muted, "end", "nv.adaptive_paint · Dynamic Color Roles");
 
     let light = DocTheme::light();
     let dark = DocTheme::dark();
@@ -149,13 +149,13 @@ pub(super) fn render_style_svg(t: DocTheme) -> String {
 
     arrow_h(&mut b, 570.0, 602.0, 124.0, t.teal);
 
-    // Step 3: Output word rows
+    // Step 3: Output style properties
     rect(&mut b, 608.0, 50.0, 228.0, 148.0, 10.0, t.card, Some(t.border));
-    text(&mut b, 624.0, 74.0, 11, 800, true, t.amber, "start", "NodeStore Word Rows");
+    text(&mut b, 624.0, 74.0, 11, 800, true, t.amber, "start", "Resolved Style Output");
     text(&mut b, 624.0, 102.0, 10, 600, true, t.text, "start", "Layout · Visual");
     text(&mut b, 624.0, 120.0, 10, 600, true, t.text, "start", "Typography · Transform");
     text(&mut b, 624.0, 138.0, 10, 600, true, t.text, "start", "Responsive · StateRules");
-    text(&mut b, 624.0, 178.0, 10, 500, false, t.muted, "start", "Zero heap strings · 0-alloc patch");
+    text(&mut b, 624.0, 178.0, 10, 500, false, t.muted, "start", "Shared across all platform backends");
 
     finish_svg(w, h, "nativeview-style TypedStyle and StyleCascade", "", &b)
 }

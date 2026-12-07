@@ -1,48 +1,39 @@
 ---
-title: "Zero-Copy Frame Processors (NvVideoFrame)"
-description: "Run barcode scanners, ML inference, OCR, and computer vision on 60–120 fps live camera streams with lifetime-safe FrameLease, GPU textures, on-demand CpuPlanesGuard, and bounded backpressure."
+title: "Frame Processors"
+description: "Receive live camera frames as reference-counted FrameLease handles, map CPU planes on demand, and offload heavy work with LatestFrameSlot and FrameBackpressureGate."
 order: 6
 ---
 
-# Zero-Copy Frame Processors (`NvVideoFrame`)
+# Frame Processors
 
-Just like VisionCamera's JSI Frame Processors — except in **native compiled Rust with zero JS runtime overhead** — `nativeview-camera` delivers live capture frames directly on the camera callback thread as lifetime-pinned, reference-counted **`FrameLease`** handles backed by native OS GPU/DMA buffers.
-
-## How Zero-Copy Frame Delivery Works
-
-Every frame arrives as a C-ABI `NvVideoFrame` wrapped in a safe Rust `FrameLease` (`ExternalFrameLease`):
-
-- **Zero pixel copies by default** — Frames remain in native hardware memory (`CVPixelBuffer`/Metal on Apple, `HardwareBuffer`/`SurfaceTexture` on Android, D3D11 on Windows, DMA-BUF on Linux) and expose a GPU `ExternalTextureId` when `NV_FRAME_FLAG_GPU_BACKED` is set.
-- **Explicit retain/release lifetime** — Holding a `FrameLease` retains the underlying OS buffer via its C-ABI `NvFrameRetainFn`; dropping it invokes `NvFrameReleaseFn` deterministically.
-- **On-demand CPU plane mapping** — When a CPU algorithm (QR decoding, luma histogram, edge detection) needs raw bytes, borrow a scoped `CpuPlanesGuard` (`NV_FRAME_FLAG_CPU_MAPPABLE`) which locks/unmaps the hardware buffer automatically on drop.
-- **Bounded backpressure** — `FrameBackpressureGate` caps concurrent in-flight frames (`DEFAULT_MAX_IN_FLIGHT_FRAMES`, up to `MAX_IN_FLIGHT_FRAMES`) so slow ML models never exhaust the OS camera buffer pool and stall capture.
+When `CameraSessionConfig::enable_frame_processor` is `true`, live frames are delivered directly to your Rust callback as reference-counted `FrameLease` handles backed by the native OS buffer (`CVPixelBuffer` on Apple, `HardwareBuffer` on Android, D3D11 on Windows, DMA-BUF on Linux).
 
 ## Implementing `CameraFrameProcessor`
 
-Implement `CameraFrameProcessor` (or pass any `Fn(&FrameLease) + Send + Sync` closure) and enable `CameraSessionConfig::enable_frame_processor = true`:
+Implement `CameraFrameProcessor` (or pass any `Fn(&FrameLease) + Send + Sync` closure). Read frame dimensions and pixel format without copying, and map CPU planes only when your algorithm needs raw bytes:
 
 ```rust
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_camera::{CameraFrameProcessor, FrameLease, FramePixelFormat};
 
-pub struct LumaMeterProcessor {
+pub struct LumaCounter {
     frames_seen: AtomicU64,
 }
 
-impl CameraFrameProcessor for LumaMeterProcessor {
+impl CameraFrameProcessor for LumaCounter {
     fn on_frame(&self, frame: &FrameLease) {
         self.frames_seen.fetch_add(1, Ordering::Relaxed);
 
-        // Fast metadata reads (0 alloc, 0 lock):
         let (width, height) = (frame.width(), frame.height());
-        let format = frame.pixel_format();
-
-        // Map CPU planes only when needed — guard unmaps automatically on drop:
-        if matches!(format, FramePixelFormat::Nv12 | FramePixelFormat::Yuv420_888) {
+        if matches!(
+            frame.pixel_format(),
+            FramePixelFormat::Nv12 | FramePixelFormat::Yuv420_888
+        ) {
+            // Maps CPU memory on demand and unmaps automatically when `planes` drops.
             if let Ok(planes) = frame.map_cpu_planes() {
                 if let Some(y_plane) = planes.plane(0) {
-                    let _luma_bytes = y_plane.bytes();
+                    let _y_bytes = y_plane.bytes();
                     let _ = (width, height);
                 }
             }
@@ -51,9 +42,12 @@ impl CameraFrameProcessor for LumaMeterProcessor {
 }
 ```
 
-## Offloading Heavy ML Inference (`LatestFrameSlot` & `FrameBackpressureGate`)
+## Offloading Work to a Background Thread
 
-Never block the real-time camera callback thread for 30–100 ms neural network inference. Instead, combine `LatestFrameSlot` (lock-free **drop-oldest** handoff) with a dedicated worker thread, or bound async work with `FrameBackpressureGate`:
+`on_frame` runs on the camera delivery thread. Blocking it for slow operations (such as ML inference or OCR) will drop preview frames or stall capture. Use one of two built-in helpers:
+
+- **`LatestFrameSlot`** — drop-oldest single-slot handoff. The camera callback swaps in the newest `FrameLease` and returns immediately; a worker thread pulls the latest frame whenever it is ready.
+- **`FrameBackpressureGate`** — bounds the number of frames held concurrently (`DEFAULT_MAX_IN_FLIGHT_FRAMES` up to `MAX_IN_FLIGHT_FRAMES`) so worker queues cannot exhaust OS camera buffer pools.
 
 ```rust
 use std::sync::Arc;
@@ -62,36 +56,33 @@ use nativeview_camera::{
     FrameBackpressureGate, FrameLease, LatestFrameSlot, DEFAULT_MAX_IN_FLIGHT_FRAMES,
 };
 
-// Pattern 1: Drop-oldest single-slot handoff to a dedicated ML worker thread.
-// Camera thread stays < 5 µs even if ML runs at 15 fps on a 60 fps stream.
+// Drop-oldest handoff to a worker thread:
 let latest = Arc::new(LatestFrameSlot::new());
-let latest_producer = Arc::clone(&latest);
+let producer = Arc::clone(&latest);
 let processor = move |frame: &FrameLease| {
-    // Retains a cheap handle clone and atomically swaps out any unconsumed older frame:
-    latest_producer.publish(frame.clone());
+    producer.publish(frame.clone());
 };
 
-// Pattern 2: Bounded N-frame in-flight gate (protects OS buffer pools from exhaustion).
+// Or cap concurrent in-flight frames across a worker pool:
 let gate = FrameBackpressureGate::new(DEFAULT_MAX_IN_FLIGHT_FRAMES);
 if let Some(_permit) = gate.try_acquire() {
-    // Dispatch retained `FrameLease` + `OwnedFramePermit` to worker pool;
-    // dropping the permit releases the slot back to the camera pipeline.
+    // Hand off the cloned `FrameLease` alongside an owned permit.
 }
 let _ = processor;
 ```
 
-## Supported Pixel Formats & Color Metadata
+## Pixel Formats & Color Metadata
 
-| `FramePixelFormat` | Planes | Common Platforms |
+| `FramePixelFormat` | Planes | Typical Sources |
 | :--- | :---: | :--- |
-| `Bgra8` | 1 (packed 32-bit) | Apple Metal / CoreGraphics, Windows D3D11, Skia |
-| `Rgba8` | 1 (packed 32-bit) | Web, Android GPU readback, synthetic memory frames |
-| `Nv12` | 2 (Y + interleaved UV) | Apple `kCVPixelFormatType_420YpCbCr8BiPlanar*`, Windows MF, PipeWire |
-| `P010` | 2 (10-bit HDR Y + UV) | Apple 10-bit HLG/Dolby Vision, Android 10-bit HDR, Windows HDR |
-| `Yuv420_888` | 3 (Y, U, V) | Android CameraX / Camera2 `ImageFormat.YUV_420_888`, V4L2 |
+| `Bgra8` | 1 | Apple Metal / CoreGraphics, Windows D3D11, Skia |
+| `Rgba8` | 1 | Web, Android readback, in-memory test frames |
+| `Nv12` | 2 (Y + UV) | Apple AVFoundation, Windows Media Foundation, PipeWire |
+| `P010` | 2 (10-bit HDR) | Apple 10-bit HDR, Android HDR, Windows HDR |
+| `Yuv420_888` | 3 (Y, U, V) | Android CameraX / Camera2, V4L2 |
 
-Every `NvVideoFrame` also carries `FrameColorSpace`, `FrameColorRange`, `FrameTransfer`, `FrameBackingKind`, and presentation timestamp so shaders and encoders preserve exact Rec.709 / Display P3 / Rec.2020 HLG colorimetry.
+Frames also expose `FrameColorSpace`, `FrameColorRange`, `FrameTransfer`, `FrameBackingKind`, and presentation timestamps, plus `ExternalTextureId` when GPU-backed.
 
-<Callout kind="warning" title="Hot-Path Performance Discipline">
-Keep `CameraFrameProcessor::on_frame` allocation-free and non-blocking. Holding more than `DEFAULT_MAX_IN_FLIGHT_FRAMES` simultaneous `FrameLease` clones will starve hardware capture queues on iOS AVFoundation and Android Camera2 — always drop leases promptly or hand off via `LatestFrameSlot`.
+<Callout kind="warning" title="Release FrameLeases Promptly">
+OS camera buffer pools are finite (especially on iOS AVFoundation and Android Camera2). Drop `FrameLease` handles as soon as processing finishes rather than queuing unbounded frames in memory.
 </Callout>

@@ -7,7 +7,7 @@ order: 0
 
 # Native View Engine (`nv`)
 
-**Native View Engine (`nv`)** is a native-speed, multi-backend UI engine written in Rust and C++20. You author declarative UI once using Rust `view!` and fine-grained signals (`nativeview-view`) — or any custom frontend implementing `NvApp` — and render to **real platform-native views**, **hardware GPU Skia canvases**, and **Web WASM DOM** across 10 host targets from a single zero-copy binary ABI.
+**Native View Engine (`nv`)** is a multi-backend UI engine written in Rust and C++20. You author declarative UI once using Rust `view!` and fine-grained signals (`nativeview-view`) — or any custom frontend implementing `NvApp` — and render to **platform-native views**, **GPU Skia canvases**, and **Web WASM DOM** across 10 host targets from one binary ABI.
 
 There is no embedded JavaScript VM, no JSON bridge serialization, and no per-property FFI chatter. Every frame crosses the Rust-to-host boundary as one contiguous `NV02` binary delta frame, and `libnv_runtime` publishes the laid-out scene back to native hosts as one zero-copy `NvSceneView` (32-byte `NvNodeRow` rows + 16-byte `NvLayoutRect` rects).
 

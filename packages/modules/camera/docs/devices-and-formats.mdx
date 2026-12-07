@@ -1,48 +1,44 @@
 ---
-title: "Devices & Format Negotiation"
-description: "Enumerate physical and virtual multi-cam devices, select lenses, and negotiate capture formats deterministically with priority-ordered soft constraints and zero heap allocations."
+title: "Devices & Formats"
+description: "Enumerate available cameras, select physical or virtual multi-cam lenses, negotiate formats with priority-ordered constraints, and clamp numeric parameters."
 order: 2
 ---
 
-# Devices & Format Negotiation
+# Devices & Formats
 
-Modern phones expose 5–10 camera devices (Ultra-Wide, Wide, Telephoto, virtual Dual/Triple multi-cam, TrueDepth front, Continuity/USB External) and 40–100+ capture formats per device. `nativeview-camera` ships a **single-source pure-Rust negotiation engine** (`nativeview_camera::negotiate`) shared identically across every OS backend.
+## Listing & Selecting Cameras
 
-## Enumerating & Selecting Devices
-
-Call `client.list_devices()` to inspect all available physical and virtual cameras. Each `CameraDeviceInfo` advertises optical bounds, zoom switch-over factors for virtual multi-cam lenses, sensor orientation, and manual 3A / RAW capabilities:
+Call `client.list_devices()` to get the currently available cameras. Each `CameraDeviceInfo` describes lens position, lens kind, zoom range, multi-camera lens switch-over ratios, exposure range, and whether manual 3A or RAW capture is supported.
 
 ```rust
 use nativeview_camera::{
     select_device, CameraDeviceInfo, CameraLensKind, CameraPosition,
 };
 
-fn pick_primary_camera(devices: &[CameraDeviceInfo]) -> Option<&CameraDeviceInfo> {
-    // Prefer a back virtual triple-camera (seamless 0.5x -> 1x -> 3x optical zoom),
-    // automatically falling back to the closest matching back wide device.
+fn pick_back_camera(devices: &[CameraDeviceInfo]) -> Option<&CameraDeviceInfo> {
+    // Prefer a virtual triple-camera if present, otherwise fall back to wide.
     select_device(devices, CameraPosition::Back, CameraLensKind::Triple)
         .or_else(|| select_device(devices, CameraPosition::Back, CameraLensKind::Wide))
 }
 ```
 
-### Key `CameraDeviceInfo` Capabilities
+### Useful `CameraDeviceInfo` Fields
 
-| Field | Type | Meaning |
+| Field | Type | Description |
 | :--- | :--- | :--- |
+| `id` / `name` | `String` | Stable device identifier (passed to `CameraSessionConfig::device_id`) and display label |
 | `position` | `CameraPosition` | `Back`, `Front`, `External`, or `Unknown` |
 | `lens_kind` | `CameraLensKind` | `Wide`, `UltraWide`, `Telephoto`, `Dual`, `DualWide`, `Triple`, `TrueDepth`, `External` |
-| `min_zoom` / `max_zoom` / `neutral_zoom` | `f32` | Optical & digital zoom range (`neutral_zoom` is 1.0x Wide on virtual multi-cams where `min_zoom` is 0.5x) |
-| `virtual_switch_over_zoom_factors` | `Vec<f32>` | Optical lens handoff zoom ratios (e.g. `[2.0, 6.0]`) for rendering crisp 0.5× / 1× / 3× UI pills |
-| `sensor_orientation_deg` | `u16` | Hardware sensor mounting rotation (`0`, `90`, `180`, `270`) |
-| `supports_manual_3a` / `supports_wb_gains` / `supports_raw` | `bool` | Whether manual ISO/shutter, custom Kelvin WB, and DNG/ProRAW capture are supported |
+| `min_zoom` / `max_zoom` / `neutral_zoom` | `f32` | Supported zoom range (`neutral_zoom` is 1.0× wide on multi-cam devices where `min_zoom` is 0.5×) |
+| `virtual_switch_over_zoom_factors` | `Vec<f32>` | Zoom thresholds where a virtual multi-cam switches physical lenses (e.g. `[2.0, 6.0]`) |
+| `sensor_orientation_deg` | `u16` | Physical sensor rotation (`0`, `90`, `180`, `270`) |
+| `supports_manual_3a` / `supports_wb_gains` / `supports_raw` | `bool` | Hardware support flags for manual ISO/shutter, Kelvin white balance, and RAW capture |
 
-<Callout kind="info" title="Hot-Plugged External & Continuity Cameras">
-Subscribe to `CameraEvent::DeviceListChanged` (`EVENT_DEVICE_LIST_CHANGED`) to re-query `list_devices()` whenever USB webcams, Thunderbolt capture cards, or macOS Continuity Cameras connect or disconnect.
-</Callout>
+Subscribe to `EVENT_DEVICE_LIST_CHANGED` to refresh the device list when USB webcams or Continuity Cameras are connected or disconnected.
 
-## Priority-Ordered Soft-Constraint Negotiation
+## Negotiating a Capture Format
 
-Instead of hard-failing when a budget Android phone lacks 4K 120 fps HDR, pass a **priority-ordered list of `CameraConstraint`s**. `negotiate_format` scores every `CameraFormatInfo` lexicographically — earlier constraints always win ties over later constraints — and returns structured `UnsatisfiedConstraint` warnings for anything hardware couldn't satisfy:
+Query `client.list_formats(device.id.clone())`, then pick a format with `negotiate_format`. Constraints are evaluated in priority order: earlier entries take precedence when no single format satisfies everything, and unmet constraints are returned in `result.warnings` instead of failing.
 
 ```rust
 use nativeview_camera::{
@@ -50,15 +46,10 @@ use nativeview_camera::{
     CameraDeviceInfo, CameraFormatInfo, CameraStabilizationMode,
 };
 
-fn choose_cinema_format(
+fn pick_video_format(
     device: &CameraDeviceInfo,
     formats: &[CameraFormatInfo],
-) {
-    // Priority order:
-    // 1. 4K video resolution
-    // 2. 60 fps frame rate
-    // 3. 10-bit Video HDR
-    // 4. Cinematic stabilization
+) -> Option<u32> {
     let constraints = [
         CameraConstraint {
             kind: CameraConstraintKind::VideoResolution,
@@ -94,55 +85,34 @@ fn choose_cinema_format(
         },
     ];
 
-    let result = negotiate_format(formats, &constraints, Some(device), 60.0, 1.0, 0.0);
-    if let Some(format_id) = result.format_id {
-        println!(
-            "Selected format #{} @ {} fps (HDR={}, warnings={})",
-            format_id.0,
-            result.effective_fps,
-            result.video_hdr,
-            result.warnings.len(),
-        );
+    let negotiated = negotiate_format(formats, &constraints, Some(device), 60.0, 1.0, 0.0);
+    for warning in &negotiated.warnings {
+        // Inspect any constraint that hardware could not satisfy.
+        let _ = (warning.kind, warning.reason);
     }
+    negotiated.format_id.map(|id| id.0)
 }
 ```
 
-### Supported `CameraConstraintKind` Values
+### Constraint Kinds
 
-| Variant | Target Fields | Behavior |
+| `CameraConstraintKind` | Relevant fields | Matches |
 | :--- | :--- | :--- |
-| `VideoResolution` | `target_width`, `target_height` | Minimizes pixel/aspect distance to requested video dimensions |
-| `PhotoResolution` | `target_width`, `target_height` | Minimizes distance to requested still-photo dimensions (including `supported_photo_dimensions`) |
-| `Fps` | `target_fps` | Prefers formats whose `[min_fps, max_fps]` range includes `target_fps` |
-| `VideoHdr` | `target_bool` | Prefers 10-bit HDR video formats (`P010` / HLG / Dolby Vision) |
-| `PhotoHdr` | `target_bool` | Prefers HDR still-photo formats |
-| `Stabilization` | `stabilization` | Prefers formats advertising `Standard`, `Cinematic`, or `Auto` in `supported_stabilization` |
-| `LowLightBoost` | `target_bool` | Prefers hardware low-light boost formats |
+| `VideoResolution` | `target_width`, `target_height` | Closest video output dimensions |
+| `PhotoResolution` | `target_width`, `target_height` | Closest still-photo dimensions (including `supported_photo_dimensions`) |
+| `Fps` | `target_fps` | Formats whose `[min_fps, max_fps]` range includes `target_fps` |
+| `VideoHdr` | `target_bool` | 10-bit HDR video formats |
+| `PhotoHdr` | `target_bool` | HDR still-photo formats |
+| `Stabilization` | `stabilization` | Formats supporting `Standard`, `Cinematic`, or `Auto` stabilization |
+| `LowLightBoost` | `target_bool` | Formats with hardware low-light boost |
 
-## Zero-Allocation Hot-Path Negotiation
+If you need negotiation without allocating a `Vec` for warnings, use `negotiate_format_with_sink(formats, &constraints, target_fps, &mut |warning| { ... })`.
 
-On real-time reconfiguration paths or inside custom host plugins where heap allocation is forbidden, call `negotiate_format_with_sink` instead of `negotiate_format`:
+## Clamping Helpers
 
-```rust
-use nativeview_camera::{
-    negotiate_format_with_sink, CameraConstraint, CameraFormatInfo, UnsatisfiedConstraint,
-};
+Use the built-in helpers to keep slider or gesture inputs within hardware limits (all handle `NaN` and out-of-range values safely):
 
-fn negotiate_zero_alloc(
-    formats: &[CameraFormatInfo],
-    constraints: &[CameraConstraint],
-    on_warning: &mut dyn FnMut(UnsatisfiedConstraint),
-) {
-    let summary = negotiate_format_with_sink(formats, constraints, 60.0, on_warning);
-    let _ = (summary.format_id, summary.effective_fps, summary.video_hdr);
-}
-```
-
-## Safe Hardware Clamping & Max Photo Dimensions
-
-Every numeric control helper handles `NaN`, `±∞`, negative, and inverted bounds without panicking:
-
-- `clamp_fps(requested_fps, format)` — Clamps into `[format.min_fps, format.max_fps]` (defaults safely to `30.0` clamped if invalid).
-- `clamp_zoom(requested_zoom, device)` — Clamps into `[device.min_zoom, device.max_zoom]` (falls back to `neutral_zoom` on non-positive/NaN inputs).
-- `clamp_exposure_bias(requested_ev, device)` — Clamps into `[device.min_exposure_bias, device.max_exposure_bias]`.
-- `resolve_max_photo_dimensions(format, requested)` — Selects the exact matching entry in `format.supported_photo_dimensions` (for 48 MP / 12 MP Apple ProRAW / Camera2 high-res outputs) without exceeding hardware limits.
+- `clamp_fps(requested_fps, format)` — clamps to `[format.min_fps, format.max_fps]`.
+- `clamp_zoom(requested_zoom, device)` — clamps to `[device.min_zoom, device.max_zoom]`, falling back to `device.neutral_zoom`.
+- `clamp_exposure_bias(requested_ev, device)` — clamps to `[device.min_exposure_bias, device.max_exposure_bias]`.
+- `resolve_max_photo_dimensions(format, requested)` — picks the closest supported high-resolution still output from `format.supported_photo_dimensions`.

@@ -1,6 +1,6 @@
 # `nativeview-desktop-menu`
 
-Standalone opt-in native desktop menu bar, context menu, and system tray capability module (`NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`, `SLOT_DESKTOP_MENU`) built on Direct-First Hybrid FFI (`src/spec.rs`) with zero GTK3, `muda`, `tray-icon`, or `libappindicator` dependencies.
+Standalone opt-in native desktop menu bar, context menu, and system tray capability module with zero GTK3, `muda`, `tray-icon`, or `libappindicator` dependencies.
 
 ## Features
 

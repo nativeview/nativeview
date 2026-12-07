@@ -1,6 +1,6 @@
 # `nativeview-app-scene`
 
-Standalone opt-in NV capability module for platform-universal multi-surface lifecycle, process presence (`Standard`, `Accessory`, `Adaptive`), anchored flyouts, modal sheets, Picture-in-Picture, app badges, and display work-area discovery (`NV_MOD_APP_SCENE_SERVICE_ID = 0x001A`, `SLOT_APP_SCENE = 9`).
+Standalone opt-in capability module for multi-surface lifecycle, process presence (`Standard`, `Accessory`, `Adaptive`), anchored flyouts, modal sheets, Picture-in-Picture, app badges, and display work-area discovery.
 
 ## Architecture
 

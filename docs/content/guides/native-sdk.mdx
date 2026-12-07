@@ -9,7 +9,7 @@ order: 4
 Native platform capabilities are decomposed into a tiny shared core (`packages/core/host-services`) plus standalone opt-in capability crates under `packages/modules/<name>/`. Apps depend only on the exact modules they use — zero umbrella bloat.
 
 - **In-process Rust-to-Rust (`HostServiceRegistry`, `MemoryHostServices`, `SkiaHostServices`)**: Clients resolve each module's typed `*Backend` trait directly via `nativeview_host_services::resolve_typed` — **zero serialization, zero wire encoding, zero extra allocations**.
-- **Cross-language FFI (`FfiHostServices` over `NV_IFACE_HOST = 5`)**: When a Rust module runs inside a C++/Swift/Kotlin/Dart host, clients fall back seamlessly to the compact binary wire protocol over `NV_IFACE_HOST = 5` and `NvChannelBus`.
+- **Cross-language FFI (`FfiHostServices` over `NV_IFACE_HOST = 5`)**: When a Rust module runs inside a C++/Swift/Kotlin/Dart host, clients fall back automatically to the binary wire protocol over `NV_IFACE_HOST = 5` and `NvChannelBus`.
 
 ## Capability Matrix & Service IDs
 

@@ -9,38 +9,37 @@ Standalone opt-in capability module for **[Native View Engine](https://nativevie
 
 [Module Docs](https://nativeview.org/docs/modules/camera) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/camera)
 
-Cross-platform opt-in camera capture module for **Native View Engine**
-(`NV_MOD_CAMERA_SERVICE_ID = 0x0019`, `SLOT_CAMERA`).
+Cross-platform camera module for **Native View Engine**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-camera-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-camera-light.svg">
-  <img alt="nativeview-camera Architecture" src="https://nativeview.org/assets/docs/module-camera-light.svg">
+  <img alt="nativeview-camera overview" src="https://nativeview.org/assets/docs/module-camera-light.svg">
 </picture>
 
-## Architecture
+## Capabilities
 
-`nativeview-camera` splits camera capture into four focused layers shared identically across
-Apple (AVFoundation), Android (CameraX/Camera2), Windows (Media Foundation), Linux
-(PipeWire + V4L2), Web (`getUserMedia`), Skia, Flutter, and headless CI:
-
-- **Control plane** (`spec`, `0x0019`): Direct-FFI OS service (`DirectCameraClient`,
-  `NvModCameraHostOps`, `CameraBackend`, `MemoryCameraBackend`) with 27 typed methods
-  (including 0-alloc POD zoom/torch/3A controls, photo/video/ZSL snapshot capture, and OS
-  Video Effects) and 7 typed `CameraEvent` push events.
-- **Render plane** (`table`): Slim 3-word (`12-byte`) `CameraPreviewTable`
-  (`"nv.camera.preview"`, 0 strings, 0 commands) carrying only `session_id`, `fit`, `mirror`,
-  `orientation_lock`, `sampling`, and `Ready`/`Error` listeners.
-- **Zero-copy frames** (`frame`): Lifetime-safe `NvVideoFrame`, `FrameLease`,
-  `FrameBackpressureGate`, `LatestFrameSlot`, GPU `ExternalTextureId`, on-demand
-  `CpuPlanesGuard`, and the in-process `CameraFrameProcessor` callback trait.
-- **Single-source pure-Rust policy** (`negotiate`, `orientation`, `lifecycle`): Priority-ordered
-  soft-constraint format negotiation, invertible sensor <-> view coordinate transforms,
-  `InterruptionStateMachine`, `ThermalDegradationPolicy`, and `DiskSpacePolicy`.
+- **Permissions & devices**: Check and request camera/microphone permissions, enumerate
+  front, back, virtual multi-camera, and external cameras, and negotiate resolution, FPS, HDR,
+  and stabilization formats via priority-ordered constraints.
+- **Live preview**: Render live camera video inside `view!` using `CameraPreviewTable` with
+  `Cover`/`Contain`/`Fill` aspect fit, mirroring, orientation locks, and invertible view/sensor
+  coordinate transforms for tap-to-focus and overlays.
+- **Photo, snapshot & video capture**: Take still photos (JPEG, HEIF, RAW DNG, Apple ProRAW,
+  RAW+JPEG), capture preview snapshots, and record pausable video with disk-space guards.
+- **Live controls & OS effects**: Optical/digital zoom, smooth zoom ramps, torch, tap-to-focus,
+  exposure bias, manual ISO/shutter, Kelvin white balance, AF/AE/AWB locks, and OS Video
+  Effects (Center Stage, Portrait, Studio Light, Background Replacement, Reactions).
+- **Frame processing**: Process live capture frames via `CameraFrameProcessor` and
+  `FrameLease` with on-demand CPU plane mapping, `LatestFrameSlot`, and
+  `FrameBackpressureGate`.
+- **Headless testing**: Test camera flows in CI without physical sensors using
+  `MemoryCameraBackend`.
 
 ## Quick Start
 
-Resolve upright preview transforms and map tap-to-focus points cleanly across sensor rotations:
+Convert a tap point in normalized preview coordinates to sensor coordinates across sensor
+rotation and aspect-ratio cropping:
 
 ```rust
 use nativeview_camera::{
@@ -64,20 +63,19 @@ assert!((sensor_pt.0 - 0.5).abs() < 1e-4 && (sensor_pt.1 - 0.5).abs() < 1e-4);
 
 ## Features
 
-- `spec` *(default)*: Pure-Rust Direct-FFI control-plane types, `CameraPreviewTable`,
-  format negotiation, orientation math, lifecycle policies, `FrameLease`, and
-  `MemoryCameraBackend`. Links zero OS camera frameworks — keep this default for app dylibs.
-- `native` *(opt-in)*: Compiles and links the canonical OS camera core (`AppleCameraCore`,
-  `WinCameraCore`, or `LinuxCameraCore`) and exposes `NativeCamera`. Enable only in native host
-  binaries (e.g. `nativeview-skia-shell`) or hardware integration tests.
+- `spec` *(default)*: Rust client API, preview table, format negotiation, orientation math,
+  lifecycle helpers, `FrameLease`, and `MemoryCameraBackend`. Links no OS camera
+  frameworks — keep this default for app dynamic libraries.
+- `native` *(opt-in)*: Compiles and links the platform OS camera core (`AppleCameraCore`,
+  `WinCameraCore`, or `LinuxCameraCore`). Enable only in host binaries or hardware integration
+  tests.
 - `serde` *(opt-in)*: Enables `serde` derives on preview enum types.
 
-## Full Module Documentation
+## Documentation & Example
 
-Read the complete 8-page guide — including OS permission manifests, multi-cam format
-negotiation, zero-copy frame processors, manual 3A, OS Video Effects, and headless CI testing —
-in the [Camera Module Docs](https://nativeview.org/docs/modules/camera) (colocated in
-`packages/modules/camera/docs/`).
+- Full module guides: [Camera Docs](https://nativeview.org/docs/modules/camera) (colocated in
+  `packages/modules/camera/docs/`)
+- Runnable demo app: `packages/modules/camera/example/`
 
 ## License
 

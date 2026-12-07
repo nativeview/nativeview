@@ -168,7 +168,7 @@ pub fn LiveExamplesStrip() -> impl View {
                                         .color(state.theme().text.primary)
                                 }))
                                 .child(
-                                    Text("Flagship Linear × Notion workspace with live X-Ray layout inspection, time-travel CommandBuffer scrubbing, and NV_DRAW1 telemetry canvas.")
+                                    Text("Local-first workspace example with live X-Ray layout inspection, time-travel CommandBuffer scrubbing, and NV_DRAW1 telemetry canvas.")
                                         .style(move || {
                                             TypedStyle::new()
                                                 .font_size(13.0)
