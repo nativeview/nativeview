@@ -453,4 +453,66 @@ final class NvTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(evs.map(\.kind), [.blur])
         XCTAssertEqual(evs.map(\.nodeId), [outerBtn.raw])
     }
+
+    func testAccessibilitySkipsNonAccessibleHiddenAndDecorativeNodesWithoutConcatenatingText() {
+        var b = SceneBuilder()
+        let root = b.node(rect: CGRect(x: 0, y: 0, width: 400, height: 300))
+
+        // 1. Plain non-semantic wrapper containing a text child: wrapper itself must NOT emit an
+        // accessible element (only the accessible child or button should).
+        let wrapper = b.node(parent: root, rect: CGRect(x: 0, y: 0, width: 200, height: 40))
+        let wrapperTxt = b.node(parent: wrapper, rect: CGRect(x: 0, y: 0, width: 200, height: 40))
+        b.text(wrapperTxt, "Inside wrapper")
+
+        // 2. Decorative presentation button with child text: must NOT emit or concatenate text.
+        let presBtn = b.node(parent: root, rect: CGRect(x: 0, y: 50, width: 120, height: 30))
+        let presTxt = b.node(parent: presBtn, rect: CGRect(x: 0, y: 50, width: 120, height: 30))
+        b.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, presBtn) {
+            SceneBuilder.setEvents(&$0, eventsWord: NvTables.Interaction.eventsWord, NvInteractionEventSet.press)
+        }
+        b.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, presBtn) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.presentation.rawValue)
+        }
+        b.text(presTxt, "Decorative text")
+
+        // 3. visibility:hidden button wrapping visible text: hidden parent must NOT emit or inherit visible.
+        let visHidden = b.node(parent: root, rect: CGRect(x: 0, y: 90, width: 120, height: 30))
+        let visChild = b.node(parent: visHidden, rect: CGRect(x: 0, y: 90, width: 120, height: 30))
+        b.visual(visHidden) {
+            SceneBuilder.put(&$0, NvTables.Visual.visibility, NvVisibility.hidden.rawValue)
+        }
+        b.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, visHidden) {
+            SceneBuilder.setEvents(&$0, eventsWord: NvTables.Interaction.eventsWord, NvInteractionEventSet.press)
+        }
+        b.text(visChild, "Hidden button")
+
+        // 4. Accessible button containing one visible child and one aria-hidden child: only visible text collected.
+        let realBtn = b.node(parent: root, rect: CGRect(x: 0, y: 130, width: 160, height: 36))
+        let realVis = b.node(parent: realBtn, rect: CGRect(x: 0, y: 130, width: 80, height: 36))
+        let realHid = b.node(parent: realBtn, rect: CGRect(x: 80, y: 130, width: 80, height: 36))
+        b.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, realBtn) {
+            SceneBuilder.setEvents(&$0, eventsWord: NvTables.Interaction.eventsWord, NvInteractionEventSet.press)
+        }
+        b.text(realVis, "Save")
+        b.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, realHid) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.hidden, UInt32(1))
+        }
+        b.text(realHid, "Secret")
+
+        b.setChildren(root, [wrapper, presBtn, visHidden, realBtn])
+        b.setChildren(wrapper, [wrapperTxt])
+        b.setChildren(presBtn, [presTxt])
+        b.setChildren(visHidden, [visChild])
+        b.setChildren(realBtn, [realVis, realHid])
+        MockRuntime.shared.scene = b
+        let ctrl = try! NvSurfaceController(getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil)
+        ctrl.store.sync()
+
+        let a11y = ctrl.store.layeredSceneOverlays(includeOverlays: false, includeSelectableText: false).backgroundAccessibility
+        XCTAssertFalse(a11y.contains { $0.id == wrapper }, "non-semantic wrapper must not emit")
+        XCTAssertFalse(a11y.contains { $0.id == presBtn }, "presentation node must not emit")
+        XCTAssertFalse(a11y.contains { $0.id == visHidden }, "visibility:hidden node must not emit")
+        let btnElem = a11y.first { $0.id == realBtn }
+        XCTAssertEqual(btnElem?.label, "Save", "accessible button collects only visible non-hidden text")
+    }
 }

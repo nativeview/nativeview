@@ -126,6 +126,9 @@ GtkNodeSemantics node_semantics(const host::NodeData& node, std::optional<host::
   GtkNodeSemantics s;
   s.role = accessible_role(node);
   const host::AccessibilityData& a = node.a11y;
+  s.disabled = node.interaction.disabled;
+  s.hidden = a.hidden || node.display_none;
+  if (s.hidden || s.role == GTK_ACCESSIBLE_ROLE_PRESENTATION) return s;
   s.label.assign(host::accessible_label(node));
   s.hint.assign(a.hint);
   s.value_text.assign(a.value_text);
@@ -138,8 +141,6 @@ GtkNodeSemantics node_semantics(const host::NodeData& node, std::optional<host::
   s.value_now = a.value_now;
   s.value_min = a.value_min;
   s.value_max = a.value_max;
-  s.disabled = node.interaction.disabled;
-  s.hidden = a.hidden;
   s.modal = a.modal;
   s.live = a.live;
   s.invalid = a.invalid;

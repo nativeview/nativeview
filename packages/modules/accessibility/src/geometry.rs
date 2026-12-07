@@ -213,6 +213,30 @@ pub(crate) fn is_node_excluded(
         .is_some_and(|a| a.hidden())
 }
 
+/// Returns `true` when `id` or any ancestor up to [`NodeId::ROOT`] is excluded from the
+/// accessibility tree (or `id` is detached from the root).
+#[inline]
+pub(crate) fn is_subtree_excluded(
+    store: &NodeStore,
+    geo: &dyn A11yGeometryProvider,
+    id: NodeId,
+) -> bool {
+    let mut cur = id;
+    for _ in 0..512 {
+        if is_node_excluded(store, geo, cur) {
+            return true;
+        }
+        if cur == NodeId::ROOT {
+            return false;
+        }
+        let Some(parent) = store.parent(cur) else {
+            return true;
+        };
+        cur = parent;
+    }
+    true
+}
+
 /// Returns `true` when `id` is a non-root effectively `display: contents` node regardless of
 /// `aria-hidden`.
 #[inline]

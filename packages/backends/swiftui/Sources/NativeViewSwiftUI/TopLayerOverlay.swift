@@ -165,41 +165,50 @@ public extension NvSceneStore {
     }
 
     internal func collect(
-        _ t: NvRuntimeTables, _ i: Int, translate: CGPoint, clip: CGRect?, into out: inout [NvSceneAccessibilityElement]
+        _ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool = true, translate: CGPoint, clip: CGRect?,
+        into out: inout [NvSceneAccessibilityElement]
     ) {
         guard !t.isDisplayNone(i), t.opacity(i) > 0, let id = t.scene.nodeId(at: i) else { return }
         let a11y = t.accessibility(i)
         if a11y?.hidden == true { return }
+        let nodeVisible: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
         let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
         let visible = clip.map { rect.intersection($0) } ?? rect
-        let isVisible = !visible.isNull && visible.width > 0 && visible.height > 0
-        let overlayInfo = t.registeredOverlayComponent(at: i).flatMap {
-            $0.component.accessibilityInfo(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i)
-        }
-        let fallback = t.registeredPaintComponent(at: i).flatMap {
-            $0.component.accessibilityFallback(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i)
-        }
-        var role = Self.role(t, i, aria: a11y?.role, overlayRole: overlayInfo?.role)
-        if role == .none, a11y?.role == nil, let fb = fallback { role = fb.role }
-        let interactive = role == .button || role == .link || role == .textField
-        var label = a11y?.label ?? ""
-        var value = a11y?.value
-        var hint = a11y?.hint
-        if let overlayInfo {
-            if label.isEmpty { label = overlayInfo.label }
-            if let ovValue = overlayInfo.value, !ovValue.isEmpty { value = ovValue }
-            if hint == nil, let ovHint = overlayInfo.hint, !ovHint.isEmpty, label != ovHint { hint = ovHint }
-        } else if label.isEmpty {
-            label = interactive ? collectText(t, i) : (t.text(i) ?? fallback?.label ?? "")
-            if label.isEmpty, interactive, let fb = fallback { label = fb.label }
-        }
-        let expose = isVisible && (interactive || role == .header || (!label.isEmpty && role != .none) || a11y?.label != nil || a11y?.current != nil || a11y?.selected != nil)
-        if expose {
-            out.append(NvSceneAccessibilityElement(
-                id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
-                role: role, isInteractive: interactive, isSecure: overlayInfo?.isSecure == true,
-                current: a11y?.current, isSelected: a11y?.selected == .true_ || a11y?.current != nil))
-            if interactive { return }  // A control's subtree is its label.
+        let isVisible = nodeVisible && !visible.isNull && visible.width > 0 && visible.height > 0
+        if isVisible && a11y?.role != .presentation {
+            let overlayInfo = t.registeredOverlayComponent(at: i).flatMap {
+                $0.component.accessibilityInfo(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i)
+            }
+            let fallback = t.registeredPaintComponent(at: i).flatMap {
+                $0.component.accessibilityFallback(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i)
+            }
+            var role = Self.role(t, i, aria: a11y?.role, overlayRole: overlayInfo?.role)
+            if role == .none, a11y?.role == nil, let fb = fallback { role = fb.role }
+            let interactive = role == .button || role == .link || role == .textField
+            var label = a11y?.label ?? ""
+            var value = a11y?.value
+            var hint = a11y?.hint
+            if let overlayInfo {
+                if label.isEmpty { label = overlayInfo.label }
+                if let ovValue = overlayInfo.value, !ovValue.isEmpty { value = ovValue }
+                if hint == nil, let ovHint = overlayInfo.hint, !ovHint.isEmpty, label != ovHint { hint = ovHint }
+            } else if label.isEmpty {
+                if interactive {
+                    appendAccessibleText(t, i, inheritedVisible: nodeVisible, into: &label)
+                    if label.isEmpty, let fb = fallback { label = fb.label }
+                } else if role != .none {
+                    label = t.text(i) ?? fallback?.label ?? ""
+                }
+            }
+            let expose = interactive || role == .header || (!label.isEmpty && role != .none)
+                || a11y?.label != nil || a11y?.current != nil || a11y?.selected != nil
+            if expose {
+                out.append(NvSceneAccessibilityElement(
+                    id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
+                    role: role, isInteractive: interactive, isSecure: overlayInfo?.isSecure == true,
+                    current: a11y?.current, isSelected: a11y?.selected == .true_ || a11y?.current != nil))
+                if interactive { return }  // A control's subtree is its label.
+            }
         }
         let clipsChildren = t.clipsChildren(i)
         var next = translate
@@ -209,7 +218,7 @@ public extension NvSceneStore {
             next.y -= o.y
         }
         for c in t.paintOrderedChildren(i) {
-            collect(t, c, translate: next, clip: clipsChildren ? visible : clip, into: &out)
+            collect(t, c, inheritedVisible: nodeVisible, translate: next, clip: clipsChildren ? visible : clip, into: &out)
         }
     }
 
@@ -217,6 +226,7 @@ public extension NvSceneStore {
         _ t: NvRuntimeTables, _ i: Int, aria: NvAriaRole?, overlayRole: NvAccessibilityRole?
     ) -> NvAccessibilityRole {
         switch aria {
+        case .presentation?: return .none
         case .button?: return .button
         case .link?: return .link
         case .heading?: return .header
@@ -235,9 +245,25 @@ public extension NvSceneStore {
         return .none
     }
 
-    private func collectText(_ t: NvRuntimeTables, _ i: Int) -> String {
-        if t.isDisplayNone(i) { return "" }
-        if let text = t.text(i), !text.isEmpty { return text }
-        return t.paintOrderedChildren(i).map { collectText(t, $0) }.filter { !$0.isEmpty }.joined(separator: " ")
+    private func appendAccessibleText(_ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool, into out: inout String) {
+        if t.isDisplayNone(i) || t.opacity(i) <= 0 { return }
+        let a11y = t.accessibility(i)
+        if a11y?.hidden == true || a11y?.role == .presentation { return }
+        let vis: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
+        if vis {
+            if let explicit = a11y?.label, !explicit.isEmpty {
+                if !out.isEmpty { out.append(" ") }
+                out.append(explicit)
+                return
+            }
+            if let text = t.text(i), !text.isEmpty {
+                if !out.isEmpty { out.append(" ") }
+                out.append(text)
+                return
+            }
+        }
+        for c in t.paintOrderedChildren(i) {
+            appendAccessibleText(t, c, inheritedVisible: vis, into: &out)
+        }
     }
 }

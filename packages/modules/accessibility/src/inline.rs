@@ -1,16 +1,36 @@
 //! Inline attributed paragraph helpers for [`crate::AccessKitTreeBridge`]: semantic inline node
 //! classification, O(1) paragraph-root lifting, inline bounds lookup, and fallback text collection.
 
-use std::borrow::Cow;
-
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
 pub(crate) use nativeview_tables::semantics::{is_semantic_inline_node, walk_inline_descendants};
-use nativeview_tables::tables::{Accessibility, TextContent};
+use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
+use nativeview_text_input::TextInput;
 
 use crate::geometry::{is_node_excluded, A11yGeometryProvider};
+use crate::role::resolve_node_role;
 
 const MAX_INLINE_WALK_DEPTH: usize = 512;
+
+/// Returns `true` when `id` derives its accessible value or label from descendant inline text
+/// (skipping non-accessible containers, `AriaRole::Presentation`, `TextInput`, and nodes that
+/// already carry an explicit label or `value_text`).
+#[inline]
+pub(crate) fn node_derives_inline_text(store: &NodeStore, id: NodeId) -> bool {
+    if store.has::<TextInput>(id) {
+        return false;
+    }
+    let a11y = store.try_row::<Accessibility>(id);
+    if a11y.is_some_and(|a| !a.value_text().is_empty()) {
+        return false;
+    }
+    let role = resolve_node_role(store, id);
+    if role == accesskit::Role::Label || role == accesskit::Role::Paragraph {
+        return true;
+    }
+    role != accesskit::Role::GenericContainer
+        && !a11y.is_some_and(|a| a.role() == Some(AriaRole::Presentation) || !a.label().is_empty())
+}
 
 /// Returns `true` if paragraph root `id` has any `Accessibility::hidden` (`aria-hidden="true"`)
 /// inline descendant whose text must be omitted from the paragraph's accessible name.
@@ -78,15 +98,21 @@ pub(crate) fn resolve_a11y_rect(
     }
 }
 
-/// Concatenates non-excluded inline `TextContent` under `id` in pre-order (fallback when
-/// `geo.paragraph_text(id)` is unavailable, or for semantic inline wrappers like `a { b { "hi" } }`).
-pub(crate) fn collect_inline_text_fallback(
+/// Concatenates non-excluded inline `TextContent` under `id` in pre-order into `out` using
+/// caller-owned reusable `stack` and `out` scratch buffers (0 heap allocations once warm).
+pub(crate) fn collect_inline_text_into(
     store: &NodeStore,
     geo: &dyn A11yGeometryProvider,
     id: NodeId,
-) -> String {
-    let mut out = String::new();
-    let mut stack: Vec<(NodeId, usize)> = vec![(id, 0)];
+    stack: &mut Vec<(NodeId, usize)>,
+    out: &mut String,
+) {
+    out.clear();
+    if is_node_excluded(store, geo, id) {
+        return;
+    }
+    stack.clear();
+    stack.push((id, 0));
     while let Some((cur, depth)) = stack.pop() {
         if depth > MAX_INLINE_WALK_DEPTH || (cur != id && is_node_excluded(store, geo, cur)) {
             continue;
@@ -101,36 +127,42 @@ pub(crate) fn collect_inline_text_fallback(
             stack.push((c, depth + 1));
         }
     }
-    out
 }
 
-/// Resolves the text content for a paragraph root or semantic inline node.
-pub(crate) fn resolve_inline_or_paragraph_text<'a>(
+/// Resolves the text content for a paragraph root or semantic inline node without heap-allocating
+/// intermediate buffers once `stack` and `scratch_text` are warm. Returns `None` immediately for
+/// excluded (`display: none`, `Accessibility::hidden`, hidden `TextInput`) nodes.
+pub(crate) fn resolve_inline_or_paragraph_text_into<'a>(
     store: &'a NodeStore,
     geo: &'a dyn A11yGeometryProvider,
     id: NodeId,
-) -> Option<Cow<'a, str>> {
+    stack: &mut Vec<(NodeId, usize)>,
+    scratch_text: &'a mut String,
+) -> Option<&'a str> {
+    if is_node_excluded(store, geo, id) {
+        return None;
+    }
     if store.is_inline_context_root(id) {
         if !has_a11y_hidden_inline_descendant(store, id)
             && let Some(txt) = geo.paragraph_text(id)
         {
-            return (!txt.is_empty()).then_some(Cow::Borrowed(txt));
+            return (!txt.is_empty()).then_some(txt);
         }
         if store.children(id).is_empty() {
             let txt = store.try_row::<TextContent>(id)?.text();
-            return (!txt.is_empty()).then_some(Cow::Borrowed(txt));
+            return (!txt.is_empty()).then_some(txt);
         }
-        let collected = collect_inline_text_fallback(store, geo, id);
-        return (!collected.is_empty()).then_some(Cow::Owned(collected));
+        collect_inline_text_into(store, geo, id, stack, scratch_text);
+        return (!scratch_text.is_empty()).then_some(scratch_text.as_str());
     }
     if store.is_inline(id) {
         if store.children(id).is_empty() {
             let txt = store.try_row::<TextContent>(id)?.text();
-            return (!txt.is_empty()).then_some(Cow::Borrowed(txt));
+            return (!txt.is_empty()).then_some(txt);
         }
-        let collected = collect_inline_text_fallback(store, geo, id);
-        return (!collected.is_empty()).then_some(Cow::Owned(collected));
+        collect_inline_text_into(store, geo, id, stack, scratch_text);
+        return (!scratch_text.is_empty()).then_some(scratch_text.as_str());
     }
     let txt = store.try_row::<TextContent>(id)?.text();
-    (!txt.is_empty()).then_some(Cow::Borrowed(txt))
+    (!txt.is_empty()).then_some(txt)
 }

@@ -197,10 +197,31 @@ final class NvViewA11y {
             return;
         }
         final TableReader a = t.accessibility;
+        final boolean hidden = a.bool(row, NvTables.Accessibility.HIDDEN) || SceneSemantics.displayNone(s, index);
+        d.role = a.u32Or(row, NvTables.Accessibility.ROLE, -1);
+        final boolean presentation = d.role == NvTables.Values.AriaRole.PRESENTATION;
+        if (hidden || presentation) {
+            if (!preserveDefaultLabel || st.hasA11yLabel) {
+                view.setContentDescription(null);
+                st.hasA11yLabel = false;
+            }
+            d.checked = -1;
+            d.current = -1;
+            d.valueMin = Float.NaN;
+            d.valueMax = Float.NaN;
+            d.valueNow = Float.NaN;
+            d.hint = "";
+            d.valueText = "";
+            view.setSelected(false);
+            view.setAccessibilityDelegate(null);
+            view.setImportantForAccessibility(hidden
+                    ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            return;
+        }
         final String label = s.text(a, row, NvTables.Accessibility.LABEL);
         d.hint = s.text(a, row, NvTables.Accessibility.HINT);
         d.valueText = s.text(a, row, NvTables.Accessibility.VALUE_TEXT);
-        d.role = a.u32Or(row, NvTables.Accessibility.ROLE, -1);
         d.checked = a.u32Or(row, NvTables.Accessibility.CHECKED, -1);
         d.current = a.u32Or(row, NvTables.Accessibility.CURRENT, -1);
         d.valueMin = a.isExplicit(row, NvTables.Accessibility.VALUE_MIN) ? a.f32(row, NvTables.Accessibility.VALUE_MIN) : Float.NaN;
@@ -213,8 +234,7 @@ final class NvViewA11y {
             view.setContentDescription(null);
             st.hasA11yLabel = false;
         }
-        view.setImportantForAccessibility(a.bool(row, NvTables.Accessibility.HIDDEN)
-                ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         view.setSelected(a.u32Or(row, NvTables.Accessibility.SELECTED, -1) == NvTables.Values.AriaTriState.TRUE
                 || d.current >= 0);
         view.setAccessibilityDelegate(d);

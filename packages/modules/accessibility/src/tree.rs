@@ -17,10 +17,13 @@ use crate::dirty::{
     can_use_targeted_dirty, for_each_a11y_dirty_node, is_composite_only_for_a11y, MarkEpoch,
 };
 use crate::geometry::{
-    is_node_display_contents_any, is_node_excluded, A11yGeometryProvider, A11yNodeHash,
+    is_node_display_contents_any, is_node_excluded, is_subtree_excluded, A11yGeometryProvider,
+    A11yNodeHash,
 };
 use crate::id::{decode_store_node_id, encode_store_node_id, StoreEpoch};
-use crate::inline::{is_semantic_inline_node, resolve_a11y_rect, resolve_owner_paragraph};
+use crate::inline::{
+    is_semantic_inline_node, node_derives_inline_text, resolve_a11y_rect, resolve_owner_paragraph,
+};
 use crate::node_build::build_a11y_node;
 
 /// Platform-agnostic incremental AccessKit bridge over a [`NodeStore`].
@@ -63,6 +66,8 @@ pub struct AccessKitTreeBridge {
     child_buf: Vec<AccessKitNodeId>,
     visible_child_ids: Vec<NodeId>,
     rel_buf: Vec<AccessKitNodeId>,
+    inline_walk_stack: Vec<(NodeId, usize)>,
+    inline_text_buf: String,
     last_focus_store: Option<NodeId>,
     last_focus_a11y: Option<AccessKitNodeId>,
     last_scale: f32,
@@ -81,29 +86,16 @@ impl AccessKitTreeBridge {
     /// Creates an inactive bridge (zero work until an assistive technology activates it).
     pub fn new() -> Self {
         Self {
-            active: false,
-            has_full_tree: false,
-            epoch: StoreEpoch::INITIAL,
-            node_hashes: Vec::new(),
-            live_ids: Vec::new(),
-            node_rects: Vec::new(),
-            visit_marks: Vec::new(),
-            visit_epoch: MarkEpoch::ZERO,
-            dirty_marks: Vec::new(),
-            dirty_epoch: MarkEpoch::ZERO,
-            id_map: HashMap::new(),
-            sticky_nodes: Vec::new(),
-            walk_stack: Vec::new(),
-            reachable_order: Vec::new(),
-            dirty_list: Vec::new(),
-            child_buf: Vec::new(),
-            visible_child_ids: Vec::new(),
-            rel_buf: Vec::new(),
-            last_focus_store: None,
-            last_focus_a11y: None,
-            last_scale: 1.0,
-            last_window_title: String::new(),
-            last_sync_nodes_built: 0,
+            active: false, has_full_tree: false, epoch: StoreEpoch::INITIAL,
+            node_hashes: Vec::new(), live_ids: Vec::new(), node_rects: Vec::new(),
+            visit_marks: Vec::new(), visit_epoch: MarkEpoch::ZERO,
+            dirty_marks: Vec::new(), dirty_epoch: MarkEpoch::ZERO,
+            id_map: HashMap::new(), sticky_nodes: Vec::new(),
+            walk_stack: Vec::new(), reachable_order: Vec::new(), dirty_list: Vec::new(),
+            child_buf: Vec::new(), visible_child_ids: Vec::new(), rel_buf: Vec::new(),
+            inline_walk_stack: Vec::new(), inline_text_buf: String::new(),
+            last_focus_store: None, last_focus_a11y: None, last_scale: 1.0,
+            last_window_title: String::new(), last_sync_nodes_built: 0,
         }
     }
 
@@ -343,8 +335,17 @@ impl AccessKitTreeBridge {
     ) {
         self.collect_visible_children(store, geo, id);
         let built = build_a11y_node(
-            store, geo, self.epoch, id, window_title, scale, &self.id_map, &self.child_buf,
+            store,
+            geo,
+            self.epoch,
+            id,
+            window_title,
+            scale,
+            &self.id_map,
+            &self.child_buf,
             &mut self.rel_buf,
+            &mut self.inline_walk_stack,
+            &mut self.inline_text_buf,
         );
         self.last_sync_nodes_built += 1;
         let idx = id.index();
@@ -495,20 +496,25 @@ impl AccessKitTreeBridge {
 
         let mut queue_dirty = |bridge: &mut Self, id: NodeId| {
             if store.is_inline(id) {
-                if let Some(owner) = resolve_owner_paragraph(store, geo, id) {
-                    bridge.push_dirty_unique(owner, mark);
-                } else {
+                let Some(owner) = resolve_owner_paragraph(store, geo, id) else {
                     structural_bail = true;
+                    return;
+                };
+                if !bridge.is_tracked_live(owner) && is_subtree_excluded(store, geo, owner) {
                     return;
                 }
                 let semantic = is_semantic_inline_node(store, id);
-                let tracked = bridge.is_tracked_live(id);
-                if semantic != tracked {
+                if semantic != bridge.is_tracked_live(id) {
                     structural_bail = true;
                     return;
                 }
-                if semantic {
-                    bridge.push_dirty_unique(id, mark);
+                if semantic || node_derives_inline_text(store, owner) {
+                    bridge.push_dirty_unique(owner, mark);
+                    if semantic { bridge.push_dirty_unique(id, mark); }
+                } else if bridge.is_tracked_live(owner)
+                    && bridge.node_rects.get(owner.index()).copied().flatten() != resolve_a11y_rect(store, geo, owner)
+                {
+                    structural_bail = true;
                 }
             } else {
                 bridge.push_dirty_unique(id, mark);
@@ -575,9 +581,9 @@ impl AccessKitTreeBridge {
         // lists and `id_map` update atomically.
         for i in 0..self.dirty_list.len() {
             let id = self.dirty_list[i];
-            if self.is_tracked_live(id) == is_node_excluded(store, geo, id)
-                || is_node_display_contents_any(store, geo, id)
-            {
+            let excluded = is_node_excluded(store, geo, id)
+                || (!self.is_tracked_live(id) && is_subtree_excluded(store, geo, id));
+            if self.is_tracked_live(id) == excluded || is_node_display_contents_any(store, geo, id) {
                 return None;
             }
         }

@@ -13,14 +13,15 @@ use nativeview_hash::Xxh64Hasher;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
     node_clips_overflow, Accessibility, AriaAutoComplete, AriaCurrent, AriaHasPopup, AriaLive,
-    AriaOrientation, AriaRelations, AriaTriState, DebugId, Interaction, Scroll, ScrollAxes,
+    AriaOrientation, AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Scroll,
+    ScrollAxes,
 };
 use nativeview_text_input::{InputKind, TextInput};
 
 use crate::action::byte_offset_to_char_index;
 use crate::geometry::{A11yGeometryProvider, A11yNodeHash};
 use crate::id::{encode_store_node_id, encode_text_run_id, StoreEpoch};
-use crate::inline::{resolve_a11y_rect, resolve_inline_or_paragraph_text};
+use crate::inline::{resolve_a11y_rect, resolve_inline_or_paragraph_text_into};
 use crate::role::resolve_node_role;
 
 #[inline]
@@ -71,15 +72,10 @@ pub(crate) struct BuiltA11yNode {
 /// `TextInput`) and computes its deterministic [`A11yNodeHash`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_a11y_node(
-    store: &NodeStore,
-    geo: &dyn A11yGeometryProvider,
-    epoch: StoreEpoch,
-    id: NodeId,
-    window_title: &str,
-    scale_factor: f32,
-    id_map: &HashMap<String, NodeId>,
-    child_ids: &[AccessKitNodeId],
-    rel_scratch: &mut Vec<AccessKitNodeId>,
+    store: &NodeStore, geo: &dyn A11yGeometryProvider, epoch: StoreEpoch, id: NodeId,
+    window_title: &str, scale_factor: f32, id_map: &HashMap<String, NodeId>,
+    child_ids: &[AccessKitNodeId], rel_scratch: &mut Vec<AccessKitNodeId>,
+    inline_stack: &mut Vec<(NodeId, usize)>, inline_text_buf: &mut String,
 ) -> BuiltA11yNode {
     let mut h = Xxh64Hasher::new(0xA117_0001);
     let role = resolve_node_role(store, id);
@@ -584,14 +580,20 @@ pub(crate) fn build_a11y_node(
     } else if let Some(vt) = explicit_value_text {
         node.set_value(vt);
         hash_str(&mut h, 37, vt);
-    } else if let Some(txt) = resolve_inline_or_paragraph_text(store, geo, id) {
-        let s = txt.as_ref();
-        if role == Role::Label || role == Role::Paragraph {
-            node.set_value(s);
-            hash_str(&mut h, 38, s);
-        } else if explicit_label.is_none() {
-            node.set_label(s);
-            hash_str(&mut h, 30, s);
+    } else {
+        // Skip recursive descendant text concatenation on non-accessible / decorative containers
+        // (`Role::GenericContainer`, `AriaRole::Presentation`) and nodes that already carry an
+        // explicit accessible label (RN #51988, #59748).
+        let needs_text_value = role == Role::Label || role == Role::Paragraph;
+        let is_presentation =
+            store.try_row::<Accessibility>(id).and_then(|a| a.role()) == Some(AriaRole::Presentation);
+        let needs_text_label =
+            !needs_text_value && explicit_label.is_none() && !is_presentation && role != Role::GenericContainer;
+        if (needs_text_value || needs_text_label)
+            && let Some(s) = resolve_inline_or_paragraph_text_into(store, geo, id, inline_stack, inline_text_buf)
+        {
+            if needs_text_value { node.set_value(s); hash_str(&mut h, 38, s); }
+            else { node.set_label(s); hash_str(&mut h, 30, s); }
         }
     }
 
@@ -616,22 +618,10 @@ pub(crate) fn build_a11y_node(
     // Hash final action bitset by sampling canonical actions.
     let mut act_bits = 0u32;
     const TRACKED_ACTIONS: [Action; 16] = [
-        Action::Click,
-        Action::Focus,
-        Action::Blur,
-        Action::Expand,
-        Action::Collapse,
-        Action::Increment,
-        Action::Decrement,
-        Action::SetValue,
-        Action::ReplaceSelectedText,
-        Action::SetTextSelection,
-        Action::ScrollIntoView,
-        Action::ScrollUp,
-        Action::ScrollDown,
-        Action::ScrollLeft,
-        Action::ScrollRight,
-        Action::SetScrollOffset,
+        Action::Click, Action::Focus, Action::Blur, Action::Expand, Action::Collapse,
+        Action::Increment, Action::Decrement, Action::SetValue, Action::ReplaceSelectedText,
+        Action::SetTextSelection, Action::ScrollIntoView, Action::ScrollUp, Action::ScrollDown,
+        Action::ScrollLeft, Action::ScrollRight, Action::SetScrollOffset,
     ];
     for (bit, act) in TRACKED_ACTIONS.iter().enumerate() {
         if node.supports_action(*act) {
