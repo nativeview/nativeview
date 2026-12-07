@@ -69,6 +69,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Apple & Android Idle-Time Native View Preallocation & CoreText Utility-QoS Warmup (`host-cxx`, `host-java`, `backends/apple`, `backends/android`)
+
+- **Single-Source Policy & Shared Scheduling (`packages/core/abi/src/runtime/view_prealloc.rs`, `packages/core/host-cxx/include/nv/host/view_prealloc.hpp`, `packages/core/host-java/src/main/java/io/github/nativeview/host/IdlePreallocPlanner.java`)**:
+  - Declared `VIEW_PREALLOC_POLICY` via `nv_policy!` (`PREALLOC_MAX_CONTAINERS = 16`, `PREALLOC_MAX_TEXTS = 16`, `PREALLOC_MAX_SCROLLS = 4`, `PREALLOC_MIN_IDLE_SLACK_NS = 3_000_000`, `PREALLOC_MAX_ITEMS_PER_SLICE = 2`), rendered to C and Java by `cargo xtask codegen abi`.
+  - Implemented header-only C++20 and zero-Android-dependency Java `IdlePreallocPlanner` + `PreallocBudget` + bounded FIFO `ViewPool<T>` enforcing round-robin kind selection, remaining inter-frame slack gating, per-slice caps, and memory-pressure pause/drain.
+- **Apple CoreText Startup Warmup & Idle View Pool (`packages/backends/apple/{TextLayout.mm,include/nv/apple/prealloc_pool.h,SceneReconciler.mm,ComponentHost.mm,ComponentHost+MemoryPressure.mm,AppKitSurfaceView.mm}`)**:
+  - Added idempotent `nv::apple::prewarm_text_stack_async()` (`dispatch_once` + `QOS_CLASS_UTILITY`) warming CoreText system font descriptors and `CTFramesetter` off the main thread without touching main-thread-only AppKit/UIKit objects, triggered on `NvAppleComponentHost` initialization, plus atomic `is_text_stack_prewarmed()`.
+  - Wired `CFRunLoopObserver` (`kCFRunLoopBeforeWaiting`, automatically disarmed once pools fill or pause) to preallocate pristine `Container`/`Text`/`Scroll` views during idle slack, transparent FIFO acquisition in `NvAppleSceneReconciler` (skipping pooled labels for selectable iOS text), and immediate pool drain on `notifyMemoryPressure:` and session teardown.
+- **Android `MessageQueue.IdleHandler` View Preallocation & `onTrimMemory` Drain (`packages/backends/android/src/main/java/io/github/nativeview/android/{NvBoxViews.java,NvSceneRenderer.java,NvAndroidViewSurface.java}`)**:
+  - Added thin `NvBoxViews.PreallocPool` over `host-java` `ViewPool<View>` preallocating pristine `BoxFrameLayout`, `NvTextView`, and `ScrollView` instances during `MessageQueue.IdleHandler` inter-frame slack with frame-start deadline gating, transparent acquisition in `NvSceneRenderer`, and immediate drain + `IdleHandler` removal + `Context` release on `onTrimMemory(...)`, `onDetachedFromWindow()`, and `destroy()`.
+- **Verification**: `host-cxx` C++20 `-Wall -Wextra -Werror` ASan/UBSan + Qt-macro header check, `host-java` `HostTestMain` (5,049 checks), Apple macOS `nv_macos_text_fit_test` + iOS Simulator `-Wall -Wextra -Werror`, Android `:android:testDebugUnitTest` (`NvViewPreallocTest`), and `nativeview-arch-invariants` policy/file-size checks.
+
+---
+
 ## Interactive `ComponentWorkbench` & Live `TimeTravelInspector` (`nativeview-reactive`, `nativeview-ui`)
 
 - **Binary `StateSlab` Diffing & Active Runtime Access (`packages/core/reactive/src/{state_slab/diff.rs,runtime/mod.rs}`)**:

@@ -179,6 +179,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         }
         backend.setIntrinsicSizeInvalidatedListener(this::scheduleIntrinsicLayout);
         backend.attachFrameRateTarget(this);
+        this.renderer.prealloc().scheduleIfNeeded();
     }
 
     public int getSurfaceId() { return surfaceId; }
@@ -252,6 +253,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         if (level >= NvAbi.MEMORY_PRESSURE_MODERATE && level <= NvAbi.MEMORY_PRESSURE_CRITICAL) {
             textMeasurer.clearCache();
             renderer.invalidateTextLayouts();
+            renderer.prealloc().onMemoryPressure();
             renderer.components().notifyMemoryPressure(level);
         }
         return status;
@@ -483,6 +485,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         if (destroyed) return;
         insetsBridge.attach();
         reducedMotionObserver.register();
+        renderer.prealloc().scheduleIfNeeded();
         back.update(renderer.closeTarget(), renderer.hasBackHandler());
         if (getWidth() > 0 && getHeight() > 0) {
             updateViewport(getWidth(), getHeight());
@@ -493,6 +496,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     protected void onDetachedFromWindow() {
         insetsBridge.detach();
         reducedMotionObserver.unregister();
+        renderer.prealloc().onDetach();
         back.close();
         backend.cancelPendingTicks();
         main.removeCallbacksAndMessages(null);
@@ -517,6 +521,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         } finally {
             insetsBridge.detach();
             reducedMotionObserver.unregister();
+            renderer.prealloc().destroy();
             renderer.clear();
             back.close();
             main.removeCallbacksAndMessages(null);

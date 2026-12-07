@@ -55,6 +55,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private boolean textScaleDirty;
     private NvTextMeasurer textMeasurer;
     private final NvOverlayLayer overlayLayer;
+    private final NvBoxViews.PreallocPool prealloc;
     private final NvViewStyle.ViewState rootStyle = new NvViewStyle.ViewState();
     private final Map<Integer, NvViewNode> nodes = new HashMap<>();
     private final Map<View, NvViewNode> byView = new IdentityHashMap<>();
@@ -88,11 +89,13 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         this.root = root;
         this.density = Float.isFinite(density) && density > 0f ? density : 1f;
         this.overlayLayer = new NvOverlayLayer(context, root);
+        this.prealloc = new NvBoxViews.PreallocPool(context);
         this.components = components != null ? components : new NvAndroidComponentRegistry();
     }
 
     public void registerComponent(NvAndroidComponent component) { components.register(component); }
     public NvAndroidComponentRegistry components() { return components; }
+    NvBoxViews.PreallocPool prealloc() { return prealloc; }
 
     /** Applies resolved inherited {@code nv.typography} to any Android {@link TextView} (shared with module leaves). */
     public static void applyTextStyle(TextView view, SceneSemantics.TextStyle style) {
@@ -175,6 +178,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             for (NvViewNode n : nodes.values()) n.boundPass = n.sizedPass = 0;
         }
         reconciling = true;
+        prealloc.onFrameStart();
         int focusedBefore = focusedNodeId(root.findFocus());
         tables.bind(s);
         final boolean componentsRebound = components.bind(s);
@@ -196,6 +200,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         } finally {
             components.notifyReconcile(false);
             reconciling = false;
+            prealloc.scheduleIfNeeded();
         }
     }
 
@@ -339,6 +344,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         overlayLayer.clear();
         overlayLayer.contentRoot().setEnabled(true);
         components.clearComponents();
+        prealloc.drain();
         scrolled.clear();
         lastFrameId = 0L;
     }
@@ -426,10 +432,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     private NvViewNode create(Kind kind, int axes, int id, FrameHost surface) {
         switch (kind) {
-            case TEXT: return new NvViewNode(id, kind, NvViewStyle.createTextView(context), null, 0);
+            case TEXT: return new NvViewNode(id, kind, prealloc.acquireText(), null, 0);
             case SCROLL: return scroll(id, axes, surface);
             default: {
-                final NvBoxViews.BoxFrameLayout frame = NvBoxViews.newBoxView(context);
+                final NvBoxViews.BoxFrameLayout frame = prealloc.acquireBox();
                 return new NvViewNode(id, kind, frame, frame, 0);
             }
         }
@@ -441,22 +447,22 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
      * (a clipping frame the runtime may still scroll programmatically, {@link #showScroll}).
      */
     private NvViewNode scroll(int id, int axes, FrameHost surface) {
-        final FrameLayout content = NvBoxViews.newBoxView(context);
+        final FrameLayout content = prealloc.acquireBox();
         final ViewGroup.LayoutParams wrap = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         final ViewGroup outer;
         if (axes == NvTables.Values.ScrollAxes.BOTH) {
-            outer = NvBoxViews.newScrollView(context);
+            outer = prealloc.acquireScroll();
             final HorizontalScrollView inner = NvBoxViews.newHorizontalScrollView(context);
             inner.addView(content, wrap);
             outer.addView(inner, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             listen(outer, id, content, inner, outer, surface);
             listen(inner, id, content, inner, outer, surface);
         } else if (axes == NvTables.Values.ScrollAxes.HORIZONTAL || axes == NvTables.Values.ScrollAxes.VERTICAL) {
-            outer = axes == NvTables.Values.ScrollAxes.HORIZONTAL ? NvBoxViews.newHorizontalScrollView(context) : NvBoxViews.newScrollView(context);
+            outer = axes == NvTables.Values.ScrollAxes.HORIZONTAL ? NvBoxViews.newHorizontalScrollView(context) : prealloc.acquireScroll();
             outer.addView(content, wrap);
             listen(outer, id, content, outer, outer, surface);
         } else {
-            final NvBoxViews.BoxFrameLayout clipBox = NvBoxViews.newBoxView(context);
+            final NvBoxViews.BoxFrameLayout clipBox = prealloc.acquireBox();
             clipBox.setClipOverflow(true);
             outer = clipBox;
             outer.addView(content, wrap);
