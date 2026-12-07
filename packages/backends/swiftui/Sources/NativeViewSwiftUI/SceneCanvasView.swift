@@ -358,7 +358,7 @@ public struct NvSceneCanvasView: View {
                 .onChange(of: displayScale) { controller.resize(geo.size, scale: $0) }
         })
         .nvTvRemoteControls(
-            surfaceId: controller.surfaceId,
+            surfaceId: controller.surfaceId, nodeId: controller.focusedNodeId != 0 ? controller.focusedNodeId : NodeId.root.raw,
             onCloseRequest: store.closeRequestTarget != nil ? { controller.forwardCloseKeyPress(CloseRequestKey.goBack) } : nil
         ) { controller.dispatchEvent($0) }
         .nvWatchCrownScroll { dy in

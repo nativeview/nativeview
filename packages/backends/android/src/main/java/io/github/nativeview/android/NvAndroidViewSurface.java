@@ -104,12 +104,14 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private final float[] measureOut = new float[4];
     private final int[] focusTargetOut = new int[1];
     private final int[] focusFlagsOut = new int[1];
+    private final int[] keyDispositionOut = new int[1];
     private final AtomicBoolean intrinsicLayoutPosted = new AtomicBoolean();
     private final Runnable intrinsicLayoutTask = this::runIntrinsicLayoutInvalidation;
 
     private EmittedEventListener emittedEventListener;
     private Runnable onIntrinsicSizeInvalidated;
     private KeyEvent activeActivityKeyEvent;
+    private boolean forwardingUnhandledCloseKey;
     private int emittedDispatchDepth;
     private float density;
     private float lastDensity;
@@ -153,7 +155,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.backend = backend;
         this.density = RuntimeSurfaceBackend.readDensity(context);
         this.renderer = new NvSceneRenderer(context, this, density, components);
-        this.back = new NvBackCloseRequest(context, (down, code, flags) -> sendKey(down, code, 0, flags));
+        this.back = new NvBackCloseRequest(context, (down, code, flags) -> sendKeyEx(down, code, 0, flags));
         this.insetsBridge = new NvWindowInsetsBridge(this, density, (serviceId, eventId, payload) -> {
             if (!destroyed) backend.pushHostEvent(serviceId, eventId, payload);
         });
@@ -377,18 +379,28 @@ public final class NvAndroidViewSurface extends FrameLayout {
 
     /**
      * Routes an Activity-level {@code dispatchKeyEvent} through this surface without duplicating
-     * delivery when {@code superDispatch} subsequently enters {@link #dispatchKeyEvent(KeyEvent)}.
+     * delivery when {@code superDispatch} subsequently enters {@link #dispatchKeyEvent(KeyEvent)}
+     * or {@link #handleBackPressed()}.
      */
     public boolean dispatchActivityKeyEvent(KeyEvent event, BooleanSupplier superDispatch) {
         if (event == null) return superDispatch.getAsBoolean();
         if (handleKeyEvent(event)) return true;
         final KeyEvent prev = activeActivityKeyEvent;
+        final boolean prevBack = forwardingUnhandledCloseKey;
         activeActivityKeyEvent = event;
+        forwardingUnhandledCloseKey = NvBackCloseRequest.isCloseKey(event.getKeyCode());
         try {
             return superDispatch.getAsBoolean();
         } finally {
             activeActivityKeyEvent = prev;
+            forwardingUnhandledCloseKey = prevBack;
         }
+    }
+
+    /** Forwards a direct {@code Activity.onBackPressed()} call; returns {@code true} when consumed. */
+    public boolean handleBackPressed() {
+        if (destroyed || forwardingUnhandledCloseKey) return false;
+        return back.onBackPressed(renderer.closeTarget());
     }
 
     @Override
@@ -598,11 +610,18 @@ public final class NvAndroidViewSurface extends FrameLayout {
     }
 
     private void sendKey(boolean down, int code, int unicodeChar, int flags) {
-        if (destroyed) return;
+        sendKeyEx(down, code, unicodeChar, flags);
+    }
+
+    private boolean sendKeyEx(boolean down, int code, int unicodeChar, int flags) {
+        if (destroyed) return false;
         final int kind = down ? NvAbi.INTERACTION_EVENT_KEY_DOWN : NvAbi.INTERACTION_EVENT_KEY_UP;
         final String key = AndroidKeys.key(code, unicodeChar);
         final String physical = AndroidKeys.code(code);
-        keySend.send(backend, kind, renderer.nodeIdOf(findFocus()), NvSceneRenderer.now(), key, physical, flags, code);
+        keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        keySend.sendEx(backend, kind, renderer.nodeIdOf(findFocus()), NvSceneRenderer.now(),
+                key, physical, flags, code, keyDispositionOut);
+        return keyDispositionOut[0] == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED;
     }
 
     private static int modifiers(KeyEvent e) {

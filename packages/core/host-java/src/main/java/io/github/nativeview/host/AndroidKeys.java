@@ -17,7 +17,7 @@ public final class AndroidKeys {
     static final int DPAD_UP = 19;
     static final int DPAD_DOWN = 20;
     static final int DPAD_LEFT = 21;
-    static final int DPAD_RIGHT = 22;
+    static final int DPAD_RIGHT = 22, DPAD_CENTER = 23;
     static final int LETTER_A = 29;
     static final int LETTER_Z = 54;
     static final int COMMA = 55;
@@ -32,9 +32,9 @@ public final class AndroidKeys {
     static final int DEL = 67;
     static final int MINUS = 69;
     static final int EQUALS = 70;
-    static final int SLASH = 76;
+    static final int SLASH = 76, MEDIA_PLAY_PAUSE = 85;
     static final int PAGE_UP = 92;
-    static final int PAGE_DOWN = 93;
+    static final int PAGE_DOWN = 93, BUTTON_A = 96, BUTTON_B = 97;
     static final int ESCAPE = 111;
     static final int FORWARD_DEL = 112;
     static final int CTRL_LEFT = 113;
@@ -91,7 +91,9 @@ public final class AndroidKeys {
             case META_LEFT:
             case META_RIGHT: return "Meta";
             case CAPS_LOCK: return "CapsLock";
-            case BACK: return NvSceneFacts.CLOSE_KEY_GO_BACK;
+            case DPAD_CENTER: case BUTTON_A: return "Select";
+            case MEDIA_PLAY_PAUSE: return "MediaPlayPause";
+            case BACK: case BUTTON_B: return NvSceneFacts.CLOSE_KEY_GO_BACK;
             default:
                 return keyCode >= F1 && keyCode <= F12 ? "F" + (keyCode - F1 + 1) : null;
         }

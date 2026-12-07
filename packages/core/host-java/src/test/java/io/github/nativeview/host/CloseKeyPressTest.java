@@ -41,7 +41,18 @@ final class CloseKeyPressTest {
         c.that(p.down(CLOSE_KEY_ESCAPE, false, 7) && !p.down(CLOSE_KEY_ESCAPE, false, 0), "re-decided per press");
         c.eq(p.up(CLOSE_KEY_ESCAPE), FORWARD, "re-decided UP");
 
-        // Verify FrameHost.sendEx default method initializes outDisposition, handles null, and delegates to send().
+        // Runtime-consumed Back/Escape without an open overlay (e.g. Android TV on_back router).
+        final CloseKeyPress tv = new CloseKeyPress();
+        c.that(tv.down(CLOSE_KEY_GO_BACK, false, 0, true), "app-consumed GoBack DOWN without overlay");
+        c.that(tv.down(CLOSE_KEY_GO_BACK, true, 0, false), "repeat follows initial app-consumed DOWN");
+        c.eq(tv.up(CLOSE_KEY_GO_BACK), CONSUMED, "UP follows initial app-consumed DOWN");
+        c.that(!tv.down(CLOSE_KEY_GO_BACK, false, 0, false), "subsequent unhandled GoBack passes through");
+        c.eq(tv.up(CLOSE_KEY_GO_BACK), FORWARD, "subsequent unhandled GoBack UP is forwarded unconsumed");
+        c.eq(AndroidKeys.key(AndroidKeys.BUTTON_B, 0), CLOSE_KEY_GO_BACK, "Android TV gamepad B maps to GoBack");
+        c.eq(AndroidKeys.key(AndroidKeys.DPAD_CENTER, 0), "Select", "DPAD_CENTER maps to Select");
+        c.eq(AndroidKeys.key(AndroidKeys.MEDIA_PLAY_PAUSE, 0), "MediaPlayPause", "MEDIA_PLAY_PAUSE maps");
+
+        // Verify FrameHost.sendEx + KeySend.sendEx propagate disposition and delegate cleanly.
         final int[] sendCalls = new int[1];
         final FrameHost stub = new FrameHost() {
             @Override public boolean dispatchesSynchronously() { return true; }
@@ -59,6 +70,8 @@ final class CloseKeyPressTest {
         c.eq(disp[0], io.github.nativeview.host.generated.NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH,
                 "FrameHost.sendEx initializes outDisposition[0] to PASS_THROUGH");
         c.eq(stub.sendEx(r -> {}, null), 0, "FrameHost.sendEx accepts null outDisposition");
-        c.eq(sendCalls[0], 2, "FrameHost.sendEx invoked send twice");
+        final KeySend ks = new KeySend();
+        c.eq(ks.sendEx(stub, 4, 1, 100L, CLOSE_KEY_GO_BACK, "", 0, AndroidKeys.BACK, disp), 0, "KeySend.sendEx delegates");
+        c.eq(sendCalls[0], 3, "sendEx invoked send three times");
     }
 }

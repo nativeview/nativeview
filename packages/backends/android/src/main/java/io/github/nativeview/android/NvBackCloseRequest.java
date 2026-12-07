@@ -25,9 +25,9 @@ import io.github.nativeview.host.generated.NvSceneFacts;
  * fallback key, which would otherwise close a second overlay.
  */
 final class NvBackCloseRequest {
-    /** Sends one plain key event of Android key {@code keyCode} with {@code NV_EVENT_FLAG_*}. */
+    /** Sends one plain key event of Android key {@code keyCode}; returns whether the runtime consumed it. */
     interface KeySink {
-        void key(boolean down, int keyCode, int flags);
+        boolean key(boolean down, int keyCode, int flags);
     }
 
     private final KeySink sink;
@@ -70,7 +70,7 @@ final class NvBackCloseRequest {
 
     /**
      * Forwards a close-key event ({@link #isCloseKey}; {@code flags} its modifiers) and answers
-     * whether it is consumed; {@code closeTarget} is the last frame's fact.
+     * whether it is consumed ({@code closeTarget != 0} or runtime returned {@code CONSUMED}).
      */
     boolean onCloseKey(KeyEvent event, int closeTarget, int flags) {
         final int action = event.getAction();
@@ -78,13 +78,21 @@ final class NvBackCloseRequest {
         final int code = event.getKeyCode();
         final String key = AndroidKeys.key(code, 0);
         if (action == KeyEvent.ACTION_DOWN) {
-            final boolean consume = press.down(key, event.getRepeatCount() > 0, closeTarget);
-            sink.key(true, code, flags);
-            return consume;
+            final boolean appConsumed = sink.key(true, code, flags);
+            return press.down(key, event.getRepeatCount() > 0, closeTarget, appConsumed);
         }
         final int up = press.up(key);  // an UP without a recorded DOWN is dropped
         if ((up & CloseKeyPress.UP_FORWARD) != 0) sink.key(false, code, flags);
         return (up & CloseKeyPress.UP_CONSUMED) != 0;
+    }
+
+    /** Synthesizes a single Back press ({@code GoBack} DOWN + UP) for {@code Activity.onBackPressed()}. */
+    boolean onBackPressed(int closeTarget) {
+        final String key = AndroidKeys.key(KeyEvent.KEYCODE_BACK, 0);
+        final boolean appConsumed = sink.key(true, KeyEvent.KEYCODE_BACK, 0);
+        final boolean consumed = press.down(key, false, closeTarget, appConsumed);
+        if ((press.up(key) & CloseKeyPress.UP_FORWARD) != 0) sink.key(false, KeyEvent.KEYCODE_BACK, 0);
+        return consumed;
     }
 
     /** Drops the callback (activity teardown). */

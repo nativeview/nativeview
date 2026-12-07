@@ -40,22 +40,6 @@ public interface FrameHost extends EventSink {
     /** Syncs the runtime scroll offset of {@code nodeId} after a native scroll; a {@code STATUS_*} code. */
     int scrollBy(int nodeId, float dx, float dy);
 
-    /**
-     * Dispatches the events {@code writer} writes via {@code dispatch_events_ex}, writing the
-     * aggregate {@code NvRuntimeAbi.INPUT_DISPOSITION_*} code into {@code outDisposition[0]} and, when
-     * {@code outDisposition} has a second slot, the raw-pointer {@code NvRuntimeAbi.POINTER_OUTCOME_*}
-     * bits into {@code outDisposition[1]}.
-     * When called while {@code inFrame} is {@code true} (inside {@code onFrame}), dispatch is
-     * deferred until the frame is released and {@code outDisposition[0]} stays
-     * {@code NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH}.
-     */
-    default int sendEx(EventWriter writer, int[] outDisposition) {
-        if (outDisposition != null && outDisposition.length > 0) {
-            outDisposition[0] = io.github.nativeview.host.generated.NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
-        }
-        return send(writer);
-    }
-
     /** {@code true} when {@link #sendEx} runs core raw-pointer resolution (native runtime). */
     default boolean handlesRawPointer() {
         return false;

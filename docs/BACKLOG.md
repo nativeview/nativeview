@@ -55,8 +55,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Track 3B — Native Host Linkage, Hardware Vulkan/D3D12 Verification & OS Parity (Post-Track 1B-2)**
   - Run live MSVC `/W4 /WX` & native Win32 keyboard/IME/UIA (`nativeview_accessibility_windows.dll`) verification on Windows (`samuel-pc`; implementation + portable/zero-alloc tests landed in `75d4dbb1`), bind direct-FFI host services (Direct-First Phase 4) across native hosts directly against `libnv_runtime` (zero throwaway C++/JNI/Swift rewrites), and run real hardware Vulkan/D3D12 Skia parity tests on Linux/Windows GPUs (`samuel-pc`).
 
-- [ ] **TV, Watch & Spatial Platform Backends — On-Device TV & Android TV Host Follow-Ups (`f08be669` landed)**
-  - Engine (`nativeview-tv`), backend key interceptor, `nativeview-tv-web` controller, Kitchen Sink `?tv=1` / `#nv-tv-toggle` dogfooding, live injected `navigator.getGamepads()` Chrome CDP E2E, and Tizen 6.5 / webOS UA emulation E2E (`tv_gamepad.mjs`) are landed; remaining: physical on-device Tizen/webOS hardware validation and Android TV host forwarding of Back (consumed by the Activity).
+- [ ] **TV, Watch & Spatial Platform Backends — Physical On-Device Tizen/webOS Follow-Ups (`f08be669` landed)**
+  - Engine (`nativeview-tv`), backend key interceptor, `nativeview-tv-web` controller, Kitchen Sink `?tv=1` / `#nv-tv-toggle` dogfooding, live injected `navigator.getGamepads()` Chrome CDP E2E, Tizen 6.5 / webOS UA emulation E2E (`tv_gamepad.mjs`), Android TV Activity Back/Gamepad-B forwarding (Robolectric verified), and Apple TV `tvOS` remote/Menu/spatial-focus tests + `AppleTVSimulator` SDK compile checks are landed; remaining: physical on-device Tizen/webOS hardware validation.
 
 ---
 

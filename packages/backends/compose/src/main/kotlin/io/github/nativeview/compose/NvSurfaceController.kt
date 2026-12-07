@@ -291,20 +291,22 @@ class NvSurfaceController(
     fun forwardCloseKey(code: Int, down: Boolean, repeat: Boolean = false): Boolean {
         val kind = if (down) NvAbi.INTERACTION_EVENT_KEY_DOWN else NvAbi.INTERACTION_EVENT_KEY_UP
         val key = AndroidKeys.key(code, 0)
-        val consumed: Boolean
-        if (down) {
-            consumed = closeKeyPress.down(key, repeat, scene.closeTarget)
-        } else {
-            val up = closeKeyPress.up(key)
-            if (up and CloseKeyPress.UP_FORWARD == 0) return false // an UP without a recorded DOWN is dropped
-            consumed = up and CloseKeyPress.UP_CONSUMED != 0
-        }
         val flags = if (repeat) NvAbi.EVENT_FLAG_MOD_REPEAT else 0
-        keySend.send(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code)
-        return consumed
+        if (down) {
+            val closeTarget = scene.closeTarget
+            keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+            keySend.sendEx(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code, keyDispositionOut)
+            val appConsumed = keyDispositionOut[0] == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED
+            return closeKeyPress.down(key, repeat, closeTarget, appConsumed)
+        }
+        val up = closeKeyPress.up(key)
+        if (up and CloseKeyPress.UP_FORWARD == 0) return false // an UP without a recorded DOWN is dropped
+        keySend.sendEx(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code, keyDispositionOut)
+        return up and CloseKeyPress.UP_CONSUMED != 0
     }
     private val closeKeyPress = CloseKeyPress()
     private val keySend = KeySend()
+    private val keyDispositionOut = IntArray(1)
 
     val handlesRawPointer: Boolean get() = host.handlesRawPointer
 

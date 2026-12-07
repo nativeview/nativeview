@@ -30,11 +30,14 @@ public final class CloseKeyPress {
     }
 
     /** A DOWN of {@code key}; {@code closeTarget} is the last frame's fact. Returns whether it is consumed. */
-    public boolean down(String key, boolean repeat, int closeTarget) {
+    public boolean down(String key, boolean repeat, int closeTarget) { return down(key, repeat, closeTarget, false); }
+
+    /** A DOWN of {@code key}; consumed on first DOWN iff {@code closeTarget != 0 || appConsumed}. */
+    public boolean down(String key, boolean repeat, int closeTarget, boolean appConsumed) {
         final int b = bit(key);
         if (b != 0 && (!repeat || (inFlight & b) == 0)) {
             inFlight |= b;
-            consumed = closeTarget != 0 ? consumed | b : consumed & ~b;
+            consumed = (closeTarget != 0 || appConsumed) ? consumed | b : consumed & ~b;
         }
         return (inFlight & consumed & b) != 0;
     }

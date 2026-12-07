@@ -60,13 +60,6 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
      */
     override fun send(write: FrameHost.EventWriter): Int
 
-    fun sendEx(write: FrameHost.EventWriter, outDisposition: IntArray?): Int {
-        if (outDisposition != null && outDisposition.isNotEmpty()) {
-            outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
-        }
-        return send(write)
-    }
-
     /** `true` when [sendEx] runs core raw-pointer resolution (native runtime). */
     val handlesRawPointer: Boolean get() = false
 
