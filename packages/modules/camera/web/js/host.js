@@ -151,9 +151,7 @@ class WebCameraHost {
    * @param {number} sessionId
    */
   owned(surface, sessionId) {
-    const s = this.sessions.get(sessionId);
-    if (!s || (surface !== 0n && s.owner !== 0n && s.owner !== surface)) throw this.noSession;
-    return s;
+    return this.status.ownedSession(this.sessions, surface, sessionId, this.noSession);
   }
 
   /**

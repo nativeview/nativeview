@@ -635,6 +635,10 @@ final class ResourceVersions {
     _frame = frameId;
   }
 
+  /// Convenience wrapper over [observe] reading frame metadata from [scene].
+  void observeScene(SceneReader scene, {void Function(int version)? onRetired}) =>
+      observe(scene.sceneEpoch, scene.frameId, scene.dirtyResources, onRetired: onRetired);
+
   /// Version of [resourceId]'s current bytes.
   int versionOf(int resourceId) => _versions[resourceId] ??= ++_next;
 

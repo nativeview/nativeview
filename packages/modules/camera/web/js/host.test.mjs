@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
 import { createCameraHost } from './host.js';
+import { ownedSession } from '../../../../core/host-ts/src/direct_hybrid.ts';
 
 const S = Object.freeze({ Ok: 0, Unsupported: -2, PermissionDenied: -3, InvalidArg: -4, NotFound: -5, Cancelled: -6, IoError: -7 });
 const status = Object.freeze({
@@ -17,6 +18,7 @@ const status = Object.freeze({
     const code = name === 'NotAllowedError' ? S.PermissionDenied : name === 'NotFoundError' ? S.NotFound : fallback;
     return Object.assign(new Error(name || 'error'), { code });
   },
+  ownedSession,
 });
 const config = Object.freeze({ previewEvent: 'nvcamerapreview', sessionAttr: 'data-nv-camera-session', mirrorAttr: 'data-nv-camera-mirror', mirrorAuto: 'auto' });
 const State = { Ready: 1, Active: 2, Interrupted: 3, Closed: 4 };

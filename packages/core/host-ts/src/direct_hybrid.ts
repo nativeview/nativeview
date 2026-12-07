@@ -48,13 +48,31 @@ export type HostError = Error & { readonly code: ModStatus };
  * names (`NotAllowedError` / `SecurityError` / `PermissionDeniedError` -> `PermissionDenied`,
  * `NotFoundError` / `DevicesNotFoundError` -> `NotFound`, `OverconstrainedError` / `TypeError` ->
  * `InvalidArg`, `NotSupportedError` -> `Unsupported`, `AbortError` -> `Cancelled`, else `fallback`),
- * and zero-alloc `utf8ByteLen(s)`.
+ * zero-alloc `utf8ByteLen(s)`, and `ownedSession(sessions, surface, sessionId, notFoundError)`.
  */
 export type HybridHostRuntime = Readonly<typeof ModStatus> & {
   fail(code: ModStatus, message: string): HostError;
   fromDomError(err: unknown, fallback: ModStatus): HostError;
   utf8ByteLen(s: string): number;
+  ownedSession<S extends { readonly owner: bigint }>(
+    sessions: ReadonlyMap<number, S>,
+    surface: bigint,
+    sessionId: number,
+    notFoundError: HostError,
+  ): S;
 };
+
+/** Returns session `sessionId` when `surface` may drive it (owner, or either side `0n`). */
+export function ownedSession<S extends { readonly owner: bigint }>(
+  sessions: ReadonlyMap<number, S>,
+  surface: bigint,
+  sessionId: number,
+  notFoundError: HostError,
+): S {
+  const s = sessions.get(sessionId);
+  if (!s || (surface !== 0n && s.owner !== 0n && s.owner !== surface)) throw notFoundError;
+  return s;
+}
 
 export function isValidModStatus(raw: number): raw is ModStatus {
   return Number.isInteger(raw) && raw >= ModStatus.Codec && raw <= ModStatus.OkNone;

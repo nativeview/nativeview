@@ -66,17 +66,6 @@ uint8_t button_from_gdk(guint btn) noexcept {
   }
 }
 
-constexpr uint16_t w3c_button_bit(uint8_t button) noexcept {
-  switch (button) {
-    case 0u: return 1u;
-    case 2u: return 2u;
-    case 1u: return 4u;
-    case 3u: return 8u;
-    case 4u: return 16u;
-    default: return 0u;
-  }
-}
-
 struct GtkReleaseClearCtx {
   std::weak_ptr<std::atomic<bool>> alive;
   NvGtkHost* host;
@@ -106,12 +95,12 @@ gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpoi
     case GDK_BUTTON_PRESS:
       kind = NV_INTERACTION_EVENT_POINTER_DOWN;
       button = button_from_gdk(gdk_button_event_get_button(ev));
-      buttons |= w3c_button_bit(button);
+      buttons |= nv::host::w3c_button_bit(button);
       break;
     case GDK_BUTTON_RELEASE:
       kind = NV_INTERACTION_EVENT_POINTER_UP;
       button = button_from_gdk(gdk_button_event_get_button(ev));
-      buttons &= static_cast<uint16_t>(~w3c_button_bit(button));
+      buttons &= static_cast<uint16_t>(~nv::host::w3c_button_bit(button));
       break;
     case GDK_MOTION_NOTIFY:
       kind = NV_INTERACTION_EVENT_POINTER_MOVE;

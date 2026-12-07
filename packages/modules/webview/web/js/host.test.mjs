@@ -13,6 +13,7 @@ import {
 } from './host.js';
 import { NvWebviewPolicy } from './nv_webview_policy.generated.js';
 import { utf8ByteLen } from '../../../../core/host-ts/src/utf8.ts';
+import { ownedSession } from '../../../../core/host-ts/src/direct_hybrid.ts';
 
 const S = Object.freeze({ Ok: 0, Unsupported: -2, PermissionDenied: -3, InvalidArg: -4, NotFound: -5, InternalError: -9 });
 const rt = Object.freeze({
@@ -20,6 +21,7 @@ const rt = Object.freeze({
   fail: (code, message) => Object.assign(new Error(message), { code }),
   fromDomError: (_err, fallback) => Object.assign(new Error('dom'), { code: fallback }),
   utf8ByteLen,
+  ownedSession,
 });
 const A = 1n | (1n << 32n);
 const B = 2n | (1n << 32n);

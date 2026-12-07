@@ -37,7 +37,12 @@ export function nv_host_runtime(status) {
     }
     return bytes;
   };
-  return Object.freeze({ ...status, fail, fromDomError, utf8ByteLen });
+  const ownedSession = (sessions, surface, sessionId, notFoundError) => {
+    const s = sessions.get(sessionId);
+    if (!s || (surface !== 0n && s.owner !== 0n && s.owner !== surface)) throw notFoundError;
+    return s;
+  };
+  return Object.freeze({ ...status, fail, fromDomError, utf8ByteLen, ownedSession });
 }
 ")]
 extern "C" {

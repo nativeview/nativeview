@@ -12,6 +12,7 @@ import {
 } from './host.js';
 import { NvVideoPolicy } from './nv_video_policy.generated.js';
 import { utf8ByteLen } from '../../../../core/host-ts/src/utf8.ts';
+import { ownedSession } from '../../../../core/host-ts/src/direct_hybrid.ts';
 
 const S = Object.freeze({ Ok: 0, Unsupported: -2, PermissionDenied: -3, InvalidArg: -4, NotFound: -5 });
 const rt = Object.freeze({
@@ -19,6 +20,7 @@ const rt = Object.freeze({
   fail: (code, message) => Object.assign(new Error(message), { code }),
   fromDomError: (_err, fallback) => Object.assign(new Error('dom'), { code: fallback }),
   utf8ByteLen,
+  ownedSession,
 });
 const State = { Idle: 0, Loading: 1, Ready: 2, Playing: 3, Paused: 4, Buffering: 5, Ended: 6, Failed: 7 };
 const A = 1n | (1n << 32n);

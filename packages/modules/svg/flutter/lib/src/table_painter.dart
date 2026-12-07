@@ -81,14 +81,7 @@ final class NvSvgTablePainter extends NvTablePainter {
 
   @override
   void onFrame(NvSceneTree tree, NvSceneResources? resources) {
-    if (resources == null) return;
-    final s = tree.s;
-    _versionsFor(resources).observe(
-      s.sceneEpoch,
-      s.frameId,
-      s.dirtyResources,
-      onRetired: _evictVersion,
-    );
+    if (resources != null) _versionsFor(resources).observeScene(tree.s, onRetired: _evictVersion);
   }
 
   @override
@@ -112,8 +105,7 @@ final class NvSvgTablePainter extends NvTablePainter {
     final bytes = resources.payload(resId, expectedKind: SvgTable.pictureResourceKind);
     if (bytes != null && bytes.isNotEmpty) {
       final s = ctx.tree.s;
-      final versions = _versionsFor(resources);
-      versions.observe(s.sceneEpoch, s.frameId, s.dirtyResources, onRetired: _evictVersion);
+      final versions = _versionsFor(resources)..observeScene(s, onRetired: _evictVersion);
       final key = (resId, versions.versionOf(resId));
       final int? effectiveTint;
       if (_hasCurrentColor(key, bytes)) {

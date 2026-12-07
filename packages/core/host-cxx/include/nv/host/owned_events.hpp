@@ -99,6 +99,17 @@ struct AlignedAllocator {
 [[nodiscard]] constexpr bool event_bubbles(const NvEvent& ev) noexcept {
   return (ev.flags & NV_EVENT_FLAG_NO_BUBBLE) == 0u;
 }
+/// Maps a W3C `PointerEvent.button` index (`0..=4`) to its `PointerEvent.buttons` bitmask bit.
+[[nodiscard]] constexpr uint16_t w3c_button_bit(uint8_t button) noexcept {
+  switch (button) {
+    case 0u: return 1u;
+    case 2u: return 2u;
+    case 1u: return 4u;
+    case 3u: return 8u;
+    case 4u: return 16u;
+    default: return 0u;
+  }
+}
 /// Bitmask of currently pressed pointer buttons packed into `payload[3]` low 16 bits.
 [[nodiscard]] constexpr uint16_t event_pointer_buttons(const NvEvent& ev) noexcept {
   return static_cast<uint16_t>(ev.payload[3] & 0xFFFFu);

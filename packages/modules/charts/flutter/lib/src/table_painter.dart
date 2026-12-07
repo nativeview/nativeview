@@ -47,14 +47,7 @@ final class NvChartTablePainter extends NvTablePainter {
 
   @override
   void onFrame(NvSceneTree tree, NvSceneResources? resources) {
-    if (resources == null) return;
-    final s = tree.s;
-    _versionsFor(resources).observe(
-      s.sceneEpoch,
-      s.frameId,
-      s.dirtyResources,
-      onRetired: _evictVersion,
-    );
+    if (resources != null) _versionsFor(resources).observeScene(tree.s, onRetired: _evictVersion);
   }
 
   @override
@@ -63,9 +56,7 @@ final class NvChartTablePainter extends NvTablePainter {
     if (resources == null) {
       return;
     }
-    final s = ctx.tree.s;
-    final versions = _versionsFor(resources);
-    versions.observe(s.sceneEpoch, s.frameId, s.dirtyResources, onRetired: _evictVersion);
+    final versions = _versionsFor(resources)..observeScene(ctx.tree.s, onRetired: _evictVersion);
     final specId = table.resource(row, ChartTable.spec);
     if (specId == 0) {
       return;

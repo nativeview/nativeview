@@ -104,9 +104,7 @@ class WebVideoHost {
    * @returns {VideoSession}
    */
   owned(surface, sessionId) {
-    const s = this.sessions.get(sessionId);
-    if (!s || (surface !== 0n && s.owner !== 0n && s.owner !== surface)) throw this.noSession;
-    return s;
+    return this.rt.ownedSession(this.sessions, surface, sessionId, this.noSession);
   }
 
   /** @param {number} volume */

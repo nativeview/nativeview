@@ -202,9 +202,7 @@ class WebWebViewHost {
    * @returns {WebViewSession}
    */
   owned(surface, sessionId) {
-    const s = this.sessions.get(sessionId);
-    if (!s || (surface !== 0n && s.owner !== 0n && s.owner !== surface)) throw this.noSession;
-    return s;
+    return this.rt.ownedSession(this.sessions, surface, sessionId, this.noSession);
   }
 
   syncMessageListener() {
@@ -499,18 +497,21 @@ class WebWebViewHost {
     s.isLoading = false;
   }
 
-  /** @param {bigint} surface @param {number} sessionId */
-  goBack(surface, sessionId) {
+  /** @param {bigint} surface @param {number} sessionId @returns {never} */
+  requireMountedSandboxDenied(surface, sessionId) {
     const s = this.owned(surface, sessionId);
     if (!s.mounted) throw this.noSession;
     throw this.sandboxDenied;
   }
 
   /** @param {bigint} surface @param {number} sessionId */
+  goBack(surface, sessionId) {
+    this.requireMountedSandboxDenied(surface, sessionId);
+  }
+
+  /** @param {bigint} surface @param {number} sessionId */
   goForward(surface, sessionId) {
-    const s = this.owned(surface, sessionId);
-    if (!s.mounted) throw this.noSession;
-    throw this.sandboxDenied;
+    this.requireMountedSandboxDenied(surface, sessionId);
   }
 
   /** @param {bigint} surface @param {number} sessionId @param {boolean} enabled */
@@ -561,9 +562,7 @@ class WebWebViewHost {
    * @returns {string}
    */
   evaluateScript(surface, sessionId, _script, _requestId) {
-    const s = this.owned(surface, sessionId);
-    if (!s.mounted) throw this.noSession;
-    throw this.sandboxDenied;
+    return this.requireMountedSandboxDenied(surface, sessionId);
   }
 
   /** @param {number} _requestId */

@@ -24,19 +24,6 @@
 
 namespace {
 
-#if TARGET_OS_OSX
-constexpr uint16_t w3c_button_bit(uint8_t button) noexcept {
-  switch (button) {
-    case 0u: return 1u;
-    case 2u: return 2u;
-    case 1u: return 4u;
-    case 3u: return 8u;
-    case 4u: return 16u;
-    default: return 0u;
-  }
-}
-#endif
-
 /// Visits `view` and its descendants in key order (document order), stopping when `f` returns true.
 template <class F>
 bool visit_key_views(NvPlatformView *view, F &&f) {
@@ -522,9 +509,9 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
        t == NSEventTypeMouseExited);
   if (!isDragOrUp && !NSPointInRect(p, overlay.bounds)) return NO;
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
-    _mouseButtonsMask |= w3c_button_bit(button);
+    _mouseButtonsMask |= nv::host::w3c_button_bit(button);
   } else if (kind == NV_INTERACTION_EVENT_POINTER_UP) {
-    _mouseButtonsMask &= static_cast<uint16_t>(~w3c_button_bit(button));
+    _mouseButtonsMask &= static_cast<uint16_t>(~nv::host::w3c_button_bit(button));
   }
   const BOOL hasPressure = (t != NSEventTypeMouseMoved && t != NSEventTypeMouseExited);
   const float pressure = hasPressure ? event.pressure : 0.0f;
