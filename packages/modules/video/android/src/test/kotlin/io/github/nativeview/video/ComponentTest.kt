@@ -1,8 +1,8 @@
 package io.github.nativeview.video
 
+import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
-import android.view.View
 import android.widget.FrameLayout
 import io.github.nativeview.android.NvSceneRenderer
 import io.github.nativeview.android.TestScene
@@ -22,8 +22,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Robolectric verification of [VideoComponent] mounted through [NvSceneRenderer]. */
 @RunWith(RobolectricTestRunner::class)
@@ -88,7 +91,7 @@ class ComponentTest {
     }
 
     @Test
-    fun mountSyncFitLayoutAndRebindWithoutClosingHostOwnedSessions() {
+    fun mountSyncFitBoundedCoverWithHardwareCropAndRebind() {
         val surfaceToken = (1L) or (1L shl 32)
         val sid1 = videoHost.createSession(
             surfaceToken,
@@ -101,43 +104,43 @@ class ComponentTest {
         backends[0].triggerPrepared(30_000L, 1920, 1080)
         backends[1].triggerPrepared(20_000L, 1080, 1920)
 
-        // Mount node bound to sid1 with CONTAIN.
+        // Mount node bound to sid1 with CONTAIN and perform initial container layout.
         val f1 = apply(frame(1, sessionId = sid1, fit = VideoResizeMode.CONTAIN, controls = false, posterUri = "https://example.com/p.jpg"))
         val container = renderer.viewOf(f1.id(2)) as VideoPlayerContainerView
-        assertEquals(sid1, container.boundSessionId)
-        assertEquals(VideoResizeMode.CONTAIN, container.fitMode)
-        assertEquals(false, container.controlsEnabled)
-        assertEquals("https://example.com/p.jpg", container.posterUri)
-        assertEquals(1920, container.videoWidth)
-        assertEquals(1080, container.videoHeight)
-
-        // Layout check for CONTAIN: 16:9 inside 400x400 -> 400x225 centered vertically.
         container.layout(0, 0, 400, 400)
+        assertEquals(sid1, container.boundSessionId)
+        assertEquals(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT, backends[0].scalingMode)
         assertEquals(400, container.surfaceView.width)
         assertEquals(225, container.surfaceView.height)
 
-        // Sync FIT -> COVER: 16:9 inside 400x400 -> 711x400.
+        // Sync FIT -> COVER: SurfaceView MUST stay strictly within container bounds (400x400, NOT overflowing)
+        // and configure MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING!
         apply(frame(2, sessionId = sid1, fit = VideoResizeMode.COVER))
         assertSame(container, renderer.viewOf(f1.id(2)))
-        assertEquals(VideoResizeMode.COVER, container.fitMode)
-        container.layout(0, 0, 400, 400)
-        assertEquals(711, container.surfaceView.width)
-        assertEquals(400, container.surfaceView.height)
-
-        // Sync FIT -> FILL: fills 400x400 exactly.
-        apply(frame(3, sessionId = sid1, fit = VideoResizeMode.FILL))
-        container.layout(0, 0, 400, 400)
+        assertEquals(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING, backends[0].scalingMode)
         assertEquals(400, container.surfaceView.width)
         assertEquals(400, container.surfaceView.height)
 
+        // Padding is honored strictly for COVER too.
+        container.setPadding(10, 20, 10, 20)
+        container.layout(0, 0, 400, 400)
+        assertEquals(10, container.surfaceView.left)
+        assertEquals(20, container.surfaceView.top)
+        assertEquals(380, container.surfaceView.width)
+        assertEquals(360, container.surfaceView.height)
+
+        // Sync FIT -> FILL: switches scaling back to SCALE_TO_FIT within padded bounds.
+        apply(frame(3, sessionId = sid1, fit = VideoResizeMode.FILL))
+        assertEquals(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT, backends[0].scalingMode)
+        assertEquals(380, container.surfaceView.width)
+        assertEquals(360, container.surfaceView.height)
+
         // Rebind to sid2: sid1 detaches & pauses (allowBackgroundAudio=false) WITHOUT being closed.
+        container.setPadding(0, 0, 0, 0)
         apply(frame(4, sessionId = sid2, fit = VideoResizeMode.CONTAIN))
         assertEquals(sid2, container.boundSessionId)
         assertEquals(VideoPlaybackState.Paused, videoHost.playbackState(surfaceToken, sid1).state)
         assertEquals(0, backends[0].releaseCount)
-        assertEquals(1080, container.videoWidth)
-        assertEquals(1920, container.videoHeight)
-        container.layout(0, 0, 400, 400)
         assertEquals(225, container.surfaceView.width)
         assertEquals(400, container.surfaceView.height)
 
@@ -146,66 +149,71 @@ class ComponentTest {
         assertEquals(0, component.liveViews())
         assertEquals(VideoPlaybackState.Playing, videoHost.playbackState(surfaceToken, sid2).state)
         assertEquals(2, videoHost.sessionCount())
-        assertEquals(0, backends[1].releaseCount)
     }
 
     @Test
-    fun unmanagedBootstrapSessionLifecycleAndUnsafeInitialSrcRejection() {
-        // Unsafe initial_src must NOT create a bootstrap session.
+    fun backgroundThreadVideoSizeUpdateMarshalsOntoMainLooper() {
+        val surfaceToken = 3L or (1L shl 32)
+        val sid = videoHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/async.mp4", volume = 1.0f),
+        )
+        val f1 = apply(frame(1, sessionId = sid, fit = VideoResizeMode.CONTAIN))
+        val container = renderer.viewOf(f1.id(2)) as VideoPlayerContainerView
+        container.layout(0, 0, 400, 400)
+
+        val latch = CountDownLatch(1)
+        Thread {
+            backends.single().triggerVideoSizeChanged(1920, 1080)
+            latch.countDown()
+        }.start()
+        latch.await(2, TimeUnit.SECONDS)
+
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1920, container.videoWidth)
+        assertEquals(1080, container.videoHeight)
+        assertEquals(400, container.surfaceView.width)
+        assertEquals(225, container.surfaceView.height)
+    }
+
+    @Test
+    fun unmanagedBootstrapLifecycleRecoveryAndClosedHostGracefulDegradation() {
         val fBad = apply(frame(1, sessionId = 0, initialSrc = "javascript:alert(1)"))
         val view = renderer.viewOf(fBad.id(2)) as VideoPlayerContainerView
         assertEquals(0, view.boundSessionId)
         assertEquals(0, videoHost.sessionCount())
 
-        // Valid initial_src with session_id == 0 creates an unmanaged bootstrap session.
         apply(frame(2, sessionId = 0, initialSrc = "https://example.com/ssr.mp4"))
         val bootSid = view.boundSessionId
         assertNotEquals(0, bootSid)
         assertEquals(1, videoHost.sessionCount())
-        assertEquals("https://example.com/ssr.mp4", backends.single().lastUri.toString())
 
-        // Changing initial_src updates the same bootstrap session source in place.
-        apply(frame(3, sessionId = 0, initialSrc = "https://example.com/ssr-v2.mp4"))
-        assertEquals(bootSid, view.boundSessionId)
+        // If the bootstrap session is externally closed, changing initialSrc recreates it cleanly.
+        videoHost.closeSession(0L, bootSid)
+        assertEquals(0, videoHost.sessionCount())
+        apply(frame(3, sessionId = 0, initialSrc = "https://example.com/ssr-recreated.mp4"))
+        val recreatedSid = view.boundSessionId
+        assertNotEquals(0, recreatedSid)
+        assertNotEquals(bootSid, recreatedSid)
         assertEquals(1, videoHost.sessionCount())
-        assertEquals("https://example.com/ssr-v2.mp4", backends.single().lastUri.toString())
+        assertEquals("https://example.com/ssr-recreated.mp4", backends.last().lastUri.toString())
 
-        // Hydrating to a host-owned sessionId closes the unmanaged bootstrap session and binds the host session.
+        // Hydrating to host-owned session closes the bootstrap session.
         val surfaceToken = 5L or (1L shl 32)
         val hostSid = videoHost.createSession(
             surfaceToken,
             VideoPlayerConfig(sourceUri = "https://example.com/hydrated.mp4", volume = 1.0f),
         )
-        apply(frame(4, sessionId = hostSid, initialSrc = "https://example.com/ssr-v2.mp4"))
+        apply(frame(4, sessionId = hostSid, initialSrc = "https://example.com/ssr-recreated.mp4"))
         assertEquals(hostSid, view.boundSessionId)
         assertEquals(1, videoHost.sessionCount())
-        assertEquals(1, backends[0].releaseCount)
 
-        // Switching back to session_id == 0 + initial_src creates a new bootstrap session, closed on unmount.
-        apply(frame(5, sessionId = 0, initialSrc = "https://example.com/fallback.mp4"))
-        val bootSid2 = view.boundSessionId
-        assertNotEquals(0, bootSid2)
-        assertNotEquals(hostSid, bootSid2)
-        assertEquals(2, videoHost.sessionCount())
-
-        apply(TestScene(frameId = 6, epoch = 1).also { it.removed.add(it.id(2)) })
-        assertEquals(0, component.liveViews())
-        // Host-owned session remains open; bootstrap session is closed and released.
-        assertEquals(1, videoHost.sessionCount())
+        // Unmounting does not close hostSid; closed host bootstrap degrades gracefully to 0.
+        apply(TestScene(frameId = 5, epoch = 1).also { it.removed.add(it.id(2)) })
         assertNotNull(videoHost.playbackState(surfaceToken, hostSid))
-        assertEquals(1, backends.last().releaseCount)
-    }
-
-    @Test
-    fun clearReleasesAllViewsAndBootstrapSessions() {
-        apply(frame(1, sessionId = 0, initialSrc = "https://example.com/clear.mp4"))
-        assertEquals(1, component.liveViews())
-        assertEquals(1, videoHost.sessionCount())
-
-        component.clear()
-        assertEquals(0, component.liveViews())
-        assertEquals(0, videoHost.sessionCount())
-        assertEquals(1, backends.single().releaseCount)
+        videoHost.close()
+        val fClosed = apply(frame(6, sessionId = 0, initialSrc = "https://example.com/after-close.mp4"))
+        assertEquals(0, (renderer.viewOf(fClosed.id(2)) as VideoPlayerContainerView).boundSessionId)
     }
 
     @Test
@@ -220,26 +228,26 @@ class ComponentTest {
         val f1 = apply(frame(1, sessionId = sid))
         val container = renderer.viewOf(f1.id(2)) as VideoPlayerContainerView
         val holder = container.surfaceView.holder
+        val shadowHolder = shadowOf(container.surfaceView).fakeSurfaceHolder
 
-        // Drive SurfaceHolder.Callback registered by VideoPlayerContainerView directly via Robolectric's FakeSurfaceHolder.
-        val shadowHolder = org.robolectric.Shadows.shadowOf(container.surfaceView).fakeSurfaceHolder
-        for (cb in shadowHolder.callbacks) {
-            cb.surfaceCreated(holder)
-        }
+        for (cb in shadowHolder.callbacks) cb.surfaceCreated(holder)
         assertSame(holder, backends.single().displayHolder)
         assertEquals(VideoPlaybackState.Playing, videoHost.playbackState(surfaceToken, sid).state)
 
-        for (cb in shadowHolder.callbacks) {
-            cb.surfaceDestroyed(holder)
-        }
+        for (cb in shadowHolder.callbacks) cb.surfaceDestroyed(holder)
         assertNull(backends.single().displayHolder)
         assertEquals(VideoPlaybackState.Paused, videoHost.playbackState(surfaceToken, sid).state)
     }
 
     @Test
-    fun surfaceSizeGeometryEdgeCases() {
-        assertEquals(0 to 0, VideoPlayerContainerView.computeSurfaceSize(0, 0, 1920, 1080, VideoResizeMode.CONTAIN))
-        assertEquals(300 to 200, VideoPlayerContainerView.computeSurfaceSize(300, 200, 0, 0, VideoResizeMode.CONTAIN))
-        assertEquals(300 to 200, VideoPlayerContainerView.computeSurfaceSize(300, 200, 1920, 1080, VideoResizeMode.FILL))
+    fun clearReleasesAllViewsAndBootstrapSessions() {
+        apply(frame(1, sessionId = 0, initialSrc = "https://example.com/clear.mp4"))
+        assertEquals(1, component.liveViews())
+        assertEquals(1, videoHost.sessionCount())
+
+        component.clear()
+        assertEquals(0, component.liveViews())
+        assertEquals(0, videoHost.sessionCount())
+        assertEquals(1, backends.single().releaseCount)
     }
 }

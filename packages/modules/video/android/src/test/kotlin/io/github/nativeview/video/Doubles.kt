@@ -1,6 +1,7 @@
 package io.github.nativeview.video
 
 import android.content.Context
+import android.media.MediaPlayer
 import android.net.Uri
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -12,14 +13,16 @@ internal class FakeMediaBackend : MediaBackend {
     var prepareCount: Int = 0
     var startCount: Int = 0
     var pauseCount: Int = 0
-    var stopCount: Int = 0
     var resetCount: Int = 0
     var releaseCount: Int = 0
     var lastSeekMs: Int? = null
     var leftVolume: Float = 1.0f
     var rightVolume: Float = 1.0f
-    var loopingEnabled: Boolean = false
+    var loopingSetValues = ArrayList<Boolean>()
     var appliedPlaybackRate: Float? = null
+    val rateHistory = ArrayList<Float>()
+    val callLog = ArrayList<String>()
+    var scalingMode: Int = MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT
     var displayHolder: SurfaceHolder? = null
     var displayHistory = ArrayList<SurfaceHolder?>()
     var failSetDataSource: Throwable? = null
@@ -30,35 +33,42 @@ internal class FakeMediaBackend : MediaBackend {
     override var videoHeight: Int = 0
     override var isPlaying: Boolean = false
 
-    private var onPrepared: ((Long, Int, Int) -> Unit)? = null
-    private var onCompletion: (() -> Unit)? = null
-    private var onBufferingUpdate: ((Int) -> Unit)? = null
-    private var onVideoSizeChanged: ((Int, Int) -> Unit)? = null
-    private var onError: ((Int, Int) -> Boolean)? = null
-    private var onInfo: ((Int, Int) -> Boolean)? = null
+    var onPrepared: ((Long, Int, Int) -> Unit)? = null
+        private set
+    var onCompletion: (() -> Unit)? = null
+        private set
+    var onBufferingUpdate: ((Int) -> Unit)? = null
+        private set
+    var onSeekComplete: (() -> Unit)? = null
+        private set
+    var onVideoSizeChanged: ((Int, Int) -> Unit)? = null
+        private set
+    var onError: ((Int, Int) -> Boolean)? = null
+        private set
+    var onInfo: ((Int, Int) -> Boolean)? = null
+        private set
 
     override fun setDataSource(context: Context, uri: Uri) {
         failSetDataSource?.let { throw it }
         lastUri = uri
+        callLog.add("setDataSource:$uri")
     }
 
     override fun prepareAsync() {
         prepareCount++
+        callLog.add("prepareAsync")
     }
 
     override fun start() {
         startCount++
         isPlaying = true
+        callLog.add("start")
     }
 
     override fun pause() {
         pauseCount++
         isPlaying = false
-    }
-
-    override fun stop() {
-        stopCount++
-        isPlaying = false
+        callLog.add("pause")
     }
 
     override fun reset() {
@@ -68,16 +78,19 @@ internal class FakeMediaBackend : MediaBackend {
         durationMs = 0L
         videoWidth = 0
         videoHeight = 0
+        callLog.add("reset")
     }
 
     override fun release() {
         releaseCount++
         isPlaying = false
+        callLog.add("release")
     }
 
     override fun seekTo(msec: Int) {
         lastSeekMs = msec
         currentPositionMs = msec.toLong()
+        callLog.add("seekTo:$msec")
     }
 
     override fun setVolume(leftVolume: Float, rightVolume: Float) {
@@ -86,12 +99,19 @@ internal class FakeMediaBackend : MediaBackend {
     }
 
     override fun setLooping(looping: Boolean) {
-        this.loopingEnabled = looping
+        loopingSetValues.add(looping)
     }
 
     override fun setPlaybackRate(rate: Float): Boolean {
         appliedPlaybackRate = rate
+        rateHistory.add(rate)
+        callLog.add("setPlaybackRate:$rate")
         return true
+    }
+
+    override fun setVideoScalingMode(mode: Int) {
+        scalingMode = mode
+        callLog.add("setVideoScalingMode:$mode")
     }
 
     override fun setDisplay(holder: SurfaceHolder?) {
@@ -109,6 +129,10 @@ internal class FakeMediaBackend : MediaBackend {
 
     override fun setOnBufferingUpdateListener(listener: ((Int) -> Unit)?) {
         onBufferingUpdate = listener
+    }
+
+    override fun setOnSeekCompleteListener(listener: (() -> Unit)?) {
+        onSeekComplete = listener
     }
 
     override fun setOnVideoSizeChangedListener(listener: ((Int, Int) -> Unit)?) {
@@ -137,6 +161,10 @@ internal class FakeMediaBackend : MediaBackend {
 
     fun triggerBufferingUpdate(percent: Int) {
         onBufferingUpdate?.invoke(percent)
+    }
+
+    fun triggerSeekComplete() {
+        onSeekComplete?.invoke()
     }
 
     fun triggerVideoSizeChanged(width: Int, height: Int) {

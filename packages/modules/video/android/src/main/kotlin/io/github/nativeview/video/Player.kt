@@ -11,20 +11,20 @@ import io.github.nativeview.hybrid.VideoPlaybackState
 
 /**
  * Thin player engine seam around [MediaPlayer] so production code uses real Android media
- * decoding while Robolectric tests can test both real [MediaPlayer] and deterministic callbacks.
+ * decoding while Robolectric tests can verify both real `ShadowMediaPlayer` and deterministic mocks.
  */
 interface MediaBackend {
     fun setDataSource(context: Context, uri: Uri)
     fun prepareAsync()
     fun start()
     fun pause()
-    fun stop()
     fun reset()
     fun release()
     fun seekTo(msec: Int)
     fun setVolume(leftVolume: Float, rightVolume: Float)
     fun setLooping(looping: Boolean)
     fun setPlaybackRate(rate: Float): Boolean
+    fun setVideoScalingMode(mode: Int)
     fun setDisplay(holder: SurfaceHolder?)
 
     val currentPositionMs: Long
@@ -36,6 +36,7 @@ interface MediaBackend {
     fun setOnPreparedListener(listener: ((durationMs: Long, width: Int, height: Int) -> Unit)?)
     fun setOnCompletionListener(listener: (() -> Unit)?)
     fun setOnBufferingUpdateListener(listener: ((percent: Int) -> Unit)?)
+    fun setOnSeekCompleteListener(listener: (() -> Unit)?)
     fun setOnVideoSizeChangedListener(listener: ((width: Int, height: Int) -> Unit)?)
     fun setOnErrorListener(listener: ((what: Int, extra: Int) -> Boolean)?)
     fun setOnInfoListener(listener: ((what: Int, extra: Int) -> Boolean)?)
@@ -45,154 +46,243 @@ fun interface MediaBackendFactory {
     fun create(): MediaBackend
 }
 
-/** Production [MediaBackend] backed directly by `android.media.MediaPlayer`. */
+/**
+ * Production thread-safe [MediaBackend] backed directly by `android.media.MediaPlayer`.
+ *
+ * Every [MediaPlayer] call is serialized under [playerLock] and guarded against post-release or
+ * out-of-state [IllegalStateException]s.
+ */
 class AndroidMediaBackend(
     private val player: MediaPlayer = MediaPlayer(),
 ) : MediaBackend {
-    private var released = false
+    private val playerLock = Any()
+
+    @Volatile
+    private var released: Boolean = false
 
     override fun setDataSource(context: Context, uri: Uri) {
-        if (released) return
-        player.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                .build(),
-        )
-        player.setDataSource(context, uri)
-    }
-
-    override fun prepareAsync() {
-        if (!released) player.prepareAsync()
-    }
-
-    override fun start() {
-        if (!released) player.start()
-    }
-
-    override fun pause() {
-        if (!released && runCatching { player.isPlaying }.getOrDefault(false)) {
-            player.pause()
+        synchronized(playerLock) {
+            if (released) throw IllegalStateException("MediaPlayer already released")
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build(),
+            )
+            player.setDataSource(context, uri)
         }
     }
 
-    override fun stop() {
-        if (!released) runCatching { player.stop() }
+    override fun prepareAsync() {
+        synchronized(playerLock) {
+            if (released) throw IllegalStateException("MediaPlayer already released")
+            player.prepareAsync()
+        }
+    }
+
+    override fun start() {
+        synchronized(playerLock) {
+            if (released) return
+            runCatching { player.start() }
+        }
+    }
+
+    override fun pause() {
+        synchronized(playerLock) {
+            if (released) return
+            runCatching {
+                if (player.isPlaying) player.pause()
+            }
+        }
     }
 
     override fun reset() {
-        if (!released) runCatching { player.reset() }
+        synchronized(playerLock) {
+            if (released) return
+            runCatching { player.reset() }
+        }
     }
 
     override fun release() {
-        if (released) return
-        released = true
-        runCatching {
-            player.setOnPreparedListener(null)
-            player.setOnCompletionListener(null)
-            player.setOnBufferingUpdateListener(null)
-            player.setOnVideoSizeChangedListener(null)
-            player.setOnErrorListener(null)
-            player.setOnInfoListener(null)
-            player.setDisplay(null)
-            player.release()
+        synchronized(playerLock) {
+            if (released) return
+            released = true
+            runCatching {
+                player.setOnPreparedListener(null)
+                player.setOnCompletionListener(null)
+                player.setOnBufferingUpdateListener(null)
+                player.setOnSeekCompleteListener(null)
+                player.setOnVideoSizeChangedListener(null)
+                player.setOnErrorListener(null)
+                player.setOnInfoListener(null)
+                player.setDisplay(null)
+                player.release()
+            }
         }
     }
 
     override fun seekTo(msec: Int) {
-        if (!released) player.seekTo(msec.coerceAtLeast(0))
+        synchronized(playerLock) {
+            if (released) return
+            runCatching { player.seekTo(msec.coerceAtLeast(0)) }
+        }
     }
 
     override fun setVolume(leftVolume: Float, rightVolume: Float) {
-        if (!released) player.setVolume(leftVolume, rightVolume)
+        synchronized(playerLock) {
+            if (released) return
+            runCatching { player.setVolume(leftVolume, rightVolume) }
+        }
     }
 
     override fun setLooping(looping: Boolean) {
-        if (!released) player.isLooping = looping
+        synchronized(playerLock) {
+            if (released) return
+            runCatching { player.isLooping = looping }
+        }
     }
 
     override fun setPlaybackRate(rate: Float): Boolean {
-        if (released || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
-        return try {
-            val params = player.playbackParams
-            params.speed = rate
-            player.playbackParams = params
-            true
-        } catch (_: Throwable) {
-            false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        synchronized(playerLock) {
+            if (released) return false
+            return try {
+                val params = player.playbackParams
+                params.speed = rate
+                player.playbackParams = params
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    override fun setVideoScalingMode(mode: Int) {
+        synchronized(playerLock) {
+            if (released) return
+            runCatching { player.setVideoScalingMode(mode) }
         }
     }
 
     override fun setDisplay(holder: SurfaceHolder?) {
-        if (!released) {
+        synchronized(playerLock) {
+            if (released) return
             runCatching { player.setDisplay(holder) }
         }
     }
 
     override val currentPositionMs: Long
-        get() = if (released) 0L else runCatching { player.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
+        get() = synchronized(playerLock) {
+            if (released) 0L else runCatching { player.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
+        }
 
     override val durationMs: Long
-        get() = if (released) 0L else runCatching { player.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
+        get() = synchronized(playerLock) {
+            if (released) 0L else runCatching { player.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
+        }
 
     override val videoWidth: Int
-        get() = if (released) 0 else runCatching { player.videoWidth.coerceAtLeast(0) }.getOrDefault(0)
+        get() = synchronized(playerLock) {
+            if (released) 0 else runCatching { player.videoWidth.coerceAtLeast(0) }.getOrDefault(0)
+        }
 
     override val videoHeight: Int
-        get() = if (released) 0 else runCatching { player.videoHeight.coerceAtLeast(0) }.getOrDefault(0)
+        get() = synchronized(playerLock) {
+            if (released) 0 else runCatching { player.videoHeight.coerceAtLeast(0) }.getOrDefault(0)
+        }
 
     override val isPlaying: Boolean
-        get() = !released && runCatching { player.isPlaying }.getOrDefault(false)
+        get() = synchronized(playerLock) {
+            !released && runCatching { player.isPlaying }.getOrDefault(false)
+        }
 
     override fun setOnPreparedListener(listener: ((durationMs: Long, width: Int, height: Int) -> Unit)?) {
-        if (released) return
-        player.setOnPreparedListener(
-            listener?.let { cb ->
-                MediaPlayer.OnPreparedListener { mp ->
-                    val dur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
-                    val w = runCatching { mp.videoWidth.coerceAtLeast(0) }.getOrDefault(0)
-                    val h = runCatching { mp.videoHeight.coerceAtLeast(0) }.getOrDefault(0)
-                    cb(dur, w, h)
-                }
-            },
-        )
+        synchronized(playerLock) {
+            if (released) return
+            runCatching {
+                player.setOnPreparedListener(
+                    listener?.let { cb ->
+                        MediaPlayer.OnPreparedListener { mp ->
+                            val (dur, w, h) = synchronized(playerLock) {
+                                if (released) return@OnPreparedListener
+                                Triple(
+                                    runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L),
+                                    runCatching { mp.videoWidth.coerceAtLeast(0) }.getOrDefault(0),
+                                    runCatching { mp.videoHeight.coerceAtLeast(0) }.getOrDefault(0),
+                                )
+                            }
+                            cb(dur, w, h)
+                        }
+                    },
+                )
+            }
+        }
     }
 
     override fun setOnCompletionListener(listener: (() -> Unit)?) {
-        if (released) return
-        player.setOnCompletionListener(listener?.let { cb -> MediaPlayer.OnCompletionListener { cb() } })
+        synchronized(playerLock) {
+            if (released) return
+            runCatching {
+                player.setOnCompletionListener(listener?.let { cb -> MediaPlayer.OnCompletionListener { cb() } })
+            }
+        }
     }
 
     override fun setOnBufferingUpdateListener(listener: ((percent: Int) -> Unit)?) {
-        if (released) return
-        player.setOnBufferingUpdateListener(
-            listener?.let { cb -> MediaPlayer.OnBufferingUpdateListener { _, percent -> cb(percent) } },
-        )
+        synchronized(playerLock) {
+            if (released) return
+            runCatching {
+                player.setOnBufferingUpdateListener(
+                    listener?.let { cb -> MediaPlayer.OnBufferingUpdateListener { _, percent -> cb(percent) } },
+                )
+            }
+        }
+    }
+
+    override fun setOnSeekCompleteListener(listener: (() -> Unit)?) {
+        synchronized(playerLock) {
+            if (released) return
+            runCatching {
+                player.setOnSeekCompleteListener(listener?.let { cb -> MediaPlayer.OnSeekCompleteListener { cb() } })
+            }
+        }
     }
 
     override fun setOnVideoSizeChangedListener(listener: ((width: Int, height: Int) -> Unit)?) {
-        if (released) return
-        player.setOnVideoSizeChangedListener(
-            listener?.let { cb ->
-                MediaPlayer.OnVideoSizeChangedListener { _, width, height ->
-                    cb(width.coerceAtLeast(0), height.coerceAtLeast(0))
-                }
-            },
-        )
+        synchronized(playerLock) {
+            if (released) return
+            runCatching {
+                player.setOnVideoSizeChangedListener(
+                    listener?.let { cb ->
+                        MediaPlayer.OnVideoSizeChangedListener { _, width, height ->
+                            cb(width.coerceAtLeast(0), height.coerceAtLeast(0))
+                        }
+                    },
+                )
+            }
+        }
     }
 
     override fun setOnErrorListener(listener: ((what: Int, extra: Int) -> Boolean)?) {
-        if (released) return
-        player.setOnErrorListener(
-            listener?.let { cb -> MediaPlayer.OnErrorListener { _, what, extra -> cb(what, extra) } },
-        )
+        synchronized(playerLock) {
+            if (released) return
+            runCatching {
+                player.setOnErrorListener(
+                    listener?.let { cb -> MediaPlayer.OnErrorListener { _, what, extra -> cb(what, extra) } },
+                )
+            }
+        }
     }
 
     override fun setOnInfoListener(listener: ((what: Int, extra: Int) -> Boolean)?) {
-        if (released) return
-        player.setOnInfoListener(
-            listener?.let { cb -> MediaPlayer.OnInfoListener { _, what, extra -> cb(what, extra) } },
-        )
+        synchronized(playerLock) {
+            if (released) return
+            runCatching {
+                player.setOnInfoListener(
+                    listener?.let { cb -> MediaPlayer.OnInfoListener { _, what, extra -> cb(what, extra) } },
+                )
+            }
+        }
     }
 
     companion object {

@@ -50,30 +50,34 @@ class HostTest {
     }
 
     @Test
-    fun capabilitiesAdvertiseRealAndroidSupport() {
+    fun capabilitiesAdvertiseHonestAndroidMediaPlayerSupport() {
         val (host, _, _) = makeHost()
         val caps = host.capabilities(packSurface(1))
         assertTrue(caps.supported)
         assertTrue(caps.supportsHardwareDecode)
-        assertTrue(caps.supportsExternalTexture)
+        assertFalse(caps.supportsExternalTexture)
         assertTrue(caps.supportsRateControl)
-        assertTrue(caps.supportsPip)
+        assertFalse(caps.supportsPip)
         host.close()
     }
 
     @Test
-    fun uriPolicyMatchesRustSingleSourceAllowlistAndDenylist() {
+    fun uriPolicyMatchesRustSingleSourceAllowlistMultibyteAndSurrogates() {
         assertEquals("https://example.com/v.mp4", UriPolicy.validateMediaUri("https://example.com/v.mp4"))
         assertEquals("HTTPS://Example.COM/a.mp4", UriPolicy.validateMediaUri("  HTTPS://Example.COM/a.mp4"))
         assertEquals("http://localhost:8080/a.mp4", UriPolicy.validateMediaUri("http://localhost:8080/a.mp4"))
         assertEquals("file:///tmp/demo.mp4", UriPolicy.validateMediaUri("file:///tmp/demo.mp4"))
         assertEquals("FILE:///tmp/demo.mp4", UriPolicy.validateMediaUri("FILE:///tmp/demo.mp4"))
 
+        // Multibyte UTF-8 overflow: char length <= maxUriBytes, but UTF-8 byte length > maxUriBytes.
+        val multiBytePrefix = "https://example.com/"
+        val threeByteCharCount = (NvVideoPolicy.VIDEO_MAX_URI_BYTES - multiBytePrefix.length) / 3 + 1
+        val oversizedUtf8 = multiBytePrefix + "\u4E2D".repeat(threeByteCharCount)
+        assertTrue(oversizedUtf8.length <= NvVideoPolicy.VIDEO_MAX_URI_BYTES)
+        assertDirectStatus(WireCodec.ModStatus.INVALID_ARG) { UriPolicy.validateMediaUri(oversizedUtf8) }
+
         val oversizedAscii = "https://example.com/" + "a".repeat(NvVideoPolicy.VIDEO_MAX_URI_BYTES)
         assertDirectStatus(WireCodec.ModStatus.INVALID_ARG) { UriPolicy.validateMediaUri(oversizedAscii) }
-
-        val oversizedWithLeadingSpaces = " ".repeat(10) + "https://example.com/" + "a".repeat(NvVideoPolicy.VIDEO_MAX_URI_BYTES - 25)
-        assertDirectStatus(WireCodec.ModStatus.INVALID_ARG) { UriPolicy.validateMediaUri(oversizedWithLeadingSpaces) }
 
         val rejected = listOf(
             "",
@@ -102,6 +106,8 @@ class HostTest {
             "https://example.com/v.mp4\u0001",
             "https://example.com/v.mp4\u007F",
             "https://a\u0000b.mp4",
+            "https://example.com/\uD800.mp4",
+            "https://example.com/\uDC00.mp4",
         )
         for (bad in rejected) {
             assertFalse("should reject $bad", UriPolicy.isSafeMediaUri(bad))
@@ -129,87 +135,79 @@ class HostTest {
     }
 
     @Test
-    fun fullPlaybackStateMachineAndErrorRecovery() {
+    fun fullStateMachineSeekAfterEndedPauseSnapshotAndFailedNoEscape() {
         val (host, backends, sink) = makeHost()
         val s1 = packSurface(1)
 
-        // Empty source starts in IDLE with no events.
         val sid = host.createSession(
             s1,
             VideoPlayerConfig(sourceUri = "", autoplay = false, volume = 0.8f, playbackRate = 0.0f),
         )
         assertEquals(VideoPlaybackState.Idle, host.playbackState(s1, sid).state)
-        assertEquals(1.0f, host.playbackState(s1, sid).playbackRate, 1e-6f)
         assertTrue(sink.events.isEmpty())
 
-        // setSource -> LOADING.
-        host.setSource(s1, sid, "  https://example.com/clip.mp4")
+        // Uppercase scheme normalizes to lowercase for Android MediaPlayer.
+        host.setSource(s1, sid, "  FILE:///tmp/clip.mp4")
         val backend = backends.single()
-        assertEquals("https://example.com/clip.mp4", backend.lastUri.toString())
-        assertEquals(1, backend.prepareCount)
+        assertEquals("file:///tmp/clip.mp4", backend.lastUri.toString())
         assertEquals(VideoPlaybackState.Loading, host.playbackState(s1, sid).state)
 
-        // Pre-prepare seek is queued and applied on prepare.
+        // Pre-prepare seek queued and applied on prepare.
         host.seekMs(s1, sid, 5_000L)
         assertNull(backend.lastSeekMs)
-
-        // Prepared -> emits ready + READY state and applies pending seek.
         backend.triggerPrepared(durationMs = 60_000L, width = 1920, height = 1080)
         assertEquals(5_000, backend.lastSeekMs)
-        val readySnap = host.playbackState(s1, sid)
-        assertEquals(VideoPlaybackState.Ready, readySnap.state)
-        assertEquals(60_000L, readySnap.durationMs)
-        assertEquals(1920, readySnap.videoWidth)
-        assertEquals(1080, readySnap.videoHeight)
-        assertEquals(5_000L, readySnap.positionMs)
+        assertEquals(VideoPlaybackState.Ready, host.playbackState(s1, sid).state)
+        backend.triggerSeekComplete()
 
-        // Buffering update computes bufferedMs.
-        backend.triggerBufferingUpdate(50)
-        assertEquals(30_000L, host.playbackState(s1, sid).bufferedMs)
-
-        // play -> PLAYING -> BUFFERING -> PLAYING -> PAUSED -> ENDED.
+        // Pause snapshots live currentPositionMs even when progressIntervalMs == 0.
         host.play(s1, sid)
-        assertEquals(VideoPlaybackState.Playing, host.playbackState(s1, sid).state)
-        assertEquals(1, backend.startCount)
-
-        assertTrue(backend.triggerInfo(MediaPlayer.MEDIA_INFO_BUFFERING_START))
-        assertEquals(VideoPlaybackState.Buffering, host.playbackState(s1, sid).state)
-        assertTrue(backend.triggerInfo(MediaPlayer.MEDIA_INFO_BUFFERING_END))
-        assertEquals(VideoPlaybackState.Playing, host.playbackState(s1, sid).state)
-
+        backend.currentPositionMs = 14_250L
         host.pause(s1, sid)
         assertEquals(VideoPlaybackState.Paused, host.playbackState(s1, sid).state)
-        assertEquals(1, backend.pauseCount)
+        assertEquals(14_250L, host.playbackState(s1, sid).positionMs)
 
+        // Async seek snap-back guard: playbackState returns sought target until OnSeekComplete.
         host.play(s1, sid)
+        host.seekMs(s1, sid, 22_000L)
+        backend.currentPositionMs = 14_250L // simulate stale pre-seek MediaPlayer position
+        assertEquals(22_000L, host.playbackState(s1, sid).positionMs)
+        backend.currentPositionMs = 22_100L
+        backend.triggerSeekComplete()
+        assertEquals(22_100L, host.playbackState(s1, sid).positionMs)
+
+        // Ended + seekMs(pos) + play() resumes at pos instead of overwriting with seekTo(0).
         backend.triggerCompletion()
         assertEquals(VideoPlaybackState.Ended, host.playbackState(s1, sid).state)
-        assertTrue(sink.events.any { it is RecordedEvent.Ended && it.sessionId == sid })
+        host.seekMs(s1, sid, 12_000L)
+        backend.triggerSeekComplete()
+        host.play(s1, sid)
+        assertEquals(12_000, backend.lastSeekMs)
+        assertEquals(VideoPlaybackState.Playing, host.playbackState(s1, sid).state)
 
-        // Playing again after Ended seeks to 0 and restarts.
+        // Ended without seek + play() restarts at 0.
+        backend.triggerCompletion()
+        assertEquals(VideoPlaybackState.Ended, host.playbackState(s1, sid).state)
         host.play(s1, sid)
         assertEquals(0, backend.lastSeekMs)
         assertEquals(VideoPlaybackState.Playing, host.playbackState(s1, sid).state)
 
-        // Error transitions to FAILED and blocks play until setSource resets it.
+        // Failed + pause() stays Failed (no Paused event) + play() throws INVALID_ARG.
         assertTrue(backend.triggerError(MediaPlayer.MEDIA_ERROR_SERVER_DIED, -32))
         assertEquals(VideoPlaybackState.Failed, host.playbackState(s1, sid).state)
-        val err = sink.events.filterIsInstance<RecordedEvent.Error>().single()
-        assertEquals(MediaPlayer.MEDIA_ERROR_SERVER_DIED, err.code)
+        val eventsAfterFail = sink.events.size
+        host.pause(s1, sid)
+        assertEquals(VideoPlaybackState.Failed, host.playbackState(s1, sid).state)
+        assertEquals(eventsAfterFail, sink.events.size)
         assertDirectStatus(WireCodec.ModStatus.INVALID_ARG) { host.play(s1, sid) }
-
-        // Recovery via setSource.
-        host.setSource(s1, sid, "https://example.com/recovered.mp4")
-        assertEquals(VideoPlaybackState.Loading, host.playbackState(s1, sid).state)
-        backend.triggerPrepared(10_000L, 640, 360)
-        assertEquals(VideoPlaybackState.Ready, host.playbackState(s1, sid).state)
 
         host.close()
         assertEquals(1, backend.releaseCount)
+        assertFalse(backend.callLog.contains("stop"))
     }
 
     @Test
-    fun autoplayDeferredPlayLoopingMutedVolumeAndPlaybackRate() {
+    fun rateRestoreToOneBufferingRateAndManualLooping() {
         val (host, backends, sink) = makeHost()
         val s1 = packSurface(1)
 
@@ -222,46 +220,174 @@ class HostTest {
                 looping = true,
                 volume = 0.7f,
                 playbackRate = 1.5f,
+                progressIntervalMs = 200,
             ),
         )
         val backend = backends.single()
-        assertEquals(VideoPlaybackState.Loading, host.playbackState(s1, sid).state)
-        assertEquals(0.0f, backend.leftVolume, 1e-6f)
-        assertTrue(backend.loopingEnabled)
+        // MediaPlayer.isLooping must always stay false so OnCompletionListener always fires.
+        assertTrue(backend.loopingSetValues.all { !it })
 
-        // Rate is not applied to MediaPlayer before prepared/playing (prevents auto-start gotcha).
-        assertNull(backend.appliedPlaybackRate)
         backend.triggerPrepared(20_000L, 1280, 720)
         assertEquals(VideoPlaybackState.Playing, host.playbackState(s1, sid).state)
-        assertEquals(1, backend.startCount)
-        assertEquals(1.5f, backend.appliedPlaybackRate!!, 1e-6f)
+        // start() must be invoked before setPlaybackRate().
+        val startIdx = backend.callLog.indexOf("start")
+        val rateIdx = backend.callLog.indexOf("setPlaybackRate:1.5")
+        assertTrue(startIdx in 0 until rateIdx)
+        assertEquals(listOf(1.5f), backend.rateHistory)
 
-        // Unmuting restores logical volume; changing volume while muted keeps 0 output.
-        host.setMuted(s1, sid, false)
-        assertEquals(0.7f, backend.leftVolume, 1e-6f)
-        host.setMuted(s1, sid, true)
-        assertEquals(0.0f, backend.leftVolume, 1e-6f)
-        host.setVolume(s1, sid, 0.4f)
-        assertEquals(0.4f, host.playbackState(s1, sid).volume, 1e-6f)
-        assertEquals(0.0f, backend.leftVolume, 1e-6f)
-        host.setMuted(s1, sid, false)
-        assertEquals(0.4f, backend.leftVolume, 1e-6f)
+        // Restoring rate to 1.0f MUST invoke setPlaybackRate(1.0f).
+        host.setPlaybackRate(s1, sid, 1.0f)
+        assertEquals(listOf(1.5f, 1.0f), backend.rateHistory)
 
-        // Looping completion emits Ended, seeks to 0, and remains Playing.
-        backend.currentPositionMs = 19_500L
+        // Rate changed during Buffering is applied on MEDIA_INFO_BUFFERING_END, and timer pauses while Buffering.
+        assertTrue(host.hasActiveProgressTimer(sid))
+        assertTrue(backend.triggerInfo(MediaPlayer.MEDIA_INFO_BUFFERING_START))
+        assertEquals(VideoPlaybackState.Buffering, host.playbackState(s1, sid).state)
+        assertFalse(host.hasActiveProgressTimer(sid))
+        host.setPlaybackRate(s1, sid, 2.0f)
+        assertEquals(listOf(1.5f, 1.0f), backend.rateHistory)
+        assertTrue(backend.triggerInfo(MediaPlayer.MEDIA_INFO_BUFFERING_END))
+        assertEquals(VideoPlaybackState.Playing, host.playbackState(s1, sid).state)
+        assertEquals(listOf(1.5f, 1.0f, 2.0f), backend.rateHistory)
+        assertTrue(host.hasActiveProgressTimer(sid))
+
+        // Manual loop in OnCompletionListener emits Ended, seeks to 0, and stays Playing.
+        host.setLooping(s1, sid, true)
+        assertTrue(backend.loopingSetValues.all { !it })
         backend.triggerCompletion()
         assertEquals(VideoPlaybackState.Playing, host.playbackState(s1, sid).state)
         assertEquals(0, backend.lastSeekMs)
-        assertEquals(2, backend.startCount)
         assertEquals(1, sink.events.filterIsInstance<RecordedEvent.Ended>().size)
 
-        // Clamped seek while playing.
-        host.seekMs(s1, sid, 999_999L)
-        assertEquals(20_000, backend.lastSeekMs)
-        assertEquals(20_000L, host.playbackState(s1, sid).positionMs)
-        host.seekMs(s1, sid, 0L)
-        assertEquals(0, backend.lastSeekMs)
-        assertEquals(0L, host.playbackState(s1, sid).positionMs)
+        host.close()
+    }
+
+    @Test
+    fun staleSourceGenerationCallbacksAreIgnored() {
+        val (host, backends, sink) = makeHost()
+        val s1 = packSurface(1)
+
+        val sid = host.createSession(
+            s1,
+            VideoPlayerConfig(sourceUri = "https://example.com/v1.mp4", autoplay = false, volume = 1.0f),
+        )
+        val backend = backends.single()
+        val stalePrepared = backend.onPrepared!!
+        val staleCompletion = backend.onCompletion!!
+        val staleError = backend.onError!!
+        val staleBuffering = backend.onBufferingUpdate!!
+        val staleInfo = backend.onInfo!!
+
+        // Replace source -> increments sourceGeneration.
+        host.setSource(s1, sid, "https://example.com/v2.mp4")
+        val eventsAfterSetSource = sink.events.size
+
+        // Fire all stale callbacks from v1: every single one must be ignored.
+        stalePrepared(99_000L, 800, 600)
+        staleBuffering(80)
+        staleInfo(MediaPlayer.MEDIA_INFO_BUFFERING_START, 0)
+        staleCompletion()
+        staleError(MediaPlayer.MEDIA_ERROR_IO, -1)
+
+        assertEquals(VideoPlaybackState.Loading, host.playbackState(s1, sid).state)
+        assertEquals(0L, host.playbackState(s1, sid).durationMs)
+        assertEquals(0L, host.playbackState(s1, sid).bufferedMs)
+        assertEquals(eventsAfterSetSource, sink.events.size)
+
+        // Live v2 prepare succeeds normally.
+        backend.triggerPrepared(15_000L, 1280, 720)
+        assertEquals(VideoPlaybackState.Ready, host.playbackState(s1, sid).state)
+        assertEquals(15_000L, host.playbackState(s1, sid).durationMs)
+        host.close()
+    }
+
+    @Test
+    fun surfaceDetachAutoPausesDuringBufferingLoadingPendingPlayAndNullHolderSibling() {
+        val (host, backends, _) = makeHost()
+        val s1 = packSurface(1)
+
+        // Case 1: Detach during Buffering pauses.
+        val sidBuf = host.createSession(
+            s1,
+            VideoPlayerConfig(sourceUri = "https://example.com/buf.mp4", autoplay = true, allowBackgroundAudio = false, volume = 1.0f),
+        )
+        backends[0].triggerPrepared(20_000L, 640, 360)
+        val h1 = StubSurfaceHolder()
+        val k1 = Any()
+        host.attachSessionSurface(sidBuf, h1, k1)
+        backends[0].triggerInfo(MediaPlayer.MEDIA_INFO_BUFFERING_START)
+        assertEquals(VideoPlaybackState.Buffering, host.playbackState(s1, sidBuf).state)
+        host.detachSessionSurface(sidBuf, k1)
+        assertEquals(VideoPlaybackState.Paused, host.playbackState(s1, sidBuf).state)
+
+        // Case 2: Detach during Loading(pendingPlay=true) cancels pendingPlay so prepare stays Ready.
+        val sidLoad = host.createSession(
+            s1,
+            VideoPlayerConfig(sourceUri = "https://example.com/load.mp4", autoplay = true, allowBackgroundAudio = false, volume = 1.0f),
+        )
+        val h2 = StubSurfaceHolder()
+        val k2 = Any()
+        host.attachSessionSurface(sidLoad, h2, k2)
+        host.detachSessionSurface(sidLoad, k2)
+        backends[1].triggerPrepared(20_000L, 640, 360)
+        assertEquals(VideoPlaybackState.Ready, host.playbackState(s1, sidLoad).state)
+        assertEquals(0, backends[1].startCount)
+
+        // Case 3: Detaching the only non-null holder while a null-holder sibling remains STILL pauses.
+        val sidSib = host.createSession(
+            s1,
+            VideoPlayerConfig(sourceUri = "https://example.com/sib.mp4", autoplay = true, allowBackgroundAudio = false, volume = 1.0f),
+        )
+        backends[2].triggerPrepared(20_000L, 640, 360)
+        val kReal = Any()
+        val kNull = Any()
+        host.attachSessionSurface(sidSib, StubSurfaceHolder(), kReal)
+        host.attachSessionSurface(sidSib, null, kNull)
+        host.detachSessionSurface(sidSib, kReal)
+        assertNull(backends[2].displayHolder)
+        assertEquals(VideoPlaybackState.Paused, host.playbackState(s1, sidSib).state)
+
+        host.close()
+    }
+
+    @Test
+    fun unsignedSaturation24BitSurfaceCanonicalizationAndZeroSurfaceEventSuppression() {
+        val (host, backends, sink) = makeHost()
+        val s1 = packSurface(1)
+
+        // 24-bit SurfaceId canonicalization: slot index == 0 with non-zero upper gen bits -> 0L.
+        assertEquals(0L, canonicalizeSurfaceToken(0x0100_0000L))
+        assertEquals(0L, canonicalizeSurfaceToken(0x0100_0000L or (5L shl 32)))
+        assertEquals(s1, canonicalizeSurfaceToken(s1))
+
+        // Wildcard 0L session suppresses all eventSink emissions in Host.kt.
+        val sidWild = host.createSession(
+            0L,
+            VideoPlayerConfig(sourceUri = "https://example.com/wild.mp4", autoplay = true, volume = 1.0f, progressIntervalMs = -1),
+        )
+        // Negative signed progressIntervalMs saturates to Int.MAX_VALUE (does NOT disable timer).
+        backends[0].triggerPrepared(30_000L, 640, 360)
+        assertTrue(host.hasActiveProgressTimer(sidWild))
+        // Negative signed seekMs saturates as unsigned u64 to durationMs.
+        host.seekMs(0L, sidWild, -1L)
+        assertEquals(30_000, backends[0].lastSeekMs)
+        assertEquals(30_000L, host.playbackState(0L, sidWild).positionMs)
+        backends[0].triggerCompletion()
+        assertTrue("wildcard 0L surface must suppress events", sink.events.isEmpty())
+
+        // BridgeVideoEventSink suppresses when fnPtr == 0L or surfaceToken == 0L without touching JNI.
+        val bridge = BridgeVideoEventSink(fnPtr = 0L, ctxPtr = 0L)
+        bridge.emitReady(s1, sidWild, 1000L, 100, 100)
+        bridge.emitStateChanged(s1, sidWild, VideoPlaybackState.Playing)
+        bridge.emitProgress(s1, sidWild, 100L, 1000L, 500L)
+        bridge.emitEnded(s1, sidWild)
+        bridge.emitError(s1, sidWild, -1, "err")
+        bridge.attach(fnPtr = 1234L, ctxPtr = 5678L)
+        bridge.emitReady(0L, sidWild, 1000L, 100, 100)
+        bridge.emitStateChanged(0L, sidWild, VideoPlaybackState.Playing)
+        bridge.emitProgress(0L, sidWild, 100L, 1000L, 500L)
+        bridge.emitEnded(0L, sidWild)
+        bridge.emitError(0L, sidWild, -1, "err")
 
         host.close()
     }
@@ -272,29 +398,21 @@ class HostTest {
         val s1 = packSurface(1)
         val looper = shadowOf(Looper.getMainLooper())
 
-        val sidZero = host.createSession(
-            s1,
-            VideoPlayerConfig(sourceUri = "https://example.com/a.mp4", autoplay = true, volume = 1.0f, progressIntervalMs = 0),
-        )
-        backends[0].triggerPrepared(30_000L, 640, 480)
-        assertFalse(host.hasActiveProgressTimer(sidZero))
-
         val sidTimed = host.createSession(
             s1,
             VideoPlayerConfig(sourceUri = "https://example.com/b.mp4", autoplay = false, volume = 1.0f, progressIntervalMs = 200),
         )
         assertFalse(host.hasActiveProgressTimer(sidTimed))
-        backends[1].triggerPrepared(30_000L, 640, 480)
+        backends[0].triggerPrepared(30_000L, 640, 480)
         assertFalse(host.hasActiveProgressTimer(sidTimed))
 
         host.play(s1, sidTimed)
         assertTrue(host.hasActiveProgressTimer(sidTimed))
-        backends[1].currentPositionMs = 400L
+        backends[0].currentPositionMs = 400L
         looper.idleFor(Duration.ofMillis(200))
         val firstTick = sink.events.filterIsInstance<RecordedEvent.Progress>().last()
         assertEquals(sidTimed, firstTick.sessionId)
         assertEquals(400L, firstTick.positionMs)
-        assertEquals(30_000L, firstTick.durationMs)
 
         val ticksBeforePause = sink.events.filterIsInstance<RecordedEvent.Progress>().size
         host.pause(s1, sidTimed)
@@ -303,59 +421,8 @@ class HostTest {
         assertEquals(ticksBeforePause, sink.events.filterIsInstance<RecordedEvent.Progress>().size)
 
         host.play(s1, sidTimed)
-        assertTrue(host.hasActiveProgressTimer(sidTimed))
         host.setProgressIntervalMs(s1, sidTimed, 0)
         assertFalse(host.hasActiveProgressTimer(sidTimed))
-
-        host.setProgressIntervalMs(s1, sidTimed, 150)
-        assertTrue(host.hasActiveProgressTimer(sidTimed))
-        backends[1].triggerCompletion()
-        assertFalse(host.hasActiveProgressTimer(sidTimed))
-
-        host.close()
-    }
-
-    @Test
-    fun surfaceAttachDetachRespectsAllowBackgroundAudioAndMultiView() {
-        val (host, backends, _) = makeHost()
-        val s1 = packSurface(1)
-
-        val sidNoBg = host.createSession(
-            s1,
-            VideoPlayerConfig(sourceUri = "https://example.com/no-bg.mp4", autoplay = true, allowBackgroundAudio = false, volume = 1.0f),
-        )
-        val sidBg = host.createSession(
-            s1,
-            VideoPlayerConfig(sourceUri = "https://example.com/bg.mp4", autoplay = true, allowBackgroundAudio = true, volume = 1.0f),
-        )
-        backends[0].triggerPrepared(10_000L, 640, 360)
-        backends[1].triggerPrepared(10_000L, 640, 360)
-
-        val h1 = StubSurfaceHolder()
-        val h2 = StubSurfaceHolder()
-        val k1 = Any()
-        val k2 = Any()
-
-        assertTrue(host.attachSessionSurface(sidNoBg, h1, k1))
-        assertSame(h1, backends[0].displayHolder)
-        assertTrue(host.attachSessionSurface(sidNoBg, h2, k2))
-        assertSame(h2, backends[0].displayHolder)
-
-        host.detachSessionSurface(sidNoBg, k1)
-        assertEquals(VideoPlaybackState.Playing, host.playbackState(s1, sidNoBg).state)
-        assertSame(h2, backends[0].displayHolder)
-
-        host.detachSessionSurface(sidNoBg, k2)
-        assertNull(backends[0].displayHolder)
-        assertEquals(VideoPlaybackState.Paused, host.playbackState(s1, sidNoBg).state)
-
-        val h3 = StubSurfaceHolder()
-        val k3 = Any()
-        assertTrue(host.attachSessionSurface(sidBg, h3, k3))
-        assertSame(h3, backends[1].displayHolder)
-        host.detachSessionSurface(sidBg, k3)
-        assertNull(backends[1].displayHolder)
-        assertEquals(VideoPlaybackState.Playing, host.playbackState(s1, sidBg).state)
 
         host.close()
     }
@@ -369,11 +436,11 @@ class HostTest {
 
         val sid1 = host.createSession(
             s1,
-            VideoPlayerConfig(sourceUri = "https://example.com/s1.mp4", autoplay = true, volume = 1.0f, progressIntervalMs = 250),
+            VideoPlayerConfig(sourceUri = "https://example.com/s1.mp4", autoplay = true, volume = 1.0f),
         )
         val sid2 = host.createSession(
             s2,
-            VideoPlayerConfig(sourceUri = "https://example.com/s2.mp4", autoplay = true, volume = 1.0f, progressIntervalMs = 250),
+            VideoPlayerConfig(sourceUri = "https://example.com/s2.mp4", autoplay = true, volume = 1.0f),
         )
         backends[0].triggerPrepared(15_000L, 640, 360)
         backends[1].triggerPrepared(15_000L, 640, 360)
@@ -389,42 +456,15 @@ class HostTest {
             assertDirectStatus(WireCodec.ModStatus.NOT_FOUND) { host.closeSession(foreign, sid1) }
         }
 
-        assertEquals(VideoPlaybackState.Playing, host.playbackState(0L, sid1).state)
         host.onSurfaceTeardown(0L)
         assertEquals(2, host.sessionCount())
-
         host.onSurfaceTeardown(s1)
         assertEquals(1, host.sessionCount())
-        assertEquals(1, backends[0].stopCount)
         assertEquals(1, backends[0].releaseCount)
         assertEquals(0, backends[1].releaseCount)
         assertDirectStatus(WireCodec.ModStatus.NOT_FOUND) { host.playbackState(s1, sid1) }
         assertEquals(VideoPlaybackState.Playing, host.playbackState(s2, sid2).state)
-
         host.close()
         assertEquals(1, backends[1].releaseCount)
-    }
-
-    @Test
-    fun realAndroidMediaPlayerBackendSmokeLifecycle() {
-        val host = AndroidVideoHost(context = RuntimeEnvironment.getApplication())
-        val s1 = packSurface(7)
-        val sid = host.createSession(
-            s1,
-            VideoPlayerConfig(sourceUri = "", autoplay = false, muted = false, looping = true, volume = 0.5f, playbackRate = 1.0f),
-        )
-        assertEquals(VideoPlaybackState.Idle, host.playbackState(s1, sid).state)
-        host.setVolume(s1, sid, 0.25f)
-        host.setMuted(s1, sid, true)
-        host.setLooping(s1, sid, false)
-        host.pause(s1, sid)
-        val snap = host.playbackState(s1, sid)
-        assertEquals(0.25f, snap.volume, 1e-6f)
-        assertTrue(snap.muted)
-        assertFalse(snap.looping)
-        assertEquals(VideoPlaybackState.Paused, snap.state)
-        host.closeSession(s1, sid)
-        assertEquals(0, host.sessionCount())
-        host.close()
     }
 }

@@ -1,6 +1,8 @@
 package io.github.nativeview.video
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -11,14 +13,17 @@ import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.VideoPlayerConfig
 import io.github.nativeview.video.generated.NvVideoTables.Values.VideoResizeMode
 import io.github.nativeview.video.generated.NvVideoTables.VideoPlayer
 import kotlin.math.roundToInt
 
 /**
- * Container [FrameLayout] hosting a [SurfaceView] that scales video frames according to
- * [VideoResizeMode] (`CONTAIN`, `COVER`, `FILL`) and forwards [SurfaceHolder.Callback] lifecycle
+ * Container [FrameLayout] hosting a [SurfaceView] that stays strictly bounded within container
+ * padding for all [VideoResizeMode] values (`CONTAIN` letterboxes/pillarboxes, `COVER` uses
+ * `MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING` so the hardware surface never
+ * overflows the container, and `FILL` stretches to bounds) while forwarding [SurfaceHolder.Callback]
  * updates to [AndroidVideoHost].
  */
 class VideoPlayerContainerView(
@@ -48,12 +53,20 @@ class VideoPlayerContainerView(
 
     private var activeHolder: SurfaceHolder? = null
     private var attachedToHost: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val sizeObserver = VideoSizeObserver { width, height ->
-        if (videoWidth != width || videoHeight != height) {
-            videoWidth = width
-            videoHeight = height
-            relayoutSurfaceIfSized()
+        val applySize = {
+            if (videoWidth != width || videoHeight != height) {
+                videoWidth = width
+                videoHeight = height
+                relayoutSurfaceIfSized()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applySize()
+        } else {
+            mainHandler.post(applySize)
         }
     }
 
@@ -116,6 +129,7 @@ class VideoPlayerContainerView(
                     holder = activeHolder,
                     attachmentKey = this,
                     sizeObserver = sizeObserver,
+                    fitMode = normalizedFit,
                 )
             } else {
                 videoWidth = 0
@@ -128,9 +142,13 @@ class VideoPlayerContainerView(
                 holder = activeHolder,
                 attachmentKey = this,
                 sizeObserver = sizeObserver,
+                fitMode = normalizedFit,
             )
             if (fitChanged) relayoutSurfaceIfSized()
         } else if (fitChanged) {
+            if (sessionId != 0) {
+                host.updateSessionFitMode(sessionId, normalizedFit)
+            }
             relayoutSurfaceIfSized()
         }
     }
@@ -164,8 +182,14 @@ class VideoPlayerContainerView(
                 holder = activeHolder,
                 attachmentKey = this,
                 sizeObserver = sizeObserver,
+                fitMode = fitMode,
             )
         }
+    }
+
+    override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
+        super.setPadding(left, top, right, bottom)
+        relayoutSurfaceIfSized()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -179,19 +203,25 @@ class VideoPlayerContainerView(
         val h = height
         if (w > 0 && h > 0) {
             layoutSurface(w, h)
-        } else {
-            requestLayout()
         }
+        requestLayout()
+        invalidate()
     }
 
     private fun layoutSurface(containerW: Int, containerH: Int) {
-        if (containerW == 0 || containerH == 0) {
-            surfaceView.layout(0, 0, 0, 0)
+        val padL = paddingLeft.coerceAtLeast(0)
+        val padT = paddingTop.coerceAtLeast(0)
+        val padR = paddingRight.coerceAtLeast(0)
+        val padB = paddingBottom.coerceAtLeast(0)
+        val availW = (containerW - padL - padR).coerceAtLeast(0)
+        val availH = (containerH - padT - padB).coerceAtLeast(0)
+        if (availW == 0 || availH == 0) {
+            surfaceView.layout(padL, padT, padL, padT)
             return
         }
-        val (targetW, targetH) = computeSurfaceSize(containerW, containerH, videoWidth, videoHeight, fitMode)
-        val dx = (containerW - targetW) / 2
-        val dy = (containerH - targetH) / 2
+        val (targetW, targetH) = computeSurfaceSize(availW, availH, videoWidth, videoHeight, fitMode)
+        val dx = padL + (availW - targetW) / 2
+        val dy = padT + (availH - targetH) / 2
         surfaceView.measure(
             MeasureSpec.makeMeasureSpec(targetW, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(targetH, MeasureSpec.EXACTLY),
@@ -200,7 +230,14 @@ class VideoPlayerContainerView(
     }
 
     companion object {
-        /** Computes target surface `(width, height)` inside `(containerW, containerH)` for [fitMode]. */
+        /**
+         * Computes target [SurfaceView] `(width, height)` bounded strictly within
+         * `(containerW, containerH)` for [fitMode].
+         *
+         * `COVER` fills `(containerW, containerH)` rather than overflowing because Android's
+         * `SurfaceView` hardware layer is NOT clipped by `ViewGroup.clipChildren`; cropping is
+         * performed natively by `MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING`.
+         */
         fun computeSurfaceSize(
             containerW: Int,
             containerH: Int,
@@ -208,26 +245,19 @@ class VideoPlayerContainerView(
             videoH: Int,
             fitMode: Int,
         ): Pair<Int, Int> {
-            if (fitMode == VideoResizeMode.FILL || videoW <= 0 || videoH <= 0 || containerW <= 0 || containerH <= 0) {
-                return containerW.coerceAtLeast(0) to containerH.coerceAtLeast(0)
+            val safeW = containerW.coerceAtLeast(0)
+            val safeH = containerH.coerceAtLeast(0)
+            if (fitMode == VideoResizeMode.FILL || fitMode == VideoResizeMode.COVER ||
+                videoW <= 0 || videoH <= 0 || safeW == 0 || safeH == 0
+            ) {
+                return safeW to safeH
             }
-            val containerAspect = containerW.toDouble() / containerH.toDouble()
+            val containerAspect = safeW.toDouble() / safeH.toDouble()
             val videoAspect = videoW.toDouble() / videoH.toDouble()
-            return when (fitMode) {
-                VideoResizeMode.COVER -> {
-                    if (videoAspect > containerAspect) {
-                        (containerH * videoAspect).roundToInt().coerceAtLeast(containerW) to containerH
-                    } else {
-                        containerW to (containerW / videoAspect).roundToInt().coerceAtLeast(containerH)
-                    }
-                }
-                else -> { // CONTAIN
-                    if (videoAspect > containerAspect) {
-                        containerW to (containerW / videoAspect).roundToInt().coerceIn(1, containerH)
-                    } else {
-                        (containerH * videoAspect).roundToInt().coerceIn(1, containerW) to containerH
-                    }
-                }
+            return if (videoAspect > containerAspect) {
+                safeW to (safeW / videoAspect).roundToInt().coerceIn(1, safeH)
+            } else {
+                (safeH * videoAspect).roundToInt().coerceIn(1, safeW) to safeH
             }
         }
     }
@@ -325,10 +355,10 @@ class VideoComponent(
         }
 
         // Unmanaged SSR bootstrap path (`session_id == 0` with valid safe `initial_src`).
-        val validatedUri = if (initialSrc.isNotEmpty() && UriPolicy.isSafeMediaUri(initialSrc)) {
-            UriPolicy.validateMediaUri(initialSrc)
-        } else {
+        val validatedUri = if (initialSrc.isEmpty()) {
             null
+        } else {
+            runCatching { UriPolicy.validateMediaUri(initialSrc) }.getOrNull()
         }
         if (validatedUri == null) {
             closeBootstrapIfAny(state)
@@ -338,12 +368,31 @@ class VideoComponent(
 
         if (state.bootstrapSessionId != 0) {
             if (state.bootstrapUri != validatedUri) {
-                runCatching { host.setSource(0L, state.bootstrapSessionId, validatedUri) }
-                state.bootstrapUri = validatedUri
+                val updated = try {
+                    host.setSource(0L, state.bootstrapSessionId, validatedUri)
+                    true
+                } catch (e: WireCodec.DirectException) {
+                    if (e.statusCode() == WireCodec.ModStatus.NOT_FOUND.code) {
+                        state.bootstrapSessionId = 0
+                        state.bootstrapUri = ""
+                        false
+                    } else {
+                        true
+                    }
+                }
+                if (updated) {
+                    state.bootstrapUri = validatedUri
+                    state.view.bind(state.bootstrapSessionId, fit, controls, posterUri)
+                    return
+                }
+            } else {
+                state.view.bind(state.bootstrapSessionId, fit, controls, posterUri)
+                return
             }
-            state.view.bind(state.bootstrapSessionId, fit, controls, posterUri)
-        } else {
-            val sid = host.createSession(
+        }
+
+        val createdSid = runCatching {
+            host.createSession(
                 0L,
                 VideoPlayerConfig(
                     sourceUri = validatedUri,
@@ -356,9 +405,13 @@ class VideoComponent(
                     progressIntervalMs = 0,
                 ),
             )
-            state.bootstrapSessionId = sid
+        }.getOrNull()
+        if (createdSid != null && createdSid != 0) {
+            state.bootstrapSessionId = createdSid
             state.bootstrapUri = validatedUri
-            state.view.bind(sid, fit, controls, posterUri)
+            state.view.bind(createdSid, fit, controls, posterUri)
+        } else {
+            state.view.bind(0, fit, controls, posterUri)
         }
     }
 

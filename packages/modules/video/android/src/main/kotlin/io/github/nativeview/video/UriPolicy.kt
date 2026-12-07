@@ -1,5 +1,7 @@
 package io.github.nativeview.video
 
+import io.github.nativeview.host.BinCodecException
+import io.github.nativeview.host.Utf8
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.NvVideoPolicy
 
@@ -24,9 +26,13 @@ object UriPolicy {
      */
     fun validateMediaUri(uri: String): String {
         if (uri.isEmpty()) invalidArg("media URI must not be empty")
+        // Every UTF-16 code unit encodes to >= 1 UTF-8 byte, so `length > maxUriBytes` rejects O(1).
+        if (uri.length > maxUriBytes) {
+            invalidArg("media URI exceeds maximum length of $maxUriBytes bytes")
+        }
         val rawUtf8Len = try {
-            WireCodec.utf8BytesStrict(uri).size
-        } catch (_: Throwable) {
+            Utf8.encodedLength(uri)
+        } catch (_: BinCodecException) {
             invalidArg("media URI contains invalid UTF-8")
         }
         if (rawUtf8Len > maxUriBytes) {
