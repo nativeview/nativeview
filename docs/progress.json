@@ -233,12 +233,9 @@
       },
       {
         "id": "apple",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NvUiKitSurfaceView, NvAppKitSurfaceView) with pluggable PaintComponent / NativeViewComponent registry (zero legacy TablePlugin alias) plus canonical SwiftPM/CMake NativeViewAppleCore ARC Objective-C library unifying CoreText measurement, TextInput hints, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility (image cache/decoder evicted to packages/modules/image/apple).",
-        "gaps": [
-          "Optional Apple PaintComponent and NativeViewComponent module adapters remain opt-in via -DNV_MODULES."
-        ]
+        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NvUiKitSurfaceView, NvAppKitSurfaceView) with pluggable PaintComponent / NativeViewComponent registry (zero legacy TablePlugin alias) plus canonical SwiftPM/CMake NativeViewAppleCore ARC Objective-C library unifying CoreText measurement, TextInput hints, atomic IME batching, ABI v15+ Frame-0 boot, pairing, accessibility, and 24/24 ASan/UBSan hosts/macos-shell CTest + 15/15 0-skip host conformance verification (optional Apple module adapters stay cleanly opt-in via -DNV_MODULES)."
       },
       {
         "id": "compose",
@@ -894,8 +891,11 @@
           "skia": "verified",
           "web": "verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
-        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nativeview-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, 0-alloc nativeview-motion-skia MotionDriver, 0-alloc DeclarativeMotionTickHook driving declarative nv.motion visual/transform/typography transitions via SurfaceRuntime publish-time NvSceneView overrides (with orphaned-override settlement on mid-animation hook removal and late-install demand scheduling), standalone libnv_motion C-ABI plugin + cxx/include/nv/motion/runtime_hook.hpp wired into all native host shells (macos/ios/gtk/qt/windows/android) and standard packs (standard-flutter, standard-swift) over module-free NvRuntimeApi::{add_tick_hook, remove_tick_hook, set_reduced_motion} (CountingAlloc == 0 verified in steady-state active 120 Hz and idle frames), and live OS prefers-reduced-motion forwarding across Apple AppKit/UIKit, SwiftUI, Flutter, Android Views & Jetpack Compose (ContentObserver), GTK4, Qt6 (QAccessibilityHints::motionPreference on 6.12+ with pre-6.12 fallback), and Windows (GTK4/Qt6/Windows live OS runtime checks pending Linux/Windows CI)."
+        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nativeview-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, 0-alloc nativeview-motion-skia MotionDriver, 0-alloc DeclarativeMotionTickHook driving declarative nv.motion visual/transform/typography transitions via SurfaceRuntime publish-time NvSceneView overrides (with orphaned-override settlement on mid-animation hook removal and late-install demand scheduling), standalone libnv_motion C-ABI plugin + cxx/include/nv/motion/runtime_hook.hpp wired into all native host shells (macos/ios/gtk/qt/windows/android) and standard packs (standard-flutter, standard-swift) over module-free NvRuntimeApi::{add_tick_hook, remove_tick_hook, set_reduced_motion} (CountingAlloc == 0 verified in steady-state active 120 Hz and idle frames), live OS prefers-reduced-motion forwarding across Apple AppKit/UIKit, SwiftUI, Flutter, Android Views & Jetpack Compose (ContentObserver), GTK4, Qt6 (QAccessibilityHints::motionPreference on 6.12+ with pre-6.12 fallback), and Windows (GTK4/Qt6/Windows live OS runtime checks pending Linux/Windows CI), and standalone interactive packages/modules/motion/example showcase app (Skia desktop + --headless-smoke + wasm32 Web CSS linear() springs)."
       },
       {
         "id": "native-component",
@@ -1330,12 +1330,9 @@
       },
       {
         "id": "macos-shell",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "CMake -Werror NSWindow/NSPanel/NSView multi-surface host on libnv_runtime v14 + WindowManagerHost: headless controller, Accessory/Adaptive activation policy, NSPanel vibrancy flyouts, transient dismiss, Frame-0 + state restore, unified -DNV_MODULES build-dir codegen, macOS .app bundle launch, Direct-FFI OS leaves, and real-dylib ASan/UBSan CTests.",
-        "gaps": [
-          "RN Fabric RCTViewComponentView path compiles only when React headers are supplied."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "CMake -Werror NSWindow/NSPanel/NSView multi-surface host on libnv_runtime v17 + WindowManagerHost: headless controller, Accessory/Adaptive activation policy, NSPanel vibrancy flyouts, transient dismiss, Frame-0 + state restore, unified -DNV_MODULES build-dir codegen, macOS .app bundle launch, Direct-FFI OS leaves, and 24/24 ASan/UBSan CTests + 15/15 0-skip host conformance (RN Fabric glue lives in hosts/rn-kit, already L3)."
       },
       {
         "id": "nitro-ui-kit",

@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `backends/apple` & `hosts/macos-shell` (`L2` → `L3`) & Standalone `modules/motion` Showcase Example App
+
+- **`packages/backends/apple` & `hosts/macos-shell` (`L2` → `L3`)**:
+  - Verified the full `hosts/macos-shell` CTest suite (**24/24 passed, 0 skipped** under ASan/UBSan) covering AppKit `RetainedTree`, `CoreText` measurement, IME/text-input, accessibility, top-layer modals/popovers, `PaintComponent` / `NativeViewComponent` registries, `nv.native_component`, `nv.blur_surface`, `nv.canvas`, `nv.svg`, and 15/15 0-skip host conformance; promoted both `backends/apple` and `hosts/macos-shell` from `L2` to `L3` in `docs/progress.json` (keeping optional module adapters opt-in via `-DNV_MODULES` and RN Fabric glue in `hosts/rn-kit`).
+- **`packages/modules/motion/example/` — standalone interactive Motion showcase app**:
+  - Shipped standalone `[workspace]` crate `nativeview-example-motion-showcase` built on `nativeview-view` (`view!`), `nativeview-ui`, and `nativeview-motion` (`SpringSpec`, `EasingCurve`, `TransitionSpec`, `Motion`, `NodeMotionExt`) with 3 interactive poses (`Idle`, `Elevated`, `Deployed`), 3 physics presets (`Snappy`, `Bouncy`, `Ease Out`), and a `Reduced Motion` toggle.
+  - Wired runnable Skia desktop window + `--headless-smoke` / `--screenshot` binary (`motion-showcase` via `nativeview-backend-skia-desktop` + `MotionDriver`) and `wasm32-unknown-unknown` Web CSS `linear()` spring mount (`--features web` + `web/index.html` via `nativeview-backend-web-runtime::mount_reactive_app_with` + `MotionWebSystem`), verified with cropped interior Skia pixel tests (`tests/skia.rs`: mid-flight interpolation, mid-flight retargeting, reduced-motion snap) and live headless-Chrome `wasm-bindgen-test` (`tests/wasm_browser.rs`).
+
+---
+
 ## Wave 3.14: Zero-ABI-Bump Responsive & State Visual Overrides on All Native OS-Widget Hosts + 6-Host Pixel Parity
 
 - **`packages/core/runtime` — `StyleCascade` folded into `PublishOverrideBuffers` (zero ABI bump, zero `SceneReader` changes)**:
