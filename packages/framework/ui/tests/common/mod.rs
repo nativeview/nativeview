@@ -249,6 +249,14 @@ impl UiHarness {
                 let a = store.try_row::<Accessibility>(nid)?;
                 a.multiselectable().then_some("true")
             }
+            "ariaMultiLine" => {
+                let a = store.try_row::<Accessibility>(nid)?;
+                a.multiline().then_some("true")
+            }
+            "ariaReadOnly" => {
+                let a = store.try_row::<Accessibility>(nid)?;
+                a.read_only().then_some("true")
+            }
             "ariaDisabled" => {
                 let i = store.try_row::<Interaction>(nid)?;
                 Some(if i.disabled() { "true" } else { "false" })

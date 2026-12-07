@@ -249,7 +249,7 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   s.modal = a.modal;
   s.live = a.live;
   s.invalid = a.invalid;
-  s.busy = a.busy;
+  s.busy = a.busy; s.multiline = a.multiline; s.read_only = a.read_only;
   s.multiselectable = a.multiselectable;
   s.orientation = a.orientation;
   s.autocomplete = a.autocomplete;

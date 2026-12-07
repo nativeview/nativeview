@@ -71,6 +71,10 @@ pub struct AriaProps {
     pub multiselectable: Option<Prop<bool>>,
     /// Whether the region is currently updating (`aria-busy`).
     pub busy: Option<Prop<bool>>,
+    /// Whether a textbox accepts multi-line input (`aria-multiline`).
+    pub multiline: Option<Prop<bool>>,
+    /// Whether an editable widget is read-only (`aria-readonly`).
+    pub read_only: Option<Prop<bool>>,
     /// Accessible name string (`aria-label`).
     pub label: Option<OptTextProp>,
     /// Accessible description or usage hint.
@@ -209,6 +213,20 @@ impl AriaProps {
     #[inline]
     pub fn busy<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.busy = Some(v.into_prop());
+        self
+    }
+
+    /// Sets `aria-multiline`.
+    #[inline]
+    pub fn multiline<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.multiline = Some(v.into_prop());
+        self
+    }
+
+    /// Sets `aria-readonly`.
+    #[inline]
+    pub fn read_only<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.read_only = Some(v.into_prop());
         self
     }
 
@@ -446,6 +464,12 @@ impl Modifier for AriaProps {
         });
         bind_prop(cx, node, self.busy, |tx, n, v| {
             tx.edit::<Accessibility>(n).busy(v);
+        });
+        bind_prop(cx, node, self.multiline, |tx, n, v| {
+            tx.edit::<Accessibility>(n).multiline(v);
+        });
+        bind_prop(cx, node, self.read_only, |tx, n, v| {
+            tx.edit::<Accessibility>(n).read_only(v);
         });
         bind_opt_text(cx, node, self.label, |tx, n, v| {
             if v.is_some() || tx.store().has::<Accessibility>(n) {

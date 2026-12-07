@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 use crate::undo_redo::{UndoRedoStack, DEFAULT_COALESCE_WINDOW_MS, DEFAULT_UNDO_MAX_DEPTH};
 
+use super::tokens::{ceil_char_boundary, floor_char_boundary, CodeSelection};
+
 /// Source buffer referenced by a [`Piece`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BufferSource {
@@ -49,20 +51,6 @@ fn collect_newlines(text: &str, base_offset: usize, out: &mut Vec<usize>) {
     }
 }
 
-#[inline]
-fn floor_char_boundary(s: &str, idx: usize) -> usize {
-    let mut i = idx.min(s.len());
-    while i > 0 && !s.is_char_boundary(i) { i -= 1; }
-    i
-}
-
-#[inline]
-fn ceil_char_boundary(s: &str, idx: usize) -> usize {
-    let mut i = idx.min(s.len());
-    while i < s.len() && !s.is_char_boundary(i) { i += 1; }
-    i
-}
-
 /// UTF-8-safe piece-table text buffer with fast line lookup, typing coalescing, and undo/redo.
 #[derive(Debug, Clone)]
 pub struct PieceTable {
@@ -73,7 +61,7 @@ pub struct PieceTable {
     pieces: Vec<Piece>,
     total_bytes: usize,
     total_newlines: usize,
-    history: UndoRedoStack<PieceSnapshot>,
+    history: UndoRedoStack<(PieceSnapshot, CodeSelection)>,
 }
 
 impl Default for PieceTable {
@@ -122,7 +110,11 @@ impl PieceTable {
             pieces,
             total_bytes,
             total_newlines,
-            history: UndoRedoStack::with_config(initial_snapshot, max_depth, coalesce_window_ms),
+            history: UndoRedoStack::with_config(
+                (initial_snapshot, CodeSelection::default()),
+                max_depth,
+                coalesce_window_ms,
+            ),
         }
     }
 
@@ -138,10 +130,22 @@ impl PieceTable {
     #[inline] pub fn can_undo(&self) -> bool { self.history.can_undo() }
     /// Returns `true` if [`Self::redo`] can step forward.
     #[inline] pub fn can_redo(&self) -> bool { self.history.can_redo() }
+    /// Returns the [`CodeSelection`] associated with the current history snapshot.
+    #[inline] pub fn current_selection(&self) -> CodeSelection { self.history.current().1 }
     /// Starts an undo transaction collapsing subsequent edits into one atomic undo step.
     pub fn begin_transaction(&mut self) { self.history.begin_transaction(); }
+    /// Starts an undo transaction recording `before_sel` on the pre-transaction history entry.
+    pub(super) fn begin_transaction_with_selection(&mut self, before_sel: CodeSelection) {
+        if !self.history.in_transaction() { self.history.current_mut().1 = before_sel; }
+        self.history.begin_transaction();
+    }
     /// Commits the active undo transaction.
     pub fn commit_transaction(&mut self) -> bool { self.history.commit_transaction() }
+    /// Commits the active undo transaction with `after_sel` recorded on the committed entry.
+    pub(super) fn commit_transaction_with_selection(&mut self, after_sel: CodeSelection) -> bool {
+        if self.history.in_transaction() { self.history.current_mut().1 = after_sel; }
+        self.history.commit_transaction()
+    }
     /// Aborts the active undo transaction and restores the state captured when it began.
     pub fn abort_transaction(&mut self) -> bool {
         if self.history.abort_transaction() { self.restore_current_snapshot(); true } else { false }
@@ -234,6 +238,19 @@ impl PieceTable {
         None
     }
 
+    fn byte_at(&self, byte_offset: usize) -> Option<u8> {
+        if byte_offset >= self.total_bytes { return None; }
+        let mut acc = 0usize;
+        for &piece in &self.pieces {
+            let p_end = acc + piece.len;
+            if byte_offset < p_end {
+                return Some(self.buffer_str(piece.source).as_bytes()[piece.start + (byte_offset - acc)]);
+            }
+            acc = p_end;
+        }
+        None
+    }
+
     /// Returns `(start_byte, end_byte)` for 0-based `line_idx` excluding any trailing `\n`.
     pub fn line_byte_range(&self, line_idx: usize) -> Option<(usize, usize)> {
         let start = self.line_start_byte(line_idx)?;
@@ -243,6 +260,17 @@ impl PieceTable {
             self.total_bytes
         };
         Some((start, end))
+    }
+
+    /// Returns the exclusive end byte offset of 0-based `line_idx`'s visible content, excluding
+    /// any `\n` and (on non-final lines) any `\r` immediately preceding `\n`.
+    pub fn line_content_end_byte(&self, line_idx: usize) -> Option<usize> {
+        let (start, end) = self.line_byte_range(line_idx)?;
+        if line_idx < self.total_newlines && end > start && self.byte_at(end - 1) == Some(b'\r') {
+            Some(end - 1)
+        } else {
+            Some(end)
+        }
     }
 
     /// Returns the UTF-8 slice covering `range`, borrowing directly without allocation whenever
@@ -284,16 +312,9 @@ impl PieceTable {
     ///
     /// Borrows directly (`Cow::Borrowed`, zero allocation) when the line resides in one piece.
     pub fn line_str(&self, line_idx: usize) -> Option<Cow<'_, str>> {
-        let (start, end) = self.line_byte_range(line_idx)?;
-        match self.slice_str(start..end) {
-            Cow::Borrowed(s) => Some(Cow::Borrowed(s.strip_suffix('\r').unwrap_or(s))),
-            Cow::Owned(mut s) => {
-                if s.ends_with('\r') {
-                    s.pop();
-                }
-                Some(Cow::Owned(s))
-            }
-        }
+        let start = self.line_start_byte(line_idx)?;
+        let end = self.line_content_end_byte(line_idx)?;
+        Some(self.slice_str(start..end))
     }
 
     /// Converts a document byte offset into 0-based `(line, char_col)`.
@@ -319,24 +340,25 @@ impl PieceTable {
             acc_nls += piece.nl_count;
         }
         let line_start = self.line_start_byte(line).unwrap_or(0);
-        let col = self.slice_str(line_start..byte).chars().count();
+        let content_end = self.line_content_end_byte(line).unwrap_or(byte);
+        let col = self.slice_str(line_start..byte.min(content_end)).chars().count();
         (line, col)
     }
 
     /// Converts 0-based `(line, char_col)` into a valid UTF-8 document byte offset.
     pub fn line_col_to_byte(&self, line: usize, col: usize) -> usize {
         let clamped_line = line.min(self.total_newlines);
-        let Some((start, end)) = self.line_byte_range(clamped_line) else {
+        let Some(start) = self.line_start_byte(clamped_line) else {
             return self.total_bytes;
         };
+        let end = self.line_content_end_byte(clamped_line).unwrap_or(start);
         if col == 0 || start == end {
             return start;
         }
         let text = self.slice_str(start..end);
-        let trimmed = text.strip_suffix('\r').unwrap_or(&text);
-        match trimmed.char_indices().nth(col) {
+        match text.char_indices().nth(col) {
             Some((rel_byte, _)) => start + rel_byte,
-            None => start + trimmed.len(),
+            None => end,
         }
     }
 
@@ -349,7 +371,7 @@ impl PieceTable {
     }
 
     fn restore_current_snapshot(&mut self) {
-        let snap = self.history.current();
+        let (snap, _) = self.history.current();
         self.pieces.clear();
         self.pieces.extend_from_slice(&snap.pieces);
         self.total_bytes = snap.total_bytes;
@@ -429,10 +451,23 @@ impl PieceTable {
     ///
     /// Returns the actual snapped byte offset where `text` was inserted.
     pub fn insert(&mut self, byte_offset: usize, text: &str) -> usize {
+        let pos = self.snap_offset_floor(byte_offset);
+        self.insert_with_selection(pos, text, CodeSelection::caret(pos))
+    }
+
+    pub(super) fn insert_with_selection(
+        &mut self,
+        byte_offset: usize,
+        text: &str,
+        before_sel: CodeSelection,
+    ) -> usize {
         let (pos, changed) = self.insert_inner(byte_offset, text);
         if changed {
+            if !self.history.in_transaction() {
+                self.history.current_mut().1 = before_sel;
+            }
             let snap = self.snapshot();
-            self.history.push(snap);
+            self.history.push((snap, CodeSelection::caret(pos + text.len())));
         }
         pos
     }
@@ -445,10 +480,26 @@ impl PieceTable {
         group_key: u64,
         now_ms: u64,
     ) -> usize {
+        let pos = self.snap_offset_floor(byte_offset);
+        self.insert_coalesced_with_selection(pos, text, group_key, now_ms, CodeSelection::caret(pos))
+    }
+
+    pub(super) fn insert_coalesced_with_selection(
+        &mut self,
+        byte_offset: usize,
+        text: &str,
+        group_key: u64,
+        now_ms: u64,
+        before_sel: CodeSelection,
+    ) -> usize {
+        let coalescing = self.history.will_coalesce(group_key, now_ms);
         let (pos, changed) = self.insert_inner(byte_offset, text);
         if changed {
+            if !coalescing && !self.history.in_transaction() {
+                self.history.current_mut().1 = before_sel;
+            }
             let snap = self.snapshot();
-            self.history.push_coalesced(snap, group_key, now_ms);
+            self.history.push_coalesced((snap, CodeSelection::caret(pos + text.len())), group_key, now_ms);
         }
         pos
     }
@@ -456,6 +507,20 @@ impl PieceTable {
     /// Deletes bytes in `range` (snapping start down and end up to valid UTF-8 char boundaries)
     /// and records an undo step. Returns `true` if any bytes were removed.
     pub fn delete(&mut self, range: Range<usize>) -> bool {
+        let before = CodeSelection {
+            anchor_byte: self.snap_offset_floor(range.start),
+            focus_byte: self.snap_offset_ceil(range.end).min(self.total_bytes),
+        };
+        let after = CodeSelection::caret(before.anchor_byte);
+        self.delete_with_selection(range, before, after)
+    }
+
+    pub(super) fn delete_with_selection(
+        &mut self,
+        range: Range<usize>,
+        before_sel: CodeSelection,
+        after_sel: CodeSelection,
+    ) -> bool {
         if range.start >= range.end || range.start >= self.total_bytes {
             return false;
         }
@@ -507,31 +572,48 @@ impl PieceTable {
         if removed_bytes == 0 {
             return false;
         }
+        if !self.history.in_transaction() {
+            self.history.current_mut().1 = before_sel;
+        }
         self.pieces = next_pieces;
         self.total_bytes -= removed_bytes;
         self.total_newlines -= removed_nls;
         let snap = self.snapshot();
-        self.history.push(snap);
+        self.history.push((snap, after_sel));
         true
     }
 
     /// Replaces `range` with `text` inside a single atomic undo step, returning the insertion start.
     pub fn replace_range(&mut self, range: Range<usize>, text: &str) -> usize {
         let start = self.snap_offset_floor(range.start);
+        let before = CodeSelection {
+            anchor_byte: start,
+            focus_byte: self.snap_offset_ceil(range.end).min(self.total_bytes),
+        };
+        self.replace_range_with_selection(range, text, before)
+    }
+
+    pub(super) fn replace_range_with_selection(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        before_sel: CodeSelection,
+    ) -> usize {
+        let start = self.snap_offset_floor(range.start);
         let has_delete = range.start < range.end && range.start < self.total_bytes;
         if !has_delete && text.is_empty() {
             return start;
         }
-        self.begin_transaction();
+        self.begin_transaction_with_selection(before_sel);
         if has_delete {
-            self.delete(range);
+            self.delete_with_selection(range, before_sel, CodeSelection::caret(start));
         }
         let pos = if !text.is_empty() {
-            self.insert(start, text)
+            self.insert_with_selection(start, text, before_sel)
         } else {
             start
         };
-        self.commit_transaction();
+        self.commit_transaction_with_selection(CodeSelection::caret(pos + text.len()));
         pos
     }
 

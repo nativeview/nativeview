@@ -426,6 +426,12 @@ pub struct Accessibility {
     /// Indicates an element is being modified and assistive tech should wait (`aria-busy`).
     #[effect(semantics)]
     pub busy: bool,
+    /// Indicates a textbox accepts multi-line input (`aria-multiline`).
+    #[effect(semantics)]
+    pub multiline: bool,
+    /// Indicates an editable widget is not currently modifiable (`aria-readonly`).
+    #[effect(semantics)]
+    pub read_only: bool,
     /// Explicit accessible label (`aria-label`).
     #[effect(semantics)]
     pub label: Str,
@@ -450,9 +456,9 @@ pub struct Accessibility {
 }
 
 const _: () = {
-    // `has_popup` (3 bits) and `current` (3 bits in OptWord encoding: 0=None, 1..=6=variants)
+    // `has_popup` (3 bits), `current` (3 bits), `multiline` (1 bit), and `read_only` (1 bit)
     // pack into the existing `semantics` bitfield word alongside the other ARIA flags/enums and
-    // `Option<f32>` presence bits (27 <= 32 bits) — 0 extra words (12 words total).
+    // `Option<f32>` presence bits (29 <= 32 bits) — 0 extra words (12 words total).
     assert!(Accessibility::DESC.defaults.len() == 12);
 };
 
