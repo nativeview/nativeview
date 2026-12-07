@@ -39,7 +39,8 @@ pub const COMMON_VALUES: &[u64] = &[0, 1, 2, 4, 8, 16, 32, 64, 100, 255, 256, 10
 
 /// Name stems that say nothing about which policy a constant belongs to.
 pub const GENERIC_STEMS: &[&str] = &[
-    "k", "max", "min", "ms", "byte", "px", "count", "size", "limit", "default", "num", "per", "total",
+    "k", "max", "min", "ms", "byte", "px", "count", "size", "limit", "default", "num", "per",
+    "total", "flag",
 ];
 
 /// Host-language keywords and builtin types, never part of a constant's name (`inline` is a C++
