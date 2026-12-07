@@ -30,6 +30,7 @@ fn ov(id: u32, flags: u8, x: f32, anchor: u32) -> ResolvedOverlay {
         close_on_escape: false,
         backdrop_color: ColorRgba::BLACK,
         anchor: if anchor == 0 { NodeId::NULL } else { n(anchor) },
+        fallback: nativeview_tables::tables::ResolvedAnchorFallback::default(),
     }
 }
 

@@ -1,5 +1,6 @@
 //! Core node primitives: container [`Node`], child-free [`LeafNode`], and single-node [`Text`].
 
+mod anchor;
 mod fast_lanes;
 
 use nativeview_reactive::{

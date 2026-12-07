@@ -215,7 +215,8 @@ impl WebBackend {
         // a fallback-positioned element's style is rewritten whole (author values the fallback
         // overrode or cleared come back).
         let ov = store.try_row::<Overlay>(id);
-        let fallback_styled = if ov.is_some() {
+        let resp = store.try_row::<nativeview_tables::tables::Responsive>(id);
+        let fallback_styled = if ov.is_some() || resp.as_ref().is_some_and(|r| r.has_anchor_target()) {
             self.overlay_anchors.sync_node(store, id, el, self.id_scope.as_deref())
         } else {
             self.overlay_anchors.remove(id)
@@ -246,6 +247,14 @@ impl WebBackend {
         attrs.set(CoreAttr::Slot, non_empty(dbg.map_or("", |d| d.slot())));
         attrs.set(CoreAttr::Draggable, draggable.then_some("true"));
         attrs.set(CoreAttr::Dir, dir_attr);
+        attrs.set(
+            CoreAttr::AnchorName,
+            resp.as_ref().filter(|r| r.has_anchor_name()).map(|r| r.anchor_name()),
+        );
+        attrs.set(
+            CoreAttr::AnchorScope,
+            resp.as_ref().is_some_and(|r| r.is_anchor_scope_all()).then_some("all"),
+        );
         let mut autofocus_added = false;
         if let Some(inter) = &inter {
             attrs.set(CoreAttr::Disabled, flag(disabled));

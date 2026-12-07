@@ -122,6 +122,14 @@ pub(crate) fn write_core_ssr_attrs(
     if let Some(state) = crate::overlay_anchor::overlay_state_attr(store.try_row::<Overlay>(id).as_ref()) {
         write_attr("data-nv-overlay", state, out);
     }
+    if let Some(resp) = store.try_row::<nativeview_tables::tables::Responsive>(id) {
+        if resp.has_anchor_name() {
+            write_attr("data-nv-anchor-name", resp.anchor_name(), out);
+        }
+        if resp.is_anchor_scope_all() {
+            write_attr("data-nv-anchor-scope", "all", out);
+        }
+    }
     if id != NodeId::ROOT {
         crate::aria::visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
             write_attr(name, val, out)

@@ -96,17 +96,16 @@ pub use mask::{
 };
 pub use override_mask::{
     color_channels_from_style_mask, style_mask_from_color_channels, StyleOverrideMask,
-    OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_TOUCH_ACTION,
+    OVERRIDE_ANCHOR, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
     OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
     OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_INTERACTION_EXTRA_BITS,
     OVERRIDE_LAYOUT_EXTRA_BITS, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
-    OVERRIDE_OVERFLOW_ANCHOR,
-    OVERRIDE_OVERFLOW_BOTH, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y,
-    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
-    OVERRIDE_RESPONSIVE_EXTRA_BITS, OVERRIDE_SCROLL_EXTRA_BITS, OVERRIDE_SHOW_ON,
-    OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_TRANSFORM,
-    OVERRIDE_TYPO_EXTRA_BITS, OVERRIDE_USER_SELECT, OVERRIDE_VISUAL_EXTRA_BITS,
-    OVERRIDE_WHITE_SPACE,
+    OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X,
+    OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
+    OVERRIDE_RESPONSIVE, OVERRIDE_RESPONSIVE_EXTRA_BITS, OVERRIDE_SCROLL_EXTRA_BITS,
+    OVERRIDE_SHOW_ON, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION,
+    OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS, OVERRIDE_USER_SELECT,
+    OVERRIDE_VISUAL_EXTRA_BITS, OVERRIDE_WHITE_SPACE,
 };
 
 use std::borrow::Cow;
@@ -119,8 +118,9 @@ use nativeview_tables::layout_ext::LayoutExt;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{
-    BoxShadow, FlexWrap, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TouchAction, UserSelect, WhiteSpace,
+    AnchorPlacement, AnchorSizeMatch, BoxShadow, FlexWrap, FontStyle, Overflow, OverflowAnchor,
+    OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents, TextAlign, TextDecoration,
+    TouchAction, UserSelect, WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
@@ -140,6 +140,28 @@ impl From<MediaQuery> for ShowOn {
     fn from(query: MediaQuery) -> Self {
         Self(query)
     }
+}
+
+/// Boxed optional element-anchoring style properties (`anchor-name`, `anchor-scope`,
+/// `position-anchor`, `anchor-fill` size matching, placement, and flip/shift flags).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AnchorStyle {
+    /// Local or global `anchor-name` declared by this node.
+    pub anchor_name: Option<Cow<'static, str>>,
+    /// Target `position-anchor` name for an in-tree positioned element.
+    pub anchor_target: Option<Cow<'static, str>>,
+    /// Subtree anchor scoping (`anchor-scope: all`).
+    pub anchor_scope_all: Option<bool>,
+    /// Anchor dimension matching (`None`, `Width`, `Height`, or `Both` for `anchor-fill`).
+    pub anchor_size_match: Option<AnchorSizeMatch>,
+    /// Placement area relative to the target anchor (`Inset` or adjacent side/alignment).
+    pub anchor_placement: Option<AnchorPlacement>,
+    /// Main-axis gap in logical points for adjacent anchor placements.
+    pub anchor_offset_px: Option<f32>,
+    /// Enable collision flipping and `@container anchored(fallback: ...)` reporting.
+    pub anchor_flip: Option<bool>,
+    /// Enable viewport clamping shift.
+    pub anchor_shift: Option<bool>,
 }
 
 /// Direct binary layout + visual + typography + interaction + responsive style payload.
@@ -196,6 +218,8 @@ pub struct TypedStyle {
     pub show_on: Option<MediaQuery>,
     /// CSS `container-name` for named `@container` queries.
     pub container_name: Option<Cow<'static, str>>,
+    /// Optional in-tree element anchoring (`anchor_name`, `anchor_scope`, `anchor_target`, `anchor-fill`).
+    pub anchor: Option<Box<AnchorStyle>>,
     pub(crate) responsive: Option<Arc<Vec<PendingResponsiveRule>>>,
     pub(crate) container_rules: Option<Arc<Vec<PendingContainerRule>>>,
     /// Pointer cursor shape when hovering this node.
@@ -253,6 +277,7 @@ impl TypedStyle {
             background_fill: None,
             show_on: None,
             container_name: None,
+            anchor: None,
             responsive: None,
             container_rules: None,
             cursor: None,

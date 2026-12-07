@@ -228,6 +228,7 @@ impl TaffyStoreLayout {
                 self.container_records.clear_slot(idx);
                 self.boundary_records.clear_slot(idx);
                 self.resolved_container_scope.clear_slot(idx);
+                self.anchor_fallbacks.clear_slot(idx);
                 self.resolved_text[idx] = ResolvedTextStyle::default();
                 self.hoisted.release(idx);
                 self.box_children.release(idx);
@@ -566,6 +567,8 @@ impl TaffyStoreLayout {
         self.responsive_node_count = 0;
         self.container_node_count = 0;
         self.size_container_count = 0;
+        self.anchored_node_count = 0;
+        self.has_anchor_fallbacks = false;
         self.responsive_changed_this_pass = true;
         self.counts_dirty = true;
         self.responsive_tree_dirty = true;
@@ -575,6 +578,9 @@ impl TaffyStoreLayout {
         self.boundary_records.reset_all();
         self.dirty_boundaries.clear();
         self.resolved_container_scope.reset_all();
+        self.anchor_fallbacks.reset_all();
+        self.overlay_anchor_fallbacks.clear();
+        self.anchor_index.clear();
         self.pass_root = None;
         self.dry.invalidate();
         self.mark_inherit_full();

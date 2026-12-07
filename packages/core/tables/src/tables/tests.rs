@@ -48,7 +48,8 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     // Layout::container_type packs into existing Word 24 (26 words total, 0 extra words).
     assert_eq!(Layout::DESC.defaults.len(), 26);
     assert_eq!(Layout::CONTAINER_TYPE.word(), 24);
-    assert_eq!(Responsive::DESC.defaults.len(), 6);
+    assert_eq!(Responsive::DESC.defaults.len(), 12);
+    assert_eq!(Overlay::DESC.words(), 9);
     assert_eq!(Scroll::DESC.defaults.len(), 11);
     let sb_word = Scroll::DESC
         .fields

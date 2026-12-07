@@ -7,7 +7,9 @@ use nativeview_engine::InteractionTracker;
 use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_store::{NodeId, NodeStore, NvTable};
 use nativeview_tables::media::MediaEnv;
-use nativeview_tables::tables::{ContainerType, Display as NvDisplay, Layout as NvLayout};
+use nativeview_tables::tables::{
+    ContainerType, Display as NvDisplay, Layout as NvLayout, ResolvedAnchorFallback,
+};
 
 use taffy::geometry::Size;
 use taffy::style::{AvailableSpace, BoxSizing};
@@ -46,6 +48,7 @@ pub(super) struct LayoutView<'s> {
     pub(super) media_signature: u64,
     pub(super) responsive_node_count: u32,
     pub(super) container_node_count: u32,
+    pub(super) has_anchor_fallbacks: bool,
     pub(super) resolved_rtl: &'s [bool],
     pub(super) resolved_text: &'s [ResolvedTextStyle],
     pub(super) subtree_has_responsive: &'s [u8],
@@ -56,6 +59,8 @@ pub(super) struct LayoutView<'s> {
     pub(super) caches: &'s mut [Cache],
     pub(super) cached_env_hash: &'s mut [u64],
     pub(super) container_records: &'s mut GenSlots<ContainerRecord>,
+    /// Resolved collision fallbacks per anchored node (`None` in dry runs).
+    pub(super) anchor_fallbacks: Option<&'s GenSlots<ResolvedAnchorFallback>>,
     /// Committed relayout-boundary records (`None` in dry runs).
     pub(super) boundary_records: Option<&'s mut GenSlots<BoundaryRecord>>,
     /// The innermost container whose children are being laid out (saved/restored on the call
@@ -575,7 +580,9 @@ impl LayoutPartialTree for LayoutView<'_> {
             self.clear_hoisted_children(n);
             return compute_hidden_layout(self, n);
         }
-        if self.container_node_count > 0 && self.is_out_of_flow_candidate(self.id_of(n)) {
+        if (self.container_node_count > 0 || self.has_anchor_fallbacks)
+            && self.is_out_of_flow_candidate(self.id_of(n))
+        {
             return self.compute_out_of_flow_child(n, inputs);
         }
         self.compute_child_layout_inner(n, inputs)

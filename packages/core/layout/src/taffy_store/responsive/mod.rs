@@ -42,7 +42,13 @@ pub(crate) fn mix64(seed: u64, v: u64) -> u64 {
 pub(crate) fn container_env_hash(seed: u64, cenv: ContainerEnv) -> u64 {
     let bits = |v: Option<f32>| u64::from(canon_f32_bits(v.unwrap_or(0.0)));
     let (sw, sh) = cenv.size_pt.unzip();
-    let axes = u64::from(cenv.inline_pt.is_some()) | (u64::from(cenv.size_pt.is_some()) << 1);
+    let fb_bits = match cenv.anchored_fallback {
+        Some(fb) => 1u64 | ((fb.kind as u64) << 1) | ((fb.side as u64) << 4),
+        None => 0u64,
+    };
+    let axes = u64::from(cenv.inline_pt.is_some())
+        | (u64::from(cenv.size_pt.is_some()) << 1)
+        | (fb_bits << 2);
     let seed = mix64(mix64(seed, axes), bits(cenv.inline_pt));
     mix64(seed, bits(sw) | (bits(sh) << 32))
 }
@@ -254,7 +260,13 @@ pub(crate) fn visit_node_responsive_patches<'a>(
                             rule.query.queries_height(),
                         )
                     })
-                    .is_some_and(|(w, h)| rule.query.matches_container(w, h))
+                    .is_some_and(|(w, h)| {
+                        rule.query.matches_container_with_fallback(
+                            w,
+                            h,
+                            container_scope.env.anchored_fallback,
+                        )
+                    })
             } else {
                 rule.query.matches(&container_scope.env)
             };

@@ -402,3 +402,187 @@ fn skia_composite_only_transform_moves_anchored_overlay_and_reemits_on_auto_size
     assert_eq!(px.get_rgb(100, 115), Some((255, 255, 255)));
     let _ = ov;
 }
+
+#[test]
+fn skia_tooltip_caret_restyles_on_flip_block_and_anchor_fill_pill_tracks_active_tab() {
+    use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery, ContainerRule};
+    use nativeview_tables::tables::{
+        AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerRules, Responsive,
+    };
+
+    register_core_tables();
+
+    // 1. Tooltip caret automatically changes color & vertical position when tooltip flips Top <-> Bottom.
+    {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (spacer, tooltip, caret) = {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Column);
+
+            let spacer = tx.create();
+            tx.edit::<Layout>(spacer)
+                .width(Length::points(10.0))
+                .height(Length::points(250.0));
+
+            let trigger = tx.create();
+            tx.edit::<Layout>(trigger)
+                .width(Length::points(80.0))
+                .height(Length::points(30.0));
+            tx.edit::<Visual>(trigger).background(Rgba::rgb(100, 116, 139));
+            tx.edit::<Responsive>(trigger).anchor_name("tip-trigger");
+
+            let tooltip = tx.create();
+            tx.edit::<Layout>(tooltip)
+                .width(Length::points(120.0))
+                .height(Length::points(40.0));
+            tx.edit::<Visual>(tooltip).background(Rgba::rgb(15, 23, 42));
+            tx.edit::<Overlay>(tooltip)
+                .layer(OverlayLayer::Tooltip)
+                .anchor_id("tip-trigger")
+                .placement(OverlayPlacement::Bottom)
+                .offset_px(8.0)
+                .options(OverlayFlags::OPEN | OverlayFlags::FLIP | OverlayFlags::SHIFT);
+
+            let caret = tx.create();
+            tx.edit::<Layout>(caret)
+                .position(Position::Absolute)
+                .inset_left(Length::points(50.0))
+                .inset_top(Length::points(2.0))
+                .width(Length::points(16.0))
+                .height(Length::points(12.0));
+            tx.edit::<Visual>(caret).background(Rgba::rgb(37, 99, 235)); // blue when unflipped
+            let mut flip_patch = RowPatch::new();
+            flip_patch.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38)); // red when flipped
+            flip_patch.set(Layout::INSET_TOP, Length::points(26.0));
+            tx.edit::<Responsive>(caret).container_rules(Some(&ContainerRules::new(vec![
+                ContainerRule::new(
+                    ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+                    flip_patch,
+                ),
+            ])));
+
+            tx.set_children(tooltip, &[caret]);
+            tx.set_children(NodeId::ROOT, &[spacer, trigger, tooltip]);
+            tx.commit_into(&mut changes);
+            (spacer, tooltip, caret)
+        };
+
+        let mut skia = SkiaBackend::new();
+        skia.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: 400.0,
+                height: 300.0,
+                scale_factor: 1.0,
+            },
+        );
+        skia.commit(&store, &changes).unwrap();
+
+        // Trigger at y=250..280 -> Tooltip flips above to y=202..242 -> Caret moves to local y=26..38 (surface y=228..240) and paints RED!
+        let mut px = PixelBuffer::new(400, 300);
+        skia.rasterize(&mut px, ColorRgba::WHITE);
+        let tip_rect = skia.visual_rect_of(&store, tooltip).expect("tooltip open");
+        assert!(tip_rect.y < 250.0, "tooltip must flip above trigger, got {tip_rect:?}");
+        let cx = (tip_rect.x + 58.0) as u32;
+        let cy_flipped = (tip_rect.y + 32.0) as u32;
+        assert_eq!(
+            px.get_rgb(cx, cy_flipped),
+            Some((220, 38, 38)),
+            "flipped tooltip caret must paint RED at bottom edge of tooltip"
+        );
+
+        // Move trigger near top (y=10..40) -> Tooltip stays below at y=48..88 -> Caret at local y=2..14 (surface y=50..62) paints BLUE!
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(spacer).height(Length::points(10.0));
+            tx.commit_into(&mut changes);
+        }
+        skia.commit(&store, &changes).unwrap();
+        skia.rasterize(&mut px, ColorRgba::WHITE);
+        let tip_rect2 = skia.visual_rect_of(&store, tooltip).expect("tooltip open");
+        assert!(tip_rect2.y >= 40.0, "tooltip must sit below trigger, got {tip_rect2:?}");
+        let cx2 = (tip_rect2.x + 58.0) as u32;
+        let cy_normal = (tip_rect2.y + 8.0) as u32;
+        assert_eq!(
+            px.get_rgb(cx2, cy_normal),
+            Some((37, 99, 235)),
+            "unflipped tooltip caret must paint BLUE at top edge of tooltip"
+        );
+        let _ = caret;
+    }
+
+    // 2. `anchor-fill` active tab pill visually matches Tab 1 (80x32), then retargets to Tab 2 (140x32).
+    {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (tab1, tab2, pill) = {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .flex_direction(FlexDirection::Row)
+                .padding_left(Length::points(8.0))
+                .padding_top(Length::points(8.0))
+                .column_gap(Length::points(12.0));
+            tx.edit::<Responsive>(NodeId::ROOT)
+                .anchor_flags(AnchorFlags::SCOPE_ALL);
+
+            let tab1 = tx.create();
+            tx.edit::<Layout>(tab1)
+                .width(Length::points(80.0))
+                .height(Length::points(32.0));
+            tx.edit::<Responsive>(tab1).anchor_name("active-tab");
+
+            let tab2 = tx.create();
+            tx.edit::<Layout>(tab2)
+                .width(Length::points(140.0))
+                .height(Length::points(32.0));
+
+            let pill = tx.create();
+            tx.edit::<Layout>(pill)
+                .position(Position::Absolute)
+                .width(Length::points(4.0))
+                .height(Length::points(4.0));
+            tx.edit::<Visual>(pill).background(Rgba::rgb(79, 70, 229)); // indigo
+            tx.edit::<Responsive>(pill)
+                .anchor_target("active-tab")
+                .anchor_placement(AnchorPlacement::Inset)
+                .anchor_size_match(AnchorSizeMatch::Both);
+
+            tx.set_children(NodeId::ROOT, &[tab1, tab2, pill]);
+            tx.commit_into(&mut changes);
+            (tab1, tab2, pill)
+        };
+
+        let mut skia = SkiaBackend::new();
+        skia.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: 300.0,
+                height: 60.0,
+                scale_factor: 1.0,
+            },
+        );
+        skia.commit(&store, &changes).unwrap();
+
+        let mut px = PixelBuffer::new(300, 60);
+        skia.rasterize(&mut px, ColorRgba::WHITE);
+        // Tab 1 spans x=8..88, y=8..40; Tab 2 spans x=100..240, y=8..40.
+        assert_eq!(px.get_rgb(48, 24), Some((79, 70, 229)));
+        assert_eq!(px.get_rgb(80, 24), Some((79, 70, 229)));
+        assert_eq!(px.get_rgb(150, 24), Some((255, 255, 255)));
+
+        // Switch active-tab to Tab 2 (140px wide, x=100..240).
+        {
+            let mut tx = store.tx();
+            tx.edit::<Responsive>(tab1).anchor_name("");
+            tx.edit::<Responsive>(tab2).anchor_name("active-tab");
+            tx.commit_into(&mut changes);
+        }
+        skia.commit(&store, &changes).unwrap();
+        skia.rasterize(&mut px, ColorRgba::WHITE);
+        assert_eq!(px.get_rgb(48, 24), Some((255, 255, 255)));
+        assert_eq!(px.get_rgb(110, 24), Some((79, 70, 229)));
+        assert_eq!(px.get_rgb(230, 24), Some((79, 70, 229)));
+        assert_eq!(skia.layout_of(pill), skia.layout_of(tab2));
+    }
+}

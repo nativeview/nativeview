@@ -541,3 +541,130 @@ fn unanchored_modal_emits_centered_inset_unless_explicit_insets_are_set() {
         "explicit-inset modal (BottomSheet) must not emit inset:16px;margin:auto;: {sheet_css}"
     );
 }
+
+#[test]
+fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
+    use nativeview_backend_web::css::media::compile_node_container_rules_view;
+    use nativeview_store::{RowPatch, Rgba};
+    use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery, ContainerRule};
+    use nativeview_tables::tables::{
+        AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerRules, ContainerType, Responsive,
+        Side, Visual,
+    };
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (scope_box, tab, pill, auto_ov, flip_ov, caret) = {
+        let mut tx = store.tx();
+
+        let scope_box = tx.create();
+        tx.edit::<Responsive>(scope_box).anchor_flags(AnchorFlags::SCOPE_ALL);
+
+        let tab = tx.create();
+        tx.edit::<Responsive>(tab).anchor_name("active-tab");
+
+        let pill = tx.create();
+        tx.edit::<Layout>(pill).position(Position::Absolute);
+        tx.edit::<Responsive>(pill)
+            .anchor_target("active-tab")
+            .anchor_placement(AnchorPlacement::Inset)
+            .anchor_size_match(AnchorSizeMatch::Both);
+
+        let auto_ov = tx.create();
+        tx.edit::<Overlay>(auto_ov)
+            .layer(OverlayLayer::Popover)
+            .placement(OverlayPlacement::BottomStart)
+            .anchor_id("cb-input")
+            .options(OverlayFlags::OPEN | OverlayFlags::FLIP | OverlayFlags::AUTO_SIZE);
+
+        let flip_ov = tx.create();
+        tx.edit::<Layout>(flip_ov).container_type(ContainerType::InlineSize);
+        tx.edit::<Overlay>(flip_ov)
+            .layer(OverlayLayer::Tooltip)
+            .placement(OverlayPlacement::Bottom)
+            .anchor_id("active-tab")
+            .size_match(AnchorSizeMatch::Width)
+            .options(OverlayFlags::OPEN | OverlayFlags::FLIP);
+
+        let caret = tx.create();
+        let mut flip_patch = RowPatch::new();
+        flip_patch.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38));
+        let mut side_patch = RowPatch::new();
+        side_patch.set(Visual::OPACITY, 0.5);
+        tx.edit::<Responsive>(caret).container_rules(Some(&ContainerRules::new(vec![
+            ContainerRule::new(
+                ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+                flip_patch,
+            ),
+            ContainerRule::new(ContainerQuery::anchored_side(Side::Top), side_patch),
+        ])));
+
+        tx.set_children(flip_ov, &[caret]);
+        tx.set_children(scope_box, &[tab, pill, auto_ov, flip_ov]);
+        tx.set_children(NodeId::ROOT, &[scope_box]);
+        tx.commit_into(&mut changes);
+        (scope_box, tab, pill, auto_ov, flip_ov, caret)
+    };
+
+    // 1. Auto-size overlay keeps min-width:anchor-size(width).
+    let mut css_auto = String::new();
+    write_overlay_anchor_css(&store, auto_ov, &mut css_auto);
+    assert!(css_auto.contains("min-width:anchor-size(width);"), "{css_auto}");
+
+    // 2. Scope box + anchor_name + in-tree anchor-fill CSS.
+    let mut css_scope = String::new();
+    write_overlay_anchor_css(&store, scope_box, &mut css_scope);
+    assert!(css_scope.contains("anchor-scope:all;"), "{css_scope}");
+
+    let mut css_tab = String::new();
+    write_overlay_anchor_css(&store, tab, &mut css_tab);
+    assert!(css_tab.contains("anchor-name:--nv-a-active-tab;"), "{css_tab}");
+
+    let mut css_pill = String::new();
+    write_overlay_anchor_css(&store, pill, &mut css_pill);
+    assert!(css_pill.contains("position-anchor:--nv-a-active-tab;"), "{css_pill}");
+    assert!(css_pill.contains("position-area:center;"), "{css_pill}");
+    assert!(css_pill.contains("width:anchor-size(width);"), "{css_pill}");
+    assert!(css_pill.contains("height:anchor-size(height);"), "{css_pill}");
+
+    // 3. SSR attributes + container-type: inline-size anchored merge + stylesheet compilation.
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).unwrap();
+    let ssr = web.renderer().render_ssr(&store, NodeId::ROOT);
+    assert!(ssr.contains("data-nv-anchor-scope=\"all\""), "{ssr}");
+    assert!(ssr.contains("data-nv-anchor-name=\"active-tab\""), "{ssr}");
+
+    let mut css_flip_ov = String::new();
+    nativeview_backend_web::css::write_store_node_css(&store, flip_ov, true, &mut css_flip_ov);
+    assert!(
+        css_flip_ov.contains("container-type:inline-size anchored;"),
+        "inline-size + anchored must combine cleanly, got: {css_flip_ov}"
+    );
+    assert!(
+        css_flip_ov.contains("width:anchor-size(width);"),
+        "Overlay::size_match Width must emit width:anchor-size(width), got: {css_flip_ov}"
+    );
+
+    // 4. @container anchored(fallback: flip-block) emits BOTH native CSS and fallback attr rule,
+    // and SideTop emits [data-nv-anchor-side="top"].
+    let rules_id = store.row::<Responsive>(caret).container_rules();
+    let rules_view = store.resource::<ContainerRules>(rules_id).unwrap();
+    let mut compiled = Vec::new();
+    compile_node_container_rules_view(rules_view, Some(&store), false, &mut compiled);
+    assert_eq!(compiled.len(), 2);
+    let r0 = compiled[0].to_css_rule();
+    assert!(
+        r0.contains("@container anchored(fallback: flip-block)"),
+        "expected native anchored query, got: {r0}"
+    );
+    assert!(
+        r0.contains("[data-nv-anchor-fallback=\"flip-block\"] ."),
+        "expected companion JS fallback selector, got: {r0}"
+    );
+    let r1 = compiled[1].to_css_rule();
+    assert!(
+        r1.contains("[data-nv-anchor-side=\"top\"] ."),
+        "expected side fallback selector, got: {r1}"
+    );
+}

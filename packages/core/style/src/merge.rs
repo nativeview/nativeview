@@ -145,6 +145,17 @@ impl TypedStyle {
         if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
         if let Some(v) = other.show_on { self.show_on = Some(v); }
         if let Some(ref v) = other.container_name { self.container_name = Some(v.clone()); }
+        if let Some(ref oa) = other.anchor {
+            let dst = self.anchor.get_or_insert_with(|| Box::new(crate::AnchorStyle::default()));
+            if let Some(ref v) = oa.anchor_name { dst.anchor_name = Some(v.clone()); }
+            if let Some(ref v) = oa.anchor_target { dst.anchor_target = Some(v.clone()); }
+            if let Some(v) = oa.anchor_scope_all { dst.anchor_scope_all = Some(v); }
+            if let Some(v) = oa.anchor_size_match { dst.anchor_size_match = Some(v); }
+            if let Some(v) = oa.anchor_placement { dst.anchor_placement = Some(v); }
+            if let Some(v) = oa.anchor_offset_px { dst.anchor_offset_px = Some(v); }
+            if let Some(v) = oa.anchor_flip { dst.anchor_flip = Some(v); }
+            if let Some(v) = oa.anchor_shift { dst.anchor_shift = Some(v); }
+        }
         merge_arc_rules(&mut self.responsive, &other.responsive);
         merge_arc_rules(&mut self.container_rules, &other.container_rules);
         if let Some(v) = other.cursor { self.cursor = Some(v); }

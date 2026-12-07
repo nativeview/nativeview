@@ -5,19 +5,18 @@
 //! [`crate::overlay::compute_overlay_position`], or viewport-centered for unanchored modals)
 //! using reusable zero-alloc dense storage.
 
-use nativeview_abi::hash::HashMap;
 use nativeview_abi::ColorRgba;
-use nativeview_abi::xxh64;
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableStorage};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
-    DebugId, Layout as NvLayout, Overlay, OverlayFlags, OverlayLayer,
-    Transform as TransformTable,
+    AnchorFallbackKind, DebugId, Layout as NvLayout, Overlay, OverlayFlags, OverlayLayer,
+    ResolvedAnchorFallback, Responsive, Transform as TransformTable,
 };
 use nativeview_tables::transform::Transform2D;
 
 use crate::overlay::{
     PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
 };
+use crate::taffy_store::container::anchor::AnchorIndex;
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::LaidOutScene;
@@ -33,9 +32,14 @@ pub struct OverlayState {
     node_to_overlay: Vec<u32>,
     /// `TopLayerIndex::generation` the resolved set was built from.
     top_layer_generation: u64,
-    /// Reusable `xxh64(DebugId::id) -> NodeId` index rebuilt in O(D) only when open anchored
-    /// overlays exist (0 steady-state allocations).
-    anchor_index: HashMap<u64, NodeId>,
+    /// Reusable scoped anchor index (`Responsive::anchor_name` + `DebugId::id`) rebuilt only when
+    /// open anchored overlays exist (0 steady-state allocations).
+    anchor_index: AnchorIndex,
+    /// Reusable buffer forwarding `(overlay_node, ResolvedAnchorFallback)` to the layout engine.
+    pub(crate) fallback_scratch: Vec<(NodeId, ResolvedAnchorFallback)>,
+    /// Set by `reconcile_overlays_with_transform` when a layout-affecting anchored-fallback rule
+    /// flipped on an overlay descendant and requires one localized re-layout pass.
+    pub(crate) fallback_needs_relayout: bool,
     /// Resolved anchor `NodeId`s for currently open anchored overlays (empty when only unanchored
     /// modals or zero overlays are open), enabling O(1) composite-frame gating.
     anchored_nodes: Vec<NodeId>,
@@ -108,6 +112,8 @@ impl OverlayState {
         // Never a real generation: the next gated reconcile always runs.
         self.top_layer_generation = u64::MAX;
         self.anchor_index.clear();
+        self.fallback_scratch.clear();
+        self.fallback_needs_relayout = false;
         self.anchored_nodes.clear();
         self.bump_generation();
     }
@@ -171,43 +177,11 @@ impl OverlayState {
         }
         self.node_to_overlay[i] = idx;
     }
-}
 
-fn find_anchor_node_linear(store: &NodeStore, anchor_id: &str) -> Option<NodeId> {
-    let TableStorage {
-        owners, row_count, ..
-    } = store.table_storage(DebugId::slot())?;
-    for &nid in owners.iter().take(row_count) {
-        if nid.is_null() || !store.is_connected(nid) {
-            continue;
-        }
-        if store
-            .try_row::<DebugId>(nid)
-            .is_some_and(|d| d.id() == anchor_id)
-        {
-            return Some(nid);
-        }
+    #[inline]
+    pub(crate) fn take_fallback_needs_relayout(&mut self) -> bool {
+        core::mem::replace(&mut self.fallback_needs_relayout, false)
     }
-    None
-}
-
-pub(crate) fn lookup_anchor_node(
-    store: &NodeStore,
-    anchor_index: &HashMap<u64, NodeId>,
-    anchor_id: &str,
-) -> Option<NodeId> {
-    let hash = xxh64(anchor_id.as_bytes(), 0);
-    if let Some(&nid) = anchor_index.get(&hash) {
-        if store.is_connected(nid)
-            && store
-                .try_row::<DebugId>(nid)
-                .is_some_and(|d| d.id() == anchor_id)
-        {
-            return Some(nid);
-        }
-        return find_anchor_node_linear(store, anchor_id);
-    }
-    None
 }
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
@@ -254,7 +228,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Fast-path guard around [`Self::reconcile_overlays_with_transform`] for the commit
     /// pipeline: skips all work in `O(1)` when neither the hoisted set nor any overlay input
-    /// (`layout`, `scroll`, `transform`, `DebugId`, tree structure) changed.
+    /// (`layout`, `scroll`, `transform`, `DebugId`, `Responsive`, tree structure) changed.
     pub(crate) fn reconcile_overlays_if_needed(
         &mut self,
         store: &NodeStore,
@@ -263,19 +237,22 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) {
         let top_layer = self.layout.top_layer();
+        let top_layer_gen = top_layer.generation();
         if top_layer.hoisted().is_empty() {
             if !self.overlays.resolved.is_empty() {
                 self.overlays.clear_indices();
+                let _ = self.sync_overlay_anchor_fallbacks(store);
             }
-            self.overlays.top_layer_generation = top_layer.generation();
+            self.overlays.top_layer_generation = top_layer_gen;
             return;
         }
         if !layout_or_scroll_changed
-            && self.overlays.top_layer_generation == top_layer.generation()
+            && self.overlays.top_layer_generation == top_layer_gen
             && changes.removed.is_empty()
             && changes.children.is_empty()
             && changes.table(Overlay::slot()).is_none()
             && changes.table(DebugId::slot()).is_none()
+            && changes.table(Responsive::slot()).is_none()
             && changes.table(TransformTable::slot()).is_none()
             && changes.table(NvLayout::slot()).is_none()
         {
@@ -310,24 +287,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.overlays.reconcile_count = self.overlays.reconcile_count.wrapping_add(1);
 
         let mut anchor_index = core::mem::take(&mut self.overlays.anchor_index);
-        anchor_index.clear();
-        if any_anchored
-            && let Some(TableStorage {
-                owners: dbg_owners,
-                row_count: dbg_count,
-                ..
-            }) = store.table_storage(DebugId::slot())
-        {
-            for &nid in dbg_owners.iter().take(dbg_count) {
-                if !nid.is_null()
-                    && store.is_connected(nid)
-                    && let Some(d) = store.try_row::<DebugId>(nid)
-                    && !d.id().is_empty()
-                {
-                    let h = xxh64(d.id().as_bytes(), 0);
-                    anchor_index.entry(h).or_insert(nid);
-                }
-            }
+        if any_anchored {
+            anchor_index.rebuild_named(store);
+            anchor_index.rebuild_debug_ids(store);
         }
 
         for i in 0..hoisted_len {
@@ -346,6 +308,25 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.overlays.topmost_modal = topmost_modal_index(&self.overlays.resolved).map(|i| i as u32);
         self.overlays.bump_generation();
         self.overlays.anchor_index = anchor_index;
+        if self.sync_overlay_anchor_fallbacks(store) {
+            self.overlays.fallback_needs_relayout = true;
+        }
+    }
+
+    /// Pushes open anchored overlays' [`ResolvedAnchorFallback`] state into the layout engine so
+    /// descendant `@container anchored(fallback: ...)` rules update immediately. Returns `true`
+    /// when a layout-affecting fallback rule changed and requires one localized re-layout pass.
+    pub(crate) fn sync_overlay_anchor_fallbacks(&mut self, store: &NodeStore) -> bool {
+        let mut scratch = core::mem::take(&mut self.overlays.fallback_scratch);
+        scratch.clear();
+        for ro in &self.overlays.resolved {
+            if !ro.anchor.is_null() {
+                scratch.push((ro.node, ro.fallback));
+            }
+        }
+        let needs_relayout = self.layout.sync_overlay_anchor_fallbacks(store, &scratch);
+        self.overlays.fallback_scratch = scratch;
+        needs_relayout
     }
 
     fn compute_resolved_overlay(
@@ -353,7 +334,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         store: &NodeStore,
         id: NodeId,
         ov: nativeview_tables::tables::OverlayRef<'_>,
-        anchor_index: &HashMap<u64, NodeId>,
+        anchor_index: &AnchorIndex,
         resolve_transform: &impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) -> ResolvedOverlay {
         let base_rect = self.layout.layout_of(id).unwrap_or_default();
@@ -381,15 +362,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
 
         let anchor_id = ov.anchor_id();
-        let anchor = if anchor_id.is_empty() {
-            None
-        } else {
-            lookup_anchor_node(store, anchor_index, anchor_id).filter(|&aid| aid != id)
-        };
+        let anchor = anchor_index.lookup_scoped(store, id, anchor_id, true);
         if let Some(aid) = anchor
             && let Some(ar) = self.visual_rect_of_with_transform(store, aid, resolve_transform)
         {
             let auto_size = opts.contains(OverlayFlags::AUTO_SIZE);
+            let size_match = ov.size_match();
             let pos_opts = PositionOptions {
                 placement: ov.placement(),
                 offset: ov.offset_px(),
@@ -401,12 +379,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             };
             let vp_max_w = (vp_w - 2.0 * pad).max(0.0);
             let vp_max_h = (vp_h - 2.0 * pad).max(0.0);
-            let mut effective_base_w = if auto_size {
+            let mut effective_base_w = if size_match.matches_width() {
+                ar.width
+            } else if auto_size {
                 base_rect.width.max(ar.width)
             } else {
                 base_rect.width
             };
-            let mut effective_base_h = base_rect.height;
+            let mut effective_base_h = if size_match.matches_height() {
+                ar.height
+            } else {
+                base_rect.height
+            };
             if pos_opts.shift || auto_size {
                 effective_base_w = effective_base_w.min(vp_max_w);
                 effective_base_h = effective_base_h.min(vp_max_h);
@@ -437,6 +421,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 close_on_escape,
                 backdrop_color,
                 anchor: aid,
+                fallback: computed.fallback,
             };
         }
 
@@ -546,6 +531,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             close_on_escape,
             backdrop_color,
             anchor: anchor.unwrap_or(NodeId::NULL),
+            fallback: ResolvedAnchorFallback::new(AnchorFallbackKind::None, ov.placement().side()),
         }
     }
 }

@@ -385,9 +385,18 @@ pub fn write_store_node_css_scoped(
         if l.box_sizing() == BoxSizing::ContentBox {
             out.push_str("box-sizing:content-box;");
         }
-        if l.container_type() != ContainerType::Normal {
+        let anchored_ct = crate::overlay_anchor::is_anchored_query_container(store, id);
+        if l.container_type() != ContainerType::Normal || anchored_ct {
             out.push_str("container-type:");
-            out.push_str(l.container_type().keyword());
+            if l.container_type() != ContainerType::Normal {
+                out.push_str(l.container_type().keyword());
+                if anchored_ct {
+                    out.push(' ');
+                }
+            }
+            if anchored_ct {
+                out.push_str("anchored");
+            }
             out.push(';');
         }
         if let Some(resp) = store.try_row::<nativeview_tables::tables::Responsive>(id) {

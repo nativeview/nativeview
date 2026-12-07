@@ -18,7 +18,7 @@ use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
 use taffy::tree::{LayoutInput, RunMode, SizingMode};
 
-use super::container::scope::{ActiveContainer, ContainerScope, scope_of};
+use super::container::scope::{ActiveContainer, ContainerScope, scope_with_anchors};
 use super::view::LayoutView;
 use super::{TaffyStoreLayout, gen_tag};
 
@@ -257,8 +257,13 @@ impl TaffyStoreLayout {
                 return Err(());
             };
             let prev_box = self.boxes[b.index()];
-            let enclosing = if self.container_node_count > 0 {
-                scope_of(store, &self.container_records, b)
+            let enclosing = if self.container_node_count > 0 || self.has_anchor_fallbacks {
+                scope_with_anchors(
+                    store,
+                    &self.container_records,
+                    self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
+                    b,
+                )
             } else {
                 ContainerScope::default()
             };
@@ -275,6 +280,7 @@ impl TaffyStoreLayout {
                 media_signature: self.media_signature,
                 responsive_node_count: self.responsive_node_count,
                 container_node_count: self.container_node_count,
+                has_anchor_fallbacks: self.has_anchor_fallbacks,
                 resolved_rtl: &self.resolved_rtl,
                 resolved_text: &self.resolved_text,
                 subtree_has_responsive: &self.subtree_has_responsive,
@@ -284,6 +290,7 @@ impl TaffyStoreLayout {
                 caches: &mut self.caches,
                 cached_env_hash: &mut self.cached_env_hash,
                 container_records: &mut self.container_records,
+                anchor_fallbacks: self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
                 boundary_records: (self.size_container_count > 0)
                     .then_some(&mut self.boundary_records),
                 active_container: ActiveContainer::detached(enclosing),
@@ -324,8 +331,13 @@ impl TaffyStoreLayout {
         for i in 0..count {
             let b = self.dirty_boundaries[i];
             let rec = self.boundary_records.get(b).unwrap_or_default();
-            let enclosing = if self.container_node_count > 0 {
-                scope_of(store, &self.container_records, b)
+            let enclosing = if self.container_node_count > 0 || self.has_anchor_fallbacks {
+                scope_with_anchors(
+                    store,
+                    &self.container_records,
+                    self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
+                    b,
+                )
             } else {
                 ContainerScope::default()
             };

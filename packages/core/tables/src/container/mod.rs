@@ -16,7 +16,7 @@ pub use rules::{
 };
 
 use crate::media::px_range_matches;
-use crate::tables::ContainerType;
+use crate::tables::{AnchorFallbackKind, ContainerType, ResolvedAnchorFallback, Side};
 
 /// Bitflag in [`ContainerQuery::flags`] indicating [`ContainerQuery::min_width_px`] is active.
 pub const CONTAINER_FLAG_HAS_MIN_WIDTH: u8 = 1 << 0;
@@ -29,33 +29,162 @@ pub const CONTAINER_FLAG_HAS_MAX_HEIGHT: u8 = 1 << 3;
 /// Bitflag in [`ContainerQuery::flags`] indicating this rule targets a named container
 /// (`@container <name> (...)`).
 pub const CONTAINER_FLAG_HAS_NAME: u8 = 1 << 4;
+/// Bitflag in [`ContainerQuery::flags`] indicating [`ContainerQuery::anchored_fallback`] is active
+/// (`@container anchored(fallback: ...)`).
+pub const CONTAINER_FLAG_HAS_ANCHORED_FALLBACK: u8 = 1 << 5;
 
 const SIZE_CONTAINER_FLAGS: u8 = CONTAINER_FLAG_HAS_MIN_WIDTH
     | CONTAINER_FLAG_HAS_MAX_WIDTH
     | CONTAINER_FLAG_HAS_MIN_HEIGHT
     | CONTAINER_FLAG_HAS_MAX_HEIGHT;
 
-const VALID_CONTAINER_FLAGS: u8 = SIZE_CONTAINER_FLAGS | CONTAINER_FLAG_HAS_NAME;
+const VALID_CONTAINER_FLAGS: u8 =
+    SIZE_CONTAINER_FLAGS | CONTAINER_FLAG_HAS_NAME | CONTAINER_FLAG_HAS_ANCHORED_FALLBACK;
+
+/// Predicate for `@container anchored(fallback: ...)` matching an ancestor anchored element's
+/// [`ResolvedAnchorFallback`] (collision-flip tactic or resolved side).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AnchoredFallbackQuery {
+    /// No fallback predicate active (`CONTAINER_FLAG_HAS_ANCHORED_FALLBACK` unset).
+    #[default]
+    Unset = 0,
+    /// Matches when preferred placement won (`@container anchored(fallback: none)`).
+    None = 1,
+    /// Matches when any collision fallback won (`@container anchored(fallback)`).
+    Any = 2,
+    /// Matches vertical/block flip (`@container anchored(fallback: flip-block)`).
+    FlipBlock = 3,
+    /// Matches horizontal/inline flip (`@container anchored(fallback: flip-inline)`).
+    FlipInline = 4,
+    /// Matches dual-axis flip (`@container anchored(fallback: flip-block flip-inline)`).
+    FlipBoth = 5,
+    /// Matches when the resolved placement side is [`Side::Top`].
+    SideTop = 6,
+    /// Matches when the resolved placement side is [`Side::Bottom`].
+    SideBottom = 7,
+    /// Matches when the resolved placement side is [`Side::Left`].
+    SideLeft = 8,
+    /// Matches when the resolved placement side is [`Side::Right`].
+    SideRight = 9,
+}
+
+impl AnchoredFallbackQuery {
+    /// Decodes a raw `u8` wire discriminant into [`AnchoredFallbackQuery`].
+    #[inline]
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Unset),
+            1 => Some(Self::None),
+            2 => Some(Self::Any),
+            3 => Some(Self::FlipBlock),
+            4 => Some(Self::FlipInline),
+            5 => Some(Self::FlipBoth),
+            6 => Some(Self::SideTop),
+            7 => Some(Self::SideBottom),
+            8 => Some(Self::SideLeft),
+            9 => Some(Self::SideRight),
+            _ => Option::None,
+        }
+    }
+
+    /// Converts an [`AnchorFallbackKind`] into its exact [`AnchoredFallbackQuery`].
+    #[inline]
+    pub const fn from_kind(kind: AnchorFallbackKind) -> Self {
+        match kind {
+            AnchorFallbackKind::None => Self::None,
+            AnchorFallbackKind::FlipBlock => Self::FlipBlock,
+            AnchorFallbackKind::FlipInline => Self::FlipInline,
+            AnchorFallbackKind::FlipBoth => Self::FlipBoth,
+        }
+    }
+
+    /// Converts a resolved [`Side`] into its [`AnchoredFallbackQuery`] predicate.
+    #[inline]
+    pub const fn from_side(side: Side) -> Self {
+        match side {
+            Side::Top => Self::SideTop,
+            Side::Bottom => Self::SideBottom,
+            Side::Left => Self::SideLeft,
+            Side::Right => Self::SideRight,
+        }
+    }
+
+    /// Returns `true` when `resolved` satisfies this predicate.
+    #[inline]
+    pub const fn matches(self, resolved: ResolvedAnchorFallback) -> bool {
+        match self {
+            Self::Unset => false,
+            Self::None => matches!(resolved.kind, AnchorFallbackKind::None),
+            Self::Any => !matches!(resolved.kind, AnchorFallbackKind::None),
+            Self::FlipBlock => matches!(resolved.kind, AnchorFallbackKind::FlipBlock),
+            Self::FlipInline => matches!(resolved.kind, AnchorFallbackKind::FlipInline),
+            Self::FlipBoth => matches!(resolved.kind, AnchorFallbackKind::FlipBoth),
+            Self::SideTop => matches!(resolved.side, Side::Top),
+            Self::SideBottom => matches!(resolved.side, Side::Bottom),
+            Self::SideLeft => matches!(resolved.side, Side::Left),
+            Self::SideRight => matches!(resolved.side, Side::Right),
+        }
+    }
+
+    /// Native CSS `@container anchored(...)` clause when directly representable in CSS Anchor
+    /// Positioning Level 2 (`None` for `Side*` predicates, which lower to `[data-nv-anchor-side]`).
+    #[inline]
+    pub const fn css_anchored_clause(self) -> Option<&'static str> {
+        match self {
+            Self::None => Some("anchored(fallback: none)"),
+            Self::Any => Some("anchored(fallback)"),
+            Self::FlipBlock => Some("anchored(fallback: flip-block)"),
+            Self::FlipInline => Some("anchored(fallback: flip-inline)"),
+            Self::FlipBoth => Some("anchored(fallback: flip-block flip-inline)"),
+            Self::Unset | Self::SideTop | Self::SideBottom | Self::SideLeft | Self::SideRight => {
+                Option::None
+            }
+        }
+    }
+
+    /// Fallback DOM ancestor attribute selector (`[data-nv-anchor-fallback=...]` or
+    /// `[data-nv-anchor-side=...]`) used by the JS fallback path and for `Side*` queries.
+    #[inline]
+    pub const fn fallback_attr_selector(self) -> Option<&'static str> {
+        match self {
+            Self::Unset => Option::None,
+            Self::None => Some("[data-nv-anchor-fallback=\"none\"]"),
+            Self::Any => Some("[data-nv-anchor-fallback]:not([data-nv-anchor-fallback=\"none\"])"),
+            Self::FlipBlock => Some("[data-nv-anchor-fallback=\"flip-block\"]"),
+            Self::FlipInline => Some("[data-nv-anchor-fallback=\"flip-inline\"]"),
+            Self::FlipBoth => Some("[data-nv-anchor-fallback=\"flip-both\"]"),
+            Self::SideTop => Some("[data-nv-anchor-side=\"top\"]"),
+            Self::SideBottom => Some("[data-nv-anchor-side=\"bottom\"]"),
+            Self::SideLeft => Some("[data-nv-anchor-side=\"left\"]"),
+            Self::SideRight => Some("[data-nv-anchor-side=\"right\"]"),
+        }
+    }
+}
 
 /// The query containers a node's `@container` rules resolve against (CSS Conditional 5 §5.4:
 /// each query uses the nearest ancestor that is a valid container for *all* its features).
 ///
 /// Width-only queries use the nearest container of any type (`inline_pt`); any query touching
 /// height uses the nearest `size` container (`size_pt`, its width and height), skipping closer
-/// `inline-size` containers. `ContainerEnv::NONE` means no ancestor establishes a container.
+/// `inline-size` containers; `@container anchored(fallback: ...)` queries use the nearest
+/// anchored element's [`ResolvedAnchorFallback`] (`anchored_fallback`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ContainerEnv {
     /// Content-box inline size of the nearest query container.
     pub inline_pt: Option<f32>,
     /// Content-box `(width, height)` of the nearest `container-type: size` container.
     pub size_pt: Option<(f32, f32)>,
+    /// Resolved collision fallback of the nearest ancestor anchored element, if any.
+    pub anchored_fallback: Option<ResolvedAnchorFallback>,
 }
 
 impl ContainerEnv {
-    /// Empty container environment (no enclosing query container).
+    /// Empty container environment (no enclosing query container or anchored ancestor).
     pub const NONE: Self = Self {
         inline_pt: None,
         size_pt: None,
+        anchored_fallback: None,
     };
 
     /// Only an `inline-size` container encloses the node.
@@ -64,6 +193,7 @@ impl ContainerEnv {
         Self {
             inline_pt: Some(width_pt),
             size_pt: None,
+            anchored_fallback: None,
         }
     }
 
@@ -73,7 +203,25 @@ impl ContainerEnv {
         Self {
             inline_pt: Some(width_pt),
             size_pt: Some((width_pt, height_pt)),
+            anchored_fallback: None,
         }
+    }
+
+    /// Only an anchored element with `fallback` encloses the node.
+    #[inline(always)]
+    pub const fn anchored(fallback: ResolvedAnchorFallback) -> Self {
+        Self {
+            inline_pt: None,
+            size_pt: None,
+            anchored_fallback: Some(fallback),
+        }
+    }
+
+    /// Returns `self` with its nearest ancestor [`ResolvedAnchorFallback`] replaced by `fallback`.
+    #[inline(always)]
+    pub const fn with_anchored_fallback(mut self, fallback: ResolvedAnchorFallback) -> Self {
+        self.anchored_fallback = Some(fallback);
+        self
     }
 
     /// The env descendants of a `ct` container with content box `(width_pt, height_pt)` see,
@@ -85,19 +233,24 @@ impl ContainerEnv {
             ContainerType::InlineSize => Self {
                 inline_pt: Some(width_pt),
                 size_pt: self.size_pt,
+                anchored_fallback: self.anchored_fallback,
             },
-            ContainerType::Size => Self::size(width_pt, height_pt),
+            ContainerType::Size => Self {
+                inline_pt: Some(width_pt),
+                size_pt: Some((width_pt, height_pt)),
+                anchored_fallback: self.anchored_fallback,
+            },
         }
     }
 
-    /// Returns `true` when no enclosing `inline-size` or `size` container exists.
+    /// Returns `true` when no enclosing size container or anchored ancestor exists.
     #[inline(always)]
     pub const fn is_none(&self) -> bool {
-        self.inline_pt.is_none() && self.size_pt.is_none()
+        self.inline_pt.is_none() && self.size_pt.is_none() && self.anchored_fallback.is_none()
     }
 }
 
-/// Compact 12-byte `#[repr(C)]` `Copy` CSS `@container` size query predicate.
+/// Compact 12-byte `#[repr(C)]` `Copy` CSS `@container` size & anchored-fallback query predicate.
 ///
 /// Width and height bounds use inclusive integer CSS-pixel endpoints (`min..=max`) mapped to
 /// half-open `< (max + 1.0)` native evaluation and CSS range syntax `({feature} < {max + 1}px)`
@@ -113,10 +266,14 @@ pub struct ContainerQuery {
     pub min_height_px: u16,
     /// Inclusive upper height bound in CSS pixels (active when [`CONTAINER_FLAG_HAS_MAX_HEIGHT`] is set).
     pub max_height_px: u16,
-    /// Bitmask of `CONTAINER_FLAG_*` bits selecting active bounds and container-name targeting.
+    /// Bitmask of `CONTAINER_FLAG_*` bits selecting active bounds, container-name targeting, and
+    /// anchored-fallback queries.
     pub flags: u8,
+    /// Encoded [`AnchoredFallbackQuery`] discriminant (active when
+    /// [`CONTAINER_FLAG_HAS_ANCHORED_FALLBACK`] is set; must be `0` otherwise).
+    pub anchored_fallback: u8,
     /// Explicit zero-initialized ABI padding bytes.
-    pub _pad: [u8; 3],
+    pub _pad: [u8; 2],
 }
 
 const _: () = {
@@ -132,8 +289,31 @@ impl ContainerQuery {
         min_height_px: 0,
         max_height_px: 0,
         flags: 0,
-        _pad: [0; 3],
+        anchored_fallback: 0,
+        _pad: [0; 2],
     };
+
+    /// Creates an `@container anchored(fallback: ...)` predicate for `query`.
+    #[inline]
+    pub const fn anchored_fallback(query: AnchoredFallbackQuery) -> Self {
+        Self {
+            flags: CONTAINER_FLAG_HAS_ANCHORED_FALLBACK,
+            anchored_fallback: query as u8,
+            ..Self::EMPTY
+        }
+    }
+
+    /// Creates an `@container anchored(fallback: ...)` predicate matching `kind`.
+    #[inline]
+    pub const fn anchored_fallback_kind(kind: AnchorFallbackKind) -> Self {
+        Self::anchored_fallback(AnchoredFallbackQuery::from_kind(kind))
+    }
+
+    /// Creates an anchored-fallback query matching resolved placement [`Side`].
+    #[inline]
+    pub const fn anchored_side(side: Side) -> Self {
+        Self::anchored_fallback(AnchoredFallbackQuery::from_side(side))
+    }
 
     /// Creates a `(min-width: px)` container query.
     #[inline]
@@ -229,6 +409,39 @@ impl ContainerQuery {
         self
     }
 
+    /// Adds or replaces the `@container anchored(fallback: ...)` predicate on `self`.
+    #[inline]
+    pub const fn and_anchored_fallback(mut self, query: AnchoredFallbackQuery) -> Self {
+        self.anchored_fallback = query as u8;
+        self.flags |= CONTAINER_FLAG_HAS_ANCHORED_FALLBACK;
+        self
+    }
+
+    /// Returns the active [`AnchoredFallbackQuery`], if set and valid.
+    #[inline]
+    pub const fn anchored_fallback_opt(&self) -> Option<AnchoredFallbackQuery> {
+        if (self.flags & CONTAINER_FLAG_HAS_ANCHORED_FALLBACK) != 0 {
+            match AnchoredFallbackQuery::from_u8(self.anchored_fallback) {
+                Some(AnchoredFallbackQuery::Unset) | None => None,
+                some => some,
+            }
+        } else {
+            None
+        }
+    }
+
+    /// Returns `true` if [`CONTAINER_FLAG_HAS_ANCHORED_FALLBACK`] is set on this query.
+    #[inline]
+    pub const fn has_anchored_fallback(&self) -> bool {
+        (self.flags & CONTAINER_FLAG_HAS_ANCHORED_FALLBACK) != 0
+    }
+
+    /// Returns `true` if any width or height size bound is active.
+    #[inline]
+    pub const fn queries_size(&self) -> bool {
+        (self.flags & SIZE_CONTAINER_FLAGS) != 0
+    }
+
     /// Returns the active `min-width` bound in CSS pixels, if set.
     #[inline]
     pub const fn min_width_opt(&self) -> Option<u16> {
@@ -281,20 +494,28 @@ impl ContainerQuery {
         (self.flags & CONTAINER_FLAG_HAS_NAME) != 0
     }
 
-    /// Returns `true` if no width or height bounds are active.
+    /// Returns `true` if no width, height, or anchored-fallback predicate is active.
     #[inline]
     pub const fn is_empty(&self) -> bool {
-        (self.flags & SIZE_CONTAINER_FLAGS) == 0
+        (self.flags & (SIZE_CONTAINER_FLAGS | CONTAINER_FLAG_HAS_ANCHORED_FALLBACK)) == 0
     }
 
-    /// Returns `false` for empty queries, unknown flag bits, non-zero padding, or impossible
-    /// ranges (`min_width_px > max_width_px` or `min_height_px > max_height_px`).
+    /// Returns `false` for empty queries, unknown flag bits, invalid anchored-fallback codes,
+    /// non-zero padding, or impossible ranges (`min_width_px > max_width_px` or
+    /// `min_height_px > max_height_px`).
     #[inline]
     pub const fn is_valid(&self) -> bool {
-        if self._pad[0] != 0 || self._pad[1] != 0 || self._pad[2] != 0 {
+        if self._pad[0] != 0 || self._pad[1] != 0 {
             return false;
         }
         if (self.flags & !VALID_CONTAINER_FLAGS) != 0 || self.is_empty() {
+            return false;
+        }
+        if self.has_anchored_fallback() {
+            if self.anchored_fallback_opt().is_none() {
+                return false;
+            }
+        } else if self.anchored_fallback != 0 {
             return false;
         }
         if let (Some(min), Some(max)) = (self.min_width_opt(), self.max_width_opt())
@@ -310,12 +531,37 @@ impl ContainerQuery {
         true
     }
 
-    /// Evaluates this size query directly against a container's content-box `(width_pt, height_pt)`
-    /// (`height_pt` is `Some` iff the container has `ContainerType::Size`).
+    /// Evaluates this query directly against a container's content-box `(width_pt, height_pt)`
+    /// (`height_pt` is `Some` iff the container has `ContainerType::Size`). Queries with an
+    /// active anchored-fallback predicate return `false` here; use [`Self::matches`] or
+    /// [`Self::matches_container_with_fallback`] when evaluating anchored fallback state.
     #[inline]
     pub fn matches_container(&self, width_pt: f32, height_pt: Option<f32>) -> bool {
+        self.matches_container_with_fallback(width_pt, height_pt, None)
+    }
+
+    /// Evaluates this query against a named container's `(width_pt, height_pt)` and optional
+    /// [`ResolvedAnchorFallback`].
+    #[inline]
+    pub fn matches_container_with_fallback(
+        &self,
+        width_pt: f32,
+        height_pt: Option<f32>,
+        fallback: Option<ResolvedAnchorFallback>,
+    ) -> bool {
         if !self.is_valid() {
             return false;
+        }
+        if let Some(fbq) = self.anchored_fallback_opt() {
+            let Some(fb) = fallback else {
+                return false;
+            };
+            if !fbq.matches(fb) {
+                return false;
+            }
+            if !self.queries_size() {
+                return true;
+            }
         }
         if self.queries_height() {
             let Some(h) = height_pt else {
@@ -327,13 +573,25 @@ impl ContainerQuery {
         px_range_matches(width_pt, self.min_width_opt(), self.max_width_opt())
     }
 
-    /// Evaluates this size query natively against `env` with the half-open `min <= v < max + 1`
+    /// Evaluates this query natively against `env` with the half-open `min <= v < max + 1`
     /// integer-px ranges shared with `@media` ([`px_range_matches`]); queries touching height
-    /// resolve against the nearest `size` container.
+    /// resolve against the nearest `size` container, and anchored-fallback queries resolve against
+    /// the nearest ancestor anchored element's [`ResolvedAnchorFallback`].
     #[inline]
     pub fn matches(&self, env: &ContainerEnv) -> bool {
         if !self.is_valid() {
             return false;
+        }
+        if let Some(fbq) = self.anchored_fallback_opt() {
+            let Some(fb) = env.anchored_fallback else {
+                return false;
+            };
+            if !fbq.matches(fb) {
+                return false;
+            }
+            if !self.queries_size() {
+                return true;
+            }
         }
         if self.queries_height() {
             let Some((w, h)) = env.size_pt else {

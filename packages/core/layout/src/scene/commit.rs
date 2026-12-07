@@ -77,7 +77,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             ran || scrolled || hooks_dirty,
             |id, b| hooks.resolve_transform(id, b),
         );
-        let (focus, focus_layout_ran) = self.reconcile_focus_after_commit(store, ran);
+        let mut fallback_layout_ran = false;
+        if self.overlays.take_fallback_needs_relayout() {
+            fallback_layout_ran = self.recompute_layout(store);
+            if fallback_layout_ran {
+                self.reconcile_overlays_with_transform(store, |id, b| hooks.resolve_transform(id, b));
+                let _ = self.overlays.take_fallback_needs_relayout();
+            }
+        }
+        let (focus, focus_layout_ran) = self.reconcile_focus_after_commit(store, ran || fallback_layout_ran);
         if focus_layout_ran {
             // `last_reconciled_scroll_nodes` reports this commit's union of both scroll passes.
             let scroll = &mut self.scroll;
@@ -95,10 +103,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.reconcile_overlays_if_needed(store, changes, true, |id, b| {
                 hooks.resolve_transform(id, b)
             });
+            let _ = self.overlays.take_fallback_needs_relayout();
         }
         self.focus_policy.on_scene_commit(store);
         CommitOutcome {
-            layout_ran: ran || focus_layout_ran,
+            layout_ran: ran || fallback_layout_ran || focus_layout_ran,
             focus,
             focus_layout_ran,
         }

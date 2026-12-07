@@ -75,7 +75,7 @@ impl ElementCore {
     }
 }
 
-struct FastScalarMod<T: Copy + 'static>(Prop<T>, fn(&mut Transaction<'_>, NodeId, T));
+pub(super) struct FastScalarMod<T: Copy + 'static>(pub(super) Prop<T>, pub(super) fn(&mut Transaction<'_>, NodeId, T));
 
 impl<T: Copy + 'static> Modifier for FastScalarMod<T> {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
@@ -119,7 +119,7 @@ impl<T: Copy + 'static> Modifier for FastOptScalarMod<T> {
     }
 }
 
-struct FastOptTextMod(OptTextProp, fn(&mut Transaction<'_>, NodeId, Option<&str>));
+pub(super) struct FastOptTextMod(pub(super) OptTextProp, pub(super) fn(&mut Transaction<'_>, NodeId, Option<&str>));
 
 impl Modifier for FastOptTextMod {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {

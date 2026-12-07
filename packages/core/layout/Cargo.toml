@@ -37,6 +37,10 @@ harness = false
 name = "flex"
 harness = false
 
+[[bench]]
+name = "element_anchoring"
+harness = false
+
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 

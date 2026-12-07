@@ -613,3 +613,70 @@ fn aria_drag_scroll_hooks_post_mount_and_traits_work() {
     let got_rect = surface.run_in_runtime(|| rect_sig_holder.borrow().expect("rect").get());
     assert_eq!(got_rect, Some(expected_rect));
 }
+
+#[test]
+fn reactive_anchor_fast_lane_builders_toggle_active_tab_cleanly() {
+    use nativeview_tables::tables::{AnchorPlacement, AnchorSizeMatch, Responsive};
+
+    let active_holder: Rc<RefCell<Option<LocalSignal<u8>>>> = Rc::new(RefCell::new(None));
+    let refs_holder: Rc<RefCell<Option<(NodeRef, NodeRef, NodeRef, NodeRef)>>> =
+        Rc::new(RefCell::new(None));
+    let active_out = Rc::clone(&active_holder);
+    let refs_out = Rc::clone(&refs_holder);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let active_tab = LocalSignal::new(0u8);
+        let bar_ref = use_node_ref();
+        let tab0_ref = use_node_ref();
+        let tab1_ref = use_node_ref();
+        let pill_ref = use_node_ref();
+        *active_out.borrow_mut() = Some(active_tab);
+        *refs_out.borrow_mut() = Some((bar_ref, tab0_ref, tab1_ref, pill_ref));
+
+        Node::new()
+            .node_ref(bar_ref)
+            .anchor_scope_all()
+            .child(
+                Node::new()
+                    .node_ref(tab0_ref)
+                    .anchor_name(move || (active_tab.get() == 0).then_some("active-tab")),
+            )
+            .child(
+                Node::new()
+                    .node_ref(tab1_ref)
+                    .anchor_name(move || (active_tab.get() == 1).then_some("active-tab")),
+            )
+            .child(
+                Node::new()
+                    .node_ref(pill_ref)
+                    .anchor_target("active-tab")
+                    .anchor_placement(AnchorPlacement::Inset)
+                    .anchor_fill(AnchorSizeMatch::Both),
+            )
+    });
+    let _ = surface.reconcile(FrameId(1));
+
+    let (bar_ref, tab0_ref, tab1_ref, pill_ref) = refs_holder.borrow().expect("refs");
+    let active_tab = active_holder.borrow().expect("signal");
+    let (bar, t0, t1, pill) = surface.run_in_runtime(|| {
+        (
+            bar_ref.get().expect("bar"),
+            tab0_ref.get().expect("tab0"),
+            tab1_ref.get().expect("tab1"),
+            pill_ref.get().expect("pill"),
+        )
+    });
+    assert!(surface.store().row::<Responsive>(bar).is_anchor_scope_all());
+    assert_eq!(surface.store().row::<Responsive>(t0).anchor_name(), "active-tab");
+    assert_eq!(surface.store().row::<Responsive>(t1).anchor_name(), "");
+    assert_eq!(surface.store().row::<Responsive>(pill).anchor_target(), "active-tab");
+    assert_eq!(
+        surface.store().row::<Responsive>(pill).anchor_size_match(),
+        AnchorSizeMatch::Both
+    );
+
+    surface.run_in_runtime(|| active_tab.set(1));
+    let _ = surface.reconcile(FrameId(2));
+    assert_eq!(surface.store().row::<Responsive>(t0).anchor_name(), "");
+    assert_eq!(surface.store().row::<Responsive>(t1).anchor_name(), "active-tab");
+}

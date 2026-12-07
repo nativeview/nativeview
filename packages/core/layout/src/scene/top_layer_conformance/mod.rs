@@ -162,6 +162,7 @@ fn ov(node: u32, (x, y, width, height): (f32, f32, f32, f32), flags: u8, anchor:
         close_on_escape: flags & ESCAPE != 0,
         backdrop_color: ColorRgba::BLACK,
         anchor,
+        fallback: nativeview_tables::tables::ResolvedAnchorFallback::default(),
     }
 }
 

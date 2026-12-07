@@ -1,0 +1,118 @@
+//! `Responsive` sparse table (`nv.responsive`): `@media` visibility gate, responsive `@media` /
+//! `@container` rule patches, `container-name`, and general in-tree element anchoring
+//! (`anchor_name`, `anchor_target`, `anchor_scope`, `anchor-fill`).
+
+use nativeview_store::{NvTable, Res, Str};
+
+use super::overlay::{AnchorFlags, AnchorPlacement, AnchorSizeMatch};
+use super::resources::{ContainerRules, ResponsiveRules};
+
+/// `@media` visibility gate, responsive `@media` / `@container` rule patches, `container-name`,
+/// and general in-tree element anchoring (`anchor_name`, `anchor_target`, `anchor_scope`, `anchor-fill`).
+#[derive(NvTable)]
+#[nv_table(name = "nv.responsive", storage = "sparse", flags = "publish")]
+pub struct Responsive {
+    /// `MediaQuery` bytes 0..4 (`min_width_px | max_width_px << 16`); `0` = unconstrained.
+    #[effect(layout, paint)]
+    pub show_on_widths: u32,
+    /// `MediaQuery` bytes 4..8 (`flags | color_scheme << 8 | pointer << 16`).
+    #[effect(layout, paint)]
+    pub show_on_env: u32,
+    /// Ordered `@media` responsive patch rules evaluated against viewport/environment hints.
+    #[effect(layout, paint, composite)]
+    pub rules: Res<ResponsiveRules>,
+    /// Ordered `@container` responsive patch rules evaluated against ancestor query containers.
+    #[effect(layout, paint, composite)]
+    pub container_rules: Res<ContainerRules>,
+    /// CSS `container-name` (`<custom-ident>` validated by `is_valid_container_name`; empty = unnamed).
+    #[effect(layout, paint)]
+    pub container_name: Str,
+    /// Local or global anchor name declared by this element (`anchor-name`; empty = not an anchor).
+    #[effect(layout, paint)]
+    pub anchor_name: Str,
+    /// Target anchor name for an in-tree positioned element (`position-anchor`; empty = unanchored).
+    #[effect(layout, paint)]
+    pub anchor_target: Str,
+    /// Main-axis gap in logical pixels for adjacent in-tree anchor placements (default `0.0`).
+    #[effect(layout, paint)]
+    pub anchor_offset_px: f32,
+    /// Placement area relative to the target anchor (`Inset` = align directly over anchor box).
+    #[effect(layout, paint)]
+    pub anchor_placement: AnchorPlacement,
+    /// Anchor dimension matching mode (`None`, `Width`, `Height`, or `Both` for `anchor-fill`).
+    #[effect(layout, paint)]
+    pub anchor_size_match: AnchorSizeMatch,
+    /// Subtree anchor scoping (`SCOPE_ALL`) and collision flags (`FLIP`, `SHIFT`).
+    #[effect(layout, paint)]
+    pub anchor_flags: AnchorFlags,
+}
+
+const _: () = {
+    assert!(Responsive::DESC.defaults.len() == 12);
+};
+
+impl Responsive {
+    /// Packs a [`crate::media::MediaQuery`] into `(show_on_widths, show_on_env)` words.
+    #[inline]
+    pub const fn pack_media_query(q: crate::media::MediaQuery) -> (u32, u32) {
+        let widths = (q.min_width_px as u32) | ((q.max_width_px as u32) << 16);
+        let env = (q.flags as u32)
+            | ((q.color_scheme as u32) << 8)
+            | ((q.pointer as u32) << 16);
+        (widths, env)
+    }
+
+    /// Unpacks `(show_on_widths, show_on_env)` back into a [`crate::media::MediaQuery`], returning
+    /// `None` when no constraints are active.
+    #[inline]
+    pub const fn unpack_media_query(widths: u32, env: u32) -> Option<crate::media::MediaQuery> {
+        let q = crate::media::MediaQuery {
+            min_width_px: (widths & 0xFFFF) as u16,
+            max_width_px: ((widths >> 16) & 0xFFFF) as u16,
+            flags: (env & 0xFF) as u8,
+            color_scheme: ((env >> 8) & 0xFF) as u8,
+            pointer: ((env >> 16) & 0xFF) as u8,
+            _pad: 0,
+        };
+        if q.flags == 0 && q.color_scheme == 0 && q.pointer == 0 {
+            None
+        } else {
+            Some(q)
+        }
+    }
+}
+
+impl ResponsiveRef<'_> {
+    /// Decodes the packed `show_on` visibility [`crate::media::MediaQuery`], if any.
+    #[inline]
+    pub fn show_on(&self) -> Option<crate::media::MediaQuery> {
+        Responsive::unpack_media_query(self.show_on_widths(), self.show_on_env())
+    }
+
+    /// Returns `true` when this row carries `@media` / `@container` rules or `show_on`.
+    #[inline]
+    pub fn has_responsive_rules(&self) -> bool {
+        self.show_on_widths() != 0
+            || self.show_on_env() != 0
+            || !self.rules().is_none()
+            || !self.container_rules().is_none()
+    }
+
+    /// Returns `true` when this row declares a non-empty `anchor_name`.
+    #[inline]
+    pub fn has_anchor_name(&self) -> bool {
+        !self.anchor_name().is_empty()
+    }
+
+    /// Returns `true` when this row targets a non-empty `anchor_target`.
+    #[inline]
+    pub fn has_anchor_target(&self) -> bool {
+        !self.anchor_target().is_empty()
+    }
+
+    /// Returns `true` when this node establishes an `anchor-scope: all` subtree boundary.
+    #[inline]
+    pub fn is_anchor_scope_all(&self) -> bool {
+        self.anchor_flags().contains(AnchorFlags::SCOPE_ALL)
+    }
+}

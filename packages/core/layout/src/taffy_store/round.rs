@@ -12,7 +12,7 @@ use crate::ResolvedBoxEdges;
 use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
 
 use super::container::scope::{
-    ContainerRecord, ContainerScope, PaddingBorder, container_name_key_of, scope_of,
+    ContainerRecord, ContainerScope, PaddingBorder, container_name_key_of, scope_with_anchors,
 };
 use super::responsive::PassPatches;
 use super::responsive::sync::NodeStyleFlags;
@@ -162,6 +162,7 @@ impl TaffyStoreLayout {
     ) -> bool {
         let mut envs_changed = false;
         let any_cont = self.container_node_count > 0;
+        let track_scopes = any_cont || self.has_anchor_fallbacks;
         self.round_stack.clear();
         self.round_stack.push(start);
         while let Some(f) = self.round_stack.pop() {
@@ -170,12 +171,17 @@ impl TaffyStoreLayout {
                 continue;
             }
             let idx = id.index();
-            let scope = if f.hoisted && any_cont {
-                scope_of(store, &self.container_records, id)
+            let scope = if f.hoisted && track_scopes {
+                scope_with_anchors(
+                    store,
+                    &self.container_records,
+                    self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
+                    id,
+                )
             } else {
                 f.scope
             };
-            if any_cont {
+            if track_scopes {
                 envs_changed |= self.resolved_container_scope.get(id) != Some(scope);
                 self.resolved_container_scope.set(id, scope);
             }
@@ -235,7 +241,7 @@ impl TaffyStoreLayout {
             let hidden = f.ancestor_hidden || is_hidden_self;
             // A box-generating container's committed env is its final content box: final
             // border box minus the padding + border its layout recorded.
-            let child_scope = if !any_cont {
+            let mut child_scope = if !any_cont {
                 scope
             } else if !hidden && !is_contents && ct != ContainerType::Normal {
                 let padding_border = self
@@ -277,6 +283,13 @@ impl TaffyStoreLayout {
                 self.boundary_records.clear_slot(idx);
                 scope
             };
+            if self.has_anchor_fallbacks
+                && !hidden
+                && !is_contents
+                && let Some(fb) = self.anchor_fallbacks.get(id)
+            {
+                child_scope = child_scope.with_anchored_fallback(fb);
+            }
 
             if !hidden {
                 for &child in self.hoisted.get(idx).iter().rev() {

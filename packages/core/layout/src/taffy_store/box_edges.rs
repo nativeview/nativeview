@@ -201,6 +201,72 @@ impl TaffyStoreLayout {
         )
     }
 
+    /// Clears all cached layout geometry, paragraphs, responsive memos, and scratch buffers.
+    pub fn reset(&mut self) {
+        self.caches.clear();
+        self.boxes.clear();
+        self.box_edges.clear();
+        self.box_edges_valid_gen = 0;
+        if !self.capture_box_edges {
+            self.box_edges.shrink_to_fit();
+        }
+        self.rects.clear();
+        self.rect_gen.clear();
+        self.node_gens.clear();
+        self.resolved_rtl.clear();
+        self.resolved_text.clear();
+        self.paragraphs.reset();
+        self.was_contents.clear();
+        self.was_transformed.clear();
+        self.top_layer.clear();
+        self.style_flags.clear();
+        self.responsive_node_count = 0;
+        self.container_node_count = 0;
+        self.size_container_count = 0;
+        self.anchored_node_count = 0;
+        self.has_anchor_fallbacks = false;
+        self.responsive_changed_this_pass = true;
+        self.counts_dirty = true;
+        self.responsive_tree_dirty = true;
+        self.subtree_has_responsive.clear();
+        self.has_responsive_typo.clear();
+        self.cached_env_hash.clear();
+        self.container_records.release();
+        self.boundary_records.release();
+        self.dirty_boundaries.clear();
+        self.resolved_container_scope.release();
+        self.anchor_fallbacks.release();
+        self.overlay_anchor_fallbacks.clear();
+        self.anchor_index.clear();
+        self.para_last_env_hash.clear();
+        self.measure_paragraphs.reset();
+        self.resp_order_scratch.clear();
+        self.resp_memo_slot.clear();
+        self.resp_memo.get_mut().clear();
+        self.resp_memo_len.0 = 0;
+        self.resp_pass_gen = 0;
+        self.pass_root = None;
+        self.hoisted.reset();
+        self.box_children.reset();
+        self.dry.reset();
+        self.flex_scratch.reset();
+        #[cfg(test)]
+        {
+            self.flex1d_hits = 0;
+        }
+        self.layout_gen = 0;
+        self.rect_valid_gen = 0;
+        self.changed_rects.clear();
+        self.all_rects_changed = false;
+        self.last_viewport = None;
+        self.committed_store_rev = None;
+        self.inherit_dirty = true;
+        self.inherit_full = true;
+        self.inherit_dirty_roots.clear();
+        self.layout_dirty = true;
+        self.full_layout_needed = true;
+    }
+
     /// Enables or disables opt-in capture of exact Taffy resolved `margin`/`border`/`padding`/
     /// `content_size` into `self.box_edges`.
     ///
@@ -386,5 +452,13 @@ impl StoreLayoutEngine for TaffyStoreLayout {
             env.inline_pt.unwrap_or(vw),
             env.size_pt.map_or(vh, |(_, h)| h),
         )
+    }
+
+    fn sync_overlay_anchor_fallbacks(
+        &mut self,
+        store: &NodeStore,
+        overlays: &[(NodeId, nativeview_tables::tables::ResolvedAnchorFallback)],
+    ) -> bool {
+        TaffyStoreLayout::sync_overlay_anchor_fallbacks(self, store, overlays)
     }
 }

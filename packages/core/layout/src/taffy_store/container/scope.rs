@@ -10,7 +10,7 @@
 use nativeview_abi::Key64;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::container::{ContainerEnv, container_name_key};
-use nativeview_tables::tables::{ContainerType, Responsive};
+use nativeview_tables::tables::{ContainerType, ResolvedAnchorFallback, Responsive};
 
 use crate::MAX_TREE_DEPTH;
 
@@ -170,6 +170,19 @@ impl ContainerScope {
             nearest: owner,
         }
     }
+
+    /// Returns `self` updated with a nearest ancestor anchored element's [`ResolvedAnchorFallback`]
+    /// for `@container anchored(fallback: ...)` evaluation and cache keying.
+    #[inline]
+    pub(crate) fn with_anchored_fallback(self, fb: ResolvedAnchorFallback) -> Self {
+        let env = self.env.with_anchored_fallback(fb);
+        let chain = container_env_hash(self.chain, env);
+        Self {
+            env,
+            chain,
+            nearest: self.nearest,
+        }
+    }
 }
 
 /// Per box-generating container: the scope its descendants see, its own type/content-box/name,
@@ -310,6 +323,33 @@ pub(crate) fn scope_of(
     id: NodeId,
 ) -> ContainerScope {
     nearest_container_record(store, records, id).map_or(ContainerScope::default(), |r| r.inner)
+}
+
+/// Like [`scope_of`], also incorporating the nearest flat-tree ancestor's [`ResolvedAnchorFallback`]
+/// so out-of-flow descendants (such as `position: absolute` tooltip carets) inherit their enclosing
+/// anchored element's resolved fallback even when it has `ContainerType::Normal`.
+pub(crate) fn scope_with_anchors(
+    store: &NodeStore,
+    records: &GenSlots<ContainerRecord>,
+    fallbacks: Option<&GenSlots<ResolvedAnchorFallback>>,
+    id: NodeId,
+) -> ContainerScope {
+    let mut scope = scope_of(store, records, id);
+    let Some(fallbacks) = fallbacks else {
+        return scope;
+    };
+    let mut cur = store.parent(id).filter(|&p| p != id);
+    for _ in 0..MAX_TREE_DEPTH {
+        let Some(anc) = cur else {
+            break;
+        };
+        if let Some(fb) = fallbacks.get(anc) {
+            scope = scope.with_anchored_fallback(fb);
+            break;
+        }
+        cur = store.parent(anc).filter(|&p| p != anc);
+    }
+    scope
 }
 
 /// Committed scope a node resolved its `@container` rules against (`default` when stale/unset).

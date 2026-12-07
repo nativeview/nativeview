@@ -11,6 +11,7 @@ pub use nativeview_abi::{NvSizeConstraints as SizeConstraints, NvSurfaceMeasure 
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSlot};
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
+use nativeview_tables::tables::ResolvedAnchorFallback;
 
 use crate::{LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
 
@@ -194,6 +195,17 @@ pub trait StoreLayoutEngine: Send {
     fn committed_cq_basis(&self, _id: NodeId) -> (f32, f32) {
         (0.0, 0.0)
     }
+
+    /// Syncs resolved collision fallbacks of open top-layer overlays so descendants querying
+    /// `@container anchored(fallback: ...)` see them in `StyleCascade`. Returns `true` when a
+    /// layout-affecting anchored-fallback rule changed and requires a localized layout pass.
+    fn sync_overlay_anchor_fallbacks(
+        &mut self,
+        _store: &NodeStore,
+        _overlays: &[(NodeId, ResolvedAnchorFallback)],
+    ) -> bool {
+        false
+    }
 }
 
 /// Type alias for a runtime-switchable boxed `NodeStore` layout engine.
@@ -321,5 +333,13 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn committed_cq_basis(&self, id: NodeId) -> (f32, f32) {
         (**self).committed_cq_basis(id)
+    }
+
+    fn sync_overlay_anchor_fallbacks(
+        &mut self,
+        store: &NodeStore,
+        overlays: &[(NodeId, ResolvedAnchorFallback)],
+    ) -> bool {
+        (**self).sync_overlay_anchor_fallbacks(store, overlays)
     }
 }

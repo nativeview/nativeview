@@ -5,7 +5,8 @@ use nativeview_abi::Dimension;
 use nativeview_tables::layout_ext::{
     GridTrack, GridTrackPlacement, LayoutDirection, PositionMode,
 };
-use nativeview_tables::tables::{ContainerType, Display};
+use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
+use nativeview_tables::tables::{AnchorPlacement, AnchorSizeMatch, ContainerType, Display};
 use nativeview_tables::transform::Transform2D;
 
 use crate::mask::{
@@ -173,6 +174,117 @@ impl TypedStyle {
     pub fn container_name(mut self, name: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         self.container_name = Some(name.into());
         self
+    }
+
+    // --- Element anchoring, subtree `anchor_scope`, `anchor-fill`, & fallback queries ---
+
+    #[inline]
+    fn anchor_mut(&mut self) -> &mut crate::AnchorStyle {
+        self.anchor
+            .get_or_insert_with(|| Box::new(crate::AnchorStyle::default()))
+    }
+
+    /// Declares a CSS `anchor-name` on this element so positioned nodes or overlays can anchor to it.
+    #[inline]
+    pub fn anchor_name(mut self, name: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.anchor_mut().anchor_name = Some(name.into());
+        self
+    }
+
+    /// Establishes a subtree anchor scope (`anchor-scope: all`), isolating local anchor names inside
+    /// repeated rows/cards without global ID collisions.
+    #[inline]
+    pub fn anchor_scope_all(mut self) -> Self {
+        self.anchor_mut().anchor_scope_all = Some(true);
+        self
+    }
+
+    /// Controls whether this node establishes `anchor-scope: all`.
+    #[inline]
+    pub fn anchor_scope(mut self, all: bool) -> Self {
+        self.anchor_mut().anchor_scope_all = Some(all);
+        self
+    }
+
+    /// Targets a named anchor (`position-anchor`) for in-tree element anchoring.
+    #[inline]
+    pub fn anchor_target(mut self, name: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.anchor_mut().anchor_target = Some(name.into());
+        self
+    }
+
+    /// Sets how this anchored node matches its target anchor's laid-out dimensions (`anchor-size()` / `anchor-fill`).
+    #[inline]
+    pub fn anchor_fill(mut self, mode: AnchorSizeMatch) -> Self {
+        self.anchor_mut().anchor_size_match = Some(mode);
+        self
+    }
+
+    /// Matches both width and height of the target anchor (`anchor-fill`).
+    #[inline]
+    pub fn anchor_fill_both(self) -> Self {
+        self.anchor_fill(AnchorSizeMatch::Both)
+    }
+
+    /// Matches the target anchor's laid-out width (`width: anchor-size(width)`).
+    #[inline]
+    pub fn anchor_fill_width(self) -> Self {
+        self.anchor_fill(AnchorSizeMatch::Width)
+    }
+
+    /// Matches the target anchor's laid-out height (`height: anchor-size(height)`).
+    #[inline]
+    pub fn anchor_fill_height(self) -> Self {
+        self.anchor_fill(AnchorSizeMatch::Height)
+    }
+
+    /// Sets the placement area relative to the target anchor (`Inset` or adjacent side/alignment).
+    #[inline]
+    pub fn anchor_placement(mut self, placement: AnchorPlacement) -> Self {
+        self.anchor_mut().anchor_placement = Some(placement);
+        self
+    }
+
+    /// Sets the main-axis gap in logical points for adjacent in-tree anchor placements.
+    #[inline]
+    pub fn anchor_offset(mut self, px: f32) -> Self {
+        self.anchor_mut().anchor_offset_px = Some(Self::sanitize(px));
+        self
+    }
+
+    /// Enables or disables collision flipping (`position-try-fallbacks`) on an adjacent in-tree anchored node.
+    #[inline]
+    pub fn anchor_flip(mut self, flip: bool) -> Self {
+        self.anchor_mut().anchor_flip = Some(flip);
+        self
+    }
+
+    /// Enables or disables viewport-clamping shift on an adjacent in-tree anchored node.
+    #[inline]
+    pub fn anchor_shift(mut self, shift: bool) -> Self {
+        self.anchor_mut().anchor_shift = Some(shift);
+        self
+    }
+
+    /// Attaches an `@container anchored(fallback: ...)` style rule evaluated against the nearest
+    /// ancestor anchored element's resolved collision fallback.
+    #[inline]
+    pub fn on_anchor_fallback(
+        self,
+        query: AnchoredFallbackQuery,
+        patch: impl Into<crate::PendingStylePatch>,
+    ) -> Self {
+        self.at_container(ContainerQuery::anchored_fallback(query), patch)
+    }
+
+    /// Fluent builder variant of [`Self::on_anchor_fallback`].
+    #[inline]
+    pub fn on_anchor_fallback_with(
+        self,
+        query: AnchoredFallbackQuery,
+        build: impl FnOnce(crate::PendingStylePatch) -> crate::PendingStylePatch,
+    ) -> Self {
+        self.on_anchor_fallback(query, build(crate::PendingStylePatch::new()))
     }
 
     // --- CSS Grid ---

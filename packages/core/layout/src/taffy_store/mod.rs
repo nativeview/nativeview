@@ -27,6 +27,7 @@ use std::sync::Arc;
 use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_tables::media::MediaEnv;
+use nativeview_tables::tables::ResolvedAnchorFallback;
 
 use crate::{
     HeuristicTextMeasurer, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle,
@@ -40,6 +41,7 @@ use taffy::style::AvailableSpace;
 use taffy::tree::Cache;
 
 use boundary::BoundaryRecord;
+use container::anchor::AnchorIndex;
 use container::scope::{ActiveContainer, ContainerRecord, ContainerScope, GenSlots};
 use contents::BoxChildren;
 use dry_run::DryRunScratch;
@@ -127,6 +129,8 @@ pub struct TaffyStoreLayout {
     responsive_node_count: u32,
     container_node_count: u32,
     size_container_count: u32,
+    anchored_node_count: u32,
+    has_anchor_fallbacks: bool,
     responsive_changed_this_pass: bool,
     counts_dirty: bool,
     responsive_tree_dirty: bool,
@@ -161,6 +165,12 @@ pub struct TaffyStoreLayout {
     boundary_passes: u64,
     /// Per box: the scope its own `@container` rules resolved against in the committed pass.
     resolved_container_scope: GenSlots<ContainerScope>,
+    /// Per anchored node (in-tree or top-layer overlay): its [`ResolvedAnchorFallback`].
+    anchor_fallbacks: GenSlots<ResolvedAnchorFallback>,
+    /// Reusable snapshot of open top-layer overlay fallbacks synced from `LaidOutScene`.
+    overlay_anchor_fallbacks: Vec<(NodeId, ResolvedAnchorFallback)>,
+    /// Reusable zero-alloc scoped anchor lookup index and DFS scratch.
+    anchor_index: AnchorIndex,
     para_last_env_hash: Vec<u64>,
     /// Scratch paragraphs compiled under the live `@container` env while measuring responsive
     /// typography (the committed store holds the runs of the last committed env).
@@ -242,6 +252,8 @@ impl TaffyStoreLayout {
             responsive_node_count: 0,
             container_node_count: 0,
             size_container_count: 0,
+            anchored_node_count: 0,
+            has_anchor_fallbacks: false,
             responsive_changed_this_pass: true,
             counts_dirty: true,
             responsive_tree_dirty: true,
@@ -263,6 +275,9 @@ impl TaffyStoreLayout {
             full_layout_needed: true,
             boundary_passes: 0,
             resolved_container_scope: GenSlots::default(),
+            anchor_fallbacks: GenSlots::default(),
+            overlay_anchor_fallbacks: Vec::new(),
+            anchor_index: AnchorIndex::default(),
             para_last_env_hash: Vec::new(),
             measure_paragraphs: MeasureParagraphs::default(),
             resp_order_scratch: Vec::new(),
@@ -279,68 +294,6 @@ impl TaffyStoreLayout {
             #[cfg(test)]
             flex1d_hits: 0,
         }
-    }
-
-
-    /// Clears all cached layout geometry, paragraphs, responsive memos, and scratch buffers.
-    pub fn reset(&mut self) {
-        self.caches.clear();
-        self.boxes.clear();
-        self.box_edges.clear();
-        self.box_edges_valid_gen = 0;
-        if !self.capture_box_edges {
-            self.box_edges.shrink_to_fit();
-        }
-        self.rects.clear();
-        self.rect_gen.clear();
-        self.node_gens.clear();
-        self.resolved_rtl.clear();
-        self.resolved_text.clear();
-        self.paragraphs.reset();
-        self.was_contents.clear();
-        self.was_transformed.clear();
-        self.top_layer.clear();
-        self.style_flags.clear();
-        self.responsive_node_count = 0;
-        self.container_node_count = 0;
-        self.size_container_count = 0;
-        self.responsive_changed_this_pass = true;
-        self.counts_dirty = true;
-        self.responsive_tree_dirty = true;
-        self.subtree_has_responsive.clear();
-        self.has_responsive_typo.clear();
-        self.cached_env_hash.clear();
-        self.container_records.release();
-        self.boundary_records.release();
-        self.dirty_boundaries.clear();
-        self.resolved_container_scope.release();
-        self.para_last_env_hash.clear();
-        self.measure_paragraphs.reset();
-        self.resp_order_scratch.clear();
-        self.resp_memo_slot.clear();
-        self.resp_memo.get_mut().clear();
-        self.resp_memo_len.0 = 0;
-        self.resp_pass_gen = 0;
-        self.pass_root = None;
-        self.hoisted.reset();
-        self.box_children.reset();
-        self.dry.reset();
-        self.flex_scratch.reset();
-        #[cfg(test)]
-        {
-            self.flex1d_hits = 0;
-        }
-        self.layout_gen = 0;
-        self.rect_valid_gen = 0;
-        self.changed_rects.clear();
-        self.all_rects_changed = false;
-        self.last_viewport = None;
-        self.committed_store_rev = None;
-        self.inherit_dirty = true;
-        self.inherit_full = true;
-        self.inherit_dirty_roots.clear();
-        self.layout_dirty = true;
-        self.full_layout_needed = true;
     }
 
     pub(super) fn ensure_capacity(&mut self, cap: usize) {
@@ -506,6 +459,9 @@ impl TaffyStoreLayout {
                         self.full_layout_needed = true;
                         force_all_rects = true;
                     } else {
+                        if self.anchored_node_count > 0 {
+                            self.resolve_in_tree_anchors(store, root, viewport, interaction);
+                        }
                         if self.responsive_node_count > 0
                             && (envs_changed || self.responsive_changed_this_pass)
                         {
@@ -542,6 +498,7 @@ impl TaffyStoreLayout {
             media_signature: self.media_signature,
             responsive_node_count: self.responsive_node_count,
             container_node_count: self.container_node_count,
+            has_anchor_fallbacks: self.has_anchor_fallbacks,
             resolved_rtl: &self.resolved_rtl,
             resolved_text: &self.resolved_text,
             subtree_has_responsive: &self.subtree_has_responsive,
@@ -551,6 +508,7 @@ impl TaffyStoreLayout {
             caches: &mut self.caches,
             cached_env_hash: &mut self.cached_env_hash,
             container_records: &mut self.container_records,
+            anchor_fallbacks: self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
             boundary_records: (self.size_container_count > 0)
                 .then_some(&mut self.boundary_records),
             active_container: ActiveContainer::ROOT,
@@ -587,6 +545,9 @@ impl TaffyStoreLayout {
         self.hoisted.compact_if_fragmented();
 
         let envs_changed = self.commit_round_pass(store, root, interaction);
+        if self.anchored_node_count > 0 {
+            self.resolve_in_tree_anchors(store, root, viewport, interaction);
+        }
         let resp_envs_changed = envs_changed && self.responsive_node_count > 0;
         self.responsive_epoch += u64::from(resp_envs_changed);
         if resp_envs_changed && self.refresh_top_layer_after_pass(store, root, interaction) {

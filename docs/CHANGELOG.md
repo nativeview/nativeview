@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## General Element Anchoring, Subtree `anchor_scope`, `anchor-fill` Size Matching & `@container anchored(fallback: ...)` Queries (Slice 1)
+
+- **Core tables (`packages/core/tables`)**:
+  - Added `AnchorSizeMatch` (`None`, `Width`, `Height`, `Both`), `AnchorPlacement`, `AnchorFlags` (`FLIP`, `SHIFT`, `SCOPE_ALL`), `AnchorFallbackKind`, `ResolvedAnchorFallback`, and `Overlay::size_match` without adding any new core tables.
+  - Extended sparse `Responsive` (`packages/core/tables/src/tables/responsive.rs`) with general in-tree anchoring fields (`anchor_name`, `anchor_target`, `anchor_offset_px`, `anchor_placement`, `anchor_size_match`, `anchor_flags`) and `ContainerQuery::anchored_fallback` / `AnchoredFallbackQuery` (`Unset`, `None`, `Any`, `FlipBlock`, `FlipInline`, `FlipBoth`, `SideTop`, `SideBottom`, `SideLeft`, `SideRight`) with `ContainerEnv::anchored_fallback`.
+- **Layout engine & scene integration (`packages/core/layout`)**:
+  - Added scoped anchor lookup (`owner_anchor_scope`, `AnchorIndex`) isolating duplicate anchor names per `anchor_scope: all` subtree and falling back to `DebugId::id`.
+  - Implemented post-layout in-tree anchoring (`TaffyStoreLayout::resolve_in_tree_anchors`) with 1-branch fast exit when no anchored nodes exist, cycle-safe chained anchoring, `anchor-fill` width/height/both sizing with localized subtree relayout, and `StoreLayoutEngine::sync_overlay_anchor_fallbacks` so `@container anchored(fallback: ...)` cascades into overlay and in-tree descendants (including out-of-flow tooltip carets) across Skia, Headless, and `LaidOutScene` native hosts.
+  - Added unit/integration coverage in `packages/core/layout/tests/suite/element_anchoring.rs` (including strictly 0-alloc `CountingAlloc` guards on both non-anchored and warm anchored boundary relayout) and Criterion benchmarks in `packages/core/layout/benches/element_anchoring.rs` (`tab_bar_anchor_fill_retarget`: `4.75 µs`, `scoped_16_cards_relayout`: `11.63 µs`).
+- **Styling & reactive view builders (`packages/core/style`, `packages/core/view`)**:
+  - Added `AnchorStyle` and fluent `TypedStyle` builders (`anchor_name`, `anchor_scope_all`, `anchor_scope`, `anchor_target`, `anchor_fill`, `anchor_fill_both`/`width`/`height`, `anchor_placement`, `anchor_offset`, `anchor_flip`, `anchor_shift`, `on_anchor_fallback`, `on_anchor_fallback_with`).
+  - Added static and reactive fast-lane anchor builders (`anchor_name`, `anchor_target`, `anchor_scope_all`, `anchor_scope`, `anchor_fill`, `anchor_placement`, `anchor_offset`) on `Node`, `LeafNode`, and `TextView`.
+- **Web lowering & CPU-Skia verification (`packages/backends/web`, `packages/backends/skia`)**:
+  - Lowered anchoring and fallback queries in `packages/backends/web` to CSS Anchor Positioning (`anchor-name`, `anchor-scope: all`, `position-anchor`, `position-area`, `anchor-size(width/height)`, `container-type: anchored`, `@container anchored(fallback: ...)`) paired with `[data-nv-anchor-fallback]` / `[data-nv-anchor-side]` companion rules and scoped JS/WASM `OverlayAnchorFallbackManager` fallback (`packages/backends/web/src/wasm/anchor_fallback.rs`).
+  - Verified CPU-Skia pixel output in `skia_tooltip_caret_restyles_on_flip_block_and_anchor_fill_pill_tracks_active_tab`, Web SSR/CSS/WASM compilation (`wasm32-unknown-unknown`), ABI parity (`cargo xtask codegen abi --check`), and architecture invariants.
+
+---
+
 ## Embedded Rust API Reference & Inline Code Auto-Linking (`nativeview-mdx`, `nativeview-docs`, `nativeview-cli`, `nativeview-docs-site`)
 
 - **Binary `api.nv-api` index & symbol resolver (`packages/framework/mdx/src/api/`)**:

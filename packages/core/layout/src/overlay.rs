@@ -4,7 +4,10 @@
 //! Shared across `nativeview-layout` (Skia / native top-layer reconciliation), `nativeview-backend-web`
 //! (CSS Anchor Positioning fallback), and `nativeview-ui` (`nativeview_ui::positioning`).
 
-pub use nativeview_tables::tables::{Alignment, OverlayPlacement as Placement, Side};
+pub use nativeview_tables::tables::{
+    Alignment, AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch,
+    OverlayPlacement as Placement, ResolvedAnchorFallback, Side,
+};
 
 const EPS: f32 = 1e-4;
 
@@ -237,6 +240,8 @@ pub struct ComputedPosition {
     pub flipped: bool,
     /// `true` if viewport clamping shifted the overlay along X or Y.
     pub shifted: bool,
+    /// Resolved collision-fallback tactic and side for `@container anchored(fallback: ...)`.
+    pub fallback: ResolvedAnchorFallback,
 }
 
 #[inline]
@@ -503,6 +508,7 @@ pub fn compute_overlay_position(
         max_height,
         flipped,
         shifted,
+        fallback: ResolvedAnchorFallback::from_placements(options.placement, chosen),
     }
 }
 

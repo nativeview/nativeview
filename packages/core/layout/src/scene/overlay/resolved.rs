@@ -5,7 +5,7 @@
 
 use nativeview_abi::{ColorRgba, NvOverlayFlags, NvOverlayItem};
 use nativeview_store::NodeId;
-use nativeview_tables::tables::{OverlayLayer, OverlayPlacement};
+use nativeview_tables::tables::{OverlayLayer, OverlayPlacement, ResolvedAnchorFallback};
 
 /// Reconciled viewport-space geometry and layer metadata for one open top-layer `Overlay`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,6 +37,8 @@ pub struct ResolvedOverlay {
     /// Live node resolved from `Overlay::anchor_id` (`NodeId::NULL` when unanchored or
     /// unresolved). A press on it never light-dismisses the overlay.
     pub anchor: NodeId,
+    /// Resolved collision-flip fallback tactic and side for `@container anchored(fallback: ...)`.
+    pub fallback: ResolvedAnchorFallback,
 }
 
 impl ResolvedOverlay {

@@ -240,3 +240,115 @@ fn container_name_validation_and_named_rule_wire_roundtrip() {
     assert!(!ContainerRules::validate(&truncated));
     truncated.clear();
 }
+
+#[test]
+fn anchored_fallback_query_classification_matching_and_wire_roundtrip() {
+    use crate::tables::{AnchorFallbackKind, OverlayPlacement, ResolvedAnchorFallback, Side};
+
+    // Placement -> AnchorFallbackKind classification across vertical, horizontal, corner, and cross-axis flips.
+    assert_eq!(
+        AnchorFallbackKind::from_placements(OverlayPlacement::Top, OverlayPlacement::Top),
+        AnchorFallbackKind::None
+    );
+    assert_eq!(
+        AnchorFallbackKind::from_placements(OverlayPlacement::Top, OverlayPlacement::Bottom),
+        AnchorFallbackKind::FlipBlock
+    );
+    assert_eq!(
+        AnchorFallbackKind::from_placements(OverlayPlacement::TopStart, OverlayPlacement::TopEnd),
+        AnchorFallbackKind::FlipInline
+    );
+    assert_eq!(
+        AnchorFallbackKind::from_placements(
+            OverlayPlacement::TopStart,
+            OverlayPlacement::BottomEnd
+        ),
+        AnchorFallbackKind::FlipBoth
+    );
+    assert_eq!(
+        AnchorFallbackKind::from_placements(OverlayPlacement::Left, OverlayPlacement::Right),
+        AnchorFallbackKind::FlipInline
+    );
+    assert_eq!(
+        AnchorFallbackKind::from_placements(OverlayPlacement::LeftStart, OverlayPlacement::LeftEnd),
+        AnchorFallbackKind::FlipBlock
+    );
+    assert_eq!(
+        AnchorFallbackKind::from_placements(
+            OverlayPlacement::LeftStart,
+            OverlayPlacement::RightEnd
+        ),
+        AnchorFallbackKind::FlipBoth
+    );
+    assert_eq!(
+        AnchorFallbackKind::from_placements(OverlayPlacement::Top, OverlayPlacement::Right),
+        AnchorFallbackKind::FlipBoth
+    );
+
+    let fb_flip_block = ResolvedAnchorFallback::from_placements(
+        OverlayPlacement::Bottom,
+        OverlayPlacement::Top,
+    );
+    assert_eq!(fb_flip_block.kind, AnchorFallbackKind::FlipBlock);
+    assert_eq!(fb_flip_block.side, Side::Top);
+
+    let env_anchored = ContainerEnv::anchored(fb_flip_block);
+    assert!(!env_anchored.is_none());
+    assert!(ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock).matches(&env_anchored));
+    assert!(ContainerQuery::anchored_fallback(AnchoredFallbackQuery::Any).matches(&env_anchored));
+    assert!(ContainerQuery::anchored_side(Side::Top).matches(&env_anchored));
+    assert!(!ContainerQuery::anchored_fallback(AnchoredFallbackQuery::None).matches(&env_anchored));
+    assert!(!ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipInline).matches(&env_anchored));
+    assert!(!ContainerQuery::anchored_side(Side::Bottom).matches(&env_anchored));
+    assert!(!ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock).matches(&ContainerEnv::NONE));
+
+    // Combined size + anchored-fallback query requires BOTH conditions.
+    let combined = ContainerQuery::min_width(200)
+        .and_anchored_fallback(AnchoredFallbackQuery::FlipBlock);
+    assert!(combined.is_valid());
+    assert!(!combined.matches(&env_anchored));
+    let env_both = ContainerEnv::inline_size(240.0).with_anchored_fallback(fb_flip_block);
+    assert!(combined.matches(&env_both));
+    let env_narrow = ContainerEnv::inline_size(180.0).with_anchored_fallback(fb_flip_block);
+    assert!(!combined.matches(&env_narrow));
+
+    // Invalid anchored_fallback encodings rejected by is_valid() and wire validator.
+    let mut bad_unset = ContainerQuery::anchored_fallback(AnchoredFallbackQuery::Unset);
+    assert!(!bad_unset.is_valid());
+    bad_unset.anchored_fallback = 99;
+    assert!(!bad_unset.is_valid());
+    let mut stray_payload = ContainerQuery::min_width(100);
+    stray_payload.anchored_fallback = AnchoredFallbackQuery::FlipBlock as u8;
+    assert!(!stray_payload.is_valid());
+
+    // Wire roundtrip through ContainerRules.
+    let rules = ContainerRules::new(vec![
+        ContainerRule::new(
+            ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+            RowPatch::new().opacity(0.5),
+        ),
+        ContainerRule::new(
+            ContainerQuery::anchored_side(Side::Top),
+            RowPatch::new().opacity(0.75),
+        ),
+    ]);
+    let mut words = Vec::new();
+    assert!(rules.write_words(&mut words));
+    assert!(ContainerRules::validate(&words));
+    let vw = ValidatedWords::<ContainerRules>::try_new(&words).unwrap();
+    let decoded: Vec<_> = ContainerRules::view(vw).iter().collect();
+    assert_eq!(decoded.len(), 2);
+    assert_eq!(
+        decoded[0].0.anchored_fallback_opt(),
+        Some(AnchoredFallbackQuery::FlipBlock)
+    );
+    assert_eq!(
+        decoded[1].0.anchored_fallback_opt(),
+        Some(AnchoredFallbackQuery::SideTop)
+    );
+
+    // Corrupting anchored_fallback discriminant to out-of-range value fails validate().
+    let mut corrupted = words.clone();
+    corrupted[3] = (corrupted[3] & !0x0000_FF00) | (42u32 << 8);
+    assert!(!ContainerRules::validate(&corrupted));
+}

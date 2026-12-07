@@ -932,3 +932,89 @@ fn letter_spacing_and_italic_round_trip_merge_clear_and_override() {
         "clearing sole Typography field must detach Typography"
     );
 }
+
+#[test]
+fn typed_style_element_anchoring_scope_fill_and_fallback_roundtrip() {
+    use nativeview_style::OVERRIDE_ANCHOR;
+    use nativeview_tables::container::AnchoredFallbackQuery;
+    use nativeview_tables::tables::{
+        AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerRules, Responsive,
+    };
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let s1 = TypedStyle::new()
+        .anchor_name("active-tab")
+        .anchor_scope_all()
+        .anchor_target("other")
+        .anchor_fill_both()
+        .anchor_placement(AnchorPlacement::TopStart)
+        .anchor_offset(6.0)
+        .anchor_flip(true)
+        .anchor_shift(true)
+        .on_anchor_fallback_with(AnchoredFallbackQuery::FlipBlock, |p| {
+            p.bg(ColorRgba::rgb(220, 38, 38))
+        });
+
+    {
+        let mut tx = store.tx();
+        s1.apply_to_tx(&mut tx, node);
+        tx.commit_into(&mut changes);
+    }
+    let resp = store.try_row::<Responsive>(node).expect("Responsive row");
+    assert_eq!(resp.anchor_name(), "active-tab");
+    assert_eq!(resp.anchor_target(), "other");
+    assert_eq!(resp.anchor_offset_px(), 6.0);
+    assert_eq!(resp.anchor_placement(), AnchorPlacement::TopStart);
+    assert_eq!(resp.anchor_size_match(), AnchorSizeMatch::Both);
+    assert_eq!(
+        resp.anchor_flags(),
+        AnchorFlags::SCOPE_ALL | AnchorFlags::FLIP | AnchorFlags::SHIFT
+    );
+    let crules = store.resource::<ContainerRules>(resp.container_rules()).unwrap();
+    assert_eq!(crules.len(), 1);
+    assert_eq!(
+        crules.iter().next().unwrap().0.anchored_fallback_opt(),
+        Some(AnchoredFallbackQuery::FlipBlock)
+    );
+
+    // Merge overrides individual anchor fields cleanly.
+    let merged = s1.clone().merged(&TypedStyle::new().anchor_fill_width().anchor_offset(12.0));
+    let ma = merged.anchor.as_deref().unwrap();
+    assert_eq!(ma.anchor_name.as_deref(), Some("active-tab"));
+    assert_eq!(ma.anchor_size_match, Some(AnchorSizeMatch::Width));
+    assert_eq!(ma.anchor_offset_px, Some(12.0));
+
+    // OVERRIDE_ANCHOR protects standalone anchor_name from being clobbered.
+    let mut ov = StyleOverrideMask::new();
+    ov.mark_extra(OVERRIDE_ANCHOR);
+    {
+        let mut tx = store.tx();
+        TypedStyle::new()
+            .anchor_name("clobbered")
+            .apply_to_tx_with_prev(Some(&s1), &mut tx, node, Some(&ov));
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(store.row::<Responsive>(node).anchor_name(), "active-tab");
+
+    // Clear diff resets anchor fields when unmasked.
+    {
+        let mut tx = store.tx();
+        s1.clear_diff_from(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    let cleared = store.row::<Responsive>(node);
+    assert_eq!(cleared.anchor_name(), "");
+    assert_eq!(cleared.anchor_target(), "");
+    assert_eq!(cleared.anchor_size_match(), AnchorSizeMatch::None);
+    assert_eq!(cleared.anchor_flags(), AnchorFlags::EMPTY);
+}

@@ -216,15 +216,19 @@ impl CssConditionalQuery for ContainerQuery {
 }
 
 /// One compiled, content-addressed conditional rule
-/// (`@media|@container <condition>{.<class_name>{<decls>}}`).
+/// (`@media|@container <condition>{.<class_name>{<decls>}}`), with an optional ancestor attribute
+/// fallback selector for `@container anchored(fallback: ...)` / side queries on browsers without
+/// native CSS anchored container queries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledConditionalRule {
     /// Conditional rule tier (`Media` or `Container`).
     pub tier: ConditionalTier,
     /// Content-addressed CSS class name.
     pub class_name: String,
-    /// Serialized `@media` or `@container` predicate condition.
+    /// Serialized `@media` or `@container` predicate condition (may be empty for side-only fallback rules).
     pub condition: String,
+    /// Optional ancestor attribute selector (e.g. `[data-nv-anchor-fallback="flip-block"]`).
+    pub fallback_selector: Option<&'static str>,
     /// CSS declarations applied when the condition matches.
     pub decls: String,
 }
@@ -243,35 +247,60 @@ impl CompiledConditionalRule {
         condition: String,
         decls: String,
     ) -> Self {
+        Self::new_with_fallback(naming, tier, condition, None, decls)
+    }
+
+    /// Same as [`Self::new_with`], attaching an optional ancestor attribute fallback selector.
+    pub fn new_with_fallback(
+        naming: CssClassNaming,
+        tier: ConditionalTier,
+        condition: String,
+        fallback_selector: Option<&'static str>,
+        decls: String,
+    ) -> Self {
+        let fb_bytes = fallback_selector.map_or(&[][..], str::as_bytes);
         let class_name = format_content_class_with(
             naming,
             tier.class_prefix(),
             tier.compact_class_prefix(),
-            &[condition.as_bytes(), &[0], decls.as_bytes()],
+            &[condition.as_bytes(), &[0], fb_bytes, &[0], decls.as_bytes()],
         );
         Self {
             tier,
             class_name,
             condition,
+            fallback_selector,
             decls,
         }
     }
 
-    /// Appends `@media|@container {condition}{.{class_name}{decls}}` into `out`.
+    /// Appends `@media|@container {condition}{.{class_name}{decls}}` (and optional fallback
+    /// ancestor attribute rule) into `out`.
     pub fn write_css_rule_into(&self, out: &mut String) {
-        out.push_str(self.tier.at_rule());
-        out.push_str(&self.condition);
-        out.push_str("{.");
-        out.push_str(&self.class_name);
-        out.push('{');
-        out.push_str(&self.decls);
-        out.push_str("}}");
+        if !self.condition.is_empty() {
+            out.push_str(self.tier.at_rule());
+            out.push_str(&self.condition);
+            out.push_str("{.");
+            out.push_str(&self.class_name);
+            out.push('{');
+            out.push_str(&self.decls);
+            out.push_str("}}");
+        }
+        if let Some(sel) = self.fallback_selector {
+            out.push_str(sel);
+            out.push_str(" .");
+            out.push_str(&self.class_name);
+            out.push('{');
+            out.push_str(&self.decls);
+            out.push('}');
+        }
     }
 
     /// Formats the complete conditional rule string.
     pub fn to_css_rule(&self) -> String {
+        let fb_len = self.fallback_selector.map_or(0, |s| s.len() + self.class_name.len() + self.decls.len() + 8);
         let mut out = String::with_capacity(
-            self.condition.len() + self.class_name.len() + self.decls.len() + 16,
+            self.condition.len() + self.class_name.len() + self.decls.len() + fb_len + 16,
         );
         self.write_css_rule_into(&mut out);
         out
@@ -308,7 +337,7 @@ fn push_show_on_rules(
 }
 
 /// Writes a deterministic CSS `@container` condition with an optional validated container name
-/// (`{name} ({min} <= width < {max + 1}px)`).
+/// (`{name} ({min} <= width < {max + 1}px)` and/or `anchored(fallback: ...)`).
 pub fn write_named_container_css_condition(
     name: Option<&str>,
     query: &ContainerQuery,
@@ -317,6 +346,7 @@ pub fn write_named_container_css_condition(
     if !query.is_valid() {
         return false;
     }
+    let start = out.len();
     if let Some(n) = name {
         if !is_valid_container_name(n) {
             return false;
@@ -337,6 +367,20 @@ pub fn write_named_container_css_condition(
         }
         first = false;
         write_range_clause(out, feature, min.map(u32::from), max.map(|m| u32::from(m) + 1));
+    }
+    if let Some(fb) = query.anchored_fallback_opt() {
+        let Some(clause) = fb.css_anchored_clause() else {
+            out.truncate(start);
+            return false;
+        };
+        if !first {
+            out.push_str(" and ");
+        }
+        first = false;
+        out.push_str(clause);
+    }
+    if first {
+        out.truncate(start);
     }
     !first
 }
@@ -387,12 +431,18 @@ pub fn compile_node_container_rules_view_with(
     out: &mut Vec<CompiledConditionalRule>,
 ) {
     for rule in rules.iter_named() {
-        if rule.patch.is_empty() {
+        if rule.patch.is_empty() || !rule.query.is_valid() {
             continue;
         }
         let mut condition = String::new();
         let name = rule.name.as_ref().map(|b| b.as_str());
-        if !write_named_container_css_condition(name, &rule.query, &mut condition) {
+        let has_native_cond = write_named_container_css_condition(name, &rule.query, &mut condition);
+        let fallback_selector = rule
+            .query
+            .anchored_fallback_opt()
+            .filter(|_| !rule.query.queries_size())
+            .and_then(|fb| fb.fallback_attr_selector());
+        if !has_native_cond && fallback_selector.is_none() {
             continue;
         }
         let mut decls = String::new();
@@ -402,7 +452,13 @@ pub fn compile_node_container_rules_view_with(
         }
         push_unique_media(
             out,
-            CompiledConditionalRule::new_with(naming, ConditionalTier::Container, condition, decls),
+            CompiledConditionalRule::new_with_fallback(
+                naming,
+                ConditionalTier::Container,
+                condition,
+                fallback_selector,
+                decls,
+            ),
         );
     }
 }

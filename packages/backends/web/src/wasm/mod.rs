@@ -1,5 +1,6 @@
 //! Live `wasm32` DOM reconciliation, state-preserving moves, focus recovery, microtasks, and scroll sync.
 
+pub(crate) mod anchor_fallback;
 pub(crate) mod anchors;
 pub(crate) mod dom;
 pub(crate) mod dom_move;

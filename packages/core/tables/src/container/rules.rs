@@ -59,9 +59,9 @@ const fn pack_container_query(q: ContainerQuery) -> (u32, u32, u32) {
     let w0 = (q.min_width_px as u32) | ((q.max_width_px as u32) << 16);
     let w1 = (q.min_height_px as u32) | ((q.max_height_px as u32) << 16);
     let w2 = (q.flags as u32)
-        | ((q._pad[0] as u32) << 8)
-        | ((q._pad[1] as u32) << 16)
-        | ((q._pad[2] as u32) << 24);
+        | ((q.anchored_fallback as u32) << 8)
+        | ((q._pad[0] as u32) << 16)
+        | ((q._pad[1] as u32) << 24);
     (w0, w1, w2)
 }
 
@@ -73,11 +73,8 @@ const fn unpack_container_query(w0: u32, w1: u32, w2: u32) -> ContainerQuery {
         min_height_px: (w1 & 0xFFFF) as u16,
         max_height_px: (w1 >> 16) as u16,
         flags: (w2 & 0xFF) as u8,
-        _pad: [
-            ((w2 >> 8) & 0xFF) as u8,
-            ((w2 >> 16) & 0xFF) as u8,
-            ((w2 >> 24) & 0xFF) as u8,
-        ],
+        anchored_fallback: ((w2 >> 8) & 0xFF) as u8,
+        _pad: [((w2 >> 16) & 0xFF) as u8, ((w2 >> 24) & 0xFF) as u8],
     }
 }
 

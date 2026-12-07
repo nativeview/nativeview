@@ -21,6 +21,7 @@ mod container_query_spec;
 mod container_query_zero_alloc;
 mod container_r4_remediation;
 mod container_r4_review;
+mod element_anchoring;
 mod flex1d_zero_alloc;
 mod focus_traversal;
 mod gesture_arena;

@@ -12,6 +12,7 @@ pub mod interaction;
 pub mod layout;
 pub mod overlay;
 pub mod resources;
+pub mod responsive;
 pub mod scroll;
 pub mod visual;
 
@@ -31,8 +32,9 @@ pub use layout::{
     GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
 };
 pub use overlay::{
-    Alignment, Overlay, OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, Side,
-    TopLayerState, DEFAULT_OVERLAY_BACKDROP,
+    Alignment, AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch, Overlay,
+    OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, ResolvedAnchorFallback,
+    Side, TopLayerState, DEFAULT_OVERLAY_BACKDROP,
 };
 pub use resources::{
     AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,
@@ -41,16 +43,17 @@ pub use resources::{
     ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules, StateRulesIter,
     StateRulesView,
 };
+pub use responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 pub use scroll::{
     OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut, ScrollRef, Scrollbars,
 };
 pub use visual::{
     FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, OverflowWrap,
-    Responsive, ResponsiveMut, ResponsiveRef, TextAlign, TextContent, TextContentMut,
-    TextContentRef, TextDecoration, Transform, TransformMut, TransformRef, Typography,
-    TypographyMut, TypographyRef, UserSelect, VerticalAlign, Visibility, Visual, VisualMut,
-    VisualRef, WhiteSpace, WordBreak, is_translucent_opacity, outline_outset_extent,
-    resolve_inherited_font, resolve_inherited_font_explicit, resolve_inherited_font_or_override,
+    TextAlign, TextContent, TextContentMut, TextContentRef, TextDecoration, Transform,
+    TransformMut, TransformRef, Typography, TypographyMut, TypographyRef, UserSelect,
+    VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace, WordBreak,
+    is_translucent_opacity, outline_outset_extent, resolve_inherited_font,
+    resolve_inherited_font_explicit, resolve_inherited_font_or_override,
 };
 
 pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};

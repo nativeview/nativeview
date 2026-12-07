@@ -60,6 +60,8 @@ pub const OVERRIDE_CONTAINER_RULES: u32 = 1 << 24;
 pub const OVERRIDE_TOUCH_ACTION: u32 = 1 << 25;
 /// Standalone modifier override bit for `Typography::letter_spacing`.
 pub const OVERRIDE_LETTER_SPACING: u32 = 1 << 26;
+/// Standalone modifier override bit for `Responsive::anchor_*` element-anchoring fields.
+pub const OVERRIDE_ANCHOR: u32 = 1 << 27;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u32 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -91,7 +93,7 @@ pub const OVERRIDE_INTERACTION_EXTRA_BITS: u32 =
         | OVERRIDE_STATE_RULES;
 /// Combined extra override bits affecting the `Responsive` table.
 pub const OVERRIDE_RESPONSIVE_EXTRA_BITS: u32 =
-    OVERRIDE_SHOW_ON | OVERRIDE_RESPONSIVE | OVERRIDE_CONTAINER_RULES;
+    OVERRIDE_SHOW_ON | OVERRIDE_RESPONSIVE | OVERRIDE_CONTAINER_RULES | OVERRIDE_ANCHOR;
 
 /// Maps `StyleMask` color bits (`S_BG | S_TEXT_COLOR | S_BORDER_COLOR`) to `STYLE_COLOR_*`.
 #[inline]

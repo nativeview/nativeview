@@ -18,7 +18,7 @@ use super::super::boundary::BoundaryLayoutInfo;
 use super::super::flex1d::{Flex1dEntry, prepare_simple_flex_1d, try_compute_simple_flex_1d};
 use super::scope::{
     ActiveContainer, ContainerRecord, ContainerScope, PaddingBorder, container_name_key_of,
-    scope_of,
+    scope_with_anchors,
 };
 use super::super::view::{LayoutView, ix};
 use super::super::responsive::{
@@ -70,11 +70,16 @@ impl<'s> LayoutView<'s> {
     /// a containing block or the top layer lays out (whichever algorithm reads their style).
     #[inline]
     pub(crate) fn scope_for(&self, id: NodeId) -> ContainerScope {
-        if self.container_node_count == 0 {
+        if self.container_node_count == 0 && !self.has_anchor_fallbacks {
             return ContainerScope::default();
         }
         if self.active_container.owner != id && self.is_out_of_flow_candidate(id) {
-            return scope_of(self.store, self.container_records, id);
+            return scope_with_anchors(
+                self.store,
+                self.container_records,
+                self.anchor_fallbacks,
+                id,
+            );
         }
         self.active_container.scope_for(id)
     }
@@ -95,10 +100,15 @@ impl<'s> LayoutView<'s> {
     /// being measured: its nearest container ancestor recorded its scope when it was entered in
     /// this very descent (O(depth), no stack scan).
     pub(crate) fn scope_seen_by(&self, id: NodeId) -> ContainerScope {
-        if self.container_node_count == 0 {
+        if self.container_node_count == 0 && !self.has_anchor_fallbacks {
             return ContainerScope::default();
         }
-        scope_of(self.store, self.container_records, id)
+        scope_with_anchors(
+            self.store,
+            self.container_records,
+            self.anchor_fallbacks,
+            id,
+        )
     }
 
     /// O(1) cache key of a responsive subtree rooted at `id`: media signature + container chain
@@ -125,7 +135,12 @@ impl<'s> LayoutView<'s> {
         n: taffy::NodeId,
         inputs: LayoutInput,
     ) -> LayoutOutput {
-        let scope = scope_of(self.store, self.container_records, self.id_of(n));
+        let scope = scope_with_anchors(
+            self.store,
+            self.container_records,
+            self.anchor_fallbacks,
+            self.id_of(n),
+        );
         let saved = std::mem::replace(&mut self.active_container, ActiveContainer::detached(scope));
         let out = self.compute_child_layout_inner(n, inputs);
         self.active_container = saved;
@@ -201,7 +216,7 @@ impl<'s> LayoutView<'s> {
                 } else {
                     0.0
                 };
-                let inner = enclosing.nested(
+                let mut inner = enclosing.nested(
                     id,
                     p_ct,
                     contained.size.width,
@@ -209,6 +224,11 @@ impl<'s> LayoutView<'s> {
                     padding_border,
                     name_key,
                 );
+                if tree.has_anchor_fallbacks
+                    && let Some(fb) = tree.anchor_fallbacks.and_then(|f| f.get(id))
+                {
+                    inner = inner.with_anchored_fallback(fb);
+                }
                 inputs.known_dimensions.width = Some(contained.size.width);
                 inputs.known_dimensions_are_definite.width = true;
                 if p_ct == ContainerType::Size {
@@ -236,10 +256,21 @@ impl<'s> LayoutView<'s> {
                     let entered = tree.active_container.entering(id, inner);
                     saved_active = Some(std::mem::replace(&mut tree.active_container, entered));
                 }
-            } else if inputs.run_mode == RunMode::PerformLayout {
-                tree.container_records.clear_slot(id.index());
-                if let Some(br) = tree.boundary_records.as_deref_mut() {
-                    br.clear_slot(id.index());
+            } else {
+                if inputs.run_mode == RunMode::PerformLayout {
+                    tree.container_records.clear_slot(id.index());
+                    if let Some(br) = tree.boundary_records.as_deref_mut() {
+                        br.clear_slot(id.index());
+                    }
+                }
+                if tree.has_anchor_fallbacks
+                    && !is_contents
+                    && has_children
+                    && let Some(fb) = tree.anchor_fallbacks.and_then(|f| f.get(id))
+                {
+                    let inner = tree.scope_for(id).with_anchored_fallback(fb);
+                    let entered = tree.active_container.entering(id, inner);
+                    saved_active = Some(std::mem::replace(&mut tree.active_container, entered));
                 }
             }
 

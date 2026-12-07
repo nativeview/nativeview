@@ -521,6 +521,42 @@ impl TypedStyle {
         {
             tx.edit::<Responsive>(node).container_name(cname.as_ref());
         }
+        if (ov_extra & crate::OVERRIDE_ANCHOR == 0)
+            && let Some(ref a) = self.anchor
+            && ((prev_ov_extra & crate::OVERRIDE_ANCHOR != 0)
+                || !prev.is_some_and(|p| p.anchor.as_deref() == Some(a.as_ref())))
+        {
+            let mut row = tx.edit::<Responsive>(node);
+            if let Some(ref name) = a.anchor_name {
+                row = row.anchor_name(name.as_ref());
+            }
+            if let Some(ref target) = a.anchor_target {
+                row = row.anchor_target(target.as_ref());
+            }
+            if let Some(off) = a.anchor_offset_px {
+                row = row.anchor_offset_px(off);
+            }
+            if let Some(pl) = a.anchor_placement {
+                row = row.anchor_placement(pl);
+            }
+            if let Some(sm) = a.anchor_size_match {
+                row = row.anchor_size_match(sm);
+            }
+            if a.anchor_scope_all.is_some() || a.anchor_flip.is_some() || a.anchor_shift.is_some() {
+                let mut flags = nativeview_tables::tables::AnchorFlags::EMPTY;
+                if a.anchor_scope_all.unwrap_or(false) {
+                    flags |= nativeview_tables::tables::AnchorFlags::SCOPE_ALL;
+                }
+                if a.anchor_flip.unwrap_or(false) {
+                    flags |= nativeview_tables::tables::AnchorFlags::FLIP;
+                }
+                if a.anchor_shift.unwrap_or(false) {
+                    flags |= nativeview_tables::tables::AnchorFlags::SHIFT;
+                }
+                row = row.anchor_flags(flags);
+            }
+            let _ = row;
+        }
         if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
             && let Some(ref rules) = self.container_rules
             && !rules.is_empty()

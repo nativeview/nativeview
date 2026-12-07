@@ -47,6 +47,8 @@ define_bitflags! {
         const HAS_CQ_UNIT = 1 << 5;
         /// Has `StateRules` that patch `Transform` (containing-block candidacy).
         const HAS_STATE_TRANSFORM = 1 << 6;
+        /// Has a non-empty `Responsive::anchor_target` (in-tree positioned element anchoring).
+        const ANCHORED = 1 << 7;
     }
 }
 
@@ -55,7 +57,10 @@ impl NodeStyleFlags {
     #[inline]
     pub(crate) fn of(store: &NodeStore, id: NodeId) -> Self {
         let mut flags = Self::empty();
-        flags.set(Self::RESPONSIVE, store.has::<Responsive>(id));
+        if let Some(resp) = store.try_row::<Responsive>(id) {
+            flags.set(Self::RESPONSIVE, resp.has_responsive_rules());
+            flags.set(Self::ANCHORED, resp.has_anchor_target());
+        }
         flags.set(Self::CONTAINER, node_may_be_container(store, id));
         flags.set(Self::OUT_OF_FLOW, node_may_be_out_of_flow(store, id));
         let box_node = store.is_live(id) && !store.is_inline(id);
@@ -144,7 +149,15 @@ impl TaffyStoreLayout {
         }
         if self.container_node_count > 0 {
             self.container_records.ensure_len(cap);
+        }
+        if self.container_node_count > 0
+            || self.anchored_node_count > 0
+            || self.has_anchor_fallbacks
+        {
             self.resolved_container_scope.ensure_len(cap);
+        }
+        if self.anchored_node_count > 0 || self.has_anchor_fallbacks {
+            self.anchor_fallbacks.ensure_len(cap);
         }
         if self.size_container_count > 0 {
             self.boundary_records.ensure_len(cap);
@@ -174,6 +187,7 @@ impl TaffyStoreLayout {
         self.responsive_node_count = 0;
         self.container_node_count = 0;
         self.size_container_count = 0;
+        self.anchored_node_count = 0;
         self.responsive_tree_dirty = true;
         for i in 0..store.capacity().min(self.style_flags.len()) {
             if let Some(id) = store.id_at(i) {
@@ -223,6 +237,14 @@ impl TaffyStoreLayout {
             } else {
                 self.size_container_count = self.size_container_count.saturating_sub(1);
                 self.boundary_records.clear_slot(idx);
+            }
+        }
+        if flipped(NodeStyleFlags::ANCHORED) {
+            if now.contains(NodeStyleFlags::ANCHORED) {
+                self.anchored_node_count += 1;
+            } else {
+                self.anchored_node_count = self.anchored_node_count.saturating_sub(1);
+                self.anchor_fallbacks.clear_slot(idx);
             }
         }
     }
