@@ -28,24 +28,24 @@ final class NvTvOsRemoteAndFocusTests: XCTestCase {
         let ctrl = try! NvSurfaceController(getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil)
         ctrl.pump()
 
-        // Unfocused -> commands target root (node 1).
-        XCTAssertEqual(ctrl.focusedNodeId, 0)
-        ctrl.dispatchEvent(NvTvRemoteCommand.playPause.makeKeyDownEvent(
-            surfaceId: ctrl.surfaceId,
-            nodeId: ctrl.focusedNodeId != 0 ? ctrl.focusedNodeId : NodeId.root.raw,
-            timestampUs: 100
-        ))
-        XCTAssertEqual(MockRuntime.shared.dispatched.last?.first?.nodeId, NodeId.root.raw)
-        XCTAssertEqual(MockRuntime.shared.dispatched.last?.first?.payload, .key(key: "MediaPlayPause"))
+        // Capture a single live resolver closure once (matching `.nvTvRemoteControls` before focus changes).
+        let resolveTarget: () -> UInt32 = { ctrl.tvRemoteTargetNodeId }
 
-        // Focused tile -> directional & Select commands target focused tile.
+        // Unfocused -> live resolver & tvOS tap Select target root (node 1).
+        XCTAssertEqual(ctrl.focusedNodeId, 0)
+        XCTAssertEqual(resolveTarget(), NodeId.root.raw)
+        ctrl.dispatchTvRemoteCommand(.select, timestampUs: 100)
+        XCTAssertEqual(MockRuntime.shared.dispatched.last?.first?.nodeId, NodeId.root.raw)
+        XCTAssertEqual(MockRuntime.shared.dispatched.last?.first?.payload, .key(key: "Select"))
+
+        // Focus tile WITHOUT recreating `resolveTarget` (non-@Published `focusedNodeId` changes live).
         MockRuntime.shared.hitResult = tile.raw
         ctrl.focusOnPress(at: CGPoint(x: 200, y: 200))
         XCTAssertEqual(ctrl.focusedNodeId, tile.raw)
+        XCTAssertEqual(resolveTarget(), tile.raw, "captured resolveNodeId closure must see live focusedNodeId")
 
         for cmd in [NvTvRemoteCommand.up, .down, .left, .right, .select, .playPause] {
-            let target = ctrl.focusedNodeId != 0 ? ctrl.focusedNodeId : NodeId.root.raw
-            ctrl.dispatchEvent(cmd.makeKeyDownEvent(surfaceId: ctrl.surfaceId, nodeId: target, timestampUs: 200))
+            ctrl.dispatchTvRemoteCommand(cmd, timestampUs: 200)
             let sent = MockRuntime.shared.dispatched.last?.first
             XCTAssertEqual(sent?.kind, .keyDown)
             XCTAssertEqual(sent?.nodeId, tile.raw)
@@ -184,16 +184,18 @@ final class NvTvOsRemoteAndFocusTests: XCTestCase {
         XCTAssertEqual(insets4k.top, 108.0, accuracy: 1e-4)
         XCTAssertEqual(insets4k.edgeInsets, EdgeInsets(top: 108, leading: 192, bottom: 108, trailing: 192))
 
-        // Exercise view modifier construction with both nil and non-nil Menu close handlers.
+        // Exercise view modifier construction with live resolveNodeId closures and nil/non-nil Menu close handlers.
+        var dynamicTarget: UInt32 = 1
         _ = Color.clear.nvTvRemoteControls(
             surfaceId: 1,
-            nodeId: 2,
+            resolveNodeId: { dynamicTarget },
             applyTitleSafeOverscan: true,
             onCloseRequest: nil
         ) { _ in }
+        dynamicTarget = 2
         _ = Color.clear.nvTvRemoteControls(
             surfaceId: 1,
-            nodeId: 2,
+            resolveNodeId: { dynamicTarget },
             applyTitleSafeOverscan: false,
             onCloseRequest: {}
         ) { _ in }

@@ -166,7 +166,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         backend.setFrameListener(new SurfaceBackend.FrameListener() {
             @Override public void onFrame(SceneReader scene, FrameHost host) {
                 renderer.apply(scene, host);
-                if (!destroyed && isAttachedToWindow()) back.update(renderer.closeTarget());
+                if (!destroyed && isAttachedToWindow()) back.update(renderer.closeTarget(), renderer.hasBackHandler());
             }
             @Override public void afterFrame(FrameHost host) { renderer.afterFrame(host); }
         });
@@ -499,7 +499,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         if (destroyed) return;
         insetsBridge.attach();
         reducedMotionObserver.register();
-        back.update(renderer.closeTarget());
+        back.update(renderer.closeTarget(), renderer.hasBackHandler());
         if (getWidth() > 0 && getHeight() > 0) {
             updateViewport(getWidth(), getHeight());
         }

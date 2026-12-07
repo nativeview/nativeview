@@ -459,7 +459,7 @@ final class RuntimeSceneTest {
         s.attach(h, slabs);
         final int[] sink = new int[1];
         final IntConsumer noDismiss = id -> sink[0] += id;
-        final long bytes = Alloc.bytes(() -> {
+        final Runnable body = () -> {
             for (int frame = 0; frame < 64; frame++) {
                 s.attach(h, slabs);
                 for (int d = 0; d < s.dirtyCount(); d++) {
@@ -474,7 +474,9 @@ final class RuntimeSceneTest {
                 s.detach();
                 sink[0] += (int) o.pressOutcome(50f, 50f, child(b), noDismiss) + s.facts().closeTarget() + s.facts().topmostModal();
             }
-        });
+        };
+        for (int w = 0; w < 256; w++) body.run(); // Warm past HotSpot C2 compilation before measuring steady-state allocs.
+        final long bytes = Alloc.bytes(body);
         c.eq(bytes, 0, "steady-state packed attach + O(1) reads + overlay policy + detach allocate nothing");
     }
 }

@@ -44,6 +44,7 @@ final class NvOverlayLayer {
     private final List<View> desired = new ArrayList<>();
     private int modal;
     private int closeTarget;
+    private boolean hasBackHandler;
     /** Shared top-layer focus bookkeeping (nested modals, popovers inside modals, removed openers). */
     private final OverlayFocusRestore overlayFocus = new OverlayFocusRestore();
     /** Reusable zero-alloc focus host adapter bound for each {@link #reconcile}/{@link #afterFrame}. */
@@ -72,6 +73,11 @@ final class NvOverlayLayer {
     /** The {@code close_target} fact: non-zero iff a forwarded {@code Escape} / {@code GoBack} closes it. */
     int closeTarget() {
         return closeTarget;
+    }
+
+    /** Whether the runtime's {@code back_handler} fact is non-zero (KeyDown default action / listener). */
+    boolean hasBackHandler() {
+        return hasBackHandler;
     }
 
     /** Consumes whether the immediately preceding raw touch release already targeted a node in core. */
@@ -121,6 +127,7 @@ final class NvOverlayLayer {
         int scrimIdx = 0;
         final int nextModal = s.facts().topmostModal();
         closeTarget = s.facts().closeTarget();
+        hasBackHandler = s.facts().backHandler() != 0;
         final OverlaySlab ov = s.overlays();
         overlayRoot.bind(ov, surface, density);
         // Overlays below the topmost modal are inert like the content beneath them.
@@ -238,6 +245,7 @@ final class NvOverlayLayer {
         overlayRoot.bind(null, null, 1f);
         modal = 0;
         closeTarget = 0;
+        hasBackHandler = false;
         overlayFocus.clear();
         focusHost.unbind();
         setInert(contentRoot, false);

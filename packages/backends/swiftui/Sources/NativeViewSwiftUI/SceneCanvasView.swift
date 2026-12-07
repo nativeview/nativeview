@@ -331,7 +331,8 @@ public struct NvSceneCanvasView: View {
                 .onChange(of: displayScale) { controller.resize(geo.size, scale: $0) }
         })
         .nvTvRemoteControls(
-            surfaceId: controller.surfaceId, nodeId: controller.focusedNodeId != 0 ? controller.focusedNodeId : NodeId.root.raw,
+            surfaceId: controller.surfaceId,
+            resolveNodeId: { [controller] in controller.tvRemoteTargetNodeId },
             onCloseRequest: store.closeRequestTarget != nil ? { controller.forwardCloseKeyPress(CloseRequestKey.goBack) } : nil
         ) { controller.dispatchEvent($0) }
         .nvWatchCrownScroll { dy in
@@ -406,7 +407,7 @@ public struct NvSceneCanvasView: View {
             }.accessibilityHidden(true).contentShape(Rectangle())
             #if os(tvOS)
             canvas.onTapGesture {
-                controller.dispatchEvent(NvTvRemoteCommand.select.makeKeyDownEvent(surfaceId: controller.surfaceId))
+                controller.dispatchTvRemoteCommand(.select)
             }
             #else
             canvas.nvScenePointerInput(controller.scenePointers)

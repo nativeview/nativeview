@@ -31,10 +31,21 @@ import java.nio.ByteBuffer
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TvBackForwardingTest {
-    /** Minimal hosting Activity matching `NvMainActivity`'s `dispatchKeyEvent` + `onBackPressed`. */
+    /** Minimal hosting Activity matching `NvMainActivity`'s `dispatchKeyEvent`, `onBackPressed`, and API 33+ `OnBackInvokedDispatcher`. */
     class HostActivity : Activity() {
         var surface: NvAndroidViewSurface? = null
         var superBackCount: Int = 0
+        val backCallbacks = ArrayList<android.window.OnBackInvokedCallback>()
+        private val testBackDispatcher = object : android.window.OnBackInvokedDispatcher {
+            override fun registerOnBackInvokedCallback(priority: Int, callback: android.window.OnBackInvokedCallback) {
+                backCallbacks.add(callback)
+            }
+            override fun unregisterOnBackInvokedCallback(callback: android.window.OnBackInvokedCallback) {
+                backCallbacks.remove(callback)
+            }
+        }
+
+        override fun getOnBackInvokedDispatcher(): android.window.OnBackInvokedDispatcher = testBackDispatcher
 
         override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)
@@ -294,6 +305,48 @@ class TvBackForwardingTest {
         assertEquals(NvSceneFacts.CLOSE_KEY_GO_BACK, backend.sent[1].key(0))
         assertEquals(NvSceneFacts.CLOSE_KEY_ESCAPE, backend.sent[2].key(0))
         assertEquals(NvSceneFacts.CLOSE_KEY_ESCAPE, backend.sent[3].key(0))
+        surface.destroy()
+    }
+
+    @Test
+    fun api33PredictiveBackRegistersOnBackInvokedForBackHandlerFactAndRespectsDisposition() {
+        val backend = RecordingBackend()
+        val (activity, surface) = mountHost(backend)
+
+        // 1. Plain scene with neither overlay nor back handler -> no callback registered (predictive back intact).
+        backend.nextScene = plainScene(1L)
+        surface.render()
+        assertTrue(
+            "no OnBackInvokedCallback when closeTarget == 0 && !backHandler",
+            activity.backCallbacks.isEmpty(),
+        )
+
+        // 2. Runtime publishes back_handler = 1 (e.g. TvRuntimeInput::with_on_back) with closeTarget == 0.
+        backend.nextScene = plainScene(2L).facts(closeTarget = 0, topmostModal = 0, backHandler = true)
+        surface.render()
+        assertEquals(
+            "OnBackInvokedCallback must register on API 33+ when backHandler fact is set",
+            1,
+            activity.backCallbacks.size,
+        )
+
+        // 2a. Runtime consumes GoBack -> Activity stays alive and callback stays registered.
+        backend.dispositionForEvent = { NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED }
+        activity.backCallbacks.last().onBackInvoked()
+        assertFalse("Activity must stay alive when API 33+ OnBackInvokedCallback is consumed by runtime", activity.isFinishing)
+        assertEquals(1, activity.backCallbacks.size)
+        assertEquals(2, backend.sent.size)
+        assertEquals(NvSceneFacts.CLOSE_KEY_GO_BACK, backend.sent[0].key(0))
+        assertTrue(backend.sent[0].isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_KEY_DOWN))
+        assertTrue(backend.sent[1].isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_KEY_UP))
+
+        // 2b. Runtime passes through (e.g. TV root route) -> callback unregisters and Activity finishes cleanly.
+        backend.sent.clear()
+        backend.dispositionForEvent = { NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH }
+        activity.backCallbacks.last().onBackInvoked()
+        assertTrue("Activity must finish when API 33+ OnBackInvokedCallback passes Back through at root", activity.isFinishing)
+        assertTrue("OnBackInvokedCallback must unregister after unhandled root Back", activity.backCallbacks.isEmpty())
+        assertEquals(2, backend.sent.size)
         surface.destroy()
     }
 }

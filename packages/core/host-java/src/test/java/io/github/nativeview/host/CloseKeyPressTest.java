@@ -51,6 +51,11 @@ final class CloseKeyPressTest {
         c.eq(AndroidKeys.key(AndroidKeys.BUTTON_B, 0), CLOSE_KEY_GO_BACK, "Android TV gamepad B maps to GoBack");
         c.eq(AndroidKeys.key(AndroidKeys.DPAD_CENTER, 0), "Select", "DPAD_CENTER maps to Select");
         c.eq(AndroidKeys.key(AndroidKeys.MEDIA_PLAY_PAUSE, 0), "MediaPlayPause", "MEDIA_PLAY_PAUSE maps");
+        c.eq(AndroidKeys.code(AndroidKeys.DPAD_CENTER), "Select", "DPAD_CENTER physical code");
+        c.eq(AndroidKeys.code(AndroidKeys.BUTTON_A), "Select", "BUTTON_A physical code");
+        c.eq(AndroidKeys.code(AndroidKeys.MEDIA_PLAY_PAUSE), "MediaPlayPause", "MEDIA_PLAY_PAUSE physical code");
+        c.eq(AndroidKeys.code(AndroidKeys.BACK), "BrowserBack", "BACK physical code");
+        c.eq(AndroidKeys.code(AndroidKeys.BUTTON_B), "BrowserBack", "BUTTON_B physical code");
 
         // Verify FrameHost.sendEx + KeySend.sendEx propagate disposition and delegate cleanly.
         final int[] sendCalls = new int[1];

@@ -56,8 +56,13 @@ public final class NvSceneFacts {
             if (id != 0 && !isLive.test(id)) return fail(Error.VALUE, "{{ f.name }}: node " + Integer.toUnsignedString(id));
             {{ f.camel() }} = id;
 {%- else if f.u32_val %}
+{%- if f.per_node %}
             {{ f.camel() }} = b;
             {{ f.camel() }}Base = b == null ? 0 : b.position();
+{%- else %}
+            final int p = b.position();
+            {{ f.camel() }} = (b.get(p) & 0xFF) | (b.get(p + 1) & 0xFF) << 8 | (b.get(p + 2) & 0xFF) << 16 | (b.get(p + 3) & 0xFF) << 24;
+{%- endif %}
 {%- else if f.f32x4 %}
             if (b != null) {
                 final int base = b.position();

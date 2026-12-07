@@ -197,6 +197,7 @@ public final class PackedSceneBuilder {
     private final List<Integer> focusable = new ArrayList<>();
     private int closeTargetIndex;
     private int topmostModalIndex;
+    private int backHandler;
     /** The {@code box_kinds} scene fact per node slot ({@code BOX_KIND_BOX} by default). */
     private final byte[] boxKinds;
     /** The {@code layout_direction} scene fact per node slot ({@code LAYOUT_DIR_LTR} by default). */
@@ -419,6 +420,12 @@ public final class PackedSceneBuilder {
         return this;
     }
 
+    /** The {@code back_handler} scene fact (`1` when runtime has a Back/KeyDown handler, else `0`). */
+    public PackedSceneBuilder backHandler(boolean enabled) {
+        backHandler = enabled ? 1 : 0;
+        return this;
+    }
+
     /** The runtime's default overlay scrim, rgba(15, 23, 42, 140). */
     public static final int DEFAULT_BACKDROP_COLOR = 15 | 23 << 8 | 42 << 16 | 140 << 24;
 
@@ -567,6 +574,7 @@ public final class PackedSceneBuilder {
         final ByteBuffer dirBuf = buf(capacity);
         for (int i = 0; i < capacity; i++) dirBuf.put(i, layoutDirections[i]);
         s[S_FACT_LAYOUT_DIRECTION] = dirBuf;
+        s[S_FACT_BACK_HANDLER] = buf(4).putInt(0, backHandler);
         for (int t = 0; t < tables.size(); t++) {
             tables.get(t).writeSlabs(s, S_TABLES + t * TABLE_SLAB_STRIDE, capacity, this::nodeId);
         }

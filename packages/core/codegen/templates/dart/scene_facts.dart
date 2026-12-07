@@ -99,7 +99,11 @@ final class SceneFacts {
         if (id != 0 && !isLive(id)) throw SceneFactException(SceneFactError.value, '{{ f.name }}: node $id');
         {{ f.camel() }} = id;
 {%- else if f.u32_val %}
+{%- if f.per_node %}
         {{ f.camel() }} = Uint8List.sublistView(e.data, 0, e.count * {{ f.stride }});
+{%- else %}
+        {{ f.camel() }} = e.data[0] | e.data[1] << 8 | e.data[2] << 16 | e.data[3] << 24;
+{%- endif %}
 {%- else if f.f32x4 %}
         final bytes = Uint8List.sublistView(e.data, 0, e.count * {{ f.stride }});
         final bd = ByteData.sublistView(bytes);

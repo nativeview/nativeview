@@ -164,6 +164,10 @@ class NvSceneState {
     var closeTarget: Int by mutableIntStateOf(0)
         private set
 
+    /** The `back_handler` scene fact: true when runtime has a `KeyDown` default action or listener. */
+    var hasBackHandler: Boolean by mutableStateOf(false)
+        private set
+
     /**
      * The last frame's overlay snapshot (valid after the frame is released): the press check
      * ([OverlaySlab.pressOutcome]) every pointer DOWN runs against, on the owner (main) thread.
@@ -212,7 +216,7 @@ class NvSceneState {
         slots.clear()
         users.clear()
         scrolled = emptySet()
-        setOverlays(emptyList(), slab = null, topmostModal = 0, closeTarget = 0)
+        setOverlays(emptyList(), slab = null, topmostModal = 0, closeTarget = 0, hasBackHandler = false)
     }
 
     internal fun setRoot(box: NvBox, children: List<Int>) {
@@ -220,11 +224,18 @@ class NvSceneState {
         rootChildren = children
     }
 
-    internal fun setOverlays(next: List<NvOverlay>, slab: OverlaySlab?, topmostModal: Int, closeTarget: Int) {
+    internal fun setOverlays(
+        next: List<NvOverlay>,
+        slab: OverlaySlab?,
+        topmostModal: Int,
+        closeTarget: Int,
+        hasBackHandler: Boolean = false,
+    ) {
         if (overlays != next) overlays = next
         overlaySlab = slab
         this.topmostModal = topmostModal
         this.closeTarget = closeTarget
+        this.hasBackHandler = hasBackHandler
     }
 
     internal fun setFrame(frameId: Long, epoch: Int) {

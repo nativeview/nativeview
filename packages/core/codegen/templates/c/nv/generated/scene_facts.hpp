@@ -120,6 +120,9 @@ struct SceneFacts {
           if (id != 0u && !is_live(id)) return SceneFactError::Value;
           out.{{ f.name }}_value = id;
 {%- else if f.u32_val %}
+{%- if !f.per_node %}
+          std::memcpy(&out.{{ f.name }}_value, f.data, sizeof out.{{ f.name }}_value);
+{%- endif %}
 {%- else if f.f32x4 %}
           for (uint32_t k = 0u; k < f.count * 4u; ++k) {
             float val = 0.0f;

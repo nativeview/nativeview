@@ -112,8 +112,8 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
-    fun facts(closeTarget: Int, topmostModal: Int): TestScene {
-        builder.closeTarget(closeTarget).topmostModal(topmostModal)
+    fun facts(closeTarget: Int, topmostModal: Int, backHandler: Boolean = false): TestScene {
+        builder.closeTarget(closeTarget).topmostModal(topmostModal).backHandler(backHandler)
         return this
     }
 

@@ -76,7 +76,11 @@ export function resolveSceneFacts(
       if (id !== 0 && !isLive(id)) throw new SceneFactError('value', `{{ f.name }}: node ${id}`);
       {{ f.camel() }} = id;
 {%- else if f.u32_val %}
+{%- if f.per_node %}
       {{ f.camel() }} = e.data.subarray(0, e.count * {{ f.stride }});
+{%- else %}
+      {{ f.camel() }} = (e.data[0]! | (e.data[1]! << 8) | (e.data[2]! << 16) | (e.data[3]! << 24)) >>> 0;
+{%- endif %}
 {%- else if f.f32x4 %}
       const bytes = e.data.subarray(0, e.count * {{ f.stride }});
       const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

@@ -184,7 +184,7 @@ public extension View {
     @ViewBuilder
     func nvTvRemoteControls(
         surfaceId: UInt32,
-        nodeId: UInt32 = 1,
+        resolveNodeId: @escaping () -> UInt32 = { 1 },
         applyTitleSafeOverscan: Bool = false,
         overscanRatio: CGFloat = NvTvOverscanInsets.defaultRatio,
         onCloseRequest: (() -> Void)?,
@@ -202,10 +202,10 @@ public extension View {
                 case .right: cmd = .right
                 @unknown default: return
                 }
-                onEvent(cmd.makeKeyDownEvent(surfaceId: surfaceId, nodeId: nodeId))
+                onEvent(cmd.makeKeyDownEvent(surfaceId: surfaceId, nodeId: resolveNodeId()))
             }
             .onPlayPauseCommand {
-                onEvent(NvTvRemoteCommand.playPause.makeKeyDownEvent(surfaceId: surfaceId, nodeId: nodeId))
+                onEvent(NvTvRemoteCommand.playPause.makeKeyDownEvent(surfaceId: surfaceId, nodeId: resolveNodeId()))
             }
             .onExitCommand(perform: onCloseRequest)
         if applyTitleSafeOverscan {

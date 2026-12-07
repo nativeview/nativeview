@@ -102,3 +102,106 @@ fn every_registered_fact_is_readable_on_every_frame() {
         "per-node facts grow with the store"
     );
 }
+
+#[test]
+fn back_handler_fact_tracks_keydown_default_actions_and_live_listeners() {
+    use nativeview_abi::{EventSet, InteractionEvent, ValidatedEvent};
+    use nativeview_engine::ext::input::{DefaultAction, Disposition, KEY_DOWN};
+    use nativeview_tables::tables::Interaction;
+    use nv_runtime::RuntimeInputCtx;
+
+    struct DummyBackAction;
+    impl<'a> DefaultAction<RuntimeInputCtx<'a>> for DummyBackAction {
+        fn run(&mut self, _event: &ValidatedEvent<'_>, _ctx: &mut RuntimeInputCtx<'a>) -> Disposition {
+            Disposition::ConsumedPreventDefault
+        }
+    }
+
+    let mut s = Session {
+        rt: RuntimeBuilder::new()
+            .viewport(Viewport {
+                width: 400.0,
+                height: 300.0,
+                scale_factor: 1.0,
+            })
+            .build(),
+        store: NodeStore::new(),
+        changes: ChangeSet::default(),
+        enc: WireEncoder::default(),
+        buf: Vec::new(),
+        root_kids: Vec::new(),
+    };
+    s.add(1, |_, _| {});
+    let child = s.root_kids[0];
+
+    let read_back_handler = |rt: &SurfaceRuntime| -> u32 {
+        let g = rt.acquire_scene().expect("acquire");
+        let f = g.facts().expect("facts");
+        let bytes = f.bytes(SceneFact::BackHandler);
+        u32::from_le_bytes(bytes.try_into().expect("4 bytes"))
+    };
+
+    assert_eq!(read_back_handler(&s.rt), 0, "default scene has no back handler");
+
+    // 1. Installing a KeyDown DefaultAction (e.g. TvRuntimeInput::with_on_back) publishes 1.
+    let hook = s
+        .rt
+        .add_default_action(KEY_DOWN, Box::new(DummyBackAction))
+        .expect("add_default_action");
+    let _ = s.rt.tick(0.0).expect("tick");
+    assert_eq!(read_back_handler(&s.rt), 1, "KeyDown default action sets back_handler = 1");
+
+    assert!(s.rt.remove_default_action(hook).expect("remove"));
+    let _ = s.rt.tick(0.0).expect("tick");
+    assert_eq!(read_back_handler(&s.rt), 0, "removing default action clears back_handler = 0");
+
+    // 2. Adding a live KeyDown listener on a node sets back_handler = 1; detaching clears it.
+    {
+        let mut tx = s.store.tx();
+        tx.edit::<Interaction>(child)
+            .listeners(EventSet::one(InteractionEvent::KeyDown));
+        tx.commit_into(&mut s.changes);
+    }
+    s.buf.clear();
+    s.enc.encode(&s.store, &s.changes, &mut s.buf);
+    s.rt.submit_nv02(&s.buf).expect("submit");
+    assert_eq!(read_back_handler(&s.rt), 1, "live KeyDown listener sets back_handler = 1");
+
+    {
+        let mut tx = s.store.tx();
+        tx.detach::<Interaction>(child);
+        tx.commit_into(&mut s.changes);
+    }
+    s.buf.clear();
+    s.enc.encode(&s.store, &s.changes, &mut s.buf);
+    s.rt.submit_nv02(&s.buf).expect("submit");
+    assert_eq!(read_back_handler(&s.rt), 0, "detaching KeyDown listener clears back_handler = 0");
+
+    // 3. Interleaving: adding a KeyDown listener while a DefaultAction is active must still
+    //    keep back_handler = 1 after the DefaultAction is removed on a frame with no store delta.
+    let hook2 = s
+        .rt
+        .add_default_action(KEY_DOWN, Box::new(DummyBackAction))
+        .expect("add_default_action");
+    let _ = s.rt.tick(0.0).expect("tick");
+    assert_eq!(read_back_handler(&s.rt), 1);
+
+    {
+        let mut tx = s.store.tx();
+        tx.edit::<Interaction>(child)
+            .listeners(EventSet::one(InteractionEvent::KeyDown));
+        tx.commit_into(&mut s.changes);
+    }
+    s.buf.clear();
+    s.enc.encode(&s.store, &s.changes, &mut s.buf);
+    s.rt.submit_nv02(&s.buf).expect("submit");
+    assert_eq!(read_back_handler(&s.rt), 1);
+
+    assert!(s.rt.remove_default_action(hook2).expect("remove"));
+    let _ = s.rt.tick(0.0).expect("tick");
+    assert_eq!(
+        read_back_handler(&s.rt),
+        1,
+        "removing DefaultAction while a KeyDown listener was attached mid-flight must keep back_handler = 1"
+    );
+}

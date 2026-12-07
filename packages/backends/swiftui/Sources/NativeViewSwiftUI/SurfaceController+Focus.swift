@@ -101,6 +101,20 @@ extension NvSurfaceController {
         return consumed
     }
 
+    /// Live node target for tvOS Siri Remote / gamepad key events (focused node, else root).
+    public var tvRemoteTargetNodeId: UInt32 {
+        focusedNodeId != 0 ? focusedNodeId : NodeId.root.raw
+    }
+
+    /// Dispatches one tvOS Siri Remote command targeting the live focused node (or root).
+    public func dispatchTvRemoteCommand(_ command: NvTvRemoteCommand, timestampUs: UInt64 = NvEvent.nowUs()) {
+        dispatchEvent(command.makeKeyDownEvent(
+            surfaceId: surfaceId,
+            nodeId: tvRemoteTargetNodeId,
+            timestampUs: timestampUs
+        ))
+    }
+
     /// Advances focus in `direction` (`NV_FOCUS_DIR_*`) through the runtime's unified
     /// `FocusTraversalPolicy`, dispatching `Blur`/`Focus` events and pumping when scroll-into-view
     /// moved a scroll container. Defaults to `NO_WRAP | SCROLL_INTO_VIEW` so embedded surfaces

@@ -1,5 +1,8 @@
 package io.github.nativeview.compose
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.KeyEvent
 import io.github.nativeview.android.NvReducedMotionObserver
 import androidx.activity.compose.BackHandler
@@ -88,10 +91,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import io.github.nativeview.host.AndroidKeys
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
+import io.github.nativeview.host.generated.NvSceneFacts
 import io.github.nativeview.host.generated.NvTables
 import kotlin.math.roundToInt
 
@@ -162,11 +167,14 @@ fun NvSurface(
     val scene = controller.scene
     val root = scene.rootBox
     val hasModal = scene.topmostModal != 0
-    // Back is consumed iff the runtime's `close_target` fact is set; it reaches the runtime as a
-    // plain `GoBack` key, which closes that overlay (hosts never send `close` for it).
-    BackHandler(enabled = scene.closeTarget != 0) {
-        controller.forwardCloseKey(KeyEvent.KEYCODE_BACK, down = true)
-        controller.forwardCloseKey(KeyEvent.KEYCODE_BACK, down = false)
+    // Back is intercepted when an overlay owns close requests or the runtime has a Back/KeyDown
+    // handler; if the runtime passes Back through without an overlay, exit the hosting Activity.
+    BackHandler(enabled = scene.closeTarget != 0 || scene.hasBackHandler) {
+        val target = scene.closeTarget
+        val consumed = controller.forwardBackGesture()
+        if (!consumed && target == 0) {
+            findHostActivity(context)?.finish()
+        }
     }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(scene.topmostModal) {
@@ -279,19 +287,23 @@ fun NvSurface(
                     }
                 }
             }
-            // `Escape` reaches the runtime as a plain key; the press is consumed iff its first DOWN
-            // found an overlay owning the close request.
+            // Close keys (`Escape` / `Back` / Gamepad `ButtonB`) reach the runtime as plain keys via
+            // the single-source `NvSceneFacts.isCloseRequestKey` table.
             .onPreviewKeyEvent { ev ->
                 if (ev.key == Key.Tab && ev.type == KeyEventType.KeyDown
                     && !ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed
                 ) {
                     return@onPreviewKeyEvent controller.traverseFocus(reverse = ev.isShiftPressed)
                 }
-                if (ev.key != Key.Escape || (ev.type != KeyEventType.KeyDown && ev.type != KeyEventType.KeyUp)) {
+                if (ev.type != KeyEventType.KeyDown && ev.type != KeyEventType.KeyUp) {
+                    return@onPreviewKeyEvent false
+                }
+                val code = ev.nativeKeyEvent.keyCode
+                if (!NvSceneFacts.isCloseRequestKey(AndroidKeys.key(code, 0))) {
                     return@onPreviewKeyEvent false
                 }
                 val down = ev.type == KeyEventType.KeyDown
-                controller.forwardCloseKey(KeyEvent.KEYCODE_ESCAPE, down, repeat = down && ev.nativeKeyEvent.repeatCount > 0)
+                controller.forwardCloseKey(code, down, repeat = down && ev.nativeKeyEvent.repeatCount > 0)
             }
             .nvLayer(root)
             .nvBox(root),
@@ -621,4 +633,13 @@ internal fun PointerEvent.primaryPressDown(): PointerInputChange? {
     if (changes.any { it.id != p.id && it.pressed }) return null
     if (buttons.isSecondaryPressed || buttons.isTertiaryPressed) return null
     return p.takeIf { it.type != PointerType.Mouse || buttons.isPrimaryPressed }
+}
+
+private fun findHostActivity(context: Context): Activity? {
+    var cur: Context? = context
+    while (cur is ContextWrapper) {
+        if (cur is Activity) return cur
+        cur = cur.baseContext
+    }
+    return null
 }

@@ -107,9 +107,13 @@ public struct SceneFacts {
                 guard id == 0 || isLive(id) else { throw .value }
                 {{ f.camel() }} = id
 {%- else if f.u32_val %}
+{%- if f.per_node %}
                 let (byteLen, byteOv) = Int(f.count).multipliedReportingOverflow(by: {{ f.stride }})
                 guard !byteOv else { throw .shape }
                 {{ f.camel() }} = UnsafeBufferPointer(start: f.data, count: byteLen)
+{%- else %}
+                {{ f.camel() }} = UInt32(littleEndian: UnsafeRawPointer(f.data!).loadUnaligned(as: UInt32.self))
+{%- endif %}
 {%- else if f.f32x4 %}
                 let (byteLen, byteOv) = Int(f.count).multipliedReportingOverflow(by: {{ f.stride }})
                 guard !byteOv else { throw .shape }

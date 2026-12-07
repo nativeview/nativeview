@@ -58,6 +58,7 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
     var synchronous = true
     var rawPointerEnabled = false
     var rawOutcomeHandler: ((EventRingReader) -> Int)? = null
+    var keyDispositionHandler: ((EventRingReader) -> Int)? = null
     var emittedListenerInstalled = false
         private set
     private var listener: ((SceneReader, NvResourceLookup) -> Unit)? = null
@@ -138,9 +139,10 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
         val reader = EventRingReader().attach(ring.buffer().array().copyOf(ring.length()))
         rings.add(reader)
         val outcome = rawOutcomeHandler?.invoke(reader) ?: 0
-        if (outDisposition != null && outDisposition.size >= 2) {
-            outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
-            outDisposition[1] = outcome
+        val keyDisp = keyDispositionHandler?.invoke(reader) ?: NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+        if (outDisposition != null && outDisposition.isNotEmpty()) {
+            outDisposition[0] = keyDisp
+            if (outDisposition.size >= 2) outDisposition[1] = outcome
         }
         flushEmitted()
         return 0

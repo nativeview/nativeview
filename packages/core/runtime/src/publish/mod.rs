@@ -119,6 +119,10 @@ impl SurfaceState {
                     scene,
                     store,
                     box_kinds: &self.delta.box_kinds,
+                    has_keydown_default_action: self
+                        .default_actions
+                        .kinds_mask()
+                        .contains(nativeview_abi::InteractionEvent::KeyDown),
                 },
                 v.node_capacity as usize,
             )
@@ -276,6 +280,10 @@ impl SurfaceState {
             scene,
             store,
             box_kinds: &self.delta.box_kinds,
+            has_keydown_default_action: self
+                .default_actions
+                .kinds_mask()
+                .contains(nativeview_abi::InteractionEvent::KeyDown),
         };
         let (facts, fact_count) =
             self.published_facts.publish(Some(frame), Some(changes), rows_slice.len());

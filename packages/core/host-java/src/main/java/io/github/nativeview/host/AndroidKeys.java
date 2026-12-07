@@ -135,6 +135,9 @@ public final class AndroidKeys {
             case MINUS: return "Minus";
             case EQUALS: return "Equal";
             case SLASH: return "Slash";
+            case DPAD_CENTER: case BUTTON_A: return "Select";
+            case MEDIA_PLAY_PAUSE: return "MediaPlayPause";
+            case BACK: case BUTTON_B: return "BrowserBack";
             default: return "";
         }
     }

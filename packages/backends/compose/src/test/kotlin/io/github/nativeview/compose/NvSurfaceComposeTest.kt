@@ -12,12 +12,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -633,5 +637,90 @@ class NvSurfaceComposeTest {
         compose.waitForIdle()
         assertEquals("DisposableEffect must unregister observer on dispose", countBeforeDispose, host.reducedMotionHistory.size)
         android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    }
+
+    @Test
+    fun tvBackGamepadBAndBackHandlerFactWorkWithoutAnOpenOverlay() {
+        val backScene = scene().facts(closeTarget = 0, topmostModal = 0, backHandler = true)
+        val host = FakeRuntimeHost(backScene).apply {
+            keyDispositionHandler = { reader ->
+                if (reader.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_KEY_DOWN)
+                    && (reader.key(0) == io.github.nativeview.host.generated.NvSceneFacts.CLOSE_KEY_GO_BACK
+                        || reader.key(0) == io.github.nativeview.host.generated.NvSceneFacts.CLOSE_KEY_ESCAPE)
+                ) {
+                    NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED
+                } else {
+                    NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+                }
+            }
+        }
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var hostView: View? = null
+        var inputModeManager: InputModeManager? = null
+        compose.setContent {
+            hostView = LocalView.current
+            inputModeManager = LocalInputModeManager.current
+            NvSurface(controller, Modifier.size(300.dp, 400.dp))
+        }
+        compose.waitForIdle()
+        // Switch out of touch mode (matching Android TV / hardware keyboard) so clickable nodes take focus
+        // and Compose routes hardware key events through NvSurface's `.onPreviewKeyEvent`.
+        compose.runOnUiThread { requireNotNull(inputModeManager).requestInputMode(InputMode.Keyboard) }
+        compose.onNodeWithTag("submit-btn").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        compose.onNodeWithTag("submit-btn").assertIsFocused()
+
+        assertEquals(0, controller.scene.closeTarget)
+        assertTrue("back_handler fact must propagate into Compose NvSceneState", controller.scene.hasBackHandler)
+
+        // 1. Hardware Back & Gamepad B dispatched through the live View -> Compose `.onPreviewKeyEvent`.
+        val view = requireNotNull(hostView)
+        host.rings.clear()
+        assertTrue(
+            "Compose .onPreviewKeyEvent must consume runtime-handled KEYCODE_BACK DOWN",
+            view.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK)),
+        )
+        assertTrue(
+            "Compose .onPreviewKeyEvent must consume paired KEYCODE_BACK UP",
+            view.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK)),
+        )
+        assertTrue(
+            "Compose .onPreviewKeyEvent must consume runtime-handled KEYCODE_BUTTON_B DOWN",
+            view.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BUTTON_B)),
+        )
+        assertTrue(
+            "Compose .onPreviewKeyEvent must consume paired KEYCODE_BUTTON_B UP",
+            view.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BUTTON_B)),
+        )
+        assertEquals(4, host.rings.size)
+        assertEquals(io.github.nativeview.host.generated.NvSceneFacts.CLOSE_KEY_GO_BACK, host.rings[0].key(0))
+        assertEquals("BrowserBack", host.rings[0].code(0))
+        assertEquals(io.github.nativeview.host.generated.NvSceneFacts.CLOSE_KEY_GO_BACK, host.rings[2].key(0))
+        assertEquals("BrowserBack", host.rings[2].code(0))
+
+        // 2. Compose BackHandler fires when back_handler fact is set even with closeTarget == 0.
+        val activity = view.context as androidx.activity.ComponentActivity
+        host.rings.clear()
+        compose.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertFalse("Activity must stay alive when BackHandler forwards GoBack and runtime consumes it", activity.isFinishing)
+        assertEquals(2, host.rings.size)
+        assertEquals(io.github.nativeview.host.generated.NvSceneFacts.CLOSE_KEY_GO_BACK, host.rings[0].key(0))
+
+        // 3. Unhandled hardware KEYCODE_BACK DOWN suppresses duplicate dispatch in forwardBackGesture().
+        host.keyDispositionHandler = { NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH }
+        host.rings.clear()
+        assertFalse(controller.forwardCloseKey(android.view.KeyEvent.KEYCODE_BACK, down = true))
+        assertFalse("BackHandler must not duplicate an unhandled KEYCODE_BACK DOWN", controller.forwardBackGesture())
+        assertEquals(1, host.rings.size)
+        assertFalse(controller.forwardCloseKey(android.view.KeyEvent.KEYCODE_BACK, down = false))
+        assertEquals(2, host.rings.size)
+
+        // 4. When runtime passes Back through on BackHandler without an overlay, Activity finishes cleanly.
+        host.rings.clear()
+        compose.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertTrue("Activity must finish when BackHandler forwards GoBack and runtime passes through", activity.isFinishing)
     }
 }

@@ -9,7 +9,8 @@
 //! by their input table words in `ChangeSet` (O(1) skip on unrelated commits).
 
 use nativeview_abi::{
-    slab_ptr, NodeId, NvSceneFact, SceneFact, SceneFactShape, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL,
+    slab_ptr, InteractionEvent, NodeId, NvSceneFact, SceneFact, SceneFactShape, NV_LAYOUT_DIR_LTR,
+    NV_LAYOUT_DIR_RTL,
 };
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, TableSlot};
@@ -30,6 +31,8 @@ pub(crate) struct FactFrame<'a> {
     pub store: &'a NodeStore,
     /// The delta's `box_kinds` column.
     pub box_kinds: &'a [u8],
+    /// Whether a dynamic `KeyDown` default action (e.g. TV `on_back` router) is installed.
+    pub has_keydown_default_action: bool,
 }
 
 /// Reusable grow-only DFS & dedup scratch shared across derived columns (0 steady-state allocs).
@@ -105,8 +108,10 @@ enum FactSource<'a> {
     PerNode(&'a [u8]),
     /// A per-node column the publisher derives into its own grow-only buffer.
     Derived(DeriveColumn),
-    /// One node id (`None`: `0`).
-    Scalar(Option<NodeId>),
+    /// One scalar `u32` (node id raw value or scalar flag).
+    Scalar(u32),
+    /// Scalar derived lazily with change-set gating (`BackHandler`).
+    BackHandler,
 }
 
 /// The one place a fact's value is derived: one arm per registered fact, no wildcard.
@@ -114,11 +119,12 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
     let scene = frame.scene;
     match fact {
         SceneFact::TopLayerStates => FactSource::PerNode(column_bytes(scene.top_layer().states())),
-        SceneFact::CloseTarget => FactSource::Scalar(scene.close_request_target()),
-        SceneFact::TopmostModal => FactSource::Scalar(scene.topmost_modal()),
+        SceneFact::CloseTarget => FactSource::Scalar(scene.close_request_target().map_or(0, NodeId::raw)),
+        SceneFact::TopmostModal => FactSource::Scalar(scene.topmost_modal().map_or(0, NodeId::raw)),
         SceneFact::BoxKinds => FactSource::PerNode(frame.box_kinds),
         SceneFact::Focusable => FactSource::Derived(fill_focusable),
         SceneFact::LayoutDirection => FactSource::Derived(fill_layout_direction),
+        SceneFact::BackHandler => FactSource::BackHandler,
     }
 }
 
@@ -137,6 +143,9 @@ pub(crate) struct PublishedFacts {
     /// One grow-only buffer per fact slot (empty, unallocated, for every non-derived fact).
     derived: [DerivedColumn; FACTS],
     scratch: DirtyScratch,
+    /// Cached `store` scan for live `KeyDown` listeners (`0`: uninitialized / invalidated).
+    keydown_store: u64,
+    has_keydown_listener: bool,
 }
 
 impl PublishedFacts {
@@ -146,6 +155,8 @@ impl PublishedFacts {
             scalars: Box::new([0; FACTS]),
             derived: core::array::from_fn(|_| DerivedColumn::default()),
             scratch: DirtyScratch::default(),
+            keydown_store: 0,
+            has_keydown_listener: false,
         }
     }
 
@@ -153,6 +164,8 @@ impl PublishedFacts {
     /// re-derives them.
     pub(crate) fn reset_derived(&mut self) {
         self.derived.iter_mut().for_each(|d| d.inputs = None);
+        self.keydown_store = 0;
+        self.has_keydown_listener = false;
     }
 
     /// Rewrites every fact from `frame` for a store of `capacity` node slots (`None`: the empty
@@ -167,7 +180,26 @@ impl PublishedFacts {
     ) -> (*const NvSceneFact, u32) {
         for (slot, fact) in SceneFact::ALL.into_iter().enumerate() {
             self.table[slot] = match frame.map(|frame| (frame, source(fact, frame))) {
-                Some((_, FactSource::Scalar(node))) => self.scalar(slot, fact, node),
+                Some((_, FactSource::Scalar(value))) => self.scalar(slot, fact, value),
+                Some((frame, FactSource::BackHandler)) => {
+                    let interaction_changed = changes.is_none_or(|cs| {
+                        !cs.removed.is_empty() || cs.table(Interaction::slot()).is_some()
+                    });
+                    let val = if frame.has_keydown_default_action {
+                        if interaction_changed {
+                            self.keydown_store = 0;
+                        }
+                        1u32
+                    } else {
+                        let sid = frame.store.instance_id();
+                        if self.keydown_store != sid || interaction_changed {
+                            self.keydown_store = sid;
+                            self.has_keydown_listener = store_has_keydown_listener(frame.store);
+                        }
+                        u32::from(self.has_keydown_listener)
+                    };
+                    self.scalar(slot, fact, val)
+                }
                 Some((_, FactSource::PerNode(column))) => per_node(fact, column, capacity),
                 Some((frame, FactSource::Derived(derive))) => {
                     let d = &mut self.derived[slot];
@@ -181,15 +213,15 @@ impl PublishedFacts {
                     }
                     per_node(fact, &d.column, capacity)
                 }
-                None if fact.shape() == SceneFactShape::Scalar => self.scalar(slot, fact, None),
+                None if fact.shape() == SceneFactShape::Scalar => self.scalar(slot, fact, 0),
                 None => fact.entry(0, core::ptr::null()),
             };
         }
         (self.table.as_ptr(), FACTS as u32)
     }
 
-    fn scalar(&mut self, slot: usize, fact: SceneFact, node: Option<NodeId>) -> NvSceneFact {
-        self.scalars[slot] = node.map_or(0, NodeId::raw);
+    fn scalar(&mut self, slot: usize, fact: SceneFact, value: u32) -> NvSceneFact {
+        self.scalars[slot] = value;
         fact.entry(1, (&raw const self.scalars[slot]).cast::<u8>())
     }
 
@@ -214,9 +246,21 @@ impl PublishedFacts {
                 FactSource::PerNode(column) => {
                     self.table[slot].data == per_node_slab(column, capacity, fact.elem().stride() as usize).0
                 }
-                FactSource::Derived(_) | FactSource::Scalar(_) => true,
+                FactSource::Derived(_) | FactSource::Scalar(_) | FactSource::BackHandler => true,
             })
     }
+}
+
+fn store_has_keydown_listener(store: &NodeStore) -> bool {
+    let Some(storage) = store.table_storage(Interaction::slot()) else {
+        return false;
+    };
+    storage.owners.iter().any(|&id| {
+        store.is_live(id)
+            && store
+                .try_row::<Interaction>(id)
+                .is_some_and(|i| i.listeners().contains(InteractionEvent::KeyDown))
+    })
 }
 
 /// A per-node fact's entry over `column`'s first `capacity * stride` bytes.

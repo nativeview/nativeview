@@ -165,6 +165,17 @@ scene_facts! {
         elem: U8 { max: NV_LAYOUT_DIR_RTL },
         doc: "NV_LAYOUT_DIR_* (0 = LTR, 1 = RTL) of node slot `index`: resolved inherited Layout.direction under the full cascade.",
     },
+    /// Non-zero (`1`) when the runtime has a `KeyDown` default action (e.g. TV `on_back` router)
+    /// or a live `KeyDown` listener that may consume Back (`GoBack`) without an open overlay,
+    /// else `0`. Hosts that must register a pre-dispatch Back interceptor (Android API 33+
+    /// `OnBackInvokedCallback`, Jetpack Compose `BackHandler`) register iff
+    /// `close_target != 0 || back_handler != 0` and fall back to system Back on `PASS_THROUGH`.
+    BackHandler {
+        name: "back_handler",
+        shape: Scalar,
+        elem: U32,
+        doc: "Non-zero (1) when the runtime has a KeyDown default action or live KeyDown listener that may consume Back without an overlay, else 0.",
+    },
 }
 
 /// Everything the registry declares about one fact: hosts, codegen and the schema hash read it.

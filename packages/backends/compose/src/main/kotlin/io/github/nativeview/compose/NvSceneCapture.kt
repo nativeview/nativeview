@@ -203,7 +203,13 @@ object NvSceneCapture {
         } else if (rootDirty) {
             into.setRoot(box(s, t, root), children(s, t, root))
         }
-        into.setOverlays(nextOverlays, ov, s.facts().topmostModal(), s.facts().closeTarget())
+        into.setOverlays(
+            nextOverlays,
+            ov,
+            s.facts().topmostModal(),
+            s.facts().closeTarget(),
+            s.facts().backHandler() != 0,
+        )
         into.applyScrollOffsets(s)
         into.setFrame(s.frameId(), s.sceneEpoch())
     }

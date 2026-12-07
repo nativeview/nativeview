@@ -397,15 +397,23 @@ impl SurfaceRuntime {
         action: Box<RuntimeDefaultAction>,
     ) -> Result<InputHookId, RuntimeError> {
         self.with_write(|inner| {
-            Ok(inner
+            let id = inner
                 .state
                 .default_actions
-                .push_with_priority(kinds, priority, action))
+                .push_with_priority(kinds, priority, action);
+            inner.state.needs_publish = true;
+            Ok(id)
         })
     }
 
     pub fn remove_default_action(&mut self, id: InputHookId) -> Result<bool, RuntimeError> {
-        let removed = self.with_write(|inner| Ok(inner.state.default_actions.remove(id)))?;
+        let removed = self.with_write(|inner| {
+            let r = inner.state.default_actions.remove(id);
+            if r.is_some() {
+                inner.state.needs_publish = true;
+            }
+            Ok(r)
+        })?;
         let existed = removed.is_some();
         drop(removed);
         Ok(existed)

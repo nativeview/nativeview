@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import io.github.nativeview.android.NvAndroidFrameScheduler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -297,16 +298,28 @@ class NvSurfaceController(
             keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
             keySend.sendEx(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code, keyDispositionOut)
             val appConsumed = keyDispositionOut[0] == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED
-            return closeKeyPress.down(key, repeat, closeTarget, appConsumed)
+            val consumed = closeKeyPress.down(key, repeat, closeTarget, appConsumed)
+            if (code == KeyEvent.KEYCODE_BACK && !repeat) forwardingUnhandledBackKey = !consumed
+            return consumed
         }
         val up = closeKeyPress.up(key)
+        if (code == KeyEvent.KEYCODE_BACK) forwardingUnhandledBackKey = false
         if (up and CloseKeyPress.UP_FORWARD == 0) return false // an UP without a recorded DOWN is dropped
         keySend.sendEx(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code, keyDispositionOut)
         return up and CloseKeyPress.UP_CONSUMED != 0
     }
+
+    /** Synthesizes one Back press (`GoBack` DOWN + UP) for Compose `BackHandler`, avoiding duplicate dispatch. */
+    fun forwardBackGesture(): Boolean {
+        if (forwardingUnhandledBackKey) return false
+        val consumed = forwardCloseKey(KeyEvent.KEYCODE_BACK, down = true)
+        forwardCloseKey(KeyEvent.KEYCODE_BACK, down = false)
+        return consumed
+    }
     private val closeKeyPress = CloseKeyPress()
     private val keySend = KeySend()
     private val keyDispositionOut = IntArray(1)
+    private var forwardingUnhandledBackKey = false
 
     val handlesRawPointer: Boolean get() = host.handlesRawPointer
 

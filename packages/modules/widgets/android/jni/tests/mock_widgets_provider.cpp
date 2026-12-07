@@ -87,7 +87,8 @@ struct NvWidgetBatch {
   std::array<uint8_t, 3> layout_direction{};
   uint32_t close_target = 0u;
   uint32_t topmost_modal = 0u;
-  std::array<NvSceneFact, 6> facts{};
+  uint32_t back_handler = 0u;
+  std::array<NvSceneFact, 7> facts{};
 
   // Sparse tables: slot 0 = nv.text (2w), slot 1 = nv.widget.style (1w), slot 2 = nv.widget.action (8w)
   std::array<uint32_t, 2> text_rows{};
@@ -161,13 +162,14 @@ struct NvWidgetBatch {
     // Borrowed canonical WidgetActionPayload: [5, 0, 0, 0, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0, 0, 0]
     borrowed_action_payload = {5, 0, 0, 0, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0, 0, 0};
 
-    // Exhaustive 6 SceneFacts
+    // Exhaustive 7 SceneFacts
     facts[0] = {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 3u, top_layer_states.data()};
     facts[1] = {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, reinterpret_cast<const uint8_t*>(&close_target)};
     facts[2] = {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, reinterpret_cast<const uint8_t*>(&topmost_modal)};
     facts[3] = {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 3u, box_kinds.data()};
     facts[4] = {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 3u, focusable.data()};
     facts[5] = {nv::host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, 3u, layout_direction.data()};
+    facts[6] = {nv::host::SCENE_FACT_BACK_HANDLER_ID, 4u, 1u, reinterpret_cast<const uint8_t*>(&back_handler)};
 
     view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
     view.frame_id = 0u;

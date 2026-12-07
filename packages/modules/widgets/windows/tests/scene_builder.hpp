@@ -321,6 +321,7 @@ class TestSceneBuilder {
         {host::SCENE_FACT_BOX_KINDS_ID, 1u, cap, box_kinds_.data()},
         {host::SCENE_FACT_FOCUSABLE_ID, 1u, cap, focusable_.data()},
         {host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, cap, layout_direction_.data()},
+        {host::SCENE_FACT_BACK_HANDLER_ID, 4u, 1u, zero_scalar_.data()},
     }};
 
     table_views_.clear();
@@ -401,7 +402,7 @@ class TestSceneBuilder {
   std::vector<uint8_t> focusable_;
   std::vector<uint8_t> layout_direction_;
   std::array<uint8_t, 4> zero_scalar_{};
-  std::array<NvSceneFact, 6> facts_{};
+  std::array<NvSceneFact, 7> facts_{};
   std::string text_slab_;
   std::vector<uint32_t> children_slab_;
   std::map<uint32_t, std::vector<uint32_t>> children_map_;

@@ -31,20 +31,26 @@ final class NvBackCloseRequest {
     }
 
     private final KeySink sink;
+    private final Activity activity;
     /** API 33+ callback (typed {@code Object} so older runtimes never load the class). */
     private final Object callback;
     private final OnBackInvokedDispatcher dispatcher;
     private boolean registered;
+    private int lastCloseTarget;
     private final CloseKeyPress press = new CloseKeyPress();
 
     NvBackCloseRequest(Context context, KeySink sink) {
         this.sink = sink;
-        final Activity activity = NvViewStyle.findActivity(context);
+        this.activity = NvViewStyle.findActivity(context);
         if (Build.VERSION.SDK_INT >= 33 && activity != null) {
             dispatcher = activity.getOnBackInvokedDispatcher();
             callback = (OnBackInvokedCallback) () -> {
-                sink.key(true, KeyEvent.KEYCODE_BACK, 0);
-                sink.key(false, KeyEvent.KEYCODE_BACK, 0);
+                final int target = lastCloseTarget;
+                final boolean consumed = onBackPressed(target);
+                if (!consumed && target == 0) {
+                    setRegistered(false);
+                    activity.finish();
+                }
             };
         } else {
             dispatcher = null;
@@ -52,10 +58,15 @@ final class NvBackCloseRequest {
         }
     }
 
-    /** Called after every applied frame with its {@code close_target} fact. */
-    void update(int closeTarget) {
-        if (Build.VERSION.SDK_INT < 33 || dispatcher == null || registered == (closeTarget != 0)) return;
-        registered = closeTarget != 0;
+    /** Called after every applied frame with its {@code close_target} and {@code back_handler} facts. */
+    void update(int closeTarget, boolean hasBackHandler) {
+        lastCloseTarget = closeTarget;
+        setRegistered(closeTarget != 0 || hasBackHandler);
+    }
+
+    private void setRegistered(boolean want) {
+        if (Build.VERSION.SDK_INT < 33 || dispatcher == null || registered == want) return;
+        registered = want;
         if (registered) {
             dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, (OnBackInvokedCallback) callback);
         } else {
@@ -97,6 +108,6 @@ final class NvBackCloseRequest {
 
     /** Drops the callback (activity teardown). */
     void close() {
-        update(0);
+        update(0, false);
     }
 }
