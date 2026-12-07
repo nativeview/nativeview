@@ -17,13 +17,7 @@ impl BlurWebSystem {
         let Some(row) = store.try_row::<BlurSurface>(node) else {
             return;
         };
-        let raw = row.intensity();
-        let clamped = if raw.is_finite() {
-            raw.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let px = (row.material().css_blur_px() * clamped).max(0.0);
+        let px = row.material().blur_radius_px(row.intensity());
         let _ = write!(out, "backdrop-filter:blur({px}px);-webkit-backdrop-filter:blur({px}px);");
         if let Some(t) = row.tint() {
             let a = f32::from(t.a()) / 255.0;

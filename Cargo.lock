@@ -3266,6 +3266,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-blur-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-blur",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
 name = "nativeview-blur-web"
 version = "0.1.0-rc.1"
 dependencies = [
