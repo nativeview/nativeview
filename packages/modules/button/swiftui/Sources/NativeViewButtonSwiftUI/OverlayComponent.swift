@@ -227,23 +227,6 @@ private extension View {
     }
 
     @ViewBuilder
-    func absorbDisabledHits(width: CGFloat, height: CGFloat) -> some View {
-        #if os(tvOS)
-        self
-            .frame(width: width, height: height)
-            .contentShape(Rectangle())
-            .onTapGesture {}
-            .accessibilityHidden(true)
-        #else
-        self
-            .frame(width: width, height: height)
-            .contentShape(Rectangle())
-            .highPriorityGesture(DragGesture(minimumDistance: 0))
-            .accessibilityHidden(true)
-        #endif
-    }
-
-    @ViewBuilder
     func applyAccessibilityHint(_ hint: String?) -> some View {
         if let hint, !hint.isEmpty {
             self.accessibilityHint(Text(hint))
@@ -259,15 +242,7 @@ internal struct NvSwiftUIButtonView: View {
 
     @MainActor
     internal func dispatchPressIfEnabled() {
-        guard !descriptor.isDisabled else { return }
-        let frame = descriptor.frame
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .press,
-            payload: .point(x: Float(frame.midX), y: Float(frame.midY))
-        ))
+        controller.dispatchOverlayPress(nodeId: descriptor.id, frame: descriptor.frame, enabled: !descriptor.isDisabled)
     }
 
     private var resolvedTint: Color? {
@@ -349,7 +324,7 @@ internal struct NvSwiftUIButtonView: View {
         let buttonContent = ZStack {
             nativeButton
             if descriptor.isDisabled {
-                Color.clear.absorbDisabledHits(width: frame.width, height: frame.height)
+                Color.clear.nvAbsorbDisabledHits(width: frame.width, height: frame.height)
             }
         }
 

@@ -43,6 +43,7 @@ public struct NvToggleDescriptor: Identifiable, Equatable, Sendable {
     public let visibleClip: CGRect?
     public let model: NvToggleModel
     public let coreDisabled: Bool
+    public let isDisabled: Bool
     public let style: NvToggleStyleOverrides
     public let opacity: Double
     public let accessibilityLabel: String
@@ -68,6 +69,7 @@ public struct NvToggleDescriptor: Identifiable, Equatable, Sendable {
         self.visibleClip = visibleClip
         self.model = model
         self.coreDisabled = coreDisabled
+        self.isDisabled = model.disabled || coreDisabled
         self.style = style
         self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
         self.accessibilityLabel = accessibilityLabel
@@ -75,8 +77,6 @@ public struct NvToggleDescriptor: Identifiable, Equatable, Sendable {
         self.accessibilityValue = accessibilityValue
         self.accessibilityHidden = accessibilityHidden
     }
-
-    public var isDisabled: Bool { model.disabled || coreDisabled }
 }
 
 // MARK: - SwiftUI Native Toggle View
@@ -97,22 +97,6 @@ private extension View {
     }
 
     @ViewBuilder
-    func applyToggleChrome(style: NvToggleStyleOverrides, cornerRadius: CGFloat) -> some View {
-        let withBg = self.background(NvSceneRenderer.color(style.background) ?? .clear)
-        let clipped: AnyView = cornerRadius > 0
-            ? AnyView(withBg.clipShape(RoundedRectangle(cornerRadius: cornerRadius)))
-            : AnyView(withBg)
-        if style.borderWidth > 0, let stroke = NvSceneRenderer.color(style.borderColor) {
-            clipped.overlay(
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .strokeBorder(stroke, lineWidth: style.borderWidth)
-            )
-        } else {
-            clipped
-        }
-    }
-
-    @ViewBuilder
     func applyToggleA11yLabel(_ label: String) -> some View {
         if !label.isEmpty { self.accessibilityLabel(Text(label)) } else { self }
     }
@@ -126,23 +110,6 @@ private extension View {
     func applyToggleA11yHint(_ hint: String?) -> some View {
         if let hint, !hint.isEmpty { self.accessibilityHint(Text(hint)) } else { self }
     }
-
-    @ViewBuilder
-    func absorbToggleDisabledHits(width: CGFloat, height: CGFloat) -> some View {
-        #if os(tvOS)
-        self
-            .frame(width: width, height: height)
-            .contentShape(Rectangle())
-            .onTapGesture {}
-            .accessibilityHidden(true)
-        #else
-        self
-            .frame(width: width, height: height)
-            .contentShape(Rectangle())
-            .highPriorityGesture(DragGesture(minimumDistance: 0))
-            .accessibilityHidden(true)
-        #endif
-    }
 }
 
 internal struct NvSwiftUIToggleView: View {
@@ -152,15 +119,7 @@ internal struct NvSwiftUIToggleView: View {
 
     @MainActor
     internal func dispatchPressIfEnabled() {
-        guard !descriptor.isDisabled else { return }
-        let frame = descriptor.frame
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .press,
-            payload: .point(x: Float(frame.midX), y: Float(frame.midY))
-        ))
+        controller.dispatchOverlayPress(nodeId: descriptor.id, frame: descriptor.frame, enabled: !descriptor.isDisabled)
     }
 
     private var resolvedTint: Color? {
@@ -194,7 +153,12 @@ internal struct NvSwiftUIToggleView: View {
         .tint(resolvedTint)
         .disabled(descriptor.isDisabled)
         .frame(width: frame.width, height: frame.height)
-        .applyToggleChrome(style: descriptor.style, cornerRadius: radius)
+        .nvOverlayChrome(
+            background: descriptor.style.background,
+            borderColor: descriptor.style.borderColor,
+            borderWidth: descriptor.style.borderWidth,
+            cornerRadius: radius
+        )
         .applyToggleA11yLabel(descriptor.accessibilityLabel)
         .applyToggleA11yValue(descriptor.accessibilityValue)
         .applyToggleA11yHint(descriptor.accessibilityHint)
@@ -203,7 +167,7 @@ internal struct NvSwiftUIToggleView: View {
         let content = ZStack {
             nativeToggle
             if descriptor.isDisabled {
-                Color.clear.absorbToggleDisabledHits(width: frame.width, height: frame.height)
+                Color.clear.nvAbsorbDisabledHits(width: frame.width, height: frame.height)
             }
         }
 
