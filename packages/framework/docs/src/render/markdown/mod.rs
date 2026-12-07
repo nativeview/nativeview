@@ -10,15 +10,33 @@ use nativeview_mdx::{
 };
 use nativeview_reactive::{provide_context, try_use_context, LocalSignal, SharedSignal};
 use nativeview_style::TypedStyle;
+use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::AriaRole;
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, Prop, View};
+use nativeview_ui::use_theme;
+use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop, View};
 
 use crate::render::blocks::BlocksView;
 use crate::route::DocsRoute;
 use crate::state::{navigate_to_target, DocsState};
 
+/// Context payload passed to [`MarkdownCallbacks::on_link_context_menu`] when a user right-clicks
+/// or long-presses a link pill, autolink, or heading anchor inside [`MarkdownView`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkdownLinkContext {
+    /// Target URL or fragment (`#heading-id`).
+    pub href: String,
+    /// Accessible link label or URL text.
+    pub label: String,
+    /// Surface-space X coordinate of the context-menu trigger.
+    pub x: f32,
+    /// Surface-space Y coordinate of the context-menu trigger.
+    pub y: f32,
+}
+
 /// Callback invoked when a link or heading anchor inside [`MarkdownView`] is pressed.
 pub type MarkdownLinkCallback = Rc<dyn Fn(&str)>;
+/// Callback invoked when a link or heading anchor receives a context-menu / long-press action.
+pub type MarkdownLinkContextCallback = Rc<dyn Fn(&MarkdownLinkContext)>;
 /// Callback invoked when a code block's Copy button inside [`MarkdownView`] is pressed.
 pub type MarkdownCopyCallback = Rc<dyn Fn(&str)>;
 /// Custom block renderer hook for overriding default [`Block`] rendering inside [`MarkdownView`].
@@ -30,6 +48,9 @@ pub type MarkdownCustomBlockFn = Rc<dyn Fn(&Block) -> Option<AnyView>>;
 pub struct MarkdownCallbacks {
     /// Invoked when a rendered link or heading anchor is pressed.
     pub on_link: Option<MarkdownLinkCallback>,
+    /// Invoked when a rendered link, autolink, or heading anchor receives a context-menu or
+    /// long-press action, allowing apps to open custom Copy Link / Share / Open menus.
+    pub on_link_context_menu: Option<MarkdownLinkContextCallback>,
     /// Invoked when a fenced code block's Copy button is pressed.
     pub on_copy_code: Option<MarkdownCopyCallback>,
     /// Optional custom renderer for any [`Block`]. Return `Some(view)` to override default
@@ -48,6 +69,16 @@ impl MarkdownCallbacks {
     #[must_use]
     pub fn with_on_link(mut self, f: impl Fn(&str) + 'static) -> Self {
         self.on_link = Some(Rc::new(f));
+        self
+    }
+
+    /// Attaches a link context-menu / long-press handler.
+    #[must_use]
+    pub fn with_on_link_context_menu(
+        mut self,
+        f: impl Fn(&MarkdownLinkContext) + 'static,
+    ) -> Self {
+        self.on_link_context_menu = Some(Rc::new(f));
         self
     }
 
@@ -107,6 +138,18 @@ pub(crate) fn dispatch_anchor_link(state: Option<DocsState>, anchor_id: String) 
     }
 }
 
+/// Shared link context-menu / long-press dispatcher.
+pub(crate) fn dispatch_markdown_link_context(href: &str, label: &str, x: f32, y: f32) {
+    if let Some(cb) = try_use_markdown_callbacks().and_then(|c| c.on_link_context_menu) {
+        cb(&MarkdownLinkContext {
+            href: href.to_owned(),
+            label: label.to_owned(),
+            x,
+            y,
+        });
+    }
+}
+
 /// Shared code-copy dispatcher for standalone code blocks outside a `DocsShell`.
 pub(crate) fn dispatch_standalone_copy(code: &str, local_copied: LocalSignal<bool>) {
     if let Some(cb) = try_use_markdown_callbacks().and_then(|c| c.on_copy_code) {
@@ -134,15 +177,26 @@ pub fn MarkdownView(
     /// Optional `test_id` attached to the article container.
     #[prop(default)]
     test_id: Option<String>,
+    /// Optional explicit layout direction (`LayoutDirection::Rtl` / `Ltr`) for bidirectional
+    /// prose. When omitted, inherits ambient layout direction.
+    #[prop(default)]
+    direction: OptProp<LayoutDirection>,
 ) -> impl View {
     if let Some(cb) = callbacks {
         provide_context(cb);
     }
     let scope = Rc::new(scope_prefix);
+    let direction = direction.into_copy();
     Node::new()
         .test_id(test_id)
         .aria(AriaProps::new().role(AriaRole::Article))
-        .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col())
+        .style(move || {
+            let mut st = TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col();
+            if let Some(dir) = direction.get() {
+                st = st.direction(dir);
+            }
+            st
+        })
         .child(Match::new(
             move || source.get(),
             move |text: &String| {
@@ -282,6 +336,10 @@ pub fn StreamingMarkdownView(
     /// Optional `test_id` attached to the article container.
     #[prop(default)]
     test_id: Option<String>,
+    /// Optional explicit layout direction (`LayoutDirection::Rtl` / `Ltr`) for bidirectional
+    /// streaming prose. When omitted, inherits ambient layout direction.
+    #[prop(default)]
+    direction: OptProp<LayoutDirection>,
 ) -> impl View {
     if let Some(cb) = callbacks {
         provide_context(cb);
@@ -293,11 +351,22 @@ pub fn StreamingMarkdownView(
     let tail_parser = stream.parser;
     let committed_scope = Rc::new(format!("{scope_prefix}-committed"));
     let tail_scope = Rc::new(format!("{scope_prefix}-tail"));
+    let direction = direction.into_copy();
 
     Node::new()
         .test_id(test_id)
         .aria(AriaProps::new().role(AriaRole::Article))
-        .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().gap(14.0))
+        .style(move || {
+            let mut st = TypedStyle::new()
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .flex_col()
+                .gap(use_theme().scaled_control_px(14.0));
+            if let Some(dir) = direction.get() {
+                st = st.direction(dir);
+            }
+            st
+        })
         .child(Match::new(
             move || committed_sub.get(),
             {
@@ -337,196 +406,4 @@ pub fn StreamingMarkdownView(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
-    use nativeview_backend_headless::HeadlessBackend;
-    use nativeview_mdx::Block;
-    use nativeview_store::NodeStore;
-    use nativeview_tables::tables::TextContent;
-    use nativeview_tables::TestIdExt;
-    use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
-    use nativeview_view::{AnyView, Node, ReactiveSurface, Text};
-
-    use super::{
-        MarkdownCallbacks, MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView,
-    };
-
-    fn collect_all_text(store: &NodeStore) -> String {
-        let mut out = String::new();
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if let Some(t) = store.try_row::<TextContent>(id) {
-                out.push_str(t.text());
-                out.push('\n');
-            }
-            for &child in store.children(id).iter().rev() {
-                stack.push(child);
-            }
-        }
-        out
-    }
-
-    fn press_node(surface: &mut ReactiveSurface, id: NodeId) {
-        let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_press(SurfaceId::ROOT, id, TimestampUs::ZERO, 2.0, 2.0);
-        surface.dispatch_events(batch.as_validated());
-    }
-
-    #[test]
-    fn standalone_markdown_view_renders_gfm_callbacks_and_custom_blocks_without_docs_shell() {
-        let clicked_links: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-        let copied_code: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-        let links_cb = Rc::clone(&clicked_links);
-        let copy_cb = Rc::clone(&copied_code);
-
-        let src = r#"# Standalone Title
-
-Visit [NativeView](https://nativeview.org) with **bold**, ~~strike~~, and `code`.
-
-- [x] Done task
-- [ ] Open task
-
-| Engine | Status |
-| :--- | ---: |
-| Skia | Ready |
-
-```rust
-fn hello() -> u32 { 42 }
-```
-
-:::callout{kind="info" title="Heads Up"}
-Works outside DocsShell.
-:::
-
-<CustomChart title="Latency" />
-"#;
-
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-            let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
-            let cbs = MarkdownCallbacks::new()
-                .with_on_link({
-                    let l = Rc::clone(&links_cb);
-                    move |href| l.borrow_mut().push(href.to_owned())
-                })
-                .with_on_copy_code({
-                    let c = Rc::clone(&copy_cb);
-                    move |code| c.borrow_mut().push(code.to_owned())
-                })
-                .with_custom_block(|block| match block {
-                    Block::Component(comp) if comp.name == "CustomChart" => Some(AnyView::new(
-                        Node::new()
-                            .test_id("custom-chart-block")
-                            .child(Text("Custom Chart Widget")),
-                    )),
-                    _ => None,
-                });
-            ThemeProvider::new().theme(theme).children(
-                MarkdownView::new(src.to_owned())
-                    .callbacks(Some(cbs))
-                    .scope_prefix("standalone".to_owned())
-                    .test_id(Some("md-article".to_owned())),
-            )
-        });
-
-        let mut backend = HeadlessBackend::new();
-        surface
-            .commit_to(FrameId(1), &mut backend)
-            .expect("commit standalone MarkdownView");
-
-        assert!(surface.store().get_by_test_id("md-article").is_ok());
-        assert!(surface.store().get_by_test_id("custom-chart-block").is_ok());
-        let all_text = collect_all_text(surface.store());
-        assert!(all_text.contains("Standalone Title"));
-        assert!(all_text.contains("Done task"));
-        assert!(all_text.contains("Skia"));
-        assert!(all_text.contains("Works outside DocsShell."));
-        assert!(all_text.contains("Custom Chart Widget"));
-
-        // Press the code block's Copy button -> triggers standalone copy callback & ✓ Copied label.
-        let copy_btn = surface
-            .store()
-            .get_by_test_id("docs-code-copy-standalone-4")
-            .expect("code copy button");
-        press_node(&mut surface, copy_btn);
-        surface
-            .commit_to(FrameId(2), &mut backend)
-            .expect("commit after copy");
-        assert_eq!(copied_code.borrow().as_slice(), &["fn hello() -> u32 { 42 }"]);
-        assert!(collect_all_text(surface.store()).contains("✓ Copied"));
-
-        // Press the heading anchor or link -> triggers standalone link callback.
-        let link_node = {
-            let mut found = None;
-            let mut stack = vec![NodeId::ROOT];
-            while let Some(id) = stack.pop() {
-                if surface
-                    .store()
-                    .try_row::<nativeview_linking::Link>(id)
-                    .is_some_and(|l| l.href() == "https://nativeview.org")
-                {
-                    found = Some(id);
-                    break;
-                }
-                stack.extend_from_slice(surface.store().children(id));
-            }
-            found.expect("inline link node")
-        };
-        press_node(&mut surface, link_node);
-        assert_eq!(clicked_links.borrow().as_slice(), &["https://nativeview.org"]);
-    }
-
-    #[test]
-    fn streaming_markdown_view_updates_tail_without_rebuilding_committed_prefix() {
-        let handle = StreamingMarkdownHandle::new();
-        let handle_for_view = handle.clone();
-
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-            let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
-            ThemeProvider::new().theme(theme).children(
-                StreamingMarkdownView::new(handle_for_view.clone())
-                    .test_id(Some("stream-article".to_owned())),
-            )
-        });
-
-        let mut backend = HeadlessBackend::new();
-        surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
-
-        // Chunk 1: committed heading -> committed_rev bumps to 1.
-        let d1 = handle.push_chunk("# AI Answer\n");
-        assert_eq!(d1.committed_range, 0..1);
-        assert_eq!(handle.committed_revision(), 1);
-        surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
-        assert!(collect_all_text(surface.store()).contains("AI Answer"));
-
-        // Chunks 2 & 3: mid-paragraph tokens -> ONLY tail_rev bumps, committed_rev stays 1!
-        let rev_before = handle.committed_revision();
-        let tail_before = handle.tail_revision();
-        let _ = handle.push_chunk("Streaming **fast");
-        let _ = handle.push_chunk(" tokens");
-        assert_eq!(handle.committed_revision(), rev_before);
-        assert!(handle.tail_revision() > tail_before);
-        assert_eq!(handle.committed_len(), 1);
-        assert_eq!(handle.tail_len(), 1);
-
-        surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
-        let mid_text = collect_all_text(surface.store());
-        assert!(mid_text.contains("Streaming "));
-        assert!(mid_text.contains("fast tokens"));
-
-        // Finish flushes active tail into committed prefix.
-        let _ = handle.push_chunk("** done.");
-        let _ = handle.finish();
-        assert_eq!(handle.committed_len(), 2);
-        assert_eq!(handle.tail_len(), 0);
-        surface.commit_to(FrameId(4), &mut backend).expect("frame 4");
-        assert!(collect_all_text(surface.store()).contains("done."));
-
-        // Reset clears cleanly.
-        handle.reset();
-        assert_eq!(handle.committed_len(), 0);
-        assert_eq!(handle.tail_len(), 0);
-    }
-}
+mod tests;

@@ -11,7 +11,7 @@ use nativeview_web_html::SemanticElement;
 
 use crate::hooks::try_use_docs_state;
 use crate::render::components::InlineComponentView;
-use crate::render::markdown::dispatch_markdown_link;
+use crate::render::markdown::{dispatch_markdown_link, dispatch_markdown_link_context};
 use crate::render::{focusable_mod, html_hard_nav_mod, html_semantic};
 use crate::route::DocsRoute;
 
@@ -249,7 +249,9 @@ fn InlineNodeView(
             });
             let is_hard_nav = internal_target.is_none();
             let press_href = href.clone();
+            let ctx_href = href.clone();
             let a11y_label = title.unwrap_or_else(|| display.clone());
+            let ctx_label = a11y_label.clone();
 
             let child_view: AnyView = if !link_children.is_empty() {
                 let views: Vec<AnyView> = link_children
@@ -300,6 +302,14 @@ fn InlineNodeView(
                     .on_press(move |_| {
                         dispatch_markdown_link(state, internal_target.clone(), &press_href);
                     })
+                    .on_context_menu(move |cx| {
+                        dispatch_markdown_link_context(
+                            &ctx_href,
+                            &ctx_label,
+                            cx.event().x(),
+                            cx.event().y(),
+                        );
+                    })
                     .child(child_view),
             )
         }
@@ -312,6 +322,8 @@ fn InlineNodeView(
             let href = url.clone();
             let is_hard_nav = internal_target.is_none();
             let press_href = href.clone();
+            let ctx_href = href.clone();
+            let ctx_label = url.clone();
 
             AnyView::new(
                 Node::new()
@@ -334,6 +346,14 @@ fn InlineNodeView(
                     })
                     .on_press(move |_| {
                         dispatch_markdown_link(state, internal_target.clone(), &press_href);
+                    })
+                    .on_context_menu(move |cx| {
+                        dispatch_markdown_link_context(
+                            &ctx_href,
+                            &ctx_label,
+                            cx.event().x(),
+                            cx.event().y(),
+                        );
                     })
                     .child(Text(url).style(move || {
                         let theme = use_theme();

@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `<MarkdownView>` & `<StreamingMarkdownView>` RTL, Dynamic Type & Link Context Menu Polish (`nativeview-docs`)
+
+- **`packages/framework/docs/src/render/{markdown,blocks,inlines}`**:
+  - Added `MarkdownLinkContext { href, label, x, y }`, `MarkdownLinkContextCallback`, and `MarkdownCallbacks::with_on_link_context_menu(...)`, wired to `.on_context_menu(...)` across inline links, autolinks, and heading `#` anchors for custom right-click / long-press menus.
+  - Added optional `direction: OptProp<LayoutDirection>` on `MarkdownView` and `StreamingMarkdownView` so RTL articles set `Layout::direction = Direction::Rtl` on the article root (naturally flipping blockquotes, list markers, and headings).
+  - Polished mobile Dynamic Type scaling across `BlocksView`, `Blockquote`, `ListView`, and `StreamingMarkdownView` (`theme.scaled_control_px(...)` spacing and `.round() as u32` body typography).
+  - Split `blocks.rs` and `markdown.rs` into `blocks/{mod,tests}.rs` and `markdown/{mod,tests}.rs` well under the 650-line ceiling and verified RTL layout direction, 1.5x Dynamic Type font scaling, and link/autolink/anchor context-menu dispatch.
+
+---
+
 ## Opt-In `BlurSurfaceCard` & `CameraHuddleStage` Native Media Leaves in `examples/studio-workspace`
 
 - **`examples/studio-workspace` (`nativeview-studio-workspace-app`)**:

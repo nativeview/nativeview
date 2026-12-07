@@ -16,8 +16,9 @@ pub use directives::DirectiveBlockView;
 pub use inlines::InlinesView;
 pub use live_demo::LiveDemoView;
 pub use markdown::{
-    try_use_markdown_callbacks, MarkdownCallbacks, MarkdownView, StreamingMarkdownHandle,
-    StreamingMarkdownView,
+    try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
+    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
+    StreamingMarkdownHandle, StreamingMarkdownView,
 };
 
 use nativeview_mdx::{Block, CompiledPage};
