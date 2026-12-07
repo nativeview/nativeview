@@ -380,7 +380,6 @@ where
         WebBackend::mount_into(container.clone())
     };
     session_val.replace_backend_with_viewport(backend, viewport);
-    session_val.apply_initial_viewport();
     if let Some(pre_boot) = hooks.on_pre_boot_session.take() {
         pre_boot(&mut session_val, should_hydrate);
     }

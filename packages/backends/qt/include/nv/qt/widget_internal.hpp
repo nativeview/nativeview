@@ -6,6 +6,7 @@
 
 #include <nv/host/retained_tree.hpp>
 
+#include <QPointer>
 #include <QString>
 
 #include <cmath>
@@ -63,6 +64,7 @@ class NvQtNodeWidget final : public QWidget, public SemanticsCarrier {
   NvQtNodeWidget(QtNodeView* view, QWidget* parent);
   /// Called when the view is destroyed (the widget may outlive it until `deleteLater`).
   void detach() noexcept { view_ = nullptr; }
+  void clear_pressed() noexcept { pressed_ = false; }
 
   void set_visual(const BoxVisual& visual, const QRectF& content_box, bool clip_rounded);
   /// Content (`QtHost::resolve_content`); call `update()` after changing it.
@@ -227,6 +229,13 @@ class NvQtWidget::Impl final : public QtHost {
   uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
                                 uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us);
   bool consume_raw_pointer_release() noexcept;
+  void set_pressed_node(NvQtNodeWidget* n) noexcept {
+    if (pressed_node_ && pressed_node_ != n) pressed_node_->clear_pressed();
+    pressed_node_ = n;
+  }
+  void clear_pressed_node(NvQtNodeWidget* n = nullptr) noexcept {
+    if (pressed_node_ && (!n || pressed_node_ == n)) { pressed_node_->clear_pressed(); pressed_node_.clear(); }
+  }
   /// Drops a destroyed view from the open / previous overlay lists.
   void forget_overlay(QtNodeView* v) noexcept;
   /// Marks `w`'s subtree inert (`kInertProperty`: no accessibility, skipped by the modal Tab trap).
@@ -248,6 +257,7 @@ class NvQtWidget::Impl final : public QtHost {
   QWidget* content_root_ = nullptr;
   bool raw_pointer_handled_release_ = false;
   uint64_t raw_release_gen_ = 0u;
+  QPointer<NvQtNodeWidget> pressed_node_;
   std::vector<QtNodeView*> open_overlays_;  // mounted overlay roots (last handoff)
   std::vector<QtNodeView*> prev_overlays_;  // scratch: the handoff before
   std::vector<QWidget*> scrim_pool_;        // owned `NvQtScrimWidget`s

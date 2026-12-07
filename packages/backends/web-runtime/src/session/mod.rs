@@ -92,12 +92,13 @@ impl WebAppSession {
     /// Hosts any [`WebSessionApp`] implementation on `backend`.
     pub fn with_app(
         surface_id: SurfaceId,
-        app: Box<dyn WebSessionApp>,
+        mut app: Box<dyn WebSessionApp>,
         mut backend: WebBackend,
         viewport: Viewport,
     ) -> Self {
         app.register_web_systems(&mut backend);
         backend.set_viewport(surface_id, viewport);
+        app.apply_initial_viewport(surface_id, viewport);
         let tick_wake_bridge = Arc::new(WakeBridge::new());
         let wake_for_hooks = Arc::clone(&tick_wake_bridge);
         let tick_hooks = FrameTickRegistry::with_on_wake(Arc::new(move || {
@@ -148,12 +149,6 @@ impl WebAppSession {
         self.app.schema_version()
     }
 
-    /// Applies the active backend viewport layout event before Frame 0 for apps that consume it.
-    pub fn apply_initial_viewport(&mut self) {
-        let vp = self.backend.viewport();
-        self.app.apply_initial_viewport(self.surface_id, vp);
-    }
-
     /// Replaces the pre-frame backend and installs the live browser viewport once hydration vs.
     /// clean mount has been decided.
     pub fn replace_backend_with_viewport(&mut self, mut backend: WebBackend, viewport: Viewport) {
@@ -163,6 +158,7 @@ impl WebAppSession {
         }
         backend.set_viewport(self.surface_id, viewport);
         self.backend = backend;
+        self.app.apply_initial_viewport(self.surface_id, viewport);
     }
 
     /// Returns a shared reference to the underlying [`WebBackend`].

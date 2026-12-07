@@ -255,6 +255,10 @@ void NvQtWidget::bindTopLevelWindowScreen() {
 
 bool NvQtWidget::event(QEvent* event) {
   if (event == nullptr) return false;
+  if (const QEvent::Type ty = event->type();
+      ty == QEvent::TouchBegin || ty == QEvent::TouchUpdate || ty == QEvent::TouchEnd || ty == QEvent::TouchCancel) {
+    event->accept(); return true;
+  }
   const bool handled = QWidget::event(event);
   switch (event->type()) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)

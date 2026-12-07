@@ -16,13 +16,16 @@
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QEventPoint>
 #include <QHoverEvent>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QPointer>
+#include <QPointingDevice>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTouchEvent>
 #include <QUrl>
 
 #include <cctype>
@@ -567,6 +570,75 @@ void test_text_input_chrome_only_updates() {
 }
 #endif
 
+void test_press_filter_dedup_and_swallowed_release() {
+  static constexpr uint32_t kHover = 2u, kBtn = 3u, kModal = 4u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u); w.create(kHover); size_node(w, kHover, 120.0f, 80.0f);
+  w.set_events(kHover, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
+               NV_INTERACTION_EVENT_SET_POINTER_ENTER | NV_INTERACTION_EVENT_SET_POINTER_MOVE |
+                   NV_INTERACTION_EVENT_SET_POINTER_LEAVE | NV_INTERACTION_EVENT_SET_POINTER_DOWN);
+  w.create(kBtn); size_node(w, kBtn, 120.0f, 40.0f);
+  w.set_events(kBtn, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
+               NV_INTERACTION_EVENT_SET_POINTER_DOWN | NV_INTERACTION_EVENT_SET_PRESS);
+  w.create(kModal); size_node(w, kModal, 80.0f, 40.0f);
+  w.set(kModal, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_LAYER, static_cast<uint32_t>(NV_OVERLAY_LAYER_MODAL));
+  w.set(kModal, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, 0u);
+  const uint32_t kids[] = {kHover, kBtn, kModal};
+  w.set_children(1u, kids);
+  app.on_event = [](ScriptedApp& a, const RecordedEvent& e) {
+    if (h::is_interaction_event(e.ev, NV_INTERACTION_EVENT_POINTER_DOWN) && e.ev.node == kBtn)
+      a.w.set(kModal, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, static_cast<uint32_t>(NV_OVERLAY_FLAGS_OPEN));
+  };
+  NvQtWidget widget; QtHost& host = widget.host();
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  widget.show();
+  QWidget* hover = widget.nativeWidgetForNodeId(kHover);
+  QWidget* btn = widget.nativeWidgetForNodeId(kBtn);
+  auto send_hover = [&](QEvent::Type ty, QPointF p, quint64 ts) {
+    const QPointF s = hover->mapTo(&widget, p);
+    QHoverEvent he(ty, s, widget.mapToGlobal(s), s); he.setTimestamp(ts); QApplication::sendEvent(&widget, &he);
+  };
+  auto send_mm = [&](QPointF p, quint64 ts) {
+    QMouseEvent me(QEvent::MouseMove, p, hover->mapToGlobal(p), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    me.setTimestamp(ts); QApplication::sendEvent(hover, &me);
+  };
+  // Paired HoverEnter/HoverMove <-> MouseMove(NoButton) dedup in both orders: 1 move per pair.
+  send_hover(QEvent::HoverEnter, QPointF(10, 12), 100); send_mm(QPointF(10, 12), 100);
+  send_mm(QPointF(14, 16), 101); send_hover(QEvent::HoverEnter, QPointF(14, 16), 101);
+  send_hover(QEvent::HoverMove, QPointF(18, 20), 102); send_mm(QPointF(18, 20), 102);
+  send_mm(QPointF(22, 24), 103); send_hover(QEvent::HoverMove, QPointF(22, 24), 103);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_MOVE, kHover) == 4u);
+  // Stack-reused QMouseEvent at ts == 0 with distinct positions must never be dropped.
+  for (int i = 0; i < 3; ++i) send_mm(QPointF(30.0 + i * 4.0, 20.0), 0);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_MOVE, kHover) == 7u);
+  // Stack-reused QTouchEvent at ts == 0: distinct samples dispatch, propagated copy drops, new payload dispatches.
+  hover->setAttribute(Qt::WA_AcceptTouchEvents, true);
+  QPointingDevice tdev("touch", 1, QInputDevice::DeviceType::TouchScreen, QPointingDevice::PointerType::Finger,
+                       QInputDevice::Capability::Position, 4, 0);
+  auto send_touch = [&](QWidget* target, QEvent::Type ty, QEventPoint::State st, QPointF p) {
+    QList<QEventPoint> pts{QEventPoint(1, st, hover->mapTo(&widget, p), hover->mapToGlobal(p))};
+    QTouchEvent te(ty, &tdev, Qt::NoModifier, pts); QApplication::sendEvent(target, &te);
+  };
+  send_touch(hover, QEvent::TouchBegin, QEventPoint::Pressed, QPointF(38.0, 25.0));  // propagates hover -> &widget (deduped)
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_DOWN, kHover) == 1u);
+  for (int i = 0; i < 2; ++i) send_touch(&widget, QEvent::TouchUpdate, QEventPoint::Updated, QPointF(40.0 + i * 5.0, 25.0));
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_MOVE, kHover) == 9u);
+  send_touch(&widget, QEvent::TouchEnd, QEventPoint::Released, QPointF(45.0, 25.0));
+  send_touch(hover, QEvent::TouchBegin, QEventPoint::Pressed, QPointF(50.0, 25.0));  // propagated copy deduped
+  send_touch(&widget, QEvent::TouchBegin, QEventPoint::Pressed, QPointF(55.0, 25.0));  // different payload -> dispatched
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_DOWN, kHover) == 3u);
+  send_touch(&widget, QEvent::TouchEnd, QEventPoint::Released, QPointF(55.0, 25.0));
+  // Unswallowed MouseButtonPress followed by modal-swallowed press/release must not strand pressed_.
+  const QPointF bp(8.0, 8.0);
+  QMouseEvent down(QEvent::MouseButtonPress, bp, btn->mapToGlobal(bp), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+  QMouseEvent up(QEvent::MouseButtonRelease, bp, btn->mapToGlobal(bp), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+  QApplication::sendEvent(btn, &down); QApplication::sendEvent(btn, &down); QApplication::sendEvent(btn, &up);
+  w.set(kModal, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, 0u); flush(host);
+  QApplication::sendEvent(btn, &up); NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kBtn) == 0u);
+  widget.hide();
+}
+
 }  // namespace
 
 void nv_test_qt_input_and_scroll() {
@@ -576,5 +648,6 @@ void nv_test_qt_input_and_scroll() {
 #endif
   test_scroll_views();
   test_pointer_cursor_links_and_removal();
+  test_press_filter_dedup_and_swallowed_release();
   test_external_drag_and_drop();
 }

@@ -244,14 +244,17 @@ impl ReactiveRuntimeApp {
         self.surface.with_state_slab(nativeview_reactive::StateSlab::hydration_report)
     }
 
-    /// Copies live host state (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`, bound
-    /// `NvDirectHostEnv`, and retained `DirectEventBus` snapshots) from `prev` into this freshly
-    /// built app before mount so state-restore rebuilds preserve host bindings cleanly.
+    /// Copies live host state (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`, `ColorScheme`,
+    /// `HighContrast`, unset viewport `ContainerSize`/`SizeClass`, bound `NvDirectHostEnv`, and
+    /// retained `DirectEventBus` snapshots) from `prev` into this freshly built app before mount
+    /// so state-restore rebuilds preserve host bindings cleanly.
     pub fn inherit_host_state_from(&mut self, prev: &Self) {
         let kb = prev.traits.peek::<KeyboardInsets>();
         let sa = prev.traits.peek::<SafeAreaInsets>();
         let ts = prev.traits.peek::<TextScale>();
-        let csize = prev.traits.peek::<ContainerSize>();
+        let cs = prev.traits.peek::<ContainerSize>();
+        let cur = self.traits.peek::<ContainerSize>();
+        let valid_vp = |c: ContainerSize| c.width.is_finite() && c.height.is_finite() && c.width > 0.0 && c.height > 0.0;
         let scheme = prev.traits.peek::<ColorScheme>();
         let hc = prev.traits.peek::<HighContrast>();
         let traits = &self.traits;
@@ -259,8 +262,8 @@ impl ReactiveRuntimeApp {
             traits.set::<KeyboardInsets>(kb);
             traits.set::<SafeAreaInsets>(sa);
             traits.set::<TextScale>(ts);
-            if csize.width > 0.0 && csize.height > 0.0 {
-                let _ = traits.update_viewport(csize.width, csize.height);
+            if !valid_vp(cur) && valid_vp(cs) {
+                let _ = traits.update_viewport(cs.width, cs.height);
             }
             traits.set::<ColorScheme>(scheme);
             traits.set::<HighContrast>(hc);

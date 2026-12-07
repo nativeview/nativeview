@@ -461,4 +461,25 @@ fn root_layout_event_updates_reactive_size_class_and_preserves_across_inherit() 
     let mut rebuilt = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
     rebuilt.inherit_host_state_from(&app);
     assert_eq!(rebuilt.traits().peek::<SizeClass>(), SizeClass::Expanded);
+
+    // inherit_host_state_from does NOT clobber an already-set viewport on `self`.
+    let mut preconfigured = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
+    ev.clear();
+    ev.push_layout(SurfaceId::ROOT, ROOT_NODE_ID, TimestampUs::ZERO, 0.0, 0.0, 390.0, 844.0);
+    let _ = preconfigured.dispatch_events(ev.as_validated());
+    preconfigured.inherit_host_state_from(&app);
+    assert_eq!(preconfigured.traits().peek::<SizeClass>(), SizeClass::Compact);
+
+    // inherit_host_state_from ignores non-finite dimensions on `prev`.
+    let bad = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
+    bad.surface().run_in_runtime(|| {
+        bad.traits().set::<nativeview_interop::traits::ContainerSize>(nativeview_interop::traits::ContainerSize {
+            width: f32::NAN,
+            height: f32::INFINITY,
+            class: SizeClass::Expanded,
+        });
+    });
+    let mut clean = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
+    clean.inherit_host_state_from(&bad);
+    assert_eq!(clean.traits().peek::<nativeview_interop::traits::ContainerSize>().width, 0.0);
 }

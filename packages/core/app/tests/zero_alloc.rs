@@ -15,7 +15,7 @@ use nativeview_app::prelude::*;
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::{AppFrame, RuntimeApp};
 use nativeview_interop::traits::reactive::use_trait;
-use nativeview_interop::traits::KeyboardInsets;
+use nativeview_interop::traits::{KeyboardInsets, SizeClass};
 use nativeview_reactive::Signal;
 use nativeview_tables::tables::Visual;
 use nativeview_test_support::count_allocs;
@@ -259,4 +259,58 @@ fn steady_state_live_effects_direct_events_async_poll_and_emitter_are_zero_alloc
         allocs_e, 0,
         "(e) steady-state emit_custom + drain_emitted_events must allocate 0 bytes"
     );
+}
+
+#[test]
+fn steady_state_root_viewport_layout_dispatch_is_zero_alloc() {
+    let sc_seen = Rc::new(Cell::new(SizeClass::Compact));
+    let runs = Rc::new(Cell::new(0u32));
+    let sc_c = Rc::clone(&sc_seen);
+    let runs_c = Rc::clone(&runs);
+
+    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+        create_effect(move || {
+            sc_c.set(use_trait::<SizeClass>());
+            runs_c.set(runs_c.get() + 1);
+        });
+        Node::new()
+    });
+
+    let layout_batch = |w: f32, h: f32| {
+        let mut b = EventBatchBuf::with_capacity(1, 0);
+        b.push_layout(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), 0.0, 0.0, w, h);
+        b
+    };
+
+    let wide = layout_batch(1280.0, 840.0);
+    let wide_1px = layout_batch(1281.0, 840.0);
+    let narrow = layout_batch(390.0, 844.0);
+
+    // Warm mount + initial viewport + one full transition so effect/runtime storage is steady.
+    let _ = app.dispatch_events(wide.as_validated());
+    let _ = app.frame(FrameId(1));
+    assert!(app.dispatch_events(narrow.as_validated()));
+    let _ = app.frame(FrameId(2));
+    assert!(app.dispatch_events(wide.as_validated()));
+    let _ = app.frame(FrameId(3));
+    assert_eq!(sc_seen.get(), SizeClass::Expanded);
+    let baseline_runs = runs.get();
+
+    // 1px drag inside Expanded: returns false, does not re-run SizeClass effect, 0 allocs.
+    let (changed_same, allocs_same) = count_allocs(|| app.dispatch_events(wide_1px.as_validated()));
+    assert!(!changed_same);
+    assert_eq!(runs.get(), baseline_runs);
+    assert_eq!(allocs_same, 0, "1px same-SizeClass root layout dispatch must allocate 0 bytes");
+
+    // Breakpoint crossing Expanded -> Compact -> Expanded + frame(): strictly 0 allocs.
+    let ((), allocs_cross) = count_allocs(|| {
+        assert!(app.dispatch_events(narrow.as_validated()));
+        let _ = app.frame(FrameId(4));
+        assert_eq!(sc_seen.get(), SizeClass::Compact);
+        assert!(app.dispatch_events(wide.as_validated()));
+        let _ = app.frame(FrameId(5));
+        assert_eq!(sc_seen.get(), SizeClass::Expanded);
+    });
+    assert_eq!(runs.get(), baseline_runs + 2);
+    assert_eq!(allocs_cross, 0, "breakpoint-crossing root layout dispatch + frame must allocate 0 bytes");
 }

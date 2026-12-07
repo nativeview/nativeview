@@ -146,6 +146,7 @@ void NvQtNodeWidget::mousePressEvent(QMouseEvent* event) {
     return;
   }
   pressed_ = true;
+  if (view_->host != nullptr) view_->host->set_pressed_node(this);
   if (view_->sem.focusable) setFocus(Qt::MouseFocusReason);
   event->accept();
 }
@@ -156,6 +157,7 @@ void NvQtNodeWidget::mouseReleaseEvent(QMouseEvent* event) {
     return;
   }
   pressed_ = false;
+  if (view_ != nullptr && view_->host != nullptr) view_->host->clear_pressed_node(this);
   event->accept();
   if (view_ != nullptr && view_->host != nullptr && view_->host->consume_raw_pointer_release()) return;
   if (view_ != nullptr && rect().contains(event->position().toPoint())) view_activate(view_, event->position());

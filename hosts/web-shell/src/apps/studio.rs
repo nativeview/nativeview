@@ -17,10 +17,9 @@ impl_module_web_app!(
     StudioWebApp, "studio", STUDIO_SNAPSHOT_SCHEMA_VERSION, nativeview_studio_workspace_app::register_web_systems,
     bind_host = |this, cbs| this.0.bind_host_sync(cbs),
     viewport = |this, sid, vp| dispatch_viewport_layout(sid, &mut this.0, vp),
-    canonical = |sid, vp, bytes| {
+    canonical = |sid, _vp, bytes| {
         let mut m = StudioWorkspaceModule::with_services(sid, Arc::new(StudioHostServices::new()));
         if !m.try_restore_state(bytes) { return None; }
-        dispatch_viewport_layout(sid, &mut m, vp);
         Some(Box::new(StudioWebApp(m)) as Box<dyn WebSessionApp>)
     }
 );
@@ -28,7 +27,6 @@ impl_module_web_app!(
 pub fn new_session_with_state(sid: SurfaceId, backend: WebBackend, vp: Viewport, state: Option<&[u8]>) -> (WebAppSession, bool) {
     let mut m = StudioWorkspaceModule::with_services(sid, Arc::new(StudioHostServices::new()));
     let restored = state.is_some_and(|b| m.try_restore_state(b));
-    dispatch_viewport_layout(sid, &mut m, vp);
     (WebAppSession::with_app(sid, Box::new(StudioWebApp(m)), backend, vp), restored)
 }
 

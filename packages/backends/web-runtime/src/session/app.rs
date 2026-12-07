@@ -216,13 +216,11 @@ impl WebSessionApp for ReactiveWebApp {
     fn dispatch_direct_event(&mut self, sid: HostServiceId, eid: u32, f: u32, p: &[u8]) -> bool { self.app.dispatch_direct_event(sid, eid, f, p) }
     fn snapshot_state(&mut self) -> Option<Vec<u8>> { let b = self.app.snapshot_persisted_state(); (!b.is_empty()).then(|| b.to_vec()) }
     fn try_restore_state(&mut self, bytes: &[u8]) -> bool { !bytes.is_empty() && self.app.restore_state_checked(bytes).is_ok() }
-    fn build_canonical_for_state(&self, sid: SurfaceId, vp: Viewport, bytes: &[u8]) -> Option<Box<dyn WebSessionApp>> {
+    fn build_canonical_for_state(&self, sid: SurfaceId, _vp: Viewport, bytes: &[u8]) -> Option<Box<dyn WebSessionApp>> {
         if bytes.is_empty() { return None; }
         let mut app = (self.canonical_factory.as_ref()?)(sid);
         app.restore_state_checked(bytes).ok()?;
-        let mut web_app = Self { app, register: self.register, on_register_backend: self.on_register_backend, pending_initial_viewport: None, app_slug: self.app_slug, schema_version: self.schema_version, canonical_factory: self.canonical_factory.clone() };
-        web_app.apply_initial_viewport(sid, vp);
-        Some(Box::new(web_app))
+        Some(Box::new(Self { app, register: self.register, on_register_backend: self.on_register_backend, pending_initial_viewport: None, app_slug: self.app_slug, schema_version: self.schema_version, canonical_factory: self.canonical_factory.clone() }))
     }
     fn as_any(&self) -> &dyn Any { self }
     fn as_any_mut(&mut self) -> &mut dyn Any { self }

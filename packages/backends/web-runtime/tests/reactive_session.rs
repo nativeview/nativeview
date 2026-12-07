@@ -221,6 +221,7 @@ fn reactive_web_app_snapshot_excludes_volatile_and_rejects_empty_restore() {
 
 #[test]
 fn reactive_web_app_apply_initial_viewport_and_canonical_snapshot() {
+    use nativeview_interop::traits::{use_trait, SizeClass};
     use nativeview_tables::tables::{Layout, LayoutEvent};
     use nativeview_view::{ChildTarget, Modifier, MountCx, TypedEventModifier, View};
 
@@ -251,7 +252,9 @@ fn reactive_web_app_apply_initial_viewport_and_canonical_snapshot() {
                 RootLayoutSpy {
                     on_width: Rc::new(move |w| vp_width.set(w.round() as u32)),
                 },
-                Node::new().child(Text(move || format!("s={} w={}", saved.get(), vp_width.get()))),
+                Node::new().child(Text(move || {
+                    format!("s={} w={} sc={:?}", saved.get(), vp_width.get(), use_trait::<SizeClass>())
+                })),
             )
         })
     };
@@ -274,33 +277,32 @@ fn reactive_web_app_apply_initial_viewport_and_canonical_snapshot() {
         .app_mut()
         .apply_initial_viewport(SurfaceId::ROOT, Viewport { width: f32::NAN, height: 100.0, scale_factor: 1.0 });
 
-    // Valid pre-mount initial viewport is applied atomically on Frame 0!
-    session.apply_initial_viewport();
+    // Valid pre-mount initial viewport from `with_app` (SSR & direct session path) is applied
+    // automatically on Frame 0 without any manual `apply_initial_viewport` call!
     session.render_initial().expect("frame 0 with initial viewport");
     assert!(
-        session.render_html().contains("s=7 w=390"),
-        "Frame 0 HTML must reflect initial viewport: {}",
+        session.render_html().contains("s=7 w=390 sc=Compact"),
+        "Frame 0 HTML must reflect automatic initial viewport and SizeClass: {}",
         session.render_html()
     );
 
-    // Post-mount `apply_initial_viewport` dispatches immediately too.
+    // Post-mount `replace_backend_with_viewport` dispatches immediately too.
     let wide = Viewport { width: 1280.0, height: 720.0, scale_factor: 1.0 };
     session.replace_backend_with_viewport(WebBackend::new(), wide);
-    session.apply_initial_viewport();
     session.render_and_submit().expect("post-mount viewport frame");
     assert!(
-        session.render_html().contains("s=7 w=1280"),
-        "post-mount apply_initial_viewport must update layout: {}",
+        session.render_html().contains("s=7 w=1280 sc=Expanded"),
+        "post-mount replace_backend_with_viewport must update layout & SizeClass: {}",
         session.render_html()
     );
 
-    // Canonical Frame-0 snapshot must ALSO apply `wide` viewport inside `build_canonical_for_state`!
+    // Canonical Frame-0 snapshot must ALSO apply `wide` viewport automatically via `with_app`!
     let (_bytes, payload) = session
         .capture_canonical_snapshot(Vec::new())
         .expect("canonical snapshot");
     assert!(
-        payload.html.contains("s=7 w=1280"),
-        "canonical snapshot HTML must reflect viewport from build_canonical_for_state: {}",
+        payload.html.contains("s=7 w=1280 sc=Expanded"),
+        "canonical snapshot HTML must reflect automatic viewport & SizeClass: {}",
         payload.html
     );
 }
