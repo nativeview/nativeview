@@ -546,15 +546,12 @@ public struct EventBatchBuilder: Sendable {
         )
     }
 
-    public mutating func pushScroll(
-        surface: UInt32, node: UInt32, timestamp: UInt64,
-        x: Float, y: Float, contentWidth: Float = 0, contentHeight: Float = 0
-    ) {
-        pushTableEvent(
-            table: Key64(nvTableScroll), surface: surface, node: node, timestamp: timestamp,
-            event: ScrollEventId.scroll.rawValue,
-            p0: x.bitPattern, p1: y.bitPattern, p2: contentWidth.bitPattern, p3: contentHeight.bitPattern
-        )
+    public mutating func pushScroll(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float, contentWidth: Float = 0, contentHeight: Float = 0) {
+        pushTableEvent(table: Key64(nvTableScroll), surface: surface, node: node, timestamp: timestamp, event: ScrollEventId.scroll.rawValue, p0: x.bitPattern, p1: y.bitPattern, p2: contentWidth.bitPattern, p3: contentHeight.bitPattern)
+    }
+
+    public mutating func pushScrollSnap(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float, contentWidth: Float = 0, contentHeight: Float = 0) {
+        pushTableEvent(table: Key64(nvTableScroll), surface: surface, node: node, timestamp: timestamp, event: ScrollEventId.snap.rawValue, p0: x.bitPattern, p1: y.bitPattern, p2: contentWidth.bitPattern, p3: contentHeight.bitPattern)
     }
 
     public mutating func pushLayout(

@@ -119,6 +119,7 @@ void runEventBatch(Check c) {
       payload: const [7, 8, 9, 10, 11, 12],
       timestamp: tsBig,
     ),
+    const RuntimeEvent.scrollSnap(25, 320.0, 0.0, 960.0, 200.0, timestampUs: 117),
   ];
 
   final batch = EventBatch.encode(events, defaultSurfaceId: 4);
@@ -240,6 +241,11 @@ void runEventBatch(Check c) {
   c.eq(emptyText.flags, nvEventFlagModAlt | nvEventFlagUtf8Bytes, 'empty tableText sets UTF8_BYTES');
   c.that(emptyText.hasUtf8Text && emptyText.text == '' && emptyText.data == null, 'empty tableText text == ""');
   c.eq(emptyText.rawPayload?.join(','), '7,8,9,10,11,12', 'empty tableText preserves all 6 words');
+
+  // Scroll snap.
+  final snap = decoded[22];
+  c.eq(snap.scrollEvent, NvScrollEvent.snap, 'scrollSnap enum');
+  c.eq((snap.nodeId, snap.x, snap.y, snap.width, snap.height), (25, 320.0, 0.0, 960.0, 200.0), 'scrollSnap fields');
 
   c.throwsA<BinCodecException>(
     () => EventBatch.encode([RuntimeEvent.tableText(customTable, 5, '\uD800')]),

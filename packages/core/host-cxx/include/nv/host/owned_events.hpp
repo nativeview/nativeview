@@ -461,12 +461,12 @@ class OwnedEvents {
   }
 
   bool push_scroll(uint32_t surface, uint32_t node, uint64_t ts, float x, float y, float content_w, float content_h) {
-    NvEvent ev = make_base(NV_TABLE_SCROLL, surface, node, ts, NV_SCROLL_EVENT_SCROLL);
-    ev.payload[0] = std::bit_cast<uint32_t>(x);
-    ev.payload[1] = std::bit_cast<uint32_t>(y);
-    ev.payload[2] = std::bit_cast<uint32_t>(content_w);
-    ev.payload[3] = std::bit_cast<uint32_t>(content_h);
-    return push_raw(ev);
+    return push_scroll_kind(surface, node, ts, NV_SCROLL_EVENT_SCROLL, x, y, content_w, content_h);
+  }
+
+  bool push_scroll_snap(uint32_t surface, uint32_t node, uint64_t ts, float x, float y, float content_w,
+                        float content_h) {
+    return push_scroll_kind(surface, node, ts, NV_SCROLL_EVENT_SNAP, x, y, content_w, content_h);
   }
 
   bool push_layout(uint32_t surface, uint32_t node, uint64_t ts, float x, float y, float width, float height) {
@@ -584,6 +584,16 @@ class OwnedEvents {
     NvEvent ev = make_base(NV_TABLE_INTERACTION, surface, node, ts, static_cast<uint32_t>(kind));
     ev.flags = flags;
     for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = payload[i];
+    return push_raw(ev);
+  }
+
+  bool push_scroll_kind(uint32_t surface, uint32_t node, uint64_t ts, NvScrollEvent kind, float x, float y,
+                        float content_w, float content_h) {
+    NvEvent ev = make_base(NV_TABLE_SCROLL, surface, node, ts, static_cast<uint32_t>(kind));
+    ev.payload[0] = std::bit_cast<uint32_t>(x);
+    ev.payload[1] = std::bit_cast<uint32_t>(y);
+    ev.payload[2] = std::bit_cast<uint32_t>(content_w);
+    ev.payload[3] = std::bit_cast<uint32_t>(content_h);
     return push_raw(ev);
   }
 

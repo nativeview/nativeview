@@ -194,14 +194,15 @@ void test_nv0v_v2_wire_codec() {
   CHECK(src.push_custom(2u, 7u, 59u, "ping", raw_data));
   CHECK(src.push_pointer(2u, 8u, 60u, NV_INTERACTION_EVENT_POINTER_DOWN, 11.5f, 22.5f, 9u,
                          NV_EVENT_FLAG_CAPTURE | (2u << NV_EVENT_FLAG_BUTTON_SHIFT), 0x0005u, 2u));
+  CHECK(src.push_scroll_snap(2u, 9u, 61u, 320.0f, 0.0f, 960.0f, 200.0f));
 
   const std::vector<uint8_t> wire = src.to_wire_bytes();
-  CHECK(wire.size() == kEventWireHeaderSize + 6u * NV_EVENT_SIZE + src.bytes().size());
+  CHECK(wire.size() == kEventWireHeaderSize + 7u * NV_EVENT_SIZE + src.bytes().size());
   CHECK(wire[0] == 'N' && wire[1] == 'V' && wire[2] == '0' && wire[3] == 'V');
   CHECK(nv_load_u16_le(wire.data() + 4u) == 2u);
 
   const std::optional<OwnedEvents> dec = OwnedEvents::decode_wire(wire);
-  CHECK(dec.has_value() && dec->size() == 6u);
+  CHECK(dec.has_value() && dec->size() == 7u);
   if (dec) {
     const NvEventBatch b = dec->batch();
     CHECK(event_key(b.events[1], b) == "Enter" && event_code(b.events[1], b) == "Enter");
@@ -212,6 +213,18 @@ void test_nv0v_v2_wire_codec() {
     CHECK(event_payload_f32(b.events[5], 0u) == 11.5f && event_payload_f32(b.events[5], 1u) == 22.5f);
     CHECK(b.events[5].payload[2] == 9u && event_pointer_buttons(b.events[5]) == 0x0005u &&
           event_pointer_type(b.events[5]) == 2u);
+    CHECK(is_scroll_event(b.events[6], NV_SCROLL_EVENT_SNAP));
+    CHECK(event_payload_f32(b.events[6], 0u) == 320.0f && event_payload_f32(b.events[6], 1u) == 0.0f &&
+          event_payload_f32(b.events[6], 2u) == 960.0f && event_payload_f32(b.events[6], 3u) == 200.0f);
+  }
+
+  // `EventFactory::scroll_snap` matches `OwnedEvents::push_scroll_snap`.
+  {
+    const EventFactory f{2u};
+    const NvEvent snap = f.scroll_snap(9u, 320.0f, 0.0f, 960.0f, 200.0f);
+    CHECK(is_scroll_event(snap, NV_SCROLL_EVENT_SNAP) && snap.surface == 2u && snap.node == 9u);
+    CHECK(event_payload_f32(snap, 0u) == 320.0f && event_payload_f32(snap, 1u) == 0.0f &&
+          event_payload_f32(snap, 2u) == 960.0f && event_payload_f32(snap, 3u) == 200.0f);
   }
 
   // Every truncated prefix and trailing byte must fail.
@@ -238,7 +251,7 @@ void test_nv0v_v2_wire_codec() {
 
   // Invalid UTF-8 in text arena rejected.
   std::vector<uint8_t> bad_utf8 = wire;
-  const size_t arena_off = kEventWireHeaderSize + 6u * NV_EVENT_SIZE;
+  const size_t arena_off = kEventWireHeaderSize + 7u * NV_EVENT_SIZE;
   const size_t text_off = src.events()[3].bytes.offset;
   bad_utf8[arena_off + text_off] = 0xFFu;
   CHECK(!OwnedEvents::decode_wire(bad_utf8).has_value());
