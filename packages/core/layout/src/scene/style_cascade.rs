@@ -6,11 +6,12 @@
 //! `TopLayerIndex` with the committed ones (`DisplayEnv`).
 
 use nativeview_engine::InteractionTracker;
-use nativeview_store::{Length, NodeId, NodeStore, NvTable, Prop, ResourceId, RowPatchView, ScalarField};
+use nativeview_store::{
+    Length, NodeId, NodeStore, NvTable, Prop, ResourceId, RowPatchView, ScalarField, Word,
+};
 use nativeview_tables::interaction::visit_state_rules_in_cascade;
 use nativeview_tables::media::{ConditionalTier, cascade_display};
 use nativeview_tables::semantics::SemanticStyleOracle;
-use nativeview_tables::snapshots::transform_from_patch_view;
 use nativeview_tables::tables::{
     ContainerType, Direction, Display, GridItem, GridLayout, Interaction, Isolation, Layout,
     LayoutRef, Overflow, Position, Scroll, StateRules, StateRulesView,
@@ -130,29 +131,26 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             overflow_x: visual.map(|v| v.overflow_x()),
             overflow_y: visual.map(|v| v.overflow_y()),
         };
+        let mut tf_words = [0u32; 7];
+        let mut tf_patched = false;
         let effective = self.fold_box(store, id, |_, pv| {
-            if let Some(z) = pv.get_prop(Visual::Z_INDEX) {
-                style.z_index = z;
-            }
-            if let Some(o) = pv.get_prop(Visual::OPACITY) {
-                style.opacity = o;
-            }
-            if let Some(i) = pv.get_prop(Visual::ISOLATION) {
-                style.isolation = i;
-            }
-            if let Some(v) = pv.get_prop(Visual::VISIBILITY) {
-                style.visibility = Some(v);
-            }
-            if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) {
-                style.overflow_x = Some(x);
-            }
-            if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) {
-                style.overflow_y = Some(y);
-            }
-            if let Some(tf) = transform_from_patch_view(pv) {
-                style.transform = (!tf.is_identity()).then_some(tf);
+            if let Some(z) = pv.get_prop(Visual::Z_INDEX) { style.z_index = z; }
+            if let Some(o) = pv.get_prop(Visual::OPACITY) { style.opacity = o; }
+            if let Some(i) = pv.get_prop(Visual::ISOLATION) { style.isolation = i; }
+            if let Some(v) = pv.get_prop(Visual::VISIBILITY) { style.visibility = Some(v); }
+            if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) { style.overflow_x = Some(x); }
+            if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) { style.overflow_y = Some(y); }
+            if pv.has_table::<TransformTable>() {
+                if !tf_patched {
+                    store.copy_row_words::<TransformTable>(id, &mut tf_words);
+                    tf_patched = true;
+                }
+                pv.apply_table::<TransformTable>(&mut tf_words);
             }
         });
+        if tf_patched {
+            style.transform = transform_from_words(store, &tf_words);
+        }
         style.display = effective.display;
         style.position = effective.position;
         style
@@ -227,21 +225,58 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         self.fold_state(store, id, base, |_| {})
     }
 
-    /// Resolves whether `id`'s active `StateRules` override `Transform` to non-identity.
+    /// Effective `Transform2D` merged word-by-word across `base -> @media -> @container -> state`.
+    pub(crate) fn effective_transform(&self, store: &NodeStore, id: NodeId) -> Option<Transform2D> {
+        if self.is_display_contents(store, id) {
+            return None;
+        }
+        let mut tf_words = [0u32; 7];
+        let mut tf_patched = false;
+        self.visit(store, id, |_, pv| {
+            if pv.has_table::<TransformTable>() {
+                if !tf_patched {
+                    store.copy_row_words::<TransformTable>(id, &mut tf_words);
+                    tf_patched = true;
+                }
+                pv.apply_table::<TransformTable>(&mut tf_words);
+            }
+        });
+        if tf_patched {
+            transform_from_words(store, &tf_words)
+        } else {
+            transform_of_row(store, id)
+        }
+    }
+
+    /// Merges active `StateRules` `Transform` words onto `base_words` (or the base store row when
+    /// `None`) and returns whether the resulting transform is non-identity.
     #[inline]
-    pub(crate) fn resolve_state_transform(
+    pub(crate) fn resolve_state_transform_words(
         &self,
         store: &NodeStore,
         id: NodeId,
+        base_words: Option<&[Word; 7]>,
         base_has_tf: bool,
     ) -> bool {
-        let mut out = base_has_tf;
+        let mut tf_words = [0u32; 7];
+        let mut patched = false;
         self.visit_state(store, id, |pv| {
-            if let Some(tf) = transform_from_patch_view(pv) {
-                out = !tf.is_identity();
+            if pv.has_table::<TransformTable>() {
+                if !patched {
+                    match base_words {
+                        Some(w) => tf_words = *w,
+                        None => store.copy_row_words::<TransformTable>(id, &mut tf_words),
+                    }
+                    patched = true;
+                }
+                pv.apply_table::<TransformTable>(&mut tf_words);
             }
         });
-        out
+        if patched {
+            transform_from_words(store, &tf_words).is_some()
+        } else {
+            base_has_tf
+        }
     }
 
     #[inline]
@@ -290,90 +325,46 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         self.effective_box(store, id).display
     }
 
-    /// Effective own `Direction` of `id` (`Layout::DIRECTION` through base -> `@media` ->
-    /// `@container` -> state).
     #[inline]
     pub fn own_direction(&self, store: &NodeStore, id: NodeId) -> Direction {
-        if let Some(d) = self.patched(store, id, Layout::DIRECTION) {
-            return d;
-        }
-        if store.is_live(id) {
-            store.row::<Layout>(id).direction()
-        } else {
-            Direction::Inherit
-        }
+        self.patched(store, id, Layout::DIRECTION).unwrap_or_else(|| {
+            if store.is_live(id) { store.row::<Layout>(id).direction() } else { Direction::Inherit }
+        })
     }
 
-    /// Effective `Visual::BOX_SHADOWS` resource id through the full cascade (`None` when unset).
     #[inline]
     pub fn box_shadows_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
         let mut patched: Option<ResourceId> = None;
         self.visit(store, id, |_, pv| {
-            if let Some(rid) = pv.get_res_id(Visual::BOX_SHADOWS) {
-                patched = Some(rid);
-            }
+            if let Some(rid) = pv.get_res_id(Visual::BOX_SHADOWS) { patched = Some(rid); }
         });
         let rid = patched.unwrap_or_else(|| {
-            if store.is_live(id) {
-                store.row::<Visual>(id).box_shadows()
-            } else {
-                ResourceId::NONE
-            }
+            if store.is_live(id) { store.row::<Visual>(id).box_shadows() } else { ResourceId::NONE }
         });
         (!rid.is_none()).then_some(rid)
     }
 
-    /// Effective `(left, top, right, bottom)` content insets (`padding + border_width`) of
-    /// paragraph box `id` at width `box_w`, folding `@media` / `@container` / state overrides.
     #[inline]
-    pub fn paragraph_content_insets(
-        &self,
-        store: &NodeStore,
-        id: NodeId,
-        box_w: f32,
-    ) -> (f32, f32, f32, f32) {
+    pub fn paragraph_content_insets(&self, store: &NodeStore, id: NodeId, box_w: f32) -> (f32, f32, f32, f32) {
         let (mut bw, mut pl, mut pt, mut pr, mut pb) = if store.is_live(id) {
-            let v = store.row::<Visual>(id);
-            let l = store.row::<Layout>(id);
-            (
-                v.border_width(),
-                l.padding_left(),
-                l.padding_top(),
-                l.padding_right(),
-                l.padding_bottom(),
-            )
+            let (v, l) = (store.row::<Visual>(id), store.row::<Layout>(id));
+            (v.border_width(), l.padding_left(), l.padding_top(), l.padding_right(), l.padding_bottom())
         } else {
             (0.0, Length::ZERO, Length::ZERO, Length::ZERO, Length::ZERO)
         };
         self.visit(store, id, |_, pv| {
-            if let Some(v) = pv.get_prop(Visual::BORDER_WIDTH) {
-                bw = v;
-            }
-            if let Some(v) = pv.get_prop(Layout::PADDING_LEFT) {
-                pl = v;
-            }
-            if let Some(v) = pv.get_prop(Layout::PADDING_TOP) {
-                pt = v;
-            }
-            if let Some(v) = pv.get_prop(Layout::PADDING_RIGHT) {
-                pr = v;
-            }
-            if let Some(v) = pv.get_prop(Layout::PADDING_BOTTOM) {
-                pb = v;
-            }
+            if let Some(v) = pv.get_prop(Visual::BORDER_WIDTH) { bw = v; }
+            if let Some(v) = pv.get_prop(Layout::PADDING_LEFT) { pl = v; }
+            if let Some(v) = pv.get_prop(Layout::PADDING_TOP) { pt = v; }
+            if let Some(v) = pv.get_prop(Layout::PADDING_RIGHT) { pr = v; }
+            if let Some(v) = pv.get_prop(Layout::PADDING_BOTTOM) { pb = v; }
         });
         let bw = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
         let (cq_w, cq_h) = self.responsive.committed_cq_basis(id);
-        let res = |len: Length| {
-            len.resolve_with_container(box_w, cq_w, cq_h)
-                .unwrap_or(0.0)
-                .max(0.0)
-        };
+        let res = |len: Length| len.resolve_with_container(box_w, cq_w, cq_h).unwrap_or(0.0).max(0.0);
         (res(pl) + bw, res(pt) + bw, res(pr) + bw, res(pb) + bw)
     }
 
-    /// Effective `(allow_x, allow_y)` permitted scroll axes for `id`, folding `Scroll::AXES` and
-    /// `Visual::OVERFLOW_{X,Y}` through the cascade.
     #[inline]
     pub fn scroll_axes_allow(&self, store: &NodeStore, id: NodeId) -> (bool, bool) {
         let mut axes = store.try_row::<Scroll>(id).map(|s| s.axes());
@@ -384,15 +375,9 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             (Overflow::Visible, Overflow::Visible)
         };
         self.visit(store, id, |_, pv| {
-            if let Some(a) = pv.get_prop(Scroll::AXES) {
-                axes = Some(a);
-            }
-            if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) {
-                ox = x;
-            }
-            if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) {
-                oy = y;
-            }
+            if let Some(a) = pv.get_prop(Scroll::AXES) { axes = Some(a); }
+            if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) { ox = x; }
+            if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) { oy = y; }
         });
         match axes {
             Some(a) => a.allow(),
@@ -403,22 +388,16 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         }
     }
 
-    /// Effective viewport-sizing box fields of an unanchored overlay, folded through the cascade.
     #[inline]
     pub(crate) fn overlay_box_layout(&self, store: &NodeStore, id: NodeId) -> OverlayBoxLayout {
         let mut out = if store.is_live(id) {
             let l = store.row::<Layout>(id);
             OverlayBoxLayout {
-                inset_top: l.inset_top(),
-                inset_right: l.inset_right(),
-                inset_bottom: l.inset_bottom(),
-                inset_left: l.inset_left(),
-                width: l.width(),
-                height: l.height(),
-                min_width: l.min_width(),
-                max_width: l.max_width(),
-                min_height: l.min_height(),
-                max_height: l.max_height(),
+                inset_top: l.inset_top(), inset_right: l.inset_right(),
+                inset_bottom: l.inset_bottom(), inset_left: l.inset_left(),
+                width: l.width(), height: l.height(),
+                min_width: l.min_width(), max_width: l.max_width(),
+                min_height: l.min_height(), max_height: l.max_height(),
             }
         } else {
             OverlayBoxLayout::default()
@@ -492,18 +471,24 @@ impl<R: ResponsivePatches + ?Sized> SemanticStyleOracle for StyleCascade<'_, R> 
     }
 }
 
-/// `id`'s non-identity `Transform` row, if any.
+#[inline]
+pub(crate) fn transform_from_words(store: &NodeStore, words: &[Word; 7]) -> Option<Transform2D> {
+    let t = store.row_from_words::<TransformTable>(words);
+    let tf = Transform2D {
+        translate_x: t.translate_x(), translate_y: t.translate_y(),
+        scale_x: t.scale_x(), scale_y: t.scale_y(), rotate_deg: t.rotate_deg(),
+        origin_x: t.origin_x(), origin_y: t.origin_y(),
+    };
+    (!tf.is_identity()).then_some(tf)
+}
+
 #[inline]
 pub(crate) fn transform_of_row(store: &NodeStore, id: NodeId) -> Option<Transform2D> {
     let t = store.try_row::<TransformTable>(id)?;
     let tf = Transform2D {
-        translate_x: t.translate_x(),
-        translate_y: t.translate_y(),
-        scale_x: t.scale_x(),
-        scale_y: t.scale_y(),
-        rotate_deg: t.rotate_deg(),
-        origin_x: t.origin_x(),
-        origin_y: t.origin_y(),
+        translate_x: t.translate_x(), translate_y: t.translate_y(),
+        scale_x: t.scale_x(), scale_y: t.scale_y(), rotate_deg: t.rotate_deg(),
+        origin_x: t.origin_x(), origin_y: t.origin_y(),
     };
     (!tf.is_identity()).then_some(tf)
 }

@@ -106,6 +106,17 @@ impl SliderRange {
         self.max - self.min
     }
 
+    /// Returns `(max - min) * factor` without overflowing when `max - min` exceeds `f64::MAX`.
+    #[inline]
+    pub fn scaled_span(&self, factor: f64) -> f64 {
+        let span = self.span();
+        if span.is_finite() {
+            span * factor
+        } else {
+            (self.max * 0.5 - self.min * 0.5) * (2.0 * factor)
+        }
+    }
+
     /// Rounds `v` to the shared precision (drift-free `0.1 + 0.2`), normalizing `-0.0`.
     #[inline]
     fn round(&self, v: f64) -> f64 {

@@ -173,18 +173,21 @@ fn scene_consumers_read_style_only_through_the_cascade() {
     /// ratchet (a new read fails; a removed one must lower its count). Each either seeds a cascade
     /// fold, or is a known bypass tracked in `docs/BACKLOG.md`.
     const BASE_STYLE_ROW_READS: &[(&str, usize)] = &[
-        // Seeds every bypass-free fold: `EffectiveBox::base`, `stacking_style`, oracle visibility.
-        ("packages/core/layout/src/scene/style_cascade.rs", 3),
-        // `layout_snapshot_of`: the base snapshot callers fold patches onto.
-        ("packages/core/layout/src/scene/snapshot.rs", 1),
+        // Seeds every bypass-free fold inside `StyleCascade`.
+        ("packages/core/layout/src/scene/style_cascade.rs", 9),
+        // Sticky position + insets: base row, then one cascade visit.
+        ("packages/core/layout/src/scene/hit/mod.rs", 1),
+        // `layout_snapshot_of` / `visual_snapshot_of`: base snapshots callers fold patches onto.
+        ("packages/core/layout/src/scene/snapshot.rs", 2),
         // Background fill: cascade visit first, base row only when no patch set it (`effective_background_fill_res`).
         ("packages/core/layout/src/scene/interaction.rs", 1),
     ];
+    // Matches both `row::<T>` and `try_row::<T>` (every `try_row::<T>` contains `row::<T>` once).
     const BASE_ROW_READS: &[&str] = &[
-        "try_row::<Layout>",
-        "try_row::<NvLayout>",
-        "try_row::<LayoutTable>",
-        "try_row::<Visual>",
+        "row::<Layout>",
+        "row::<NvLayout>",
+        "row::<LayoutTable>",
+        "row::<Visual>",
     ];
     let idx = repo_index();
     let mut offenders = Vec::new();

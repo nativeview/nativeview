@@ -51,6 +51,8 @@ pub const NODE_KIND_CAPTURE_PRIMARY: u8 = 1 << 2;
 pub const NODE_KIND_DISABLED: u8 = 1 << 3;
 /// Dense node-kind flag: node carries `Interaction::global_key_target() == true`.
 pub const NODE_KIND_GLOBAL_KEY_TARGET: u8 = 1 << 4;
+/// Dense node-kind flag: node carries `Interaction::keep_focus_on_press() == true`.
+pub const NODE_KIND_KEEP_FOCUS: u8 = 1 << 5;
 
 /// Per-surface event subscription tracker + dense node-index kind flags.
 #[derive(Debug, Clone)]
@@ -63,6 +65,7 @@ pub struct WebEventState {
     pub value_control_count: u32,
     pub capture_count: u32,
     pub global_key_target_count: u32,
+    pub keep_focus_count: u32,
     pub draggable_count: u32,
     pub drop_target_count: u32,
     /// Whether the app left the keydown being delivered unconsumed, reported by the host right
@@ -93,6 +96,7 @@ impl WebEventState {
             value_control_count: 0,
             capture_count: 0,
             global_key_target_count: 0,
+            keep_focus_count: 0,
             draggable_count: 0,
             drop_target_count: 0,
             app_key_unconsumed: None,
@@ -192,6 +196,7 @@ impl WebEventState {
                 adjust_count(&mut self.value_control_count, (prev & NODE_KIND_VALUE_CONTROL) != 0, false);
                 adjust_count(&mut self.capture_count, (prev & NODE_KIND_CAPTURE_PRIMARY) != 0, false);
                 adjust_count(&mut self.global_key_target_count, (prev & NODE_KIND_GLOBAL_KEY_TARGET) != 0, false);
+                adjust_count(&mut self.keep_focus_count, (prev & NODE_KIND_KEEP_FOCUS) != 0, false);
                 self.node_kinds[idx] = 0;
             }
             if idx < self.drag_meta.len() {
@@ -213,14 +218,10 @@ impl WebEventState {
                 next |= NODE_KIND_VALUE_CONTROL;
             }
             if let Some(inter) = store.try_row::<Interaction>(id) {
-                if inter.disabled() {
-                    next |= NODE_KIND_DISABLED;
-                } else if inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {
-                    next |= NODE_KIND_CAPTURE_PRIMARY;
-                }
-                if inter.global_key_target() {
-                    next |= NODE_KIND_GLOBAL_KEY_TARGET;
-                }
+                if inter.disabled() { next |= NODE_KIND_DISABLED; }
+                else if inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { next |= NODE_KIND_CAPTURE_PRIMARY; }
+                if inter.global_key_target() { next |= NODE_KIND_GLOBAL_KEY_TARGET; }
+                if inter.keep_focus_on_press() { next |= NODE_KIND_KEEP_FOCUS; }
             }
             let idx = id.index();
             let prev = self.node_kinds.get(idx).copied().unwrap_or(0);
@@ -234,6 +235,7 @@ impl WebEventState {
                 adjust_count(&mut self.value_control_count, (prev & NODE_KIND_VALUE_CONTROL) != 0, (next & NODE_KIND_VALUE_CONTROL) != 0);
                 adjust_count(&mut self.capture_count, (prev & NODE_KIND_CAPTURE_PRIMARY) != 0, (next & NODE_KIND_CAPTURE_PRIMARY) != 0);
                 adjust_count(&mut self.global_key_target_count, (prev & NODE_KIND_GLOBAL_KEY_TARGET) != 0, (next & NODE_KIND_GLOBAL_KEY_TARGET) != 0);
+                adjust_count(&mut self.keep_focus_count, (prev & NODE_KIND_KEEP_FOCUS) != 0, (next & NODE_KIND_KEEP_FOCUS) != 0);
             }
             let next_drag = if let Some(dd) = store.try_row::<DragDrop>(id) {
                 let (mime, data) = (dd.drag_mime(), dd.drag_data());
@@ -310,6 +312,7 @@ impl WebEventState {
         self.value_control_count = 0;
         self.capture_count = 0;
         self.global_key_target_count = 0;
+        self.keep_focus_count = 0;
         self.draggable_count = 0;
         self.drop_target_count = 0;
     }

@@ -1486,3 +1486,72 @@ fn state_rules_emit_hover_text_decoration_and_font_style_css() {
         "Web CSS must emit combined text-decoration flags: {css}"
     );
 }
+
+#[test]
+fn web_event_state_tracks_keep_focus_count_without_press_listeners() {
+    use crate::events::WebEventState;
+    use nativeview_tables::tables::Interaction;
+
+    let mut store = NodeStore::new();
+    let mut state = WebEventState::new();
+    let mut changes = ChangeSet::default();
+    let (a, b) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        // No `Press` or pointer listeners — only `keep_focus_on_press(true)`.
+        tx.edit::<Interaction>(a).keep_focus_on_press(true);
+        tx.edit::<Interaction>(b).keep_focus_on_press(true);
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+    state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(state.keep_focus_count, 2);
+
+    // Toggle `a` off -> decrements to 1.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(a).keep_focus_on_press(false);
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(state.keep_focus_count, 1);
+
+    // Toggle `a` back on, then detach `Interaction` from `a` -> 2 -> 1.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(a).keep_focus_on_press(true);
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(state.keep_focus_count, 2);
+
+    {
+        let mut tx = store.tx();
+        tx.detach::<Interaction>(a);
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(state.keep_focus_count, 1);
+
+    // Removing `b` drops count back to 0.
+    {
+        let mut tx = store.tx();
+        tx.remove(b);
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(state.keep_focus_count, 0);
+
+    // `reset()` also clears `keep_focus_count`.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(a).keep_focus_on_press(true);
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(state.keep_focus_count, 1);
+    state.reset();
+    assert_eq!(state.keep_focus_count, 0);
+}

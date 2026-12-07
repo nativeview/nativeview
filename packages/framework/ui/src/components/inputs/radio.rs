@@ -121,9 +121,12 @@ pub fn RadioGroup(
         };
         let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
         let next_val = untrack(|| {
+            let cur = value_copy.get();
             options_copy.with(|opts| {
-                radio_nav_index(opts, Some(from), key, is_rtl)
-                    .map(|idx| opts[idx].value.clone())
+                radio_nav_index(opts, Some(from), key, is_rtl).and_then(|idx| {
+                    let v = opts[idx].value.as_str();
+                    (cur.as_deref() != Some(v)).then(|| v.to_owned())
+                })
             })
         });
         if let Some(v) = next_val {

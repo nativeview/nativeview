@@ -599,3 +599,34 @@ fn aria_label_is_not_clobbered_by_aria_labelledby_on_controls() {
     assert_eq!(h.raw_str(h.find("rg-a11y"), "accessibilityLabel"), Some("Render mode"));
     assert_eq!(h.raw_str(h.find("rg-a11y"), "ariaLabelledBy"), None);
 }
+
+#[test]
+fn range_slider_pan_drag_works_on_overflowing_span() {
+    let mut h = UiHarness::new(|| {
+        let pair = LocalSignal::new((-0.5e308_f64, 0.5e308_f64));
+        let out = Text(move || {
+            let (lo, hi) = pair.get();
+            format!("{:.1}:{:.1}", lo / 1e307, hi / 1e307)
+        })
+        .test_id("huge-out");
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                {out}
+                RangeSlider(
+                    test_id: "huge",
+                    min: -1e308,
+                    max: 1e308,
+                    step: 0.0,
+                    low: move || pair.get().0,
+                    high: move || pair.get().1,
+                    on_change: move |next: (f64, f64)| pair.set(next),
+                )
+            }
+        }
+    });
+    // Grab near norm_x = 0.9 (0.8e308) -> picks high thumb (0.5e308), not blocked by `eps = inf`.
+    h.pointer_event_norm("huge-track", InteractionEvent::PointerDown, 0.0, 0.0, 0.9, 0.5, 1, true);
+    assert_eq!(h.text_of("huge-out"), "-5.0:8.0");
+    h.pointer_event_norm("huge-track", InteractionEvent::PointerMove, 0.0, 0.0, 0.75, 0.5, 1, true);
+    assert_eq!(h.text_of("huge-out"), "-5.0:5.0");
+}

@@ -134,10 +134,11 @@ fn scene_hit_cascaded_display_contents_absent_layout_sticky_and_cq_sticky_insets
 
 #[test]
 fn inline_size_compute_size_does_not_corrupt_container_records() {
-    // Flex row where `card` is an `InlineSize` container with `flex_grow: 1` (so flex probes its
-    // intrinsic/ComputeSize height before performing final PerformLayout at 400px), plus a sibling
-    // forcing a second intrinsic pass.
-    let (store, scene, (card, child)) = scene_with(600.0, 400.0, |tx| {
+    // Frame 1 commits `card` (`InlineSize`) at width 400px (caching `PerformLayout(400px)`).
+    // Frame 2 dirties sibling `side` (NOT `card`), so Taffy runs a speculative `ComputeSize` probe
+    // on `card` at `flex_basis: 200px` and then hits the cached `PerformLayout(400px)` entry.
+    // Without `saved_record`, `container_records[card]` would be overwritten to 200px!
+    let (mut store, mut scene, (side, card, child)) = scene_with(600.0, 400.0, |tx| {
         let row = tx.create();
         tx.edit::<Layout>(row)
             .width(Length::points(600.0))
@@ -152,7 +153,7 @@ fn inline_size_compute_size_does_not_corrupt_container_records() {
         let card = tx.create();
         tx.edit::<Layout>(card)
             .flex_grow(1.0)
-            .flex_basis(Length::points(0.0))
+            .flex_basis(Length::points(200.0))
             .container_type(ContainerType::InlineSize);
 
         let child = tx.create();
@@ -166,20 +167,38 @@ fn inline_size_compute_size_does_not_corrupt_container_records() {
         tx.set_children(card, &[child]);
         tx.set_children(row, &[side, card]);
         tx.set_children(NodeId::ROOT, &[row]);
-        (card, child)
+        (side, card, child)
     });
 
-    let card_r = scene.layout_of(card).expect("card rect");
-    assert_eq!(card_r.width, 400.0);
+    assert_eq!(scene.layout_of(card).expect("card rect").width, 400.0);
+    assert_eq!(scene.layout_engine().committed_cq_basis(child).0, 400.0);
+
+    // Dirty only sibling `side` so `card`'s `PerformLayout(400px)` cache entry stays warm while
+    // `row` re-runs `ComputeSize` on `card` at `flex_basis: 200px`.
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(side).height(Length::points(150.0));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+
+    assert_eq!(scene.layout_of(card).expect("card rect after sibling edit").width, 400.0);
     assert_eq!(
         scene.layout_engine().committed_cq_basis(child).0,
         400.0,
-        "committed container record must reflect final 400px PerformLayout, not speculative ComputeSize"
+        "speculative ComputeSize probe followed by cached PerformLayout must not corrupt container_records"
     );
     assert_eq!(scene.layout_of(child).expect("child").width, 250.0);
-    // Dry-run measurement must not clobber committed container_records either.
-    let _ = scene.layout_engine().committed_cq_basis(child);
-    assert_eq!(scene.effective_visual(&store, child).opacity, 1.0);
+
+    // Dry-run `measure_root` at narrower constraints must also leave committed `container_records` intact.
+    let _ = scene.layout_engine_mut().measure_root(
+        &store,
+        NodeId::ROOT,
+        SizeConstraints { min_w: 0.0, min_h: 0.0, max_w: 300.0, max_h: 300.0 },
+        false,
+    );
+    assert_eq!(scene.layout_engine().committed_cq_basis(child).0, 400.0);
 }
 
 #[test]
@@ -568,11 +587,7 @@ fn state_rules_hover_transform_unifies_layout_and_stacking_containing_block() {
 }
 
 #[derive(nativeview_store::NvTable)]
-#[nv_table(
-    name = "test.step7_host",
-    storage = "sparse",
-    flags = "publish | no_inline_context"
-)]
+#[nv_table(name = "test.step7_host", storage = "sparse", flags = "publish | no_inline_context")]
 #[allow(dead_code)]
 struct Step7Host {
     #[effect(paint)]
@@ -581,8 +596,6 @@ struct Step7Host {
 
 #[test]
 fn step7_foreground_text_hit_test_uses_cascaded_typography() {
-    // Stacking context node with `TextContent("Hi")` + a negative-z child covering the box so Step 7
-    // foreground text hit-testing decides whether `sc` or `neg` is hit!
     let (store, scene, (sc, neg)) = scene_with(800.0, 600.0, |tx| {
         let cont = tx.create();
         tx.edit::<Layout>(cont)
@@ -600,7 +613,6 @@ fn step7_foreground_text_hit_test_uses_cascaded_typography() {
         tx.edit::<TextContent>(sc).text("Hi");
         tx.edit::<Typography>(sc).text_align(TextAlign::Left).font_size(16.0);
         tx.edit::<Interaction>(sc).listen(InteractionEvent::Press);
-        // Under `@container (min-width: 200px)`, text shifts to `TextAlign::Right`!
         tx.edit::<Responsive>(sc).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(
                 ContainerQuery::min_width(200),
@@ -624,17 +636,6 @@ fn step7_foreground_text_hit_test_uses_cascaded_typography() {
         (sc, neg)
     });
 
-    // Left edge (x=5, y=8): text is right-aligned by `@container`, so Step 7 foreground misses `sc`
-    // and hits the negative-z child `neg`!
-    assert_eq!(
-        scene.hit_test(&store, 5.0, 8.0),
-        Some(neg),
-        "left edge must hit neg because @container right-aligned sc's foreground text"
-    );
-    // Right edge (x=295, y=8): hits `sc`'s right-aligned Step 7 foreground text!
-    assert_eq!(
-        scene.hit_test(&store, 295.0, 8.0),
-        Some(sc),
-        "right edge must hit sc's @container right-aligned Step 7 foreground text"
-    );
+    assert_eq!(scene.hit_test(&store, 5.0, 8.0), Some(neg));
+    assert_eq!(scene.hit_test(&store, 295.0, 8.0), Some(sc));
 }

@@ -288,7 +288,7 @@ pub fn RangeSlider(
                             let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
                             let r = untrack(|| range.get());
                             let (cur_low, cur_high) = untrack(|| normalized.get());
-                            let eps = ((r.max() - r.min()).abs() * 1e-6).max(1e-9);
+                            let eps = r.scaled_span(1e-6).abs().max(1e-9);
                             let target = r.value_from_norm(norm, is_rtl);
                             let picked = pick_range_thumb(cur_low, cur_high, target, eps);
                             active_thumb.set(picked);
@@ -310,7 +310,7 @@ pub fn RangeSlider(
                         let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
                         let r = untrack(|| range.get());
                         let (cur_low, cur_high) = untrack(|| normalized.get());
-                        let eps = ((r.max() - r.min()).abs() * 1e-6).max(1e-9);
+                        let eps = r.scaled_span(1e-6).abs().max(1e-9);
                         let target = r.value_from_norm(norm, is_rtl);
                         let thumb = match active_thumb.get() {
                             Some(locked) => locked,

@@ -118,6 +118,7 @@ fn select_and_radio_component_keydown_handlers_are_allocation_free() {
     use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
     use nativeview_backend_headless::HeadlessBackend;
     use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_tables::tables::{Accessibility, AriaRelations};
     use nativeview_tables::TestIdExt;
     use nativeview_ui::{RadioGroup, Select, Theme, ThemeProvider};
     use nativeview_view::{view, ReactiveSurface};
@@ -127,27 +128,47 @@ fn select_and_radio_component_keydown_handlers_are_allocation_free() {
         SurfaceId::ROOT,
         Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 },
     );
-    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-        let opts = vec![
+    let rg_changes = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let rg_changes_app = std::rc::Rc::clone(&rg_changes);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let sel_opts = vec![
             ListOption::new("a", "Alpha"),
             ListOption::new("b", "Beta"),
             ListOption::new("c", "Gamma"),
         ];
+        // Single-enabled-option group WITH `on_change` so `on_nav` actually executes
+        // `use_is_rtl` + `radio_nav_index` on every keydown (never returning early on `None`).
+        let rg_opts = vec![
+            ListOption::new("a", "Alpha"),
+            ListOption::new("b", "Beta").disabled(true),
+        ];
+        let counter = std::rc::Rc::clone(&rg_changes_app);
         view! {
             ThemeProvider(theme: Theme::LIGHT) {
-                Select(test_id: "sel", options: opts.clone())
-                RadioGroup(test_id: "rg", options: opts)
+                Select(test_id: "sel", options: sel_opts)
+                RadioGroup(
+                    test_id: "rg",
+                    options: rg_opts,
+                    value: "a",
+                    on_change: move |_v: String| counter.set(counter.get() + 1),
+                )
             }
         }
     });
-    surface
-        .commit_to(FrameId::ZERO.next(), &mut backend)
-        .expect("initial commit");
+    let mut fid = FrameId::ZERO.next();
+    surface.commit_to(fid, &mut backend).expect("initial commit");
 
     let sel_trigger = surface.store().find_by_test_id("sel-trigger").expect("select trigger");
     let rg_a = surface.store().find_by_test_id("rg-a").expect("radio option a");
+    let active_desc = |s: &ReactiveSurface| -> Option<String> {
+        let store = s.store();
+        let res = store.try_row::<Accessibility>(sel_trigger)?.relations();
+        (!res.is_none())
+            .then(|| store.resource::<AriaRelations>(res).map(|r| r.active_descendant().to_owned()))
+            .flatten()
+    };
 
-    // Open Select once and warm dispatch buffers.
+    // Open Select once (`opt0` highlighted) and warm dispatch buffers.
     let mut open_batch = EventBatchBuf::new();
     open_batch.push_key_down(
         SurfaceId::ROOT,
@@ -159,9 +180,9 @@ fn select_and_radio_component_keydown_handlers_are_allocation_free() {
         0,
     );
     assert!(surface.dispatch_events(open_batch.as_validated()));
-    surface
-        .commit_to(FrameId::ZERO.next().next(), &mut backend)
-        .expect("open commit");
+    fid = fid.next();
+    surface.commit_to(fid, &mut backend).expect("open commit");
+    assert_eq!(active_desc(&surface).as_deref(), Some("sel-opt0"));
 
     let mut sel_down = EventBatchBuf::new();
     sel_down.push_key_down(
@@ -184,10 +205,14 @@ fn select_and_radio_component_keydown_handlers_are_allocation_free() {
         0,
     );
 
-    // Warm one dispatch on each so any lazy runtime Vec capacity is already reserved.
+    // Warm one dispatch on each (`Select` highlight moves `opt0` -> `opt1`).
     assert!(surface.dispatch_events(sel_down.as_validated()));
     assert!(surface.dispatch_events(rg_down.as_validated()));
+    fid = fid.next();
+    surface.commit_to(fid, &mut backend).expect("warm commit");
+    assert_eq!(active_desc(&surface).as_deref(), Some("sel-opt1"));
 
+    // 100 iterations: `Select` advances `opt1` -> `opt2` -> ... -> `opt2` (mod 3: (1 + 100) % 3 == 2).
     let (ok, allocs) = count_allocs(|| {
         let mut ok = true;
         for _ in 0..100 {
@@ -198,4 +223,12 @@ fn select_and_radio_component_keydown_handlers_are_allocation_free() {
     });
     assert!(ok);
     assert_eq!(allocs, 0, "Select/RadioGroup component keydown allocated {allocs} times");
+    fid = fid.next();
+    surface.commit_to(fid, &mut backend).expect("post-loop commit");
+    assert_eq!(
+        active_desc(&surface).as_deref(),
+        Some("sel-opt2"),
+        "Select highlight must genuinely advance across the 100 zero-alloc keydowns"
+    );
+    assert_eq!(rg_changes.get(), 0, "single-enabled-option RadioGroup stays on 'a' without redundant calls");
 }

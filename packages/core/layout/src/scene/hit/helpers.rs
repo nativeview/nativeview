@@ -110,6 +110,17 @@ pub(crate) fn bubble_dom_ancestors(
     None
 }
 
+#[inline]
+fn aligned_text_x(align: TextAlign, is_rtl: bool, origin: f32, avail: f32, text_w: f32) -> f32 {
+    match align {
+        TextAlign::Center => origin + (avail - text_w) * 0.5,
+        TextAlign::Right => origin + (avail - text_w),
+        TextAlign::End if !is_rtl => origin + (avail - text_w),
+        TextAlign::Start if is_rtl => origin + (avail - text_w),
+        _ => origin,
+    }
+}
+
 /// Returns `true` when `pt` falls inside the measured Step 7 [`TextContent`] foreground rect of
 /// `id` inside its world-space `rect` at `(wx, wy)`, resolving typography through the compiled
 /// [`crate::ParagraphStore`] or [`crate::StyleCascade`]. Zero heap allocations.
@@ -139,11 +150,8 @@ pub(crate) fn point_in_text_foreground<R: crate::scene::ResponsivePatches + ?Siz
         let cw = tw.min(content_w);
         let ch = th.min(content_h);
         let align = TextAlign::from_word(u32::from(para.text_align));
-        let tx = match align {
-            TextAlign::Center => wx + cl + (content_w - cw) * 0.5,
-            TextAlign::Right => wx + cl + (content_w - cw),
-            _ => wx + cl,
-        };
+        let is_rtl = para.base_direction == nativeview_abi::NV_BASE_DIR_RTL;
+        let tx = aligned_text_x(align, is_rtl, wx + cl, content_w, cw);
         let ty = wy + ct;
         return pt.0 >= tx && pt.0 <= tx + cw && pt.1 >= ty && pt.1 <= ty + ch;
     }
@@ -166,7 +174,7 @@ pub(crate) fn point_in_text_foreground<R: crate::scene::ResponsivePatches + ?Siz
         cur = store.parent(n).filter(|&p| p != n);
     }
     let mut resolved = ResolvedTextStyle::default();
-    let mut align = TextAlign::Left;
+    let mut align = TextAlign::Start;
     for &anc in chain[..len].iter().rev() {
         resolved = resolve_inherited_text(store, anc, resolved);
         if let Some(ty) = store.try_row::<Typography>(anc)
@@ -187,11 +195,7 @@ pub(crate) fn point_in_text_foreground<R: crate::scene::ResponsivePatches + ?Siz
     }
     let cw = tw.min(rect.width);
     let ch = th.min(rect.height);
-    let tx = match align {
-        TextAlign::Center => wx + (rect.width - cw) * 0.5,
-        TextAlign::Right => wx + (rect.width - cw),
-        _ => wx,
-    };
+    let tx = aligned_text_x(align, cascade.is_rtl(store, id), wx, rect.width, cw);
     pt.0 >= tx && pt.0 <= tx + cw && pt.1 >= wy && pt.1 <= wy + ch
 }
 

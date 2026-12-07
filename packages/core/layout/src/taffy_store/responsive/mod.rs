@@ -123,12 +123,13 @@ pub(crate) struct ResolvedResponsiveStyle {
     pub(crate) grid_template_columns: ResourceId,
     pub(crate) grid_template_rows: ResourceId,
     pub(crate) grid_item_words: [Word; 2],
+    pub(crate) tf_words: [Word; 7],
     pub(crate) has_transform: bool,
 }
 
 impl ResolvedResponsiveStyle {
     #[inline]
-    fn from_store_base(store: &NodeStore, id: NodeId) -> (Self, [Word; 7]) {
+    fn from_store_base(store: &NodeStore, id: NodeId) -> Self {
         let mut layout_words = [0u32; 26];
         store.copy_row_words::<NvLayout>(id, &mut layout_words);
         let vis = store.row::<Visual>(id);
@@ -142,20 +143,18 @@ impl ResolvedResponsiveStyle {
         let mut tf_words = [0u32; 7];
         store.copy_row_words::<TransformTable>(id, &mut tf_words);
         let has_transform = transform_words_non_identity(store, &tf_words);
-        (
-            Self {
-                show_on_hidden: false,
-                layout_words,
-                border_width: vis.border_width(),
-                overflow_x: vis.overflow_x(),
-                overflow_y: vis.overflow_y(),
-                grid_template_columns,
-                grid_template_rows,
-                grid_item_words,
-                has_transform,
-            },
+        Self {
+            show_on_hidden: false,
+            layout_words,
+            border_width: vis.border_width(),
+            overflow_x: vis.overflow_x(),
+            overflow_y: vis.overflow_y(),
+            grid_template_columns,
+            grid_template_rows,
+            grid_item_words,
             tf_words,
-        )
+            has_transform,
+        }
     }
 
     #[inline]
@@ -164,6 +163,8 @@ impl ResolvedResponsiveStyle {
         layout_words.copy_from_slice(NvLayout::DESC.defaults);
         let mut grid_item_words = [0u32; 2];
         grid_item_words.copy_from_slice(GridItem::DESC.defaults);
+        let mut tf_words = [0u32; 7];
+        tf_words.copy_from_slice(TransformTable::DESC.defaults);
         Self {
             show_on_hidden: true,
             layout_words,
@@ -173,12 +174,13 @@ impl ResolvedResponsiveStyle {
             grid_template_columns: ResourceId::NONE,
             grid_template_rows: ResourceId::NONE,
             grid_item_words,
+            tf_words,
             has_transform: false,
         }
     }
 
     #[inline]
-    fn apply_patch(&mut self, store: &NodeStore, pv: RowPatchView<'_>, tf_words: &mut [Word; 7]) {
+    fn apply_patch(&mut self, store: &NodeStore, pv: RowPatchView<'_>) {
         pv.apply_table::<NvLayout>(&mut self.layout_words);
         if pv.has_table::<Visual>() {
             if let Some(bw) = pv.get_prop(Visual::BORDER_WIDTH) {
@@ -200,8 +202,8 @@ impl ResolvedResponsiveStyle {
             }
         }
         pv.apply_table::<GridItem>(&mut self.grid_item_words);
-        if pv.apply_table::<TransformTable>(tf_words) {
-            self.has_transform = transform_words_non_identity(store, tf_words);
+        if pv.apply_table::<TransformTable>(&mut self.tf_words) {
+            self.has_transform = transform_words_non_identity(store, &self.tf_words);
         }
     }
 }
@@ -279,7 +281,7 @@ pub(crate) fn resolve_responsive_style(
     if resp.show_on().is_some_and(|q| !q.matches(media_env)) {
         return Some(ResolvedResponsiveStyle::hidden_only());
     }
-    let mut state: Option<(ResolvedResponsiveStyle, [Word; 7])> = None;
+    let mut state: Option<ResolvedResponsiveStyle> = None;
     visit_node_responsive_patches(
         store,
         id,
@@ -287,12 +289,11 @@ pub(crate) fn resolve_responsive_style(
         container_scope,
         container_records,
         |tier, pv| {
-            let (r, tf) =
-                state.get_or_insert_with(|| ResolvedResponsiveStyle::from_store_base(store, id));
+            let r = state.get_or_insert_with(|| ResolvedResponsiveStyle::from_store_base(store, id));
             let word = NvLayout::DISPLAY.word() as usize;
             let saved = r.layout_words[word];
             let before = NvLayout::DISPLAY.get(&r.layout_words);
-            r.apply_patch(store, pv, tf);
+            r.apply_patch(store, pv);
             let after = NvLayout::DISPLAY.get(&r.layout_words);
             if cascade_display(store, id, before, Some(tier), after) != after {
                 let bits = NvLayout::DISPLAY.mask();
@@ -300,7 +301,7 @@ pub(crate) fn resolve_responsive_style(
             }
         },
     );
-    state.map(|(r, _)| r)
+    state
 }
 
 /// One node's in-pass responsive input of the shared [`crate::StyleCascade`]: the `@media`

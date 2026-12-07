@@ -45,8 +45,8 @@ pub(super) fn has_store_transform(store: &NodeStore, id: NodeId) -> bool {
         .is_some_and(transform_ref_non_identity)
 }
 
-/// Returns `true` when `id`'s resolved `Transform` (base row plus matching `@media`/`@container`
-/// patches from `responsive` and active `StateRules` from `interaction`) is non-identity.
+/// Returns `true` when `id`'s resolved `Transform` (merged word-by-word across base -> `@media`
+/// -> `@container` -> active `StateRules`) is non-identity.
 #[inline]
 pub(super) fn has_effective_transform(
     store: &NodeStore,
@@ -54,20 +54,23 @@ pub(super) fn has_effective_transform(
     responsive: &impl ResponsivePatches,
     interaction: Option<&InteractionTracker>,
 ) -> bool {
-    let resp_tf = if !store.has::<Responsive>(id) {
-        has_store_transform(store, id)
-    } else {
-        let mut words = [0u32; 7];
-        store.copy_row_words::<TransformTable>(id, &mut words);
-        let mut patched = false;
+    let mut words = [0u32; 7];
+    let mut patched = false;
+    if store.has::<Responsive>(id) {
         responsive.visit_responsive_patches(store, id, &mut |_, pv| {
-            patched |= pv.apply_table::<TransformTable>(&mut words);
+            if pv.has_table::<TransformTable>() {
+                if !patched {
+                    store.copy_row_words::<TransformTable>(id, &mut words);
+                    patched = true;
+                }
+                pv.apply_table::<TransformTable>(&mut words);
+            }
         });
-        if patched {
-            transform_words_non_identity(store, &words)
-        } else {
-            has_store_transform(store, id)
-        }
+    }
+    let resp_tf = if patched {
+        transform_words_non_identity(store, &words)
+    } else {
+        has_store_transform(store, id)
     };
     if interaction.is_none() {
         return resp_tf;
@@ -77,7 +80,7 @@ pub(super) fn has_effective_transform(
         interaction,
         inert: None,
     }
-    .resolve_state_transform(store, id, resp_tf)
+    .resolve_state_transform_words(store, id, patched.then_some(&words), resp_tf)
 }
 
 /// Returns `true` iff any live effectively visible descendant of `id` is out-of-flow

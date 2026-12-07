@@ -139,7 +139,11 @@ impl<'s> LayoutView<'s> {
             effective.container_type = ContainerType::Normal;
         }
         if self.interaction.is_some() && node_flags.contains(NodeStyleFlags::HAS_STATE_TRANSFORM) {
-            has_tf = state_cascade.resolve_state_transform(self.store, id, has_tf);
+            let base_tf = match &source {
+                LayoutSource::Responsive(r) => Some(&r.tf_words),
+                LayoutSource::Direct(_) => None,
+            };
+            has_tf = state_cascade.resolve_state_transform_words(self.store, id, base_tf, has_tf);
         }
         let mut flags = StyleViewFlags::empty();
         flags.set(StyleViewFlags::IS_ROOT, is_root);

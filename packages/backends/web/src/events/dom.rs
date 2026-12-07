@@ -174,7 +174,7 @@ pub(crate) struct RootEventDelegator {
     captures: SharedCaptures,
     entered_chain: crate::pointer_dom::SharedHover,
     click: Option<DomListenerGuard>,
-    /// `mousedown` keep-focus guard (attached whenever `Press` or pointer/pan listeners exist).
+    /// `mousedown` keep-focus guard (attached whenever any live `keep_focus_on_press` node exists).
     keep_focus: Option<DomListenerGuard>,
     contextmenu: Option<DomListenerGuard>,
     focusin: Option<DomListenerGuard>,
@@ -350,11 +350,7 @@ impl RootEventDelegator {
                 || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerLeave);
 
         sync_listener_slot!(self.click, want_click, self.attach_click());
-        sync_listener_slot!(
-            self.keep_focus,
-            want_click || want_pointer_core,
-            self.attach_keep_focus_mousedown()
-        );
+        sync_listener_slot!(self.keep_focus, st.keep_focus_count > 0, self.attach_keep_focus_mousedown());
         sync_listener_slot!(self.contextmenu, want_contextmenu, crate::pointer_dom::attach_contextmenu(&self.root, &self.sinks));
         sync_listener_slot!(self.focusin, want_focusin, self.attach_focusin());
         sync_listener_slot!(self.focusout, want_focusout, self.attach_focusout());

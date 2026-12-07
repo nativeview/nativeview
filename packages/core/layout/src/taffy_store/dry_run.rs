@@ -10,7 +10,7 @@ use std::sync::Arc;
 use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::media::MediaEnv;
-use nativeview_tables::tables::{Direction as NvDirection, Layout as NvLayout, Responsive};
+use nativeview_tables::tables::{Direction as NvDirection, Responsive};
 use taffy::LayoutPartialTree;
 use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
@@ -193,14 +193,10 @@ impl DryRunScratch {
             );
             self.container_node_count += u32::from(flags.contains(NodeStyleFlags::CONTAINER));
             self.resp_order.push(id);
-            let rtl = if let Some(l) = store.try_row::<NvLayout>(id) {
-                match l.direction() {
-                    NvDirection::Inherit => parent_rtl,
-                    NvDirection::Ltr => false,
-                    NvDirection::Rtl => true,
-                }
-            } else {
-                parent_rtl
+            let rtl = match env.own_direction(store, id) {
+                NvDirection::Inherit => parent_rtl,
+                NvDirection::Ltr => false,
+                NvDirection::Rtl => true,
             };
             let text = resolve_inherited_text(store, id, parent_text);
             self.resolved_rtl[idx] = rtl;

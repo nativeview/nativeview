@@ -8,7 +8,6 @@ use nativeview_engine::LayoutRect;
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::layout_ext::compute_sticky_offset;
 use nativeview_tables::semantics::SemanticStyleOracle;
-use nativeview_tables::snapshots::transform_from_patch_view;
 use nativeview_tables::tables::{
     Interaction, Layout as NvLayout, Overflow, Position, Scroll,
 };
@@ -129,19 +128,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         )
     }
 
-    /// Reads the `Transform2D` of `id` from `NodeStore`'s `Transform` table (including active
-    /// `StateRules` overrides), if `id` generates a box.
+    /// Reads the `Transform2D` of `id` merged word-by-word across `base -> @media -> @container -> state`,
+    /// if `id` generates a box.
     pub fn effective_transform(&self, store: &NodeStore, id: NodeId) -> Option<Transform2D> {
-        if self.style_cascade().is_display_contents(store, id) {
-            return None;
-        }
-        let mut base = crate::scene::style_cascade::transform_of_row(store, id);
-        self.visit_effective_patches(store, id, |pv| {
-            if let Some(tf) = transform_from_patch_view(pv) {
-                base = (!tf.is_identity()).then_some(tf);
-            }
-        });
-        base
+        self.style_cascade().effective_transform(store, id)
     }
 
     /// Returns `true` when `id` subscribes to any UI event via its `Interaction` table.

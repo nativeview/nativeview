@@ -304,15 +304,17 @@ impl TaffyStoreLayout {
                 self.mark_dirty(store, id);
             }
         }
-        if let Some(tf_td) = changes.table(TransformTable::slot()) {
-            for &id in tf_td.nodes.iter().chain(&tf_td.detached) {
-                if store.is_live(id) && !store.is_inline(id) {
-                    let env = display_env!(self, interaction);
-                    let now_tf = has_effective_transform(store, id, &env, interaction);
-                    if self.was_transformed[id.index()] != now_tf {
-                        self.was_transformed[id.index()] = now_tf;
-                        if subtree_has_out_of_flow(store, id, &env) {
-                            self.mark_dirty(store, id);
+        for slot in [TransformTable::slot(), Interaction::slot()] {
+            if let Some(td) = changes.table(slot) {
+                for &id in td.nodes.iter().chain(&td.detached) {
+                    if store.is_live(id) && !store.is_inline(id) {
+                        let env = display_env!(self, interaction);
+                        let now_tf = has_effective_transform(store, id, &env, interaction);
+                        if self.was_transformed[id.index()] != now_tf {
+                            self.was_transformed[id.index()] = now_tf;
+                            if subtree_has_out_of_flow(store, id, &env) {
+                                self.mark_dirty(store, id);
+                            }
                         }
                     }
                 }

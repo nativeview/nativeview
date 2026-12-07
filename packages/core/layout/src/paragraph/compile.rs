@@ -59,8 +59,17 @@ impl ParagraphStore {
         let base_direction = match root_cascade.own_direction(store, pid) {
             Direction::Ltr => NV_BASE_DIR_LTR,
             Direction::Rtl => NV_BASE_DIR_RTL,
-            Direction::Inherit if parent_rtl => NV_BASE_DIR_RTL,
-            Direction::Inherit => NV_BASE_DIR_AUTO,
+            Direction::Inherit => {
+                let eff_rtl = if responsive.is_some() || interaction.is_some() {
+                    store
+                        .parent(pid)
+                        .filter(|&p| p != pid)
+                        .is_some_and(|p| root_cascade.is_rtl(store, p))
+                } else {
+                    parent_rtl
+                };
+                if eff_rtl { NV_BASE_DIR_RTL } else { NV_BASE_DIR_AUTO }
+            }
         };
         let root_hidden_inline = resolve_effective_visibility_hidden(store, &root_cascade, pid);
 
