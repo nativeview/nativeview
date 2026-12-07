@@ -4,9 +4,9 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nativeview_abi::ValidatedEvent;
+use nativeview_abi::{InteractionEvent, ScrollEvent, ValidatedEvent};
 
-use super::{Disposition, InputKinds};
+use super::{Disposition, InputKinds, ScrollKinds};
 
 /// Explicit execution priority band for [`InputChain`] hooks. Higher values run earlier; hooks
 /// with equal priority preserve stable FIFO registration order (ascending [`InputHookId`]).
@@ -39,19 +39,48 @@ pub struct InputHookId(u64);
 /// Next [`InputHookId`]: process-wide and monotonic, so each chain's ids ascend too.
 static NEXT_HOOK_ID: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone, Copy)]
+enum MatchedKind {
+    Interaction(InteractionEvent),
+    Scroll(ScrollEvent),
+}
+
+impl MatchedKind {
+    #[inline]
+    fn from_event(ev: &ValidatedEvent<'_>) -> Option<Self> {
+        if let Some(k) = ev.interaction() {
+            Some(Self::Interaction(k))
+        } else {
+            ev.scroll_event().map(Self::Scroll)
+        }
+    }
+
+    #[inline]
+    fn matches(self, kinds: InputKinds, scroll_kinds: ScrollKinds) -> bool {
+        match self {
+            Self::Interaction(k) => kinds.contains(k),
+            Self::Scroll(k) => scroll_kinds.contains(k),
+        }
+    }
+}
+
 struct Slot<T: ?Sized> {
     id: InputHookId,
     priority: InputPriority,
     kinds: InputKinds,
+    scroll_kinds: ScrollKinds,
     /// `None` while the hook runs through [`InputChain::run_shared`].
     hook: Option<Box<T>>,
 }
 
 /// Hooks ordered stably by `(priority DESC, id ASC)`. Steady-state dispatch never allocates: an
-/// empty chain or non-matching event kind exits in O(1) via the cached [`Self::kinds_mask`].
+/// empty chain or non-matching event kind exits in O(1) via the cached [`Self::kinds_mask`] /
+/// [`Self::scroll_kinds_mask`].
 pub struct InputChain<T: ?Sized> {
     /// Cached union of every registered slot's `kinds` mask (recomputed on push/remove).
     combined_kinds: InputKinds,
+    /// Cached union of every registered slot's `scroll_kinds` mask (recomputed on push/remove).
+    combined_scroll_kinds: ScrollKinds,
     slots: Vec<Slot<T>>,
 }
 
@@ -66,6 +95,7 @@ impl<T: ?Sized> InputChain<T> {
     pub const fn new() -> Self {
         Self {
             combined_kinds: InputKinds::EMPTY,
+            combined_scroll_kinds: ScrollKinds::EMPTY,
             slots: Vec::new(),
         }
     }
@@ -93,6 +123,24 @@ impl<T: ?Sized> InputChain<T> {
         self.combined_kinds
     }
 
+    /// Cached union of all registered slots' [`ScrollKinds`] masks for O(1) batch pre-filtering.
+    #[inline]
+    pub const fn scroll_kinds_mask(&self) -> ScrollKinds {
+        self.combined_scroll_kinds
+    }
+
+    /// Returns `true` in O(1) when at least one slot in this chain watches `ev`'s interaction or
+    /// scroll event kind.
+    #[inline]
+    pub fn matches(&self, ev: &ValidatedEvent<'_>) -> bool {
+        (!self.combined_kinds.is_empty()
+            && ev.interaction().is_some_and(|k| self.combined_kinds.contains(k)))
+            || (!self.combined_scroll_kinds.is_empty()
+                && ev
+                    .scroll_event()
+                    .is_some_and(|k| self.combined_scroll_kinds.contains(k)))
+    }
+
     /// Returns `true` when any registered slot satisfies `pred` (a hook currently executing
     /// through [`Self::run_shared`] counts as active).
     #[inline]
@@ -115,6 +163,18 @@ impl<T: ?Sized> InputChain<T> {
         priority: InputPriority,
         hook: Box<T>,
     ) -> InputHookId {
+        self.push_with_scroll_kinds(kinds, ScrollKinds::EMPTY, priority, hook)
+    }
+
+    /// Registers `hook` for both interaction `kinds` and [`ScrollKinds`] at `priority`,
+    /// maintaining stable `(priority DESC, id ASC)` order.
+    pub fn push_with_scroll_kinds(
+        &mut self,
+        kinds: InputKinds,
+        scroll_kinds: ScrollKinds,
+        priority: InputPriority,
+        hook: Box<T>,
+    ) -> InputHookId {
         let id = InputHookId(NEXT_HOOK_ID.fetch_add(1, Ordering::Relaxed));
         let key = Self::order_key(priority, id);
         let pos = self
@@ -126,10 +186,12 @@ impl<T: ?Sized> InputChain<T> {
                 id,
                 priority,
                 kinds,
+                scroll_kinds,
                 hook: Some(hook),
             },
         );
         self.combined_kinds = self.combined_kinds.union(kinds);
+        self.combined_scroll_kinds = self.combined_scroll_kinds.union(scroll_kinds);
         id
     }
 
@@ -140,15 +202,18 @@ impl<T: ?Sized> InputChain<T> {
         let pos = self.slots.iter().position(|s| s.id == id)?;
         let hook = self.slots.remove(pos).hook;
         let mut mask = InputKinds::EMPTY;
+        let mut scroll_mask = ScrollKinds::EMPTY;
         for slot in &self.slots {
             mask = mask.union(slot.kinds);
+            scroll_mask = scroll_mask.union(slot.scroll_kinds);
         }
         self.combined_kinds = mask;
+        self.combined_scroll_kinds = scroll_mask;
         Some(hook)
     }
 
-    /// Runs `call` on each hook whose kinds contain `ev`'s interaction kind, in `(priority DESC,
-    /// id ASC)` order, until one consumes it; returns that disposition (or
+    /// Runs `call` on each hook whose kinds or scroll kinds contain `ev`'s event kind, in
+    /// `(priority DESC, id ASC)` order, until one consumes it; returns that disposition (or
     /// [`Disposition::PassThrough`]).
     #[inline]
     pub fn run(
@@ -159,14 +224,18 @@ impl<T: ?Sized> InputChain<T> {
         if self.slots.is_empty() {
             return Disposition::PassThrough;
         }
-        let Some(kind) = ev.interaction() else {
+        let Some(kind) = MatchedKind::from_event(ev) else {
             return Disposition::PassThrough;
         };
-        if !self.combined_kinds.contains(kind) {
+        if !kind.matches(self.combined_kinds, self.combined_scroll_kinds) {
             return Disposition::PassThrough;
         }
         for slot in &mut self.slots {
-            if let Some(hook) = slot.hook.as_mut().filter(|_| slot.kinds.contains(kind)) {
+            if let Some(hook) = slot
+                .hook
+                .as_mut()
+                .filter(|_| kind.matches(slot.kinds, slot.scroll_kinds))
+            {
                 let disposition = call(hook);
                 if disposition.is_consumed() {
                     return disposition;
@@ -185,13 +254,13 @@ impl<T: ?Sized> InputChain<T> {
         ev: &ValidatedEvent<'_>,
         mut call: impl FnMut(&mut T) -> Disposition,
     ) -> Disposition {
-        let Some(kind) = ev.interaction() else {
+        let Some(kind) = MatchedKind::from_event(ev) else {
             return Disposition::PassThrough;
         };
-        if cell
-            .try_borrow()
-            .is_ok_and(|chain| chain.slots.is_empty() || !chain.combined_kinds.contains(kind))
-        {
+        if cell.try_borrow().is_ok_and(|chain| {
+            chain.slots.is_empty()
+                || !kind.matches(chain.combined_kinds, chain.combined_scroll_kinds)
+        }) {
             return Disposition::PassThrough;
         }
         let mut after = None;
@@ -219,9 +288,9 @@ impl<T: ?Sized> InputChain<T> {
     fn take_next(
         &mut self,
         after: Option<(InputPriority, InputHookId)>,
-        kind: nativeview_abi::InteractionEvent,
+        kind: MatchedKind,
     ) -> Option<(InputPriority, InputHookId, Box<T>)> {
-        if !self.combined_kinds.contains(kind) {
+        if !kind.matches(self.combined_kinds, self.combined_scroll_kinds) {
             return None;
         }
         let start = after.map_or(0, |(ap, aid)| {
@@ -230,7 +299,7 @@ impl<T: ?Sized> InputChain<T> {
                 .partition_point(|s| Self::order_key(s.priority, s.id) <= key)
         });
         self.slots[start..].iter_mut().find_map(|s| {
-            if !s.kinds.contains(kind) {
+            if !kind.matches(s.kinds, s.scroll_kinds) {
                 return None;
             }
             Some((s.priority, s.id, s.hook.take()?))

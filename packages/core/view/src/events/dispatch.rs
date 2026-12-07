@@ -163,18 +163,16 @@ impl EventRegistry {
 
             if ev.table() == NV_TABLE_INTERACTION {
                 self.pointer_captures.observe(store, &ev);
-                if !self.interceptors.is_empty()
-                    && ev
-                        .interaction()
-                        .is_some_and(|k| self.interceptors.kinds_mask().contains(k))
-                {
-                    let mut icx = super::ViewInputCtx::new(store);
-                    let d = self.interceptors.run(&ev, |hook| hook.intercept(&ev, &mut icx));
-                    if d.is_consumed() {
-                        any_handled = true;
+            }
+            if !self.interceptors.is_empty() && self.interceptors.matches(&ev) {
+                let mut icx = super::ViewInputCtx::new(store);
+                let d = self.interceptors.run(&ev, |hook| hook.intercept(&ev, &mut icx));
+                if d.is_consumed() {
+                    any_handled = true;
+                    if ev.table() == NV_TABLE_INTERACTION {
                         self.pointer_captures.observe_end(&ev);
-                        continue;
                     }
+                    continue;
                 }
             }
 

@@ -290,6 +290,20 @@ impl<'a> MountCx<'a> {
         self.events.ensure_input_interceptor(key, kinds, priority, make)
     }
 
+    /// [`Self::ensure_input_interceptor`] also subscribing to [`nativeview_engine::ext::input::ScrollKinds`].
+    #[inline]
+    pub fn ensure_input_interceptor_with_scroll_kinds(
+        &mut self,
+        key: u64,
+        kinds: nativeview_engine::ext::input::InputKinds,
+        scroll_kinds: nativeview_engine::ext::input::ScrollKinds,
+        priority: nativeview_engine::ext::input::InputPriority,
+        make: impl FnOnce() -> Box<crate::events::ViewInputInterceptor>,
+    ) -> bool {
+        self.events
+            .ensure_input_interceptor_with_scroll_kinds(key, kinds, scroll_kinds, priority, make)
+    }
+
     /// Registers `node` under hot-patch anchor `key` (zero-cost inline no-op when
     /// `not(feature = "hot-reload")`). Preserves the innermost anchor if `node` is already bound.
     #[inline]

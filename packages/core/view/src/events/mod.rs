@@ -13,7 +13,7 @@ use nativeview_abi::{
     DragPayload, EventBatchBuf, EventEnum, EventId, EventSet, LayoutEvent, ValidatedEvent,
 };
 use nativeview_engine::ext::input::{
-    InputChain, InputHookId, InputInterceptor, InputKinds, InputPriority,
+    InputChain, InputHookId, InputInterceptor, InputKinds, InputPriority, ScrollKinds,
 };
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_reactive::ScopeId;
@@ -148,6 +148,19 @@ impl EventRegistry {
         self.interceptors.push_with_priority(kinds, priority, interceptor)
     }
 
+    /// Registers a pre-dispatch [`ViewInputInterceptor`] (X1) for both interaction `kinds` and
+    /// `scroll_kinds` at `priority`.
+    pub fn add_input_interceptor_with_scroll_kinds(
+        &mut self,
+        kinds: InputKinds,
+        scroll_kinds: ScrollKinds,
+        priority: InputPriority,
+        interceptor: Box<ViewInputInterceptor>,
+    ) -> InputHookId {
+        self.interceptors
+            .push_with_scroll_kinds(kinds, scroll_kinds, priority, interceptor)
+    }
+
     /// Registers a keyed pre-dispatch [`ViewInputInterceptor`] once per [`EventRegistry`].
     /// Subsequent calls with the same `key` are O(1) no-ops without invoking `make`.
     pub fn ensure_input_interceptor(
@@ -157,11 +170,25 @@ impl EventRegistry {
         priority: InputPriority,
         make: impl FnOnce() -> Box<ViewInputInterceptor>,
     ) -> bool {
+        self.ensure_input_interceptor_with_scroll_kinds(key, kinds, ScrollKinds::EMPTY, priority, make)
+    }
+
+    /// Registers a keyed pre-dispatch [`ViewInputInterceptor`] once per [`EventRegistry`]
+    /// watching both interaction `kinds` and `scroll_kinds`.
+    pub fn ensure_input_interceptor_with_scroll_kinds(
+        &mut self,
+        key: u64,
+        kinds: InputKinds,
+        scroll_kinds: ScrollKinds,
+        priority: InputPriority,
+        make: impl FnOnce() -> Box<ViewInputInterceptor>,
+    ) -> bool {
         if self.interceptor_keys.contains(&key) {
             return false;
         }
         self.interceptor_keys.push(key);
-        self.interceptors.push_with_priority(kinds, priority, make());
+        self.interceptors
+            .push_with_scroll_kinds(kinds, scroll_kinds, priority, make());
         true
     }
 

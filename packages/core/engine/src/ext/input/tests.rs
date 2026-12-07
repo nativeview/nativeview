@@ -389,3 +389,47 @@ fn hook_ids_are_unique_across_chains() {
     assert!(matches!(a.remove(a_id), Some(Some(_))));
     assert!(a.is_empty() && b.is_empty());
 }
+
+#[test]
+fn scroll_kinds_mask_dispatches_and_clears_on_remove() {
+    struct ScrollProbe(Log, &'static str);
+    impl InputInterceptor<u32> for ScrollProbe {
+        fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut u32) -> Disposition {
+            *cx += 1;
+            self.0.borrow_mut().push(self.1);
+            assert!(ev.scroll_event().is_some() || ev.interaction().is_some());
+            Disposition::PassThrough
+        }
+    }
+
+    let log = Log::default();
+    let mut chain = InterceptorChain::<u32>::new();
+    let snap_mask = ScrollKinds::from_raw(1 << nativeview_abi::ScrollEvent::Snap as u32);
+    let id = chain.push_with_scroll_kinds(
+        KEYS,
+        snap_mask,
+        InputPriority::HIGH,
+        Box::new(ScrollProbe(Rc::clone(&log), "snap")),
+    );
+    assert_eq!(chain.scroll_kinds_mask(), snap_mask);
+
+    let mut scroll_buf = EventBatchBuf::with_capacity(2, 0);
+    scroll_buf.push_scroll(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), 10.0, 0.0, 600.0, 200.0);
+    scroll_buf.push_scroll_snap(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(2), 300.0, 0.0, 600.0, 200.0);
+    let view = scroll_buf.as_validated();
+    let ev_scroll = view.get(0).unwrap();
+    let ev_snap = view.get(1).unwrap();
+
+    assert!(!chain.matches(&ev_scroll));
+    assert!(chain.matches(&ev_snap));
+    let mut calls = 0;
+    assert_eq!(chain.intercept(&ev_scroll, &mut calls), Disposition::PassThrough);
+    assert_eq!(calls, 0);
+    assert_eq!(chain.intercept(&ev_snap, &mut calls), Disposition::PassThrough);
+    assert_eq!(calls, 1);
+    assert_eq!(*log.borrow(), ["snap"]);
+
+    assert!(chain.remove(id).is_some());
+    assert_eq!(chain.scroll_kinds_mask(), ScrollKinds::EMPTY);
+    assert!(!chain.matches(&ev_snap));
+}

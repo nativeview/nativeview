@@ -331,6 +331,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         &self.scroll.step_snapped_scratch
     }
 
+    /// Clears [`Self::last_physics_snapped_nodes`] after a host drains its pending snap events.
+    #[inline]
+    pub fn clear_physics_snapped_nodes(&mut self) {
+        self.scroll.step_snapped_scratch.clear();
+    }
+
     /// Ends a core touch scroll drag (the gesture arena's `ScrollDrag`) with its release
     /// velocity: fling, paging and rubber-band return come from the [`crate::ScrollPhysicsEngine`]. The
     /// changed / clamped lists are the chain's ([`Self::last_scroll_chain_changed`]).

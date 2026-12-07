@@ -442,6 +442,31 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
+    /// Appends a [`ScrollEvent::Snap`] (settled offset + content size) for every node of `nodes`
+    /// that subscribes to `ScrollEvent::Snap`, or for every node when `force_emit` is `true`
+    /// (e.g. a pre-dispatch `InputInterceptor` watches `ScrollEvent::Snap`).
+    pub fn push_scroll_snap_events(
+        &self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        nodes: &[NodeId],
+        force_emit: bool,
+        out: &mut EventBatchBuf,
+    ) {
+        for &id in nodes {
+            if force_emit
+                || store
+                    .try_row::<Scroll>(id)
+                    .is_some_and(|s| s.listeners().contains(ScrollEvent::Snap))
+            {
+                let (x, y) = self.scroll.get(id);
+                let (cw, ch) = self.scroll_content_size(store, id).unwrap_or_default();
+                out.push_scroll_snap(surface, id, timestamp, x, y, cw, ch);
+            }
+        }
+    }
+
     /// Visits every live node carrying a `LayoutEvent::Layout` listener whose rect changed during
     /// the latest layout pass (or whose [`NvLayout`] row changed in `changes`), deduplicated in
     /// O(1) via generation-stamped marks and reusing internal DFS scratch (0 steady-state allocs).

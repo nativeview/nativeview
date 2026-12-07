@@ -18,7 +18,7 @@ mod pointer;
 
 use std::cell::RefCell;
 
-use nativeview_abi::{EventSet, InteractionEvent, NodeId, ValidatedEvent};
+use nativeview_abi::{EventSet, InteractionEvent, NodeId, ScrollEvent, ValidatedEvent};
 
 use crate::LayoutRect;
 
@@ -57,6 +57,9 @@ impl Disposition {
 
 /// Per-entry kind mask: the interaction kinds a hook is called for.
 pub type InputKinds = EventSet<InteractionEvent>;
+
+/// Per-entry scroll kind mask: the [`ScrollEvent`] kinds a hook is called for.
+pub type ScrollKinds = EventSet<ScrollEvent>;
 
 /// [`InputKinds`] of key hooks.
 pub const KEY_DOWN: InputKinds = InputKinds::from_raw(1 << InteractionEvent::KeyDown as u32);

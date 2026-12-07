@@ -2,7 +2,7 @@
 //! the runtime input funnel, plus the live OS gesture settings.
 
 use nativeview_abi::runtime::NvGestureSettings;
-use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, ScrollEvent, SurfaceId, TimestampUs, ValidatedEvents};
 use nativeview_engine::ext::input::{annotate_pointer_norms, has_ancestor_listener, needs_pointer_norms};
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_layout::{PointerOutcomeFlags, ScrollInputKind, ScrollTouchPhase};
@@ -46,6 +46,10 @@ impl RuntimeInner {
         let (store, _, state) = self.split_store_and_state();
         if raw || has_wheel {
             let extra_emit = state.input_interceptors.kinds_mask();
+            let watch_snap = state
+                .input_interceptors
+                .scroll_kinds_mask()
+                .contains(ScrollEvent::Snap);
             let has_rect_overrides = state.override_buffers.rects_active();
             let has_overrides =
                 has_rect_overrides || state.publish_overrides.has_transform_overrides();
@@ -71,6 +75,17 @@ impl RuntimeInner {
                             prepared.outcome.insert(r.outcome);
                             prepared.scene_dirty |= r.changed || r.scrolled;
                             prepared.gesture_pending |= r.animating;
+                            if !scene.last_physics_snapped_nodes().is_empty() {
+                                scene.push_scroll_snap_events(
+                                    store,
+                                    ev.surface(),
+                                    ev.timestamp(),
+                                    scene.last_physics_snapped_nodes(),
+                                    watch_snap,
+                                    &mut out,
+                                );
+                                scene.clear_physics_snapped_nodes();
+                            }
                         }
                     }
                 } else if ev.interaction() == Some(InteractionEvent::Wheel) && !ev.node().is_null() {
@@ -97,6 +112,17 @@ impl RuntimeInner {
                             scene.last_scroll_chain_clamped_changed(),
                             &mut out,
                         );
+                        if !scene.last_physics_snapped_nodes().is_empty() {
+                            scene.push_scroll_snap_events(
+                                store,
+                                ev.surface(),
+                                ev.timestamp(),
+                                scene.last_physics_snapped_nodes(),
+                                watch_snap,
+                                &mut out,
+                            );
+                            scene.clear_physics_snapped_nodes();
+                        }
                     }
                     if extra_emit.contains(InteractionEvent::Wheel)
                         || has_ancestor_listener(store, ev.node(), InteractionEvent::Wheel)
@@ -148,10 +174,24 @@ impl RuntimeInner {
         if let Some(scene) = state.scene.as_mut() {
             let r = scene.tick_gestures(store, surface_id, now_ms, &mut out);
             state.needs_publish |= r.changed || r.scrolled;
+            let ts = TimestampUs(now_ms.saturating_mul(1_000));
             if stepped {
-                let scene = &*scene;
-                let ts = TimestampUs(now_ms.saturating_mul(1_000));
                 scene.push_scroll_events(store, surface_id, ts, scene.last_physics_clamped_changed(), &mut out);
+            }
+            if !scene.last_physics_snapped_nodes().is_empty() {
+                let watch_snap = state
+                    .input_interceptors
+                    .scroll_kinds_mask()
+                    .contains(ScrollEvent::Snap);
+                scene.push_scroll_snap_events(
+                    store,
+                    surface_id,
+                    ts,
+                    scene.last_physics_snapped_nodes(),
+                    watch_snap,
+                    &mut out,
+                );
+                scene.clear_physics_snapped_nodes();
             }
         }
         if !out.is_empty() {
