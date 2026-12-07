@@ -438,17 +438,29 @@ else
   skip_suite "macOS AppKit host" "cmake not found"
 fi
 
-# 3b. iOS Simulator SDK ObjC++ build & verification
+# 3b. iOS Simulator SDK ObjC++ build & verification (+ honest live Simulator E2E)
 if unselected ios; then :
 elif [ "$OS_NAME" = "Darwin" ] && has_cmake && command -v xcrun >/dev/null 2>&1 \
   && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
-  run_suite "iOS Simulator SDK" suite_ios_simulator_sdk "ObjC++ -Wall -Wextra -Werror + iOS Simulator E2E"
+  run_suite "iOS Simulator SDK" suite_ios_simulator_sdk "ObjC++ -Wall -Wextra -Werror + linkage + UIKit host test"
+  if ! has_ios_sim_target; then
+    skip_suite "iOS Simulator E2E" "aarch64-apple-ios-sim Rust target not installed"
+  elif has_ios_sim_device; then
+    run_suite "iOS Simulator E2E" suite_ios_simulator_e2e "headless simctl boot + UIKit/libnv_runtime probe"
+  elif [ -n "${CI:-}" ]; then
+    skip_suite "iOS Simulator E2E" "no available iOS Simulator runtime installed on CI"
+  else
+    run_suite "iOS Simulator E2E" suite_ios_simulator_e2e "no available iPhone iOS Simulator device"
+  fi
 elif [ "$OS_NAME" != "Darwin" ]; then
   skip_suite "iOS Simulator SDK" "requires macOS (Darwin)"
+  skip_suite "iOS Simulator E2E" "requires macOS (Darwin)"
 elif ! has_cmake; then
   skip_suite "iOS Simulator SDK" "cmake not found"
+  skip_suite "iOS Simulator E2E" "cmake not found"
 else
   skip_suite "iOS Simulator SDK" "iphonesimulator SDK not installed"
+  skip_suite "iOS Simulator E2E" "iphonesimulator SDK not installed"
 fi
 
 # 6. Android JNI host

@@ -482,6 +482,19 @@ has_ios_sim_target() {
     && rustup target list --installed | grep -qx 'aarch64-apple-ios-sim'
 }
 
+has_ios_sim_device() {
+  command -v xcrun >/dev/null 2>&1 \
+    && command -v jq >/dev/null 2>&1 \
+    && xcrun simctl list devices available -j 2>/dev/null | jq -e '
+      [
+        .devices | to_entries[]
+        | select(.key | contains("iOS"))
+        | .value[]
+        | select(.isAvailable == true and ((.name // "") | contains("iPhone")))
+      ] | length > 0
+    ' >/dev/null 2>&1
+}
+
 # Steps chain with `&&`: errexit is off when a caller is a condition.
 suite_ios_simulator_sdk() {
   cd "$REPO_ROOT" || return 1
@@ -546,8 +559,6 @@ suite_ios_simulator_sdk() {
       echo "error: full nv_ios_shell missing ImageIO" >&2
       return 1
     }
-    # 2b. Live headless iOS Simulator runtime E2E (`NV_IOS_E2E_PROBE=1`).
-    bash "$REPO_ROOT/hosts/ios-shell/e2e/run.sh" "$all_dir/nv_ios_shell" || return 1
   else
     cmake --build "$all_dir" --target nv_backend_apple nv_svg_apple nv_canvas_apple nv_image_apple nv_text_input_apple nv_toggle_apple nv_gauge_apple nv_progress_apple nv_date_text_apple nv_charts_apple nv_blur_apple nv_video_view_apple nv_webview_view_apple nv_camera_apple --parallel || return 1
   fi
@@ -575,6 +586,16 @@ suite_ios_simulator_sdk() {
     -o "$uikit_test_bin" &&
   "$uikit_test_bin" &&
   rm -f "$uikit_test_bin"
+}
+
+suite_ios_simulator_e2e() {
+  cd "$REPO_ROOT" || return 1
+  local bin="$BUILD_ROOT/ios-shell-all/nv_ios_shell"
+  if [ ! -x "$bin" ]; then
+    echo "error: expected built E2E nv_ios_shell at $bin (run suite_ios_simulator_sdk first)" >&2
+    return 1
+  fi
+  bash "$REPO_ROOT/hosts/ios-shell/e2e/run.sh" "$bin"
 }
 
 # Configures + builds a desktop C++ host (`hosts/<name>`) and runs its CTest with the live

@@ -14,6 +14,10 @@
 #include <memory>
 #include <string>
 
+@interface NvUiKitSurfaceView (NvIosE2EProbeAccess)
+- (void)_handleNodeTap:(UITapGestureRecognizer *)recognizer;
+@end
+
 namespace nv::ios::e2e {
 namespace {
 
@@ -33,6 +37,19 @@ bool is_descendant_of(UIView *child, UIView *ancestor) {
   return false;
 }
 
+NvAppleNodePressRecognizer *find_press_recognizer(UIView *view) {
+  for (UIGestureRecognizer *gr in view.gestureRecognizers) {
+    if ([gr isKindOfClass:[NvAppleNodePressRecognizer class]]) {
+      return (NvAppleNodePressRecognizer *)gr;
+    }
+  }
+  return nil;
+}
+
+double finite_or_zero(CGFloat v) {
+  return std::isfinite(static_cast<double>(v)) ? static_cast<double>(v) : 0.0;
+}
+
 void pump_main_runloop(double seconds) {
   [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
@@ -41,29 +58,40 @@ void write_marker_and_exit(bool passed,
                            const std::string &detail,
                            uint32_t nodeCount,
                            CGRect buttonFrame,
+                           bool hitTestPassed,
                            NSString *initialLabel,
                            NSString *postPropsTitle,
                            NSString *postTapLabel,
                            uint32_t emittedCount) {
-  NSString *status = passed ? @"PASS" : @"FAIL";
-  NSString *escapedDetail =
-      [@(detail.c_str()) stringByReplacingOccurrencesOfString:@"\"" withString:@"'"];
-  NSString *json = [NSString
-      stringWithFormat:
-          @"{\"status\":\"%@\",\"detail\":\"%@\",\"node_count\":%u,"
-           "\"button_frame\":[%.1f,%.1f,%.1f,%.1f],\"initial_label\":\"%@\","
-           "\"post_props_title\":\"%@\",\"post_tap_label\":\"%@\",\"emitted_events\":%u}\n",
-          status,
-          escapedDetail,
-          nodeCount,
-          buttonFrame.origin.x,
-          buttonFrame.origin.y,
-          buttonFrame.size.width,
-          buttonFrame.size.height,
-          initialLabel ?: @"",
-          postPropsTitle ?: @"",
-          postTapLabel ?: @"",
-          emittedCount];
+  NSDictionary<NSString *, id> *payload = @{
+    @"status" : passed ? @"PASS" : @"FAIL",
+    @"detail" : @(detail.c_str()),
+    @"node_count" : @(nodeCount),
+    @"hit_test_passed" : @(hitTestPassed),
+    @"button_frame" : @[
+      @(finite_or_zero(buttonFrame.origin.x)),
+      @(finite_or_zero(buttonFrame.origin.y)),
+      @(finite_or_zero(buttonFrame.size.width)),
+      @(finite_or_zero(buttonFrame.size.height)),
+    ],
+    @"initial_label" : initialLabel ?: @"",
+    @"post_props_title" : postPropsTitle ?: @"",
+    @"post_tap_label" : postTapLabel ?: @"",
+    @"emitted_events" : @(emittedCount),
+  };
+
+  NSError *jsonErr = nil;
+  NSData *jsonData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:&jsonErr];
+  NSString *json = nil;
+  if (jsonData != nil) {
+    NSString *raw = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+    json = [raw stringByAppendingString:@"\n"];
+  } else {
+    std::fprintf(stderr, "NV_IOS_E2E_ERROR: NSJSONSerialization failed: %s\n",
+                 jsonErr.localizedDescription.UTF8String ?: "unknown");
+    std::fflush(stderr);
+    _exit(1);
+  }
 
   std::fprintf(passed ? stdout : stderr, "NV_IOS_E2E_RESULT: %s", json.UTF8String);
   std::fflush(stdout);
@@ -105,6 +133,7 @@ void run_probe(RCTNvComponentView *componentView,
 
     uint32_t nodeCount = 0;
     CGRect buttonFrame = CGRectZero;
+    bool hitTestPassed = false;
     NSString *initialLabel = @"";
     NSString *postPropsTitle = @"";
     NSString *postTapLabel = @"";
@@ -112,8 +141,9 @@ void run_probe(RCTNvComponentView *componentView,
 
     auto fail = [&](const std::string &reason) {
       if (teardownBlock != nil) teardownBlock();
-      write_marker_and_exit(false, reason, nodeCount, buttonFrame, initialLabel, postPropsTitle,
-                            postTapLabel, emittedCount->load(std::memory_order_relaxed));
+      write_marker_and_exit(false, reason, nodeCount, buttonFrame, hitTestPassed, initialLabel,
+                            postPropsTitle, postTapLabel,
+                            emittedCount->load(std::memory_order_relaxed));
     };
 
     if (componentView == nil || componentView.window == nil) {
@@ -169,10 +199,25 @@ void run_probe(RCTNvComponentView *componentView,
       fail("laid-out UIKit frame rects invalid (button height must be ~44pt)");
       return;
     }
-    if (!buttonView.userInteractionEnabled || !nv::apple::takes_node_presses(buttonView)) {
-      fail("button UIView missing interaction / NvAppleNodePressRecognizer");
+    NvAppleNodePressRecognizer *pressRecognizer = find_press_recognizer(buttonView);
+    if (!buttonView.userInteractionEnabled || pressRecognizer == nil || !pressRecognizer.enabled ||
+        pressRecognizer.view != buttonView ||
+        buttonView.tag != static_cast<NSInteger>(DemoApp::kButton)) {
+      fail("button UIView missing enabled NvAppleNodePressRecognizer / node tag binding");
       return;
     }
+
+    // Real UIKit hit-test from the root component view to the button center.
+    const CGPoint tapPoint =
+        CGPointMake(CGRectGetMidX(buttonView.bounds), CGRectGetMidY(buttonView.bounds));
+    const CGPoint hitPoint = [componentView convertPoint:tapPoint fromView:buttonView];
+    UIView *hitView = [componentView hitTest:hitPoint withEvent:nil];
+    if (hitView != buttonView && hitView != labelView && !is_descendant_of(hitView, buttonView)) {
+      fail(std::string("UIKit hitTest at button center missed button/label, got ") +
+           (hitView != nil ? NSStringFromClass([hitView class]).UTF8String : "nil"));
+      return;
+    }
+    hitTestPassed = true;
 
     NSString *initialTitle = label_text(titleView);
     initialLabel = label_text(labelView);
@@ -205,19 +250,22 @@ void run_probe(RCTNvComponentView *componentView,
       return;
     }
 
-    // Synthesize two real presses through the UIKit surface and verify state + UILabel + events.
-    const CGPoint tapPoint =
-        CGPointMake(CGRectGetMidX(buttonView.bounds), CGRectGetMidY(buttonView.bounds));
-    [componentView simulatePressOnNodeId:DemoApp::kButton atPoint:tapPoint];
+    // Tap 1: exercise the live NvAppleNodePressRecognizer action path (`_handleNodeTap:`).
+    if (![componentView respondsToSelector:@selector(_handleNodeTap:)]) {
+      fail("NvUiKitSurfaceView missing _handleNodeTap: recognizer action");
+      return;
+    }
+    [componentView _handleNodeTap:pressRecognizer];
     [componentView renderNvFrame];
     pump_main_runloop(0.03);
     NSString *afterTap1 = label_text(labelView);
     if (![afterTap1 isEqualToString:@"Clicks: 1"]) {
-      fail(std::string("first tap did not update label to 'Clicks: 1', got '") +
+      fail(std::string("first tap via NvAppleNodePressRecognizer did not update label to 'Clicks: 1', got '") +
            afterTap1.UTF8String + "'");
       return;
     }
 
+    // Tap 2: exercise direct press injection at button center and verify outbound events.
     [componentView simulatePressOnNodeId:DemoApp::kButton atPoint:tapPoint];
     [componentView renderNvFrame];
     pump_main_runloop(0.03);
@@ -236,9 +284,9 @@ void run_probe(RCTNvComponentView *componentView,
     if (teardownBlock != nil) {
       teardownBlock();
     }
-    write_marker_and_exit(true, "all UIKit + libnv_runtime + DemoApp assertions passed",
-                          nodeCount, buttonFrame, initialLabel, postPropsTitle, postTapLabel,
-                          totalEmitted);
+    write_marker_and_exit(true, "all UIKit + hitTest + recognizer + libnv_runtime + DemoApp assertions passed",
+                          nodeCount, buttonFrame, hitTestPassed, initialLabel, postPropsTitle,
+                          postTapLabel, totalEmitted);
   });
 }
 
