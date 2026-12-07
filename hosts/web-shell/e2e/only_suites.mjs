@@ -12,6 +12,7 @@ import { runCoreControlsSuite } from "./core_controls.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
 import { runLinkingWebSuite } from "./linking.mjs";
+import { runTvGamepadE2eSuite } from "./tv_gamepad.mjs";
 import { runVectorSectionSuite } from "./vector_section.mjs";
 
 const KITCHEN_SINK_READY = () => window.__nvController?.app_name === "KitchenSinkApp";
@@ -82,6 +83,10 @@ const ONLY_SUITES = {
   camera: {
     ...KITCHEN_SINK,
     run: (ctx) => runCameraWebSuite(ctx),
+  },
+  "tv-gamepad": {
+    ...KITCHEN_SINK,
+    run: (ctx) => runTvGamepadE2eSuite(ctx),
   },
 };
 

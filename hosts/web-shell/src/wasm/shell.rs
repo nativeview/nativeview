@@ -235,11 +235,14 @@ where
         #[cfg(feature = "web-host-services")]
         if let Some(g) = host_guard_slot.borrow_mut().take() { guards.push(Box::new(g)); }
         #[cfg(feature = "app-kitchen-sink")]
-        let on_teardown: Option<Box<dyn FnOnce()>> = (session.borrow().app_slug() == Some("kitchen-sink")).then(|| {
-            let tv = KitchenSinkTvHandle::attach(window, container, Rc::new(SessionTvHost { session: Rc::downgrade(session), trigger }));
-            *tv_slot_attach.borrow_mut() = Some(tv.clone());
-            Box::new(move || tv.teardown()) as Box<dyn FnOnce()>
-        });
+        let on_teardown: Option<Box<dyn FnOnce()>> = {
+            let is_kitchen_sink = session.borrow().app_slug() == Some("kitchen-sink");
+            is_kitchen_sink.then(|| {
+                let tv = KitchenSinkTvHandle::attach(window, container, Rc::new(SessionTvHost { session: Rc::downgrade(session), trigger }));
+                *tv_slot_attach.borrow_mut() = Some(tv.clone());
+                Box::new(move || tv.teardown()) as Box<dyn FnOnce()>
+            })
+        };
         #[cfg(not(feature = "app-kitchen-sink"))]
         let on_teardown: Option<Box<dyn FnOnce()>> = { let _ = trigger; None };
         (guards, on_teardown)

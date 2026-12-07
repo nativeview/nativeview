@@ -23,7 +23,9 @@ use nativeview_linking::{
     DirectLinkingClient, EVENT_URL_RECEIVED, LinkingService, NV_MOD_LINKING_SERVICE_ID,
     validate_linking_url,
 };
-use nativeview_reactive::{ScopeId, create_effect, provide_context_in_scope};
+use nativeview_reactive::create_effect;
+#[cfg(feature = "filesystem")]
+use nativeview_reactive::{ScopeId, provide_context_in_scope};
 pub use nativeview_router::{LaunchUrlSync, drain_pending_urls, take_pending_url};
 #[cfg(feature = "secure-store")]
 use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend, SecureStoreService};

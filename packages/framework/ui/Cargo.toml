@@ -73,6 +73,10 @@ nativeview-backend-skia = { workspace = true }
 accesskit = { workspace = true }
 
 [[test]]
+name = "arrow_ownership_guard"
+required-features = ["overlays", "virtual-list", "web-html"]
+
+[[test]]
 name = "close_request"
 required-features = ["overlays"]
 

@@ -516,7 +516,7 @@ async function main() {
       await waitForCondition(cdp, `${only.name}: app mounted`, only.ready);
       const qaDir = process.env.NV_KS_QA_DIR || "";
       try {
-        await only.run({ cdp, evalJs, waitForCondition, clickElement, pressKey, capturePng, qaDir });
+        await only.run({ cdp, baseUrl, evalJs, waitForCondition, clickElement, pressKey, typeIntoInput, capturePng, qaDir });
       } catch (err) {
         console.error(`CONSOLE ERRORS (${errors.length}):\n${errors.join("\n")}`);
         throw err;
