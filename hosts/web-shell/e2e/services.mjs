@@ -11,7 +11,8 @@ import { runCanvasLiveDprSuite } from "./canvas_dpr.mjs";
 import { runClipboardWebSuite } from "./clipboard.mjs";
 import { runHostConformanceWebSuite } from "./conformance.mjs";
 import { runLinkingWebSuite } from "./linking.mjs";
-import { WEB_SHELL_DIR, clickElement, lineOf, waitForCondition } from "./helpers.mjs";
+import { runTvLiveProbesSuite } from "./tv_probes.mjs";
+import { WEB_SHELL_DIR, clickElement, lineOf, pressKey, waitForCondition } from "./helpers.mjs";
 
 export async function runHostServicesSuite({ cdp, baseUrl }) {
   // 8g. Host Services (`NV_IFACE_HOST = 5`) Browser E2E:
@@ -301,6 +302,7 @@ export async function runHostServicesSuite({ cdp, baseUrl }) {
   await runLinkingWebSuite({ cdp, evalJs, waitForCondition });
   await runClipboardWebSuite({ cdp, evalJs, waitForCondition });
   await runHostConformanceWebSuite({ cdp, evalJs });
+  await runTvLiveProbesSuite({ cdp, evalJs, pressKey });
 
   const slice1cQaDir = process.env.NV_KS_QA_DIR || "";
   const captureSlice1cPng = async (client, dir, name) => {

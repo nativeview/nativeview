@@ -23,12 +23,12 @@ fn consumed_or_default_prevented_keys_never_bubble_to_the_host() {
 #[test]
 fn text_like_input_types_and_raw_node_ids() {
     for t in [
-        "text", "search", "EMAIL", "password", "number", "range", "date", "",
+        "text", "search", "EMAIL", "password", "number", "date", "",
     ] {
         assert!(is_text_like_input_type(t), "{t}");
     }
     for t in [
-        "checkbox", "Radio", "submit", "button", "file", "color", "hidden",
+        "checkbox", "Radio", "range", "RANGE", "submit", "button", "file", "color", "hidden",
     ] {
         assert!(!is_text_like_input_type(t), "{t}");
     }

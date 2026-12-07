@@ -61,7 +61,7 @@ issues-probes = [
     "dep:nativeview-ui",
 ]
 # E2E-only dev probes (`wasm_probe.rs`), enabled by `dev`.
-dev-probes = ["web-host-services", "dep:nativeview-canvas", "dep:nativeview-canvas-web"]
+dev-probes = ["web-host-services", "dep:nativeview-canvas", "dep:nativeview-canvas-web", "dep:nativeview-tv-web"]
 # `nv dev` Tier-1/2 hot-reload WebSocket (binary NV_HOT_PATCH), the `NvWebHost` NvWireFrame
 # pairing client, and the dev E2E probes.
 dev = [

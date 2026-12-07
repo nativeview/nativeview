@@ -14,13 +14,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ---
 
-## Ported from stale branches (unverified)
-
-Ported by hand (no build / test run) from the deleted `t3/web-tv-dpad` (`b3e8d7100`), the NodeStore word-table branch (`b201252f6`) and `t3/standardize-hashing-xxh64` (`70a062638`); the NodeStore and XXH64 branches were already fully on `main`.
-
-- [ ] **TV live probes** (deferred, need a live Chrome run): non-modal `show()` dialog trapped only by `aria-modal`, ARIA bottom-sheet trap, a foreign modal outside the surface keeping native keys, a page `preventDefault()` beating TV navigation, Select on a `<dialog>` never clicking it, 500 / 2,000-focusable collect + move timing, and the re-entrancy probe asserting the handler saw Select and Back.
-- [ ] **Native `<input type=radio>` / `type=range` arrow ownership** (deferred, needs design): the branch made radios own both axes and `range` non-text-like. On `main` that would make `should_prevent_default_widget_key` `preventDefault()` native radio / range arrows whenever the app has a keydown listener. Decide whether native controls get ownership for TV without widget `preventDefault()` (e.g. a separate "TV-owned" axis set).
-
 ## Ported from old local branches (unverified)
 
 21 local-only `t3/*` branches (4–12 days old) were classified change by change and deleted locally; each stays on `origin/backup/t3/<name>`. 18 had every unique commit already on `main` under another SHA (squash / rebase landings) or were obsolete (Dioxus / `rsx!`, legacy-prefix crates, the legacy C++ Fabric bridge). Only `t3/ux-phase0-unified-theme-studio-state` `f9d862a66` (Pass-2 review findings) had live, missing work; the rest of that commit is deferred below.

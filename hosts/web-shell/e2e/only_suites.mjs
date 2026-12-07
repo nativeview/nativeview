@@ -15,6 +15,7 @@ import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behav
 import { runLinkingWebSuite } from "./linking.mjs";
 import { runStudioStoragePersistenceSuite } from "./studio_views.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad.mjs";
+import { runTvLiveProbesSuite } from "./tv_probes.mjs";
 import { runVectorSectionSuite } from "./vector_section.mjs";
 
 const KITCHEN_SINK_READY = () => window.__nvController?.app_name === "KitchenSinkApp";
@@ -95,6 +96,12 @@ const ONLY_SUITES = {
   "tv-gamepad": {
     ...KITCHEN_SINK,
     run: (ctx) => runTvGamepadE2eSuite(ctx),
+  },
+  "tv-probes": {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runTvLiveProbesSuite(ctx),
   },
   "storage-persistence": {
     bundle: "studio",

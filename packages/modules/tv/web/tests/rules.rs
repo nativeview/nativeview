@@ -479,10 +479,10 @@ fn back_overlay_dismissal_respects_native_escape_closedby_and_text_inputs() {
         assert!(!can_dismiss_popover(attr, false), "{attr:?}");
     }
 
-    for t in ["text", "search", "email", "password", "number", "range", ""] {
+    for t in ["text", "search", "email", "password", "number", ""] {
         assert!(is_text_like_input_type(t), "{t}");
     }
-    for t in ["checkbox", "radio", "button", "submit", "reset", "hidden", "COLOR"] {
+    for t in ["checkbox", "radio", "range", "RANGE", "button", "submit", "reset", "hidden", "COLOR"] {
         assert!(!is_text_like_input_type(t), "{t}");
     }
 }

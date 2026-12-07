@@ -21,7 +21,9 @@ use crate::events::EventSinks;
 /// Standard W3C UI Events `keyCode` for IME composition keystrokes (`Process` key).
 pub const IME_PROCESS_KEY_CODE: u32 = 229;
 
-pub use super::arrow_owner::{ARROW_OWNER_SELECTOR, ArrowAxes, ArrowOwner, ArrowOwnerFacts};
+pub use super::arrow_owner::{
+    ARROW_OWNER_SELECTOR, ArrowAxes, ArrowOwner, ArrowOwnerFacts, ArrowOwnership,
+};
 
 /// Pure decision determining whether the Web host should call synchronous `ev.prevent_default()`
 /// for an ARIA widget navigation / activation key (`Space`, `Enter` on `<summary>`, `Arrow*`,
@@ -107,8 +109,14 @@ pub fn should_prevent_default_close_key(
 pub struct WebKeyContext {
     /// Target is a multi-line text control (`<textarea>`, contenteditable).
     pub is_multiline_input: bool,
-    /// Arrow axes the focused element's widgets handle themselves ([`ArrowAxes::of_ancestors`]).
+    /// Arrow axes TV spatial navigation must leave alone (`ArrowOwnership::tv`: custom ARIA
+    /// widgets, native HTML controls like `<input type=radio>`/`<input type=range>`/`<select>`,
+    /// and `data-nv-spatial-nav="off"` subtrees).
     pub owned_arrows: ArrowAxes,
+    /// Custom ARIA widget arrow axes (`ArrowOwnership::widget`) eligible for
+    /// [`should_prevent_default_widget_key`]; excludes native HTML controls so browser-native
+    /// radio / range / select arrow handling is never `preventDefault()`ed.
+    pub widget_arrows: ArrowAxes,
     /// Set by an interceptor that passes on a key its platform uses as a close request (a TV
     /// remote's vendor Back): the app consuming it then suppresses the browser default, like
     /// `Escape` ([`should_prevent_default_close_key`]).
@@ -303,12 +311,13 @@ pub(crate) fn remove_hook<T: ?Sized>(chain: &RefCell<InputChain<T>>, id: InputHo
     removed.is_some()
 }
 
-/// Returns `true` for `<input type>` values that edit text with a caret (or, for `range`, consume
-/// horizontal arrows natively).
+/// Returns `true` for `<input type>` values that edit text with a caret (excluding non-text
+/// controls such as `checkbox`, `radio`, `range`, buttons, `file`, `color`, `hidden`).
 #[inline]
 pub fn is_text_like_input_type(input_type: &str) -> bool {
     ![
-        "checkbox", "radio", "button", "submit", "reset", "image", "file", "color", "hidden",
+        "checkbox", "radio", "range", "button", "submit", "reset", "image", "file", "color",
+        "hidden",
     ]
     .iter()
     .any(|t| input_type.eq_ignore_ascii_case(t))
@@ -333,8 +342,8 @@ mod wasm {
     use wasm_bindgen::JsCast;
 
     use super::{
-        ARROW_OWNER_SELECTOR, ArrowAxes, ArrowOwner, ArrowOwnerFacts, WebKeyContext, WebKeyDown,
-        WebKeyHooks, is_text_like_input_type, routed_key_disposition,
+        ARROW_OWNER_SELECTOR, ArrowOwner, ArrowOwnerFacts, ArrowOwnership, WebKeyContext,
+        WebKeyDown, WebKeyHooks, is_text_like_input_type, routed_key_disposition,
         should_prevent_default_widget_key,
     };
     use crate::document_host::{KeySurfaceRegistration, register_key_surface};
@@ -384,12 +393,12 @@ mod wasm {
         })
     }
 
-    /// Arrow axes the widgets around `el` (the key target) handle themselves, unioned up to the
-    /// nearest `data-nv-spatial-nav` boundary ([`ArrowAxes::of_ancestors`]).
-    fn owned_arrows(el: &web_sys::Element) -> ArrowAxes {
+    /// Arrow ownership of the controls around `el` (the key target), split into TV-owned axes and
+    /// ARIA widget `preventDefault()` axes ([`ArrowOwnership::of_ancestors`]).
+    fn arrow_ownership(el: &web_sys::Element) -> ArrowOwnership {
         let owners =
             std::iter::successors(closest_owner(el), |w| closest_owner(&w.parent_element()?));
-        ArrowAxes::of_ancestors(owners.map(|w| classify(&w)))
+        ArrowOwnership::of_ancestors(owners.map(|w| classify(&w)))
     }
 
     /// Registers this surface with its document's child-first key dispatcher
@@ -432,7 +441,7 @@ mod wasm {
         let (key, code) = (ke.key(), ke.code());
         let (in_text_input, is_multiline_input) =
             el.as_ref().map_or((false, false), editable_control_kind);
-        let owned_arrows = el.as_ref().map_or(ArrowAxes::NONE, owned_arrows);
+        let ownership = el.as_ref().map_or(ArrowOwnership::default(), arrow_ownership);
         let down = WebKeyDown {
             key: &key,
             code: &code,
@@ -451,7 +460,8 @@ mod wasm {
             timestamp_us: now_us().0,
             cx: WebKeyContext {
                 is_multiline_input,
-                owned_arrows,
+                owned_arrows: ownership.tv,
+                widget_arrows: ownership.widget,
                 page_prevented: ke.default_prevented(),
                 close_request: false,
                 prevent_default: false,
@@ -519,7 +529,7 @@ mod wasm {
             &target_tag,
             target_role.as_deref(),
             nearest_summary_matches,
-            down.cx.owned_arrows,
+            down.cx.widget_arrows,
             key_hit.is_some(),
         );
         if widget_prevent {

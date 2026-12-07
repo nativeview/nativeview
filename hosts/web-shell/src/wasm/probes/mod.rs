@@ -12,5 +12,5 @@ pub mod conformance;
 pub mod services;
 #[cfg(feature = "dev-probes")]
 pub mod semantic_style;
-#[cfg(feature = "issues-probes")]
+#[cfg(any(feature = "issues-probes", feature = "dev-probes"))]
 pub mod tv;

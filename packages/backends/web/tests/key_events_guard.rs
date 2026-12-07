@@ -4,8 +4,8 @@ use nativeview_backend_web::events::{
     should_intercept_anchor_click,
 };
 use nativeview_backend_web::key_events::{
-    should_prevent_default_close_key, should_prevent_default_widget_key, ArrowAxes,
-    ArrowOwnerFacts,
+    should_prevent_default_close_key, should_prevent_default_widget_key, ArrowAxes, ArrowOwner,
+    ArrowOwnerFacts, ArrowOwnership,
 };
 
 #[test]
@@ -144,6 +144,57 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
         ArrowAxes::BOTH,
         true
     ));
+
+    // 5b. Native `<input type=radio>` and `<input type=range>` own TV axes without triggering
+    // `should_prevent_default_widget_key` even when an app attaches a `keydown` listener (or when
+    // wrapped inside `role="radiogroup"`).
+    let native_radio = ArrowOwnerFacts {
+        tag: "INPUT",
+        input_type: "radio",
+        ..ArrowOwnerFacts::default()
+    };
+    let native_range = ArrowOwnerFacts {
+        tag: "INPUT",
+        input_type: "range",
+        ..ArrowOwnerFacts::default()
+    };
+    let radio_own =
+        ArrowOwnership::of_ancestors([ArrowOwner::of(&native_radio), ArrowOwner::of(&radiogroup)]);
+    assert_eq!(radio_own.tv, ArrowAxes::BOTH);
+    assert_eq!(radio_own.widget, ArrowAxes::NONE);
+    for key in ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] {
+        assert!(
+            !should_prevent_default_widget_key(
+                key,
+                none,
+                false,
+                "INPUT",
+                None,
+                false,
+                radio_own.widget,
+                true
+            ),
+            "native <input type=radio> must keep browser default for {key}"
+        );
+    }
+    let range_own = ArrowOwnership::of_ancestors([ArrowOwner::of(&native_range)]);
+    assert_eq!(range_own.tv, ArrowAxes::HORIZONTAL);
+    assert_eq!(range_own.widget, ArrowAxes::NONE);
+    for key in ["ArrowLeft", "ArrowRight", "Home", "End"] {
+        assert!(
+            !should_prevent_default_widget_key(
+                key,
+                none,
+                false,
+                "INPUT",
+                None,
+                false,
+                range_own.widget,
+                true
+            ),
+            "native <input type=range> must keep browser default for {key}"
+        );
+    }
 
     // 6. Slider PageUp/PageDown prevented; non-slider PageDown NOT prevented.
     assert!(should_prevent_default_widget_key(
