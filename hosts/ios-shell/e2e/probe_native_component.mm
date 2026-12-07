@@ -9,6 +9,7 @@
 
 #import <nv/apple/component_host.h>
 #import <nv/native_component/apple/plugin.h>
+#include <nv/native_component/core.hpp>
 
 #include <nv/host/apple_objc.hpp>
 #include <nv/host/nv02_writer.hpp>
@@ -138,7 +139,8 @@ struct NcIosApp {
         set_nc_box(w, kMissing, 8.0f, 60.0f, 200.0f, 36.0f);
         set_nc_box(w, kOversized, 8.0f, 104.0f, 200.0f, 36.0f);
         set_nc_box(w, kMissing2, 8.0f, 148.0f, 200.0f, 36.0f);
-        w.define_resource(1u, nv::host::Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, kP1);
+        w.define_resource(1u, nv::host::Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND},
+                          nv::native_component::encode_props_words(kP1));
         w.set_str(kGauge, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT, gauge_name);
         w.set(kGauge, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, 1u);
         w.set_str(kMissing, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT, "IosMissing");
@@ -151,11 +153,13 @@ struct NcIosApp {
         w.set_children(kGauge, std::array<uint32_t, 1>{kChild});
         break;
       case 1:
-        w.define_resource(2u, nv::host::Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, kP2);
+        w.define_resource(2u, nv::host::Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND},
+                          nv::native_component::encode_props_words(kP2));
         w.set(kGauge, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, 2u);
         break;
       case 2:
-        w.define_resource(3u, nv::host::Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, kP2);
+        w.define_resource(3u, nv::host::Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND},
+                          nv::native_component::encode_props_words(kP2));
         w.set(kGauge, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, 3u);
         break;
       case 3:
@@ -164,7 +168,8 @@ struct NcIosApp {
       case 4:
         w.create(kLate);
         set_nc_box(w, kLate, 8.0f, 192.0f, 140.0f, 36.0f);
-        w.define_resource(4u, nv::host::Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, kP1);
+        w.define_resource(4u, nv::host::Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND},
+                          nv::native_component::encode_props_words(kP1));
         w.set_str(kLate, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_COMPONENT, "IosMissing");
         w.set(kLate, NV_TABLE_NATIVE_COMPONENT_DESC, NV_TABLE_NATIVE_COMPONENT_PROPS, 4u);
         w.set_children(kRoot, std::array<uint32_t, 4>{kGauge, kOversized, kMissing2, kLate});

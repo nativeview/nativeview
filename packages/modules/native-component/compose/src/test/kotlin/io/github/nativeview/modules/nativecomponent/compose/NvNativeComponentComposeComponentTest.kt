@@ -3,6 +3,7 @@ package io.github.nativeview.modules.nativecomponent.compose
 import android.content.Context
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -17,6 +18,8 @@ import io.github.nativeview.compose.NvSceneState
 import io.github.nativeview.compose.NvSource
 import io.github.nativeview.compose.NvSurface
 import io.github.nativeview.compose.NvSurfaceController
+import io.github.nativeview.host.BinReader
+import io.github.nativeview.host.BinWriter
 import io.github.nativeview.host.EventRingReader
 import io.github.nativeview.host.EventRingWriter
 import io.github.nativeview.host.FrameHost
@@ -27,6 +30,7 @@ import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.modules.nativecomponent.NvNativeComponentFactory
 import io.github.nativeview.modules.nativecomponent.NvNativeComponentRegistry
+import io.github.nativeview.modules.nativecomponent.NvNativeComponentSupport
 import io.github.nativeview.modules.nativecomponent.generated.NvNativeComponentTables.NativeComponent
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -132,7 +136,10 @@ class NvNativeComponentComposeComponentTest {
         return s
     }
 
-    private fun props(vararg b: Int) = NvResource(NativeComponent.PROPS_RESOURCE_KIND, ByteBuffer.wrap(ByteArray(b.size) { b[it].toByte() }))
+    private fun props(vararg b: Int) = NvResource(
+        NativeComponent.PROPS_RESOURCE_KIND,
+        ByteBuffer.wrap(NvNativeComponentSupport.encodePropsWords(ByteArray(b.size) { b[it].toByte() })),
+    )
 
     @Test
     fun captureReadsNameAndPropsReusesUnchangedAndRejectsForeignKinds() {
@@ -196,5 +203,106 @@ class NvNativeComponentComposeComponentTest {
         assertEquals("release", gauge.log.last())
         assertEquals(listOf("create:[2, 3]"), other.log)
         assertFalse("released views no longer emit", emitter.emit("onChange", null))
+    }
+
+    @Test
+    fun ratingCardDogfoodFactoryMountsUpdatesAndEmitsRateEventInCompose() {
+        fun encodeProps(title: String, rating: Int, variant: String, interactive: Boolean): NvResource {
+            val w = BinWriter(128)
+            val m = w.beginMap(5)
+            w.writeMapKey("title"); w.writeStr(title)
+            w.writeMapKey("rating"); w.writeI64(rating.toLong())
+            w.writeMapKey("maxRating"); w.writeI64(5L)
+            w.writeMapKey("interactive"); w.writeBool(interactive)
+            w.writeMapKey("variant"); w.writeStr(variant)
+            w.end(m)
+            return NvResource(
+                NativeComponent.PROPS_RESOURCE_KIND,
+                ByteBuffer.wrap(NvNativeComponentSupport.encodePropsWords(w.toByteArray())),
+            )
+        }
+
+        fun decodeSummary(bytes: ByteArray): String {
+            var title = "RatingCard"
+            var rating = 3L
+            var maxRating = 5L
+            var interactive = true
+            var variant = "detailed"
+            val r = BinReader(bytes)
+            val m = r.beginMap()
+            repeat(m.count) {
+                when (r.readMapKey()) {
+                    "title" -> title = r.readStr()
+                    "rating" -> rating = r.readI64()
+                    "maxRating" -> maxRating = r.readI64()
+                    "interactive" -> interactive = r.readBool()
+                    "variant" -> variant = r.readStr()
+                    else -> r.skipValue()
+                }
+            }
+            r.end(m)
+            return "$title [$rating/$maxRating] $variant ${if (interactive) "interactive" else "readonly"}"
+        }
+
+        var labelView: TextView? = null
+        var emitter: NvNativeComponentFactory.Emitter? = null
+        val factory = object : NvNativeComponentFactory {
+            override fun create(context: Context, props: ByteArray, emit: NvNativeComponentFactory.Emitter): View {
+                emitter = emit
+                labelView = TextView(context).apply { text = decodeSummary(props) }
+                return FrameLayout(context).apply { addView(labelView) }
+            }
+
+            override fun update(view: View, props: ByteArray) {
+                labelView?.text = decodeSummary(props)
+            }
+        }
+
+        val factories = NvNativeComponentRegistry().register("RatingCard", factory)
+        resources[20] = encodeProps("Release Readiness", 3, "detailed", true)
+        val host = FakeRuntimeHost(scene("RatingCard", 20))
+        val controller = NvSurfaceController(
+            host,
+            NvComposeComponentRegistry().register(NvNativeComponentComposeComponent(factories)),
+        )
+        controller.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(controller, Modifier.size(240.dp, 120.dp)) }
+        compose.waitForIdle()
+        assertEquals("Release Readiness [3/5] detailed interactive", labelView?.text?.toString())
+
+        resources[21] = encodeProps("Audio Engine Latency", 4, "compact", false)
+        compose.runOnIdle {
+            host.scene = scene("RatingCard", 21, dirty = intArrayOf(2))
+            host.render()
+        }
+        compose.waitForIdle()
+        assertEquals("Audio Engine Latency [4/5] compact readonly", labelView?.text?.toString())
+
+        val evWriter = BinWriter(64)
+        val m = evWriter.beginMap(3)
+        evWriter.writeMapKey("rating"); evWriter.writeI64(5L)
+        evWriter.writeMapKey("previousRating"); evWriter.writeI64(4L)
+        evWriter.writeMapKey("source"); evWriter.writeStr("android_compose")
+        evWriter.end(m)
+        assertTrue(emitter!!.emit("onRate", evWriter.toByteArray()))
+        assertTrue(emitter!!.emit("onReset", null))
+
+        val rateEv = host.rings.last { it.count() > 0 && it.customName(0) == "onRate" }
+        val r = BinReader(rateEv.customData(0))
+        val em = r.beginMap()
+        val fields = HashMap<String, Any>()
+        repeat(em.count) {
+            when (val k = r.readMapKey()) {
+                "rating", "previousRating" -> fields[k] = r.readI64()
+                "source" -> fields[k] = r.readStr()
+                else -> r.skipValue()
+            }
+        }
+        r.end(em)
+        assertEquals(5L, fields["rating"])
+        assertEquals(4L, fields["previousRating"])
+        assertEquals("android_compose", fields["source"])
+        val resetEv = host.rings.last { it.count() > 0 && it.customName(0) == "onReset" }
+        assertEquals(0, resetEv.customData(0).size)
     }
 }

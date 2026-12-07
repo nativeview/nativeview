@@ -4526,6 +4526,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-reactive",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-test-support",
  "nativeview-view",
  "nativeview-workspace-hack",

@@ -19,6 +19,7 @@
 #include "nv_native_component_policy.generated.h"
 #include "nv_native_component_tables.generated.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -64,6 +65,31 @@ inline constexpr Rgba8 kPlaceholderStroke = unpack_rgba(NV_NATIVE_COMPONENT_PLAC
   if (!row) return {};
   const auto span = table.str(*row, NV_TABLE_NATIVE_COMPONENT_COMPONENT);
   return span ? scene.text(span->offset, span->len).value_or(std::string_view()) : std::string_view();
+}
+
+/// Unwraps a `NativeComponentProps` `FlatResource` blob (`[u32 byte_len, payload, 0-pad to 4 B]`)
+/// matching Rust `NativeComponentProps::validate` + `view` byte-for-byte.
+[[nodiscard]] inline std::span<const uint8_t> decode_props_words(std::span<const uint8_t> blob) noexcept {
+  if (blob.size() < 4u || (blob.size() & 3u) != 0u) return {};
+  const uint32_t len = nv_load_u32_le(blob.data());
+  if (len > NV_NATIVE_COMPONENT_MAX_PROPS_BYTES) return {};
+  const size_t padded = (static_cast<size_t>(len) + 3u) & ~size_t{3u};
+  if (blob.size() != 4u + padded) return {};
+  for (size_t i = 4u + len; i < blob.size(); ++i) {
+    if (blob[i] != 0u) return {};
+  }
+  return blob.subspan(4u, len);
+}
+
+/// Wraps raw `NvBinValue` props bytes into the 4-byte-aligned `FlatResource` wire layout
+/// (`[u32 byte_len, payload, 0-pad to 4 B]`) produced by Rust `NativeComponentProps::write_words`.
+[[nodiscard]] inline std::vector<uint8_t> encode_props_words(std::span<const uint8_t> raw) {
+  if (raw.size() > NV_NATIVE_COMPONENT_MAX_PROPS_BYTES) return {};
+  const size_t padded = (raw.size() + 3u) & ~size_t{3u};
+  std::vector<uint8_t> out(4u + padded, 0u);
+  nv_store_u32_le(out.data(), static_cast<uint32_t>(raw.size()));
+  if (!raw.empty()) std::copy(raw.begin(), raw.end(), out.begin() + 4);
+  return out;
 }
 
 /// Creates and updates the native views of one component name. `Parent` is the toolkit's parent
@@ -232,12 +258,8 @@ class Component : public host::NativeViewComponent<Handle, SyncContext> {
     Row& r = rows_[nid];
     r.name = std::string(component_name(scene, table, idx));
     const uint32_t props_id = table.resource(*row, NV_TABLE_NATIVE_COMPONENT_PROPS).value_or(0u);
-    const auto bytes = resources.get(props_id, kPropsKind);
-    if (bytes.size() <= NV_NATIVE_COMPONENT_MAX_PROPS_BYTES) {
-      r.props.assign(bytes.begin(), bytes.end());
-    } else {
-      r.props.clear();
-    }
+    const auto bytes = decode_props_words(resources.get(props_id, kPropsKind));
+    r.props.assign(bytes.begin(), bytes.end());
     return props_id;
   }
 

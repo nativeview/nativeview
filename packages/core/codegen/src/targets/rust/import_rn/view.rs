@@ -18,7 +18,7 @@ use crate::schema::export::{DefaultValue, PropSpec, PropType, RnComponentSpec};
 use super::types::rust_prop_type;
 
 /// `#[component]` parameter names the generated body itself owns.
-const RESERVED_PARAMS: [&str; 2] = ["children", "with"];
+const RESERVED_PARAMS: [&str; 4] = ["children", "with", "style", "test_id"];
 
 /// `view!` parameter identifier of an RN prop or event (`tintColor` → `tint_color`, `type` →
 /// `r#type`, `with` → `with_prop`).
@@ -155,6 +155,8 @@ pub(super) fn emit_view_component(out: &mut CodeWriter, spec: &RnComponentSpec, 
             view_param_ident(&ev.name)
         );
     }
+    writeln!(out, "        #[prop(default)] style: ::nativeview_view::OptProp<::nativeview_native_component::TypedStyle>,");
+    writeln!(out, "        #[prop(default)] test_id: ::nativeview_view::OptTextProp,");
     writeln!(out, "        #[prop(default)] with: ::nativeview_view::ModifierList,");
     if accepts_children {
         writeln!(out, "        children: ::nativeview_view::ChildrenFn,");
@@ -193,6 +195,8 @@ pub(super) fn emit_view_component(out: &mut CodeWriter, spec: &RnComponentSpec, 
             );
         }
     }
+    writeln!(out, "        .style(style)");
+    writeln!(out, "        .test_id(test_id)");
     writeln!(out, "        .with(with)");
     if accepts_children {
         writeln!(out, "        .children(children)");

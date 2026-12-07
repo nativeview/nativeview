@@ -10,6 +10,7 @@
 #include <nv/host/bin_codec.hpp>
 #include <nv/host/nv02_writer.hpp>
 #include <nv/host/owned_events.hpp>
+#include <nv/native_component/core.hpp>
 #include <nv/native_component/nv_native_component_tables.generated.h>
 
 #include <array>
@@ -52,11 +53,10 @@ constexpr NvTableDesc kMixedHostDesc = {
 std::vector<uint8_t> encode_value_props(int64_t value) {
   nv::host::BinWriter w(32);
   const auto m = w.begin_map(1);
-  w.write_map_key("value1");  // 22 + 6 = 28 bytes (exact 4-byte wire alignment for DefineResources)
+  w.write_map_key("value1");
   w.write_i64(value);
   w.end(m);
-  const auto b = w.bytes();
-  return {b.begin(), b.end()};
+  return nv::native_component::encode_props_words(w.bytes());
 }
 
 int64_t decode_tick_payload(std::span<const uint8_t> bytes) {

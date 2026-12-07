@@ -147,7 +147,12 @@ fn keyword_named_component_uses_defaults_and_escaped_payload_fields() {
 #[test]
 fn builder_api_without_view_macro() {
     let store = ReactiveSurface::render_to_store(|| {
-        nv_gauge::NvGauge::builder().value(1.0f32).label("direct").build()
+        nv_gauge::NvGauge::builder()
+            .value(1.0f32)
+            .label("direct")
+            .test_id("gauge-direct")
+            .style(nativeview_native_component::TypedStyle::col().width_px(180.0).height_px(48.0))
+            .build()
     });
     let node = store.children(NodeId::ROOT)[0];
     let (_, props) = component_row(&store, node);

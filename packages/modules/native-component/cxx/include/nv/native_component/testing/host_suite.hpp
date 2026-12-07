@@ -136,7 +136,7 @@ void run_host_suite(Driver& driver, std::string_view tag) {
   size_box(w, kOversized, 120.0f, 30.0f);
   size_box(w, kMissing2, 120.0f, 30.0f);
   size_box(w, kChild, 40.0f, 20.0f);
-  w.define_resource(1u, kPropsKind, kProps1);
+  w.define_resource(1u, kPropsKind, encode_props_words(kProps1));
   set_component_row(w, kGauge, gauge_name, 1u);
   set_component_row(w, kMissing, missing_name, 0u);
   set_component_row(w, kOversized, oversized_name, 0u);
@@ -172,13 +172,13 @@ void run_host_suite(Driver& driver, std::string_view tag) {
               std::equal(kEventPayload.begin(), kEventPayload.end(), last_ev.custom_data().begin()));
 
   // Step 1: changed props bytes trigger `update`.
-  w.define_resource(2u, kPropsKind, kProps2);
+  w.define_resource(2u, kPropsKind, encode_props_words(kProps2));
   set_component_row(w, kGauge, gauge_name, 2u);
   driver.flush();
   NV_NC_CHECK(gauge->created == 1 && gauge->updated == 1 && span_eq(gauge->last_props, kProps2));
 
   // Step 2: new resource id with identical bytes must NOT trigger a redundant `update`.
-  w.define_resource(3u, kPropsKind, kProps2);
+  w.define_resource(3u, kPropsKind, encode_props_words(kProps2));
   set_component_row(w, kGauge, gauge_name, 3u);
   driver.flush();
   NV_NC_CHECK(gauge->updated == 1);
@@ -197,7 +197,7 @@ void run_host_suite(Driver& driver, std::string_view tag) {
   driver.registry().add(missing_name, late);
   w.create(kLate);
   size_box(w, kLate, 100.0f, 24.0f);
-  w.define_resource(4u, kPropsKind, kProps1);
+  w.define_resource(4u, kPropsKind, encode_props_words(kProps1));
   set_component_row(w, kLate, missing_name, 4u);
   const uint32_t step4_kids[] = {kGauge, kOversized, kMissing2, kLate};
   w.set_children(1u, step4_kids);

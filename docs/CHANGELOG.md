@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `modules/native-component` React Native Fabric `import-rn` Dogfood Example & Cross-Host Factories
+
+- **`packages/modules/native-component` & `packages/core/codegen` (`import-rn` `style` / `test_id` ergonomics + `FlatResource` props unwrapping)**:
+  - Added `.style(...)` (`OptProp<TypedStyle>`) and `.test_id(...)` (`OptTextProp`) to `NativeComponentView` (re-exporting `TypedStyle` under feature `view`) and emitted `style` + `test_id` parameters on generated `nv codegen import-rn` `view!` components (reserving `style` and `test_id` in `RESERVED_PARAMS` and updating `import_rn_switch.rs.txt`), so imported RN Fabric components can be sized and targeted directly inside `view!`.
+  - Fixed `NativeComponentProps` `FlatResource` wire framing across all native host leaves (`decode_props_words` / `encode_props_words` in C++/GTK4/Qt6/Windows/Apple, `NvNativeComponentSupport.props` / `encodePropsWords` on Android/Compose, and `nvNativeComponentProps` / `nvNativeComponentEncodePropsWords` on Dart/Flutter) so every host unwraps Rust `write_bytes_words` `[u32 byte_len, payload, 0-pad to 4 B]` blobs identically to `NativeComponentProps::validate` + `view` instead of passing the 4-byte length prefix to factories.
+- **`packages/modules/native-component/example/` (`nativeview-example-native-component`)**:
+  - Added a standalone `[workspace]` crate importing a React Native Fabric component spec (`specs/RatingCardNativeComponent.ts` extending `ViewProps` with required string, defaulted integer/boolean/double/string-enum, `ColorValue`, and `DirectEventHandler` `onRate`/`onReset` props) via `nativeview_codegen::import_rn_file` in `build.rs` into `$OUT_DIR` (zero committed generated files; verified CLI parity with `cargo xtask codegen import-rn`).
+  - Built an interactive `view!` showcase mounting `rating_card::RatingCard` with live reactive controls, a slotted NV child, and an unregistered `LegacyUnregisteredBanner` node rendering the canonical magenta placeholder (`placeholder_label`).
+  - Registered working host factories for Desktop Skia (`NativeComponentSkiaSystem` painting distinct cards/pills/accents per `NvBinValue` prop state with `--headless-smoke` pixel-diff & event roundtrip verification) and Web/WASM (`<nv-rating-card>` Custom Element decoding `el.nvProps` `NvBinValue` bytes and dispatching bubbling `nv-native-component` `CustomEvent`s back to Rust, verified in live headless Chrome `tests/wasm_browser.rs`).
+- **Cross-host `RatingCard` factory suites**:
+  - Added shared C++20 `nv/native_component/testing/rating_card_codec.hpp` (`nv::host::BinReader`/`BinWriter`) and registered matching `RatingCard` factories decoding the same `NvBinValue` prop keys and emitting `onRate`/`onReset` events across Apple AppKit (`apple/Tests/behavior.mm`), GTK4 (`gtk/tests/behavior.cpp`), Qt 6 (`qt/tests/behavior.cpp`), portable C++ core (`cxx/tests/behavior.cpp`), Android Views (`NvNativeComponentAndroidComponentTest.kt`), Android Jetpack Compose (`NvNativeComponentComposeComponentTest.kt`), Dart (`dart/test/registry_test.dart`), and Flutter (`flutter/test/overlay_test.dart`).
+
+---
+
 ## Incremental Streaming Markdown Parser (`nativeview-mdx`)
 
 - **`packages/framework/mdx/src/stream/` (`StreamingMarkdownParser`, `StreamOptions`, `StreamDelta`)**:

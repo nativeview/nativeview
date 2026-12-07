@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NativeView Native Component (RN Import) Showcase</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: #0b101b;
+        color: #e2e8f0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        max-width: 780px;
+        margin: 24px auto;
+        padding: 0 16px;
+      }
+      header {
+        margin-bottom: 12px;
+        font-size: 13px;
+        color: #94a3b8;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #e2e8f0;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        Standalone <code>nativeview-native-component</code> Web showcase (<code>RatingCardNativeComponent.ts</code> imported via <code>nv codegen import-rn</code> + <code>&lt;nv-rating-card&gt;</code> Custom Element).
+      </header>
+      <div id="native-component-root">Loading WASM bundle...</div>
+    </main>
+    <script type="module">
+      import init, {
+        mount_native_component_showcase,
+      } from "./pkg/nativeview_example_native_component.js";
+
+      async function boot() {
+        await init();
+        window.__nvNativeComponentHandle =
+          mount_native_component_showcase("native-component-root");
+      }
+
+      boot().catch((err) => {
+        const el = document.getElementById("native-component-root");
+        if (el) {
+          el.textContent = `Failed to start native-component showcase: ${String(err)}`;
+        }
+      });
+    </script>
+  </body>
+</html>

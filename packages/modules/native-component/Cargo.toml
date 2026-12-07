@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 # `NativeComponentView` (the `view!` node `nv codegen import-rn` components mount).
-view = ["dep:nativeview-view", "dep:nativeview-reactive"]
+view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-style"]
 
 # `nv codegen abi` and `packages/tools/cli/build.rs` discover specs, tables, and catalog metadata.
 [package.metadata.nativeview]
@@ -61,6 +61,7 @@ factory = "nv::native_component_windows::make_native_component"
 nativeview-abi = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
+nativeview-style = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]

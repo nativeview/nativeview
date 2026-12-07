@@ -136,6 +136,8 @@ pub mod switch {
         #[prop(default)] on_tint_color: ::nativeview_view::OptProp<ColorRgba>,
         #[prop(default)] thumb_tint_color: ::nativeview_view::OptProp<ColorRgba>,
         #[prop(optional, strip_option, into)] on_change: Option<::nativeview_native_component::Callback<SwitchChangeEvent>>,
+        #[prop(default)] style: ::nativeview_view::OptProp<::nativeview_native_component::TypedStyle>,
+        #[prop(default)] test_id: ::nativeview_view::OptTextProp,
         #[prop(default)] with: ::nativeview_view::ModifierList,
         children: ::nativeview_view::ChildrenFn,
     ) -> impl ::nativeview_view::View {
@@ -150,6 +152,8 @@ pub mod switch {
             .encode_props()
         })
         .on_payload("onChange", on_change, SwitchChangeEvent::decode_bin)
+        .style(style)
+        .test_id(test_id)
         .with(with)
         .children(children)
     }
