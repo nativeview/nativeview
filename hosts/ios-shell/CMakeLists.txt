@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slider" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;camera;blur;video;webview)")
 
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")

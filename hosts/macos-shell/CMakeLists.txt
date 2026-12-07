@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;camera;blur;video;webview)")
+set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slider" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;image;text-input;button;toggle;progress;checkbox;slider;camera;blur;video;webview)")
 
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
@@ -203,6 +203,20 @@ target_compile_options(nv_apple_progress_plugin_test PRIVATE -fobjc-arc -Wall -W
 target_link_libraries(nv_apple_progress_plugin_test PRIVATE nv::progress_apple nv_test_macos_shell)
 add_test(NAME apple_progress_plugin_test COMMAND nv_apple_progress_plugin_test)
 
+add_executable(nv_apple_checkbox_plugin_test
+  "${NV_MODULES_DIR}/checkbox/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_checkbox_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_checkbox_plugin_test PRIVATE nv::checkbox_apple nv_test_macos_shell)
+add_test(NAME apple_checkbox_plugin_test COMMAND nv_apple_checkbox_plugin_test)
+
+add_executable(nv_apple_slider_plugin_test
+  "${NV_MODULES_DIR}/slider/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_slider_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_slider_plugin_test PRIVATE nv::slider_apple nv_test_macos_shell)
+add_test(NAME apple_slider_plugin_test COMMAND nv_apple_slider_plugin_test)
+
 add_executable(nv_apple_native_component_test
   "${NV_MODULES_DIR}/native-component/apple/Tests/behavior.mm")
 target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -226,6 +240,8 @@ nv_host_sanitize(
   nv_toggle_apple
   nv_gauge_apple
   nv_progress_apple
+  nv_checkbox_apple
+  nv_slider_apple
   nv_date_text_apple
   nv_charts_apple
   nv_blur_apple
@@ -253,6 +269,8 @@ nv_host_sanitize(
   nv_apple_button_plugin_test
   nv_apple_toggle_plugin_test
   nv_apple_progress_plugin_test
+  nv_apple_checkbox_plugin_test
+  nv_apple_slider_plugin_test
   nv_native_component_apple
   nv_apple_native_component_test
 )

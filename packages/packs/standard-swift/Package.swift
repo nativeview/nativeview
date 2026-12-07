@@ -6,8 +6,14 @@ let osModules = [
     "haptics", "desktop-menu", "camera", "app-scene",
 ]
 let visualModules = [
-    "media-fit", "svg", "image", "toggle", "gauge", "progress", "date-text", "charts",
-    "text-input", "button", "blur", "webview", "video",
+    "media-fit", "svg", "image", "toggle", "gauge", "progress", "checkbox", "slider",
+    "date-text", "charts", "text-input", "button", "blur", "webview", "video",
+]
+let visualProducts: [(String, String)] = [
+    ("Svg", "svg"), ("Image", "image"), ("Toggle", "toggle"), ("Gauge", "gauge"),
+    ("Progress", "progress"), ("Checkbox", "checkbox"), ("Slider", "slider"),
+    ("DateText", "date-text"), ("Charts", "charts"), ("TextInput", "text-input"),
+    ("Button", "button"), ("Blur", "blur"), ("WebView", "webview"), ("Video", "video"),
 ]
 
 let sharedTargetDeps: [Target.Dependency] = [
@@ -27,41 +33,17 @@ let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewCameraApple", package: "camera"),
     .product(name: "AppSceneHybridAbi", package: "app-scene"),
     .product(name: "NativeViewAppSceneApple", package: "app-scene"),
-    .product(name: "NativeViewSvgSwiftUI", package: "svg"),
-    .product(name: "NativeViewImageSwiftUI", package: "image"),
-    .product(name: "NativeViewToggleSwiftUI", package: "toggle"),
-    .product(name: "NativeViewGaugeSwiftUI", package: "gauge"),
-    .product(name: "NativeViewProgressSwiftUI", package: "progress"),
-    .product(name: "NativeViewDateTextSwiftUI", package: "date-text"),
-    .product(name: "NativeViewChartsSwiftUI", package: "charts"),
-    .product(name: "NativeViewTextInputSwiftUI", package: "text-input"),
-    .product(name: "NativeViewButtonSwiftUI", package: "button"),
-    .product(name: "NativeViewBlurSwiftUI", package: "blur"),
-    .product(name: "NativeViewWebViewSwiftUI", package: "webview"),
-    .product(name: "NativeViewVideoSwiftUI", package: "video"),
-]
+] + visualProducts.map { .product(name: "NativeView\($0.0)SwiftUI", package: $0.1) }
 
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
     "NativeViewStandardSwift",
     .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
     .product(name: "NativeViewMediaFit", package: "media-fit"),
-    .product(name: "NativeViewSvgApple", package: "svg"),
-    .product(name: "NativeViewImageApple", package: "image"),
-    .product(name: "NativeViewToggleApple", package: "toggle"),
-    .product(name: "NativeViewGaugeApple", package: "gauge"),
-    .product(name: "NativeViewProgressApple", package: "progress"),
-    .product(name: "NativeViewDateTextApple", package: "date-text"),
-    .product(name: "NativeViewChartsApple", package: "charts"),
-    .product(name: "NativeViewTextInputApple", package: "text-input"),
-    .product(name: "NativeViewButtonApple", package: "button"),
-    .product(name: "NativeViewBlurApple", package: "blur"),
-    .product(name: "NativeViewWebViewApple", package: "webview"),
     .product(name: "NativeViewWebViewAppleCore", package: "webview"),
     .product(name: "WebviewHybridAbi", package: "webview"),
-    .product(name: "NativeViewVideoApple", package: "video"),
     .product(name: "NativeViewVideoAppleCore", package: "video"),
     .product(name: "VideoHybridAbi", package: "video"),
-]
+] + visualProducts.map { .product(name: "NativeView\($0.0)Apple", package: $0.1) }
 
 let package = Package(
     name: "NativeViewStandardSwift",

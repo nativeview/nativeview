@@ -26,6 +26,17 @@ java_package = "io.github.nativeview.modules.checkbox"
 tables = ["Checkbox"]
 shared_value_sets = ["CheckboxState"]
 
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "checkbox/apple"
+target = "nv::checkbox_apple"
+raw_targets = ["nv_checkbox_apple"]
+header = "<nv/checkbox/apple/plugin.h>"
+objc = true
+factory = "nv::checkbox::apple::make_checkbox_view_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

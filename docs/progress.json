@@ -641,13 +641,14 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "apple": "verified",
           "skia": "verified",
           "web": "verified"
         },
         "disposition": "implement",
-        "summary": "Tri-state native checkbox (`nv.checkbox`) schema, `CheckboxState` WordEnum, `CHECKBOX_POLICY`, zero-alloc `CheckboxMeasureHook`, Web (`CheckboxWebSystem`), Skia (`CheckboxSkiaSystem`), and `nativeview-ui` `NativeCheckbox`.",
+        "summary": "Tri-state native checkbox (`nv.checkbox`) schema, `CheckboxState` WordEnum, `CHECKBOX_POLICY`, zero-alloc `CheckboxMeasureHook`, Web (`CheckboxWebSystem`), Skia (`CheckboxSkiaSystem`), Apple UIKit/AppKit (`nv::checkbox_apple` `NSButton`/`UIButton`) + SwiftUI (`NvCheckboxOverlayComponent`), and `nativeview-ui` `NativeCheckbox`.",
         "gaps": [
-          "Native OS leaves (Apple/SwiftUI, Android/Compose, C++/GTK/Qt/Windows, Dart/Flutter) planned for Slice S2."
+          "Native OS leaves (Android/Compose, C++/GTK/Qt/Windows, Dart/Flutter) planned for Slice S2."
         ]
       },
       {
@@ -1074,13 +1075,14 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "apple": "verified",
           "skia": "verified",
           "web": "verified"
         },
         "disposition": "implement",
-        "summary": "Native slider (`nv.slider`) schema, `SliderEvent` (`Change`, `Commit`), zero-alloc `f32` payload codec and range math, `SLIDER_POLICY`, zero-alloc `SliderMeasureHook`, Web (`SliderWebSystem`), Skia (`SliderSkiaSystem`), and `nativeview-ui` `NativeSlider`.",
+        "summary": "Native slider (`nv.slider`) schema, `SliderEvent` (`Change`, `Commit`), zero-alloc `f32` payload codec and range math, `SLIDER_POLICY`, zero-alloc `SliderMeasureHook`, Web (`SliderWebSystem`), Skia (`SliderSkiaSystem`), Apple UIKit/AppKit (`nv::slider_apple` `NSSlider`/`UISlider`) + SwiftUI (`NvSliderOverlayComponent`), and `nativeview-ui` `NativeSlider`.",
         "gaps": [
-          "Native OS leaves (Apple/SwiftUI, Android/Compose, C++/GTK/Qt/Windows, Dart/Flutter) planned for Slice S2."
+          "Native OS leaves (Android/Compose, C++/GTK/Qt/Windows, Dart/Flutter) planned for Slice S2."
         ]
       },
       {

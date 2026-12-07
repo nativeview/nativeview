@@ -41,6 +41,7 @@ public enum NvEventPayload: Sendable, Equatable {
     case point(x: Float, y: Float)
     case scroll(x: Float, y: Float, contentWidth: Float = 0, contentHeight: Float = 0)
     case tableText(table: Key64, event: UInt32, text: String)
+    case tableWords(table: Key64, event: UInt32, p0: UInt32 = 0, p1: UInt32 = 0, p2: UInt32 = 0, p3: UInt32 = 0, p4: UInt32 = 0, p5: UInt32 = 0)
     case layout(x: Float = 0, y: Float = 0, width: Float, height: Float)
     case binValue(Data)
     case key(key: String, code: String = "", modifiers: UInt8 = 0, keyCode: UInt32 = 0, isComposing: Bool = false)
@@ -157,6 +158,8 @@ public extension EventBatchBuilder {
         case .tableEvent:
             if case let .tableText(table, eventId, text) = event.payload {
                 pushTableEventText(table: table, surface: s, node: n, timestamp: ts, event: eventId, text: text)
+            } else if case let .tableWords(table, eventId, p0, p1, p2, p3, p4, p5) = event.payload {
+                pushTableEvent(table: table, surface: s, node: n, timestamp: ts, event: eventId, p0: p0, p1: p1, p2: p2, p3: p3, p4: p4, p5: p5)
             }
         case .scroll:
             if case let .scroll(x, y, cw, ch) = event.payload {
@@ -286,13 +289,12 @@ public extension EventBatchReader {
             )
         }
         if rec.flags.contains(.utf8Bytes) {
-            return NvEvent(
-                surfaceId: rec.surface,
-                nodeId: rec.node,
-                timestampUs: rec.timestamp,
-                kind: .tableEvent,
-                payload: .tableText(table: rec.table, event: rec.event, text: text(at: index))
-            )
+            return NvEvent(surfaceId: rec.surface, nodeId: rec.node, timestampUs: rec.timestamp, kind: .tableEvent,
+                           payload: .tableText(table: rec.table, event: rec.event, text: text(at: index)))
+        }
+        if rec.table.value != nvTableInteraction && rec.table.value != nvTableScroll && rec.table.value != nvTableLayout {
+            return NvEvent(surfaceId: rec.surface, nodeId: rec.node, timestampUs: rec.timestamp, kind: .tableEvent,
+                           payload: .tableWords(table: rec.table, event: rec.event, p0: rec.p0, p1: rec.p1, p2: rec.p2, p3: rec.p3, p4: rec.p4, p5: rec.p5))
         }
         return nil
     }

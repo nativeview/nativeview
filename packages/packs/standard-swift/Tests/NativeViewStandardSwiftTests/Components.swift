@@ -7,6 +7,8 @@ import NativeViewButtonApple
 import NativeViewButtonSwiftUI
 import NativeViewChartsApple
 import NativeViewChartsSwiftUI
+import NativeViewCheckboxApple
+import NativeViewCheckboxSwiftUI
 import NativeViewDateTextApple
 import NativeViewDateTextSwiftUI
 import NativeViewGaugeApple
@@ -17,6 +19,8 @@ import NativeViewImageSwiftUI
 import NativeViewMediaFit
 import NativeViewProgressApple
 import NativeViewProgressSwiftUI
+import NativeViewSliderApple
+import NativeViewSliderSwiftUI
 import NativeViewStandardSwift
 import NativeViewSvgApple
 import NativeViewSvgSwiftUI
@@ -46,15 +50,41 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllTwelveComponents() {
+    func testStandardComponentsRegistersAllFourteenComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 7)
-        XCTAssertEqual(registry.count, 12)
+        XCTAssertEqual(registry.overlayCount, 9)
+        XCTAssertEqual(registry.count, 14)
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 5)
-        XCTAssertEqual(registry.overlayCount, 7)
-        XCTAssertEqual(registry.count, 12)
+        XCTAssertEqual(registry.overlayCount, 9)
+        XCTAssertEqual(registry.count, 14)
+    }
+
+    @MainActor
+    func testStandardComponentsMountsAndPaintsCheckboxAndSliderEndToEnd() throws {
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 220, height: 60))
+        let cb = d.addNode(parent: root, rect: CGRect(x: 10, y: 18, width: 24, height: 24))
+        let sl = d.addNode(parent: root, rect: CGRect(x: 48, y: 16, width: 160, height: 28))
+        d.setChildren(root, [cb, sl])
+        d.edit(NvCheckboxTables.Checkbox.key, words: NvCheckboxTables.Checkbox.words, sparse: true, defaults: NvCheckboxTables.Checkbox.defaults, cb, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvCheckboxTables.Checkbox.state, NvCheckboxState.checked.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvCheckboxTables.Checkbox.tint, Rgba.pack(30, 190, 90))
+        }
+        d.edit(NvSliderTables.Slider.key, words: NvSliderTables.Slider.words, sparse: true, defaults: NvSliderTables.Slider.defaults, sl, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.value, Float(60).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.tint, Rgba.pack(30, 120, 240))
+        }
+        let controller = try d.makeController(surfaceId: 59, components: NvStandardComponents.makeRegistry())
+        controller.store.sync()
+        XCTAssertEqual(controller.store.checkboxes().count, 1)
+        XCTAssertEqual(controller.store.checkboxes()[0].model.state, .checked)
+        XCTAssertEqual(controller.store.sliders().count, 1)
+        XCTAssertEqual(controller.store.sliders()[0].model.value, 60)
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 220, height: 60))
+        XCTAssertGreaterThan(nvPixelAt(cg, x: 13, y: 21).1, 140)
+        XCTAssertGreaterThan(nvPixelAt(cg, x: 80, y: 30).2, 160)
     }
 
     @MainActor

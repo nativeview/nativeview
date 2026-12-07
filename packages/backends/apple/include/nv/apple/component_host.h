@@ -229,5 +229,8 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 
 NS_ASSUME_NONNULL_END
 #ifdef __cplusplus
-namespace nv::apple { inline void dispatch_control_press(NvAppleComponentHost *_Nullable h, uint32_t id, bool en, CGPoint p) { if (h != nil && id != 0u && en) [h dispatchPressOnNodeId:id x:static_cast<float>(p.x) y:static_cast<float>(p.y)]; } }
+namespace nv::apple {
+inline void dispatch_control_press(NvAppleComponentHost *_Nullable h, uint32_t id, bool en, CGPoint p) { if (h != nil && id != 0u && en) [h dispatchPressOnNodeId:id x:static_cast<float>(p.x) y:static_cast<float>(p.y)]; }
+template <class Rec> inline void dispatch_recognizer_press(NvAppleComponentHost *_Nullable h, uint32_t id, bool en, bool syncing, Rec *_Nonnull r) { if (!syncing && r.view != nil && ![h consumeRawPointerRelease]) { const auto p = [r locationInView:r.view]; dispatch_control_press(h, id, en, CGPointMake(p.x, p.y)); } }
+}
 #endif

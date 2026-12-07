@@ -236,6 +236,8 @@ final class NvDirectFfiAndSceneCanvasTests: XCTestCase {
                                 payload: .wheel(deltaX: -3.5, deltaY: 12.0, modifiers: 0x01)),
             NativeViewSwiftUI.NvEvent(surfaceId: 1, nodeId: 21, timestampUs: 1000, kind: .tableEvent,
                                 payload: .tableText(table: sampleTable, event: 3, text: "日本語")),
+            NativeViewSwiftUI.NvEvent(surfaceId: 1, nodeId: 22, timestampUs: 1050, kind: .tableEvent,
+                                payload: .tableWords(table: sampleTable, event: 1, p0: Float(42.5).bitPattern, p1: 7)),
         ]
 
         let builder = EventBatchBuilder(events: batch)
