@@ -29,7 +29,7 @@ platforms = [
 # - `skia-safe`, `skia-bindings`: heavy native C++ binaries + platform-specific GPU features.
 # - `wgpu`: heavy GPU stack.
 # - `web-sys`, `js-sys`, `wasm-bindgen`, `wasm-bindgen-test`, `wasip2`: WASM-only platform crates.
-# - `hyper`, `hyper-util`, `h2`, `fnv`: `hyper/http2 -> h2 -> fnv` violates `[INV:zero-fnv1a]`.
+# - `hyper`, `hyper-util`, `h2`, `fnv`: excluded so `hyper/http2 -> h2 -> fnv` stays out of the unified dependency graph (workspace standardizes on `xxh64`).
 # - `serde_json`: banned in core/backends/modules runtime graphs (`[INV:zero-runtime-serde-json]`).
 # - `memmap2`: permanently banned workspace-wide (`[INV:no-reloc-mmap-snapshot]`).
 [final-excludes]

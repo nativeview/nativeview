@@ -110,6 +110,7 @@ pub fn SplitPane(
             (if is_horiz {
                 TypedStyle::new()
                     .flex_row()
+                    .align_items(FlexAlign::Stretch)
                     .width_px(cs)
                     .height_pct(100.0)
             } else {
@@ -135,7 +136,6 @@ pub fn SplitPane(
                                 .min_width_px(0.0)
                                 .flex_grow(0.0)
                                 .flex_shrink(0.0)
-                                .height_pct(100.0)
                                 .overflow_mode(Overflow::Hidden)
                         } else {
                             TypedStyle::new()
@@ -143,7 +143,6 @@ pub fn SplitPane(
                                 .flex_grow(primary_ratio)
                                 .flex_shrink(1.0)
                                 .min_width_px(0.0)
-                                .height_pct(100.0)
                                 .overflow_mode(Overflow::Hidden)
                         }
                     } else if is_collapsed {
@@ -199,7 +198,6 @@ pub fn SplitPane(
                         TypedStyle::new()
                             .width_px(ds)
                             .flex_shrink(0.0)
-                            .height_pct(100.0)
                     } else {
                         TypedStyle::new()
                             .width_pct(100.0)
@@ -321,7 +319,6 @@ pub fn SplitPane(
                             .flex_grow(secondary_ratio)
                             .flex_shrink(1.0)
                             .min_width_px(0.0)
-                            .height_pct(100.0)
                             .overflow_mode(Overflow::Hidden)
                     } else {
                         TypedStyle::new()

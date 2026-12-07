@@ -36,13 +36,19 @@ final class NvVideoHost extends HybridVideoHost
   NvDirectEventSink? _directEventSink;
   final LinkedHashMap<int, NvManagedVideoSession> _sessions =
       LinkedHashMap<int, NvManagedVideoSession>();
-  int _nextSessionId = 1;
+  final NvSessionIdAllocator _sessionIds = NvSessionIdAllocator();
   bool _disposed = false;
 
   NvVideoPlatformBackend get backend => _backend;
 
   set backend(NvVideoPlatformBackend value) {
     if (identical(value, _backend)) return;
+    if (_disposed) {
+      throw StateError('Cannot replace backend on a disposed NvVideoHost');
+    }
+    if (_sessions.isNotEmpty) {
+      throw StateError('Cannot replace backend while ${_sessions.length} video session(s) are active');
+    }
     _backend.attachCallbacks(null);
     _backend = value;
     _backend.attachCallbacks(this);
@@ -74,13 +80,21 @@ final class NvVideoHost extends HybridVideoHost
 
   int attachedViewCount(int sessionId) => _sessions[sessionId]?.attachments.length ?? 0;
 
-  int _allocSessionId() {
-    var sid = _nextSessionId;
-    while (sid <= 0 || _sessions.containsKey(sid)) {
-      sid = sid >= 0x7FFFFFFF ? 1 : sid + 1;
+  /// Returns `true` when [sessionId] is live and [viewToken] is currently attached to it.
+  bool isViewAttached(int sessionId, Object viewToken) {
+    final s = _sessions[sessionId];
+    if (s == null || s.released) return false;
+    return s.attachments.any((a) => identical(a.key, viewToken));
+  }
+
+  /// Validates [rawPosterUri] against [schemePolicy], returning `''` when empty or blocked.
+  String sanitizePosterUri(String rawPosterUri) {
+    if (rawPosterUri.isEmpty) return '';
+    try {
+      return NvVideoUriPolicy.validateMediaUri(rawPosterUri, policy: schemePolicy);
+    } on DirectException {
+      return '';
     }
-    _nextSessionId = sid >= 0x7FFFFFFF ? 1 : sid + 1;
-    return sid;
   }
 
   NvManagedVideoSession _requireSession(NvSurfaceToken surface, int sessionId) {
@@ -109,7 +123,7 @@ final class NvVideoHost extends HybridVideoHost
     final canonical = nvCanonicalVideoSurface(surface);
     final initialState =
         validatedUri.isEmpty ? VideoPlaybackState.idle : VideoPlaybackState.loading;
-    final sid = _allocSessionId();
+    final sid = _sessionIds.allocate(_sessions.containsKey);
     final session = NvManagedVideoSession(
       sessionId: sid,
       ownerSurfaceId: canonical.surfaceId,
@@ -139,13 +153,15 @@ final class NvVideoHost extends HybridVideoHost
     session.pendingPlay = validatedUri.isNotEmpty && config.autoplay;
     session.applyAudio();
 
-    String? loadFailure;
     if (validatedUri.isNotEmpty) {
-      loadFailure = session.loadValidatedSource(validatedUri, session.sourceGeneration);
+      final gen = session.sourceGeneration;
       emitStateChanged(session, VideoPlaybackState.loading);
-      if (loadFailure != null) {
-        emitError(session, ModStatus.ioError.code, loadFailure);
-        emitStateChanged(session, VideoPlaybackState.failed);
+      if (session.isLiveSource(gen)) {
+        final loadFailure = session.loadValidatedSource(validatedUri, gen);
+        if (loadFailure != null) {
+          emitError(session, ModStatus.ioError.code, loadFailure);
+          emitStateChanged(session, VideoPlaybackState.failed);
+        }
       }
     }
     return sid;
@@ -170,8 +186,9 @@ final class NvVideoHost extends HybridVideoHost
     s.prepared = false;
     s.atEnd = false;
     s.pendingPlay = s.autoplay;
+    final hadDims = s.videoWidth != 0 || s.videoHeight != 0;
     s.pendingSeekOnPrepareMs = null;
-    s.pendingSeekPositionMs = null;
+    s.clearPendingSeek();
     s.appliedPlaybackRate = 1.0;
     s.positionMs = 0;
     s.durationMs = 0;
@@ -180,10 +197,14 @@ final class NvVideoHost extends HybridVideoHost
     s.videoHeight = 0;
     s.state = VideoPlaybackState.loading;
 
+    if (hadDims) {
+      s.notifyVideoSize(0, 0);
+    }
     _backend.resetPlayer(sessionId);
     s.applyAudio();
-    final loadFailure = s.loadValidatedSource(validatedUri, gen);
     emitStateChanged(s, VideoPlaybackState.loading);
+    if (!s.isLiveSource(gen)) return;
+    final loadFailure = s.loadValidatedSource(validatedUri, gen);
     if (loadFailure != null) {
       emitError(s, ModStatus.ioError.code, loadFailure);
       emitStateChanged(s, VideoPlaybackState.failed);
@@ -201,9 +222,7 @@ final class NvVideoHost extends HybridVideoHost
       return;
     }
     if (s.state == VideoPlaybackState.ended && s.atEnd) {
-      s.positionMs = 0;
-      s.pendingSeekPositionMs = 0;
-      _backend.seekTo(sessionId, 0);
+      s.beginSeek(0);
     }
     s.atEnd = false;
     s.pendingPlay = false;
@@ -234,11 +253,10 @@ final class NvVideoHost extends HybridVideoHost
     s.atEnd = false;
     if (s.prepared) {
       s.pendingSeekOnPrepareMs = null;
-      s.pendingSeekPositionMs = target;
-      _backend.seekTo(sessionId, target);
+      s.beginSeek(target);
     } else {
       s.pendingSeekOnPrepareMs = target;
-      s.pendingSeekPositionMs = null;
+      s.clearPendingSeek();
     }
   }
 
@@ -343,6 +361,23 @@ final class NvVideoHost extends HybridVideoHost
     }
   }
 
+  /// Forwards live presentation props (`controls`, validated `posterUri`, `sampling`) for [sessionId].
+  void updateSessionPresentation(
+    int sessionId, {
+    required bool controls,
+    required String posterUri,
+    required int sampling,
+  }) {
+    final s = _sessions[sessionId];
+    if (s == null || s.released) return;
+    _backend.setViewPresentation(
+      sessionId,
+      controls: controls,
+      posterUri: sanitizePosterUri(posterUri),
+      sampling: sampling,
+    );
+  }
+
   /// Detaches presentation view [viewToken] from [sessionId]; auto-pauses when no views remain
   /// and `!allowBackgroundAudio`.
   void detachSessionView(int sessionId, Object viewToken) {
@@ -407,6 +442,7 @@ final class NvVideoHost extends HybridVideoHost
   void emitReady(NvManagedVideoSession session, int durationMs, int width, int height) {
     final token = session.ownerToken;
     _eventSink?.onReady(token, session.sessionId, durationMs, width, height);
+    if (_disposed || session.released) return;
     final direct = _directEventSink;
     if (session.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitVideoReady(
@@ -426,6 +462,7 @@ final class NvVideoHost extends HybridVideoHost
   void emitStateChanged(NvManagedVideoSession session, VideoPlaybackState state) {
     final token = session.ownerToken;
     _eventSink?.onStateChanged(token, session.sessionId, state);
+    if (_disposed || session.released) return;
     final direct = _directEventSink;
     if (session.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitVideoStateChanged(
@@ -445,6 +482,7 @@ final class NvVideoHost extends HybridVideoHost
   ) {
     final token = session.ownerToken;
     _eventSink?.onProgress(token, session.sessionId, positionMs, durationMs, bufferedMs);
+    if (_disposed || session.released) return;
     final direct = _directEventSink;
     if (session.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitVideoProgress(
@@ -464,6 +502,7 @@ final class NvVideoHost extends HybridVideoHost
   void emitEnded(NvManagedVideoSession session) {
     final token = session.ownerToken;
     _eventSink?.onEnded(token, session.sessionId);
+    if (_disposed || session.released) return;
     final direct = _directEventSink;
     if (session.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitVideoEnded(direct, token, VideoEndedEvent(sessionId: session.sessionId));
@@ -474,6 +513,7 @@ final class NvVideoHost extends HybridVideoHost
   void emitError(NvManagedVideoSession session, int code, String message) {
     final token = session.ownerToken;
     _eventSink?.onError(token, session.sessionId, code, message);
+    if (_disposed || session.released) return;
     final direct = _directEventSink;
     if (session.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitVideoError(

@@ -16,12 +16,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [flag] if flag == "--headless-smoke" => {
             let report = nativeview_webview_showcase::desktop::run_webview_smoke(None)?;
             println!(
-                "webview-showcase headless smoke ok: non_blank={} inspector_diff={} session_lifecycle={} blocked_rejected={} eval_ok={}",
+                "webview-showcase headless smoke ok: non_blank={} inspector_diff={} session_lifecycle={} blocked_rejected={} eval_ok={} push_events={}",
                 report.rendered_non_blank,
                 report.inspector_pixels_distinct,
                 report.session_lifecycle_ok,
                 report.blocked_urls_rejected,
-                report.eval_script_ok
+                report.eval_script_ok,
+                report.push_events_delivered
             );
         }
         [flag, out] if flag == "--screenshot" => {

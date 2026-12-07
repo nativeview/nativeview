@@ -63,6 +63,30 @@ class DirectException implements Exception {
   String toString() => 'DirectException($statusCode): $message';
 }
 
+/// Allocates wrapping positive 31-bit session handles (`1..0x7FFFFFFF`) skipping occupied slots.
+final class NvSessionIdAllocator {
+  int _next = 1;
+
+  int allocate(bool Function(int id) isOccupied) {
+    var id = _next;
+    while (id <= 0 || isOccupied(id)) {
+      id = id >= 0x7FFFFFFF ? 1 : id + 1;
+    }
+    _next = id >= 0x7FFFFFFF ? 1 : id + 1;
+    return id;
+  }
+}
+
+/// Maps opaque view-token objects (by identity) to monotonic positive integer IDs.
+final class NvViewIdRegistry {
+  final Map<Object, int> _ids = Map<Object, int>.identity();
+  int _next = 1;
+
+  int idFor(Object token) => _ids.putIfAbsent(token, () => _next++);
+  int takeId(Object token) => _ids.remove(token) ?? 0;
+  void clear() => _ids.clear();
+}
+
 // ============================================================================
 // Direct-First Phase 5 (`#[batchable]`) Command-Buffer Runtime Support
 // ============================================================================

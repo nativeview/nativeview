@@ -242,4 +242,110 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
         ])
         .is_err()
     );
+
+    // `nv cache` subcommands
+    assert!(matches!(
+        Cli::try_parse_from(["nv", "cache", "status"]).unwrap().command,
+        Commands::Cache {
+            action: crate::cache::CacheAction::Status
+        }
+    ));
+    // Default `nv cache setup` scope must be `global` (so kache caches `$CARGO_HOME` third-party deps).
+    match Cli::try_parse_from([
+        "nv",
+        "cache",
+        "setup",
+        "--endpoint",
+        "https://cdn.example.test",
+        "--bucket",
+        "nv-cache",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Cache {
+            action:
+                crate::cache::CacheAction::Setup {
+                    scope,
+                    read_write,
+                    ..
+                },
+        } => {
+            assert_eq!(scope, crate::cache::CacheScope::Global);
+            assert!(!read_write);
+        }
+        _ => panic!("expected Cache::Setup default global"),
+    }
+    match Cli::try_parse_from([
+        "nv",
+        "cache",
+        "setup",
+        "--scope",
+        "project",
+        "--endpoint",
+        "https://cdn.example.test",
+        "--bucket",
+        "nv-cache",
+        "--region",
+        "auto",
+        "--prefix",
+        "nativeview/v1",
+        "--read-write",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Cache {
+            action:
+                crate::cache::CacheAction::Setup {
+                    scope,
+                    endpoint,
+                    bucket,
+                    region,
+                    prefix,
+                    read_write,
+                },
+        } => {
+            assert_eq!(scope, crate::cache::CacheScope::Project);
+            assert_eq!(endpoint.as_deref(), Some("https://cdn.example.test"));
+            assert_eq!(bucket.as_deref(), Some("nv-cache"));
+            assert_eq!(region.as_deref(), Some("auto"));
+            assert_eq!(prefix.as_deref(), Some("nativeview/v1"));
+            assert!(read_write);
+        }
+        _ => panic!("expected Cache::Setup"),
+    }
+    assert!(matches!(
+        Cli::try_parse_from(["nv", "cache", "pull"]).unwrap().command,
+        Commands::Cache {
+            action: crate::cache::CacheAction::Pull { all: false }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["nv", "cache", "pull", "--all"]).unwrap().command,
+        Commands::Cache {
+            action: crate::cache::CacheAction::Pull { all: true }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "nv",
+            "new",
+            "app",
+            "demo-app",
+            "--cache-endpoint",
+            "https://cdn.example.test",
+            "--cache-bucket",
+            "nv-cache",
+        ])
+        .unwrap()
+        .command,
+        Commands::New {
+            action: crate::new::NewAction::App {
+                cache_endpoint: Some(_),
+                cache_bucket: Some(_),
+                ..
+            }
+        }
+    ));
 }

@@ -7,6 +7,7 @@ pub mod components;
 pub mod directives;
 pub mod inlines;
 pub mod live_demo;
+pub mod markdown;
 
 pub use blocks::BlocksView;
 pub use code_block::{CodeBlockView, HighlightedCodeView};
@@ -14,6 +15,14 @@ pub use components::{ComponentBlockView, InlineComponentView};
 pub use directives::DirectiveBlockView;
 pub use inlines::InlinesView;
 pub use live_demo::LiveDemoView;
+pub use markdown::{
+    active_mention_query, apply_markdown_format, apply_mention_completion,
+    try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
+    MarkdownEditorHistory, MarkdownFormatAction, MarkdownHistorySnapshot, MarkdownInput,
+    MarkdownInputMode, MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
+    MarkdownMentionProvider, MarkdownSelection, MarkdownView, StreamingMarkdownHandle,
+    StreamingMarkdownView,
+};
 
 use nativeview_mdx::{Block, CompiledPage};
 use nativeview_style::TypedStyle;

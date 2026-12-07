@@ -54,6 +54,51 @@ WebViewConfig _cfg({
       userAgent: userAgent,
     );
 
+final class _StaleHistoryBackend extends InMemoryWebViewBackend {
+  int goBackCalls = 0;
+  int goForwardCalls = 0;
+
+  @override
+  bool canGoBack(int sessionId) => false;
+
+  @override
+  bool canGoForward(int sessionId) => false;
+
+  @override
+  void goBack(int sessionId) {
+    goBackCalls++;
+    super.goBack(sessionId);
+  }
+
+  @override
+  void goForward(int sessionId) {
+    goForwardCalls++;
+    super.goForward(sessionId);
+  }
+}
+
+final class _ReentrantClosingSink implements NvWebViewEventSink {
+  _ReentrantClosingSink(this.host);
+
+  final NvWebViewHost host;
+  int loadStarts = 0;
+
+  @override
+  void onLoadStart(NvSurfaceToken surface, int sessionId, String url) {
+    loadStarts++;
+    host.closeSession(surface, sessionId);
+  }
+
+  @override
+  void onLoadEnd(NvSurfaceToken surface, int sessionId, String url, bool canGoBack, bool canGoForward) {}
+
+  @override
+  void onError(NvSurfaceToken surface, int sessionId, int code, String message) {}
+
+  @override
+  void onMessage(NvSurfaceToken surface, int sessionId, String body) {}
+}
+
 void main() {
   group('NvWebViewHost control plane', () {
     test('navigation, history, progress, main-frame error filtering, and back/forward policy', () {
@@ -296,6 +341,91 @@ void main() {
       expect(host.navigationState(s1, sid).attached, isFalse);
       expect(host.attachSessionView(sid, v2, scrollable: true), isTrue);
       expect(host.navigationState(s1, sid).attached, isTrue);
+    });
+
+    test('forwards goBack/goForward unconditionally even when cached canGoBack/canGoForward is stale', () {
+      final backend = _StaleHistoryBackend();
+      final host = NvWebViewHost(backend: backend);
+      addTearDown(host.dispose);
+
+      final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+      final sid = host.createSession(s1, _cfg(initialUrl: 'https://a.example'));
+      host.navigate(s1, sid, 'https://b.example');
+
+      // Even though backend reports stale false for canGoBack/canGoForward, host forwards both.
+      host.goBack(s1, sid);
+      expect(backend.goBackCalls, 1);
+      expect(host.currentUrl(s1, sid), 'https://a.example');
+
+      host.goForward(s1, sid);
+      expect(backend.goForwardCalls, 1);
+      expect(host.currentUrl(s1, sid), 'https://b.example');
+    });
+
+    test('deduplicates cancel tombstones, cancels superseded evals on backend, and guards backend setter', () async {
+      final completers = <int, Completer<String>>{};
+      final backend = InMemoryWebViewBackend(
+        scriptEvaluator: (sid, script, reqId) {
+          final c = Completer<String>();
+          completers[reqId] = c;
+          return c.future;
+        },
+      );
+      final host = NvWebViewHost(backend: backend);
+      addTearDown(host.dispose);
+
+      // Replacing backend while idle succeeds.
+      final nextBackend = InMemoryWebViewBackend(
+        scriptEvaluator: (sid, script, reqId) {
+          final c = Completer<String>();
+          completers[reqId] = c;
+          return c.future;
+        },
+      );
+      host.backend = nextBackend;
+      expect(identical(host.backend, nextBackend), isTrue);
+
+      final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+      final sid = host.createSession(s1, _cfg(javascriptEnabled: true));
+
+      // Replacing backend while sessions are active throws StateError.
+      expect(() => host.backend = backend, throwsStateError);
+
+      // Superseding an in-flight requestId cancels it on the backend too.
+      final first = host.evaluateScript(s1, sid, 'first()', requestId: 99);
+      final second = host.evaluateScript(s1, sid, 'second()', requestId: 99);
+      await expectLater(
+        first,
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
+      );
+      expect(nextBackend.cancelledRequestIds, contains(99));
+      completers[99]!.complete('second-ok');
+      expect(await second, 'second-ok');
+
+      // Duplicate cancel(1) calls must not bloat tombstones or evict valid entries.
+      for (var i = 0; i < 300; i++) {
+        host.cancel(1);
+      }
+      for (var id = 2; id <= NvWebViewHost.maxCancelTombstones; id++) {
+        host.cancel(id);
+      }
+      // Request 1 should still be present because 1..256 fit exactly in maxCancelTombstones.
+      await expectLater(
+        host.evaluateScript(s1, sid, 'nope()', requestId: 1),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
+      );
+
+      // Re-entrant close inside eventSink does not crash or leak.
+      final reentrantSink = _ReentrantClosingSink(host);
+      host.setEventSink(reentrantSink);
+      host.navigate(s1, sid, 'https://reentrant.example');
+      expect(reentrantSink.loadStarts, 1);
+      expect(host.sessionCount, 0);
+
+      // Dispose guards backend setter and cancel().
+      host.dispose();
+      host.cancel(500);
+      expect(() => host.backend = backend, throwsStateError);
     });
   });
 }

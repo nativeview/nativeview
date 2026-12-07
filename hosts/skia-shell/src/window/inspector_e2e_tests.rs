@@ -27,13 +27,9 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::services::SkiaHostServices;
 
-use super::{DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
+use nativeview_test_support::rgb_l1;
 
-fn rgb_l1(a: (u8, u8, u8), b: (u8, u8, u8)) -> i32 {
-    (a.0 as i32 - b.0 as i32).abs()
-        + (a.1 as i32 - b.1 as i32).abs()
-        + (a.2 as i32 - b.2 as i32).abs()
-}
+use super::{DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
 
 #[test]
 fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {

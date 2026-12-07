@@ -61,12 +61,12 @@ pub fn query_video_capabilities(
 }
 
 /// Allocates a new video session configured with the currently selected source URI.
+///
+/// Calls `create_session` before closing any prior session so an `InvalidArg` failure leaves
+/// the active session intact.
 pub fn create_video_session(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
     with_video_client(host, state, "Create Session", |client| {
         let (prev_sid, preset_idx) = state.with(|st| (st.session_id, st.selected_preset));
-        if prev_sid != 0 {
-            let _ = client.close_session(prev_sid);
-        }
         let uri = VIDEO_SOURCE_PRESETS[preset_idx].uri;
         let config = VideoPlayerConfig {
             source_uri: uri.to_owned(),
@@ -80,18 +80,17 @@ pub fn create_video_session(host: &DirectHostHandle, state: LocalSignal<VideoSho
         };
         match client.create_session(config) {
             Ok(sid) => {
+                if prev_sid != 0 {
+                    let _ = client.close_session(prev_sid);
+                }
                 state.with_mut(|st| {
                     st.session_id = sid;
+                    st.snapshot = None;
                     st.active_source = uri.to_owned();
                 });
                 refresh_snapshot_with_client(&client, state, sid, "Created Session");
             }
             Err(status) => state.with_mut(|st| {
-                if prev_sid != 0 {
-                    st.session_id = 0;
-                    st.snapshot = None;
-                    st.active_source.clear();
-                }
                 st.record_failure("Create Session", format!("{status:?}"));
             }),
         }

@@ -25,6 +25,7 @@ fn skia_headless_smoke_renders_and_diffs_inspector_card() {
     assert!(report.session_lifecycle_ok);
     assert!(report.blocked_urls_rejected);
     assert!(report.eval_script_ok);
+    assert!(report.push_events_delivered);
 }
 
 #[test]

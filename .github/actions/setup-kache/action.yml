@@ -1,0 +1,358 @@
+name: Setup kache remote CDN cache
+description: >-
+  Installs kunobi-ninja/kache and configures an S3-compatible (Cloudflare R2) remote build cache.
+  Skips cleanly as a no-op when `bucket` or S3 credentials are unset so forks and unconfigured repos
+  fall back to `Swatinem/rust-cache@v2` and stay green.
+
+inputs:
+  bucket:
+    description: S3/R2 bucket name (e.g. vars.KACHE_S3_BUCKET). Empty skips setup cleanly.
+    required: false
+    default: ""
+  endpoint:
+    description: Custom S3-compatible endpoint URL (e.g. vars.KACHE_S3_ENDPOINT for Cloudflare R2).
+    required: false
+    default: ""
+  region:
+    description: S3 region (defaults to "auto" for Cloudflare R2).
+    required: false
+    default: "auto"
+  prefix:
+    description: Object key prefix inside the bucket.
+    required: false
+    default: "nativeview/v1"
+  access-key-id:
+    description: S3/R2 access key ID (required by kache 2.5.0 S3 remotes; empty skips setup cleanly).
+    required: false
+    default: ""
+  secret-access-key:
+    description: S3/R2 secret access key (required by kache 2.5.0 S3 remotes; empty skips setup cleanly).
+    required: false
+    default: ""
+  read-only:
+    description: When "true", suppresses all remote uploads/pushes (recommended for PRs and forks).
+    required: false
+    default: "true"
+  kache-version:
+    description: Version of kunobi-ninja/kache to install.
+    required: false
+    default: "2.5.0"
+  sync-pull:
+    description: When "true", runs `kache sync --pull --workspace --allow-partial || true` after setup.
+    required: false
+    default: "true"
+
+outputs:
+  active:
+    description: '"true" when kache remote cache is configured and enabled, else "false".'
+    value: ${{ steps.configure.outputs.active }}
+  writable:
+    description: '"true" when kache remote cache is active and writable (read-only != true), else "false".'
+    value: ${{ steps.configure.outputs.writable }}
+
+runs:
+  using: composite
+  steps:
+    - name: Evaluate kache cache configuration
+      id: check
+      shell: bash
+      env:
+        INPUT_BUCKET: ${{ inputs.bucket }}
+        INPUT_ENDPOINT: ${{ inputs.endpoint }}
+        INPUT_REGION: ${{ inputs.region }}
+        INPUT_PREFIX: ${{ inputs.prefix }}
+        INPUT_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        INPUT_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        INPUT_READ_ONLY: ${{ inputs.read-only }}
+        INPUT_KACHE_VERSION: ${{ inputs.kache-version }}
+      run: |
+        set -euo pipefail
+        trim() {
+          local v="$1"
+          v="${v#"${v%%[![:space:]]*}"}"
+          v="${v%"${v##*[![:space:]]}"}"
+          printf '%s' "$v"
+        }
+
+        bucket="$(trim "${INPUT_BUCKET:-}")"
+        endpoint="$(trim "${INPUT_ENDPOINT:-}")"
+        region="$(trim "${INPUT_REGION:-}")"
+        prefix="$(trim "${INPUT_PREFIX:-}")"
+        access_key_id="$(trim "${INPUT_ACCESS_KEY_ID:-}")"
+        secret_access_key="$(trim "${INPUT_SECRET_ACCESS_KEY:-}")"
+        ro_raw="$(trim "${INPUT_READ_ONLY:-true}")"
+        kache_ver="$(trim "${INPUT_KACHE_VERSION:-2.5.0}")"
+        kache_ver="${kache_ver#v}"
+
+        [ -n "$region" ] || region="auto"
+        [ -n "$prefix" ] || prefix="nativeview/v1"
+
+        case "${ro_raw}" in
+          false|FALSE|False|0|no|NO)
+            read_only="false"
+            ;;
+          *)
+            read_only="true"
+            ;;
+        esac
+
+        if [ -z "$bucket" ] || [ -z "$access_key_id" ] || [ -z "$secret_access_key" ]; then
+          echo "active=false" >> "$GITHUB_OUTPUT"
+          echo "writable=false" >> "$GITHUB_OUTPUT"
+          echo "read_only=true" >> "$GITHUB_OUTPUT"
+          echo "kache_version=${kache_ver}" >> "$GITHUB_OUTPUT"
+          if [ -z "$bucket" ]; then
+            echo "kache remote cache skipped (bucket input is empty)"
+          else
+            echo "kache remote cache skipped (S3 credentials are empty; kache 2.5.0 S3 remotes require access-key-id and secret-access-key)"
+          fi
+          exit 0
+        fi
+
+        writable="false"
+        if [ "$read_only" = "false" ]; then
+          writable="true"
+        fi
+
+        echo "active=true" >> "$GITHUB_OUTPUT"
+        echo "writable=${writable}" >> "$GITHUB_OUTPUT"
+        echo "read_only=${read_only}" >> "$GITHUB_OUTPUT"
+        echo "bucket=${bucket}" >> "$GITHUB_OUTPUT"
+        echo "endpoint=${endpoint}" >> "$GITHUB_OUTPUT"
+        echo "region=${region}" >> "$GITHUB_OUTPUT"
+        echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+        echo "kache_version=${kache_ver}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache kache binary
+      if: steps.check.outputs.active == 'true'
+      id: cache-bin
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/kache-bin
+        key: kache-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.check.outputs.kache_version }}
+
+    - name: Install kache binary
+      if: steps.check.outputs.active == 'true'
+      shell: bash
+      env:
+        KACHE_VERSION: ${{ steps.check.outputs.kache_version }}
+      run: |
+        set -euo pipefail
+        BIN_DIR="${RUNNER_TEMP}/kache-bin"
+        mkdir -p "$BIN_DIR"
+
+        EXE_SUFFIX=""
+        if [ "${RUNNER_OS}" = "Windows" ]; then
+          EXE_SUFFIX=".exe"
+        fi
+        KACHE_BIN="${BIN_DIR}/kache${EXE_SUFFIX}"
+
+        install_prebuilt() {
+          local asset=""
+          local ext="tar.gz"
+          case "${RUNNER_OS}:${RUNNER_ARCH}" in
+            Linux:X64)
+              asset="kache-x86_64-unknown-linux-musl.tar.gz"
+              ;;
+            Linux:ARM64)
+              asset="kache-aarch64-unknown-linux-musl.tar.gz"
+              ;;
+            macOS:ARM64)
+              asset="kache-aarch64-apple-darwin.tar.gz"
+              ;;
+            macOS:X64)
+              asset="kache-x86_64-apple-darwin.tar.gz"
+              ;;
+            Windows:X64)
+              asset="kache-x86_64-pc-windows-msvc.zip"
+              ext="zip"
+              ;;
+            Windows:ARM64)
+              asset="kache-aarch64-pc-windows-msvc.zip"
+              ext="zip"
+              ;;
+            *)
+              echo "No prebuilt kache release asset mapped for ${RUNNER_OS}/${RUNNER_ARCH}" >&2
+              return 1
+              ;;
+          esac
+
+          local url="https://github.com/kunobi-ninja/kache/releases/download/v${KACHE_VERSION}/${asset}"
+          local sha_url="${url}.sha256"
+          local work
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' RETURN
+
+          echo "Downloading kache v${KACHE_VERSION} (${asset})..."
+          curl -fsSL --retry 3 --retry-delay 2 "$url" -o "${work}/${asset}" || return 1
+
+          if ! curl -fsSL --retry 2 --retry-delay 1 "$sha_url" -o "${work}/${asset}.sha256"; then
+            echo "Failed to download required SHA-256 checksum sidecar ${sha_url}" >&2
+            return 1
+          fi
+
+          local expected actual
+          expected="$(awk '{print $1; exit}' "${work}/${asset}.sha256" | tr 'A-F' 'a-f' | tr -d '\r\n')"
+          if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Invalid or missing 64-hex SHA-256 digest in ${sha_url}: '${expected}'" >&2
+            return 1
+          fi
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "${work}/${asset}" | awk '{print $1}' | tr 'A-F' 'a-f')" || return 1
+          elif command -v shasum >/dev/null 2>&1; then
+            actual="$(shasum -a 256 "${work}/${asset}" | awk '{print $1}' | tr 'A-F' 'a-f')" || return 1
+          elif command -v pwsh >/dev/null 2>&1; then
+            local win_hash_file="${work}/${asset}"
+            if command -v cygpath >/dev/null 2>&1; then
+              win_hash_file="$(cygpath -w "$win_hash_file")" || return 1
+            fi
+            actual="$(pwsh -NoProfile -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath '${win_hash_file}').Hash.ToLowerInvariant()" | tr -d '\r\n')" || return 1
+          else
+            echo "No SHA-256 verification tool available (require sha256sum, shasum, or pwsh)" >&2
+            return 1
+          fi
+
+          if [ "$actual" != "$expected" ]; then
+            echo "SHA-256 mismatch for ${asset}: expected ${expected}, got ${actual}" >&2
+            return 1
+          fi
+
+          if [ "$ext" = "zip" ]; then
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -qo "${work}/${asset}" -d "$BIN_DIR" || return 1
+            else
+              local win_archive="${work}/${asset}"
+              local win_dest="${BIN_DIR}"
+              if command -v cygpath >/dev/null 2>&1; then
+                win_archive="$(cygpath -w "$win_archive")" || return 1
+                win_dest="$(cygpath -w "$win_dest")" || return 1
+              fi
+              pwsh -NoProfile -Command "Expand-Archive -Force -Path '${win_archive}' -DestinationPath '${win_dest}'" || return 1
+            fi
+          else
+            tar -xzf "${work}/${asset}" -C "$BIN_DIR" || return 1
+            chmod +x "${BIN_DIR}/kache" "${BIN_DIR}/kache-engine" 2>/dev/null || true
+          fi
+
+          [ -x "$KACHE_BIN" ] || [ -f "$KACHE_BIN" ]
+        }
+
+        if [ ! -f "$KACHE_BIN" ]; then
+          if ! install_prebuilt; then
+            echo "Prebuilt kache download failed; falling back to cargo install --locked kache --version ${KACHE_VERSION}..."
+            INSTALL_ROOT="${RUNNER_TEMP}/kache-cargo-root"
+            cargo install --locked kache --version "${KACHE_VERSION}" --root "${INSTALL_ROOT}"
+            cp -f "${INSTALL_ROOT}/bin/"* "$BIN_DIR/"
+          fi
+        fi
+
+        if [ "${RUNNER_OS}" = "Windows" ] && command -v cygpath >/dev/null 2>&1; then
+          cygpath -w "$BIN_DIR" >> "$GITHUB_PATH"
+        else
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+        fi
+        export PATH="${BIN_DIR}:${PATH}"
+        "$KACHE_BIN" --version
+
+    - name: Configure kache S3/R2 remote and export environment
+      id: configure
+      shell: bash
+      env:
+        ACTIVE: ${{ steps.check.outputs.active }}
+        WRITABLE: ${{ steps.check.outputs.writable }}
+        READ_ONLY: ${{ steps.check.outputs.read_only }}
+        BUCKET: ${{ steps.check.outputs.bucket }}
+        ENDPOINT: ${{ steps.check.outputs.endpoint }}
+        REGION: ${{ steps.check.outputs.region }}
+        PREFIX: ${{ steps.check.outputs.prefix }}
+        ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+      run: |
+        set -euo pipefail
+        if [ "${ACTIVE}" != "true" ]; then
+          echo "active=false" >> "$GITHUB_OUTPUT"
+          echo "writable=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # Resolve platform-native user kache config path via kache itself, with OS fallback.
+        CONFIG_PATH=""
+        if CONFIG_PATH="$(kache config path --global 2>/dev/null)" && [ -n "$CONFIG_PATH" ]; then
+          if [ "${RUNNER_OS}" = "Windows" ] && command -v cygpath >/dev/null 2>&1; then
+            CONFIG_PATH="$(cygpath -u "$CONFIG_PATH")"
+          fi
+        elif [ "${RUNNER_OS}" = "Windows" ]; then
+          BASE_APPDATA="${APPDATA:-${HOME}/AppData/Roaming}"
+          if command -v cygpath >/dev/null 2>&1; then
+            BASE_APPDATA="$(cygpath -u "$BASE_APPDATA")"
+          fi
+          CONFIG_PATH="${BASE_APPDATA}/kache/config.toml"
+        else
+          CONFIG_PATH="${XDG_CONFIG_HOME:-${HOME}/.config}/kache/config.toml"
+        fi
+
+        mkdir -p "$(dirname "$CONFIG_PATH")"
+
+        toml_escape() {
+          local s="$1"
+          s="${s//\\/\\\\}"
+          s="${s//\"/\\\"}"
+          printf '%s' "$s"
+        }
+
+        # Preserve any pre-existing user config keys (e.g. `local_max_size`, `modified_input_guard`)
+        # by mutating keys in place via `kache config set --global`.
+        kache config set --global cache.remote_readonly "${READ_ONLY}"
+        if [ "${READ_ONLY}" = "false" ]; then
+          kache config set --global cache.github_writes '["schedule"]'
+        else
+          kache config unset --global cache.github_writes >/dev/null 2>&1 || true
+        fi
+        kache config set --global cache.remote.type '"s3"'
+        kache config set --global cache.remote.bucket "\"$(toml_escape "$BUCKET")\""
+        kache config set --global cache.remote.region "\"$(toml_escape "$REGION")\""
+        if [ -n "${ENDPOINT}" ]; then
+          kache config set --global cache.remote.endpoint "\"$(toml_escape "$ENDPOINT")\""
+        else
+          kache config unset --global cache.remote.endpoint >/dev/null 2>&1 || true
+        fi
+        if [ -n "${PREFIX}" ]; then
+          kache config set --global cache.remote.prefix "\"$(toml_escape "$PREFIX")\""
+        else
+          kache config unset --global cache.remote.prefix >/dev/null 2>&1 || true
+        fi
+
+        RO_FLAG="1"
+        if [ "${READ_ONLY}" = "false" ]; then
+          RO_FLAG="0"
+        fi
+
+        {
+          echo "RUSTC_WRAPPER=kache"
+          echo "KACHE_S3_BUCKET=${BUCKET}"
+          echo "KACHE_S3_REGION=${REGION}"
+          echo "KACHE_S3_PREFIX=${PREFIX}"
+          echo "KACHE_REMOTE_READONLY=${RO_FLAG}"
+          if [ "${READ_ONLY}" = "false" ]; then
+            echo "KACHE_GITHUB_WRITES=schedule"
+          fi
+          # Mitigate cross-worktree build-script replay (docs/UPSTREAM.md).
+          echo "KACHE_BUILD_SCRIPT_CACHE=0"
+          if [ -n "${ENDPOINT}" ]; then
+            echo "KACHE_S3_ENDPOINT=${ENDPOINT}"
+          fi
+          echo "AWS_ACCESS_KEY_ID=${ACCESS_KEY_ID}"
+          echo "AWS_SECRET_ACCESS_KEY=${SECRET_ACCESS_KEY}"
+        } >> "$GITHUB_ENV"
+
+        echo "active=true" >> "$GITHUB_OUTPUT"
+        echo "writable=${WRITABLE}" >> "$GITHUB_OUTPUT"
+        echo "Configured kache S3 remote (bucket=${BUCKET}, region=${REGION}, prefix=${PREFIX}, readonly=${READ_ONLY}) at ${CONFIG_PATH}"
+
+    - name: Pre-warm local kache from remote CDN
+      if: steps.configure.outputs.active == 'true' && inputs.sync-pull == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        kache sync --pull --workspace --allow-partial || true

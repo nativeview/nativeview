@@ -3,13 +3,15 @@
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_mdx::{highlight_code, CodeBlock, HighlightLine};
+use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole, Display, Overflow, TextAlign, WhiteSpace};
 use nativeview_ui::{accent_indicator, use_theme, with_pressable_states, Separator};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
+use crate::hooks::try_use_docs_state;
+use crate::render::markdown::dispatch_standalone_copy;
 use crate::render::{focusable_mod, html_data_attrs, scroll_y};
-use crate::state::use_docs_state;
 use crate::theme::syntax_color;
 
 /// Renders a compiled [`nativeview_mdx::CodeBlock`] with syntax tokens, optional title bar, line
@@ -39,7 +41,8 @@ pub fn HighlightedCodeView(
     #[prop(default = false)] show_line_numbers: bool,
     block_key: String,
 ) -> impl View {
-    let state = use_docs_state();
+    let state = try_use_docs_state();
+    let local_copied = LocalSignal::new(false);
 
     let copy_tid = format!("docs-code-copy-{block_key}");
     let copy_live_tid = format!("docs-copy-status-{block_key}");
@@ -284,7 +287,10 @@ pub fn HighlightedCodeView(
                                 )]))
                                 .style(move || {
                                     let theme = use_theme();
-                                    let copied = state.is_code_copied(&key_for_style);
+                                    let copied = state.map_or_else(
+                                        || local_copied.get(),
+                                        |s| s.is_code_copied(&key_for_style),
+                                    );
                                     let copy_bg = if copied {
                                         theme.status.accent.subtle
                                     } else {
@@ -307,11 +313,19 @@ pub fn HighlightedCodeView(
                                     )
                                 })
                                 .on_press(move |_| {
-                                    let _ = state.copy_code(&key_for_copy, &code_for_copy);
+                                    if let Some(s) = state {
+                                        let _ = s.copy_code(&key_for_copy, &code_for_copy);
+                                    } else {
+                                        dispatch_standalone_copy(&code_for_copy, local_copied);
+                                    }
                                 })
                                 .child(
                                     Text(move || {
-                                        if state.is_code_copied(&key_for_label) {
+                                        let copied = state.map_or_else(
+                                            || local_copied.get(),
+                                            |s| s.is_code_copied(&key_for_label),
+                                        );
+                                        if copied {
                                             "✓ Copied"
                                         } else {
                                             "Copy"
@@ -319,7 +333,10 @@ pub fn HighlightedCodeView(
                                     })
                                     .style(move || {
                                         let theme = use_theme();
-                                        let copied = state.is_code_copied(&key_for_fg);
+                                        let copied = state.map_or_else(
+                                            || local_copied.get(),
+                                            |s| s.is_code_copied(&key_for_fg),
+                                        );
                                         let copy_fg = if copied {
                                             theme.status.accent.text
                                         } else {
@@ -348,7 +365,12 @@ pub fn HighlightedCodeView(
                                         .overflow_mode(Overflow::Hidden),
                                 )
                                 .child(Show::new(
-                                    move || state.is_code_copied(&key_for_live),
+                                    move || {
+                                        state.map_or_else(
+                                            || local_copied.get(),
+                                            |s| s.is_code_copied(&key_for_live),
+                                        )
+                                    },
                                     || {
                                         Text("Copied to clipboard").style(move || {
                                             let theme = use_theme();

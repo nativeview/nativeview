@@ -1,0 +1,185 @@
+name: Warm Cargo CDN Cache
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/**
+      - packages/**
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  warm:
+    name: Warm CDN (${{ matrix.name }})
+    if: ${{ vars.KACHE_S3_BUCKET != '' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            host_target: x86_64-unknown-linux-gnu
+            skia_feature: skia-vulkan
+            targets: wasm32-unknown-unknown, wasm32-wasip2, i686-linux-android, armv7-linux-androideabi, aarch64-linux-android, x86_64-pc-windows-gnu
+          - name: macos-arm64
+            os: macos-15
+            host_target: aarch64-apple-darwin
+            skia_feature: skia-metal
+            targets: aarch64-apple-ios-sim, wasm32-unknown-unknown, aarch64-linux-android
+          - name: windows-x86_64
+            os: windows-latest
+            host_target: x86_64-pc-windows-msvc
+            skia_feature: skia-d3d
+            targets: wasm32-unknown-unknown
+
+    steps:
+      - name: Verify KACHE_S3_BUCKET configuration
+        shell: bash
+        env:
+          KACHE_S3_BUCKET: ${{ vars.KACHE_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KACHE_S3_BUCKET:-}" ]; then
+            echo "::error::KACHE_S3_BUCKET repository variable is unset. Configure KACHE_S3_BUCKET, KACHE_S3_ENDPOINT, and write credentials before dispatching warm-cache." >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (1.98.1)
+        uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: ${{ matrix.targets }}
+          components: clippy
+
+      - name: Setup MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Linux native dependencies (GIO/GTK4 parity)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libgtk-4-dev
+
+      - name: Cache pinned Yoga sources
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/native-view-engine/yoga
+          key: yoga-${{ hashFiles('packages/modules/layout-yoga/rev.txt') }}
+
+      - name: Fetch pinned Yoga sources
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          YOGA_DIR="$(bash scripts/fetch-yoga.sh)"
+          echo "RN_REACT_COMMON_DIR=${YOGA_DIR}" >> "$GITHUB_ENV"
+          echo "NV_REQUIRE_YOGA=1" >> "$GITHUB_ENV"
+
+      - name: Setup kache remote CDN cache (read-write)
+        id: kache
+        uses: ./.github/actions/setup-kache
+        with:
+          bucket: ${{ vars.KACHE_S3_BUCKET }}
+          endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
+          region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          access-key-id: ${{ secrets.KACHE_S3_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.KACHE_S3_SECRET_ACCESS_KEY }}
+          read-only: false
+          sync-pull: true
+
+      - name: Generate NV ABI bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --locked -p nativeview-xtask -- codegen abi
+
+      - name: Warm workspace, umbrella features, and cross-targets (dev debug=1 + CI debug=0)
+        shell: bash
+        env:
+          HOST_TARGET: ${{ matrix.host_target }}
+          SKIA_FEATURE: ${{ matrix.skia_feature }}
+        run: |
+          set -euo pipefail
+
+          warm_profile() {
+            local label="$1"
+            shift
+            echo "=== Warming profile: ${label} (${HOST_TARGET}) ==="
+
+            "$@" cargo test --locked --workspace --all-targets --no-run
+
+            # Feature-parity builds matching `.github/workflows/ci.yml`.
+            "$@" cargo test --locked -p nativeview-ui --features spatial-focus --all-targets --no-run
+            "$@" cargo test --locked -p nativeview-backend-web-runtime --all-features --no-run
+            "$@" cargo build --locked -p nativeview-backend-skia --features "${SKIA_FEATURE}"
+            "$@" cargo build --locked -p nativeview-backend-skia-desktop --features "${SKIA_FEATURE}"
+            "$@" cargo build --locked -p nativeview-skia-shell --features "${SKIA_FEATURE}"
+
+            # Umbrella `nativeview` crate common downstream feature profiles.
+            "$@" cargo build --locked -p nativeview
+            "$@" cargo build --locked -p nativeview --features desktop
+            "$@" cargo build --locked -p nativeview --features web
+            "$@" cargo build --locked -p nativeview --features fullstack
+
+            # WebAssembly browser targets (all host platforms).
+            "$@" cargo build --locked -p nativeview-web-shell --target wasm32-unknown-unknown
+            "$@" cargo build --locked -p nativeview --no-default-features --features core,ui,web --target wasm32-unknown-unknown
+
+            case "${HOST_TARGET}" in
+              x86_64-unknown-linux-gnu)
+                "$@" cargo build --locked -p nativeview-http-wasip2 -p nativeview-example-issues-wasip2 --target wasm32-wasip2
+                for android_target in i686-linux-android armv7-linux-androideabi aarch64-linux-android; do
+                  "$@" cargo build --locked -p nativeview-abi --lib --target "${android_target}"
+                  "$@" cargo build --locked -p nativeview-runtime --no-default-features --lib --target "${android_target}"
+                done
+                "$@" cargo build --locked -p nativeview-abi --lib --target x86_64-pc-windows-gnu
+                "$@" cargo build --locked -p nativeview-runtime --no-default-features --lib --target x86_64-pc-windows-gnu
+                ;;
+              aarch64-apple-darwin)
+                SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+                  IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+                  "$@" cargo rustc --locked -p nativeview-runtime --lib --crate-type staticlib --target aarch64-apple-ios-sim
+                "$@" cargo build --locked -p nativeview-abi --lib --target aarch64-linux-android
+                "$@" cargo build --locked -p nativeview-runtime --no-default-features --lib --target aarch64-linux-android
+                ;;
+              x86_64-pc-windows-msvc)
+                ;;
+            esac
+          }
+
+          # 1. Standard local developer profile (`[profile.dev] debug = 1`).
+          warm_profile "dev (debug=1)" env
+
+          # 2. CI fast-transfer profile (`CARGO_PROFILE_DEV_DEBUG=0`).
+          warm_profile "ci (debug=0)" env CARGO_PROFILE_DEV_DEBUG=0
+
+      - name: Push warmed artifacts to remote CDN and print stats
+        if: always() && steps.kache.outputs.writable == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          kache sync --push --allow-partial
+          kache stats || true

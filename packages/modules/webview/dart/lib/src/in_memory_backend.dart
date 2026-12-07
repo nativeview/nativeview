@@ -42,7 +42,7 @@ final class InMemoryWebViewSession {
 }
 
 /// Deterministic in-memory [NvWebViewPlatformBackend] with full history, messaging, and script simulation.
-final class InMemoryWebViewBackend implements NvWebViewPlatformBackend {
+base class InMemoryWebViewBackend implements NvWebViewPlatformBackend {
   InMemoryWebViewBackend({
     this.autoCompleteNavigation = true,
     this.scriptEvaluator,

@@ -2,10 +2,9 @@
 //!
 //! [`affected`] returns `None` (test every package) when:
 //! - no file is given;
-//! - a workspace-wide Cargo setting changed, or a lock / manifest changed and the base revision is
-//!   unknown ([`cargo`]);
-//! - a changed file lies outside every workspace package and no package declares reading it
-//!   (`rust-toolchain.toml`, `.cargo/config.toml`, `clippy.toml`, …).
+//! - a workspace-wide Cargo or toolchain setting changed (`rust-toolchain.toml`, `.cargo/**`,
+//!   `clippy.toml`), or a lock / manifest changed and the base revision is unknown ([`cargo`]);
+//! - a changed file lies outside every workspace package and no package declares reading it.
 //!
 //! Otherwise the sorted affected packages. A *dirty* package is one whose library changed; the
 //! packages depending on it through normal or build edges are dirty too (transitively, through
@@ -246,9 +245,16 @@ impl Workspace {
     }
 }
 
+fn is_workspace_wide_config(path: &str) -> bool {
+    matches!(
+        path,
+        "rust-toolchain.toml" | "rust-toolchain" | "clippy.toml" | ".clippy.toml"
+    ) || under(path, ".cargo")
+}
+
 /// See the module docs; `cargo` is what the diff's Cargo files changed.
 pub fn affected(files: &[String], ws: &Workspace, cargo: &CargoDelta) -> Option<Vec<String>> {
-    if files.is_empty() || cargo.all {
+    if files.is_empty() || cargo.all || files.iter().any(|f| is_workspace_wide_config(f)) {
         return None;
     }
     let mut dirty: BTreeSet<String> = cargo.dirty_members.clone();

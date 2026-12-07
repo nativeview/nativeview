@@ -142,6 +142,7 @@ pub fn Slider(
             let lid = label_id_header.clone();
             let vtid = value_tid.clone();
             ScaledRow::builder()
+                .nv_style(TypedStyle::new().flex_shrink(0.0))
                 .children((
                     Show::new(
                         move || label_copy.get().is_some(),
@@ -211,7 +212,7 @@ pub fn Slider(
                 )
                 .style(move || {
                     let theme = use_theme();
-                    control_desc_style(&theme, true)
+                    control_desc_style(&theme, true).flex_shrink(0.0)
                 })
         },
     )
@@ -226,7 +227,7 @@ pub fn Slider(
                     .test_id(hid)
                     .style(move || {
                         let theme = use_theme();
-                        control_desc_style(&theme, false)
+                        control_desc_style(&theme, false).flex_shrink(0.0)
                     })
             },
         )

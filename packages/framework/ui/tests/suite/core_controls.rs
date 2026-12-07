@@ -630,3 +630,80 @@ fn range_slider_pan_drag_works_on_overflowing_span() {
     h.pointer_event_norm("huge-track", InteractionEvent::PointerMove, 0.0, 0.0, 0.75, 0.5, 1, true);
     assert_eq!(h.text_of("huge-out"), "-5.0:5.0");
 }
+
+#[test]
+fn vertical_slider_honors_explicit_height_with_value_and_helper_without_sibling_overlap() {
+    use nativeview_style::TypedStyle;
+    use nativeview_ui::Orientation;
+
+    let mut h = UiHarness::new(|| {
+        let v_short = LocalSignal::new(50.0_f64);
+        let v_tall = LocalSignal::new(25.0_f64);
+        let v_default = LocalSignal::new(75.0_f64);
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Node(style: TypedStyle::new().flex_col().gap(8.0).width_px(320.0)) {
+                    Slider(
+                        test_id: "vs-short",
+                        label: "Gain",
+                        show_value: true,
+                        error: "Out of range",
+                        orientation: Orientation::Vertical,
+                        value: v_short,
+                        nv_style: TypedStyle::new().height_px(140.0),
+                    )
+                    Text("Sibling below short slider", test_id: "vs-sibling")
+                    Slider(
+                        test_id: "vs-tall",
+                        label: "Trim",
+                        show_value: true,
+                        helper_text: "Fine dB trim",
+                        orientation: Orientation::Vertical,
+                        value: v_tall,
+                        nv_style: TypedStyle::new().height_px(260.0),
+                    )
+                    Slider(
+                        test_id: "vs-default",
+                        label: "Default",
+                        orientation: Orientation::Vertical,
+                        value: v_default,
+                    )
+                }
+            }
+        }
+    });
+    h.render();
+
+    let short_root = h.backend.layout_of(h.find("vs-short")).expect("vs-short rect");
+    let short_track = h.backend.layout_of(h.find("vs-short-track")).expect("vs-short-track rect");
+    let short_err = h.backend.layout_of(h.find("vs-short-error")).expect("vs-short-error rect");
+    let sibling = h.backend.layout_of(h.find("vs-sibling")).expect("vs-sibling rect");
+    let tall_root = h.backend.layout_of(h.find("vs-tall")).expect("vs-tall rect");
+    let tall_track = h.backend.layout_of(h.find("vs-tall-track")).expect("vs-tall-track rect");
+    let def_track = h.backend.layout_of(h.find("vs-default-track")).expect("vs-default-track rect");
+
+    assert!(
+        (short_root.height - 140.0).abs() <= 1.0,
+        "explicit height_px(140.0) vertical slider root must be 140px, got {short_root:?}"
+    );
+    assert!(
+        short_track.height >= 32.0 && short_track.height < 140.0,
+        "explicit 140px vertical slider track must shrink below 140px while >= hit target, got {short_track:?}"
+    );
+    assert!(
+        short_err.y + short_err.height <= short_root.y + short_root.height + 1.0,
+        "error text must stay inside explicit 140px root (err={short_err:?}, root={short_root:?})"
+    );
+    assert!(
+        sibling.y >= short_root.y + short_root.height + 7.0,
+        "sibling below short vertical slider must not overlap (root={short_root:?}, sibling={sibling:?})"
+    );
+    assert!(
+        (tall_root.height - 260.0).abs() <= 1.0 && tall_track.height > 180.0,
+        "explicit 260px vertical slider must grow track above 180px (root={tall_root:?}, track={tall_track:?})"
+    );
+    assert!(
+        (def_track.height - 180.0).abs() <= 1.0,
+        "default auto-height vertical slider track must remain 180px, got {def_track:?}"
+    );
+}

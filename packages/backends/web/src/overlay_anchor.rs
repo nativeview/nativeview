@@ -168,62 +168,50 @@ pub fn write_overlay_anchor_css_scoped(
     }
 }
 
-fn write_viewport_clamped_overlay_bounds(
-    store: &NodeStore,
-    id: NodeId,
-    margin_px: u32,
-    clamp_min_width: bool,
-    out: &mut String,
-) {
+fn write_clamped_axis(len: Option<nativeview_store::Length>, prop: &str, vp: &str, margin_px: u32, out: &mut String) {
+    use core::fmt::Write as _;
+    match len {
+        Some(l) if l.is_points() => {
+            let _ = write!(out, "{prop}:min(");
+            write_px(l.value(), out);
+            let _ = write!(out, ",calc(100{vp} - {margin_px}px));");
+        }
+        Some(l) if l.is_percent() => {
+            let _ = write!(out, "{prop}:min(");
+            crate::css::write_compact_length(l, out);
+            let _ = write!(out, ",calc(100{vp} - {margin_px}px));");
+        }
+        _ => {
+            let _ = write!(out, "{prop}:calc(100{vp} - {margin_px}px);");
+        }
+    }
+}
+
+fn write_viewport_clamped_overlay_bounds(store: &NodeStore, id: NodeId, margin_px: u32, clamp_min_width: bool, out: &mut String) {
     use core::fmt::Write as _;
     use nativeview_tables::tables::{Overflow, Visual};
 
     let layout = store.try_row::<Layout>(id);
-    match layout.as_ref().map(|l| l.max_width()) {
-        Some(len) if len.is_points() => {
-            out.push_str("max-width:min(");
-            write_px(len.value(), out);
-            let _ = write!(out, ",calc(100vw - {margin_px}px));");
-        }
-        Some(len) if len.is_percent() => {
-            out.push_str("max-width:min(");
-            crate::css::write_compact_length(len, out);
-            let _ = write!(out, ",calc(100vw - {margin_px}px));");
-        }
-        _ => {
-            let _ = write!(out, "max-width:calc(100vw - {margin_px}px);");
-        }
-    }
-    match layout.as_ref().map(|l| l.max_height()) {
-        Some(len) if len.is_points() => {
-            out.push_str("max-height:min(");
-            write_px(len.value(), out);
-            let _ = write!(out, ",calc(100dvh - {margin_px}px));");
-        }
-        Some(len) if len.is_percent() => {
-            out.push_str("max-height:min(");
-            crate::css::write_compact_length(len, out);
-            let _ = write!(out, ",calc(100dvh - {margin_px}px));");
-        }
-        _ => {
-            let _ = write!(out, "max-height:calc(100dvh - {margin_px}px);");
-        }
-    }
-    if clamp_min_width
-        && let Some(len) = layout.as_ref().map(|l| l.min_width())
-        && len.is_points()
-        && len.value() > 0.0
-    {
+    write_clamped_axis(layout.as_ref().map(|l| l.max_width()), "max-width", "vw", margin_px, out);
+    write_clamped_axis(layout.as_ref().map(|l| l.max_height()), "max-height", "dvh", margin_px, out);
+    if clamp_min_width && let Some(l) = layout.as_ref().map(|l| l.min_width()) && l.is_points() && l.value() > 0.0 {
         out.push_str("min-width:min(");
-        write_px(len.value(), out);
+        write_px(l.value(), out);
         let _ = write!(out, ",calc(100vw - {margin_px}px));");
     }
-    let has_overflow_y = store
-        .try_row::<Visual>(id)
-        .is_some_and(|v| v.overflow_y() != Overflow::Visible);
-    if !has_overflow_y {
+    if !store.try_row::<Visual>(id).is_some_and(|v| v.overflow_y() != Overflow::Visible) {
         out.push_str("overflow-y:auto;");
     }
+}
+
+/// Clamps a computed viewport `max-height` against the element's computed author CSS `max-height`.
+pub fn clamp_overlay_max_height(computed: Option<f32>, author_css: Option<&str>) -> Option<f32> {
+    let mh = computed?;
+    let author = author_css
+        .and_then(|s| s.trim().strip_suffix("px"))
+        .and_then(|n| n.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0);
+    Some(author.map_or(mh, |a| mh.min(a)))
 }
 
 /// Pure decision for whether an open anchored [`Overlay`] requires the JS
@@ -302,7 +290,7 @@ mod live {
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::wasm_bindgen;
 
-    use super::needs_js_anchor_fallback;
+    use super::{clamp_overlay_max_height, needs_js_anchor_fallback};
     use crate::css::write_px;
     use crate::events::DomListenerGuard;
 
@@ -387,15 +375,8 @@ export function nv_supports_css_anchor() {
         }
 
         pub(crate) fn clear(&mut self) {
-            let drained: Vec<FallbackEntry> = self
-                .entries
-                .borrow_mut()
-                .drain()
-                .map(|(_, entry)| entry)
-                .collect();
-            for entry in drained {
-                clear_fallback_styles(&entry.el);
-            }
+            let drained: Vec<FallbackEntry> = self.entries.borrow_mut().drain().map(|(_, e)| e).collect();
+            for entry in drained { clear_fallback_styles(&entry.el); }
             self.dirty = false;
             self.listeners = None;
         }
@@ -469,89 +450,83 @@ export function nv_supports_css_anchor() {
         crate::events::find_owned_by_id(&root, scoped_id)
     }
 
-    /// Three-phase batched fallback pass eliminating read-after-write layout thrashing across
-    /// multiple open overlays, ignoring scrolls that do not affect any anchor, and clearing
-    /// CSS `position-area` + stale `AUTO_SIZE` bounds before reading natural rects.
-    fn reposition_entries(
-        entries: &HashMap<NodeId, FallbackEntry>,
-        scroll_target: Option<&web_sys::Element>,
-    ) {
-        let Some(win) = (!entries.is_empty()).then(web_sys::window).flatten() else {
-            return;
-        };
+    fn is_composed_ancestor(ancestor: &web_sys::Node, descendant: &web_sys::Node) -> bool {
+        let mut cur = descendant.parent_node();
+        while let Some(node) = cur {
+            if node.is_same_node(Some(ancestor)) { return true; }
+            cur = node.parent_node().or_else(|| node.dyn_ref::<web_sys::ShadowRoot>().map(|sr| sr.host().into()));
+        }
+        false
+    }
+
+    fn reposition_entries(entries: &HashMap<NodeId, FallbackEntry>, scroll_target: Option<&web_sys::Element>) {
+        let Some(win) = (!entries.is_empty()).then(web_sys::window).flatten() else { return; };
         let active: Vec<_> = entries
             .values()
             .filter_map(|entry| {
-                let anchor_el = entry
-                    .el
-                    .is_connected()
-                    .then(|| scoped_anchor(&entry.el, &entry.anchor_id))??;
-                if let Some(st) = scroll_target
-                    && (st.is_same_node(Some(&anchor_el)) || !st.contains(Some(&anchor_el)))
-                {
+                let anchor_el = entry.el.is_connected().then(|| scoped_anchor(&entry.el, &entry.anchor_id))??;
+                if let Some(st) = scroll_target && !is_composed_ancestor(st.as_ref(), anchor_el.as_ref()) {
                     return None;
                 }
                 let html_el = entry.el.dyn_ref::<web_sys::HtmlElement>()?.clone();
-                Some((entry, anchor_el, html_el, (entry.el.scroll_top(), entry.el.scroll_left())))
+                let scroll_pos = if entry.opts.auto_size { (entry.el.scroll_top(), entry.el.scroll_left()) } else { (0, 0) };
+                Some((entry, anchor_el, html_el, scroll_pos))
             })
             .collect();
-        if active.is_empty() {
-            return;
-        }
+        if active.is_empty() { return; }
 
-        // Phase 0: disable CSS `position-area` and clear stale `AUTO_SIZE` bounds before
-        // measuring natural rects so Pass 1 flips identically to subsequent passes.
+        // Phase 0: disable CSS `position-area` and clear stale inline coords/`AUTO_SIZE` bounds.
         for (entry, _, html_el, _) in &active {
             let style = html_el.style();
             let _ = style.set_property("position-area", "none");
             let _ = style.set_property("margin", "0");
+            for prop in ["left", "top"] { let _ = style.remove_property(prop); }
             if entry.opts.auto_size {
-                for prop in ["min-width", "max-width", "max-height"] {
-                    let _ = style.remove_property(prop);
-                }
+                for prop in ["min-width", "max-width", "max-height"] { let _ = style.remove_property(prop); }
             }
         }
 
-        // Phase 1: read-all viewport + `getBoundingClientRect()` measurements (zero DOM writes).
+        // Phase 1: read-all viewport, rects, and computed author `max-height` (zero DOM writes).
         let vp_w = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         let vp_h = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         let viewport = OverlayViewport::new(vp_w, vp_h);
         let mut updates = Vec::with_capacity(active.len());
         for &(entry, ref anchor_el, ref html_el, scroll_pos) in &active {
-            let ar = anchor_el.get_bounding_client_rect();
-            let or = entry.el.get_bounding_client_rect();
+            let (ar, or) = (anchor_el.get_bounding_client_rect(), entry.el.get_bounding_client_rect());
             let anchor_w = (ar.width() as f32).max(0.0);
-            let eff_overlay_w = if entry.opts.auto_size { (or.width() as f32).max(anchor_w) } else { or.width() as f32 };
+            let eff_w = if entry.opts.auto_size { (or.width() as f32).max(anchor_w) } else { or.width() as f32 };
             let pos = compute_overlay_position(
                 Rect::new(ar.left() as f32, ar.top() as f32, anchor_w, ar.height() as f32),
-                Size::new(eff_overlay_w, or.height() as f32),
+                Size::new(eff_w, or.height() as f32),
                 viewport,
                 &entry.opts,
             );
-            let min_w = (entry.opts.auto_size && anchor_w > 0.0)
-                .then(|| pos.max_width.map_or(anchor_w, |mw| anchor_w.min(mw)));
-            updates.push((html_el.clone(), pos, min_w, scroll_pos));
+            let min_w = (entry.opts.auto_size && anchor_w > 0.0).then(|| pos.max_width.map_or(anchor_w, |mw| anchor_w.min(mw)));
+            let author_mh = entry.opts.auto_size
+                .then(|| win.get_computed_style(&entry.el).ok().flatten()?.get_property_value("max-height").ok())
+                .flatten();
+            let max_h = clamp_overlay_max_height(pos.max_height, author_mh.as_deref());
+            updates.push((html_el.clone(), pos, min_w, max_h, scroll_pos));
         }
 
-        // Phase 2: write-all inline positioning styles in one batch and restore scroll offset.
+        // Phase 2: write-all inline positioning styles in one batch.
         let mut buf = String::with_capacity(16);
         let set_opt_px = |style: &web_sys::CssStyleDeclaration, buf: &mut String, prop: &str, v: Option<f32>| {
-            if let Some(px) = v {
-                buf.clear();
-                write_px(px, buf);
-                let _ = style.set_property(prop, buf);
-            } else {
-                let _ = style.remove_property(prop);
-            }
+            if let Some(px) = v { buf.clear(); write_px(px, buf); let _ = style.set_property(prop, buf); }
+            else { let _ = style.remove_property(prop); }
         };
-        for (html_el, pos, min_w, (st, sl)) in updates {
+        for (html_el, pos, min_w, max_h, _) in &updates {
             let style = html_el.style();
             let _ = style.set_property("position", "fixed");
             set_opt_px(&style, &mut buf, "left", Some(pos.x));
             set_opt_px(&style, &mut buf, "top", Some(pos.y));
-            set_opt_px(&style, &mut buf, "min-width", min_w);
+            set_opt_px(&style, &mut buf, "min-width", *min_w);
             set_opt_px(&style, &mut buf, "max-width", pos.max_width);
-            set_opt_px(&style, &mut buf, "max-height", pos.max_height);
+            set_opt_px(&style, &mut buf, "max-height", *max_h);
+        }
+
+        // Phase 3: restore snapshotted `AUTO_SIZE` scroll offsets after all style writes complete.
+        for (html_el, _, _, _, (st, sl)) in updates {
             if st != 0 { html_el.set_scroll_top(st); }
             if sl != 0 { html_el.set_scroll_left(sl); }
         }
@@ -563,7 +538,28 @@ mod tests {
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
     use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer, OverlayPlacement};
 
-    use super::write_overlay_anchor_css;
+    use super::{clamp_overlay_max_height, needs_js_anchor_fallback, write_overlay_anchor_css};
+
+    #[test]
+    fn clamp_overlay_max_height_respects_author_cap_and_handles_none() {
+        // Author cap tighter than viewport space -> author cap wins.
+        assert_eq!(clamp_overlay_max_height(Some(500.0), Some("280px")), Some(280.0));
+        // Viewport space tighter than author cap (e.g. `max-height: 80%` resolved to 672px).
+        assert_eq!(clamp_overlay_max_height(Some(320.0), Some("672px")), Some(320.0));
+        // Author `"none"` or invalid value falls back to computed viewport clamp.
+        assert_eq!(clamp_overlay_max_height(Some(410.0), Some("none")), Some(410.0));
+        assert_eq!(clamp_overlay_max_height(Some(410.0), Some("0px")), Some(410.0));
+        assert_eq!(clamp_overlay_max_height(Some(410.0), None), Some(410.0));
+        // Non-AUTO_SIZE (`None`) stays `None`.
+        assert_eq!(clamp_overlay_max_height(None, Some("280px")), None);
+        // AUTO_SIZE always engages fallback even when CSS Anchor Positioning is supported.
+        assert!(needs_js_anchor_fallback(
+            true,
+            true,
+            OverlayFlags::OPEN | OverlayFlags::AUTO_SIZE
+        ));
+        assert!(!needs_js_anchor_fallback(true, true, OverlayFlags::OPEN));
+    }
 
     #[test]
     fn auto_size_anchored_overlay_emits_min_width_anchor_size_css() {

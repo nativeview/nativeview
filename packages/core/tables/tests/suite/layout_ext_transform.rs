@@ -119,6 +119,53 @@ fn rtl_logical_inline_edges_resolve_deterministically() {
 }
 
 #[test]
+fn style_patch_ext_overflow_x_and_y_write_independent_masks() {
+    use nativeview_store::{FlatResource, RowPatchView};
+    use nativeview_tables::tables::{Overflow, Visual};
+
+    let mut px_words = Vec::new();
+    assert!(RowPatch::new().overflow_x(Overflow::Hidden).write_words(&mut px_words));
+    let px_view = RowPatchView::from_words(&px_words).expect("valid overflow_x patch");
+    assert_eq!(px_view.get_prop(Visual::OVERFLOW_X), Some(Overflow::Hidden));
+    assert_eq!(px_view.get_prop(Visual::OVERFLOW_Y), None);
+
+    let mut py_words = Vec::new();
+    assert!(RowPatch::new().overflow_y(Overflow::Auto).write_words(&mut py_words));
+    let py_view = RowPatchView::from_words(&py_words).expect("valid overflow_y patch");
+    assert_eq!(py_view.get_prop(Visual::OVERFLOW_X), None);
+    assert_eq!(py_view.get_prop(Visual::OVERFLOW_Y), Some(Overflow::Auto));
+
+    // Applying an `overflow_y` patch to a node with `overflow_x: Hidden` must leave `overflow_x`
+    // intact (and vice versa).
+    let mut store = NodeStore::new();
+    let mut changes = nativeview_store::ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<Visual>(n)
+            .overflow_x(Overflow::Hidden)
+            .overflow_y(Overflow::Visible);
+        tx.apply_row_patch(n, py_view);
+        tx.commit_into(&mut changes);
+        n
+    };
+    let v = store.row::<Visual>(node);
+    assert_eq!(v.overflow_x(), Overflow::Hidden);
+    assert_eq!(v.overflow_y(), Overflow::Auto);
+
+    let mut px2_words = Vec::new();
+    assert!(RowPatch::new().overflow_x(Overflow::Scroll).write_words(&mut px2_words));
+    {
+        let mut tx = store.tx();
+        tx.apply_row_patch(node, RowPatchView::from_words(&px2_words).unwrap());
+        tx.commit_into(&mut changes);
+    }
+    let v2 = store.row::<Visual>(node);
+    assert_eq!(v2.overflow_x(), Overflow::Scroll);
+    assert_eq!(v2.overflow_y(), Overflow::Auto);
+}
+
+#[test]
 fn sticky_offset_clamps_before_during_and_after_containing_block() {
     // Container y=[100..500] (h=400), sticky header y=120, h=40, scroll viewport y=[0..300]
     let item = (0.0, 120.0, 300.0, 40.0);

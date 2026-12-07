@@ -24,7 +24,7 @@ use crate::direct_host;
 use crate::state::{AccentTheme, CornerRadiusMode, DensityMode, LayoutEngineMode, WorkspaceState};
 use crate::theme::badge_min_w;
 use crate::traits::{StudioTraitPreviewChip, studio_compact_override};
-use crate::ui::native_views::KeychainSyncRow;
+use crate::ui::native_views::{KeychainSyncRow, OptionalMediaCards};
 use crate::ui::store::{StudioStore, use_studio};
 use crate::ui::style::{
     StudioStyle, StudioStyleExt, badge_dims, data_attrs_effect, flex_dims, min_w_dims,
@@ -488,6 +488,7 @@ fn SyncCard() -> impl View {
             }
             Separator()
             KeychainSyncRow()
+            OptionalMediaCards()
         }
     }
 }

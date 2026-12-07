@@ -66,6 +66,7 @@ pub struct WebViewShowcaseState {
     pub nav_state: Option<WebViewNavigationState>,
     pub current_url: String,
     pub last_eval_result: Option<String>,
+    pub pending_eval_req: Option<u64>,
     pub posted_messages: u32,
     pub event_count: u32,
     pub last_event: String,
@@ -84,6 +85,7 @@ impl Default for WebViewShowcaseState {
             nav_state: None,
             current_url: String::new(),
             last_eval_result: None,
+            pending_eval_req: None,
             posted_messages: 0,
             event_count: 0,
             last_event: "(none)".to_owned(),
@@ -98,6 +100,23 @@ impl WebViewShowcaseState {
     pub fn record_error(&mut self, op: &str, err: impl Into<String>) {
         self.last_op = op.to_owned();
         self.last_error = Some(err.into());
+    }
+
+    /// Resets session-bound WebView UI state when the Direct-FFI host binds, rebinds, or unbinds.
+    pub fn reset_webview_host_state(&mut self, clear_capabilities: bool) {
+        if clear_capabilities {
+            self.capabilities = None;
+            self.last_op = "Unbound".to_owned();
+        }
+        self.session_id = 0;
+        self.nav_state = None;
+        self.current_url.clear();
+        self.last_eval_result = None;
+        self.pending_eval_req = None;
+        self.posted_messages = 0;
+        self.event_count = 0;
+        self.last_event = "(none)".to_owned();
+        self.last_error = None;
     }
 }
 

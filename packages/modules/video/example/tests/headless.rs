@@ -9,12 +9,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{FrameId, SurfaceId, SurfaceToken};
+use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
 use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
-use nativeview_engine::{RuntimeApp, WakeBridge};
+use nativeview_engine::RuntimeApp;
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_video::{
@@ -23,7 +23,7 @@ use nativeview_video::{
 use nativeview_video_showcase::app::VideoShowcaseApp;
 use nativeview_video_showcase::desktop::VideoDesktopBridge;
 use nativeview_video_web::install_video_web;
-use nv_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
+use nv_runtime::direct::DirectHostPump;
 
 static HEADLESS_VIDEO_LOCK: Mutex<()> = Mutex::new(());
 
@@ -52,28 +52,21 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
     let memory = Arc::new(MemoryVideo::new());
     let bridge = VideoDesktopBridge::try_with_backend(Arc::clone(&memory))
         .expect("register video Direct-FFI ops");
-    let surface_token = SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen());
-    let (binding, _) = DirectSurfaceBinding::new(surface_token, Arc::new(WakeBridge::new()));
-    let mut drain_scratch = DirectDrainScratch::default();
+    let mut pump = DirectHostPump::new();
 
     let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, VideoShowcaseApp::new);
-    let _ = app.bind_direct_host_sync(Some(binding.env()));
+    let _ = app.bind_direct_host_sync(Some(pump.env()));
 
     let mut headless = HeadlessBackend::new();
     let mut frame = 1u64;
-    let mut flush = |app: &mut ReactiveRuntimeApp| {
-        let _ = binding.queue().drain_with(
-            &mut drain_scratch,
-            app,
-            |a, req_id, status, payload| a.dispatch_direct_completion(req_id, status, payload),
-            |a, svc_id, ev_id, flags, payload| a.dispatch_direct_event(svc_id, ev_id, flags, payload),
-        );
+    let mut flush = |app: &mut ReactiveRuntimeApp, pump: &mut DirectHostPump| {
+        let _ = pump.drain(app);
         app.surface_mut()
             .commit_to(FrameId(frame), &mut headless)
             .expect("commit frame");
         frame += 1;
     };
-    flush(&mut app);
+    flush(&mut app, &mut pump);
 
     // 1. Capabilities auto-queried and nv.video_player initialized with defaults.
     assert!(video_node_text(&app, "video-capabilities-readout").contains("supported=true"));
@@ -99,7 +92,7 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
 
     // 2. Create session and mutate playback controls via DirectVideoClient.
     press_test_id(app.surface_mut(), "btn-create-session").expect("create session");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(video_node_text(&app, "badge-session"), "Session: #1");
     assert_eq!(
         app.surface()
@@ -116,7 +109,7 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
     press_test_id(app.surface_mut(), "btn-toggle-muted").expect("muted");
     press_test_id(app.surface_mut(), "btn-toggle-looping").expect("looping");
     press_test_id(app.surface_mut(), "btn-rate-150").expect("rate 1.5x");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
 
     let snap_text = video_node_text(&app, "video-snapshot-readout");
     assert!(snap_text.contains("Playing"), "{snap_text}");
@@ -128,29 +121,36 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
 
     // 3. Invalid playback rates (0.0 and -1.0) surface exact InvalidArg.
     press_test_id(app.surface_mut(), "btn-rate-zero").expect("rate 0.0");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         video_node_text(&app, "video-error-readout"),
         "Error: InvalidArg"
     );
 
     press_test_id(app.surface_mut(), "btn-rate-neg").expect("rate -1.0");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         video_node_text(&app, "video-error-readout"),
         "Error: InvalidArg"
     );
 
-    // 4. Safe set_source succeeds, blocked javascript: and data: surface exact InvalidArg.
+    // 4. Safe set_source succeeds, blocked javascript: and data: surface exact InvalidArg,
+    //    and failed create_session leaves active session #1 intact.
     press_test_id(app.surface_mut(), "preset-hls").expect("select hls");
+    flush(&mut app, &mut pump);
+    assert_eq!(
+        video_node_text(&app, "video-error-readout"),
+        "Error: none",
+        "local preset selection must clear stale error readout"
+    );
     press_test_id(app.surface_mut(), "btn-set-source").expect("set hls source");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(video_node_text(&app, "video-error-readout"), "Error: none");
     assert!(video_node_text(&app, "video-table-readout").contains("live.m3u8"));
 
     press_test_id(app.surface_mut(), "preset-js").expect("select js");
     press_test_id(app.surface_mut(), "btn-set-source").expect("set blocked js");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         video_node_text(&app, "video-error-readout"),
         "Error: InvalidArg"
@@ -158,11 +158,24 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
 
     press_test_id(app.surface_mut(), "preset-data").expect("select data");
     press_test_id(app.surface_mut(), "btn-set-source").expect("set blocked data");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         video_node_text(&app, "video-error-readout"),
         "Error: InvalidArg"
     );
+
+    press_test_id(app.surface_mut(), "btn-create-session").expect("failed create_session");
+    flush(&mut app, &mut pump);
+    assert_eq!(
+        video_node_text(&app, "video-error-readout"),
+        "Error: InvalidArg"
+    );
+    assert_eq!(
+        video_node_text(&app, "badge-session"),
+        "Session: #1",
+        "failed create_session must leave active session intact"
+    );
+    assert_eq!(memory.session_count(), 1);
 
     // 5. Simulate ready & progress push events + live table fit/controls mutations.
     memory
@@ -171,14 +184,14 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
     press_test_id(app.surface_mut(), "btn-refresh-state").expect("refresh state");
     press_test_id(app.surface_mut(), "fit-cover").expect("fit cover");
     press_test_id(app.surface_mut(), "btn-toggle-controls").expect("toggle controls");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
 
     assert!(video_node_text(&app, "video-snapshot-readout").contains("dur=60000ms"));
     assert!(video_node_text(&app, "video-events-readout").contains("state(s=1, Ready)"));
     assert!(memory
         .simulate_progress(1, 18_000, 30_000)
         .expect("simulate progress"));
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert!(video_node_text(&app, "video-events-readout")
         .contains("progress(s=1, pos=18000/60000, buf=30000)"));
     {
@@ -193,13 +206,13 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
 
     // 6. Malformed push event surfaces decode error cleanly.
     let _ = app.dispatch_direct_event(NV_MOD_VIDEO_SERVICE_ID, EVENT_READY, 0, &[0xFF]);
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert!(video_node_text(&app, "video-error-readout").contains("Malformed video push event"));
 
     // 7. Pause and close session cleanly resets table session_id back to 0.
     press_test_id(app.surface_mut(), "btn-pause").expect("pause");
     press_test_id(app.surface_mut(), "btn-close-session").expect("close session");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(video_node_text(&app, "badge-session"), "Session: none");
     assert_eq!(memory.session_count(), 0);
     assert_eq!(
@@ -211,7 +224,13 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
         0
     );
 
+    // 8. Unbinding Direct-FFI host resets capabilities and session state.
     let _ = app.bind_direct_host_sync(None);
+    flush(&mut app, &mut pump);
+    assert_eq!(
+        video_node_text(&app, "video-capabilities-readout"),
+        "Capabilities: (not queried)"
+    );
     drop(bridge);
 }
 

@@ -344,3 +344,124 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         "unexpected mobile responsive horizontal divergences > 1px: {mobile_resp_over_1px}"
     );
 }
+
+#[test]
+fn parity_kitchen_sink_forms_overlays_layout_and_vertical_slider() {
+    if !require_yoga_or_skip() {
+        return;
+    }
+
+    let desktop_vp = Viewport {
+        width: 1280.0,
+        height: 800.0,
+        scale_factor: 2.0,
+    };
+    let mobile_vp = Viewport {
+        width: 393.0,
+        height: 852.0,
+        scale_factor: 3.0,
+    };
+
+    for (nav_tid, label) in [
+        ("ks-nav-forms", "forms"),
+        ("ks-nav-overlays", "overlays"),
+        ("ks-nav-layout", "layout"),
+    ] {
+        for (vp, vp_name, max_xy_tol) in [
+            (desktop_vp, "desktop", 2.0f32),
+            (mobile_vp, "mobile", 6.0f32),
+        ] {
+            let mut surface = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
+            let mut nav_backend = HeadlessBackend::new();
+            nav_backend.set_viewport(SurfaceId::ROOT, desktop_vp);
+            surface.commit_to(FrameId(1), &mut nav_backend).unwrap();
+            crate::common::press_test_id(&mut surface, &mut nav_backend, nav_tid, 2);
+
+            let _ = bake_static_responsive_for_viewport(surface.surface_mut().store_mut(), vp);
+            let store = surface.surface().store();
+            let mut full_changes = ChangeSet::default();
+            full_changes.created = live_node_ids(store);
+
+            let mut taffy = HeadlessBackend::new();
+            let mut yoga =
+                HeadlessBackend::with_layout(YogaLayoutEngine::new().expect("real RN Yoga"));
+            taffy.set_viewport(SurfaceId::ROOT, vp);
+            yoga.set_viewport(SurfaceId::ROOT, vp);
+            taffy.commit(store, &full_changes).unwrap();
+            yoga.commit(store, &full_changes).unwrap();
+
+            full_changes.created.sort_unstable();
+            for &id in &full_changes.created {
+                let tr = taffy.layout_of(id).unwrap();
+                let yr = yoga.layout_of(id).unwrap();
+                let max_d = (tr.x - yr.x)
+                    .abs()
+                    .max((tr.y - yr.y).abs())
+                    .max((tr.width - yr.width).abs())
+                    .max((tr.height - yr.height).abs());
+                let tid = store
+                    .try_row::<nativeview_tables::tables::DebugId>(id)
+                    .map(|d| d.test_id())
+                    .unwrap_or("");
+                assert!(
+                    max_d <= max_xy_tol,
+                    "[kitchen-sink {label} {vp_name}] node #{} (tid={tid:?}) diverged by {max_d}px (> {max_xy_tol}px):\n  taffy: {tr:?}\n  yoga : {yr:?}",
+                    id.raw()
+                );
+            }
+        }
+    }
+
+    // Dedicated Yoga/Taffy parity check for vertical `Slider` with explicit height, `show_value`,
+    // `error`, and `helper_text`.
+    use nativeview_app::ReactiveRuntimeApp;
+    use nativeview_reactive::LocalSignal;
+    use nativeview_style::TypedStyle;
+    use nativeview_ui::{Orientation, Slider, Theme, ThemeProvider};
+    use nativeview_view::view;
+
+    let mut slider_surface = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+        let v1 = LocalSignal::new(40.0_f64);
+        let v2 = LocalSignal::new(70.0_f64);
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Node(style: TypedStyle::new().flex_row().gap(16.0).width_px(360.0)) {
+                    Slider(
+                        test_id: "vs-parity-err",
+                        label: "Gain",
+                        show_value: true,
+                        error: "Too high",
+                        orientation: Orientation::Vertical,
+                        value: v1,
+                        nv_style: TypedStyle::new().height_px(140.0),
+                    )
+                    Slider(
+                        test_id: "vs-parity-help",
+                        label: "Trim",
+                        show_value: true,
+                        helper_text: "Fine trim",
+                        orientation: Orientation::Vertical,
+                        value: v2,
+                        nv_style: TypedStyle::new().height_px(220.0),
+                    )
+                }
+            }
+        }
+    });
+    slider_surface.reconcile(FrameId(1));
+    let _ = bake_static_responsive_for_viewport(slider_surface.surface_mut().store_mut(), desktop_vp);
+    let store = slider_surface.surface().store();
+    let mut full = ChangeSet::default();
+    full.created = live_node_ids(store);
+    let mut taffy = HeadlessBackend::new();
+    let mut yoga = HeadlessBackend::with_layout(YogaLayoutEngine::new().expect("real RN Yoga"));
+    taffy.set_viewport(SurfaceId::ROOT, desktop_vp);
+    yoga.set_viewport(SurfaceId::ROOT, desktop_vp);
+    taffy.commit(store, &full).unwrap();
+    yoga.commit(store, &full).unwrap();
+    for &id in &full.created {
+        let tr = taffy.layout_of(id).unwrap();
+        let yr = yoga.layout_of(id).unwrap();
+        assert_rect_parity("vertical_slider_explicit_height_parity", id, tr, yr);
+    }
+}

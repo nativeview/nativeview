@@ -91,6 +91,12 @@ abstract interface class NvVideoPlatformBackend {
   void setVolume(int sessionId, double effectiveVolume);
   bool setPlaybackRate(int sessionId, double rate);
   void setResizeMode(int sessionId, int resizeMode);
+  void setViewPresentation(
+    int sessionId, {
+    required bool controls,
+    required String posterUri,
+    required int sampling,
+  });
   int currentPositionMs(int sessionId);
   int durationMs(int sessionId);
   void attachView(int sessionId, Object viewToken, {required int resizeMode});
@@ -149,6 +155,14 @@ final class UnsupportedVideoBackend implements NvVideoPlatformBackend {
 
   @override
   void setResizeMode(int sessionId, int resizeMode) {}
+
+  @override
+  void setViewPresentation(
+    int sessionId, {
+    required bool controls,
+    required String posterUri,
+    required int sampling,
+  }) {}
 
   @override
   int currentPositionMs(int sessionId) => 0;

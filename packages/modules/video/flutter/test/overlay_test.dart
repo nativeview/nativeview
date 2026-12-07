@@ -5,6 +5,67 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 import 'package:nativeview_video_flutter/nativeview_video_flutter.dart';
 
+final class _IdentityProbe extends StatefulWidget {
+  const _IdentityProbe({super.key, required this.onInit, required this.onDispose});
+
+  final VoidCallback onInit;
+  final VoidCallback onDispose;
+
+  @override
+  State<_IdentityProbe> createState() => _IdentityProbeState();
+}
+
+class _IdentityProbeState extends State<_IdentityProbe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const ColoredBox(color: Color(0xFF000000));
+}
+
+final class _FailOnceResetBackend extends InMemoryVideoBackend {
+  bool failNextReset = false;
+  int resetAttempts = 0;
+
+  @override
+  void resetPlayer(int sessionId) {
+    resetAttempts++;
+    if (failNextReset) {
+      failNextReset = false;
+      throw DirectException(ModStatus.ioError.code, 'transient reset error');
+    }
+    super.resetPlayer(sessionId);
+  }
+}
+
+final class _RecordingVideoSink implements NvVideoEventSink {
+  final List<(int code, String message)> errors = <(int, String)>[];
+
+  @override
+  void onReady(NvSurfaceToken surface, int sessionId, int durationMs, int width, int height) {}
+
+  @override
+  void onStateChanged(NvSurfaceToken surface, int sessionId, VideoPlaybackState state) {}
+
+  @override
+  void onProgress(NvSurfaceToken surface, int sessionId, int positionMs, int durationMs, int bufferedMs) {}
+
+  @override
+  void onEnded(NvSurfaceToken surface, int sessionId) {}
+
+  @override
+  void onError(NvSurfaceToken surface, int sessionId, int code, String message) => errors.add((code, message));
+}
+
 final _videoShape = TableShape(
   VideoPlayerTable.key,
   VideoPlayerTable.words,
@@ -91,25 +152,13 @@ VideoPlayerConfig _videoCfg(String uri, {bool autoplay = false, bool allowBackgr
     );
 
 void main() {
-  test('nvComputeVideoSurfaceSize and nvVideoResizeModeToBoxFit cover contain/cover/fill', () {
+  test('nvVideoResizeModeToBoxFit covers contain/cover/fill', () {
     expect(nvVideoResizeModeToBoxFit(NvVideoResizeMode.contain), BoxFit.contain);
     expect(nvVideoResizeModeToBoxFit(NvVideoResizeMode.cover), BoxFit.cover);
     expect(nvVideoResizeModeToBoxFit(NvVideoResizeMode.fill), BoxFit.fill);
-
-    // 16:9 video in 200x200 container.
-    final contain = nvComputeVideoSurfaceSize(const Size(200, 200), 1600, 900, NvVideoResizeMode.contain);
-    expect(contain.width, closeTo(200, 1e-6));
-    expect(contain.height, closeTo(112.5, 1e-6));
-
-    final cover = nvComputeVideoSurfaceSize(const Size(200, 200), 1600, 900, NvVideoResizeMode.cover);
-    expect(cover.height, closeTo(200, 1e-6));
-    expect(cover.width, closeTo(355.555, 1e-2));
-
-    final fill = nvComputeVideoSurfaceSize(const Size(200, 200), 1600, 900, NvVideoResizeMode.fill);
-    expect(fill, const Size(200, 200));
   });
 
-  testWidgets('positions, clips, transforms, honors resizeMode/FittedBox, and hides Video overlay nodes',
+  testWidgets('preserves PlatformView identity across metadata and fit changes, validates posterUri, and forwards live props',
       (tester) async {
     final backend = InMemoryVideoBackend();
     final host = NvVideoHost(backend: backend);
@@ -119,11 +168,14 @@ void main() {
     final sid = host.createSession(s1, _videoCfg('https://cdn.example/demo.mp4', autoplay: true));
 
     final specs = <NvVideoPlatformViewSpec>[];
+    var probeInits = 0;
+    var probeDisposes = 0;
     final controller = FakeNvCanvasController(
       _videoScene(
         sessionId: sid,
         fit: NvVideoResizeMode.cover,
         controls: false,
+        sampling: NvImageSampling.linear,
         posterUri: 'https://cdn.example/poster.jpg',
         clipParentRect: const Rect.fromLTWH(8, 8, 160, 100),
         disabled: true,
@@ -138,40 +190,119 @@ void main() {
         host,
         viewBuilder: (context, spec) {
           specs.add(spec);
-          return ColoredBox(key: ValueKey<int>(spec.sessionId), color: const Color(0xFF000000));
+          return _IdentityProbe(
+            key: ValueKey<int>(spec.sessionId),
+            onInit: () => probeInits++,
+            onDispose: () => probeDisposes++,
+          );
         },
       ),
     );
     await tester.pump();
 
+    expect(probeInits, 1);
+    expect(probeDisposes, 0);
     expect(specs.last.sessionId, sid);
     expect(specs.last.boxFit, BoxFit.cover);
     expect(specs.last.controls, isFalse);
     expect(specs.last.posterUri, 'https://cdn.example/poster.jpg');
+    expect(backend.playerOf(sid)!.controls, isFalse);
+    expect(backend.playerOf(sid)!.posterUri, 'https://cdn.example/poster.jpg');
+    expect(backend.playerOf(sid)!.sampling, NvImageSampling.linear);
     expect(host.attachedViewCount(sid), 1);
     expect(find.byType(Transform), findsOneWidget);
-
-    // Once video metadata arrives, overlay rebuilds with FittedBox(fit: BoxFit.cover).
-    backend.simulatePrepared(sid, durationMs: 12000, width: 1920, height: 1080);
-    await tester.pump();
-    final fitted = tester.widget<FittedBox>(find.byType(FittedBox));
-    expect(fitted.fit, BoxFit.cover);
-    expect(specs.last.videoWidth, 1920);
-    expect(specs.last.videoHeight, 1080);
-
-    // Updating resizeMode to fill removes FittedBox and updates backend resizeMode.
-    controller.publish(_videoScene(sessionId: sid, fit: NvVideoResizeMode.fill, frameId: 2));
-    await tester.pump();
     expect(find.byType(FittedBox), findsNothing);
+
+    // When 4K video metadata arrives, PlatformView Element identity MUST NOT be reparented or recreated.
+    backend.simulatePrepared(sid, durationMs: 12000, width: 3840, height: 2160);
+    await tester.pump();
+    expect(probeInits, 1, reason: 'PlatformView must stay mounted without recreation on metadata');
+    expect(probeDisposes, 0);
+    expect(find.byType(FittedBox), findsNothing);
+    expect(specs.last.videoWidth, 3840);
+    expect(specs.last.videoHeight, 2160);
+
+    // Updating resizeMode, controls, sampling, and posterUri (incl. blocked scheme sanitized to '')
+    // forwards live updates to the backend without recreating the PlatformView.
+    controller.publish(_videoScene(
+      sessionId: sid,
+      fit: NvVideoResizeMode.fill,
+      controls: true,
+      sampling: NvImageSampling.nearest,
+      posterUri: 'javascript:alert(1)',
+      clipParentRect: const Rect.fromLTWH(8, 8, 160, 100),
+      disabled: true,
+      scaleX: 1.5,
+      frameId: 2,
+    ));
+    await tester.pump();
+    expect(probeInits, 1);
+    expect(probeDisposes, 0);
     expect(backend.playerOf(sid)!.resizeMode, NvVideoResizeMode.fill);
+    expect(backend.playerOf(sid)!.controls, isTrue);
+    expect(backend.playerOf(sid)!.sampling, NvImageSampling.nearest);
+    expect(backend.playerOf(sid)!.posterUri, '');
+    expect(specs.last.posterUri, '');
+    expect(specs.last.creationParams['posterUri'], '');
+
+    // Switching back to contain keeps Element identity intact.
+    controller.publish(_videoScene(
+      sessionId: sid,
+      fit: NvVideoResizeMode.contain,
+      posterUri: 'https://cdn.example/poster2.jpg',
+      clipParentRect: const Rect.fromLTWH(8, 8, 160, 100),
+      disabled: true,
+      scaleX: 1.5,
+      frameId: 3,
+    ));
+    await tester.pump();
+    expect(probeInits, 1);
+    expect(probeDisposes, 0);
+    expect(backend.playerOf(sid)!.resizeMode, NvVideoResizeMode.contain);
+    expect(backend.playerOf(sid)!.posterUri, 'https://cdn.example/poster2.jpg');
 
     // Hiding the node unmounts the overlay, detaches view, and auto-pauses (!allowBackgroundAudio).
     expect(host.playbackState(s1, sid).state, VideoPlaybackState.playing);
-    controller.publish(_videoScene(sessionId: sid, hidden: true, frameId: 3));
+    controller.publish(_videoScene(sessionId: sid, hidden: true, frameId: 4));
     await tester.pump();
     expect(host.attachedViewCount(sid), 0);
     expect(host.playbackState(s1, sid).state, VideoPlaybackState.paused);
     expect(host.sessionCount, 1);
+  });
+
+  testWidgets('attaching an already-prepared session does not throw synchronous setState during build',
+      (tester) async {
+    final backend = InMemoryVideoBackend();
+    final host = NvVideoHost(backend: backend);
+    addTearDown(host.dispose);
+
+    final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+    final sid1 = host.createSession(s1, _videoCfg('https://cdn.example/pre1.mp4'));
+    final sid2 = host.createSession(s1, _videoCfg('https://cdn.example/pre2.mp4'));
+    backend.simulatePrepared(sid1, durationMs: 5000, width: 1920, height: 1080);
+    backend.simulatePrepared(sid2, durationMs: 5000, width: 1280, height: 720);
+
+    final specs = <NvVideoPlatformViewSpec>[];
+    final controller = FakeNvCanvasController(_videoScene(sessionId: sid1, frameId: 1));
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      _wrapCanvas(controller, host, viewBuilder: (_, spec) {
+        specs.add(spec);
+        return const SizedBox.expand();
+      }),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(specs.last.videoWidth, 1920);
+    expect(specs.last.videoHeight, 1080);
+
+    // Swapping via didUpdateWidget to another already-prepared session also avoids setState during build.
+    controller.publish(_videoScene(sessionId: sid2, frameId: 2));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(specs.last.videoWidth, 1280);
+    expect(specs.last.videoHeight, 720);
   });
 
   testWidgets('SSR initial_src bootstrap, live handle swap, allowBackgroundAudio, and dispose cleanup',
@@ -198,6 +329,8 @@ void main() {
     );
     await tester.pump();
     expect(host.sessionCount, 0);
+    expect(specs.last.initialSrc, '');
+    expect(specs.last.creationParams['initialSrc'], '');
 
     // Safe initial_src bootstraps a session.
     controller.publish(_videoScene(sessionId: 0, initialSrc: 'https://cdn.example/ssr1.mp4', frameId: 2));
@@ -256,7 +389,55 @@ void main() {
     expect(host.sessionCount, 2);
   });
 
-  testWidgets('dispatches UiKitView on iOS/macOS and AndroidView on Android', (tester) async {
+  testWidgets('SSR bootstrap setSource failure preserves previous URI for retry and unbound renders SizedBox.shrink',
+      (tester) async {
+    final backend = _FailOnceResetBackend();
+    final host = NvVideoHost(backend: backend);
+    addTearDown(host.dispose);
+
+    final unboundCtrl = FakeNvCanvasController(
+      _videoScene(sessionId: 0, initialSrc: 'javascript:alert(1)', frameId: 1),
+    );
+    addTearDown(unboundCtrl.dispose);
+    await tester.pumpWidget(_wrapCanvas(unboundCtrl, host, platformOverride: TargetPlatform.iOS));
+    await tester.pump();
+    expect(find.byType(UiKitView), findsNothing);
+    expect(find.byType(AppKitView), findsNothing);
+    expect(find.byType(AndroidView), findsNothing);
+
+    final bootCtrl = FakeNvCanvasController(
+      _videoScene(sessionId: 0, initialSrc: 'https://cdn.example/retry1.mp4', frameId: 2),
+    );
+    addTearDown(bootCtrl.dispose);
+    final specs = <NvVideoPlatformViewSpec>[];
+    await tester.pumpWidget(
+      _wrapCanvas(bootCtrl, host, viewBuilder: (_, spec) {
+        specs.add(spec);
+        return const SizedBox.expand();
+      }),
+    );
+    await tester.pump();
+    final sid = specs.last.sessionId;
+    expect(backend.playerOf(sid)!.loadedUri, 'https://cdn.example/retry1.mp4');
+
+    backend.failNextReset = true;
+    bootCtrl.publish(_videoScene(sessionId: 0, initialSrc: 'https://cdn.example/retry2.mp4', frameId: 3));
+    await tester.pump();
+    expect(backend.resetAttempts, 1);
+    expect(backend.playerOf(sid)!.loadedUri, 'https://cdn.example/retry1.mp4');
+
+    bootCtrl.publish(_videoScene(
+      sessionId: 0,
+      initialSrc: 'https://cdn.example/retry2.mp4',
+      controls: false,
+      frameId: 4,
+    ));
+    await tester.pump();
+    expect(backend.resetAttempts, 2);
+    expect(backend.playerOf(sid)!.loadedUri, 'https://cdn.example/retry2.mp4');
+  });
+
+  testWidgets('dispatches UiKitView on iOS, AppKitView on macOS, and AndroidView on Android', (tester) async {
     final backend = InMemoryVideoBackend();
     final host = NvVideoHost(backend: backend);
     addTearDown(host.dispose);
@@ -267,28 +448,70 @@ void main() {
     final controller = FakeNvCanvasController(_videoScene(sessionId: sid));
     addTearDown(controller.dispose);
 
-    await tester.pumpWidget(_wrapCanvas(controller, host, platformOverride: TargetPlatform.macOS));
+    await tester.pumpWidget(_wrapCanvas(controller, host, platformOverride: TargetPlatform.iOS));
     await tester.pump();
     expect(find.byType(UiKitView), findsOneWidget);
+    expect(find.byType(AppKitView), findsNothing);
+
+    await tester.pumpWidget(_wrapCanvas(controller, host, platformOverride: TargetPlatform.macOS));
+    await tester.pump();
+    expect(find.byType(AppKitView), findsOneWidget);
+    expect(find.byType(UiKitView), findsNothing);
 
     await tester.pumpWidget(_wrapCanvas(controller, host, platformOverride: TargetPlatform.android));
     await tester.pump();
     expect(find.byType(AndroidView), findsOneWidget);
   });
 
-  testWidgets('FlutterVideoChannelBackend bridges MethodChannel controls and native lifecycle callbacks',
+  testWidgets('FlutterVideoChannelBackend defaults unsupported, maps MissingPluginException, tracks sourceGen, isolates teardown errors, and uses unique viewIds',
       (tester) async {
+    // 1. Unbound channel defaults supported=false and maps MissingPluginException -> ModStatus.unsupported.
+    const unboundChannel = MethodChannel('test.nv.video.unbound');
+    final unboundBackend = FlutterVideoChannelBackend(channel: unboundChannel);
+    addTearDown(unboundBackend.dispose);
+    expect(unboundBackend.capabilities().supported, isFalse);
+    expect(unboundBackend.capabilities().supportsRateControl, isFalse);
+    await tester.runAsync(() async {
+      await expectLater(
+        unboundBackend.refreshCapabilities(),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
+      );
+    });
+
+    // 2. Mocked channel testing refreshCapabilities, sourceGen tracking, benign error isolation, and monotonic viewIds.
     const channel = MethodChannel('test.nv.video.channel');
     final outgoing = <MethodCall>[];
+    var failSeek = false;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       outgoing.add(call);
+      if (call.method == 'capabilities') {
+        return <String, Object?>{
+          'supported': true,
+          'supportsHardwareDecode': true,
+          'supportsExternalTexture': true,
+          'supportsRateControl': true,
+          'supportsPip': false,
+        };
+      }
+      if (call.method == 'setResizeMode' || call.method == 'detachView') {
+        throw PlatformException(code: 'IO_ERR', message: 'benign view op failure');
+      }
+      if (call.method == 'seekTo' && failSeek) {
+        throw MissingPluginException('video seek plugin missing');
+      }
       return null;
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
 
     final backend = FlutterVideoChannelBackend(channel: channel);
-    final host = NvVideoHost(backend: backend);
+    final sink = _RecordingVideoSink();
+    final host = NvVideoHost(backend: backend, eventSink: sink);
     addTearDown(host.dispose);
+
+    expect(host.capabilities(nvSurfaceToken()).supported, isFalse);
+    await backend.refreshCapabilities();
+    expect(host.capabilities(nvSurfaceToken()).supported, isTrue);
+    expect(host.capabilities(nvSurfaceToken()).supportsRateControl, isTrue);
 
     final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
     final sid = host.createSession(s1, _videoCfg('https://cdn.example/chan.mp4', autoplay: true));
@@ -312,6 +535,47 @@ void main() {
 
     host.setPlaybackRate(s1, sid, 1.5);
     host.seekMs(s1, sid, 4000);
+
+    // Benign setResizeMode / detachView failures must NOT transition session to Failed.
+    final tok1 = Object();
+    final tok2 = Object();
+    host.attachSessionView(sid, tok1, resizeMode: NvVideoResizeMode.cover);
+    host.attachSessionView(sid, tok2, resizeMode: NvVideoResizeMode.contain);
+    host.detachSessionView(sid, tok1);
+    await tester.pump();
+    expect(sink.errors, isEmpty);
+    expect(host.playbackState(s1, sid).state, VideoPlaybackState.playing);
+
+    final attachIds = outgoing
+        .where((c) => c.method == 'attachView')
+        .map((c) => (c.arguments as Map<Object?, Object?>)['viewId'])
+        .toList();
+    expect(attachIds, <Object?>[1, 2]);
+    final detachId = (outgoing.firstWhere((c) => c.method == 'detachView').arguments as Map<Object?, Object?>)['viewId'];
+    expect(detachId, 1);
+
+    // Advance sourceGen via setSource (gen=1), prepare gen=1, then fail seekTo -> error MUST match gen=1 and fail session.
+    host.setSource(s1, sid, 'https://cdn.example/chan2.mp4');
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onPrepared', <String, Object?>{
+          'sessionId': sid,
+          'sourceGen': 1,
+          'durationMs': 6000,
+          'width': 640,
+          'height': 360,
+        }),
+      ),
+      (_) {},
+    );
+    failSeek = true;
+    host.seekMs(s1, sid, 1200);
+    await tester.pump();
+    expect(sink.errors.length, 1);
+    expect(sink.errors.single.$1, ModStatus.unsupported.code);
+    expect(host.playbackState(s1, sid).state, VideoPlaybackState.failed);
+
     expect(outgoing.map((c) => c.method), containsAll(<String>['createPlayer', 'loadSource', 'start', 'setPlaybackRate', 'seekTo']));
   });
 }

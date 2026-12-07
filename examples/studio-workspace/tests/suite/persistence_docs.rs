@@ -462,6 +462,19 @@ fn docs_view_interactive_blocks_textinput_markdown_export_and_time_travel() {
     assert!(tree_md.contains("- [ ] Verify crash-safe .nvwal compaction"));
     h.assert_no_horizontal_overflow("docs-1280x800-with-markdown");
 
+    // Toggle Rendered mode -> mounts standalone `<MarkdownView>` with headings, checklists & code copy.
+    h.press("doc-md-mode-rendered");
+    assert!(h.find_by_test_id("doc-markdown-rendered").is_some());
+    let rendered_md = h.ascii();
+    assert!(rendered_md.contains("MARKDOWN PREVIEW"));
+    assert!(rendered_md.contains("RFC-042: Zero-Copy NvSceneView"));
+    assert!(rendered_md.contains("Flat zero-copy binary frames everywhere."));
+    assert!(rendered_md.contains("Verify crash-safe .nvwal compaction"));
+    assert!(rendered_md.contains("Copy"));
+    h.assert_no_horizontal_overflow("docs-1280x800-with-markdown-rendered");
+    h.press("doc-md-mode-raw");
+    assert!(h.find_by_test_id("doc-markdown-rendered").is_none());
+
     let default_state = WorkspaceState::default();
     let md = default_state.active_doc_markdown();
     assert!(md.starts_with("# RFC-042: Zero-Copy NvSceneView"));

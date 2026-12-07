@@ -311,6 +311,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                             Some(
                                 TypedStyle::new()
                                     .width_pct(100.0)
+                                    .height_auto()
                                     .min_height_px(use_theme().scaled_control_px(164.0)),
                             )
                         },

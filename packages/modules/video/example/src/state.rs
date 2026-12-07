@@ -112,12 +112,31 @@ impl VideoShowcaseState {
         self.last_op = op.to_owned();
         self.last_error = Some(message.into());
     }
+
+    /// Resets session-bound video UI state when the Direct-FFI host binds, rebinds, or unbinds.
+    pub fn reset_video_host_state(&mut self, clear_capabilities: bool) {
+        if clear_capabilities {
+            self.capabilities = None;
+            self.last_op = "Unbound".to_owned();
+        }
+        self.session_id = 0;
+        self.snapshot = None;
+        self.active_source.clear();
+        self.event_count = 0;
+        self.last_event = "(none)".to_owned();
+        self.last_error = None;
+    }
 }
 
-/// Classifies `uri` against the single-source `nativeview_video::is_safe_media_uri` policy.
+/// Classifies `uri` against the single-source `nativeview_video::is_safe_media_uri` policy,
+/// using `MediaUriSchemePolicy::Web` on `wasm32` and `Native` elsewhere.
 #[must_use]
 pub fn video_uri_policy_label(uri: &str) -> &'static str {
-    if is_safe_media_uri(uri, MediaUriSchemePolicy::Native) {
+    #[cfg(target_arch = "wasm32")]
+    let policy = MediaUriSchemePolicy::Web;
+    #[cfg(not(target_arch = "wasm32"))]
+    let policy = MediaUriSchemePolicy::Native;
+    if is_safe_media_uri(uri, policy) {
         "Allowed Media URI"
     } else {
         "Blocked Media URI"

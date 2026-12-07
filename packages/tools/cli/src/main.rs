@@ -12,9 +12,11 @@
 //! - `nv codegen`   — hybrid FFI, React Native import, and multi-target component export codegen.
 //! - `nv docs`      — validates, statically builds (SSR + WASM), and serves NV documentation sites.
 //! - `nv icons`     — compiles Iconify JSON sets / SVG directories into zero-cost binary `.nvpack`s.
+//! - `nv cache`     — inspects, configures, and pulls from the remote Cloudflare R2 / S3 `kache` CDN cache.
 //! - `nv doctor`    — verifies Rust targets, CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and caches.
 
 mod build;
+mod cache;
 mod dev;
 mod docs;
 mod doctor;
@@ -32,12 +34,13 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::build::{AppBuildOptions, AppRunOptions, XcframeworkOptions};
+use crate::cache::CacheAction;
 use crate::cargo_env::sdk::CLI_VERSION;
 use crate::codegen::CodegenAction;
 use crate::dev::DevOptions;
 use crate::docs::DocsAction;
 use crate::icons::IconsAction;
-use crate::new::NewAction;
+use crate::new::{NewAction, ScaffoldCacheOptions};
 use crate::pair::PairOptions;
 use crate::sdk::SdkAction;
 
@@ -81,6 +84,18 @@ pub(crate) enum Commands {
         /// `nativeview` crate version constraint (defaults to this CLI's version).
         #[arg(long, default_value = CLI_VERSION)]
         sdk_version: String,
+        /// Optional S3/R2 remote kache endpoint URL (or `NV_CACHE_ENDPOINT`) to also emit a read-only `.kache.toml`.
+        #[arg(long)]
+        cache_endpoint: Option<String>,
+        /// Optional S3/R2 remote kache bucket name (or `NV_CACHE_BUCKET`) to also emit a read-only `.kache.toml`.
+        #[arg(long)]
+        cache_bucket: Option<String>,
+        /// Optional S3/R2 remote kache region (defaults to `NV_CACHE_REGION` or `auto`).
+        #[arg(long)]
+        cache_region: Option<String>,
+        /// Optional S3/R2 remote kache key prefix (defaults to `NV_CACHE_PREFIX` or `nativeview/v1`).
+        #[arg(long)]
+        cache_prefix: Option<String>,
     },
     /// Run the 2-tier hot-reload daemon (`nv dev`) or query/wait on a running session (`nv dev wait`, `nv dev status`).
     #[command(subcommand_precedence_over_arg = true)]
@@ -289,6 +304,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: IconsAction,
     },
+    /// Inspect, configure, and pull from the remote Cloudflare R2 / S3-compatible `kache` CDN cache.
+    Cache {
+        #[command(subcommand)]
+        action: CacheAction,
+    },
 }
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -331,7 +351,23 @@ fn main() {
         Commands::Serve { dir, port, bind } => static_http::cmd_serve(dir, &bind, port),
         Commands::Sdk { action } => sdk::cmd_sdk(action),
         Commands::New { action } => new::cmd_new(action),
-        Commands::Init { name, sdk_version } => new::cmd_init(name, &sdk_version),
+        Commands::Init {
+            name,
+            sdk_version,
+            cache_endpoint,
+            cache_bucket,
+            cache_region,
+            cache_prefix,
+        } => new::cmd_init(
+            name,
+            &sdk_version,
+            ScaffoldCacheOptions {
+                endpoint: cache_endpoint,
+                bucket: cache_bucket,
+                region: cache_region,
+                prefix: cache_prefix,
+            },
+        ),
         Commands::Dev {
             action,
             app_path,
@@ -529,6 +565,7 @@ fn main() {
         Commands::Codegen { action } => codegen::cmd_codegen(action),
         Commands::Docs { action } => docs::cmd_docs(action),
         Commands::Icons { action } => icons::cmd_icons(action),
+        Commands::Cache { action } => cache::cmd_cache(action),
     }
 }
 

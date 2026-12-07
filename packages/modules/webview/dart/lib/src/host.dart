@@ -65,8 +65,8 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
   NvDirectEventSink? _directEventSink;
   final LinkedHashMap<int, _WebViewSession> _sessions = LinkedHashMap<int, _WebViewSession>();
   final Map<int, _PendingEval> _pendingEvals = <int, _PendingEval>{};
-  final Queue<int> _cancelTombstones = Queue<int>();
-  int _nextSessionId = 1;
+  final LinkedHashSet<int> _cancelTombstones = LinkedHashSet<int>();
+  final NvSessionIdAllocator _sessionIds = NvSessionIdAllocator();
   int _nextImplicitRequestId = -1;
   bool _disposed = false;
 
@@ -74,6 +74,12 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
 
   set backend(NvWebViewPlatformBackend value) {
     if (identical(value, _backend)) return;
+    if (_disposed) {
+      throw StateError('Cannot replace backend on a disposed NvWebViewHost');
+    }
+    if (_sessions.isNotEmpty) {
+      throw StateError('Cannot replace backend while ${_sessions.length} WebView session(s) are active');
+    }
     _backend.attachCallbacks(null);
     _backend = value;
     _backend.attachCallbacks(this);
@@ -97,13 +103,10 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
 
   bool isSessionAttached(int sessionId) => _sessions[sessionId]?.mountedViewToken != null;
 
-  int _allocSessionId() {
-    var sid = _nextSessionId;
-    while (sid <= 0 || _sessions.containsKey(sid)) {
-      sid = sid >= 0x7FFFFFFF ? 1 : sid + 1;
-    }
-    _nextSessionId = sid >= 0x7FFFFFFF ? 1 : sid + 1;
-    return sid;
+  /// Returns `true` when [sessionId] is live and currently mounted by [viewToken].
+  bool isViewAttached(int sessionId, Object viewToken) {
+    final s = _sessions[sessionId];
+    return s != null && !s.closed && identical(s.mountedViewToken, viewToken);
   }
 
   _WebViewSession _requireSession(NvSurfaceToken surface, int sessionId) {
@@ -132,7 +135,7 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
       }
     }
     final canonical = nvCanonicalWebViewSurface(surface);
-    final sid = _allocSessionId();
+    final sid = _sessionIds.allocate(_sessions.containsKey);
     final session = _WebViewSession(
       sessionId: sid,
       ownerSurfaceId: canonical.surfaceId,
@@ -206,9 +209,7 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
     if (!s.allowsBackForward) {
       throw DirectException(ModStatus.permissionDenied.code, 'back/forward disabled');
     }
-    if (_backend.canGoBack(sessionId)) {
-      _backend.goBack(sessionId);
-    }
+    _backend.goBack(sessionId);
   }
 
   @override
@@ -217,9 +218,7 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
     if (!s.allowsBackForward) {
       throw DirectException(ModStatus.permissionDenied.code, 'back/forward disabled');
     }
-    if (_backend.canGoForward(sessionId)) {
-      _backend.goForward(sessionId);
-    }
+    _backend.goForward(sessionId);
   }
 
   @override
@@ -287,10 +286,13 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
     final entry = _PendingEval(sessionId, completer);
     final superseded = _pendingEvals[effectiveReqId];
     _pendingEvals[effectiveReqId] = entry;
-    if (superseded != null && !superseded.completer.isCompleted) {
-      superseded.completer.completeError(
-        DirectException(ModStatus.cancelled.code, 'evaluateScript $effectiveReqId superseded'),
-      );
+    if (superseded != null) {
+      _backend.cancelEvaluateScript(effectiveReqId);
+      if (!superseded.completer.isCompleted) {
+        superseded.completer.completeError(
+          DirectException(ModStatus.cancelled.code, 'evaluateScript $effectiveReqId superseded'),
+        );
+      }
     }
 
     Future<String>.sync(() => _backend.evaluateScript(sessionId, script, requestId: effectiveReqId)).then(
@@ -321,7 +323,7 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
 
   @override
   void cancel(int requestId) {
-    if (requestId == 0) return;
+    if (_disposed || requestId == 0) return;
     final pending = _pendingEvals.remove(requestId);
     if (pending != null) {
       _backend.cancelEvaluateScript(requestId);
@@ -332,9 +334,10 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
       }
       return;
     }
-    _cancelTombstones.addLast(requestId);
+    _cancelTombstones.remove(requestId);
+    _cancelTombstones.add(requestId);
     while (_cancelTombstones.length > maxCancelTombstones) {
-      _cancelTombstones.removeFirst();
+      _cancelTombstones.remove(_cancelTombstones.first);
     }
   }
 
@@ -478,21 +481,7 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
     _backend.destroySession(s.sessionId);
   }
 
-  bool _consumeCancelTombstone(int requestId) {
-    if (_cancelTombstones.isEmpty) return false;
-    var removed = false;
-    final kept = Queue<int>();
-    while (_cancelTombstones.isNotEmpty) {
-      final id = _cancelTombstones.removeFirst();
-      if (!removed && id == requestId) {
-        removed = true;
-      } else {
-        kept.addLast(id);
-      }
-    }
-    _cancelTombstones.addAll(kept);
-    return removed;
-  }
+  bool _consumeCancelTombstone(int requestId) => _cancelTombstones.remove(requestId);
 
   void _cancelPendingForSession(int sessionId) {
     final doomedIds = <int>[];
@@ -529,6 +518,7 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
   void _emitLoadStart(_WebViewSession s, String url) {
     final token = s.ownerToken;
     _eventSink?.onLoadStart(token, s.sessionId, url);
+    if (_disposed || s.closed) return;
     final direct = _directEventSink;
     if (s.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitWebViewLoadStart(direct, token, WebViewLoadStartEvent(sessionId: s.sessionId, url: url));
@@ -538,6 +528,7 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
   void _emitLoadEnd(_WebViewSession s, String url, bool canGoBack, bool canGoForward) {
     final token = s.ownerToken;
     _eventSink?.onLoadEnd(token, s.sessionId, url, canGoBack, canGoForward);
+    if (_disposed || s.closed) return;
     final direct = _directEventSink;
     if (s.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitWebViewLoadEnd(
@@ -556,6 +547,7 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
   void _emitError(_WebViewSession s, int code, String message) {
     final token = s.ownerToken;
     _eventSink?.onError(token, s.sessionId, code, message);
+    if (_disposed || s.closed) return;
     final direct = _directEventSink;
     if (s.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitWebViewError(direct, token, WebViewErrorEvent(sessionId: s.sessionId, code: code, message: message));
@@ -565,6 +557,7 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
   void _emitMessage(_WebViewSession s, String body) {
     final token = s.ownerToken;
     _eventSink?.onMessage(token, s.sessionId, body);
+    if (_disposed || s.closed) return;
     final direct = _directEventSink;
     if (s.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitWebViewMessage(direct, token, WebViewMessageEvent(sessionId: s.sessionId, body: body));

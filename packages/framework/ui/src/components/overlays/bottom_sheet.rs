@@ -3,6 +3,8 @@
 //! handle snapping.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Signal, StoredValue};
@@ -16,6 +18,7 @@ use nativeview_view::{
     ScrollProps, Show, Text, View,
 };
 
+use super::{register_trap_cleanup, TrapCleanupState};
 pub use crate::components::bottom_sheet_state::{
     BottomSheetState, DragHandoff, SheetDetent, SheetSnapOutcome,
 };
@@ -25,6 +28,7 @@ use crate::components::interactive::{
 };
 use crate::components::overlays::close::use_modal_close_latch_with;
 use crate::components::pan::{PanNodeExt, PanPhase};
+use crate::focus::{current_focused_id, notify_focus_scope, use_focus_scope};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
 
@@ -41,6 +45,7 @@ pub fn BottomSheet(
     #[prop(default = 800.0)] viewport_height: Prop<f32>,
     #[prop(default = true)] dismissible: Prop<bool>,
     #[prop(default)] title: OptTextProp,
+    #[prop(default)] previous_focus: OptTextProp,
     #[prop(optional, strip_option, into)] on_dismiss: Option<Callback<()>>,
     #[prop(optional, strip_option, into)] on_detent_change: Option<Callback<SheetDetent>>,
     #[prop(default)] test_id: OptTextProp,
@@ -54,7 +59,12 @@ pub fn BottomSheet(
     let viewport_h_copy = viewport_height.into_copy();
     let dismissible_copy = dismissible.into_copy();
     let title_copy = title.into_copy();
+    let prev_focus_copy = previous_focus.into_copy();
     let nv_style_copy = nv_style.into_copy();
+
+    let focus_scope = use_focus_scope();
+    let cleanup = Rc::new(RefCell::new(TrapCleanupState::default()));
+    register_trap_cleanup(Rc::clone(&cleanup), focus_scope);
 
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
     let base_id = use_instance_id("nv-bottom-sheet", tid_init.as_deref());
@@ -82,16 +92,35 @@ pub fn BottomSheet(
         });
     });
 
+    let cleanup_tr = Rc::clone(&cleanup);
     let latch = use_modal_close_latch_with(open_copy, move |is_open| {
         if is_open {
+            let prev = untrack(|| prev_focus_copy.get())
+                .filter(|pf| !pf.is_empty())
+                .map(Cow::into_owned)
+                .or_else(current_focused_id);
+            {
+                let mut c = cleanup_tr.borrow_mut();
+                c.active = true;
+                c.previous_focus = prev;
+            }
             let init_idx = untrack(|| initial_detent_copy.get());
             state.with_mut(|s| s.open_at(init_idx));
             let _ = inner_scroll_top.try_set(0.0);
         } else {
+            let restored = {
+                let mut c = cleanup_tr.borrow_mut();
+                c.active = false;
+                c.active_focus = None;
+                c.previous_focus.take()
+            };
             state.with_mut(|s| {
                 s.open = false;
                 s.dragging = false;
             });
+            if let Some(ref fid) = restored {
+                notify_focus_scope(fid);
+            }
         }
     });
 
@@ -140,9 +169,14 @@ pub fn BottomSheet(
             let is_open = open_copy.get();
             let dis = dismissible_copy.get();
             let frac = state.with(|s| s.height_fraction());
+            let return_focus = prev_focus_copy
+                .get()
+                .filter(|pf| !pf.is_empty())
+                .map(Cow::into_owned);
             (
                 is_open,
-                OverlaySpec::modal(is_open, dis, dis, theme.scrim),
+                OverlaySpec::modal(is_open, dis, dis, theme.scrim)
+                    .with_return_focus_id(return_focus),
                 vec![("detent-fraction".to_owned(), format!("{frac:.2}"))],
             )
         });

@@ -65,6 +65,7 @@ class FakeVideoElement extends CountingTarget {
   }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  removeAttribute(k) { this.attrs.delete(k); }
   get src() { return this.attrs.get('src') ?? ''; }
   set src(v) { this.attrs.set('src', v); this.srcWrites.push(v); }
   load() { this.loads += 1; }
@@ -282,10 +283,25 @@ test('session-less initial src adopts matching SSR src without reload and popula
   dispatchBind(ssrEl);
   assert.deepEqual(ssrEl.srcWrites, ['https://cdn.nv.dev/next.mp4']);
 
-  // Unsafe schemes are rejected.
+  // Unsafe schemes are rejected and clear previously written src with load().
   ssrEl.setAttribute(VIDEO_INITIAL_SRC_ATTR, 'javascript:alert(1)');
   dispatchBind(ssrEl);
   assert.deepEqual(ssrEl.srcWrites, ['https://cdn.nv.dev/next.mp4']);
+  assert.equal(ssrEl.getAttribute('src'), null, 'invalidating initial_src must clear stale src');
+  assert.equal(ssrEl.loads, 1, 'clearing stale video src must invoke load()');
+
+  // Closing a bound session and reverting to sid=0 with no initial_src clears stale src.
+  const sid = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/live.mp4' }));
+  csrEl.removeAttribute(VIDEO_INITIAL_SRC_ATTR);
+  csrEl.setAttribute(VIDEO_SESSION_ATTR, String(sid));
+  dispatchBind(csrEl);
+  assert.equal(csrEl.getAttribute('src'), 'https://cdn.nv.dev/live.mp4');
+  host.closeSession(A, sid);
+  csrEl.removeAttribute(VIDEO_SESSION_ATTR);
+  const loadsBefore = csrEl.loads;
+  dispatchBind(csrEl);
+  assert.equal(csrEl.getAttribute('src'), null, 'closing session without initial_src must clear stale src');
+  assert.equal(csrEl.loads, loadsBefore + 1);
 
   host.dispose();
 });

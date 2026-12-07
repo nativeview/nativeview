@@ -1,5 +1,6 @@
 //! Direct-FFI WebView control-plane actions shared across `WebViewShowcaseApp` buttons.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nativeview_app::DirectHostHandle;
@@ -71,16 +72,22 @@ pub fn query_webview_capabilities(
 }
 
 /// Creates a new WebView session initialized to the currently selected URL preset.
+///
+/// Calls `create_session` before closing any prior session so an `InvalidArg` failure leaves
+/// the active session intact.
 pub fn create_webview_session(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
 ) {
     with_webview_client(host, snap, "Create Session", |client| {
-        let (prev_sid, preset_idx, allows_bf) =
-            snap.with(|st| (st.session_id, st.selected_preset, st.allows_back_forward));
-        if prev_sid != 0 {
-            let _ = client.close_session(prev_sid);
-        }
+        let (prev_sid, prev_eval_req, preset_idx, allows_bf) = snap.with(|st| {
+            (
+                st.session_id,
+                st.pending_eval_req,
+                st.selected_preset,
+                st.allows_back_forward,
+            )
+        });
         let config = WebViewConfig {
             initial_url: WEBVIEW_URL_PRESETS[preset_idx].url.to_owned(),
             allows_back_forward: allows_bf,
@@ -89,18 +96,23 @@ pub fn create_webview_session(
         };
         match client.create_session(config) {
             Ok(sid) => {
+                if let Some(req_id) = prev_eval_req {
+                    client.cancel(req_id);
+                }
+                if prev_sid != 0 {
+                    let _ = client.close_session(prev_sid);
+                }
                 snap.with_mut(|st| {
                     st.session_id = sid;
+                    st.nav_state = None;
+                    st.current_url.clear();
                     st.last_eval_result = None;
+                    st.pending_eval_req = None;
                 });
                 sync_session_telemetry(&client, snap, sid, "Created Session");
             }
             Err(status) => snap.with_mut(|st| {
-                if prev_sid != 0 {
-                    st.session_id = 0;
-                    st.nav_state = None;
-                    st.current_url.clear();
-                }
+                st.last_eval_result = None;
                 st.record_error("Create Session", format!("{status:?}"));
             }),
         }
@@ -217,29 +229,52 @@ pub fn send_webview_post_message(
 }
 
 /// Dispatches async `DirectWebViewClient::evaluate_script`, preserving the exact `NvModStatus`
-/// delivered to the completion callback.
+/// delivered to the completion callback, cancelling any prior in-flight eval, and ignoring stale
+/// completions if the session changed or closed before completion arrived.
 pub fn trigger_evaluate_script(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
     shared: &SharedSignal<WebViewShowcaseState>,
 ) {
     with_webview_client(host, snap, "Evaluate Script", |client| {
-        let sid = snap.with(|st| st.session_id);
+        let (sid, prev_req) = snap.with(|st| (st.session_id, st.pending_eval_req));
+        if let Some(req_id) = prev_req {
+            client.cancel(req_id);
+            snap.with_mut(|st| st.pending_eval_req = None);
+        }
         let shared_cb = shared.clone();
-        let _ = client.evaluate_script(
+        let finished_sync = Arc::new(AtomicBool::new(false));
+        let finished_cb = Arc::clone(&finished_sync);
+        let req_id = client.evaluate_script(
             sid,
             DEMO_EVAL_SCRIPT,
             Box::new(move |res| {
-                shared_cb.with_mut(|st| match res {
-                    Ok(value) => {
-                        st.last_eval_result = Some(value);
-                        st.last_op = "Evaluated Script".to_owned();
-                        st.last_error = None;
+                finished_cb.store(true, Ordering::Release);
+                shared_cb.with_mut(|st| {
+                    if st.session_id != sid {
+                        return;
                     }
-                    Err(status) => st.record_error("Evaluate Script", format!("{status:?}")),
+                    st.pending_eval_req = None;
+                    match res {
+                        Ok(value) => {
+                            st.last_eval_result = Some(value);
+                            st.last_op = "Evaluated Script".to_owned();
+                            st.last_error = None;
+                        }
+                        Err(status) => st.record_error("Evaluate Script", format!("{status:?}")),
+                    }
                 });
             }),
         );
+        if let Some(id) = req_id
+            && !finished_sync.load(Ordering::Acquire)
+        {
+            snap.with_mut(|st| {
+                if st.session_id == sid {
+                    st.pending_eval_req = Some(id);
+                }
+            });
+        }
     });
 }
 
@@ -249,17 +284,25 @@ pub fn close_webview_session(
     snap: &SharedSignalHandle<WebViewShowcaseState>,
 ) {
     with_webview_client(host, snap, "Close Session", |client| {
-        let sid = snap.with(|st| st.session_id);
+        let (sid, pending_req) = snap.with(|st| (st.session_id, st.pending_eval_req));
+        if let Some(req_id) = pending_req {
+            client.cancel(req_id);
+        }
         match client.close_session(sid) {
             Ok(()) => snap.with_mut(|st| {
                 st.session_id = 0;
                 st.nav_state = None;
                 st.current_url.clear();
+                st.last_eval_result = None;
+                st.pending_eval_req = None;
                 st.last_op = "Closed Session".to_owned();
                 st.last_error = None;
             }),
             Err(status) => {
-                snap.with_mut(|st| st.record_error("Close Session", format!("{status:?}")));
+                snap.with_mut(|st| {
+                    st.pending_eval_req = None;
+                    st.record_error("Close Session", format!("{status:?}"));
+                });
             }
         }
     });

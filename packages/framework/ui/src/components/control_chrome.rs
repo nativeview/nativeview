@@ -103,7 +103,10 @@ pub(crate) fn slider_track_style(
     let base = if vertical {
         TypedStyle::new()
             .min_width_px(m.hit)
-            .min_height_px(180.0)
+            .height_px(180.0)
+            .min_height_px(m.hit)
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
             .justify_content(FlexJustify::Center)
     } else {
         TypedStyle::new().width_pct(100.0).min_width_px(0.0).min_height_px(m.hit).flex_row()

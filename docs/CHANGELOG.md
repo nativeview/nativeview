@@ -36,6 +36,79 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native Darwin & Android Flutter Plugin Bridges for `packages/modules/webview` and `packages/modules/video` (`L1` → `L2`)
+
+- **`packages/modules/webview/flutter/` (`nativeview_webview_flutter`)**:
+  - Declared `flutter.plugin.platforms.{android,ios,macos}` (`NvWebViewFlutterPlugin`, `sharedDarwinSource: true`) in `pubspec.yaml`.
+  - Added Darwin Swift plugin (`darwin/nativeview_webview_flutter.podspec`, `Classes/{Container,Session,Plugin}.swift`) registering `io.github.nativeview.webview/flutter` (`MethodChannel`) and `io.github.nativeview.webview/platform_view` (`FlutterPlatformViewFactory` returning `FlutterPlatformView`/`UIView` on iOS and `NSView` on macOS) over `WKWebView`, implementing all `FlutterWebViewChannelBackend` commands, pre-mount container races, async `evaluateScript` cancellation tombstones, and reverse navigation/progress/error/script-message callbacks.
+  - Added Android Kotlin plugin (`android/build.gradle.kts`, `settings.gradle.kts`, `consumer-rules.pro`, `NvWebViewFlutterPlugin.kt`, `WebViewPlatformView.kt`) reusing `io.github.nativeview.webview.UrlPolicy` and `AndroidWebViewHost.JS_BRIDGE_NAME` over `android.webkit.WebView`, plus Robolectric tests (`NvWebViewFlutterPluginTest.kt`).
+- **`packages/modules/video/flutter/` (`nativeview_video_flutter`)**:
+  - Declared `flutter.plugin.platforms.{android,ios,macos}` (`NvVideoFlutterPlugin`, `sharedDarwinSource: true`) in `pubspec.yaml`.
+  - Added Darwin Swift plugin (`darwin/nativeview_video_flutter.podspec`, `Classes/{Container,Session,Plugin}.swift`) registering `io.github.nativeview.video/flutter` (`MethodChannel`) and `io.github.nativeview.video/platform_view` (`AVPlayerLayer` on `UIView`/`NSView`) over `AVPlayer`, handling `sourceGen`-guarded KVO/notification/seek/position callbacks, `setResizeMode`, and `setViewPresentation`.
+  - Added Android Kotlin plugin (`android/build.gradle.kts`, `settings.gradle.kts`, `consumer-rules.pro`, `NvVideoFlutterPlugin.kt`, `VideoPlatformView.kt`) reusing `io.github.nativeview.video.{UriPolicy,MediaBackend,AndroidMediaBackend,VideoPlayerContainerView.computeSurfaceSize}`, plus Robolectric tests (`NvVideoFlutterPluginTest.kt`).
+- **Verification & SSOT**:
+  - Wired `:nativeview-webview-flutter-android` and `:nativeview-video-flutter-android` into `gradle/test-settings.gradle.kts` (`scripts/test-android.sh`), verified `-warnings-as-errors` Swift builds on macOS and iOS Simulator SDKs plus live macOS `WKWebView`/`AVPlayer` runtime tests, Android Robolectric suites (7/7), `flutter analyze --fatal-infos`, `flutter test` (12/12), and `arch-invariants`; promoted `modules.{webview,video}.leaves.flutter` to `"verified"` and both modules to `L2` in `docs/progress.json`.
+
+---
+
+## Native `<MarkdownInput>` Editor (`nativeview-docs`)
+
+- **`packages/framework/docs/src/render/markdown/editor/{mod,ops,tests}.rs`**:
+  - Added pure UTF-8-safe Markdown editing primitives (`MarkdownSelection`, `MarkdownFormatAction`, `apply_markdown_format`, `active_mention_query`, `apply_mention_completion`, and bounded `MarkdownEditorHistory` Undo/Redo).
+  - Implemented zero-WebView `MarkdownInput` over `nativeview-ui::TextInput` + `MarkdownView` with accessible formatting toolbar (`Bold`, `Italic`, `Strike`, `Code`, `H2`, `Quote`, `List`, `Task`, `Link`, `Undo`, `Redo`), `Write` / `Split` / `Preview` mode switching, `Cmd/Ctrl+B/I/E/K/Z/Shift+Z/Y` keyboard shortcuts, live `@mention` completion pills, and RTL / Dynamic Type support.
+  - Verified with unit & headless E2E tests covering UTF-8/emoji/Arabic boundaries, inline toggle unwrap, multiline list/heading toggles, URL vs label link wrapping, bounded history, keyboard shortcuts, mention completion, and live `Split`/`Preview` rendering.
+
+---
+
+## Live `<MarkdownView>` Raw/Rendered Preview in `examples/studio-workspace` Docs Editor
+
+- **`examples/studio-workspace`**:
+  - Wired standalone `nativeview_docs::MarkdownView` with `MarkdownCallbacks` (`on_copy_code` -> `direct_host::copy_text` + haptic selection, `on_link` -> `direct_host::open_external_url`, `on_link_context_menu` -> status notice) behind a `Raw` / `Rendered` toggle inside `DocsView`'s `doc-markdown-preview` panel.
+  - Extended `examples/studio-workspace/tests/suite/persistence_docs.rs` to verify switching between Raw and Rendered `<MarkdownView>` modes with zero horizontal overflow across desktop layouts.
+
+---
+
+## `<MarkdownView>` & `<StreamingMarkdownView>` RTL, Dynamic Type & Link Context Menu Polish (`nativeview-docs`)
+
+- **`packages/framework/docs/src/render/{markdown,blocks,inlines}`**:
+  - Added `MarkdownLinkContext { href, label, x, y }`, `MarkdownLinkContextCallback`, and `MarkdownCallbacks::with_on_link_context_menu(...)`, wired to `.on_context_menu(...)` across inline links, autolinks, and heading `#` anchors for custom right-click / long-press menus.
+  - Added optional `direction: OptProp<LayoutDirection>` on `MarkdownView` and `StreamingMarkdownView` so RTL articles set `Layout::direction = Direction::Rtl` on the article root (naturally flipping blockquotes, list markers, and headings).
+  - Polished mobile Dynamic Type scaling across `BlocksView`, `Blockquote`, `ListView`, and `StreamingMarkdownView` (`theme.scaled_control_px(...)` spacing and `.round() as u32` body typography).
+  - Split `blocks.rs` and `markdown.rs` into `blocks/{mod,tests}.rs` and `markdown/{mod,tests}.rs` well under the 650-line ceiling and verified RTL layout direction, 1.5x Dynamic Type font scaling, and link/autolink/anchor context-menu dispatch.
+
+---
+
+## Opt-In `BlurSurfaceCard` & `CameraHuddleStage` Native Media Leaves in `examples/studio-workspace`
+
+- **`examples/studio-workspace` (`nativeview-studio-workspace-app`)**:
+  - Split `src/ui/native_views.rs` into `src/ui/native_views/{mod,media}.rs` (keeping `ui/` below the 16-file ceiling) and added zero-default-cost opt-in features `blur`, `camera`, `web-blur`, and `web-camera` in `examples/studio-workspace/Cargo.toml` (pure-spec only, zero OS-native linkage).
+  - Implemented `BlurSurfaceCard` (`nv.blur_surface` `BlurSurface` table writer with interactive `BlurMaterial` cycling and intensity toggle) and `CameraHuddleStage` (live `DirectCameraClient` session open/close + `CameraPreviewTable` `nv.camera.preview` binding, `Cover`/`Contain` resize toggle, host-rebind reset, and `on_cleanup` cancel/close teardown).
+  - Registered `BlurWebSystem` (`web-blur`) and `CameraWebSystem` (`web-camera`) in `register_web_systems`.
+  - Verified default build + `--features blur,camera` + `--features web,web-blur,web-camera` (`cargo test`, 0-warning `clippy --all-targets -- -D warnings`, `wasm32`, and `arch-invariants`).
+
+---
+
+## Standalone `<MarkdownView>` & Incremental `<StreamingMarkdownView>` (`nativeview-docs`)
+
+- **`packages/framework/docs/src/render/markdown.rs` & shared renderer decoupling**:
+  - Upgraded `BlocksView`, `InlinesView`, `HighlightedCodeView`, `TabsDirectiveView`, `CardsGridView`, and `LiveDemoView` from panicking `use_docs_state()` to `try_use_docs_state()` so the full CommonMark + GFM + MDX + `limn-hl` renderer works identically inside `DocsShell` and standalone inside any `ThemeProvider` with zero duplicated rendering code.
+  - Added `MarkdownCallbacks` (`with_on_link`, `with_on_copy_code`, `with_custom_block`), `MarkdownView` (static/reactive Markdown string renderer), and `StreamingMarkdownHandle` + `StreamingMarkdownView` (separate committed-prefix and active-tail reactive regions backed by `StreamingMarkdownParser` so token-by-token LLM chunks update strictly the active tail without rebuilding committed blocks).
+  - Verified with end-to-end headless reactive tests exercising GFM tables, task lists, strikethrough, syntax-highlighted code Copy callback, link press callback, custom block overrides, and incremental streaming tail-only revisions.
+
+---
+
+## Cross-Platform Remote `kache` / R2 Cargo CDN Cache (CI, Warmer & `nv` CLI)
+
+- **GitHub Actions (`.github/actions/setup-kache/action.yml`, `.github/workflows/warm-cache.yml`, `.github/workflows/ci.yml`)**:
+  - Added reusable composite action `.github/actions/setup-kache` installing `kunobi-ninja/kache` v2.5.0 across Linux, macOS, and Windows (prebuilt release archives with SHA-256 verification and `cargo install --locked` fallback), writing platform-native `config.toml` (`remote_readonly`, `[cache.remote]` S3/R2), exporting `RUSTC_WRAPPER=kache` and `KACHE_BUILD_SCRIPT_CACHE=0`, supporting anonymous public CDN reads when credentials are omitted, and skipping cleanly when `KACHE_S3_BUCKET` is unset.
+  - Added auto-updating cross-platform CDN cache warmer `.github/workflows/warm-cache.yml` (push to `main`, daily `03:00 UTC` schedule, and `workflow_dispatch`) across `ubuntu-latest`, `macos-15`, and `windows-latest` covering host workspaces, `nativeview` umbrella features (`default`/`desktop`/`web`/`fullstack`), and cross-targets (`wasm32-unknown-unknown`, `wasm32-wasip2`, Android targets, `aarch64-apple-ios-sim`, `x86_64-pc-windows-gnu`) in both dev (`debug=1`) and CI (`CARGO_PROFILE_DEV_DEBUG=0`) profiles.
+  - Updated `.github/workflows/ci.yml` (`linux`, `macos`, `windows` jobs) to `dtolnay/rust-toolchain@master` (honoring pinned `rust-toolchain.toml`), wired `setup-kache` with write creds on `main`/tags and read-only on PRs, kept `Swatinem/rust-cache@v2` as fallback when inactive, set `CARGO_PROFILE_DEV_DEBUG=0` on Rust steps, and added end-of-job `kache sync --push --allow-partial || true`.
+- **`nv` Developer CLI (`packages/tools/cli`) & Playbook (`docs/iteration-speed.md`)**:
+  - Added `nv cache status|setup|pull` (`packages/tools/cli/src/cache/{mod,inspect,tests}.rs`) with zero hardcoded endpoints/buckets (`NV_CACHE_ENDPOINT` / `NV_CACHE_BUCKET` or CLI flags required), read-only default `.kache.toml`/global config generation, `rust-toolchain.toml` vs active `rustc` parity check, and machine-specific absolute-path `rustflags` detection in `~/.cargo/config.toml`.
+  - Extended `nv doctor` with toolchain parity, remote cache status, and non-portable `rustflags` diagnostics; updated `nv new app` / `nv init` to emit pinned `rust-toolchain.toml` (`1.98.1`, overridable via `NV_PINNED_RUST_CHANNEL`) plus optional read-only `.kache.toml`; added `NV_SDK_CDN_URL` support to `nv sdk install`.
+
+---
+
 ## Incremental Streaming Markdown Parser (`nativeview-mdx`)
 
 - **`packages/framework/mdx/src/stream/` (`StreamingMarkdownParser`, `StreamOptions`, `StreamDelta`)**:
@@ -64,12 +137,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **`packages/modules/webview/{dart,flutter}` (`nativeview_webview_dart`, `nativeview_webview_flutter`)**:
   - Wired `PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/webview/dart/lib/" }` in `packages/modules/webview/src/policy.rs`, generating single-source `nv_webview_policy.generated.dart` alongside `nv_webview_tables.generated.dart` (`WebViewTable`) and `webview_hybrid.generated.dart` (`HybridWebViewHost`).
-  - Implemented `NvWebviewUrlPolicy` (strict parity with `policy.rs`: `https://`/`http://`/`about:blank` allowlist, UTF-8 byte-length bounds before trimming, control/protocol-relative rejection, UTF-8 boundary-safe `clampMessageBody`, safe JSON literal escaping, and JS eval result decoding), `NvWebViewHost` (surface-scoped `HybridWebViewHost` with anti-oracle `NOT_FOUND` ownership, navigation/progress/main-frame error handling, `evaluateScript` + `cancel` tombstone queue, 1-to-1 view mount lock, and Direct-FFI push-event emission), `InMemoryWebViewBackend`, `FlutterWebViewChannelBackend` (`MethodChannel` bridge), and `NvWebViewTableOverlay` (`NvTableOverlay<NvWebViewSnapshot>` keyed on `WebViewTable.key` mounting `UiKitView`/`AndroidView`/`HtmlElementView` with unmanaged SSR `initial_url` bootstrap cleanup and live session rebinding).
+  - Implemented `NvWebviewUrlPolicy` (strict parity with `policy.rs`: `https://`/`http://`/`about:blank` allowlist, UTF-8 byte-length bounds before trimming, control/protocol-relative rejection, UTF-8 boundary-safe & lone-surrogate-sanitizing `clampMessageBody`, safe JSON literal escaping, and strict 4-hex `\uXXXX` JS eval decoding), `NvWebViewHost` (surface-scoped `HybridWebViewHost` with anti-oracle `NOT_FOUND` ownership, unconditional `goBack`/`goForward` forwarding, navigation/progress/main-frame error handling, `evaluateScript` + `LinkedHashSet` cancel tombstones, 1-to-1 view mount lock, and re-entrancy-guarded Direct-FFI push events), `InMemoryWebViewBackend`, `FlutterWebViewChannelBackend` (conservative unsupported-by-default `MethodChannel` bridge mapping `MissingPluginException` to `ModStatus.unsupported`, navigation-only error routing, and monotonic view IDs), and `NvWebViewTableOverlay` (`NvTableOverlay<NvWebViewSnapshot>` keyed on `WebViewTable.key` mounting `UiKitView` on iOS, `AppKitView` on macOS, `AndroidView` on Android, and `HtmlElementView` on Web with validated `creationParams`, unmanaged SSR `initial_url` bootstrap cleanup, and live session rebinding).
 - **`packages/modules/video/{dart,flutter}` (`nativeview_video_dart`, `nativeview_video_flutter`)**:
   - Wired `PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/video/dart/lib/" }` in `packages/modules/video/src/policy.rs`, generating single-source `nv_video_policy.generated.dart` alongside `nv_video_tables.generated.dart` (`VideoPlayerTable`, `NvVideoResizeMode`) and `video_hybrid.generated.dart` (`HybridVideoHost`).
-  - Implemented `NvVideoUriPolicy` (strict parity with `policy.rs`: Native `https://`/`http://`/`file://` + Web `blob:` policy, UTF-8 byte bounds, volume & playback-rate clamping), `NvManagedVideoSession` + `NvVideoHost` (surface-scoped `HybridVideoHost` with anti-oracle `NOT_FOUND`, full `Idle`→`Loading`→`Ready`→`Playing`→`Buffering`→`Paused`→`Ended`→manual loop→`Failed` state machine, playback-rate restore to `1.0`, seek clearing `atEnd`, multi-view detach + `allowBackgroundAudio` auto-pause, and zero-idle progress timers), `InMemoryVideoBackend`, `FlutterVideoChannelBackend`, and `NvVideoPlayerTableOverlay` (`NvTableOverlay<NvVideoPlayerSnapshot>` keyed on `VideoPlayerTable.key` with `contain`/`cover`/`fill` `FittedBox` layout, SSR `initial_src` bootstrap cleanup, and live session rebinding).
+  - Implemented `NvVideoUriPolicy` (strict parity with `policy.rs`: Native `https://`/`http://`/`file://` + Web `blob:` policy, UTF-8 byte bounds, volume & playback-rate clamping), `NvManagedVideoSession` + `NvVideoHost` (surface-scoped `HybridVideoHost` with anti-oracle `NOT_FOUND`, full `Idle`→`Loading`→`Ready`→`Playing`→`Buffering`→`Paused`→`Ended`→manual loop→sticky `Failed` state machine, unsigned `u64` high-bit seek saturation, playback-rate restore to `1.0`, seek clearing `atEnd`, multi-view detach + `allowBackgroundAudio` auto-pause, and zero-idle progress timers), `InMemoryVideoBackend`, `FlutterVideoChannelBackend` (conservative unsupported-by-default `MethodChannel` bridge with per-session `sourceGen` tracking, `MissingPluginException`→`ModStatus.unsupported`, and monotonic view IDs), and `NvVideoPlayerTableOverlay` (`NvTableOverlay<NvVideoPlayerSnapshot>` keyed on `VideoPlayerTable.key` with a stable non-reparenting PlatformView tree, `AppKitView` on macOS / `UiKitView` on iOS, validated `creationParams`, live `controls`/`posterUri`/`sampling` forwarding, SSR `initial_src` bootstrap cleanup, and live session rebinding).
 - **Shared test support & CI wiring**:
-  - Added reusable `FakeNvCanvasController` in `packages/tools/test-support/flutter`, registered all 4 packages in root `pubspec.yaml`, wired `video` and `webview` Dart/Flutter suites into `scripts/check-suites.sh`, and marked `modules.webview.leaves.{dart,flutter} = "verified"` and `modules.video.leaves.{dart,flutter} = "verified"` in `docs/progress.json`.
+  - Added reusable `FakeNvCanvasController` (explicit `NvCanvasController` overrides without `noSuchMethod`, cached `InMemorySceneResources`) in `packages/tools/test-support/flutter`, registered all 4 packages in root `pubspec.yaml`, wired `video` and `webview` Dart/Flutter suites into `scripts/check-suites.sh`, and recorded `modules.{webview,video}.leaves.dart = "verified"` and `leaves.flutter = "cross-verified"` (pending native Darwin/Android `FlutterPlugin` + `PlatformViewFactory` registrations) in `docs/progress.json`.
 
 ---
 

@@ -4,6 +4,14 @@
 
 use std::path::Path;
 
+/// L1 channel distance (`|dr| + |dg| + |db|`) between two 8-bit RGB pixels.
+#[inline]
+pub const fn rgb_l1(a: (u8, u8, u8), b: (u8, u8, u8)) -> i32 {
+    (a.0 as i32 - b.0 as i32).abs()
+        + (a.1 as i32 - b.1 as i32).abs()
+        + (a.2 as i32 - b.2 as i32).abs()
+}
+
 /// Upper bound of one checked-in golden reference.
 pub const MAX_GOLDEN_BYTES: usize = 16 * 1024;
 

@@ -60,7 +60,7 @@ typedef DirectAsyncCopyFreeBytesDart = void Function(
   int len,
 );
 
-int _nextSyncSinkId = 1;
+final NvSessionIdAllocator _syncSinkIds = NvSessionIdAllocator();
 final Map<int, DirectBytesSink> _activeSyncSinks = <int, DirectBytesSink>{};
 
 void _dispatchSyncBytesSink(
@@ -82,19 +82,8 @@ final ffi.NativeCallable<NvBytesSinkNative> _sharedSyncBytesSinkCallable =
 /// Pass both [nativeFunction] and [context] to C, and always release via [close] in a `finally`
 /// block so the slot map entry is removed cleanly.
 final class DirectBytesSink {
-  DirectBytesSink() : _id = _allocId() {
+  DirectBytesSink() : _id = _syncSinkIds.allocate(_activeSyncSinks.containsKey) {
     _activeSyncSinks[_id] = this;
-  }
-
-  static int _allocId() {
-    var id = _nextSyncSinkId;
-    while (_activeSyncSinks.containsKey(id) || id == 0) {
-      id = (id + 1) & 0x7FFFFFFF;
-      if (id == 0) id = 1;
-    }
-    _nextSyncSinkId = (id + 1) & 0x7FFFFFFF;
-    if (_nextSyncSinkId == 0) _nextSyncSinkId = 1;
-    return id;
   }
 
   final int _id;

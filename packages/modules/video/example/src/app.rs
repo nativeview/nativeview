@@ -88,7 +88,10 @@ pub fn VideoShowcaseApp() -> impl View {
         let _rev = host_boot.binding_revision();
         untrack(|| {
             if host_boot.peek_env().is_some() {
+                state.with_mut(|st| st.reset_video_host_state(false));
                 query_video_capabilities(&host_boot, state, "Host Bound");
+            } else {
+                state.with_mut(|st| st.reset_video_host_state(true));
             }
         });
     });
@@ -137,6 +140,7 @@ pub fn VideoShowcaseApp() -> impl View {
                         state.with_mut(|st| {
                             st.selected_preset = idx;
                             st.last_op = format!("Selected {}", preset.label);
+                            st.last_error = None;
                         });
                     },
                 ) {
@@ -165,6 +169,7 @@ pub fn VideoShowcaseApp() -> impl View {
                         state.with_mut(|st| {
                             st.fit = opt.mode;
                             st.last_op = format!("Fit: {}", opt.mode.as_str());
+                            st.last_error = None;
                         });
                     },
                 ) {
@@ -316,6 +321,7 @@ pub fn VideoShowcaseApp() -> impl View {
                                 state.with_mut(|st| {
                                     st.controls = !st.controls;
                                     st.last_op = "Toggled Controls".to_owned();
+                                    st.last_error = None;
                                 });
                             },
                         ) {

@@ -1121,7 +1121,7 @@
       {
         "id": "video",
         "category": "media",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": true,
         "interface_id": "0x001C",
         "leaves": {
@@ -1137,7 +1137,7 @@
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Flutter NvVideoPlayerTableOverlay + Dart control-plane leaf, Skia external-texture leaf, Web <video> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/video/example).",
+        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Dart control-plane leaf + Flutter NvVideoPlayerTableOverlay with native Darwin Swift (AVPlayer/AVPlayerLayer, macOS + iOS Simulator verified) and Android Kotlin (MediaBackend/SurfaceView, Robolectric verified) FlutterPlugin + PlatformViewFactory bridges, Skia external-texture leaf, Web <video> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/video/example).",
         "gaps": [
           "Windows MediaFoundation and Linux GStreamer/VA-API video leaves are not yet implemented."
         ]
@@ -1167,7 +1167,7 @@
       {
         "id": "webview",
         "category": "media",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": true,
         "interface_id": "0x001B",
         "leaves": {
@@ -1182,7 +1182,7 @@
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), Flutter NvWebViewTableOverlay + Dart control-plane leaf, Web <iframe> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/webview/example).",
+        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), Dart control-plane leaf + Flutter NvWebViewTableOverlay with native Darwin Swift (WKWebView, macOS + iOS Simulator verified) and Android Kotlin (android.webkit.WebView/UrlPolicy, Robolectric verified) FlutterPlugin + PlatformViewFactory bridges, Web <iframe> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/webview/example).",
         "gaps": [
           "Windows WebView2 and Linux WebKitGTK leaves are not yet implemented."
         ]
@@ -1307,6 +1307,12 @@
         "summary": "Headless-Chrome CDP benchmark and edge-case probe of the web backend's live DOM sync: commit time, JS<->wasm string crossings and JS calls per frame (instrumented wasm-bindgen glue) over 1k/10k-row scenarios, plus `--check` edge cases run by the land rules."
       },
       {
+        "id": "workspace-hack",
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Non-publishable cargo-hakari feature-unification crate (`nativeview-workspace-hack`) wired as a non-wasm32 dev-dependency across workspace crates so single-crate test/clippy builds share identical third-party dependency feature sets and remote kache cache keys with full `--workspace` builds."
+      },
+      {
         "id": "xtask",
         "level": "L3",
         "disposition": "keep",
@@ -1410,7 +1416,7 @@
         "id": "kitchen-sink",
         "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Hardened multi-section view! dogfood gallery on nativeview-ui (100% use_theme() tokens, zero Yoga/Taffy desktop+mobile parity drift) covering full-page mobile scroll & responsive forms (FormState blur/submit validation, mobile autofill, core controls, vertical Slider & anchored Select popover flip/scroll), overlays & opener focus restore, live Skia + Web layout inspector (F12, picker click-to-pin, Escape unpin), SVG/Canvas, Dynamic Type reflow, Forced Colors, @container queries, TV D-Pad/Gamepad, and camera showcase — verified across native headless, Skia DesktopSession E2E, and 8 live Chrome CDP desktop + mobile suites."
+        "summary": "Multi-section view! dogfood gallery on nativeview-ui (100% use_theme() tokens, Yoga/Taffy desktop+mobile parity across Overview, Forms, Overlays & Layout) covering full-page mobile & Dynamic Type scroll/reset, responsive forms (FormState blur/submit validation, mobile autofill, core controls, explicit-height vertical Slider & anchored Select/Combobox popover flip/scroll), Dialog/Modal/BottomSheet opener focus restore, live Skia + Web layout inspector (F12, picker click-to-pin, Escape unpin), SVG/Canvas, Dynamic Type reflow, Forced Colors, @container queries, TV D-Pad/Gamepad, and camera showcase — verified across native headless, Skia DesktopSession E2E, and live Chrome CDP desktop + mobile suites."
       },
       {
         "id": "nativeview-docs-site",

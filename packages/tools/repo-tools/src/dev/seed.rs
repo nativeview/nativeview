@@ -304,23 +304,35 @@ pub fn sync(repo: &Path, seed: &Path) -> Res<()> {
     Ok(())
 }
 
+fn is_module_crate_input(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("packages/modules/") else {
+        return false;
+    };
+    let Some((_, sub)) = rest.split_once('/') else {
+        return false;
+    };
+    sub == "Cargo.toml" || sub == "build.rs" || sub.starts_with("src/")
+}
+
 /// Paths whose tracked bytes determine whether a seeded `nativeview-xtask` binary can run
 /// `codegen abi` directly without invoking Cargo (saving ~2-3 min and preventing Cargo from
 /// churning `.fingerprint/nativeview-abi-*` before `seed sync`).
+///
+/// Covers all compile-time workspace inputs of `nativeview-xtask` (core, backends, capability
+/// module crates, `nativeview-cli`, `host-conformance`, `scaffold`, `bench-schema`,
+/// `progress-schema`, and `packages/framework/mdx` via `nativeview-cli`).
 fn is_xtask_codegen_input(path: &str) -> bool {
     matches!(path, "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml" | ".cargo/config.toml")
-        || path.starts_with("packages/core/abi/")
-        || path.starts_with("packages/core/abi-macros/")
-        || path.starts_with("packages/core/codec/")
-        || path.starts_with("packages/core/codegen/")
-        || path.starts_with("packages/core/hash/")
-        || path.starts_with("packages/core/hybrid-macros/")
-        || path.starts_with("packages/core/hybrid-spec/")
-        || path.starts_with("packages/core/store/")
-        || path.starts_with("packages/core/tables/")
+        || path.starts_with("packages/core/")
+        || path.starts_with("packages/backends/")
+        || path.starts_with("packages/framework/mdx/")
+        || is_module_crate_input(path)
         || path.starts_with("packages/tools/xtask/")
-        || (path.starts_with("packages/modules/")
-            && (path.ends_with("/Cargo.toml") || path.ends_with("/src/spec.rs")))
+        || path.starts_with("packages/tools/cli/")
+        || path.starts_with("packages/tools/host-conformance/")
+        || path.starts_with("packages/tools/scaffold/")
+        || path.starts_with("packages/tools/bench-schema/")
+        || path.starts_with("packages/tools/progress-schema/")
 }
 
 /// Returns `true` when `<target>/debug/nativeview-xtask` exists and every tracked codegen-input
@@ -364,14 +376,30 @@ mod tests {
 
     #[test]
     fn xtask_codegen_input_filter_matches_expected_paths() {
+        assert!(is_xtask_codegen_input("Cargo.toml"));
         assert!(is_xtask_codegen_input("Cargo.lock"));
+        assert!(is_xtask_codegen_input("rust-toolchain.toml"));
+        assert!(is_xtask_codegen_input(".cargo/config.toml"));
         assert!(is_xtask_codegen_input("packages/core/abi/src/lib.rs"));
+        assert!(is_xtask_codegen_input("packages/core/runtime/src/lib.rs"));
         assert!(is_xtask_codegen_input("packages/core/codegen/templates/c/header.h"));
-        assert!(is_xtask_codegen_input("packages/tools/xtask/build.rs"));
+        assert!(is_xtask_codegen_input("packages/backends/skia/src/lib.rs"));
+        assert!(is_xtask_codegen_input("packages/backends/web/src/lib.rs"));
+        assert!(is_xtask_codegen_input("packages/framework/mdx/src/lib.rs"));
         assert!(is_xtask_codegen_input("packages/modules/camera/Cargo.toml"));
+        assert!(is_xtask_codegen_input("packages/modules/camera/build.rs"));
         assert!(is_xtask_codegen_input("packages/modules/camera/src/spec.rs"));
-        assert!(!is_xtask_codegen_input("packages/modules/camera/src/lib.rs"));
+        assert!(is_xtask_codegen_input("packages/modules/camera/src/lib.rs"));
+        assert!(is_xtask_codegen_input("packages/tools/xtask/build.rs"));
+        assert!(is_xtask_codegen_input("packages/tools/cli/src/main.rs"));
+        assert!(is_xtask_codegen_input("packages/tools/host-conformance/src/lib.rs"));
+        assert!(is_xtask_codegen_input("packages/tools/scaffold/src/lib.rs"));
+        assert!(is_xtask_codegen_input("packages/tools/bench-schema/src/lib.rs"));
+        assert!(is_xtask_codegen_input("packages/tools/progress-schema/src/lib.rs"));
+        assert!(!is_xtask_codegen_input("packages/modules/camera/apple/camera.m"));
+        assert!(!is_xtask_codegen_input("packages/modules/camera/web/src/lib.rs"));
         assert!(!is_xtask_codegen_input("packages/framework/ui/src/lib.rs"));
+        assert!(!is_xtask_codegen_input("packages/tools/repo-tools/src/dev/seed.rs"));
         assert!(!is_xtask_codegen_input("docs/iteration-speed.md"));
     }
 }

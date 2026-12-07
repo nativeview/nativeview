@@ -244,3 +244,48 @@ test('session-less initial URL adoption skips redundant writes and null-owner ev
   host.dispose();
   assert.equal(win.liveListeners, 0);
 });
+
+test('closing a session or invalidating initial_url clears stale srcdoc and src', () => {
+  const { events } = recorder();
+  const host = createWebViewHost(events, rt);
+
+  // 1. Unbound iframe with valid initial_url -> invalidating initial_url clears stale src.
+  const frame = new FakeIframeElement({ [WEBVIEW_INITIAL_URL_ATTR]: 'https://nv.dev/start' });
+  dispatchBind(frame);
+  assert.equal(frame.getAttribute('src'), 'https://nv.dev/start');
+  frame.removeAttribute(WEBVIEW_INITIAL_URL_ATTR);
+  dispatchBind(frame);
+  assert.equal(frame.getAttribute('src'), null, 'clearing initial_url must remove previously written src');
+
+  // 2. Active session with loadHtml(srcdoc) -> closeSession + sid=0 without valid initial_url clears srcdoc.
+  const sid = host.createSession(A, cfg({ initialUrl: 'about:blank' }));
+  frame.setAttribute(WEBVIEW_SESSION_ATTR, String(sid));
+  dispatchBind(frame);
+  host.loadHtml(A, sid, '<h1>inline</h1>', null);
+  assert.equal(frame.getAttribute('srcdoc'), '<h1>inline</h1>');
+
+  host.closeSession(A, sid);
+  frame.removeAttribute(WEBVIEW_SESSION_ATTR);
+  frame.setAttribute(WEBVIEW_INITIAL_URL_ATTR, 'javascript:alert(1)');
+  dispatchBind(frame);
+  assert.equal(frame.getAttribute('srcdoc'), null, 'closing session with invalid initial_url must clear srcdoc');
+  assert.equal(frame.getAttribute('src'), null, 'closing session with invalid initial_url must clear src');
+
+  // 3. Active session with loadHtml(srcdoc) -> closeSession + sid=0 with valid initial_url replaces srcdoc with src.
+  const sid2 = host.createSession(A, cfg({ initialUrl: 'about:blank' }));
+  frame.removeAttribute(WEBVIEW_INITIAL_URL_ATTR);
+  frame.setAttribute(WEBVIEW_SESSION_ATTR, String(sid2));
+  dispatchBind(frame);
+  host.loadHtml(A, sid2, '<p>second</p>', null);
+  assert.equal(frame.getAttribute('srcdoc'), '<p>second</p>');
+
+  host.closeSession(A, sid2);
+  frame.removeAttribute(WEBVIEW_SESSION_ATTR);
+  frame.setAttribute(WEBVIEW_INITIAL_URL_ATTR, 'https://nv.dev/after-close');
+  dispatchBind(frame);
+  assert.equal(frame.getAttribute('srcdoc'), null, 'restoring valid initial_url after closeSession must remove srcdoc');
+  assert.equal(frame.getAttribute('src'), 'https://nv.dev/after-close');
+
+  host.dispose();
+  assert.equal(win.liveListeners, 0);
+});

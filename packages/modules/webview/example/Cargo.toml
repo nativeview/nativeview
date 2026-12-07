@@ -43,12 +43,12 @@ wasm-bindgen = { version = "0.2.130", optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
-nativeview-engine = { path = "../../../core/engine" }
 nativeview-runtime = { path = "../../../core/runtime" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-backend-headless = { path = "../../../backends/headless" }
 nativeview-backend-web = { path = "../../../backends/web" }
+nativeview-engine = { path = "../../../core/engine" }
 nativeview-webview-web = { path = "../web" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

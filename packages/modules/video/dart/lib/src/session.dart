@@ -75,6 +75,7 @@ final class NvManagedVideoSession {
   bool atEnd = false;
   int? pendingSeekOnPrepareMs;
   int? pendingSeekPositionMs;
+  int? _pendingSeekOriginMs;
   double appliedPlaybackRate = 1.0;
   int resizeMode = NvVideoResizeMode.contain;
   int positionMs = 0;
@@ -95,7 +96,39 @@ final class NvManagedVideoSession {
 
   double get effectiveVolume => muted ? 0.0 : volume;
 
-  bool isLiveSource(int gen) => !released && sourceGeneration == gen;
+  bool isLiveSource(int gen) =>
+      !released && state != VideoPlaybackState.failed && sourceGeneration == gen;
+
+  void clearPendingSeek() {
+    pendingSeekPositionMs = null;
+    _pendingSeekOriginMs = null;
+  }
+
+  void beginSeek(int target) {
+    final rawOrigin = backend.currentPositionMs(sessionId);
+    _pendingSeekOriginMs = rawOrigin < 0 ? 0 : rawOrigin;
+    positionMs = target;
+    pendingSeekPositionMs = target;
+    backend.seekTo(sessionId, target);
+  }
+
+  int _sampleLivePositionMs() {
+    final raw = backend.currentPositionMs(sessionId);
+    final live = raw < 0 ? 0 : raw;
+    final pending = pendingSeekPositionMs;
+    if (pending == null) return live;
+    final origin = _pendingSeekOriginMs;
+    final landed = origin == null
+        ? live != pending
+        : (pending > origin
+            ? live >= pending
+            : (pending < origin ? (live >= pending && live < origin) : live >= pending));
+    if (landed) {
+      clearPendingSeek();
+      return live;
+    }
+    return pending;
+  }
 
   bool matchesSurface(NvSurfaceToken caller) =>
       nvVideoSurfaceMatches(ownerSurfaceId, ownerReloadGen, caller);
@@ -135,10 +168,9 @@ final class NvManagedVideoSession {
           progressIntervalMs <= 0) {
         return;
       }
-      final pos = (prepared && pendingSeekPositionMs == null)
-          ? backend.currentPositionMs(sessionId)
-          : positionMs;
-      positionMs = pos < 0 ? 0 : pos;
+      if (prepared) {
+        positionMs = _sampleLivePositionMs();
+      }
       final dur = durationMs > 0 ? durationMs : backend.durationMs(sessionId);
       if (dur > 0) durationMs = dur;
       emitter.emitProgress(this, positionMs, durationMs, bufferedMs);
@@ -157,12 +189,13 @@ final class NvManagedVideoSession {
       return null;
     } on Object catch (err) {
       if (!isLiveSource(gen)) return null;
+      sourceGeneration++;
       cancelProgressTimer();
       prepared = false;
       pendingPlay = false;
       atEnd = false;
       pendingSeekOnPrepareMs = null;
-      pendingSeekPositionMs = null;
+      clearPendingSeek();
       state = VideoPlaybackState.failed;
       return '$err';
     }
@@ -172,9 +205,8 @@ final class NvManagedVideoSession {
   bool pausePlayback() {
     pendingPlay = false;
     cancelProgressTimer();
-    if (prepared && pendingSeekOnPrepareMs == null && pendingSeekPositionMs == null) {
-      final livePos = backend.currentPositionMs(sessionId);
-      positionMs = livePos < 0 ? 0 : livePos;
+    if (prepared && pendingSeekOnPrepareMs == null) {
+      positionMs = _sampleLivePositionMs();
     }
     final changed = state != VideoPlaybackState.paused;
     state = VideoPlaybackState.paused;
@@ -199,10 +231,8 @@ final class NvManagedVideoSession {
   VideoPlaybackSnapshot snapshot() {
     if (prepared &&
         pendingSeekOnPrepareMs == null &&
-        pendingSeekPositionMs == null &&
         state == VideoPlaybackState.playing) {
-      final livePos = backend.currentPositionMs(sessionId);
-      positionMs = livePos < 0 ? 0 : livePos;
+      positionMs = _sampleLivePositionMs();
     }
     return VideoPlaybackSnapshot(
       positionMs: positionMs,
@@ -225,6 +255,7 @@ final class NvManagedVideoSession {
     final normDur = rawDurationMs < 0 ? 0 : rawDurationMs;
     final normW = rawWidth < 0 ? 0 : rawWidth;
     final normH = rawHeight < 0 ? 0 : rawHeight;
+    final dimsChanged = videoWidth != normW || videoHeight != normH;
     prepared = true;
     atEnd = false;
     durationMs = normDur;
@@ -236,9 +267,7 @@ final class NvManagedVideoSession {
     applyResizeMode();
     if (pendingSeek != null) {
       final clamped = normDur > 0 && pendingSeek > normDur ? normDur : pendingSeek;
-      positionMs = clamped;
-      pendingSeekPositionMs = clamped;
-      backend.seekTo(sessionId, clamped);
+      beginSeek(clamped);
     }
     final shouldStart = pendingPlay;
     pendingPlay = false;
@@ -251,8 +280,8 @@ final class NvManagedVideoSession {
     } else {
       cancelProgressTimer();
     }
-    if (normW > 0 && normH > 0) {
-      _notifyVideoSize(normW, normH);
+    if (dimsChanged) {
+      notifyVideoSize(normW, normH);
     }
     emitter.emitReady(this, normDur, normW, normH);
     emitter.emitStateChanged(this, nextState);
@@ -261,11 +290,9 @@ final class NvManagedVideoSession {
   void handleCompletion(int gen) {
     if (!isLiveSource(gen)) return;
     if (looping) {
-      positionMs = 0;
       atEnd = false;
-      pendingSeekPositionMs = 0;
       state = VideoPlaybackState.playing;
-      backend.seekTo(sessionId, 0);
+      beginSeek(0);
       backend.start(sessionId);
       applyRateIfNeeded();
       syncProgressTimer();
@@ -274,7 +301,7 @@ final class NvManagedVideoSession {
     }
     cancelProgressTimer();
     atEnd = true;
-    pendingSeekPositionMs = null;
+    clearPendingSeek();
     state = VideoPlaybackState.ended;
     if (durationMs > 0) positionMs = durationMs;
     emitter.emitEnded(this);
@@ -308,28 +335,30 @@ final class NvManagedVideoSession {
 
   void handleSeekComplete(int gen) {
     if (!isLiveSource(gen)) return;
-    pendingSeekPositionMs = null;
+    clearPendingSeek();
   }
 
   void handleVideoSizeChanged(int gen, int width, int height) {
     if (!isLiveSource(gen)) return;
     final normW = width < 0 ? 0 : width;
     final normH = height < 0 ? 0 : height;
+    final changed = videoWidth != normW || videoHeight != normH;
     videoWidth = normW;
     videoHeight = normH;
-    if (normW > 0 && normH > 0) {
-      _notifyVideoSize(normW, normH);
+    if (changed) {
+      notifyVideoSize(normW, normH);
     }
   }
 
   void handleError(int gen, int code, String message) {
     if (!isLiveSource(gen)) return;
+    sourceGeneration++;
     cancelProgressTimer();
     prepared = false;
     pendingPlay = false;
     atEnd = false;
     pendingSeekOnPrepareMs = null;
-    pendingSeekPositionMs = null;
+    clearPendingSeek();
     state = VideoPlaybackState.failed;
     emitter.emitError(this, code, message.isNotEmpty ? message : 'Video playback failed');
     emitter.emitStateChanged(this, VideoPlaybackState.failed);
@@ -347,7 +376,7 @@ final class NvManagedVideoSession {
     backend.releasePlayer(sessionId);
   }
 
-  void _notifyVideoSize(int w, int h) {
+  void notifyVideoSize(int w, int h) {
     final copy = attachments.toList(growable: false);
     for (final a in copy) {
       a.sizeObserver?.call(w, h);
@@ -355,10 +384,15 @@ final class NvManagedVideoSession {
   }
 }
 
-/// Clamps seek position [rawPositionMs] to `>= 0` and `<= durationMs` (when `durationMs > 0`).
+/// Maximum positive signed integer on the current Dart runtime (`i64::MAX` on Dart VM).
+const int _maxSignedInt = (-1) >>> 1;
+
+/// Clamps an unsigned 64-bit [rawPositionMs] (passed as a signed Dart `int` across the FFI ABI)
+/// by saturating negative (high-bit-set `u64`) values to [_maxSignedInt] before clamping against
+/// [durationMs] (when `durationMs > 0`), matching Android `clampUnsignedSeekMs`.
 int clampVideoSeekMs(int rawPositionMs, int durationMs) {
-  final nonNeg = rawPositionMs < 0 ? 0 : rawPositionMs;
-  return (durationMs > 0 && nonNeg > durationMs) ? durationMs : nonNeg;
+  final saturated = rawPositionMs < 0 ? _maxSignedInt : rawPositionMs;
+  return (durationMs > 0 && saturated > durationMs) ? durationMs : saturated;
 }
 
 /// Normalizes a raw `NvVideoResizeMode` integer into a valid enum constant (defaulting to `contain`).

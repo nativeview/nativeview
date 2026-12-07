@@ -4,6 +4,8 @@
 /// Flutter overlay widgets aligned to each matching node's live visual rect.
 library;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart' show MissingPluginException, PlatformException, StandardMessageCodec;
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
@@ -219,4 +221,79 @@ NvOverlayCapture captureTableOverlays(
     visit(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, baseStyle, null, null);
   }
   return entries.isEmpty && suppressed.isEmpty ? NvOverlayCapture.empty : NvOverlayCapture(s.sceneEpoch, entries, suppressed);
+}
+
+/// Maps a Flutter [PlatformException] (`NV_<status>` or symbolic code) back to [DirectException].
+DirectException nvMapPlatformException(PlatformException e) {
+  final msg = e.message ?? e.code;
+  if (e.code.startsWith('NV_')) {
+    final parsed = int.tryParse(e.code.substring(3));
+    if (parsed != null) return DirectException(parsed, msg);
+  }
+  return switch (e.code) {
+    'UNAVAILABLE' || 'UNSUPPORTED' => DirectException(ModStatus.unsupported.code, msg),
+    'PERMISSION_DENIED' => DirectException(ModStatus.permissionDenied.code, msg),
+    'INVALID_ARG' => DirectException(ModStatus.invalidArg.code, msg),
+    'NOT_FOUND' => DirectException(ModStatus.notFound.code, msg),
+    'CANCELLED' => DirectException(ModStatus.cancelled.code, msg),
+    _ => DirectException(ModStatus.ioError.code, msg),
+  };
+}
+
+/// Maps a Flutter MethodChannel error ([MissingPluginException], [PlatformException], or generic) to [DirectException].
+DirectException nvMapChannelError(Object error, {String pluginName = 'NativeView'}) => switch (error) {
+      MissingPluginException(:final message) =>
+        DirectException(ModStatus.unsupported.code, message ?? '$pluginName Flutter plugin not registered'),
+      PlatformException() => nvMapPlatformException(error),
+      _ => DirectException(ModStatus.ioError.code, '$error'),
+    };
+
+/// Shared lifecycle base for host-bound [NvTableOverlay] mount widgets (`initState`, host-swap
+/// release on `didUpdateWidget`, and teardown on `dispose`).
+abstract class NvHostOverlayState<W extends StatefulWidget, H extends Object, S> extends State<W> {
+  final Object viewToken = Object();
+
+  H hostOf(W widget);
+  S snapshotOf(W widget);
+  void syncBinding(H host, S snapshot);
+  void releaseBinding(H host);
+
+  @override
+  void initState() {
+    super.initState();
+    syncBinding(hostOf(widget), snapshotOf(widget));
+  }
+
+  @override
+  void didUpdateWidget(covariant W oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final prevHost = hostOf(oldWidget);
+    if (!identical(prevHost, hostOf(widget))) releaseBinding(prevHost);
+    syncBinding(hostOf(widget), snapshotOf(widget));
+  }
+
+  @override
+  void dispose() {
+    releaseBinding(hostOf(widget));
+    super.dispose();
+  }
+}
+
+/// Mounts the platform-native Flutter PlatformView (`HtmlElementView` / `UiKitView` / `AppKitView`
+/// / `AndroidView`) for [sessionId], or `SizedBox.shrink()` when unbound (`sessionId <= 0`).
+Widget nvBuildOverlayPlatformView({
+  required int sessionId,
+  required String viewType,
+  required Map<String, Object?> creationParams,
+  TargetPlatform? platformOverride,
+}) {
+  if (sessionId <= 0) return const SizedBox.shrink();
+  final key = ValueKey<int>(sessionId);
+  if (kIsWeb) return HtmlElementView(key: key, viewType: viewType, creationParams: creationParams);
+  return switch (platformOverride ?? defaultTargetPlatform) {
+    TargetPlatform.iOS => UiKitView(key: key, viewType: viewType, creationParams: creationParams, creationParamsCodec: const StandardMessageCodec()),
+    TargetPlatform.macOS => AppKitView(key: key, viewType: viewType, creationParams: creationParams, creationParamsCodec: const StandardMessageCodec()),
+    TargetPlatform.android => AndroidView(key: key, viewType: viewType, creationParams: creationParams, creationParamsCodec: const StandardMessageCodec()),
+    _ => SizedBox.expand(key: key),
+  };
 }

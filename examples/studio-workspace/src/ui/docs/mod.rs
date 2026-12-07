@@ -12,16 +12,17 @@ mod block_card;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
 use nativeview_app::use_direct_host;
+use nativeview_docs::{MarkdownCallbacks, MarkdownView};
 #[cfg(feature = "filesystem")]
 use nativeview_reactive::on_cleanup;
-use nativeview_reactive::untrack;
+use nativeview_reactive::{LocalSignal, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, Separator, TabList, TabTrigger,
     TabsRoot,
 };
-use nativeview_view::{For, Prop, Show, View, component, view};
+use nativeview_view::{AnyView, For, Match, Prop, Show, View, component, view};
 
 use crate::direct_host;
 #[cfg(feature = "filesystem")]
@@ -56,6 +57,8 @@ fn doc_pill(s: &StudioStyle, label: &str, active: bool) -> TypedStyle {
 pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View {
     let store = use_studio();
     let host = use_direct_host();
+    let host_preview = host.clone();
+    let rendered_preview = LocalSignal::new(false);
     let compact = compact.into_copy();
     let is_mobile = is_mobile.into_copy();
 
@@ -237,41 +240,150 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
         Show::new(
             move || store.docs.with(|d| d.doc_markdown_preview_open),
             move || {
+                let host_md = host_preview.clone();
                 view! {
                     Card(
                         variant: CardVariant::Outlined,
                         test_id: "doc-markdown-preview",
                         padding: 8.0,
-                        gap: 4.0,
+                        gap: 6.0,
                         nv_style: move || {
                             let s = use_studio_style();
                             TypedStyle::new()
                                 .width_pct(100.0)
                                 .flex_shrink(0.0)
                                 .padding(8.0)
-                                .gap(4.0)
+                                .gap(6.0)
                                 .bg(s.t.surface.sunken)
                                 .radius(s.m.button_radius as f32)
                                 .framed(s.control(true))
                         },
                     ) {
-                        Text(
-                            "MARKDOWN EXPORT",
-                            style: move || text_style(use_studio_style().t.text.link, 9.0),
-                        )
-                        Text(
-                            move || {
-                                store.docs.with(|d| {
-                                    d.docs
-                                        .iter()
-                                        .find(|doc| doc.id == d.active_doc_id)
-                                        .or_else(|| d.docs.first())
-                                        .map(|doc| doc.to_markdown())
-                                        .unwrap_or_default()
-                                })
+                        Node(
+                            style: TypedStyle::new()
+                                .width_pct(100.0)
+                                .flex_row()
+                                .justify_content(FlexJustify::SpaceBetween)
+                                .align_items(FlexAlign::Center)
+                                .gap(6.0),
+                        ) {
+                            Text(
+                                move || {
+                                    if rendered_preview.get() {
+                                        "MARKDOWN PREVIEW"
+                                    } else {
+                                        "MARKDOWN EXPORT"
+                                    }
+                                },
+                                style: move || text_style(use_studio_style().t.text.link, 9.0),
+                            )
+                            Node(style: row_center(4.0)) {
+                                Button(
+                                    variant: ButtonVariant::Secondary,
+                                    size: ButtonSize::Sm,
+                                    test_id: "doc-md-mode-raw",
+                                    nv_style: move || {
+                                        doc_pill(&use_studio_style(), "Raw", !rendered_preview.get())
+                                    },
+                                    on_press: move |()| rendered_preview.set(false),
+                                ) {
+                                    "Raw"
+                                }
+                                Button(
+                                    variant: ButtonVariant::Secondary,
+                                    size: ButtonSize::Sm,
+                                    test_id: "doc-md-mode-rendered",
+                                    nv_style: move || {
+                                        doc_pill(
+                                            &use_studio_style(),
+                                            "Rendered",
+                                            rendered_preview.get(),
+                                        )
+                                    },
+                                    on_press: move |()| rendered_preview.set(true),
+                                ) {
+                                    "Rendered"
+                                }
+                            }
+                        }
+                        {Match::new(
+                            move || rendered_preview.get(),
+                            move |is_rendered: &bool| {
+                                if *is_rendered {
+                                    let host_copy = host_md.clone();
+                                    let host_link = host_md.clone();
+                                    let cbs = MarkdownCallbacks::new()
+                                        .with_on_copy_code(move |code| {
+                                            let services = store.services();
+                                            let _ = direct_host::copy_text(
+                                                Some(&host_copy),
+                                                Some(services.slots()),
+                                                code,
+                                            );
+                                            direct_host::haptic_selection(
+                                                Some(&host_copy),
+                                                Some(services.slots()),
+                                            );
+                                            let bytes = code.len();
+                                            store.update(|st| {
+                                                st.set_status_notice(format!(
+                                                    "Code snippet copied ({bytes}B)"
+                                                ));
+                                            });
+                                        })
+                                        .with_on_link(move |href| {
+                                            let services = store.services();
+                                            let _ = direct_host::open_external_url(
+                                                Some(&host_link),
+                                                Some(services.slots()),
+                                                href,
+                                            );
+                                            let msg = format!("Link activated: {href}");
+                                            store.update(|st| st.set_status_notice(msg));
+                                        })
+                                        .with_on_link_context_menu(move |ctx| {
+                                            let msg = format!(
+                                                "Link menu: {} ({})",
+                                                ctx.label, ctx.href
+                                            );
+                                            store.update(|st| st.set_status_notice(msg));
+                                        });
+                                    AnyView::new(
+                                        MarkdownView::new(move || {
+                                            store.docs.with(|d| {
+                                                d.docs
+                                                    .iter()
+                                                    .find(|doc| doc.id == d.active_doc_id)
+                                                    .or_else(|| d.docs.first())
+                                                    .map(|doc| doc.to_markdown())
+                                                    .unwrap_or_default()
+                                            })
+                                        })
+                                        .callbacks(Some(cbs))
+                                        .scope_prefix("studio-doc-md".to_owned())
+                                        .test_id(Some("doc-markdown-rendered".to_owned())),
+                                    )
+                                } else {
+                                    AnyView::new(view! {
+                                        Text(
+                                            move || {
+                                                store.docs.with(|d| {
+                                                    d.docs
+                                                        .iter()
+                                                        .find(|doc| doc.id == d.active_doc_id)
+                                                        .or_else(|| d.docs.first())
+                                                        .map(|doc| doc.to_markdown())
+                                                        .unwrap_or_default()
+                                                })
+                                            },
+                                            style: move || {
+                                                text_style(use_studio_style().t.text.secondary, 10.0)
+                                            },
+                                        )
+                                    })
+                                }
                             },
-                            style: move || text_style(use_studio_style().t.text.secondary, 10.0),
-                        )
+                        )}
                     }
                 }
             },

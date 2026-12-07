@@ -124,6 +124,93 @@ fn scroll_axes_enforced_across_clamp_delta_and_reconcile() {
 }
 
 #[test]
+fn is_scroll_container_recognizes_visual_overflow_responsive_media_and_scroll_axes() {
+    use nativeview_tables::tables::{Responsive, ResponsiveRules};
+    use nativeview_tables::{MediaQuery, ResponsiveRule, RowPatch, StylePatchExt};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (plain_hidden, vis_auto, media_auto, scroll_none) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(1000.0))
+            .height(Length::points(400.0))
+            .flex_direction(FlexDirection::Row);
+
+        let plain_hidden = tx.create();
+        tx.edit::<Layout>(plain_hidden)
+            .width(Length::points(100.0))
+            .height(Length::points(200.0));
+        tx.edit::<Visual>(plain_hidden)
+            .overflow_x(Overflow::Hidden)
+            .overflow_y(Overflow::Hidden);
+
+        let vis_auto = tx.create();
+        tx.edit::<Layout>(vis_auto)
+            .width(Length::points(100.0))
+            .height(Length::points(200.0));
+        tx.edit::<Visual>(vis_auto)
+            .overflow_x(Overflow::Hidden)
+            .overflow_y(Overflow::Auto);
+
+        let media_auto = tx.create();
+        tx.edit::<Layout>(media_auto)
+            .width(Length::points(100.0))
+            .height(Length::points(200.0));
+        tx.edit::<Visual>(media_auto)
+            .overflow_x(Overflow::Hidden)
+            .overflow_y(Overflow::Hidden);
+        let rules = ResponsiveRules::new(vec![ResponsiveRule {
+            query: MediaQuery::max_width(899),
+            patch: RowPatch::new().overflow_y(Overflow::Auto),
+        }]);
+        tx.edit::<Responsive>(media_auto).rules(Some(&rules));
+
+        let scroll_none = tx.create();
+        tx.edit::<Layout>(scroll_none)
+            .width(Length::points(100.0))
+            .height(Length::points(200.0));
+        tx.edit::<Scroll>(scroll_none).axes(ScrollAxes::None);
+
+        tx.set_children(NodeId::ROOT, &[plain_hidden, vis_auto, media_auto, scroll_none]);
+        tx.commit_into(&mut changes);
+        (plain_hidden, vis_auto, media_auto, scroll_none)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 1000.0,
+        height: 400.0,
+        scale_factor: 1.0,
+    });
+    scene.commit_frame(&store, &changes);
+
+    assert!(!scene.is_scroll_container(&store, plain_hidden));
+    assert!(scene.is_scroll_container(&store, vis_auto));
+    assert!(!scene.is_scroll_container(&store, media_auto));
+    assert!(!scene.is_scroll_container(&store, scroll_none));
+    assert_eq!(scene.hit_test_scroll_container(&store, 50.0, 50.0), None);
+    assert_eq!(scene.hit_test_scroll_container(&store, 150.0, 50.0), Some(vis_auto));
+    assert_eq!(scene.hit_test_scroll_container(&store, 250.0, 50.0), None);
+    assert_eq!(scene.hit_test_scroll_container(&store, 350.0, 50.0), None);
+
+    // Narrow viewport (< 900px) activates the `@media (max-width: 899)` `overflow_y: Auto` rule.
+    scene.set_viewport(Viewport {
+        width: 390.0,
+        height: 400.0,
+        scale_factor: 1.0,
+    });
+    scene.commit_frame(&store, &ChangeSet::default());
+    assert!(scene.is_scroll_container(&store, media_auto));
+    let r = scene.layout_of(media_auto).expect("media_auto rect");
+    assert_eq!(
+        scene.hit_test_scroll_container(&store, r.x + r.width * 0.5, r.y + r.height * 0.5),
+        Some(media_auto)
+    );
+}
+
+#[test]
 fn shift_wheel_normalization_matrix_and_zero_macos_double_swap() {
     assert_eq!(normalize_shift_wheel(0.0, 40.0, true), (40.0, 0.0));
     assert_eq!(normalize_shift_wheel(0.0, -48.0, true), (-48.0, 0.0));

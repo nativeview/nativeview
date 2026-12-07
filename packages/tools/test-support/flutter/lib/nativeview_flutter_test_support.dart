@@ -4,6 +4,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io' show ZLibCodec;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -59,16 +60,36 @@ final class FakeNvCanvasController extends ChangeNotifier implements NvCanvasCon
 
   SceneReader _scene;
   final Map<int, (Key64, Uint8List)> payloads = <int, (Key64, Uint8List)>{};
+  late final InMemorySceneResources _resources = InMemorySceneResources(payloads);
   final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
   final ValueNotifier<int> _closeTarget = ValueNotifier<int>(0);
   final ValueNotifier<int> _focused = ValueNotifier<int>(0);
   bool _disposed = false;
+  int _frameCount = 0;
 
   void publish(SceneReader next) {
     _scene = next;
+    _frameCount++;
     notifyListeners();
   }
 
+  @override
+  RuntimeSession get session =>
+      throw UnimplementedError('FakeNvCanvasController has no native RuntimeSession');
+  @override
+  ValueChanged<RuntimeEvent>? onEvent;
+  @override
+  ValueChanged<RuntimeEvent>? onAppEvent;
+  @override
+  Exception? lastError;
+  @override
+  int get lastTickDemand => nvTickDemandIdle;
+  @override
+  bool get hasDeferredTickTimer => false;
+  @override
+  double get lastFrameDelta => 0;
+  @override
+  int get frameCount => _frameCount;
   @override
   bool get isDisposed => _disposed;
   @override
@@ -86,11 +107,43 @@ final class FakeNvCanvasController extends ChangeNotifier implements NvCanvasCon
   @override
   String? get defaultFontFamily => null;
   @override
-  NvSceneResources get resources => InMemorySceneResources(payloads);
+  NvSceneResources get resources => _resources;
+  @override
+  void attachApp(ffi.DynamicLibrary app, {String symbol = 'nv_get_interface'}) {}
+  @override
+  void detachApp() {}
+  @override
+  void pair(String uri, {String token = ''}) {}
+  @override
+  void unpair() {}
+  @override
+  void submitFrame(Uint8List nv02) {}
+  @override
+  bool setProps(Map<String, Object?> props) => false;
+  @override
+  void restoreState(Uint8List state) {}
+  @override
+  bool applyHotPatch(Uint8List patch) => false;
+  @override
+  void sendCommand(String name, [Map<String, Object?> args = const <String, Object?>{}]) {}
   @override
   T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
   @override
-  void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
+  void dispatch(List<RuntimeEvent> events) {
+    dispatched.addAll(events);
+    final listener = onEvent;
+    if (listener != null) {
+      events.forEach(listener);
+    }
+  }
+  @override
+  int dispatchPointer(RuntimeEvent sample) {
+    dispatched.add(sample);
+    onEvent?.call(sample);
+    return 0;
+  }
+  @override
+  bool dispatchWheel(int nodeId, Offset delta, {int timestampUs = 0}) => false;
   @override
   void reportFocus(int nodeId, {required bool focused}) {}
   @override
@@ -114,15 +167,26 @@ final class FakeNvCanvasController extends ChangeNotifier implements NvCanvasCon
   @override
   bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) => false;
   @override
+  bool traverseFocus({
+    required bool reverse,
+    int flags = nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView,
+  }) =>
+      false;
+  @override
+  void applyTickDemand(int demand, int nextTickMs) {}
+  @override
+  void scheduleTick() {}
+  @override
+  MemoryTrimReport? notifyMemoryPressure(NvMemoryPressureLevel level) => null;
+  @override
+  bool tick([double dtSeconds = 0]) => false;
+  @override
   void dispose() {
     _disposed = true;
     _closeTarget.dispose();
     _focused.dispose();
     super.dispose();
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 final class _Table {

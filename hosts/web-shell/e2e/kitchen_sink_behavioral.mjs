@@ -415,10 +415,98 @@ export async function runKitchenSinkBehavioralSuite({
   ) {
     throw new Error(`Combobox top-layer/ARIA/width check failed: ${JSON.stringify(cbCheck)}`);
   }
+  // Regression checks for `overlay_anchor.rs` (AUTO_SIZE popover):
+  // (a) Scrolling inside the open listbox itself must preserve `scrollTop` and respect author `max-height`.
+  // (b) Scrolling an ancestor container (`ks-main-scroll`) must reposition the popover to follow the anchor.
+  // (c) Opening near the bottom viewport edge flips above the anchor on Pass 1 (`position-area: none`).
+  const anchorScrollCheck = await evalJs(
+    cdp,
+    `(() => {
+      const inp = document.querySelector('[data-testid="ks-combobox-single-input"]');
+      const lb = document.querySelector('[data-testid="ks-combobox-single-listbox"]');
+      const scroller = document.querySelector('[data-testid="ks-main-scroll"]');
+      const prevMaxH = lb.style.maxHeight;
+      // Force scrollable overflow inside the listbox and fire a capture-phase scroll event on it.
+      lb.style.maxHeight = '90px';
+      lb.scrollTop = 36;
+      const beforeSelfScroll = lb.scrollTop;
+      lb.dispatchEvent(new Event('scroll', { bubbles: false }));
+      const afterSelfScroll = lb.scrollTop;
+      const posArea = lb.style.positionArea || getComputedStyle(lb).positionArea;
+      // Scroll ancestor container and confirm the open popover follows the anchor's top delta.
+      const beforeTop = lb.getBoundingClientRect().top;
+      const beforeAnchorTop = inp.getBoundingClientRect().top;
+      const prevScrollTop = scroller.scrollTop;
+      scroller.scrollTop = prevScrollTop + 60;
+      scroller.dispatchEvent(new Event('scroll', { bubbles: false }));
+      const afterTop = lb.getBoundingClientRect().top;
+      const afterAnchorTop = inp.getBoundingClientRect().top;
+      scroller.scrollTop = prevScrollTop;
+      scroller.dispatchEvent(new Event('scroll', { bubbles: false }));
+      lb.style.maxHeight = prevMaxH;
+      return {
+        beforeSelfScroll,
+        afterSelfScroll,
+        posArea,
+        anchorDelta: afterAnchorTop - beforeAnchorTop,
+        popoverDelta: afterTop - beforeTop,
+      };
+    })()`
+  );
+  if (
+    anchorScrollCheck.beforeSelfScroll <= 0 ||
+    Math.abs(anchorScrollCheck.afterSelfScroll - anchorScrollCheck.beforeSelfScroll) > 1 ||
+    (Math.abs(anchorScrollCheck.anchorDelta) > 5 &&
+      Math.abs(anchorScrollCheck.popoverDelta - anchorScrollCheck.anchorDelta) > 8)
+  ) {
+    throw new Error(`AUTO_SIZE overlay_anchor scroll/preservation check failed: ${JSON.stringify(anchorScrollCheck)}`);
+  }
   await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await waitForCondition(
     cdp,
     "Combobox closed on Escape",
+    () => document.querySelector('[data-testid="ks-combobox-single-input"]')?.getAttribute("aria-expanded") === "false"
+  );
+  // Pass-1 bottom-edge flip: position the single Combobox input near the bottom of the viewport
+  // BEFORE opening and assert the listbox flips above it immediately on Pass 1 inside the viewport.
+  await evalJs(
+    cdp,
+    `(() => {
+      const inp = document.querySelector('[data-testid="ks-combobox-single-input"]');
+      const scroller = document.querySelector('[data-testid="ks-main-scroll"]');
+      const r = inp.getBoundingClientRect();
+      const targetTop = window.innerHeight - 60;
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + (r.top - targetTop));
+    })()`
+  );
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-combobox-single-input"]').click()`);
+  await waitForCondition(
+    cdp,
+    "Combobox opened near viewport bottom",
+    () => Boolean(document.querySelector('[data-testid="ks-combobox-single-listbox"]')?.matches(":popover-open"))
+  );
+  const pass1Flip = await evalJs(
+    cdp,
+    `(() => {
+      const inp = document.querySelector('[data-testid="ks-combobox-single-input"]');
+      const lb = document.querySelector('[data-testid="ks-combobox-single-listbox"]');
+      const ir = inp.getBoundingClientRect();
+      const lbr = lb.getBoundingClientRect();
+      return {
+        posArea: lb.style.positionArea,
+        inViewport: lbr.top >= -1 && lbr.bottom <= window.innerHeight + 1,
+        anchorNearBottom: ir.bottom > window.innerHeight - 120,
+        flippedAbove: lbr.bottom <= ir.top + 4,
+      };
+    })()`
+  );
+  if (!pass1Flip.inViewport || (pass1Flip.anchorNearBottom && !pass1Flip.flippedAbove) || pass1Flip.posArea !== "none") {
+    throw new Error(`Pass-1 AUTO_SIZE overlay_anchor flip check failed: ${JSON.stringify(pass1Flip)}`);
+  }
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "Combobox closed after Pass-1 flip check",
     () => document.querySelector('[data-testid="ks-combobox-single-input"]')?.getAttribute("aria-expanded") === "false"
   );
   // Click Combobox again -> reopens on 1st click, select "swift" option -> updates value & closes;
@@ -705,6 +793,23 @@ export async function runKitchenSinkBehavioralSuite({
     "Dialog Escape restored focus to ks-open-dialog",
     () => document.activeElement?.getAttribute("data-testid") === "ks-open-dialog"
   );
+  // Button close must also restore focus to ks-open-dialog and ks-open-modal.
+  await clickElement(cdp, findByTestId("ks-open-dialog"), "Reopen Dialog for button-close focus check");
+  await waitForCondition(cdp, "Dialog open for button-close", () => Boolean(document.querySelector('[data-testid="ks-dialog"]')?.matches(":modal")));
+  await clickElement(cdp, findByTestId("ks-dialog-close"), "Close Dialog via button");
+  await waitForCondition(
+    cdp,
+    "Dialog button close restored focus to ks-open-dialog",
+    () => !document.querySelector('[data-testid="ks-dialog"]') && document.activeElement?.getAttribute("data-testid") === "ks-open-dialog"
+  );
+  await clickElement(cdp, findByTestId("ks-open-modal"), "Open Modal for button-close focus check");
+  await waitForCondition(cdp, "Modal open for button-close", () => Boolean(document.querySelector('[data-testid="ks-modal"]')?.matches(":modal")));
+  await clickElement(cdp, findByTestId("ks-modal-close"), "Close Modal via button");
+  await waitForCondition(
+    cdp,
+    "Modal button close restored focus to ks-open-modal",
+    () => !document.querySelector('[data-testid="ks-modal"]') && document.activeElement?.getAttribute("data-testid") === "ks-open-modal"
+  );
 
   // BottomSheet: opens in top layer docked at bottom, grab cursor, downward pointer drag dismisses/snaps!
   await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet Half");
@@ -769,6 +874,11 @@ export async function runKitchenSinkBehavioralSuite({
     await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await waitForCondition(cdp, "BottomSheet closed", () => !document.querySelector('[data-testid="ks-bottom-sheet"]'));
   }
+  await waitForCondition(
+    cdp,
+    "BottomSheet dismiss restored focus to ks-sheet-half",
+    () => document.activeElement?.getAttribute("data-testid") === "ks-sheet-half"
+  );
 
   // Top-Layer Portal Clip Escape: Popover + Modal Dialog declared inside `overflow: hidden` `ks-portal-clip-box`,
   // plus MANUAL Toast non-blocking behavior and shift-free modal scroll lock.
@@ -1406,20 +1516,37 @@ export async function runKitchenSinkBehavioralSuite({
       }
     }
     if (secTid === "section-forms") {
-      // Mobile (390x844) Forms interaction: reset -> Needs Fix -> submit error -> Fill Sample -> Valid -> Submit success -> Reset.
-      await clickElement(cdp, findByTestId("ks-form-reset"), "Mobile reset form before validation QA");
-      await waitForCondition(
+      // Mobile (390x844) Forms interaction:
+      // 1. Assert freshly-mounted initial state BEFORE clicking reset (Clean + Needs Fix, zero premature errors).
+      const initialForm = await evalJs(
         cdp,
-        "Mobile form shows Needs Fix and no error banner after reset",
-        () => {
+        `(() => {
           const card = document.querySelector('[data-testid="ks-form-card"]')?.textContent || "";
-          return card.includes("Needs Fix") && !document.querySelector('[data-testid="ks-form-status"]');
-        }
+          return {
+            clean: card.includes("Clean"),
+            needsFix: card.includes("Needs Fix"),
+            emailErr: Boolean(document.getElementById("ks-input-email-error")),
+            status: Boolean(document.querySelector('[data-testid="ks-form-status"]')),
+          };
+        })()`
       );
-      await clickElement(cdp, findByTestId("ks-form-submit"), "Mobile submit empty form");
+      if (!initialForm.clean || !initialForm.needsFix || initialForm.emailErr || initialForm.status) {
+        throw new Error(`Initial mobile Forms state wrong before reset: ${JSON.stringify(initialForm)}`);
+      }
+      // 2. Blur on empty email triggers `on_blur` touch -> reveals email error without submit banner.
+      await clickElement(cdp, findByTestId("ks-input-email"), "Mobile focus email for on_blur");
+      await evalJs(cdp, `document.querySelector('[data-testid="ks-input-email"]')?.blur()`);
       await waitForCondition(
         cdp,
-        "Mobile form validation errors and role=status banner visible",
+        "Mobile email on_blur revealed error",
+        () => Boolean(document.getElementById("ks-input-email-error"))
+      );
+      // 3. Pressing Enter inside email triggers `on_submit` -> surfaces role=status banner.
+      await clickElement(cdp, findByTestId("ks-input-email"), "Mobile focus email for Enter on_submit");
+      await pressKey(cdp, { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+      await waitForCondition(
+        cdp,
+        "Mobile form Enter on_submit revealed role=status banner",
         () => {
           const st = document.querySelector('[data-testid="ks-form-status"]');
           return Boolean(
@@ -1446,6 +1573,14 @@ export async function runKitchenSinkBehavioralSuite({
           )
       );
       await clickElement(cdp, findByTestId("ks-form-reset"), "Mobile reset form after submit");
+      await waitForCondition(
+        cdp,
+        "Mobile form returned to Clean + Needs Fix after reset",
+        () => {
+          const card = document.querySelector('[data-testid="ks-form-card"]')?.textContent || "";
+          return card.includes("Clean") && card.includes("Needs Fix") && !document.querySelector('[data-testid="ks-form-status"]');
+        }
+      );
       const mobileAutofill = await evalJs(
         cdp,
         `(() => {
@@ -1469,12 +1604,17 @@ export async function runKitchenSinkBehavioralSuite({
       ) {
         throw new Error(`Mobile autofill/a11y check failed: ${JSON.stringify(mobileAutofill)}`);
       }
-      // Appearance polarity switch on mobile: Auto -> Light -> Dark -> Auto visibly changes root backgroundColor.
-      const bgBefore = await evalJs(
+      // Appearance polarity switch on mobile: Light vs Dark explicitly compared (independent of host OS default).
+      await clickElement(cdp, findByTestId("ks-theme-toggle"), "Mobile theme Auto -> Light");
+      await waitForCondition(
+        cdp,
+        "Mobile theme switched to Light",
+        () => (document.querySelector('[data-testid="ks-theme-toggle"]')?.textContent || "").includes("Theme: Light")
+      );
+      const bgLight = await evalJs(
         cdp,
         `getComputedStyle(document.querySelector('[data-testid="kitchen-sink-root"]')).backgroundColor`
       );
-      await clickElement(cdp, findByTestId("ks-theme-toggle"), "Mobile theme Auto -> Light");
       await clickElement(cdp, findByTestId("ks-theme-toggle"), "Mobile theme Light -> Dark");
       await waitForCondition(
         cdp,
@@ -1491,8 +1631,8 @@ export async function runKitchenSinkBehavioralSuite({
         "Mobile theme restored to Auto",
         () => (document.querySelector('[data-testid="ks-theme-toggle"]')?.textContent || "").includes("Theme: Auto")
       );
-      if (bgDark === bgBefore) {
-        throw new Error(`Expected Theme: Dark background (${bgDark}) to differ from initial light OS Auto background (${bgBefore})`);
+      if (bgLight === bgDark) {
+        throw new Error(`Expected Theme: Light background (${bgLight}) to differ from Theme: Dark (${bgDark})`);
       }
     }
   }

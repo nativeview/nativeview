@@ -42,6 +42,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
     let sheet_open = LocalSignal::new(false);
     let sheet_detent_idx = LocalSignal::new(1usize);
     let sheet_detent_label = LocalSignal::new("Half (50%)".to_owned());
+    let sheet_opener = LocalSignal::new("ks-sheet-half");
 
     let pseudo = move || handle.read_state().pseudo_locale;
 
@@ -266,6 +267,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
                             style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                         ) {
                             Button(
+                                id: "ks-sheet-peek",
                                 test_id: "ks-sheet-peek",
                                 variant: move || {
                                     if sheet_detent_idx.get() == 0 {
@@ -276,6 +278,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
                                 },
                                 size: ButtonSize::Sm,
                                 on_press: move |()| {
+                                    sheet_opener.set("ks-sheet-peek");
                                     sheet_detent_idx.set(0);
                                     sheet_detent_label.set("Peek (25%)".to_owned());
                                     sheet_open.set(true);
@@ -284,6 +287,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
                                 Text("Peek")
                             }
                             Button(
+                                id: "ks-sheet-half",
                                 test_id: "ks-sheet-half",
                                 variant: move || {
                                     if sheet_detent_idx.get() == 1 {
@@ -294,6 +298,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
                                 },
                                 size: ButtonSize::Sm,
                                 on_press: move |()| {
+                                    sheet_opener.set("ks-sheet-half");
                                     sheet_detent_idx.set(1);
                                     sheet_detent_label.set("Half (50%)".to_owned());
                                     sheet_open.set(true);
@@ -302,6 +307,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
                                 Text("Half")
                             }
                             Button(
+                                id: "ks-sheet-full",
                                 test_id: "ks-sheet-full",
                                 variant: move || {
                                     if sheet_detent_idx.get() == 2 {
@@ -312,6 +318,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
                                 },
                                 size: ButtonSize::Sm,
                                 on_press: move |()| {
+                                    sheet_opener.set("ks-sheet-full");
                                     sheet_detent_idx.set(2);
                                     sheet_detent_label.set("Full (92%)".to_owned());
                                     sheet_open.set(true);
@@ -541,6 +548,7 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
             BottomSheet(
                 test_id: "ks-bottom-sheet",
                 open: sheet_open,
+                previous_focus: move || Some(sheet_opener.get()),
                 detents: vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
                 initial_detent: sheet_detent_idx,
                 viewport_height: 760.0,

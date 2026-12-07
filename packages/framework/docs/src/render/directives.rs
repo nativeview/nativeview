@@ -15,7 +15,9 @@ use crate::render::blocks::BlocksView;
 use crate::render::live_demo::LiveDemoView;
 use crate::render::{focusable_mod, html_data_attrs, html_hard_nav_mod};
 use crate::route::DocsRoute;
-use crate::state::{navigate_to_target, use_docs_state};
+use nativeview_reactive::LocalSignal;
+use crate::hooks::try_use_docs_state;
+use crate::render::markdown::dispatch_markdown_link;
 use crate::theme::callout_tone;
 
 /// Renders any fenced `:::` [`DirectiveBlock`].
@@ -167,7 +169,7 @@ pub fn TabsDirectiveView(
     group_key: String,
     default_label: Option<String>,
 ) -> impl View {
-    let state = use_docs_state();
+    let state = try_use_docs_state();
     if items.is_empty() {
         return AnyView::empty();
     }
@@ -175,6 +177,7 @@ pub fn TabsDirectiveView(
     let fallback_label = default_label
         .filter(|d| items.iter().any(|it| it.label == *d))
         .unwrap_or_else(|| items[0].label.clone());
+    let local_tab = LocalSignal::new(fallback_label.clone());
     let clean_key = sanitize_tid(&group_key);
     let group_for_value = group_key.clone();
     let fallback_for_value = fallback_label.clone();
@@ -216,12 +219,21 @@ pub fn TabsDirectiveView(
 
     AnyView::new(
         TabsRoot::new()
-            .value(move || Some(state.active_tab(&group_for_value, &fallback_for_value)))
+            .value(move || {
+                Some(state.map_or_else(
+                    || local_tab.get(),
+                    |s| s.active_tab(&group_for_value, &fallback_for_value),
+                ))
+            })
             .default_value(fallback_label)
             .id_prefix(format!("docs-tabs-{clean_key}"))
             .test_id(format!("docs-tabs-{clean_key}"))
             .on_change(move |next: String| {
-                state.set_active_tab(group_for_change.clone(), next);
+                if let Some(s) = state {
+                    s.set_active_tab(group_for_change.clone(), next);
+                } else {
+                    local_tab.set(next);
+                }
             })
             .children((tab_list, panels)),
     )
@@ -309,8 +321,8 @@ pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> impl 
 /// Responsive cards grid shared by `:::cards`, `<Cards>`, and `<Card>`.
 #[component]
 pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> impl View {
-    let state = use_docs_state();
-    let config = state.config();
+    let state = try_use_docs_state();
+    let config = state.map(|s| s.config());
 
     let grid_style = TypedStyle::new()
         .width_pct(100.0)
@@ -323,18 +335,21 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> impl View {
         .into_iter()
         .enumerate()
         .map(|(idx, card)| {
-            let target = card.href.as_deref().and_then(|h| {
-                DocsRoute::parse_link_target(h)
-                    .map(|(r, a)| (r.map(|rt| config.docs_route_for_content(rt.as_str())), a))
+            let target = config.as_ref().and_then(|cfg| {
+                card.href.as_deref().and_then(|h| {
+                    DocsRoute::parse_link_target(h)
+                        .map(|(r, a)| (r.map(|rt| cfg.docs_route_for_content(rt.as_str())), a))
+                })
             });
-            let resolved_href = card.href.as_deref().map(|h| match &target {
-                Some((Some(r), Some(a))) => {
-                    format!("{}#{a}", config.resolve_href(r.as_str()))
+            let resolved_href = card.href.as_deref().map(|h| match (&config, &target) {
+                (Some(cfg), Some((Some(r), Some(a)))) => {
+                    format!("{}#{a}", cfg.resolve_href(r.as_str()))
                 }
-                Some((Some(r), None)) => config.resolve_href(r.as_str()),
-                Some((None, Some(a))) => format!("#{a}"),
+                (Some(cfg), Some((Some(r), None))) => cfg.resolve_href(r.as_str()),
+                (_, Some((None, Some(a)))) => format!("#{a}"),
                 _ => h.to_string(),
             });
+            let press_href = resolved_href.clone();
             let has_href = resolved_href.is_some();
             let is_hard_nav = has_href && target.is_none();
 
@@ -384,8 +399,8 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> impl View {
                     }
                 })
                 .on_press(move |_| {
-                    if let Some((route, anchor)) = target.clone() {
-                        navigate_to_target(state, route, anchor);
+                    if let Some(ref href) = press_href {
+                        dispatch_markdown_link(state, target.clone(), href);
                     }
                 })
                 .child(
