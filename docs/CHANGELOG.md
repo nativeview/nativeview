@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `InfiniteCanvas` Pan/Zoom Viewport & `PieceTable` Virtualized `CodeEditor` (`nativeview-ui`)
+
+- **Infinite Pan/Zoom Canvas (`packages/framework/ui/src/components/canvas_viewport/`)**:
+  - Added pure 2D camera and spatial culling types `CanvasPoint`, `CanvasRect`, `HasCanvasBounds`, `CanvasItem<K>`, `CanvasKeyAction`, and `CanvasCamera` (`InfiniteCanvasState`) supporting exact world/screen coordinate transforms, cursor-pinned `zoom_at(screen_x, screen_y, factor)`, `fit_bounds`, `minimap_viewport`, keyboard navigation (`+`/`-`/`0`/`Arrow*`), and zero-allocation `cull_visible_indices` reusing a caller-owned `Vec<usize>`.
+  - Added `Copy` reactive `InfiniteCanvasHandle` (`use_infinite_canvas`) and `InfiniteCanvas` applying compositor-only `Transform2D::translate(pan_x, pan_y).with_scale(zoom).with_origin(0.0, 0.0)` on the world layer, pointer-captured panning via `PanNodeExt::on_pan`, wheel/pinch zoom-around-cursor, and `ForKeyed` frustum culling.
+- **Piece-Table Buffer & Virtualized Code Editor (`packages/framework/ui/src/components/code_editor/`)**:
+  - Added UTF-8-safe `PieceTable` with immutable `original` + append-only `add` buffers, precomputed newline offset indices for zero-allocation `Cow::Borrowed` line lookups across 100,000-line documents, in-place adjacent typing coalescing, and bounded transactional undo/redo backed by `UndoRedoStack`.
+  - Added headless `CodeEditorState`, `CodeSelection`, `CodeEditorConfig`, `CodeSpan`, `CodeTokenKind`, `resolve_line_spans`, and `LineTokenizer` supporting smart auto-indented newlines, single- and multi-line `Tab`/`Shift+Tab` indent/outdent, word-jump navigation, `Home`/`End`/`PageUp`/`PageDown`, `Cmd/Ctrl+A/Z/Shift+Z/Y`, and `Theme.syntax` coloring.
+  - Added `Copy` `CodeEditorHandle` (`use_code_editor`, `use_code_editor_with`) and virtualized `CodeEditor` built on `RowHeights` and `ForKeyed::range` rendering 100,000-line files in O(viewport) nodes with line-number gutter, active-line and selection highlights, monospace `FontStack::Mono`, `AriaRole::TextBox` (`data-multiline="true"`), and Web SSR parity.
+  - Marked `infinite-canvas-code-editor` done in `docs/progress.json`.
+- **Verification**: `cargo test -p nativeview-ui --test suite -- infinite_canvas code_editor` (6/6 passing, including `CountingAlloc == 0` with positive controls for 1,000 pan/zoom/cull cycles and 100k-line `PieceTable` lookups, O(viewport) DOM counts, and Web SSR), `cargo clippy --no-deps -p nativeview-ui --lib -- -D warnings`, `wasm32-unknown-unknown`, `cargo run --locked -p nativeview-xtask -- progress check`, and `cargo test -p nativeview-arch-invariants --test suite -- file_size`.
+
+---
+
 ## 240 Hz Stylus Prediction, Palm Rejection & Foldable Hinge Avoidance (`nativeview-physics`, `nativeview-ui`)
 
 - **Zero-Allocation Stylus Physics & Coalesced Event Bridge (`packages/core/physics/src/stylus.rs`, `packages/framework/ui/src/components/stylus.rs`)**:

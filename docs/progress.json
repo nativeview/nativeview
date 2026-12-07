@@ -1953,8 +1953,8 @@
               {
                 "id": "infinite-canvas-code-editor",
                 "name": "Infinite Pan/Zoom Canvas & Piece-Table Rich Text / Code Editor",
-                "status": "planned",
-                "evidence": "Tracked as Flagship / Vision items in docs/BACKLOG.md."
+                "status": "done",
+                "evidence": "InfiniteCanvas (CanvasCamera/InfiniteCanvasHandle with compositor-only Transform2D, cursor-pinned zoom_at, fit_bounds, minimap_viewport, and 0-alloc frustum culling) and virtualized CodeEditor (UTF-8 PieceTable backed by UndoRedoStack with typing coalescing, 0-alloc 100k-line lookups, CodeEditorState indentation/word-jump/shortcuts, pluggable LineTokenizer/CodeSpan syntax spans, and O(viewport) RowHeights + ForKeyed::range rendering) shipped in nativeview-ui."
               }
             ]
           },

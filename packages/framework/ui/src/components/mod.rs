@@ -1,6 +1,7 @@
 //! Complete accessible component catalog built on `nativeview-view`.
 
 pub mod canvas_viewport;
+pub mod code_editor;
 pub mod command_palette;
 pub(crate) mod control_chrome;
 #[cfg(feature = "virtual-list")]
@@ -67,6 +68,13 @@ pub use canvas_viewport::{
     InfiniteCanvasHandle, InfiniteCanvasState, DEFAULT_KEYBOARD_PAN_STEP,
     DEFAULT_KEYBOARD_ZOOM_FACTOR, DEFAULT_MAX_ZOOM, DEFAULT_MIN_ZOOM,
     DEFAULT_WHEEL_ZOOM_SENSITIVITY,
+};
+#[cfg(feature = "virtual-list")]
+pub use code_editor::CodeEditor;
+pub use code_editor::{
+    resolve_line_spans, use_code_editor, use_code_editor_with, CodeEditorAction,
+    CodeEditorConfig, CodeEditorHandle, CodeEditorState, CodeSelection, CodeSpan, CodeTokenKind,
+    LineTokenizer, PieceTable,
 };
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 pub use command_palette::CommandPalette;

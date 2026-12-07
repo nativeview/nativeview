@@ -148,6 +148,13 @@ pub use components::{
     DEFAULT_KEYBOARD_ZOOM_FACTOR, DEFAULT_MAX_ZOOM, DEFAULT_MIN_ZOOM,
     DEFAULT_WHEEL_ZOOM_SENSITIVITY,
 };
+#[cfg(feature = "virtual-list")]
+pub use components::CodeEditor;
+pub use components::{
+    resolve_line_spans, use_code_editor, use_code_editor_with, CodeEditorAction,
+    CodeEditorConfig, CodeEditorHandle, CodeEditorState, CodeSelection, CodeSpan, CodeTokenKind,
+    LineTokenizer, PieceTable,
+};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 pub use components::CommandPalette;
 pub use components::{
@@ -290,6 +297,13 @@ pub mod prelude {
         InfiniteCanvasHandle, InfiniteCanvasState, DEFAULT_KEYBOARD_PAN_STEP,
         DEFAULT_KEYBOARD_ZOOM_FACTOR, DEFAULT_MAX_ZOOM, DEFAULT_MIN_ZOOM,
         DEFAULT_WHEEL_ZOOM_SENSITIVITY,
+    };
+    #[cfg(feature = "virtual-list")]
+    pub use crate::components::CodeEditor;
+    pub use crate::components::{
+        resolve_line_spans, use_code_editor, use_code_editor_with, CodeEditorAction,
+        CodeEditorConfig, CodeEditorHandle, CodeEditorState, CodeSelection, CodeSpan,
+        CodeTokenKind, LineTokenizer, PieceTable,
     };
     #[cfg(all(feature = "overlays", feature = "virtual-list"))]
     pub use crate::components::CommandPalette;
