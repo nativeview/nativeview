@@ -19,7 +19,7 @@ pub const STYLE_COLOR_TEXT: u8 = 1 << 1;
 /// Core color-channel bitmask: border color (`Visual::border_color`).
 pub const STYLE_COLOR_BORDER: u8 = 1 << 2;
 
-/// Sparse, table-agnostic style extension stored inside [`StyleExtensions`] on [`TypedStyle`].
+/// Sparse, table-agnostic style extension stored on [`TypedStyle`].
 ///
 /// # Multi-extension invariant
 ///

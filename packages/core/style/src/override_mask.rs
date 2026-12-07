@@ -59,10 +59,14 @@ pub const OVERRIDE_CONTAINER_RULES: u32 = 1 << 24;
 /// Standalone modifier override bit for `Interaction::touch_action`.
 pub const OVERRIDE_TOUCH_ACTION: u32 = 1 << 25;
 
+/// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u32 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
+/// Combined extra override bits affecting the `Layout` table.
 pub const OVERRIDE_LAYOUT_EXTRA_BITS: u32 = OVERRIDE_FLEX_WRAP;
+/// Combined extra override bits affecting the `Visual` table.
 pub const OVERRIDE_VISUAL_EXTRA_BITS: u32 =
     OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y | OVERRIDE_BOX_SHADOWS | OVERRIDE_BACKGROUND_FILL;
+/// Combined extra override bits affecting the `Typography` table.
 pub const OVERRIDE_TYPO_EXTRA_BITS: u32 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_LINE_HEIGHT
     | OVERRIDE_FONT_WEIGHT
@@ -72,14 +76,17 @@ pub const OVERRIDE_TYPO_EXTRA_BITS: u32 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_OVERFLOW_WRAP
     | OVERRIDE_TEXT_DECORATION
     | OVERRIDE_USER_SELECT;
+/// Combined extra override bits affecting the `Scroll` table.
 pub const OVERRIDE_SCROLL_EXTRA_BITS: u32 =
     OVERRIDE_OVERSCROLL_X | OVERRIDE_OVERSCROLL_Y | OVERRIDE_OVERFLOW_ANCHOR;
+/// Combined extra override bits affecting the `Interaction` table.
 pub const OVERRIDE_INTERACTION_EXTRA_BITS: u32 =
     OVERRIDE_CURSOR
         | OVERRIDE_CAPTURE_MODE
         | OVERRIDE_TOUCH_ACTION
         | OVERRIDE_POINTER_EVENTS
         | OVERRIDE_STATE_RULES;
+/// Combined extra override bits affecting the `Responsive` table.
 pub const OVERRIDE_RESPONSIVE_EXTRA_BITS: u32 =
     OVERRIDE_SHOW_ON | OVERRIDE_RESPONSIVE | OVERRIDE_CONTAINER_RULES;
 
@@ -123,8 +130,11 @@ pub const fn style_mask_from_color_channels(channels: u8) -> u16 {
 /// `.style(...)` updates and clears never clobber standalone fast-lane modifiers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct StyleOverrideMask {
+    /// Overridden core layout field bits.
     pub layout: LayoutMask,
+    /// Overridden core visual/typography scalar bits.
     pub style: StyleMask,
+    /// Overridden extended layout (grid, position, display, logical spacing) bits.
     pub layout_ext: LayoutExtMask,
     /// Overridden color channels (`STYLE_COLOR_BG | STYLE_COLOR_TEXT | STYLE_COLOR_BORDER`).
     pub color_channels: u8,
@@ -133,6 +143,7 @@ pub struct StyleOverrideMask {
 }
 
 impl StyleOverrideMask {
+    /// Empty override mask blocking zero style fields.
     pub const EMPTY: Self = Self {
         layout: LayoutMask::EMPTY,
         style: StyleMask::EMPTY,
@@ -141,11 +152,13 @@ impl StyleOverrideMask {
         extra: 0,
     };
 
+    /// Creates an empty [`StyleOverrideMask`].
     #[inline]
     pub const fn new() -> Self {
         Self::EMPTY
     }
 
+    /// Returns `true` if no fields are masked as overridden.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.layout.is_empty()
@@ -167,21 +180,25 @@ impl StyleOverrideMask {
         self.color_channels | color_channels_from_style_mask(self.style.bits())
     }
 
+    /// Returns `true` if any bit in `bits` is set in [`Self::extra`].
     #[inline]
     pub const fn has_extra(&self, bits: u32) -> bool {
         (self.extra & bits) != 0
     }
 
+    /// Returns `true` if `Transform` is overridden by a standalone modifier.
     #[inline]
     pub const fn has_transform(&self) -> bool {
         (self.extra & OVERRIDE_TRANSFORM) != 0
     }
 
+    /// Returns `true` if `show_on` is overridden by a standalone modifier.
     #[inline]
     pub const fn has_show_on(&self) -> bool {
         (self.extra & OVERRIDE_SHOW_ON) != 0
     }
 
+    /// Returns `true` if any field targeting the `Layout` table is overridden.
     #[inline]
     pub const fn has_any_layout_table_override(&self) -> bool {
         !self.layout.is_empty()
@@ -189,30 +206,35 @@ impl StyleOverrideMask {
             || (self.extra & OVERRIDE_LAYOUT_EXTRA_BITS) != 0
     }
 
+    /// Returns `true` if any field targeting the `Visual` table is overridden.
     #[inline]
     pub const fn has_any_visual_table_override(&self) -> bool {
         (self.effective_style_bits() & S_VISUAL_BITS) != 0
             || (self.extra & OVERRIDE_VISUAL_EXTRA_BITS) != 0
     }
 
+    /// Returns `true` if any field targeting the `Typography` table is overridden.
     #[inline]
     pub const fn has_any_typography_table_override(&self) -> bool {
         (self.effective_style_bits() & S_TYPO_BITS) != 0
             || (self.extra & OVERRIDE_TYPO_EXTRA_BITS) != 0
     }
 
+    /// Marks core `L_*` layout bits as overridden.
     #[inline]
     pub fn mark_layout(&mut self, bits: u32) -> &mut Self {
         self.layout |= bits;
         self
     }
 
+    /// Marks extended `E_*` layout bits as overridden.
     #[inline]
     pub fn mark_layout_ext(&mut self, bits: u32) -> &mut Self {
         self.layout_ext |= bits;
         self
     }
 
+    /// Marks core `S_*` style bits (and matching color channels) as overridden.
     #[inline]
     pub fn mark_style(&mut self, bits: u16) -> &mut Self {
         self.style |= bits;
@@ -220,6 +242,7 @@ impl StyleOverrideMask {
         self
     }
 
+    /// Marks `STYLE_COLOR_*` channels (and matching `S_*` bits) as overridden.
     #[inline]
     pub fn mark_color_channels(&mut self, channels: u8) -> &mut Self {
         self.color_channels |= channels;
@@ -227,117 +250,140 @@ impl StyleOverrideMask {
         self
     }
 
+    /// Marks `OVERRIDE_*` extra bits as overridden.
     #[inline]
     pub fn mark_extra(&mut self, bits: u32) -> &mut Self {
         self.extra |= bits;
         self
     }
 
+    /// Marks `Transform` as overridden.
     #[inline]
     pub fn mark_transform(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_TRANSFORM)
     }
 
+    /// Marks `show_on` responsive visibility as overridden.
     #[inline]
     pub fn mark_show_on(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_SHOW_ON)
     }
 
+    /// Marks `flex_wrap` as overridden.
     #[inline]
     pub fn mark_flex_wrap(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_FLEX_WRAP)
     }
 
+    /// Marks `overflow_x` as overridden.
     #[inline]
     pub fn mark_overflow_x(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_OVERFLOW_X)
     }
 
+    /// Marks `overflow_y` as overridden.
     #[inline]
     pub fn mark_overflow_y(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_OVERFLOW_Y)
     }
 
+    /// Marks `box_shadows` as overridden.
     #[inline]
     pub fn mark_box_shadows(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_BOX_SHADOWS)
     }
 
+    /// Marks `background_fill` as overridden.
     #[inline]
     pub fn mark_background_fill(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_BACKGROUND_FILL)
     }
 
+    /// Marks `cursor` as overridden.
     #[inline]
     pub fn mark_cursor(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_CURSOR)
     }
 
+    /// Marks `capture_mode` as overridden.
     #[inline]
     pub fn mark_capture_mode(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_CAPTURE_MODE)
     }
 
+    /// Marks `touch_action` as overridden.
     #[inline]
     pub fn mark_touch_action(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_TOUCH_ACTION)
     }
 
+    /// Marks `pointer_events` as overridden.
     #[inline]
     pub fn mark_pointer_events(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_POINTER_EVENTS)
     }
 
+    /// Marks `state_rules` as overridden.
     #[inline]
     pub fn mark_state_rules(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_STATE_RULES)
     }
 
+    /// Marks `@media` responsive rules as overridden.
     #[inline]
     pub fn mark_responsive(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_RESPONSIVE)
     }
 
+    /// Marks `@container` rules as overridden.
     #[inline]
     pub fn mark_container_rules(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_CONTAINER_RULES)
     }
 
+    /// Marks `width` as overridden.
     #[inline]
     pub fn mark_width(&mut self) -> &mut Self {
         self.mark_layout(L_WIDTH)
     }
 
+    /// Marks `height` as overridden.
     #[inline]
     pub fn mark_height(&mut self) -> &mut Self {
         self.mark_layout(L_HEIGHT)
     }
 
+    /// Marks `display` as overridden.
     #[inline]
     pub fn mark_display(&mut self) -> &mut Self {
         self.mark_layout_ext(E_DISPLAY)
     }
 
+    /// Marks `opacity` as overridden.
     #[inline]
     pub fn mark_opacity(&mut self) -> &mut Self {
         self.mark_style(S_OPACITY)
     }
 
+    /// Marks background color channel as overridden.
     #[inline]
     pub fn mark_bg(&mut self) -> &mut Self {
         self.mark_color_channels(STYLE_COLOR_BG)
     }
 
+    /// Marks foreground text color channel as overridden.
     #[inline]
     pub fn mark_color(&mut self) -> &mut Self {
         self.mark_color_channels(STYLE_COLOR_TEXT)
     }
 
+    /// Marks border color channel as overridden.
     #[inline]
     pub fn mark_border_color(&mut self) -> &mut Self {
         self.mark_color_channels(STYLE_COLOR_BORDER)
     }
 
+    /// Bitwise-ORs all override bits from `other` into `self`.
     #[inline]
     pub fn merge(&mut self, other: &Self) -> &mut Self {
         self.layout |= other.layout;

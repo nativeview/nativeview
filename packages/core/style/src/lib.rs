@@ -1,15 +1,68 @@
-//! Framework-agnostic typed style payload ([`TypedStyle`], aliased [`Style`]) writing directly
-//! into `NodeStore` word tables (`Layout`, `Visual`, `Typography`, `GridLayout`, `GridItem`,
-//! `Scroll`, `Transform`, `Interaction`, `Responsive`) with zero CSS string parsing.
+//! Framework-agnostic typed style builder ([`TypedStyle`], aliased [`Style`]), `Arc`-shared
+//! interaction/responsive/container rules, and O(1) [`StyleOverrideMask`] application directly
+//! onto `NodeStore` word tables with zero CSS string parsing.
 //!
-//! - `state_rules`, `responsive`, and `container_rules` are stored behind `Option<Arc<Vec<...>>>`
-//!   and mutated via `Arc::make_mut` (0 heap allocations when empty, 0 extra allocations when
-//!   chaining rules, 0-alloc `Arc::clone` on reactive toggles).
-//! - [`StyleOverrideMask`] masks out overridden `LayoutMask`, `StyleMask`, `LayoutExtMask`,
-//!   `Transform`, `ShowOn`, and [`StyleExtension`] color channels in O(1) during both
-//!   [`TypedStyle::apply_to_tx_with_prev`] and [`TypedStyle::clear_diff_from`].
+//! `nativeview-style` writes layout, visual, typography, grid, scroll, transform, interaction,
+//! and responsive rules directly into typed `NodeStore` rows (`Layout`, `Visual`, `Typography`,
+//! `GridLayout`, `GridItem`, `Scroll`, `Transform`, `Interaction`, `Responsive`). Most
+//! applications use [`TypedStyle`] via the [`nativeview`](https://crates.io/crates/nativeview)
+//! umbrella crate (`nativeview::prelude::TypedStyle`).
+//!
+//! ![Native View Engine Theme & Styling Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//!
+//! ## Quick Start
+//!
+//! Build a composable [`TypedStyle`] with layout, visual styling, hover/focus state rules, and
+//! responsive breakpoints, then apply it directly to a `NodeStore` transaction:
+//!
+//! ```rust
+//! use nativeview_abi::{ColorRgba, FlexAlign};
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//! use nativeview_style::TypedStyle;
+//! use nativeview_tables::tables::{register_core_tables, Layout, Visual};
+//! use nativeview_tables::StylePatchExt;
+//!
+//! # register_core_tables();
+//! let card_style = TypedStyle::col()
+//!     .padding(16.0)
+//!     .gap(8.0)
+//!     .radius(12.0)
+//!     .align_items(FlexAlign::FlexStart)
+//!     .bg(ColorRgba::rgb(0x1E, 0x29, 0x3B))
+//!     .on_hover_with(|p| p.bg(ColorRgba::rgb(0x33, 0x41, 0x55)));
+//!
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//! let node = {
+//!     let mut tx = store.tx();
+//!     let nid = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[nid]);
+//!     card_style.apply_to_tx(&mut tx, nid);
+//!     tx.commit_into(&mut changes);
+//!     nid
+//! };
+//!
+//! assert_eq!(store.row::<Layout>(node).row_gap().value(), 8.0);
+//! assert_eq!(store.row::<Visual>(node).border_radius(), 12.0);
+//! ```
+//!
+//! ## Architecture & Key Types
+//!
+//! - [`TypedStyle`] (aliased [`Style`]) — fluent binary style builder with bitmask field tracking
+//!   and zero-alloc `Arc::clone` sharing for state, `@media`, and `@container` rule vectors.
+//! - [`PendingStylePatch`], [`PendingStateRule`], [`PendingResponsiveRule`], &
+//!   [`PendingContainerRule`] — staged table patches for `:hover`/`:focus`/`:active`, viewport
+//!   queries, and ancestor `@container` queries.
+//! - [`LayoutMask`], [`StyleMask`], [`LayoutExtMask`], & [`StyleOverrideMask`] — O(1) bitmasks
+//!   coordinating standalone fast-lane modifiers with `.style(...)` updates and clears.
+//! - [`StyleExtension`] — table-agnostic extension hook allowing capability modules (such as
+//!   `nativeview-adaptive-paint`) to attach sparse style metadata without adding module deps.
+//! - [`ShowOn`] & [`pack_media_query`] — conditional visibility by viewport/environment query.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 mod apply;
 mod builders;
@@ -76,7 +129,10 @@ pub type Style = TypedStyle;
 
 /// Standalone wrapper carrying a [`MediaQuery`] for conditional visibility (`show_on`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ShowOn(pub MediaQuery);
+pub struct ShowOn(
+    /// Media query under which the target node remains visible.
+    pub MediaQuery,
+);
 
 impl From<MediaQuery> for ShowOn {
     #[inline]
@@ -98,33 +154,54 @@ pub struct TypedStyle {
     pub(crate) style_mask: StyleMask,
     pub(crate) layout_ext_mask: LayoutExtMask,
     pub(crate) overflow_axes: u8,
+    /// Flex container wrapping mode (`nowrap`, `wrap`, `wrap-reverse`).
     pub flex_wrap: Option<FlexWrap>,
+    /// Explicit font family name or stack.
     pub font_family: Option<Cow<'static, str>>,
+    /// Line height as points or percentage ratio.
     pub line_height: Option<Length>,
+    /// Numeric font weight (`1..=1000`).
     pub font_weight: Option<u16>,
+    /// Font style (`Normal`, `Italic`, `Oblique`).
     pub font_style: Option<FontStyle>,
+    /// Horizontal text alignment.
     pub text_align: Option<TextAlign>,
+    /// Whitespace collapsing and wrapping behavior.
     pub white_space: Option<WhiteSpace>,
+    /// Line-breaking overflow wrap policy.
     pub overflow_wrap: Option<OverflowWrap>,
+    /// Text decoration line (underline, line-through, etc.).
     pub text_decoration: Option<TextDecoration>,
+    /// Text selection policy (`Auto`, `None`, `Text`, `All`).
     pub user_select: Option<UserSelect>,
     /// `Some(empty)` explicitly clears shadows; `None` leaves them untouched.
     pub box_shadows: Option<Arc<[BoxShadow]>>,
     pub(crate) overflow: Option<(Overflow, Overflow)>,
+    /// Horizontal scroll-chaining / bounce overscroll behavior.
     pub overscroll_behavior_x: Option<OverscrollBehavior>,
+    /// Vertical scroll-chaining / bounce overscroll behavior.
     pub overscroll_behavior_y: Option<OverscrollBehavior>,
+    /// Scroll anchoring behavior when content above the viewport resizes.
     pub overflow_anchor: Option<OverflowAnchor>,
     pub(crate) layout_ext: Option<Arc<LayoutExt>>,
     pub(crate) extension: ext::StyleExtensions,
+    /// Explicit 2D affine transform (translate, scale, rotate, origin).
     pub transform: Option<Transform2D>,
+    /// Gradient or multi-layer background fill overriding flat color.
     pub background_fill: Option<BackgroundFill>,
+    /// Responsive visibility media query (`show_on`).
     pub show_on: Option<MediaQuery>,
+    /// CSS `container-name` for named `@container` queries.
     pub container_name: Option<Cow<'static, str>>,
     pub(crate) responsive: Option<Arc<Vec<PendingResponsiveRule>>>,
     pub(crate) container_rules: Option<Arc<Vec<PendingContainerRule>>>,
+    /// Pointer cursor shape when hovering this node.
     pub cursor: Option<CursorKind>,
+    /// Automatic pointer-capture policy on press.
     pub capture_mode: Option<PointerCaptureMode>,
+    /// CSS `touch-action` gesture handoff mask.
     pub touch_action: Option<TouchAction>,
+    /// Pointer hit-testing participation (`Auto` or `None`).
     pub pointer_events: Option<PointerEvents>,
     pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
 }
@@ -137,6 +214,7 @@ impl Default for TypedStyle {
 }
 
 impl TypedStyle {
+    /// Creates an empty [`TypedStyle`] with all field masks cleared and zero heap allocations.
     #[inline]
     pub fn new() -> Self {
         Self {

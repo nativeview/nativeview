@@ -18,13 +18,18 @@ use nativeview_tables::StylePatchExt;
 /// via [`nativeview_store::TempResources`] during [`crate::TypedStyle::apply_to_tx`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PendingStylePatch {
+    /// Underlying binary [`RowPatch`] targeting scalar word-table fields.
     pub patch: RowPatch,
+    /// Optional uninterned background fill (linear/radial gradient) interned on apply.
     pub background_fill: Option<BackgroundFill>,
+    /// Optional uninterned CSS Grid column tracks interned on apply.
     pub grid_template_columns: Option<Arc<[GridTrack]>>,
+    /// Optional uninterned CSS Grid row tracks interned on apply.
     pub grid_template_rows: Option<Arc<[GridTrack]>>,
 }
 
 impl PendingStylePatch {
+    /// Creates an empty [`PendingStylePatch`].
     #[inline]
     pub const fn new() -> Self {
         Self {
@@ -35,6 +40,7 @@ impl PendingStylePatch {
         }
     }
 
+    /// Returns `true` if any uninterned fill or grid track resources are staged.
     #[inline]
     pub fn has_pending_resources(&self) -> bool {
         self.background_fill.is_some()
@@ -42,17 +48,20 @@ impl PendingStylePatch {
             || self.grid_template_rows.is_some()
     }
 
+    /// Returns `true` if neither the row patch nor staged resources have any changes.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.patch.is_empty() && !self.has_pending_resources()
     }
 
+    /// Stages a [`BackgroundFill`] override on this patch.
     #[inline]
     pub fn background_fill(mut self, fill: BackgroundFill) -> Self {
         self.background_fill = Some(fill);
         self
     }
 
+    /// Stages a linear gradient [`BackgroundFill`] override at `angle_deg`.
     #[inline]
     pub fn linear_gradient(
         mut self,
@@ -65,6 +74,7 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages a radial gradient [`BackgroundFill`] override.
     #[inline]
     pub fn radial_gradient(
         mut self,
@@ -79,12 +89,14 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages CSS Grid column track definitions.
     #[inline]
     pub fn grid_cols(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
         self.grid_template_columns = Some(Arc::from(tracks.into()));
         self
     }
 
+    /// Stages CSS Grid row track definitions.
     #[inline]
     pub fn grid_rows(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
         self.grid_template_rows = Some(Arc::from(tracks.into()));
@@ -119,7 +131,9 @@ impl StylePatchExt for PendingStylePatch {
 /// Staged `(MediaQuery, PendingStylePatch)` rule attached to [`crate::TypedStyle`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingResponsiveRule {
+    /// Viewport/environment media query triggering this rule.
     pub query: MediaQuery,
+    /// Style patch applied while `query` matches.
     pub patch: PendingStylePatch,
 }
 
@@ -127,14 +141,19 @@ pub struct PendingResponsiveRule {
 /// [`crate::TypedStyle`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingContainerRule {
+    /// Optional ancestor `container-name` filter (`None` matches the nearest container).
     pub name: Option<std::sync::Arc<str>>,
+    /// Size query evaluated against the matching ancestor query container.
     pub query: ContainerQuery,
+    /// Style patch applied while `query` matches.
     pub patch: PendingStylePatch,
 }
 
 /// Staged `(InteractionState, PendingStylePatch)` rule attached to [`crate::TypedStyle`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingStateRule {
+    /// Interaction pseudo-state bitmask (e.g. `HOVER`, `ACTIVE`, `FOCUS_VISIBLE`).
     pub state: InteractionState,
+    /// Style patch applied while `state` is active.
     pub patch: PendingStylePatch,
 }

@@ -19,6 +19,7 @@ use crate::TypedStyle;
 impl TypedStyle {
     // --- Extended Flexbox & Sizing ---
 
+    /// Sets `flex-basis`.
     #[inline]
     pub fn flex_basis(mut self, dim: Dimension) -> Self {
         self.ext_mut().flex_basis = Self::sanitize_dim(dim);
@@ -26,16 +27,19 @@ impl TypedStyle {
         self
     }
 
+    /// Sets `flex-basis` in logical points.
     #[inline]
     pub fn flex_basis_px(self, v: f32) -> Self {
         self.flex_basis(Dimension::Points(Self::sanitize(v).max(0.0)))
     }
 
+    /// Sets `flex-basis` as a percentage (`0.0..=100.0`).
     #[inline]
     pub fn flex_basis_pct(self, v: f32) -> Self {
         self.flex_basis(Dimension::Percent(Self::sanitize(v).clamp(0.0, 100.0)))
     }
 
+    /// Sets preferred `aspect-ratio` (`width / height`, finite positive values only).
     #[inline]
     pub fn aspect_ratio(mut self, ratio: f32) -> Self {
         if ratio.is_finite() && ratio > 0.0 {
@@ -47,6 +51,7 @@ impl TypedStyle {
 
     // --- Positioning & Edge Insets ---
 
+    /// Sets CSS `position` mode.
     #[inline]
     pub fn position(mut self, mode: PositionMode) -> Self {
         self.ext_mut().position = mode;
@@ -54,31 +59,37 @@ impl TypedStyle {
         self
     }
 
+    /// Sets `position: static`.
     #[inline]
     pub fn position_static(self) -> Self {
         self.position(PositionMode::Static)
     }
 
+    /// Sets `position: relative`.
     #[inline]
     pub fn position_relative(self) -> Self {
         self.position(PositionMode::Relative)
     }
 
+    /// Sets `position: absolute`.
     #[inline]
     pub fn position_absolute(self) -> Self {
         self.position(PositionMode::Absolute)
     }
 
+    /// Sets `position: sticky`.
     #[inline]
     pub fn position_sticky(self) -> Self {
         self.position(PositionMode::Sticky)
     }
 
+    /// Sets `position: fixed`.
     #[inline]
     pub fn position_fixed(self) -> Self {
         self.position(PositionMode::Fixed)
     }
 
+    /// Sets positioned `top` inset.
     #[inline]
     pub fn inset_top(mut self, dim: Dimension) -> Self {
         self.ext_mut().insets.top = Self::sanitize_dim(dim);
@@ -86,11 +97,13 @@ impl TypedStyle {
         self
     }
 
+    /// Sets positioned `top` inset in logical points.
     #[inline]
     pub fn inset_top_px(self, v: f32) -> Self {
         self.inset_top(Dimension::Points(Self::sanitize(v)))
     }
 
+    /// Sets positioned `right` inset.
     #[inline]
     pub fn inset_right(mut self, dim: Dimension) -> Self {
         self.ext_mut().insets.right = Self::sanitize_dim(dim);
@@ -98,11 +111,13 @@ impl TypedStyle {
         self
     }
 
+    /// Sets positioned `right` inset in logical points.
     #[inline]
     pub fn inset_right_px(self, v: f32) -> Self {
         self.inset_right(Dimension::Points(Self::sanitize(v)))
     }
 
+    /// Sets positioned `bottom` inset.
     #[inline]
     pub fn inset_bottom(mut self, dim: Dimension) -> Self {
         self.ext_mut().insets.bottom = Self::sanitize_dim(dim);
@@ -110,11 +125,13 @@ impl TypedStyle {
         self
     }
 
+    /// Sets positioned `bottom` inset in logical points.
     #[inline]
     pub fn inset_bottom_px(self, v: f32) -> Self {
         self.inset_bottom(Dimension::Points(Self::sanitize(v)))
     }
 
+    /// Sets positioned `left` inset.
     #[inline]
     pub fn inset_left(mut self, dim: Dimension) -> Self {
         self.ext_mut().insets.left = Self::sanitize_dim(dim);
@@ -122,6 +139,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets positioned `left` inset in logical points.
     #[inline]
     pub fn inset_left_px(self, v: f32) -> Self {
         self.inset_left(Dimension::Points(Self::sanitize(v)))
@@ -159,6 +177,7 @@ impl TypedStyle {
 
     // --- CSS Grid ---
 
+    /// Sets CSS `display` mode (`Flex`, `Grid`, `Block`, `None`).
     #[inline]
     pub fn display(mut self, display: Display) -> Self {
         self.ext_mut().display = display;
@@ -166,11 +185,13 @@ impl TypedStyle {
         self
     }
 
+    /// Shorthand for `display(Display::Grid)`.
     #[inline]
     pub fn display_grid(self) -> Self {
         self.display(Display::Grid)
     }
 
+    /// Sets `grid-template-columns` tracks.
     #[inline]
     pub fn grid_cols(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
         self.ext_mut().grid_mut().template_columns = tracks.into();
@@ -178,6 +199,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets `grid-template-rows` tracks.
     #[inline]
     pub fn grid_rows(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
         self.ext_mut().grid_mut().template_rows = tracks.into();
@@ -185,6 +207,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets CSS Grid / Flexbox `column-gap` in logical points.
     #[inline]
     pub fn column_gap(mut self, v: f32) -> Self {
         self.ext_mut().grid_mut().column_gap = Some(Self::sanitize(v).max(0.0));
@@ -192,6 +215,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets CSS Grid / Flexbox `row-gap` in logical points.
     #[inline]
     pub fn row_gap(mut self, v: f32) -> Self {
         self.ext_mut().grid_mut().row_gap = Some(Self::sanitize(v).max(0.0));
@@ -199,6 +223,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets `grid-column` item placement.
     #[inline]
     pub fn grid_column(mut self, placement: GridTrackPlacement) -> Self {
         self.ext_mut().grid_item.column = placement;
@@ -206,6 +231,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets `grid-row` item placement.
     #[inline]
     pub fn grid_row(mut self, placement: GridTrackPlacement) -> Self {
         self.ext_mut().grid_item.row = placement;
@@ -213,11 +239,13 @@ impl TypedStyle {
         self
     }
 
+    /// Sets `grid-column: span <span`>.
     #[inline]
     pub fn grid_column_span(self, span: u16) -> Self {
         self.grid_column(GridTrackPlacement::span(span))
     }
 
+    /// Sets `grid-row: span <span`>.
     #[inline]
     pub fn grid_row_span(self, span: u16) -> Self {
         self.grid_row(GridTrackPlacement::span(span))
@@ -225,6 +253,7 @@ impl TypedStyle {
 
     // --- RTL Logical Layout ---
 
+    /// Sets layout writing direction (`Ltr` or `Rtl`).
     #[inline]
     pub fn direction(mut self, dir: LayoutDirection) -> Self {
         self.ext_mut().direction = Some(dir);
@@ -232,16 +261,19 @@ impl TypedStyle {
         self
     }
 
+    /// Shorthand for `direction(LayoutDirection::Rtl)`.
     #[inline]
     pub fn rtl(self) -> Self {
         self.direction(LayoutDirection::Rtl)
     }
 
+    /// Shorthand for `direction(LayoutDirection::Ltr)`.
     #[inline]
     pub fn ltr(self) -> Self {
         self.direction(LayoutDirection::Ltr)
     }
 
+    /// Sets logical `padding-inline-start` in points (maps to left in LTR, right in RTL).
     #[inline]
     pub fn padding_inline_start(mut self, v: f32) -> Self {
         self.ext_mut().padding_inline.start = Some(Self::sanitize(v).max(0.0));
@@ -249,6 +281,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets logical `padding-inline-end` in points (maps to right in LTR, left in RTL).
     #[inline]
     pub fn padding_inline_end(mut self, v: f32) -> Self {
         self.ext_mut().padding_inline.end = Some(Self::sanitize(v).max(0.0));
@@ -256,6 +289,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets logical `margin-inline-start` in points.
     #[inline]
     pub fn margin_inline_start(mut self, v: f32) -> Self {
         self.ext_mut().margin_inline.start = Some(Self::sanitize(v));
@@ -263,6 +297,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets logical `margin-inline-end` in points.
     #[inline]
     pub fn margin_inline_end(mut self, v: f32) -> Self {
         self.ext_mut().margin_inline.end = Some(Self::sanitize(v));
@@ -272,12 +307,14 @@ impl TypedStyle {
 
     // --- Typed 2D Transform ---
 
+    /// Sets the explicit 2D affine [`Transform2D`].
     #[inline]
     pub fn transform(mut self, tf: Transform2D) -> Self {
         self.transform = Some(tf);
         self
     }
 
+    /// Composes a 2D translation `(x, y)` in logical points onto [`Self::transform`].
     #[inline]
     pub fn translate(mut self, x: f32, y: f32) -> Self {
         let tf = self
@@ -288,6 +325,7 @@ impl TypedStyle {
         self
     }
 
+    /// Composes a uniform 2D scale factor `s` onto [`Self::transform`].
     #[inline]
     pub fn scale(mut self, s: f32) -> Self {
         let tf = self
@@ -298,6 +336,7 @@ impl TypedStyle {
         self
     }
 
+    /// Composes a non-uniform 2D scale `(sx, sy)` onto [`Self::transform`].
     #[inline]
     pub fn scale_xy(mut self, sx: f32, sy: f32) -> Self {
         let tf = self
@@ -308,6 +347,7 @@ impl TypedStyle {
         self
     }
 
+    /// Composes a clockwise rotation in degrees `deg` onto [`Self::transform`].
     #[inline]
     pub fn rotate(mut self, deg: f32) -> Self {
         let tf = self
@@ -318,6 +358,7 @@ impl TypedStyle {
         self
     }
 
+    /// Sets the normalized transform origin `(ox, oy)` (default `(0.5, 0.5)`).
     #[inline]
     pub fn transform_origin(mut self, ox: f32, oy: f32) -> Self {
         let tf = self
