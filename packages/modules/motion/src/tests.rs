@@ -453,6 +453,7 @@ fn premultiplied_color_and_style_props_interpolation() {
         opacity: 0.2,
         font_size: 14.0,
         z_index: Some(nativeview_abi::ZIndex(1)),
+        corner_curve: Default::default(),
     };
     let to = StyleProps {
         background: ColorRgba::rgb(200, 100, 50),
@@ -466,6 +467,7 @@ fn premultiplied_color_and_style_props_interpolation() {
         opacity: 1.0,
         font_size: 18.0,
         z_index: Some(nativeview_abi::ZIndex(5)),
+        corner_curve: Default::default(),
     };
     let half = lerp_style_props(&from, &to, 0.5);
     assert_eq!(half.background, ColorRgba::rgb(100, 50, 25));
