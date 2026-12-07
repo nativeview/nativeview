@@ -6,16 +6,16 @@ use std::io::IoSlice;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::AbortHandle;
 
 use super::codec::{
-    RoomBrokerPacketView, MAX_ROOM_BROKER_FRAME_BYTES, ROOM_BROKER_HEADER_LEN,
+    RoomBrokerHeader, RoomBrokerPacketView, MAX_ROOM_BROKER_FRAME_BYTES, ROOM_BROKER_HEADER_LEN,
 };
 pub use super::relay::{TcpRoomRelay, TcpRoomRelayConfig, DEFAULT_TCP_RELAY_MAX_PEERS};
 use super::{RoomBroker, RoomBrokerCallback, RoomBrokerSubscription, SubscriberList};
@@ -29,6 +29,18 @@ pub const DEFAULT_TCP_BROKER_INITIAL_BACKOFF: Duration = Duration::from_millis(5
 /// Default maximum reconnect backoff cap for [`TcpRoomBroker`] (`2 s`).
 pub const DEFAULT_TCP_BROKER_MAX_BACKOFF: Duration = Duration::from_secs(2);
 
+/// Default timeout for completing an in-progress frame read after its 4-byte length prefix arrives.
+pub const DEFAULT_TCP_FRAME_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Default minimum cooldown between overflow-triggered `ResyncRequired` emissions (`250 ms`).
+pub const DEFAULT_TCP_RESYNC_COOLDOWN: Duration = Duration::from_millis(250);
+
+/// Cap above which reusable TCP read buffers are shrunk back after handling an oversized snapshot.
+const READ_BUF_SHRINK_THRESHOLD: usize = 64 * 1024;
+
+/// Minimum connection uptime (when no frame was exchanged) required before resetting reconnect backoff.
+const MIN_HEALTHY_CONNECTION_DURATION: Duration = Duration::from_secs(1);
+
 /// Configuration for [`TcpRoomBroker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TcpRoomBrokerConfig {
@@ -40,6 +52,10 @@ pub struct TcpRoomBrokerConfig {
     pub max_backoff: Duration,
     /// Maximum permitted `NVSB` v1 frame byte length (`<= MAX_ROOM_BROKER_FRAME_BYTES`).
     pub max_frame_bytes: usize,
+    /// Maximum time allowed to finish reading an in-progress frame (`>= 100 ms`).
+    pub frame_read_timeout: Duration,
+    /// Minimum cooldown between overflow-triggered `ResyncRequired` notifications.
+    pub resync_cooldown: Duration,
 }
 
 impl Default for TcpRoomBrokerConfig {
@@ -49,6 +65,8 @@ impl Default for TcpRoomBrokerConfig {
             initial_backoff: DEFAULT_TCP_BROKER_INITIAL_BACKOFF,
             max_backoff: DEFAULT_TCP_BROKER_MAX_BACKOFF,
             max_frame_bytes: MAX_ROOM_BROKER_FRAME_BYTES,
+            frame_read_timeout: DEFAULT_TCP_FRAME_READ_TIMEOUT,
+            resync_cooldown: DEFAULT_TCP_RESYNC_COOLDOWN,
         }
     }
 }
@@ -82,11 +100,25 @@ impl TcpRoomBrokerConfig {
         };
         self
     }
+
+    /// Sets the timeout for completing an in-progress frame read (clamped to `>= 100 ms`).
+    #[inline]
+    pub fn with_frame_read_timeout(mut self, timeout: Duration) -> Self {
+        self.frame_read_timeout = timeout.max(Duration::from_millis(100));
+        self
+    }
+
+    /// Sets the minimum cooldown between overflow-triggered `ResyncRequired` emissions.
+    #[inline]
+    pub const fn with_resync_cooldown(mut self, cooldown: Duration) -> Self {
+        self.resync_cooldown = cooldown;
+        self
+    }
 }
 
 /// Auto-reconnecting TCP [`RoomBroker`] client connecting to a [`TcpRoomRelay`] with exponential
 /// backoff, a bounded outbound queue, and automatic [`super::RoomBrokerNotification::ResyncRequired`]
-/// emission after any disconnect or queue overflow.
+/// emission after any disconnect or drained queue overflow.
 ///
 /// Dropping [`TcpRoomBroker`] immediately aborts its background supervisor task.
 pub struct TcpRoomBroker {
@@ -98,6 +130,7 @@ pub struct TcpRoomBroker {
     reconnect_count: Arc<AtomicU64>,
     dropped_outbound: Arc<AtomicU64>,
     overflow_resync_needed: Arc<AtomicBool>,
+    overflow_notify: Arc<Notify>,
     shutdown_tx: watch::Sender<bool>,
     supervisor_abort: AbortHandle,
 }
@@ -133,6 +166,8 @@ impl TcpRoomBroker {
             max_frame_bytes: config
                 .max_frame_bytes
                 .clamp(ROOM_BROKER_HEADER_LEN, MAX_ROOM_BROKER_FRAME_BYTES),
+            frame_read_timeout: config.frame_read_timeout.max(Duration::from_millis(100)),
+            resync_cooldown: config.resync_cooldown,
         };
         let subs = SubscriberList::new();
         let (outbound_tx, outbound_rx) = mpsc::channel::<Bytes>(cfg.outbound_queue_cap);
@@ -140,12 +175,14 @@ impl TcpRoomBroker {
         let reconnect_count = Arc::new(AtomicU64::new(0));
         let dropped_outbound = Arc::new(AtomicU64::new(0));
         let overflow_resync_needed = Arc::new(AtomicBool::new(false));
+        let overflow_notify = Arc::new(Notify::new());
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
         let sup_subs = subs.clone();
         let sup_connected = Arc::clone(&connected);
         let sup_reconnects = Arc::clone(&reconnect_count);
         let sup_overflow = Arc::clone(&overflow_resync_needed);
+        let sup_notify = Arc::clone(&overflow_notify);
         let join = handle.spawn(async move {
             run_tcp_broker_supervisor(
                 addr,
@@ -155,6 +192,7 @@ impl TcpRoomBroker {
                 sup_connected,
                 sup_reconnects,
                 sup_overflow,
+                sup_notify,
                 shutdown_rx,
             )
             .await;
@@ -169,6 +207,7 @@ impl TcpRoomBroker {
             reconnect_count,
             dropped_outbound,
             overflow_resync_needed,
+            overflow_notify,
             shutdown_tx,
             supervisor_abort: join.abort_handle(),
         }
@@ -214,8 +253,17 @@ impl Drop for TcpRoomBroker {
 
 impl RoomBroker for TcpRoomBroker {
     fn publish_packet(&self, packet: &[u8]) {
-        if packet.len() < ROOM_BROKER_HEADER_LEN || packet.len() > self.max_frame_bytes {
-            return;
+        let _ = self.try_publish_packet(packet);
+    }
+
+    fn try_publish_packet(&self, packet: &[u8]) -> bool {
+        if packet.len() > self.max_frame_bytes || RoomBrokerPacketView::decode(packet).is_err() {
+            return true;
+        }
+        if !self.connected.load(Ordering::Acquire) {
+            self.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+            self.overflow_resync_needed.store(true, Ordering::Release);
+            return false;
         }
         if self
             .outbound_tx
@@ -224,7 +272,10 @@ impl RoomBroker for TcpRoomBroker {
         {
             self.dropped_outbound.fetch_add(1, Ordering::Relaxed);
             self.overflow_resync_needed.store(true, Ordering::Release);
+            self.overflow_notify.notify_one();
+            return false;
         }
+        true
     }
 
     fn subscribe(&self, cb: RoomBrokerCallback) -> RoomBrokerSubscription {
@@ -241,6 +292,7 @@ async fn run_tcp_broker_supervisor(
     connected: Arc<AtomicBool>,
     reconnect_count: Arc<AtomicU64>,
     overflow_resync_needed: Arc<AtomicBool>,
+    overflow_notify: Arc<Notify>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let mut backoff = config.initial_backoff;
@@ -269,7 +321,8 @@ async fn run_tcp_broker_supervisor(
         };
 
         let _ = stream.set_nodelay(true);
-        backoff = config.initial_backoff;
+        let connected_at = Instant::now();
+        let exchanged_frame = Arc::new(AtomicBool::new(false));
         connected.store(true, Ordering::Release);
 
         let overflowed = overflow_resync_needed.swap(false, Ordering::AcqRel);
@@ -279,45 +332,51 @@ async fn run_tcp_broker_supervisor(
         }
         ever_connected = true;
 
+        let mut last_resync_emit = None;
         if needs_resync {
             // Discard stale pre-partition packets before emitting authoritative snapshots/resync.
             while outbound_rx.try_recv().is_ok() {}
             subs.notify_resync();
+            last_resync_emit = Some(Instant::now());
         }
 
         let (mut reader, mut writer) = stream.into_split();
         let max_frame_bytes = config.max_frame_bytes;
+        let frame_read_timeout = config.frame_read_timeout;
         let read_subs = subs.clone();
-        let write_subs = subs.clone();
-        let write_overflow = Arc::clone(&overflow_resync_needed);
+        let read_exchanged = Arc::clone(&exchanged_frame);
 
         let read_loop = async {
             let mut read_buf = Vec::with_capacity(512);
-            loop {
-                if read_broker_frame(&mut reader, max_frame_bytes, &mut read_buf)
+            while let Ok(hdr) =
+                read_broker_frame(&mut reader, max_frame_bytes, frame_read_timeout, &mut read_buf)
                     .await
-                    .is_err()
-                {
-                    break;
-                }
-                if let Ok(view) = RoomBrokerPacketView::decode(&read_buf) {
+            {
+                read_exchanged.store(true, Ordering::Release);
+                if let Ok(view) = hdr.into_view(&read_buf[ROOM_BROKER_HEADER_LEN..]) {
                     read_subs.notify_packet(view);
                 }
             }
         };
 
+        let write_subs = subs.clone();
+        let write_overflow = Arc::clone(&overflow_resync_needed);
+        let write_notify = Arc::clone(&overflow_notify);
+        let write_exchanged = Arc::clone(&exchanged_frame);
+        let resync_cooldown = config.resync_cooldown;
+
         let write_loop = async {
-            loop {
-                let Some(frame) = outbound_rx.recv().await else {
-                    break;
-                };
-                if write_broker_frame(&mut writer, &frame).await.is_err() {
-                    break;
-                }
-                if write_overflow.swap(false, Ordering::AcqRel) {
-                    write_subs.notify_resync();
-                }
-            }
+            run_tcp_write_loop(
+                &mut writer,
+                &mut outbound_rx,
+                &write_subs,
+                &write_overflow,
+                &write_notify,
+                &write_exchanged,
+                resync_cooldown,
+                last_resync_emit,
+            )
+            .await;
         };
 
         tokio::select! {
@@ -333,6 +392,14 @@ async fn run_tcp_broker_supervisor(
         connected.store(false, Ordering::Release);
         had_disconnect = true;
 
+        // Only reset exponential backoff if the session proved healthy (stayed alive >= 1s or
+        // exchanged at least one valid frame), preventing tight reconnect loops on flapping relays.
+        if connected_at.elapsed() >= MIN_HEALTHY_CONNECTION_DURATION
+            || exchanged_frame.load(Ordering::Acquire)
+        {
+            backoff = config.initial_backoff;
+        }
+
         if !sleep_or_shutdown(backoff, &mut shutdown_rx).await {
             break;
         }
@@ -340,6 +407,65 @@ async fn run_tcp_broker_supervisor(
     }
 
     connected.store(false, Ordering::Release);
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_tcp_write_loop<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    outbound_rx: &mut mpsc::Receiver<Bytes>,
+    subs: &SubscriberList,
+    overflow_resync_needed: &AtomicBool,
+    overflow_notify: &Notify,
+    exchanged_frame: &AtomicBool,
+    resync_cooldown: Duration,
+    mut last_resync_emit: Option<Instant>,
+) {
+    loop {
+        // First drain any immediately available frames before considering an overflow resync so
+        // emitting `ResyncRequired` into a still-saturated queue never livelocks.
+        while let Ok(frame) = outbound_rx.try_recv() {
+            if write_broker_frame(writer, &frame).await.is_err() {
+                return;
+            }
+            exchanged_frame.store(true, Ordering::Release);
+        }
+
+        if overflow_resync_needed.load(Ordering::Acquire) {
+            let remaining = last_resync_emit
+                .and_then(|t| resync_cooldown.checked_sub(t.elapsed()))
+                .unwrap_or(Duration::ZERO);
+            if remaining.is_zero() {
+                overflow_resync_needed.store(false, Ordering::Release);
+                last_resync_emit = Some(Instant::now());
+                subs.notify_resync();
+                continue;
+            }
+            tokio::select! {
+                biased;
+                maybe_frame = outbound_rx.recv() => {
+                    let Some(frame) = maybe_frame else { return };
+                    if write_broker_frame(writer, &frame).await.is_err() {
+                        return;
+                    }
+                    exchanged_frame.store(true, Ordering::Release);
+                }
+                _ = tokio::time::sleep(remaining) => {}
+            }
+            continue;
+        }
+
+        tokio::select! {
+            biased;
+            maybe_frame = outbound_rx.recv() => {
+                let Some(frame) = maybe_frame else { return };
+                if write_broker_frame(writer, &frame).await.is_err() {
+                    return;
+                }
+                exchanged_frame.store(true, Ordering::Release);
+            }
+            _ = overflow_notify.notified() => {}
+        }
+    }
 }
 
 async fn sleep_or_shutdown(delay: Duration, shutdown_rx: &mut watch::Receiver<bool>) -> bool {
@@ -350,11 +476,15 @@ async fn sleep_or_shutdown(delay: Duration, shutdown_rx: &mut watch::Receiver<bo
     }
 }
 
+/// Reads one 4-byte LE length-prefixed `NVSB` v1 frame, validating the 27-byte header on the
+/// stack BEFORE allocating payload bytes, bounding in-progress reads with `frame_read_timeout`,
+/// and shrinking oversized reusable buffers back to `<= 64 KiB` on smaller subsequent frames.
 pub(super) async fn read_broker_frame<R: AsyncReadExt + Unpin>(
     reader: &mut R,
     max_frame_bytes: usize,
+    frame_read_timeout: Duration,
     buf: &mut Vec<u8>,
-) -> std::io::Result<()> {
+) -> std::io::Result<RoomBrokerHeader> {
     let mut len_bytes = [0u8; 4];
     reader.read_exact(&mut len_bytes).await?;
     let len = u32::from_le_bytes(len_bytes) as usize;
@@ -364,15 +494,39 @@ pub(super) async fn read_broker_frame<R: AsyncReadExt + Unpin>(
             "NVSB frame length out of bounds",
         ));
     }
-    buf.resize(len, 0);
-    reader.read_exact(buf).await?;
-    RoomBrokerPacketView::decode(buf).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid NVSB broker frame",
-        )
-    })?;
-    Ok(())
+
+    tokio::time::timeout(frame_read_timeout, async {
+        let mut hdr_buf = [0u8; ROOM_BROKER_HEADER_LEN];
+        reader.read_exact(&mut hdr_buf).await?;
+        let hdr = RoomBrokerHeader::decode(&hdr_buf).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid NVSB broker header",
+            )
+        })?;
+        let expected_len = ROOM_BROKER_HEADER_LEN + hdr.payload_len as usize;
+        if expected_len != len {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "NVSB frame length prefix mismatch",
+            ));
+        }
+
+        if buf.capacity() > READ_BUF_SHRINK_THRESHOLD && len <= READ_BUF_SHRINK_THRESHOLD {
+            buf.clear();
+            buf.shrink_to(READ_BUF_SHRINK_THRESHOLD);
+        }
+        buf.resize(len, 0);
+        buf[..ROOM_BROKER_HEADER_LEN].copy_from_slice(&hdr_buf);
+        if hdr.payload_len > 0 {
+            reader
+                .read_exact(&mut buf[ROOM_BROKER_HEADER_LEN..len])
+                .await?;
+        }
+        Ok(hdr)
+    })
+    .await
+    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "NVSB frame read timed out"))?
 }
 
 pub(super) async fn write_broker_frame<W: AsyncWriteExt + Unpin>(

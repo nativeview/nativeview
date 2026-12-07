@@ -31,7 +31,18 @@ pub const MAX_PER_PEER_PRESENCE_QUEUE: usize = 16;
 /// Lowest `PeerId` reserved for server and server-side UI host sessions
 /// (`0xFFFF_FFFF_0000_0000..=u64::MAX`). Client `JoinRoom` frames claiming any ID in this range
 /// are rejected as `SyncRejectReason::Unauthorized`.
+///
+/// The reserved range is partitioned into two strictly disjoint sub-ranges:
+/// - `RESERVED_SERVER_PEER_MIN..RESERVED_SERVER_NODE_PEER_MIN`: per-registry CSPRNG-prefixed
+///   server-side UI host sessions (`UiRoomSubscription::host_peer`).
+/// - `RESERVED_SERVER_NODE_PEER_MIN..=u64::MAX`: per-node authoritative `RoomConfig::server_peer_id`
+///   values (default `u64::MAX`).
 pub const RESERVED_SERVER_PEER_MIN: u64 = 0xFFFF_FFFF_0000_0000;
+
+/// Lowest `PeerId` reserved specifically for node-level authoritative [`RoomConfig::server_peer_id`]
+/// identities (`0xFFFF_FFFF_FFFF_0000..=u64::MAX`, 65,536 distinct node IDs strictly disjoint from
+/// server-side UI host session IDs below this threshold).
+pub const RESERVED_SERVER_NODE_PEER_MIN: u64 = 0xFFFF_FFFF_FFFF_0000;
 
 /// Returns `true` iff `peer_id` falls inside the server/UI-host reserved peer-ID range.
 #[inline]
@@ -98,8 +109,8 @@ impl RoomConfig {
     /// Sets the reserved server [`PeerId`] attributed to server-originated mutations on this node.
     ///
     /// Multi-node deployments sharing a room broker should assign each node a distinct reserved
-    /// `server_peer_id` inside `RESERVED_SERVER_PEER_MIN..=u64::MAX` so concurrent server-side
-    /// CRDT mutations produce globally unique `OpId`s.
+    /// `server_peer_id` inside `RESERVED_SERVER_NODE_PEER_MIN..=u64::MAX` so concurrent server-side
+    /// CRDT mutations produce globally unique `OpId`s strictly disjoint from UI host sessions.
     #[inline]
     pub const fn with_server_peer_id(mut self, server_peer_id: PeerId) -> Self {
         self.server_peer_id = server_peer_id;

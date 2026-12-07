@@ -8,10 +8,9 @@ use bytes::Bytes;
 
 use super::{OutboundChannel, Room, RoomPolicy};
 use crate::error::SyncError;
-use crate::presence::PresenceIngestOutcome;
+use crate::presence::{seq_is_newer, PresenceIngestOutcome};
 use crate::wire::{
     PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
-    SYNC_FLAG_FULL_SNAPSHOT,
 };
 
 impl<P: RoomPolicy> Room<P> {
@@ -43,10 +42,10 @@ impl<P: RoomPolicy> Room<P> {
                 actual: room_epoch,
             });
         }
-        let is_catchup = (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0;
-        let applied = self
-            .doc
-            .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
+        // Trusted sibling server deltas carry the authoritative origin node's validated causal
+        // cover for accepted records; advancing through `delta.version_vector` prevents permanent
+        // `out_of_order_seqs` gaps when the origin node skipped policy-rejected or tie-broken ops.
+        let applied = self.doc.apply_delta_with_frontier(&delta, now_ms, true)?;
         if applied == 0 {
             return Ok(false);
         }
@@ -106,6 +105,12 @@ impl<P: RoomPolicy> Room<P> {
                     }
                 }
                 PresenceOp::BatchSnapshot | PresenceOp::Update => {
+                    if view.header.op == PresenceOp::BatchSnapshot
+                        && let Some((slot, _)) = self.presence.get(peer_id)
+                        && !seq_is_newer(entry.header.seq, slot.seq)
+                    {
+                        continue;
+                    }
                     let outcome = if view.header.op == PresenceOp::BatchSnapshot {
                         self.presence.ingest_snapshot_entry(entry, now_ms)?
                     } else {

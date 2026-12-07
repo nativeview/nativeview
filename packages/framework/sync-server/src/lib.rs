@@ -89,10 +89,11 @@ pub mod ws_policy;
 pub use broker::{
     encode_room_packet, encode_room_packet_into, next_broker_node_id, with_encoded_room_packet,
     MemoryRoomBroker, RoomBroker, RoomBrokerBridgeGuard, RoomBrokerCallback, RoomBrokerCodecError,
-    RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView, RoomBrokerSubscription,
-    TcpRoomBroker, TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig,
-    MAX_ROOM_BROKER_FRAME_BYTES, MAX_ROOM_BROKER_PAYLOAD_BYTES, ROOM_BROKER_HEADER_LEN,
-    ROOM_BROKER_MAGIC, ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION,
+    RoomBrokerHeader, RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView,
+    RoomBrokerSubscription, TcpRoomBroker, TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig,
+    DEFAULT_TCP_FRAME_READ_TIMEOUT, DEFAULT_TCP_RESYNC_COOLDOWN, MAX_ROOM_BROKER_FRAME_BYTES,
+    MAX_ROOM_BROKER_PAYLOAD_BYTES, ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC,
+    ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION,
 };
 pub use error::SyncServerError;
 pub use host_session::{reconcile_surface_quiescent, UiHostAppFactory};

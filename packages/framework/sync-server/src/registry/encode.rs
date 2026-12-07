@@ -230,3 +230,24 @@ pub(crate) fn notify_ui_presence(
         }
     });
 }
+
+/// Checks whether any local UI subscriber cares about `(meta_dirty, cursor_dirty)` and copies
+/// `payload` into one shared `Bytes` buffer only when at least one subscriber will receive it.
+pub(crate) fn notify_ui_presence_if_interested(
+    subs: &mut Vec<UiSubscriber>,
+    payload: &[u8],
+    meta_dirty: bool,
+    cursor_dirty: bool,
+) {
+    if subs.is_empty() || !(meta_dirty || cursor_dirty) {
+        return;
+    }
+    let want_any = subs.iter().any(|s| match s.presence_sub {
+        PresenceSubscription::None => false,
+        PresenceSubscription::MetaOnly => meta_dirty,
+        PresenceSubscription::Full => true,
+    });
+    if want_any {
+        notify_ui_presence(subs, Bytes::copy_from_slice(payload), meta_dirty);
+    }
+}

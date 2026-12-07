@@ -12,7 +12,7 @@
 //! | 7      | 8    | `origin_node_id` | Non-zero `u64` LE (self-echo suppression) |
 //! | 15     | 8    | `room_id`        | [`RoomId`] (`u64` LE) |
 //! | 23     | 4    | `payload_len`    | `u32` LE (`<= MAX_ROOM_BROKER_PAYLOAD_BYTES`) |
-//! | 27     | N    | `payload`        | Borrowed `SyncFrame` / `PresenceFrame` bytes |
+//! | 27     | N    | `payload`        | Borrowed `SyncFrame` / `PresenceFrame` bytes (`0` for `ResyncRequest`) |
 
 use core::fmt;
 
@@ -54,6 +54,7 @@ pub enum RoomBrokerKind {
     /// Reliable `PresenceOp::PeerLeft` departure payload from a sibling server node.
     PresenceLeave = 4,
     /// Anti-entropy resync request asking peer nodes to emit `StateSnapshot` + local presence.
+    /// Must carry an empty (`0`-byte) payload in v1.
     ResyncRequest = 5,
 }
 
@@ -64,6 +65,8 @@ pub enum RoomBrokerCodecError {
     Codec(CodecError),
     /// `origin_node_id` was `0` (forbidden so self-echo suppression is always unambiguous).
     ZeroOriginNodeId,
+    /// `RoomBrokerKind::ResyncRequest` carried a non-empty payload.
+    InvalidResyncPayload,
     /// Total encoded frame exceeded [`MAX_ROOM_BROKER_FRAME_BYTES`].
     FrameTooLarge {
         /// Observed frame length in bytes.
@@ -94,6 +97,9 @@ impl fmt::Display for RoomBrokerCodecError {
             Self::ZeroOriginNodeId => {
                 f.write_str("NVSB broker packet origin_node_id must be non-zero")
             }
+            Self::InvalidResyncPayload => {
+                f.write_str("NVSB ResyncRequest packet must carry an empty payload")
+            }
             Self::FrameTooLarge { len, max } => {
                 write!(f, "NVSB broker frame length {len}B exceeds max {max}B")
             }
@@ -110,6 +116,95 @@ impl std::error::Error for RoomBrokerCodecError {
             Self::Codec(e) => Some(e),
             _ => None,
         }
+    }
+}
+
+/// Validated fixed 27-byte `NVSB` v1 header decoded directly from a stack array before allocating
+/// any payload storage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoomBrokerHeader {
+    /// Validated packet kind.
+    pub kind: RoomBrokerKind,
+    /// Validated flags byte (always `0` in v1).
+    pub flags: u8,
+    /// Non-zero originating server node identifier used for self-echo suppression.
+    pub origin_node_id: u64,
+    /// Target [`RoomId`].
+    pub room_id: RoomId,
+    /// Validated payload byte length (`<= MAX_ROOM_BROKER_PAYLOAD_BYTES`; `0` for `ResyncRequest`).
+    pub payload_len: u32,
+}
+
+impl RoomBrokerHeader {
+    /// Validates and decodes the fixed 27-byte `NVSB` v1 header with zero heap allocations.
+    #[inline]
+    pub fn decode(bytes: &[u8; ROOM_BROKER_HEADER_LEN]) -> Result<Self, RoomBrokerCodecError> {
+        let mut r = ByteReader::new(bytes);
+        r.expect_magic(&ROOM_BROKER_MAGIC)?;
+        let version = r.read_u8()?;
+        if version != ROOM_BROKER_VERSION {
+            return Err(CodecError::BadVersion(u32::from(version)).into());
+        }
+        let raw_kind = r.read_u8()?;
+        let kind = RoomBrokerKind::from_repr(raw_kind).ok_or(CodecError::BadEnum {
+            ty: "RoomBrokerKind",
+            raw: i64::from(raw_kind),
+        })?;
+        let flags = r.read_u8()?;
+        if flags != 0 {
+            return Err(CodecError::NonZeroReserved(u64::from(flags)).into());
+        }
+        let origin_node_id = r.read_u64()?;
+        if origin_node_id == 0 {
+            return Err(RoomBrokerCodecError::ZeroOriginNodeId);
+        }
+        let room_id = RoomId::decode(&mut r)?;
+        let payload_len = r.read_u32()?;
+        let plen = payload_len as usize;
+        if plen > MAX_ROOM_BROKER_PAYLOAD_BYTES {
+            return Err(CodecError::LenOverflow {
+                len: plen,
+                max: MAX_ROOM_BROKER_PAYLOAD_BYTES,
+            }
+            .into());
+        }
+        if kind == RoomBrokerKind::ResyncRequest && plen != 0 {
+            return Err(RoomBrokerCodecError::InvalidResyncPayload);
+        }
+        r.finish()?;
+        Ok(Self {
+            kind,
+            flags,
+            origin_node_id,
+            room_id,
+            payload_len,
+        })
+    }
+
+    /// Pairs this already-validated header with its exact payload slice without re-parsing header bytes.
+    #[inline]
+    pub fn into_view<'a>(
+        self,
+        payload: &'a [u8],
+    ) -> Result<RoomBrokerPacketView<'a>, RoomBrokerCodecError> {
+        let expected = self.payload_len as usize;
+        if payload.len() < expected {
+            return Err(CodecError::Truncated {
+                needed: expected,
+                remaining: payload.len(),
+            }
+            .into());
+        }
+        if payload.len() > expected {
+            return Err(CodecError::TrailingBytes(payload.len() - expected).into());
+        }
+        Ok(RoomBrokerPacketView {
+            kind: self.kind,
+            flags: self.flags,
+            origin_node_id: self.origin_node_id,
+            room_id: self.room_id,
+            payload,
+        })
     }
 }
 
@@ -132,7 +227,8 @@ impl<'a> RoomBrokerPacketView<'a> {
     /// Validates and decodes an `NVSB` v1 packet from `bytes` with zero heap allocations.
     ///
     /// Rejects oversized frames, bad magic, unsupported version, unknown `kind`, non-zero reserved
-    /// `flags`, zero `origin_node_id`, truncated headers/payloads, and any trailing bytes.
+    /// `flags`, zero `origin_node_id`, non-empty `ResyncRequest` payloads, truncated headers or
+    /// payloads, and any trailing bytes.
     #[inline]
     pub fn decode(bytes: &'a [u8]) -> Result<Self, RoomBrokerCodecError> {
         if bytes.len() > MAX_ROOM_BROKER_FRAME_BYTES {
@@ -141,36 +237,48 @@ impl<'a> RoomBrokerPacketView<'a> {
                 max: MAX_ROOM_BROKER_FRAME_BYTES,
             });
         }
-        let mut r = ByteReader::new(bytes);
-        r.expect_magic(&ROOM_BROKER_MAGIC)?;
-        let version = r.read_u8()?;
-        if version != ROOM_BROKER_VERSION {
-            return Err(CodecError::BadVersion(u32::from(version)).into());
-        }
-        let raw_kind = r.read_u8()?;
-        let kind = RoomBrokerKind::from_repr(raw_kind).ok_or(CodecError::BadEnum {
-            ty: "RoomBrokerKind",
-            raw: i64::from(raw_kind),
-        })?;
-        let flags = r.read_u8()?;
-        if flags != 0 {
-            return Err(CodecError::NonZeroReserved(u64::from(flags)).into());
-        }
-        let origin_node_id = r.read_u64()?;
-        if origin_node_id == 0 {
-            return Err(RoomBrokerCodecError::ZeroOriginNodeId);
-        }
-        let room_id = RoomId::decode(&mut r)?;
-        let payload = r.read_bytes(MAX_ROOM_BROKER_PAYLOAD_BYTES)?;
-        r.finish()?;
-        Ok(Self {
-            kind,
-            flags,
-            origin_node_id,
-            room_id,
-            payload,
-        })
+        let Ok(hdr_bytes) = <[u8; ROOM_BROKER_HEADER_LEN]>::try_from(
+            bytes.get(..ROOM_BROKER_HEADER_LEN).ok_or(CodecError::Truncated {
+                needed: ROOM_BROKER_HEADER_LEN,
+                remaining: bytes.len(),
+            })?,
+        ) else {
+            return Err(CodecError::Truncated {
+                needed: ROOM_BROKER_HEADER_LEN,
+                remaining: bytes.len(),
+            }
+            .into());
+        };
+        let header = RoomBrokerHeader::decode(&hdr_bytes)?;
+        header.into_view(&bytes[ROOM_BROKER_HEADER_LEN..])
     }
+}
+
+#[inline]
+fn validate_encode_inputs(
+    kind: RoomBrokerKind,
+    origin_node_id: u64,
+    payload_len: usize,
+) -> Result<(usize, u32), RoomBrokerCodecError> {
+    if origin_node_id == 0 {
+        return Err(RoomBrokerCodecError::ZeroOriginNodeId);
+    }
+    if payload_len > MAX_ROOM_BROKER_PAYLOAD_BYTES {
+        return Err(RoomBrokerCodecError::PayloadTooLarge {
+            len: payload_len,
+            max: MAX_ROOM_BROKER_PAYLOAD_BYTES,
+        });
+    }
+    if kind == RoomBrokerKind::ResyncRequest && payload_len != 0 {
+        return Err(RoomBrokerCodecError::InvalidResyncPayload);
+    }
+    let payload_len_u32 = u32::try_from(payload_len).map_err(|_| {
+        RoomBrokerCodecError::PayloadTooLarge {
+            len: payload_len,
+            max: MAX_ROOM_BROKER_PAYLOAD_BYTES,
+        }
+    })?;
+    Ok((ROOM_BROKER_HEADER_LEN + payload_len, payload_len_u32))
 }
 
 /// Validates inputs and writes one `NVSB` v1 packet into `dst` with zero heap allocations.
@@ -183,16 +291,7 @@ pub fn encode_room_packet_into(
     payload: &[u8],
     dst: &mut [u8],
 ) -> Result<usize, RoomBrokerCodecError> {
-    if origin_node_id == 0 {
-        return Err(RoomBrokerCodecError::ZeroOriginNodeId);
-    }
-    if payload.len() > MAX_ROOM_BROKER_PAYLOAD_BYTES {
-        return Err(RoomBrokerCodecError::PayloadTooLarge {
-            len: payload.len(),
-            max: MAX_ROOM_BROKER_PAYLOAD_BYTES,
-        });
-    }
-    let total = ROOM_BROKER_HEADER_LEN + payload.len();
+    let (total, payload_len) = validate_encode_inputs(kind, origin_node_id, payload.len())?;
     if dst.len() < total {
         return Err(CodecError::Truncated {
             needed: total,
@@ -200,12 +299,6 @@ pub fn encode_room_packet_into(
         }
         .into());
     }
-    let payload_len = u32::try_from(payload.len()).map_err(|_| {
-        RoomBrokerCodecError::PayloadTooLarge {
-            len: payload.len(),
-            max: MAX_ROOM_BROKER_PAYLOAD_BYTES,
-        }
-    })?;
     let mut w = SliceWriter::new(&mut dst[..total]);
     w.write_raw(&ROOM_BROKER_MAGIC)?;
     w.write_u8(ROOM_BROKER_VERSION)?;
@@ -229,16 +322,7 @@ pub fn with_encoded_room_packet<R>(
     payload: &[u8],
     f: impl FnOnce(&[u8]) -> R,
 ) -> Result<R, RoomBrokerCodecError> {
-    if origin_node_id == 0 {
-        return Err(RoomBrokerCodecError::ZeroOriginNodeId);
-    }
-    if payload.len() > MAX_ROOM_BROKER_PAYLOAD_BYTES {
-        return Err(RoomBrokerCodecError::PayloadTooLarge {
-            len: payload.len(),
-            max: MAX_ROOM_BROKER_PAYLOAD_BYTES,
-        });
-    }
-    let total = ROOM_BROKER_HEADER_LEN + payload.len();
+    let (total, _) = validate_encode_inputs(kind, origin_node_id, payload.len())?;
     if total <= ROOM_BROKER_STACK_BUF_LEN {
         let mut stack = [0u8; ROOM_BROKER_STACK_BUF_LEN];
         let written =
@@ -258,16 +342,7 @@ pub fn encode_room_packet(
     room_id: RoomId,
     payload: &[u8],
 ) -> Result<Vec<u8>, RoomBrokerCodecError> {
-    if origin_node_id == 0 {
-        return Err(RoomBrokerCodecError::ZeroOriginNodeId);
-    }
-    if payload.len() > MAX_ROOM_BROKER_PAYLOAD_BYTES {
-        return Err(RoomBrokerCodecError::PayloadTooLarge {
-            len: payload.len(),
-            max: MAX_ROOM_BROKER_PAYLOAD_BYTES,
-        });
-    }
-    let total = ROOM_BROKER_HEADER_LEN + payload.len();
+    let (total, _) = validate_encode_inputs(kind, origin_node_id, payload.len())?;
     let mut out = vec![0u8; total];
     let written = encode_room_packet_into(kind, origin_node_id, room_id, payload, &mut out)?;
     out.truncate(written);

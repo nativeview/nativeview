@@ -12,11 +12,14 @@ use std::sync::{Arc, Mutex};
 
 pub use self::codec::{
     encode_room_packet, encode_room_packet_into, with_encoded_room_packet, RoomBrokerCodecError,
-    RoomBrokerKind, RoomBrokerPacketView, MAX_ROOM_BROKER_FRAME_BYTES,
+    RoomBrokerHeader, RoomBrokerKind, RoomBrokerPacketView, MAX_ROOM_BROKER_FRAME_BYTES,
     MAX_ROOM_BROKER_PAYLOAD_BYTES, ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC,
     ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION,
 };
-pub use self::tcp::{TcpRoomBroker, TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig};
+pub use self::tcp::{
+    TcpRoomBroker, TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig,
+    DEFAULT_TCP_FRAME_READ_TIMEOUT, DEFAULT_TCP_RESYNC_COOLDOWN,
+};
 
 /// Inline subscriber snapshot capacity ensuring 0 heap allocations during steady-state fanout for
 /// up to 8 subscribers per broker instance.
@@ -148,6 +151,14 @@ impl fmt::Debug for RoomBrokerBridgeGuard {
 pub trait RoomBroker: Send + Sync + 'static {
     /// Publishes one encoded `NVSB` v1 room broker packet to sibling server nodes.
     fn publish_packet(&self, packet: &[u8]);
+
+    /// Attempts to publish one encoded `NVSB` v1 room broker packet, returning `true` if accepted
+    /// or `false` if shed due to transport backpressure or disconnection.
+    #[inline]
+    fn try_publish_packet(&self, packet: &[u8]) -> bool {
+        self.publish_packet(packet);
+        true
+    }
 
     /// Subscribes `cb` to incoming broker notifications. Dropping the returned
     /// [`RoomBrokerSubscription`] detaches `cb` cleanly.

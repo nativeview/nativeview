@@ -17,7 +17,7 @@ pub use config::{
     is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal,
     RoomConfig, RoomPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
     MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
-    RESERVED_SERVER_PEER_MIN,
+    RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
 };
 pub(crate) use config::PeerSession;
 
@@ -133,6 +133,25 @@ impl<P: RoomPolicy> Room<P> {
     #[inline]
     pub fn is_peer_joined(&self, session_id: SessionId) -> bool {
         self.peers.contains_key(&session_id)
+    }
+
+    /// Returns the authenticated [`PeerId`] currently bound to `session_id`, if joined.
+    #[inline]
+    pub fn peer_for_session(&self, session_id: SessionId) -> Option<PeerId> {
+        self.peers.get(&session_id).map(|s| s.principal.peer_id)
+    }
+
+    /// Returns `true` if any unjoined rejection or peer outbox has queued outbound work (0 allocs).
+    #[inline]
+    pub fn has_pending_outbound(&self) -> bool {
+        !self.unjoined_outbox.is_empty()
+            || self.peers.values().any(|s| {
+                !s.control_outbox.is_empty()
+                    || !s.delta_outbox.is_empty()
+                    || !s.presence_outbox.is_empty()
+                    || s.latest_ack_seq.is_some()
+                    || s.needs_digest
+            })
     }
 
     /// Iterates over all currently joined peer [`SessionId`]s.
@@ -355,8 +374,11 @@ impl<P: RoomPolicy> Room<P> {
         now_ms: u64,
         scratch: &mut PresenceTickScratch,
     ) -> Result<usize, SyncError> {
-        self.presence
-            .sweep_expired(now_ms, &mut scratch.expired_peers);
+        self.presence.sweep_expired_split(
+            now_ms,
+            &mut scratch.expired_peers,
+            &mut scratch.expired_local_peers,
+        );
         for i in 0..scratch.expired_peers.len() {
             let expired_peer = scratch.expired_peers[i];
             self.broadcast_peer_left(expired_peer, None, now_ms);
@@ -515,7 +537,11 @@ impl<P: RoomPolicy> Room<P> {
     }
 
     /// Drains outbound packets for all sessions (including unjoined rejections).
+    /// Performs **0 heap allocations** when no outbound packets are pending.
     pub fn drain_all_outbound(&mut self, out: &mut Vec<(SessionId, OutboundPacket)>) -> usize {
+        if !self.has_pending_outbound() {
+            return 0;
+        }
         let before = out.len();
         while let Some(item) = self.unjoined_outbox.pop_front() {
             out.push(item);

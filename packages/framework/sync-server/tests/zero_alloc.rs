@@ -386,3 +386,86 @@ fn room_registry_presence_tick_with_broker_attached_is_zero_alloc() {
         "RoomRegistry::tick_presence_into must remain 0-alloc even when a RoomBroker is attached"
     );
 }
+
+#[test]
+fn two_node_memory_broker_presence_hot_path_is_zero_alloc() {
+    let room_id = RoomId::of("zero-alloc-2node-presence");
+    let broker = Arc::new(MemoryRoomBroker::new());
+    let node1 = RoomRegistry::new();
+    let node2 = RoomRegistry::new();
+    node1.create_default_room(RoomConfig::new(room_id).with_max_peers(32));
+    node2.create_default_room(RoomConfig::new(room_id).with_max_peers(32));
+    let _g1 = node1
+        .attach_broker_with_node_id(1, Arc::clone(&broker) as Arc<dyn RoomBroker>)
+        .expect("attach node1");
+    let _g2 = node2
+        .attach_broker_with_node_id(2, Arc::clone(&broker) as Arc<dyn RoomBroker>)
+        .expect("attach node2");
+
+    // Join local peers on BOTH nodes so `drain_all_outbound` fast-path is also exercised!
+    let sid1 = SessionId::new(1).unwrap();
+    let pid1 = PeerId::new(10);
+    let sid2 = SessionId::new(2).unwrap();
+    let pid2 = PeerId::new(20);
+    let mut outbound = Vec::with_capacity(64);
+    for (node, sid, pid) in [(&node1, sid1, pid1), (&node2, sid2, pid2)] {
+        let join = SyncFrame::new(
+            room_id,
+            SyncBody::JoinRoom {
+                peer_id: pid,
+                role: PeerRole::CrdtPeer,
+                token: String::new(),
+                version_vector: Default::default(),
+            },
+        )
+        .encode_bytes()
+        .expect("encode join");
+        outbound.clear();
+        node.handle_sync_frame_bytes(sid, &join, 1_000, &mut outbound)
+            .expect("join");
+    }
+
+    // Warm pass: Peer 1 joins presence on Node 1 -> propagates to Node 2 -> drain Node 2's
+    // initial BatchSnapshot queued for Peer 2.
+    let mut stack = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
+    let warm_entry = PresenceEntryRef {
+        header: PresenceEntryHeader::new(pid1, 1, Some((10.0, 20.0)), false, 0),
+        meta: &[],
+    };
+    let warm_len =
+        encode_single_presence_into(room_id, PresenceOp::Update, 2_000, warm_entry, &mut stack)
+            .expect("encode warm");
+    outbound.clear();
+    node1
+        .handle_presence_bytes(sid1, &stack[..warm_len], 2_000, &mut outbound)
+        .expect("warm presence");
+    outbound.clear();
+    node2.drain_room_outbound(room_id, &mut outbound);
+
+    // Steady-state 30 Hz remote cursor move:
+    // node1.handle_presence_bytes -> with_encoded_room_packet -> MemoryRoomBroker ->
+    // node2.apply_remote_presence_packet -> MUST perform 0 heap allocations!
+    let steady_entry = PresenceEntryRef {
+        header: PresenceEntryHeader::new(pid1, 2, Some((42.5, 84.25)), false, 0),
+        meta: &[],
+    };
+    let steady_len =
+        encode_single_presence_into(room_id, PresenceOp::Update, 2_033, steady_entry, &mut stack)
+            .expect("encode steady");
+    outbound.clear();
+
+    let (res, allocs) = count_allocs(|| {
+        node1.handle_presence_bytes(sid1, &stack[..steady_len], 2_033, &mut outbound)
+    });
+    assert_eq!(res.expect("steady presence"), room_id);
+    assert_eq!(
+        node2
+            .with_room_presence(room_id, |p| p.get(pid1).and_then(|(s, _)| s.cursor()))
+            .flatten(),
+        Some((42.5, 84.25))
+    );
+    assert_eq!(
+        allocs, 0,
+        "full 2-node handle_presence_bytes -> MemoryRoomBroker -> apply_remote_presence_packet hot path must perform 0 heap allocations"
+    );
+}

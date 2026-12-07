@@ -22,9 +22,11 @@ use crate::SyncServerError;
 /// Bounded per-UI-session room notification queue capacity.
 const UI_SUBSCRIPTION_CAP: usize = 128;
 
-/// Span of reserved server-side UI host peer IDs (`RESERVED_SERVER_PEER_MIN..u64::MAX`,
-/// strictly disjoint from `RoomConfig::server_peer_id == u64::MAX` and all client peer IDs).
-const HOST_PEER_RANGE_LEN: u64 = u64::MAX - RESERVED_SERVER_PEER_MIN;
+/// Number of per-registry host-session slots in the low 16 bits (`0..=0xFFFF`).
+/// Combined with `RegistryShared::host_peer_prefix` in `0..=0xFFFE`, every UI host peer ID
+/// falls strictly inside `RESERVED_SERVER_PEER_MIN..RESERVED_SERVER_NODE_PEER_MIN`, guaranteeing
+/// zero collisions across cluster nodes and zero overlap with `RoomConfig::server_peer_id`.
+const HOST_PEER_LOCAL_MASK: u64 = 0xFFFF;
 
 pub(crate) struct RawUiSubscription {
     pub(crate) sub_id: u64,
@@ -148,12 +150,14 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         now_ms: u64,
     ) -> Result<RawUiSubscription, SyncServerError> {
         let sub_id = self.shared.next_sub_id.fetch_add(1, Ordering::Relaxed);
-        let offset = self
+        let local_slot = self
             .shared
             .next_host_peer_offset
             .fetch_add(1, Ordering::Relaxed)
-            % HOST_PEER_RANGE_LEN;
-        let host_peer = PeerId::new(RESERVED_SERVER_PEER_MIN + offset);
+            & HOST_PEER_LOCAL_MASK;
+        let host_peer = PeerId::new(
+            RESERVED_SERVER_PEER_MIN | (self.shared.host_peer_prefix << 16) | local_slot,
+        );
         let (tx, rx) = mpsc::channel(UI_SUBSCRIPTION_CAP);
         let needs_sync_resync = Arc::new(AtomicBool::new(false));
         let needs_presence_resync = Arc::new(AtomicBool::new(false));

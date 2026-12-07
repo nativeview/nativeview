@@ -244,6 +244,18 @@ impl SyncDoc {
         NvCrdtDelta::new(author, vv, records)
     }
 
+    /// Computes a deterministic zero-allocation `XXH64` digest over this document's causal
+    /// [`VersionVector`] (useful for debouncing identical anti-entropy resync snapshots).
+    pub fn version_vector_digest(&self) -> u64 {
+        let mut h = Xxh64Hasher::new(0x5656_4447_5354_0001);
+        h.update_u64(self.version_vector.len() as u64);
+        for (peer, seq) in self.version_vector.iter() {
+            h.update_u64(peer.as_u64());
+            h.update_u64(seq);
+        }
+        std::hash::Hasher::finish(&h)
+    }
+
     /// Computes a deterministic canonical `XXH64` digest over all logical CRDT slot values
     /// (independent of local slot insertion order). Useful for convergence assertions.
     pub fn canonical_digest(&self) -> u64 {

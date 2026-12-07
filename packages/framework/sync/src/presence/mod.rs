@@ -478,7 +478,30 @@ impl PresenceTable {
     /// Sweeps peers whose `now_ms - last_seen_ms > ttl_ms`, evicting them in O(1) each and
     /// appending their [`PeerId`]s to `expired_out` (0 allocs when `expired_out` has capacity).
     pub fn sweep_expired(&mut self, now_ms: u64, expired_out: &mut Vec<PeerId>) -> usize {
+        self.sweep_expired_inner(now_ms, expired_out, None)
+    }
+
+    /// Same as [`Self::sweep_expired`], additionally recording locally-bound expired peers
+    /// (`slot.session_id.is_some()`) into `expired_local_out` with 0 heap allocations when warm.
+    pub fn sweep_expired_split(
+        &mut self,
+        now_ms: u64,
+        expired_out: &mut Vec<PeerId>,
+        expired_local_out: &mut Vec<PeerId>,
+    ) -> usize {
+        self.sweep_expired_inner(now_ms, expired_out, Some(expired_local_out))
+    }
+
+    fn sweep_expired_inner(
+        &mut self,
+        now_ms: u64,
+        expired_out: &mut Vec<PeerId>,
+        mut expired_local_out: Option<&mut Vec<PeerId>>,
+    ) -> usize {
         expired_out.clear();
+        if let Some(local) = expired_local_out.as_deref_mut() {
+            local.clear();
+        }
         for idx in 0..self.max_peers {
             let slot = self.slots[idx];
             if slot.is_active()
@@ -486,6 +509,11 @@ impl PresenceTable {
                 && let Some(peer_id) = self.evict_slot(idx, Some(now_ms))
             {
                 expired_out.push(peer_id);
+                if slot.session_id.is_some()
+                    && let Some(local) = expired_local_out.as_deref_mut()
+                {
+                    local.push(peer_id);
+                }
             }
         }
         let ttl = self.ttl_ms;

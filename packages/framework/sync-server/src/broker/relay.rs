@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::net::TcpListener;
@@ -13,11 +14,17 @@ use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinHandle};
 
 use super::codec::{MAX_ROOM_BROKER_FRAME_BYTES, ROOM_BROKER_HEADER_LEN};
-use super::tcp::{read_broker_frame, write_broker_frame, DEFAULT_TCP_BROKER_QUEUE_CAP};
+use super::tcp::{
+    read_broker_frame, write_broker_frame, DEFAULT_TCP_BROKER_QUEUE_CAP,
+    DEFAULT_TCP_FRAME_READ_TIMEOUT,
+};
 use crate::SyncServerError;
 
 /// Default maximum simultaneous peer nodes accepted by [`TcpRoomRelay`].
 pub const DEFAULT_TCP_RELAY_MAX_PEERS: usize = 256;
+
+/// Backoff delay after transient OS `accept()` errors (e.g. `EMFILE`/`ENFILE`/`ECONNABORTED`).
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(25);
 
 /// Configuration for [`TcpRoomRelay`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +36,9 @@ pub struct TcpRoomRelayConfig {
     pub max_frame_bytes: usize,
     /// Maximum simultaneous connected peer nodes.
     pub max_peers: usize,
+    /// Maximum time allowed to finish reading an in-progress frame after its 4-byte length prefix
+    /// arrives (slowloris protection, clamped to `>= 100 ms`).
+    pub frame_read_timeout: Duration,
 }
 
 impl Default for TcpRoomRelayConfig {
@@ -37,6 +47,7 @@ impl Default for TcpRoomRelayConfig {
             per_peer_queue_cap: DEFAULT_TCP_BROKER_QUEUE_CAP,
             max_frame_bytes: MAX_ROOM_BROKER_FRAME_BYTES,
             max_peers: DEFAULT_TCP_RELAY_MAX_PEERS,
+            frame_read_timeout: DEFAULT_TCP_FRAME_READ_TIMEOUT,
         }
     }
 }
@@ -66,6 +77,13 @@ impl TcpRoomRelayConfig {
     #[inline]
     pub const fn with_max_peers(mut self, max_peers: usize) -> Self {
         self.max_peers = if max_peers == 0 { 1 } else { max_peers };
+        self
+    }
+
+    /// Sets the timeout for completing an in-progress frame read (clamped to `>= 100 ms`).
+    #[inline]
+    pub fn with_frame_read_timeout(mut self, timeout: Duration) -> Self {
+        self.frame_read_timeout = timeout.max(Duration::from_millis(100));
         self
     }
 }
@@ -127,6 +145,7 @@ impl TcpRoomRelay {
                 .max_frame_bytes
                 .clamp(ROOM_BROKER_HEADER_LEN, MAX_ROOM_BROKER_FRAME_BYTES),
             max_peers: config.max_peers.max(1),
+            frame_read_timeout: config.frame_read_timeout.max(Duration::from_millis(100)),
         };
         let listener = TcpListener::bind(addr)
             .await
@@ -207,10 +226,30 @@ async fn run_relay_accept_loop(
 ) {
     let mut next_peer_id = 1u64;
     loop {
-        let Ok((stream, _peer_addr)) = listener.accept().await else {
-            break;
+        let stream = match listener.accept().await {
+            Ok((stream, _peer_addr)) => stream,
+            Err(_) => {
+                // Transient OS errors (EMFILE/ENFILE/ECONNABORTED) must not permanently kill
+                // the relay listener.
+                if state.lock().unwrap_or_else(|e| e.into_inner()).closed {
+                    break;
+                }
+                tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                continue;
+            }
         };
         let _ = stream.set_nodelay(true);
+
+        // Hold `state` across admission check, task spawn, and map insertion so neither spawned
+        // task can run `evict_relay_peer` before `guard.peers.insert(peer_id, handle)` completes.
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.closed {
+            break;
+        }
+        if guard.peers.len() >= config.max_peers {
+            continue;
+        }
+
         let peer_id = next_peer_id;
         next_peer_id = next_peer_id.wrapping_add(1).max(1);
 
@@ -231,10 +270,11 @@ async fn run_relay_accept_loop(
         let reader_state = Arc::clone(&state);
         let reader_count = Arc::clone(&peer_count);
         let max_frame_bytes = config.max_frame_bytes;
+        let frame_read_timeout = config.frame_read_timeout;
         let reader_task = tokio::spawn(async move {
             let mut reader = reader;
             let mut read_buf = Vec::with_capacity(512);
-            while read_broker_frame(&mut reader, max_frame_bytes, &mut read_buf)
+            while read_broker_frame(&mut reader, max_frame_bytes, frame_read_timeout, &mut read_buf)
                 .await
                 .is_ok()
             {
@@ -244,26 +284,15 @@ async fn run_relay_accept_loop(
             evict_relay_peer(&reader_state, &reader_count, peer_id);
         });
 
-        let handle = RelayPeer {
-            tx,
-            reader_abort: reader_task.abort_handle(),
-            writer_abort: writer_task.abort_handle(),
-        };
-
-        let admitted = {
-            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.closed || guard.peers.len() >= config.max_peers {
-                false
-            } else {
-                guard.peers.insert(peer_id, handle);
-                peer_count.store(guard.peers.len(), Ordering::Release);
-                true
-            }
-        };
-        if !admitted {
-            reader_task.abort();
-            writer_task.abort();
-        }
+        guard.peers.insert(
+            peer_id,
+            RelayPeer {
+                tx,
+                reader_abort: reader_task.abort_handle(),
+                writer_abort: writer_task.abort_handle(),
+            },
+        );
+        peer_count.store(guard.peers.len(), Ordering::Release);
     }
 }
 

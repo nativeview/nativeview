@@ -21,8 +21,12 @@ const MIN_ENTRIES_PER_MTU_FRAME: usize =
 pub struct PresenceTickScratch {
     /// Reusable buffer of dirty presence slot indices collected during a tick.
     pub dirty_indices: Vec<usize>,
-    /// Reusable buffer of peer IDs evicted by TTL expiration during a sweep.
+    /// Reusable buffer of all peer IDs evicted by TTL expiration during a sweep.
     pub expired_peers: Vec<PeerId>,
+    /// Reusable buffer of locally-bound peer IDs (`slot.session_id.is_some()`) evicted by TTL
+    /// expiration during a sweep (so multi-node brokers only broadcast `PresenceLeave` from the
+    /// owning server node).
+    pub expired_local_peers: Vec<PeerId>,
     /// Contiguous byte buffer holding all encoded `PresenceFrame`s for the current tick.
     pub wire_buf: Vec<u8>,
     /// `(start, end)` byte ranges inside [`Self::wire_buf`] for each emitted frame.
@@ -41,6 +45,7 @@ impl PresenceTickScratch {
         Self {
             dirty_indices: Vec::with_capacity(cap),
             expired_peers: Vec::with_capacity(cap),
+            expired_local_peers: Vec::with_capacity(cap),
             wire_buf: Vec::with_capacity(worst_wire_bytes),
             frame_ranges: Vec::with_capacity(max_frames.max(4)),
         }

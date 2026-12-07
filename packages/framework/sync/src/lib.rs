@@ -117,7 +117,7 @@ pub use room::{
     is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal, Room,
     RoomConfig, RoomPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
     MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
-    RESERVED_SERVER_PEER_MIN,
+    RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
 };
 pub use runtime::{
     DirtyUiSnapshot, OutboundWakeCb, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime,
