@@ -33,6 +33,7 @@ import io.github.nativeview.host.TableReader
 import io.github.nativeview.host.Utf8
 import io.github.nativeview.modules.textinput.NvControlledText
 import io.github.nativeview.modules.textinput.NvTextInputHints
+import io.github.nativeview.modules.textinput.NvTextInputSpans
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
 import io.github.nativeview.modules.textinput.generated.NvTextInputValues.InputMode
 
@@ -50,6 +51,8 @@ data class NvTextInputSnapshot(
     val maxLength: Int = 0,
     val valueGen: Int = 0,
     val listeners: Int = 0,
+    val spansResId: Int = 0,
+    val spans: NvTextInputSpans? = null,
 ) : NvComponentSnapshot
 
 /** Pure IME-safe edit reconciliation outcome. */
@@ -109,18 +112,30 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
     ): NvComponentSnapshot? {
         val row = scene.rowOf(table, nodeIndex)
         if (row < 0) return null
+        val secure = table.bool(row, TextInput.SECURE)
+        val inputKind = table.u32(row, TextInput.INPUT_KIND)
+        val masked = NvTextInputHints.isSecure(secure, inputKind)
+        val rawSpansId = if (masked) 0 else table.u32(row, TextInput.SPANS)
+        val prevSnap = prev as? NvTextInputSnapshot
+        val spans = when {
+            masked || rawSpansId == 0 -> null
+            prevSnap != null && prevSnap.spansResId == rawSpansId && reusable(rawSpansId) -> prevSnap.spans
+            else -> decodeSpansResource(resources, rawSpansId)
+        }
         return NvTextInputSnapshot(
             value = scene.text(table, row, TextInput.VALUE),
             placeholder = scene.text(table, row, TextInput.PLACEHOLDER),
-            secure = table.bool(row, TextInput.SECURE),
+            secure = secure,
             multiline = table.bool(row, TextInput.MULTILINE),
             readOnly = table.bool(row, TextInput.READ_ONLY),
-            inputKind = table.u32(row, TextInput.INPUT_KIND),
+            inputKind = inputKind,
             inputMode = table.u32(row, TextInput.INPUT_MODE),
             autofill = if (table.isPresent(row, TextInput.AUTOFILL)) table.u32(row, TextInput.AUTOFILL) else null,
             maxLength = table.u32(row, TextInput.MAX_LENGTH),
             valueGen = table.u32(row, TextInput.VALUE_GEN),
             listeners = table.events(row, TextInput.EVENTS_WORD),
+            spansResId = rawSpansId,
+            spans = spans,
         )
     }
 
@@ -246,6 +261,13 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
         }
 
         val masked = NvTextInputHints.isSecure(input.secure, input.inputKind)
+        val visualTransformation = remember(masked, input.spans) {
+            when {
+                masked -> PASSWORD_TRANSFORMATION
+                input.spans == null || input.spans.isEmpty -> VisualTransformation.None
+                else -> SpansVisualTransformation(input.spans)
+            }
+        }
         BasicTextField(
             value = fieldValue,
             onValueChange = { incoming -> applyIncoming(incoming) },
@@ -263,7 +285,7 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             readOnly = input.readOnly,
             singleLine = !input.multiline,
             textStyle = style,
-            visualTransformation = if (masked) PASSWORD_TRANSFORMATION else VisualTransformation.None,
+            visualTransformation = visualTransformation,
             keyboardOptions = NvTextInputComposeHints.keyboardOptions(input),
             keyboardActions = keyboardActions,
             decorationBox = { field ->
@@ -277,5 +299,12 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
 
     private companion object {
         val PASSWORD_TRANSFORMATION = PasswordVisualTransformation()
+
+        fun decodeSpansResource(resources: NvResourceLookup, resId: Int): NvTextInputSpans? {
+            if (resId == 0) return null
+            val res = resources.resource(resId) ?: return null
+            if (res.kind != TextInput.SPANS_RESOURCE_KIND) return null
+            return NvTextInputSpans.decode(res.bytes)
+        }
     }
 }
