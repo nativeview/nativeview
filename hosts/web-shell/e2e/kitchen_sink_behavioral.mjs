@@ -122,7 +122,7 @@ export async function runKitchenSinkBehavioralSuite({
     throw new Error("Mouse click on button must NOT trigger :focus-visible");
   }
 
-  // Keyboard Tab -> next focusable control MUST match :focus-visible with 2px focus border!
+  // Keyboard Tab -> next focusable control MUST match :focus-visible with 2px solid focus outline!
   await pressKey(cdp, { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   await new Promise((r) => setTimeout(r, 80));
   const tabFocusInfo = await evalJs(
@@ -131,11 +131,21 @@ export async function runKitchenSinkBehavioralSuite({
       const ae = document.activeElement;
       if (!ae) return null;
       const cs = getComputedStyle(ae);
-      return { tag: ae.tagName, focusVisible: ae.matches(':focus-visible'), borderWidth: cs.borderTopWidth };
+      return {
+        tag: ae.tagName,
+        focusVisible: ae.matches(':focus-visible'),
+        outlineWidth: cs.outlineWidth,
+        outlineStyle: cs.outlineStyle,
+      };
     })()`
   );
-  if (!tabFocusInfo || !tabFocusInfo.focusVisible || tabFocusInfo.borderWidth !== "2px") {
-    throw new Error(`Expected Tab key to activate :focus-visible with 2px border, got ${JSON.stringify(tabFocusInfo)}`);
+  if (
+    !tabFocusInfo ||
+    !tabFocusInfo.focusVisible ||
+    tabFocusInfo.outlineWidth !== "2px" ||
+    tabFocusInfo.outlineStyle !== "solid"
+  ) {
+    throw new Error(`Expected Tab key to activate :focus-visible with 2px solid outline, got ${JSON.stringify(tabFocusInfo)}`);
   }
 
   // =========================================================================
