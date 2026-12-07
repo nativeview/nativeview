@@ -65,6 +65,8 @@ NS_ASSUME_NONNULL_BEGIN
   uint32_t _virtualFocusedNodeId;
   id<NSObject> _Nullable _reduceMotionObserver;
   CFRunLoopObserverRef _Nullable _idlePreallocObserver;
+  uint64_t _lastFrameStartNs;
+  uint64_t _lastFrameEndNs;
 #if TARGET_OS_OSX
   dispatch_source_t _memoryPressureSource;
   /// App-local event monitors: top-layer press on pointer DOWN, Tab trapped in the topmost modal.
@@ -73,6 +75,7 @@ NS_ASSUME_NONNULL_BEGIN
 #else
   id<NSObject> _memoryWarningObserver;
   id<NSObject> _didEnterBackgroundObserver;
+  id<NSObject> _willEnterForegroundObserver;
   UIGestureRecognizer *_topLayerPressRecognizer;
 #endif
   /// Openers focus returns to when their modal closes.

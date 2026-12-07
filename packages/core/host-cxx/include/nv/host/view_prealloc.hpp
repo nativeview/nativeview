@@ -77,6 +77,17 @@ class IdlePreallocPlanner {
 
   constexpr void begin_slice() noexcept { slice_allocated_ = 0u; }
 
+  /// Returns `true` when the previous frame overran `frame_budget_ns` and less than one quiet
+  /// frame budget has elapsed since `last_frame_end_ns`.
+  [[nodiscard]] static constexpr bool is_in_overrun_cooldown(
+      uint64_t now_ns, uint64_t last_frame_start_ns, uint64_t last_frame_end_ns,
+      uint64_t frame_budget_ns) noexcept {
+    if (frame_budget_ns == 0u) return true;
+    if (last_frame_start_ns == 0u || last_frame_end_ns <= last_frame_start_ns) return false;
+    if ((last_frame_end_ns - last_frame_start_ns) < frame_budget_ns) return false;
+    return now_ns < last_frame_end_ns || (now_ns - last_frame_end_ns) < frame_budget_ns;
+  }
+
   /// Returns `true` when the planner is active, at least one kind is below target, the current
   /// slice cap has not been reached, and `frame_budget_ns - elapsed_ns >= min_idle_slack_ns`.
   [[nodiscard]] constexpr bool should_allocate_next(uint64_t elapsed_ns,
@@ -108,7 +119,9 @@ class IdlePreallocPlanner {
   /// Records one idle-preallocated view (counts against both pool cap and current slice cap).
   constexpr bool record_preallocated(PreallocKind kind) noexcept {
     const size_t idx = prealloc_kind_index(kind);
-    if (paused_ || pooled_[idx] >= budget_.cap(kind)) return false;
+    if (paused_ || slice_allocated_ >= budget_.max_items_per_slice || pooled_[idx] >= budget_.cap(kind)) {
+      return false;
+    }
     ++pooled_[idx];
     ++slice_allocated_;
     return true;

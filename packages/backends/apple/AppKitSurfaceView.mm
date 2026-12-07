@@ -262,14 +262,16 @@ using nv::apple::NodeView;
 }
 
 - (void)nvWillDestroyNativeView:(NSView *)view forNodeId:(uint32_t)nodeId {
-  _dropTargets.erase(nodeId);
-  _disabledNodes.erase(nodeId);
-  _opaqueBlockers.erase(nodeId);
-  if (_activeDropNode == nodeId) {
-    _activeDropNode = 0u;
-    _activeDragSession = 0u;
+  if (nodeId != 0u) {
+    _dropTargets.erase(nodeId);
+    _disabledNodes.erase(nodeId);
+    _opaqueBlockers.erase(nodeId);
+    if (_activeDropNode == nodeId) {
+      _activeDropNode = 0u;
+      _activeDragSession = 0u;
+    }
+    [self _syncRegisteredDraggedTypes];
   }
-  [self _syncRegisteredDraggedTypes];
   if ([view isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)view).nvFocusHost = nil;
   if ([view isKindOfClass:[NvMacScrollView class]]) ((NvMacScrollView *)view).nvFocusHost = nil;
   if ([view isKindOfClass:[NSScrollView class]]) {

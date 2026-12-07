@@ -394,14 +394,15 @@ final class NvViewStyle {
 
     /** Keeps a container/scroll node's owned {@link TextView} synced with its {@code nv.text} + {@code nv.typography}. */
     static void syncOwnText(
-            Context context, NvViewNode n, SceneReader s, Tables t, int index, TextStyle st, boolean pressable, float fontScale) {
+            Context context, NvViewPreallocPool prealloc, NvViewNode n, SceneReader s, Tables t,
+            int index, TextStyle st, boolean pressable, float fontScale) {
         final String text = n.content != null ? SceneSemantics.ownTextOf(s, t, index) : "";
         if (text.isEmpty()) {
             if (n.ownText != null) { detach(n.ownText); n.ownText = null; }
             return;
         }
         if (n.ownText == null) {
-            n.ownText = createTextView(context);
+            n.ownText = prealloc != null ? prealloc.acquireText(context) : createTextView(context);
             n.ownText.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START));
         }

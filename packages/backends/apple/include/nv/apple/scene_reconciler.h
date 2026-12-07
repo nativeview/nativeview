@@ -81,8 +81,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)blurNodeId:(uint32_t)nodeId;
 - (uint32_t)focusedPluginNodeId;
 - (void)clearNativeNodeViews;
-/// Runs one bounded main-thread idle preallocation slice within `frameBudgetNs`.
-- (uint32_t)preallocateIdleViewsWithBudgetNs:(uint64_t)frameBudgetNs;
+/// Runs one bounded main-thread idle preallocation slice within `frameBudgetNs`, respecting
+/// frame-slack and overrun cooldown from `[lastFrameStartNs, lastFrameEndNs]`.
+- (uint32_t)preallocateIdleViewsWithBudgetNs:(uint64_t)frameBudgetNs
+                            lastFrameStartNs:(uint64_t)lastFrameStartNs
+                              lastFrameEndNs:(uint64_t)lastFrameEndNs
+                               factoryFailed:(nullable BOOL *)outFactoryFailed;
 /// Immediately drains every preallocated view not yet mounted.
 - (NSUInteger)drainPreallocPool;
 /// Resumes idle preallocation after a memory-pressure drain/pause.

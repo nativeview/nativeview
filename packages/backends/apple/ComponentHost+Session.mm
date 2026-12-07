@@ -402,6 +402,7 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   }
 #endif
   _displayLink = nil;
+  if (!_tornDown) [self _armIdlePreallocObserver];
 }
 
 - (void)_cancelTickTimer {
@@ -439,6 +440,7 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   }
   if (outcome.demand == NV_TICK_DEMAND_NEXT_FRAME) {
     [self _cancelTickTimer];
+    [self _disarmIdlePreallocObserver];
     if (_displayLink != nil) return;
     NvAppleHostWakeBox *target = [NvAppleHostWakeBox new];
     target.host = self;

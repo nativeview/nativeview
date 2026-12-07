@@ -470,9 +470,7 @@ struct NvAppleAdapter {
 
  private:
   NvPlatformView *container_of(const AppleView &h) {
-    if (h.native_plugin != nullptr) {
-      return h.native_plugin->child_container(h.view) ?: h.view;
-    }
+    if (h.native_plugin != nullptr) return h.native_plugin->child_container(h.view) ?: h.view;
     id<NvAppleComponentViewAdapter> adapter = views;
     if ([adapter respondsToSelector:@selector(nvChildContainerForParentView:)]) {
       return [adapter nvChildContainerForParentView:h.view] ?: h.view;
@@ -584,26 +582,24 @@ struct NvAppleAdapter {
 
 - (BOOL)focusNodeId:(uint32_t)nodeId {
   AppleView *h = _tree.find(nodeId);
-  if (h == nullptr || h->view == nil || h->native_plugin == nullptr) return NO;
-  return h->native_plugin->focus_view(h->view) ? YES : NO;
+  return (h != nullptr && h->view != nil && h->native_plugin != nullptr && h->native_plugin->focus_view(h->view)) ? YES : NO;
 }
 
 - (BOOL)blurNodeId:(uint32_t)nodeId {
   AppleView *h = _tree.find(nodeId);
-  if (h == nullptr || h->view == nil || h->native_plugin == nullptr) return NO;
-  return h->native_plugin->blur_view(h->view) ? YES : NO;
+  return (h != nullptr && h->view != nil && h->native_plugin != nullptr && h->native_plugin->blur_view(h->view)) ? YES : NO;
 }
 
 - (uint32_t)focusedPluginNodeId {
   for (const auto &[rawView, nodeId] : _adapter.ids) {
     (void)rawView;
     const AppleView *h = _tree.find(nodeId);
-    if (h != nullptr && h->view != nil && h->native_plugin != nullptr && h->native_plugin->is_view_focused(h->view)) {
-      return nodeId;
-    }
+    if (h != nullptr && h->view != nil && h->native_plugin != nullptr && h->native_plugin->is_view_focused(h->view)) return nodeId;
   }
   return 0u;
 }
+
+- (void)dealloc { _adapter.prealloc.drain(_adapter.views, false); }
 
 - (void)clearNativeNodeViews {
   _tree.clear(_adapter);
@@ -613,20 +609,19 @@ struct NvAppleAdapter {
   _adapter.top_layer.clear();
 }
 
-- (uint32_t)preallocateIdleViewsWithBudgetNs:(uint64_t)frameBudgetNs { return _adapter.prealloc.run_idle_slice(_adapter.views, frameBudgetNs); }
+- (uint32_t)preallocateIdleViewsWithBudgetNs:(uint64_t)frameBudgetNs
+                            lastFrameStartNs:(uint64_t)lastFrameStartNs
+                              lastFrameEndNs:(uint64_t)lastFrameEndNs
+                               factoryFailed:(nullable BOOL *)outFactoryFailed {
+  const auto res = _adapter.prealloc.run_idle_slice(_adapter.views, frameBudgetNs, lastFrameStartNs, lastFrameEndNs);
+  if (outFactoryFailed != nullptr) *outFactoryFailed = res.factory_failed ? YES : NO;
+  return res.allocated;
+}
 - (NSUInteger)drainPreallocPool { return _adapter.prealloc.drain(_adapter.views, false); }
 - (void)resumePreallocAfterMemoryPressure { _adapter.prealloc.resume(); }
-
-- (void)notifyMemoryPressure:(NvMemoryPressureLevel)level {
-  _adapter.prealloc.drain(_adapter.views, true);
-  _adapter.plugins.notify_memory_pressure(level);
-}
-
+- (void)notifyMemoryPressure:(NvMemoryPressureLevel)level { _adapter.prealloc.drain(_adapter.views, true); _adapter.plugins.notify_memory_pressure(level); }
 - (void)forceResync { _tree.force_resync(); }
-
-- (void)registerTablePlugin:(std::shared_ptr<ComponentPlugin>)plugin {
-  _adapter.register_plugin(std::move(plugin));
-}
+- (void)registerTablePlugin:(std::shared_ptr<ComponentPlugin>)plugin { _adapter.register_plugin(std::move(plugin)); }
 
 - (void)syncFromScene:(const SceneReader &)scene {
   if (_adapter.views == nil) return;

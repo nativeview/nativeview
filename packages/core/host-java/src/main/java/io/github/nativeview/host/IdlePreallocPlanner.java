@@ -103,6 +103,18 @@ public final class IdlePreallocPlanner {
     public void beginSlice() { sliceAllocated = 0; }
 
     /**
+     * Returns {@code true} when a prior frame overran {@code frameBudgetNs} and less than one
+     * quiet frame budget has elapsed since {@code lastFrameEndNs}.
+     */
+    public static boolean isInOverrunCooldown(
+            long nowNs, long lastFrameStartNs, long lastFrameEndNs, long frameBudgetNs) {
+        if (frameBudgetNs <= 0L) return true;
+        final long frameDuration = lastFrameEndNs - lastFrameStartNs;
+        if (frameDuration < frameBudgetNs) return false;
+        return (nowNs - lastFrameEndNs) < frameBudgetNs;
+    }
+
+    /**
      * Returns {@code true} when active, at least one pool is below target, the per-slice cap has
      * not been reached, and remaining frame budget {@code >= minIdleSlackNs}.
      */
@@ -129,7 +141,7 @@ public final class IdlePreallocPlanner {
 
     /** Records one idle-preallocated view (counts against both pool cap and current slice cap). */
     public boolean recordPreallocated(Kind kind) {
-        if (paused || kind == null) return false;
+        if (paused || kind == null || sliceAllocated >= budget.maxItemsPerSlice) return false;
         final int idx = kind.ordinal();
         if (pooled[idx] >= budget.cap(kind)) return false;
         pooled[idx]++;

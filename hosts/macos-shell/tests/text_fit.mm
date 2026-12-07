@@ -5,6 +5,8 @@
 // spacing x wrap modes x widths, plus mixed-weight runs and `max_lines`. Fixed line heights place
 // glyphs as CSS does: half the leading above, half below (a button's label is vertically centered).
 #include <nv/macos_shell/testing/harness.hpp>
+#include <nv/generated/nv_view_prealloc_policy.generated.h>
+#include <nv/host/clock.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
 #import <nv/text_input/apple/plugin.h>
 #import <nv/text_input/apple/mac_input_field.h>
@@ -18,6 +20,27 @@
 #include <initializer_list>
 #include <string_view>
 #include <vector>
+
+@interface NvTestNilFactoryAdapter : NSObject <NvAppleComponentViewAdapter>
+@property (nonatomic, strong) NSView *root;
+@property (nonatomic, assign) BOOL returnNil;
+@property (nonatomic, assign) NSUInteger destroyCount;
+@end
+
+@implementation NvTestNilFactoryAdapter
+- (instancetype)init {
+  if ((self = [super init])) _root = [[NSView alloc] initWithFrame:NSZeroRect];
+  return self;
+}
+- (NvPlatformView *)nvHostRootView { return _root; }
+- (void)nvEmitEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload { (void)eventName; (void)payload; }
+- (NvPlatformView *)nvCreateNativeViewForNode:(const nv::apple::NodeView &)node {
+  (void)node;
+  return _returnNil ? nil : [[NSView alloc] initWithFrame:NSZeroRect];
+}
+- (void)nvUpdateNativeView:(NvPlatformView *)view forNode:(const nv::apple::NodeView &)node { (void)view; (void)node; }
+- (void)nvWillDestroyNativeView:(NvPlatformView *)view forNodeId:(uint32_t)nodeId { (void)view; (void)nodeId; ++_destroyCount; }
+@end
 
 namespace {
 
@@ -600,7 +623,21 @@ void check_memory_pressure_and_dynamic_type_invalidation() {
   (void)render_view(view);
 }
 
+void pump_default_runloop_once() {
+  // Attach a short-lived timer so CFRunLoopRunInMode enters `kCFRunLoopBeforeWaiting`.
+  CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(
+      kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.001, 0.0, 0, 0, ^(CFRunLoopTimerRef) {});
+  CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopDefaultMode);
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+  CFRunLoopRemoveTimer(CFRunLoopGetMain(), timer, kCFRunLoopDefaultMode);
+  CFRelease(timer);
+}
+
 void check_coretext_prewarm_and_idle_view_prealloc() {
+  constexpr NSUInteger kExpectedPoolTotal =
+      NV_PREALLOC_MAX_CONTAINERS + NV_PREALLOC_MAX_TEXTS + NV_PREALLOC_MAX_SCROLLS;
+  constexpr uint32_t kMaxSlice = NV_PREALLOC_MAX_ITEMS_PER_SLICE;
+
   // 1. Utility-QoS CoreText prewarm is idempotent and completes off the main thread.
   nv::apple::prewarm_text_stack_async();
   nv::apple::prewarm_text_stack_async();
@@ -610,28 +647,28 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
   }
   CHECK(nv::apple::is_text_stack_prewarmed());
 
-  // 2. Bounded idle-time preallocation fills up to budget (16 + 16 + 4 = 36) in capped slices.
+  // 2. Real CFRunLoopObserver on kCFRunLoopDefaultMode fills the pool up to policy budget & auto-disarms.
   RCTNvMacComponentView *view = macos_test::make_view();
-  (void)[view.nvHost drainPreallocPool];
-  CHECK([view.nvHost preallocPoolCount] == 0u);
-  const uint32_t firstSlice = [view.nvHost runIdlePreallocSlice];
-  CHECK(firstSlice >= 1u && firstSlice <= 2u);
-  uint32_t totalAllocated = firstSlice;
-  for (int i = 0; i < 64 && [view.nvHost preallocPoolCount] < 36u; ++i) {
-    const uint32_t n = [view.nvHost runIdlePreallocSlice];
-    CHECK(n <= 2u);
-    totalAllocated += n;
+  for (int i = 0; i < 64 && [view.nvHost preallocPoolCount] < kExpectedPoolTotal; ++i) {
+    const NSUInteger before = [view.nvHost preallocPoolCount];
+    pump_default_runloop_once();
+    const NSUInteger delta = [view.nvHost preallocPoolCount] - before;
+    CHECK(delta <= kMaxSlice);
   }
-  CHECK([view.nvHost preallocPoolCount] == 36u);
-  CHECK(totalAllocated == 36u);
+  CHECK([view.nvHost preallocPoolCount] == kExpectedPoolTotal);
   CHECK([view.nvHost runIdlePreallocSlice] == 0u);
 
-  // 3. Reconciling new Container + Text + Scroll nodes acquires from the prealloc pool.
+  // 3. Reconciling new Container + selectable Text + Scroll nodes acquires from the prealloc pool
+  //    (macOS `NvLabelTextField` reuses the Text pool even when `user_select == TEXT`).
   auto core_slot = [](uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); };
   constexpr uint32_t kBox = 2u, kText = 3u, kScroll = 4u;
   Nv02FrameBuilder b(1u);
   b.declare_core_tables().create_nodes({1u, kBox, kText, kScroll});
-  b.set_string(core_slot(NV_TABLE_TEXT_KEY), kText, NV_TABLE_TEXT_TEXT.word, "Pooled text");
+  b.set_string(core_slot(NV_TABLE_TEXT_KEY), kText, NV_TABLE_TEXT_TEXT.word, "Pooled selectable text");
+  std::array<uint32_t, NV_TABLE_TYPOGRAPHY_WORDS> ty{};
+  std::copy(std::begin(NV_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NV_TABLE_TYPOGRAPHY_DEFAULTS), ty.begin());
+  b.patch(core_slot(NV_TABLE_TYPOGRAPHY_KEY), kText,
+          set_field(ty, NV_TABLE_TYPOGRAPHY_USER_SELECT, NV_USER_SELECT_TEXT), ty);
   std::array<uint32_t, NV_TABLE_SCROLL_WORDS> sc{};
   std::copy(std::begin(NV_TABLE_SCROLL_DEFAULTS), std::end(NV_TABLE_SCROLL_DEFAULTS), sc.begin());
   b.patch(core_slot(NV_TABLE_SCROLL_KEY), kScroll,
@@ -639,7 +676,7 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
   b.set_children(1u, {kBox, kText, kScroll});
   const std::vector<uint8_t> frame = b.finish();
   CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
-  CHECK([view.nvHost preallocPoolCount] == 33u);
+  CHECK([view.nvHost preallocPoolCount] == kExpectedPoolTotal - 3u);
   CHECK([view nativeViewForNodeId:kBox] != nil);
   CHECK([view nativeViewForNodeId:kText] != nil);
   NSView *scrollView = [view nativeViewForNodeId:kScroll];
@@ -647,16 +684,70 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
   NSView *doc = ((NSScrollView *)scrollView).documentView;
   CHECK([doc isKindOfClass:[NvAppleContainerView class]] && ((NvAppleContainerView *)doc).nvNodeId == kScroll);
 
-  // 4. Memory pressure drains and pauses preallocation until explicitly resumed.
-  [view.nvHost notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL];
+  // 4. Memory pressure (including off-thread delivery) drains and pauses until resumed;
+  //    resuming re-arms the CFRunLoopObserver and refills on default-mode idle turns.
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    [view.nvHost notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL];
+    dispatch_semaphore_signal(done);
+  });
+  dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  pump_default_runloop_once();
   CHECK([view.nvHost preallocPoolCount] == 0u);
   CHECK([view.nvHost runIdlePreallocSlice] == 0u);
 
   [view.nvHost resumePreallocAfterMemoryPressure];
-  CHECK([view.nvHost runIdlePreallocSlice] >= 1u);
+  pump_default_runloop_once();
   CHECK([view.nvHost preallocPoolCount] >= 1u);
 
-  // 5. Session teardown immediately drains any remaining pooled views.
+  // 5. clearNativeNodeViews drains pool AND disarms observer (prepareForRecycle safety).
+  [view.nvHost clearNativeNodeViews];
+  CHECK([view.nvHost preallocPoolCount] == 0u);
+  pump_default_runloop_once();
+  CHECK([view.nvHost preallocPoolCount] == 0u);
+
+  // 6. Frame-slack gating, overrun cooldown, nil-factory disarm, and reconciler dealloc drain.
+  {
+    NvTestNilFactoryAdapter *adapter = [NvTestNilFactoryAdapter new];
+    @autoreleasepool {
+      NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc] initWithAdapter:adapter
+                                                                          resources:^NSData *(uint32_t, uint64_t) { return nil; }];
+      constexpr uint64_t kBudget = 16'666'666u;
+      const uint64_t now = nv::host::steady_now_ns();
+      BOOL failed = NO;
+      // Tight slack: frame started 15ms ago -> only 1.67ms left < min_idle_slack_ns -> allocates 0.
+      CHECK([rec preallocateIdleViewsWithBudgetNs:kBudget
+                                 lastFrameStartNs:now - 15'000'000u
+                                   lastFrameEndNs:now - 1'000'000u
+                                    factoryFailed:&failed] == 0u);
+      CHECK(!failed);
+      // Overrun frame (20ms duration ended 1ms ago) -> cooldown blocks allocation.
+      CHECK([rec preallocateIdleViewsWithBudgetNs:kBudget
+                                 lastFrameStartNs:now - 21'000'000u
+                                   lastFrameEndNs:now - 1'000'000u
+                                    factoryFailed:&failed] == 0u);
+      CHECK(!failed);
+      // Genuine idle -> allocates capped slice.
+      const uint32_t n = [rec preallocateIdleViewsWithBudgetNs:kBudget
+                                              lastFrameStartNs:0u
+                                                lastFrameEndNs:0u
+                                                 factoryFailed:&failed];
+      CHECK(n >= 1u && n <= kMaxSlice);
+      CHECK(!failed);
+      // Nil-returning factory reports `factoryFailed = YES` so host disarms instead of spinning.
+      adapter.returnNil = YES;
+      CHECK([rec preallocateIdleViewsWithBudgetNs:kBudget
+                                 lastFrameStartNs:0u
+                                   lastFrameEndNs:0u
+                                    factoryFailed:&failed] == 0u);
+      CHECK(failed);
+      CHECK(rec.preallocPoolCount == n);
+    }
+    // Reconciler dealloc drained pooled views and notified `nvWillDestroyNativeView:forNodeId:`.
+    CHECK(adapter.destroyCount >= 1u);
+  }
+
+  // 7. Session teardown immediately drains any remaining pooled views.
   [view.nvHost teardownSession];
   CHECK([view.nvHost preallocPoolCount] == 0u);
 }

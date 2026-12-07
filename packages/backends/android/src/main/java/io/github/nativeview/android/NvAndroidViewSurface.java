@@ -136,11 +136,8 @@ public final class NvAndroidViewSurface extends FrameLayout {
     }
 
     private NvAndroidViewSurface(
-            Context context,
-            int surfaceId,
-            Handler mainHandler,
-            SurfaceBackend backend,
-            NvAndroidComponentRegistry components) {
+            Context context, int surfaceId, Handler mainHandler,
+            SurfaceBackend backend, NvAndroidComponentRegistry components) {
         super(context);
         this.main = mainHandler;
         this.surfaceId = surfaceId > 0 ? surfaceId : 1;
@@ -153,33 +150,30 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.renderer.setFontScale(fontScale);
         this.renderer.setTextMeasurer(textMeasurer);
         this.back = new NvBackCloseRequest(context, (down, code, flags) -> sendKeyEx(down, code, 0, flags));
-        this.insetsBridge = new NvWindowInsetsBridge(this, density, (serviceId, eventId, payload) -> {
-            if (!destroyed) backend.pushHostEvent(serviceId, eventId, payload);
+        this.insetsBridge = new NvWindowInsetsBridge(this, density, (sid, eid, payload) -> {
+            if (!destroyed) backend.pushHostEvent(sid, eid, payload);
         });
         this.reducedMotionObserver = new NvReducedMotionObserver(context, mainHandler, reduced -> {
             if (!destroyed) backend.setReducedMotion(reduced);
         });
         backend.setFrameListener(new SurfaceBackend.FrameListener() {
             @Override public void onFrame(SceneReader scene, FrameHost host) {
+                if (destroyed) return;
                 renderer.apply(scene, host);
                 if (!destroyed && isAttachedToWindow()) back.update(renderer.closeTarget(), renderer.hasBackHandler());
             }
-            @Override public void afterFrame(FrameHost host) { renderer.afterFrame(host); }
+            @Override public void afterFrame(FrameHost host) { if (!destroyed) renderer.afterFrame(host); }
         });
         backend.setTextMeasurer(textMeasurer);
         if (context != null) {
             final ViewConfiguration vc = ViewConfiguration.get(context);
-            backend.setGestureSettings(
-                    vc.getScaledTouchSlop() / density,
-                    0f,
-                    ViewConfiguration.getLongPressTimeout(),
-                    ViewConfiguration.getDoubleTapTimeout(),
+            backend.setGestureSettings(vc.getScaledTouchSlop() / density, 0f,
+                    ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout(),
                     vc.getScaledMinimumFlingVelocity() / density);
             reducedMotionObserver.sync();
         }
         backend.setIntrinsicSizeInvalidatedListener(this::scheduleIntrinsicLayout);
         backend.attachFrameRateTarget(this);
-        this.renderer.prealloc().scheduleIfNeeded();
     }
 
     public int getSurfaceId() { return surfaceId; }
@@ -251,12 +245,23 @@ public final class NvAndroidViewSurface extends FrameLayout {
         if (destroyed) return NvRuntimeAbi.STATUS_INVALID_ARG;
         final int status = backend.notifyMemoryPressure(level);
         if (level >= NvAbi.MEMORY_PRESSURE_MODERATE && level <= NvAbi.MEMORY_PRESSURE_CRITICAL) {
-            textMeasurer.clearCache();
-            renderer.invalidateTextLayouts();
-            renderer.prealloc().onMemoryPressure();
-            renderer.components().notifyMemoryPressure(level);
+            if (Looper.myLooper() == Looper.getMainLooper()) applyMemoryPressureOnMain(level);
+            else main.post(() -> applyMemoryPressureOnMain(level));
         }
         return status;
+    }
+
+    private void applyMemoryPressureOnMain(int level) {
+        if (destroyed) return;
+        textMeasurer.clearCache();
+        renderer.invalidateTextLayouts();
+        renderer.prealloc().onMemoryPressure(level);
+        renderer.components().notifyMemoryPressure(level);
+    }
+
+    /** Resumes idle view preallocation after backgrounding or memory pressure has cleared. */
+    public void resumePreallocAfterMemoryPressure() {
+        if (!destroyed) renderer.prealloc().resumeAfterMemoryPressure();
     }
 
     /** Flushes stale text caches and triggers live re-measure/re-render after an OS font-scale change. */
@@ -268,6 +273,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         fontScale = nextFontScale;
         textMeasurer.setFontScale(fontScale);
         renderer.setFontScale(fontScale);
+        renderer.prealloc().onConfigChanged(this, getContext());
         backend.setTextMeasurer(textMeasurer);
         requestLayout();
         backend.render();
@@ -331,11 +337,8 @@ public final class NvAndroidViewSurface extends FrameLayout {
             sendKey(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), modifiers(event));
             if (destroyed) return false;
         }
-        if (action == KeyEvent.ACTION_DOWN
-                && code == KeyEvent.KEYCODE_TAB
-                && !event.isCtrlPressed()
-                && !event.isAltPressed()
-                && !event.isMetaPressed()) {
+        if (action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_TAB
+                && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) {
             return handleTabFocus(event.isShiftPressed());
         }
         return false;
@@ -424,17 +427,11 @@ public final class NvAndroidViewSurface extends FrameLayout {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             return;
         }
-        final int desiredW = Math.max(getSuggestedMinimumWidth(),
-                clampMeasurePx((double) Math.max(0f, measureOut[0]) * density + padX));
-        final int desiredH = Math.max(getSuggestedMinimumHeight(),
-                clampMeasurePx((double) Math.max(0f, measureOut[1]) * density + padY));
-        final int resolvedW = wMode == MeasureSpec.EXACTLY
-                ? wSize : Math.min(MAX_MEASURE_PX, resolveSize(desiredW, widthMeasureSpec));
-        final int resolvedH = hMode == MeasureSpec.EXACTLY
-                ? hSize : Math.min(MAX_MEASURE_PX, resolveSize(desiredH, heightMeasureSpec));
-        super.onMeasure(
-                MeasureSpec.makeMeasureSpec(resolvedW, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(resolvedH, MeasureSpec.EXACTLY));
+        final int desiredW = Math.max(getSuggestedMinimumWidth(), clampMeasurePx((double) Math.max(0f, measureOut[0]) * density + padX));
+        final int desiredH = Math.max(getSuggestedMinimumHeight(), clampMeasurePx((double) Math.max(0f, measureOut[1]) * density + padY));
+        final int resolvedW = wMode == MeasureSpec.EXACTLY ? wSize : Math.min(MAX_MEASURE_PX, resolveSize(desiredW, widthMeasureSpec));
+        final int resolvedH = hMode == MeasureSpec.EXACTLY ? hSize : Math.min(MAX_MEASURE_PX, resolveSize(desiredH, heightMeasureSpec));
+        super.onMeasure(MeasureSpec.makeMeasureSpec(resolvedW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(resolvedH, MeasureSpec.EXACTLY));
         setMeasuredDimension(resolvedW, resolvedH);
     }
 
@@ -469,6 +466,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
             }
             requestLayout();
         }
+        renderer.prealloc().onConfigChanged(this, getContext());
         final float nextFontScale = (newConfig != null && Float.isFinite(newConfig.fontScale) && newConfig.fontScale > 0f)
                 ? newConfig.fontScale
                 : RuntimeSurfaceBackend.readFontScale(getContext());
@@ -480,16 +478,20 @@ public final class NvAndroidViewSurface extends FrameLayout {
     }
 
     @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (!destroyed) renderer.prealloc().onWindowVisibilityChanged(visibility);
+    }
+
+    @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         if (destroyed) return;
         insetsBridge.attach();
         reducedMotionObserver.register();
-        renderer.prealloc().scheduleIfNeeded();
+        renderer.prealloc().onAttach(this, getContext());
         back.update(renderer.closeTarget(), renderer.hasBackHandler());
-        if (getWidth() > 0 && getHeight() > 0) {
-            updateViewport(getWidth(), getHeight());
-        }
+        if (getWidth() > 0 && getHeight() > 0) updateViewport(getWidth(), getHeight());
     }
 
     @Override

@@ -9,8 +9,6 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.os.Looper;
-import android.os.MessageQueue;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
@@ -18,20 +16,14 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
-import android.widget.TextView;
 
 import io.github.nativeview.host.ClipGeometry;
-import io.github.nativeview.host.IdlePreallocPlanner;
-import io.github.nativeview.host.IdlePreallocPlanner.Kind;
-import io.github.nativeview.host.IdlePreallocPlanner.PreallocBudget;
-import io.github.nativeview.host.IdlePreallocPlanner.ViewPool;
 
 import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
-import java.util.function.LongSupplier;
 
 /**
  * Viewport-clipping container and scroll views used by {@link NvSceneRenderer}. Clipping inside
@@ -439,131 +431,35 @@ final class NvBoxViews {
         @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
     }
 
+    /**
+     * Builds the outer scroll container for {@code axes} and attaches {@code content}, returning
+     * {@code [outer, acrossScroller, downScroller]} (scrollers are {@code null} for {@code NONE}).
+     */
+    static ViewGroup[] buildScrollViews(
+            Context context, NvViewPreallocPool prealloc, int axes, FrameLayout content) {
+        final ViewGroup.LayoutParams wrap = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (axes == io.github.nativeview.host.generated.NvTables.Values.ScrollAxes.BOTH) {
+            final ScrollView outer = prealloc.acquireScroll(context);
+            final HorizontalScrollView inner = newHorizontalScrollView(context);
+            inner.addView(content, wrap);
+            outer.addView(inner, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return new ViewGroup[] { outer, inner, outer };
+        }
+        if (axes == io.github.nativeview.host.generated.NvTables.Values.ScrollAxes.HORIZONTAL
+                || axes == io.github.nativeview.host.generated.NvTables.Values.ScrollAxes.VERTICAL) {
+            final ViewGroup outer = axes == io.github.nativeview.host.generated.NvTables.Values.ScrollAxes.HORIZONTAL
+                    ? newHorizontalScrollView(context) : prealloc.acquireScroll(context);
+            outer.addView(content, wrap);
+            return new ViewGroup[] { outer, outer, outer };
+        }
+        final BoxFrameLayout clipBox = prealloc.acquireBox(context);
+        clipBox.setClipOverflow(true);
+        clipBox.addView(content, wrap);
+        return new ViewGroup[] { clipBox, null, null };
+    }
+
     static ScrollView newScrollView(Context context) { return new NvScrollView(context); }
     static HorizontalScrollView newHorizontalScrollView(Context context) { return new NvHorizontalScrollView(context); }
-
-    /**
-     * Thin Android glue over {@link IdlePreallocPlanner.ViewPool} preallocating pristine
-     * {@link BoxFrameLayout}, {@link NvTextView}, and {@link ScrollView} instances during
-     * {@link MessageQueue.IdleHandler} inter-frame slack, draining on detach/trim/destroy.
-     */
-    static final class PreallocPool {
-        private Context context;
-        private final ViewPool<View> pool;
-        private final LongSupplier clockNs;
-        private long frameBudgetNs = NvAndroidFrameScheduler.DEFAULT_FRAME_BUDGET_NANOS;
-        private long lastFrameStartNs;
-        private boolean idleRegistered;
-        private boolean closed;
-        private int poolHits;
-        private int poolMisses;
-        private final MessageQueue.IdleHandler idleHandler = this::onIdle;
-
-        PreallocPool(Context context) { this(context, PreallocBudget.defaults(), System::nanoTime); }
-
-        PreallocPool(Context context, PreallocBudget budget, LongSupplier clockNs) {
-            this.context = context;
-            this.pool = new ViewPool<>(budget);
-            this.clockNs = clockNs != null ? clockNs : System::nanoTime;
-        }
-
-        void setFrameBudgetNs(long budgetNs) { if (budgetNs > 0L) frameBudgetNs = budgetNs; }
-        void onFrameStart() { lastFrameStartNs = clockNs.getAsLong(); }
-
-        void scheduleIfNeeded() {
-            if (closed || context == null || idleRegistered || !pool.needsPrealloc()) return;
-            final MessageQueue queue = mainQueue();
-            if (queue == null) return;
-            idleRegistered = true;
-            queue.addIdleHandler(idleHandler);
-        }
-
-        int runIdleSlice() {
-            if (closed || context == null) return 0;
-            final long now = clockNs.getAsLong();
-            final long origin = (lastFrameStartNs > 0L && now >= lastFrameStartNs
-                    && (now - lastFrameStartNs) < frameBudgetNs) ? lastFrameStartNs : now;
-            return pool.runIdleSlice(frameBudgetNs, clockNs, this::createPristine, origin);
-        }
-
-        BoxFrameLayout acquireBox() {
-            final View hit = pool.acquire(Kind.CONTAINER);
-            if (hit instanceof BoxFrameLayout) { poolHits++; return (BoxFrameLayout) hit; }
-            poolMisses++;
-            return newBoxView(context);
-        }
-
-        TextView acquireText() {
-            final View hit = pool.acquire(Kind.TEXT);
-            if (hit instanceof TextView) { poolHits++; return (TextView) hit; }
-            poolMisses++;
-            return NvViewStyle.createTextView(context);
-        }
-
-        ScrollView acquireScroll() {
-            final View hit = pool.acquire(Kind.SCROLL);
-            if (hit instanceof ScrollView) { poolHits++; return (ScrollView) hit; }
-            poolMisses++;
-            return newScrollView(context);
-        }
-
-        int drain() { removeIdleHandler(); return pool.drain(); }
-        int onMemoryPressure() { removeIdleHandler(); return pool.onTrimMemory(); }
-        void onDetach() { removeIdleHandler(); pool.drain(); }
-
-        void resumeAfterMemoryPressure() {
-            if (closed || context == null) return;
-            pool.resume();
-            scheduleIfNeeded();
-        }
-
-        void destroy() {
-            closed = true;
-            removeIdleHandler();
-            pool.onTrimMemory();
-            context = null;
-        }
-
-        int totalPooled() { return pool.totalSize(); }
-        int pooledCount(Kind kind) { return pool.size(kind); }
-        int poolHits() { return poolHits; }
-        int poolMisses() { return poolMisses; }
-        void resetStats() { poolHits = 0; poolMisses = 0; }
-        boolean isIdleRegistered() { return idleRegistered; }
-        boolean hasContext() { return context != null; }
-        IdlePreallocPlanner planner() { return pool.planner(); }
-
-        private boolean onIdle() {
-            idleRegistered = false;
-            if (closed || context == null || !pool.needsPrealloc()) return false;
-            runIdleSlice();
-            if (!closed && context != null && pool.needsPrealloc()) {
-                idleRegistered = true;
-                return true;
-            }
-            return false;
-        }
-
-        private View createPristine(Kind kind) {
-            if (context == null) return null;
-            switch (kind) {
-                case CONTAINER: return newBoxView(context);
-                case TEXT: return NvViewStyle.createTextView(context);
-                case SCROLL: return newScrollView(context);
-                default: return null;
-            }
-        }
-
-        private void removeIdleHandler() {
-            if (!idleRegistered) return;
-            idleRegistered = false;
-            final MessageQueue queue = mainQueue();
-            if (queue != null) queue.removeIdleHandler(idleHandler);
-        }
-
-        private static MessageQueue mainQueue() {
-            final Looper main = Looper.getMainLooper();
-            return main != null ? main.getQueue() : null;
-        }
-    }
 }

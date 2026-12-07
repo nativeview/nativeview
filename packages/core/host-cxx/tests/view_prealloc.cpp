@@ -24,13 +24,21 @@ using nv::host::ViewPool;
 
 void test_defaults_and_slack_budget() {
   IdlePreallocPlanner p;
-  CHECK(p.budget().max_containers == 16u);
-  CHECK(p.budget().max_texts == 16u);
-  CHECK(p.budget().max_scrolls == 4u);
-  CHECK(p.budget().min_idle_slack_ns == 3'000'000u);
-  CHECK(p.budget().max_items_per_slice == 2u);
+  CHECK(p.budget().max_containers == NV_PREALLOC_MAX_CONTAINERS);
+  CHECK(p.budget().max_texts == NV_PREALLOC_MAX_TEXTS);
+  CHECK(p.budget().max_scrolls == NV_PREALLOC_MAX_SCROLLS);
+  CHECK(p.budget().min_idle_slack_ns == NV_PREALLOC_MIN_IDLE_SLACK_NS);
+  CHECK(p.budget().max_items_per_slice == NV_PREALLOC_MAX_ITEMS_PER_SLICE);
   CHECK(!p.is_paused());
   CHECK(p.needs_prealloc());
+
+  // Overrun cooldown blocks allocation right after a dropped frame until one quiet budget passes.
+  constexpr uint64_t kBudget60 = 16'666'666u;
+  CHECK(!IdlePreallocPlanner::is_in_overrun_cooldown(10'000'000u, 1'000'000u, 5'000'000u, kBudget60));
+  CHECK(IdlePreallocPlanner::is_in_overrun_cooldown(22'100'000u, 1'000'000u, 22'000'000u, kBudget60));
+  CHECK(IdlePreallocPlanner::is_in_overrun_cooldown(38'000'000u, 1'000'000u, 22'000'000u, kBudget60));
+  CHECK(!IdlePreallocPlanner::is_in_overrun_cooldown(39'000'000u, 1'000'000u, 22'000'000u, kBudget60));
+  CHECK(IdlePreallocPlanner::is_in_overrun_cooldown(10'000'000u, 1'000'000u, 5'000'000u, 0u));
 
   p.begin_slice();
   // 16.67ms frame budget, 10ms elapsed -> 6.67ms slack >= 3ms -> allowed.
@@ -61,9 +69,10 @@ void test_round_robin_and_slice_cap() {
   CHECK(k1.has_value() && *k1 == PreallocKind::Text);
   CHECK(p.record_preallocated(*k1));
 
-  // Slice cap reached even with abundant slack.
+  // Slice cap reached even with abundant slack (and enforced directly by record_preallocated).
   CHECK(!p.should_allocate_next(1'500'000u, 16'000'000u));
   CHECK(!p.next_kind_to_prealloc(1'500'000u, 16'000'000u).has_value());
+  CHECK(!p.record_preallocated(PreallocKind::Scroll));
 
   // Slice 2: Scroll, Container.
   p.begin_slice();

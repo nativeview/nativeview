@@ -488,6 +488,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     return;
   }
   const CFTimeInterval now = CACurrentMediaTime();
+  _lastFrameStartNs = nv::host::steady_now_ns();
+  _lastFrameEndNs = 0u;
   const float dt = _lastTick == 0.0 ? 0.0f : nv::host::clamp_dt_s(static_cast<float>(now - _lastTick));
   const uint64_t nowMs = static_cast<uint64_t>(std::max(0.0, now) * 1000.0);
   NvTickOutcome outcome{};
@@ -501,6 +503,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [self _cancelTickPacing];
     [self drainEmittedEvents];
   }
+  _lastFrameEndNs = nv::host::steady_now_ns();
 }
 
 - (void)drainEmittedEvents {
@@ -559,6 +562,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 - (NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId { return [_reconciler nativeViewForNodeId:nodeId]; }
 - (uint32_t)nodeIdForNativeView:(NvPlatformView *)view { return [_reconciler nodeIdForNativeView:view]; }
 - (void)clearNativeNodeViews {
+  [self _disarmIdlePreallocObserver];
   const BOOL prev = _reconciling; _reconciling = YES;
   [_reconciler clearNativeNodeViews];
   _reconciling = prev;
@@ -588,6 +592,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 
 - (void)syncNativeViewsFromHost {
   if (_reconciling) return;
+  const bool ownFrame = (_lastFrameStartNs == 0u || _lastFrameEndNs != 0u);
+  if (ownFrame) { _lastFrameStartNs = nv::host::steady_now_ns(); _lastFrameEndNs = 0u; }
   NvRuntimeStatus status = NV_RUNTIME_OK;
   nv::host::SceneError sceneError = nv::host::SceneError::None;
   auto guard = _session.acquire_scene(&status, &sceneError);
@@ -598,7 +604,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
           static_cast<int>(status), static_cast<unsigned>(sceneError));
   }
   _reportedSceneFailure = failure;
-  if (!guard) return;
+  if (!guard) { if (ownFrame) _lastFrameEndNs = nv::host::steady_now_ns(); return; }
   // Hiding a closed overlay moves platform focus: record the focus before the sync.
   const uint32_t focusedBefore = [self _focusedNodeId];
   _reconciling = YES;
@@ -608,6 +614,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   _reconciling = NO;
   ++_syncGeneration;
   [self _settleOverlayFocusFrom:focusedBefore];
+  if (ownFrame) _lastFrameEndNs = nv::host::steady_now_ns();
   [self _armIdlePreallocObserver];
 }
 

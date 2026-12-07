@@ -3,6 +3,7 @@ package io.github.nativeview.host;
 import io.github.nativeview.host.IdlePreallocPlanner.Kind;
 import io.github.nativeview.host.IdlePreallocPlanner.PreallocBudget;
 import io.github.nativeview.host.IdlePreallocPlanner.ViewPool;
+import io.github.nativeview.host.generated.NvViewPreallocPolicy;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,13 +21,20 @@ final class IdlePreallocPlannerTest {
 
     private static void defaultsAndSlackBudget(Check c) {
         final IdlePreallocPlanner p = new IdlePreallocPlanner();
-        c.eq(p.budget().maxContainers, 16, "default maxContainers");
-        c.eq(p.budget().maxTexts, 16, "default maxTexts");
-        c.eq(p.budget().maxScrolls, 4, "default maxScrolls");
-        c.eq(p.budget().minIdleSlackNs, 3_000_000L, "default minIdleSlackNs");
-        c.eq(p.budget().maxItemsPerSlice, 2, "default maxItemsPerSlice");
+        c.eq(p.budget().maxContainers, NvViewPreallocPolicy.PREALLOC_MAX_CONTAINERS, "default maxContainers");
+        c.eq(p.budget().maxTexts, NvViewPreallocPolicy.PREALLOC_MAX_TEXTS, "default maxTexts");
+        c.eq(p.budget().maxScrolls, NvViewPreallocPolicy.PREALLOC_MAX_SCROLLS, "default maxScrolls");
+        c.eq(p.budget().minIdleSlackNs, NvViewPreallocPolicy.PREALLOC_MIN_IDLE_SLACK_NS, "default minIdleSlackNs");
+        c.eq(p.budget().maxItemsPerSlice, NvViewPreallocPolicy.PREALLOC_MAX_ITEMS_PER_SLICE, "default maxItemsPerSlice");
         c.that(!p.isPaused(), "starts active");
         c.that(p.needsPrealloc(), "starts needing prealloc");
+
+        final long budget60 = 16_666_666L;
+        c.that(!IdlePreallocPlanner.isInOverrunCooldown(10_000_000L, 1_000_000L, 5_000_000L, budget60), "fast frame not in cooldown");
+        c.that(IdlePreallocPlanner.isInOverrunCooldown(22_100_000L, 1_000_000L, 22_000_000L, budget60), "overrun enters cooldown");
+        c.that(!IdlePreallocPlanner.isInOverrunCooldown(39_000_000L, 1_000_000L, 22_000_000L, budget60), "overrun cooldown expires");
+        c.that(IdlePreallocPlanner.isInOverrunCooldown(-90_000_000L, -112_000_000L, -90_500_000L, budget60), "negative nanoTime overrun");
+        c.that(IdlePreallocPlanner.isInOverrunCooldown(10_000_000L, 1_000_000L, 5_000_000L, 0L), "zero budget blocks");
 
         p.beginSlice();
         c.that(p.shouldAllocateNext(10_000_000L, 16_666_666L), "allows plenty of slack");
@@ -50,6 +58,7 @@ final class IdlePreallocPlannerTest {
 
         c.that(!p.shouldAllocateNext(1_500_000L, 16_000_000L), "slice cap reached");
         c.that(p.nextKindToPrealloc(1_500_000L, 16_000_000L) == null, "null at slice cap");
+        c.that(!p.recordPreallocated(Kind.SCROLL), "recordPreallocated enforces slice cap");
 
         p.beginSlice();
         final Kind k2 = p.nextKindToPrealloc(0L, 16_000_000L);

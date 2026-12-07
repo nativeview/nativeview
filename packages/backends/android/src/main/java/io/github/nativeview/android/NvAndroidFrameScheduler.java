@@ -87,6 +87,24 @@ public final class NvAndroidFrameScheduler implements FrameScheduler {
         return Math.max(1_000_000L, (long) (1_000_000_000.0 / clamped));
     }
 
+    /** Resolves the active display's frame budget in nanoseconds (falls back to 60 Hz when unavailable). */
+    static long resolveDisplayFrameBudgetNanos(View view, Context context) {
+        Display display = view != null ? view.getDisplay() : null;
+        if (display == null && context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try { display = context.getDisplay(); } catch (UnsupportedOperationException ignored) {}
+        }
+        if (display == null && context != null) {
+            final WindowManager wm = context.getSystemService(WindowManager.class);
+            if (wm != null) display = readLegacyDefaultDisplay(wm);
+        }
+        return display != null ? targetFrameNanosForRefreshRate(display.getRefreshRate()) : DEFAULT_FRAME_BUDGET_NANOS;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Display readLegacyDefaultDisplay(WindowManager wm) {
+        return wm.getDefaultDisplay();
+    }
+
     @Override
     public void postNextFrame(Runnable task) {
         cancelCallbacksOnly();
@@ -151,22 +169,7 @@ public final class NvAndroidFrameScheduler implements FrameScheduler {
         }
 
         long resolveTargetFrameNanos() {
-            Display display = null;
-            final View v = targetView != null ? targetView.get() : null;
-            if (v != null) display = v.getDisplay();
-            if (display == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                try { display = appContext.getDisplay(); } catch (UnsupportedOperationException ignored) {}
-            }
-            if (display == null) {
-                final WindowManager wm = appContext.getSystemService(WindowManager.class);
-                if (wm != null) display = readLegacyDefaultDisplay(wm);
-            }
-            return display != null ? targetFrameNanosForRefreshRate(display.getRefreshRate()) : DEFAULT_FRAME_BUDGET_NANOS;
-        }
-
-        @SuppressWarnings("deprecation")
-        private static Display readLegacyDefaultDisplay(WindowManager wm) {
-            return wm.getDefaultDisplay();
+            return resolveDisplayFrameBudgetNanos(targetView != null ? targetView.get() : null, appContext);
         }
 
         @Override

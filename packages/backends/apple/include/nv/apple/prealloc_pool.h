@@ -35,26 +35,60 @@ struct PreallocPoolHost {
     return NodeKind::Container;
   }
 
+  struct SliceResult {
+    uint32_t allocated = 0u;
+    bool factory_failed = false;
+  };
+
   NvPlatformView * _Nullable acquire_for_node(const NodeView &v) {
+    NSCAssert(NSThread.isMainThread, @"PreallocPoolHost::acquire_for_node must run on main thread");
+#if !TARGET_OS_OSX
     // Selectable iOS text nodes realize `NvIosSelectableTextView` instead of `NvIosLabelView`.
     if (v.kind == NodeKind::Text &&
         (v.style.user_select == NV_USER_SELECT_TEXT || v.style.user_select == NV_USER_SELECT_ALL)) {
       return nil;
     }
+#endif
     auto hit = pool.acquire(to_prealloc_kind(v.kind));
     return hit ? *hit : nil;
   }
 
-  uint32_t run_idle_slice(id<NvAppleComponentViewAdapter> _Nullable adapter, uint64_t frame_budget_ns) {
-    if (adapter == nil) return 0u;
-    return pool.run_idle_slice(frame_budget_ns, &nv::host::steady_now_ns, [&](nv::host::PreallocKind pk) {
-      NodeView proto{};
-      proto.kind = to_node_kind(pk);
-      return [adapter nvCreateNativeViewForNode:proto];
-    });
+  SliceResult run_idle_slice(id<NvAppleComponentViewAdapter> _Nullable adapter,
+                             uint64_t frame_budget_ns,
+                             uint64_t last_frame_start_ns = 0u,
+                             uint64_t last_frame_end_ns = 0u) {
+    NSCAssert(NSThread.isMainThread, @"PreallocPoolHost::run_idle_slice must run on main thread");
+    if (!NSThread.isMainThread) return {0u, false};
+    if (adapter == nil) return {0u, true};
+    const uint64_t now = nv::host::steady_now_ns();
+    if (nv::host::IdlePreallocPlanner::is_in_overrun_cooldown(
+            now, last_frame_start_ns, last_frame_end_ns, frame_budget_ns)) {
+      return {0u, false};
+    }
+    const uint64_t origin = (last_frame_start_ns != 0u && now >= last_frame_start_ns &&
+                             (now - last_frame_start_ns) < frame_budget_ns)
+                                ? last_frame_start_ns
+                                : now;
+    bool factory_nil = false;
+    const uint32_t allocated = pool.run_idle_slice(
+        frame_budget_ns, &nv::host::steady_now_ns,
+        [&](nv::host::PreallocKind pk) -> NvPlatformView * {
+          NodeView proto{};
+          proto.kind = to_node_kind(pk);
+          NvPlatformView *v = [adapter nvCreateNativeViewForNode:proto];
+          if (v == nil) factory_nil = true;
+          return v;
+        },
+        origin);
+    return {allocated, factory_nil};
   }
 
   size_t drain(id<NvAppleComponentViewAdapter> _Nullable adapter, bool pause) {
+    if (pool.empty()) {
+      if (pause) pool.on_memory_pressure();
+      return 0u;
+    }
+    NSCAssert(NSThread.isMainThread, @"PreallocPoolHost::drain must run on main thread");
     const BOOL notify = adapter != nil && [adapter respondsToSelector:@selector(nvWillDestroyNativeView:forNodeId:)];
     auto on_drop = [&](NvPlatformView *v) {
       if (notify && v != nil) [adapter nvWillDestroyNativeView:v forNodeId:0u];
