@@ -18,7 +18,6 @@ use nativeview_backend_skia_desktop::{
 use nativeview_native_component::NATIVE_COMPONENT_PLACEHOLDER_FILL_RGBA;
 use nativeview_native_component_skia::NativeComponentSkiaSystem;
 use nativeview_store::Rgba;
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
@@ -82,7 +81,9 @@ pub fn decode_rating_card_props(props: &[u8]) -> DecodedRatingCardProps {
     if let Some(accent) = view.map_get("accentColor").and_then(|v| v.as_i64()) {
         out.accent_rgba = accent as u32;
     }
-    if let Some(opacity) = view.map_get("highlightOpacity").and_then(|v| v.as_f64()) {
+    if let Some(opacity) = view.map_get("highlightOpacity").and_then(|v| v.as_f64())
+        && opacity.is_finite()
+    {
         out.highlight_opacity = opacity.clamp(0.15, 1.0);
     }
     out
@@ -249,17 +250,6 @@ pub struct NativeComponentSmokeReport {
     pub events_roundtrip_ok: bool,
 }
 
-fn read_node_text(app: &ReactiveRuntimeApp, test_id: &str) -> Result<String, String> {
-    let store = app.surface().store();
-    let id = store
-        .find_by_test_id(test_id)
-        .ok_or_else(|| format!("missing test_id {test_id}"))?;
-    Ok(store
-        .try_row::<TextContent>(id)
-        .map(|row| row.text().to_owned())
-        .unwrap_or_default())
-}
-
 /// Runs headless CPU-Skia verification of `NativeComponentShowcaseApp`:
 /// 1. Confirms non-blank root paint with registered `RatingCard` Skia painter.
 /// 2. Confirms cropped `RatingCard` pixels change when rating/accent/variant buttons are pressed.
@@ -380,7 +370,12 @@ pub fn run_native_component_smoke(
         "inspector-card",
         2,
     )?;
-    let after_rate = read_node_text(&app, "events-readout")?;
+    let after_rate = app
+        .surface()
+        .store()
+        .text_by_test_id("events-readout")
+        .ok_or_else(|| "missing test_id events-readout".to_owned())?
+        .to_owned();
 
     let mut reset_batch = EventBatchBuf::new();
     reset_batch.push_custom_with_flags(
@@ -403,8 +398,18 @@ pub fn run_native_component_smoke(
         "inspector-card",
         2,
     )?;
-    let after_reset = read_node_text(&app, "events-readout")?;
-    let props_after_reset = read_node_text(&app, "props-readout")?;
+    let after_reset = app
+        .surface()
+        .store()
+        .text_by_test_id("events-readout")
+        .ok_or_else(|| "missing test_id events-readout".to_owned())?
+        .to_owned();
+    let props_after_reset = app
+        .surface()
+        .store()
+        .text_by_test_id("props-readout")
+        .ok_or_else(|| "missing test_id props-readout".to_owned())?
+        .to_owned();
 
     let events_roundtrip_ok = after_rate.contains("onRate=1")
         && after_rate.contains("source=skia-smoke")

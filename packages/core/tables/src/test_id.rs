@@ -7,7 +7,7 @@ use nativeview_abi::NodeId;
 use nativeview_store::NodeStore;
 
 use crate::semantics_query::{SemanticQueryError, SemanticTree};
-use crate::tables::DebugId;
+use crate::tables::{DebugId, TextContent};
 
 /// Visits every live node connected to the root whose non-empty `DebugId::test_id` satisfies
 /// `is_match`, in document pre-order, until `on_match` breaks. Zero heap allocations once `stack`
@@ -60,6 +60,10 @@ pub trait TestIdExt {
 
     /// Exactly one match, else a [`SemanticQueryError`] carrying a tree summary.
     fn get_by_test_id(&self, test_id: &str) -> Result<NodeId, SemanticQueryError>;
+
+    /// `TextContent::text` of the first live node with `test_id` (`""` if it has no `TextContent`
+    /// row), or `None` when no live node matches `test_id`.
+    fn text_by_test_id(&self, test_id: &str) -> Option<&str>;
 }
 
 impl TestIdExt for NodeStore {
@@ -100,5 +104,10 @@ impl TestIdExt for NodeStore {
                 tree_summary: SemanticTree::new(self).format_tree_summary(),
             }),
         }
+    }
+
+    fn text_by_test_id(&self, test_id: &str) -> Option<&str> {
+        let id = self.find_by_test_id(test_id)?;
+        Some(self.try_row::<TextContent>(id).map_or("", |row| row.text()))
     }
 }

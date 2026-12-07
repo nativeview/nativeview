@@ -269,6 +269,71 @@ void test_registry_replaces_and_rejects_oversized_lookups() {
   assert(nv::native_component::placeholder_label("Foo") == "Unregistered native component: Foo");
 }
 
+void test_decode_props_words_malformed_inputs() {
+  using nv::native_component::decode_props_words;
+  using nv::native_component::encode_props_words;
+
+  // Empty and truncated (< 4 B) buffers.
+  assert(decode_props_words({}).empty());
+  for (size_t n = 1u; n < 4u; ++n) {
+    std::vector<uint8_t> short_buf(n, 0x01u);
+    assert(decode_props_words(short_buf).empty());
+  }
+
+  // Unaligned lengths (5, 6, 7 bytes).
+  for (size_t n : {size_t{5}, size_t{6}, size_t{7}}) {
+    std::vector<uint8_t> unaligned(n, 0u);
+    nv_store_u32_le(unaligned.data(), 1u);
+    assert(decode_props_words(unaligned).empty());
+  }
+
+  // len == 0: 4-byte zero header returns empty; extra trailing zero word also returns empty.
+  std::array<uint8_t, 4> zero_len{};
+  assert(decode_props_words(zero_len).empty());
+  std::array<uint8_t, 8> zero_len_trailing{};
+  assert(decode_props_words(zero_len_trailing).empty());
+
+  // len > NV_NATIVE_COMPONENT_MAX_PROPS_BYTES (cap + 1, high-bit, u32::MAX).
+  const uint32_t over_cap = NV_NATIVE_COMPONENT_MAX_PROPS_BYTES + 1u;
+  const size_t over_cap_padded = (static_cast<size_t>(over_cap) + 3u) & ~size_t{3u};
+  std::vector<uint8_t> over_cap_buf(4u + over_cap_padded, 0u);
+  nv_store_u32_le(over_cap_buf.data(), over_cap);
+  assert(decode_props_words(over_cap_buf).empty());
+
+  for (uint32_t bad_len : {over_cap, uint32_t{0x80000000u}, uint32_t{0xFFFFFFFFu}}) {
+    std::array<uint8_t, 8> hdr{};
+    nv_store_u32_le(hdr.data(), bad_len);
+    assert(decode_props_words(hdr).empty());
+  }
+
+  // Mismatched blob.size() != 4 + padded: short payload & trailing zero word.
+  std::array<uint8_t, 8> short_payload{};
+  nv_store_u32_le(short_payload.data(), 8u);
+  assert(decode_props_words(short_payload).empty());
+
+  std::array<uint8_t, 12> trailing_word{};
+  nv_store_u32_le(trailing_word.data(), 2u);
+  trailing_word[4] = 0xAAu;
+  trailing_word[5] = 0xBBu;
+  assert(decode_props_words(trailing_word).empty());
+
+  // Non-zero padding bytes must be rejected.
+  const std::array<uint8_t, 2> two{0x11u, 0x22u};
+  auto bad_pad = encode_props_words(two);
+  bad_pad[7] = 0x01u;
+  assert(decode_props_words(bad_pad).empty());
+  bad_pad[7] = 0u;
+  bad_pad[6] = 0xFFu;
+  assert(decode_props_words(bad_pad).empty());
+
+  // Valid exact cap boundary succeeds.
+  std::vector<uint8_t> at_cap(NV_NATIVE_COMPONENT_MAX_PROPS_BYTES, 0x5Au);
+  const auto encoded_cap = encode_props_words(at_cap);
+  const auto decoded_cap = decode_props_words(encoded_cap);
+  assert(decoded_cap.size() == NV_NATIVE_COMPONENT_MAX_PROPS_BYTES && decoded_cap.front() == 0x5Au &&
+         decoded_cap.back() == 0x5Au);
+}
+
 void test_rating_card_dogfood_factory() {
   namespace nct = nv::native_component::testing;
   struct RatingCardFakeFactory final : Factory<Handle> {
@@ -302,15 +367,22 @@ void test_rating_card_dogfood_factory() {
   scene.set_row(1u, "LegacyUnregisteredBanner", 0u);
   scene.set_row(2u, "LegacyUnregisteredBanner", 0u);
   auto reader = scene.open();
-  const uint32_t card_only[1] = {1u};
-  h.mount(scene, reader, card_only);
-  h.prepare(scene, reader, card_only);
-  assert(factory->rendered_summary == "Release Readiness [3/5] detailed interactive");
+  const size_t warnings_before = Diagnostics::warnings.size();
+  const uint32_t all_rows[3] = {1u, 2u, 3u};
+  h.mount(scene, reader, all_rows);
+  h.prepare(scene, reader, all_rows);
+  assert(factory->rendered_summary ==
+         "Release Readiness [3/5] detailed interactive accent=ff0b9ef5 opacity=1.00");
+  assert(h.handles[2]->kind == "placeholder:Unregistered native component: LegacyUnregisteredBanner");
+  assert(h.handles[3]->kind == "placeholder:Unregistered native component: LegacyUnregisteredBanner");
+  assert(Diagnostics::warnings.size() == warnings_before + 1u);
 
+  const uint32_t card_only[1] = {1u};
   scene.resources[0] = p2;
   h.prepare(scene, reader, card_only);
   h.sync(reader, card_only);
-  assert(factory->rendered_summary == "Audio Engine Latency [4/5] compact readonly");
+  assert(factory->rendered_summary ==
+         "Audio Engine Latency [4/5] compact readonly accent=ff81b910 opacity=0.55");
 
   const auto ev_bytes = nct::encode_rate_event(5, 4, "cxx");
   assert(factory->last_emit("onRate", ev_bytes));
@@ -328,6 +400,7 @@ void test_rating_card_dogfood_factory() {
 int main() {
   test_registered_placeholder_update_recreate_and_destroy();
   test_registry_replaces_and_rejects_oversized_lookups();
+  test_decode_props_words_malformed_inputs();
   test_rating_card_dogfood_factory();
   std::puts("native_component_cxx_test: ok");
   return 0;

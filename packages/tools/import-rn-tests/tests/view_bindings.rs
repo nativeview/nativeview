@@ -12,7 +12,9 @@ use nativeview_abi::{
 use nativeview_native_component::{NativeComponent, NativeComponentProps};
 use nativeview_import_rn_tests::{nv_gauge, r#type, switch};
 use nativeview_reactive::Signal;
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{Length, NodeId, NodeStore};
+use nativeview_tables::tables::{DebugId, Layout};
+use nativeview_tables::TestIdExt;
 use nativeview_view::prelude::*;
 
 fn component_row(store: &NodeStore, node: NodeId) -> (String, Vec<u8>) {
@@ -146,16 +148,79 @@ fn keyword_named_component_uses_defaults_and_escaped_payload_fields() {
 
 #[test]
 fn builder_api_without_view_macro() {
-    let store = ReactiveSurface::render_to_store(|| {
+    let width_slot = Rc::new(RefCell::new(None::<Signal<f32>>));
+    let width_capture = Rc::clone(&width_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let width = Signal::new(180.0f32);
+        *width_capture.borrow_mut() = Some(width);
         nv_gauge::NvGauge::builder()
             .value(1.0f32)
             .label("direct")
             .test_id("gauge-direct")
-            .style(nativeview_native_component::TypedStyle::col().width_px(180.0).height_px(48.0))
+            .style(move || {
+                nativeview_native_component::TypedStyle::col()
+                    .width_px(width.get())
+                    .height_px(48.0)
+            })
             .build()
     });
-    let node = store.children(NodeId::ROOT)[0];
-    let (_, props) = component_row(&store, node);
+    let _ = surface.reconcile(FrameId(1));
+    let node = surface.store().children(NodeId::ROOT)[0];
+    let (_, props) = component_row(surface.store(), node);
     let view = BinValueView::parse(&props).unwrap();
     assert_eq!(view.map_get("label").and_then(|v| v.as_str()), Some("direct"));
+    assert_eq!(surface.store().find_by_test_id("gauge-direct"), Some(node));
+    assert_eq!(
+        surface.store().try_row::<DebugId>(node).map(|d| d.test_id()),
+        Some("gauge-direct")
+    );
+    let layout = surface.store().try_row::<Layout>(node).expect("Layout row");
+    assert_eq!(layout.width(), Length::points(180.0));
+    assert_eq!(layout.height(), Length::points(48.0));
+
+    // Mutate reactive style signal and verify Layout updates in place.
+    let width = width_slot.borrow().expect("width signal");
+    surface.run_in_runtime(|| width.set(240.0));
+    let _ = surface.reconcile(FrameId(2));
+    let updated_layout = surface.store().try_row::<Layout>(node).expect("Layout row");
+    assert_eq!(updated_layout.width(), Length::points(240.0));
+    assert_eq!(updated_layout.height(), Length::points(48.0));
+}
+
+#[test]
+fn native_component_optional_style_none_preserves_with_modifiers() {
+    let enabled_slot = Rc::new(RefCell::new(None::<Signal<bool>>));
+    let enabled_capture = Rc::clone(&enabled_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let enabled = Signal::new(false);
+        *enabled_capture.borrow_mut() = Some(enabled);
+        nv_gauge::NvGauge::builder()
+            .value(0.5f32)
+            .label("opt-style")
+            .style(move || {
+                enabled.get().then(|| {
+                    nativeview_native_component::TypedStyle::col()
+                        .width_px(200.0)
+                        .height_px(64.0)
+                })
+            })
+            .with(ModifierList::new().with(table_fn(|tx, node| {
+                tx.edit::<Layout>(node)
+                    .width(Length::points(120.0))
+                    .height(Length::points(32.0));
+            })))
+            .build()
+    });
+    let _ = surface.reconcile(FrameId(1));
+    let node = surface.store().children(NodeId::ROOT)[0];
+    let layout = surface.store().try_row::<Layout>(node).expect("Layout row from .with");
+    assert_eq!(layout.width(), Length::points(120.0));
+    assert_eq!(layout.height(), Length::points(32.0));
+
+    let enabled = enabled_slot.borrow().expect("enabled signal");
+    surface.run_in_runtime(|| enabled.set(true));
+    let _ = surface.reconcile(FrameId(2));
+    let layout = surface.store().try_row::<Layout>(node).expect("Layout row from reactive style");
+    assert_eq!(layout.width(), Length::points(200.0));
+    assert_eq!(layout.height(), Length::points(64.0));
 }

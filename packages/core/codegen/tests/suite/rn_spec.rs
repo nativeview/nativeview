@@ -488,3 +488,37 @@ fn import_rn_non_optional_with_default_props_become_typed_default_literals() {
         assert!(rs.contains(needle), "missing `{needle}` in:\n{rs}");
     }
 }
+
+#[test]
+fn import_rn_view_params_disambiguate_reserved_and_suffixed_collisions() {
+    let spec = r#"
+    import type { DirectEventHandler } from 'react-native/Libraries/Types/CodegenTypes';
+    import codegenNativeComponent from 'react-native/Libraries/Utilities/codegenNativeComponent';
+    export interface NativeProps {
+      style?: string;
+      styleProp?: string;
+      testIdProp?: string;
+      testID?: string;
+      onEvent?: DirectEventHandler<null>;
+      onEventProp?: string;
+    }
+    export default codegenNativeComponent<NativeProps>('Collisions');
+    "#;
+    let out = import_rn_source(spec).expect("import Collisions");
+    let rs = &out.rust_module.content;
+    for needle in [
+        "#[prop(default)] style_prop: ::nativeview_view::OptTextProp,",
+        "#[prop(default)] style_prop_2: ::nativeview_view::OptTextProp,",
+        "#[prop(default)] test_id_prop: ::nativeview_view::OptTextProp,",
+        "#[prop(default)] test_id_prop_2: ::nativeview_view::OptTextProp,",
+        "#[prop(default)] style: ::nativeview_view::OptProp<::nativeview_native_component::TypedStyle>,",
+        "#[prop(default)] test_id: ::nativeview_view::OptTextProp,",
+        "style: style_prop.get().map(::std::borrow::Cow::into_owned),",
+        "style_prop: style_prop_2.get().map(::std::borrow::Cow::into_owned),",
+        "test_id_prop: test_id_prop.get().map(::std::borrow::Cow::into_owned),",
+        "test_id: test_id_prop_2.get().map(::std::borrow::Cow::into_owned),",
+    ] {
+        assert!(rs.contains(needle), "missing `{needle}` in:\n{rs}");
+    }
+    assert_balanced_delimiters(&out.rust_module.relative_path, rs);
+}

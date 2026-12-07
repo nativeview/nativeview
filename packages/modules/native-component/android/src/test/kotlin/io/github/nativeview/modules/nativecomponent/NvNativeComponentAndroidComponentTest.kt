@@ -6,8 +6,6 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import io.github.nativeview.android.NvSceneRenderer
 import io.github.nativeview.android.TestScene
-import io.github.nativeview.host.BinReader
-import io.github.nativeview.host.BinWriter
 import io.github.nativeview.host.EventRingReader
 import io.github.nativeview.host.EventRingWriter
 import io.github.nativeview.host.FrameHost
@@ -29,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** Robolectric verification of [NvNativeComponentAndroidComponent] mounted through [NvSceneRenderer]. */
 @RunWith(RobolectricTestRunner::class)
@@ -204,16 +203,55 @@ class NvNativeComponentAndroidComponentTest {
     }
 
     @Test
-    fun mismatchedKindAndOversizedPropsReadAsEmpty() {
-        val big = ByteBuffer.allocate(NvNativeComponentPolicy.NATIVE_COMPONENT_MAX_PROPS_BYTES + 8)
-        assertEquals(0, NvNativeComponentSupport.props(NativeComponent.PROPS_RESOURCE_KIND, big).size)
+    fun mismatchedKindAndMalformedFramingPropsReadAsEmpty() {
+        val kind = NativeComponent.PROPS_RESOURCE_KIND
+        val maxProps = NvNativeComponentPolicy.NATIVE_COMPONENT_MAX_PROPS_BYTES
+
+        val big = ByteBuffer.allocate(maxProps + 8)
+        assertEquals(0, NvNativeComponentSupport.props(kind, big).size)
+
+        // Truncated < 4 bytes.
+        for (n in 0..3) {
+            assertEquals(0, NvNativeComponentSupport.props(kind, ByteBuffer.allocate(n)).size)
+        }
+
+        // Unaligned lengths (5, 6, 7 bytes).
+        for (n in 5..7) {
+            val unaligned = ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN).putInt(1)
+            unaligned.flip()
+            assertEquals(0, NvNativeComponentSupport.props(kind, unaligned).size)
+        }
+
+        // Signed-negative lengths (Int.MIN_VALUE = 0x80000000 and -1 = 0xFFFFFFFF), len == 0, over-cap.
+        for (badLen in intArrayOf(Int.MIN_VALUE, -1, 0, maxProps + 1)) {
+            val hdr = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(badLen)
+            hdr.flip()
+            assertEquals(0, NvNativeComponentSupport.props(kind, hdr).size)
+        }
+        val overCapLen = maxProps + 1
+        val overCapPadded = (overCapLen + 3) and 3.inv()
+        val overCapBuf = ByteBuffer.allocate(4 + overCapPadded).order(ByteOrder.LITTLE_ENDIAN)
+        overCapBuf.putInt(overCapLen)
+        overCapBuf.rewind()
+        assertEquals(0, NvNativeComponentSupport.props(kind, overCapBuf).size)
+
+        // Mismatched payload length: short payload and trailing extra word.
+        val shortPayload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(8)
+        shortPayload.rewind()
+        assertEquals(0, NvNativeComponentSupport.props(kind, shortPayload).size)
+
+        val trailingWord = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(2)
+        trailingWord.put(0xAA.toByte()).put(0xBB.toByte())
+        trailingWord.rewind()
+        assertEquals(0, NvNativeComponentSupport.props(kind, trailingWord).size)
+
         val valid = NvNativeComponentSupport.encodePropsWords(byteArrayOf(1, 2))
         assertEquals(0, NvNativeComponentSupport.props(Key64.ZERO, ByteBuffer.wrap(valid)).size)
         val nonZeroPad = valid.copyOf().also { it[it.lastIndex] = 0x7F }
-        assertEquals(0, NvNativeComponentSupport.props(NativeComponent.PROPS_RESOURCE_KIND, ByteBuffer.wrap(nonZeroPad)).size)
+        assertEquals(0, NvNativeComponentSupport.props(kind, ByteBuffer.wrap(nonZeroPad)).size)
         val shifted = ByteArray(1 + valid.size).also { System.arraycopy(valid, 0, it, 1, valid.size) }
         val buf = ByteBuffer.wrap(shifted).position(1) as ByteBuffer
-        assertArrayEquals(byteArrayOf(1, 2), NvNativeComponentSupport.props(NativeComponent.PROPS_RESOURCE_KIND, buf))
+        assertArrayEquals(byteArrayOf(1, 2), NvNativeComponentSupport.props(kind, buf))
         assertEquals(1, buf.position())
     }
 
@@ -234,46 +272,6 @@ class NvNativeComponentAndroidComponentTest {
         assertNull(component.childContainer(renderer.viewOf(f1.id(2))!!))
     }
 
-    private fun encodeRatingCardProps(
-        title: String,
-        rating: Int,
-        maxRating: Int,
-        interactive: Boolean,
-        variant: String,
-    ): ByteArray {
-        val w = BinWriter(128)
-        val m = w.beginMap(5)
-        w.writeMapKey("title"); w.writeStr(title)
-        w.writeMapKey("rating"); w.writeI64(rating.toLong())
-        w.writeMapKey("maxRating"); w.writeI64(maxRating.toLong())
-        w.writeMapKey("interactive"); w.writeBool(interactive)
-        w.writeMapKey("variant"); w.writeStr(variant)
-        w.end(m)
-        return NvNativeComponentSupport.encodePropsWords(w.toByteArray())
-    }
-
-    private fun decodeRatingSummary(bytes: ByteArray): String {
-        var title = "RatingCard"
-        var rating = 3L
-        var maxRating = 5L
-        var interactive = true
-        var variant = "detailed"
-        val r = BinReader(bytes)
-        val m = r.beginMap()
-        repeat(m.count) {
-            when (r.readMapKey()) {
-                "title" -> title = r.readStr()
-                "rating" -> rating = r.readI64()
-                "maxRating" -> maxRating = r.readI64()
-                "interactive" -> interactive = r.readBool()
-                "variant" -> variant = r.readStr()
-                else -> r.skipValue()
-            }
-        }
-        r.end(m)
-        return "$title [$rating/$maxRating] $variant ${if (interactive) "interactive" else "readonly"}"
-    }
-
     @Test
     fun ratingCardDogfoodFactoryDecodesPropsUpdatesTextViewAndEmitsRateEvent() {
         lateinit var labelView: TextView
@@ -281,47 +279,50 @@ class NvNativeComponentAndroidComponentTest {
         val factory = object : NvNativeComponentFactory {
             override fun create(context: Context, props: ByteArray, emit: NvNativeComponentFactory.Emitter): View {
                 emitter = emit
-                labelView = TextView(context).apply { text = decodeRatingSummary(props) }
+                labelView = TextView(context).apply { text = RatingCardTestCodec.decodeSummary(props) }
                 return FrameLayout(context).apply { addView(labelView) }
             }
 
             override fun update(view: View, props: ByteArray) {
-                labelView.text = decodeRatingSummary(props)
+                labelView.text = RatingCardTestCodec.decodeSummary(props)
             }
         }
 
         registry.register("RatingCard", factory)
-        host.resources[10] = encodeRatingCardProps("Release Readiness", 3, 5, true, "detailed")
+        host.resources[10] = RatingCardTestCodec.encodePropsWords(
+            title = "Release Readiness",
+            rating = 3,
+            interactive = true,
+            variant = "detailed",
+            accentColor = 0xFF0B9EF5L,
+            highlightOpacity = 1.0,
+        )
         val f1 = apply(frame(1, "RatingCard", 10))
-        assertEquals("Release Readiness [3/5] detailed interactive", labelView.text.toString())
+        assertEquals(
+            "Release Readiness [3/5] detailed interactive accent=ff0b9ef5 opacity=1.00",
+            labelView.text.toString(),
+        )
 
-        host.resources[11] = encodeRatingCardProps("Audio Engine Latency", 4, 5, false, "compact")
+        host.resources[11] = RatingCardTestCodec.encodePropsWords(
+            title = "Audio Engine Latency",
+            rating = 4,
+            interactive = false,
+            variant = "compact",
+            accentColor = 0xFF81B910L,
+            highlightOpacity = 0.55,
+        )
         apply(frame(2, "RatingCard", 11))
-        assertEquals("Audio Engine Latency [4/5] compact readonly", labelView.text.toString())
+        assertEquals(
+            "Audio Engine Latency [4/5] compact readonly accent=ff81b910 opacity=0.55",
+            labelView.text.toString(),
+        )
 
-        val evWriter = BinWriter(64)
-        val m = evWriter.beginMap(3)
-        evWriter.writeMapKey("rating"); evWriter.writeI64(5L)
-        evWriter.writeMapKey("previousRating"); evWriter.writeI64(4L)
-        evWriter.writeMapKey("source"); evWriter.writeStr("android_views")
-        evWriter.end(m)
-
-        assertTrue(emitter.emit("onRate", evWriter.toByteArray()))
+        assertTrue(emitter.emit("onRate", RatingCardTestCodec.encodeRateEvent(5L, 4L, "android_views")))
         assertTrue(emitter.emit("onReset", null))
         assertEquals(2, host.events.size)
         assertEquals(f1.id(2), host.events[0].node(0))
         assertEquals("onRate", host.events[0].customName(0))
-        val r = BinReader(host.events[0].customData(0))
-        val em = r.beginMap()
-        val fields = HashMap<String, Any>()
-        repeat(em.count) {
-            when (val k = r.readMapKey()) {
-                "rating", "previousRating" -> fields[k] = r.readI64()
-                "source" -> fields[k] = r.readStr()
-                else -> r.skipValue()
-            }
-        }
-        r.end(em)
+        val fields = RatingCardTestCodec.decodeRateEvent(host.events[0].customData(0))
         assertEquals(5L, fields["rating"])
         assertEquals(4L, fields["previousRating"])
         assertEquals("android_views", fields["source"])

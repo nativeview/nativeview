@@ -42,3 +42,17 @@ fn skia_decoder_matches_generated_rating_card_props_encoder() {
     assert_eq!(decoded.accent_rgba, accent.to_u32());
     assert!((decoded.highlight_opacity - 0.75).abs() < 1e-6);
 }
+
+#[test]
+fn skia_decoder_guards_non_finite_opacity() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let bytes = RatingCardProps::new()
+            .with_title("Bad Opacity")
+            .with_highlight_opacity(bad)
+            .encode_props()
+            .expect("encode RatingCardProps");
+        let decoded = decode_rating_card_props(&bytes);
+        assert!(decoded.highlight_opacity.is_finite());
+        assert!((decoded.highlight_opacity - 1.0).abs() < 1e-6);
+    }
+}

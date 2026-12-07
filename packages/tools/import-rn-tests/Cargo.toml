@@ -14,6 +14,7 @@ nativeview-view = { workspace = true }
 [dev-dependencies]
 nativeview-store = { workspace = true }
 nativeview-reactive = { workspace = true }
+nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

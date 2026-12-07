@@ -1,8 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_native_component_dart/nativeview_native_component_dart.dart';
 import 'package:test/test.dart';
+
+import 'rating_card_codec.dart';
 
 void main() {
   const maxName = NvNativeComponentPolicy.nativeComponentMaxNameBytes;
@@ -39,7 +40,7 @@ void main() {
     expect(nvNativeComponentPlaceholderLabel(''), 'Unregistered native component: ');
   });
 
-  test('props copy, absent, empty, malformed padding and over cap', () {
+  test('props copy, absent, empty, malformed framing/padding and over cap', () {
     final src = nvNativeComponentEncodePropsWords(Uint8List.fromList([1, 2, 3]));
     final copy = nvNativeComponentProps(src);
     expect(copy, [1, 2, 3]);
@@ -47,6 +48,46 @@ void main() {
     expect(copy[0], 1, reason: 'a copy outlives the frame payload');
     expect(nvNativeComponentProps(null), isEmpty);
     expect(nvNativeComponentProps(Uint8List(0)), isEmpty);
+
+    // Truncated < 4 bytes.
+    for (final n in [1, 2, 3]) {
+      expect(nvNativeComponentProps(Uint8List(n)), isEmpty, reason: 'truncated $n B rejected');
+    }
+
+    // Unaligned lengths (5, 6, 7 bytes).
+    for (final n in [5, 6, 7]) {
+      final unaligned = Uint8List(n);
+      ByteData.sublistView(unaligned).setUint32(0, 1, Endian.little);
+      expect(nvNativeComponentProps(unaligned), isEmpty, reason: 'unaligned $n B rejected');
+    }
+
+    // len == 0.
+    expect(nvNativeComponentProps(Uint8List(4)), isEmpty, reason: 'len == 0 returns empty');
+    expect(nvNativeComponentProps(Uint8List(8)), isEmpty, reason: 'len == 0 with trailing word rejected');
+
+    // len > maxProps (matching buffer + high-bit / u32 max headers).
+    final overCapLen = maxProps + 1;
+    final overCapPadded = (overCapLen + 3) & ~3;
+    final overCapBuf = Uint8List(4 + overCapPadded);
+    ByteData.sublistView(overCapBuf).setUint32(0, overCapLen, Endian.little);
+    expect(nvNativeComponentProps(overCapBuf), isEmpty, reason: 'over-cap len rejected');
+    for (final badLen in [overCapLen, 0x80000000, 0xFFFFFFFF]) {
+      final hdr = Uint8List(8);
+      ByteData.sublistView(hdr).setUint32(0, badLen, Endian.little);
+      expect(nvNativeComponentProps(hdr), isEmpty, reason: 'malformed header $badLen rejected');
+    }
+
+    // Mismatched payload length: short payload and trailing extra word.
+    final shortPayload = Uint8List(8);
+    ByteData.sublistView(shortPayload).setUint32(0, 8, Endian.little);
+    expect(nvNativeComponentProps(shortPayload), isEmpty, reason: 'short payload rejected');
+
+    final trailingWord = Uint8List(12);
+    ByteData.sublistView(trailingWord).setUint32(0, 2, Endian.little);
+    trailingWord[4] = 0xAA;
+    trailingWord[5] = 0xBB;
+    expect(nvNativeComponentProps(trailingWord), isEmpty, reason: 'trailing word rejected');
+
     final badPad = nvNativeComponentEncodePropsWords(Uint8List.fromList([1, 2]))..[7] = 0xFF;
     expect(nvNativeComponentProps(badPad), isEmpty, reason: 'non-zero padding is rejected');
     expect(nvNativeComponentProps(nvNativeComponentEncodePropsWords(Uint8List(maxProps))).length, maxProps);
@@ -59,73 +100,24 @@ void main() {
   });
 
   test('RatingCard RN dogfood factory decodes NvBinValue props and encodes onRate', () {
-    String decodeSummary(Uint8List bytes) {
-      var title = 'RatingCard';
-      var rating = 3;
-      var maxRating = 5;
-      var interactive = true;
-      var variant = 'detailed';
-      final r = BinReader(bytes);
-      r.readMapScope((count) {
-        for (var i = 0; i < count; i++) {
-          switch (r.readMapKey()) {
-            case 'title':
-              title = r.readStr();
-            case 'rating':
-              rating = r.readI64();
-            case 'maxRating':
-              maxRating = r.readI64();
-            case 'interactive':
-              interactive = r.readBool();
-            case 'variant':
-              variant = r.readStr();
-            default:
-              r.skipValue();
-          }
-        }
-      });
-      return '$title [$rating/$maxRating] $variant ${interactive ? 'interactive' : 'readonly'}';
-    }
-
     final registry = NvNativeComponentRegistry<String Function(Uint8List)>()
-      ..register('RatingCard', decodeSummary);
+      ..register('RatingCard', decodeRatingCardSummary);
     final factory = registry.find('RatingCard')!;
 
-    final pw = BinWriter();
-    final pm = pw.beginMap(5);
-    pw
-      ..writeMapKey('title')
-      ..writeStr('Release Readiness')
-      ..writeMapKey('rating')
-      ..writeI64(4)
-      ..writeMapKey('maxRating')
-      ..writeI64(5)
-      ..writeMapKey('interactive')
-      ..writeBool(true)
-      ..writeMapKey('variant')
-      ..writeStr('compact')
-      ..end(pm);
-    final propsCopy = nvNativeComponentProps(nvNativeComponentEncodePropsWords(pw.toBytes()));
-    expect(factory(propsCopy), 'Release Readiness [4/5] compact interactive');
+    final propsCopy = nvNativeComponentProps(encodeRatingCardPropsWords(
+      title: 'Release Readiness',
+      rating: 4,
+      interactive: true,
+      variant: 'compact',
+      accentColor: 0xFF0B9EF5,
+      highlightOpacity: 0.75,
+    ));
+    expect(
+      factory(propsCopy),
+      'Release Readiness [4/5] compact interactive accent=ff0b9ef5 opacity=0.75',
+    );
 
-    final ew = BinWriter();
-    final em = ew.beginMap(3);
-    ew
-      ..writeMapKey('rating')
-      ..writeI64(5)
-      ..writeMapKey('previousRating')
-      ..writeI64(4)
-      ..writeMapKey('source')
-      ..writeStr('dart')
-      ..end(em);
-    final evReader = BinReader(ew.toBytes());
-    final fields = <String, Object>{};
-    evReader.readMapScope((count) {
-      for (var i = 0; i < count; i++) {
-        final key = evReader.readMapKey();
-        fields[key] = key == 'source' ? evReader.readStr() : evReader.readI64();
-      }
-    });
+    final fields = decodeRatingCardRateEvent(encodeRatingCardRateEvent(5, 4, 'dart'));
     expect(fields, {'rating': 5, 'previousRating': 4, 'source': 'dart'});
   });
 }

@@ -58,6 +58,7 @@ dependencies {
 
     testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
     testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-native-component-android"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 

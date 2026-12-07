@@ -53,14 +53,11 @@ skia-safe = "0.157.0"
 nativeview-backend-headless = { path = "../../../backends/headless" }
 nativeview-backend-web = { path = "../../../backends/web" }
 nativeview-codegen = { path = "../../../core/codegen" }
-nativeview-engine = { path = "../../../core/engine" }
 nativeview-native-component-web = { path = "../web" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-js-sys = "0.3.107"
-wasm-bindgen-futures = "0.4.80"
 wasm-bindgen-test = "0.3.80"
-web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "HtmlElement", "ShadowRoot", "Window"] }
+web-sys = { version = "0.3.107", features = ["Document", "DomRect", "Element", "Event", "HtmlElement", "ShadowRoot", "Window"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

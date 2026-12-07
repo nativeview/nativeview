@@ -20,7 +20,7 @@ const TD = new TextDecoder();
 const TE = new TextEncoder();
 
 function decodeNvBinMap(bytes) {
-  const out = {};
+  const out = Object.create(null);
   if (!(bytes instanceof Uint8Array) || bytes.length < 9 || bytes[0] !== 7) {
     return out;
   }
@@ -38,36 +38,47 @@ function decodeNvBinMap(bytes) {
     const tag = bytes[pos++];
     switch (tag) {
       case 0: return null;
-      case 1: return bytes[pos++] === 1;
+      case 1:
+        if (pos + 1 > end) { pos = end; return undefined; }
+        return bytes[pos++] === 1;
       case 2: {
+        if (pos + 8 > end) { pos = end; return undefined; }
         const lo = dv.getUint32(pos, true);
         const hi = dv.getInt32(pos + 4, true);
         pos += 8;
         return hi * 4294967296 + lo;
       }
       case 3: {
+        if (pos + 8 > end) { pos = end; return undefined; }
         const v = dv.getFloat64(pos, true);
         pos += 8;
         return v;
       }
       case 4: {
+        if (pos + 4 > end) { pos = end; return undefined; }
         const len = dv.getUint32(pos, true);
         pos += 4;
+        if (pos + len > end) { pos = end; return undefined; }
         const s = TD.decode(bytes.subarray(pos, pos + len));
         pos += len;
         return s;
       }
       case 5: {
+        if (pos + 4 > end) { pos = end; return undefined; }
         const len = dv.getUint32(pos, true);
         pos += 4;
+        if (pos + len > end) { pos = end; return undefined; }
         const b = bytes.subarray(pos, pos + len);
         pos += len;
         return b;
       }
       case 6:
       case 7: {
+        if (pos + 4 > end) { pos = end; return undefined; }
         const plen = dv.getUint32(pos, true);
-        pos += 4 + plen;
+        pos += 4;
+        if (pos + plen > end) { pos = end; return undefined; }
+        pos += plen;
         return undefined;
       }
       default:
@@ -82,9 +93,22 @@ function decodeNvBinMap(bytes) {
     if (pos + klen > end) break;
     const key = TD.decode(bytes.subarray(pos, pos + klen));
     pos += klen;
-    out[key] = readVal();
+    const val = readVal();
+    if (val !== undefined) {
+      out[key] = val;
+    }
   }
   return out;
+}
+
+function clampInt(v, min, max, fallback) {
+  if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(v)));
+}
+
+function clampOpacity(v, fallback) {
+  if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+  return Math.max(0.15, Math.min(1.0, v));
 }
 
 function encodeRateEventBin(rating, previousRating, source) {
@@ -126,10 +150,11 @@ function encodeRateEventBin(rating, previousRating, source) {
 }
 
 function rgbaCss(word, opacity) {
+  const op = Number.isFinite(opacity) ? Math.max(0.15, Math.min(1.0, opacity)) : 1.0;
   const r = word & 0xff;
   const g = (word >>> 8) & 0xff;
   const b = (word >>> 16) & 0xff;
-  const a = (((word >>> 24) & 0xff) / 255) * opacity;
+  const a = (((word >>> 24) & 0xff) / 255) * op;
   return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
 }
 
@@ -149,23 +174,81 @@ export function register_rating_card_custom_element(tagName) {
         accentColor: 0xff0b9ef5,
         highlightOpacity: 1.0,
       };
+      this._els = null;
       this.attachShadow({ mode: "open" });
     }
 
+    _ensureDom() {
+      if (this._els) return this._els;
+      const root = this.shadowRoot;
+      if (!root) return null;
+
+      const card = document.createElement("div");
+      card.className = "nv-rc-card";
+      card.style.cssText = [
+        "display:flex",
+        "flex-direction:column",
+        "gap:8px",
+        "width:100%",
+        "height:100%",
+        "box-sizing:border-box",
+        "overflow:hidden",
+        "border-radius:10px",
+        "background:#111827",
+        "color:#f1f5f9",
+        "font:13px system-ui,sans-serif",
+      ].join(";");
+
+      const head = document.createElement("div");
+      head.className = "nv-rc-title";
+      head.style.fontWeight = "600";
+      card.appendChild(head);
+
+      const row = document.createElement("div");
+      row.className = "nv-rc-row";
+      row.style.cssText = "display:flex;gap:6px;align-items:center;flex-wrap:wrap;";
+
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.setAttribute("data-action", "reset");
+      reset.textContent = "Reset";
+      reset.style.cssText = "margin-left:auto;padding:4px 8px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;";
+      reset.addEventListener("click", () => this._emitReset());
+      row.appendChild(reset);
+      card.appendChild(row);
+
+      const slot = document.createElement("slot");
+      slot.style.cssText = "display:block;margin-top:auto;";
+      card.appendChild(slot);
+
+      root.appendChild(card);
+      this._els = { card, head, row, reset, slot, stars: [] };
+      return this._els;
+    }
+
     connectedCallback() {
-      this._render();
+      this._ensureDom();
+      if (Object.prototype.hasOwnProperty.call(this, "nvProps")) {
+        const value = this.nvProps;
+        delete this.nvProps;
+        this.nvProps = value;
+      } else {
+        this._render();
+      }
     }
 
     set nvProps(bytes) {
       const parsed = decodeNvBinMap(bytes);
       this._state = {
         title: typeof parsed.title === "string" ? parsed.title : this._state.title,
-        rating: typeof parsed.rating === "number" ? parsed.rating : this._state.rating,
-        maxRating: typeof parsed.maxRating === "number" ? parsed.maxRating : this._state.maxRating,
+        rating: clampInt(parsed.rating, 0, 20, this._state.rating),
+        maxRating: clampInt(parsed.maxRating, 1, 20, this._state.maxRating),
         interactive: typeof parsed.interactive === "boolean" ? parsed.interactive : this._state.interactive,
         variant: typeof parsed.variant === "string" ? parsed.variant : this._state.variant,
-        accentColor: typeof parsed.accentColor === "number" ? parsed.accentColor : this._state.accentColor,
-        highlightOpacity: typeof parsed.highlightOpacity === "number" ? parsed.highlightOpacity : this._state.highlightOpacity,
+        accentColor: typeof parsed.accentColor === "number" && Number.isFinite(parsed.accentColor)
+          ? (parsed.accentColor >>> 0)
+          : this._state.accentColor,
+        highlightOpacity: clampOpacity(parsed.highlightOpacity, this._state.highlightOpacity),
       };
       this._render();
     }
@@ -202,67 +285,39 @@ export function register_rating_card_custom_element(tagName) {
       this.setAttribute("data-max-rating", String(s.maxRating));
       this.setAttribute("data-interactive", String(s.interactive));
       this.setAttribute("data-variant", s.variant);
+      this.setAttribute("data-opacity", s.highlightOpacity.toFixed(2));
 
-      const root = this.shadowRoot;
-      if (!root) return;
-      root.innerHTML = "";
+      const els = this._ensureDom();
+      if (!els) return;
 
-      const card = document.createElement("div");
-      card.style.cssText = [
-        "display:flex",
-        "flex-direction:column",
-        "gap:8px",
-        "height:100%",
-        "box-sizing:border-box",
-        `padding:${s.variant === "compact" ? "8px 12px" : "12px 14px"}`,
-        "border-radius:10px",
-        `border:1.5px solid ${s.interactive ? accent : "#475569"}`,
-        `border-left:10px solid ${accent}`,
-        "background:#111827",
-        "color:#f1f5f9",
-        "font:13px system-ui,sans-serif",
-      ].join(";");
+      els.card.style.padding = s.variant === "compact" ? "8px 12px" : "10px 14px";
+      els.card.style.border = `1.5px solid ${s.interactive ? accent : "#475569"}`;
+      els.card.style.borderLeft = `10px solid ${accent}`;
+      els.head.textContent = `${s.title} [${s.rating}/${s.maxRating}] (${s.variant})`;
 
-      const head = document.createElement("div");
-      head.className = "nv-rc-title";
-      head.textContent = `${s.title} [${s.rating}/${s.maxRating}] (${s.variant})`;
-      head.style.fontWeight = "600";
-      card.appendChild(head);
-
-      const row = document.createElement("div");
-      row.style.cssText = "display:flex;gap:6px;align-items:center;";
-      for (let i = 1; i <= s.maxRating; i++) {
+      while (els.stars.length < s.maxRating) {
+        const starIndex = els.stars.length + 1;
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.setAttribute("data-star", String(i));
-        btn.textContent = String(i);
-        btn.disabled = !s.interactive;
-        btn.style.cssText = [
-          "min-width:28px",
-          "height:26px",
-          "border-radius:6px",
-          "cursor:pointer",
-          `border:1px solid ${i <= s.rating ? accent : "#64748b"}`,
-          `background:${i <= s.rating ? accent : "transparent"}`,
-          `color:${i <= s.rating ? "#0b101b" : "#cbd5e1"}`,
-          "font-weight:600",
-        ].join(";");
-        btn.addEventListener("click", () => this._emitRate(i));
-        row.appendChild(btn);
+        btn.setAttribute("data-star", String(starIndex));
+        btn.textContent = String(starIndex);
+        btn.style.cssText = "min-width:28px;height:26px;border-radius:6px;cursor:pointer;font-weight:600;";
+        btn.addEventListener("click", () => this._emitRate(starIndex));
+        els.row.insertBefore(btn, els.reset);
+        els.stars.push(btn);
       }
-
-      const reset = document.createElement("button");
-      reset.type = "button";
-      reset.setAttribute("data-action", "reset");
-      reset.textContent = "Reset";
-      reset.style.cssText = "margin-left:auto;padding:4px 8px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;";
-      reset.addEventListener("click", () => this._emitReset());
-      row.appendChild(reset);
-      card.appendChild(row);
-
-      const slot = document.createElement("slot");
-      card.appendChild(slot);
-      root.appendChild(card);
+      while (els.stars.length > s.maxRating) {
+        const removed = els.stars.pop();
+        if (removed) removed.remove();
+      }
+      for (let idx = 0; idx < els.stars.length; idx++) {
+        const btn = els.stars[idx];
+        const filled = idx + 1 <= s.rating;
+        btn.disabled = !s.interactive;
+        btn.style.border = `1px solid ${filled ? accent : "#64748b"}`;
+        btn.style.background = filled ? accent : "transparent";
+        btn.style.color = filled ? "#0b101b" : "#cbd5e1";
+      }
     }
   }
   customElements.define(tagName, NvRatingCardElement);

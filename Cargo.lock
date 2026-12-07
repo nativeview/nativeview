@@ -4284,6 +4284,7 @@ dependencies = [
  "nativeview-native-component",
  "nativeview-reactive",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-view",
  "nativeview-workspace-hack",
 ]

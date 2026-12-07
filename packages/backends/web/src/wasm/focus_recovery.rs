@@ -130,9 +130,22 @@ fn active_node_in_surface(
     None
 }
 
+#[inline]
+fn has_shadow_focus(host_el: &web_sys::Element) -> bool {
+    let mut cur = host_el.shadow_root().and_then(|sr| sr.active_element());
+    while let Some(active) = cur {
+        if is_dom_focusable(&active) {
+            return true;
+        }
+        cur = active.shadow_root().and_then(|sr| sr.active_element());
+    }
+    false
+}
+
 /// Whether `active_el` is a focusable strict descendant of a live, visible, enabled, non-inert
 /// plugin host (`owns_children()`, plugin-owned inner HTML, or pre-hydration SSR `data-nv-html-hash`),
-/// so focus inside its subtree is preserved across unrelated commits.
+/// or a Shadow host (`active_el == host_el`) whose open Shadow DOM holds focus, so focus inside its
+/// subtree is preserved across unrelated commits.
 #[inline]
 fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
     r: &crate::table_system::WebStoreRenderer,
@@ -142,12 +155,16 @@ fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
     host_el: &web_sys::Element,
     active_el: &web_sys::Element,
 ) -> bool {
-    !active_el.is_same_node(Some(host_el))
-        && is_dom_focusable(active_el)
+    let owned_focus = if active_el.is_same_node(Some(host_el)) {
+        has_shadow_focus(host_el)
+    } else {
+        is_dom_focusable(active_el)
+            && (r.registry().owns_children(store, id)
+                || r.plugin_inner_html(id).is_some()
+                || r.dom_shadow.ssr_inner_hash(id).is_some())
+    };
+    owned_focus
         && store.is_connected(id)
-        && (r.registry().owns_children(store, id)
-            || r.plugin_inner_html(id).is_some()
-            || r.dom_shadow.ssr_inner_hash(id).is_some())
         && !oracle.is_subtree_display_none(store, id)
         && !nativeview_engine::is_subtree_closed_overlay(store, id)
         && !nativeview_engine::is_subtree_disabled(store, id)

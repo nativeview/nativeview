@@ -118,16 +118,6 @@ impl NativeComponentView {
     }
 }
 
-fn into_style_prop(style: OptProp<TypedStyle>) -> Option<Prop<TypedStyle>> {
-    match style {
-        OptProp::Static(None) => None,
-        OptProp::Static(Some(s)) => Some(Prop::Static(s)),
-        OptProp::SignalSome(s) => Some(Prop::Signal(s)),
-        OptProp::MemoSome(m) => Some(Prop::Memo(m)),
-        other => Some(Prop::Derived(Box::new(move || other.get().unwrap_or_default()))),
-    }
-}
-
 impl View for NativeComponentView {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let Self { name, encode, style, test_id, mut modifiers, children } = self;
@@ -137,22 +127,18 @@ impl View for NativeComponentView {
                 props: encode().ok().map(|bytes| NativeComponentProps(bytes.into())),
             }
         }))));
-        let style_prop = into_style_prop(style);
         match children {
-            Some(children) => {
-                let mut node = Node::new().test_id(test_id).with(modifiers).children(children);
-                if let Some(style_prop) = style_prop {
-                    node = node.style(style_prop);
-                }
-                node.mount(cx, target);
-            }
-            None => {
-                let mut node = LeafNode::new().test_id(test_id).with(modifiers);
-                if let Some(style_prop) = style_prop {
-                    node = node.style(style_prop);
-                }
-                node.mount(cx, target);
-            }
+            Some(children) => Node::new()
+                .test_id(test_id)
+                .style_opt(style)
+                .with(modifiers)
+                .children(children)
+                .mount(cx, target),
+            None => LeafNode::new()
+                .test_id(test_id)
+                .style_opt(style)
+                .with(modifiers)
+                .mount(cx, target),
         }
     }
 }

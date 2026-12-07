@@ -13,14 +13,67 @@ use smallvec::SmallVec;
 
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::modifier::{Modifier, ModifierList};
-use crate::prop::{IntoTextProp, Prop, TextProp};
+use crate::prop::{IntoTextProp, OptProp, Prop, TextProp};
 use crate::region::RegionId;
 use crate::view::{AnyView, View};
+
+/// Static, required-reactive, or optional-reactive style slot on [`ElementCore`].
+#[derive(Default)]
+pub(crate) enum ElementStyle {
+    #[default]
+    None,
+    Required(Prop<TypedStyle>),
+    Optional(OptProp<TypedStyle>),
+}
+
+fn apply_reactive_style_opt(
+    payload: &mut dyn core::any::Any,
+    node: NodeId,
+    next: Option<&TypedStyle>,
+    prev: &mut Option<TypedStyle>,
+    prev_overrides: &mut Option<StyleOverrideMask>,
+) {
+    let mut applied = false;
+    let mut next_overrides = None;
+    let _ = with_mount_cx(payload, |cx| {
+        if !cx.tx.store().is_live(node) {
+            return;
+        }
+        let overrides = cx.style_overrides(node).copied();
+        match next {
+            Some(style) => {
+                if let Some(ref old) = *prev {
+                    old.clear_diff_from(Some(style), &mut cx.tx, node, overrides.as_ref());
+                }
+                style.apply_to_tx_with_prev_and_overrides(
+                    prev.as_ref(),
+                    prev_overrides.as_ref(),
+                    &mut cx.tx,
+                    node,
+                    overrides.as_ref(),
+                );
+                next_overrides = overrides;
+                applied = true;
+            }
+            None => {
+                if let Some(ref old) = *prev {
+                    old.clear_diff_from(None, &mut cx.tx, node, overrides.as_ref());
+                    next_overrides = overrides;
+                    applied = true;
+                }
+            }
+        }
+    });
+    if applied {
+        *prev = next.cloned();
+        *prev_overrides = next_overrides;
+    }
+}
 
 /// Shared configuration backing both [`Node`] and [`LeafNode`] with zero duplicated logic.
 #[derive(Default)]
 pub(crate) struct ElementCore {
-    pub(crate) style: Option<Prop<TypedStyle>>,
+    pub(crate) style: ElementStyle,
     pub(crate) override_mask: StyleOverrideMask,
     pub(crate) modifiers: ModifierList,
 }
@@ -61,49 +114,42 @@ impl ElementCore {
             return node;
         }
 
-        if let Some(style_prop) = self.style {
-            match style_prop {
-                Prop::Static(style) => {
-                    let overrides = cx.style_overrides(node).copied();
-                    style.apply_to_tx_with_prev(None, &mut cx.tx, node, overrides.as_ref());
-                }
-                reactive_style => {
-                    let mut prev: Option<TypedStyle> = None;
-                    let mut prev_overrides: Option<StyleOverrideMask> = None;
-                    create_effect_with_payload_in_scope(scope, move |payload| {
-                        reactive_style.with(|next| {
-                            let mut applied = false;
-                            let mut next_overrides = None;
-                            let _ = with_mount_cx(payload, |cx| {
-                                if !cx.tx.store().is_live(node) {
-                                    return;
-                                }
-                                let overrides = cx.style_overrides(node).copied();
-                                if let Some(ref old) = prev {
-                                    old.clear_diff_from(
-                                        Some(next),
-                                        &mut cx.tx,
-                                        node,
-                                        overrides.as_ref(),
-                                    );
-                                }
-                                next.apply_to_tx_with_prev_and_overrides(
-                                    prev.as_ref(),
-                                    prev_overrides.as_ref(),
-                                    &mut cx.tx,
-                                    node,
-                                    overrides.as_ref(),
-                                );
-                                next_overrides = overrides;
-                                applied = true;
-                            });
-                            if applied {
-                                prev = Some(next.clone());
-                                prev_overrides = next_overrides;
-                            }
-                        });
+        match self.style {
+            ElementStyle::None | ElementStyle::Optional(OptProp::Static(None)) => {}
+            ElementStyle::Required(Prop::Static(style))
+            | ElementStyle::Optional(OptProp::Static(Some(style))) => {
+                let overrides = cx.style_overrides(node).copied();
+                style.apply_to_tx_with_prev(None, &mut cx.tx, node, overrides.as_ref());
+            }
+            ElementStyle::Required(reactive_style) => {
+                let mut prev: Option<TypedStyle> = None;
+                let mut prev_overrides: Option<StyleOverrideMask> = None;
+                create_effect_with_payload_in_scope(scope, move |payload| {
+                    reactive_style.with(|next| {
+                        apply_reactive_style_opt(
+                            payload,
+                            node,
+                            Some(next),
+                            &mut prev,
+                            &mut prev_overrides,
+                        );
                     });
-                }
+                });
+            }
+            ElementStyle::Optional(reactive_style) => {
+                let mut prev: Option<TypedStyle> = None;
+                let mut prev_overrides: Option<StyleOverrideMask> = None;
+                create_effect_with_payload_in_scope(scope, move |payload| {
+                    reactive_style.with(|next| {
+                        apply_reactive_style_opt(
+                            payload,
+                            node,
+                            next,
+                            &mut prev,
+                            &mut prev_overrides,
+                        );
+                    });
+                });
             }
         }
 

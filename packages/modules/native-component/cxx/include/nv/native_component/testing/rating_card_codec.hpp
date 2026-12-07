@@ -9,6 +9,7 @@
 #include <nv/host/bin_codec.hpp>
 
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <span>
 #include <string>
@@ -86,8 +87,10 @@ struct RatingCardRateEvent {
 }
 
 [[nodiscard]] inline std::string format_rating_card_summary(const RatingCardProps& p) {
+  char suffix[48];
+  std::snprintf(suffix, sizeof(suffix), " accent=%08x opacity=%.2f", p.accent_rgba, p.highlight_opacity);
   return p.title + " [" + std::to_string(p.rating) + "/" + std::to_string(p.max_rating) + "] " + p.variant +
-         (p.interactive ? " interactive" : " readonly");
+         (p.interactive ? " interactive" : " readonly") + suffix;
 }
 
 [[nodiscard]] inline std::vector<uint8_t> encode_rate_event(int32_t rating, int32_t previous_rating,

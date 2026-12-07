@@ -7,6 +7,8 @@
 //! `nativeview_native_component::NativeComponentView`. Components spreading RN `ViewProps` accept
 //! `children`; the others are compile-time leaves.
 
+use std::collections::HashSet;
+
 use crate::writer::CodeWriter;
 
 use crate::naming::{
@@ -20,14 +22,30 @@ use super::types::rust_prop_type;
 /// `#[component]` parameter names the generated body itself owns.
 const RESERVED_PARAMS: [&str; 4] = ["children", "with", "style", "test_id"];
 
-/// `view!` parameter identifier of an RN prop or event (`tintColor` → `tint_color`, `type` →
-/// `r#type`, `with` → `with_prop`).
-pub(super) fn view_param_ident(raw: &str) -> String {
-    let ident = rust_ident(raw);
-    if RESERVED_PARAMS.contains(&ident.as_str()) || ident.starts_with("__nv") {
-        format!("{ident}_prop")
+/// Allocates a unique `view!` parameter identifier for an RN prop or event, avoiding
+/// `RESERVED_PARAMS`, `__nv*` prefixes, and previously allocated prop/event names
+/// (`style` → `style_prop`, colliding `styleProp` → `style_prop_2`, ...).
+fn alloc_param_ident(raw: &str, used: &mut HashSet<String>) -> String {
+    let base = rust_ident(raw);
+    if !base.starts_with("__nv") && used.insert(base.clone()) {
+        return base;
+    }
+    let stem = base.strip_prefix("r#").unwrap_or(&base);
+    let base_prop = if stem.ends_with("_prop") {
+        stem.to_owned()
     } else {
-        ident
+        format!("{stem}_prop")
+    };
+    if used.insert(base_prop.clone()) {
+        return base_prop;
+    }
+    let mut n = 2usize;
+    loop {
+        let candidate = format!("{base_prop}_{n}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        n += 1;
     }
 }
 
@@ -70,13 +88,12 @@ fn optional_param(prop: &PropSpec) -> bool {
     (prop.optional || prop.nullable) && !has_default(prop)
 }
 
-fn emit_prop_param(out: &mut CodeWriter, pascal: &str, prop: &PropSpec) {
+fn emit_prop_param(out: &mut CodeWriter, pascal: &str, prop: &PropSpec, ident: &str) {
     if let Some(doc) = &prop.doc {
         for line in doc.lines() {
             writeln!(out, "        /// {}", sanitize_single_line_comment(line));
         }
     }
-    let ident = view_param_ident(&prop.name);
     let optional = optional_param(prop);
     let text = is_text(&prop.prop_type);
     let ty = match (optional, text) {
@@ -106,8 +123,7 @@ fn emit_prop_param(out: &mut CodeWriter, pascal: &str, prop: &PropSpec) {
     writeln!(out, "        {attr}{ident}: {ty},");
 }
 
-fn prop_value_expr(prop: &PropSpec) -> String {
-    let ident = view_param_ident(&prop.name);
+fn prop_value_expr(prop: &PropSpec, ident: &str) -> String {
     let value = match (optional_param(prop), is_text(&prop.prop_type)) {
         (true, true) => return format!("{ident}.get().map(::std::borrow::Cow::into_owned)"),
         (true, false) => return format!("{ident}.get()"),
@@ -121,6 +137,18 @@ fn prop_value_expr(prop: &PropSpec) -> String {
 /// Appends the typed `view!` component of `spec` inside its generated `pub mod`.
 pub(super) fn emit_view_component(out: &mut CodeWriter, spec: &RnComponentSpec, pascal: &str) {
     let accepts_children = spec.extends_view_props;
+    let mut used: HashSet<String> = RESERVED_PARAMS.iter().map(|&s| s.to_owned()).collect();
+    let prop_idents: Vec<String> = spec
+        .props
+        .iter()
+        .map(|prop| alloc_param_ident(&prop.name, &mut used))
+        .collect();
+    let event_idents: Vec<String> = spec
+        .events
+        .iter()
+        .map(|ev| alloc_param_ident(&ev.name, &mut used))
+        .collect();
+
     writeln!(out);
     writeln!(
         out,
@@ -135,10 +163,10 @@ pub(super) fn emit_view_component(out: &mut CodeWriter, spec: &RnComponentSpec, 
     writeln!(out, "    #[::nativeview_view::component]");
     writeln!(out, "    #[allow(clippy::too_many_arguments)]");
     writeln!(out, "    pub fn {pascal}(");
-    for prop in &spec.props {
-        emit_prop_param(out, pascal, prop);
+    for (prop, ident) in spec.props.iter().zip(&prop_idents) {
+        emit_prop_param(out, pascal, prop, ident);
     }
-    for ev in &spec.events {
+    for (ev, ident) in spec.events.iter().zip(&event_idents) {
         if let Some(doc) = &ev.doc {
             for line in doc.lines() {
                 writeln!(out, "        /// {}", sanitize_single_line_comment(line));
@@ -151,8 +179,7 @@ pub(super) fn emit_view_component(out: &mut CodeWriter, spec: &RnComponentSpec, 
         };
         writeln!(
             out,
-            "        #[prop(optional, strip_option, into)] {}: Option<::nativeview_native_component::Callback<{payload}>>,",
-            view_param_ident(&ev.name)
+            "        #[prop(optional, strip_option, into)] {ident}: Option<::nativeview_native_component::Callback<{payload}>>,"
         );
     }
     writeln!(out, "        #[prop(default)] style: ::nativeview_view::OptProp<::nativeview_native_component::TypedStyle>,");
@@ -170,21 +197,20 @@ pub(super) fn emit_view_component(out: &mut CodeWriter, spec: &RnComponentSpec, 
         writeln!(out, "            {pascal}Props {{}}.encode_props()");
     } else {
         writeln!(out, "            {pascal}Props {{");
-        for prop in &spec.props {
+        for (prop, ident) in spec.props.iter().zip(&prop_idents) {
             writeln!(
                 out,
                 "                {}: {},",
                 rust_ident(&prop.name),
-                prop_value_expr(prop)
+                prop_value_expr(prop, ident)
             );
         }
         writeln!(out, "            }}");
         writeln!(out, "            .encode_props()");
     }
     writeln!(out, "        }})");
-    for ev in &spec.events {
+    for (ev, param) in spec.events.iter().zip(&event_idents) {
         let name = escape_c_like_string(&ev.name);
-        let param = view_param_ident(&ev.name);
         if ev.payload.is_empty() {
             writeln!(out, "        .on_unit(\"{name}\", {param})");
         } else {

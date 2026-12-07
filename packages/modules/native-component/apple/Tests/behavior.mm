@@ -412,11 +412,13 @@ void test_rating_card_dogfood_factory() {
   RCTNvMacComponentView *view = macos_test::make_view();
   [view registerTablePlugin:nv::native_component::apple::make_native_component_view_component()];
   CHECK([view attachNvInterface:&RatingCardApp::get_interface surfaceId:92u]);
-  CHECK([factory.lastLabel.stringValue isEqualToString:@"Release Readiness [3/5] detailed interactive"]);
+  CHECK([factory.lastLabel.stringValue
+      isEqualToString:@"Release Readiness [3/5] detailed interactive accent=ff0b9ef5 opacity=1.00"]);
   CHECK([view nativeViewForNodeId:3u].superview == factory.lastContainer);
 
   step(view);
-  CHECK([factory.lastLabel.stringValue isEqualToString:@"Audio Engine Latency [4/5] compact readonly"]);
+  CHECK([factory.lastLabel.stringValue
+      isEqualToString:@"Audio Engine Latency [4/5] compact readonly accent=ff81b910 opacity=0.55"]);
 
   const auto ev_bytes = nct::encode_rate_event(5, 4, "apple");
   CHECK(factory.emit(@"onRate", [NSData dataWithBytes:ev_bytes.data() length:ev_bytes.size()]));

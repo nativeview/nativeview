@@ -13,6 +13,7 @@
 // placeholder view and one diagnostic per name.
 #pragma once
 
+#include <nv/host/api.h>
 #include <nv/host/component_registry.hpp>
 #include <nv/host/xxh64.hpp>
 

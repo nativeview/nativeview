@@ -136,14 +136,14 @@ void test_rating_card_dogfood_factory() {
   NV_NC_CHECK(driver.attach(app));
   NV_NC_CHECK(factory->last_label != nullptr);
   NV_NC_CHECK(std::string_view(gtk_label_get_text(GTK_LABEL(factory->last_label))) ==
-              "Release Readiness [3/5] detailed interactive");
+              "Release Readiness [3/5] detailed interactive accent=ff0b9ef5 opacity=1.00");
   NV_NC_CHECK(driver.child_is_in_container(kChild, factory->last_container));
 
   w.define_resource(11u, nc::kPropsKind, p2);
   nct::set_component_row(w, kCard, nct::kRatingCardComponent, 11u);
   driver.flush();
   NV_NC_CHECK(std::string_view(gtk_label_get_text(GTK_LABEL(factory->last_label))) ==
-              "Audio Engine Latency [4/5] compact readonly");
+              "Audio Engine Latency [4/5] compact readonly accent=ff81b910 opacity=0.55");
 
   const size_t before = app.events.size();
   const auto ev_bytes = nct::encode_rate_event(5, 4, "gtk4");

@@ -208,13 +208,15 @@ void test_rating_card_dogfood_factory() {
 
   NV_NC_CHECK(driver.attach(app));
   NV_NC_CHECK(factory->last_label != nullptr);
-  NV_NC_CHECK(factory->last_label->text().toStdString() == "Release Readiness [3/5] detailed interactive");
+  NV_NC_CHECK(factory->last_label->text().toStdString() ==
+              "Release Readiness [3/5] detailed interactive accent=ff0b9ef5 opacity=1.00");
   NV_NC_CHECK(driver.child_is_in_container(kChild, factory->last_container));
 
   w.define_resource(11u, nc::kPropsKind, p2);
   nct::set_component_row(w, kCard, nct::kRatingCardComponent, 11u);
   driver.flush();
-  NV_NC_CHECK(factory->last_label->text().toStdString() == "Audio Engine Latency [4/5] compact readonly");
+  NV_NC_CHECK(factory->last_label->text().toStdString() ==
+              "Audio Engine Latency [4/5] compact readonly accent=ff81b910 opacity=0.55");
 
   const size_t before = app.events.size();
   const auto ev_bytes = nct::encode_rate_event(5, 4, "qt_widgets");
@@ -228,6 +230,79 @@ void test_rating_card_dogfood_factory() {
   NV_NC_CHECK(app.events[before + 1u].ev.node == kCard && app.events[before + 1u].custom_name() == "onReset" &&
               app.events[before + 1u].custom_data().empty());
 }
+
+#if defined(NV_QT_HAS_QUICK)
+class RatingCardQtQuickFactory final : public nc::Factory<QQuickItem*, QQuickItem*> {
+ public:
+  QQuickItem* create(QQuickItem*, std::span<const uint8_t> props, nc::Emit emit_fn) override {
+    last_emit = std::move(emit_fn);
+    auto* item = new QQuickItem();
+    const auto decoded = nct::decode_rating_card_props(props);
+    last_summary = nct::format_rating_card_summary(decoded);
+    item->setObjectName(QString::fromStdString(last_summary));
+    last_view = item;
+    return item;
+  }
+
+  void update(QQuickItem* view, std::span<const uint8_t> props) override {
+    if (view == last_view && last_view != nullptr) {
+      const auto decoded = nct::decode_rating_card_props(props);
+      last_summary = nct::format_rating_card_summary(decoded);
+      last_view->setObjectName(QString::fromStdString(last_summary));
+    }
+  }
+
+  nc::Emit last_emit;
+  QQuickItem* last_view = nullptr;
+  std::string last_summary;
+};
+
+void test_rating_card_dogfood_quick_factory() {
+  QtQuickDriver driver;
+  auto factory = std::make_shared<RatingCardQtQuickFactory>();
+  driver.registry().add(std::string(nct::kRatingCardComponent), factory);
+
+  constexpr uint32_t kCard = 20u;
+  const auto p1 = nc::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Release Readiness", 3, 5, true, "detailed", 0xFF0B9EF5u, 1.0}));
+  const auto p2 = nc::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Audio Engine Latency", 4, 5, false, "compact", 0xFF81B910u, 0.55}));
+
+  nv::host::testing::ScriptedApp app;
+  auto& w = app.w;
+  w.create(1u);
+  w.create(kCard);
+  nct::size_box(w, 1u, 320.0f, 200.0f);
+  nct::size_box(w, kCard, 280.0f, 120.0f);
+  w.define_resource(10u, nc::kPropsKind, p1);
+  nct::set_component_row(w, kCard, nct::kRatingCardComponent, 10u);
+  const uint32_t root_kids[] = {kCard};
+  w.set_children(1u, root_kids);
+
+  NV_NC_CHECK(driver.attach(app));
+  NV_NC_CHECK(factory->last_view != nullptr);
+  NV_NC_CHECK(factory->last_view->objectName().toStdString() ==
+              "Release Readiness [3/5] detailed interactive accent=ff0b9ef5 opacity=1.00");
+
+  w.define_resource(11u, nc::kPropsKind, p2);
+  nct::set_component_row(w, kCard, nct::kRatingCardComponent, 11u);
+  driver.flush();
+  NV_NC_CHECK(factory->last_view->objectName().toStdString() ==
+              "Audio Engine Latency [4/5] compact readonly accent=ff81b910 opacity=0.55");
+
+  const size_t before = app.events.size();
+  const auto ev_bytes = nct::encode_rate_event(5, 4, "qt_quick");
+  (void)factory->last_emit("onRate", ev_bytes);
+  (void)factory->last_emit("onReset", {});
+  NV_NC_CHECK(app.events.size() == before + 2u);
+  NV_NC_CHECK(app.events[before].ev.node == kCard && app.events[before].custom_name() == "onRate");
+  const auto decoded = nct::decode_rate_event(app.events[before].custom_data());
+  NV_NC_CHECK(decoded.has_value() && decoded->rating == 5 && decoded->previous_rating == 4 &&
+              decoded->source == "qt_quick");
+  NV_NC_CHECK(app.events[before + 1u].ev.node == kCard && app.events[before + 1u].custom_name() == "onReset" &&
+              app.events[before + 1u].custom_data().empty());
+}
+#endif
 
 }  // namespace
 
@@ -247,6 +322,8 @@ int main(int argc, char** argv) {
     QtQuickDriver quick;
     nct::run_host_suite(quick, "qt_quick");
   }
+  spin_qt();
+  test_rating_card_dogfood_quick_factory();
   spin_qt();
 #endif
   std::puts("qt_native_component_test: ok");

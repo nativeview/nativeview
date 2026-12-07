@@ -30,7 +30,7 @@ use crate::hooks::NodeRef;
 use crate::modifier::{AriaProps, Modifier, WhenModifier, WhenTableModifier};
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
 
-use super::{ElementCore, LeafNode, Node, TextView};
+use super::{ElementCore, ElementStyle, LeafNode, Node, TextView};
 
 #[inline]
 fn color_to_rgba(c: ColorRgba) -> Rgba {
@@ -71,7 +71,12 @@ fn write_show_on(tx: &mut Transaction<'_>, node: NodeId, q: Option<MediaQuery>) 
 impl ElementCore {
     #[inline]
     pub(crate) fn set_style<M>(&mut self, prop: impl IntoProp<TypedStyle, M>) {
-        self.style = Some(prop.into_prop());
+        self.style = ElementStyle::Required(prop.into_prop());
+    }
+
+    #[inline]
+    pub(crate) fn set_style_opt<M>(&mut self, prop: impl IntoOptProp<TypedStyle, M>) {
+        self.style = ElementStyle::Optional(prop.into_opt_prop());
     }
 }
 
@@ -208,6 +213,15 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn style<M>(mut self, style: impl IntoProp<TypedStyle, M>) -> Self {
                 self.core.set_style(style);
+                self
+            }
+
+            /// Applies an optional static or reactive [`TypedStyle`] to this node without
+            /// double-boxing `OptProp::Derived` closures or overwriting `.with(...)` modifiers
+            /// when the value is `None`.
+            #[inline]
+            pub fn style_opt<M>(mut self, style: impl IntoOptProp<TypedStyle, M>) -> Self {
+                self.core.set_style_opt(style);
                 self
             }
 

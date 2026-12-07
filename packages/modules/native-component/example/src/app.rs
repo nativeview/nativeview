@@ -258,8 +258,7 @@ pub fn NativeComponentShowcaseApp() -> impl View {
                         style: TypedStyle::col()
                             .width_pct(100.0)
                             .height_px(136.0)
-                            .padding_top(104.0)
-                            .padding_left(26.0)
+                            .justify(FlexJustify::FlexEnd)
                             .radius(10.0),
                     ) {
                         Text(
@@ -267,7 +266,11 @@ pub fn NativeComponentShowcaseApp() -> impl View {
                             test_id: "rating-card-slotted-child",
                             style: move || {
                                 let t = use_theme();
-                                TypedStyle::new().font_size(11.0).color(t.text.secondary)
+                                TypedStyle::new()
+                                    .font_size(11.0)
+                                    .color(t.text.secondary)
+                                    .margin_left(24.0)
+                                    .margin_bottom(10.0)
                             },
                         )
                     }

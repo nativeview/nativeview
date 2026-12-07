@@ -13,7 +13,6 @@ use nativeview_backend_skia_desktop::{
     render_reactive_headless_screenshot_with_bridge, run_reactive_app_with_bridge,
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
 };
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
 use nativeview_webview::{box_web_view_host_ops, MemoryWebView, NvModWebViewHostOps};
@@ -92,17 +91,6 @@ pub struct WebViewSmokeReport {
     pub push_events_delivered: bool,
 }
 
-fn read_webview_node_text(app: &ReactiveRuntimeApp, test_id: &str) -> Result<String, String> {
-    let store = app.surface().store();
-    let id = store
-        .find_by_test_id(test_id)
-        .ok_or_else(|| format!("missing test_id {test_id}"))?;
-    Ok(store
-        .try_row::<TextContent>(id)
-        .map(|row| row.text().to_owned())
-        .unwrap_or_default())
-}
-
 /// Executes a headless CPU-Skia verification pass against [`WebViewDesktopBridge`], confirming
 /// non-blank paint, cropped inspector-card pixel transitions, session lifecycle, URL blocking,
 /// and async `evaluate_script` completion.
@@ -176,9 +164,19 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
             2,
         )?;
         let inspector_pixels_distinct = mid_card.rgba != initial_card.rgba;
-        let eval_text = read_webview_node_text(&app, "webview-eval-readout")?;
+        let eval_text = app
+            .surface()
+            .store()
+            .text_by_test_id("webview-eval-readout")
+            .ok_or_else(|| "missing test_id webview-eval-readout".to_owned())?
+            .to_owned();
         let eval_script_ok = eval_text.contains("eval#1:document.title");
-        let events_text = read_webview_node_text(&app, "webview-events-readout")?;
+        let events_text = app
+            .surface()
+            .store()
+            .text_by_test_id("webview-events-readout")
+            .ok_or_else(|| "missing test_id webview-events-readout".to_owned())?
+            .to_owned();
         let push_events_delivered =
             events_text.contains("Push Events:") && !events_text.contains("Push Events: 0");
 
@@ -194,7 +192,12 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
             "webview-inspector-card",
             2,
         )?;
-        let js_err = read_webview_node_text(&app, "webview-error-readout")?;
+        let js_err = app
+            .surface()
+            .store()
+            .text_by_test_id("webview-error-readout")
+            .ok_or_else(|| "missing test_id webview-error-readout".to_owned())?
+            .to_owned();
 
         press_test_id(app.surface_mut(), "preset-file")?;
         press_test_id(app.surface_mut(), "btn-navigate")?;
@@ -208,7 +211,12 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
             "webview-inspector-card",
             2,
         )?;
-        let file_err = read_webview_node_text(&app, "webview-error-readout")?;
+        let file_err = app
+            .surface()
+            .store()
+            .text_by_test_id("webview-error-readout")
+            .ok_or_else(|| "missing test_id webview-error-readout".to_owned())?
+            .to_owned();
         let blocked_urls_rejected = js_err.contains("InvalidArg") && file_err.contains("InvalidArg");
 
         let count_before_close = bridge.backend().session_count();

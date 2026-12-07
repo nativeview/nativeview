@@ -3,8 +3,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
-import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_native_component_flutter/nativeview_native_component_flutter.dart';
+
+import '../../dart/test/rating_card_codec.dart';
 
 final _shape = TableShape(
   NativeComponentTable.key,
@@ -224,102 +225,60 @@ void main() {
   });
 
   testWidgets('RatingCard RN dogfood widget decodes props, updates live, and emits onRate/onReset', (tester) async {
-    Uint8List encodeRatingProps(String title, int rating, String variant, {required bool interactive}) {
-      final w = BinWriter();
-      final m = w.beginMap(5);
-      w
-        ..writeMapKey('title')
-        ..writeStr(title)
-        ..writeMapKey('rating')
-        ..writeI64(rating)
-        ..writeMapKey('maxRating')
-        ..writeI64(5)
-        ..writeMapKey('interactive')
-        ..writeBool(interactive)
-        ..writeMapKey('variant')
-        ..writeStr(variant)
-        ..end(m);
-      return nvNativeComponentEncodePropsWords(w.toBytes());
-    }
-
-    String decodeSummary(Uint8List bytes) {
-      var title = 'RatingCard';
-      var rating = 3;
-      var maxRating = 5;
-      var interactive = true;
-      var variant = 'detailed';
-      if (bytes.isEmpty) return '$title [$rating/$maxRating] $variant interactive';
-      final r = BinReader(bytes);
-      r.readMapScope((count) {
-        for (var i = 0; i < count; i++) {
-          switch (r.readMapKey()) {
-            case 'title':
-              title = r.readStr();
-            case 'rating':
-              rating = r.readI64();
-            case 'maxRating':
-              maxRating = r.readI64();
-            case 'interactive':
-              interactive = r.readBool();
-            case 'variant':
-              variant = r.readStr();
-            default:
-              r.skipValue();
-          }
-        }
-      });
-      return '$title [$rating/$maxRating] $variant ${interactive ? 'interactive' : 'readonly'}';
-    }
-
     NvNativeComponentEmit? capturedEmit;
     final r = NvNativeComponentRegistry<NvNativeComponentBuilder>()
       ..register('RatingCard', (context, props, emit) {
         capturedEmit = emit;
-        return Text(decodeSummary(props), textDirection: TextDirection.ltr);
+        return Text(decodeRatingCardSummary(props), textDirection: TextDirection.ltr);
       });
 
     final c = _FakeController(_scene('RatingCard', 20));
     addTearDown(c.dispose);
     c.payloads[20] = (
       NativeComponentTable.propsResourceKind,
-      encodeRatingProps('Release Readiness', 3, 'detailed', interactive: true),
+      encodeRatingCardPropsWords(
+        title: 'Release Readiness',
+        rating: 3,
+        variant: 'detailed',
+        interactive: true,
+        accentColor: 0xFF0B9EF5,
+        highlightOpacity: 1.0,
+      ),
     );
 
     await tester.pumpWidget(_canvas(c, r));
     await tester.pump();
-    expect(find.text('Release Readiness [3/5] detailed interactive'), findsOneWidget);
+    expect(
+      find.text('Release Readiness [3/5] detailed interactive accent=ff0b9ef5 opacity=1.00'),
+      findsOneWidget,
+    );
 
     c.payloads[21] = (
       NativeComponentTable.propsResourceKind,
-      encodeRatingProps('Audio Engine Latency', 4, 'compact', interactive: false),
+      encodeRatingCardPropsWords(
+        title: 'Audio Engine Latency',
+        rating: 4,
+        variant: 'compact',
+        interactive: false,
+        accentColor: 0xFF81B910,
+        highlightOpacity: 0.55,
+      ),
     );
     c.publish(_scene('RatingCard', 21, frameId: 2));
     await tester.pump();
-    expect(find.text('Audio Engine Latency [4/5] compact readonly'), findsOneWidget);
+    expect(
+      find.text('Audio Engine Latency [4/5] compact readonly accent=ff81b910 opacity=0.55'),
+      findsOneWidget,
+    );
 
-    final ew = BinWriter();
-    final em = ew.beginMap(3);
-    ew
-      ..writeMapKey('rating')
-      ..writeI64(5)
-      ..writeMapKey('previousRating')
-      ..writeI64(4)
-      ..writeMapKey('source')
-      ..writeStr('flutter')
-      ..end(em);
-    expect(capturedEmit!('onRate', ew.toBytes()), isTrue);
+    expect(capturedEmit!('onRate', encodeRatingCardRateEvent(5, 4, 'flutter')), isTrue);
     expect(capturedEmit!('onReset'), isTrue);
     expect(c.dispatched, hasLength(2));
     expect(c.dispatched[0].name, 'onRate');
-    final evReader = BinReader(c.dispatched[0].data!);
-    final fields = <String, Object>{};
-    evReader.readMapScope((count) {
-      for (var i = 0; i < count; i++) {
-        final key = evReader.readMapKey();
-        fields[key] = key == 'source' ? evReader.readStr() : evReader.readI64();
-      }
-    });
-    expect(fields, {'rating': 5, 'previousRating': 4, 'source': 'flutter'});
+    expect(
+      decodeRatingCardRateEvent(c.dispatched[0].data!),
+      {'rating': 5, 'previousRating': 4, 'source': 'flutter'},
+    );
     expect(c.dispatched[1].name, 'onReset');
     expect(c.dispatched[1].data, isNull);
   });
