@@ -9,6 +9,8 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
+use nativeview_tables::clip::ClipShape;
+use nativeview_tables::tables::CornerCurve;
 use nativeview_tables::transform::Transform2D;
 
 /// Dense index into [`super::CompositorScene::chunks`] and the parallel 1:1 property arrays
@@ -179,15 +181,45 @@ pub struct ScrollPropertyNode {
     pub overscroll_x: f32,
     /// Active vertical rubber-band overscroll stretch.
     pub overscroll_y: f32,
+    /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
+    pub fading_edge_length: f32,
+    /// Permitted scroll axes bitmask (`bit 0 = horizontal`, `bit 1 = vertical`).
+    pub allow_axes: u8,
 }
 
-/// Overflow clipping property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
-#[derive(Debug, Clone, Copy, Default)]
+/// Sentinel [`ClipNode::clip_path_idx`] value indicating no `clip-path` is attached.
+pub const CLIP_PATH_NONE: u16 = u16::MAX;
+
+/// Overflow clipping & `clip-path` property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
+#[derive(Debug, Clone, Copy)]
 pub struct ClipNode {
     /// Corner radius of the clip rectangle in logical pixels.
     pub radius: f32,
+    /// Sparse index into [`PropertyTrees::clip_paths`] (`CLIP_PATH_NONE` when unset).
+    pub clip_path_idx: u16,
+    /// Corner curve geometry (`Circular` arc vs `Continuous` G2 squircle).
+    pub corner_curve: CornerCurve,
     /// `true` when descendant painting is clipped to this node's border/padding box.
     pub clips_children: bool,
+}
+
+impl Default for ClipNode {
+    fn default() -> Self {
+        Self {
+            radius: 0.0,
+            clip_path_idx: CLIP_PATH_NONE,
+            corner_curve: CornerCurve::Circular,
+            clips_children: false,
+        }
+    }
+}
+
+impl ClipNode {
+    /// Returns `true` when this node carries an active CSS `clip-path` shape.
+    #[inline]
+    pub const fn has_clip_path(&self) -> bool {
+        self.clip_path_idx != CLIP_PATH_NONE
+    }
 }
 
 /// Opacity, outline visual-bounds expansion & CSS visibility property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
@@ -227,7 +259,7 @@ pub fn outline_outset_px_of(style: &nativeview_tables::snapshots::VisualSnapshot
 }
 
 const _: () = assert!(std::mem::size_of::<TransformNode>() <= 64);
-const _: () = assert!(std::mem::size_of::<ScrollPropertyNode>() == 32);
+const _: () = assert!(std::mem::size_of::<ScrollPropertyNode>() <= 40);
 const _: () = assert!(std::mem::size_of::<ClipNode>() <= 8);
 const _: () = assert!(std::mem::size_of::<EffectNode>() <= 8);
 
@@ -242,6 +274,8 @@ pub struct PropertyTrees {
     pub effects: Vec<EffectNode>,
     /// Sparse scroll state referenced by `TransformNode::scroll_idx`.
     pub scrolls: Vec<ScrollPropertyNode>,
+    /// Sparse `clip-path` shapes referenced by `ClipNode::clip_path_idx`.
+    pub clip_paths: Vec<ClipShape>,
     /// Live nodes with `Position::Sticky`, refreshed in O(#sticky) when any scroll offset changes.
     pub sticky_chunks: Vec<(NodeId, ChunkIdx)>,
     /// Live open top-layer `Overlay` chunk roots in document paint order (replayed after root).
@@ -255,8 +289,39 @@ impl PropertyTrees {
         self.clips.clear();
         self.effects.clear();
         self.scrolls.clear();
+        self.clip_paths.clear();
         self.sticky_chunks.clear();
         self.top_layer_chunks.clear();
+    }
+
+    /// Looks up the sparse [`ClipShape`] for `idx`, returning `None` when unset or out of range.
+    #[inline]
+    pub fn clip_path(&self, idx: u16) -> Option<&ClipShape> {
+        if idx == CLIP_PATH_NONE {
+            None
+        } else {
+            self.clip_paths.get(idx as usize).filter(|s| !s.is_none())
+        }
+    }
+
+    /// Stores or clears `shape` for `clip_node`, updating in-place when a slot is already assigned.
+    #[inline]
+    pub fn set_clip_path(clip_paths: &mut Vec<ClipShape>, clip_node: &mut ClipNode, shape: Option<ClipShape>) {
+        match shape.filter(|s| !s.is_none()) {
+            Some(s) => {
+                if clip_node.clip_path_idx != CLIP_PATH_NONE
+                    && let Some(slot) = clip_paths.get_mut(clip_node.clip_path_idx as usize)
+                {
+                    *slot = s;
+                } else if clip_paths.len() < usize::from(CLIP_PATH_NONE) {
+                    clip_node.clip_path_idx = clip_paths.len() as u16;
+                    clip_paths.push(s);
+                }
+            }
+            None => {
+                clip_node.clip_path_idx = CLIP_PATH_NONE;
+            }
+        }
     }
 
     /// Appends one parallel slot across transform, clip, and effect trees (1:1 with `ChunkIdx`).

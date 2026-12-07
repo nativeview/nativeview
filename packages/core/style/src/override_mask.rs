@@ -68,14 +68,21 @@ pub const OVERRIDE_ANCHOR_DECL: u32 = 1 << 27;
 pub const OVERRIDE_ANCHOR_POS: u32 = 1 << 28;
 /// Combined override bits for all `Responsive::anchor_*` element-anchoring fields.
 pub const OVERRIDE_ANCHOR: u32 = OVERRIDE_ANCHOR_DECL | OVERRIDE_ANCHOR_POS;
+/// Standalone modifier override bit for `Visual::clip_path`.
+pub const OVERRIDE_CLIP_PATH: u32 = 1 << 29;
+/// Standalone modifier override bit for `Scroll::fading_edge_length`.
+pub const OVERRIDE_FADING_EDGE_LENGTH: u32 = 1 << 30;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u32 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
 /// Combined extra override bits affecting the `Layout` table.
 pub const OVERRIDE_LAYOUT_EXTRA_BITS: u32 = OVERRIDE_FLEX_WRAP;
 /// Combined extra override bits affecting the `Visual` table.
-pub const OVERRIDE_VISUAL_EXTRA_BITS: u32 =
-    OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y | OVERRIDE_BOX_SHADOWS | OVERRIDE_BACKGROUND_FILL;
+pub const OVERRIDE_VISUAL_EXTRA_BITS: u32 = OVERRIDE_OVERFLOW_X
+    | OVERRIDE_OVERFLOW_Y
+    | OVERRIDE_BOX_SHADOWS
+    | OVERRIDE_BACKGROUND_FILL
+    | OVERRIDE_CLIP_PATH;
 /// Combined extra override bits affecting the `Typography` table.
 pub const OVERRIDE_TYPO_EXTRA_BITS: u32 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_LINE_HEIGHT
@@ -88,8 +95,10 @@ pub const OVERRIDE_TYPO_EXTRA_BITS: u32 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_TEXT_DECORATION
     | OVERRIDE_USER_SELECT;
 /// Combined extra override bits affecting the `Scroll` table.
-pub const OVERRIDE_SCROLL_EXTRA_BITS: u32 =
-    OVERRIDE_OVERSCROLL_X | OVERRIDE_OVERSCROLL_Y | OVERRIDE_OVERFLOW_ANCHOR;
+pub const OVERRIDE_SCROLL_EXTRA_BITS: u32 = OVERRIDE_OVERSCROLL_X
+    | OVERRIDE_OVERSCROLL_Y
+    | OVERRIDE_OVERFLOW_ANCHOR
+    | OVERRIDE_FADING_EDGE_LENGTH;
 /// Combined extra override bits affecting the `Interaction` table.
 pub const OVERRIDE_INTERACTION_EXTRA_BITS: u32 =
     OVERRIDE_CURSOR

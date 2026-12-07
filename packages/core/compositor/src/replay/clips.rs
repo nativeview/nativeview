@@ -4,6 +4,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_layout::ClipScrollIdx;
 
 use nativeview_layout::intersect_rects;
+use nativeview_tables::tables::{FadingEdgeExtents, compute_fading_edge_extents};
 
 use super::{InlineStack, ReplaySink, INLINE_DEPTH};
 use crate::CompositorScene;
@@ -12,6 +13,7 @@ use crate::CompositorScene;
 pub(super) struct ActiveClipEntry {
     pub(super) cs_idx: ClipScrollIdx,
     pub(super) pushed_clip: bool,
+    pub(super) pushed_fading_edge: bool,
     pub(super) offset_after: (f32, f32),
     pub(super) clip_after: LayoutRect,
     pub(super) empty_clip: bool,
@@ -81,10 +83,13 @@ impl ActiveClipStack {
         }
         let lca = scene.stacking.lca_clip(self.current_idx(), target);
         while self.current_idx() != lca {
-            if let Some(entry) = self.pop()
-                && entry.pushed_clip
-            {
-                sink.pop_clip();
+            if let Some(entry) = self.pop() {
+                if entry.pushed_fading_edge {
+                    sink.pop_fading_edge();
+                }
+                if entry.pushed_clip {
+                    sink.pop_clip();
+                }
             }
         }
         let mut chain_buf = [ClipScrollIdx::NONE; INLINE_DEPTH];
@@ -112,6 +117,7 @@ impl ActiveClipStack {
             let prev_empty = self.is_empty_clip();
 
             let mut pushed_clip = false;
+            let mut pushed_fading_edge = false;
             let mut clip_after = prev_clip;
             let mut empty_clip = prev_empty;
             let mut delta = (0.0f32, 0.0f32);
@@ -130,7 +136,7 @@ impl ActiveClipStack {
                     height: tf.height,
                 };
                 if cs.clips() {
-                    sink.push_clip(world_rect, clip.radius);
+                    sink.push_clip_curved(world_rect, clip.radius, clip.corner_curve);
                     pushed_clip = true;
                     if !any_tf && !prev_empty {
                         if let Some(inter) = intersect_rects(prev_clip, world_rect) {
@@ -145,12 +151,40 @@ impl ActiveClipStack {
                     && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
                 {
                     scroll_shift = (sc.scroll_shift_x, sc.scroll_shift_y);
+                    if sc.fading_edge_length > 0.0 {
+                        let (left, right) = if (sc.allow_axes & 1) != 0 {
+                            compute_fading_edge_extents(
+                                sc.scroll_raw_x,
+                                sc.content_w,
+                                tf.width,
+                                sc.fading_edge_length,
+                            )
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        let (top, bottom) = if (sc.allow_axes & 2) != 0 {
+                            compute_fading_edge_extents(
+                                sc.scroll_raw_y,
+                                sc.content_h,
+                                tf.height,
+                                sc.fading_edge_length,
+                            )
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        let edges = FadingEdgeExtents { left, right, top, bottom };
+                        if edges.is_active() {
+                            sink.push_fading_edge(world_rect, edges);
+                            pushed_fading_edge = true;
+                        }
+                    }
                 }
             }
 
             self.push(ActiveClipEntry {
                 cs_idx,
                 pushed_clip,
+                pushed_fading_edge,
                 offset_after: (
                     prev_off.0 + delta.0 - scroll_shift.0,
                     prev_off.1 + delta.1 - scroll_shift.1,

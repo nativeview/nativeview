@@ -3,6 +3,7 @@
 use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, WordEnum};
 
 use super::resources::{BackgroundFillRes, BoxShadows};
+use crate::clip::ClipShapeRes;
 
 /// Content clipping and scrolling behavior along a single axis (CSS `overflow-x` / `overflow-y`).
 #[repr(u8)]
@@ -11,12 +12,47 @@ pub enum Overflow {
     /// Content is not clipped and may render outside the box.
     #[default]
     Visible = 0,
-    /// Overflowing content is clipped without scrollbars.
+    /// Overflowing content is clipped without scrollbars (creates a CSS scroll container).
     Hidden = 1,
     /// Overflowing content is clipped and scrollable with scrollbars.
     Scroll = 2,
     /// Overflowing content is clipped and scrollable when it overflows.
     Auto = 3,
+    /// CSS Overflow 3 `overflow: clip`: clips paint and hit-testing without creating a scroll
+    /// container or zeroing flexbox automatic minimum size (`min-width: auto` / `min-height: auto`).
+    Clip = 4,
+}
+
+impl Overflow {
+    /// Returns `true` when this overflow mode clips paint and hit-testing (`Hidden | Scroll | Auto | Clip`).
+    #[inline(always)]
+    pub const fn clips(self) -> bool {
+        !matches!(self, Self::Visible)
+    }
+
+    /// Returns `true` when this overflow mode allows user scrolling (`Scroll | Auto`).
+    #[inline(always)]
+    pub const fn is_scrollable(self) -> bool {
+        matches!(self, Self::Scroll | Self::Auto)
+    }
+
+    /// Returns `true` when this overflow mode establishes a CSS scroll container (`Hidden | Scroll | Auto`),
+    /// which zeroes flexbox automatic minimum size (`Overflow::Clip` does **not**).
+    #[inline(always)]
+    pub const fn is_css_scroll_container(self) -> bool {
+        matches!(self, Self::Hidden | Self::Scroll | Self::Auto)
+    }
+}
+
+/// Corner rounding curve geometry (`Circular` standard arc vs `Continuous` G2 squircle).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum CornerCurve {
+    /// Standard circular corner arc (`CALayerCornerCurveCircular` / CSS `corner-shape: round`).
+    #[default]
+    Circular = 0,
+    /// Continuous G2 curvature squircle (`kCACornerCurveContinuous` / CSS `corner-shape: squircle`).
+    Continuous = 1,
 }
 
 /// CSS-accurate inherited visibility (`Inherit` follows parent; explicit `Visible` overrides a
@@ -101,12 +137,18 @@ pub struct Visual {
     /// Inherited visibility (`visibility`).
     #[effect(paint)]
     pub visibility: Visibility,
+    /// Corner curve geometry (`Circular` arc vs `Continuous` G2 squircle; packs into `visibility`'s paint word).
+    #[effect(paint)]
+    pub corner_curve: CornerCurve,
     /// Optional drop/inset shadow stack (`box-shadow`).
     #[effect(paint)]
     pub box_shadows: Res<BoxShadows>,
     /// Gradient fills (solid fills use `background`).
     #[effect(paint)]
     pub background_fill: Res<BackgroundFillRes>,
+    /// Optional CSS `clip-path` basic shape (`nv.res.clip_path`).
+    #[effect(paint)]
+    pub clip_path: Res<ClipShapeRes>,
     /// Layout-neutral outline color (never affects layout sizing).
     #[effect(paint)]
     pub outline_color: Rgba,

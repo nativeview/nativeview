@@ -46,13 +46,14 @@ pub use resources::{
 };
 pub use responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 pub use scroll::{
-    MaintainVisibleContentPosition, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes,
-    ScrollChildIndex, ScrollMut, ScrollRef, Scrollbars,
+    FadingEdgeExtents, MaintainVisibleContentPosition, OverflowAnchor, OverscrollBehavior, Scroll,
+    ScrollAxes, ScrollChildIndex, ScrollMut, ScrollRef, Scrollbars, compute_fading_edge_extents,
+    fading_edge_mask_stops,
 };
 pub use visual::{
-    FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, OverflowWrap,
-    TextAlign, TextContent, TextContentMut, TextContentRef, TextDecoration, Transform,
-    TransformMut, TransformRef, Typography, TypographyMut, TypographyRef, UserSelect,
+    CornerCurve, FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow,
+    OverflowWrap, TextAlign, TextContent, TextContentMut, TextContentRef, TextDecoration,
+    Transform, TransformMut, TransformRef, Typography, TypographyMut, TypographyRef, UserSelect,
     VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace, WordBreak,
     is_translucent_opacity, outline_outset_extent, resolve_inherited_font,
     resolve_inherited_font_explicit, resolve_inherited_font_or_override,
@@ -183,8 +184,7 @@ pub fn node_clips_overflow(store: &nativeview_store::NodeStore, id: nativeview_s
 /// the node generates a box.
 #[inline]
 pub fn visual_clips_overflow(v: &VisualRef<'_>) -> bool {
-    let clips = |o: Overflow| matches!(o, Overflow::Hidden | Overflow::Scroll | Overflow::Auto);
-    clips(v.overflow_x()) || clips(v.overflow_y())
+    v.overflow_x().clips() || v.overflow_y().clips()
 }
 
 /// `v` resolved for `id` (e.g. after state rules) with box paint dropped when `id` generates no

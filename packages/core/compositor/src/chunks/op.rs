@@ -4,7 +4,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, Rgba};
-use nativeview_tables::tables::TextAlign;
+use nativeview_tables::tables::{CornerCurve, TextAlign};
 
 use crate::hooks::PluginPaintPhase;
 
@@ -56,6 +56,8 @@ pub enum LocalPaintOp {
         border_width: f32,
         /// `true` for CSS `inset` shadows, `false` for drop shadows.
         inset: bool,
+        /// Corner curve geometry (`Circular` arc vs `Continuous` squircle).
+        corner_curve: CornerCurve,
     },
     /// Fills a solid-color rounded rectangle in node-local coordinates.
     FillRoundedRect {
@@ -65,6 +67,8 @@ pub enum LocalPaintOp {
         radius: f32,
         /// Fill RGBA color.
         color: ColorRgba,
+        /// Corner curve geometry (`Circular` arc vs `Continuous` squircle).
+        corner_curve: CornerCurve,
     },
     /// Caret rectangle whose translated world coordinates snap to the physical pixel grid at
     /// replay time (`(v * scale).round() / scale`), clamped horizontally inside `[min_local_x,
@@ -87,6 +91,8 @@ pub enum LocalPaintOp {
         radius: f32,
         /// Index into [`super::ChunkArenas::grad_arena`].
         gradient_idx: u32,
+        /// Corner curve geometry (`Circular` arc vs `Continuous` squircle).
+        corner_curve: CornerCurve,
     },
     /// Strokes a rounded rectangle border or outline in node-local coordinates.
     StrokeRoundedRect {
@@ -98,6 +104,8 @@ pub enum LocalPaintOp {
         width: f32,
         /// Stroke RGBA color.
         color: ColorRgba,
+        /// Corner curve geometry (`Circular` arc vs `Continuous` squircle).
+        corner_curve: CornerCurve,
     },
     /// Pushes a node-local rounded clip rectangle (e.g. for inner text clipping).
     PushLocalClip {
@@ -105,6 +113,8 @@ pub enum LocalPaintOp {
         local_rect: LayoutRect,
         /// Corner radius in logical pixels.
         radius: f32,
+        /// Corner curve geometry (`Circular` arc vs `Continuous` squircle).
+        corner_curve: CornerCurve,
     },
     /// Pops the most recently pushed node-local clip rectangle.
     PopLocalClip,

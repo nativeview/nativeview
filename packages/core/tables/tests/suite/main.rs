@@ -3,6 +3,7 @@
 nativeview_test_support::install_counting_allocator!();
 
 mod client_hints;
+mod clip_and_squircle;
 mod interaction;
 mod layout_ext_transform;
 mod media;

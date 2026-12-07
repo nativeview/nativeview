@@ -256,6 +256,7 @@ impl CoreStyle for StyleView<'_> {
             NvOverflow::Visible => Overflow::Visible,
             NvOverflow::Hidden => Overflow::Hidden,
             NvOverflow::Scroll | NvOverflow::Auto => Overflow::Scroll,
+            NvOverflow::Clip => Overflow::Clip,
         };
         Point {
             x: map(ox),

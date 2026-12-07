@@ -498,8 +498,12 @@ impl CompositorScene {
                     Some(LocalPaintOp::FillRoundedRect {
                         radius: op_r,
                         color: op_c,
+                        corner_curve: op_cc,
                         ..
-                    }) if op_r.to_bits() == radius.to_bits() && *op_c == style.background => {
+                    }) if op_r.to_bits() == radius.to_bits()
+                        && *op_c == style.background
+                        && *op_cc == style.corner_curve =>
+                    {
                         prefix_idx += 1;
                     }
                     _ => return false,
@@ -511,10 +515,12 @@ impl CompositorScene {
                         radius: op_r,
                         width: op_w,
                         color: op_c,
+                        corner_curve: op_cc,
                         ..
                     }) if op_r.to_bits() == radius.to_bits()
                         && op_w.to_bits() == style.border_width.to_bits()
-                        && *op_c == style.border_color =>
+                        && *op_c == style.border_color
+                        && *op_cc == style.corner_curve =>
                     {
                         prefix_idx += 1;
                     }
@@ -546,6 +552,7 @@ impl CompositorScene {
                         radius: op_r,
                         width: op_w,
                         color: op_c,
+                        corner_curve: op_cc,
                     }),
                 ) if op_rect.x.to_bits() == ob.x.to_bits()
                     && op_rect.y.to_bits() == ob.y.to_bits()
@@ -553,7 +560,8 @@ impl CompositorScene {
                     && op_rect.height.to_bits() == ob.height.to_bits()
                     && op_r.to_bits() == ob.outer_radius.to_bits()
                     && op_w.to_bits() == ob.stroke_width.to_bits()
-                    && op_c == style.outline_color => {}
+                    && op_c == style.outline_color
+                    && op_cc == if ob.outer_radius > 0.0 { style.corner_curve } else { nativeview_tables::tables::CornerCurve::Circular } => {}
                 _ => return false,
             }
             let Some(view) = paras.paragraph_view(env.store, id) else {

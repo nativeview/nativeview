@@ -171,6 +171,8 @@ pub const CS_IS_STICKY: u8 = 1 << 2;
 pub const CS_IS_TOP_LAYER: u8 = 1 << 3;
 /// [`ClipScrollNode::flags`] bit: node applies a non-identity 2D CSS transform.
 pub const CS_IS_TRANSFORM: u8 = 1 << 4;
+/// [`ClipScrollNode::flags`] bit: node applies a CSS `clip-path` shape clip.
+pub const CS_HAS_CLIP_PATH: u8 = 1 << 5;
 
 /// One containing-block clip / scroll / sticky / top-layer / transform ancestor node (12 B POD).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +216,12 @@ impl ClipScrollNode {
     #[inline]
     pub const fn is_transform(self) -> bool {
         (self.flags & CS_IS_TRANSFORM) != 0
+    }
+
+    /// Returns `true` if [`CS_HAS_CLIP_PATH`] is set.
+    #[inline]
+    pub const fn has_clip_path(self) -> bool {
+        (self.flags & CS_HAS_CLIP_PATH) != 0
     }
 }
 

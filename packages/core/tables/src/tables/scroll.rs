@@ -239,6 +239,9 @@ pub struct Scroll {
     /// applies `(requested_scroll_x, requested_scroll_y)` exactly once, including repeat jumps).
     #[effect(composite)]
     pub requested_scroll_seq: u32,
+    /// Scroll container fading-edge length in logical pixels (`0.0` = disabled, RN `fadingEdgeLength`).
+    #[effect(paint)]
+    pub fading_edge_length: f32,
 }
 
 impl ScrollRef<'_> {
@@ -276,4 +279,87 @@ impl ScrollMut<'_> {
     }
 }
 
-const _: () = assert!(Scroll::DESC.defaults.len() == 12);
+/// Resolved per-edge scroll fade lengths in logical pixels for a scroll container viewport.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FadingEdgeExtents {
+    /// Left horizontal fade extent in logical pixels (`0.0` when scrolled to left edge or disabled).
+    pub left: f32,
+    /// Right horizontal fade extent in logical pixels (`0.0` when scrolled to right edge or disabled).
+    pub right: f32,
+    /// Top vertical fade extent in logical pixels (`0.0` when scrolled to top edge or disabled).
+    pub top: f32,
+    /// Bottom vertical fade extent in logical pixels (`0.0` when scrolled to bottom edge or disabled).
+    pub bottom: f32,
+}
+
+impl FadingEdgeExtents {
+    /// Returns `true` when at least one edge has a positive fade length.
+    #[inline]
+    pub const fn is_active(self) -> bool {
+        self.left > 0.0 || self.right > 0.0 || self.top > 0.0 || self.bottom > 0.0
+    }
+}
+
+/// Computes single-axis `(start_fade_px, end_fade_px)` for scroll `fadingEdgeLength`.
+///
+/// - Returns `(0.0, 0.0)` when `fading_edge_length <= 0`, non-finite, or content does not overflow.
+/// - Leading fade (`start_fade_px`) ramps smoothly from `0.0` at `scroll_offset == 0` up to
+///   `min(fading_edge_length, viewport_extent * 0.5)`.
+/// - Trailing fade (`end_fade_px`) ramps smoothly down to `0.0` at `scroll_offset == max_scroll`.
+#[inline]
+pub fn compute_fading_edge_extents(
+    scroll_offset: f32,
+    content_extent: f32,
+    viewport_extent: f32,
+    fading_edge_length: f32,
+) -> (f32, f32) {
+    if !scroll_offset.is_finite()
+        || !content_extent.is_finite()
+        || !viewport_extent.is_finite()
+        || !fading_edge_length.is_finite()
+        || viewport_extent <= 0.0
+        || fading_edge_length <= 0.0
+    {
+        return (0.0, 0.0);
+    }
+    let max_scroll = content_extent - viewport_extent;
+    if max_scroll <= 0.5 {
+        return (0.0, 0.0);
+    }
+    let clamped = scroll_offset.clamp(0.0, max_scroll);
+    let cap = fading_edge_length.min(viewport_extent * 0.5);
+    (clamped.min(cap), (max_scroll - clamped).min(cap))
+}
+
+/// Converts single-axis `(start_px, end_px)` over `viewport_extent` into normalized 4-stop alpha
+/// mask arrays `(positions, alphas)` suitable for Skia `DstIn`, CoreAnimation `CAGradientLayer`,
+/// Compose `Brush`, Flutter `ShaderMask`, and CSS `mask-image`.
+/// Returns `None` when neither edge is active or `viewport_extent <= 0`.
+#[inline]
+pub fn fading_edge_mask_stops(
+    start_px: f32,
+    end_px: f32,
+    viewport_extent: f32,
+) -> Option<([f32; 4], [f32; 4])> {
+    if !viewport_extent.is_finite() || viewport_extent <= 0.0 {
+        return None;
+    }
+    let s = if start_px.is_finite() && start_px > 0.0 {
+        (start_px / viewport_extent).clamp(0.0, 0.5)
+    } else {
+        0.0
+    };
+    let e = if end_px.is_finite() && end_px > 0.0 {
+        (end_px / viewport_extent).clamp(0.0, 0.5)
+    } else {
+        0.0
+    };
+    if s <= 0.0 && e <= 0.0 {
+        return None;
+    }
+    let start_alpha = if s > 0.0 { 0.0 } else { 1.0 };
+    let end_alpha = if e > 0.0 { 0.0 } else { 1.0 };
+    Some(([0.0, s, 1.0 - e, 1.0], [start_alpha, 1.0, 1.0, end_alpha]))
+}
+
+const _: () = assert!(Scroll::DESC.defaults.len() == 13);

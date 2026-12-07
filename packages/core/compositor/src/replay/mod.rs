@@ -5,7 +5,8 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket};
-use nativeview_tables::tables::is_translucent_opacity;
+use nativeview_tables::clip::ClipShape;
+use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents, is_translucent_opacity};
 
 mod clips;
 pub mod display_list;
@@ -82,6 +83,7 @@ struct ReplayFrame {
     needs_step7_fg: bool,
     pushed_opacity: bool,
     pushed_tf: bool,
+    pushed_clip_path: bool,
 }
 
 impl Default for ReplayFrame {
@@ -99,6 +101,7 @@ impl Default for ReplayFrame {
             needs_step7_fg: false,
             pushed_opacity: false,
             pushed_tf: false,
+            pushed_clip_path: false,
         }
     }
 }
@@ -180,8 +183,25 @@ pub trait ReplaySink {
     fn pop_transform(&mut self);
     /// Pushes a world-space rounded rectangle clip region.
     fn push_clip(&mut self, rect: LayoutRect, radius: f32);
+    /// Pushes a world-space rounded rectangle clip region with explicit [`CornerCurve`].
+    #[inline]
+    fn push_clip_curved(&mut self, rect: LayoutRect, radius: f32, _curve: CornerCurve) {
+        self.push_clip(rect, radius);
+    }
     /// Pops the most recently pushed clip region.
     fn pop_clip(&mut self);
+    /// Pushes a CSS `clip-path` shape clip anchored to `rect`.
+    #[inline]
+    fn push_clip_path(&mut self, _rect: LayoutRect, _shape: &ClipShape) {}
+    /// Pops the most recently pushed `clip-path` clip.
+    #[inline]
+    fn pop_clip_path(&mut self) {}
+    /// Begins a scroll fading-edge alpha-mask layer over `rect`.
+    #[inline]
+    fn push_fading_edge(&mut self, _rect: LayoutRect, _edges: FadingEdgeExtents) {}
+    /// Completes and composites the most recently pushed scroll fading-edge layer.
+    #[inline]
+    fn pop_fading_edge(&mut self) {}
     /// Paints one node-local [`LocalPaintOp`] anchored at world origin `(wx, wy)` with size `(width, height)`.
     fn paint_local_op(
         &mut self,
@@ -404,6 +424,10 @@ fn replay_scope_tree<S: ReplaySink>(
                     );
                 }
             }
+            if done.pushed_clip_path {
+                active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
+                sink.pop_clip_path();
+            }
             if done.pushed_tf {
                 active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
                 sink.pop_transform();
@@ -486,6 +510,15 @@ fn enter_scope<S: ReplaySink>(
                 .to_surface_matrix_2d(wx, wy, tf.width, tf.height),
         );
     }
+    let clip_node = scene.props.clips[ci];
+    let pushed_clip_path = if clip_node.has_clip_path()
+        && let Some(shape) = scene.props.clip_path(clip_node.clip_path_idx)
+    {
+        sink.push_clip_path(world_rect, shape);
+        true
+    } else {
+        false
+    };
 
     let clip_rect = active_clips.current_clip();
     let clipped_empty = active_clips.is_empty_clip();
@@ -541,6 +574,9 @@ fn enter_scope<S: ReplaySink>(
                 (sc.overscroll_x, sc.overscroll_y),
                 |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
             );
+        }
+        if pushed_clip_path {
+            sink.pop_clip_path();
         }
         if pushed_tf {
             sink.pop_transform();
@@ -607,5 +643,6 @@ fn enter_scope<S: ReplaySink>(
         needs_step7_fg: split_step7,
         pushed_opacity,
         pushed_tf,
+        pushed_clip_path,
     });
 }

@@ -40,6 +40,11 @@ pub trait StackingStyleSource {
     fn clips_overflow(&self, store: &NodeStore, id: NodeId) -> bool;
     /// Returns `true` if `id` is a scroll container (`Scroll` table or `overflow: scroll|auto`).
     fn is_scrollable(&self, store: &NodeStore, id: NodeId) -> bool;
+    /// Returns `true` if `id` carries an active CSS `clip-path` shape (`Visual::clip_path`).
+    #[inline]
+    fn has_clip_path(&self, _store: &NodeStore, _id: NodeId) -> bool {
+        false
+    }
 }
 
 /// Live animation overrides (transform & opacity) layered onto [`SceneStackingStyleSource`].
@@ -154,8 +159,7 @@ impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
             return true;
         }
         let s = self.style(store, id);
-        let clips = |o: Overflow| matches!(o, Overflow::Hidden | Overflow::Scroll | Overflow::Auto);
-        s.overflow_x.is_some_and(clips) || s.overflow_y.is_some_and(clips)
+        s.overflow_x.is_some_and(Overflow::clips) || s.overflow_y.is_some_and(Overflow::clips)
     }
 
     #[inline]
@@ -164,8 +168,13 @@ impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
             return true;
         }
         let s = self.style(store, id);
-        let scrollable = |o: Overflow| matches!(o, Overflow::Scroll | Overflow::Auto);
-        s.overflow_x.is_some_and(scrollable) || s.overflow_y.is_some_and(scrollable)
+        s.overflow_x.is_some_and(Overflow::is_scrollable)
+            || s.overflow_y.is_some_and(Overflow::is_scrollable)
+    }
+
+    #[inline]
+    fn has_clip_path(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.style(store, id).has_clip_path
     }
 }
 
@@ -213,6 +222,7 @@ pub fn classify_node_sc_with_parent_display<S: StackingStyleSource>(
         || is_translucent_opacity(style.opacity_of(store, id))
         || has_transform
         || style.isolation_of(store, id) == Isolation::Isolate
+        || style.has_clip_path(store, id)
         || store
             .node_tables(id)
             .intersects(store.stacking_context_tables());

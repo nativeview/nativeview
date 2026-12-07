@@ -1,7 +1,11 @@
-//! Typed zero-serialization background gradient builders on [`TypedStyle`].
+//! Typed zero-serialization background gradient, corner-curve, clip-path, overflow-clip, and
+//! scroll fading-edge builders on [`TypedStyle`].
 
+use nativeview_tables::clip::ClipShape;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::tables::{CornerCurve, Overflow};
 
+use crate::mask::S_CORNER_CURVE;
 use crate::TypedStyle;
 
 impl TypedStyle {
@@ -40,6 +44,47 @@ impl TypedStyle {
         self.background_fill = Some(BackgroundFill::Radial(RadialGradient::new(
             center_x, center_y, radius, stops,
         )));
+        self
+    }
+
+    /// Sets both `overflow-x` and `overflow-y` to CSS Overflow 3 [`Overflow::Clip`]
+    /// (clips paint/hit-testing without creating a scroll container or zeroing flex auto min-size).
+    #[inline]
+    pub fn overflow_clip(self) -> Self {
+        self.overflow(Overflow::Clip)
+    }
+
+    /// Sets corner rounding curve (`CornerCurve::Circular` vs `CornerCurve::Continuous` squircle).
+    #[inline]
+    pub fn corner_curve(mut self, curve: CornerCurve) -> Self {
+        self.style.corner_curve = curve;
+        self.style_mask |= S_CORNER_CURVE;
+        self
+    }
+
+    /// Alias for [`Self::corner_curve`] (`border-curve: continuous`).
+    #[inline]
+    pub fn border_curve(self, curve: CornerCurve) -> Self {
+        self.corner_curve(curve)
+    }
+
+    /// Shorthand for [`Self::corner_curve`] with [`CornerCurve::Continuous`] (Apple-style G2 squircle).
+    #[inline]
+    pub fn squircle(self) -> Self {
+        self.corner_curve(CornerCurve::Continuous)
+    }
+
+    /// Sets a typed CSS `clip-path` basic shape ([`ClipShape`]) with zero string serialization.
+    #[inline]
+    pub fn clip_path(mut self, shape: ClipShape) -> Self {
+        self.clip_path = Some(shape);
+        self
+    }
+
+    /// Sets scroll container `fadingEdgeLength` in logical pixels (`0.0` disables fading edges).
+    #[inline]
+    pub fn fading_edge_length(mut self, dp: f32) -> Self {
+        self.fading_edge_length = Some(Self::sanitize(dp).max(0.0));
         self
     }
 }

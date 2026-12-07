@@ -178,7 +178,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
         height: f32,
     ) {
         match op {
-            LocalPaintOp::PushLocalClip { local_rect, radius } => {
+            LocalPaintOp::PushLocalClip { local_rect, radius, .. } => {
                 self.push_clip(translate_rect(local_rect, wx, wy), radius);
                 return;
             }
@@ -207,6 +207,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 color,
                 border_width,
                 inset,
+                ..
             } => {
                 let rect = LayoutRect {
                     x: wx,
@@ -248,6 +249,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 local_rect,
                 radius,
                 color,
+                ..
             } => {
                 draw_fill_rrect(
                     self.canvas,
@@ -275,6 +277,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 local_rect,
                 radius,
                 gradient_idx,
+                ..
             } => {
                 if let Some(gradient) = scene.arenas().gradient(gradient_idx) {
                     draw_rounded_rect_gradient(
@@ -292,6 +295,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 radius,
                 width: stroke_w,
                 color,
+                ..
             } => {
                 draw_border_rrect(
                     self.canvas,

@@ -33,13 +33,20 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         );
         assert!(keys.insert(d.key), "`{}` is listed twice in CORE_TABLE_DESCS", d.name);
     }
-    // Visual visibility must be paint-only (never triggers layout).
+    // Visual visibility + corner_curve must be paint-only and share one word (0 extra words).
     let vis_field = Visual::DESC
         .fields
         .iter()
         .find(|f| f.name == "visibility")
         .unwrap();
+    let cc_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "corner_curve")
+        .unwrap();
     assert_eq!(vis_field.effects, nativeview_abi::table::effect::PAINT);
+    assert_eq!(cc_field.effects, nativeview_abi::table::effect::PAINT);
+    assert_eq!(cc_field.word, vis_field.word, "corner_curve must share word with visibility");
     assert_eq!(
         Visual::DESC.word_effects[vis_field.word as usize],
         nativeview_abi::table::effect::PAINT
@@ -50,7 +57,7 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     assert_eq!(Layout::CONTAINER_TYPE.word(), 24);
     assert_eq!(Responsive::DESC.defaults.len(), 12);
     assert_eq!(Overlay::DESC.words(), 9);
-    assert_eq!(Scroll::DESC.defaults.len(), 12);
+    assert_eq!(Scroll::DESC.defaults.len(), 13);
     let sb_word = Scroll::DESC
         .fields
         .iter()

@@ -6,9 +6,9 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_store::Rgba;
+use nativeview_tables::clip::ClipShape;
 use nativeview_tables::paint::BackgroundFill;
-
-use nativeview_tables::tables::TextAlign;
+use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents, TextAlign};
 
 use crate::paragraph_arena::SceneParagraph;
 
@@ -26,8 +26,33 @@ pub enum PaintOp {
         /// Corner radius in logical pixels.
         radius: f32,
     },
+    /// Pushes a world-space rounded rectangle clip region with continuous squircle curve.
+    PushContinuousClip {
+        /// World-space clip bounds.
+        rect: LayoutRect,
+        /// Corner radius in logical pixels.
+        radius: f32,
+    },
     /// Pops the most recently pushed clip region.
     PopClip,
+    /// Pushes a CSS `clip-path` shape clip anchored to `rect`.
+    PushClipPath {
+        /// World-space reference border box.
+        rect: LayoutRect,
+        /// Resolved clip-path basic shape.
+        shape: ClipShape,
+    },
+    /// Pops the most recently pushed `clip-path` clip.
+    PopClipPath,
+    /// Begins a scroll fading-edge alpha-mask layer over `rect`.
+    PushFadingEdge {
+        /// World-space scroll viewport rectangle.
+        rect: LayoutRect,
+        /// Active per-edge fade extents in logical pixels.
+        edges: FadingEdgeExtents,
+    },
+    /// Completes and composites the most recently pushed scroll fading-edge layer.
+    PopFadingEdge,
     /// Pushes a 2D affine transform matrix (`[a, b, c, d, tx, ty]`).
     PushTransform {
         /// 2D affine matrix coefficients in column-major order.
@@ -76,6 +101,28 @@ pub enum PaintOp {
     },
     /// Strokes a rounded rectangle border or outline.
     StrokeRoundedRect {
+        /// World-space rectangle bounds.
+        rect: LayoutRect,
+        /// Corner radius in logical pixels.
+        radius: f32,
+        /// Stroke width in logical pixels.
+        width: f32,
+        /// Stroke RGBA color.
+        color: ColorRgba,
+    },
+    /// Fills a solid-color continuous squircle rounded rectangle (`CornerCurve::Continuous`).
+    FillContinuousRoundedRect {
+        /// World-space rectangle bounds.
+        rect: LayoutRect,
+        /// Corner radius in logical pixels.
+        radius: f32,
+        /// Fill RGBA color.
+        color: ColorRgba,
+        /// Corner curve geometry (always [`CornerCurve::Continuous`]).
+        corner_curve: CornerCurve,
+    },
+    /// Strokes a continuous squircle rounded rectangle (`CornerCurve::Continuous`).
+    StrokeContinuousRoundedRect {
         /// World-space rectangle bounds.
         rect: LayoutRect,
         /// Corner radius in logical pixels.

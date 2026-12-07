@@ -48,7 +48,7 @@ css_keywords! {
         Contents => "contents",
     }
     Overflow {
-        Visible => "visible", Hidden => "hidden", Scroll => "scroll", Auto => "auto",
+        Visible => "visible", Hidden => "hidden", Scroll => "scroll", Auto => "auto", Clip => "clip",
     }
     ContainerType { Normal => "normal", InlineSize => "inline-size", Size => "size" }
     PositionMode { Static => "static", Relative => "relative", Absolute => "absolute", Sticky => "sticky", Fixed => "fixed" }

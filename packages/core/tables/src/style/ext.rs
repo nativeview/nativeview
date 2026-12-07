@@ -286,6 +286,28 @@ pub trait StylePatchExt: Sized {
     /// Alias for [`Self::radius`].
     #[inline]
     fn border_radius(self, r: f32) -> Self { self.radius(r) }
+    /// Sets `Visual::corner_curve` (`Circular` vs `Continuous` G2 squircle).
+    #[inline]
+    fn corner_curve(mut self, curve: crate::tables::CornerCurve) -> Self {
+        self.row_patch_mut().set(Visual::CORNER_CURVE, curve);
+        self
+    }
+    /// Alias for [`Self::corner_curve`] (`border-curve: continuous`).
+    #[inline]
+    fn border_curve(self, curve: crate::tables::CornerCurve) -> Self {
+        self.corner_curve(curve)
+    }
+    /// Shorthand for [`Self::corner_curve`] with [`crate::tables::CornerCurve::Continuous`].
+    #[inline]
+    fn squircle(self) -> Self {
+        self.corner_curve(crate::tables::CornerCurve::Continuous)
+    }
+    /// Sets `Visual::clip_path` to a pre-interned [`crate::ClipShapeRes`] [`ResourceId`].
+    #[inline]
+    fn clip_path_id(mut self, id: ResourceId) -> Self {
+        self.row_patch_mut().set_res_id(Visual::CLIP_PATH, id);
+        self
+    }
     /// Sets `Visual::opacity` clamped to `0.0..=1.0`.
     #[inline]
     fn opacity(mut self, o: f32) -> Self {
@@ -340,6 +362,18 @@ pub trait StylePatchExt: Sized {
     #[inline]
     fn overflow_y(mut self, ov: Overflow) -> Self {
         self.row_patch_mut().set(Visual::OVERFLOW_Y, ov);
+        self
+    }
+    /// Sets both `Visual::overflow_x` and `Visual::overflow_y` to [`Overflow::Clip`].
+    #[inline]
+    fn overflow_clip(self) -> Self {
+        self.overflow(Overflow::Clip)
+    }
+    /// Sets `Scroll::fading_edge_length` in logical pixels (`>= 0.0`).
+    #[inline]
+    fn fading_edge_length(mut self, dp: f32) -> Self {
+        self.row_patch_mut()
+            .set(crate::tables::Scroll::FADING_EDGE_LENGTH, sanitize(dp).max(0.0));
         self
     }
     /// Sets `Typography::text_align`.

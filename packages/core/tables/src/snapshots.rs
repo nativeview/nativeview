@@ -8,7 +8,7 @@ use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
 use crate::layout_ext::{LayoutDirection, LayoutExt};
 use crate::tables::{
-    AlignSelf, Direction, GridItem, Layout, Transform, Typography, Visual,
+    AlignSelf, CornerCurve, Direction, GridItem, Layout, Transform, Typography, Visual,
 };
 use crate::transform::Transform2D;
 
@@ -26,6 +26,8 @@ pub struct VisualSnapshot {
     pub border_width: f32,
     /// Uniform corner radius in logical points.
     pub border_radius: f32,
+    /// Corner curve geometry (`Circular` arc vs `Continuous` G2 squircle).
+    pub corner_curve: CornerCurve,
     /// Layout-neutral outline color.
     pub outline_color: ColorRgba,
     /// Layout-neutral outline stroke thickness in logical points.
@@ -60,6 +62,7 @@ impl Default for VisualSnapshot {
             border_color: ColorRgba::TRANSPARENT,
             border_width: 0.0,
             border_radius: 0.0,
+            corner_curve: CornerCurve::Circular,
             outline_color: ColorRgba::TRANSPARENT,
             outline_width: 0.0,
             outline_offset: 0.0,
@@ -148,6 +151,9 @@ fn apply_visual_and_typo_words(
         }
         if prop_written(v_mask, Visual::BORDER_RADIUS) {
             style.border_radius = Visual::BORDER_RADIUS.get(v_words);
+        }
+        if prop_written(v_mask, Visual::CORNER_CURVE) {
+            style.corner_curve = Visual::CORNER_CURVE.get(v_words);
         }
         if prop_written(v_mask, Visual::OUTLINE_WIDTH) {
             style.outline_width = Visual::OUTLINE_WIDTH.get(v_words);

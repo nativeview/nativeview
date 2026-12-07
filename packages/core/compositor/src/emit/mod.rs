@@ -7,9 +7,10 @@ use nativeview_layout::{
     StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::{NodeStore, Rgba};
+use nativeview_tables::clip::{ClipShape, ClipShapeRes};
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{
-    BackgroundFillRes, BoxShadows, OutlineOuterBox, Position, Scroll, TextContent,
+    BackgroundFillRes, BoxShadows, CornerCurve, OutlineOuterBox, Position, Scroll, TextContent,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -22,8 +23,8 @@ use crate::hooks::{
 };
 use crate::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use crate::property_tree::{
-    outline_outset_px_of, ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode,
-    TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
+    outline_outset_px_of, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx, ScrollPropertyNode,
+    TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
 use crate::sync::CompositorStackingStyleSource;
 
@@ -140,6 +141,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             raw_content,
             axes,
         );
+        let fading_edge_length = self.layout_scene.effective_fading_edge_length(self.store, id);
+        let allow_axes = u8::from(axes.0) | (u8::from(axes.1) << 1);
         ScrollPropertyNode {
             scroll_shift_x,
             scroll_shift_y,
@@ -149,6 +152,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             content_h,
             overscroll_x,
             overscroll_y,
+            fading_edge_length,
+            allow_axes,
         }
     }
 
@@ -164,6 +169,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         clip_node: &mut ClipNode,
         effect_node: &mut EffectNode,
         scrolls: &mut Vec<ScrollPropertyNode>,
+        clip_paths: &mut Vec<ClipShape>,
     ) {
         let style_src = CompositorStackingStyleSource::new(self.layout_scene, self.frame_hooks);
         let resolved_overlay = self.layout_scene.resolved_overlay(id);
@@ -212,9 +218,16 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             tf_node.flags |= TF_IS_TOP_LAYER;
         }
 
-        clip_node.clips_children = !style_src.is_display_contents(self.store, id)
-            && style_src.clips_overflow(self.store, id);
+        let is_contents = style_src.is_display_contents(self.store, id);
+        clip_node.clips_children = !is_contents && style_src.clips_overflow(self.store, id);
         clip_node.radius = style.border_radius.max(0.0);
+        clip_node.corner_curve = style.corner_curve;
+        let clip_shape = (!is_contents)
+            .then(|| self.layout_scene.effective_clip_path_res(self.store, id))
+            .flatten()
+            .and_then(|rid| self.store.resource::<ClipShapeRes>(rid))
+            .map(|v| v.to_owned());
+        PropertyTrees::set_clip_path(clip_paths, clip_node, clip_shape);
 
         let effective_hidden = style_src.visibility_hidden(self.store, id, inherited_hidden);
         effect_node.opacity = style.opacity;
@@ -253,6 +266,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             height,
         };
         let radius = style.border_radius.max(0.0);
+        let corner_curve = style.corner_curve;
         let plugin_epoch = self.plugin_epoch_of(id);
         meta.plugin_epoch = plugin_epoch;
 
@@ -284,6 +298,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                     color: ColorRgba::from(sh.color),
                     border_width: 0.0,
                     inset: false,
+                    corner_curve,
                 });
             }
         }
@@ -302,6 +317,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 local_rect,
                 radius,
                 gradient_idx,
+                corner_curve,
             });
             painted_gradient = true;
         }
@@ -310,6 +326,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 local_rect,
                 radius,
                 color: style.background,
+                corner_curve,
             });
         }
 
@@ -338,6 +355,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                     color: ColorRgba::from(sh.color),
                     border_width: style.border_width.max(0.0),
                     inset: true,
+                    corner_curve,
                 });
             }
         }
@@ -348,6 +366,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 radius,
                 width: style.border_width,
                 color: style.border_color,
+                corner_curve,
             });
         }
 
@@ -459,6 +478,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 radius: ob.outer_radius,
                 width: ob.stroke_width,
                 color: style.outline_color,
+                corner_curve: if ob.outer_radius > 0.0 { corner_curve } else { CornerCurve::Circular },
             });
             has_outline = true;
         }

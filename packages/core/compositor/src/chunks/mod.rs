@@ -428,6 +428,7 @@ impl ChunkArenas {
                             local_rect,
                             radius,
                             gradient_idx,
+                            corner_curve,
                         } => {
                             let next_idx = if let Some(slot) =
                                 self.grad_arena.get_mut(gradient_idx as usize)
@@ -443,6 +444,7 @@ impl ChunkArenas {
                                 local_rect,
                                 radius,
                                 gradient_idx: next_idx,
+                                corner_curve,
                             }
                         }
                         other => other,

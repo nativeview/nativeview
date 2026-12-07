@@ -109,6 +109,19 @@ impl<
             {
                 return None;
             }
+            if cs.has_clip_path()
+                && cs.owner != NodeId::ROOT
+                && !self.scene.point_in_clip_path(
+                    self.store,
+                    cs.owner,
+                    point.0 - wx,
+                    point.1 - wy,
+                    rect.width,
+                    rect.height,
+                )
+            {
+                return None;
+            }
             let (sx, sy) = if cs.has_scroll() {
                 self.scene.compositor_scroll_shift(self.store, cs.owner)
             } else {
@@ -139,6 +152,14 @@ impl<
             && point.0 <= wx + rect.width
             && point.1 >= wy
             && point.1 <= wy + rect.height
+            && self.scene.point_in_clip_path(
+                self.store,
+                id,
+                point.0 - wx,
+                point.1 - wy,
+                rect.width,
+                rect.height,
+            )
             && self.scene.leaf_hit_test(
                 self.store,
                 id,

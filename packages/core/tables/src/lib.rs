@@ -78,6 +78,7 @@
 
 pub mod a11y_action;
 pub mod client_hints;
+pub mod clip;
 pub mod container;
 pub mod interaction;
 pub mod keyboard;
@@ -94,6 +95,11 @@ pub use style::layers as style_layers;
 pub mod tables;
 pub mod transform;
 
+pub use clip::{
+    CONTINUOUS_CORNER_EXTENSION, ClipShape, ClipShapeRes, ClipShapeView, ContinuousCornerParams,
+    PathVerb, PolygonPointsView, emit_continuous_rrect, resolve_circle_radius_px,
+    rrect_contains_point,
+};
 pub use client_hints::{
     ClientHintsSnapshot, SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
@@ -136,10 +142,11 @@ pub use snapshots::{
 pub use style_ext::StylePatchExt;
 pub use test_id::TestIdExt;
 pub use tables::{
-    Alignment, ContainerType, Display, FlexWrap, Isolation, MaintainVisibleContentPosition,
-    OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor, Overlay, OverlayFlags, OverlayLayer,
-    OverlayPlacement, OverscrollBehavior, PointerCaptureMode, PointerEvents, Side, TouchAction,
-    TextAlign, UserSelect, is_translucent_opacity,
+    Alignment, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
+    MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor, Overlay,
+    OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior, PointerCaptureMode,
+    PointerEvents, Side, TextAlign, TouchAction, UserSelect, compute_fading_edge_extents,
+    fading_edge_mask_stops, is_translucent_opacity,
 };
 pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, Transform2D};
 

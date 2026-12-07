@@ -29,6 +29,7 @@ mod focus_traversal;
 mod gesture_arena;
 mod inspector_zero_alloc;
 mod leaf_measure_hook;
+mod overflow_clip_and_clip_path;
 mod overlay_zero_alloc;
 mod paragraph_invariants;
 mod pointer_resolve;

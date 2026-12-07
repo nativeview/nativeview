@@ -7,9 +7,9 @@ use crate::MAX_TREE_DEPTH;
 
 use super::super::ResolvedOverlay;
 use super::{
-    CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
-    ClipScrollNode, DfsFrame, ItemCount, ItemPaintPhase, SCOPE_ALL_DESC_CLIPPED, SCOPE_CLIPS,
-    SCOPE_HAS_CLIPPING_DESCENDANT, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY,
+    CS_CLIPS, CS_HAS_CLIP_PATH, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM,
+    ClipScrollIdx, ClipScrollNode, DfsFrame, ItemCount, ItemPaintPhase, SCOPE_ALL_DESC_CLIPPED,
+    SCOPE_CLIPS, SCOPE_HAS_CLIPPING_DESCENDANT, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY,
     SCOPE_IS_TOP_LAYER, ScopeIdx, ScopeKind, StackingBucket, StackingItem, StackingPlan,
     StackingScope, TopLayerScope, ZOrder,
 };
@@ -338,16 +338,21 @@ impl StackingPlan {
             };
 
             let clips = style.clips_overflow(store, id);
-            if clips {
+            let has_clip_path = style.has_clip_path(store, id);
+            if clips || has_clip_path {
                 self.has_any_clip = true;
             }
             let my_ord = self.clip_order.len() as u32;
-            self.clip_order.push((id, frame.parent_clip_order, clips));
+            self.clip_order
+                .push((id, frame.parent_clip_order, clips || has_clip_path));
             let has_scroll = style.is_scrollable(store, id);
             let is_sticky = !frame.is_top_layer_root && pos == Position::Sticky;
             let mut cs_flags = 0u8;
             if clips {
                 cs_flags |= CS_CLIPS;
+            }
+            if has_clip_path {
+                cs_flags |= CS_HAS_CLIP_PATH;
             }
             if has_scroll {
                 cs_flags |= CS_HAS_SCROLL;

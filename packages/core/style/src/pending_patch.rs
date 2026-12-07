@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use nativeview_store::RowPatch;
+use nativeview_tables::clip::ClipShape;
 use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::layout_ext::GridTrack;
@@ -22,6 +23,8 @@ pub struct PendingStylePatch {
     pub patch: RowPatch,
     /// Optional uninterned background fill (linear/radial gradient) interned on apply.
     pub background_fill: Option<BackgroundFill>,
+    /// Optional uninterned CSS `clip-path` shape interned on apply.
+    pub clip_path: Option<ClipShape>,
     /// Optional uninterned CSS Grid column tracks interned on apply.
     pub grid_template_columns: Option<Arc<[GridTrack]>>,
     /// Optional uninterned CSS Grid row tracks interned on apply.
@@ -35,15 +38,17 @@ impl PendingStylePatch {
         Self {
             patch: RowPatch::new(),
             background_fill: None,
+            clip_path: None,
             grid_template_columns: None,
             grid_template_rows: None,
         }
     }
 
-    /// Returns `true` if any uninterned fill or grid track resources are staged.
+    /// Returns `true` if any uninterned fill, clip-path, or grid track resources are staged.
     #[inline]
     pub fn has_pending_resources(&self) -> bool {
         self.background_fill.is_some()
+            || self.clip_path.is_some()
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
     }
@@ -89,6 +94,13 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages a [`ClipShape`] `clip-path` override on this patch.
+    #[inline]
+    pub fn clip_path(mut self, shape: ClipShape) -> Self {
+        self.clip_path = Some(shape);
+        self
+    }
+
     /// Stages CSS Grid column track definitions.
     #[inline]
     pub fn grid_cols(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
@@ -102,6 +114,30 @@ impl PendingStylePatch {
         self.grid_template_rows = Some(Arc::from(tracks.into()));
         self
     }
+
+    pub(crate) fn lower_into(&self, scope: &mut nativeview_store::TempResources<'_>) -> RowPatch {
+        use nativeview_tables::clip::ClipShapeRes;
+        use nativeview_tables::tables::{BackgroundFillRes, GridLayout, GridTracks, Visual};
+        let mut patch = self.patch.clone();
+        if let Some(ref fill) = self.background_fill {
+            patch.set_res_id(Visual::BACKGROUND_FILL, scope.intern(&BackgroundFillRes(fill.clone())));
+        }
+        if let Some(ref shape) = self.clip_path {
+            let id = if shape.is_none() {
+                nativeview_store::ResourceId::NONE
+            } else {
+                scope.intern(&ClipShapeRes(shape.clone()))
+            };
+            patch.set_res_id(Visual::CLIP_PATH, id);
+        }
+        if let Some(ref cols) = self.grid_template_columns {
+            patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, scope.intern(&GridTracks(Arc::clone(cols))));
+        }
+        if let Some(ref rows) = self.grid_template_rows {
+            patch.set_res_id(GridLayout::TEMPLATE_ROWS, scope.intern(&GridTracks(Arc::clone(rows))));
+        }
+        patch
+    }
 }
 
 impl From<RowPatch> for PendingStylePatch {
@@ -110,6 +146,7 @@ impl From<RowPatch> for PendingStylePatch {
         Self {
             patch,
             background_fill: None,
+            clip_path: None,
             grid_template_columns: None,
             grid_template_rows: None,
         }

@@ -2,7 +2,10 @@
 //! writing directly into `DragDrop` and `Scroll` word tables.
 
 use nativeview_store::NodeId;
-use nativeview_style::{OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y};
+use nativeview_style::{
+    OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X,
+    OVERRIDE_OVERSCROLL_Y,
+};
 use nativeview_tables::tables::{
     DragAcceptMask, DragDrop, DropEffect, MaintainVisibleContentPosition, OverflowAnchor,
     OverscrollBehavior, Scroll, ScrollAxes, Scrollbars,
@@ -115,6 +118,8 @@ pub struct ScrollProps {
     pub bounce: Option<Prop<bool>>,
     /// Synchronous pre-paint scroll-anchor preservation configuration (`maintainVisibleContentPosition`).
     pub maintain_visible_content_position: Option<OptProp<MaintainVisibleContentPosition>>,
+    /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
+    pub fading_edge_length: Option<Prop<f32>>,
 }
 
 impl ScrollProps {
@@ -182,6 +187,13 @@ impl ScrollProps {
         self.maintain_visible_content_position = Some(v.into_opt_prop());
         self
     }
+
+    /// Sets scroll container fading-edge length in logical pixels (`0.0` disables fading edges).
+    #[inline]
+    pub fn fading_edge_length<M>(mut self, v: impl IntoProp<f32, M>) -> Self {
+        self.fading_edge_length = Some(v.into_prop());
+        self
+    }
 }
 
 impl Modifier for ScrollProps {
@@ -195,6 +207,9 @@ impl Modifier for ScrollProps {
         }
         if self.overflow_anchor.is_some() {
             extra |= OVERRIDE_OVERFLOW_ANCHOR;
+        }
+        if self.fading_edge_length.is_some() {
+            extra |= OVERRIDE_FADING_EDGE_LENGTH;
         }
         if extra != 0 {
             cx.mark_style_override(node, |m| {
@@ -227,6 +242,10 @@ impl Modifier for ScrollProps {
         });
         bind_opt_prop(cx, node, self.maintain_visible_content_position, |tx, n, v| {
             tx.edit::<Scroll>(n).set_maintain_visible_content_position(v);
+        });
+        bind_prop(cx, node, self.fading_edge_length, |tx, n, v| {
+            let safe = if v.is_finite() { v.max(0.0) } else { 0.0 };
+            tx.edit::<Scroll>(n).fading_edge_length(safe);
         });
     }
 }

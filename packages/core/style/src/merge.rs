@@ -12,8 +12,8 @@ use crate::mask::{
     L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
     L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
     L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH,
-    S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
+    S_BORDER_WIDTH, S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
+    S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::TypedStyle;
 
@@ -31,6 +31,7 @@ impl TypedStyle {
             || self.box_shadows.is_some()
             || self.overflow_axes != 0
             || self.background_fill.is_some()
+            || self.clip_path.is_some()
     }
 
     #[inline]
@@ -91,6 +92,7 @@ impl TypedStyle {
             if sm & S_BORDER_COLOR != 0 { self.style.border_color = s.border_color; }
             if sm & S_BORDER_WIDTH != 0 { self.style.border_width = s.border_width; }
             if sm & S_BORDER_RADIUS != 0 { self.style.border_radius = s.border_radius; }
+            if sm & S_CORNER_CURVE != 0 { self.style.corner_curve = s.corner_curve; }
             if sm & S_OUTLINE_COLOR != 0 { self.style.outline_color = s.outline_color; }
             if sm & S_OUTLINE_WIDTH != 0 { self.style.outline_width = s.outline_width; }
             if sm & S_OUTLINE_OFFSET != 0 { self.style.outline_offset = s.outline_offset; }
@@ -134,6 +136,7 @@ impl TypedStyle {
         if let Some(v) = other.overscroll_behavior_x { self.overscroll_behavior_x = Some(v); }
         if let Some(v) = other.overscroll_behavior_y { self.overscroll_behavior_y = Some(v); }
         if let Some(v) = other.overflow_anchor { self.overflow_anchor = Some(v); }
+        if let Some(v) = other.fading_edge_length { self.fading_edge_length = Some(v); }
         if let Some(ref other_ext) = other.layout_ext {
             let em = other.layout_ext_mask.bits();
             if em != 0 {
@@ -143,6 +146,7 @@ impl TypedStyle {
         }
         if let Some(v) = other.transform { self.transform = Some(v); }
         if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
+        if let Some(ref v) = other.clip_path { self.clip_path = Some(v.clone()); }
         if let Some(v) = other.show_on { self.show_on = Some(v); }
         if let Some(ref v) = other.container_name { self.container_name = Some(v.clone()); }
         if let Some(ref oa) = other.anchor {

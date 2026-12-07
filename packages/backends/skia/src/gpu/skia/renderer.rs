@@ -239,16 +239,20 @@ impl SkiaCanvasRenderer {
                         save_depth -= 1;
                     }
                 }
-                PaintOp::PushClip { rect, radius } => {
+                PaintOp::PushClip { rect, radius } | PaintOp::PushContinuousClip { rect, radius } => {
                     canvas.save();
                     save_depth += 1;
                     apply_clip(canvas, *rect, *radius);
                 }
-                PaintOp::PopClip => {
+                PaintOp::PopClip | PaintOp::PopClipPath | PaintOp::PopFadingEdge => {
                     if save_depth > 0 {
                         canvas.restore();
                         save_depth -= 1;
                     }
+                }
+                PaintOp::PushClipPath { .. } | PaintOp::PushFadingEdge { .. } => {
+                    canvas.save();
+                    save_depth += 1;
                 }
                 PaintOp::PushTransform { matrix } => {
                     canvas.save();
@@ -313,6 +317,12 @@ impl SkiaCanvasRenderer {
                     rect,
                     radius,
                     color,
+                }
+                | PaintOp::FillContinuousRoundedRect {
+                    rect,
+                    radius,
+                    color,
+                    ..
                 } => {
                     draw_fill_rrect(canvas, &mut paints.fill, *rect, *radius, *color);
                 }
@@ -331,6 +341,12 @@ impl SkiaCanvasRenderer {
                     );
                 }
                 PaintOp::StrokeRoundedRect {
+                    rect,
+                    radius,
+                    width,
+                    color,
+                }
+                | PaintOp::StrokeContinuousRoundedRect {
                     rect,
                     radius,
                     width,

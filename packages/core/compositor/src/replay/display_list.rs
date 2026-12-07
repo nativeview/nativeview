@@ -2,6 +2,8 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
+use nativeview_tables::clip::ClipShape;
+use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 
 use super::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
 use crate::chunks::LocalPaintOp;
@@ -50,12 +52,51 @@ impl ReplaySink for DisplayListSink<'_> {
         self.ops.push(PaintOp::PushClip { rect, radius });
     }
 
+    fn push_clip_curved(&mut self, rect: LayoutRect, radius: f32, curve: CornerCurve) {
+        self.depth_markers.push(self.ops.len());
+        if curve == CornerCurve::Continuous && radius > 0.0 {
+            self.ops.push(PaintOp::PushContinuousClip { rect, radius });
+        } else {
+            self.ops.push(PaintOp::PushClip { rect, radius });
+        }
+    }
+
     fn pop_clip(&mut self) {
         if let Some(marker) = self.depth_markers.pop() {
             if self.ops.len() == marker + 1 {
                 self.ops.pop();
             } else {
                 self.ops.push(PaintOp::PopClip);
+            }
+        }
+    }
+
+    fn push_clip_path(&mut self, rect: LayoutRect, shape: &ClipShape) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushClipPath { rect, shape: shape.clone() });
+    }
+
+    fn pop_clip_path(&mut self) {
+        if let Some(marker) = self.depth_markers.pop() {
+            if self.ops.len() == marker + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopClipPath);
+            }
+        }
+    }
+
+    fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushFadingEdge { rect, edges });
+    }
+
+    fn pop_fading_edge(&mut self) {
+        if let Some(marker) = self.depth_markers.pop() {
+            if self.ops.len() == marker + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopFadingEdge);
             }
         }
     }
@@ -79,6 +120,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 color,
                 border_width,
                 inset,
+                ..
             } => self.ops.push(PaintOp::DrawShadow {
                 rect: LayoutRect {
                     x: wx,
@@ -99,11 +141,20 @@ impl ReplaySink for DisplayListSink<'_> {
                 local_rect,
                 radius,
                 color,
-            } => self.ops.push(PaintOp::FillRoundedRect {
-                rect: translate_rect(local_rect, wx, wy),
-                radius,
-                color,
-            }),
+                corner_curve,
+            } => {
+                let rect = translate_rect(local_rect, wx, wy);
+                if corner_curve == CornerCurve::Continuous && radius > 0.0 {
+                    self.ops.push(PaintOp::FillContinuousRoundedRect {
+                        rect,
+                        radius,
+                        color,
+                        corner_curve,
+                    });
+                } else {
+                    self.ops.push(PaintOp::FillRoundedRect { rect, radius, color });
+                }
+            }
             LocalPaintOp::FillSnappedRect {
                 local_rect,
                 min_local_x,
@@ -127,6 +178,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 local_rect,
                 radius,
                 gradient_idx,
+                ..
             } => {
                 if let Some(gradient) = scene.arenas.gradient(gradient_idx) {
                     self.ops.push(PaintOp::FillRoundedRectGradient {
@@ -141,17 +193,32 @@ impl ReplaySink for DisplayListSink<'_> {
                 radius,
                 width: stroke_w,
                 color,
-            } => self.ops.push(PaintOp::StrokeRoundedRect {
-                rect: translate_rect(local_rect, wx, wy),
-                radius,
-                width: stroke_w,
-                color,
-            }),
-            LocalPaintOp::PushLocalClip { local_rect, radius } => {
-                self.ops.push(PaintOp::PushClip {
-                    rect: translate_rect(local_rect, wx, wy),
-                    radius,
-                });
+                corner_curve,
+            } => {
+                let rect = translate_rect(local_rect, wx, wy);
+                if corner_curve == CornerCurve::Continuous && radius > 0.0 {
+                    self.ops.push(PaintOp::StrokeContinuousRoundedRect {
+                        rect,
+                        radius,
+                        width: stroke_w,
+                        color,
+                    });
+                } else {
+                    self.ops.push(PaintOp::StrokeRoundedRect {
+                        rect,
+                        radius,
+                        width: stroke_w,
+                        color,
+                    });
+                }
+            }
+            LocalPaintOp::PushLocalClip { local_rect, radius, corner_curve } => {
+                let rect = translate_rect(local_rect, wx, wy);
+                if corner_curve == CornerCurve::Continuous && radius > 0.0 {
+                    self.ops.push(PaintOp::PushContinuousClip { rect, radius });
+                } else {
+                    self.ops.push(PaintOp::PushClip { rect, radius });
+                }
             }
             LocalPaintOp::PopLocalClip => {
                 self.ops.push(PaintOp::PopClip);

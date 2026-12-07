@@ -20,7 +20,7 @@ use crate::hooks::{
     CompositorFrameHooks, CompositorPlugins,
 };
 use crate::paragraph_arena::lift_inline_to_paragraph;
-use crate::property_tree::{outline_outset_px_of, ChunkIdx, TF_IS_STICKY};
+use crate::property_tree::{outline_outset_px_of, ChunkIdx, PropertyTrees, TF_IS_STICKY};
 use crate::{CompositorScene, SceneDirtyKind};
 use nativeview_store::lru::FastBuildHasher;
 
@@ -431,11 +431,25 @@ impl CompositorScene {
 
             let clip = &mut self.props.clips[cidx.index()];
             let prev_clips = clip.clips_children;
+            let prev_has_clip_path = clip.has_clip_path();
             clip.radius = style.border_radius.max(0.0);
+            clip.corner_curve = style.corner_curve;
             if !is_layout {
-                clip.clips_children = !style_src.is_display_contents(env.store, id)
-                    && style_src.clips_overflow(env.store, id);
+                let is_contents = style_src.is_display_contents(env.store, id);
+                clip.clips_children = !is_contents && style_src.clips_overflow(env.store, id);
+                let shape = (!is_contents)
+                    .then(|| env.layout_scene.effective_clip_path_res(env.store, id))
+                    .flatten()
+                    .and_then(|rid| env.store.resource::<nativeview_tables::ClipShapeRes>(rid))
+                    .map(|v| v.to_owned());
+                PropertyTrees::set_clip_path(&mut self.props.clip_paths, clip, shape);
             }
+            if tf.scroll_idx.is_some()
+                && let Some(sc) = self.props.scrolls.get_mut(tf.scroll_idx.index())
+            {
+                sc.fading_edge_length = env.layout_scene.effective_fading_edge_length(env.store, id);
+            }
+            let clip_path_toggled = prev_has_clip_path != clip.has_clip_path();
 
             let effective_hidden = style_src.visibility_hidden(env.store, id, parent_hidden);
             let eff = &mut self.props.effects[cidx.index()];
@@ -476,6 +490,7 @@ impl CompositorScene {
                 if was_real_sc != is_real_sc
                     || was_has_tf != has_tf
                     || prev_clips != clip.clips_children
+                    || clip_path_toggled
                     || prev_hidden != effective_hidden
                     || pos_disp_changed
                     || text_split_changed

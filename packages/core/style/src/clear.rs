@@ -5,8 +5,8 @@ use nativeview_abi::FlexDirection;
 use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{
-    AlignItems, AlignSelf, ContainerType, Direction, Display, FlexWrap, GridItem, GridLayout,
-    Interaction, JustifyContent, Layout, Overflow, OverflowAnchor, OverscrollBehavior,
+    AlignItems, AlignSelf, ContainerType, CornerCurve, Direction, Display, FlexWrap, GridItem,
+    GridLayout, Interaction, JustifyContent, Layout, Overflow, OverflowAnchor, OverscrollBehavior,
     PointerCaptureMode, Position, Responsive, Scroll, TouchAction, Transform, Typography, Visual,
 };
 
@@ -19,17 +19,17 @@ use crate::mask::{
     L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
     L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
     L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH,
-    S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
+    S_BORDER_WIDTH, S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
+    S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::override_mask::{
-    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_TOUCH_ACTION,
-    OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
-    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
-    OVERRIDE_OVERFLOW_ANCHOR,
-    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
-    OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES,
-    OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
+    OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
+    OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT,
+    OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP,
+    OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
+    OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN,
+    OVERRIDE_TEXT_DECORATION, OVERRIDE_TOUCH_ACTION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::TypedStyle;
 
@@ -52,7 +52,8 @@ impl TypedStyle {
 
         if (self.overscroll_behavior_x.is_some()
             || self.overscroll_behavior_y.is_some()
-            || self.overflow_anchor.is_some())
+            || self.overflow_anchor.is_some()
+            || self.fading_edge_length.is_some())
             && tx.store().has::<Scroll>(node)
         {
             let drop_ox = (ov_extra & OVERRIDE_OVERSCROLL_X == 0)
@@ -64,11 +65,15 @@ impl TypedStyle {
             let drop_oa = (ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0)
                 && self.overflow_anchor.is_some()
                 && next.is_none_or(|n| n.overflow_anchor.is_none());
-            if drop_ox || drop_oy || drop_oa {
+            let drop_fe = (ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0)
+                && self.fading_edge_length.is_some()
+                && next.is_none_or(|n| n.fading_edge_length.is_none());
+            if drop_ox || drop_oy || drop_oa || drop_fe {
                 let mut sc = tx.edit::<Scroll>(node);
                 if drop_ox { sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto); }
                 if drop_oy { sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto); }
                 if drop_oa { sc = sc.overflow_anchor(OverflowAnchor::Auto); }
+                if drop_fe { sc = sc.fading_edge_length(0.0); }
                 let _ = sc;
             }
         }
@@ -397,7 +402,10 @@ impl TypedStyle {
             && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
             && self.background_fill.is_some()
             && next.is_none_or(|n| n.background_fill.is_none());
-        if dropped == 0 && dropped_ov == 0 && !drop_shadows && !drop_fill {
+        let drop_clip = (ov_extra & OVERRIDE_CLIP_PATH == 0)
+            && self.clip_path.is_some()
+            && next.is_none_or(|n| n.clip_path.is_none());
+        if dropped == 0 && dropped_ov == 0 && !drop_shadows && !drop_fill && !drop_clip {
             return;
         }
         let mut vis = tx.edit::<Visual>(node);
@@ -405,6 +413,7 @@ impl TypedStyle {
         if dropped & S_BORDER_COLOR != 0 { vis = vis.border_color(Rgba::TRANSPARENT); }
         if dropped & S_BORDER_WIDTH != 0 { vis = vis.border_width(0.0); }
         if dropped & S_BORDER_RADIUS != 0 { vis = vis.border_radius(0.0); }
+        if dropped & S_CORNER_CURVE != 0 { vis = vis.corner_curve(CornerCurve::Circular); }
         if dropped & S_OUTLINE_COLOR != 0 { vis = vis.outline_color(Rgba::TRANSPARENT); }
         if dropped & S_OUTLINE_WIDTH != 0 { vis = vis.outline_width(0.0); }
         if dropped & S_OUTLINE_OFFSET != 0 { vis = vis.outline_offset(0.0); }
@@ -414,6 +423,7 @@ impl TypedStyle {
         if dropped_ov & OV_Y != 0 { vis = vis.overflow_y(Overflow::Visible); }
         if drop_shadows { vis = vis.box_shadows(None); }
         if drop_fill { vis = vis.background_fill(None); }
+        if drop_clip { vis = vis.clip_path(None); }
         let _ = vis;
     }
 

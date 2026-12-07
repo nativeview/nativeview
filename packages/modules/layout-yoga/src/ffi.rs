@@ -213,7 +213,7 @@ impl NvYogaLayoutExt {
         };
         let map = |o: Overflow| match o {
             Overflow::Visible => 0u8,
-            Overflow::Hidden => 1u8,
+            Overflow::Hidden | Overflow::Clip => 1u8,
             Overflow::Scroll | Overflow::Auto => 2u8,
         };
         let overflow = map(ox).max(map(oy));

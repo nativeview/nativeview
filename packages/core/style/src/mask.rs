@@ -380,12 +380,15 @@ pub const S_OUTLINE_COLOR: u16 = 1 << 8;
 pub const S_OUTLINE_WIDTH: u16 = 1 << 9;
 /// `StyleMask` bit for `Visual::outline_offset`.
 pub const S_OUTLINE_OFFSET: u16 = 1 << 10;
+/// `StyleMask` bit for `Visual::corner_curve`.
+pub const S_CORNER_CURVE: u16 = 1 << 11;
 
 /// Combined `StyleMask` bits targeting the `Visual` table.
 pub const S_VISUAL_BITS: u16 = S_BG
     | S_BORDER_COLOR
     | S_BORDER_WIDTH
     | S_BORDER_RADIUS
+    | S_CORNER_CURVE
     | S_OUTLINE_COLOR
     | S_OUTLINE_WIDTH
     | S_OUTLINE_OFFSET

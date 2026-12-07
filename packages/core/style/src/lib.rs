@@ -90,15 +90,15 @@ pub use mask::{
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_ALL, L_MAR_BOTTOM,
     L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAR_X, L_MAR_Y, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT,
     L_MIN_WIDTH, L_PAD_ALL, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_PAD_Y,
-    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY,
-    S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS,
-    S_Z_INDEX,
+    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_CORNER_CURVE, S_FONT_SIZE,
+    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
+    S_VISUAL_BITS, S_Z_INDEX,
 };
 pub use override_mask::{
     color_channels_from_style_mask, style_mask_from_color_channels, StyleOverrideMask,
     OVERRIDE_ANCHOR, OVERRIDE_ANCHOR_DECL, OVERRIDE_ANCHOR_POS, OVERRIDE_BACKGROUND_FILL,
-    OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
-    OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
+    OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES,
+    OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
     OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_INTERACTION_EXTRA_BITS,
     OVERRIDE_LAYOUT_EXTRA_BITS, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
     OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X,
@@ -114,6 +114,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Dimension};
 use nativeview_store::Length;
+use nativeview_tables::clip::ClipShape;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::LayoutExt;
 use nativeview_tables::media::MediaQuery;
@@ -209,12 +210,16 @@ pub struct TypedStyle {
     pub overscroll_behavior_y: Option<OverscrollBehavior>,
     /// Scroll anchoring behavior when content above the viewport resizes.
     pub overflow_anchor: Option<OverflowAnchor>,
+    /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
+    pub fading_edge_length: Option<f32>,
     pub(crate) layout_ext: Option<Arc<LayoutExt>>,
     pub(crate) extension: ext::StyleExtensions,
     /// Explicit 2D affine transform (translate, scale, rotate, origin).
     pub transform: Option<Transform2D>,
     /// Gradient or multi-layer background fill overriding flat color.
     pub background_fill: Option<BackgroundFill>,
+    /// Typed CSS `clip-path` basic shape (`Inset`, `Circle`, `Ellipse`, `Polygon`).
+    pub clip_path: Option<ClipShape>,
     /// Responsive visibility media query (`show_on`).
     pub show_on: Option<MediaQuery>,
     /// CSS `container-name` for named `@container` queries.
@@ -272,10 +277,12 @@ impl TypedStyle {
             overscroll_behavior_x: None,
             overscroll_behavior_y: None,
             overflow_anchor: None,
+            fading_edge_length: None,
             layout_ext: None,
             extension: ext::StyleExtensions::Empty,
             transform: None,
             background_fill: None,
+            clip_path: None,
             show_on: None,
             container_name: None,
             anchor: None,

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use nativeview_store::{Length, NodeId, Rgba, RowPatch, TempResources, Transaction, TxCore};
+use nativeview_tables::clip::ClipShapeRes;
 use nativeview_tables::container::{ContainerRule, ContainerRules};
 use nativeview_tables::dim_to_length;
 use nativeview_tables::interaction::StateStyleRule;
@@ -24,18 +25,18 @@ use crate::mask::{
     E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP,
     L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT,
     L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP,
-    L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE,
-    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
-    S_VISUAL_BITS, S_Z_INDEX,
+    L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_CORNER_CURVE,
+    S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR,
+    S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::override_mask::{
-    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_TOUCH_ACTION,
-    OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
-    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
-    OVERRIDE_OVERFLOW_ANCHOR,
-    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
-    OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES,
-    OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
+    OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
+    OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT,
+    OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP,
+    OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
+    OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN,
+    OVERRIDE_TEXT_DECORATION, OVERRIDE_TOUCH_ACTION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::{pack_media_query, TypedStyle};
 
@@ -205,6 +206,7 @@ impl TypedStyle {
             if vm & S_BORDER_COLOR != 0 { vis = vis.border_color(Rgba::from(s.border_color)); }
             if vm & S_BORDER_WIDTH != 0 { vis = vis.border_width(s.border_width); }
             if vm & S_BORDER_RADIUS != 0 { vis = vis.border_radius(s.border_radius); }
+            if vm & S_CORNER_CURVE != 0 { vis = vis.corner_curve(s.corner_curve); }
             if vm & S_OUTLINE_COLOR != 0 { vis = vis.outline_color(Rgba::from(s.outline_color)); }
             if vm & S_OUTLINE_WIDTH != 0 { vis = vis.outline_width(s.outline_width); }
             if vm & S_OUTLINE_OFFSET != 0 { vis = vis.outline_offset(s.outline_offset); }
@@ -242,6 +244,14 @@ impl TypedStyle {
                 tx.edit::<Visual>(node)
                     .background_fill(Some(&BackgroundFillRes(fill.clone())));
             }
+        }
+        if (ov_extra & OVERRIDE_CLIP_PATH == 0)
+            && let Some(ref shape) = self.clip_path
+            && ((prev_ov_extra & OVERRIDE_CLIP_PATH != 0)
+                || !prev.is_some_and(|p| p.clip_path.as_ref() == Some(shape)))
+        {
+            let res = (!shape.is_none()).then(|| ClipShapeRes(shape.clone()));
+            tx.edit::<Visual>(node).clip_path(res.as_ref());
         }
     }
 
@@ -411,7 +421,8 @@ impl TypedStyle {
         let write_ox = self.overscroll_behavior_x.filter(|_| ov_extra & OVERRIDE_OVERSCROLL_X == 0);
         let write_oy = self.overscroll_behavior_y.filter(|_| ov_extra & OVERRIDE_OVERSCROLL_Y == 0);
         let write_oa = self.overflow_anchor.filter(|_| ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0);
-        if write_ox.is_some() || write_oy.is_some() || write_oa.is_some() {
+        let write_fe = self.fading_edge_length.filter(|_| ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0);
+        if write_ox.is_some() || write_oy.is_some() || write_oa.is_some() || write_fe.is_some() {
             let derived_axes = (!tx.store().has::<Scroll>(node)).then(|| {
                 tx.store().try_row::<Visual>(node).and_then(|v| {
                     let sx = matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto);
@@ -430,6 +441,7 @@ impl TypedStyle {
                 if let Some(ox) = write_ox { sc = sc.overscroll_behavior_x(ox); }
                 if let Some(oy) = write_oy { sc = sc.overscroll_behavior_y(oy); }
                 if let Some(oa) = write_oa { sc = sc.overflow_anchor(oa); }
+                if let Some(fe) = write_fe { sc = sc.fading_edge_length(fe); }
                 let _ = sc;
             }
         }
@@ -615,18 +627,5 @@ fn commit_staged_rules<'p, Q: Copy + 'p, R>(
 }
 
 fn lower_staged_patch(pending: &PendingStylePatch, scope: &mut TempResources<'_>) -> RowPatch {
-    let mut patch = pending.patch.clone();
-    if let Some(ref fill) = pending.background_fill {
-        let id = scope.intern(&BackgroundFillRes(fill.clone()));
-        patch.set_res_id(Visual::BACKGROUND_FILL, id);
-    }
-    if let Some(ref cols) = pending.grid_template_columns {
-        let id = scope.intern(&GridTracks(Arc::clone(cols)));
-        patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, id);
-    }
-    if let Some(ref rows) = pending.grid_template_rows {
-        let id = scope.intern(&GridTracks(Arc::clone(rows)));
-        patch.set_res_id(GridLayout::TEMPLATE_ROWS, id);
-    }
-    patch
+    pending.lower_into(scope)
 }

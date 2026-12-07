@@ -271,6 +271,54 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.style_cascade().box_shadows_res(store, id)
     }
 
+    /// Resolves the effective `ClipShapeRes` resource id for `id`, respecting responsive and
+    /// state-rule patches.
+    #[inline]
+    pub fn effective_clip_path_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        let mut patched: Option<ResourceId> = None;
+        self.style_cascade().visit(store, id, |_, pv| {
+            if let Some(rid) = pv.get_res_id(Visual::CLIP_PATH) { patched = Some(rid); }
+        });
+        let rid = patched.unwrap_or_else(|| {
+            if store.is_live(id) { store.row::<Visual>(id).clip_path() } else { ResourceId::NONE }
+        });
+        (!rid.is_none()).then_some(rid)
+    }
+
+    /// Resolves the effective `Scroll::fading_edge_length` in logical pixels (`>= 0.0`).
+    #[inline]
+    pub fn effective_fading_edge_length(&self, store: &NodeStore, id: NodeId) -> f32 {
+        let mut len = store
+            .try_row::<nativeview_tables::tables::Scroll>(id)
+            .map_or(0.0, |s| s.fading_edge_length());
+        self.style_cascade().visit(store, id, |_, pv| {
+            if let Some(v) = pv.get_prop(nativeview_tables::tables::Scroll::FADING_EDGE_LENGTH) {
+                len = v;
+            }
+        });
+        if len.is_finite() && len > 0.0 { len } else { 0.0 }
+    }
+
+    /// Zero-allocation hit-test check against `id`'s cascaded `Visual::clip_path` (`true` if no
+    /// clip-path is attached or local `(lx, ly)` lies inside the shape for `(w, h)`).
+    #[inline]
+    pub fn point_in_clip_path(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        lx: f32,
+        ly: f32,
+        w: f32,
+        h: f32,
+    ) -> bool {
+        let Some(rid) = self.effective_clip_path_res(store, id) else {
+            return true;
+        };
+        store
+            .resource::<nativeview_tables::ClipShapeRes>(rid)
+            .is_none_or(|shape| shape.contains_point(lx, ly, w, h))
+    }
+
     /// Resolves the effective `(left, top, right, bottom)` paragraph content insets
     /// (`padding + border_width`) at width `box_w` through the full style cascade.
     #[inline]
