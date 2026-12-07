@@ -11,8 +11,10 @@
 #import <nv/macos_shell/testing/harness.hpp>
 
 #include <nv/host/xxh64.hpp>
+#include <nv/native_component/core.hpp>
 #include <nv/native_component/nv_native_component_policy.generated.h>
 #include <nv/native_component/nv_native_component_tables.generated.h>
+#include <nv/native_component/testing/rating_card_codec.hpp>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -48,6 +50,41 @@
 }
 - (NSView *)childContainerForView:(NSView *)view {
   return view.subviews.firstObject;
+}
+@end
+
+@interface NvRatingCardFactory : NSObject <NvNativeComponentFactory>
+@property (nonatomic, strong) NSTextField *lastLabel;
+@property (nonatomic, strong) NSView *lastView, *lastContainer;
+@property (nonatomic, copy) NvNativeComponentEmit emit;
+@end
+
+@implementation NvRatingCardFactory
+- (void)applyProps:(NSData *)props toLabel:(NSTextField *)label {
+  const auto span = props.length > 0u
+                        ? std::span<const uint8_t>(static_cast<const uint8_t *>(props.bytes), props.length)
+                        : std::span<const uint8_t>();
+  const auto decoded = nv::native_component::testing::decode_rating_card_props(span);
+  const std::string text = nv::native_component::testing::format_rating_card_summary(decoded);
+  label.stringValue = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding] ?: @"";
+}
+- (NSView *)createViewWithProps:(NSData *)props emit:(NvNativeComponentEmit)emit {
+  _emit = emit;
+  _lastView = [[NSView alloc] initWithFrame:NSZeroRect];
+  _lastLabel = [NSTextField labelWithString:@""];
+  _lastContainer = [[NSView alloc] initWithFrame:NSZeroRect];
+  [self applyProps:props toLabel:_lastLabel];
+  [_lastView addSubview:_lastLabel];
+  [_lastView addSubview:_lastContainer];
+  return _lastView;
+}
+- (void)updateView:(NSView *)view props:(NSData *)props {
+  if (view == _lastView && _lastLabel != nil) {
+    [self applyProps:props toLabel:_lastLabel];
+  }
+}
+- (NSView *)childContainerForView:(NSView *)view {
+  return view == _lastView ? _lastContainer : nil;
 }
 @end
 
@@ -122,7 +159,8 @@ struct NcApp {
                                          "nv.native_component",
                                          static_cast<uint8_t>(NV_TABLE_NATIVE_COMPONENT_REALIZATION_PRIORITY)});
         b.create_nodes({1u, kGauge, kMissing, kOversized, kMissing2, kChild});
-        b.define_resource(1u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, kP1);
+        b.define_resource(1u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND},
+                          nv::native_component::encode_props_words(kP1));
         row(b, kGauge, gauge_name, 1u);
         row(b, kMissing, "Missing", 0u);
         row(b, kOversized, kOversizedName, 0u);
@@ -131,11 +169,13 @@ struct NcApp {
         b.set_children(kGauge, {kChild});
         break;
       case 1:  // changed bytes → update
-        b.define_resource(2u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, kP2);
+        b.define_resource(2u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND},
+                          nv::native_component::encode_props_words(kP2));
         row(b, kGauge, gauge_name, 2u);
         break;
       case 2:  // new resource id, equal bytes → no update
-        b.define_resource(3u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, kP2);
+        b.define_resource(3u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND},
+                          nv::native_component::encode_props_words(kP2));
         row(b, kGauge, gauge_name, 3u);
         break;
       case 3:  // rename → remount through the subtag
@@ -143,7 +183,8 @@ struct NcApp {
         break;
       case 4:  // late-registered factory serves a newly mounted node
         b.create_nodes({kLate});
-        b.define_resource(4u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, kP1);
+        b.define_resource(4u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND},
+                          nv::native_component::encode_props_words(kP1));
         row(b, kLate, "Missing", 4u);
         b.set_children(1u, {kGauge, kOversized, kMissing2, kLate}).remove_nodes({kMissing});
         break;
@@ -298,12 +339,106 @@ void test_native_component_lifecycle() {
   CHECK(late.released == 1);
 }
 
+struct RatingCardApp {
+  static inline int step = 0;
+  static inline std::vector<Recorded> events;
+  static inline std::vector<uint8_t> props1;
+  static inline std::vector<uint8_t> props2;
+  bool dirty = true;
+  std::vector<uint8_t> frame;
+
+  static const void *get_interface(uint32_t id) {
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch, nullptr, nullptr};
+    return id == NV_IFACE_SURFACE ? &kSurface : nullptr;
+  }
+  static NvAppHandle create(uint32_t) { return new RatingCardApp(); }
+  static void destroy(NvAppHandle h) { delete static_cast<RatingCardApp *>(h); }
+
+  static NvBufferSlice render(NvAppHandle h, uint64_t frame_id) {
+    auto *app = static_cast<RatingCardApp *>(h);
+    if (!app->dirty) return NvBufferSlice{nullptr, 0u};
+    app->dirty = false;
+    Nv02FrameBuilder b(frame_id);
+    constexpr uint32_t kCard = 2u, kSlotChild = 3u;
+    if (step == 0) {
+      b.declare_core_tables().declare({Key64{NV_TABLE_NATIVE_COMPONENT_KEY}, Key64{NV_TABLE_NATIVE_COMPONENT_SCHEMA_HASH},
+                                       kSlot, NV_TABLE_NATIVE_COMPONENT_DENSE == 0,
+                                       static_cast<uint16_t>(NV_TABLE_NATIVE_COMPONENT_FLAGS),
+                                       NV_TABLE_NATIVE_COMPONENT_DEFAULTS, NV_TABLE_NATIVE_COMPONENT_WORD_EFFECTS,
+                                       NV_TABLE_NATIVE_COMPONENT_STR_WORDS, NV_TABLE_NATIVE_COMPONENT_RESOURCE_WORDS,
+                                       "nv.native_component",
+                                       static_cast<uint8_t>(NV_TABLE_NATIVE_COMPONENT_REALIZATION_PRIORITY)});
+      b.create_nodes({1u, kCard, kSlotChild});
+      b.define_resource(1u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, props1);
+      row(b, kCard, nv::native_component::testing::kRatingCardComponent, 1u);
+      b.set_children(1u, {kCard}).set_children(kCard, {kSlotChild});
+    } else {
+      b.define_resource(2u, Key64{NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND}, props2);
+      row(b, kCard, nv::native_component::testing::kRatingCardComponent, 2u);
+    }
+    app->frame = b.finish();
+    return NvBufferSlice{app->frame.data(), app->frame.size()};
+  }
+
+  static uint32_t dispatch(NvAppHandle h, NvEventBatch batch) {
+    auto *app = static_cast<RatingCardApp *>(h);
+    for (const NvEvent &ev : nv::host::batch_events(batch)) {
+      const std::string_view name = nv::host::event_custom_name(ev, batch);
+      if (name.empty()) continue;
+      if (name == "step") {
+        ++step;
+        app->dirty = true;
+        continue;
+      }
+      const auto data = nv::host::event_custom_data(ev, batch);
+      events.push_back({ev.node, std::string(name), {data.begin(), data.end()}});
+    }
+    return app->dirty ? 1u : 0u;
+  }
+};
+
+void test_rating_card_dogfood_factory() {
+  namespace nct = nv::native_component::testing;
+  RatingCardApp::step = 0;
+  RatingCardApp::events.clear();
+  RatingCardApp::props1 = nv::native_component::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Release Readiness", 3, 5, true, "detailed", 0xFF0B9EF5u, 1.0}));
+  RatingCardApp::props2 = nv::native_component::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Audio Engine Latency", 4, 5, false, "compact", 0xFF81B910u, 0.55}));
+
+  NvRatingCardFactory *factory = [NvRatingCardFactory new];
+  [NvNativeComponentRegistry registerFactory:factory forName:@"RatingCard"];
+
+  RCTNvMacComponentView *view = macos_test::make_view();
+  [view registerTablePlugin:nv::native_component::apple::make_native_component_view_component()];
+  CHECK([view attachNvInterface:&RatingCardApp::get_interface surfaceId:92u]);
+  CHECK([factory.lastLabel.stringValue isEqualToString:@"Release Readiness [3/5] detailed interactive"]);
+  CHECK([view nativeViewForNodeId:3u].superview == factory.lastContainer);
+
+  step(view);
+  CHECK([factory.lastLabel.stringValue isEqualToString:@"Audio Engine Latency [4/5] compact readonly"]);
+
+  const auto ev_bytes = nct::encode_rate_event(5, 4, "apple");
+  CHECK(factory.emit(@"onRate", [NSData dataWithBytes:ev_bytes.data() length:ev_bytes.size()]));
+  CHECK(factory.emit(@"onReset", nil));
+  CHECK(RatingCardApp::events.size() == 2u);
+  if (RatingCardApp::events.size() == 2u) {
+    CHECK(RatingCardApp::events[0].node == 2u && RatingCardApp::events[0].name == "onRate");
+    const auto decoded = nct::decode_rate_event(RatingCardApp::events[0].payload);
+    CHECK(decoded.has_value() && decoded->rating == 5 && decoded->previous_rating == 4 && decoded->source == "apple");
+    CHECK(RatingCardApp::events[1].node == 2u && RatingCardApp::events[1].name == "onReset" &&
+          RatingCardApp::events[1].payload.empty());
+  }
+  [view.nvHost teardownSession];
+}
+
 }  // namespace
 
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
     test_native_component_lifecycle();
+    test_rating_card_dogfood_factory();
     std::printf("apple_native_component_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

@@ -194,9 +194,9 @@ class NvNativeComponentComposeInstrumentedTest {
 
         val props1 = encodeProps(42L)
         val props2 = encodeProps(99L)
-        resources[1] = NvResource(NativeComponent.PROPS_RESOURCE_KIND, ByteBuffer.wrap(props1))
-        resources[2] = NvResource(NativeComponent.PROPS_RESOURCE_KIND, ByteBuffer.wrap(props2))
-        resources[3] = NvResource(NativeComponent.PROPS_RESOURCE_KIND, ByteBuffer.wrap(props2.copyOf()))
+        resources[1] = NvResource(NativeComponent.PROPS_RESOURCE_KIND, ByteBuffer.wrap(NvNativeComponentSupport.encodePropsWords(props1)))
+        resources[2] = NvResource(NativeComponent.PROPS_RESOURCE_KIND, ByteBuffer.wrap(NvNativeComponentSupport.encodePropsWords(props2)))
+        resources[3] = NvResource(NativeComponent.PROPS_RESOURCE_KIND, ByteBuffer.wrap(NvNativeComponentSupport.encodePropsWords(props2.copyOf())))
 
         val host = FakeRuntimeHost(scene("E2eGauge", 1))
         val controller = NvSurfaceController(host, compRegistry)

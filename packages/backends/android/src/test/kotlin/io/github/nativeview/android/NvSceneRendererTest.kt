@@ -592,4 +592,55 @@ class NvSceneRendererTest : RendererTestBase() {
         assertEquals("stale epoch-1 focus must never become epoch-2 modal opener", 0, renderer.nodeIdOf(root.findFocus()))
     }
 
+    @Test
+    fun opacityOnlyUpdateSkipsDrawableInvalidationAndTextMeasurerCachesExactFloats() {
+        val state = NvViewStyle.ViewState()
+        val v = FrameLayout(renderer.contentRoot().context)
+        val s1 = TestScene(capacity = 4, frameId = 1L)
+            .node(1, 0, 0f, 0f, 120f, 60f)
+            .node(2, 1, 0f, 0f, 80f, 30f)
+        val vis1 = s1.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        s1.set(vis1, 2, NvTables.Visual.BACKGROUND, 0xFF336699.toInt())
+            .set(vis1, 2, NvTables.Visual.BORDER_COLOR, 0xFF112233.toInt())
+            .set(vis1, 2, NvTables.Visual.BORDER_WIDTH, 2f)
+            .set(vis1, 2, NvTables.Visual.BORDER_RADIUS, 8f)
+            .set(vis1, 2, NvTables.Visual.OUTLINE_COLOR, 0xFF0000FF.toInt())
+            .set(vis1, 2, NvTables.Visual.OUTLINE_WIDTH, 2f)
+            .set(vis1, 2, NvTables.Visual.OPACITY, 1f)
+        val tables = io.github.nativeview.host.SceneSemantics.Tables()
+        val r1 = s1.reader(); tables.bind(r1)
+        NvViewStyle.applyBox(v, state, tables, r1, 2, 1f, false)
+        var bgInvalidations = 0
+        var outlineInvalidations = 0
+        val bgCb = object : android.graphics.drawable.Drawable.Callback {
+            override fun invalidateDrawable(who: android.graphics.drawable.Drawable) { bgInvalidations++ }
+            override fun scheduleDrawable(who: android.graphics.drawable.Drawable, what: Runnable, `when`: Long) {}
+            override fun unscheduleDrawable(who: android.graphics.drawable.Drawable, what: Runnable) {}
+        }
+        val outCb = object : android.graphics.drawable.Drawable.Callback {
+            override fun invalidateDrawable(who: android.graphics.drawable.Drawable) { outlineInvalidations++ }
+            override fun scheduleDrawable(who: android.graphics.drawable.Drawable, what: Runnable, `when`: Long) {}
+            override fun unscheduleDrawable(who: android.graphics.drawable.Drawable, what: Runnable) {}
+        }
+        state.background.callback = bgCb
+        state.outline.callback = outCb
+        // Opacity-only change updates View.alpha without invalidating GradientDrawable or OutlineDrawable.
+        s1.set(vis1, 2, NvTables.Visual.OPACITY, 0.5f)
+        val r2 = s1.reader(); tables.bind(r2)
+        NvViewStyle.applyBox(v, state, tables, r2, 2, 1f, false)
+        assertEquals(0.5f, v.alpha, 1e-4f)
+        assertEquals("opacity-only update must not invalidate background drawable", 0, bgInvalidations)
+        assertEquals("opacity-only update must not invalidate outline drawable", 0, outlineInvalidations)
+        // NvTextMeasurer caches repeated calls and distinguishes neighboring float widths.
+        val measurer = NvTextMeasurer()
+        val out1 = FloatArray(2); val out2 = FloatArray(2)
+        measurer.measure("Hello world", 16f, 400, 120f, out1)
+        measurer.measure("Hello world", 16f, 400, 120f, out2)
+        assertEquals(1, measurer.measureCacheMisses)
+        assertEquals(1, measurer.measureCacheHits)
+        assertEquals(out1[0], out2[0], 0f); assertEquals(out1[1], out2[1], 0f)
+        measurer.measure("Hello world", 16f, 400, 120.25f, out2)
+        assertEquals("neighboring finite float width must not collide", 2, measurer.measureCacheMisses)
+        assertSame("typeface cache reuses resolved Typeface", NvTextMeasurer.typeface(700, true, "serif"), NvTextMeasurer.typeface(700, true, "serif"))
+    }
 }

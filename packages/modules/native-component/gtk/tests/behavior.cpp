@@ -4,6 +4,7 @@
 #include <nv/gtk/host.hpp>
 #include <nv/native_component/gtk/core.hpp>
 #include <nv/native_component/testing/host_suite.hpp>
+#include <nv/native_component/testing/rating_card_codec.hpp>
 
 #include <cstdio>
 #include <memory>
@@ -72,6 +73,91 @@ struct GtkDriver {
   }
 };
 
+class RatingCardGtkFactory final : public nc::Factory<GtkWidget*, GtkWidget*> {
+ public:
+  GtkWidget* create(GtkWidget*, std::span<const uint8_t> props, nc::Emit emit_fn) override {
+    last_emit = std::move(emit_fn);
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    const auto decoded = nct::decode_rating_card_props(props);
+    GtkWidget* label = gtk_label_new(nct::format_rating_card_summary(decoded).c_str());
+    GtkWidget* container = gtk_fixed_new();
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_box_append(GTK_BOX(box), container);
+    last_label = label;
+    last_container = container;
+    last_view = box;
+    return box;
+  }
+
+  void update(GtkWidget* view, std::span<const uint8_t> props) override {
+    if (view == last_view && last_label != nullptr) {
+      const auto decoded = nct::decode_rating_card_props(props);
+      gtk_label_set_text(GTK_LABEL(last_label), nct::format_rating_card_summary(decoded).c_str());
+    }
+  }
+
+  GtkWidget* child_container(GtkWidget* view) const noexcept override {
+    return view == last_view ? last_container : nullptr;
+  }
+
+  nc::Emit last_emit;
+  GtkWidget* last_view = nullptr;
+  GtkWidget* last_label = nullptr;
+  GtkWidget* last_container = nullptr;
+};
+
+void test_rating_card_dogfood_factory() {
+  GtkDriver driver;
+  auto factory = std::make_shared<RatingCardGtkFactory>();
+  driver.registry().add(std::string(nct::kRatingCardComponent), factory);
+
+  constexpr uint32_t kCard = 20u;
+  constexpr uint32_t kChild = 21u;
+  const auto p1 = nc::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Release Readiness", 3, 5, true, "detailed", 0xFF0B9EF5u, 1.0}));
+  const auto p2 = nc::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Audio Engine Latency", 4, 5, false, "compact", 0xFF81B910u, 0.55}));
+
+  nv::host::testing::ScriptedApp app;
+  auto& w = app.w;
+  w.create(1u);
+  w.create(kCard);
+  w.create(kChild);
+  nct::size_box(w, 1u, 320.0f, 200.0f);
+  nct::size_box(w, kCard, 280.0f, 120.0f);
+  nct::size_box(w, kChild, 80.0f, 20.0f);
+  w.define_resource(10u, nc::kPropsKind, p1);
+  nct::set_component_row(w, kCard, nct::kRatingCardComponent, 10u);
+  const uint32_t root_kids[] = {kCard};
+  const uint32_t card_kids[] = {kChild};
+  w.set_children(1u, root_kids);
+  w.set_children(kCard, card_kids);
+
+  NV_NC_CHECK(driver.attach(app));
+  NV_NC_CHECK(factory->last_label != nullptr);
+  NV_NC_CHECK(std::string_view(gtk_label_get_text(GTK_LABEL(factory->last_label))) ==
+              "Release Readiness [3/5] detailed interactive");
+  NV_NC_CHECK(driver.child_is_in_container(kChild, factory->last_container));
+
+  w.define_resource(11u, nc::kPropsKind, p2);
+  nct::set_component_row(w, kCard, nct::kRatingCardComponent, 11u);
+  driver.flush();
+  NV_NC_CHECK(std::string_view(gtk_label_get_text(GTK_LABEL(factory->last_label))) ==
+              "Audio Engine Latency [4/5] compact readonly");
+
+  const size_t before = app.events.size();
+  const auto ev_bytes = nct::encode_rate_event(5, 4, "gtk4");
+  (void)factory->last_emit("onRate", ev_bytes);
+  (void)factory->last_emit("onReset", {});
+  NV_NC_CHECK(app.events.size() == before + 2u);
+  NV_NC_CHECK(app.events[before].ev.node == kCard && app.events[before].custom_name() == "onRate");
+  const auto decoded = nct::decode_rate_event(app.events[before].custom_data());
+  NV_NC_CHECK(decoded.has_value() && decoded->rating == 5 && decoded->previous_rating == 4 &&
+              decoded->source == "gtk4");
+  NV_NC_CHECK(app.events[before + 1u].ev.node == kCard && app.events[before + 1u].custom_name() == "onReset" &&
+              app.events[before + 1u].custom_data().empty());
+}
+
 }  // namespace
 
 int main() {
@@ -83,6 +169,7 @@ int main() {
     GtkDriver driver;
     nct::run_host_suite(driver, "gtk4");
   }
+  test_rating_card_dogfood_factory();
   for (int i = 0; i < 20; ++i) g_main_context_iteration(nullptr, FALSE);
   std::puts("gtk_native_component_test: ok");
   return 0;

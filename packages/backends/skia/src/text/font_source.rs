@@ -269,10 +269,47 @@ impl CosmicTextEngine {
     }
 }
 
+/// Slices `text` to at most `max_lines` explicit `\n`-separated lines so `cosmic-text` never
+/// allocates `BufferLine`s or shapes hidden paragraphs past a `max_lines` clamp.
+#[inline]
+fn prefix_at_max_explicit_lines(text: &str, max_lines: u32) -> &str {
+    if max_lines == 0 {
+        return text;
+    }
+    let mut seen = 0u32;
+    for (idx, b) in text.bytes().enumerate() {
+        if b == b'\n' {
+            seen += 1;
+            if seen >= max_lines {
+                let end = if idx > 0 && text.as_bytes()[idx - 1] == b'\r' {
+                    idx - 1
+                } else {
+                    idx
+                };
+                return &text[..end];
+            }
+        }
+    }
+    text
+}
+
+/// Upper height bound for `cosmic-text` `Buffer::set_size` so `shape_until_scroll` stops shaping
+/// hidden paragraphs past `max_lines` while guaranteeing `LayoutRunIter` still yields all
+/// `max_lines` visible lines.
+#[inline]
+pub(crate) fn max_lines_shape_height(max_lines: u32, max_line_height: f32) -> Option<f32> {
+    if max_lines == 0 || !max_line_height.is_finite() || max_line_height <= 0.0 {
+        return None;
+    }
+    let h = (max_lines as f32) * max_line_height + 1.0;
+    (h.is_finite() && h > 0.0).then_some(h)
+}
+
 fn shape_styled_buffer(font_system: &mut FontSystem, text: &str, style: &TextStyle<&str>, fs: f32, lh: f32, wrap_w: Option<f32>) -> Buffer {
     let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
     buffer.set_wrap(if wrap_w.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
-    buffer.set_size(wrap_w, None);
+    buffer.set_size(wrap_w, max_lines_shape_height(style.max_lines, lh));
+    let visible_text = prefix_at_max_explicit_lines(text, style.max_lines);
     let font_style = match style.font_style { FontStyle::Normal => Style::Normal, FontStyle::Italic => Style::Italic, FontStyle::Oblique => Style::Oblique };
     {
         let family = crate::text_paragraph::resolve_css_font_family(font_system.db(), style.font_family);
@@ -280,7 +317,7 @@ fn shape_styled_buffer(font_system: &mut FontSystem, text: &str, style: &TextSty
         if style.letter_spacing.is_finite() && style.letter_spacing != 0.0 && fs > 0.0 {
             attrs = attrs.letter_spacing(style.letter_spacing / fs);
         }
-        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        buffer.set_text(visible_text, &attrs, Shaping::Advanced, None);
     }
     buffer.shape_until_scroll(font_system, false);
     buffer
@@ -303,4 +340,58 @@ fn run_edge_x(run: &cosmic_text::LayoutRun<'_>, leading: bool) -> f32 {
     let Some(g) = glyph else { return 0.0; };
     let use_right = g.level.is_rtl() == leading;
     (if use_right { g.x + g.w.max(0.0) } else { g.x }).max(0.0)
+}
+
+#[cfg(test)]
+mod max_lines_shaping_tests {
+    use super::*;
+    use nativeview_layout::TextMeasurer;
+
+    #[test]
+    fn prefix_at_max_explicit_lines_handles_bounds_and_crlf() {
+        assert_eq!(prefix_at_max_explicit_lines("a\nb\nc", 0), "a\nb\nc");
+        assert_eq!(prefix_at_max_explicit_lines("a\nb\nc", 1), "a");
+        assert_eq!(prefix_at_max_explicit_lines("a\nb\nc", 2), "a\nb");
+        assert_eq!(prefix_at_max_explicit_lines("a\nb\nc", 3), "a\nb\nc");
+        assert_eq!(prefix_at_max_explicit_lines("a\nb\nc", 10), "a\nb\nc");
+        assert_eq!(prefix_at_max_explicit_lines("a\r\nb\r\nc", 2), "a\r\nb");
+        assert_eq!(prefix_at_max_explicit_lines("\n\n\n", 2), "\n");
+    }
+
+    #[test]
+    fn max_lines_early_stop_matches_prefix_metrics_caret_and_hit_test() {
+        let engine = CosmicTextEngine::shared();
+        if !engine.has_system_fonts() {
+            return;
+        }
+        let mut long_text = String::from("First visible line of message\nSecond visible line here");
+        for i in 0..400 {
+            long_text.push_str("\nHidden overflow paragraph line number ");
+            long_text.push_str(&i.to_string());
+        }
+        let short_prefix = "First visible line of message\nSecond visible line here";
+        let style = TextStyle {
+            font_size: 16.0,
+            max_lines: 2,
+            ..TextStyle::default()
+        };
+        let long_metrics = engine.measure_metrics(&long_text, &style, Some(300.0));
+        let short_metrics = engine.measure_metrics(short_prefix, &style, Some(300.0));
+        assert_eq!(long_metrics, short_metrics);
+        assert_eq!(long_metrics.line_count, 2);
+
+        // Caret on visible line 1 and clamped tail past max_lines match identically.
+        assert_eq!(
+            engine.caret_rect(&long_text, &style, Some(300.0), 5),
+            engine.caret_rect(short_prefix, &style, Some(300.0), 5),
+        );
+        assert_eq!(
+            engine.caret_rect(&long_text, &style, Some(300.0), long_text.len()),
+            engine.caret_rect(short_prefix, &style, Some(300.0), short_prefix.len()),
+        );
+        assert_eq!(
+            engine.hit_test_offset(&long_text, &style, Some(300.0), 20.0, 8.0),
+            engine.hit_test_offset(short_prefix, &style, Some(300.0), 20.0, 8.0),
+        );
+    }
 }

@@ -14,6 +14,24 @@
 #include <cmath>
 #include <vector>
 
+@interface NvAppliedLayerStyle : NSObject {
+ @public
+  uint32_t backgroundRgba;
+  uint32_t borderRgba;
+  uint32_t outlineRgba;
+  float borderWidth;
+  float borderRadius;
+  float outlineWidth;
+  float outlineOffset;
+  CGSize box;
+  bool clipsChildren;
+  bool initialized;
+}
+@end
+
+@implementation NvAppliedLayerStyle
+@end
+
 namespace nv::apple {
 
 namespace {
@@ -140,6 +158,7 @@ void apply_corner_radius(CALayer *layer, float border_radius, CGSize box) {
 }
 
 static char kNvOutlineLayerKey;
+static char kNvLayerStyleCacheKey;
 static NSString *const kNvOutlineSublayerName = @"nv.outline";
 static NSString *const kNvOutlineSiblingName = @"nv.outline.sibling";
 
@@ -176,21 +195,23 @@ void sync_outline_layer_host(CALayer *layer) {
       [outline removeFromSuperlayer];
       [host insertSublayer:outline above:layer];
     }
-    outline.frame = layer.frame;
-    outline.opacity = layer.opacity;
-    outline.hidden = layer.hidden;
-    outline.zPosition = layer.zPosition;
-    outline.transform = layer.transform;
+    if (!CGRectEqualToRect(outline.frame, layer.frame)) outline.frame = layer.frame;
+    if (outline.opacity != layer.opacity) outline.opacity = layer.opacity;
+    if (outline.hidden != layer.hidden) outline.hidden = layer.hidden;
+    if (outline.zPosition != layer.zPosition) outline.zPosition = layer.zPosition;
+    if (!CATransform3DEqualToTransform(outline.transform, layer.transform)) outline.transform = layer.transform;
   } else {
     if (outline.superlayer != layer) {
       [outline removeFromSuperlayer];
       [layer addSublayer:outline];
     }
-    outline.frame = CGRectZero;
-    outline.opacity = 1.0f;
-    outline.hidden = NO;
-    outline.zPosition = 10000.0;
-    outline.transform = CATransform3DIdentity;
+    if (!CGRectEqualToRect(outline.frame, CGRectZero)) outline.frame = CGRectZero;
+    if (outline.opacity != 1.0f) outline.opacity = 1.0f;
+    if (outline.hidden != NO) outline.hidden = NO;
+    if (outline.zPosition != 10000.0) outline.zPosition = 10000.0;
+    if (!CATransform3DEqualToTransform(outline.transform, CATransform3DIdentity)) {
+      outline.transform = CATransform3DIdentity;
+    }
   }
 }
 
@@ -201,17 +222,71 @@ void remove_outline_layer(CALayer *layer) {
     [outline removeFromSuperlayer];
     objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
+  NvAppliedLayerStyle *cached =
+      static_cast<NvAppliedLayerStyle *>(objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey));
+  if (cached != nil) {
+    cached->outlineRgba = 0u;
+    cached->outlineWidth = 0.0f;
+  }
 }
 
 void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box) {
   if (layer == nil) return;
-  layer.backgroundColor = (style.background_rgba >> 24u) != 0u ? color_from_rgba(style.background_rgba).CGColor : nil;
-  apply_corner_radius(layer, style.border_radius, box);
-  layer.borderWidth = static_cast<CGFloat>(style.border_width);
-  layer.borderColor = (style.border_rgba >> 24u) != 0u ? color_from_rgba(style.border_rgba).CGColor : nil;
-  layer.opacity = style.visible ? style.opacity : 0.0f;
-  layer.zPosition = static_cast<CGFloat>(style.z_index);
-  layer.masksToBounds = style.clips_children;
+  NvAppliedLayerStyle *cached =
+      static_cast<NvAppliedLayerStyle *>(objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey));
+  if (cached == nil) {
+    cached = [[NvAppliedLayerStyle alloc] init];
+    objc_setAssociatedObject(layer, &kNvLayerStyleCacheKey, cached, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  const bool init = cached->initialized;
+  const bool boxChanged = !init || cached->box.width != box.width || cached->box.height != box.height;
+
+  // Skip CALayer geometry/color mutations when only opacity or z-index changed (RN #59170).
+  if (!init || cached->backgroundRgba != style.background_rgba) {
+    layer.backgroundColor = (style.background_rgba >> 24u) != 0u ? color_from_rgba(style.background_rgba).CGColor : nil;
+    cached->backgroundRgba = style.background_rgba;
+  }
+  if (boxChanged || cached->borderRadius != style.border_radius) {
+    apply_corner_radius(layer, style.border_radius, box);
+  }
+  if (!init || cached->borderWidth != style.border_width) {
+    layer.borderWidth = static_cast<CGFloat>(style.border_width);
+    cached->borderWidth = style.border_width;
+  }
+  if (!init || cached->borderRgba != style.border_rgba) {
+    layer.borderColor = (style.border_rgba >> 24u) != 0u ? color_from_rgba(style.border_rgba).CGColor : nil;
+    cached->borderRgba = style.border_rgba;
+  }
+  const float nextOpacity = style.visible ? style.opacity : 0.0f;
+  const bool opacityChanged = layer.opacity != nextOpacity;
+  if (opacityChanged) layer.opacity = nextOpacity;
+  const CGFloat nextZ = static_cast<CGFloat>(style.z_index);
+  const bool zChanged = layer.zPosition != nextZ;
+  if (zChanged) layer.zPosition = nextZ;
+  const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
+  if (clipsChanged) {
+    layer.masksToBounds = style.clips_children;
+    cached->clipsChildren = style.clips_children;
+  }
+
+  const bool outlineDirty = boxChanged || clipsChanged
+      || cached->borderRadius != style.border_radius
+      || cached->outlineRgba != style.outline_rgba
+      || cached->outlineWidth != style.outline_width
+      || cached->outlineOffset != style.outline_offset;
+  cached->borderRadius = style.border_radius;
+  cached->box = box;
+  cached->initialized = true;
+
+  if (!outlineDirty) {
+    if (opacityChanged || zChanged) sync_outline_layer_host(layer);
+    return;
+  }
+
+  cached->outlineRgba = style.outline_rgba;
+  cached->outlineWidth = style.outline_width;
+  cached->outlineOffset = style.outline_offset;
+
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) {
     for (CALayer *sub in layer.sublayers) {

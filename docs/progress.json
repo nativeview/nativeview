@@ -905,8 +905,11 @@
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep-and-harden",
-        "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings, and a name -> factory registry in every host leaf (web Custom Elements, Skia painters, C++ GTK/Qt/Windows, AppKit/UIKit, Android Views/Compose, Dart/Flutter) with a visible placeholder for unregistered names.",
+        "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings with style/test_id support, standalone RN-import dogfood example (`packages/modules/native-component/example/` for Skia + Web/WASM), and name -> factory registries verified with matching `RatingCard` factories in every host leaf (web Custom Elements, Skia painters, C++ GTK/Qt/Windows, AppKit/UIKit, Android Views/Compose, Dart/Flutter) with a visible placeholder for unregistered names.",
         "gaps": [
           "Live OS-host run not yet executed on Windows (Win32 HWND on `samuel-pc`); live-host verified on Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), macOS AppKit (ASan/UBSan), iOS Simulator UIKit (`hosts/ios-shell/e2e/probe_native_component.mm`), Android Emulator `Pixel_10` Views (`hosts/android-shell/e2e/run.sh`) + Jetpack Compose (`connectedDebugAndroidTest`), GTK4 (ASan/UBSan), and Qt 6 Widgets + Quick (ASan/UBSan), with portable C++ core (ASan/UBSan), Dart VM, and Flutter widget suites verified."
         ]

@@ -310,7 +310,19 @@ pub(super) fn build_paragraph_buffer(
     } else {
         None
     };
-    buffer.set_size(effective_w, None);
+    let max_run_lh = if view.max_lines > 0 {
+        runs.iter().fold(first_lh, |acc, r| {
+            let fs = sanitize_font_size(r.font_size);
+            let lh = run_line_height_points(r).unwrap_or_else(|| line_height_for(fs));
+            acc.max(lh)
+        })
+    } else {
+        first_lh
+    };
+    buffer.set_size(
+        effective_w,
+        crate::text::font_source::max_lines_shape_height(view.max_lines, max_run_lh),
+    );
 
     {
         let db = font_system.db();

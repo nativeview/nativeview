@@ -2,6 +2,7 @@
 // release views and emit events; the name hash is the subtag (a rename remounts); unknown and
 // oversized names get one placeholder and one diagnostic; props bytes pass through verbatim.
 #include <nv/native_component/core.hpp>
+#include <nv/native_component/testing/rating_card_codec.hpp>
 
 #include <array>
 #include <cassert>
@@ -179,7 +180,11 @@ void test_registered_placeholder_update_recreate_and_destroy() {
   h.registry.add("RCTSlider", slider);
 
   Scene scene;
-  scene.resources = {{0x01, 0x02}, {0xAA}, {0x03}};
+  const std::array<uint8_t, 2> r1{0x01, 0x02};
+  const std::array<uint8_t, 1> r2{0xAA};
+  const std::array<uint8_t, 1> r3{0x03};
+  scene.resources = {nv::native_component::encode_props_words(r1), nv::native_component::encode_props_words(r2),
+                     nv::native_component::encode_props_words(r3)};
   scene.set_row(0u, "RCTSwitch", 1u);
   scene.set_row(1u, "Missing", 2u);
   scene.set_row(2u, std::string(NV_NATIVE_COMPONENT_MAX_NAME_BYTES + 1u, 'x'), 0u);
@@ -206,7 +211,8 @@ void test_registered_placeholder_update_recreate_and_destroy() {
   assert(h.component.child_container(h.handles[1]) == nullptr);  // factory default: host container
 
   // Props change → update in place (no recreate); identical props → no update.
-  scene.resources[0] = {0x05};
+  const std::array<uint8_t, 1> r1_next{0x05};
+  scene.resources[0] = nv::native_component::encode_props_words(r1_next);
   h.prepare(scene, reader, std::span<const uint32_t>(all, 1u));
   h.sync(reader, std::span<const uint32_t>(all, 1u));
   assert(sw->created == 1 && h.handles[1]->updates == 1);
@@ -263,11 +269,66 @@ void test_registry_replaces_and_rejects_oversized_lookups() {
   assert(nv::native_component::placeholder_label("Foo") == "Unregistered native component: Foo");
 }
 
+void test_rating_card_dogfood_factory() {
+  namespace nct = nv::native_component::testing;
+  struct RatingCardFakeFactory final : Factory<Handle> {
+    std::string rendered_summary;
+    Emit last_emit;
+    Handle create(Handle, std::span<const uint8_t> props, Emit emit) override {
+      rendered_summary = nct::format_rating_card_summary(nct::decode_rating_card_props(props));
+      last_emit = std::move(emit);
+      Diagnostics::host_views.push_back(std::make_unique<FakeView>(
+          FakeView{std::string(nct::kRatingCardComponent), {props.begin(), props.end()}, last_emit, 0}));
+      return Diagnostics::host_views.back().get();
+    }
+    void update(Handle view, std::span<const uint8_t> props) override {
+      rendered_summary = nct::format_rating_card_summary(nct::decode_rating_card_props(props));
+      view->props.assign(props.begin(), props.end());
+      ++view->updates;
+    }
+  };
+
+  auto factory = std::make_shared<RatingCardFakeFactory>();
+  Harness h;
+  h.registry.add(std::string(nct::kRatingCardComponent), factory);
+
+  Scene scene;
+  const auto p1 = nv::native_component::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Release Readiness", 3, 5, true, "detailed", 0xFF0B9EF5u, 1.0}));
+  const auto p2 = nv::native_component::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Audio Engine Latency", 4, 5, false, "compact", 0xFF81B910u, 0.55}));
+  scene.resources = {p1, p2};
+  scene.set_row(0u, nct::kRatingCardComponent, 1u);
+  scene.set_row(1u, "LegacyUnregisteredBanner", 0u);
+  scene.set_row(2u, "LegacyUnregisteredBanner", 0u);
+  auto reader = scene.open();
+  const uint32_t card_only[1] = {1u};
+  h.mount(scene, reader, card_only);
+  h.prepare(scene, reader, card_only);
+  assert(factory->rendered_summary == "Release Readiness [3/5] detailed interactive");
+
+  scene.resources[0] = p2;
+  h.prepare(scene, reader, card_only);
+  h.sync(reader, card_only);
+  assert(factory->rendered_summary == "Audio Engine Latency [4/5] compact readonly");
+
+  const auto ev_bytes = nct::encode_rate_event(5, 4, "cxx");
+  assert(factory->last_emit("onRate", ev_bytes));
+  assert(factory->last_emit("onReset", {}));
+  assert(h.ctx.events.size() == 2u);
+  assert(h.ctx.events[0].second == "onRate");
+  const auto decoded = nct::decode_rate_event(h.ctx.payloads[0]);
+  assert(decoded.has_value() && decoded->rating == 5 && decoded->previous_rating == 4 && decoded->source == "cxx");
+  assert(h.ctx.events[1].second == "onReset" && h.ctx.payloads[1].empty());
+  h.component.clear();
+}
+
 }  // namespace
 
 int main() {
   test_registered_placeholder_update_recreate_and_destroy();
   test_registry_replaces_and_rejects_oversized_lookups();
+  test_rating_card_dogfood_factory();
   std::puts("native_component_cxx_test: ok");
   return 0;
 }

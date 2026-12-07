@@ -84,7 +84,9 @@ pub(crate) fn trim_renderer_caches(
     caches: &mut super::renderer_cache::SkiaRendererCaches,
     level: MemoryPressureLevel,
 ) {
-    use super::renderer_cache::{MAX_SHADOW_TILE_BYTES, MAX_SKIA_PLUGIN_BYTES};
+    use super::renderer_cache::{
+        MAX_INSET_SHADOW_PATH_BYTES, MAX_SHADOW_TILE_BYTES, MAX_SKIA_PLUGIN_BYTES,
+    };
 
     for c in &mut caches.direct_caches {
         c.run(super::plugin::direct::CacheOp::Trim(level));
@@ -93,18 +95,23 @@ pub(crate) fn trim_renderer_caches(
         MemoryPressureLevel::Moderate => {
             caches.plugins.trim_to_bytes(MAX_SKIA_PLUGIN_BYTES / 2);
             caches.shadow_tiles.trim_to_bytes(MAX_SHADOW_TILE_BYTES / 2);
+            caches
+                .inset_shadow_paths
+                .trim_to_bytes(MAX_INSET_SHADOW_PATH_BYTES / 2);
         }
         MemoryPressureLevel::Background => {
             caches.evict_gpu_context_and_external_textures();
             caches.external_textures.release_scratch();
             caches.plugins.clear();
             caches.shadow_tiles.clear();
+            caches.inset_shadow_paths.clear();
         }
         MemoryPressureLevel::Critical => {
             caches.evict_gpu_context_and_external_textures();
             caches.external_textures.clear();
             caches.plugins.clear();
             caches.shadow_tiles.clear();
+            caches.inset_shadow_paths.clear();
             caches.mask_filters.clear();
             caches.text_blobs.clear();
             caches.paragraph_blobs.clear();

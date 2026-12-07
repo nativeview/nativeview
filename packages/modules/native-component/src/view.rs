@@ -4,9 +4,10 @@ use std::rc::Rc;
 
 use nativeview_abi::DecodeError;
 pub use nativeview_reactive::Callback;
+pub use nativeview_style::TypedStyle;
 use nativeview_view::{
-    table_value, ChildTarget, ChildrenFn, CustomEventModifier, LeafNode, ModifierList, MountCx,
-    Node, Prop, View,
+    table_value, ChildTarget, ChildrenFn, CustomEventModifier, IntoOptProp, IntoOptTextProp,
+    LeafNode, ModifierList, MountCx, Node, OptProp, OptTextProp, Prop, View,
 };
 
 use crate::{NativeComponentProps, NativeComponentValue};
@@ -36,6 +37,8 @@ type EncodeProps = Box<dyn Fn() -> Result<Vec<u8>, DecodeError>>;
 pub struct NativeComponentView {
     name: &'static str,
     encode: EncodeProps,
+    style: OptProp<TypedStyle>,
+    test_id: OptTextProp,
     modifiers: ModifierList,
     children: Option<ChildrenFn>,
 }
@@ -46,7 +49,14 @@ impl NativeComponentView {
         name: &'static str,
         encode: impl Fn() -> Result<Vec<u8>, DecodeError> + 'static,
     ) -> Self {
-        Self { name, encode: Box::new(encode), modifiers: ModifierList::new(), children: None }
+        Self {
+            name,
+            encode: Box::new(encode),
+            style: OptProp::default(),
+            test_id: OptTextProp::default(),
+            modifiers: ModifierList::new(),
+            children: None,
+        }
     }
 
     /// Routes the host's custom event `event` to `handler` with its payload decoded by `decode`
@@ -83,7 +93,19 @@ impl NativeComponentView {
         self
     }
 
-    /// Extra modifiers (style, layout, accessibility) on the node.
+    /// Applies an optional static or reactive [`TypedStyle`] to the component's host node.
+    pub fn style<M>(mut self, style: impl IntoOptProp<TypedStyle, M>) -> Self {
+        self.style = style.into_opt_prop();
+        self
+    }
+
+    /// Sets the component node's optional `DebugId::test_id` for UI tests and hot-patch targeting.
+    pub fn test_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
+        self.test_id = id.into_opt_text_prop();
+        self
+    }
+
+    /// Extra modifiers (layout, accessibility, custom table rows) on the node.
     pub fn with(mut self, modifiers: ModifierList) -> Self {
         self.modifiers.extend_list(modifiers);
         self
@@ -96,18 +118,41 @@ impl NativeComponentView {
     }
 }
 
+fn into_style_prop(style: OptProp<TypedStyle>) -> Option<Prop<TypedStyle>> {
+    match style {
+        OptProp::Static(None) => None,
+        OptProp::Static(Some(s)) => Some(Prop::Static(s)),
+        OptProp::SignalSome(s) => Some(Prop::Signal(s)),
+        OptProp::MemoSome(m) => Some(Prop::Memo(m)),
+        other => Some(Prop::Derived(Box::new(move || other.get().unwrap_or_default()))),
+    }
+}
+
 impl View for NativeComponentView {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let Self { name, encode, mut modifiers, children } = self;
+        let Self { name, encode, style, test_id, mut modifiers, children } = self;
         modifiers.push(table_value::<NativeComponentValue, _>(Prop::Derived(Box::new(move || {
             NativeComponentValue {
                 component: name.to_owned(),
                 props: encode().ok().map(|bytes| NativeComponentProps(bytes.into())),
             }
         }))));
+        let style_prop = into_style_prop(style);
         match children {
-            Some(children) => Node::new().with(modifiers).children(children).mount(cx, target),
-            None => LeafNode::new().with(modifiers).mount(cx, target),
+            Some(children) => {
+                let mut node = Node::new().test_id(test_id).with(modifiers).children(children);
+                if let Some(style_prop) = style_prop {
+                    node = node.style(style_prop);
+                }
+                node.mount(cx, target);
+            }
+            None => {
+                let mut node = LeafNode::new().test_id(test_id).with(modifiers);
+                if let Some(style_prop) = style_prop {
+                    node = node.style(style_prop);
+                }
+                node.mount(cx, target);
+            }
         }
     }
 }

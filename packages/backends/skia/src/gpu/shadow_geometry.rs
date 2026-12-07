@@ -1,6 +1,7 @@
 //! Shared box-shadow geometry for the Skia renderer: CTM-aware physical blur sigma and CSS inset
 //! `box-shadow` padding-box / cutout-hole resolution.
 
+use nativeview_compositor::canonical_f32;
 use nativeview_engine::LayoutRect;
 
 /// Maximum physical-pixel Gaussian blur sigma used by the Skia shadow mask filters.
@@ -11,6 +12,65 @@ pub(crate) const MAX_SHADOW_TILE_SIDE: i32 = 512;
 const BLUR_CRISP_THRESHOLD_PX: f32 = 0.5;
 /// Minimum physical-pixel blur sigma once `phys_blur > BLUR_CRISP_THRESHOLD_PX`.
 const MIN_BLUR_SIGMA_PX: f32 = 0.5;
+
+/// Canonical local-space cache key for a non-volatile even-odd inset `box-shadow` `SkPath`.
+///
+/// Keyed relative to `(inner_rect.x, inner_rect.y)` so identical-sized cards at different screen
+/// positions reuse the same `Path` (and therefore the same Skia Ganesh GPU blur-mask cache entry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct InsetShadowPathKey {
+    pub(crate) outer_l: u32,
+    pub(crate) outer_t: u32,
+    pub(crate) outer_r: u32,
+    pub(crate) outer_b: u32,
+    pub(crate) hole_x: u32,
+    pub(crate) hole_y: u32,
+    pub(crate) hole_w: u32,
+    pub(crate) hole_h: u32,
+    pub(crate) hole_r: u32,
+}
+
+impl InsetShadowPathKey {
+    /// Builds a canonical key from local-space outer/hole geometry, returning `None` if any value
+    /// is non-finite.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub(crate) fn new(
+        outer_l: f32,
+        outer_t: f32,
+        outer_r: f32,
+        outer_b: f32,
+        hole_x: f32,
+        hole_y: f32,
+        hole_w: f32,
+        hole_h: f32,
+        hole_r: f32,
+    ) -> Option<Self> {
+        if !outer_l.is_finite()
+            || !outer_t.is_finite()
+            || !outer_r.is_finite()
+            || !outer_b.is_finite()
+            || !hole_x.is_finite()
+            || !hole_y.is_finite()
+            || !hole_w.is_finite()
+            || !hole_h.is_finite()
+            || !hole_r.is_finite()
+        {
+            return None;
+        }
+        Some(Self {
+            outer_l: canonical_f32(outer_l).to_bits(),
+            outer_t: canonical_f32(outer_t).to_bits(),
+            outer_r: canonical_f32(outer_r).to_bits(),
+            outer_b: canonical_f32(outer_b).to_bits(),
+            hole_x: canonical_f32(hole_x).to_bits(),
+            hole_y: canonical_f32(hole_y).to_bits(),
+            hole_w: canonical_f32(hole_w).to_bits(),
+            hole_h: canonical_f32(hole_h).to_bits(),
+            hole_r: canonical_f32(hole_r).to_bits(),
+        })
+    }
+}
 
 /// Quantized cache key for a minimal canonical 9-slice `Alpha8` outer drop-shadow mask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

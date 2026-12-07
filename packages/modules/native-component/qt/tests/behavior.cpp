@@ -4,6 +4,7 @@
 // back to `ScriptedApp`, rename remounting, late registration, and unmount release.
 #include <nv/native_component/qt/core.hpp>
 #include <nv/native_component/testing/host_suite.hpp>
+#include <nv/native_component/testing/rating_card_codec.hpp>
 #include <nv/qt/widget.hpp>
 
 #if defined(NV_QT_HAS_QUICK)
@@ -149,6 +150,85 @@ struct QtQuickDriver {
 };
 #endif
 
+class RatingCardQtWidgetFactory final : public nc::Factory<QWidget*, QWidget*> {
+ public:
+  QWidget* create(QWidget*, std::span<const uint8_t> props, nc::Emit emit_fn) override {
+    last_emit = std::move(emit_fn);
+    auto* root = new QWidget();
+    const auto decoded = nct::decode_rating_card_props(props);
+    last_label = new QLabel(QString::fromStdString(nct::format_rating_card_summary(decoded)), root);
+    last_container = new QWidget(root);
+    last_view = root;
+    return root;
+  }
+
+  void update(QWidget* view, std::span<const uint8_t> props) override {
+    if (view == last_view && last_label != nullptr) {
+      const auto decoded = nct::decode_rating_card_props(props);
+      last_label->setText(QString::fromStdString(nct::format_rating_card_summary(decoded)));
+    }
+  }
+
+  QWidget* child_container(QWidget* view) const noexcept override {
+    return view == last_view ? last_container : nullptr;
+  }
+
+  nc::Emit last_emit;
+  QWidget* last_view = nullptr;
+  QLabel* last_label = nullptr;
+  QWidget* last_container = nullptr;
+};
+
+void test_rating_card_dogfood_factory() {
+  QtWidgetDriver driver;
+  auto factory = std::make_shared<RatingCardQtWidgetFactory>();
+  driver.registry().add(std::string(nct::kRatingCardComponent), factory);
+
+  constexpr uint32_t kCard = 20u;
+  constexpr uint32_t kChild = 21u;
+  const auto p1 = nc::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Release Readiness", 3, 5, true, "detailed", 0xFF0B9EF5u, 1.0}));
+  const auto p2 = nc::encode_props_words(nct::encode_rating_card_props(
+      nct::RatingCardProps{"Audio Engine Latency", 4, 5, false, "compact", 0xFF81B910u, 0.55}));
+
+  nv::host::testing::ScriptedApp app;
+  auto& w = app.w;
+  w.create(1u);
+  w.create(kCard);
+  w.create(kChild);
+  nct::size_box(w, 1u, 320.0f, 200.0f);
+  nct::size_box(w, kCard, 280.0f, 120.0f);
+  nct::size_box(w, kChild, 80.0f, 20.0f);
+  w.define_resource(10u, nc::kPropsKind, p1);
+  nct::set_component_row(w, kCard, nct::kRatingCardComponent, 10u);
+  const uint32_t root_kids[] = {kCard};
+  const uint32_t card_kids[] = {kChild};
+  w.set_children(1u, root_kids);
+  w.set_children(kCard, card_kids);
+
+  NV_NC_CHECK(driver.attach(app));
+  NV_NC_CHECK(factory->last_label != nullptr);
+  NV_NC_CHECK(factory->last_label->text().toStdString() == "Release Readiness [3/5] detailed interactive");
+  NV_NC_CHECK(driver.child_is_in_container(kChild, factory->last_container));
+
+  w.define_resource(11u, nc::kPropsKind, p2);
+  nct::set_component_row(w, kCard, nct::kRatingCardComponent, 11u);
+  driver.flush();
+  NV_NC_CHECK(factory->last_label->text().toStdString() == "Audio Engine Latency [4/5] compact readonly");
+
+  const size_t before = app.events.size();
+  const auto ev_bytes = nct::encode_rate_event(5, 4, "qt_widgets");
+  (void)factory->last_emit("onRate", ev_bytes);
+  (void)factory->last_emit("onReset", {});
+  NV_NC_CHECK(app.events.size() == before + 2u);
+  NV_NC_CHECK(app.events[before].ev.node == kCard && app.events[before].custom_name() == "onRate");
+  const auto decoded = nct::decode_rate_event(app.events[before].custom_data());
+  NV_NC_CHECK(decoded.has_value() && decoded->rating == 5 && decoded->previous_rating == 4 &&
+              decoded->source == "qt_widgets");
+  NV_NC_CHECK(app.events[before + 1u].ev.node == kCard && app.events[before + 1u].custom_name() == "onReset" &&
+              app.events[before + 1u].custom_data().empty());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -159,6 +239,8 @@ int main(int argc, char** argv) {
     QtWidgetDriver widgets;
     nct::run_host_suite(widgets, "qt_widgets");
   }
+  spin_qt();
+  test_rating_card_dogfood_factory();
   spin_qt();
 #if defined(NV_QT_HAS_QUICK)
   {

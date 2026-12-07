@@ -76,7 +76,7 @@ use nativeview_store::{
 #[cfg(feature = "view")]
 mod view;
 #[cfg(feature = "view")]
-pub use view::{Callback, NativeComponentView};
+pub use view::{Callback, NativeComponentView, TypedStyle};
 
 pub mod policy;
 

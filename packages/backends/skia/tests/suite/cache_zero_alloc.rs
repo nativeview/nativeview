@@ -220,6 +220,11 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     assert_eq!(stats.mask_filter_hits, 20, "inset blur mask filter must hit cache");
     assert_eq!(stats.shadow_tile_misses, 0);
     assert_eq!(stats.shadow_tile_hits, 20, "outer blurred shadow must hit 9-slice tile cache");
+    assert_eq!(stats.inset_shadow_path_misses, 0);
+    assert_eq!(
+        stats.inset_shadow_path_hits, 20,
+        "blurred inset shadow must hit cached non-volatile Path"
+    );
     assert_eq!(
         frame_allocs, 0,
         "warm CpuSkiaSurface frame (outer+inset shadows, gradient, text, plugin) must perform 0 Rust heap allocations"

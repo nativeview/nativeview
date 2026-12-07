@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_native_component_flutter/nativeview_native_component_flutter.dart';
 
 final _shape = TableShape(
@@ -146,7 +147,7 @@ void main() {
       ..register('Other', rec.builder('other'));
     final c = _FakeController(_scene('RNGauge', 7));
     addTearDown(c.dispose);
-    c.payloads[7] = (NativeComponentTable.propsResourceKind, _bytes([1, 2]));
+    c.payloads[7] = (NativeComponentTable.propsResourceKind, nvNativeComponentEncodePropsWords(_bytes([1, 2])));
 
     await tester.pumpWidget(_canvas(c, r));
     await tester.pump();
@@ -154,7 +155,7 @@ void main() {
     expect(rec.builds.last, [1, 2]);
     expect(tester.getTopLeft(find.text('gauge')).dx, greaterThanOrEqualTo(10));
 
-    c.payloads[8] = (NativeComponentTable.propsResourceKind, _bytes([3]));
+    c.payloads[8] = (NativeComponentTable.propsResourceKind, nvNativeComponentEncodePropsWords(_bytes([3])));
     c.publish(_scene('RNGauge', 8, frameId: 2));
     await tester.pump();
     expect(rec.builds.last, [3]);
@@ -220,5 +221,106 @@ void main() {
     expect(NvNativeComponentPlaceholder.fill, const Color(0x26D946EF));
     expect(NvNativeComponentPlaceholder.stroke, const Color(0xFFA21CAF));
     expect(NvNativeComponentPlaceholder.rgbaColor(0x80010203), const Color(0x80030201));
+  });
+
+  testWidgets('RatingCard RN dogfood widget decodes props, updates live, and emits onRate/onReset', (tester) async {
+    Uint8List encodeRatingProps(String title, int rating, String variant, {required bool interactive}) {
+      final w = BinWriter();
+      final m = w.beginMap(5);
+      w
+        ..writeMapKey('title')
+        ..writeStr(title)
+        ..writeMapKey('rating')
+        ..writeI64(rating)
+        ..writeMapKey('maxRating')
+        ..writeI64(5)
+        ..writeMapKey('interactive')
+        ..writeBool(interactive)
+        ..writeMapKey('variant')
+        ..writeStr(variant)
+        ..end(m);
+      return nvNativeComponentEncodePropsWords(w.toBytes());
+    }
+
+    String decodeSummary(Uint8List bytes) {
+      var title = 'RatingCard';
+      var rating = 3;
+      var maxRating = 5;
+      var interactive = true;
+      var variant = 'detailed';
+      if (bytes.isEmpty) return '$title [$rating/$maxRating] $variant interactive';
+      final r = BinReader(bytes);
+      r.readMapScope((count) {
+        for (var i = 0; i < count; i++) {
+          switch (r.readMapKey()) {
+            case 'title':
+              title = r.readStr();
+            case 'rating':
+              rating = r.readI64();
+            case 'maxRating':
+              maxRating = r.readI64();
+            case 'interactive':
+              interactive = r.readBool();
+            case 'variant':
+              variant = r.readStr();
+            default:
+              r.skipValue();
+          }
+        }
+      });
+      return '$title [$rating/$maxRating] $variant ${interactive ? 'interactive' : 'readonly'}';
+    }
+
+    NvNativeComponentEmit? capturedEmit;
+    final r = NvNativeComponentRegistry<NvNativeComponentBuilder>()
+      ..register('RatingCard', (context, props, emit) {
+        capturedEmit = emit;
+        return Text(decodeSummary(props), textDirection: TextDirection.ltr);
+      });
+
+    final c = _FakeController(_scene('RatingCard', 20));
+    addTearDown(c.dispose);
+    c.payloads[20] = (
+      NativeComponentTable.propsResourceKind,
+      encodeRatingProps('Release Readiness', 3, 'detailed', interactive: true),
+    );
+
+    await tester.pumpWidget(_canvas(c, r));
+    await tester.pump();
+    expect(find.text('Release Readiness [3/5] detailed interactive'), findsOneWidget);
+
+    c.payloads[21] = (
+      NativeComponentTable.propsResourceKind,
+      encodeRatingProps('Audio Engine Latency', 4, 'compact', interactive: false),
+    );
+    c.publish(_scene('RatingCard', 21, frameId: 2));
+    await tester.pump();
+    expect(find.text('Audio Engine Latency [4/5] compact readonly'), findsOneWidget);
+
+    final ew = BinWriter();
+    final em = ew.beginMap(3);
+    ew
+      ..writeMapKey('rating')
+      ..writeI64(5)
+      ..writeMapKey('previousRating')
+      ..writeI64(4)
+      ..writeMapKey('source')
+      ..writeStr('flutter')
+      ..end(em);
+    expect(capturedEmit!('onRate', ew.toBytes()), isTrue);
+    expect(capturedEmit!('onReset'), isTrue);
+    expect(c.dispatched, hasLength(2));
+    expect(c.dispatched[0].name, 'onRate');
+    final evReader = BinReader(c.dispatched[0].data!);
+    final fields = <String, Object>{};
+    evReader.readMapScope((count) {
+      for (var i = 0; i < count; i++) {
+        final key = evReader.readMapKey();
+        fields[key] = key == 'source' ? evReader.readStr() : evReader.readI64();
+      }
+    });
+    expect(fields, {'rating': 5, 'previousRating': 4, 'source': 'flutter'});
+    expect(c.dispatched[1].name, 'onReset');
+    expect(c.dispatched[1].data, isNull);
   });
 }

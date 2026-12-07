@@ -13,7 +13,7 @@ use super::renderer::to_skia_color;
 use crate::font::{for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass};
 use crate::gpu::shadow_geometry::{
     linear_ctm_scales, physical_blur_sigma, plan_shadow_nine_slice, resolve_inset_geometry,
-    InsetGeometry, MAX_BLUR_SIGMA,
+    InsetGeometry, InsetShadowPathKey, MAX_BLUR_SIGMA,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_from_rect};
@@ -360,16 +360,50 @@ pub(crate) fn draw_inset_shadow_cached(
         canvas.restore();
         return;
     }
-    let outer_rrect = RRect::new_rect(Rect::from_ltrb(outer_l, outer_t, outer_r, outer_b));
     let clamped_hole_r = base_hole_r
         .min(hole_rect.width * 0.5)
         .min(hole_rect.height * 0.5);
-    let hole_rrect = RRect::new_rect_xy(
-        Rect::from_xywh(hole_rect.x, hole_rect.y, hole_rect.width, hole_rect.height),
-        clamped_hole_r,
-        clamped_hole_r,
-    );
-    canvas.draw_drrect(outer_rrect, hole_rrect, shadow_paint);
+    if phys_sigma.is_some()
+        && let Some(path_key) = InsetShadowPathKey::new(
+            outer_l - inner_rect.x,
+            outer_t - inner_rect.y,
+            outer_r - inner_rect.x,
+            outer_b - inner_rect.y,
+            hole_rect.x - inner_rect.x,
+            hole_rect.y - inner_rect.y,
+            hole_rect.width,
+            hole_rect.height,
+            clamped_hole_r,
+        )
+    {
+        let local_outer = RRect::new_rect(Rect::from_ltrb(
+            outer_l - inner_rect.x,
+            outer_t - inner_rect.y,
+            outer_r - inner_rect.x,
+            outer_b - inner_rect.y,
+        ));
+        let local_hole = RRect::new_rect_xy(
+            Rect::from_xywh(
+                hole_rect.x - inner_rect.x,
+                hole_rect.y - inner_rect.y,
+                hole_rect.width,
+                hole_rect.height,
+            ),
+            clamped_hole_r,
+            clamped_hole_r,
+        );
+        let path = caches.get_or_create_inset_shadow_path(path_key, local_outer, local_hole);
+        canvas.translate((inner_rect.x, inner_rect.y));
+        canvas.draw_path(path, shadow_paint);
+    } else {
+        let outer_rrect = RRect::new_rect(Rect::from_ltrb(outer_l, outer_t, outer_r, outer_b));
+        let hole_rrect = RRect::new_rect_xy(
+            Rect::from_xywh(hole_rect.x, hole_rect.y, hole_rect.width, hole_rect.height),
+            clamped_hole_r,
+            clamped_hole_r,
+        );
+        canvas.draw_drrect(outer_rrect, hole_rrect, shadow_paint);
+    }
     canvas.restore();
 }
 

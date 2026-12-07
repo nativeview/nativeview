@@ -4,6 +4,38 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `modules/native-component` React Native Fabric `import-rn` Dogfood Example & Cross-Host Factories
+
+- **`packages/modules/native-component` & `packages/core/codegen` (`import-rn` `style` / `test_id` ergonomics + `FlatResource` props unwrapping)**:
+  - Added `.style(...)` (`OptProp<TypedStyle>`) and `.test_id(...)` (`OptTextProp`) to `NativeComponentView` (re-exporting `TypedStyle` under feature `view`) and emitted `style` + `test_id` parameters on generated `nv codegen import-rn` `view!` components (reserving `style` and `test_id` in `RESERVED_PARAMS` and updating `import_rn_switch.rs.txt`), so imported RN Fabric components can be sized and targeted directly inside `view!`.
+  - Fixed `NativeComponentProps` `FlatResource` wire framing across all native host leaves (`decode_props_words` / `encode_props_words` in C++/GTK4/Qt6/Windows/Apple, `NvNativeComponentSupport.props` / `encodePropsWords` on Android/Compose, and `nvNativeComponentProps` / `nvNativeComponentEncodePropsWords` on Dart/Flutter) so every host unwraps Rust `write_bytes_words` `[u32 byte_len, payload, 0-pad to 4 B]` blobs identically to `NativeComponentProps::validate` + `view` instead of passing the 4-byte length prefix to factories.
+- **`packages/modules/native-component/example/` (`nativeview-example-native-component`)**:
+  - Added a standalone `[workspace]` crate importing a React Native Fabric component spec (`specs/RatingCardNativeComponent.ts` extending `ViewProps` with required string, defaulted integer/boolean/double/string-enum, `ColorValue`, and `DirectEventHandler` `onRate`/`onReset` props) via `nativeview_codegen::import_rn_file` in `build.rs` into `$OUT_DIR` (zero committed generated files; verified CLI parity with `cargo xtask codegen import-rn`).
+  - Built an interactive `view!` showcase mounting `rating_card::RatingCard` with live reactive controls, a slotted NV child, and an unregistered `LegacyUnregisteredBanner` node rendering the canonical magenta placeholder (`placeholder_label`).
+  - Registered working host factories for Desktop Skia (`NativeComponentSkiaSystem` painting distinct cards/pills/accents per `NvBinValue` prop state with `--headless-smoke` pixel-diff & event roundtrip verification) and Web/WASM (`<nv-rating-card>` Custom Element decoding `el.nvProps` `NvBinValue` bytes and dispatching bubbling `nv-native-component` `CustomEvent`s back to Rust, verified in live headless Chrome `tests/wasm_browser.rs`).
+- **Cross-host `RatingCard` factory suites**:
+  - Added shared C++20 `nv/native_component/testing/rating_card_codec.hpp` (`nv::host::BinReader`/`BinWriter`) and registered matching `RatingCard` factories decoding the same `NvBinValue` prop keys and emitting `onRate`/`onReset` events across Apple AppKit (`apple/Tests/behavior.mm`), GTK4 (`gtk/tests/behavior.cpp`), Qt 6 (`qt/tests/behavior.cpp`), portable C++ core (`cxx/tests/behavior.cpp`), Android Views (`NvNativeComponentAndroidComponentTest.kt`), Android Jetpack Compose (`NvNativeComponentComposeComponentTest.kt`), Dart (`dart/test/registry_test.dart`), and Flutter (`flutter/test/overlay_test.dart`).
+
+---
+
+## Cross-Host Rendering & Text Performance Pass (React Native PR Audit)
+
+- **Skia (`packages/backends/skia`)**:
+  - Added canonical local-space `InsetShadowPathKey` (`src/gpu/shadow_geometry.rs`) and bounded `SlabLru<InsetShadowPathKey, Path>` (`MAX_INSET_SHADOW_PATHS = 256`, `MAX_INSET_SHADOW_PATH_BYTES = 256 KiB`) in `SkiaRendererCaches` (`src/gpu/renderer_cache.rs`) with `MemoryPressureLevel` trimming (`src/gpu/memory_pressure.rs`) and `RendererCacheStats` counters. `draw_inset_shadow_cached` (`src/gpu/skia/primitives.rs`) now draws blurred inset `box-shadow`s with a cached non-volatile `FillType::EvenOdd` `Path` translated to `(inner_rect.x, inner_rect.y)` (bypassing Skia Ganesh's volatile-path lowering on blurred `draw_drrect` so GPU blur masks cache across frames and identical-sized cards; RN #59083), keeping crisp inset shadows on `draw_drrect`.
+  - Added `prefix_at_max_explicit_lines` (CRLF-safe) and `max_lines_shape_height` (`src/text/font_source.rs`) and wired the height cap into `shape_styled_buffer` and `build_paragraph_buffer` (`src/text/paragraph/mod.rs`) so `cosmic_text::Buffer::shape_until_scroll` stops allocating and shaping hidden paragraphs past `max_lines` (RN #59644).
+  - Verified 108/108 `nativeview-backend-skia --lib` tests, 4/4 `cache_zero_alloc` `CountingAlloc` tests (`frame_allocs == 0`, `inset_shadow_path_hits == 20`, `inset_shadow_path_misses == 0`), 0-warning `cargo clippy --all-targets -- -D warnings`, and Criterion benches (`skia_inset_shadow_blur_warm_64_cards` = `3.85 ms`, `skia_text_max_lines_2_over_400_paragraphs_cold` = `54.3 µs`).
+- **Android (`packages/backends/android`)**:
+  - Dirty-gated box paint/geometry fields on `NvViewStyle.ViewState` and `OutlineDrawable` (`NvViewStyle.java`, RN #59189, #59170) so opacity-only and z-index-only updates skip redundant `GradientDrawable` and `OutlineDrawable` invalidations.
+  - Added a bounded 256-entry `LruCache<String, Typeface>` and 1024-entry `LruCache<MeasureKey, float[]>` (bounded to strings `<= 512` chars, keyed on canonical `Float.floatToRawIntBits`) to `NvTextMeasurer.java` (RN #60464, #59153, #60599).
+  - Verified via `./scripts/test-android.sh :nativeview-backend-android:testDebugUnitTest` including `NvSceneRendererTest.opacityOnlyUpdateSkipsDrawableInvalidationAndTextMeasurerCachesExactFloats`.
+- **Apple (`packages/backends/apple`)**:
+  - Dirty-gated `CALayer` background, border, corner radius, mask, and outline `CGPath` updates in `apply_common_layer_style` (`Support.mm`, RN #59170) so opacity-only and z-index-only updates leave layer geometry and `CAShapeLayer.path` untouched while syncing sibling outline opacity/zPosition; cleared cached outline fields in `remove_outline_layer`.
+  - Verified via `nv_macos_shell_test` (`-Wall -Wextra -Werror -fsanitize=address,undefined`, 0 failures) including the opacity-only dirty-gating test.
+- **Backlog (`docs/BACKLOG.md`)**:
+  - Added remaining audited open and historical React Native PR items (`maintainVisibleContentPosition`, Android ADPF + 120 Hz frame-rate hints, viewport-banded clipping / fast clip-walk skip, incremental content bounds, idle view preallocation & text-stack warmup, off-main-thread text layout handoff / live font-scale invalidation / secure-input cache isolation, CSS `overflow: clip` / `border-curve: continuous` / `clip-path` / `fadingEdgeLength`, quantized network HTTP image fetch, and a11y/input traversal polish).
+
+---
+
 ## Native Darwin & Android Flutter Plugin Bridges for `packages/modules/webview` and `packages/modules/video` (`L1` → `L2`)
 
 - **`packages/modules/webview/flutter/` (`nativeview_webview_flutter`)**:

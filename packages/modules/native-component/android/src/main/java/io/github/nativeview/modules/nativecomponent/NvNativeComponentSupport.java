@@ -11,6 +11,7 @@ import io.github.nativeview.modules.nativecomponent.generated.NvNativeComponentP
 import io.github.nativeview.modules.nativecomponent.generated.NvNativeComponentTables.NativeComponent;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -68,16 +69,41 @@ public final class NvNativeComponentSupport {
     }
 
     /**
-     * A copy of the props resource {@code bytes} (from position to limit) when {@code kind} is the
-     * {@code nv.native_component} props kind and it fits {@code NATIVE_COMPONENT_MAX_PROPS_BYTES};
+     * Unwraps a {@code NativeComponentProps} {@code FlatResource} blob
+     * ({@code [u32 byte_len, payload, 0-pad to 4 B]}) when {@code kind} is the
+     * {@code nv.native_component} props kind and it passes Rust {@code NativeComponentProps::validate};
      * else empty props.
      */
     public static byte[] props(Key64 kind, ByteBuffer bytes) {
         if (bytes == null || !NativeComponent.PROPS_RESOURCE_KIND.equals(kind)) return NO_PROPS;
-        final int len = bytes.remaining();
-        if (len == 0 || len > NvNativeComponentPolicy.NATIVE_COMPONENT_MAX_PROPS_BYTES) return NO_PROPS;
+        final int rem = bytes.remaining();
+        if (rem < 4 || (rem & 3) != 0) return NO_PROPS;
+        final ByteBuffer dup = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        final int len = dup.getInt();
+        if (len <= 0 || len > NvNativeComponentPolicy.NATIVE_COMPONENT_MAX_PROPS_BYTES) return NO_PROPS;
+        final int padded = (len + 3) & ~3;
+        if (rem != 4 + padded) return NO_PROPS;
         final byte[] out = new byte[len];
-        bytes.duplicate().get(out);
+        dup.get(out);
+        for (int i = len; i < padded; i++) {
+            if (dup.get() != 0) return NO_PROPS;
+        }
         return out;
+    }
+
+    /**
+     * Wraps raw {@code NvBinValue} props bytes into the 4-byte-aligned {@code FlatResource} wire
+     * layout ({@code [u32 byte_len, payload, 0-pad to 4 B]}) produced by Rust
+     * {@code NativeComponentProps::write_words}.
+     */
+    public static byte[] encodePropsWords(byte[] raw) {
+        if (raw == null || raw.length > NvNativeComponentPolicy.NATIVE_COMPONENT_MAX_PROPS_BYTES) {
+            return NO_PROPS;
+        }
+        final int padded = (raw.length + 3) & ~3;
+        final ByteBuffer out = ByteBuffer.allocate(4 + padded).order(ByteOrder.LITTLE_ENDIAN);
+        out.putInt(raw.length);
+        out.put(raw);
+        return out.array();
     }
 }

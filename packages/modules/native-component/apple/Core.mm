@@ -245,8 +245,7 @@ class NativeComponentViewComponent final : public nv::apple::NativeViewComponent
   [[nodiscard]] std::vector<uint8_t> props_of(const nv::apple::TablePluginContext &ctx) const {
     if (ctx.resources == nil) return {};
     NSData *data = ctx.resources(resource_id(ctx.node_index), NV_TABLE_NATIVE_COMPONENT_PROPS_RESOURCE_KIND);
-    if (data.length > NV_NATIVE_COMPONENT_MAX_PROPS_BYTES) return {};
-    const auto bytes = bytes_of(data);
+    const auto bytes = nv::native_component::decode_props_words(bytes_of(data));
     return {bytes.begin(), bytes.end()};
   }
 

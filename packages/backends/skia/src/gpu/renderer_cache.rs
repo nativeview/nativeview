@@ -8,8 +8,8 @@ use std::sync::Arc;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::{DirectContext, DirectContextId};
 use skia_safe::{
-    surfaces, BlurStyle, Color, FontMgr, Image, ImageInfo, MaskFilter, Paint, PaintStyle, RRect,
-    Rect, TextBlob,
+    surfaces, BlurStyle, Color, FontMgr, Image, ImageInfo, MaskFilter, Paint, PaintStyle, Path,
+    PathBuilder, PathFillType, RRect, Rect, TextBlob,
 };
 #[cfg(test)]
 use skia_safe::Typeface;
@@ -18,7 +18,7 @@ use super::external_texture::ExternalTextureCache;
 use super::paragraph_blob::{CachedParagraphBlobs, MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES};
 use super::plugin::direct::{CacheOp, DirectCacheEntry, DirectPluginCache};
 use super::plugin_pictures::PluginPictureCache;
-use super::shadow_geometry::{ShadowNineSliceKey, ShadowNineSlicePlan};
+use super::shadow_geometry::{InsetShadowPathKey, ShadowNineSliceKey, ShadowNineSlicePlan};
 use super::skia_graphics::GradientScratch;
 use super::text_blob::{
     get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobKey, TypefaceBacking,
@@ -40,6 +40,8 @@ pub(crate) const MAX_MASK_FILTERS: usize = 64;
 pub(crate) const MAX_MASK_FILTER_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_SHADOW_TILES: usize = 128;
 pub(crate) const MAX_SHADOW_TILE_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_INSET_SHADOW_PATHS: usize = 256;
+pub(crate) const MAX_INSET_SHADOW_PATH_BYTES: usize = 256 * 1024;
 
 /// Live hit/miss/eviction telemetry snapshot for [`super::SkiaCanvasRenderer`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -64,6 +66,10 @@ pub struct RendererCacheStats {
     pub shadow_tile_hits: u64,
     /// Cached 9-slice shadow tile lookup misses.
     pub shadow_tile_misses: u64,
+    /// Cached non-volatile inset shadow `Path` lookup hits.
+    pub inset_shadow_path_hits: u64,
+    /// Cached non-volatile inset shadow `Path` lookup misses.
+    pub inset_shadow_path_misses: u64,
     /// Cumulative LRU evictions across all renderer caches.
     pub evictions: u64,
     /// Live entries in the `TextBlob` cache.
@@ -82,6 +88,8 @@ pub struct RendererCacheStats {
     pub mask_filter_entries: usize,
     /// Live entries in the 9-slice shadow tile cache.
     pub shadow_tile_entries: usize,
+    /// Live entries in the inset shadow `Path` cache.
+    pub inset_shadow_path_entries: usize,
     /// Estimated heap bytes held by cached typefaces.
     pub typeface_bytes: usize,
     /// Estimated heap bytes held by cached text blobs.
@@ -92,6 +100,8 @@ pub struct RendererCacheStats {
     pub mask_filter_bytes: usize,
     /// Estimated heap bytes held by cached shadow tiles.
     pub shadow_tile_bytes: usize,
+    /// Estimated heap bytes held by cached inset shadow paths.
+    pub inset_shadow_path_bytes: usize,
     /// Total estimated live heap bytes across all renderer caches.
     pub live_bytes: usize,
 }
@@ -107,6 +117,7 @@ pub(crate) struct SkiaRendererCaches {
     pub(crate) plugins: PluginPictureCache,
     pub(super) mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     pub(super) shadow_tiles: SlabLru<ShadowNineSliceKey, Image, FastBuildHasher>,
+    pub(super) inset_shadow_paths: SlabLru<InsetShadowPathKey, Path, FastBuildHasher>,
     pub(crate) shaped_scratch: SkiaShapedRuns,
     pub(crate) para_shaped_scratch: SkiaShapedParagraph,
     pub(crate) grad_scratch: GradientScratch,
@@ -140,6 +151,9 @@ impl SkiaRendererCaches {
             ),
             shadow_tiles: SlabLru::with_initial_capacity_and_hasher(
                 MAX_SHADOW_TILES, MAX_SHADOW_TILE_BYTES, 16, FastBuildHasher,
+            ),
+            inset_shadow_paths: SlabLru::with_initial_capacity_and_hasher(
+                MAX_INSET_SHADOW_PATHS, MAX_INSET_SHADOW_PATH_BYTES, 16, FastBuildHasher,
             ),
             shaped_scratch: SkiaShapedRuns::default(),
             para_shaped_scratch: SkiaShapedParagraph::default(),
@@ -189,24 +203,28 @@ impl SkiaRendererCaches {
         s.plugin_entries = self.plugins.len();
         s.mask_filter_entries = self.mask_filters.len();
         s.shadow_tile_entries = self.shadow_tiles.len();
+        s.inset_shadow_path_entries = self.inset_shadow_paths.len();
         s.evictions = self
             .base_typefaces
             .evictions()
             .saturating_add(self.text_blobs.evictions())
             .saturating_add(self.plugins.evictions())
             .saturating_add(self.mask_filters.evictions())
-            .saturating_add(self.shadow_tiles.evictions());
+            .saturating_add(self.shadow_tiles.evictions())
+            .saturating_add(self.inset_shadow_paths.evictions());
         s.typeface_bytes = raw_typeface_bytes;
         s.text_blob_bytes = self.text_blobs.live_bytes();
         s.plugin_bytes = self.plugins.live_bytes();
         s.mask_filter_bytes = self.mask_filters.live_bytes();
         s.shadow_tile_bytes = self.shadow_tiles.live_bytes();
+        s.inset_shadow_path_bytes = self.inset_shadow_paths.live_bytes();
         s.live_bytes = s
             .typeface_bytes
             .saturating_add(s.text_blob_bytes)
             .saturating_add(s.plugin_bytes)
             .saturating_add(s.mask_filter_bytes)
-            .saturating_add(s.shadow_tile_bytes);
+            .saturating_add(s.shadow_tile_bytes)
+            .saturating_add(s.inset_shadow_path_bytes);
         s
     }
 
@@ -274,6 +292,7 @@ impl SkiaRendererCaches {
         self.plugins.clear();
         self.mask_filters.clear();
         self.shadow_tiles.clear();
+        self.inset_shadow_paths.clear();
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         {
             self.active_context_id = None;
@@ -394,6 +413,36 @@ impl SkiaRendererCaches {
             .max(64);
         self.shadow_tiles.insert(plan.key, img, bytes);
         self.shadow_tiles.get_mut(&plan.key).map(|img| &*img)
+    }
+
+    /// Returns a borrowed cached non-volatile `EvenOdd` `Path` for a blurred inset `box-shadow`.
+    ///
+    /// Skia Ganesh lowers blurred `draw_drrect` calls into fresh volatile paths that bypass its
+    /// GPU blurred-mask cache; reusing a cached non-volatile `Path` lets Ganesh key and reuse the
+    /// blurred mask texture across frames and identical-sized cards.
+    pub(crate) fn get_or_create_inset_shadow_path(
+        &mut self,
+        key: InsetShadowPathKey,
+        outer_rrect: RRect,
+        hole_rrect: RRect,
+    ) -> &Path {
+        if self.inset_shadow_paths.get_mut(&key).is_some() {
+            self.stats.inset_shadow_path_hits = self.stats.inset_shadow_path_hits.saturating_add(1);
+            return self
+                .inset_shadow_paths
+                .get_mut(&key)
+                .expect("cached inset shadow path");
+        }
+        self.stats.inset_shadow_path_misses = self.stats.inset_shadow_path_misses.saturating_add(1);
+        let mut builder = PathBuilder::new();
+        builder.set_fill_type(PathFillType::EvenOdd);
+        builder.add_rrect(outer_rrect, None, None);
+        builder.add_rrect(hole_rrect, None, None);
+        let path = builder.detach();
+        self.inset_shadow_paths.insert(key, path, 512);
+        self.inset_shadow_paths
+            .get_mut(&key)
+            .expect("inserted inset shadow path")
     }
 
 
