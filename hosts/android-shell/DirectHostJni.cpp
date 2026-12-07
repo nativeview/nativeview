@@ -2,9 +2,7 @@
 // function pointers plus packed surface tokens for generated Kotlin `*HostBridge` leaves.
 #include "Surface.hpp"
 
-#include <cstdint>
 #include <limits>
-#include <span>
 #include <vector>
 
 extern "C" int32_t nv_runtime_register_wire_bridge(
@@ -23,17 +21,7 @@ void JavaHostBridge::release(JNIEnv* env) noexcept {
   byte_array_cls = nullptr;
 }
 
-}  // namespace nv::android
-
 namespace {
-
-using nv::android::AndroidSurface;
-using nv::android::clear_exception;
-using nv::android::direct_buffer_span;
-using nv::android::owned_surface;
-using nv::android::status_of;
-using nv::android::surface_of;
-using nv::android::with_env;
 
 const NvRuntimeApi* linked_runtime_api() noexcept {
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
@@ -94,26 +82,12 @@ int32_t on_host_invoke(void* host_ctx, uint32_t service_id, uint32_t method_id, 
                                         static_cast<jint>(service_id), static_cast<jint>(method_id),
                                         static_cast<jlong>(request_id), jreq, out_holder);
     env->DeleteLocalRef(jreq);
-    if (env->ExceptionCheck()) {
-      env->DeleteLocalRef(out_holder);
-      rc = NV_HOST_INTERNAL_ERROR;
-      return;
-    }
-    if (jrc != NV_HOST_OK) {
-      env->DeleteLocalRef(out_holder);
-      rc = static_cast<int32_t>(jrc);
-      return;
-    }
+    if (env->ExceptionCheck()) { env->DeleteLocalRef(out_holder); rc = NV_HOST_INTERNAL_ERROR; return; }
+    if (jrc != NV_HOST_OK) { env->DeleteLocalRef(out_holder); rc = static_cast<int32_t>(jrc); return; }
     auto reply = static_cast<jbyteArray>(env->GetObjectArrayElement(out_holder, 0));
     env->DeleteLocalRef(out_holder);
-    if (env->ExceptionCheck()) {
-      rc = NV_HOST_INTERNAL_ERROR;
-      return;
-    }
-    if (reply == nullptr) {
-      rc = NV_HOST_OK;
-      return;
-    }
+    if (env->ExceptionCheck()) { rc = NV_HOST_INTERNAL_ERROR; return; }
+    if (reply == nullptr) { rc = NV_HOST_OK; return; }
     const jsize rlen = env->GetArrayLength(reply);
     const size_t reply_len = rlen > 0 ? static_cast<size_t>(rlen) : 0u;
     if (out_len != nullptr) *out_len = reply_len;
@@ -328,3 +302,5 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_publishHostC
 }
 
 }  // extern "C"
+
+}  // namespace nv::android

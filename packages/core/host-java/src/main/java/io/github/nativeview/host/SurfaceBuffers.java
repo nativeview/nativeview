@@ -35,27 +35,20 @@ final class SurfaceBuffers {
         this.ring = new EventRingWriter(ByteBuffer.allocateDirect(RuntimeSurface.INITIAL_RING_BYTES), surfaceId);
     }
 
-    void setFrameScheduler(FrameScheduler scheduler) {
-        if (this.frameScheduler != null) this.frameScheduler.cancel();
-        this.frameScheduler = scheduler;
-    }
-
-    void cancelPendingTicks() {
-        if (frameScheduler != null) frameScheduler.cancel();
-    }
+    void setFrameScheduler(FrameScheduler scheduler) { if (this.frameScheduler != null) this.frameScheduler.cancel(); this.frameScheduler = scheduler; }
+    void cancelPendingTicks() { if (frameScheduler != null) frameScheduler.cancel(); }
+    EventRingWriter ring() { return ring; }
+    SceneReader reader() { return reader; }
+    long[] header() { return header; }
+    ByteBuffer[] slabs() { return slabs; }
+    ByteBuffer stageBytes(byte[] bytes) { return scratch.of(bytes); }
+    Key64 resourceKind() { return Key64.of(kind[0]); }
 
     int tickAndSchedule(long handle, Runnable scheduledTickTask, Runnable wakeFallbackTask) {
-        tickOut[0] = 0;
-        tickOut[1] = NvRuntimeAbi.TICK_DEMAND_IDLE;
-        tickOut[2] = 0;
+        tickOut[0] = 0; tickOut[1] = NvRuntimeAbi.TICK_DEMAND_IDLE; tickOut[2] = 0;
         final long nowNanos = System.nanoTime();
-        final int st = NativeRuntime.tickEx(
-                handle, tickSeconds(nowNanos), elapsedMs(clockOriginNanos, nowNanos), tickOut);
-        if (st != NvRuntimeAbi.STATUS_OK) {
-            hasLastTick = false;
-            cancelPendingTicks();
-            return -1;
-        }
+        final int st = NativeRuntime.tickEx(handle, tickSeconds(nowNanos), elapsedMs(clockOriginNanos, nowNanos), tickOut);
+        if (st != NvRuntimeAbi.STATUS_OK) { hasLastTick = false; cancelPendingTicks(); return -1; }
         final int demand = tickOut[1];
         if (demand != NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) hasLastTick = false;
         dispatchTickDemand(demand, tickOut[2], frameScheduler, scheduledTickTask, wakeFallbackTask);
@@ -63,65 +56,32 @@ final class SurfaceBuffers {
     }
 
     private float tickSeconds(long now) {
-        final boolean hadPrev = hasLastTick;
-        final long prev = lastTickNanos;
-        lastTickNanos = now;
-        hasLastTick = true;
+        final boolean hadPrev = hasLastTick; final long prev = lastTickNanos;
+        lastTickNanos = now; hasLastTick = true;
         return hadPrev ? clampTickSeconds(now - prev) : 0f;
     }
 
-    static long elapsedMs(long originNanos, long nowNanos) {
-        final long diff = nowNanos - originNanos;
-        return diff <= 0L ? 0L : diff / 1_000_000L;
-    }
+    static long elapsedMs(long originNanos, long nowNanos) { final long diff = nowNanos - originNanos; return diff <= 0L ? 0L : diff / 1_000_000L; }
+    static float clampTickSeconds(long deltaNanos) { return deltaNanos <= 0L ? 0f : Math.min(deltaNanos / 1e9f, RuntimeSurface.MAX_TICK_SECONDS); }
 
-    static float clampTickSeconds(long deltaNanos) {
-        return deltaNanos <= 0L ? 0f : Math.min(deltaNanos / 1e9f, RuntimeSurface.MAX_TICK_SECONDS);
-    }
-
-    static void dispatchTickDemand(
-            int demand, int nextTickMs, FrameScheduler scheduler, Runnable task, Runnable fallbackWake) {
+    static void dispatchTickDemand(int demand, int nextTickMs, FrameScheduler scheduler, Runnable task, Runnable fallbackWake) {
         if (scheduler == null) {
-            if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME && fallbackWake != null) {
-                fallbackWake.run();
-            }
+            if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME && fallbackWake != null) fallbackWake.run();
             return;
         }
-        if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) {
-            scheduler.postNextFrame(task);
-        } else if (demand == NvRuntimeAbi.TICK_DEMAND_AFTER_MS) {
-            scheduler.postDelayed(task, Math.max(1L, Integer.toUnsignedLong(nextTickMs)));
-        } else {
-            scheduler.cancel();
-        }
+        if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) scheduler.postNextFrame(task);
+        else if (demand == NvRuntimeAbi.TICK_DEMAND_AFTER_MS) scheduler.postDelayed(task, Math.max(1L, Integer.toUnsignedLong(nextTickMs)));
+        else scheduler.cancel();
     }
 
     static int mapTrimMemoryLevel(int androidTrimLevel) {
         if (androidTrimLevel >= 80 || androidTrimLevel == 15) return NvAbi.MEMORY_PRESSURE_CRITICAL;
         if (androidTrimLevel >= 20) return NvAbi.MEMORY_PRESSURE_BACKGROUND;
-        if (androidTrimLevel >= 5) return NvAbi.MEMORY_PRESSURE_MODERATE;
-        return 0;
-    }
-
-    EventRingWriter ring() {
-        return ring;
-    }
-
-    SceneReader reader() {
-        return reader;
-    }
-
-    long[] header() {
-        return header;
-    }
-
-    ByteBuffer[] slabs() {
-        return slabs;
+        return androidTrimLevel >= 5 ? NvAbi.MEMORY_PRESSURE_MODERATE : 0;
     }
 
     int writeEventBatch(FrameHost.EventWriter writer, boolean inFrame, IntSupplier flushBeforeGrow) {
-        final int count = ring.count();
-        final int arenaLength = ring.arenaLength();
+        final int count = ring.count(), arenaLength = ring.arenaLength();
         try {
             writer.write(ring);
             return NvRuntimeAbi.STATUS_OK;
@@ -141,32 +101,27 @@ final class SurfaceBuffers {
             return useEx
                     ? NativeRuntime.dispatchEventsEx(handle, ring.buffer(), ring.length(), out, outDisposition)
                     : NativeRuntime.dispatchEvents(handle, ring.buffer(), ring.length(), out);
-        } finally {
-            ring.reset();
-        }
+        } finally { ring.reset(); }
     }
 
     static void splitDispositionWord(int[] outDisposition) {
-        if (outDisposition != null && outDisposition.length > 0) {
-            // The C ABI word carries the disposition in its low byte and `POINTER_OUTCOME_*` above it.
-            final int word = outDisposition[0];
-            outDisposition[0] = word & NvRuntimeAbi.INPUT_DISPOSITION_MASK;
-            if (outDisposition.length > 1) outDisposition[1] = word & ~NvRuntimeAbi.INPUT_DISPOSITION_MASK;
-        }
+        if (outDisposition == null || outDisposition.length == 0) return;
+        // The C ABI word carries the disposition in its low byte and `POINTER_OUTCOME_*` above it.
+        final int word = outDisposition[0];
+        outDisposition[0] = word & NvRuntimeAbi.INPUT_DISPOSITION_MASK;
+        if (outDisposition.length > 1) outDisposition[1] = word & ~NvRuntimeAbi.INPUT_DISPOSITION_MASK;
     }
 
     static void resetDisposition(int[] outDisposition) {
-        if (outDisposition != null && outDisposition.length > 0) {
-            outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
-            if (outDisposition.length > 1) outDisposition[1] = 0;
-        }
+        if (outDisposition == null || outDisposition.length == 0) return;
+        outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        if (outDisposition.length > 1) outDisposition[1] = 0;
     }
 
     boolean growAndRetry(FrameHost.EventWriter writer) {
         for (int cap = ring.capacity() * 2; cap <= RuntimeSurface.MAX_RING_BYTES; cap *= 2) {
             final EventRingWriter grown = ring.copyTo(ByteBuffer.allocateDirect(cap));
-            final int count = grown.count();
-            final int arenaLength = grown.arenaLength();
+            final int count = grown.count(), arenaLength = grown.arenaLength();
             try {
                 writer.write(grown);
                 ring = grown;
@@ -185,18 +140,14 @@ final class SurfaceBuffers {
             deferredScrollDeltas = Arrays.copyOf(deferredScrollDeltas, deferredScrolls * 4);
         }
         deferredScrollIds[deferredScrolls] = nodeId;
-        deferredScrollDeltas[deferredScrolls * 2] = dx;
-        deferredScrollDeltas[deferredScrolls * 2 + 1] = dy;
+        deferredScrollDeltas[deferredScrolls * 2] = dx; deferredScrollDeltas[deferredScrolls * 2 + 1] = dy;
         deferredScrolls++;
         return NvRuntimeAbi.STATUS_OK;
     }
 
     boolean replayDeferredScrolls(long handle) {
         final boolean scrolled = deferredScrolls > 0;
-        for (int i = 0; i < deferredScrolls; i++) {
-            NativeRuntime.scrollBy(handle, deferredScrollIds[i], deferredScrollDeltas[i * 2],
-                    deferredScrollDeltas[i * 2 + 1], scrollOut);
-        }
+        for (int i = 0; i < deferredScrolls; i++) NativeRuntime.scrollBy(handle, deferredScrollIds[i], deferredScrollDeltas[i * 2], deferredScrollDeltas[i * 2 + 1], scrollOut);
         deferredScrolls = 0;
         return scrolled;
     }
@@ -206,9 +157,7 @@ final class SurfaceBuffers {
         int acq = NativeRuntime.acquireScene(handle, header, slabs);
         if (acq == NvRuntimeAbi.STATUS_INVALID_ARG) {
             final int needed = (int) Math.min(header[NvJniFrame.H_TABLE_COUNT], NvJniFrame.MAX_TABLES);
-            if (needed > 0
-                    && (header.length < NvJniFrame.headerLen(needed)
-                            || slabs.length < NvJniFrame.slabsLen(needed))) {
+            if (needed > 0 && (header.length < NvJniFrame.headerLen(needed) || slabs.length < NvJniFrame.slabsLen(needed))) {
                 final int cap = Math.min(NvJniFrame.MAX_TABLES, Math.max(needed, RuntimeSurface.INITIAL_TABLE_CAPACITY));
                 header = new long[NvJniFrame.headerLen(cap)];
                 slabs = new ByteBuffer[NvJniFrame.slabsLen(cap)];
@@ -225,14 +174,8 @@ final class SurfaceBuffers {
         NativeRuntime.releaseScene(handle);
     }
 
-    ByteBuffer stageBytes(byte[] bytes) {
-        return scratch.of(bytes);
-    }
-
     SurfaceMeasure measureSurface(long handle, float minW, float minH, float maxW, float maxH, int flags) {
-        if (NativeRuntime.measureSurface(handle, minW, minH, maxW, maxH, flags, measureOut) != NvRuntimeAbi.STATUS_OK) {
-            return null;
-        }
+        if (NativeRuntime.measureSurface(handle, minW, minH, maxW, maxH, flags, measureOut) != NvRuntimeAbi.STATUS_OK) return null;
         return new SurfaceMeasure(measureOut[0], measureOut[1], measureOut[2], measureOut[3]);
     }
 
@@ -241,9 +184,5 @@ final class SurfaceBuffers {
         if (!inFrame || handle == 0L) return null;
         final ByteBuffer b = NativeRuntime.resource(handle, id, kind);
         return b == null ? null : b.duplicate();
-    }
-
-    Key64 resourceKind() {
-        return Key64.of(kind[0]);
     }
 }

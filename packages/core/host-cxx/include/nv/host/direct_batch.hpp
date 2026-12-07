@@ -3,15 +3,6 @@
 // `write_batch_header`, `read_batch_header`). Included by `nv/host/direct_hybrid.hpp`.
 #pragma once
 
-#include <atomic>
-#include <cstddef>
-#include <cstdint>
-#include <optional>
-#include <span>
-#include <string>
-#include <utility>
-#include <vector>
-
 namespace nv::host {
 
 /// Allocates a process-unique non-zero batch generation token (`0` is skipped on wrap).
@@ -26,11 +17,7 @@ namespace nv::host {
 /// Lossless fail-fast exception thrown by generated C++20 `#[batchable]` clients and reply readers.
 class BatchError : public DirectError {
  public:
-  BatchError(
-      int32_t code,
-      std::optional<uint32_t> op_index,
-      const std::string& detail,
-      bool wrong_batch = false)
+  BatchError(int32_t code, std::optional<uint32_t> op_index, const std::string& detail, bool wrong_batch = false)
       : DirectError(code, detail), op_index_(op_index), wrong_batch_(wrong_batch) {}
 
   [[nodiscard]] std::optional<uint32_t> op_index() const noexcept { return op_index_; }

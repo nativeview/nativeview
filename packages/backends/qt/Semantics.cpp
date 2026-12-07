@@ -7,8 +7,6 @@
 
 #include <QAccessibleWidget>
 #include <QKeyEvent>
-#include <QWidget>
-
 #include <mutex>
 
 namespace nv::qt {

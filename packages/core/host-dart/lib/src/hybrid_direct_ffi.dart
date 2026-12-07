@@ -1,20 +1,11 @@
 part of 'hybrid_ffi.dart';
 
 /// Dart signature matching [NvBytesSinkNative].
-typedef NvBytesSinkDart = void Function(
-  ffi.Pointer<ffi.Void> userCtx,
-  ffi.Pointer<ffi.Uint8> ptr,
-  int len,
-);
+typedef NvBytesSinkDart = void Function(ffi.Pointer<ffi.Void> userCtx, ffi.Pointer<ffi.Uint8> ptr, int len);
 
 /// Dart signature matching [NvAsyncBytesDoneNative].
 typedef NvAsyncBytesDoneDart = void Function(
-  ffi.Pointer<ffi.Void> userCtx,
-  int requestId,
-  int status,
-  ffi.Pointer<ffi.Uint8> ptr,
-  int len,
-);
+    ffi.Pointer<ffi.Void> userCtx, int requestId, int status, ffi.Pointer<ffi.Uint8> ptr, int len);
 
 /// Dart signature matching [NvDirectRegisterOpsNative].
 typedef NvDirectRegisterOpsDart = int Function(

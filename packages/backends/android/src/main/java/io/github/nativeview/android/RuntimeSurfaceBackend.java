@@ -10,9 +10,7 @@ import java.nio.ByteBuffer;
 final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend {
     private final RuntimeSurface surface;
 
-    RuntimeSurfaceBackend(RuntimeSurface surface) {
-        this.surface = surface;
-    }
+    RuntimeSurfaceBackend(RuntimeSurface surface) { this.surface = surface; }
 
     @Override public void setFrameListener(FrameListener l) { surface.setFrameConsumer(l::onFrame); }
     @Override public void setEmittedEventConsumer(RuntimeSurface.EmittedEventConsumer c) { surface.setEmittedEventConsumer(c); }
@@ -26,12 +24,8 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
     @Override public int setTextMeasurer(NativeRuntime.TextMeasurer m) { return surface.setTextMeasurer(m); }
     @Override public int setProps(byte[] map, boolean[] changed) { return surface.setProps(map, changed); }
     @Override public byte[] drainEmittedEvents() { return surface.drainEmittedEvents(); }
-    @Override public int measureSurface(float minW, float minH, float maxW, float maxH, int f, float[] out) {
-        return surface.measureSurface(minW, minH, maxW, maxH, f, out);
-    }
-    @Override public SurfaceMeasure measureSurface(float minW, float minH, float maxW, float maxH, int f) {
-        return surface.measureSurface(minW, minH, maxW, maxH, f);
-    }
+    @Override public int measureSurface(float minW, float minH, float maxW, float maxH, int f, float[] out) { return surface.measureSurface(minW, minH, maxW, maxH, f, out); }
+    @Override public SurfaceMeasure measureSurface(float minW, float minH, float maxW, float maxH, int f) { return surface.measureSurface(minW, minH, maxW, maxH, f); }
     @Override public int setIntrinsicSizeInvalidatedListener(Runnable l) { return surface.setIntrinsicSizeInvalidatedListener(l); }
     @Override public int pushHostEvent(int sid, int eid, byte[] pay) { return surface.hostIngress().pushHostEvent(sid, eid, pay); }
     @Override public int notifyMemoryPressure(int level) { return surface.notifyMemoryPressure(level); }
@@ -43,9 +37,7 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
     @Override public boolean dispatchesSynchronously() { return surface.dispatchesSynchronously(); }
     @Override public int scrollBy(int nodeId, float dx, float dy) { return surface.scrollBy(nodeId, dx, dy); }
     @Override public long pressHit(float x, float y) { return surface.pressHit(x, y); }
-    @Override public int focusTraverse(int cur, int dir, int flags, int[] outTarget, int[] outFlags) {
-        return surface.focusTraverse(cur, dir, flags, outTarget, outFlags);
-    }
+    @Override public int focusTraverse(int cur, int dir, int flags, int[] outTarget, int[] outFlags) { return surface.focusTraverse(cur, dir, flags, outTarget, outFlags); }
     @Override public ByteBuffer resource(int id) { return surface.resource(id); }
     @Override public Key64 resourceKind() { return surface.resourceKind(); }
     @Override public void close() { surface.close(); }

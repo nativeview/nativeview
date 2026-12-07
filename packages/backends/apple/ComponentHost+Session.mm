@@ -27,13 +27,9 @@ std::string strip_transport_query(std::string_view uri, std::string_view append_
   std::string kept = qpos == std::string_view::npos ? std::string() : host::url_detail::strip_transport_query(uri.substr(qpos + 1u));
   if (!append_transport.empty()) {
     if (!kept.empty()) kept.push_back('&');
-    kept.append("transport=");
-    kept.append(append_transport);
+    kept.append("transport=").append(append_transport);
   }
-  if (!kept.empty()) {
-    out.push_back('?');
-    out.append(kept);
-  }
+  if (!kept.empty()) out.append("?").append(kept);
   return out;
 }
 
