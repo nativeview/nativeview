@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CheckboxDefaults
@@ -175,6 +176,7 @@ class NvCheckboxComposeComponent : NvComposeNativeViewComponent {
         val checkmarkColor = Color(Rgba.toArgb(NvCheckboxPolicy.CHECKBOX_CHECK_RGBA.toInt()))
 
         val containerMod = alphaMod
+            .applyNvVisualBox(node.box)
             .clipToBounds()
             .then(
                 if (node.pointerEventsNone) {
@@ -207,7 +209,9 @@ class NvCheckboxComposeComponent : NvComposeNativeViewComponent {
             )
         val innerMod = (
             if (node.width > 0f && node.height > 0f && (node.width < 24f || node.height < 24f)) {
-                Modifier.scale(minOf(node.width / 24f, node.height / 24f).coerceIn(0.1f, 1f))
+                Modifier
+                    .requiredSize(24.dp)
+                    .scale(minOf(node.width / 24f, node.height / 24f).coerceIn(0.1f, 1f))
             } else {
                 Modifier
             }

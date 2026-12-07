@@ -71,8 +71,9 @@ void runSliderSuite(SliderCheck c) {
   c.eq(table.boolean(1, SliderTable.disabled), true, 'authored disabled');
   c.eq(table.boolean(1, SliderTable.vertical), true, 'authored vertical');
 
-  // IEEE-754 f32 payload codec roundtrip & non-finite rejection.
+  // IEEE-754 f32 payload codec roundtrip, -0.0 canonicalization, & non-finite rejection.
   c.eq(decodeSliderValueBits(encodeSliderValueBits(37.25)), 37.25, 'f32 roundtrip');
+  c.eq(encodeSliderValueBits(-0.0), 0, 'f32 canonicalizes -0.0 to +0.0 bits');
   c.eq(decodeSliderValueBits(encodeSliderValueBits(double.nan)), null, 'f32 rejects NaN');
   c.eq(decodeSliderValueBits(encodeSliderValueBits(double.infinity)), null, 'f32 rejects +inf');
   c.eq(decodeSliderValueBits(encodeSliderValueBits(double.negativeInfinity)), null, 'f32 rejects -inf');
@@ -80,6 +81,11 @@ void runSliderSuite(SliderCheck c) {
   // Quantization & fraction parity with Rust.
   c.eq(quantizeSliderValue(23.0, 0.0, 100.0, 5.0), 25.0, 'step quantize');
   c.eq(quantizeSliderValue(10.0, 0.0, 10.0, 3.0), 10.0, 'non-dividing max reachable');
+  c.eq(quantizeSliderValue(9.6, 0.0, 10.0, 3.0), 10.0, 'near-max non-dividing snaps to max');
+  c.eq(quantizeSliderValue(9.99, 0.0, 10.0, 3.0), 10.0, 'very-near-max non-dividing snaps to max');
+  c.eq(quantizeSliderValue(9.4, 0.0, 10.0, 3.0), 9.0, 'closer to last grid stays on grid');
+  c.eq(quantizeSliderValue(1.5, 0.0, 10.0, 1.0), 2.0, 'half-away-from-zero odd');
+  c.eq(quantizeSliderValue(2.5, 0.0, 10.0, 1.0), 3.0, 'half-away-from-zero even');
   c.eq(quantizeSliderValue(23.0, 100.0, 0.0, 5.0), 25.0, 'inverted bounds quantize');
   c.eq(quantizeSliderValue(double.nan, 10.0, 50.0, 5.0), 10.0, 'NaN value snaps to lo');
   c.eq(quantizeSliderValue(25.0, double.nan, 50.0, 5.0), 0.0, 'NaN bound snaps to 0');

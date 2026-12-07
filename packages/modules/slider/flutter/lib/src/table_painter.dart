@@ -1,6 +1,7 @@
-/// Opt-in [NvTablePainter] for `nv.slider` ([SliderTable]) painting a horizontal or vertical
-/// rounded rail, active fill segment, and circular thumb on Flutter's [Canvas] when no live
-/// [NvSliderFlutterOverlay] widget is mounted, deferring cleanly when visual children exist.
+/// Opt-in [NvTablePainter] for `nv.slider` ([SliderTable]) painting a horizontal (LTR/RTL) or
+/// vertical rounded rail clamped to `[thumbR, extent - thumbR]`, active fill segment, and circular
+/// thumb on Flutter's [Canvas] when no live [NvSliderFlutterOverlay] widget is mounted, deferring
+/// cleanly when visual children exist.
 library;
 
 import 'dart:math' as math;
@@ -12,7 +13,8 @@ import 'package:nativeview_slider_dart/nativeview_slider_dart.dart';
 import 'resolve.dart';
 
 /// `nv.slider` (`packages/modules/slider`): paints a rounded rail + fill + thumb matching
-/// `nativeview-slider-skia`, honoring `tint`, `Visual.background`, and single-applied opacity.
+/// `nativeview-slider-skia`, honoring `tint`, `Visual.background`, RTL horizontal mirroring,
+/// clamped `[thumbR, extent - thumbR]` rail bounds, and single-`saveLayer` disabled dimming.
 final class NvSliderTablePainter extends NvTablePainter {
   NvSliderTablePainter();
 
@@ -51,11 +53,8 @@ final class NvSliderTablePainter extends NvTablePainter {
     final frac = sliderFraction(decoded.value, decoded.min, decoded.max);
 
     // `NvScenePainter._node` already wraps explicit `Visual.opacity < 1.0` in `pushOpacity`/`saveLayer`;
-    // only dim here for implicit disabled state so opacity is never double-applied.
-    final alphaFactor = (!st.hasExplicitOpacity && st.effectiveDisabled)
-        ? nvSliderDisabledOpacity
-        : 1.0;
-    Color col(int rgba) => nvColor(sliderScaleAlpha(rgba, alphaFactor));
+    // isolate implicit disabled dimming in a single `saveLayer` so rail + thumb never double-blend.
+    final dimDisabled = !st.hasExplicitOpacity && st.effectiveDisabled;
 
     final w = rect.width;
     final h = rect.height;
@@ -72,76 +71,116 @@ final class NvSliderTablePainter extends NvTablePainter {
       } else {
         canvas.clipRect(rect);
       }
-
-      final double thumbCx;
-      final double thumbCy;
-      if (decoded.vertical) {
-        final cx = rect.left + w * 0.5;
-        final railX = cx - railThick * 0.5;
-        final travel = math.max(0.0, h - thumbD);
-        final cy = rect.top + thumbR + travel * (1.0 - frac);
-
-        final inactiveH = (cy - rect.top).clamp(0.0, h);
-        if (inactiveH > 0.0) {
-          _fill.color = col(st.trackRgba);
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(railX, rect.top, railThick, inactiveH),
-              Radius.circular(railR),
-            ),
-            _fill,
-          );
-        }
-        final fillH = (rect.bottom - cy).clamp(0.0, h);
-        if (fillH > 0.0) {
-          _fill.color = col(st.activeRgba);
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(railX, cy, railThick, fillH),
-              Radius.circular(railR),
-            ),
-            _fill,
-          );
-        }
-        thumbCx = cx;
-        thumbCy = cy;
-      } else {
-        final cy = rect.top + h * 0.5;
-        final railY = cy - railThick * 0.5;
-        final travel = math.max(0.0, w - thumbD);
-        final cx = rect.left + thumbR + travel * frac;
-
-        final inactiveW = (rect.right - cx).clamp(0.0, w);
-        if (inactiveW > 0.0) {
-          _fill.color = col(st.trackRgba);
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(cx, railY, inactiveW, railThick),
-              Radius.circular(railR),
-            ),
-            _fill,
-          );
-        }
-        final fillW = (cx - rect.left).clamp(0.0, w);
-        if (fillW > 0.0) {
-          _fill.color = col(st.activeRgba);
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(rect.left, railY, fillW, railThick),
-              Radius.circular(railR),
-            ),
-            _fill,
-          );
-        }
-        thumbCx = cx;
-        thumbCy = cy;
+      if (dimDisabled) {
+        canvas.saveLayer(
+          rect,
+          Paint()..color = const Color.fromRGBO(0, 0, 0, nvSliderDisabledOpacity),
+        );
       }
+      try {
+        final double thumbCx;
+        final double thumbCy;
+        if (decoded.vertical) {
+          final cx = rect.left + w * 0.5;
+          final railX = cx - railThick * 0.5;
+          final railStart = rect.top + thumbR;
+          final railEnd = rect.bottom - thumbR;
+          final travel = math.max(0.0, railEnd - railStart);
+          final cy = railStart + travel * (1.0 - frac);
 
-      _fill.color = col(st.thumbRgba);
-      canvas.drawCircle(Offset(thumbCx, thumbCy), thumbR, _fill);
-      if (thumbR > 2.0) {
-        _stroke.color = col(st.thumbBorderRgba);
-        canvas.drawCircle(Offset(thumbCx, thumbCy), math.max(0.5, thumbR - 0.5), _stroke);
+          final inactiveH = (cy - railStart).clamp(0.0, travel);
+          if (inactiveH > 0.0) {
+            _fill.color = nvColor(st.trackRgba);
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromLTWH(railX, railStart, railThick, inactiveH),
+                Radius.circular(railR),
+              ),
+              _fill,
+            );
+          }
+          final fillH = (railEnd - cy).clamp(0.0, travel);
+          if (fillH > 0.0) {
+            _fill.color = nvColor(st.activeRgba);
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromLTWH(railX, cy, railThick, fillH),
+                Radius.circular(railR),
+              ),
+              _fill,
+            );
+          }
+          thumbCx = cx;
+          thumbCy = cy;
+        } else {
+          final cy = rect.top + h * 0.5;
+          final railY = cy - railThick * 0.5;
+          final railStart = rect.left + thumbR;
+          final railEnd = rect.right - thumbR;
+          final travel = math.max(0.0, railEnd - railStart);
+          final cx = decoded.isRtl ? (railEnd - travel * frac) : (railStart + travel * frac);
+
+          if (decoded.isRtl) {
+            final inactiveW = (cx - railStart).clamp(0.0, travel);
+            if (inactiveW > 0.0) {
+              _fill.color = nvColor(st.trackRgba);
+              canvas.drawRRect(
+                RRect.fromRectAndRadius(
+                  Rect.fromLTWH(railStart, railY, inactiveW, railThick),
+                  Radius.circular(railR),
+                ),
+                _fill,
+              );
+            }
+            final fillW = (railEnd - cx).clamp(0.0, travel);
+            if (fillW > 0.0) {
+              _fill.color = nvColor(st.activeRgba);
+              canvas.drawRRect(
+                RRect.fromRectAndRadius(
+                  Rect.fromLTWH(cx, railY, fillW, railThick),
+                  Radius.circular(railR),
+                ),
+                _fill,
+              );
+            }
+          } else {
+            final inactiveW = (railEnd - cx).clamp(0.0, travel);
+            if (inactiveW > 0.0) {
+              _fill.color = nvColor(st.trackRgba);
+              canvas.drawRRect(
+                RRect.fromRectAndRadius(
+                  Rect.fromLTWH(cx, railY, inactiveW, railThick),
+                  Radius.circular(railR),
+                ),
+                _fill,
+              );
+            }
+            final fillW = (cx - railStart).clamp(0.0, travel);
+            if (fillW > 0.0) {
+              _fill.color = nvColor(st.activeRgba);
+              canvas.drawRRect(
+                RRect.fromRectAndRadius(
+                  Rect.fromLTWH(railStart, railY, fillW, railThick),
+                  Radius.circular(railR),
+                ),
+                _fill,
+              );
+            }
+          }
+          thumbCx = cx;
+          thumbCy = cy;
+        }
+
+        _fill.color = nvColor(st.thumbRgba);
+        canvas.drawCircle(Offset(thumbCx, thumbCy), thumbR, _fill);
+        if (thumbR > 2.0) {
+          _stroke.color = nvColor(st.thumbBorderRgba);
+          canvas.drawCircle(Offset(thumbCx, thumbCy), math.max(0.5, thumbR - 0.5), _stroke);
+        }
+      } finally {
+        if (dimDisabled) {
+          canvas.restore();
+        }
       }
     } finally {
       canvas.restore();

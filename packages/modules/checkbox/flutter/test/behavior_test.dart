@@ -295,4 +295,70 @@ void main() {
       (240, 180, 90, 255),
     );
   });
+
+  test(
+      'NvCheckboxTablePainter preserves square borderRadius=0, uses accent fill on checked+background, caps tiny rects, and dims disabled in one saveLayer',
+      () async {
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvCheckboxTablePainter()]);
+    addTearDown(painter.dispose);
+
+    // 1. Explicit border_radius=0.0 paired with Visual.background paints square corner pixel (0, 0).
+    final bSquare = SceneBuilder();
+    final rSquare = bSquare.node(const Rect.fromLTWH(0, 0, 24, 24));
+    final cSquare = bSquare.node(const Rect.fromLTWH(0, 0, 24, 24), parent: rSquare);
+    bSquare
+      ..pinSlot(_checkboxShape, 24)
+      ..bits(_checkboxShape, cSquare, CheckboxTable.state, NvCheckboxState.unchecked)
+      ..bits(visualShape, cSquare, VisualTable.background, packRgba(240, 180, 90))
+      ..f32(visualShape, cSquare, VisualTable.borderRadius, 0.0)
+      ..primarySlot(cSquare, 24);
+    final rgbaSquare = await _renderRgba(bSquare.tree(), painter, 24, 24);
+    expect(rgbaSquare.getUint8(3), 255, reason: 'square corner (0, 0) must be opaque');
+
+    // 2. Checked checkbox with Visual.background still fills active box with accentRgba (matching overlay).
+    final accent = packRgba(16, 185, 129);
+    final bActive = SceneBuilder();
+    final rActive = bActive.node(const Rect.fromLTWH(0, 0, 24, 24));
+    final cActive = bActive.node(const Rect.fromLTWH(0, 0, 24, 24), parent: rActive);
+    bActive
+      ..pinSlot(_checkboxShape, 24)
+      ..bits(_checkboxShape, cActive, CheckboxTable.state, NvCheckboxState.checked)
+      ..optBits(_checkboxShape, cActive, CheckboxTable.tint, accent)
+      ..bits(visualShape, cActive, VisualTable.background, packRgba(240, 180, 90))
+      ..primarySlot(cActive, 24);
+    final rgbaActive = await _renderRgba(bActive.tree(), painter, 24, 24);
+    final cornerOff = ((4 * 24) + 4) * 4;
+    expect(
+      (rgbaActive.getUint8(cornerOff), rgbaActive.getUint8(cornerOff + 1), rgbaActive.getUint8(cornerOff + 2)),
+      (16, 185, 129),
+    );
+
+    // 3. Tiny rect (3x3 < 4.0) paints box cleanly without mark overflow or exception.
+    final bTiny = SceneBuilder();
+    final rTiny = bTiny.node(const Rect.fromLTWH(0, 0, 8, 8));
+    final cTiny = bTiny.node(const Rect.fromLTWH(2, 2, 3, 3), parent: rTiny);
+    bTiny
+      ..pinSlot(_checkboxShape, 24)
+      ..bits(_checkboxShape, cTiny, CheckboxTable.state, NvCheckboxState.checked)
+      ..optBits(_checkboxShape, cTiny, CheckboxTable.tint, accent)
+      ..primarySlot(cTiny, 24);
+    final rgbaTiny = await _renderRgba(bTiny.tree(), painter, 8, 8);
+    expect(rgbaTiny.getUint8(((3 * 8) + 3) * 4 + 3), 255);
+    expect(rgbaTiny.getUint8(3), 0, reason: 'tiny box must not spill outside rect');
+
+    // 4. Implicit disabled dimming (no Visual.opacity): box + indeterminate dash overlap in single saveLayer -> ~128 alpha.
+    final bDis = SceneBuilder();
+    final rDis = bDis.node(const Rect.fromLTWH(0, 0, 24, 24));
+    final cDis = bDis.node(const Rect.fromLTWH(0, 0, 24, 24), parent: rDis);
+    bDis
+      ..pinSlot(_checkboxShape, 24)
+      ..bits(_checkboxShape, cDis, CheckboxTable.state, NvCheckboxState.indeterminate)
+      ..bits(_checkboxShape, cDis, CheckboxTable.disabled, 1)
+      ..optBits(_checkboxShape, cDis, CheckboxTable.tint, accent)
+      ..primarySlot(cDis, 24);
+    final rgbaDis = await _renderRgba(bDis.tree(), painter, 24, 24);
+    // Center pixel (12, 12) has white dash over green box; single saveLayer keeps alpha ~128 (not ~191).
+    final centerAlpha = rgbaDis.getUint8(((12 * 24) + 12) * 4 + 3);
+    expect(centerAlpha, inInclusiveRange(120, 136));
+  });
 }

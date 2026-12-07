@@ -260,4 +260,23 @@ public final class NvCheckboxAndroidComponentTest {
         final View childView = r.viewOf(s2.id(6));
         assertNotNull(childView);
     }
+
+    @Test
+    public void indeterminateDrawableScalesDashStrokeWithDensityAndCapsTinyBoxes() {
+        final NvCheckboxAndroidComponent.IndeterminateDrawable d1 =
+                new NvCheckboxAndroidComponent.IndeterminateDrawable();
+        d1.configure(0xFF2563EB, 0xFFFFFFFF, 4f, 1f);
+        assertEquals(2.16f, d1.dashStrokeWidthPx(18f), 0.01f);
+        assertEquals(3.0f, d1.dashStrokeWidthPx(40f), 0.01f);
+        assertEquals(1.0f, d1.dashStrokeWidthPx(4f), 0.01f);
+
+        final NvCheckboxAndroidComponent.IndeterminateDrawable d3 =
+                new NvCheckboxAndroidComponent.IndeterminateDrawable();
+        d3.configure(0xFF2563EB, 0xFFFFFFFF, 4f, 3f);
+        // At 3x density (54px box = 18dp), stroke scales to 3x (6.48px) instead of capping at 3px.
+        assertEquals(6.48f, d3.dashStrokeWidthPx(54f), 0.02f);
+        assertEquals(9.0f, d3.dashStrokeWidthPx(120f), 0.02f);
+        // Tiny box still caps stroke to boxSize * 0.25.
+        assertEquals(2.0f, d3.dashStrokeWidthPx(8f), 0.01f);
+    }
 }

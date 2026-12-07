@@ -468,6 +468,7 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
         private final RectF boxRect = new RectF();
         private int sizePx = NvCheckboxPolicy.CHECKBOX_BOX_SIZE_PX;
         private float radiusPx = NvCheckboxPolicy.CHECKBOX_RADIUS_PX;
+        private float density = 1f;
         private int baseFillArgb = Rgba.toArgb((int) NvCheckboxPolicy.CHECKBOX_ACCENT_RGBA);
         private int baseDashArgb = Rgba.toArgb((int) NvCheckboxPolicy.CHECKBOX_CHECK_RGBA);
         private int alpha = 255;
@@ -479,8 +480,10 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
         }
 
         void configure(int accentArgb, int dashArgb, float radiusDp, float density) {
-            this.sizePx = Math.max(1, Math.round(NvCheckboxPolicy.CHECKBOX_BOX_SIZE_PX * density));
-            this.radiusPx = Math.max(0f, radiusDp * density);
+            final float d = sanitizeDensity(density);
+            this.density = d;
+            this.sizePx = Math.max(1, Math.round(NvCheckboxPolicy.CHECKBOX_BOX_SIZE_PX * d));
+            this.radiusPx = Math.max(0f, radiusDp * d);
             this.baseFillArgb = accentArgb;
             this.baseDashArgb = dashArgb;
             fillPaint.setColor(accentArgb);
@@ -490,6 +493,12 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
 
         int accentArgb() {
             return baseFillArgb;
+        }
+
+        float dashStrokeWidthPx(float boxSizePx) {
+            final float minStroke = 1.5f * density;
+            final float maxStroke = 3.0f * density;
+            return Math.min(Math.max(minStroke, Math.min(maxStroke, boxSizePx * 0.12f)), boxSizePx * 0.25f);
         }
 
         @Override
@@ -516,7 +525,7 @@ public final class NvCheckboxAndroidComponent implements NvAndroidNativeViewComp
             fillPaint.setAlpha(((baseFillArgb >>> 24) * alpha + 127) / 255);
             dashPaint.setColor(baseDashArgb);
             dashPaint.setAlpha(((baseDashArgb >>> 24) * alpha + 127) / 255);
-            dashPaint.setStrokeWidth(Math.max(1.5f, Math.min(3.0f, sz * 0.12f)));
+            dashPaint.setStrokeWidth(dashStrokeWidthPx(sz));
             boxRect.set(ox, oy, ox + sz, oy + sz);
             canvas.drawRoundRect(boxRect, r, r, fillPaint);
             final float midY = oy + sz * 0.5f;

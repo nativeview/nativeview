@@ -18,6 +18,7 @@ import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.slider.generated.NvSliderPolicy;
 import io.github.nativeview.modules.slider.generated.NvSliderTables;
@@ -27,14 +28,16 @@ import java.util.Map;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.slider}: mounts a
- * real {@link android.widget.SeekBar} (subtag {@code 0}) mapped across {@code [min, max]} with
- * step quantization, single-source {@link NvSliderPolicy} tinting, vertical rotation, and
- * {@code SliderEvent.CHANGE}/{@code COMMIT} dispatch via {@link FrameHost}, or a child-hosting
- * {@link FrameLayout} (subtag {@code 1}) when visual children exist.
+ * real {@link android.widget.SeekBar} (subtag {@code 0} horizontal, subtag {@code 2} vertical via
+ * {@link SliderHostView}) mapped across {@code [min, max]} with step quantization, single-source
+ * {@link NvSliderPolicy} tinting, RTL mirroring (horizontal only), keyboard/TalkBack {@code CHANGE}
+ * + {@code COMMIT}, controlled snapback, and a child-hosting {@link FrameLayout} (subtag {@code 1})
+ * when visual children exist.
  */
 public final class NvSliderAndroidComponent implements NvAndroidNativeViewComponent {
-    static final int SUBTAG_SEEKBAR = 0;
+    static final int SUBTAG_SEEKBAR_HORIZONTAL = 0;
     static final int SUBTAG_CONTAINER = 1;
+    static final int SUBTAG_SEEKBAR_VERTICAL = 2;
 
     private final Map<Integer, NodeState> states = new HashMap<>();
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
@@ -48,14 +51,21 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
     @Override
     public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
         final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-        return SliderModel.hasVisualChildren(scene, nodeIndex, layout)
-                ? SUBTAG_CONTAINER
-                : SUBTAG_SEEKBAR;
+        if (SliderModel.hasVisualChildren(scene, nodeIndex, layout)) {
+            return SUBTAG_CONTAINER;
+        }
+        final int row = scene.rowOf(table, nodeIndex);
+        if (row >= 0 && table.bool(row, NvSliderTables.Slider.VERTICAL)) {
+            return SUBTAG_SEEKBAR_VERTICAL;
+        }
+        return SUBTAG_SEEKBAR_HORIZONTAL;
     }
 
     @Override
     public ViewGroup childContainer(View view) {
-        return view instanceof FrameLayout ? (FrameLayout) view : null;
+        return (view instanceof FrameLayout && !(view instanceof SliderHostView))
+                ? (FrameLayout) view
+                : null;
     }
 
     @Override
@@ -70,7 +80,7 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
 
     @Override
     public boolean ownsVisualStyle(int subtag) {
-        return subtag == SUBTAG_SEEKBAR;
+        return subtag != SUBTAG_CONTAINER;
     }
 
     @Override
@@ -95,19 +105,28 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
         final float d = sanitizeDensity(density);
         final View view;
         final SeekBar seekBar;
+        final SliderHostView hostView;
         if (subtag == SUBTAG_CONTAINER) {
             view = new FrameLayout(context);
             seekBar = null;
+            hostView = null;
+        } else if (subtag == SUBTAG_SEEKBAR_VERTICAL) {
+            seekBar = new SeekBar(context);
+            seekBar.setMax(SliderModel.PROGRESS_MAX);
+            hostView = new SliderHostView(context, seekBar);
+            view = hostView;
         } else {
             seekBar = new SeekBar(context);
             seekBar.setMax(SliderModel.PROGRESS_MAX);
+            hostView = null;
             view = seekBar;
         }
 
-        final NodeState state = new NodeState(view, seekBar, subtag, host, d);
+        final NodeState state = new NodeState(view, seekBar, hostView, subtag, host, d);
         states.put(nodeId, state);
 
-        view.setOnFocusChangeListener((v, hasFocus) -> {
+        final View focusTarget = seekBar != null ? seekBar : view;
+        focusTarget.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
             if (hasFocus && v.isEnabled() && !state.effectiveDisabled) {
                 state.host.send(r -> r.focus(nodeId, nowUs()));
@@ -121,39 +140,27 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
                 @Override
                 public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                     if (!fromUser || state.syncing || reconcileDepth != 0) return;
-                    if (state.effectiveDisabled || isSubtreeDisabled(sb)) {
-                        state.syncing = true;
-                        try {
-                            sb.setProgress(state.lastProgress);
-                        } finally {
-                            state.syncing = false;
-                        }
+                    if (state.effectiveDisabled || state.degenerateRange || isSubtreeDisabled(sb)) {
+                        snapProgress(state, sb);
                         return;
                     }
                     final float val = SliderModel.progressToValue(progress, state.min, state.max, state.step);
                     state.lastUserValue = val;
                     state.hasUserValue = true;
-                    if (state.host != null) {
-                        final int bits = Float.floatToRawIntBits(val);
-                        state.host.send(r -> r.tableEvent(
-                                NvSliderTables.Slider.KEY,
-                                NvSliderTables.Slider.Event.CHANGE,
-                                nodeId,
-                                nowUs(),
-                                0,
-                                bits,
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
-                                null));
+                    final int genBefore = state.syncGeneration;
+                    dispatchSliderEvent(state, nodeId, NvSliderTables.Slider.Event.CHANGE, val);
+                    if (!state.trackingTouch) {
+                        dispatchSliderEvent(state, nodeId, NvSliderTables.Slider.Event.COMMIT, val);
+                        if (state.syncGeneration == genBefore && sb.getProgress() != state.lastProgress) {
+                            snapProgress(state, sb);
+                        }
                     }
                 }
 
                 @Override
                 public void onStartTrackingTouch(SeekBar sb) {
-                    if (state.effectiveDisabled || isSubtreeDisabled(sb)) return;
+                    if (state.effectiveDisabled || state.degenerateRange || isSubtreeDisabled(sb)) return;
+                    state.trackingTouch = true;
                     state.lastUserValue =
                             SliderModel.progressToValue(sb.getProgress(), state.min, state.max, state.step);
                     state.hasUserValue = true;
@@ -161,25 +168,20 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
 
                 @Override
                 public void onStopTrackingTouch(SeekBar sb) {
+                    state.trackingTouch = false;
                     if (state.syncing || reconcileDepth != 0) return;
-                    if (state.effectiveDisabled || isSubtreeDisabled(sb) || state.host == null) return;
+                    if (state.effectiveDisabled || state.degenerateRange || isSubtreeDisabled(sb)) {
+                        snapProgress(state, sb);
+                        return;
+                    }
                     final float val = state.hasUserValue
                             ? state.lastUserValue
                             : SliderModel.progressToValue(sb.getProgress(), state.min, state.max, state.step);
-                    final int bits = Float.floatToRawIntBits(val);
-                    state.host.send(r -> r.tableEvent(
-                            NvSliderTables.Slider.KEY,
-                            NvSliderTables.Slider.Event.COMMIT,
-                            nodeId,
-                            nowUs(),
-                            0,
-                            bits,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            null));
+                    final int genBefore = state.syncGeneration;
+                    dispatchSliderEvent(state, nodeId, NvSliderTables.Slider.Event.COMMIT, val);
+                    if (state.syncGeneration == genBefore && sb.getProgress() != state.lastProgress) {
+                        snapProgress(state, sb);
+                    }
                 }
             });
             state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
@@ -190,10 +192,9 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
                     state.widthDp = wPx / state.density;
                     state.heightDp = hPx / state.density;
                     applyGeometryClamp(state);
-                    applyVerticalRotation(state, wPx, hPx);
                 }
             };
-            seekBar.addOnLayoutChangeListener(state.layoutListener);
+            view.addOnLayoutChangeListener(state.layoutListener);
         }
 
         applyRow(state, nodeId, scene, table, host, d);
@@ -221,6 +222,11 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
             state.detach();
         } else if (view != null) {
             if (view instanceof SeekBar) ((SeekBar) view).setOnSeekBarChangeListener(null);
+            if (view instanceof SliderHostView) {
+                final SeekBar inner = ((SliderHostView) view).seekBar();
+                inner.setOnSeekBarChangeListener(null);
+                inner.setOnFocusChangeListener(null);
+            }
             view.setOnClickListener(null);
             view.setOnFocusChangeListener(null);
         }
@@ -238,6 +244,7 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
             NodeState st, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density) {
         st.host = host;
         st.density = density;
+        st.syncGeneration++;
         final int nodeIndex = scene.resolve(nodeId);
         if (nodeIndex <= 0) return;
         final int row = scene.rowOf(table, nodeIndex);
@@ -258,6 +265,10 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
         final int tintRgba = hasTint ? table.color(row, NvSliderTables.Slider.TINT) : 0;
         final boolean coreDisabled = SceneSemantics.disabled(scene, tables, nodeIndex);
         final boolean effectiveDisabled = disabled || coreDisabled;
+        final float lo = SliderModel.normalizeMin(min, max);
+        final float hi = SliderModel.normalizeMax(min, max);
+        final boolean degenerateRange = hi <= lo;
+        final boolean isRtl = scene.facts().layoutDirectionAt(nodeIndex) == NvRuntimeAbi.LAYOUT_DIR_RTL;
 
         int visBg = 0;
         int visBorderColor = 0;
@@ -290,11 +301,13 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
         st.min = min;
         st.max = max;
         st.step = step;
-        st.vertical = vertical;
         st.effectiveDisabled = effectiveDisabled;
+        st.degenerateRange = degenerateRange;
         final boolean enabled = !effectiveDisabled;
-        if (view.isEnabled() != enabled) view.setEnabled(enabled);
-        applyFocusable(view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
+        final boolean interactive = enabled && !degenerateRange;
+        if (view.isEnabled() != interactive) view.setEnabled(interactive);
+        final View focusTarget = st.seekBar != null ? st.seekBar : view;
+        applyFocusable(focusTarget, interactive && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.seekBar == null) {
             if (!hasExplicitOpacity) {
@@ -305,9 +318,23 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
         }
 
         final SeekBar sb = st.seekBar;
+        if (sb.isEnabled() != interactive) sb.setEnabled(interactive);
         if (sb.getMax() != SliderModel.PROGRESS_MAX) {
             sb.setMax(SliderModel.PROGRESS_MAX);
         }
+        final int keyInc = SliderModel.keyProgressIncrement(min, max, step);
+        if (sb.getKeyProgressIncrement() != keyInc) {
+            sb.setKeyProgressIncrement(keyInc);
+        }
+
+        final int targetDir = vertical
+                ? View.LAYOUT_DIRECTION_LTR
+                : (isRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        if (st.lastLayoutDirection != targetDir) {
+            sb.setLayoutDirection(targetDir);
+            st.lastLayoutDirection = targetDir;
+        }
+
         final float quantized = SliderModel.quantize(value, min, max, step);
         final int progress = SliderModel.valueToProgress(quantized, min, max);
         st.lastProgress = progress;
@@ -322,8 +349,6 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
             st.syncing = false;
         }
 
-        applyVerticalRotation(st, sb.getWidth(), sb.getHeight());
-
         final boolean hasA11yLabel = tables.accessibility != null
                 && scene.rowOf(tables.accessibility, nodeIndex) >= 0
                 && !scene.text(
@@ -334,15 +359,15 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
         if (hasA11yLabel) {
             st.appliedFallbackLabel = false;
         } else if (!label.isEmpty()) {
-            final CharSequence curDesc = sb.getContentDescription();
+            final CharSequence curDesc = view.getContentDescription();
             if (curDesc == null || st.appliedFallbackLabel) {
                 if (curDesc == null || !label.contentEquals(curDesc)) {
-                    sb.setContentDescription(label);
+                    view.setContentDescription(label);
                 }
                 st.appliedFallbackLabel = true;
             }
         } else if (st.appliedFallbackLabel) {
-            sb.setContentDescription(null);
+            view.setContentDescription(null);
             st.appliedFallbackLabel = false;
         }
 
@@ -365,8 +390,8 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
         final float alpha = hasExplicitOpacity
                 ? visOpacity
                 : (enabled ? 1f : SliderModel.DISABLED_OPACITY);
-        if (sb.getAlpha() != alpha) {
-            sb.setAlpha(alpha);
+        if (view.getAlpha() != alpha) {
+            view.setAlpha(alpha);
         }
 
         final boolean hasBorder = visBorderWidth > 0f && Rgba.a(visBorderColor) > 0;
@@ -382,26 +407,44 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
                 st.lastBorderArgb = borderArgb;
             }
             st.bgStyled = true;
-            if (sb.getBackground() != bg) {
-                sb.setBackground(bg);
+            if (view.getBackground() != bg) {
+                view.setBackground(bg);
             }
             applyGeometryClamp(st);
         } else if (st.bgStyled) {
-            sb.setBackground(null);
+            view.setBackground(null);
             st.bgStyled = false;
             st.lastRadiusBits = -1;
         }
     }
 
-    private static void applyVerticalRotation(NodeState st, int wPx, int hPx) {
-        if (st.seekBar == null) return;
-        final float targetRot = st.vertical ? -90f : 0f;
-        if (st.seekBar.getRotation() != targetRot) {
-            st.seekBar.setRotation(targetRot);
-        }
-        if (st.vertical && wPx > 0 && hPx > 0) {
-            st.seekBar.setPivotX(wPx * 0.5f);
-            st.seekBar.setPivotY(hPx * 0.5f);
+    private static void dispatchSliderEvent(NodeState state, int nodeId, int eventId, float val) {
+        if (state.host == null) return;
+        final float canonical = val == 0f ? 0f : val;
+        final int bits = Float.floatToRawIntBits(canonical);
+        state.host.send(r -> r.tableEvent(
+                NvSliderTables.Slider.KEY,
+                eventId,
+                nodeId,
+                nowUs(),
+                0,
+                bits,
+                0,
+                0,
+                0,
+                0,
+                0,
+                null));
+    }
+
+    private static void snapProgress(NodeState state, SeekBar sb) {
+        state.syncing = true;
+        try {
+            if (sb.getProgress() != state.lastProgress) {
+                sb.setProgress(state.lastProgress);
+            }
+        } finally {
+            state.syncing = false;
         }
     }
 
@@ -450,6 +493,7 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
     private static final class NodeState {
         final View view;
         final SeekBar seekBar;
+        final SliderHostView hostView;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
         View.OnLayoutChangeListener layoutListener;
@@ -461,13 +505,15 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
         float min;
         float max = 100f;
         float step;
-        boolean vertical;
         boolean effectiveDisabled;
+        boolean degenerateRange;
+        boolean trackingTouch;
         boolean syncing;
         boolean appliedFallbackLabel;
         boolean hasUserValue;
         float lastUserValue;
         int lastProgress;
+        int syncGeneration;
         boolean tintStyled;
         boolean bgStyled;
         int lastFillArgb;
@@ -475,10 +521,18 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
         int lastBorderArgb;
         int lastStrokePx;
         int lastRadiusBits = -1;
+        int lastLayoutDirection = -1;
 
-        NodeState(View view, SeekBar seekBar, int subtag, FrameHost host, float density) {
+        NodeState(
+                View view,
+                SeekBar seekBar,
+                SliderHostView hostView,
+                int subtag,
+                FrameHost host,
+                float density) {
             this.view = view;
             this.seekBar = seekBar;
+            this.hostView = hostView;
             this.subtag = subtag;
             this.host = host;
             this.density = density;
@@ -487,10 +541,14 @@ public final class NvSliderAndroidComponent implements NvAndroidNativeViewCompon
         void detach() {
             if (seekBar != null) {
                 seekBar.setOnSeekBarChangeListener(null);
-                if (layoutListener != null) {
-                    seekBar.removeOnLayoutChangeListener(layoutListener);
-                    layoutListener = null;
-                }
+                seekBar.setOnFocusChangeListener(null);
+            }
+            if (hostView != null) {
+                hostView.resetToHorizontal();
+            }
+            if (layoutListener != null) {
+                view.removeOnLayoutChangeListener(layoutListener);
+                layoutListener = null;
             }
             view.setOnClickListener(null);
             view.setOnFocusChangeListener(null);

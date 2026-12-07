@@ -306,5 +306,172 @@ void main() {
       (rgba2.getUint8(off), rgba2.getUint8(off + 1), rgba2.getUint8(off + 2), rgba2.getUint8(off + 3)),
       (210, 140, 60, 255),
     );
+
+    // Rail bounds stay inside [thumbR, width - thumbR]: no protruding stubs at x=1 or x=158.
+    expect(rgba2.getUint8(((14 * 160) + 1) * 4 + 3), 0);
+    expect(rgba2.getUint8(((14 * 160) + 158) * 4 + 3), 0);
+  });
+
+  testWidgets(
+      'NvSliderFlutterOverlay vertical drag works under RTL host, handles degenerate ranges, preserves SliderTheme disabled colors, and mounts cleanly with or without ancestor Overlay',
+      (tester) async {
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 260, 240));
+    final slVert = b.node(const Rect.fromLTWH(10, 10, 44, 180), parent: root);
+    final slPeNone = b.node(const Rect.fromLTWH(70, 10, 170, 44), parent: root);
+    final slDegenEq = b.node(const Rect.fromLTWH(70, 64, 170, 44), parent: root);
+    final slDegenNan = b.node(const Rect.fromLTWH(70, 118, 170, 44), parent: root);
+    final slRtl = b.node(const Rect.fromLTWH(70, 172, 170, 44), parent: root);
+
+    final activeTint = packRgba(37, 99, 235);
+    b
+      ..pinSlot(_sliderShape, 24)
+      ..f32(_sliderShape, slVert, SliderTable.value, 20)
+      ..f32(_sliderShape, slVert, SliderTable.min, 0)
+      ..f32(_sliderShape, slVert, SliderTable.max, 100)
+      ..bits(_sliderShape, slVert, SliderTable.vertical, 1)
+      ..layoutDirection(slVert, nvLayoutDirRtl)
+      ..primarySlot(slVert, 24)
+      ..f32(_sliderShape, slPeNone, SliderTable.value, 50)
+      ..f32(_sliderShape, slPeNone, SliderTable.max, 100)
+      ..optBits(_sliderShape, slPeNone, SliderTable.tint, activeTint)
+      ..optBits(interactionShape, slPeNone, InteractionTable.pointerEvents, NvPointerEvents.none)
+      ..primarySlot(slPeNone, 24)
+      ..f32(_sliderShape, slDegenEq, SliderTable.value, 5)
+      ..f32(_sliderShape, slDegenEq, SliderTable.min, 5)
+      ..f32(_sliderShape, slDegenEq, SliderTable.max, 5)
+      ..primarySlot(slDegenEq, 24)
+      ..f32(_sliderShape, slDegenNan, SliderTable.value, double.nan)
+      ..f32(_sliderShape, slDegenNan, SliderTable.min, double.nan)
+      ..f32(_sliderShape, slDegenNan, SliderTable.max, double.nan)
+      ..primarySlot(slDegenNan, 24)
+      ..f32(_sliderShape, slRtl, SliderTable.value, 20)
+      ..f32(_sliderShape, slRtl, SliderTable.min, 0)
+      ..f32(_sliderShape, slRtl, SliderTable.max, 100)
+      ..layoutDirection(slRtl, nvLayoutDirRtl)
+      ..primarySlot(slRtl, 24);
+
+    final controller = _FakeCanvasController(b.build());
+    addTearDown(controller.dispose);
+
+    // Mount WITHOUT ancestor Overlay under RTL Directionality, then re-mount WITH MaterialApp (ancestor Overlay).
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.rtl,
+        child: SizedBox(
+          width: 260,
+          height: 240,
+          child: NvCanvasView(
+            controller: controller,
+            tablePainters: <NvTablePainter>[NvSliderTablePainter()],
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvSliderFlutterOverlay()],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final sliders = tester.widgetList<Slider>(find.byType(Slider)).toList();
+    expect(sliders.length, 5);
+    expect(sliders[1].onChanged, isNull, reason: 'pointerEvents=none disables Slider callback');
+    expect(sliders[2].onChanged, isNull, reason: 'min==max disables Slider callback');
+    expect(sliders[3].onChanged, isNull, reason: 'NaN bounds disables Slider callback');
+
+    // pointerEvents=none slider retains active color via Theme sliderTheme disabled* overrides.
+    final peNoneTheme = SliderTheme.of(tester.element(find.byType(Slider).at(1)));
+    expect(peNoneTheme.disabledActiveTrackColor, nvColor(activeTint));
+    expect(peNoneTheme.disabledThumbColor, nvColor(activeTint));
+
+    // Vertical slider dragged upward under RTL host still increases value.
+    await tester.dragFrom(const Offset(32, 165), const Offset(0, -135));
+    await tester.pump();
+    final vertCommits = controller.dispatched
+        .where((e) => e.nodeId == slVert && e.table == SliderTable.key && e.event == SliderTable.eventCommit)
+        .toList();
+    expect(vertCommits, isNotEmpty);
+    final vertVal = decodeSliderValueBits(vertCommits.last.rawPayload![0]);
+    expect(vertVal, isNotNull);
+    expect(vertVal!, greaterThan(60.0));
+
+    // RTL horizontal slider dragged left increases value.
+    controller.dispatched.clear();
+    await tester.dragFrom(const Offset(210, 194), const Offset(-110, 0));
+    await tester.pump();
+    final rtlCommits = controller.dispatched
+        .where((e) => e.nodeId == slRtl && e.table == SliderTable.key && e.event == SliderTable.eventCommit)
+        .toList();
+    expect(rtlCommits, isNotEmpty);
+    final rtlVal = decodeSliderValueBits(rtlCommits.last.rawPayload![0]);
+    expect(rtlVal, isNotNull);
+    expect(rtlVal!, greaterThan(40.0));
+
+    // Re-mount inside MaterialApp (ancestor Overlay present) and dispose cleanly with zero Overlay asserts.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          width: 260,
+          height: 240,
+          child: NvCanvasView(
+            controller: controller,
+            tablePainters: <NvTablePainter>[NvSliderTablePainter()],
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvSliderFlutterOverlay()],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(Slider), findsNWidgets(5));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  test('NvSliderTablePainter mirrors RTL fill and uses single saveLayer for implicit disabled dimming',
+      () async {
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvSliderTablePainter()]);
+    addTearDown(painter.dispose);
+
+    // RTL horizontal slider at value=25: active fill is on the RIGHT side of the thumb, inactive on LEFT.
+    final activeColor = packRgba(37, 99, 235);
+    final trackColor = packRgba(210, 140, 60);
+    final bRtl = SceneBuilder();
+    final rRtl = bRtl.node(const Rect.fromLTWH(0, 0, 160, 28));
+    final sRtl = bRtl.node(const Rect.fromLTWH(0, 0, 160, 28), parent: rRtl);
+    bRtl
+      ..pinSlot(_sliderShape, 24)
+      ..f32(_sliderShape, sRtl, SliderTable.value, 25)
+      ..f32(_sliderShape, sRtl, SliderTable.max, 100)
+      ..optBits(_sliderShape, sRtl, SliderTable.tint, activeColor)
+      ..bits(visualShape, sRtl, VisualTable.background, trackColor)
+      ..layoutDirection(sRtl, nvLayoutDirRtl)
+      ..primarySlot(sRtl, 24);
+    final rgbaRtl = await _renderRgba(bRtl.tree(), painter, 160, 28);
+    final leftOff = ((14 * 160) + 30) * 4;
+    final rightOff = ((14 * 160) + 140) * 4;
+    expect(
+      (rgbaRtl.getUint8(leftOff), rgbaRtl.getUint8(leftOff + 1), rgbaRtl.getUint8(leftOff + 2)),
+      (210, 140, 60),
+      reason: 'RTL inactive track on left',
+    );
+    expect(
+      (rgbaRtl.getUint8(rightOff), rgbaRtl.getUint8(rightOff + 1), rgbaRtl.getUint8(rightOff + 2)),
+      (37, 99, 235),
+      reason: 'RTL active fill on right',
+    );
+
+    // Implicit disabled dimming (no Visual.opacity): thumb center overlaps rail, single saveLayer keeps alpha ~128.
+    final bDis = SceneBuilder();
+    final rDis = bDis.node(const Rect.fromLTWH(0, 0, 160, 28));
+    final sDis = bDis.node(const Rect.fromLTWH(0, 0, 160, 28), parent: rDis);
+    bDis
+      ..pinSlot(_sliderShape, 24)
+      ..f32(_sliderShape, sDis, SliderTable.value, 50)
+      ..f32(_sliderShape, sDis, SliderTable.max, 100)
+      ..bits(_sliderShape, sDis, SliderTable.disabled, 1)
+      ..optBits(_sliderShape, sDis, SliderTable.tint, activeColor)
+      ..primarySlot(sDis, 24);
+    final rgbaDis = await _renderRgba(bDis.tree(), painter, 160, 28);
+    // Center of thumb at (80, 14) overlaps rail; without saveLayer alpha would compound to ~191.
+    final thumbAlpha = rgbaDis.getUint8(((14 * 160) + 80) * 4 + 3);
+    expect(thumbAlpha, inInclusiveRange(120, 136));
   });
 }

@@ -72,6 +72,7 @@ public final class SliderModel {
         if (!Float.isFinite(step) || step <= 0f || clamped >= hi) {
             return clamped == 0f ? 0f : clamped;
         }
+        final double clamped64 = clamped;
         final double lo64 = lo;
         final double hi64 = hi;
         final double step64 = step;
@@ -79,8 +80,12 @@ public final class SliderModel {
         if (!Double.isFinite(span64) || step64 < span64 * 1e-7) {
             return clamped == 0f ? 0f : clamped;
         }
-        final double steps = Math.rint((clamped - lo64) / step64);
-        final float snapped = (float) Math.max(lo64, Math.min(hi64, lo64 + steps * step64));
+        final double steps = Math.floor((clamped64 - lo64) / step64 + 0.5);
+        double grid = Math.max(lo64, Math.min(hi64, lo64 + steps * step64));
+        if (grid < hi64 && (hi64 - clamped64) < Math.abs(clamped64 - grid)) {
+            grid = hi64;
+        }
+        final float snapped = (float) grid;
         return snapped == 0f ? 0f : snapped;
     }
 
@@ -118,6 +123,19 @@ public final class SliderModel {
         final double t = clampedP / (double) PROGRESS_MAX;
         final float raw = (float) (lo + (hi - (double) lo) * t);
         return quantize(raw, lo, hi, step);
+    }
+
+    /** Computes keyboard/TalkBack {@code SeekBar.setKeyProgressIncrement} derived from {@code step}. */
+    public static int keyProgressIncrement(float min, float max, float step) {
+        final float lo = normalizeMin(min, max);
+        final float hi = normalizeMax(min, max);
+        if (hi <= lo) return 1;
+        final double span = (double) hi - (double) lo;
+        if (!Float.isFinite(step) || step <= 0f || !Double.isFinite(span) || span <= 0.0) {
+            return PROGRESS_MAX / 10;
+        }
+        final long raw = (long) Math.floor(((double) step / span) * PROGRESS_MAX + 0.5);
+        return (int) Math.max(1L, Math.min((long) PROGRESS_MAX, raw));
     }
 
     /** Returns the resolved active fill RGBA word from {@code tint} or generated {@link NvSliderPolicy}. */

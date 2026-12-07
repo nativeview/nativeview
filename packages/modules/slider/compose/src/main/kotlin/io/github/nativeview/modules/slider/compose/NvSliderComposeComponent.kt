@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -30,6 +32,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.compose.NvBox
 import io.github.nativeview.compose.NvComponentSnapshot
@@ -42,6 +45,7 @@ import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.slider.SliderModel
 import io.github.nativeview.modules.slider.generated.NvSliderPolicy
@@ -64,6 +68,10 @@ data class NvSliderSnapshot(
     val hasExplicitOpacity: Boolean = false,
     val hasVisualChildren: Boolean = false,
 ) : NvComponentSnapshot
+
+private class SliderDragState(var lastEmitted: Float) {
+    var hasPendingDrag: Boolean = false
+}
 
 private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
     val fill = (box.background ushr 24) != 0
@@ -99,10 +107,10 @@ private fun computeComposeSteps(lo: Float, hi: Float, step: Float): Int {
 
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.slider`: mounts a real
- * Material3 [Slider] (horizontal or vertical), honors single-source `NvSliderPolicy`, `tint`,
- * `pointerEventsNone`, `step` quantization, and `nv.visual` overrides, dispatches
- * `SliderEvent.CHANGE` / `SliderEvent.COMMIT` via [NvSurfaceController.sendTableEvent], and defers
- * to an unstyled Taffy-exact [Box] when visual children exist.
+ * Material3 [Slider] (horizontal LTR/RTL or vertical forced-LTR), honors single-source
+ * `NvSliderPolicy`, `tint`, `pointerEventsNone`, `step` quantization, and `nv.visual` overrides,
+ * dispatches `SliderEvent.CHANGE` / `SliderEvent.COMMIT` via [NvSurfaceController.sendTableEvent],
+ * and defers to an unstyled Taffy-exact [Box] when visual children exist.
  */
 @Stable
 class NvSliderComposeComponent : NvComposeNativeViewComponent {
@@ -189,8 +197,10 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             return
         }
 
-        val lastEmitted = remember(node.id) { FloatArray(1) { quantized } }
-        lastEmitted[0] = quantized
+        val dragState = remember(node.id) { SliderDragState(quantized) }
+        if (!dragState.hasPendingDrag) {
+            dragState.lastEmitted = quantized
+        }
 
         val activeColor = Color(Rgba.toArgb(SliderModel.activeFillRgba(snap.hasTint, snap.tintRgba)))
         val inactiveColor = if ((node.box.background ushr 24) != 0) {
@@ -204,14 +214,15 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             .clipToBounds()
             .semantics(mergeDescendants = true) {
                 progressBarRangeInfo = ProgressBarRangeInfo(quantized, range, steps)
-                if (effectiveDisabled) disabled()
+                if (effectiveDisabled || !hasRange) disabled()
                 if (node.semantics.label.isEmpty() && snap.label.isNotEmpty()) {
                     contentDescription = snap.label
                 }
                 if (interactive && hasRange) {
                     setProgress { target ->
                         val q = SliderModel.quantize(target, lo, hi, snap.step)
-                        lastEmitted[0] = q
+                        dragState.lastEmitted = q
+                        dragState.hasPendingDrag = false
                         controller.sendTableEvent(
                             tableKey = NvSliderTables.Slider.KEY,
                             eventId = NvSliderTables.Slider.Event.CHANGE,
@@ -229,13 +240,11 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                 }
             }
 
-        var sliderMod: Modifier = Modifier.fillMaxWidth()
-        if (snap.vertical) {
-            sliderMod = Modifier
-                .graphicsLayer {
-                    rotationZ = -90f
-                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                }
+        // For vertical sliders, place `.layout` BEFORE `.graphicsLayer` and chain `.fillMaxWidth()`
+        // after `.graphicsLayer` so the graphicsLayer coordinator owns landscape (height × width)
+        // bounds during hitTest across 100% of the vertical span.
+        var sliderMod: Modifier = if (snap.vertical) {
+            Modifier
                 .layout { measurable, constraints ->
                     val swapped = Constraints(
                         minWidth = constraints.minHeight,
@@ -251,50 +260,70 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                         )
                     }
                 }
+                .graphicsLayer {
+                    rotationZ = -90f
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                }
+                .fillMaxWidth()
+        } else {
+            Modifier.fillMaxWidth()
         }
         sliderMod = sliderMod.clearAndSetSemantics {}
 
+        val isRtl = node.layoutDirection == NvRuntimeAbi.LAYOUT_DIR_RTL
+        val effectiveDir = if (snap.vertical) {
+            LayoutDirection.Ltr
+        } else if (isRtl) {
+            LayoutDirection.Rtl
+        } else {
+            LayoutDirection.Ltr
+        }
+
         Box(modifier = containerMod, contentAlignment = Alignment.Center) {
-            Slider(
-                value = quantized,
-                onValueChange = { raw ->
-                    if (interactive && hasRange) {
-                        val q = SliderModel.quantize(raw, lo, hi, snap.step)
-                        lastEmitted[0] = q
-                        controller.sendTableEvent(
-                            tableKey = NvSliderTables.Slider.KEY,
-                            eventId = NvSliderTables.Slider.Event.CHANGE,
-                            nodeId = node.id,
-                            p0 = q.toRawBits(),
-                        )
-                    }
-                },
-                onValueChangeFinished = if (interactive && hasRange) {
-                    {
-                        val q = lastEmitted[0]
-                        controller.sendTableEvent(
-                            tableKey = NvSliderTables.Slider.KEY,
-                            eventId = NvSliderTables.Slider.Event.COMMIT,
-                            nodeId = node.id,
-                            p0 = q.toRawBits(),
-                        )
-                    }
-                } else {
-                    null
-                },
-                modifier = sliderMod,
-                enabled = interactive && hasRange,
-                valueRange = range,
-                steps = steps,
-                colors = SliderDefaults.colors(
-                    thumbColor = activeColor,
-                    activeTrackColor = activeColor,
-                    inactiveTrackColor = inactiveColor,
-                    disabledThumbColor = activeColor,
-                    disabledActiveTrackColor = activeColor,
-                    disabledInactiveTrackColor = inactiveColor,
-                ),
-            )
+            CompositionLocalProvider(LocalLayoutDirection provides effectiveDir) {
+                Slider(
+                    value = quantized,
+                    onValueChange = { raw ->
+                        if (interactive && hasRange) {
+                            val q = SliderModel.quantize(raw, lo, hi, snap.step)
+                            dragState.lastEmitted = q
+                            dragState.hasPendingDrag = true
+                            controller.sendTableEvent(
+                                tableKey = NvSliderTables.Slider.KEY,
+                                eventId = NvSliderTables.Slider.Event.CHANGE,
+                                nodeId = node.id,
+                                p0 = q.toRawBits(),
+                            )
+                        }
+                    },
+                    onValueChangeFinished = if (interactive && hasRange) {
+                        {
+                            val q = if (dragState.hasPendingDrag) dragState.lastEmitted else quantized
+                            dragState.hasPendingDrag = false
+                            controller.sendTableEvent(
+                                tableKey = NvSliderTables.Slider.KEY,
+                                eventId = NvSliderTables.Slider.Event.COMMIT,
+                                nodeId = node.id,
+                                p0 = q.toRawBits(),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = sliderMod,
+                    enabled = interactive && hasRange,
+                    valueRange = range,
+                    steps = steps,
+                    colors = SliderDefaults.colors(
+                        thumbColor = activeColor,
+                        activeTrackColor = activeColor,
+                        inactiveTrackColor = inactiveColor,
+                        disabledThumbColor = activeColor,
+                        disabledActiveTrackColor = activeColor,
+                        disabledInactiveTrackColor = inactiveColor,
+                    ),
+                )
+            }
         }
     }
 }

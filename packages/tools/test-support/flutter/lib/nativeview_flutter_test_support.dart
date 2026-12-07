@@ -210,6 +210,7 @@ final class SceneBuilder {
   final Map<Key64, _Table> _tables = <Key64, _Table>{};
   final Map<Key64, int> _pinnedSlots = <Key64, int>{};
   final Map<int, int> _primarySlots = <int, int>{};
+  final Map<int, int> _layoutDirections = <int, int>{};
   final BytesBuilder _text = BytesBuilder();
   final BytesBuilder _paragraphText = BytesBuilder();
   final Map<int, int> _nodeToPara = <int, int>{};
@@ -268,6 +269,11 @@ final class SceneBuilder {
   /// Sets `NvNodeRow.primary_slot` for [index] to [slot] (`0..127`, or `primarySlotNone`).
   void primarySlot(int index, int slot) {
     _primarySlots[index] = slot;
+  }
+
+  /// Sets the published `layout_direction` scene fact (`nvLayoutDirLtr` / `nvLayoutDirRtl`) for [index].
+  void layoutDirection(int index, int dir) {
+    _layoutDirections[index] = dir;
   }
 
   int _nextFreeSlot() {
@@ -477,6 +483,7 @@ final class SceneBuilder {
       facts: sceneFactEntries(
           topLayerStates: _topLayerStates(cap),
           boxKinds: _boxKindsOf(cap),
+          layoutDirection: _layoutDirectionsOf(cap),
           closeTarget: closeTarget,
           topmostModal: topmostModal),
     );
@@ -493,6 +500,16 @@ final class SceneBuilder {
       states[_overlays[i] & nodeIndexMask] = nvTopLayerStateHoisted;
     }
     return states;
+  }
+
+  Uint8List _layoutDirectionsOf(int cap) {
+    final dirs = Uint8List(cap);
+    _layoutDirections.forEach((index, dir) {
+      if (index >= 0 && index < cap) {
+        dirs[index] = dir;
+      }
+    });
+    return dirs;
   }
 
   NvSceneTree tree({Key64 frameId = const Key64(1, 0), int sceneEpoch = 0, List<int> dirtyResources = const []}) =>

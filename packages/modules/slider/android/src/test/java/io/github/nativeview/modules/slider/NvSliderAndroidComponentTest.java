@@ -7,6 +7,10 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.os.SystemClock;
+import android.view.MotionEvent;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.SeekBar;
 import io.github.nativeview.android.NvAndroidComponentRegistry;
@@ -134,16 +138,18 @@ public final class NvSliderAndroidComponentTest {
         r.apply(s.reader(), host);
 
         final SeekBar sb = (SeekBar) r.viewOf(s.id(2));
-        final SeekBar vertSb = (SeekBar) r.viewOf(s.id(3));
+        final SliderHostView vertHost = (SliderHostView) r.viewOf(s.id(3));
+        final SeekBar vertSb = vertHost.seekBar();
         assertEquals(SliderModel.PROGRESS_MAX, sb.getMax());
         assertEquals(2500, sb.getProgress());
+        assertEquals(500, sb.getKeyProgressIncrement());
         assertEquals("Volume", sb.getContentDescription());
         assertEquals(Rgba.toArgb(blue), sb.getProgressTintList().getDefaultColor());
         assertEquals(Rgba.toArgb(blue), sb.getThumbTintList().getDefaultColor());
         assertEquals(Rgba.toArgb(track), sb.getProgressBackgroundTintList().getDefaultColor());
         assertEquals(0f, sb.getRotation(), 0.001f);
-        assertEquals(-90f, vertSb.getRotation(), 0.001f);
         assertEquals(5000, vertSb.getProgress());
+        assertEquals(1000, vertSb.getKeyProgressIncrement());
         assertTrue("programmatic sync fires 0 events", host.events.isEmpty());
 
         final ShadowSeekBar shadow = Shadows.shadowOf(sb);
@@ -154,9 +160,11 @@ public final class NvSliderAndroidComponentTest {
         assertTrue(host.events.isEmpty());
 
         listener.onStartTrackingTouch(sb);
+        sb.setProgress(6300);
         listener.onProgressChanged(sb, 6300, true);
         listener.onStopTrackingTouch(sb);
 
+        assertEquals("controlled slider snaps back when sync does not advance", 2500, sb.getProgress());
         assertEquals(2, host.events.size());
         assertEquals(NvSliderTables.Slider.KEY, host.events.get(0).tableKey);
         assertEquals(NvSliderTables.Slider.Event.CHANGE, host.events.get(0).eventId);
@@ -167,6 +175,17 @@ public final class NvSliderAndroidComponentTest {
         assertEquals(NvSliderTables.Slider.Event.COMMIT, host.events.get(1).eventId);
         assertEquals(s.id(2), host.events.get(1).nodeId);
         assertEquals(65f, host.events.get(1).value, 0.001f);
+
+        // Keyboard / TalkBack step (fromUser without onStartTrackingTouch) emits CHANGE + COMMIT
+        // and snaps SeekBar back to controlled progress.
+        host.events.clear();
+        listener.onProgressChanged(sb, 7100, true);
+        assertEquals(2500, sb.getProgress());
+        assertEquals(2, host.events.size());
+        assertEquals(NvSliderTables.Slider.Event.CHANGE, host.events.get(0).eventId);
+        assertEquals(70f, host.events.get(0).value, 0.001f);
+        assertEquals(NvSliderTables.Slider.Event.COMMIT, host.events.get(1).eventId);
+        assertEquals(70f, host.events.get(1).value, 0.001f);
     }
 
     @Test
@@ -230,6 +249,132 @@ public final class NvSliderAndroidComponentTest {
         s2.primary(5, 0);
         r.apply(s2.reader(), host);
         assertNull(sbNeg.getContentDescription());
+    }
+
+    @Test
+    public void verticalHostMeasuresSwappedHandlesFullSpanTouchAndSwitchesBackToHorizontal() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        ctx.getApplicationInfo().flags |= ApplicationInfo.FLAG_SUPPORTS_RTL;
+        final RecordingHost host = new RecordingHost();
+        final NvSceneRenderer r = renderer(ctx);
+
+        final TestScene s = new TestScene(8, 1L, 1)
+                .node(2, 1, 0f, 0f, 28f, 160f)
+                .layoutDirection(2, NvRuntimeAbi.LAYOUT_DIR_RTL);
+        s.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS, false)
+                .set(2, NvSliderTables.Slider.VALUE, 50f)
+                .set(2, NvSliderTables.Slider.MIN, 0f)
+                .set(2, NvSliderTables.Slider.MAX, 100f)
+                .set(2, NvSliderTables.Slider.VERTICAL, true);
+        s.primary(2, 0);
+        r.apply(s.reader(), host);
+
+        final SliderHostView vertHost = (SliderHostView) r.viewOf(s.id(2));
+        final SeekBar inner = vertHost.seekBar();
+        vertHost.measure(
+                View.MeasureSpec.makeMeasureSpec(28, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY));
+        vertHost.layout(0, 0, 28, 160);
+
+        assertEquals(160, inner.getMeasuredWidth());
+        assertEquals(28, inner.getMeasuredHeight());
+        assertEquals(160, inner.getWidth());
+        assertEquals(28, inner.getHeight());
+        assertEquals(-90f, inner.getRotation(), 0.001f);
+        assertEquals(80f, inner.getPivotX(), 0.001f);
+        assertEquals(14f, inner.getPivotY(), 0.001f);
+        assertEquals(
+                "vertical slider forces LTR even under RTL scene fact",
+                View.LAYOUT_DIRECTION_LTR,
+                inner.getLayoutDirection());
+
+        // Real MotionEvent near top (y = 16 -> ~90%) and bottom (y = 144 -> ~10%) of 160px track.
+        final long t0 = SystemClock.uptimeMillis();
+        final MotionEvent downTop = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, 14f, 16f, 0);
+        final MotionEvent upTop = MotionEvent.obtain(t0, t0 + 10, MotionEvent.ACTION_UP, 14f, 16f, 0);
+        vertHost.dispatchTouchEvent(downTop);
+        vertHost.dispatchTouchEvent(upTop);
+        downTop.recycle();
+        upTop.recycle();
+
+        assertTrue("top touch dispatched CHANGE", host.events.stream()
+                .anyMatch(e -> e.eventId == NvSliderTables.Slider.Event.CHANGE));
+        assertTrue("top touch dispatched COMMIT", host.events.stream()
+                .anyMatch(e -> e.eventId == NvSliderTables.Slider.Event.COMMIT));
+        final float topCommit = host.events.get(host.events.size() - 1).value;
+        assertTrue("top touch maps near max (" + topCommit + ")", topCommit >= 75f);
+
+        host.events.clear();
+        final long t1 = t0 + 50;
+        final MotionEvent downBot = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 14f, 144f, 0);
+        final MotionEvent upBot = MotionEvent.obtain(t1, t1 + 10, MotionEvent.ACTION_UP, 14f, 144f, 0);
+        vertHost.dispatchTouchEvent(downBot);
+        vertHost.dispatchTouchEvent(upBot);
+        downBot.recycle();
+        upBot.recycle();
+
+        final float botCommit = host.events.get(host.events.size() - 1).value;
+        assertTrue("bottom touch maps near min (" + botCommit + ")", botCommit <= 25f);
+
+        // Toggle vertical: true -> false switches back to direct horizontal SeekBar with RTL honored.
+        final TestScene sHoriz = new TestScene(8, 2L, 1)
+                .node(2, 1, 0f, 0f, 160f, 28f)
+                .layoutDirection(2, NvRuntimeAbi.LAYOUT_DIR_RTL);
+        sHoriz.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS, false)
+                .set(2, NvSliderTables.Slider.VALUE, 50f)
+                .set(2, NvSliderTables.Slider.MIN, 0f)
+                .set(2, NvSliderTables.Slider.MAX, 100f)
+                .set(2, NvSliderTables.Slider.VERTICAL, false);
+        sHoriz.primary(2, 0);
+        r.apply(sHoriz.reader(), host);
+
+        final SeekBar horizSb = (SeekBar) r.viewOf(sHoriz.id(2));
+        horizSb.measure(
+                View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(28, View.MeasureSpec.EXACTLY));
+        horizSb.layout(0, 0, 160, 28);
+        assertEquals(0f, horizSb.getRotation(), 0.001f);
+        assertEquals(View.LAYOUT_DIRECTION_RTL, horizSb.getLayoutDirection());
+    }
+
+    @Test
+    public void degenerateRangesDisableInteractionAndQuantizeMatchesRustHalfAwayFromZero() {
+        // Near-max non-dividing step snap + half-away-from-zero tie breaking.
+        assertEquals(10f, SliderModel.quantize(9.6f, 0f, 10f, 3f), 0.001f);
+        assertEquals(10f, SliderModel.quantize(9.99f, 0f, 10f, 3f), 0.001f);
+        assertEquals(9f, SliderModel.quantize(9.4f, 0f, 10f, 3f), 0.001f);
+        assertEquals(1f, SliderModel.quantize(0.5f, 0f, 10f, 1f), 0.001f);
+        assertEquals(2f, SliderModel.quantize(1.5f, 0f, 10f, 1f), 0.001f);
+        assertEquals(3f, SliderModel.quantize(2.5f, 0f, 10f, 1f), 0.001f);
+        assertEquals(500, SliderModel.keyProgressIncrement(0f, 100f, 5f));
+        assertEquals(1000, SliderModel.keyProgressIncrement(0f, 100f, 0f));
+        assertEquals(1, SliderModel.keyProgressIncrement(5f, 5f, 1f));
+
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final RecordingHost host = new RecordingHost();
+        final NvSceneRenderer r = renderer(ctx);
+
+        final TestScene s = new TestScene(8, 1L, 1)
+                .node(2, 1, 0f, 0f, 160f, 28f)
+                .node(3, 1, 0f, 36f, 160f, 28f);
+        final PackedTable tbl = s.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS, false);
+        tbl.set(2, NvSliderTables.Slider.VALUE, 5f)
+                .set(2, NvSliderTables.Slider.MIN, 5f)
+                .set(2, NvSliderTables.Slider.MAX, 5f);
+        tbl.set(3, NvSliderTables.Slider.VALUE, 5f)
+                .set(3, NvSliderTables.Slider.MIN, Float.NaN)
+                .set(3, NvSliderTables.Slider.MAX, Float.NaN);
+        s.primary(2, 0).primary(3, 0);
+        r.apply(s.reader(), host);
+
+        final SeekBar eqSb = (SeekBar) r.viewOf(s.id(2));
+        final SeekBar nanSb = (SeekBar) r.viewOf(s.id(3));
+        assertFalse(eqSb.isEnabled());
+        assertFalse(nanSb.isEnabled());
+        final SeekBar.OnSeekBarChangeListener eqL = Shadows.shadowOf(eqSb).getOnSeekBarChangeListener();
+        eqL.onProgressChanged(eqSb, 5000, true);
+        eqL.onStopTrackingTouch(eqSb);
+        assertTrue(host.events.isEmpty());
     }
 
     @Test

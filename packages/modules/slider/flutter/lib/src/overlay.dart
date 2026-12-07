@@ -1,11 +1,12 @@
 /// Pluggable interactive Flutter [NvTableOverlay] leaf for `nv.slider` ([SliderTable]):
-/// mounts a real adaptive Flutter [Slider.adaptive] (with [RotatedBox] `quarterTurns: 3` when
-/// vertical), owns box chrome so `NvScenePainter` never paints duplicate background/borders
-/// beneath it, honors single-source [NvSliderPolicy], `tint`, `Visual` overrides,
-/// `pointerEventsNone`, and ancestor `Interaction.disabled`, preserves `AccessibilityTable` with
-/// `Semantics` value & increase/decrease actions, absorbs disabled hits, defers cleanly when
-/// visual children exist, and dispatches `SliderTable.eventChange` / `eventCommit` with encoded
-/// IEEE-754 `f32` bits in `payload[0]`.
+/// mounts a real adaptive Flutter [Slider.adaptive] (with [RotatedBox] `quarterTurns: 3` +
+/// forced LTR when vertical, and RTL mirroring when horizontal in RTL), owns box chrome so
+/// `NvScenePainter` never paints duplicate background/borders beneath it, honors single-source
+/// [NvSliderPolicy], `tint`, `Visual` overrides, `pointerEventsNone`, and ancestor
+/// `Interaction.disabled`, preserves `AccessibilityTable` with `Semantics` value &
+/// increase/decrease actions, absorbs disabled hits, defers cleanly when visual children exist,
+/// and dispatches `SliderTable.eventChange` / `eventCommit` with encoded IEEE-754 `f32` bits in
+/// `payload[0]`.
 library;
 
 import 'package:flutter/material.dart';
@@ -30,6 +31,7 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
     required this.max,
     required this.step,
     required this.vertical,
+    required this.isRtl,
     required this.style,
     required this.pointerEventsNone,
     required this.label,
@@ -42,6 +44,7 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
   final double max;
   final double step;
   final bool vertical;
+  final bool isRtl;
   final NvResolvedSliderStyle style;
   final bool pointerEventsNone;
   final String label;
@@ -64,6 +67,7 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.max == max &&
       other.step == step &&
       other.vertical == vertical &&
+      other.isRtl == isRtl &&
       other.style == style &&
       other.pointerEventsNone == pointerEventsNone &&
       other.label == label &&
@@ -85,6 +89,7 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
         max,
         step,
         vertical,
+        isRtl,
         style,
         pointerEventsNone,
         label,
@@ -136,6 +141,7 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
       max: decoded.max,
       step: decoded.step,
       vertical: decoded.vertical,
+      isRtl: decoded.isRtl,
       style: decoded.style,
       pointerEventsNone: decoded.pointerEventsNone,
       label: decoded.label,
@@ -186,26 +192,34 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
       dispatchEvent(SliderTable.eventCommit, target);
     }
 
-    Widget slider = Slider.adaptive(
-      value: clampedValue,
-      min: sliderMin,
-      max: sliderMax,
-      divisions: divisions,
-      activeColor: activeColor,
-      inactiveColor: inactiveColor,
-      thumbColor: activeColor,
-      onChanged: (interactive && hasRange)
-          ? (v) => dispatchEvent(SliderTable.eventChange, v)
-          : null,
-      onChangeEnd: (interactive && hasRange)
-          ? (v) => dispatchEvent(SliderTable.eventCommit, v)
-          : null,
+    final effectiveDir = snapshot.vertical
+        ? TextDirection.ltr
+        : (snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr);
+
+    Widget slider = Directionality(
+      textDirection: effectiveDir,
+      child: Slider.adaptive(
+        value: clampedValue,
+        min: sliderMin,
+        max: sliderMax,
+        divisions: divisions,
+        activeColor: activeColor,
+        inactiveColor: inactiveColor,
+        thumbColor: activeColor,
+        onChanged: (interactive && hasRange)
+            ? (v) => dispatchEvent(SliderTable.eventChange, v)
+            : null,
+        onChangeEnd: (interactive && hasRange)
+            ? (v) => dispatchEvent(SliderTable.eventCommit, v)
+            : null,
+      ),
     );
 
     if (snapshot.vertical) {
       slider = RotatedBox(quarterTurns: 3, child: slider);
     }
 
+    final Widget centeredSlider = Center(child: slider);
     final sliderWidget = Material(
       type: MaterialType.transparency,
       child: Theme(
@@ -214,9 +228,16 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
           sliderTheme: SliderTheme.of(context).copyWith(
             trackHeight: NvSliderPolicy.sliderRailThicknessPx.toDouble(),
             overlayShape: SliderComponentShape.noOverlay,
+            disabledActiveTrackColor: activeColor,
+            disabledInactiveTrackColor: inactiveColor,
+            disabledThumbColor: activeColor,
           ),
         ),
-        child: _EnsureOverlay(child: Center(child: slider)),
+        // Material Slider uses OverlayPortal internally; fall back to Overlay.wrap when embedded
+        // without an ancestor Overlay (e.g. standalone NvCanvasView without MaterialApp).
+        child: Overlay.maybeOf(context) != null
+            ? centeredSlider
+            : Overlay.wrap(child: centeredSlider),
       ),
     );
 
@@ -272,46 +293,5 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
       wrapped = Opacity(opacity: effOpacity, child: wrapped);
     }
     return wrapped;
-  }
-}
-
-/// Ensures Material `Slider` always has an [Overlay] ancestor for its internal [OverlayPortal],
-/// even when [NvCanvasView] is embedded directly inside `Directionality` without `MaterialApp`.
-final class _EnsureOverlay extends StatefulWidget {
-  const _EnsureOverlay({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_EnsureOverlay> createState() => _EnsureOverlayState();
-}
-
-final class _EnsureOverlayState extends State<_EnsureOverlay> {
-  OverlayEntry? _entry;
-
-  @override
-  void didUpdateWidget(covariant _EnsureOverlay oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _entry?.markNeedsBuild();
-  }
-
-  @override
-  void dispose() {
-    final entry = _entry;
-    _entry = null;
-    if (entry != null) {
-      entry.remove();
-      entry.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (Overlay.maybeOf(context) != null) {
-      return widget.child;
-    }
-    _entry ??= OverlayEntry(builder: (_) => widget.child);
-    return Overlay(initialEntries: <OverlayEntry>[_entry!]);
   }
 }

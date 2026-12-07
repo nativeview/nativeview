@@ -115,21 +115,31 @@ NvResolvedCheckboxStyle resolveCheckboxStyle({
   int visBorderColorRgba = 0,
   double visBorderWidth = 0.0,
   double visBorderRadius = 0.0,
+  bool hasExplicitBorderRadius = false,
   double? explicitOpacity,
 }) {
   final st = clampCheckboxState(state);
   final effectiveDisabled = disabled || coreDisabled;
   final accentRgba = tintRgba ?? NvCheckboxPolicy.checkboxAccentRgba;
-  final uncheckedFillRgba =
-      ((visBackgroundRgba >>> 24) & 0xFF) > 0 ? visBackgroundRgba : NvCheckboxPolicy.checkboxFillRgba;
+  final hasVisBg = ((visBackgroundRgba >>> 24) & 0xFF) > 0;
+  final hasVisBorder = (visBorderWidth.isFinite && visBorderWidth > 0.0) ||
+      ((visBorderColorRgba >>> 24) & 0xFF) > 0;
+  final uncheckedFillRgba = hasVisBg ? visBackgroundRgba : NvCheckboxPolicy.checkboxFillRgba;
   final borderRgba =
       ((visBorderColorRgba >>> 24) & 0xFF) > 0 ? visBorderColorRgba : NvCheckboxPolicy.checkboxBorderRgba;
   final borderWidth = (visBorderWidth.isFinite && visBorderWidth > 0.0)
       ? visBorderWidth
       : NvCheckboxPolicy.checkboxBorderPx.toDouble();
-  final radius = (visBorderRadius.isFinite && visBorderRadius > 0.0)
-      ? visBorderRadius
-      : NvCheckboxPolicy.checkboxRadiusPx.toDouble();
+  final double radius;
+  if (visBorderRadius.isFinite && visBorderRadius > 0.0) {
+    radius = visBorderRadius;
+  } else if ((hasExplicitBorderRadius || hasVisBg || hasVisBorder) &&
+      visBorderRadius.isFinite &&
+      visBorderRadius == 0.0) {
+    radius = 0.0;
+  } else {
+    radius = NvCheckboxPolicy.checkboxRadiusPx.toDouble();
+  }
 
   final hasExplicitOpacity =
       explicitOpacity != null && explicitOpacity.isFinite && explicitOpacity.clamp(0.0, 1.0) < 1.0;

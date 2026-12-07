@@ -83,4 +83,21 @@ void runCheckboxSuite(CheckboxCheck c) {
   final expStyle = resolveCheckboxStyle(disabled: true, explicitOpacity: -0.25);
   c.eq(expStyle.opacity, 0.0, 'negative explicit opacity clamps to 0');
   c.eq(expStyle.hasExplicitOpacity, true, 'explicit opacity flag');
+
+  // Explicit border_radius: 0.0 is preserved when requested or paired with Visual bg/border.
+  c.eq(
+    resolveCheckboxStyle(visBackgroundRgba: 0xFFFFFFFF, visBorderRadius: 0.0).radius,
+    0.0,
+    'visual background with border_radius=0 stays square',
+  );
+  c.eq(
+    resolveCheckboxStyle(hasExplicitBorderRadius: true, visBorderRadius: 0.0).radius,
+    0.0,
+    'explicit border_radius=0 stays square',
+  );
+  c.eq(
+    resolveCheckboxStyle(explicitOpacity: 0.5, visBorderRadius: 0.0).radius,
+    NvCheckboxPolicy.checkboxRadiusPx.toDouble(),
+    'opacity-only visual row keeps policy radius',
+  );
 }

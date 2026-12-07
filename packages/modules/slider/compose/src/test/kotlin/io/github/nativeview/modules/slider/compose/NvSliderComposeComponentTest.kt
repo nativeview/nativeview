@@ -1,7 +1,10 @@
 package io.github.nativeview.modules.slider.compose
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -14,7 +17,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.compose.NvComposeComponentRegistry
@@ -214,6 +219,137 @@ class NvSliderComposeComponentTest {
                 it.nodeId == scene.id(2) && it.eventId == NvSliderTables.Slider.Event.CHANGE && it.value == 70f
             },
         )
+    }
+
+    @Test
+    fun verticalSliderDragCoversFullHeightAndSurvivesRtlHost() {
+        val scene = TestScene(capacity = 8, frameId = 1L)
+            .node(2, 1, 20f, 10f, 40f, 180f)
+        scene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS)
+            .set(2, NvSliderTables.Slider.VALUE, 20f)
+            .set(2, NvSliderTables.Slider.MIN, 0f)
+            .set(2, NvSliderTables.Slider.MAX, 100f)
+            .set(2, NvSliderTables.Slider.VERTICAL, true)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "sl-vert-full")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        // Host under RTL locale: vertical slider must force LTR so upward drag still increases.
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                NvSurface(controller, Modifier.size(120.dp, 220.dp))
+            }
+        }
+        compose.waitForIdle()
+
+        // Drag from bottom 85% up to top 10% — previously rejected when .graphicsLayer preceded .layout.
+        compose.onNodeWithTag("sl-vert-full").performTouchInput {
+            down(Offset(width * 0.5f, height * 0.85f))
+            moveTo(Offset(width * 0.5f, height * 0.10f))
+            up()
+        }
+        compose.waitForIdle()
+
+        assertTrue(
+            "expected vertical CHANGE",
+            host.sliderEvents.any { it.nodeId == scene.id(2) && it.eventId == NvSliderTables.Slider.Event.CHANGE },
+        )
+        val commit = host.sliderEvents.lastOrNull {
+            it.nodeId == scene.id(2) && it.eventId == NvSliderTables.Slider.Event.COMMIT
+        }
+        assertNotNull("expected vertical COMMIT", commit)
+        assertTrue("upward drag near top reaches >= 75 (got ${commit!!.value})", commit.value >= 75f)
+    }
+
+    @Test
+    fun midDragRecompositionPreservesDraggedValueOnCommit() {
+        val scene = TestScene(capacity = 8, frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 44f)
+        scene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS)
+            .set(2, NvSliderTables.Slider.VALUE, 20f)
+            .set(2, NvSliderTables.Slider.MIN, 0f)
+            .set(2, NvSliderTables.Slider.MAX, 100f)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "sl-recomp")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(220.dp, 80.dp))
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("sl-recomp").performTouchInput {
+            down(Offset(width * 0.2f, height * 0.5f))
+            moveTo(Offset(width * 0.85f, height * 0.5f))
+        }
+        compose.waitForIdle()
+
+        // Re-render scene with unchanged initial value (20f) mid-drag before pointer release.
+        compose.runOnIdle { host.render() }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("sl-recomp").performTouchInput { up() }
+        compose.waitForIdle()
+
+        val commit = host.sliderEvents.lastOrNull {
+            it.nodeId == scene.id(2) && it.eventId == NvSliderTables.Slider.Event.COMMIT
+        }
+        assertNotNull("expected COMMIT after mid-drag recomposition", commit)
+        assertTrue("COMMIT must preserve dragged value, not stale 20f (got ${commit!!.value})", commit.value >= 70f)
+    }
+
+    @Test
+    fun rtlHorizontalMirrorsDirectionAndDegenerateRangesEmitZeroEvents() {
+        val scene = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 44f)
+            .node(3, 1, 0f, 52f, 200f, 44f)
+            .node(4, 1, 0f, 104f, 200f, 44f)
+            .layoutDirection(2, NvRuntimeAbi.LAYOUT_DIR_RTL)
+        val tbl = scene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS)
+        tbl.set(2, NvSliderTables.Slider.VALUE, 20f)
+            .set(2, NvSliderTables.Slider.MIN, 0f)
+            .set(2, NvSliderTables.Slider.MAX, 100f)
+        tbl.set(3, NvSliderTables.Slider.VALUE, 10f)
+            .set(3, NvSliderTables.Slider.MIN, 10f)
+            .set(3, NvSliderTables.Slider.MAX, 10f)
+        tbl.set(4, NvSliderTables.Slider.VALUE, Float.NaN)
+            .set(4, NvSliderTables.Slider.MIN, Float.NaN)
+            .set(4, NvSliderTables.Slider.MAX, Float.NaN)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "sl-rtl")
+            .set(3, NvTables.DebugId.TEST_ID, "sl-degen-eq")
+            .set(4, NvTables.DebugId.TEST_ID, "sl-degen-nan")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(220.dp, 180.dp))
+        }
+        compose.waitForIdle()
+
+        // Swiping left on RTL slider moves from right (min) toward left (max).
+        compose.onNodeWithTag("sl-rtl").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        val rtlCommit = host.sliderEvents.lastOrNull {
+            it.nodeId == scene.id(2) && it.eventId == NvSliderTables.Slider.Event.COMMIT
+        }
+        assertNotNull("expected RTL COMMIT", rtlCommit)
+        assertTrue("RTL swipeLeft increases value past 20f (got ${rtlCommit!!.value})", rtlCommit.value > 20f)
+
+        // Degenerate min == max and NaN ranges render safely, stay disabled, and emit 0 events.
+        host.sliderEvents.clear()
+        compose.onNodeWithTag("sl-degen-eq").assertIsDisplayed().assertIsNotEnabled().performTouchInput { swipeRight() }
+        compose.onNodeWithTag("sl-degen-nan").assertIsDisplayed().assertIsNotEnabled().performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        assertTrue(host.sliderEvents.isEmpty())
     }
 
     @Test

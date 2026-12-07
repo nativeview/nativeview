@@ -28,7 +28,8 @@ final ByteData _f32Scratch = ByteData(4);
 
 /// Encodes a slider value as an unsigned 32-bit IEEE-754 `f32` bit pattern (`payload[0]`).
 int encodeSliderValueBits(double v) {
-  _f32Scratch.setFloat32(0, v, Endian.little);
+  final canonical = v == 0.0 ? 0.0 : v;
+  _f32Scratch.setFloat32(0, canonical, Endian.little);
   return _f32Scratch.getUint32(0, Endian.little);
 }
 
@@ -75,8 +76,11 @@ double quantizeSliderValue(double value, double min, double max, double step) {
     return clamped == 0.0 ? 0.0 : clamped;
   }
   final steps = ((clamped - lo) / step).roundToDouble();
-  final snapped = (lo + steps * step).clamp(lo, hi);
-  return _toF32(snapped);
+  var grid = (lo + steps * step).clamp(lo, hi);
+  if (grid < hi && (hi - clamped) < (clamped - grid).abs()) {
+    grid = hi;
+  }
+  return _toF32(grid);
 }
 
 /// Computes normalized `[0.0, 1.0]` progress fraction matching `nativeview_slider::slider_fraction`.

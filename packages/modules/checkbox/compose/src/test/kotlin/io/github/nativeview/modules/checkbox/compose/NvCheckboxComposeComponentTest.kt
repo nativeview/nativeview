@@ -224,33 +224,42 @@ class NvCheckboxComposeComponentTest {
     }
 
     @Test
-    fun respectsPointerEventsNoneAndClipsTightRects() {
-        val scene = TestScene(capacity = 8, frameId = 1L)
+    fun respectsPointerEventsNoneClipsTightRectsAndAppliesStandaloneVisualBackground() {
+        val scene = TestScene(capacity = 10, frameId = 1L)
             .node(2, 1, 0f, 0f, 36f, 36f)
             .node(3, 1, 0f, 44f, 16f, 16f)
+            .node(4, 1, 48f, 44f, 36f, 36f)
         scene.table(NvCheckboxTables.Checkbox.KEY, NvCheckboxTables.Checkbox.WORDS)
             .set(2, NvCheckboxTables.Checkbox.STATE, CheckboxState.CHECKED)
             .set(3, NvCheckboxTables.Checkbox.STATE, CheckboxState.UNCHECKED)
+            .set(4, NvCheckboxTables.Checkbox.STATE, CheckboxState.UNCHECKED)
         scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
             .set(2, NvTables.Interaction.POINTER_EVENTS, NvTables.Values.PointerEvents.NONE)
+        scene.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            .set(4, NvTables.Visual.BACKGROUND, packRgba(240, 180, 90))
+            .set(4, NvTables.Visual.BORDER_COLOR, packRgba(30, 41, 59))
+            .set(4, NvTables.Visual.BORDER_WIDTH, 2f)
+            .set(4, NvTables.Visual.BORDER_RADIUS, 6f)
         scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
             .set(2, NvTables.DebugId.TEST_ID, "cb-pe-none")
             .set(3, NvTables.DebugId.TEST_ID, "cb-tight")
+            .set(4, NvTables.DebugId.TEST_ID, "cb-styled")
 
         val host = FakeRuntimeHost(scene)
         val controller = NvSurfaceController(host, registry())
         controller.start(NvSource.App("/libnv_app.so"))
 
         compose.setContent {
-            NvSurface(controller, Modifier.size(200.dp, 100.dp))
+            NvSurface(controller, Modifier.size(200.dp, 120.dp))
         }
         compose.waitForIdle()
 
         compose.onNodeWithTag("cb-pe-none").performTouchInput { click() }
         compose.onNodeWithTag("cb-tight").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("cb-styled").assertIsDisplayed().performClick()
         compose.waitForIdle()
 
-        assertEquals(listOf(scene.id(3)), host.presses.map { it.first })
+        assertEquals(listOf(scene.id(3), scene.id(4)), host.presses.map { it.first })
     }
 
     @Test

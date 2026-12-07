@@ -85,6 +85,7 @@ final class NvSliderDecodedNode {
     required this.max,
     required this.step,
     required this.vertical,
+    required this.isRtl,
     required this.style,
     required this.pointerEventsNone,
     required this.label,
@@ -97,6 +98,7 @@ final class NvSliderDecodedNode {
   final double max;
   final double step;
   final bool vertical;
+  final bool isRtl;
   final NvResolvedSliderStyle style;
   final bool pointerEventsNone;
   final String label;
@@ -124,6 +126,7 @@ NvSliderDecodedNode decodeSliderNode(
   final tintRgba = table.optColor(row, SliderTable.tint)?.packed;
   final coreDisabled = coreDisabledOverride ?? isSliderSubtreeDisabled(tree, index);
   final pointerEventsNone = isSliderPointerEventsNone(tree, index);
+  final isRtl = s.facts.layoutDirectionAt(index) == nvLayoutDirRtl;
 
   var visBg = 0;
   double? explicitOpacity;
@@ -151,6 +154,7 @@ NvSliderDecodedNode decodeSliderNode(
     max: max,
     step: step,
     vertical: vertical,
+    isRtl: isRtl,
     style: style,
     pointerEventsNone: pointerEventsNone,
     label: label,
