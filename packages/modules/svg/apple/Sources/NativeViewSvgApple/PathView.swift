@@ -50,7 +50,9 @@ public struct NvSvgPathView: View {
                 NvSvgStrokedSubpathShape(
                     commands: shape.commands,
                     viewBox: model.viewBox,
-                    strokeWidth: shape.strokeWidth
+                    strokeWidth: shape.strokeWidth,
+                    strokeCap: shape.strokeCap,
+                    strokeJoin: shape.strokeJoin
                 )
                 .fill(strokeColor)
             }
@@ -172,6 +174,8 @@ private struct NvSvgStrokedSubpathShape: Shape {
     let commands: [NvSvgPathCommand]
     let viewBox: NvSvgViewBox
     let strokeWidth: Float
+    let strokeCap: NvSvgStrokeCap
+    let strokeJoin: NvSvgStrokeJoin
 
     func path(in rect: CGRect) -> Path {
         guard !commands.isEmpty,
@@ -187,7 +191,17 @@ private struct NvSvgStrokedSubpathShape: Shape {
         guard !base.isEmpty else { return base }
         let scaledWidth = CGFloat(strokeWidth * xform.scale)
         guard scaledWidth.isFinite, scaledWidth > 0 else { return Path() }
-        return base.strokedPath(StrokeStyle(lineWidth: scaledWidth, lineCap: .round, lineJoin: .round))
+        let cap: CGLineCap = switch strokeCap {
+        case .round: .round
+        case .butt: .butt
+        case .square: .square
+        }
+        let join: CGLineJoin = switch strokeJoin {
+        case .round: .round
+        case .miter: .miter
+        case .bevel: .bevel
+        }
+        return base.strokedPath(StrokeStyle(lineWidth: scaledWidth, lineCap: cap, lineJoin: join))
     }
 }
 #endif

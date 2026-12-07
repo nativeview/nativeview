@@ -31,8 +31,9 @@ pub use decoder::{svg_decoders, SvgFlatResourceDecoder};
 pub use markup::{SvgMarkupError, MAX_SVG_MARKUP_BYTES};
 
 pub use desc::{
-    PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_STROKE, PAINT_STROKE_CURRENT_COLOR,
-    SVG_PICTURE_CODEC_DESC,
+    PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_STROKE, PAINT_STROKE_CAP_BUTT,
+    PAINT_STROKE_CAP_SQUARE, PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_JOIN_BEVEL,
+    PAINT_STROKE_JOIN_MITER, SVG_PICTURE_CODEC_DESC,
 };
 pub use flat::{
     compute_svg_content_hash, SvgPictureView, VectorPathCmdsIter, VectorShapeView,
@@ -40,8 +41,8 @@ pub use flat::{
 };
 pub use emit::{view_box_transform, write_path_data_into};
 pub use picture::{
-    parse_svg_path_data, FillRule, Paint, SvgPicture, VectorPathCmd, VectorShape,
-    MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
+    parse_svg_path_data, FillRule, Paint, StrokeCap, StrokeJoin, SvgPicture, VectorPathCmd,
+    VectorShape, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };
 
 pub use nativeview_abi::ColorRgba;
@@ -171,6 +172,8 @@ mod tests {
                     fill: Some(Paint::Color(ColorRgba::rgba(10, 20, 30, 200))),
                     stroke: Some(Paint::CurrentColor { alpha: 128 }),
                     stroke_width: 2.5,
+                    stroke_cap: StrokeCap::Round,
+                    stroke_join: StrokeJoin::Round,
                     fill_rule: FillRule::EvenOdd,
                 },
                 VectorShape {
@@ -178,6 +181,8 @@ mod tests {
                     fill: None,
                     stroke: None,
                     stroke_width: 0.0,
+                    stroke_cap: StrokeCap::Round,
+                    stroke_join: StrokeJoin::Round,
                     fill_rule: FillRule::NonZero,
                 },
             ],
@@ -298,7 +303,9 @@ mod tests {
         assert_eq!(words[paint + 3], 128 << 24, "currentColor stores its untinted color: black at its opacity");
         let second_paint = words.len() - 5;
         for (word, value) in [
-            (paint + 1, words[paint + 1] | 1 << 5),
+            (paint + 1, words[paint + 1] | 1 << 9),
+            (paint + 1, words[paint + 1] | PAINT_STROKE_CAP_BUTT | PAINT_STROKE_CAP_SQUARE),
+            (paint + 1, words[paint + 1] | PAINT_STROKE_JOIN_MITER | PAINT_STROKE_JOIN_BEVEL),
             (paint + 1, 0),
             (7, 77),
             (paint + 4, (-1.0f32).to_bits()),
@@ -307,6 +314,8 @@ mod tests {
             (paint + 3, words[paint + 3] | 1),
             (second_paint + 1, PAINT_STROKE_CURRENT_COLOR),
             (second_paint + 1, PAINT_FILL_CURRENT_COLOR),
+            (second_paint + 1, PAINT_STROKE_CAP_BUTT),
+            (second_paint + 1, PAINT_STROKE_JOIN_MITER),
         ] {
             let mut bad = words.clone();
             bad[word] = value;

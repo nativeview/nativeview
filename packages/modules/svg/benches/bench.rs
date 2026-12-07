@@ -35,6 +35,8 @@ mod native {
                     fill: Some(Paint::CURRENT_COLOR),
                     stroke: Some(Paint::Color(ColorRgba::rgb(12, 24, 48))),
                     stroke_width: 1.5,
+                    stroke_cap: nativeview_svg::StrokeCap::Round,
+                    stroke_join: nativeview_svg::StrokeJoin::Round,
                     fill_rule: FillRule::EvenOdd,
                 },
                 VectorShape {
@@ -42,6 +44,8 @@ mod native {
                     fill: None,
                     stroke: Some(Paint::CurrentColor { alpha: 128 }),
                     stroke_width: 1.0,
+                    stroke_cap: nativeview_svg::StrokeCap::Round,
+                    stroke_join: nativeview_svg::StrokeJoin::Round,
                     fill_rule: FillRule::NonZero,
                 },
             ],

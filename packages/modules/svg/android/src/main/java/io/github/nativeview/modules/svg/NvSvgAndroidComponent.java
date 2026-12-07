@@ -170,7 +170,8 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
     @Override public void reset() { path.rewind(); }
 
     @Override
-    public void paint(boolean fill, int fillArgb, boolean evenOdd, boolean stroke, int strokeArgb, float strokeWidth) {
+    public void paint(boolean fill, int fillArgb, boolean evenOdd, boolean stroke, int strokeArgb, float strokeWidth,
+                      int strokeCap, int strokeJoin) {
         if (fill) {
             path.setFillType(evenOdd ? Path.FillType.EVEN_ODD : Path.FillType.WINDING);
             fillPaint.setColor(fillArgb);
@@ -179,6 +180,12 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
         if (stroke) {
             strokePaint.setColor(strokeArgb);
             strokePaint.setStrokeWidth(strokeWidth);
+            strokePaint.setStrokeCap(strokeCap == SvgPicture.STROKE_CAP_BUTT
+                    ? Paint.Cap.BUTT
+                    : (strokeCap == SvgPicture.STROKE_CAP_SQUARE ? Paint.Cap.SQUARE : Paint.Cap.ROUND));
+            strokePaint.setStrokeJoin(strokeJoin == SvgPicture.STROKE_JOIN_MITER
+                    ? Paint.Join.MITER
+                    : (strokeJoin == SvgPicture.STROKE_JOIN_BEVEL ? Paint.Join.BEVEL : Paint.Join.ROUND));
             activeCanvas.drawPath(path, strokePaint);
         }
         path.rewind();

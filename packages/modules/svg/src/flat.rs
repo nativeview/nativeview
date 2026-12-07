@@ -20,12 +20,13 @@ use nativeview_store::{FlatResource, PrevalidatedWords, ValidatedWords, MAX_RESO
 use crate::desc::{
     op_payload_words, OP_CLOSE, OP_CUBIC_TO, OP_LINE_TO, OP_MOVE_TO, OP_PAINT_PATH, OP_QUAD_TO,
     PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_FLAG_BITS, PAINT_STROKE,
-    PAINT_STROKE_CURRENT_COLOR, SVG_PICTURE_CODEC_DESC,
+    PAINT_STROKE_CAP_BUTT, PAINT_STROKE_CAP_SQUARE, PAINT_STROKE_CURRENT_COLOR,
+    PAINT_STROKE_JOIN_BEVEL, PAINT_STROKE_JOIN_MITER, SVG_PICTURE_CODEC_DESC,
 };
 use crate::emit::{
     view_box_transform, write_shape_into, write_shape_paints_into, write_view_box_into,
 };
-use crate::picture::{FillRule, Paint, SvgPicture, VectorPathCmd, VectorShape};
+use crate::picture::{FillRule, Paint, StrokeCap, StrokeJoin, SvgPicture, VectorPathCmd, VectorShape};
 use crate::{MAX_SVG_CMDS, MAX_SVG_OPS, MAX_SVG_SHAPES};
 
 /// `[op_count, hash_lo, hash_hi, vx, vy, vw, vh]`.
@@ -100,6 +101,10 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedS
             shapes += 1;
             cmds = 0;
             if !validate_flat_op_bit_flags(PAINT_FLAG_BITS, flags)
+                || (flags & (PAINT_STROKE_CAP_BUTT | PAINT_STROKE_CAP_SQUARE))
+                    == (PAINT_STROKE_CAP_BUTT | PAINT_STROKE_CAP_SQUARE)
+                || (flags & (PAINT_STROKE_JOIN_MITER | PAINT_STROKE_JOIN_BEVEL))
+                    == (PAINT_STROKE_JOIN_MITER | PAINT_STROKE_JOIN_BEVEL)
                 || !PaintSlot::FILL.is_canonical(flags, fill)
                 || !PaintSlot::STROKE.is_canonical(flags, stroke)
                 || !is_non_negative_finite_f32_bits(width_bits)
@@ -227,6 +232,8 @@ impl<'a> SvgPictureView<'a> {
                 fill,
                 stroke,
                 shape.stroke_width(),
+                shape.stroke_cap(),
+                shape.stroke_join(),
                 shape.fill_rule(),
                 out,
             );
@@ -244,6 +251,8 @@ impl<'a> SvgPictureView<'a> {
                 shape.fill(),
                 shape.stroke(),
                 shape.stroke_width(),
+                shape.stroke_cap(),
+                shape.stroke_join(),
                 shape.fill_rule(),
                 out,
             );
@@ -281,6 +290,8 @@ impl<'a> SvgPictureView<'a> {
                 fill: s.fill(),
                 stroke: s.stroke(),
                 stroke_width: s.stroke_width(),
+                stroke_cap: s.stroke_cap(),
+                stroke_join: s.stroke_join(),
                 fill_rule: s.fill_rule(),
             })
             .collect()
@@ -293,6 +304,8 @@ pub struct VectorShapeView<'a> {
     fill: Option<Paint>,
     stroke: Option<Paint>,
     stroke_width: f32,
+    stroke_cap: StrokeCap,
+    stroke_join: StrokeJoin,
     fill_rule: FillRule,
     cmd_count: usize,
     cmd_words: &'a [u32],
@@ -312,6 +325,16 @@ impl<'a> VectorShapeView<'a> {
     #[inline(always)]
     pub const fn stroke_width(self) -> f32 {
         self.stroke_width
+    }
+
+    #[inline(always)]
+    pub const fn stroke_cap(self) -> StrokeCap {
+        self.stroke_cap
+    }
+
+    #[inline(always)]
+    pub const fn stroke_join(self) -> StrokeJoin {
+        self.stroke_join
     }
 
     #[inline(always)]
@@ -364,6 +387,8 @@ impl<'a> Iterator for VectorShapesIter<'a> {
                     fill: PaintSlot::FILL.decode(flags, paint[1]),
                     stroke: PaintSlot::STROKE.decode(flags, paint[2]),
                     stroke_width: f32::from_bits(paint[3]),
+                    stroke_cap: decode_stroke_cap(flags),
+                    stroke_join: decode_stroke_join(flags),
                     fill_rule: if flags & PAINT_EVEN_ODD != 0 {
                         FillRule::EvenOdd
                     } else {
@@ -476,12 +501,57 @@ fn emit_body_words(
         }
         let (fill_flags, fill) = PaintSlot::FILL.encode(shape.fill);
         let (stroke_flags, stroke) = PaintSlot::STROKE.encode(shape.stroke);
+        let cap_join_flags = if stroke_flags != 0 {
+            encode_stroke_cap(shape.stroke_cap) | encode_stroke_join(shape.stroke_join)
+        } else {
+            0
+        };
         let even_odd = if shape.fill_rule == FillRule::EvenOdd { PAINT_EVEN_ODD } else { 0 };
         sink(OP_PAINT_PATH);
-        sink(fill_flags | stroke_flags | even_odd);
+        sink(fill_flags | stroke_flags | cap_join_flags | even_odd);
         sink(fill);
         sink(stroke);
         sink(shape.stroke_width.to_bits());
+    }
+}
+
+#[inline]
+const fn encode_stroke_cap(cap: StrokeCap) -> u32 {
+    match cap {
+        StrokeCap::Round => 0,
+        StrokeCap::Butt => PAINT_STROKE_CAP_BUTT,
+        StrokeCap::Square => PAINT_STROKE_CAP_SQUARE,
+    }
+}
+
+#[inline]
+const fn decode_stroke_cap(flags: u32) -> StrokeCap {
+    if flags & PAINT_STROKE_CAP_BUTT != 0 {
+        StrokeCap::Butt
+    } else if flags & PAINT_STROKE_CAP_SQUARE != 0 {
+        StrokeCap::Square
+    } else {
+        StrokeCap::Round
+    }
+}
+
+#[inline]
+const fn encode_stroke_join(join: StrokeJoin) -> u32 {
+    match join {
+        StrokeJoin::Round => 0,
+        StrokeJoin::Miter => PAINT_STROKE_JOIN_MITER,
+        StrokeJoin::Bevel => PAINT_STROKE_JOIN_BEVEL,
+    }
+}
+
+#[inline]
+const fn decode_stroke_join(flags: u32) -> StrokeJoin {
+    if flags & PAINT_STROKE_JOIN_MITER != 0 {
+        StrokeJoin::Miter
+    } else if flags & PAINT_STROKE_JOIN_BEVEL != 0 {
+        StrokeJoin::Bevel
+    } else {
+        StrokeJoin::Round
     }
 }
 

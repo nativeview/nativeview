@@ -15,6 +15,10 @@ const int nvSvgPaintStroke = NvSvgPicture.paintStroke;
 const int nvSvgPaintEvenOdd = NvSvgPicture.paintEvenOdd;
 const int nvSvgPaintFillCurrentColor = NvSvgPicture.paintFillCurrentColor;
 const int nvSvgPaintStrokeCurrentColor = NvSvgPicture.paintStrokeCurrentColor;
+const int nvSvgPaintStrokeCapButt = NvSvgPicture.paintStrokeCapButt;
+const int nvSvgPaintStrokeCapSquare = NvSvgPicture.paintStrokeCapSquare;
+const int nvSvgPaintStrokeJoinMiter = NvSvgPicture.paintStrokeJoinMiter;
+const int nvSvgPaintStrokeJoinBevel = NvSvgPicture.paintStrokeJoinBevel;
 const int nvSvgPaintCurrentColorMask = nvSvgPaintFillCurrentColor | nvSvgPaintStrokeCurrentColor;
 
 /// `nativeview_svg::Paint::resolve` delegated to generated [NvSvgPicture.resolveTintedColor].

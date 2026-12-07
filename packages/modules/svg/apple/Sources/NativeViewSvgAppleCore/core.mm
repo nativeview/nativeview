@@ -44,6 +44,14 @@ struct CoreGraphicsPathBackend {
     if (p.stroke) {
       nv_cg_set_rgba(ctx, p.stroke->to_u32(), false);
       CGContextSetLineWidth(ctx, p.stroke_width);
+      const CGLineCap cap = p.stroke_cap == nv::svg::StrokeCap::Butt
+                                ? kCGLineCapButt
+                                : (p.stroke_cap == nv::svg::StrokeCap::Square ? kCGLineCapSquare : kCGLineCapRound);
+      const CGLineJoin join = p.stroke_join == nv::svg::StrokeJoin::Miter
+                                  ? kCGLineJoinMiter
+                                  : (p.stroke_join == nv::svg::StrokeJoin::Bevel ? kCGLineJoinBevel : kCGLineJoinRound);
+      CGContextSetLineCap(ctx, cap);
+      CGContextSetLineJoin(ctx, join);
     }
     const bool has_fill = p.fill.has_value();
     const bool has_stroke = p.stroke.has_value();

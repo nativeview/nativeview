@@ -1,6 +1,20 @@
 import Foundation
 import NativeViewHost
 
+/// Stroke line-cap style matching `nativeview_svg::StrokeCap`.
+public enum NvSvgStrokeCap: UInt8, Hashable, Sendable {
+    case round = 0
+    case butt = 1
+    case square = 2
+}
+
+/// Stroke line-join style matching `nativeview_svg::StrokeJoin`.
+public enum NvSvgStrokeJoin: UInt8, Hashable, Sendable {
+    case round = 0
+    case miter = 1
+    case bevel = 2
+}
+
 /// Polygon fill rule matching `nativeview_svg::FillRule`.
 public enum NvSvgFillRule: UInt8, Hashable, Sendable {
     case nonZero = 0
@@ -77,6 +91,8 @@ public struct NvSvgShape: Hashable, Sendable {
     public let fill: NvSvgPaint?
     public let stroke: NvSvgPaint?
     public let strokeWidth: Float
+    public let strokeCap: NvSvgStrokeCap
+    public let strokeJoin: NvSvgStrokeJoin
     public let fillRule: NvSvgFillRule
 
     public init(
@@ -84,12 +100,16 @@ public struct NvSvgShape: Hashable, Sendable {
         fill: NvSvgPaint?,
         stroke: NvSvgPaint?,
         strokeWidth: Float,
-        fillRule: NvSvgFillRule
+        fillRule: NvSvgFillRule,
+        strokeCap: NvSvgStrokeCap = .round,
+        strokeJoin: NvSvgStrokeJoin = .round
     ) {
         self.commands = commands
         self.fill = fill
         self.stroke = stroke
         self.strokeWidth = strokeWidth
+        self.strokeCap = strokeCap
+        self.strokeJoin = strokeJoin
         self.fillRule = fillRule
     }
 }
@@ -325,12 +345,20 @@ private struct ShapeCollector: NvSvgPictureSink {
                 ? .currentColor(alpha: UInt8(truncatingIfNeeded: stroke >> 24))
                 : .color(Rgba(packed: stroke)))
         let rule: NvSvgFillRule = (flags & NvSvgPicture.paintEvenOdd) != 0 ? .evenOdd : .nonZero
+        let cap: NvSvgStrokeCap = (flags & NvSvgPicture.paintStrokeCapButt) != 0
+            ? .butt
+            : ((flags & NvSvgPicture.paintStrokeCapSquare) != 0 ? .square : .round)
+        let join: NvSvgStrokeJoin = (flags & NvSvgPicture.paintStrokeJoinMiter) != 0
+            ? .miter
+            : ((flags & NvSvgPicture.paintStrokeJoinBevel) != 0 ? .bevel : .round)
         shapes.append(NvSvgShape(
             commands: pendingCommands,
             fill: decodedFill,
             stroke: decodedStroke,
             strokeWidth: strokeWidth,
-            fillRule: rule
+            fillRule: rule,
+            strokeCap: cap,
+            strokeJoin: join
         ))
         pendingCommands.removeAll(keepingCapacity: true)
     }

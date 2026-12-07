@@ -4,7 +4,7 @@ use nativeview_abi::num::write_f32;
 use nativeview_abi::ColorRgba;
 
 use crate::path_parser::MAX_SVG_COORD_ABS;
-use crate::picture::{FillRule, Paint, VectorPathCmd};
+use crate::picture::{FillRule, Paint, StrokeCap, StrokeJoin, VectorPathCmd};
 
 pub(crate) fn write_css_color(color: ColorRgba, out: &mut String) {
     use core::fmt::Write as _;
@@ -85,11 +85,14 @@ fn write_paint_attr(attr: &str, opacity_attr: &str, paint: Paint, out: &mut Stri
 
 /// Writes one `<path .../>` element (nothing for an empty path) preserving `Paint::CurrentColor`
 /// as `currentColor` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_shape_paints_into(
     cmds: impl IntoIterator<Item = VectorPathCmd>,
     fill: Option<Paint>,
     stroke: Option<Paint>,
     stroke_width: f32,
+    stroke_cap: StrokeCap,
+    stroke_join: StrokeJoin,
     fill_rule: FillRule,
     out: &mut String,
 ) {
@@ -121,17 +124,24 @@ pub(crate) fn write_shape_paints_into(
         write_paint_attr("stroke", "stroke-opacity", paint, out);
         out.push_str(" stroke-width=\"");
         write_f32(out, stroke_width);
-        out.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
+        out.push_str("\" stroke-linecap=\"");
+        out.push_str(stroke_cap.as_svg_attr());
+        out.push_str("\" stroke-linejoin=\"");
+        out.push_str(stroke_join.as_svg_attr());
+        out.push('"');
     }
     out.push_str("/>");
 }
 
 /// Writes one `<path .../>` element (nothing for an empty path) with already tinted paints.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_shape_into(
     cmds: impl IntoIterator<Item = VectorPathCmd>,
     fill: Option<ColorRgba>,
     stroke: Option<ColorRgba>,
     stroke_width: f32,
+    stroke_cap: StrokeCap,
+    stroke_join: StrokeJoin,
     fill_rule: FillRule,
     out: &mut String,
 ) {
@@ -140,6 +150,8 @@ pub(crate) fn write_shape_into(
         fill.map(Paint::Color),
         stroke.map(Paint::Color),
         stroke_width,
+        stroke_cap,
+        stroke_join,
         fill_rule,
         out,
     );

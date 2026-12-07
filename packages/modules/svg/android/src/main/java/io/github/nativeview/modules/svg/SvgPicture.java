@@ -25,7 +25,31 @@ public final class SvgPicture {
     public static final int PAINT_EVEN_ODD = NvSvgPicture.PAINT_EVEN_ODD;
     public static final int PAINT_FILL_CURRENT_COLOR = NvSvgPicture.PAINT_FILL_CURRENT_COLOR;
     public static final int PAINT_STROKE_CURRENT_COLOR = NvSvgPicture.PAINT_STROKE_CURRENT_COLOR;
+    public static final int PAINT_STROKE_CAP_BUTT = NvSvgPicture.PAINT_STROKE_CAP_BUTT;
+    public static final int PAINT_STROKE_CAP_SQUARE = NvSvgPicture.PAINT_STROKE_CAP_SQUARE;
+    public static final int PAINT_STROKE_JOIN_MITER = NvSvgPicture.PAINT_STROKE_JOIN_MITER;
+    public static final int PAINT_STROKE_JOIN_BEVEL = NvSvgPicture.PAINT_STROKE_JOIN_BEVEL;
     public static final int PAINT_CURRENT_COLOR_MASK = PAINT_FILL_CURRENT_COLOR | PAINT_STROKE_CURRENT_COLOR;
+
+    public static final int STROKE_CAP_ROUND = 0;
+    public static final int STROKE_CAP_BUTT = 1;
+    public static final int STROKE_CAP_SQUARE = 2;
+
+    public static final int STROKE_JOIN_ROUND = 0;
+    public static final int STROKE_JOIN_MITER = 1;
+    public static final int STROKE_JOIN_BEVEL = 2;
+
+    public static int decodeStrokeCap(int flags) {
+        if ((flags & PAINT_STROKE_CAP_BUTT) != 0) return STROKE_CAP_BUTT;
+        if ((flags & PAINT_STROKE_CAP_SQUARE) != 0) return STROKE_CAP_SQUARE;
+        return STROKE_CAP_ROUND;
+    }
+
+    public static int decodeStrokeJoin(int flags) {
+        if ((flags & PAINT_STROKE_JOIN_MITER) != 0) return STROKE_JOIN_MITER;
+        if ((flags & PAINT_STROKE_JOIN_BEVEL) != 0) return STROKE_JOIN_BEVEL;
+        return STROKE_JOIN_ROUND;
+    }
 
     /**
      * {@code nativeview_svg::Paint::resolve} delegated to generated {@link NvSvgPicture#resolveTintedColor}.
@@ -55,10 +79,12 @@ public final class SvgPicture {
 
         /**
          * Fills (when {@code fill}, with {@code evenOdd} or non-zero winding) then strokes (when
-         * {@code stroke}, round caps and joins) the accumulated path, then starts a new one. Colors
-         * are ARGB ({@code 0xAARRGGBB}); called only for non-empty paths with a visible paint.
+         * {@code stroke}, with {@code strokeCap}/{@code strokeJoin}) the accumulated path, then
+         * starts a new one. Colors are ARGB ({@code 0xAARRGGBB}); called only for non-empty paths
+         * with a visible paint.
          */
-        void paint(boolean fill, int fillArgb, boolean evenOdd, boolean stroke, int strokeArgb, float strokeWidth);
+        void paint(boolean fill, int fillArgb, boolean evenOdd, boolean stroke, int strokeArgb, float strokeWidth,
+                   int strokeCap, int strokeJoin);
 
         /** Drops an accumulated path that paints nothing. */
         void reset();
@@ -199,7 +225,8 @@ public final class SvgPicture {
             }
             canvas.paint(fills, argb(resolvePaint(fill, (flags & PAINT_FILL_CURRENT_COLOR) != 0, hasTint, tint)),
                     (flags & PAINT_EVEN_ODD) != 0, strokes,
-                    argb(resolvePaint(stroke, (flags & PAINT_STROKE_CURRENT_COLOR) != 0, hasTint, tint)), strokeWidth);
+                    argb(resolvePaint(stroke, (flags & PAINT_STROKE_CURRENT_COLOR) != 0, hasTint, tint)), strokeWidth,
+                    decodeStrokeCap(flags), decodeStrokeJoin(flags));
         }
     }
 }

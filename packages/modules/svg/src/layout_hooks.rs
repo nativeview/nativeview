@@ -52,7 +52,7 @@ mod tests {
     use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
 
     use super::*;
-    use crate::{FillRule, Paint, VectorPathCmd, VectorShape};
+    use crate::{FillRule, Paint, StrokeCap, StrokeJoin, VectorPathCmd, VectorShape};
 
     #[test]
     fn svg_measure_and_hit_hooks_use_viewbox() {
@@ -69,6 +69,8 @@ mod tests {
                 fill: Some(Paint::CurrentColor { alpha: 255 }),
                 stroke: None,
                 stroke_width: 0.0,
+                stroke_cap: StrokeCap::Round,
+                stroke_join: StrokeJoin::Round,
                 fill_rule: FillRule::NonZero,
             }],
         );

@@ -16,7 +16,10 @@ use nativeview_backend_skia::{
 use nativeview_resources::{MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant};
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
-use nativeview_svg::{FillRule, Paint as SvgPaint, Svg, SvgPicture, SvgPictureView, VectorPathCmd};
+use nativeview_svg::{
+    FillRule, Paint as SvgPaint, StrokeCap, StrokeJoin, Svg, SvgPicture, SvgPictureView,
+    VectorPathCmd,
+};
 pub use nativeview_svg::{Svg as SvgTable, SvgHitTestHook, SvgMeasureHook};
 use skia_safe::{
     Color, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, PathFillType, Picture,
@@ -306,7 +309,17 @@ fn record_svg_picture_with_flags(
         if let Some(color) = stroke_color {
             stroke
                 .set_color(skia_color(color))
-                .set_stroke_width(stroke_width);
+                .set_stroke_width(stroke_width)
+                .set_stroke_cap(match shape.stroke_cap() {
+                    StrokeCap::Round => PaintCap::Round,
+                    StrokeCap::Butt => PaintCap::Butt,
+                    StrokeCap::Square => PaintCap::Square,
+                })
+                .set_stroke_join(match shape.stroke_join() {
+                    StrokeJoin::Round => PaintJoin::Round,
+                    StrokeJoin::Miter => PaintJoin::Miter,
+                    StrokeJoin::Bevel => PaintJoin::Bevel,
+                });
             canvas.draw_path(&path, &stroke);
             drew = true;
         }

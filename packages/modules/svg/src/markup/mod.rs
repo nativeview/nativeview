@@ -1,15 +1,17 @@
 //! Static SVG icon markup → [`SvgPicture`] ([`SvgPicture::from_markup`]).
 //!
-//! Accepts the subset icon sets (Lucide, Heroicons, Feather, Tabler, Material) are written in:
-//! `<svg viewBox>` with `<g>`, `<path>`, `<rect>` (incl. `rx`/`ry`), `<circle>`, `<ellipse>`,
-//! `<line>`, `<polyline>`, `<polygon>`; inherited `fill`, `stroke`, `stroke-width`, `fill-rule`,
-//! `fill-opacity`, `stroke-opacity`, `color` / `currentColor`, `transform`, and the same
-//! properties in `style="..."`. Anything that would render differently than written (gradients,
-//! `opacity`, dashes, clip paths, masks, text, images, `<use>`, strokes whose caps / joins are
-//! not round, including SVG's butt / miter defaults, strokes under non-uniform transforms,
-//! non-`meet` aspect ratios, truncated path data) is an error, never a silent approximation;
-//! every `Ok` picture is one the store interns. Metadata (`<title>`, `<desc>`,
-//! `<metadata>`, unreferenced `<defs>`) and foreign-namespace attributes are skipped.
+//! Accepts the subset icon sets (Lucide, Heroicons, Feather, Tabler, Material, Phosphor, Carbon,
+//! Radix, Octicons, Bootstrap) are written in: `<svg viewBox>` with `<g>`, `<use href="#id">`,
+//! `<path>`, `<rect>` (incl. `rx`/`ry`), `<circle>`, `<ellipse>`, `<line>`, `<polyline>`,
+//! `<polygon>`; inherited `fill`, `stroke`, `stroke-width`, `stroke-linecap`
+//! (`butt`/`round`/`square`), `stroke-linejoin` (`miter`/`round`/`bevel`), `fill-rule`,
+//! `fill-opacity`, `stroke-opacity`, unambiguous `opacity`, `color` / `currentColor`, `transform`,
+//! and the same properties in `style="..."`. Anything that would render differently than written
+//! (gradients, group `opacity` over a simultaneously filled-and-stroked shape, dashes, clip paths,
+//! masks, text, images, strokes under non-uniform transforms, non-`meet` aspect ratios, truncated
+//! path data) is an error, never a silent approximation; every `Ok` picture is one the store
+//! interns. Metadata (`<title>`, `<desc>`, `<metadata>`, unreferenced `<defs>`) and
+//! foreign-namespace attributes are skipped.
 //!
 //! Paints follow CSS: a node `tint` is the `color` the picture inherits, so it reaches exactly the
 //! `currentColor` paints whose `color` neither the element nor an ancestor sets ([`Paint::CurrentColor`],
@@ -19,6 +21,7 @@
 mod named_colors;
 mod values;
 
+use std::collections::HashMap;
 use std::fmt;
 
 use roxmltree::{Document, Node, ParsingOptions};
@@ -30,7 +33,8 @@ use self::values::{
 use crate::arc::{push_arc, push_ellipse};
 use crate::path_parser::{coord_valid, parse_svg_path_data_capped};
 use crate::{
-    ColorRgba, FillRule, Paint, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_CMDS, MAX_SVG_SHAPES,
+    ColorRgba, FillRule, Paint, StrokeCap, StrokeJoin, SvgPicture, VectorPathCmd, VectorShape,
+    MAX_SVG_CMDS, MAX_SVG_SHAPES,
 };
 
 /// Maximum accepted markup size (bounds adversarial inputs before XML parsing).
@@ -39,6 +43,7 @@ pub const MAX_SVG_MARKUP_BYTES: usize = 1 << 20;
 const MAX_XML_NODES: u32 = 1 << 16;
 const MAX_DEPTH: usize = 64;
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
+const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 
 /// Why [`SvgPicture::from_markup`] rejected a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +102,16 @@ impl SvgPicture {
             return Err(SvgMarkupError::NotSvg);
         }
         let view_box = view_box(root)?;
-        let mut builder = Builder { shapes: Vec::new(), cmds: 0 };
+        let mut by_id = HashMap::new();
+        for node in doc.descendants().filter(Node::is_element) {
+            if matches!(node.tag_name().namespace(), None | Some(SVG_NS))
+                && let Some(id) = node.attribute("id")
+                && !id.is_empty()
+            {
+                by_id.entry(id).or_insert(node);
+            }
+        }
+        let mut builder = Builder { shapes: Vec::new(), cmds: 0, visits: 0, by_id };
         let style = Style::ROOT.inherit(root)?;
         if !style.hidden {
             builder.element_children(root, &style, 0)?;
@@ -133,13 +147,18 @@ struct Style {
     fill_rule: FillRule,
     fill_opacity: f32,
     stroke_opacity: f32,
+    /// Cumulative `opacity` from this element and ancestors (`1.0` when unset).
+    opacity: f32,
     /// The `color` an element of the document sets; `None` inherits the node tint.
     color: Option<ColorRgba>,
     transform: Affine,
     hidden: bool,
-    /// `stroke-linecap` / `stroke-linejoin` are `round` (SVG defaults: `butt` / `miter`).
-    round_caps: bool,
-    round_joins: bool,
+    /// SVG default `stroke-linecap` is `butt`.
+    stroke_cap: StrokeCap,
+    /// SVG default `stroke-linejoin` is `miter`.
+    stroke_join: StrokeJoin,
+    /// Set when an unsupported `stroke-linejoin` (`miter-clip` / `arcs`) was authored.
+    unsupported_join: bool,
 }
 
 impl Style {
@@ -150,11 +169,13 @@ impl Style {
         fill_rule: FillRule::NonZero,
         fill_opacity: 1.0,
         stroke_opacity: 1.0,
+        opacity: 1.0,
         color: None,
         transform: Affine::IDENTITY,
         hidden: false,
-        round_caps: false,
-        round_joins: false,
+        stroke_cap: StrokeCap::Butt,
+        stroke_join: StrokeJoin::Miter,
+        unsupported_join: false,
     };
 
     /// This element's style: the parent's, overridden by its attributes, then its `style=""`.
@@ -195,19 +216,29 @@ impl Style {
             "stroke" => self.stroke = paint(name, value)?,
             "stroke-width" => self.stroke_width = non_negative_length(name, value)?,
             "stroke-linecap" => {
-                self.round_caps = match value.trim() {
-                    "round" => true,
-                    "butt" | "square" => false,
+                self.stroke_cap = match value.trim() {
+                    "round" => StrokeCap::Round,
+                    "butt" => StrokeCap::Butt,
+                    "square" => StrokeCap::Square,
                     _ => return Err(invalid(name, value)),
                 }
             }
-            "stroke-linejoin" => {
-                self.round_joins = match value.trim() {
-                    "round" => true,
-                    "miter" | "miter-clip" | "bevel" | "arcs" => false,
-                    _ => return Err(invalid(name, value)),
+            "stroke-linejoin" => match value.trim() {
+                "round" => {
+                    self.stroke_join = StrokeJoin::Round;
+                    self.unsupported_join = false;
                 }
-            }
+                "miter" => {
+                    self.stroke_join = StrokeJoin::Miter;
+                    self.unsupported_join = false;
+                }
+                "bevel" => {
+                    self.stroke_join = StrokeJoin::Bevel;
+                    self.unsupported_join = false;
+                }
+                "miter-clip" | "arcs" => self.unsupported_join = true,
+                _ => return Err(invalid(name, value)),
+            },
             "fill-rule" => {
                 self.fill_rule = match value.trim() {
                     "nonzero" => FillRule::NonZero,
@@ -217,6 +248,7 @@ impl Style {
             }
             "fill-opacity" => self.fill_opacity = opacity(name, value)?,
             "stroke-opacity" => self.stroke_opacity = opacity(name, value)?,
+            "opacity" => self.opacity *= opacity(name, value)?,
             "color" => self.color = Some(color(value).ok_or_else(|| invalid(name, value))?),
             "transform" if !in_css => self.transform = self.transform.then(transform(name, value)?),
             "display" if value.trim() == "none" => self.hidden = true,
@@ -224,7 +256,7 @@ impl Style {
             "preserveAspectRatio" if !in_css && matches!(value.trim(), "xMidYMid" | "xMidYMid meet") => {}
             // Geometry, identity, accessibility, and hint attributes that never change paint.
             "d" | "x" | "y" | "width" | "height" | "rx" | "ry" | "cx" | "cy" | "r" | "x1" | "y1" | "x2"
-            | "y2" | "points" | "viewBox" | "version" | "id" | "class" | "style" | "role"
+            | "y2" | "points" | "viewBox" | "version" | "id" | "class" | "style" | "role" | "href"
             | "focusable" | "stroke-miterlimit" | "shape-rendering" | "clip-rule"
                 if !in_css => {}
             _ if !in_css && (name.starts_with("data-") || name.starts_with("aria-")) => {}
@@ -252,35 +284,66 @@ impl Style {
     }
 }
 
-struct Builder {
+struct Builder<'a> {
     shapes: Vec<VectorShape>,
     cmds: usize,
+    visits: u32,
+    by_id: HashMap<&'a str, Node<'a, 'a>>,
 }
 
-impl Builder {
-    fn element_children(&mut self, parent: Node<'_, '_>, style: &Style, depth: usize) -> Result<(), SvgMarkupError> {
+impl<'a> Builder<'a> {
+    fn element_children(&mut self, parent: Node<'a, 'a>, style: &Style, depth: usize) -> Result<(), SvgMarkupError> {
         if depth > MAX_DEPTH {
             return Err(SvgMarkupError::TooLarge);
         }
         for child in parent.children().filter(Node::is_element) {
-            let name = child.tag_name().name();
-            if !matches!(child.tag_name().namespace(), None | Some(SVG_NS)) {
-                continue; // editor metadata (`sodipodi:namedview`, ...)
+            self.visit_element(child, style, depth)?;
+        }
+        Ok(())
+    }
+
+    fn visit_element(&mut self, child: Node<'a, 'a>, style: &Style, depth: usize) -> Result<(), SvgMarkupError> {
+        if depth > MAX_DEPTH {
+            return Err(SvgMarkupError::TooLarge);
+        }
+        self.visits = self.visits.saturating_add(1);
+        if self.visits > MAX_XML_NODES {
+            return Err(SvgMarkupError::TooLarge);
+        }
+        let name = child.tag_name().name();
+        if !matches!(child.tag_name().namespace(), None | Some(SVG_NS)) {
+            return Ok(()); // editor metadata (`sodipodi:namedview`, ...)
+        }
+        match name {
+            "title" | "desc" | "metadata" | "defs" => return Ok(()),
+            "g" | "use" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => {}
+            _ => return Err(SvgMarkupError::UnsupportedElement(name.to_owned())),
+        }
+        let mut s = style.inherit(child)?;
+        if s.hidden {
+            return Ok(());
+        }
+        if name == "g" {
+            self.element_children(child, &s, depth + 1)?;
+        } else if name == "use" {
+            let href = child
+                .attribute("href")
+                .or_else(|| child.attribute((XLINK_NS, "href")))
+                .ok_or_else(|| SvgMarkupError::UnsupportedElement("use".to_owned()))?;
+            let id = href
+                .trim()
+                .strip_prefix('#')
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| invalid("href", href))?;
+            let target = *self.by_id.get(id).ok_or_else(|| invalid("href", href))?;
+            let tx = child.attribute("x").map_or(Ok(0.0), |v| length("x", v))?;
+            let ty = child.attribute("y").map_or(Ok(0.0), |v| length("y", v))?;
+            if tx != 0.0 || ty != 0.0 {
+                s.transform = s.transform.then(Affine([1.0, 0.0, 0.0, 1.0, tx, ty]));
             }
-            match name {
-                "title" | "desc" | "metadata" | "defs" => continue,
-                "g" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => {}
-                _ => return Err(SvgMarkupError::UnsupportedElement(name.to_owned())),
-            }
-            let s = style.inherit(child)?;
-            if s.hidden {
-                continue;
-            }
-            if name == "g" {
-                self.element_children(child, &s, depth + 1)?;
-            } else {
-                self.shape(child, name, &s)?;
-            }
+            self.visit_element(target, &s, depth + 1)?;
+        } else {
+            self.shape(child, name, &s)?;
         }
         Ok(())
     }
@@ -341,8 +404,10 @@ impl Builder {
             }
         }
         // A `<line>` encloses no area: SVG never fills it.
-        let fill = if name == "line" { None } else { s.resolve(s.fill, s.fill_opacity) };
-        let stroke = s.resolve(s.stroke, s.stroke_opacity).filter(|_| s.stroke_width > 0.0);
+        let fill = if name == "line" { None } else { s.resolve(s.fill, s.fill_opacity * s.opacity) };
+        let stroke = s
+            .resolve(s.stroke, s.stroke_opacity * s.opacity)
+            .filter(|_| s.stroke_width > 0.0);
         if path.is_empty() || (fill.is_none() && stroke.is_none()) {
             return Ok(());
         }
@@ -350,15 +415,16 @@ impl Builder {
             element: name.to_owned(),
             attribute: attribute.to_owned(),
         };
+        if s.opacity < 1.0 && fill.is_some() && stroke.is_some() {
+            return Err(unsupported("opacity"));
+        }
         let stroke_width = match stroke {
             Some(_) => {
-                let joins = stroke_joins(&path);
-                if joins.open_subpath && !s.round_caps {
-                    return Err(unsupported("stroke-linecap"));
-                }
-                // Circles and ellipses are tangent-continuous: every join style looks the same.
-                if joins.corner && !s.round_joins && !matches!(name, "circle" | "ellipse") {
-                    return Err(unsupported("stroke-linejoin"));
+                if s.unsupported_join {
+                    let joins = stroke_joins(&path);
+                    if joins.corner && !matches!(name, "circle" | "ellipse") {
+                        return Err(unsupported("stroke-linejoin"));
+                    }
                 }
                 s.stroke_width * s.transform.similarity_scale().ok_or_else(|| unsupported("transform"))?
             }
@@ -379,6 +445,8 @@ impl Builder {
             fill,
             stroke,
             stroke_width,
+            stroke_cap: s.stroke_cap,
+            stroke_join: s.stroke_join,
             fill_rule: s.fill_rule,
         });
         Ok(())

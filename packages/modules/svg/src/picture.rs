@@ -18,6 +18,48 @@ use crate::flat::{
 };
 pub use crate::path_parser::{parse_svg_path_data, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES};
 
+/// Stroke line-cap style matching SVG `stroke-linecap` (`round` / `butt` / `square`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum StrokeCap {
+    #[default]
+    Round = 0,
+    Butt = 1,
+    Square = 2,
+}
+
+impl StrokeCap {
+    #[inline]
+    pub const fn as_svg_attr(self) -> &'static str {
+        match self {
+            Self::Round => "round",
+            Self::Butt => "butt",
+            Self::Square => "square",
+        }
+    }
+}
+
+/// Stroke line-join style matching SVG `stroke-linejoin` (`round` / `miter` / `bevel`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum StrokeJoin {
+    #[default]
+    Round = 0,
+    Miter = 1,
+    Bevel = 2,
+}
+
+impl StrokeJoin {
+    #[inline]
+    pub const fn as_svg_attr(self) -> &'static str {
+        match self {
+            Self::Round => "round",
+            Self::Miter => "miter",
+            Self::Bevel => "bevel",
+        }
+    }
+}
+
 /// Polygon fill rule matching SVG `fill-rule` (`nonzero` / `evenodd`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -88,13 +130,15 @@ impl From<ColorRgba> for Paint {
     }
 }
 
-/// One vector path shape with optional fill, optional stroke, stroke width, and fill rule.
+/// One vector path shape with optional fill, optional stroke, stroke width/cap/join, and fill rule.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VectorShape {
     pub path: Arc<[VectorPathCmd]>,
     pub fill: Option<Paint>,
     pub stroke: Option<Paint>,
     pub stroke_width: f32,
+    pub stroke_cap: StrokeCap,
+    pub stroke_join: StrokeJoin,
     pub fill_rule: FillRule,
 }
 
@@ -106,11 +150,13 @@ impl VectorShape {
             fill: Some(paint.into()),
             stroke: None,
             stroke_width: 0.0,
+            stroke_cap: StrokeCap::Round,
+            stroke_join: StrokeJoin::Round,
             fill_rule: FillRule::NonZero,
         }
     }
 
-    /// Creates a stroked vector shape with no fill.
+    /// Creates a stroked vector shape with no fill (round caps and joins by default).
     pub fn stroked(
         path: impl Into<Vec<VectorPathCmd>>,
         paint: impl Into<Paint>,
@@ -125,6 +171,8 @@ impl VectorShape {
             } else {
                 0.0
             },
+            stroke_cap: StrokeCap::Round,
+            stroke_join: StrokeJoin::Round,
             fill_rule: FillRule::NonZero,
         }
     }
@@ -145,6 +193,20 @@ impl VectorShape {
         } else {
             0.0
         };
+        self
+    }
+
+    /// Sets the stroke line cap style.
+    #[inline]
+    pub fn with_stroke_cap(mut self, cap: StrokeCap) -> Self {
+        self.stroke_cap = cap;
+        self
+    }
+
+    /// Sets the stroke line join style.
+    #[inline]
+    pub fn with_stroke_join(mut self, join: StrokeJoin) -> Self {
+        self.stroke_join = join;
         self
     }
 
@@ -439,6 +501,8 @@ impl SvgPicture {
                         fill,
                         stroke,
                         shape.stroke_width,
+                        shape.stroke_cap,
+                        shape.stroke_join,
                         shape.fill_rule,
                         out,
                     );
@@ -466,6 +530,8 @@ impl SvgPicture {
                         shape.fill,
                         shape.stroke,
                         shape.stroke_width,
+                        shape.stroke_cap,
+                        shape.stroke_join,
                         shape.fill_rule,
                         out,
                     );
@@ -518,6 +584,9 @@ fn words_equal_shapes(words: &[u32], shapes: &[VectorShape]) -> bool {
         if view.fill() != shape.fill
             || view.stroke() != shape.stroke
             || view.stroke_width() != shape.stroke_width
+            || (shape.stroke.is_some()
+                && (view.stroke_cap() != shape.stroke_cap
+                    || view.stroke_join() != shape.stroke_join))
             || view.fill_rule() != shape.fill_rule
             || view.cmd_count() != shape.path.len()
             || !view.cmds().eq(shape.path.iter().copied())

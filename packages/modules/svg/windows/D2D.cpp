@@ -78,25 +78,33 @@ D2D1::ColorF to_color(svg::SvgColor c) { return D2D1::ColorF(c.r / 255.0f, c.g /
 
 void D2DSvgCache::clear() noexcept {
   svgs_.clear();
-  round_stroke_.Reset();
+  for (auto& s : stroke_styles_) s.Reset();
   factory_ = nullptr;
 }
 
 void D2DSvgCache::bind_factory(ID2D1Factory* factory) noexcept {
   if (factory == factory_) return;
   svgs_.clear();
-  round_stroke_.Reset();
+  for (auto& s : stroke_styles_) s.Reset();
   factory_ = factory;
 }
 
-ID2D1StrokeStyle* D2DSvgCache::round_stroke(ID2D1Factory* factory) {
+ID2D1StrokeStyle* D2DSvgCache::stroke_style(ID2D1Factory* factory, nv::svg::StrokeCap cap, nv::svg::StrokeJoin join) {
   bind_factory(factory);
-  if (round_stroke_ == nullptr && factory != nullptr) {
-    const D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties(
-        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
-    (void)factory->CreateStrokeStyle(&props, nullptr, 0u, &round_stroke_);
+  const size_t idx = static_cast<size_t>(cap) * 3u + static_cast<size_t>(join);
+  if (idx >= stroke_styles_.size()) return nullptr;
+  if (stroke_styles_[idx] == nullptr && factory != nullptr) {
+    const D2D1_CAP_STYLE d2d_cap = cap == nv::svg::StrokeCap::Butt
+                                       ? D2D1_CAP_STYLE_FLAT
+                                       : (cap == nv::svg::StrokeCap::Square ? D2D1_CAP_STYLE_SQUARE : D2D1_CAP_STYLE_ROUND);
+    const D2D1_LINE_JOIN d2d_join = join == nv::svg::StrokeJoin::Miter
+                                        ? D2D1_LINE_JOIN_MITER
+                                        : (join == nv::svg::StrokeJoin::Bevel ? D2D1_LINE_JOIN_BEVEL : D2D1_LINE_JOIN_ROUND);
+    const D2D1_STROKE_STYLE_PROPERTIES props =
+        D2D1::StrokeStyleProperties(d2d_cap, d2d_cap, d2d_cap, d2d_join);
+    (void)factory->CreateStrokeStyle(&props, nullptr, 0u, &stroke_styles_[idx]);
   }
-  return round_stroke_.Get();
+  return stroke_styles_[idx].Get();
 }
 
 const SvgGeometry* D2DSvgCache::svg(ID2D1Factory* factory, uint32_t node, std::span<const uint8_t> bytes) {
@@ -128,10 +136,8 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
     return false;
   }
   const SvgGeometry* picture = nullptr;
-  ID2D1StrokeStyle* round = nullptr;
   try {
     picture = cache.svg(factory, node, bytes);
-    round = cache.round_stroke(factory);
   } catch (...) {
     return false;
   }
@@ -151,8 +157,9 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
       rt->FillGeometry(shape.geometry.Get(), brush);
     }
     if (paint.stroke) {
+      ID2D1StrokeStyle* style = cache.stroke_style(factory, paint.stroke_cap, paint.stroke_join);
       brush->SetColor(to_color(*paint.stroke));
-      rt->DrawGeometry(shape.geometry.Get(), brush, paint.stroke_width, round);
+      rt->DrawGeometry(shape.geometry.Get(), brush, paint.stroke_width, style);
     }
   }
   rt->SetTransform(prev);

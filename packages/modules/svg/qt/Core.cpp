@@ -34,7 +34,15 @@ struct PainterPathBackend {
       path.setFillRule(s.even_odd ? Qt::OddEvenFill : Qt::WindingFill);
       p.fillPath(path, color(*s.fill));
     }
-    if (s.stroke) p.strokePath(path, QPen(color(*s.stroke), s.stroke_width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    if (s.stroke) {
+      const Qt::PenCapStyle cap = s.stroke_cap == svg::StrokeCap::Butt
+                                      ? Qt::FlatCap
+                                      : (s.stroke_cap == svg::StrokeCap::Square ? Qt::SquareCap : Qt::RoundCap);
+      const Qt::PenJoinStyle join = s.stroke_join == svg::StrokeJoin::Miter
+                                        ? Qt::MiterJoin
+                                        : (s.stroke_join == svg::StrokeJoin::Bevel ? Qt::BevelJoin : Qt::RoundJoin);
+      p.strokePath(path, QPen(color(*s.stroke), s.stroke_width, Qt::SolidLine, cap, join));
+    }
     reset();
   }
   void reset() { path.clear(); }

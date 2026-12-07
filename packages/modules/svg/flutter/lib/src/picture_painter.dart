@@ -138,9 +138,17 @@ final class _PathSink implements NvSvgPictureSink {
     }
     if (c != null && drawable && flags & nvSvgPaintStroke != 0 && strokeWidth > 0) {
       final rgba = nvSvgResolvePaint(strokeRgba, currentColor: flags & nvSvgPaintStrokeCurrentColor != 0, tint: tint);
+      final cap = flags & nvSvgPaintStrokeCapButt != 0
+          ? StrokeCap.butt
+          : (flags & nvSvgPaintStrokeCapSquare != 0 ? StrokeCap.square : StrokeCap.round);
+      final join = flags & nvSvgPaintStrokeJoinMiter != 0
+          ? StrokeJoin.miter
+          : (flags & nvSvgPaintStrokeJoinBevel != 0 ? StrokeJoin.bevel : StrokeJoin.round);
       c.drawPath(path, stroke
         ..color = nvColor(rgba)
-        ..strokeWidth = strokeWidth);
+        ..strokeWidth = strokeWidth
+        ..strokeCap = cap
+        ..strokeJoin = join);
     }
     _resetPath();
   }

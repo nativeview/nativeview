@@ -55,14 +55,33 @@ class NvSvgPainter : SvgPicture.PathCanvas {
     override fun close() = path.close()
     override fun reset() = path.rewind()
 
-    override fun paint(fill: Boolean, fillArgb: Int, evenOdd: Boolean, stroke: Boolean, strokeArgb: Int, strokeWidth: Float) {
+    override fun paint(
+        fill: Boolean,
+        fillArgb: Int,
+        evenOdd: Boolean,
+        stroke: Boolean,
+        strokeArgb: Int,
+        strokeWidth: Float,
+        strokeCap: Int,
+        strokeJoin: Int,
+    ) {
         val s = scope ?: return
         if (fill) {
             path.fillType = if (evenOdd) PathFillType.EvenOdd else PathFillType.NonZero
             s.drawPath(path, Color(fillArgb))
         }
         if (stroke) {
-            s.drawPath(path, Color(strokeArgb), style = Stroke(width = strokeWidth * scale, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            val cap = when (strokeCap) {
+                SvgPicture.STROKE_CAP_BUTT -> StrokeCap.Butt
+                SvgPicture.STROKE_CAP_SQUARE -> StrokeCap.Square
+                else -> StrokeCap.Round
+            }
+            val join = when (strokeJoin) {
+                SvgPicture.STROKE_JOIN_MITER -> StrokeJoin.Miter
+                SvgPicture.STROKE_JOIN_BEVEL -> StrokeJoin.Bevel
+                else -> StrokeJoin.Round
+            }
+            s.drawPath(path, Color(strokeArgb), style = Stroke(width = strokeWidth * scale, cap = cap, join = join))
         }
         path.rewind()
     }

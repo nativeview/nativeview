@@ -45,8 +45,14 @@ struct CairoPathBackend {
     if (p.stroke) {
       set_color(cr, *p.stroke);
       cairo_set_line_width(cr, p.stroke_width);
-      cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-      cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+      const cairo_line_cap_t cap = p.stroke_cap == svg::StrokeCap::Butt
+                                       ? CAIRO_LINE_CAP_BUTT
+                                       : (p.stroke_cap == svg::StrokeCap::Square ? CAIRO_LINE_CAP_SQUARE : CAIRO_LINE_CAP_ROUND);
+      const cairo_line_join_t join = p.stroke_join == svg::StrokeJoin::Miter
+                                         ? CAIRO_LINE_JOIN_MITER
+                                         : (p.stroke_join == svg::StrokeJoin::Bevel ? CAIRO_LINE_JOIN_BEVEL : CAIRO_LINE_JOIN_ROUND);
+      cairo_set_line_cap(cr, cap);
+      cairo_set_line_join(cr, join);
       cairo_stroke_preserve(cr);
     }
     reset();

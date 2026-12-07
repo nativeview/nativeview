@@ -30,8 +30,27 @@ inline constexpr uint32_t kPaintStroke = picture::kPaintStroke;
 inline constexpr uint32_t kPaintEvenOdd = picture::kPaintEvenOdd;
 inline constexpr uint32_t kPaintFillCurrentColor = picture::kPaintFillCurrentColor;
 inline constexpr uint32_t kPaintStrokeCurrentColor = picture::kPaintStrokeCurrentColor;
+inline constexpr uint32_t kPaintStrokeCapButt = picture::kPaintStrokeCapButt;
+inline constexpr uint32_t kPaintStrokeCapSquare = picture::kPaintStrokeCapSquare;
+inline constexpr uint32_t kPaintStrokeJoinMiter = picture::kPaintStrokeJoinMiter;
+inline constexpr uint32_t kPaintStrokeJoinBevel = picture::kPaintStrokeJoinBevel;
 inline constexpr uint32_t kAllPaintFlags = picture::kAllPaintFlags;
 inline constexpr uint32_t kPaintCurrentColorMask = kPaintFillCurrentColor | kPaintStrokeCurrentColor;
+
+enum class StrokeCap : uint8_t { Round = 0, Butt = 1, Square = 2 };
+enum class StrokeJoin : uint8_t { Round = 0, Miter = 1, Bevel = 2 };
+
+[[nodiscard]] constexpr StrokeCap decode_stroke_cap(uint32_t flags) noexcept {
+  if ((flags & kPaintStrokeCapButt) != 0u) return StrokeCap::Butt;
+  if ((flags & kPaintStrokeCapSquare) != 0u) return StrokeCap::Square;
+  return StrokeCap::Round;
+}
+
+[[nodiscard]] constexpr StrokeJoin decode_stroke_join(uint32_t flags) noexcept {
+  if ((flags & kPaintStrokeJoinMiter) != 0u) return StrokeJoin::Miter;
+  if ((flags & kPaintStrokeJoinBevel) != 0u) return StrokeJoin::Bevel;
+  return StrokeJoin::Round;
+}
 
 struct SvgData {
   uint32_t picture = 0u;                // `ResourceId`, 0 = nothing drawn
@@ -87,8 +106,8 @@ struct Transform {
   return picture::resolve_tinted_color(untinted, current_color, tint);
 }
 
-/// One shape's resolved fill + stroke + width under a tint: a tint reaches only `currentColor`
-/// paints and never adds a paint. Strokes use round caps and joins (SVG `stroke-linecap="round"`).
+/// One shape's resolved fill + stroke + width/cap/join under a tint: a tint reaches only
+/// `currentColor` paints and never adds a paint.
 struct ShapePaint {
   std::optional<SvgColor> fill;
   std::optional<SvgColor> stroke;
@@ -96,6 +115,8 @@ struct ShapePaint {
   bool even_odd = false;
   bool fill_current_color = false;
   bool stroke_current_color = false;
+  StrokeCap stroke_cap = StrokeCap::Round;
+  StrokeJoin stroke_join = StrokeJoin::Round;
 };
 
 /// `p` (recorded without a tint) under `tint`: equal to `effective_paint(op, tint)` for the op `p`
@@ -113,7 +134,8 @@ struct ShapePaint {
   const bool strokes = op.stroke_width > 0.0f;
   return tinted(ShapePaint{own(kPaintFill, op.fill), strokes ? own(kPaintStroke, op.stroke) : std::nullopt,
                            op.stroke_width, (op.flags & kPaintEvenOdd) != 0u, (op.flags & kPaintFillCurrentColor) != 0u,
-                           (op.flags & kPaintStrokeCurrentColor) != 0u},
+                           (op.flags & kPaintStrokeCurrentColor) != 0u, decode_stroke_cap(op.flags),
+                           decode_stroke_join(op.flags)},
                 tint);
 }
 

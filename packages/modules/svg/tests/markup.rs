@@ -3,8 +3,8 @@
 
 use nativeview_store::FlatResource;
 use nativeview_svg::{
-    ColorRgba, FillRule, Paint, SvgMarkupError, SvgPicture, VectorPathCmd, VectorShape,
-    MAX_SVG_MARKUP_BYTES, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
+    ColorRgba, FillRule, Paint, StrokeCap, StrokeJoin, SvgMarkupError, SvgPicture, VectorPathCmd,
+    VectorShape, MAX_SVG_MARKUP_BYTES, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };
 
 /// A fixed (never tinted) paint.
@@ -149,18 +149,28 @@ fn stroke_caps_joins_and_transforms_must_be_drawable_as_written() {
         let err = parse(body).expect_err(body);
         assert!(matches!(&err, SvgMarkupError::UnsupportedAttribute { attribute, .. } if attribute == attr), "{body}: {err}");
     };
-    // SVG's defaults are butt caps and miter joins: an open or cornered stroke must opt into round.
-    cap_err(r#"<path d="M0 0H4" stroke="red" fill="none"/>"#, "stroke-linecap");
-    cap_err(r#"<line x2="4" stroke="red"/>"#, "stroke-linecap");
-    cap_err(r#"<path d="M0 0H4V4" stroke="red" fill="none" stroke-linecap="round"/>"#, "stroke-linejoin");
-    cap_err(r#"<rect width="4" height="4" stroke="red"/>"#, "stroke-linejoin");
-    cap_err(r#"<g stroke-linejoin="miter"><path d="M0 0H1V1" stroke="red" stroke-linecap="round"/></g>"#, "stroke-linejoin");
-    // A single open segment has no join; a closed one has no caps; circles look alike with any join.
-    one(r#"<path d="M0 0H4" stroke="red" stroke-linecap="round"/>"#);
-    one(r#"<path d="M0 0H4V4Z" stroke="red" fill="none" stroke-linejoin="round"/>"#);
-    one(r#"<circle r="4" stroke="red"/>"#);
-    // Fills need neither, and an unpainted stroke is never checked.
-    one(r#"<path d="M0 0H4V4"/>"#);
+    // SVG's defaults are butt caps and miter joins; all three caps and joins round-trip faithfully.
+    let def_open = one(r#"<path d="M0 0H4" stroke="red" fill="none"/>"#);
+    assert_eq!((def_open.stroke_cap, def_open.stroke_join), (StrokeCap::Butt, StrokeJoin::Miter));
+    let sq_bevel = one(r#"<path d="M0 0H4V4" stroke="red" fill="none" stroke-linecap="square" stroke-linejoin="bevel"/>"#);
+    assert_eq!((sq_bevel.stroke_cap, sq_bevel.stroke_join), (StrokeCap::Square, StrokeJoin::Bevel));
+    let html = parse(r#"<path d="M0 0H4V4" stroke="red" fill="none" stroke-linecap="square" stroke-linejoin="bevel"/>"#)
+        .expect("valid")
+        .to_inline_svg_html(24.0, 24.0, None);
+    assert!(html.contains(r#"stroke-linecap="square""#) && html.contains(r#"stroke-linejoin="bevel""#), "{html}");
+    // Unsupported SVG2 join variants (`miter-clip`, `arcs`) still fail when a corner exists.
+    cap_err(r#"<path d="M0 0H4V4" stroke="red" fill="none" stroke-linejoin="miter-clip"/>"#, "stroke-linejoin");
+    // Unambiguous element/group `opacity` folds into fill/stroke alpha (duotone icon sets);
+    // simultaneous fill+stroke with `opacity < 1` is still rejected (group compositing differs).
+    let duotone = parse(r#"<g opacity="0.2"><path d="M0 0H4V4Z" fill="currentColor"/></g>"#).expect("duotone");
+    assert_eq!(duotone.shapes()[0].fill, Some(Paint::CurrentColor { alpha: 51 }));
+    cap_err(r#"<path d="M0 0H4V4Z" fill="red" stroke="blue" opacity="0.5"/>"#, "opacity");
+    // Local `<defs>` + `<use href="#id"/>` inlining with `x`/`y` translation.
+    let used = parse(
+        r##"<defs><path id="p" d="M1 2L3 4" fill="currentColor"/></defs><use href="#p" x="5" y="6"/>"##,
+    )
+    .expect("use");
+    assert_eq!(used.shapes()[0].path[0], VectorPathCmd::MoveTo(6.0, 8.0));
     // Strokes only under similarity transforms (one width); fills under any affine map.
     let round = r#"stroke="red" stroke-linecap="round" stroke-linejoin="round""#;
     for t in ["scale(4 1)", "skewX(20)", "matrix(1 0 1 1 0 0)"] {
@@ -272,13 +282,12 @@ fn everything_that_would_render_differently_is_rejected() {
         let err = parse(body).expect_err(body);
         assert!(matches!(&err, E::UnsupportedAttribute { attribute, .. } if attribute == attr), "{body}: {err}");
     };
-    unsupported_attr(r#"<path d="M0 0H1V1Z" opacity="0.5"/>"#, "opacity");
+    unsupported_attr(r#"<path d="M0 0H1V1Z" fill="red" stroke="blue" opacity="0.5"/>"#, "opacity");
     unsupported_attr(r#"<path d="M0 0H1" stroke="red" stroke-dasharray="2"/>"#, "stroke-dasharray");
-    unsupported_attr(r#"<path d="M0 0H1" stroke="red" stroke-linecap="butt"/>"#, "stroke-linecap");
     unsupported_attr(r#"<path d="M0 0H1V1Z" clip-path="url(#c)"/>"#, "clip-path");
-    unsupported_attr(r#"<path d="M0 0H1V1Z" style="opacity: .5"/>"#, "opacity");
+    unsupported_attr(r#"<path d="M0 0H1V1Z" fill="red" stroke="blue" style="opacity: .5"/>"#, "opacity");
     unsupported_attr(r#"<path d="M0 0H1V1Z" style="transform: scale(2)"/>"#, "transform");
-    for el in ["text", "use", "image", "linearGradient", "svg", "mask", "foreignObject"] {
+    for el in ["text", "image", "linearGradient", "svg", "mask", "foreignObject"] {
         let err = parse(&format!("<{el}/>")).expect_err(el);
         assert_eq!(err, E::UnsupportedElement(el.to_owned()));
     }

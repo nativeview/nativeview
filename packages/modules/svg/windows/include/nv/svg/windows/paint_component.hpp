@@ -14,6 +14,7 @@
 #include <d2d1.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <unordered_map>
 #include <vector>
 #endif
@@ -50,8 +51,8 @@ class D2DSvgCache {
   /// picture's `content_hash` changes. `nullptr` for a malformed picture or null factory.
   const SvgGeometry* svg(ID2D1Factory* factory, uint32_t node, std::span<const uint8_t> bytes);
 
-  /// Round-capped, round-joined stroke style of `factory` (SVG `stroke-linecap="round"`).
-  ID2D1StrokeStyle* round_stroke(ID2D1Factory* factory);
+  /// Stroke style of `factory` for `(cap, join)` (cached per 3x3 cap/join pair).
+  ID2D1StrokeStyle* stroke_style(ID2D1Factory* factory, nv::svg::StrokeCap cap, nv::svg::StrokeJoin join);
 
   void erase(uint32_t node) noexcept { svgs_.erase(node); }
   void clear() noexcept;
@@ -61,7 +62,7 @@ class D2DSvgCache {
 
   ID2D1Factory* factory_ = nullptr;
   std::unordered_map<uint32_t, SvgGeometry> svgs_;
-  Microsoft::WRL::ComPtr<ID2D1StrokeStyle> round_stroke_;
+  std::array<Microsoft::WRL::ComPtr<ID2D1StrokeStyle>, 9> stroke_styles_;
 };
 
 /// Paints node `node`'s flat `nv.res.svg_picture` into `bounds` (uniform `xMidYMid meet`,

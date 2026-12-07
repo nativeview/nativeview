@@ -57,7 +57,8 @@ class SvgPictureTest {
         @Override public void reset() { log.append('_'); }
 
         @Override
-        public void paint(boolean fill, int fillArgb, boolean evenOdd, boolean stroke, int strokeArgb, float width) {
+        public void paint(boolean fill, int fillArgb, boolean evenOdd, boolean stroke, int strokeArgb, float width,
+                          int strokeCap, int strokeJoin) {
             log.append('|');
             paints.append(fill ? String.format("F%08X%s", fillArgb, evenOdd ? "e" : "n") : "-")
                     .append(stroke ? String.format("S%08X@%s", strokeArgb, width) : "-").append(';');

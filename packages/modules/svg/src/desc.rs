@@ -29,6 +29,18 @@ pub const PAINT_FILL_CURRENT_COLOR: u32 = 1 << 3;
 /// `PaintPath.flags`: the stroke is `currentColor` (requires [`PAINT_STROKE`]); as
 /// [`PAINT_FILL_CURRENT_COLOR`] for `stroke`.
 pub const PAINT_STROKE_CURRENT_COLOR: u32 = 1 << 4;
+/// `PaintPath.flags`: butt stroke cap (requires [`PAINT_STROKE`], mutually exclusive with
+/// [`PAINT_STROKE_CAP_SQUARE`]; when neither cap bit is set, the stroke uses round caps).
+pub const PAINT_STROKE_CAP_BUTT: u32 = 1 << 5;
+/// `PaintPath.flags`: square stroke cap (requires [`PAINT_STROKE`], mutually exclusive with
+/// [`PAINT_STROKE_CAP_BUTT`]).
+pub const PAINT_STROKE_CAP_SQUARE: u32 = 1 << 6;
+/// `PaintPath.flags`: miter stroke join (requires [`PAINT_STROKE`], mutually exclusive with
+/// [`PAINT_STROKE_JOIN_BEVEL`]; when neither join bit is set, the stroke uses round joins).
+pub const PAINT_STROKE_JOIN_MITER: u32 = 1 << 7;
+/// `PaintPath.flags`: bevel stroke join (requires [`PAINT_STROKE`], mutually exclusive with
+/// [`PAINT_STROKE_JOIN_MITER`]).
+pub const PAINT_STROKE_JOIN_BEVEL: u32 = 1 << 8;
 
 /// Single-source bitflag specification for `PaintPath.flags`, consumed by both Rust validation
 /// and `cargo xtask codegen abi` (C++, Swift, Java, Dart, TypeScript).
@@ -42,6 +54,10 @@ pub const PAINT_FLAG_BITS: &[FlatOpFlagBitDesc] = &[
     FlatOpFlagBitDesc::new("PAINT_STROKE_CURRENT_COLOR", 4)
         .requires(PAINT_STROKE)
         .zero_when_set("stroke", 0x00FF_FFFF),
+    FlatOpFlagBitDesc::new("PAINT_STROKE_CAP_BUTT", 5).requires(PAINT_STROKE),
+    FlatOpFlagBitDesc::new("PAINT_STROKE_CAP_SQUARE", 6).requires(PAINT_STROKE),
+    FlatOpFlagBitDesc::new("PAINT_STROKE_JOIN_MITER", 7).requires(PAINT_STROKE),
+    FlatOpFlagBitDesc::new("PAINT_STROKE_JOIN_BEVEL", 8).requires(PAINT_STROKE),
 ];
 
 const fn coord(name: &'static str) -> FlatOpFieldDesc {
