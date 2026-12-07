@@ -214,4 +214,168 @@ final class NvShaderSwiftUIPaintComponentTests: XCTestCase {
             "Paused animated shader must not be time-varying"
         )
     }
+
+    func testHugeFiniteRectAndQuantizeTimeClampSafely() {
+        // P0 #5: Huge finite rects (e.g. 1e20, 1e308) must never trap `Int(Double)` and must preserve aspect ratio.
+        let (w1, h1) = NvShaderSwiftUIPaintComponent.resolveRasterDimensions(width: 1e20, height: 5e19, scale: 2.0)
+        XCTAssertEqual(w1, NvShaderMetalRenderer.maxRenderDimension)
+        XCTAssertEqual(h1, NvShaderMetalRenderer.maxRenderDimension / 2)
+
+        let (w2, h2) = NvShaderSwiftUIPaintComponent.resolveRasterDimensions(width: 1e308, height: 2.5e307, scale: 3.0)
+        XCTAssertEqual(w2, NvShaderMetalRenderer.maxRenderDimension)
+        XCTAssertEqual(h2, NvShaderMetalRenderer.maxRenderDimension / 4)
+
+        let (wZero, hZero) = NvShaderSwiftUIPaintComponent.resolveRasterDimensions(width: .infinity, height: 100, scale: 1)
+        XCTAssertEqual(wZero, 0)
+        XCTAssertEqual(hZero, 0)
+
+        // P1 #14: 60 Hz quantization clamps huge values safely without trap.
+        XCTAssertEqual(NvShaderSwiftUIPaintComponent.quantizeTimeS(1.25), 75)
+        XCTAssertEqual(NvShaderSwiftUIPaintComponent.dequantizeTimeS(75), 1.25)
+        XCTAssertEqual(NvShaderSwiftUIPaintComponent.quantizeTimeS(1e30), Int64(1e15))
+        XCTAssertEqual(NvShaderSwiftUIPaintComponent.quantizeTimeS(.nan), 0)
+    }
+
+    @MainActor
+    func testDisplayScaleCacheKeyDistinctionAndMemoryPressureRetainsClocks() throws {
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 64, height: 64))
+        let node = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 64, height: 64))
+        d.setChildren(root, [node])
+
+        // Custom MSL outputs `iScale * 0.4` into R channel: @1x -> 102, @2x -> 204.
+        let scaleMsl = """
+        #include <metal_stdlib>
+        using namespace metal;
+        struct U { float iScale; };
+        fragment half4 scale_frag(float4 pos [[position]], constant U& u [[buffer(0)]]) {
+            return half4(half(clamp(u.iScale * 0.4, 0.0, 1.0)), 0.0h, 0.0h, 1.0h);
+        }
+        """
+        let srcBytes = try XCTUnwrap(NvShaderSourceView.encode(msl: scaleMsl))
+        d.resources[20] = (NvShaderTables.Shader.sourceResourceKind.value, srcBytes)
+        d.edit(
+            NvShaderTables.Shader.key,
+            words: NvShaderTables.Shader.words,
+            sparse: true,
+            defaults: NvShaderTables.Shader.defaults,
+            node,
+            primary: true
+        ) {
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.preset, NvShaderPreset.custom.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.source, 20)
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.shaderFlags, NvShaderFlags.clipToBoundsBit)
+        }
+
+        let renderer = NvShaderMetalRenderer(maxCachedPipelines: 16, maxPooledTextures: 4)
+        let painter = NvShaderSwiftUIPaintComponent(renderer: renderer, maxCachedFrames: 16)
+        let controller = try d.makeController(surfaceId: 704, components: NvSwiftUIComponentRegistry([painter]))
+        controller.store.sync()
+
+        if renderer.isMetalAvailable {
+            // Render 64x64@1x (pixelW=64, pixelH=64, iScale=1)
+            let cg1x = try XCTUnwrap(nvRenderScene(controller.store, width: 64, height: 64, scale: 1))
+            let px1x = nvPixelAt(cg1x, x: 32, y: 32)
+            XCTAssertLessThanOrEqual(abs(Int(px1x.0) - 102), 2)
+
+            // Resize node to 32x32@2x -> SAME pixelW=64, pixelH=64, DIFFERENT iScale=2!
+            d.rects[Int(root.index)] = NvLayoutRect(x: 0, y: 0, width: 32, height: 32)
+            d.rects[Int(node.index)] = NvLayoutRect(x: 0, y: 0, width: 32, height: 32)
+            d.frameId += 1
+            controller.store.sync()
+
+            let cg2x = try XCTUnwrap(nvRenderScene(controller.store, width: 32, height: 32, scale: 2))
+            let px2x = nvPixelAt(cg2x, x: 32, y: 32)
+            XCTAssertLessThanOrEqual(abs(Int(px2x.0) - 204), 2, "64x64@1x and 32x32@2x must not collide in FrameCacheKey")
+            XCTAssertEqual(painter.cachedFrameCount, 2)
+        }
+
+        // P1 #14: `onMemoryPressure` clears frameCache but PRESERVES live/paused `nodeClocks`.
+        let nid = node
+        let animFlags = NvShaderFlags(rawValue: NvShaderFlags.animateBit)
+        let pausedFlags = NvShaderFlags(rawValue: NvShaderFlags.animateBit | NvShaderFlags.pausedBit)
+        XCTAssertEqual(painter.resolveTimeS(nodeId: nid, rowTimeS: 1.0, flags: animFlags, now: 100.0), 1.0, accuracy: 1e-4)
+        XCTAssertEqual(painter.resolveTimeS(nodeId: nid, rowTimeS: 1.0, flags: pausedFlags, now: 102.5), 3.5, accuracy: 1e-4)
+        painter.onMemoryPressure(NV_MEMORY_PRESSURE_CRITICAL)
+        XCTAssertEqual(painter.cachedFrameCount, 0)
+        XCTAssertEqual(painter.trackedClockCountForTesting, 1, "Paused/live node clock must survive memory pressure")
+        XCTAssertEqual(painter.resolveTimeS(nodeId: nid, rowTimeS: 1.0, flags: pausedFlags, now: 200.0), 3.5, accuracy: 1e-4)
+    }
+
+    @MainActor
+    func testDirtyUniformResourceWithoutTableEditAndCustomCpuFallback() throws {
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 32, height: 32))
+        let node = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 32, height: 32))
+        d.setChildren(root, [node])
+
+        let redUniforms = try XCTUnwrap(NvShaderUniformsView.encode([
+            ("uColorA", .color(Rgba(r: 255, g: 0, b: 0))),
+            ("uColorB", .color(Rgba(r: 255, g: 0, b: 0))),
+            ("uColorC", .color(Rgba(r: 255, g: 0, b: 0))),
+            ("uColorD", .color(Rgba(r: 255, g: 0, b: 0))),
+        ]))
+        let blueUniforms = try XCTUnwrap(NvShaderUniformsView.encode([
+            ("uColorA", .color(Rgba(r: 0, g: 0, b: 255))),
+            ("uColorB", .color(Rgba(r: 0, g: 0, b: 255))),
+            ("uColorC", .color(Rgba(r: 0, g: 0, b: 255))),
+            ("uColorD", .color(Rgba(r: 0, g: 0, b: 255))),
+        ]))
+        d.resources[30] = (NvShaderTables.Shader.uniformsResourceKind.value, redUniforms)
+        d.edit(
+            NvShaderTables.Shader.key,
+            words: NvShaderTables.Shader.words,
+            sparse: true,
+            defaults: NvShaderTables.Shader.defaults,
+            node,
+            primary: true
+        ) {
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.preset, NvShaderPreset.meshGradient.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.uniforms, 30)
+        }
+
+        let cpuRenderer = NvShaderMetalRenderer(forceCpuFallback: true)
+        let painter = NvShaderSwiftUIPaintComponent(renderer: cpuRenderer, maxCachedFrames: 16)
+        let controller = try d.makeController(surfaceId: 705, components: NvSwiftUIComponentRegistry([painter]))
+        controller.store.sync()
+
+        let cgRed = try XCTUnwrap(nvRenderScene(controller.store, width: 32, height: 32))
+        let pxRed = nvPixelAt(cgRed, x: 16, y: 16)
+        XCTAssertEqual(pxRed.0, 255)
+        XCTAssertEqual(pxRed.2, 0)
+
+        // Mutate resource 30 via `dirtyResources` WITHOUT editing `nv.shader` table at all!
+        d.resources[30] = (NvShaderTables.Shader.uniformsResourceKind.value, blueUniforms)
+        d.frameId += 1
+        d.dirtyResources = [30]
+        controller.store.sync()
+
+        let cgBlue = try XCTUnwrap(nvRenderScene(controller.store, width: 32, height: 32))
+        let pxBlue = nvPixelAt(cgBlue, x: 16, y: 16)
+        XCTAssertEqual(pxBlue.0, 0)
+        XCTAssertEqual(pxBlue.2, 255)
+
+        // P1 #21: `.custom` without MSL (on CPU fallback or missing MSL) renders deterministic dark slate (15, 23, 42, 255).
+        d.edit(
+            NvShaderTables.Shader.key,
+            words: NvShaderTables.Shader.words,
+            sparse: true,
+            defaults: NvShaderTables.Shader.defaults,
+            node,
+            primary: true
+        ) {
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.preset, NvShaderPreset.custom.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvShaderTables.Shader.source, 0)
+        }
+        d.frameId += 1
+        d.dirtyResources = []
+        controller.store.sync()
+
+        let cgCustom = try XCTUnwrap(nvRenderScene(controller.store, width: 32, height: 32))
+        let pxCustom = nvPixelAt(cgCustom, x: 16, y: 16)
+        XCTAssertEqual(pxCustom.0, 15)
+        XCTAssertEqual(pxCustom.1, 23)
+        XCTAssertEqual(pxCustom.2, 42)
+        XCTAssertEqual(pxCustom.3, 255)
+    }
 }

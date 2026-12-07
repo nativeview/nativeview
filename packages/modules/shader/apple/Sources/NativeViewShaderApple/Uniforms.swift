@@ -213,8 +213,9 @@ public struct NvShaderUniformsView {
     public init?(bytes: UnsafeRawBufferPointer) {
         guard bytes.count >= 12, (bytes.count & 3) == 0 else { return nil }
         let wordCount = bytes.count >> 2
-        let entryCount = Int(Self.loadWord(bytes, 2))
-        guard entryCount <= Self.maxUniforms else { return nil }
+        let rawEntryCount = Self.loadWord(bytes, 2)
+        guard rawEntryCount <= UInt32(Self.maxUniforms) else { return nil }
+        let entryCount = Int(rawEntryCount)
 
         var pos = 3
         var hasPrev = false
@@ -244,8 +245,9 @@ public struct NvShaderUniformsView {
             pos += valWords
 
             guard pos < wordCount else { return nil }
-            let nameLen = Int(Self.loadWord(bytes, pos))
-            guard nameLen > 0, nameLen <= Self.maxNameBytes else { return nil }
+            let rawNameLen = Self.loadWord(bytes, pos)
+            guard rawNameLen > 0, rawNameLen <= UInt32(Self.maxNameBytes) else { return nil }
+            let nameLen = Int(rawNameLen)
             let strWords = (nameLen + 3) >> 2
             guard pos + 1 + strWords <= wordCount else { return nil }
 

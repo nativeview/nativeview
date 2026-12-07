@@ -25,9 +25,7 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
     private struct CompiledPipeline {
         let source: String
         let pipelineState: any MTLRenderPipelineState
-        let uniformBufferIndex: Int?
-        let uniformSize: Int
-        let slots: [NvMetalUniformPacker.Slot]
+        let uniformBindings: [NvMetalUniformPacker.BufferBinding]
     }
 
     private enum PipelineEntryValue {
@@ -174,30 +172,30 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
             let resolvedMsl: String? = preset.isBuiltin
                 ? NvShaderMetalPresets.mslSource(for: preset)
                 : customMsl
-            guard let msl = resolvedMsl, !msl.isEmpty else {
-                return nil
-            }
-            if let compiled = getOrCompilePipeline(device: dev, msl: msl, preset: preset) {
-                if let gpuBytes = executeMetalRender(
-                    device: dev,
-                    queue: queue,
-                    pipeline: compiled,
-                    uniforms: uniforms,
-                    width: width,
-                    height: height,
-                    timeS: timeS,
-                    displayScale: displayScale
-                ) {
-                    lock.lock()
-                    gpuRenders &+= 1
-                    lock.unlock()
-                    return gpuBytes
+            if let msl = resolvedMsl, !msl.isEmpty {
+                if let compiled = getOrCompilePipeline(device: dev, msl: msl, preset: preset) {
+                    if let gpuBytes = executeMetalRender(
+                        device: dev,
+                        queue: queue,
+                        pipeline: compiled,
+                        uniforms: uniforms,
+                        width: width,
+                        height: height,
+                        timeS: timeS,
+                        displayScale: displayScale
+                    ) {
+                        lock.lock()
+                        gpuRenders &+= 1
+                        lock.unlock()
+                        return gpuBytes
+                    }
+                } else if !preset.isBuiltin {
+                    // Custom MSL failed compilation or reflection (negative-cached); do not silently paint wrong pixels.
+                    return nil
                 }
-            } else if !preset.isBuiltin {
-                // Custom MSL failed compilation (negative-cached); do not silently paint wrong pixels.
-                return nil
             }
-            // Built-in preset unexpectedly failed GPU execution: fall through to CPU reference.
+            // Missing MSL target (e.g. non-MSL custom source bundle) or unexpected GPU execution
+            // failure: fall through to deterministic CPU reference (`(15, 23, 42, 255)` for `.custom`).
         }
         #endif
 
@@ -341,35 +339,24 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
         }
 
         let defaults = NvShaderMetalPresets.defaultUniforms(for: preset)
-        var bufferIndex: Int?
-        var uniformSize = 0
-        var slots: [NvMetalUniformPacker.Slot] = []
-
+        let uniformBindings: [NvMetalUniformPacker.BufferBinding]
         if let bindings = reflection?.fragmentBindings {
-            for binding in bindings {
-                guard binding.type == .buffer,
-                      let buf = binding as? any MTLBufferBinding,
-                      let structType = buf.bufferStructType
-                else { continue }
-                let size = buf.bufferDataSize
-                guard size > 0, size <= Self.maxPackedUniformBytes else { return nil }
-                bufferIndex = buf.index
-                uniformSize = size
-                for member in structType.members {
-                    if let slot = NvMetalUniformPacker.reflectMember(member, defaults: defaults) {
-                        slots.append(slot)
-                    }
-                }
-                break
+            guard let reflected = NvMetalUniformPacker.reflectBindings(
+                bindings,
+                maxBytes: Self.maxPackedUniformBytes,
+                defaults: defaults
+            ) else {
+                return nil
             }
+            uniformBindings = reflected
+        } else {
+            uniformBindings = []
         }
 
         return CompiledPipeline(
             source: msl,
             pipelineState: pso,
-            uniformBufferIndex: bufferIndex,
-            uniformSize: uniformSize,
-            slots: slots
+            uniformBindings: uniformBindings
         )
     }
 
@@ -447,11 +434,11 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
             znear: 0, zfar: 1
         ))
 
-        if let bufIdx = pipeline.uniformBufferIndex, pipeline.uniformSize > 0 {
-            withUnsafeTemporaryAllocation(byteCount: pipeline.uniformSize, alignment: 16) { tmp in
+        for binding in pipeline.uniformBindings {
+            withUnsafeTemporaryAllocation(byteCount: binding.size, alignment: 16) { tmp in
                 NvMetalUniformPacker.pack(
-                    slots: pipeline.slots,
-                    totalSize: pipeline.uniformSize,
+                    slots: binding.slots,
+                    totalSize: binding.size,
                     width: Float(width),
                     height: Float(height),
                     timeS: timeS,
@@ -459,7 +446,7 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
                     uniforms: uniforms,
                     into: tmp
                 )
-                encoder.setFragmentBytes(tmp.baseAddress!, length: pipeline.uniformSize, index: bufIdx)
+                encoder.setFragmentBytes(tmp.baseAddress!, length: binding.size, index: binding.index)
             }
         }
 
@@ -467,7 +454,8 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
         encoder.endEncoding()
 
         #if os(macOS)
-        if checked.managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+        if checked.managed {
+            guard let blit = cmdBuf.makeBlitCommandEncoder() else { return nil }
             blit.synchronize(resource: checked.texture)
             blit.endEncoding()
         }

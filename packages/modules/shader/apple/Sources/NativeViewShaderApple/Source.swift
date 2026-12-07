@@ -211,13 +211,16 @@ public struct NvShaderSourceView {
         let langMask = Self.loadWord(bytes, 2)
         guard langMask != 0, (langMask & ~Self.allLangMask) == 0 else { return nil }
 
-        let l0 = Int(Self.loadWord(bytes, 3))
-        let l1 = Int(Self.loadWord(bytes, 4))
-        let l2 = Int(Self.loadWord(bytes, 5))
-        let l3 = Int(Self.loadWord(bytes, 6))
-        guard l0 <= Self.maxSourceBytes, l1 <= Self.maxSourceBytes,
-              l2 <= Self.maxSourceBytes, l3 <= Self.maxSourceBytes
-        else { return nil }
+        let maxSourceU32 = UInt32(Self.maxSourceBytes)
+        let w0 = Self.loadWord(bytes, 3)
+        let w1 = Self.loadWord(bytes, 4)
+        let w2 = Self.loadWord(bytes, 5)
+        let w3 = Self.loadWord(bytes, 6)
+        guard w0 <= maxSourceU32, w1 <= maxSourceU32, w2 <= maxSourceU32, w3 <= maxSourceU32 else { return nil }
+        let l0 = Int(w0)
+        let l1 = Int(w1)
+        let l2 = Int(w2)
+        let l3 = Int(w3)
 
         let totalBytes = l0 + l1 + l2 + l3
         let payloadWords = (totalBytes + 3) >> 2

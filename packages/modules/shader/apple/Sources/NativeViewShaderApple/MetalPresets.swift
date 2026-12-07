@@ -80,7 +80,7 @@ public enum NvShaderMetalPresets {
     struct _NvFullscreenVertOut {
         metal::float4 position [[position]];
     };
-    vertex _NvFullscreenVertOut _nv_fullscreen_vert(uint vid [[vertex_id]]) {
+    vertex _NvFullscreenVertOut _nv_fullscreen_vert(uint32_t vid [[vertex_id]]) {
         const metal::float2 pos[3] = {
             metal::float2(-1.0f, -1.0f),
             metal::float2( 3.0f, -1.0f),
@@ -128,14 +128,14 @@ public enum NvShaderMetalPresets {
             wrapper += fullscreenVertexSnippet + "\n"
             if sig.uniformParams.isEmpty {
                 wrapper += """
-                fragment half4 _nv_stitchable_frag(_NvFullscreenVertOut in [[stage_in]]) {
+                fragment metal::half4 _nv_stitchable_frag(_NvFullscreenVertOut in [[stage_in]]) {
                     return \(sig.functionName)(in.position.xy);
                 }
                 """
             } else {
                 let args = sig.uniformParams.map { "_nv_u.\($0.name)" }.joined(separator: ", ")
                 wrapper += """
-                fragment half4 _nv_stitchable_frag(
+                fragment metal::half4 _nv_stitchable_frag(
                     _NvFullscreenVertOut in [[stage_in]],
                     constant _NvStitchableUniforms& _nv_u [[buffer(0)]]
                 ) {
@@ -159,18 +159,34 @@ public enum NvShaderMetalPresets {
         let uniformParams: [(typeName: String, name: String)]
     }
 
+    /// Finds the exact `[[ ... stitchable ... ]]` attribute range in `src`, ignoring bare
+    /// identifier occurrences of `stitchable` outside `[[ ... ]]`.
+    private static func findStitchableAttributeRange(in src: String, from start: String.Index) -> Range<String.Index>? {
+        var cursor = start
+        while let open = src.range(of: "[[", range: cursor..<src.endIndex) {
+            guard let close = src.range(of: "]]", range: open.upperBound..<src.endIndex) else { break }
+            let inner = src[open.upperBound..<close.lowerBound]
+            let items = inner.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if items.contains("stitchable") {
+                return open.lowerBound..<close.upperBound
+            }
+            cursor = close.upperBound
+        }
+        return nil
+    }
+
     private static func stripStitchableAttribute(_ src: String) -> String {
         var result = src
         var cursor = result.startIndex
-        while let open = result.range(of: "[[", range: cursor..<result.endIndex) {
-            guard let close = result.range(of: "]]", range: open.upperBound..<result.endIndex) else { break }
-            let inner = result[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-            if inner == "stitchable" {
-                result.replaceSubrange(open.lowerBound..<close.upperBound, with: "")
-                cursor = open.lowerBound
-            } else {
-                cursor = close.upperBound
-            }
+        while let range = findStitchableAttributeRange(in: result, from: cursor) {
+            let inner = result[result.index(range.lowerBound, offsetBy: 2)..<result.index(range.upperBound, offsetBy: -2)]
+            let remaining = inner
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { $0 != "stitchable" && !$0.isEmpty }
+            let replacement = remaining.isEmpty ? "" : "[[\(remaining.joined(separator: ", "))]]"
+            result.replaceSubrange(range, with: replacement)
+            cursor = result.index(range.lowerBound, offsetBy: replacement.count)
         }
         return result
     }
@@ -228,11 +244,14 @@ public enum NvShaderMetalPresets {
         return false
     }
 
+    private static let strippedParamQualifiers: Set<String> = [
+        "const", "thread", "constant", "device", "threadgroup", "volatile",
+    ]
+
     private static func parseStitchableSignature(_ src: String) -> StitchableSignature? {
-        guard let attrRange = src.range(of: "stitchable") else { return nil }
-        guard let closeAttr = src.range(of: "]]", range: attrRange.upperBound..<src.endIndex) else { return nil }
-        guard let openParen = src[closeAttr.upperBound...].firstIndex(of: "(") else { return nil }
-        let headerTokens = src[closeAttr.upperBound..<openParen]
+        guard let attrRange = findStitchableAttributeRange(in: src, from: src.startIndex) else { return nil }
+        guard let openParen = src[attrRange.upperBound...].firstIndex(of: "(") else { return nil }
+        let headerTokens = src[attrRange.upperBound..<openParen]
             .split { $0.isWhitespace }
             .map(String.init)
         guard let fnName = headerTokens.last, !fnName.isEmpty else { return nil }
@@ -259,11 +278,17 @@ public enum NvShaderMetalPresets {
         // First parameter is `float2 position`; remaining parameters become uniform struct fields.
         var uniformParams: [(String, String)] = []
         for rawParam in rawParams.dropFirst() {
-            let parts = rawParam.split { $0.isWhitespace }.map(String.init)
-            guard parts.count >= 2 else { return nil }
-            let name = parts.last!
-            let typeName = parts.dropLast().joined(separator: " ")
-            uniformParams.append((typeName, name))
+            // Strip any parameter attribute `[[...]]` and leading/trailing reference/pointer tokens.
+            var cleaned = rawParam
+            while let aOpen = cleaned.range(of: "[["), let aClose = cleaned.range(of: "]]", range: aOpen.upperBound..<cleaned.endIndex) {
+                cleaned.removeSubrange(aOpen.lowerBound..<aClose.upperBound)
+            }
+            let rawTokens = cleaned.split { $0.isWhitespace || $0 == "&" || $0 == "*" }.map(String.init)
+            guard let rawName = rawTokens.last, !rawName.isEmpty else { return nil }
+            let typeTokens = rawTokens.dropLast().filter { !strippedParamQualifiers.contains($0) }
+            guard !typeTokens.isEmpty else { return nil }
+            let typeName = typeTokens.joined(separator: " ")
+            uniformParams.append((typeName, rawName))
         }
         return StitchableSignature(functionName: fnName, uniformParams: uniformParams)
     }

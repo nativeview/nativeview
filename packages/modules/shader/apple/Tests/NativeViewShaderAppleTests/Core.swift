@@ -136,10 +136,138 @@ final class ShaderAppleCoreTests: XCTestCase {
             "duplicate entry"
         )
 
+        // Corrupt high-bit wire words (watchOS 32-bit `Int(UInt32)` trap regression)
+        assertRejected(packWords([0, 0, 0xFFFF_FFFF]), "count 0xFFFF_FFFF")
+        assertRejected(packWords([0, 0, 0x8000_0000]), "count 0x8000_0000")
+        assertRejected(
+            packWords([0, 0, 1, UInt32(truncatingIfNeeded: hA), UInt32(truncatingIfNeeded: hA >> 32), 1, Float(1.0).bitPattern, 0x8000_0000]),
+            "nameLen 0x8000_0000"
+        )
+        assertRejected(
+            packWords([0, 0, 1, UInt32(truncatingIfNeeded: hA), UInt32(truncatingIfNeeded: hA >> 32), 1, Float(1.0).bitPattern, 0xFFFF_FFFF]),
+            "nameLen 0xFFFF_FFFF"
+        )
+
         // Invalid uniform names rejected by encoder
         XCTAssertNil(NvShaderUniformsView.encode([("1bad", .float(1.0))]))
         XCTAssertNil(NvShaderUniformsView.encode([("bad-name", .float(1.0))]))
         XCTAssertNil(NvShaderUniformsView.encode([("", .float(1.0))]))
+    }
+
+    // MARK: - Canonical Rust Wire & Pixel Parity Vectors
+
+    func testCanonicalRustWireAndPixelParityVectors() throws {
+        // Exact wire words emitted by Rust `nativeview_shader::ShaderUniforms::write_words`
+        // (same ground-truth vector as `cxx/tests/core.cpp`).
+        let rustUniformWords: [UInt32] = [
+            0xA8B7_1634, 0xD47E_2648, 0x0000_000F, 0x40C8_4890, 0x03B9_5588, 0x0000_0001, 0x3F00_0000, 0x0000_0007,
+            0x6F6D_4175, 0x0074_6E75, 0x7750_D1A7, 0x061F_2D55, 0x0000_0004, 0x3DCC_CCCD, 0x3E4C_CCCD, 0x3E99_999A,
+            0x3ECC_CCCD, 0x0000_0006, 0x7478_4575, 0x0000_6172, 0x7D62_685B, 0x0A83_76AE, 0x0000_0001, 0x3ECC_CCCD,
+            0x0000_000B, 0x7369_4475, 0x7372_6570, 0x006E_6F69, 0xD367_46F1, 0x1218_9A17, 0x0000_0001, 0x3F4C_CCCD,
+            0x0000_000A, 0x706D_4175, 0x7574_696C, 0x0000_6564, 0x233F_2FBB, 0x22B3_9B66, 0x0000_0005, 0xFF28_B4F0,
+            0x0000_0008, 0x6972_5075, 0x7972_616D, 0xDAFA_7639, 0x2E02_3288, 0x0000_0001, 0x3FE0_0000, 0x0000_0006,
+            0x6570_5375, 0x0000_6465, 0x4023_3F16, 0x91DF_2F5A, 0x0000_0006, 0xFFFF_FFF9, 0x0000_0005, 0x646F_4D75,
+            0x0000_0065, 0xF189_C601, 0xA872_ADA9, 0x0000_0005, 0xFFFF_C8B4, 0x0000_0005, 0x6E69_5475, 0x0000_0074,
+            0x95BB_ECC0, 0xC2A6_ECC8, 0x0000_0003, 0x3E80_0000, 0x3F00_0000, 0x3F40_0000, 0x0000_0004, 0x7269_4475,
+            0x894F_8B6F, 0xC4C1_D9F5, 0x0000_0002, 0x3E99_999A, 0x3F33_3333, 0x0000_0007, 0x6E65_4375, 0x0072_6574,
+            0x78A9_04F1, 0xE0AB_AF76, 0x0000_0001, 0x4140_0000, 0x0000_000A, 0x6572_4675, 0x6E65_7571, 0x0000_7963,
+            0x3FA2_FB8D, 0xE1D3_390C, 0x0000_0005, 0xFF20_40FF, 0x0000_0007, 0x6C6F_4375, 0x0041_726F, 0x5CD2_00FB,
+            0xE244_D281, 0x0000_0005, 0xFF80_DC10, 0x0000_0007, 0x6C6F_4375, 0x0042_726F, 0x03AE_4AD6, 0xE478_BEC7,
+            0x0000_0001, 0x3FA0_0000, 0x0000_000A, 0x746E_4975, 0x6973_6E65, 0x0000_7974, 0xD92B_C90A, 0xE753_B061,
+            0x0000_0001, 0x4200_0000, 0x0000_0006, 0x6163_5375, 0x0000_656C,
+        ]
+        // Exact wire words emitted by Rust `nativeview_shader::ShaderSource::write_words`.
+        let rustSourceWords: [UInt32] = [
+            0xACF5_55D1, 0x3BB6_79BD, 0x0000_000F, 0x0000_002B, 0x0000_001E, 0x0000_004B, 0x0000_0038, 0x666C_6168,
+            0x616D_2034, 0x6628_6E69, 0x7461_6F6C, 0x2970_2032, 0x7220_7B20, 0x7275_7465, 0x6168_206E, 0x2834_666C,
+            0x2930_2E31, 0x237D_203B, 0x7372_6576, 0x206E_6F69, 0x2030_3033, 0x760A_7365, 0x2064_696F, 0x6E69_616D,
+            0x7B20_2928, 0x7266_407D, 0x656D_6761, 0x6620_746E, 0x7366_206E, 0x6961_6D5F, 0x2029_286E, 0x4020_3E2D,
+            0x6163_6F6C, 0x6E6F_6974, 0x2029_3028, 0x3463_6576, 0x3233_663C, 0x207B_203E, 0x7574_6572, 0x7620_6E72,
+            0x3C34_6365, 0x3E32_3366, 0x302E_3128, 0x7D20_3B29, 0x7473_5B5B, 0x6863_7469, 0x656C_6261, 0x6820_5D5D,
+            0x3466_6C61, 0x6628_6620, 0x7461_6F6C, 0x2970_2032, 0x7220_7B20, 0x7275_7465, 0x6168_206E, 0x2834_666C,
+            0x6830_2E31, 0x7D20_3B29,
+        ]
+
+        func wordsToBytes(_ words: [UInt32]) -> [UInt8] {
+            var out: [UInt8] = []
+            out.reserveCapacity(words.count * 4)
+            for w in words {
+                withUnsafeBytes(of: w.littleEndian) { out.append(contentsOf: $0) }
+            }
+            return out
+        }
+
+        let uBytes = wordsToBytes(rustUniformWords)
+        let sBytes = wordsToBytes(rustSourceWords)
+
+        sBytes.withUnsafeBytes { raw in
+            guard let sv = NvShaderSourceView(bytes: raw) else {
+                XCTFail("Expected Rust ShaderSource vector to decode")
+                return
+            }
+            XCTAssertEqual(sv.contentHash, 0x3BB6_79BD_ACF5_55D1)
+            XCTAssertEqual(sv.sksl, "half4 main(float2 p) { return half4(1.0); }")
+            XCTAssertEqual(sv.glslEs300, "#version 300 es\nvoid main() {}")
+            XCTAssertEqual(sv.wgsl, "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }")
+            XCTAssertEqual(sv.msl, "[[stitchable]] half4 f(float2 p) { return half4(1.0h); }")
+        }
+
+        // Exact pixel samples emitted by Rust `nativeview_shader::eval_preset_rgba(..., None)`.
+        let defaultSamples: [(NvShaderPreset, Float, Float, Float, (UInt8, UInt8, UInt8, UInt8))] = [
+            (.custom, 0.15, 0.25, 0.4, (15, 23, 42, 255)),
+            (.custom, 0.85, 0.75, 1.25, (15, 23, 42, 255)),
+            (.custom, 0.5, 0.5, 0.0, (15, 23, 42, 255)),
+            (.meshGradient, 0.15, 0.25, 0.4, (52, 110, 230, 255)),
+            (.meshGradient, 0.85, 0.75, 1.25, (196, 79, 174, 255)),
+            (.meshGradient, 0.5, 0.5, 0.0, (130, 87, 208, 255)),
+            (.auroraGlow, 0.15, 0.25, 0.4, (17, 56, 77, 255)),
+            (.auroraGlow, 0.85, 0.75, 1.25, (109, 66, 177, 255)),
+            (.auroraGlow, 0.5, 0.5, 0.0, (159, 237, 255, 255)),
+            (.rippleWave, 0.15, 0.25, 0.4, (28, 77, 109, 255)),
+            (.rippleWave, 0.85, 0.75, 1.25, (22, 50, 76, 255)),
+            (.rippleWave, 0.5, 0.5, 0.0, (28, 77, 109, 255)),
+            (.noiseGrain, 0.15, 0.25, 0.4, (56, 57, 65, 255)),
+            (.noiseGrain, 0.85, 0.75, 1.25, (32, 32, 40, 255)),
+            (.noiseGrain, 0.5, 0.5, 0.0, (63, 64, 72, 255)),
+            (.chromaticGlass, 0.15, 0.25, 0.4, (151, 133, 103, 255)),
+            (.chromaticGlass, 0.85, 0.75, 1.25, (149, 160, 146, 255)),
+            (.chromaticGlass, 0.5, 0.5, 0.0, (67, 52, 72, 255)),
+        ]
+        for (preset, u, v, t, exp) in defaultSamples {
+            let got = NvShaderCpuReference.evalPresetRgba(preset: preset, u: u, v: v, timeS: t)
+            XCTAssertEqual(got.0, exp.0, "\(preset) R")
+            XCTAssertEqual(got.1, exp.1, "\(preset) G")
+            XCTAssertEqual(got.2, exp.2, "\(preset) B")
+            XCTAssertEqual(got.3, exp.3, "\(preset) A")
+        }
+
+        uBytes.withUnsafeBytes { raw in
+            guard let uv = NvShaderUniformsView(bytes: raw) else {
+                XCTFail("Expected Rust ShaderUniforms vector to decode")
+                return
+            }
+            XCTAssertEqual(uv.contentHash, 0xD47E_2648_A8B7_1634)
+            XCTAssertEqual(uv.count, 15)
+            XCTAssertEqual(uv.lookup(name: "uSpeed"), .float(1.75))
+            XCTAssertEqual(uv.lookup(name: "uMode"), .int(-7))
+            XCTAssertEqual(uv.lookup(key: NvShaderCpuReference.uColorA), .color(Rgba(r: 255, g: 64, b: 32)))
+
+            let customSamples: [(NvShaderPreset, Float, Float, Float, (UInt8, UInt8, UInt8, UInt8))] = [
+                (.custom, 0.35, 0.62, 0.75, (15, 23, 42, 255)),
+                (.meshGradient, 0.35, 0.62, 0.75, (92, 135, 186, 255)),
+                (.auroraGlow, 0.35, 0.62, 0.75, (255, 202, 255, 255)),
+                (.rippleWave, 0.35, 0.62, 0.75, (180, 113, 62, 255)),
+                (.noiseGrain, 0.35, 0.62, 0.75, (61, 66, 85, 255)),
+                (.chromaticGlass, 0.35, 0.62, 0.75, (92, 155, 255, 255)),
+            ]
+            for (preset, u, v, t, exp) in customSamples {
+                let got = NvShaderCpuReference.evalPresetRgba(preset: preset, u: u, v: v, timeS: t, uniforms: uv)
+                XCTAssertEqual(got.0, exp.0, "custom \(preset) R")
+                XCTAssertEqual(got.1, exp.1, "custom \(preset) G")
+                XCTAssertEqual(got.2, exp.2, "custom \(preset) B")
+                XCTAssertEqual(got.3, exp.3, "custom \(preset) A")
+            }
+        }
     }
 
     // MARK: - Source Validation
@@ -174,6 +302,17 @@ final class ShaderAppleCoreTests: XCTestCase {
         forged[0] ^= 0x01
         forged.withUnsafeBytes { raw in
             XCTAssertNil(NvShaderSourceView(bytes: raw))
+        }
+
+        // Corrupt high-bit length words in Source wire payload (watchOS 32-bit Int trap regression)
+        for badLen in [UInt32(0x8000_0000), UInt32(0xFFFF_FFFF)] {
+            var badBytes: [UInt8] = []
+            for w: UInt32 in [0, 0, NvShaderSourceView.bitMsl, 0, 0, 0, badLen] {
+                withUnsafeBytes(of: w.littleEndian) { badBytes.append(contentsOf: $0) }
+            }
+            badBytes.withUnsafeBytes { raw in
+                XCTAssertNil(NvShaderSourceView(bytes: raw))
+            }
         }
     }
 
@@ -324,6 +463,109 @@ final class ShaderAppleCoreTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(Int(img[off + 2]) - 64), 2)
             XCTAssertEqual(img[off + 3], 255)
         }
+
+        // 3. Packed unaligned struct (`uchar` + `packed_float2` + `half4`) — P0 #6 + P1 #12 regression
+        let packedMsl = """
+        #include <metal_stdlib>
+        using namespace metal;
+        struct PackedU {
+            uchar uPad;
+            packed_float2 uPair;
+            half4 uHalfTint;
+        };
+        fragment half4 packed_frag(float4 pos [[position]], constant PackedU& u [[buffer(0)]]) {
+            return half4(half(u.uPair.x), half(u.uPair.y), u.uHalfTint.b, 1.0h);
+        }
+        """
+        let uPacked = try XCTUnwrap(NvShaderUniformsView.encode([
+            ("uPair", .vec2(SIMD2<Float>(0.8, 0.4))),
+            ("uHalfTint", .color(Rgba(r: 0, g: 0, b: 200))),
+        ]))
+        try uPacked.withUnsafeBytes { raw in
+            let view = try XCTUnwrap(NvShaderUniformsView(bytes: raw))
+            let img = try XCTUnwrap(renderer.renderRgbaBytes(
+                preset: .custom,
+                customMsl: packedMsl,
+                uniforms: view,
+                width: 8,
+                height: 8,
+                timeS: 0
+            ))
+            XCTAssertLessThanOrEqual(abs(Int(img[0]) - 204), 2)
+            XCTAssertLessThanOrEqual(abs(Int(img[1]) - 102), 2)
+            XCTAssertLessThanOrEqual(abs(Int(img[2]) - 200), 2)
+            XCTAssertEqual(img[3], 255)
+        }
+
+        // 4. Direct `constant` scalar/vector bindings across multiple buffer slots — P1 #12 regression
+        let multiBufMsl = """
+        #include <metal_stdlib>
+        using namespace metal;
+        fragment float4 multi_buf_frag(
+            float4 pos [[position]],
+            constant float& uGain [[buffer(0)]],
+            constant float4& uTint [[buffer(1)]]
+        ) {
+            return float4(uTint.r * uGain, uTint.g, uTint.b, 1.0);
+        }
+        """
+        let uMulti = try XCTUnwrap(NvShaderUniformsView.encode([
+            ("uGain", .float(0.5)),
+            ("uTint", .color(Rgba(r: 200, g: 120, b: 60))),
+        ]))
+        try uMulti.withUnsafeBytes { raw in
+            let view = try XCTUnwrap(NvShaderUniformsView(bytes: raw))
+            let img = try XCTUnwrap(renderer.renderRgbaBytes(
+                preset: .custom,
+                customMsl: multiBufMsl,
+                uniforms: view,
+                width: 8,
+                height: 8,
+                timeS: 0
+            ))
+            XCTAssertLessThanOrEqual(abs(Int(img[0]) - 100), 2)
+            XCTAssertLessThanOrEqual(abs(Int(img[1]) - 120), 2)
+            XCTAssertLessThanOrEqual(abs(Int(img[2]) - 60), 2)
+            XCTAssertEqual(img[3], 255)
+        }
+
+        // 5. `[[stitchable]]` WITHOUT `using namespace metal;`, with `const thread` qualifier and
+        // an earlier helper symbol named `stitchable` — P1 #11 regression
+        let noUsingMsl = """
+        #include <metal_stdlib>
+        static float helper_fn(float stitchable) { return stitchable * 0.5f; }
+        [[ stitchable ]] metal::half4 qualified_fx(
+            metal::float2 position,
+            const thread metal::float4 uTint
+        ) {
+            return metal::half4(half(helper_fn(uTint.r)), half(uTint.g), half(uTint.b), 1.0h);
+        }
+        """
+        try uMulti.withUnsafeBytes { raw in
+            let view = try XCTUnwrap(NvShaderUniformsView(bytes: raw))
+            let img = try XCTUnwrap(renderer.renderRgbaBytes(
+                preset: .custom,
+                customMsl: noUsingMsl,
+                uniforms: view,
+                width: 8,
+                height: 8,
+                timeS: 0
+            ))
+            XCTAssertLessThanOrEqual(abs(Int(img[0]) - 100), 2)
+            XCTAssertLessThanOrEqual(abs(Int(img[1]) - 120), 2)
+            XCTAssertLessThanOrEqual(abs(Int(img[2]) - 60), 2)
+            XCTAssertEqual(img[3], 255)
+        }
+
+        // 6. Unsupported fragment texture binding is rejected cleanly (never draws with unbound resource)
+        let unboundTexMsl = """
+        #include <metal_stdlib>
+        using namespace metal;
+        fragment half4 bad_tex_frag(float4 pos [[position]], texture2d<half> tex [[texture(0)]]) {
+            return tex.read(uint2(0, 0));
+        }
+        """
+        XCTAssertNil(renderer.renderRgbaBytes(preset: .custom, customMsl: unboundTexMsl, width: 8, height: 8, timeS: 0))
     }
 
     func testMetalNegativeCachingAndTrimMemory() throws {
