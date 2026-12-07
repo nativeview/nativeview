@@ -39,11 +39,30 @@ struct GtkClipboardHost::State {
   std::mutex mu;
   std::unordered_map<uint64_t, std::shared_ptr<PendingOp>> pending;
   nv::clipboard_detail::CancelTombstones tombstones;
+  GWeakRef local_provider_ref;
   std::optional<nv::hybrid::RichClipboardPayload> local_rich;
   std::optional<std::vector<uint8_t>> local_png;
   std::optional<std::vector<std::string>> local_files;
 
+  State() { g_weak_ref_init(&local_provider_ref, nullptr); }
+  ~State() { g_weak_ref_clear(&local_provider_ref); }
+
+  void track_local_provider_unlocked(GdkClipboard* cb) noexcept {
+    g_weak_ref_set(&local_provider_ref, cb != nullptr ? gdk_clipboard_get_content(cb) : nullptr);
+  }
+
+  bool owns_local_content(GdkClipboard* cb) noexcept {
+    if (cb == nullptr || gdk_clipboard_is_local(cb) == FALSE) return false;
+    GdkContentProvider* cur = gdk_clipboard_get_content(cb);
+    if (cur == nullptr) return false;
+    gpointer ours = g_weak_ref_get(&local_provider_ref);
+    const bool match = (ours != nullptr && ours == cur);
+    if (ours != nullptr) g_object_unref(ours);
+    return match;
+  }
+
   void clear_local_unlocked() noexcept {
+    g_weak_ref_set(&local_provider_ref, nullptr);
     local_rich = std::nullopt;
     local_png = std::nullopt;
     local_files = std::nullopt;
@@ -281,7 +300,7 @@ inline void dispatch_mime_read_async(
           }
           return;
         }
-        if (gdk_clipboard_is_local(cb) != FALSE) {
+        if (state->owns_local_content(cb)) {
           std::optional<std::vector<uint8_t>> cached;
           {
             std::lock_guard<std::mutex> lock(state->mu);
@@ -294,10 +313,14 @@ inline void dispatch_mime_read_async(
             }
             return;
           }
+        } else {
+          std::lock_guard<std::mutex> lock(state->mu);
+          state->clear_local_unlocked();
         }
         auto* ctx = new AsyncBytesCtx{request_id, max_bytes, format, state, entry, nullptr, {}};
         gdk_clipboard_read_async(
-            cb, mimes, G_PRIORITY_DEFAULT, entry->cancellable, &on_gdk_read_mime_ready, ctx);
+            cb, const_cast<const char**>(mimes), G_PRIORITY_DEFAULT, entry->cancellable,
+            &on_gdk_read_mime_ready, ctx);
       },
       std::move(abort_fn));
 }

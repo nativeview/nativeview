@@ -536,6 +536,33 @@ mod apple_core_tests {
         assert!(!platform::has_format_named(Some(&name), ClipboardFormat::ImagePng).unwrap());
         assert_eq!(platform::read_files_named(Some(&name)).unwrap(), Some(paths));
 
+        // Malformed file://, remote-host file://, and %00 file:// URLs rejected with InvalidArg.
+        for bad in [
+            "file:///tmp/unencoded space.txt",
+            "FILE:///tmp/unencoded space.txt",
+            "file://evil.host/etc/passwd",
+            "file:///tmp/bad%00.txt",
+        ] {
+            assert!(
+                matches!(
+                    platform::write_files_named(Some(&name), &[bad.to_owned()]),
+                    Err(ServiceError::InvalidArg(_))
+                ),
+                "expected InvalidArg for {bad}"
+            );
+        }
+
+        // Case-insensitive FILE://LOCALHOST round-trips cleanly.
+        platform::write_files_named(
+            Some(&name),
+            &["FILE://LOCALHOST/tmp/c++_notes%201.txt".to_owned()],
+        )
+        .unwrap();
+        assert_eq!(
+            platform::read_files_named(Some(&name)).unwrap(),
+            Some(vec!["/tmp/c++_notes 1.txt".to_owned()])
+        );
+
         platform::clear_named(Some(&name)).unwrap();
         assert!(!platform::has_format_named(Some(&name), ClipboardFormat::FileList).unwrap());
         assert_eq!(platform::read_files_named(Some(&name)).unwrap(), None);

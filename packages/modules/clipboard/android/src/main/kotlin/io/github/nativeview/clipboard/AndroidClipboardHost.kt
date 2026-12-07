@@ -6,27 +6,31 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.FileUriExposedException
 import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ClipboardFormat
 import io.github.nativeview.hybrid.HybridClipboardHost
 import io.github.nativeview.hybrid.RichClipboardPayload
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.URLDecoder
 import java.util.concurrent.Executor
 
 /**
  * Native Android Direct-FFI clipboard leaf backed by [ClipboardManager].
+ *
+ * Supply [fileUriProvider] (e.g. `FileProvider.getUriForFile(...)`) to enable staging PNG images
+ * and local file paths as `content://` URIs on Android API 24+; without it, clipboard image/file
+ * writes from local paths fail honestly with [WireCodec.ModStatus.UNSUPPORTED] rather than
+ * throwing [FileUriExposedException].
  */
 class AndroidClipboardHost(
     context: Context,
     private val mainExecutor: Executor = defaultMainExecutor(),
-    private val imageUriProvider: (File) -> Uri = { Uri.fromFile(it) },
+    private val fileUriProvider: ((File) -> Uri)? = null,
 ) : HybridClipboardHost {
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
@@ -94,6 +98,11 @@ class AndroidClipboardHost(
         }
     }
 
+    private fun deleteStagedPng() {
+        val staged = File(appContext.cacheDir, STAGED_PNG_NAME)
+        if (staged.exists()) staged.delete()
+    }
+
     private fun setClip(clip: ClipData) {
         val cm = clipboardManager()
         try {
@@ -103,6 +112,14 @@ class AndroidClipboardHost(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard write denied: ${e.message}",
             )
+        } catch (e: RuntimeException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && e is FileUriExposedException) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.UNSUPPORTED.code,
+                    "Android API 24+ forbids exposing file:// URIs on the clipboard: ${e.message}",
+                )
+            }
+            throw e
         }
     }
 
@@ -127,6 +144,7 @@ class AndroidClipboardHost(
             )
         }
         setClip(ClipData.newPlainText("nv", text))
+        deleteStagedPng()
     }
 
     override fun hasText(surfaceToken: Long): Boolean {
@@ -168,6 +186,7 @@ class AndroidClipboardHost(
             } else {
                 cm.setPrimaryClip(ClipData.newPlainText("", ""))
             }
+            deleteStagedPng()
         } catch (e: SecurityException) {
             throw WireCodec.DirectException(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
@@ -236,6 +255,7 @@ class AndroidClipboardHost(
             )
         }
         setClip(clip)
+        deleteStagedPng()
     }
 
     override fun hasFormat(surfaceToken: Long, format: ClipboardFormat): Boolean {
@@ -262,7 +282,7 @@ class AndroidClipboardHost(
             ClipboardFormat.PlainText -> desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)
             ClipboardFormat.Html -> desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
             ClipboardFormat.Rtf -> desc.hasMimeType("text/rtf") || desc.hasMimeType("application/rtf")
-            ClipboardFormat.ImagePng -> desc.hasMimeType("image/png") || desc.hasMimeType("image/*")
+            ClipboardFormat.ImagePng -> desc.hasMimeType("image/png")
             ClipboardFormat.FileList -> desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST)
         }
     }
@@ -281,6 +301,7 @@ class AndroidClipboardHost(
     ) = runAsyncVoid(requestId, { writeRich(surfaceToken, payload) }, onDone)
 
     private fun openUriStream(uri: Uri): InputStream? {
+        val isFileScheme = uri.scheme.equals("file", ignoreCase = true)
         try {
             val stream = appContext.contentResolver.openInputStream(uri)
             if (stream != null) return stream
@@ -289,13 +310,31 @@ class AndroidClipboardHost(
                 WireCodec.ModStatus.PERMISSION_DENIED.code,
                 "clipboard URI read denied: ${e.message}",
             )
-        } catch (_: IOException) {
-            // Fall through to file:// direct open if applicable.
+        } catch (e: IOException) {
+            if (!isFileScheme) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.IO_ERROR.code,
+                    "clipboard URI read failed: ${e.message}",
+                )
+            }
         }
-        if (uri.scheme == "file") {
-            val path = uri.path ?: return null
+        if (isFileScheme) {
+            val path = Codecs.decodeLocalFileUri(uri.toString(), WireCodec.ModStatus.CODEC.code)
             val file = File(path)
-            if (file.isFile) return FileInputStream(file)
+            if (!file.isFile) return null
+            return try {
+                FileInputStream(file)
+            } catch (e: SecurityException) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.PERMISSION_DENIED.code,
+                    "clipboard file read denied: ${e.message}",
+                )
+            } catch (e: IOException) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.IO_ERROR.code,
+                    "clipboard file read failed: ${e.message}",
+                )
+            }
         }
         return null
     }
@@ -304,13 +343,11 @@ class AndroidClipboardHost(
         val clip = primaryClipOrNull() ?: return null
         if (clip.itemCount <= 0) return null
         val desc = clip.description
-        val hasImageMime = desc != null &&
-            (desc.hasMimeType("image/png") || desc.hasMimeType("image/*"))
-        if (!hasImageMime) return null
+        if (desc == null || !desc.hasMimeType("image/png")) return null
         val uri = clip.getItemAt(0).uri ?: return null
         val stream = openUriStream(uri) ?: return null
         val bytes = try {
-            stream.use { readBounded(it, MAX_IMAGE_PNG_BYTES) }
+            stream.use { Codecs.readBounded(it, Codecs.MAX_IMAGE_PNG_BYTES) }
         } catch (e: WireCodec.DirectException) {
             throw e
         } catch (e: IOException) {
@@ -319,7 +356,7 @@ class AndroidClipboardHost(
                 "clipboard PNG read failed: ${e.message}",
             )
         }
-        if (!hasPngSignature(bytes)) {
+        if (!Codecs.hasPngSignature(bytes)) {
             throw WireCodec.DirectException(
                 WireCodec.ModStatus.CODEC.code,
                 "clipboard image/png content does not have a valid PNG signature",
@@ -329,8 +366,12 @@ class AndroidClipboardHost(
     }
 
     override fun writeImagePng(surfaceToken: Long, png: ByteArray) {
-        validatePng(png)
-        val outFile = File(appContext.cacheDir, "nv_clipboard.png")
+        Codecs.validatePng(png)
+        val provider = fileUriProvider ?: throw WireCodec.DirectException(
+            WireCodec.ModStatus.UNSUPPORTED.code,
+            "clipboard image write requires a content:// FileProvider URI provider",
+        )
+        val outFile = File(appContext.cacheDir, STAGED_PNG_NAME)
         try {
             outFile.writeBytes(png)
         } catch (e: IOException) {
@@ -339,12 +380,31 @@ class AndroidClipboardHost(
                 "failed to stage PNG clipboard file: ${e.message}",
             )
         }
-        val uri = imageUriProvider(outFile)
+        val uri = try {
+            provider(outFile)
+        } catch (e: Throwable) {
+            outFile.delete()
+            throw e
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            uri.scheme.equals("file", ignoreCase = true)
+        ) {
+            outFile.delete()
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.UNSUPPORTED.code,
+                "Android API 24+ forbids exposing file:// URIs on the clipboard",
+            )
+        }
         val clip = ClipData(
             ClipDescription("nv", arrayOf("image/png")),
             ClipData.Item(uri),
         )
-        setClip(clip)
+        try {
+            setClip(clip)
+        } catch (e: Throwable) {
+            outFile.delete()
+            throw e
+        }
     }
 
     override fun readImagePngAsync(
@@ -372,14 +432,25 @@ class AndroidClipboardHost(
         val out = ArrayList<String>(clip.itemCount)
         for (i in 0 until clip.itemCount) {
             val uri = clip.getItemAt(i).uri ?: continue
-            if (out.size >= MAX_FILE_LIST_COUNT) {
+            if (out.size >= Codecs.MAX_FILE_LIST_COUNT) {
                 throw WireCodec.DirectException(
                     WireCodec.ModStatus.CODEC.code,
-                    "clipboard file list exceeded $MAX_FILE_LIST_COUNT entries",
+                    "clipboard file list exceeded ${Codecs.MAX_FILE_LIST_COUNT} entries",
                 )
             }
-            val entry = if (uri.scheme == "file") uri.path else uri.toString()
-            if (!entry.isNullOrEmpty()) out.add(entry)
+            val rawUri = uri.toString()
+            val entry = if (uri.scheme.equals("file", ignoreCase = true)) {
+                Codecs.decodeLocalFileUri(rawUri, WireCodec.ModStatus.CODEC.code)
+            } else {
+                if (rawUri.indexOf('\u0000') >= 0) {
+                    throw WireCodec.DirectException(
+                        WireCodec.ModStatus.CODEC.code,
+                        "clipboard URI contains NUL byte",
+                    )
+                }
+                rawUri
+            }
+            if (entry.isNotEmpty()) out.add(entry)
         }
         if (out.isNotEmpty()) return out
 
@@ -388,16 +459,21 @@ class AndroidClipboardHost(
             for (rawLine in raw.lineSequence()) {
                 val line = rawLine.trim()
                 if (line.isEmpty() || line.startsWith('#')) continue
-                if (out.size >= MAX_FILE_LIST_COUNT) {
+                if (out.size >= Codecs.MAX_FILE_LIST_COUNT) {
                     throw WireCodec.DirectException(
                         WireCodec.ModStatus.CODEC.code,
-                        "clipboard uri-list exceeded $MAX_FILE_LIST_COUNT entries",
+                        "clipboard uri-list exceeded ${Codecs.MAX_FILE_LIST_COUNT} entries",
                     )
                 }
-                val entry = if (line.startsWith("file://")) {
-                    val rest = line.removePrefix("file://").removePrefix("localhost")
-                    URLDecoder.decode(rest, "UTF-8")
+                val entry = if (line.startsWith("file://", ignoreCase = true)) {
+                    Codecs.decodeLocalFileUri(line, WireCodec.ModStatus.CODEC.code)
                 } else {
+                    if (line.indexOf('\u0000') >= 0) {
+                        throw WireCodec.DirectException(
+                            WireCodec.ModStatus.CODEC.code,
+                            "clipboard uri-list entry contains NUL byte",
+                        )
+                    }
                     line
                 }
                 if (entry.isNotEmpty()) out.add(entry)
@@ -407,15 +483,34 @@ class AndroidClipboardHost(
         return null
     }
 
-    override fun writeFiles(surfaceToken: Long, paths: List<String>) {
-        validateFiles(paths)
-        val uris = paths.map { p ->
-            if (p.startsWith("file://") || p.startsWith("content://")) {
-                Uri.parse(p)
-            } else {
-                Uri.fromFile(File(p))
-            }
+    private fun resolveFileWriteUri(entry: String): Uri {
+        if (entry.startsWith("content://", ignoreCase = true)) {
+            return Uri.parse(entry)
         }
+        val localPath = if (entry.startsWith("file://", ignoreCase = true)) {
+            Codecs.decodeLocalFileUri(entry, WireCodec.ModStatus.INVALID_ARG.code)
+        } else {
+            entry
+        }
+        val provider = fileUriProvider ?: throw WireCodec.DirectException(
+            WireCodec.ModStatus.UNSUPPORTED.code,
+            "clipboard file write requires content:// URIs or a FileProvider URI provider",
+        )
+        val uri = provider(File(localPath))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            uri.scheme.equals("file", ignoreCase = true)
+        ) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.UNSUPPORTED.code,
+                "Android API 24+ forbids exposing file:// URIs on the clipboard",
+            )
+        }
+        return uri
+    }
+
+    override fun writeFiles(surfaceToken: Long, paths: List<String>) {
+        Codecs.validateFiles(paths)
+        val uris = paths.map { resolveFileWriteUri(it) }
         val clip = ClipData(
             ClipDescription("nv", arrayOf(ClipDescription.MIMETYPE_TEXT_URILIST)),
             ClipData.Item(uris[0]),
@@ -424,6 +519,7 @@ class AndroidClipboardHost(
             clip.addItem(ClipData.Item(uris[i]))
         }
         setClip(clip)
+        deleteStagedPng()
     }
 
     override fun readFilesAsync(
@@ -450,65 +546,8 @@ class AndroidClipboardHost(
     }
 
     companion object {
+        private const val STAGED_PNG_NAME = "nv_clipboard.png"
         private const val MAX_CANCEL_TOMBSTONES = 256
-        private const val MAX_IMAGE_PNG_BYTES = 64 * 1024 * 1024
-        private const val MAX_FILE_LIST_COUNT = 4096
-        private val PNG_SIGNATURE = byteArrayOf(
-            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-        )
-
-        private fun hasPngSignature(bytes: ByteArray): Boolean {
-            if (bytes.size < PNG_SIGNATURE.size || bytes.size > MAX_IMAGE_PNG_BYTES) return false
-            for (i in PNG_SIGNATURE.indices) {
-                if (bytes[i] != PNG_SIGNATURE[i]) return false
-            }
-            return true
-        }
-
-        private fun validatePng(png: ByteArray) {
-            if (!hasPngSignature(png)) {
-                throw WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    "clipboard PNG must start with 8-byte PNG signature and be <= 64 MiB",
-                )
-            }
-        }
-
-        private fun validateFiles(paths: List<String>) {
-            if (paths.isEmpty() || paths.size > MAX_FILE_LIST_COUNT) {
-                throw WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    "clipboard file list must contain 1..=$MAX_FILE_LIST_COUNT paths",
-                )
-            }
-            for (p in paths) {
-                if (p.isEmpty() || p.indexOf('\u0000') >= 0) {
-                    throw WireCodec.DirectException(
-                        WireCodec.ModStatus.INVALID_ARG.code,
-                        "clipboard file path must be non-empty and contain no NUL bytes",
-                    )
-                }
-            }
-        }
-
-        private fun readBounded(stream: InputStream, maxBytes: Int): ByteArray {
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
-            var total = 0
-            while (true) {
-                val n = stream.read(buf)
-                if (n < 0) break
-                total += n
-                if (total > maxBytes) {
-                    throw WireCodec.DirectException(
-                        WireCodec.ModStatus.CODEC.code,
-                        "clipboard payload exceeded $maxBytes bytes",
-                    )
-                }
-                out.write(buf, 0, n)
-            }
-            return out.toByteArray()
-        }
 
         private fun defaultMainExecutor(): Executor {
             val looper = Looper.getMainLooper()

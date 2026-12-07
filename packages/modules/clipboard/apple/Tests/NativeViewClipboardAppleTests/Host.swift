@@ -1,6 +1,9 @@
 import CNvAbi
 import Darwin
 import Foundation
+#if os(macOS)
+import AppKit
+#endif
 import NativeViewClipboardApple
 import NativeViewHost
 import XCTest
@@ -177,6 +180,53 @@ final class AppleClipboardHostTests: XCTestCase {
         } else {
             XCTFail("readFilesAsync failed: \(String(describing: filesBox.result))")
         }
+
+        // Malformed file://, remote-host file://, and %00 file:// rejected on write with invalidArg.
+        for bad in [
+            "file:///tmp/unencoded space.txt",
+            "FILE:///tmp/unencoded space.txt",
+            "file://evil.host/etc/passwd",
+            "file:///tmp/bad%00.txt",
+        ] {
+            XCTAssertThrowsError(try host.writeFiles(surface: surface, paths: [bad])) { err in
+                guard case DirectError.status(let code) = err else {
+                    XCTFail("Expected DirectError.status for \(bad), got \(err)")
+                    return
+                }
+                XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+            }
+        }
+
+        // Valid localhost file:// URI is accepted and round-trips to its local path.
+        try host.writeFiles(surface: surface, paths: ["FILE://LOCALHOST/tmp/ok%20file.txt"])
+        XCTAssertEqual(try host.readFiles(surface: surface), ["/tmp/ok file.txt"])
+
+        #if os(macOS)
+        // Remote-host and %00 file URLs placed directly on NSPasteboard are rejected on read with codec.
+        let rawPb = NSPasteboard(name: NSPasteboard.Name(pbName))
+        if let remoteUrl = URL(string: "file://evil.host/etc/passwd") {
+            rawPb.clearContents()
+            rawPb.writeObjects([remoteUrl as NSURL])
+            XCTAssertThrowsError(try host.readFiles(surface: surface)) { err in
+                guard case DirectError.status(let code) = err else {
+                    XCTFail("Expected DirectError.status for remote host, got \(err)")
+                    return
+                }
+                XCTAssertEqual(code, ModStatus.codec.rawValue)
+            }
+        }
+        if let nulUrl = URL(string: "file:///tmp/bad%00.txt") {
+            rawPb.clearContents()
+            rawPb.writeObjects([nulUrl as NSURL])
+            XCTAssertThrowsError(try host.readFiles(surface: surface)) { err in
+                guard case DirectError.status(let code) = err else {
+                    XCTFail("Expected DirectError.status for %00 URL, got \(err)")
+                    return
+                }
+                XCTAssertEqual(code, ModStatus.codec.rawValue)
+            }
+        }
+        #endif
 
         try host.clear(surface: surface)
         XCTAssertFalse(try host.hasFormat(surface: surface, format: .fileList))

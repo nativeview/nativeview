@@ -124,7 +124,11 @@ std::optional<std::vector<uint8_t>> read_mime_png(QClipboard* cb) {
         std::vector<uint8_t> out(
             reinterpret_cast<const uint8_t*>(encoded.constData()),
             reinterpret_cast<const uint8_t*>(encoded.constData()) + static_cast<size_t>(encoded.size()));
-        nv::clipboard_detail::validate_png_bytes(out);
+        try {
+          nv::clipboard_detail::validate_png_bytes(out);
+        } catch (const nv::host::DirectError&) {
+          throw nv::host::DirectError(NV_MOD_CODEC, "Qt clipboard image PNG encoding exceeded bounds");
+        }
         return out;
       }
     }
@@ -157,6 +161,9 @@ std::optional<std::vector<std::string>> read_mime_files(QClipboard* cb) {
       const QString s = url.isLocalFile() ? url.toLocalFile() : url.toString();
       const QByteArray utf8 = s.toUtf8();
       if (!utf8.isEmpty()) {
+        if (std::memchr(utf8.constData(), 0, static_cast<size_t>(utf8.size())) != nullptr) {
+          throw nv::host::DirectError(NV_MOD_CODEC, "Qt clipboard file URL contains NUL byte");
+        }
         out.emplace_back(utf8.constData(), static_cast<size_t>(utf8.size()));
       }
     }
@@ -187,12 +194,15 @@ void write_mime_files(QClipboard* cb, const std::vector<std::string>& paths) {
 
 struct QtClipboardHost::State {
   struct PendingOp {
-    std::function<void(int32_t, std::optional<std::string>)> on_read_done;
-    std::function<void(int32_t)> on_write_done;
+    std::function<void()> on_cancel;
     std::atomic<bool> cancelled{false};
     std::atomic<bool> completed{false};
 
-    void complete_cancelled() { nv::clipboard_detail::complete_pending_cancelled(*this); }
+    void complete_cancelled() {
+      if (!completed.exchange(true, std::memory_order_acq_rel)) {
+        if (auto cb = std::move(on_cancel)) cb();
+      }
+    }
   };
 
   std::mutex mu;
@@ -203,6 +213,134 @@ struct QtClipboardHost::State {
     nv::clipboard_detail::erase_pending_if_match(mu, pending, request_id, entry);
   }
 };
+
+namespace {
+
+bool register_qt_pending(
+    const std::shared_ptr<QtClipboardHost::State>& state,
+    uint64_t request_id,
+    const std::shared_ptr<QtClipboardHost::State::PendingOp>& entry) {
+  std::shared_ptr<QtClipboardHost::State::PendingOp> displaced;
+  {
+    std::lock_guard<std::mutex> lock(state->mu);
+    if (state->tombstones.consume_unlocked(request_id)) {
+      entry->complete_cancelled();
+      return false;
+    }
+    auto it = state->pending.find(request_id);
+    if (it != state->pending.end()) {
+      displaced = std::move(it->second);
+      it->second = entry;
+    } else {
+      state->pending.emplace(request_id, entry);
+    }
+  }
+  if (displaced != nullptr) {
+    displaced->cancelled.store(true, std::memory_order_release);
+    displaced->complete_cancelled();
+  }
+  return true;
+}
+
+template <typename Result, typename Fn>
+void post_qt_opt_async(
+    const std::shared_ptr<QtClipboardHost::State>& state,
+    const std::shared_ptr<nv::os_modules::UiDispatchGate>& gate,
+    uint64_t request_id,
+    Fn&& fn,
+    std::function<void(int32_t, std::optional<Result>)> on_done) {
+  auto cb = std::make_shared<std::function<void(int32_t, std::optional<Result>)>>(std::move(on_done));
+  auto entry = std::make_shared<QtClipboardHost::State::PendingOp>();
+  entry->on_cancel = [cb]() {
+    if (auto done = std::move(*cb)) done(NV_MOD_CANCELLED, std::nullopt);
+  };
+  if (!register_qt_pending(state, request_id, entry)) return;
+
+  nv::os_modules::post_to_qt_main(
+      gate,
+      [state, entry, request_id, cb, fn = std::forward<Fn>(fn)]() mutable {
+        state->erase_if_match(request_id, entry);
+        if (entry->cancelled.load(std::memory_order_acquire)) {
+          entry->complete_cancelled();
+          return;
+        }
+        if (entry->completed.exchange(true, std::memory_order_acq_rel)) return;
+        entry->on_cancel = nullptr;
+        auto done = std::move(*cb);
+        if (!done) return;
+        try {
+          done(NV_MOD_OK, fn());
+        } catch (const nv::host::DirectError& e) {
+          done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR, std::nullopt);
+        } catch (...) {
+          done(NV_MOD_INTERNAL_ERROR, std::nullopt);
+        }
+      },
+      [state, entry, request_id]() {
+        state->erase_if_match(request_id, entry);
+        entry->complete_cancelled();
+      });
+}
+
+template <typename ValidateFn, typename WorkFn>
+void post_qt_void_async(
+    const std::shared_ptr<QtClipboardHost::State>& state,
+    const std::shared_ptr<nv::os_modules::UiDispatchGate>& gate,
+    uint64_t request_id,
+    ValidateFn&& validate,
+    WorkFn&& work,
+    std::function<void(int32_t)> on_done) {
+  auto cb = std::make_shared<std::function<void(int32_t)>>(std::move(on_done));
+  auto entry = std::make_shared<QtClipboardHost::State::PendingOp>();
+  entry->on_cancel = [cb]() {
+    if (auto done = std::move(*cb)) done(NV_MOD_CANCELLED);
+  };
+  {
+    std::lock_guard<std::mutex> lock(state->mu);
+    if (state->tombstones.consume_unlocked(request_id)) {
+      entry->complete_cancelled();
+      return;
+    }
+  }
+  try {
+    validate();
+  } catch (const nv::host::DirectError& e) {
+    if (auto done = std::move(*cb)) done(e.code() < 0 ? e.code() : NV_MOD_INVALID_ARG);
+    return;
+  } catch (...) {
+    if (auto done = std::move(*cb)) done(NV_MOD_INTERNAL_ERROR);
+    return;
+  }
+  if (!register_qt_pending(state, request_id, entry)) return;
+
+  nv::os_modules::post_to_qt_main(
+      gate,
+      [state, entry, request_id, cb, work = std::forward<WorkFn>(work)]() mutable {
+        state->erase_if_match(request_id, entry);
+        if (entry->cancelled.load(std::memory_order_acquire)) {
+          entry->complete_cancelled();
+          return;
+        }
+        if (entry->completed.exchange(true, std::memory_order_acq_rel)) return;
+        entry->on_cancel = nullptr;
+        auto done = std::move(*cb);
+        if (!done) return;
+        try {
+          work();
+          done(NV_MOD_OK);
+        } catch (const nv::host::DirectError& e) {
+          done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
+        } catch (...) {
+          done(NV_MOD_INTERNAL_ERROR);
+        }
+      },
+      [state, entry, request_id]() {
+        state->erase_if_match(request_id, entry);
+        entry->complete_cancelled();
+      });
+}
+
+}  // namespace
 
 QtClipboardHost::QtClipboardHost(std::shared_ptr<nv::os_modules::UiDispatchGate> gate)
     : gate_(gate != nullptr ? std::move(gate) : std::make_shared<nv::os_modules::UiDispatchGate>()),
@@ -260,52 +398,8 @@ void QtClipboardHost::readTextAsync(
     NvSurfaceToken /*surface*/,
     uint64_t request_id,
     std::function<void(int32_t, std::optional<std::string>)> on_done) {
-  auto entry = std::make_shared<State::PendingOp>();
-  entry->on_read_done = std::move(on_done);
-  std::shared_ptr<State::PendingOp> displaced;
-  {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    if (state_->tombstones.consume_unlocked(request_id)) {
-      entry->complete_cancelled();
-      return;
-    }
-    auto it = state_->pending.find(request_id);
-    if (it != state_->pending.end()) {
-      displaced = std::move(it->second);
-      it->second = entry;
-    } else {
-      state_->pending.emplace(request_id, entry);
-    }
-  }
-  if (displaced != nullptr) {
-    displaced->cancelled.store(true, std::memory_order_release);
-    displaced->complete_cancelled();
-  }
-
-  const auto state = state_;
-  nv::os_modules::post_to_qt_main(
-      gate_,
-      [state, entry, request_id]() {
-        state->erase_if_match(request_id, entry);
-        if (entry->cancelled.load(std::memory_order_acquire)) {
-          entry->complete_cancelled();
-          return;
-        }
-        if (entry->completed.exchange(true, std::memory_order_acq_rel)) return;
-        auto cb = std::move(entry->on_read_done);
-        if (!cb) return;
-        try {
-          cb(NV_MOD_OK, read_mime_text_utf8(require_clipboard()));
-        } catch (const nv::host::DirectError& e) {
-          cb(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR, std::nullopt);
-        } catch (...) {
-          cb(NV_MOD_INTERNAL_ERROR, std::nullopt);
-        }
-      },
-      [state, entry, request_id]() {
-        state->erase_if_match(request_id, entry);
-        entry->complete_cancelled();
-      });
+  post_qt_opt_async<std::string>(
+      state_, gate_, request_id, []() { return read_mime_text_utf8(require_clipboard()); }, std::move(on_done));
 }
 
 void QtClipboardHost::writeTextAsync(
@@ -313,61 +407,19 @@ void QtClipboardHost::writeTextAsync(
     uint64_t request_id,
     std::string_view text,
     std::function<void(int32_t)> on_done) {
-  auto entry = std::make_shared<State::PendingOp>();
-  entry->on_write_done = std::move(on_done);
-  std::shared_ptr<State::PendingOp> displaced;
-  {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    if (state_->tombstones.consume_unlocked(request_id)) {
-      entry->complete_cancelled();
-      return;
-    }
-    if (text.find('\0') != std::string_view::npos) {
-      if (auto cb = std::move(entry->on_write_done)) cb(NV_MOD_INVALID_ARG);
-      return;
-    }
-    auto it = state_->pending.find(request_id);
-    if (it != state_->pending.end()) {
-      displaced = std::move(it->second);
-      it->second = entry;
-    } else {
-      state_->pending.emplace(request_id, entry);
-    }
-  }
-  if (displaced != nullptr) {
-    displaced->cancelled.store(true, std::memory_order_release);
-    displaced->complete_cancelled();
-  }
-
-  const auto state = state_;
   std::string owned(text);
-  nv::os_modules::post_to_qt_main(
-      gate_,
-      [state, entry, request_id, owned = std::move(owned)]() {
-        state->erase_if_match(request_id, entry);
-        if (entry->cancelled.load(std::memory_order_acquire)) {
-          entry->complete_cancelled();
-          return;
-        }
-        if (entry->completed.exchange(true, std::memory_order_acq_rel)) return;
-        auto cb = std::move(entry->on_write_done);
-        if (!cb) return;
-        try {
-          QClipboard* qcb = require_clipboard();
-          const QString qtext =
-              QString::fromUtf8(owned.data(), static_cast<qsizetype>(owned.size()));
-          qcb->setText(qtext);
-          cb(NV_MOD_OK);
-        } catch (const nv::host::DirectError& e) {
-          cb(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
-        } catch (...) {
-          cb(NV_MOD_INTERNAL_ERROR);
+  post_qt_void_async(
+      state_, gate_, request_id,
+      [&owned]() {
+        if (owned.find('\0') != std::string::npos) {
+          throw nv::host::DirectError(NV_MOD_INVALID_ARG, "Qt clipboard text must not contain NUL bytes");
         }
       },
-      [state, entry, request_id]() {
-        state->erase_if_match(request_id, entry);
-        entry->complete_cancelled();
-      });
+      [owned = std::move(owned)]() {
+        QClipboard* qcb = require_clipboard();
+        qcb->setText(QString::fromUtf8(owned.data(), static_cast<qsizetype>(owned.size())));
+      },
+      std::move(on_done));
 }
 
 void QtClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
@@ -435,73 +487,6 @@ bool QtClipboardHost::hasFormat(
   });
 }
 
-namespace {
-
-template <typename Result, typename Fn>
-void post_qt_opt_async(
-    const std::shared_ptr<QtClipboardHost::State>& state,
-    const std::shared_ptr<nv::os_modules::UiDispatchGate>& gate,
-    uint64_t request_id,
-    Fn&& fn,
-    std::function<void(int32_t, std::optional<Result>)> on_done) {
-  {
-    std::lock_guard<std::mutex> lock(state->mu);
-    if (state->tombstones.consume_unlocked(request_id)) {
-      if (on_done) on_done(NV_MOD_CANCELLED, std::nullopt);
-      return;
-    }
-  }
-  nv::os_modules::post_to_qt_main(
-      gate,
-      [on_done, fn = std::forward<Fn>(fn)]() mutable {
-        if (!on_done) return;
-        try {
-          on_done(NV_MOD_OK, fn());
-        } catch (const nv::host::DirectError& e) {
-          on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR, std::nullopt);
-        } catch (...) {
-          on_done(NV_MOD_INTERNAL_ERROR, std::nullopt);
-        }
-      },
-      [on_done]() {
-        if (on_done) on_done(NV_MOD_CANCELLED, std::nullopt);
-      });
-}
-
-template <typename Fn>
-void post_qt_void_async(
-    const std::shared_ptr<QtClipboardHost::State>& state,
-    const std::shared_ptr<nv::os_modules::UiDispatchGate>& gate,
-    uint64_t request_id,
-    Fn&& fn,
-    std::function<void(int32_t)> on_done) {
-  {
-    std::lock_guard<std::mutex> lock(state->mu);
-    if (state->tombstones.consume_unlocked(request_id)) {
-      if (on_done) on_done(NV_MOD_CANCELLED);
-      return;
-    }
-  }
-  nv::os_modules::post_to_qt_main(
-      gate,
-      [on_done, fn = std::forward<Fn>(fn)]() mutable {
-        if (!on_done) return;
-        try {
-          fn();
-          on_done(NV_MOD_OK);
-        } catch (const nv::host::DirectError& e) {
-          on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
-        } catch (...) {
-          on_done(NV_MOD_INTERNAL_ERROR);
-        }
-      },
-      [on_done]() {
-        if (on_done) on_done(NV_MOD_CANCELLED);
-      });
-}
-
-}  // namespace
-
 void QtClipboardHost::readRichAsync(
     NvSurfaceToken /*surface*/,
     uint64_t request_id,
@@ -515,15 +500,10 @@ void QtClipboardHost::writeRichAsync(
     uint64_t request_id,
     const nv::hybrid::RichClipboardPayload& payload,
     std::function<void(int32_t)> on_done) {
-  try {
-    validate_qt_rich(payload);
-  } catch (const nv::host::DirectError& e) {
-    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INVALID_ARG);
-    return;
-  }
   nv::hybrid::RichClipboardPayload owned = payload;
   post_qt_void_async(
       state_, gate_, request_id,
+      [&owned]() { validate_qt_rich(owned); },
       [owned = std::move(owned)]() { write_mime_rich(require_clipboard(), owned); },
       std::move(on_done));
 }
@@ -553,15 +533,10 @@ void QtClipboardHost::writeImagePngAsync(
     uint64_t request_id,
     std::span<const uint8_t> png,
     std::function<void(int32_t)> on_done) {
-  try {
-    nv::clipboard_detail::validate_png_bytes(png);
-  } catch (const nv::host::DirectError& e) {
-    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INVALID_ARG);
-    return;
-  }
   std::vector<uint8_t> owned(png.begin(), png.end());
   post_qt_void_async(
       state_, gate_, request_id,
+      [&owned]() { nv::clipboard_detail::validate_png_bytes(owned); },
       [owned = std::move(owned)]() { write_mime_png(require_clipboard(), owned); },
       std::move(on_done));
 }
@@ -591,15 +566,10 @@ void QtClipboardHost::writeFilesAsync(
     uint64_t request_id,
     const std::vector<std::string>& paths,
     std::function<void(int32_t)> on_done) {
-  try {
-    nv::clipboard_detail::validate_file_list(paths);
-  } catch (const nv::host::DirectError& e) {
-    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INVALID_ARG);
-    return;
-  }
   std::vector<std::string> owned = paths;
   post_qt_void_async(
       state_, gate_, request_id,
+      [&owned]() { nv::clipboard_detail::validate_file_list(owned); },
       [owned = std::move(owned)]() { write_mime_files(require_clipboard(), owned); },
       std::move(on_done));
 }

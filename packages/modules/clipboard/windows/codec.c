@@ -387,7 +387,9 @@ int32_t nv_clip_win_encode_hdrop(
     size_t seg_units = 0u;
     const int32_t st = nv_clip_win_encode_utf16(nul_paths + i, seg_len, NULL, 0u, &seg_units);
     if (st != NV_CLIP_WIN_OK) return st;
-    if (seg_units > (SIZE_MAX / 2u) - total_units - 1u) return NV_CLIP_WIN_INVALID_ARG;
+    if (seg_units > (SIZE_MAX / 2u) - (kDropFilesHeaderBytes / 2u) - total_units - 1u) {
+      return NV_CLIP_WIN_INVALID_ARG;
+    }
     total_units += seg_units;
     ++count;
     i = (end < total_len) ? (end + 1u) : total_len;

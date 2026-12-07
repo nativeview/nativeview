@@ -7,7 +7,8 @@ use nativeview_clipboard::spec::wire::{
 };
 use nativeview_clipboard::{
     box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, ClipboardFormat,
-    ClipboardService, DirectClipboardClient, MemoryClipboard, RichClipboardPayload, METHOD_CLEAR,
+    ClipboardService, DirectClipboardClient, FallbackClipboard, MemoryClipboard,
+    RichClipboardPayload, METHOD_CLEAR,
     METHOD_HAS_FORMAT, METHOD_HAS_TEXT, METHOD_READ_FILES, METHOD_READ_FILES_ASYNC,
     METHOD_READ_IMAGE_PNG, METHOD_READ_IMAGE_PNG_ASYNC, METHOD_READ_RICH, METHOD_READ_RICH_ASYNC,
     METHOD_READ_TEXT, METHOD_READ_TEXT_ASYNC, METHOD_WRITE_FILES, METHOD_WRITE_FILES_ASYNC,
@@ -413,4 +414,67 @@ fn clipboard_image_png_and_file_list_direct_slots_and_wire() {
     assert!(!direct.has_format(ClipboardFormat::FileList).unwrap());
     assert_eq!(direct.read_image_png().unwrap(), None);
     assert_eq!(direct.read_files().unwrap(), None);
+}
+
+#[test]
+fn fallback_clipboard_clears_stale_fallback_when_primary_writes_or_clears() {
+    struct TextOnlyPrimary(Mutex<Option<String>>);
+    impl ClipboardBackend for TextOnlyPrimary {
+        fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
+            *self.0.lock().unwrap() = Some(text.to_owned());
+            Ok(())
+        }
+        fn has_text(&self) -> Result<bool, NvModStatus> {
+            Ok(self.0.lock().unwrap().as_deref().is_some_and(|s| !s.is_empty()))
+        }
+        fn clear(&self) -> Result<(), NvModStatus> {
+            *self.0.lock().unwrap() = None;
+            Ok(())
+        }
+        fn read_rich(&self) -> Result<Option<RichClipboardPayload>, NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn write_rich(&self, _: RichClipboardPayload) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn has_format(&self, format: ClipboardFormat) -> Result<bool, NvModStatus> {
+            if format == ClipboardFormat::PlainText {
+                self.has_text()
+            } else {
+                Err(NvModStatus::Unsupported)
+            }
+        }
+        fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn write_image_png(&self, _: &[u8]) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn write_files(&self, _: Vec<String>) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+    }
+
+    let cb = FallbackClipboard::new(TextOnlyPrimary(Mutex::new(None)));
+    let png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 1, 2, 3];
+    cb.write_image_png(&png).unwrap();
+    assert_eq!(cb.read_image_png().unwrap().as_deref(), Some(png.as_slice()));
+
+    // Primary write_text succeeds -> stale fallback PNG must be cleared.
+    cb.write_text("fresh text").unwrap();
+    assert_eq!(cb.read_text().unwrap().as_deref(), Some("fresh text"));
+    assert_eq!(cb.read_image_png().unwrap(), None);
+    assert!(!cb.has_format(ClipboardFormat::ImagePng).unwrap());
+
+    // Primary clear succeeds -> stale fallback file list must be cleared.
+    cb.write_files(vec!["/tmp/a.txt".to_owned()]).unwrap();
+    assert_eq!(cb.read_files().unwrap(), Some(vec!["/tmp/a.txt".to_owned()]));
+    cb.clear().unwrap();
+    assert_eq!(cb.read_files().unwrap(), None);
 }

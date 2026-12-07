@@ -20,9 +20,7 @@
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
 
 static NSString * _Nullable nsstring_from_utf8_no_nul(
-    const uint8_t * _Nullable bytes,
-    size_t len,
-    int32_t *out_err) {
+    const uint8_t * _Nullable bytes, size_t len, int32_t *out_err) {
   if (bytes == NULL && len > 0u) {
     *out_err = NV_CLIP_APPLE_INVALID_ARG;
     return nil;
@@ -48,9 +46,7 @@ static NSString * _Nullable nsstring_from_utf8_no_nul(
 
 #if TARGET_OS_OSX
 static NSPasteboard * _Nullable resolve_pasteboard(
-    const uint8_t * _Nullable pb_name,
-    size_t pb_name_len,
-    int32_t *out_err) {
+    const uint8_t * _Nullable pb_name, size_t pb_name_len, int32_t *out_err) {
   if (pb_name != NULL && pb_name_len > 0u) {
     NSString *ns_name = nsstring_from_utf8_no_nul(pb_name, pb_name_len, out_err);
     if (*out_err != NV_CLIP_APPLE_OK) return nil;
@@ -65,9 +61,7 @@ static NSPasteboard * _Nullable resolve_pasteboard(
 }
 #else
 static UIPasteboard * _Nullable resolve_pasteboard(
-    const uint8_t * _Nullable pb_name,
-    size_t pb_name_len,
-    int32_t *out_err) {
+    const uint8_t * _Nullable pb_name, size_t pb_name_len, int32_t *out_err) {
   if (pb_name != NULL && pb_name_len > 0u) {
     NSString *ns_name = nsstring_from_utf8_no_nul(pb_name, pb_name_len, out_err);
     if (*out_err != NV_CLIP_APPLE_OK) return nil;
@@ -83,9 +77,7 @@ static UIPasteboard * _Nullable resolve_pasteboard(
 #endif
 
 static int32_t emit_nsstring_utf8(
-    NSString * _Nonnull str,
-    nv_clip_apple_bytes_cb _Nonnull on_bytes,
-    void * _Nullable ctx) {
+    NSString * _Nonnull str, nv_clip_apple_bytes_cb _Nonnull on_bytes, void * _Nullable ctx) {
   if (str.length == 0u) {
     static const uint8_t kEmpty = 0u;
     on_bytes(ctx, &kEmpty, 0u);
@@ -129,10 +121,7 @@ static int32_t emit_nsstring_utf8(
 #endif /* TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD) */
 
 int32_t nv_clip_apple_read_text(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    nv_clip_apple_bytes_cb on_bytes,
-    void *ctx) {
+    const uint8_t *pb_name, size_t pb_name_len, nv_clip_apple_bytes_cb on_bytes, void *ctx) {
   if (on_bytes == NULL) return NV_CLIP_APPLE_INVALID_ARG;
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
   @autoreleasepool {
@@ -157,10 +146,7 @@ int32_t nv_clip_apple_read_text(
 }
 
 int32_t nv_clip_apple_write_text(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    const uint8_t *text,
-    size_t text_len) {
+    const uint8_t *pb_name, size_t pb_name_len, const uint8_t *text, size_t text_len) {
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
   @autoreleasepool {
     int32_t err = NV_CLIP_APPLE_OK;
@@ -184,10 +170,7 @@ int32_t nv_clip_apple_write_text(
 #endif
 }
 
-int32_t nv_clip_apple_has_text(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    uint8_t *out_has) {
+int32_t nv_clip_apple_has_text(const uint8_t *pb_name, size_t pb_name_len, uint8_t *out_has) {
   if (out_has == NULL) return NV_CLIP_APPLE_INVALID_ARG;
   *out_has = 0u;
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
@@ -293,12 +276,37 @@ static int is_valid_png_bytes(const uint8_t * _Nullable bytes, size_t len) {
          memcmp(bytes, kPngSig, 8u) == 0;
 }
 
+static int is_hex_digit(uint8_t c) {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static int is_strict_file_uri_bytes(const uint8_t *s, size_t len) {
+  for (size_t i = 0u; i < len; ++i) {
+    const uint8_t c = s[i];
+    if (c <= 0x20u || c >= 0x7Fu) return 0;
+    if (c == '%') {
+      if (i + 2u >= len || !is_hex_digit(s[i + 1u]) || !is_hex_digit(s[i + 2u])) return 0;
+      if (s[i + 1u] == '0' && s[i + 2u] == '0') return 0;
+      i += 2u;
+    }
+  }
+  return 1;
+}
+
 static int32_t append_file_url_path(NSURL * _Nullable url, NSMutableData * _Nonnull buf, NSUInteger * _Nonnull count) {
-  NSString *path = (url != nil && url.isFileURL) ? [url.path precomposedStringWithCanonicalMapping] : nil;
+  if (url == nil || !url.isFileURL) return NV_CLIP_APPLE_OK;
+  NSString *host = url.host;
+  if (host.length > 0u && [host caseInsensitiveCompare:@"localhost"] != NSOrderedSame) {
+    return NV_CLIP_APPLE_CODEC;
+  }
+  if ([url.absoluteString rangeOfString:@"%00"].length > 0u) return NV_CLIP_APPLE_CODEC;
+  NSString *path = [url.path precomposedStringWithCanonicalMapping];
   if (path == nil || path.length == 0u) return NV_CLIP_APPLE_OK;
   if (++(*count) > NV_CLIP_APPLE_MAX_FILE_LIST_COUNT) return NV_CLIP_APPLE_CODEC;
   NSData *utf8 = [path dataUsingEncoding:NSUTF8StringEncoding];
-  if (utf8 == nil || utf8.length == 0u) return NV_CLIP_APPLE_CODEC;
+  if (utf8 == nil || utf8.length == 0u || memchr(utf8.bytes, 0, (size_t)utf8.length) != NULL) {
+    return NV_CLIP_APPLE_CODEC;
+  }
   [buf appendData:utf8];
   const uint8_t nul = 0u;
   [buf appendBytes:&nul length:1u];
@@ -306,9 +314,7 @@ static int32_t append_file_url_path(NSURL * _Nullable url, NSMutableData * _Nonn
 }
 
 static int32_t emit_nsdata_bytes(
-    NSData * _Nonnull data,
-    nv_clip_apple_bytes_cb _Nonnull on_bytes,
-    void * _Nullable ctx) {
+    NSData * _Nonnull data, nv_clip_apple_bytes_cb _Nonnull on_bytes, void * _Nullable ctx) {
   const NSUInteger len = data.length;
   if (len == 0u) {
     static const uint8_t kEmpty = 0u;
@@ -322,11 +328,7 @@ static int32_t emit_nsdata_bytes(
 #endif
 
 int32_t nv_clip_apple_read_format(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    uint8_t format,
-    nv_clip_apple_bytes_cb on_bytes,
-    void *ctx) {
+    const uint8_t *pb_name, size_t pb_name_len, uint8_t format, nv_clip_apple_bytes_cb on_bytes, void *ctx) {
   if (on_bytes == NULL) return NV_CLIP_APPLE_INVALID_ARG;
   if (format == NV_CLIP_APPLE_FMT_PLAIN_TEXT) {
     return nv_clip_apple_read_text(pb_name, pb_name_len, on_bytes, ctx);
@@ -419,10 +421,7 @@ int32_t nv_clip_apple_write_rich(
 }
 
 int32_t nv_clip_apple_has_format(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    uint8_t format,
-    uint8_t *out_has) {
+    const uint8_t *pb_name, size_t pb_name_len, uint8_t format, uint8_t *out_has) {
   if (out_has == NULL) return NV_CLIP_APPLE_INVALID_ARG;
   *out_has = 0u;
   if (format == NV_CLIP_APPLE_FMT_PLAIN_TEXT) {
@@ -467,10 +466,7 @@ int32_t nv_clip_apple_has_format(
 }
 
 int32_t nv_clip_apple_read_image_png(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    nv_clip_apple_bytes_cb on_bytes,
-    void *ctx) {
+    const uint8_t *pb_name, size_t pb_name_len, nv_clip_apple_bytes_cb on_bytes, void *ctx) {
   if (on_bytes == NULL) return NV_CLIP_APPLE_INVALID_ARG;
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
   @autoreleasepool {
@@ -498,10 +494,7 @@ int32_t nv_clip_apple_read_image_png(
 }
 
 int32_t nv_clip_apple_write_image_png(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    const uint8_t *png,
-    size_t png_len) {
+    const uint8_t *pb_name, size_t pb_name_len, const uint8_t *png, size_t png_len) {
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
   if (!is_valid_png_bytes(png, png_len)) return NV_CLIP_APPLE_INVALID_ARG;
   @autoreleasepool {
@@ -526,10 +519,7 @@ int32_t nv_clip_apple_write_image_png(
 }
 
 int32_t nv_clip_apple_read_files(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    nv_clip_apple_bytes_cb on_bytes,
-    void *ctx) {
+    const uint8_t *pb_name, size_t pb_name_len, nv_clip_apple_bytes_cb on_bytes, void *ctx) {
   if (on_bytes == NULL) return NV_CLIP_APPLE_INVALID_ARG;
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
   @autoreleasepool {
@@ -574,10 +564,7 @@ int32_t nv_clip_apple_read_files(
 }
 
 int32_t nv_clip_apple_write_files(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    const uint8_t *nul_paths,
-    size_t total_len) {
+    const uint8_t *pb_name, size_t pb_name_len, const uint8_t *nul_paths, size_t total_len) {
   if (nul_paths == NULL || total_len == 0u) return NV_CLIP_APPLE_INVALID_ARG;
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
   @autoreleasepool {
@@ -593,9 +580,22 @@ int32_t nv_clip_apple_write_files(
       int32_t err = NV_CLIP_APPLE_OK;
       NSString *entry = nsstring_from_utf8_no_nul(nul_paths + i, seg_len, &err);
       if (err != NV_CLIP_APPLE_OK || entry == nil) return NV_CLIP_APPLE_INVALID_ARG;
-      NSURL *url = ([entry hasPrefix:@"file://"]) ? [NSURL URLWithString:entry] : nil;
-      if (url == nil || !url.isFileURL) url = [NSURL fileURLWithPath:entry];
-      if (url == nil) return NV_CLIP_APPLE_INVALID_ARG;
+      NSURL *url = nil;
+      if (entry.length >= 7u &&
+          [entry compare:@"file://" options:NSCaseInsensitiveSearch range:NSMakeRange(0u, 7u)] == NSOrderedSame) {
+        if (!is_strict_file_uri_bytes(nul_paths + i, seg_len)) return NV_CLIP_APPLE_INVALID_ARG;
+        url = [NSURL URLWithString:entry];
+        NSString *host = url.host;
+        NSData *p_utf8 = url.path != nil ? [url.path dataUsingEncoding:NSUTF8StringEncoding] : nil;
+        if (url == nil || !url.isFileURL || p_utf8 == nil || p_utf8.length == 0u ||
+            (host.length > 0u && [host caseInsensitiveCompare:@"localhost"] != NSOrderedSame) ||
+            memchr(p_utf8.bytes, 0, (size_t)p_utf8.length) != NULL) {
+          return NV_CLIP_APPLE_INVALID_ARG;
+        }
+      } else {
+        url = [NSURL fileURLWithPath:entry];
+        if (url == nil) return NV_CLIP_APPLE_INVALID_ARG;
+      }
       [urls addObject:url];
       i = (end < total_len) ? (end + 1u) : total_len;
     }

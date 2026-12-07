@@ -106,6 +106,7 @@ void GtkClipboardHost::writeText(NvSurfaceToken /*surface*/, std::string_view te
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->clear_local_unlocked();
     state_->local_rich = nv::hybrid::RichClipboardPayload{owned, std::nullopt, std::nullopt};
+    state_->track_local_provider_unlocked(cb);
   });
 }
 
@@ -253,6 +254,7 @@ void GtkClipboardHost::writeTextAsync(
           std::lock_guard<std::mutex> lock(state->mu);
           state->clear_local_unlocked();
           state->local_rich = nv::hybrid::RichClipboardPayload{owned, std::nullopt, std::nullopt};
+          state->track_local_provider_unlocked(cb);
         }
         if (!entry->completed.exchange(true, std::memory_order_acq_rel)) {
           if (auto done = std::move(entry->on_write_done)) done(NV_MOD_OK);
@@ -269,9 +271,12 @@ std::optional<nv::hybrid::RichClipboardPayload> GtkClipboardHost::readRich(
         if (cb == nullptr) {
           throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
         }
-        if (gdk_clipboard_is_local(cb) != FALSE) {
+        if (state_->owns_local_content(cb)) {
           std::lock_guard<std::mutex> lock(state_->mu);
           if (state_->local_rich.has_value()) return state_->local_rich;
+        } else {
+          std::lock_guard<std::mutex> lock(state_->mu);
+          state_->clear_local_unlocked();
         }
         auto text = readText(surface);
         if (!text.has_value()) return std::nullopt;
@@ -293,6 +298,7 @@ void GtkClipboardHost::writeRich(
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->clear_local_unlocked();
     state_->local_rich = owned;
+    state_->track_local_provider_unlocked(cb);
   });
 }
 
@@ -396,9 +402,12 @@ std::optional<std::vector<uint8_t>> GtkClipboardHost::readImagePng(NvSurfaceToke
     if (cb == nullptr) {
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
     }
-    if (gdk_clipboard_is_local(cb) != FALSE) {
+    if (state_->owns_local_content(cb)) {
       std::lock_guard<std::mutex> lock(state_->mu);
       if (state_->local_png.has_value()) return state_->local_png;
+    } else {
+      std::lock_guard<std::mutex> lock(state_->mu);
+      state_->clear_local_unlocked();
     }
     if (!formats_have_format(gdk_clipboard_get_formats(cb), nv::hybrid::ClipboardFormat::ImagePng)) {
       return std::nullopt;
@@ -423,6 +432,7 @@ void GtkClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, std::span<const
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->clear_local_unlocked();
     state_->local_png = std::move(owned);
+    state_->track_local_provider_unlocked(cb);
   });
 }
 
@@ -478,9 +488,12 @@ std::optional<std::vector<std::string>> GtkClipboardHost::readFiles(NvSurfaceTok
     if (cb == nullptr) {
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
     }
-    if (gdk_clipboard_is_local(cb) != FALSE) {
+    if (state_->owns_local_content(cb)) {
       std::lock_guard<std::mutex> lock(state_->mu);
       if (state_->local_files.has_value()) return state_->local_files;
+    } else {
+      std::lock_guard<std::mutex> lock(state_->mu);
+      state_->clear_local_unlocked();
     }
     if (!formats_have_format(gdk_clipboard_get_formats(cb), nv::hybrid::ClipboardFormat::FileList)) {
       return std::nullopt;
@@ -506,6 +519,7 @@ void GtkClipboardHost::writeFiles(NvSurfaceToken /*surface*/, const std::vector<
         std::lock_guard<std::mutex> lock(state_->mu);
         state_->clear_local_unlocked();
         state_->local_files = std::move(owned);
+        state_->track_local_provider_unlocked(cb);
       });
 }
 

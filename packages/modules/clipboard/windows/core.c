@@ -179,6 +179,7 @@ static UINT win_png_format_id(void) {
 static int32_t read_clipboard_raw_copy(
     HWND owner,
     UINT cf,
+    size_t max_bytes,
     uint8_t** out_copy,
     size_t* out_size) {
   *out_copy = NULL;
@@ -198,6 +199,10 @@ static int32_t read_clipboard_raw_copy(
   if (raw_size == 0u) {
     CloseClipboard();
     return NV_CLIP_WIN_OK_NONE;
+  }
+  if (max_bytes > 0u && (size_t)raw_size > max_bytes) {
+    CloseClipboard();
+    return NV_CLIP_WIN_CODEC;
   }
   const uint8_t* raw = (const uint8_t*)GlobalLock((HGLOBAL)handle);
   if (raw == NULL) {
@@ -237,7 +242,8 @@ int32_t nv_clip_win_read_format(
   }
   uint8_t* copy = NULL;
   size_t raw_size = 0u;
-  int32_t st = read_clipboard_raw_copy((HWND)owner_hwnd, cf, &copy, &raw_size);
+  int32_t st = read_clipboard_raw_copy(
+      (HWND)owner_hwnd, cf, NV_CLIP_WIN_MAX_IMAGE_PNG_BYTES, &copy, &raw_size);
   if (st != NV_CLIP_WIN_OK) return st;
 
   static const uint8_t kEmpty = 0u;
@@ -370,7 +376,8 @@ int32_t nv_clip_win_read_image_png(
   if (on_bytes == NULL) return NV_CLIP_WIN_INVALID_ARG;
   uint8_t* copy = NULL;
   size_t raw_size = 0u;
-  const int32_t st = read_clipboard_raw_copy((HWND)owner_hwnd, win_png_format_id(), &copy, &raw_size);
+  const int32_t st = read_clipboard_raw_copy(
+      (HWND)owner_hwnd, win_png_format_id(), NV_CLIP_WIN_MAX_IMAGE_PNG_BYTES, &copy, &raw_size);
   if (st != NV_CLIP_WIN_OK) return st;
   if (nv_clip_win_validate_png(copy, raw_size) != NV_CLIP_WIN_OK) {
     free(copy);
@@ -408,7 +415,8 @@ int32_t nv_clip_win_read_files(
   if (on_bytes == NULL) return NV_CLIP_WIN_INVALID_ARG;
   uint8_t* copy = NULL;
   size_t raw_size = 0u;
-  int32_t st = read_clipboard_raw_copy((HWND)owner_hwnd, CF_HDROP, &copy, &raw_size);
+  int32_t st = read_clipboard_raw_copy(
+      (HWND)owner_hwnd, CF_HDROP, NV_CLIP_WIN_MAX_IMAGE_PNG_BYTES, &copy, &raw_size);
   if (st != NV_CLIP_WIN_OK) return st;
   size_t decoded_len = 0u;
   st = nv_clip_win_decode_hdrop(copy, raw_size, NULL, 0u, &decoded_len);

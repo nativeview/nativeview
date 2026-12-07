@@ -94,13 +94,76 @@ inline std::optional<std::vector<std::string>> decode_nul_paths(std::span<const 
   return out;
 }
 
+inline bool is_valid_utf8(std::string_view s) noexcept {
+  size_t i = 0u;
+  while (i < s.size()) {
+    const unsigned char b0 = static_cast<unsigned char>(s[i]);
+    if (b0 < 0x80u) {
+      ++i;
+      continue;
+    }
+    size_t need = 0u;
+    unsigned char lo = 0x80u;
+    unsigned char hi = 0xBFu;
+    if (b0 >= 0xC2u && b0 <= 0xDFu) {
+      need = 1u;
+    } else if (b0 >= 0xE0u && b0 <= 0xEFu) {
+      need = 2u;
+      if (b0 == 0xE0u) lo = 0xA0u;
+      if (b0 == 0xEDu) hi = 0x9Fu;
+    } else if (b0 >= 0xF0u && b0 <= 0xF4u) {
+      need = 3u;
+      if (b0 == 0xF0u) lo = 0x90u;
+      if (b0 == 0xF4u) hi = 0x8Fu;
+    } else {
+      return false;
+    }
+    if (need > s.size() - i - 1u) return false;
+    const unsigned char b1 = static_cast<unsigned char>(s[i + 1u]);
+    if (b1 < lo || b1 > hi) return false;
+    for (size_t k = 2u; k <= need; ++k) {
+      if ((static_cast<unsigned char>(s[i + k]) & 0xC0u) != 0x80u) return false;
+    }
+    i += need + 1u;
+  }
+  return true;
+}
+
+inline bool starts_with_icase(std::string_view s, std::string_view prefix) noexcept {
+  if (s.size() < prefix.size()) return false;
+  for (size_t i = 0u; i < prefix.size(); ++i) {
+    unsigned char a = static_cast<unsigned char>(s[i]);
+    unsigned char b = static_cast<unsigned char>(prefix[i]);
+    if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a - 'A' + 'a');
+    if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b - 'A' + 'a');
+    if (a != b) return false;
+  }
+  return true;
+}
+
+inline std::optional<std::string_view> strip_local_file_uri_prefix(std::string_view uri) noexcept {
+  if (!starts_with_icase(uri, "file://")) return std::nullopt;
+  std::string_view rest = uri.substr(7u);
+  if (starts_with_icase(rest, "localhost/")) return rest.substr(9u);
+  if (!rest.empty() && rest.front() == '/') return rest;
+  return std::nullopt;
+}
+
 inline std::string encode_uri_list_utf8(const std::vector<std::string>& paths) {
   validate_file_list(paths);
   static constexpr char kHex[] = "0123456789ABCDEF";
   std::string out;
   for (const auto& entry : paths) {
-    if (entry.rfind("file://", 0u) == 0u) {
-      out.append(entry);
+    if (starts_with_icase(entry, "file://")) {
+      for (const unsigned char b : entry) {
+        if (b == '\r' || b == '\n') {
+          out.push_back('%');
+          out.push_back(kHex[(b >> 4u) & 0x0Fu]);
+          out.push_back(kHex[b & 0x0Fu]);
+        } else {
+          out.push_back(static_cast<char>(b));
+        }
+      }
     } else {
       out.append("file://");
       if (entry.front() != '/') out.push_back('/');
@@ -130,6 +193,9 @@ inline std::optional<std::vector<std::string>> decode_uri_list_utf8(std::span<co
     return -1;
   };
   std::string_view text(reinterpret_cast<const char*>(raw.data()), raw.size());
+  if (!is_valid_utf8(text)) {
+    throw nv::host::DirectError(NV_MOD_CODEC, "clipboard text/uri-list is not valid UTF-8");
+  }
   std::vector<std::string> out;
   size_t pos = 0u;
   while (pos < text.size()) {
@@ -147,9 +213,8 @@ inline std::optional<std::vector<std::string>> decode_uri_list_utf8(std::span<co
     if (out.size() >= kMaxFileListCount) {
       throw nv::host::DirectError(NV_MOD_CODEC, "clipboard uri-list exceeded 4096 entries");
     }
-    if (line.rfind("file://", 0u) == 0u) {
-      std::string_view rest = line.substr(7u);
-      if (rest.rfind("localhost/", 0u) == 0u) rest.remove_prefix(9u);
+    if (const auto local_rest = strip_local_file_uri_prefix(line); local_rest.has_value()) {
+      const std::string_view rest = *local_rest;
       std::string decoded;
       decoded.reserve(rest.size());
       for (size_t i = 0u; i < rest.size(); ++i) {
@@ -174,6 +239,9 @@ inline std::optional<std::vector<std::string>> decode_uri_list_utf8(std::span<co
           }
           decoded.push_back(rest[i]);
         }
+      }
+      if (!is_valid_utf8(decoded)) {
+        throw nv::host::DirectError(NV_MOD_CODEC, "decoded file:// URI is not valid UTF-8");
       }
       if (!decoded.empty()) out.push_back(std::move(decoded));
     } else {

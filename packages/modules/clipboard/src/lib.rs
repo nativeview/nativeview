@@ -85,6 +85,10 @@ impl<B: ClipboardBackend> ClipboardBackend for FallbackClipboard<B> {
 
     fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
         match self.backend.write_text(text) {
+            Ok(()) => {
+                let _ = self.fallback.clear();
+                Ok(())
+            }
             Err(NvModStatus::Unsupported) => self.fallback.write_text(text),
             other => other,
         }
@@ -99,6 +103,10 @@ impl<B: ClipboardBackend> ClipboardBackend for FallbackClipboard<B> {
 
     fn clear(&self) -> Result<(), NvModStatus> {
         match self.backend.clear() {
+            Ok(()) => {
+                let _ = self.fallback.clear();
+                Ok(())
+            }
             Err(NvModStatus::Unsupported) => self.fallback.clear(),
             other => other,
         }
@@ -113,6 +121,10 @@ impl<B: ClipboardBackend> ClipboardBackend for FallbackClipboard<B> {
 
     fn write_rich(&self, payload: RichClipboardPayload) -> Result<(), NvModStatus> {
         match self.backend.write_rich(payload.clone()) {
+            Ok(()) => {
+                let _ = self.fallback.clear();
+                Ok(())
+            }
             Err(NvModStatus::Unsupported) => self.fallback.write_rich(payload),
             other => other,
         }
@@ -134,6 +146,10 @@ impl<B: ClipboardBackend> ClipboardBackend for FallbackClipboard<B> {
 
     fn write_image_png(&self, png: &[u8]) -> Result<(), NvModStatus> {
         match self.backend.write_image_png(png) {
+            Ok(()) => {
+                let _ = self.fallback.clear();
+                Ok(())
+            }
             Err(NvModStatus::Unsupported) => self.fallback.write_image_png(png),
             other => other,
         }
@@ -148,6 +164,10 @@ impl<B: ClipboardBackend> ClipboardBackend for FallbackClipboard<B> {
 
     fn write_files(&self, paths: Vec<String>) -> Result<(), NvModStatus> {
         match self.backend.write_files(paths.clone()) {
+            Ok(()) => {
+                let _ = self.fallback.clear();
+                Ok(())
+            }
             Err(NvModStatus::Unsupported) => self.fallback.write_files(paths),
             other => other,
         }

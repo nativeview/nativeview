@@ -97,17 +97,24 @@ pub(crate) fn read_deleted_property(
     window: Window,
     property: Atom,
 ) -> Result<x11rb::protocol::xproto::GetPropertyReply, ServiceError> {
-    conn.get_property(
-        true,
-        window,
-        property,
-        AtomEnum::ANY,
-        0,
-        (MAX_REMOTE_CLIPBOARD_BYTES / 4) as u32,
-    )
-    .map_err(|e| x11_io("get_property", e))?
-    .reply()
-    .map_err(|e| x11_io("get_property reply", e))
+    let reply = conn
+        .get_property(
+            true,
+            window,
+            property,
+            AtomEnum::ANY,
+            0,
+            (MAX_REMOTE_CLIPBOARD_BYTES / 4) as u32,
+        )
+        .map_err(|e| x11_io("get_property", e))?
+        .reply()
+        .map_err(|e| x11_io("get_property reply", e))?;
+    if reply.bytes_after > 0 {
+        return Err(ServiceError::IoError(
+            "X11 clipboard property exceeded 64 MiB limit".to_owned(),
+        ));
+    }
+    Ok(reply)
 }
 
 pub(crate) fn wait_x11_event_until(

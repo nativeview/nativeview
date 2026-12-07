@@ -98,7 +98,7 @@ test('WebClipboardHost PNG sync/async roundtrip, PermissionDenied, paste FileLis
     );
     denyNextRead = false;
 
-    // Paste DataTransfer.files populates shadowFiles for readFiles / hasFormat(5).
+    // Paste DataTransfer.files populates shadowFiles and clears stale shadowPng.
     assert.equal(host.hasFormat(5), false);
     assert.equal(host.readFiles(), null);
     host.captureDataTransfer({
@@ -106,8 +106,50 @@ test('WebClipboardHost PNG sync/async roundtrip, PermissionDenied, paste FileLis
       files: [{ name: 'photo.png' }, { name: 'notes.txt' }],
     });
     assert.equal(host.hasFormat(5), true);
+    assert.equal(host.hasFormat(4), false);
+    assert.equal(host.readImagePng(), null);
     assert.deepEqual(host.readFiles(), ['photo.png', 'notes.txt']);
     assert.deepEqual(await host.readFilesAsync(4), ['photo.png', 'notes.txt']);
+
+    // Text-only captureDataTransfer clears stale shadowFiles.
+    host.captureDataTransfer({
+      getData: (t) => (t === 'text/plain' ? 'copied text' : ''),
+      files: [],
+    });
+    assert.equal(host.hasFormat(1), true);
+    assert.equal(host.hasFormat(5), false);
+    assert.equal(host.readFiles(), null);
+
+    // Invalid PNG signature from navigator.clipboard.read() rejects with Codec (never returns stale shadow).
+    host.writeImagePng(SAMPLE_PNG);
+    storedItems = [new MockClipboardItem({ 'image/png': new Blob([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])]) })];
+    await assert.rejects(
+      () => host.readImagePngAsync(6),
+      (err) => err && err.code === rt.Codec,
+    );
+
+    // Oversized PNG blob (>64 MiB) rejects with Codec BEFORE arrayBuffer().
+    let arrayBufferCalled = false;
+    storedItems = [new MockClipboardItem({
+      'image/png': {
+        size: 64 * 1024 * 1024 + 1,
+        async arrayBuffer() {
+          arrayBufferCalled = true;
+          return new ArrayBuffer(0);
+        },
+      },
+    })];
+    await assert.rejects(
+      () => host.readImagePngAsync(7),
+      (err) => err && err.code === rt.Codec,
+    );
+    assert.equal(arrayBufferCalled, false);
+
+    // Succeeding api.read() with no image/png clears stale shadowPng.
+    storedItems = [];
+    assert.equal(await host.readImagePngAsync(8), null);
+    assert.equal(host.hasFormat(4), false);
+    assert.equal(host.readImagePng(), null);
 
     // Browser cannot write OS file lists -> honest Unsupported.
     assert.throws(

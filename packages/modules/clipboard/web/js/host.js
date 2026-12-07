@@ -20,6 +20,23 @@ const FMT_HTML = 2;
 const FMT_RTF = 3;
 const FMT_IMAGE_PNG = 4;
 const FMT_FILE_LIST = 5;
+const MAX_IMAGE_PNG_BYTES = 64 * 1024 * 1024;
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/**
+ * Verify 8-byte PNG signature and bounded size.
+ * @param {Uint8Array} bytes
+ * @returns {boolean}
+ */
+function hasPngSignature(bytes) {
+  if (bytes.byteLength < PNG_SIGNATURE.length || bytes.byteLength > MAX_IMAGE_PNG_BYTES) {
+    return false;
+  }
+  for (let i = 0; i < PNG_SIGNATURE.length; i += 1) {
+    if (bytes[i] !== PNG_SIGNATURE[i]) return false;
+  }
+  return true;
+}
 
 /**
  * Copy a byte slice into an ArrayBuffer-backed Uint8Array (valid BlobPart in strict TS).
@@ -65,26 +82,25 @@ class WebClipboardHost {
   /** @param {DataTransfer | null} dt */
   captureDataTransfer(dt) {
     if (!dt) return false;
-    let captured = false;
     const plain = dt.getData('text/plain');
     const html = dt.getData('text/html');
     const rtf = dt.getData('text/rtf');
-    if (plain || html || rtf) {
-      this.shadow = {
-        plainText: plain || null,
-        html: html || null,
-        rtf: rtf || null,
-      };
-      captured = true;
-    }
-    if (dt.files && dt.files.length > 0) {
-      const names = Array.from(dt.files).map((f) => f.name).filter((n) => n.length > 0);
-      if (names.length > 0) {
-        this.shadowFiles = names;
-        captured = true;
-      }
-    }
-    return captured;
+    const hasRich = Boolean(plain || html || rtf);
+    const names = dt.files && dt.files.length > 0
+      ? Array.from(dt.files).map((f) => f.name).filter((n) => n.length > 0)
+      : [];
+    const hasFiles = names.length > 0;
+    if (!hasRich && !hasFiles) return false;
+    this.shadow = hasRich
+      ? {
+          plainText: plain || null,
+          html: html || null,
+          rtf: rtf || null,
+        }
+      : null;
+    this.shadowFiles = hasFiles ? names : null;
+    this.shadowPng = null;
+    return true;
   }
 
   /** @param {ClipboardEvent} e */
@@ -97,11 +113,17 @@ class WebClipboardHost {
         const end = Number(el.selectionEnd ?? 0);
         if (end > start) {
           this.shadow = { plainText: el.value.slice(start, end), html: null, rtf: null };
+          this.shadowPng = null;
+          this.shadowFiles = null;
           return;
         }
       }
       const sel = typeof window.getSelection === 'function' ? String(window.getSelection() ?? '') : '';
-      if (sel) this.shadow = { plainText: sel, html: null, rtf: null };
+      if (sel) {
+        this.shadow = { plainText: sel, html: null, rtf: null };
+        this.shadowPng = null;
+        this.shadowFiles = null;
+      }
     } catch {
       // A listener must never throw into the page's copy / cut dispatch.
     }
@@ -344,15 +366,22 @@ class WebClipboardHost {
         for (const item of items) {
           if (item.types.includes('image/png')) {
             const blob = await item.getType('image/png');
+            if (blob.size < PNG_SIGNATURE.length || blob.size > MAX_IMAGE_PNG_BYTES) {
+              throw this.rt.fail(this.rt.Codec, 'clipboard image/png blob size is out of bounds');
+            }
             const bytes = new Uint8Array(await blob.arrayBuffer());
+            if (!hasPngSignature(bytes)) {
+              throw this.rt.fail(this.rt.Codec, 'clipboard image/png content does not have a valid PNG signature');
+            }
             this.shadowPng = bytes;
             return copyBytes(bytes);
           }
         }
+        this.shadowPng = null;
         return null;
       } catch (err) {
         const e = this.rt.fromDomError(err, this.rt.Unsupported);
-        if (e.code === this.rt.PermissionDenied) throw e;
+        if (e.code === this.rt.PermissionDenied || e.code === this.rt.Codec) throw e;
         if (this.shadowPng !== null) return copyBytes(this.shadowPng);
         throw e;
       }
