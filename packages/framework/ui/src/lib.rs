@@ -141,6 +141,11 @@ pub mod theme;
 pub mod typeahead;
 pub mod undo_redo;
 
+#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+pub use components::CommandPalette;
+pub use components::{
+    fuzzy_score, CommandItem, CommandPaletteAction, CommandPaletteState, COMMAND_PALETTE_PAGE_STEP,
+};
 #[cfg(feature = "virtual-list")]
 pub use components::{
     columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,
@@ -257,6 +262,12 @@ pub use theme::{
 pub mod prelude {
     pub use nativeview_style::TypedStyle;
     pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
+    #[cfg(all(feature = "overlays", feature = "virtual-list"))]
+    pub use crate::components::CommandPalette;
+    pub use crate::components::{
+        fuzzy_score, CommandItem, CommandPaletteAction, CommandPaletteState,
+        COMMAND_PALETTE_PAGE_STEP,
+    };
     #[cfg(feature = "virtual-list")]
     pub use crate::components::{
         columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,

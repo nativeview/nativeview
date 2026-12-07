@@ -1,5 +1,6 @@
 //! Complete accessible component catalog built on `nativeview-view`.
 
+pub mod command_palette;
 pub(crate) mod control_chrome;
 #[cfg(feature = "overlays")]
 pub mod date;
@@ -38,6 +39,11 @@ pub use feedback::{toast, tooltip_state};
 pub use layout::disclosure;
 pub use layout::{collapsible, keyboard_avoiding, navbar, split_pane, split_pane_state, tabs};
 
+#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+pub use command_palette::CommandPalette;
+pub use command_palette::{
+    fuzzy_score, CommandItem, CommandPaletteAction, CommandPaletteState, COMMAND_PALETTE_PAGE_STEP,
+};
 pub use actions::{
     Badge, BadgeVariant, Button, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, ControlAction,
     IconButton, NativeButton, PressAction, Pressable, PressableValue, ToggleAction,

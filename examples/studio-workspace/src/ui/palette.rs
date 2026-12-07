@@ -69,88 +69,8 @@ pub struct CommandPaletteItem {
     pub action: CommandPaletteAction,
 }
 
-/// Deterministic fuzzy matcher scoring case-insensitive substring & ordered subsequence hits.
-///
-/// Returns `Some(score)` where higher is better, or `None` when `query` does not match `candidate`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "interactive command-palette fuzzy matcher lowercases query and candidate strings"
-)]
-pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
-    let q = query.trim().to_ascii_lowercase();
-    if q.is_empty() {
-        return Some(0);
-    }
-    let c = candidate.to_ascii_lowercase();
-
-    // Direct contiguous substring match gets the strongest signal.
-    if let Some(pos) = c.find(&q) {
-        let mut score = 200 - (pos as i32).min(120);
-        if pos == 0 {
-            score += 60;
-        } else {
-            let prev = c.as_bytes()[pos - 1];
-            if prev == b' ' || prev == b'-' || prev == b'_' || prev == b':' || prev == b'#' {
-                score += 35;
-            }
-        }
-        if c.len() == q.len() {
-            score += 50;
-        }
-        return Some(score);
-    }
-
-    // Ordered subsequence fuzzy match (e.g. "isld" -> "Islands", "yga" -> "Yoga").
-    // Evaluate every candidate start position matching `q_chars[0]` so a tight word-boundary
-    // match (e.g. "Yoga" in "Layout Engine: Yoga") always outranks a scattered earlier hit.
-    let q_chars: Vec<char> = q.chars().collect();
-    let c_chars: Vec<char> = c.chars().collect();
-    let is_boundary = |idx: usize| -> bool {
-        idx == 0 || matches!(c_chars[idx - 1], ' ' | '-' | '_' | ':' | '#' | '/' | '(')
-    };
-
-    let mut best_score: Option<i32> = None;
-    for start_ci in 0..c_chars.len() {
-        if c_chars[start_ci] != q_chars[0] {
-            continue;
-        }
-        let mut qi = 0usize;
-        let mut score = if is_boundary(start_ci) { 30 } else { 10 };
-        let mut consecutive = 0i32;
-        let mut prev_ci: Option<usize> = None;
-
-        for (ci, &ch) in c_chars.iter().enumerate().skip(start_ci) {
-            if qi < q_chars.len() && ch == q_chars[qi] {
-                score += 14;
-                if qi > 0 && is_boundary(ci) {
-                    score += 18;
-                }
-                if let Some(prev) = prev_ci {
-                    let gap = ci - prev - 1;
-                    if gap == 0 {
-                        consecutive += 1;
-                        score += 12 * consecutive;
-                    } else {
-                        consecutive = 0;
-                        score -= (gap as i32 * 2).min(24);
-                    }
-                }
-                prev_ci = Some(ci);
-                qi += 1;
-                if qi == q_chars.len() {
-                    break;
-                }
-            }
-        }
-
-        if qi == q_chars.len() {
-            let candidate_score = score.max(1);
-            best_score = Some(best_score.map_or(candidate_score, |b| b.max(candidate_score)));
-        }
-    }
-
-    best_score
-}
+/// Re-export canonical zero-allocation [`nativeview_ui::fuzzy_score`].
+pub use nativeview_ui::fuzzy_score;
 
 /// Builds the full live catalog of views, tasks, accent themes, layout engines, and snapshots.
 pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
@@ -288,13 +208,13 @@ pub fn filter_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
         return all;
     }
 
-    let mut scored: Vec<(i32, usize, CommandPaletteItem)> = all
+    let mut scored: Vec<(u32, usize, CommandPaletteItem)> = all
         .into_iter()
         .enumerate()
         .filter_map(|(orig_idx, item)| {
             let haystack = format!("{} {} {}", item.category, item.label, item.subtitle);
             let best = fuzzy_score(query, &item.label)
-                .map(|s| s + 25)
+                .map(|s| s.saturating_add(25))
                 .into_iter()
                 .chain(fuzzy_score(query, &haystack))
                 .max()?;
