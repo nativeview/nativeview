@@ -6,7 +6,9 @@ use std::rc::Rc;
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_reactive::{Callback, CopyProp, Memo, StoredValue};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaOrientation, AriaRole, AriaTriState, CursorKind, Overflow};
+use nativeview_tables::tables::{
+    AriaOrientation, AriaRole, AriaTriState, CursorKind, Display, Overflow,
+};
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text};
 
 use crate::components::interactive::{with_pressable_states, InteractionProps};
@@ -14,6 +16,7 @@ use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::focus::Orientation;
 use crate::theme::use_theme;
 
+use super::ops::collect_group_ids;
 use super::state::{
     DockAction, DockGroupId, DockNode, DockPanel, DockSplitId, MAX_DOCK_DEPTH, MAX_SPLIT_RATIO,
     MIN_SPLIT_RATIO,
@@ -55,9 +58,7 @@ pub(super) fn render_node<K: Clone + Eq + 'static>(
         return AnyView::empty();
     }
     match node {
-        DockNode::Group { id, panels, .. } => {
-            render_group(ctx, base_id, *id, panels.clone(), false)
-        }
+        DockNode::Group { id, panels, .. } => render_group(ctx, base_id, *id, panels.clone()),
         DockNode::Split {
             id,
             orientation,
@@ -65,20 +66,61 @@ pub(super) fn render_node<K: Clone + Eq + 'static>(
             second,
             ..
         } => {
-            let split_id = *id;
-            let orient = *orientation;
+            let mut first_groups = Vec::new();
+            let mut second_groups = Vec::new();
+            collect_group_ids(first, &mut first_groups);
+            collect_group_ids(second, &mut second_groups);
             let first_view = render_node(ctx, base_id, first, depth + 1);
             let second_view = render_node(ctx, base_id, second, depth + 1);
-            render_split(ctx, base_id, split_id, orient, first_view, second_view)
+            render_split(
+                ctx,
+                base_id,
+                *id,
+                *orientation,
+                first_groups,
+                second_groups,
+                first_view,
+                second_view,
+            )
         }
     }
 }
 
+#[inline]
+fn apply_split_ratio<K: Clone + Eq + 'static>(
+    ctx: DockRenderCtx<K>,
+    split_id: DockSplitId,
+    target: f32,
+) {
+    if ctx.dock.set_split_ratio(split_id, target)
+        && let Some(actual) = ctx.dock.split_ratio(split_id)
+    {
+        ctx.emit(DockAction::Resized {
+            split: split_id,
+            ratio: actual,
+        });
+    }
+}
+
+#[inline]
+fn pane_flex_style(grow: f32) -> TypedStyle {
+    TypedStyle::new()
+        .flex_grow(grow)
+        .flex_shrink(1.0)
+        .flex_basis_px(0.0)
+        .min_width_px(0.0)
+        .min_height_px(0.0)
+        .overflow_mode(Overflow::Hidden)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_split<K: Clone + Eq + 'static>(
     ctx: DockRenderCtx<K>,
     base_id: &str,
     split_id: DockSplitId,
     orientation: Orientation,
+    first_groups: Vec<DockGroupId>,
+    second_groups: Vec<DockGroupId>,
     first_view: AnyView,
     second_view: AnyView,
 ) -> AnyView {
@@ -87,30 +129,44 @@ fn render_split<K: Clone + Eq + 'static>(
     let drag_start_ratio = StoredValue::new(0.5_f32);
 
     let split_dom_id = format!("{base_id}-split-{}", split_id.0);
+    let first_pane_dom_id = format!("{base_id}-pane-{}-first", split_id.0);
+    let second_pane_dom_id = format!("{base_id}-pane-{}-second", split_id.0);
     let divider_dom_id = format!("{base_id}-divider-{}", split_id.0);
 
+    let first_groups_rc = Rc::new(first_groups);
+    let second_groups_rc = Rc::new(second_groups);
+
+    let fg1 = Rc::clone(&first_groups_rc);
+    let sg1 = Rc::clone(&second_groups_rc);
     let first_style = Memo::new(move || {
+        let _ = ctx.dock.maximize_rev_signal().get();
+        if let Some(mg) = ctx.dock.maximized_group() {
+            if sg1.contains(&mg) {
+                return TypedStyle::new().display(Display::None);
+            }
+            if fg1.contains(&mg) {
+                return pane_flex_style(1.0);
+            }
+        }
         let _ = ctx.dock.ratio_rev_signal().get();
-        let ratio = ctx.dock.split_ratio(split_id).unwrap_or(0.5);
-        TypedStyle::new()
-            .flex_grow(ratio)
-            .flex_shrink(1.0)
-            .flex_basis_px(0.0)
-            .min_width_px(0.0)
-            .min_height_px(0.0)
-            .overflow_mode(Overflow::Hidden)
+        pane_flex_style(ctx.dock.split_ratio(split_id).unwrap_or(0.5))
     });
 
+    let fg2 = Rc::clone(&first_groups_rc);
+    let sg2 = Rc::clone(&second_groups_rc);
     let second_style = Memo::new(move || {
+        let _ = ctx.dock.maximize_rev_signal().get();
+        if let Some(mg) = ctx.dock.maximized_group() {
+            if fg2.contains(&mg) {
+                return TypedStyle::new().display(Display::None);
+            }
+            if sg2.contains(&mg) {
+                return pane_flex_style(1.0);
+            }
+        }
         let _ = ctx.dock.ratio_rev_signal().get();
         let ratio = ctx.dock.split_ratio(split_id).unwrap_or(0.5);
-        TypedStyle::new()
-            .flex_grow((1.0 - ratio).max(0.0))
-            .flex_shrink(1.0)
-            .flex_basis_px(0.0)
-            .min_width_px(0.0)
-            .min_height_px(0.0)
-            .overflow_mode(Overflow::Hidden)
+        pane_flex_style((1.0 - ratio).max(0.0))
     });
 
     let divider_aria = AriaProps::new()
@@ -120,6 +176,7 @@ fn render_split<K: Clone + Eq + 'static>(
         } else {
             "Resize vertical dock split"
         })
+        .controls(first_pane_dom_id.clone())
         .orientation(if is_horiz {
             AriaOrientation::Vertical
         } else {
@@ -130,10 +187,17 @@ fn render_split<K: Clone + Eq + 'static>(
         .value_now(move || {
             let _ = ctx.dock.ratio_rev_signal().get();
             Some((ctx.dock.split_ratio(split_id).unwrap_or(0.5) * 100.0).round())
+        })
+        .value_text(move || {
+            let _ = ctx.dock.ratio_rev_signal().get();
+            let pct = (ctx.dock.split_ratio(split_id).unwrap_or(0.5) * 100.0).round() as i32;
+            Some(format!("{pct}%"))
         });
 
     let extent_for_layout = Rc::clone(&axis_extent);
     let extent_for_pan = Rc::clone(&axis_extent);
+    let fg_div = first_groups_rc;
+    let sg_div = second_groups_rc;
 
     let divider = Node::new()
         .debug_id(divider_dom_id.clone())
@@ -141,6 +205,12 @@ fn render_split<K: Clone + Eq + 'static>(
         .aria(divider_aria)
         .with(InteractionProps::new().focusable(true).tab_index(0i16))
         .style(move || {
+            let _ = ctx.dock.maximize_rev_signal().get();
+            if let Some(mg) = ctx.dock.maximized_group()
+                && (fg_div.contains(&mg) || sg_div.contains(&mg))
+            {
+                return TypedStyle::new().display(Display::None);
+            }
             let theme = use_theme();
             let ds = ctx.divider_size.get().max(2.0);
             let mut sb = with_pressable_states(
@@ -169,19 +239,15 @@ fn render_split<K: Clone + Eq + 'static>(
                 drag_start_ratio.set(ctx.dock.split_ratio(split_id).unwrap_or(0.5));
             }
             PanPhase::Move => {
-                let extent = extent_for_pan.get().max(1.0);
+                let ds = ctx.divider_size.get().max(2.0);
+                let usable = (extent_for_pan.get() - ds).max(1.0);
                 let delta = if is_horiz { ev.total_dx } else { ev.total_dy };
-                let target = drag_start_ratio.get() + delta / extent;
-                if ctx.dock.set_split_ratio(split_id, target)
-                    && let Some(actual) = ctx.dock.split_ratio(split_id)
-                {
-                    ctx.emit(DockAction::Resized {
-                        split: split_id,
-                        ratio: actual,
-                    });
+                if delta.is_finite() {
+                    apply_split_ratio(ctx, split_id, drag_start_ratio.get() + delta / usable);
                 }
             }
-            PanPhase::End | PanPhase::Cancel => {}
+            PanPhase::Cancel => apply_split_ratio(ctx, split_id, drag_start_ratio.get()),
+            PanPhase::End => {}
         })
         .on_key(InteractionEvent::KeyDown, move |ev_cx| {
             let key = ev_cx.event().key();
@@ -197,14 +263,7 @@ fn render_split<K: Clone + Eq + 'static>(
             if let Some(target) = next {
                 ev_cx.prevent_default();
                 ev_cx.stop_propagation();
-                if ctx.dock.set_split_ratio(split_id, target)
-                    && let Some(actual) = ctx.dock.split_ratio(split_id)
-                {
-                    ctx.emit(DockAction::Resized {
-                        split: split_id,
-                        ratio: actual,
-                    });
-                }
+                apply_split_ratio(ctx, split_id, target);
             }
         });
 
@@ -230,9 +289,21 @@ fn render_split<K: Clone + Eq + 'static>(
                     extent_for_layout.set(ext);
                 }
             })
-            .child(Node::new().style(first_style).child(first_view))
+            .child(
+                Node::new()
+                    .debug_id(first_pane_dom_id.clone())
+                    .test_id(first_pane_dom_id)
+                    .style(first_style)
+                    .child(first_view),
+            )
             .child(divider)
-            .child(Node::new().style(second_style).child(second_view)),
+            .child(
+                Node::new()
+                    .debug_id(second_pane_dom_id.clone())
+                    .test_id(second_pane_dom_id)
+                    .style(second_style)
+                    .child(second_view),
+            ),
     )
 }
 
@@ -241,10 +312,10 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
     base_id: &str,
     group_id: DockGroupId,
     panels: Vec<DockPanel<K>>,
-    is_maximized: bool,
 ) -> AnyView {
     let group_dom_id = format!("{base_id}-group-{}", group_id.0);
     let tablist_dom_id = format!("{base_id}-tablist-{}", group_id.0);
+    let tablist_label = format!("Dock group {} panels", group_id.0);
     let tabpanel_dom_id = format!("{base_id}-panel-{}", group_id.0);
     let max_btn_dom_id = format!("{base_id}-maximize-{}", group_id.0);
     let panel_count = panels.len();
@@ -252,6 +323,11 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
     let active_idx_memo = Memo::new(move || {
         let _ = ctx.dock.tab_rev_signal().get();
         ctx.dock.active_tab_index(group_id)
+    });
+
+    let is_group_maximized = Memo::new(move || {
+        let _ = ctx.dock.maximize_rev_signal().get();
+        ctx.dock.maximized_group() == Some(group_id)
     });
 
     let active_tab_id_prefix = format!("{base_id}-tab-{}-", group_id.0);
@@ -262,6 +338,7 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
         let tab_dom_id = format!("{active_tab_id_prefix}{idx}");
         let close_dom_id = format!("{base_id}-close-{}-{idx}", group_id.0);
         let panel_id = panel.id.clone();
+        let panel_id_for_key_close = panel.id.clone();
         let panel_id_for_close = panel.id.clone();
         let panel_title = panel.title.clone();
         let close_label = format!("Close {}", panel.title);
@@ -270,7 +347,7 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
 
         let is_active = Memo::new(move || active_idx_memo.get() == idx);
 
-        let mut tab_row = Node::new()
+        let tab_btn = Node::new()
             .debug_id(tab_dom_id.clone())
             .test_id(tab_dom_id)
             .aria(
@@ -302,10 +379,15 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
                     TypedStyle::new()
                         .flex_row()
                         .align_items(FlexAlign::Center)
-                        .gap(theme.spacing.xs)
                         .padding_xy(theme.spacing.sm, theme.spacing.xs)
                         .background(bg)
-                        .cursor(CursorKind::Pointer),
+                        .cursor(CursorKind::Pointer)
+                        .font_size(theme.typography.label.size)
+                        .color(if active {
+                            theme.text.primary
+                        } else {
+                            theme.text.secondary
+                        }),
                     &theme,
                     bg,
                     false,
@@ -320,9 +402,31 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
                 }
             })
             .on_key(InteractionEvent::KeyDown, move |ev_cx| {
-                let next_idx = match ev_cx.event().key() {
-                    "ArrowRight" if panel_count > 1 => Some((idx + 1) % panel_count),
-                    "ArrowLeft" if panel_count > 1 => Some((idx + panel_count - 1) % panel_count),
+                let ev = ev_cx.event();
+                if ev.is_composing() || ev.meta() || ev.alt() {
+                    return;
+                }
+                let key = ev.key();
+                if closable
+                    && ((key == "Delete" && !ev.ctrl())
+                        || ((key == "w" || key == "W") && ev.ctrl()))
+                {
+                    ev_cx.prevent_default();
+                    ev_cx.stop_propagation();
+                    if ctx.dock.close_panel(&panel_id_for_key_close) {
+                        ctx.emit(DockAction::Closed {
+                            panel: panel_id_for_key_close.clone(),
+                        });
+                    }
+                    return;
+                }
+                if ev.ctrl() {
+                    return;
+                }
+                let cur = ctx.dock.active_tab_index(group_id);
+                let next_idx = match key {
+                    "ArrowRight" if panel_count > 1 => Some((cur + 1) % panel_count),
+                    "ArrowLeft" if panel_count > 1 => Some((cur + panel_count - 1) % panel_count),
                     "Home" => Some(0),
                     "End" if panel_count > 0 => Some(panel_count - 1),
                     _ => None,
@@ -340,20 +444,24 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
                     }
                 }
             })
-            .child(
-                Node::new()
-                    .style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.label.size)
-                            .color(if is_active.get() {
-                                theme.text.primary
-                            } else {
-                                theme.text.secondary
-                            })
-                    })
-                    .child(Text(panel_title)),
-            );
+            .child(Text(panel_title));
+
+        let mut tab_item = Node::new()
+            .aria(AriaProps::new().role(AriaRole::Presentation))
+            .style(move || {
+                let theme = use_theme();
+                let bg = if is_active.get() {
+                    theme.surface.base
+                } else {
+                    theme.surface.subtle
+                };
+                TypedStyle::new()
+                    .flex_row()
+                    .align_items(FlexAlign::Center)
+                    .gap(2.0)
+                    .background(bg)
+            })
+            .child(tab_btn);
 
         if closable {
             let close_btn = Node::new()
@@ -384,19 +492,32 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
                     }
                 })
                 .child(Text("×"));
-            tab_row = tab_row.child(close_btn);
+            tab_item = tab_item.child(close_btn);
         }
-        tab_nodes.push(AnyView::new(tab_row));
+        tab_nodes.push(AnyView::new(tab_item));
     }
 
     let maximize_btn = Node::new()
         .debug_id(max_btn_dom_id.clone())
         .test_id(max_btn_dom_id)
-        .aria(AriaProps::new().role(AriaRole::Button).label(if is_maximized {
-            "Restore dock group"
-        } else {
-            "Maximize dock group"
-        }))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Button)
+                .label(move || {
+                    Some(if is_group_maximized.get() {
+                        "Restore dock group"
+                    } else {
+                        "Maximize dock group"
+                    })
+                })
+                .pressed(move || {
+                    Some(if is_group_maximized.get() {
+                        AriaTriState::True
+                    } else {
+                        AriaTriState::False
+                    })
+                }),
+        )
         .with(InteractionProps::new().focusable(true).tab_index(0i16))
         .style(move || {
             let theme = use_theme();
@@ -419,7 +540,13 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
                 });
             }
         })
-        .child(Text(if is_maximized { "Restore" } else { "Maximize" }));
+        .child(Match::new(is_group_maximized, |&maximized| {
+            if maximized {
+                AnyView::new(Text("Restore"))
+            } else {
+                AnyView::new(Text("Maximize"))
+            }
+        }));
 
     let mut tablist = Node::new()
         .debug_id(tablist_dom_id.clone())
@@ -427,8 +554,10 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
         .aria(
             AriaProps::new()
                 .role(AriaRole::TabList)
+                .label(tablist_label)
                 .orientation(AriaOrientation::Horizontal),
         )
+        .with(InteractionProps::new().roving_focus_group(true))
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()
@@ -477,6 +606,7 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
                     Some(format!("{active_tab_id_for_panel}{}", active_idx_memo.get()))
                 }),
         )
+        .with(InteractionProps::new().focusable(true).tab_index(0i16))
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()

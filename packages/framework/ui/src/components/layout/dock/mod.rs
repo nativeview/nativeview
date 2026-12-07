@@ -1,7 +1,7 @@
 //! Accessible recursive docking layout ([`DockLayout`]) and reactive controller ([`DockHandle`],
 //! [`use_dock_state`]) supporting arbitrarily nested horizontal/vertical resizable splits,
-//! multi-tabbed panel groups, tab close/reorder, group maximize/restore, geometric drop-zone
-//! hit-testing, and zero-serde binary layout persistence.
+//! multi-tabbed panel groups, tab close/reorder, group maximize/restore without sibling teardown,
+//! geometric drop-zone hit-testing, and zero-serde binary layout persistence.
 
 mod codec;
 mod ops;
@@ -27,16 +27,17 @@ use nativeview_view::{
 use crate::components::interactive::use_instance_id;
 use crate::theme::use_theme;
 
-use view::{render_group, render_node, DockRenderCtx};
+use view::{render_node, DockRenderCtx};
 
-/// Copyable reactive handle owning a [`DockTreeState<K>`] with three-tier fine-grained revision
-/// signals (`structure_rev`, `ratio_rev`, `tab_rev`) so divider drags never remount panels and
-/// tab switches never rebuild sibling splits.
+/// Copyable reactive handle owning a [`DockTreeState<K>`] with fine-grained revision signals
+/// (`structure_rev`, `ratio_rev`, `tab_rev`, `maximize_rev`) so divider drags, tab switches, and
+/// group maximize/restore never remount sibling panels.
 pub struct DockHandle<K: Clone + Eq + 'static> {
     state: LocalSignal<Rc<RefCell<DockTreeState<K>>>>,
     structure_rev: Signal<u64>,
     ratio_rev: Signal<u64>,
     tab_rev: Signal<u64>,
+    maximize_rev: Signal<u64>,
 }
 
 impl<K: Clone + Eq + 'static> Copy for DockHandle<K> {}
@@ -55,6 +56,7 @@ pub fn use_dock_state<K: Clone + Eq + 'static>(initial: DockTreeState<K>) -> Doc
         structure_rev: Signal::new(0),
         ratio_rev: Signal::new(0),
         tab_rev: Signal::new(0),
+        maximize_rev: Signal::new(0),
     }
 }
 
@@ -74,12 +76,8 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
     }
 
     fn bump_structure(&self) {
-        batch(|| {
-            self.structure_rev
-                .set(self.structure_rev.peek().wrapping_add(1));
-            self.tab_rev.set(self.tab_rev.peek().wrapping_add(1));
-            self.ratio_rev.set(self.ratio_rev.peek().wrapping_add(1));
-        });
+        self.structure_rev
+            .set(self.structure_rev.peek().wrapping_add(1));
     }
 
     fn bump_ratio(&self) {
@@ -90,7 +88,12 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         self.tab_rev.set(self.tab_rev.peek().wrapping_add(1));
     }
 
-    /// Revision signal bumped on structural mutations (split/merge/add/move/close/maximize/replace).
+    fn bump_maximize(&self) {
+        self.maximize_rev
+            .set(self.maximize_rev.peek().wrapping_add(1));
+    }
+
+    /// Revision signal bumped on structural mutations (split/merge/add/move/close/replace).
     #[inline]
     pub fn structure_rev_signal(&self) -> Signal<u64> {
         self.structure_rev
@@ -102,10 +105,16 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         self.ratio_rev
     }
 
-    /// Revision signal bumped on active-tab or tab-order changes.
+    /// Revision signal bumped on active-tab changes.
     #[inline]
     pub fn tab_rev_signal(&self) -> Signal<u64> {
         self.tab_rev
+    }
+
+    /// Revision signal bumped on group maximize/restore toggles (zero panel teardown).
+    #[inline]
+    pub fn maximize_rev_signal(&self) -> Signal<u64> {
+        self.maximize_rev
     }
 
     /// Returns a cloned snapshot of the current [`DockTreeState<K>`].
@@ -191,18 +200,36 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
 
     /// Moves `panel_id` into `target_group` at `zone`, collapsing any emptied source group.
     pub fn move_panel(&self, panel_id: &K, target_group: DockGroupId, zone: DockZone) -> bool {
-        let changed = self.with_state_mut(|s| s.move_panel(panel_id, target_group, zone));
+        let (changed, max_changed) = self.with_state_mut(|s| {
+            let before = s.maximized_group();
+            let c = s.move_panel(panel_id, target_group, zone);
+            (c, s.maximized_group() != before)
+        });
         if changed {
-            self.bump_structure();
+            batch(|| {
+                self.bump_structure();
+                if max_changed {
+                    self.bump_maximize();
+                }
+            });
         }
         changed
     }
 
     /// Closes a closable panel, collapsing any emptied group and parent split.
     pub fn close_panel(&self, panel_id: &K) -> bool {
-        let changed = self.with_state_mut(|s| s.close_panel(panel_id));
+        let (changed, max_changed) = self.with_state_mut(|s| {
+            let before = s.maximized_group();
+            let c = s.close_panel(panel_id);
+            (c, s.maximized_group() != before)
+        });
         if changed {
-            self.bump_structure();
+            batch(|| {
+                self.bump_structure();
+                if max_changed {
+                    self.bump_maximize();
+                }
+            });
         }
         changed
     }
@@ -231,11 +258,11 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         changed
     }
 
-    /// Toggles maximized state for `group_id`.
+    /// Toggles maximized state for `group_id`, bumping only `maximize_rev` (zero sibling teardown).
     pub fn toggle_maximize(&self, group_id: DockGroupId) -> bool {
         let changed = self.with_state_mut(|s| s.toggle_maximize(group_id));
         if changed {
-            self.bump_structure();
+            self.bump_maximize();
         }
         changed
     }
@@ -299,11 +326,6 @@ pub fn DockLayout<K: Clone + Eq + 'static>(
         })
         .child(Match::new(structure_memo, move |_: &u64| {
             let snap = ctx.dock.snapshot();
-            if let Some(max_gid) = snap.maximized_group()
-                && let Some((panels, _)) = snap.group(max_gid)
-            {
-                return render_group(ctx, &base_for_tree, max_gid, panels.to_vec(), true);
-            }
             match snap.root() {
                 Some(root) => render_node(ctx, &base_for_tree, root, 0),
                 None => AnyView::empty(),

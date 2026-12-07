@@ -5,15 +5,21 @@
 //! - Every [`DockNode::Group`] owns at least one [`DockPanel`] and `active < panels.len()`.
 //! - Every [`DockNode::Split`] ratio is finite and clamped to `[MIN_SPLIT_RATIO, MAX_SPLIT_RATIO]`.
 //! - Every [`DockGroupId`], [`DockSplitId`], and panel key `K` is unique across the tree.
+//! - Tree nesting depth never exceeds [`MAX_DOCK_DEPTH`].
 //! - Removing the last panel from a group automatically collapses its parent split so no empty
 //!   leaves or single-child splits can ever exist.
+
+use std::hash::Hash;
+
+use nativeview_abi::hash::HashSet;
 
 use crate::focus::Orientation;
 
 use super::ops::{
-    collect_panel_ids, count_groups, count_panels, find_group_in, find_group_mut, find_panel_in,
-    find_split_ratio, find_split_ratio_mut, insert_split_at, remove_panel_node, renumber_node,
-    strip_duplicate_panels,
+    clamp_tree_depth, collect_panel_ids, count_groups, count_panels, find_group_in,
+    find_group_mut, find_panel_in, find_split_ratio, find_split_ratio_mut, group_depth,
+    insert_split_at, max_depth, projected_depth_after_group_collapse, remove_panel_node,
+    renumber_node, strip_duplicate_panels,
 };
 
 /// Minimum allowed split ratio (`10%`).
@@ -236,10 +242,14 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
     }
 
     /// Creates a dock tree with a single tabbed group containing deduplicated `panels`.
-    pub fn single(panels: Vec<DockPanel<K>>) -> Self {
+    pub fn single(panels: Vec<DockPanel<K>>) -> Self
+    where
+        K: Hash,
+    {
+        let mut seen = HashSet::with_capacity_and_hasher(panels.len(), Default::default());
         let mut deduped: Vec<DockPanel<K>> = Vec::with_capacity(panels.len());
         for p in panels {
-            if !deduped.iter().any(|existing| existing.id == p.id) {
+            if seen.insert(p.id.clone()) {
                 deduped.push(p);
             }
         }
@@ -259,14 +269,19 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
     }
 
     /// Composes `first` and `second` across a split along `orientation` at `ratio`, renumbering
-    /// internal group/split IDs uniquely and stripping any duplicate panel IDs in `second`.
+    /// internal group/split IDs uniquely, stripping duplicate panel IDs in `second`, and clamping
+    /// subtree nesting so total depth never exceeds [`MAX_DOCK_DEPTH`].
     pub fn split(
         orientation: Orientation,
         ratio: f32,
         first: Self,
         mut second: Self,
-    ) -> Self {
+    ) -> Self
+    where
+        K: Hash,
+    {
         let Some(first_root) = first.root else {
+            second.maximized_group = None;
             return second;
         };
         let Some(sec_root) = second.root.take() else {
@@ -277,7 +292,7 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
                 maximized_group: None,
             };
         };
-        let mut seen: Vec<K> = Vec::new();
+        let mut seen: HashSet<K> = HashSet::default();
         collect_panel_ids(&first_root, &mut seen);
         let Some(second_root) = strip_duplicate_panels(sec_root, &mut seen) else {
             return Self {
@@ -287,12 +302,13 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
                 maximized_group: None,
             };
         };
+        let max_child_depth = MAX_DOCK_DEPTH.saturating_sub(1);
+        let mut left = clamp_tree_depth(first_root, max_child_depth);
+        let mut right = clamp_tree_depth(second_root, max_child_depth);
         let mut next_g = 1u32;
         let mut next_s = 1u32;
         let split_id = DockSplitId(next_s);
         next_s += 1;
-        let mut left = first_root;
-        let mut right = second_root;
         renumber_node(&mut left, &mut next_g, &mut next_s);
         renumber_node(&mut right, &mut next_g, &mut next_s);
         Self {
@@ -309,24 +325,60 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
         }
     }
 
-    #[inline]
     fn alloc_group_id(&mut self) -> DockGroupId {
-        let id = DockGroupId(self.next_group_id);
-        self.next_group_id = self.next_group_id.wrapping_add(1).max(1);
-        id
+        let mut candidate = self.next_group_id.max(1);
+        while candidate == u32::MAX
+            || self
+                .root
+                .as_ref()
+                .is_some_and(|r| find_group_in(r, DockGroupId(candidate)).is_some())
+        {
+            candidate = if candidate >= u32::MAX - 1 {
+                1
+            } else {
+                candidate + 1
+            };
+        }
+        self.next_group_id = if candidate >= u32::MAX - 1 {
+            1
+        } else {
+            candidate + 1
+        };
+        DockGroupId(candidate)
     }
 
-    #[inline]
     fn alloc_split_id(&mut self) -> DockSplitId {
-        let id = DockSplitId(self.next_split_id);
-        self.next_split_id = self.next_split_id.wrapping_add(1).max(1);
-        id
+        let mut candidate = self.next_split_id.max(1);
+        while candidate == u32::MAX
+            || self
+                .root
+                .as_ref()
+                .is_some_and(|r| find_split_ratio(r, DockSplitId(candidate)).is_some())
+        {
+            candidate = if candidate >= u32::MAX - 1 {
+                1
+            } else {
+                candidate + 1
+            };
+        }
+        self.next_split_id = if candidate >= u32::MAX - 1 {
+            1
+        } else {
+            candidate + 1
+        };
+        DockSplitId(candidate)
     }
 
     /// Root node of the dock tree, or `None` when empty.
     #[inline]
     pub fn root(&self) -> Option<&DockNode<K>> {
         self.root.as_ref()
+    }
+
+    /// Current nesting depth of the dock tree (`0` for empty or a single group).
+    #[inline]
+    pub fn depth(&self) -> usize {
+        self.root.as_ref().map_or(0, max_depth)
     }
 
     /// Currently maximized [`DockGroupId`], if any.
@@ -416,7 +468,8 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
     }
 
     /// Adds a new unique `panel` into `target_group` at `zone`, returning the [`DockGroupId`] that
-    /// now owns `panel` (or `None` if `panel.id` already exists or `target_group` was not found).
+    /// now owns `panel` (or `None` if `panel.id` already exists, `target_group` was not found, or
+    /// splitting would exceed [`MAX_DOCK_DEPTH`]).
     pub fn add_panel(
         &mut self,
         target_group: DockGroupId,
@@ -442,7 +495,10 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
             *active = panels.len() - 1;
             return Some(target_group);
         }
-        self.group(target_group)?;
+        let target_depth = group_depth(self.root.as_ref()?, target_group)?;
+        if target_depth >= MAX_DOCK_DEPTH {
+            return None;
+        }
         let new_gid = self.alloc_group_id();
         let new_sid = self.alloc_split_id();
         let root = self.root.take()?;
@@ -454,7 +510,8 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
     }
 
     /// Moves an existing `panel_id` to `target_group` at `zone`, automatically collapsing any
-    /// vacated source group and its parent split.
+    /// vacated source group and its parent split. Rejects splits that would exceed
+    /// [`MAX_DOCK_DEPTH`] without mutating the tree.
     pub fn move_panel(&mut self, panel_id: &K, target_group: DockGroupId, zone: DockZone) -> bool {
         let Some((src_group, src_idx)) = self.find_panel(panel_id) else {
             return false;
@@ -462,14 +519,25 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
         if self.group(target_group).is_none() {
             return false;
         }
+        let src_len = self.group(src_group).map_or(0, |(p, _)| p.len());
         if src_group == target_group {
-            let Some((panels, _)) = self.group(src_group) else {
-                return false;
-            };
             if zone == DockZone::Center {
                 return self.select_tab(src_group, src_idx);
             }
-            if panels.len() <= 1 {
+            if src_len <= 1 {
+                return false;
+            }
+        }
+        if zone != DockZone::Center {
+            let Some(root_ref) = self.root.as_ref() else {
+                return false;
+            };
+            let projected_depth = if src_len == 1 && src_group != target_group {
+                projected_depth_after_group_collapse(root_ref, src_group, target_group).1
+            } else {
+                group_depth(root_ref, target_group)
+            };
+            if projected_depth.is_none_or(|d| d >= MAX_DOCK_DEPTH) {
                 return false;
             }
         }

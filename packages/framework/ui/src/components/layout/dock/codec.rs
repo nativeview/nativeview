@@ -1,5 +1,6 @@
 //! Zero-serde binary persistence for [`super::state::DockTreeState`] via `nativeview-codec`.
 
+use nativeview_abi::hash::HashSet;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError};
 
 use crate::focus::Orientation;
@@ -11,6 +12,7 @@ use super::state::{
 
 const MAX_DECODE_PANELS: usize = 4_096;
 const MAX_DECODE_STRING_BYTES: usize = 4_096;
+const MIN_PANEL_ENCODED_BYTES: usize = 9; // u32 id len + u32 title len + u8 closable
 const DOCK_MAGIC: [u8; 4] = *b"NVDK";
 const DOCK_FORMAT_VERSION: u8 = 1;
 
@@ -23,7 +25,7 @@ impl<K: AsRef<str> + Clone + Eq + 'static> DockTreeState<K> {
     /// `nativeview-codec`.
     pub fn encode_binary(&self) -> Result<Vec<u8>, CodecError> {
         let mut w = ByteWriter::new();
-        w.write_bytes(&DOCK_MAGIC)?;
+        w.write_raw(&DOCK_MAGIC);
         w.write_u8(DOCK_FORMAT_VERSION);
         w.write_u32(self.maximized_group().map_or(0, |g| g.0));
         match self.root() {
@@ -39,10 +41,7 @@ impl DockTreeState<String> {
     /// depth, panel count, unique IDs, and ratio invariants.
     pub fn decode_binary(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut r = ByteReader::new(bytes);
-        let magic = r.read_bytes(4)?;
-        if magic != DOCK_MAGIC {
-            return Err(CodecError::BadMagic);
-        }
+        r.expect_magic(&DOCK_MAGIC)?;
         let version = r.read_u8()?;
         if version != DOCK_FORMAT_VERSION {
             return Err(CodecError::BadVersion(u32::from(version)));
@@ -51,7 +50,7 @@ impl DockTreeState<String> {
         let mut seen = DecodeSeen::default();
         let root = decode_node(&mut r, 0, &mut seen)?;
         r.finish()?;
-        let maximized_group = if max_raw == 0 {
+        let maximized_group = if max_raw == 0 || max_raw == u32::MAX {
             None
         } else {
             let gid = DockGroupId(max_raw);
@@ -61,12 +60,17 @@ impl DockTreeState<String> {
                 None
             }
         };
-        Ok(Self::from_decoded(
-            root,
-            seen.max_g.saturating_add(1).max(1),
-            seen.max_s.saturating_add(1).max(1),
-            maximized_group,
-        ))
+        let next_g = if seen.max_g >= u32::MAX - 1 {
+            1
+        } else {
+            seen.max_g.saturating_add(1).max(1)
+        };
+        let next_s = if seen.max_s >= u32::MAX - 1 {
+            1
+        } else {
+            seen.max_s.saturating_add(1).max(1)
+        };
+        Ok(Self::from_decoded(root, next_g, next_s, maximized_group))
     }
 }
 
@@ -115,9 +119,9 @@ fn encode_node<K: AsRef<str>>(
 
 #[derive(Default)]
 struct DecodeSeen {
-    panels: Vec<String>,
-    groups: Vec<u32>,
-    splits: Vec<u32>,
+    panels: HashSet<String>,
+    groups: HashSet<u32>,
+    splits: HashSet<u32>,
     max_g: u32,
     max_s: u32,
 }
@@ -137,20 +141,20 @@ fn decode_node(
         TAG_EMPTY if depth == 0 => Ok(None),
         TAG_GROUP => {
             let raw_id = r.read_u32()?;
-            if raw_id == 0 || seen.groups.contains(&raw_id) {
+            if raw_id == 0 || raw_id == u32::MAX || !seen.groups.insert(raw_id) {
                 return Err(CodecError::BadEnum {
                     ty: "DockGroupId",
                     raw: i64::from(raw_id),
                 });
             }
-            seen.groups.push(raw_id);
             seen.max_g = seen.max_g.max(raw_id);
             let active = r.read_u32()? as usize;
-            let count = r.read_u32()? as usize;
-            if count == 0 || seen.panels.len().saturating_add(count) > MAX_DECODE_PANELS {
-                return Err(CodecError::LenOverflow {
-                    len: count,
-                    max: MAX_DECODE_PANELS,
+            let remaining_budget = MAX_DECODE_PANELS.saturating_sub(seen.panels.len());
+            let count = r.read_len(remaining_budget, MIN_PANEL_ENCODED_BYTES)?;
+            if count == 0 {
+                return Err(CodecError::BadEnum {
+                    ty: "DockGroupPanelCount",
+                    raw: 0,
                 });
             }
             let mut panels = Vec::with_capacity(count);
@@ -158,13 +162,12 @@ fn decode_node(
                 let id = r.read_str(MAX_DECODE_STRING_BYTES)?.to_owned();
                 let title = r.read_str(MAX_DECODE_STRING_BYTES)?.to_owned();
                 let closable = r.read_bool()?;
-                if seen.panels.iter().any(|existing| existing == &id) {
+                if !seen.panels.insert(id.clone()) {
                     return Err(CodecError::BadEnum {
                         ty: "DockPanelDuplicateId",
                         raw: panels.len() as i64,
                     });
                 }
-                seen.panels.push(id.clone());
                 panels.push(DockPanel {
                     id,
                     title,
@@ -179,13 +182,12 @@ fn decode_node(
         }
         TAG_SPLIT => {
             let raw_id = r.read_u32()?;
-            if raw_id == 0 || seen.splits.contains(&raw_id) {
+            if raw_id == 0 || raw_id == u32::MAX || !seen.splits.insert(raw_id) {
                 return Err(CodecError::BadEnum {
                     ty: "DockSplitId",
                     raw: i64::from(raw_id),
                 });
             }
-            seen.splits.push(raw_id);
             seen.max_s = seen.max_s.max(raw_id);
             let raw_orient = r.read_u8()?;
             let orientation = match raw_orient {

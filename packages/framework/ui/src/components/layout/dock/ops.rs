@@ -1,14 +1,18 @@
 //! Recursive internal tree operations for [`super::state::DockTreeState`].
 
+use std::hash::Hash;
+
+use nativeview_abi::hash::HashSet;
+
 use crate::focus::Orientation;
 
 use super::state::{DockGroupId, DockNode, DockPanel, DockSplitId, DockZone};
 
-pub(super) fn collect_panel_ids<K: Clone>(node: &DockNode<K>, out: &mut Vec<K>) {
+pub(super) fn collect_panel_ids<K: Clone + Eq + Hash>(node: &DockNode<K>, out: &mut HashSet<K>) {
     match node {
         DockNode::Group { panels, .. } => {
             for p in panels {
-                out.push(p.id.clone());
+                out.insert(p.id.clone());
             }
         }
         DockNode::Split { first, second, .. } => {
@@ -18,9 +22,19 @@ pub(super) fn collect_panel_ids<K: Clone>(node: &DockNode<K>, out: &mut Vec<K>) 
     }
 }
 
-pub(super) fn strip_duplicate_panels<K: Clone + Eq>(
+pub(super) fn collect_group_ids<K>(node: &DockNode<K>, out: &mut Vec<DockGroupId>) {
+    match node {
+        DockNode::Group { id, .. } => out.push(*id),
+        DockNode::Split { first, second, .. } => {
+            collect_group_ids(first, out);
+            collect_group_ids(second, out);
+        }
+    }
+}
+
+pub(super) fn strip_duplicate_panels<K: Clone + Eq + Hash>(
     node: DockNode<K>,
-    seen: &mut Vec<K>,
+    seen: &mut HashSet<K>,
 ) -> Option<DockNode<K>> {
     match node {
         DockNode::Group {
@@ -30,8 +44,7 @@ pub(super) fn strip_duplicate_panels<K: Clone + Eq>(
         } => {
             let mut kept = Vec::with_capacity(panels.len());
             for p in panels {
-                if !seen.iter().any(|s| s == &p.id) {
-                    seen.push(p.id.clone());
+                if seen.insert(p.id.clone()) {
                     kept.push(p);
                 }
             }
@@ -64,6 +77,111 @@ pub(super) fn strip_duplicate_panels<K: Clone + Eq>(
                 }),
                 (Some(only), None) | (None, Some(only)) => Some(only),
                 (None, None) => None,
+            }
+        }
+    }
+}
+
+pub(super) fn max_depth<K>(node: &DockNode<K>) -> usize {
+    match node {
+        DockNode::Group { .. } => 0,
+        DockNode::Split { first, second, .. } => 1 + max_depth(first).max(max_depth(second)),
+    }
+}
+
+pub(super) fn group_depth<K>(node: &DockNode<K>, target: DockGroupId) -> Option<usize> {
+    match node {
+        DockNode::Group { id, .. } => (*id == target).then_some(0),
+        DockNode::Split { first, second, .. } => group_depth(first, target)
+            .or_else(|| group_depth(second, target))
+            .map(|d| d + 1),
+    }
+}
+
+/// Computes `target`'s depth after collapsing `removed_group` (assuming `removed_group` is a
+/// single-panel group being emptied). Returns `(removed_found, target_depth)`.
+pub(super) fn projected_depth_after_group_collapse<K>(
+    node: &DockNode<K>,
+    removed_group: DockGroupId,
+    target: DockGroupId,
+) -> (bool, Option<usize>) {
+    match node {
+        DockNode::Group { id, .. } => {
+            if *id == removed_group {
+                (true, None)
+            } else if *id == target {
+                (false, Some(0))
+            } else {
+                (false, None)
+            }
+        }
+        DockNode::Split { first, second, .. } => {
+            let (l_rem, l_tgt) =
+                projected_depth_after_group_collapse(first, removed_group, target);
+            let (r_rem, r_tgt) =
+                projected_depth_after_group_collapse(second, removed_group, target);
+            let l_is_leaf_removed = matches!(
+                first.as_ref(),
+                DockNode::Group { id, .. } if *id == removed_group
+            );
+            let r_is_leaf_removed = matches!(
+                second.as_ref(),
+                DockNode::Group { id, .. } if *id == removed_group
+            );
+            let tgt = if l_is_leaf_removed {
+                r_tgt
+            } else if r_is_leaf_removed {
+                l_tgt
+            } else {
+                l_tgt.or(r_tgt).map(|d| d + 1)
+            };
+            (l_rem || r_rem, tgt)
+        }
+    }
+}
+
+fn collect_all_panels<K>(node: DockNode<K>, out: &mut Vec<DockPanel<K>>) {
+    match node {
+        DockNode::Group { panels, .. } => out.extend(panels),
+        DockNode::Split { first, second, .. } => {
+            collect_all_panels(*first, out);
+            collect_all_panels(*second, out);
+        }
+    }
+}
+
+/// Collapses any subtree exceeding `max_allowed_depth` into a single leaf `Group`, preserving
+/// every panel without loss.
+pub(super) fn clamp_tree_depth<K>(node: DockNode<K>, max_allowed_depth: usize) -> DockNode<K> {
+    if max_depth(&node) <= max_allowed_depth {
+        return node;
+    }
+    match node {
+        g @ DockNode::Group { .. } => g,
+        DockNode::Split {
+            id,
+            orientation,
+            ratio,
+            first,
+            second,
+        } => {
+            if max_allowed_depth == 0 {
+                let mut panels = Vec::new();
+                collect_all_panels(*first, &mut panels);
+                collect_all_panels(*second, &mut panels);
+                DockNode::Group {
+                    id: DockGroupId(1),
+                    panels,
+                    active: 0,
+                }
+            } else {
+                DockNode::Split {
+                    id,
+                    orientation,
+                    ratio,
+                    first: Box::new(clamp_tree_depth(*first, max_allowed_depth - 1)),
+                    second: Box::new(clamp_tree_depth(*second, max_allowed_depth - 1)),
+                }
             }
         }
     }
