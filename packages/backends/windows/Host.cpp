@@ -326,12 +326,12 @@ bool NvWinHost::scrolled(const WinNodeVisual& node, float x, float y) {
   return true;
 }
 
-bool NvWinHost::wheel_at(float x, float y, float dx, float dy) {
+bool NvWinHost::wheel_at(float x, float y, float dx, float dy, uint64_t timestamp_us) {
   if (syncing_ || !std::isfinite(dx) || !std::isfinite(dy)) return false;
   const WinNodeVisual* hit = tree_.hit_test(x, y);
   if (hit == nullptr) return false;
   const auto alive = alive_;
-  const uint32_t outcome = session_->dispatch_wheel(hit->id, dx, dy);
+  const uint32_t outcome = session_->dispatch_wheel(hit->id, dx, dy, 0u, timestamp_us);
   if (alive->load(std::memory_order_acquire)) sync_views();
   return (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u;
 }

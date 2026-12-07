@@ -66,24 +66,30 @@ uint8_t button_from_gdk(guint btn) noexcept {
   }
 }
 
-struct GtkTouchSlotMap {
-  std::unordered_map<GdkEventSequence*, uint32_t> ids;
-  uint32_t next_id = 2u;
-
-  uint32_t id_for(GdkEventSequence* seq, bool create) {
-    if (seq == nullptr) return 1u;
-    if (const auto it = ids.find(seq); it != ids.end()) return it->second;
-    if (!create) return 0u;
-    const uint32_t id = next_id++;
-    if (next_id < 2u) next_id = 2u;
-    ids.emplace(seq, id);
-    return id;
+constexpr uint16_t w3c_button_bit(uint8_t button) noexcept {
+  switch (button) {
+    case 0u: return 1u;
+    case 2u: return 2u;
+    case 1u: return 4u;
+    case 3u: return 8u;
+    case 4u: return 16u;
+    default: return 0u;
   }
+}
 
-  void erase(GdkEventSequence* seq) {
-    if (seq != nullptr) ids.erase(seq);
-  }
+struct GtkReleaseClearCtx {
+  std::weak_ptr<std::atomic<bool>> alive;
+  NvGtkHost* host;
+  uint64_t gen;
 };
+
+gboolean clear_gtk_raw_release_idle(gpointer data) {
+  std::unique_ptr<GtkReleaseClearCtx> ctx(static_cast<GtkReleaseClearCtx*>(data));
+  if (const auto a = ctx->alive.lock(); a && a->load(std::memory_order_acquire)) {
+    ctx->host->clear_raw_pointer_release_if(ctx->gen);
+  }
+  return G_SOURCE_REMOVE;
+}
 
 gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpointer data) {
   auto* host = static_cast<NvGtkHost*>(data);
@@ -96,16 +102,16 @@ gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpoi
   uint32_t pointer_id = 1u;
   bool remove_touch = false;
 
-  static thread_local GtkTouchSlotMap touch_slots;
   switch (type) {
     case GDK_BUTTON_PRESS:
       kind = NV_INTERACTION_EVENT_POINTER_DOWN;
       button = button_from_gdk(gdk_button_event_get_button(ev));
-      buttons |= static_cast<uint16_t>(1u << (button == 0u ? 0u : button == 2u ? 1u : button == 1u ? 2u : 0u));
+      buttons |= w3c_button_bit(button);
       break;
     case GDK_BUTTON_RELEASE:
       kind = NV_INTERACTION_EVENT_POINTER_UP;
       button = button_from_gdk(gdk_button_event_get_button(ev));
+      buttons &= static_cast<uint16_t>(~w3c_button_bit(button));
       break;
     case GDK_MOTION_NOTIFY:
       kind = NV_INTERACTION_EVENT_POINTER_MOVE;
@@ -116,26 +122,26 @@ gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpoi
     case GDK_TOUCH_BEGIN:
       kind = NV_INTERACTION_EVENT_POINTER_DOWN;
       pointer_type = NV_POINTER_TYPE_TOUCH;
-      pointer_id = touch_slots.id_for(gdk_event_get_event_sequence(ev), true);
+      pointer_id = host->touch_id_for(gdk_event_get_event_sequence(ev), true);
       buttons = 1u;
       break;
     case GDK_TOUCH_UPDATE:
       kind = NV_INTERACTION_EVENT_POINTER_MOVE;
       pointer_type = NV_POINTER_TYPE_TOUCH;
-      pointer_id = touch_slots.id_for(gdk_event_get_event_sequence(ev), false);
+      pointer_id = host->touch_id_for(gdk_event_get_event_sequence(ev), false);
       buttons = 1u;
       break;
     case GDK_TOUCH_END:
       kind = NV_INTERACTION_EVENT_POINTER_UP;
       pointer_type = NV_POINTER_TYPE_TOUCH;
-      pointer_id = touch_slots.id_for(gdk_event_get_event_sequence(ev), false);
+      pointer_id = host->touch_id_for(gdk_event_get_event_sequence(ev), false);
       buttons = 0u;
       remove_touch = true;
       break;
     case GDK_TOUCH_CANCEL:
       kind = NV_INTERACTION_EVENT_POINTER_CANCEL;
       pointer_type = NV_POINTER_TYPE_TOUCH;
-      pointer_id = touch_slots.id_for(gdk_event_get_event_sequence(ev), false);
+      pointer_id = host->touch_id_for(gdk_event_get_event_sequence(ev), false);
       buttons = 0u;
       remove_touch = true;
       break;
@@ -153,7 +159,7 @@ gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpoi
       double nx = 0.0, ny = 0.0;
       gtk_native_get_surface_transform(native, &nx, &ny);
       graphene_point_t src = GRAPHENE_POINT_INIT(static_cast<float>(sx - nx), static_cast<float>(sy - ny));
-      graphene_point_t dst = GRAPHENE_POINT_ZERO;
+      graphene_point_t dst = GRAPHENE_POINT_INIT_ZERO;
       if (gtk_widget_compute_point(GTK_WIDGET(native), w, &src, &dst)) {
         x = dst.x;
         y = dst.y;
@@ -172,8 +178,8 @@ gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpoi
     ext_ptr = &ext;
   }
   const uint64_t ts_us = static_cast<uint64_t>(gdk_event_get_time(ev)) * 1000ULL;
+  if (remove_touch) host->erase_touch_id(gdk_event_get_event_sequence(ev));
   const uint32_t outcome = host->dispatch_raw_pointer(kind, x, y, pointer_id, pointer_type, button, buttons, ext_ptr, ts_us);
-  if (remove_touch) touch_slots.erase(gdk_event_get_event_sequence(ev));
   constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
   return (outcome & kClaim) != 0u ? TRUE : FALSE;
 }
@@ -216,6 +222,24 @@ void NvGtkHost::install_top_layer_press() {
   }
 }
 
+uint32_t NvGtkHost::touch_id_for(GdkEventSequence* seq, bool create) {
+  if (seq == nullptr) return 1u;
+  if (const auto it = touch_ids_.find(seq); it != touch_ids_.end()) return it->second;
+  if (!create) return 0u;
+  const uint32_t id = next_touch_id_++;
+  if (next_touch_id_ < 2u) next_touch_id_ = 2u;
+  touch_ids_.emplace(seq, id);
+  return id;
+}
+
+void NvGtkHost::erase_touch_id(GdkEventSequence* seq) {
+  if (seq != nullptr) touch_ids_.erase(seq);
+}
+
+void NvGtkHost::clear_raw_pointer_release_if(uint64_t gen) noexcept {
+  if (raw_release_gen_ == gen) raw_pointer_handled_release_ = false;
+}
+
 uint32_t NvGtkHost::dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                          uint8_t pointer_type, uint8_t button, uint16_t buttons,
                                          const NvPointerExt* ext, uint64_t timestamp_us) {
@@ -223,10 +247,15 @@ uint32_t NvGtkHost::dispatch_raw_pointer(NvInteractionEvent kind, float x, float
   const auto alive = alive_;
   const uint32_t outcome =
       session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
-  if (!alive->load(std::memory_order_acquire)) return 0u;
-  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u) {
-    raw_pointer_handled_release_ = (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u;
-  } else if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
+  if (!alive->load(std::memory_order_acquire)) return outcome;
+  constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u &&
+      (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u && (outcome & kClaim) == 0u) {
+    raw_pointer_handled_release_ = true;
+    const uint64_t gen = ++raw_release_gen_;
+    auto* ctx = new GtkReleaseClearCtx{alive_, this, gen};
+    g_idle_add_full(G_PRIORITY_HIGH, &clear_gtk_raw_release_idle, ctx, nullptr);
+  } else {
     raw_pointer_handled_release_ = false;
   }
   sync_views();
@@ -350,6 +379,9 @@ void NvGtkHost::clear_top_layer_scrims() {
   }
   scrim_pool_.clear();
   active_scrim_count_ = 0u;
+  touch_ids_.clear();
+  raw_pointer_handled_release_ = false;
+  ++raw_release_gen_;
 }
 
 std::optional<host::ScrimColor> NvGtkHost::scrim_color(size_t index) const noexcept {

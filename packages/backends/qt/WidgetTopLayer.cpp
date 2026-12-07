@@ -100,6 +100,7 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
         NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
     switch (t) {
       case QEvent::MouseButtonPress:
+      case QEvent::MouseButtonDblClick:
       case QEvent::MouseMove:
       case QEvent::MouseButtonRelease: {
         auto* me = static_cast<QMouseEvent*>(event);
@@ -109,9 +110,10 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
         last_type_ = t;
         last_ts_ = me->timestamp();
         const QPointF p = host_->owner_->mapFromGlobal(me->globalPosition());
-        const NvInteractionEvent kind = t == QEvent::MouseButtonPress ? NV_INTERACTION_EVENT_POINTER_DOWN
-                                        : t == QEvent::MouseButtonRelease ? NV_INTERACTION_EVENT_POINTER_UP
-                                                                          : NV_INTERACTION_EVENT_POINTER_MOVE;
+        const NvInteractionEvent kind =
+            (t == QEvent::MouseButtonPress || t == QEvent::MouseButtonDblClick) ? NV_INTERACTION_EVENT_POINTER_DOWN
+            : t == QEvent::MouseButtonRelease ? NV_INTERACTION_EVENT_POINTER_UP
+                                              : NV_INTERACTION_EVENT_POINTER_MOVE;
         const uint32_t outcome = host_->dispatch_raw_pointer(
             kind, static_cast<float>(p.x()), static_cast<float>(p.y()), 1u, NV_POINTER_TYPE_MOUSE,
             qt_button_code(me->button()), qt_buttons_mask(me->buttons()), nullptr,
@@ -171,7 +173,11 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
           agg |= host_->dispatch_raw_pointer(kind, static_cast<float>(p.x()), static_cast<float>(p.y()),
                                              static_cast<uint32_t>(pt.id()), ptype, 0u, btns, ext_ptr, ts_us);
         }
-        return (agg & kSwallow) != 0u;
+        if ((agg & kSwallow) != 0u) {
+          event->accept();
+          return true;
+        }
+        return false;
       }
       default:
         return false;
@@ -208,13 +214,31 @@ uint32_t NvQtWidget::Impl::dispatch_raw_pointer(NvInteractionEvent kind, float x
                                                 uint8_t pointer_type, uint8_t button, uint16_t buttons,
                                                 const NvPointerExt* ext, uint64_t timestamp_us) {
   if (tearing_down_ || !session_ || !session_->has_app()) return 0u;
+  const auto alive = alive_token();
   const uint32_t outcome =
       session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
-  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u) {
-    raw_pointer_handled_release_ = (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u;
-  } else if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
+  if (!alive->load(std::memory_order_acquire)) return outcome;
+  constexpr uint32_t kSwallow =
+      NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u &&
+      (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u && (outcome & kSwallow) == 0u) {
+    raw_pointer_handled_release_ = true;
+    const uint64_t gen = ++raw_release_gen_;
+    std::weak_ptr<std::atomic<bool>> weak_alive = alive;
+    if (owner_ != nullptr) {
+      QMetaObject::invokeMethod(
+          owner_,
+          [weak_alive, this, gen] {
+            if (const auto a = weak_alive.lock(); a && a->load(std::memory_order_acquire) && raw_release_gen_ == gen) {
+              raw_pointer_handled_release_ = false;
+            }
+          },
+          Qt::QueuedConnection);
+    }
+  } else {
     raw_pointer_handled_release_ = false;
   }
+  (void)sync();
   return outcome;
 }
 

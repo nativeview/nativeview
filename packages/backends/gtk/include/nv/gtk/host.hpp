@@ -214,6 +214,9 @@ class NvGtkHost {
                                 uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us);
   /// Consumes whether the immediately preceding raw pointer release already targeted a node.
   bool consume_raw_pointer_release() noexcept;
+  void clear_raw_pointer_release_if(uint64_t gen) noexcept;
+  uint32_t touch_id_for(GdkEventSequence* seq, bool create);
+  void erase_touch_id(GdkEventSequence* seq);
   [[nodiscard]] size_t view_count() const noexcept { return tree_.size(); }
   [[nodiscard]] uint32_t surface_id() const noexcept { return config_.surface_id; }
   [[nodiscard]] uint32_t host_instance_id() const noexcept { return host_instance_id_; }
@@ -367,6 +370,9 @@ class NvGtkHost {
   size_t active_scrim_count_ = 0u;
   GtkEventController* press_gesture_ = nullptr;  // capture-phase raw pointer & top-layer controller on `overlay_wrapper_`
   bool raw_pointer_handled_release_ = false;
+  uint64_t raw_release_gen_ = 0u;
+  std::unordered_map<GdkEventSequence*, uint32_t> touch_ids_;
+  uint32_t next_touch_id_ = 2u;
   host::OverlayFocusRestore modal_focus_;
   bool background_inert_ = false;
   bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard

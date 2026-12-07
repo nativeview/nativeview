@@ -253,6 +253,7 @@ class NvQtWidget::Impl final : public QtHost {
   NvQtWidget* owner_;
   QWidget* content_root_ = nullptr;
   bool raw_pointer_handled_release_ = false;
+  uint64_t raw_release_gen_ = 0u;
   std::vector<QtNodeView*> open_overlays_;  // mounted overlay roots (last handoff)
   std::vector<QtNodeView*> prev_overlays_;  // scratch: the handoff before
   std::vector<QWidget*> scrim_pool_;        // owned `NvQtScrimWidget`s

@@ -135,7 +135,7 @@ class NvWinHost {
   bool scroll_into_view(uint32_t node_id);
   /// Scrolls the innermost scroll container under `(x, y)` that can still move by `(dx, dy)`
   /// (chaining outwards at its edges); `true` when one moved.
-  bool wheel_at(float x, float y, float dx, float dy);
+  bool wheel_at(float x, float y, float dx, float dy, uint64_t timestamp_us = 0u);
   /// `NV_CURSOR_KIND_*` at `(x, y)`: the nearest explicit cursor, `POINTER` over links, else `AUTO`.
   [[nodiscard]] uint8_t cursor_at(float x, float y) const;
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.

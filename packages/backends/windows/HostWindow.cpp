@@ -543,7 +543,8 @@ void NvWinHostWindow::on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal) {
   // horizontal tilt right (positive WM_MOUSEHWHEEL) scrolls right (+dx).
   const float dx = horizontal ? step : (shift_horizontal ? -step : 0.0f);
   const float dy = (horizontal || shift_horizontal) ? 0.0f : -step;
-  (void)host_->wheel_at(dip(pt.x), dip(pt.y), dx, dy);
+  const uint64_t ts_us = static_cast<uint64_t>(static_cast<uint32_t>(::GetMessageTime())) * 1000ULL;
+  (void)host_->wheel_at(dip(pt.x), dip(pt.y), dx, dy, ts_us);
 }
 
 void NvWinHostWindow::on_native_tab(void* user, bool reverse) {

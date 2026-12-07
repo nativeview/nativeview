@@ -20,6 +20,7 @@ namespace nv::qt {
 NvQtWidget::Impl::Impl(NvQtWidget* owner, QtHostConfig config) : QtHost(owner, config), owner_(owner) {
   install_accessible_factory();
   owner_->setAttribute(Qt::WA_Hover, true);
+  owner_->setAttribute(Qt::WA_AcceptTouchEvents, true);
   content_root_ = new QWidget(owner_);
   content_root_->setAttribute(Qt::WA_NoSystemBackground, true);
   content_root_->setAutoFillBackground(false);

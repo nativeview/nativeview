@@ -64,8 +64,10 @@ void QtHost::create_session() {
   }
   (void)session_->runtime().set_paragraph_measurer(&QtHost::measure_trampoline, &QtHost::hit_test_trampoline, this);
   session_->set_event_sink(sink_);
-  auto report_gestures = [this] {
-    if (!session_) return;
+  std::weak_ptr<std::atomic<bool>> alive = alive_;
+  auto report_gestures = [alive, this] {
+    const auto a = alive.lock();
+    if (!a || !a->load(std::memory_order_acquire) || !session_) return;
     if (const QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
       NvGestureSettings s{};
       s.mouse_drag_slop_px = static_cast<float>(std::max(0, hints->startDragDistance()));
@@ -83,7 +85,6 @@ void QtHost::create_session() {
   // Runtime wakes (paired frames, timers) arrive on any thread, also the owner thread in the
   // middle of `attach` / `restore_state`: always queue a pump on the UI thread (never run it
   // inline, which would re-enter the session), dropped once the host is gone.
-  std::weak_ptr<std::atomic<bool>> alive = alive_;
   QObject* ui = ui_;
   session_->set_wake_poster([alive, ui, this] {
     QMetaObject::invokeMethod(
