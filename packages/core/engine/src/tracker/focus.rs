@@ -49,9 +49,13 @@ impl InteractionTracker {
         if let Some(next) = target {
             self.push_candidate_id(next);
         }
+        let changed = self.focused != target;
         self.focused = target;
         self.focus_modality = modality;
         self.focused_is_text_entry = target.is_some() && is_text_entry;
+        if changed && (modality != FocusModality::Pointer || target != Some(self.click.target)) {
+            self.reset_click_count();
+        }
         self.finalize_dirty()
     }
 

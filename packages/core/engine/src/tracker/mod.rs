@@ -17,7 +17,7 @@ mod focus;
 pub mod pointers;
 
 use nativeview_abi::hash::HashSet;
-use nativeview_abi::NodeId;
+use nativeview_abi::{NodeId, TimestampUs};
 use nativeview_tables::interaction::{resolve_focus_visible, FocusModality, InteractionState};
 
 use crate::focus::FocusAnchor;
@@ -29,6 +29,16 @@ pub use pointers::{
 };
 
 const MAX_CHAIN_DEPTH: usize = 256;
+
+/// Zero-alloc W3C click-count (`detail`) state for consecutive primary pointer presses.
+#[derive(Debug, Clone, Copy, Default)]
+struct ClickTracker {
+    target: NodeId,
+    kind: u8,
+    xy: [f32; 2],
+    down_ts: TimestampUs,
+    count: u32,
+}
 
 /// Reusable stateful interaction tracker (see the module docs).
 #[derive(Debug, Clone, Default)]
@@ -46,6 +56,8 @@ pub struct InteractionTracker {
     drag_over_chain: Vec<NodeId>,
     /// Active pointers and their capture.
     pointers: PointerTable,
+    /// Consecutive primary-press click-count state (drives `Press.click_count()` & text-input multi-click).
+    click: ClickTracker,
     focused: Option<NodeId>,
     focus_modality: FocusModality,
     last_input_modality: FocusModality,
@@ -131,6 +143,43 @@ impl InteractionTracker {
     #[inline]
     pub fn pointers_mut(&mut self) -> &mut PointerTable {
         &mut self.pointers
+    }
+
+    /// Advances the W3C click count (`detail`) for a primary button-0 press on `target` at `xy`
+    /// and `ts`, chaining consecutive presses within `double_tap_ms` and `max_dist_px`.
+    pub fn record_primary_down(
+        &mut self,
+        kind: PointerType,
+        target: NodeId,
+        xy: [f32; 2],
+        ts: TimestampUs,
+        double_tap_ms: u32,
+        max_dist_px: f32,
+    ) -> u32 {
+        let dx = xy[0] - self.click.xy[0];
+        let dy = xy[1] - self.click.xy[1];
+        let max_us = u64::from(double_tap_ms).saturating_mul(1_000);
+        let in_chain = !target.is_null()
+            && self.click.target == target
+            && self.click.kind == kind.as_u8()
+            && ts.0 >= self.click.down_ts.0
+            && (ts.0 - self.click.down_ts.0) <= max_us
+            && (dx * dx + dy * dy) <= max_dist_px * max_dist_px;
+        let count = if in_chain { self.click.count.saturating_add(1) } else { 1 };
+        self.click = ClickTracker { target, kind: kind.as_u8(), xy, down_ts: ts, count };
+        count
+    }
+
+    /// Current W3C click count (`>= 1`) of the active or most recent primary press.
+    #[inline]
+    pub fn click_count(&self) -> u32 {
+        self.click.count.max(1)
+    }
+
+    /// Resets the consecutive click-count chain (called on key / IME / focus change / cancel).
+    #[inline]
+    pub fn reset_click_count(&mut self) {
+        self.click = ClickTracker::default();
     }
 
     /// `(pointer, capture target)` of the primary pointer, when it is captured.

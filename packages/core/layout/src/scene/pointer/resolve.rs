@@ -247,6 +247,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let kind = p.phase;
         let active = self.interaction.pointers().get(p.key).is_some();
         if kind == InteractionEvent::PointerDown {
+            self.interaction.reset_click_count();
+            if !active && p.press.is_some_and(|t| t.modal_barrier) {
+                match self.interaction.pointers_mut().begin(p.key, p.button, [p.x, p.y], p.timestamp, NodeId::NULL) {
+                    Ok(slot) => {
+                        slot.blocked = true;
+                        r.outcome = PointerOutcomeFlags::MODAL_BARRIER;
+                    }
+                    Err(_) => self.refuse(em, out, p, r),
+                }
+                return false;
+            }
             if active {
                 if let Some(s) = self.interaction.pointers_mut().get_mut(p.key) {
                     s.buttons |= button_bit(p.button);
@@ -259,7 +270,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
             }
         }
-        let primary = self.interaction.pointers().get(p.key).map_or(em.primary, |s| s.primary);
+        let slot_before = self.interaction.pointers().get(p.key).copied();
+        let primary = slot_before.map_or(em.primary, |s| s.primary);
         let em = em.with(p.key, primary);
         let cap = self.settle_capture(store, &em, out);
         if let Some(cap) = cap {
@@ -269,11 +281,28 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             r.outcome.insert(PointerOutcomeFlags::TARGETED);
             em.push(out, kind, hit, EventFlags::EMPTY);
         }
-        if kind == InteractionEvent::PointerUp && self.interaction.pointers_mut().release_button(p.key, p.button) == Some(0) {
-            let _ = self.interaction.pointers_mut().end(p.key);
-            if let Some(cap) = cap {
-                em.push(out, InteractionEvent::LostPointerCapture, cap, EventFlags::EMPTY);
+        let mut context_target = None;
+        if kind == InteractionEvent::PointerUp {
+            if p.button == 2
+                && cap.is_none()
+                && let Some(slot) = slot_before
+                && slot.buttons == button_bit(2)
+                && let Some(hit) = p.hit
+                && !slot.down_target.is_null()
+            {
+                context_target = Self::common_ancestor(store, slot.down_target, hit)
+                    .filter(|&t| !self.is_subtree_disabled(store, t) && has_ancestor_listener(store, t, InteractionEvent::ContextMenu));
             }
+            if self.interaction.pointers_mut().release_button(p.key, p.button) == Some(0) {
+                let _ = self.interaction.pointers_mut().end(p.key);
+                if let Some(cap) = cap {
+                    em.push(out, InteractionEvent::LostPointerCapture, cap, EventFlags::EMPTY);
+                }
+            }
+        }
+        if let Some(target) = context_target {
+            out.push_context_menu(em.surface, target, p.timestamp, p.x, p.y);
+            r.outcome.insert(PointerOutcomeFlags::TARGETED | PointerOutcomeFlags::CONSUMED);
         }
         false
     }
@@ -312,6 +341,22 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 return false;
             }
         };
+        if primary {
+            let click_target = p.hit.or(p.painted).unwrap_or(NodeId::NULL);
+            let max_dist = if p.key.kind == PointerType::Touch {
+                self.gesture.touch_slop_dp
+            } else {
+                self.gesture.mouse_drag_slop_px
+            };
+            r.click_count = self.interaction.record_primary_down(
+                p.key.kind,
+                click_target,
+                at,
+                p.timestamp,
+                self.gesture.double_tap_ms.0,
+                max_dist,
+            );
+        }
         let em = em.with(p.key, primary);
         self.emit_transitions(&em, out);
         if em.boundary_from_down_chain() {
@@ -401,10 +446,30 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.emit_down_chain(store, &em, out, slot.down_target, InteractionEvent::PointerLeave);
         }
         if let Some(clicked) = end.clicked {
-            out.push_press(em.surface, clicked, p.timestamp, p.x, p.y);
+            let detail = self.interaction.click_count();
+            out.push_press_with_detail(em.surface, clicked, p.timestamp, p.x, p.y, detail);
             r.clicked = Some(clicked);
+            r.click_count = detail;
         }
         true
+    }
+
+    /// Deepest node shared by `a`'s and `b`'s ancestor chains (zero allocations).
+    fn common_ancestor(store: &NodeStore, a: NodeId, b: NodeId) -> Option<NodeId> {
+        let mut cur = b;
+        for _ in 0..crate::MAX_TREE_DEPTH {
+            if !store.is_connected(cur) {
+                return None;
+            }
+            if nativeview_engine::is_within_subtree(store, a, cur) {
+                return Some(cur);
+            }
+            match store.parent(cur) {
+                Some(p) if p != cur => cur = p,
+                _ => return None,
+            }
+        }
+        None
     }
 
     fn apply_cancel(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> bool {

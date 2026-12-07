@@ -364,3 +364,25 @@ pub(crate) fn apply_capture_request(
         let _ = start_capture(captures, pid, req.node, el);
     }
 }
+
+/// Lazy `contextmenu` delegate (attached iff a `ContextMenu` listener exists): right-click, touch
+/// long-press, and Menu / Shift+F10 are unified natively by the browser. Calls `preventDefault()`
+/// only when an enabled NV listener handles the event.
+pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks) -> DomListenerGuard {
+    let (r, sinks, scratch) = (root.clone(), sinks.clone(), ChainScratch::default());
+    on_root(root, "contextmenu", move |ev| {
+        let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() else { return };
+        let Some(el) = target_to_element(ev.target()) else { return };
+        collect_ancestors_into(&el, &r, &mut scratch.borrow_mut());
+        let chain = scratch.borrow();
+        let target = {
+            let st = sinks.state.borrow();
+            let disabled = chain.iter().any(|(cid, cel)| st.is_disabled(*cid) || is_dom_disabled(cel));
+            (!disabled).then(|| chain.iter().find(|(cid, _)| st.listens::<Interaction>(*cid, InteractionEvent::ContextMenu)).map(|&(cid, _)| cid)).flatten()
+        };
+        if let Some(id) = target {
+            ev.prevent_default();
+            sinks.emit(|q, sid, ts| q.push_context_menu(sid, id, ts, me.client_x() as f32, me.client_y() as f32));
+        }
+    })
+}

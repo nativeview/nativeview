@@ -3,8 +3,6 @@
 mod key;
 mod ops;
 
-use std::time::{Duration, Instant};
-
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_text_input::{TextInput, TextInputEvent, TextInputEventBufExt};
 use nativeview_backend_skia::{
@@ -28,9 +26,6 @@ pub use ops::{
     sanitize_pasted_multiline, sanitize_pasted_single_line, FocusedKeyAction,
 };
 pub(crate) use ops::{apply_text_change, cursor_index_at_x_inner, effective_value};
-
-const MULTI_CLICK_MAX_INTERVAL: Duration = Duration::from_millis(400);
-const MULTI_CLICK_MAX_DIST_SQ: f32 = 36.0; // 6.0 logical px
 
 impl SkiaEditHandler for TextInputSkiaSystem {
     #[inline]
@@ -58,7 +53,6 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             .and_then(|id| store.try_row::<TextInput>(id))
             .map_or(0, |t| t.value_gen());
         st.dragging_node = None;
-        st.reset_multi_click();
         st.bump_focus_gen();
     }
 
@@ -319,40 +313,22 @@ impl SkiaEditHandler for TextInputSkiaSystem {
         text_engine: &CosmicTextEngine,
         node: NodeId,
         x: f32,
-        y: f32,
+        _y: f32,
         visual_rect: LayoutRect,
+        click_count: u32,
     ) -> bool {
         let mut st = self.lock_state();
         if st.focus.focused_node != Some(node) || !is_text_input_node(store, node) {
             st.dragging_node = None;
-            st.reset_multi_click();
             return false;
         }
-        let now = Instant::now();
-        let dx = x - st.last_click_pos.0;
-        let dy = y - st.last_click_pos.1;
-        let in_chain = st.last_click_node == Some(node)
-            && st
-                .last_click_time
-                .is_some_and(|t| now.duration_since(t) <= MULTI_CLICK_MAX_INTERVAL)
-            && (dx * dx + dy * dy) <= MULTI_CLICK_MAX_DIST_SQ;
-
-        let click_count = if in_chain {
-            match st.last_click_count {
-                1 => 2,
-                2 => 3,
-                _ => 1,
-            }
-        } else {
-            1
-        };
-
+        let phase = ((click_count.max(1) - 1) % 3) + 1;
         let hit_idx = cursor_index_at_x_inner(&st, store, text_engine, node, visual_rect, x)
             .unwrap_or(st.focus.caret_byte_index);
         let prev_sel = (st.focus.selection_anchor, st.focus.caret_byte_index);
         let val = effective_value(&st, store, node).unwrap_or_default();
 
-        match click_count {
+        match phase {
             2 => {
                 let (w_start, w_end) = word_bounds_at(&val, hit_idx);
                 st.focus.caret_byte_index = clamp_grapheme_boundary(&val, w_end);
@@ -372,10 +348,6 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 st.dragging_node = Some(node);
             }
         }
-        st.last_click_time = Some(now);
-        st.last_click_pos = (x, y);
-        st.last_click_node = Some(node);
-        st.last_click_count = click_count;
 
         let changed = (st.focus.selection_anchor, st.focus.caret_byte_index) != prev_sel;
         if changed {
@@ -411,10 +383,6 @@ impl SkiaEditHandler for TextInputSkiaSystem {
 
     fn clear_pointer_drag(&self) {
         self.lock_state().dragging_node = None;
-    }
-
-    fn reset_multi_click(&self) {
-        self.lock_state().reset_multi_click();
     }
 
     fn is_dragging_selection(&self) -> bool {

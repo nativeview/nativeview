@@ -141,8 +141,9 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
     ) -> EditKeyOutcome;
 
     /// Handles a primary pointer press on focused `node` (caret placement, multi-click
-    /// word/paragraph selection, and drag-selection initiation). Returns `true` if caret or
-    /// selection changed.
+    /// word/paragraph selection from core `click_count`, and drag-selection initiation). Returns
+    /// `true` if caret or selection changed.
+    #[allow(clippy::too_many_arguments)]
     fn handle_pointer_down(
         &self,
         store: &NodeStore,
@@ -151,6 +152,7 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
         x: f32,
         y: f32,
         visual_rect: LayoutRect,
+        click_count: u32,
     ) -> bool;
 
     /// Handles pointer movement while drag-selecting inside a focused editable control.
@@ -166,9 +168,6 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
 
     /// Ends any active drag selection (pointer up / leave / focus change).
     fn clear_pointer_drag(&self);
-
-    /// Resets multi-click tracking (on key / IME / focus change).
-    fn reset_multi_click(&self);
 
     /// Returns `true` while a pointer drag-selection gesture is active.
     fn is_dragging_selection(&self) -> bool;

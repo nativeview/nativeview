@@ -80,6 +80,8 @@ pub struct PointerResolution {
     pub relayout: bool,
     /// Primary release over the press chain: the `Press` target.
     pub clicked: Option<NodeId>,
+    /// Primary press or release W3C click count (`detail`, `>= 1` when set; `0` otherwise).
+    pub click_count: u32,
     /// The sample's pointer is captured after it (the capture target).
     pub capture: Option<NodeId>,
     /// Primary button-0 `Down`: the deepest painted node (hosts reuse it for press focus).
@@ -178,6 +180,12 @@ impl PointerProbe {
                 }
                 probe.press = Some(press);
             }
+        } else if phase == InteractionEvent::PointerDown
+            && probe.button == 2
+            && scene.topmost_modal().is_some()
+        {
+            let painted = hit.hit_painted(store, x, y);
+            probe.press = Some(scene.top_layer_press_at(store, painted, |ro| hit.overlay_contains(store, ro, x, y)));
         }
         Some(probe)
     }

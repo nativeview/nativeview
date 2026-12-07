@@ -57,7 +57,7 @@ fn keyframe() -> Vec<u8> {
         tx.edit::<Layout>(id).width(Length::points(w)).height(Length::points(h));
     }
     tx.edit::<Interaction>(TRACK).listeners(all).capture_mode(PointerCaptureMode::OnPrimaryDown);
-    tx.edit::<Interaction>(PLAIN).listeners(all);
+    tx.edit::<Interaction>(PLAIN).listeners(all.with(InteractionEvent::ContextMenu));
     tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Column);
     tx.set_children(TRACK, &[THUMB]);
     tx.set_children(NodeId::ROOT, &[TRACK, PLAIN]);
@@ -297,4 +297,32 @@ fn ten_pointer_down_move_up_cancel_overflow_and_capture_allocate_nothing() {
         }
     });
     assert_eq!(allocs, 0, "10-pointer capture / overflow / cancel cycles must not allocate");
+}
+
+#[test]
+fn runtime_synthesizes_context_menu_for_unconsumed_menu_and_shift_f10_keys() {
+    let (mut rt, log) = runtime(false);
+    // Focus PLAIN by clicking it, then press Shift+F10 and ContextMenu.
+    let _ = raw(&mut rt, Down, NV_POINTER_TYPE_MOUSE, 1, 50.0, 60.0);
+    let _ = raw(&mut rt, Up, NV_POINTER_TYPE_MOUSE, 1, 50.0, 60.0);
+    let _ = take(&log);
+
+    let mut focus = EventBatchBuf::with_capacity(1, 0);
+    focus.push_focus(SurfaceId::ROOT, PLAIN, TimestampUs(10));
+    let _ = rt.dispatch_events_with_outcome(focus.as_validated()).expect("focus");
+    let _ = take(&log);
+
+    let mut keys = EventBatchBuf::with_capacity(2, 32);
+    keys.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(20), "F10", "F10", EventFlags::MOD_SHIFT, 0);
+    let out = rt.dispatch_events_with_outcome(keys.as_validated()).expect("shift+f10");
+    assert!(out.disposition.is_consumed());
+    let rows = take(&log);
+    assert!(rows.iter().any(|r| r.0 == InteractionEvent::ContextMenu && r.1 == PLAIN), "expected ContextMenu on PLAIN: {rows:?}");
+
+    keys.clear();
+    keys.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(30), "ContextMenu", "ContextMenu", EventFlags::EMPTY, 0);
+    let out2 = rt.dispatch_events_with_outcome(keys.as_validated()).expect("menu key");
+    assert!(out2.disposition.is_consumed());
+    let rows2 = take(&log);
+    assert!(rows2.iter().any(|r| r.0 == InteractionEvent::ContextMenu && r.1 == PLAIN), "expected ContextMenu on PLAIN: {rows2:?}");
 }

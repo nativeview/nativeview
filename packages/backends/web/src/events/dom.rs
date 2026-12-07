@@ -184,6 +184,7 @@ pub(crate) struct RootEventDelegator {
     /// `click` delegate plus the `mousedown` keep-focus guard (`data-nv-keep-focus` press
     /// targets are pressable, so both live exactly while any `Press` listener does).
     click: Option<[DomListenerGuard; 2]>,
+    contextmenu: Option<DomListenerGuard>,
     focusin: Option<DomListenerGuard>,
     focusout: Option<DomListenerGuard>,
     scroll: Option<DomListenerGuard>,
@@ -233,6 +234,7 @@ impl RootEventDelegator {
             captures: Rc::new(RefCell::new(PointerCaptures::default())),
             entered_chain: crate::pointer_dom::SharedHover::default(),
             click: None,
+            contextmenu: None,
             focusin: None,
             focusout: None,
             scroll: None,
@@ -332,6 +334,7 @@ impl RootEventDelegator {
         }
 
         let want_click = st.tracker.has_active_of::<Interaction>(InteractionEvent::Press);
+        let want_contextmenu = st.tracker.has_active_of::<Interaction>(InteractionEvent::ContextMenu);
         let want_focusin = st.tracker.has_active_of::<Interaction>(InteractionEvent::Focus);
         let want_focusout =
             st.tracker.has_active_of::<Interaction>(InteractionEvent::Blur) || any_control_active;
@@ -353,11 +356,8 @@ impl RootEventDelegator {
             st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerEnter)
                 || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerLeave);
 
-        sync_listener_slot!(
-            self.click,
-            want_click,
-            [self.attach_click(), self.attach_keep_focus_mousedown()]
-        );
+        sync_listener_slot!(self.click, want_click, [self.attach_click(), self.attach_keep_focus_mousedown()]);
+        sync_listener_slot!(self.contextmenu, want_contextmenu, crate::pointer_dom::attach_contextmenu(&self.root, &self.sinks));
         sync_listener_slot!(self.focusin, want_focusin, self.attach_focusin());
         sync_listener_slot!(self.focusout, want_focusout, self.attach_focusout());
         sync_listener_slot!(self.scroll, want_scroll, self.attach_scroll());
@@ -502,8 +502,8 @@ impl RootEventDelegator {
             {
                 ev.prevent_default();
             }
-            let (x, y) = (me.client_x() as f32, me.client_y() as f32);
-            sinks.emit(|q, sid, ts| q.push_press(sid, id, ts, x, y));
+            let (x, y, detail) = (me.client_x() as f32, me.client_y() as f32, me.detail().max(1) as u32);
+            sinks.emit(|q, sid, ts| q.push_press_with_detail(sid, id, ts, x, y, detail));
         })
     }
 

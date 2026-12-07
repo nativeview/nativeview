@@ -14,7 +14,6 @@ pub mod geometry;
 mod paint;
 
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
 
 use nativeview_backend_skia::{
     CosmicTextEngine, DirectPaintCtx, PluginCanvas, SkiaEditHandler, SkiaPaintPhase,
@@ -39,19 +38,9 @@ pub(crate) struct TextInputSkiaState {
     pub(crate) focus_gen: u64,
     pub(crate) last_value_gen: u32,
     pub(crate) dragging_node: Option<NodeId>,
-    pub(crate) last_click_time: Option<Instant>,
-    pub(crate) last_click_pos: (f32, f32),
-    pub(crate) last_click_node: Option<NodeId>,
-    pub(crate) last_click_count: u8,
 }
 
 impl TextInputSkiaState {
-    pub(crate) fn reset_multi_click(&mut self) {
-        self.last_click_time = None;
-        self.last_click_node = None;
-        self.last_click_count = 0;
-    }
-
     #[inline]
     pub(crate) fn bump_focus_gen(&mut self) {
         self.focus_gen = self.focus_gen.wrapping_add(1).max(1);

@@ -17,9 +17,9 @@
 
 use std::convert::Infallible;
 
-use nativeview_abi::DispatchResult;
-use nativeview_engine::ext::input::{DefaultAction, Disposition};
-use nativeview_store::{EventBatchBuf, EventFlags, NodeId, ValidatedEvent, ValidatedEvents};
+use nativeview_abi::{DispatchResult, InteractionEvent, ROOT_NODE_ID};
+use nativeview_engine::ext::input::{has_ancestor_listener, DefaultAction, Disposition};
+use nativeview_store::{EventBatchBuf, EventFlags, NodeId, NodeStore, ValidatedEvent, ValidatedEvents};
 
 use super::{LaidOutScene, close_request_owner};
 use crate::StoreLayoutEngine;
@@ -49,6 +49,44 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn close_request_target(&self) -> Option<NodeId> {
         close_request_owner(self.open_overlays())
+    }
+
+    /// Synthesizes one `InteractionEvent::ContextMenu` into `out` (cleared first) for an
+    /// unconsumed `ContextMenu` / `Shift+F10` key down, targeting the focused node (or `ev.node()`
+    /// when it targets an explicit unfocused node) at the center of its layout box when an enabled
+    /// ancestor listens for `ContextMenu`. Zero allocations once `out` has capacity 1.
+    pub fn synthesize_context_menu_key(
+        &self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        out: &mut EventBatchBuf,
+    ) -> bool {
+        out.clear();
+        if !ev.is_context_menu_key_down() {
+            return false;
+        }
+        let ev_node = ev.node();
+        let target = match self.interaction.focused().filter(|&f| store.is_connected(f)) {
+            Some(f)
+                if ev_node.is_null()
+                    || ev_node == ROOT_NODE_ID
+                    || nativeview_engine::is_within_subtree(store, f, ev_node) =>
+            {
+                f
+            }
+            _ if !ev_node.is_null() && store.is_connected(ev_node) => ev_node,
+            _ => ROOT_NODE_ID,
+        };
+        if self.is_subtree_disabled(store, target)
+            || !has_ancestor_listener(store, target, InteractionEvent::ContextMenu)
+        {
+            return false;
+        }
+        let (x, y) = self
+            .layout_of(target)
+            .map_or((0.0, 0.0), |r| (r.x + r.width * 0.5, r.y + r.height * 0.5));
+        out.push_context_menu(ev.surface(), target, ev.timestamp(), x, y);
+        true
     }
 
     /// Dispatches `events` through `dispatch`, cut after every close key (a batch without one is

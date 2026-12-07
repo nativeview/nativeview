@@ -56,6 +56,20 @@ impl EventBatchBuf {
         x: f32,
         y: f32,
     ) {
+        self.push_press_with_detail(surface, node, timestamp, x, y, 0);
+    }
+
+    /// Pushes `InteractionEvent::Press` carrying W3C `UIEvent.detail` (click count) in `payload[2]`.
+    #[inline]
+    pub fn push_press_with_detail(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        x: f32,
+        y: f32,
+        detail: u32,
+    ) {
         self.push_event(
             NV_TABLE_INTERACTION,
             surface,
@@ -63,7 +77,7 @@ impl EventBatchBuf {
             timestamp,
             InteractionEvent::Press,
             EventFlags::EMPTY,
-            [x.to_bits(), y.to_bits(), 0, 0, 0, 0],
+            [x.to_bits(), y.to_bits(), detail, 0, 0, 0],
             &[],
         );
     }

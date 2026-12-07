@@ -202,22 +202,24 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Routes a primary pointer press on `node_id` to its [`SkiaEditHandler`] (caret placement,
-    /// multi-click word/paragraph selection, and drag-selection initiation).
+    /// multi-click word/paragraph selection driven by core `click_count`, and drag-selection
+    /// initiation).
     pub fn handle_focused_pointer_down(
         &mut self,
         store: &NodeStore,
         next_focus: Option<NodeId>,
         x: f32,
         y: f32,
+        click_count: u32,
     ) -> bool {
         let Some(id) = self.focused_node.filter(|&fid| next_focus == Some(fid)) else {
             self.clear_focused_pointer_drag();
-            self.reset_focused_multi_click();
+            self.reset_click_count();
             return false;
         };
         let Some(sys) = self.table_registry.edit_system_for(store, id).cloned() else {
             self.clear_focused_pointer_drag();
-            self.reset_focused_multi_click();
+            self.reset_click_count();
             return false;
         };
         let Some(handler) = sys.edit_handler() else {
@@ -226,8 +228,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let Some(visual_rect) = self.visual_rect_of(store, id) else {
             return false;
         };
-        let changed =
-            handler.handle_pointer_down(store, self.text_engine.as_ref(), id, x, y, visual_rect);
+        let changed = handler.handle_pointer_down(
+            store,
+            self.text_engine.as_ref(),
+            id,
+            x,
+            y,
+            visual_rect,
+            click_count,
+        );
         if changed {
             self.invalidate_node_paint(store, id);
         }
@@ -255,11 +264,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .for_each_edit_handler(|h| h.clear_pointer_drag());
     }
 
-    /// Resets multi-click tracking across registered [`SkiaEditHandler`]s.
+    /// Resets core multi-click tracking (on key / IME / focus change).
     #[inline]
-    pub fn reset_focused_multi_click(&self) {
-        self.table_registry
-            .for_each_edit_handler(|h| h.reset_multi_click());
+    pub fn reset_click_count(&mut self) {
+        self.layout_tree.scene_mut().interaction_tracker_mut().reset_click_count();
     }
 
     /// Returns `true` while any [`SkiaEditHandler`] is actively drag-selecting.

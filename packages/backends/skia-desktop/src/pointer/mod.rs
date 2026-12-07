@@ -124,7 +124,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let sel_changed = {
             let (store, backend) = self.replica.store_and_backend_mut();
-            backend.handle_focused_pointer_down(store, next_focus, x, y)
+            backend.handle_focused_pointer_down(store, next_focus, x, y, r.click_count)
         };
         if sel_changed {
             if let Some(fid) = resolved_next {

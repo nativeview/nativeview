@@ -19,6 +19,11 @@ fn sync_focus_batch(
 ) -> bool {
     let mut changed = false;
     for ev in events.iter() {
+        if ev.interaction() == Some(InteractionEvent::KeyDown)
+            && let Some(sc) = scene.as_deref_mut()
+        {
+            sc.interaction_tracker_mut().reset_click_count();
+        }
         changed |= sync_incoming_focus_event(store, scene.as_deref_mut(), headless_focused, &ev);
     }
     changed
@@ -212,11 +217,10 @@ impl RuntimeInner {
         events: ValidatedEvents<'_>,
         close_done: &mut bool,
     ) -> (bool, Disposition) {
-        let Some(app) = self.app.as_mut() else {
-            return (false, Disposition::PassThrough);
-        };
-        let state = &mut self.state;
-        let Some(scene) = state.scene.as_ref() else {
+        if self.state.scene.is_none() {
+            let Some(app) = self.app.as_mut() else {
+                return (false, Disposition::PassThrough);
+            };
             let dirty = app.dispatch_events(events);
             let close_req = app.take_close_request();
             let unconsumed_key = app.take_unconsumed_key();
@@ -232,21 +236,26 @@ impl RuntimeInner {
                 Disposition::PassThrough
             };
             return (dirty, disp);
-        };
+        }
 
         let mut dirty = false;
         let mut disposition = Disposition::PassThrough;
         let mut trigger = None;
+        let mut ctx_menu_trigger = None;
         let mut rest = events;
         loop {
             let end = rest
                 .iter()
-                .position(|ev| ev.is_close_request_key_down())
+                .position(|ev| ev.is_close_request_key_down() || ev.is_context_menu_key_down())
                 .map_or(rest.len(), |i| i + 1);
             let (part, tail) = rest.split_at(end);
-            let part_dirty = app.dispatch_events(part);
-            let close_req = app.take_close_request();
-            let unconsumed_key = app.take_unconsumed_key();
+            let (part_dirty, close_req, unconsumed_key) = {
+                let Some(app) = self.app.as_mut() else {
+                    break;
+                };
+                let d = app.dispatch_events(part);
+                (d, app.take_close_request(), app.take_unconsumed_key())
+            };
             dirty |= part_dirty;
             if part_dirty
                 && !unconsumed_key
@@ -257,11 +266,12 @@ impl RuntimeInner {
             {
                 disposition = merge_disposition(disposition, Disposition::Consumed);
             }
-            if close_req
-                && let Some(key) = end.checked_sub(1).and_then(|last| part.get(last))
-                && key.is_close_request_key_down()
-            {
-                trigger = Some(key);
+            if let Some(key) = end.checked_sub(1).and_then(|last| part.get(last)) {
+                if close_req && key.is_close_request_key_down() {
+                    trigger = Some(key);
+                } else if (unconsumed_key || !part_dirty) && key.is_context_menu_key_down() {
+                    ctx_menu_trigger = Some(key);
+                }
             }
             if tail.is_empty() {
                 break;
@@ -271,13 +281,38 @@ impl RuntimeInner {
         if let Some(trigger) = trigger
             && !*close_done
         {
-            let close_disp = CloseRequestAction(scene).run(&trigger, &mut state.close_request_batch);
+            let close_disp = {
+                let scene = self.state.scene.as_ref().expect("checked scene.is_some()");
+                CloseRequestAction(scene).run(&trigger, &mut self.state.close_request_batch)
+            };
             if close_disp.is_consumed() {
                 *close_done = true;
                 disposition = merge_disposition(disposition, close_disp);
-                dirty |= app.dispatch_events(state.close_request_batch.as_validated());
-                let _ = app.take_close_request();
-                let _ = app.take_unconsumed_key();
+                let close_batch = std::mem::take(&mut self.state.close_request_batch);
+                if let Some(app) = self.app.as_mut() {
+                    dirty |= app.dispatch_events(close_batch.as_validated());
+                    let _ = app.take_close_request();
+                    let _ = app.take_unconsumed_key();
+                }
+                self.state.close_request_batch = close_batch;
+            }
+        }
+        if let Some(key) = ctx_menu_trigger {
+            let synthesized = {
+                let (store, _, state) = self.split_store_and_state();
+                state.scene.as_ref().is_some_and(|scene| {
+                    scene.synthesize_context_menu_key(store, &key, &mut state.close_request_batch)
+                })
+            };
+            if synthesized {
+                disposition = merge_disposition(disposition, Disposition::Consumed);
+                let ctx_batch = std::mem::take(&mut self.state.close_request_batch);
+                if let Some(app) = self.app.as_mut() {
+                    dirty |= app.dispatch_events(ctx_batch.as_validated());
+                    let _ = app.take_close_request();
+                    let _ = app.take_unconsumed_key();
+                }
+                self.state.close_request_batch = ctx_batch;
             }
         }
         (dirty, disposition)
@@ -306,6 +341,7 @@ impl RuntimeInner {
                 .iter()
                 .position(|ev| {
                     ev.is_close_request_key_down()
+                        || ev.is_context_menu_key_down()
                         || ev.interaction().is_some_and(|k| da_mask.contains(k))
                 })
                 .map_or(rest.len(), |i| i + 1);
@@ -362,6 +398,31 @@ impl RuntimeInner {
                         }
                         self.state.close_request_batch = close_batch;
                     }
+                }
+            }
+
+            // Built-in context-menu key (`ContextMenu` / `Shift+F10`): runs when unconsumed by the app.
+            if !handled_by_close_request
+                && (unconsumed_key || !part_dirty)
+                && let Some(ev) = boundary_ev
+                && ev.is_context_menu_key_down()
+            {
+                let synthesized = {
+                    let (store, _, state) = self.split_store_and_state();
+                    state.scene.as_ref().is_some_and(|scene| {
+                        scene.synthesize_context_menu_key(store, &ev, &mut state.close_request_batch)
+                    })
+                };
+                if synthesized {
+                    handled_by_close_request = true;
+                    disposition = merge_disposition(disposition, Disposition::Consumed);
+                    let ctx_batch = std::mem::take(&mut self.state.close_request_batch);
+                    if let Some(app) = self.app.as_mut() {
+                        dirty |= app.dispatch_events(ctx_batch.as_validated());
+                        let _ = app.take_close_request();
+                        let _ = app.take_unconsumed_key();
+                    }
+                    self.state.close_request_batch = ctx_batch;
                 }
             }
 

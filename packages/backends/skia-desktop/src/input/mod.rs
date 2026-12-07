@@ -67,7 +67,7 @@ pub(crate) fn press_focus_at(
 
 impl<A: DesktopApp> DesktopSession<A> {
     pub(crate) fn reset_multi_click(&mut self) {
-        self.replica.backend().reset_focused_multi_click();
+        self.replica.backend_mut().reset_click_count();
     }
 
     pub(crate) fn finalize_input_turn(

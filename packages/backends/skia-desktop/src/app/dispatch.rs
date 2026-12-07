@@ -13,7 +13,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// dispatch dirtied app state. Zero steady-state allocations.
     pub(crate) fn dispatch_app_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let app = &mut self.app;
-        let handled = self
+        let mut handled = self
             .replica
             .backend()
             .layout_tree()
@@ -21,6 +21,24 @@ impl<A: DesktopApp> DesktopSession<A> {
             .dispatch_routing_close_request(events, &mut self.close_request_batch, |ev| {
                 DispatchResult::new(app.dispatch_events(ev), app.take_close_request())
             });
+        if !handled
+            && let Some(key) = events.iter().filter(|ev| ev.is_context_menu_key_down()).last()
+            && self
+                .replica
+                .backend()
+                .layout_tree()
+                .scene()
+                .synthesize_context_menu_key(
+                    self.replica.store(),
+                    &key,
+                    &mut self.close_request_batch,
+                )
+        {
+            handled |= self
+                .app
+                .dispatch_events(self.close_request_batch.as_validated());
+            let _ = self.app.take_close_request();
+        }
         self.apply_pointer_capture_requests();
         handled
     }

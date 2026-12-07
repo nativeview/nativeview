@@ -548,3 +548,91 @@ fn targeted_events_pass_through_untouched_and_steady_state_allocates_nothing() {
     });
     assert_eq!(allocs, 0, "steady-state pointer resolution allocated {allocs} times");
 }
+
+#[test]
+fn click_count_tracks_double_and_triple_clicks_with_os_timeout_and_slop() {
+    let mut f = Fx::new(None);
+    f.scene.set_gesture_settings(nativeview_abi::runtime::NvGestureSettings {
+        double_tap_ms: nativeview_abi::DurationMs(250),
+        mouse_drag_slop_px: 4.0,
+        ..Default::default()
+    });
+    let click_at = |f: &mut Fx, ts_ms: u64, x: f32, y: f32| -> (u32, u32) {
+        f.raw.clear();
+        f.raw.push_pointer_raw(S, TimestampUs(ts_ms * 1_000), Down, x, y, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+        f.out.clear();
+        let down = f.scene.resolve_pointer(&f.store, &f.raw.as_validated().get(0).unwrap(), &mut f.out).unwrap();
+        f.raw.clear();
+        f.raw.push_pointer_raw(S, TimestampUs((ts_ms + 10) * 1_000), Up, x, y, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+        f.out.clear();
+        let _ = f.scene.resolve_pointer(&f.store, &f.raw.as_validated().get(0).unwrap(), &mut f.out).unwrap();
+        let press_detail = f.out.as_validated().iter().find(|e| e.interaction() == Some(Press)).unwrap().click_count();
+        (down.click_count, press_detail)
+    };
+    assert_eq!(click_at(&mut f, 100, 10.0, 10.0), (1, 1));
+    assert_eq!(click_at(&mut f, 200, 12.0, 11.0), (2, 2));
+    assert_eq!(click_at(&mut f, 300, 11.0, 12.0), (3, 3));
+    // Past double_tap_ms resets to 1.
+    assert_eq!(click_at(&mut f, 700, 11.0, 12.0), (1, 1));
+    // Past slop resets to 1.
+    assert_eq!(click_at(&mut f, 750, 30.0, 12.0), (1, 1));
+    // Different target resets to 1.
+    assert_eq!(click_at(&mut f, 800, 210.0, 12.0), (1, 1));
+}
+
+#[test]
+fn right_click_and_context_menu_keys_synthesize_context_menu_and_respect_modal() {
+    let mut f = Fx::new(None);
+    {
+        let mut changes = ChangeSet::default();
+        let mut tx = f.store.tx();
+        tx.edit::<Interaction>(f.a).listeners(all_pointer_events().with(InteractionEvent::ContextMenu));
+        tx.commit_into(&mut changes);
+    }
+    let send_btn2 = |f: &mut Fx, phase: InteractionEvent, x: f32, y: f32, buttons: u16| -> PointerResolution {
+        f.raw.clear();
+        f.raw.push_pointer_raw(
+            S,
+            TimestampUs(10_000),
+            phase,
+            x,
+            y,
+            1,
+            buttons,
+            NV_POINTER_TYPE_MOUSE,
+            EventFlags::EMPTY.with_pointer_button(2),
+        );
+        f.out.clear();
+        f.scene.resolve_pointer(&f.store, &f.raw.as_validated().get(0).unwrap(), &mut f.out).unwrap()
+    };
+    let _ = send_btn2(&mut f, Down, 20.0, 25.0, 4);
+    let r = send_btn2(&mut f, Up, 20.0, 25.0, 0);
+    assert!(r.outcome.contains(O::CONSUMED));
+    let cm = f.out.as_validated().iter().find(|e| e.interaction() == Some(InteractionEvent::ContextMenu));
+    assert_eq!(cm.map(|e| (e.node(), e.x(), e.y())), Some((f.a, 20.0, 25.0)));
+    assert!(f.out.as_validated().iter().all(|e| e.interaction() != Some(Press)), "right-click never emits Press");
+
+    // Keyboard ContextMenu / Shift+F10 targets focused node at its layout box center.
+    let _ = f.scene.set_focus_in_store(&f.store, Some(f.a), nativeview_tables::interaction::FocusModality::Keyboard);
+    let mut key_buf = EventBatchBuf::with_capacity(2, 16);
+    key_buf.push_key_down(S, NodeId::ROOT, TimestampUs(20_000), "ContextMenu", "ContextMenu", EventFlags::EMPTY, 0);
+    key_buf.push_key_down(S, NodeId::ROOT, TimestampUs(21_000), "F10", "F10", EventFlags::MOD_SHIFT, 0);
+    for key in key_buf.as_validated().iter() {
+        assert!(f.scene.synthesize_context_menu_key(&f.store, &key, &mut f.out));
+        let ev = f.out.as_validated().get(0).unwrap();
+        assert_eq!((ev.interaction(), ev.node(), ev.x(), ev.y()), (Some(InteractionEvent::ContextMenu), f.a, 50.0, 25.0));
+    }
+
+    // Right-click outside an open modal is blocked by MODAL_BARRIER (no background ContextMenu).
+    let mut fm = Fx::new(Some((OverlayLayer::Modal, OverlayFlags::OPEN)));
+    {
+        let mut changes = ChangeSet::default();
+        let mut tx = fm.store.tx();
+        tx.edit::<Interaction>(fm.a).listeners(all_pointer_events().with(InteractionEvent::ContextMenu));
+        tx.commit_into(&mut changes);
+    }
+    let r_down = send_btn2(&mut fm, Down, 20.0, 25.0, 4);
+    assert_eq!((r_down.outcome, fm.out.len()), (O::MODAL_BARRIER, 0));
+    let r_up = send_btn2(&mut fm, Up, 20.0, 25.0, 0);
+    assert_eq!((r_up.outcome, fm.out.len()), (O::MODAL_BARRIER, 0));
+}

@@ -248,6 +248,7 @@ impl InteractionTracker {
             let _ = self.no_transition();
             return PointerEnd { slot, clicked: None };
         }
+        self.reset_click_count();
         self.next_chain_scratch.clear();
         self.snapshot_pointer_candidates();
         self.entered_scratch.clear();
@@ -267,6 +268,7 @@ impl InteractionTracker {
     /// Cancels every pointer interaction (window blur): ends every pointer and clears `:hover`,
     /// `:active` and `:drag-over` (zero-alloc steady state).
     pub fn pointer_cancel_all(&mut self) -> &[NodeId] {
+        self.reset_click_count();
         self.next_chain_scratch.clear();
         self.snapshot_pointer_candidates();
         self.exited_scratch.clear();
@@ -331,6 +333,9 @@ impl InteractionTracker {
             slot.capture = NodeId::NULL;
             slot.pending_capture = NodeId::NULL;
             slot.claimed = false;
+        }
+        if before.primary {
+            self.reset_click_count();
         }
         let _ = self.clear_active_of(key);
         Some(before)

@@ -311,6 +311,28 @@ impl ValidatedEvent<'_> {
         let count = self.pointer_ext()?.coalesced_count as usize;
         (index < count).then(|| NvPointerSample::read(self.bytes(), index)).flatten()
     }
+
+    /// W3C click count (`UIEvent.detail`) stored in `payload[2]` of `InteractionEvent::Press`
+    /// (always `>= 1`: `0` from callers that did not supply a detail defaults to `1`).
+    #[inline(always)]
+    pub const fn click_count(&self) -> u32 {
+        let n = self.raw().payload[2];
+        if n == 0 { 1 } else { n }
+    }
+
+    /// A non-composing, non-repeat `KeyDown` that requests a context menu (`ContextMenu` with no
+    /// modifiers, or `Shift+F10` with no other modifiers).
+    #[inline]
+    pub fn is_context_menu_key_down(&self) -> bool {
+        self.interaction() == Some(InteractionEvent::KeyDown)
+            && !self.is_composing()
+            && !self.repeat()
+            && !self.meta()
+            && !self.ctrl()
+            && !self.alt()
+            && ((self.key() == "ContextMenu" && !self.shift())
+                || (self.key() == "F10" && self.shift()))
+    }
 }
 
 impl EventBatchBuf {

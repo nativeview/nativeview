@@ -255,6 +255,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
             _: f32,
             _: f32,
             _: LayoutRect,
+            _: u32,
         ) -> bool {
             false
         }
@@ -269,7 +270,6 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
             None
         }
         fn clear_pointer_drag(&self) {}
-        fn reset_multi_click(&self) {}
         fn is_dragging_selection(&self) -> bool { false }
         fn handle_a11y_edit(
             &self,
