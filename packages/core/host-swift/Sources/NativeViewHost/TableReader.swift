@@ -176,9 +176,9 @@ public struct FieldSpec: Hashable, Sendable {
     }
 }
 
-/// Decoded `nativeview_store::Length` (f32 bits with a 2-bit unit tag in the low mantissa bits).
+/// Decoded `nativeview_store::Length` (f32 bits with a 2-bit primary tag and 5-bit extended sub-tags).
 public struct LengthValue: Equatable, Sendable {
-    public enum Unit: UInt8, Sendable { case points = 0, percent = 1, auto = 2 }
+    public enum Unit: UInt8, Sendable { case points = 0, percent = 1, auto = 2, cqw = 3, cqh = 4, cqi = 5, cqb = 6 }
 
     public let unit: Unit
     public let value: Float
@@ -188,12 +188,19 @@ public struct LengthValue: Equatable, Sendable {
         self.value = value
     }
 
-    /// Every bit pattern decodes; the unused tag `11` normalizes to `auto` like Rust.
+    /// Every bit pattern decodes; primary tag `11` and unknown sub-tags under `10` normalize to `auto` with value 0.
     public init(word: UInt32) {
-        switch word & 3 {
-        case 0: self.init(unit: .points, value: Float(bitPattern: word & ~3))
-        case 1: self.init(unit: .percent, value: Float(bitPattern: word & ~3))
-        case 2: self.init(unit: .auto, value: Float(bitPattern: word & ~3))
+        switch word & nvLengthTagMask {
+        case nvLengthTagPoints: self.init(unit: .points, value: Float(bitPattern: word & ~nvLengthTagMask))
+        case nvLengthTagPercent: self.init(unit: .percent, value: Float(bitPattern: word & ~nvLengthTagMask))
+        case nvLengthTagExt:
+            switch word & nvLengthExtMask {
+            case nvLengthExtCqw: self.init(unit: .cqw, value: Float(bitPattern: word & ~nvLengthExtMask))
+            case nvLengthExtCqh: self.init(unit: .cqh, value: Float(bitPattern: word & ~nvLengthExtMask))
+            case nvLengthExtCqi: self.init(unit: .cqi, value: Float(bitPattern: word & ~nvLengthExtMask))
+            case nvLengthExtCqb: self.init(unit: .cqb, value: Float(bitPattern: word & ~nvLengthExtMask))
+            default: self.init(unit: .auto, value: 0)
+            }
         default: self.init(unit: .auto, value: 0)
         }
     }

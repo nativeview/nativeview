@@ -86,6 +86,12 @@ void runTableScene(Check c) {
   c.eq(LengthValue.decode(0x42480001), const LengthValue(LengthUnit.percent, 50), 'percent');
   c.eq(LengthValue.decode(2), const LengthValue(LengthUnit.auto, 0), 'auto');
   c.eq(LengthValue.decode(0x3F800003), const LengthValue(LengthUnit.auto, 0), 'tag 11');
+  c.eq(LengthValue.decode(0x42480006), const LengthValue(LengthUnit.cqw, 50), 'cqw');
+  c.eq(LengthValue.decode(0x41C8000A), const LengthValue(LengthUnit.cqh, 25), 'cqh');
+  c.eq(LengthValue.decode(0x4120000E), const LengthValue(LengthUnit.cqi, 10), 'cqi');
+  c.eq(LengthValue.decode(0x42960012), const LengthValue(LengthUnit.cqb, 75), 'cqb');
+  c.eq(LengthValue.decode(0x42480016), const LengthValue(LengthUnit.auto, 0), 'unknown ext sub-tag');
+  c.eq(LengthValue.decodeOpt(0x42480006 ^ 3), const LengthValue(LengthUnit.cqw, 50), 'opt cqw');
   const rgba = Rgba(0x80402010);
   c.that(rgba.r == 0x10 && rgba.g == 0x20 && rgba.b == 0x40 && rgba.a == 0x80, 'rgba');
 

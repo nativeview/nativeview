@@ -9,6 +9,7 @@
 #define NV_HOST_TABLE_WORD_H
 
 #include "api.h"
+#include "../generated/nv_abi.generated.h"
 
 /* Mirrors Rust `nativeview_abi::table::FieldKind` (`#[repr(u8)]`). */
 typedef enum NvFieldKind {
@@ -71,8 +72,17 @@ typedef struct NvTableDesc {
   const uint8_t* word_effects; /* `words` entries */
 } NvTableDesc;
 
-/* Mirrors Rust `nativeview_store::Length`: f32 bits with a 2-bit unit tag in the low mantissa bits. */
-typedef enum NvLengthUnit { NV_LENGTH_POINTS = 0, NV_LENGTH_PERCENT = 1, NV_LENGTH_AUTO = 2 } NvLengthUnit;
+/* Mirrors Rust `nativeview_store::Length`: f32 bits with a 2-bit primary tag (`00` px, `01` %, `10` ext)
+ * and 5-bit sub-tags under `10` (`auto`, `cqw`, `cqh`, `cqi`, `cqb`). */
+typedef enum NvLengthUnit {
+  NV_LENGTH_POINTS = 0,
+  NV_LENGTH_PERCENT = 1,
+  NV_LENGTH_AUTO = 2,
+  NV_LENGTH_CQW = 3,
+  NV_LENGTH_CQH = 4,
+  NV_LENGTH_CQI = 5,
+  NV_LENGTH_CQB = 6
+} NvLengthUnit;
 
 /* Mirrors Rust `nativeview_store::GridLine`: 16-bit CSS Grid line placement (`Auto`, `Line`, `Span`). */
 typedef enum NvGridLineKind {
@@ -88,7 +98,6 @@ typedef struct NvGridLine {
 } NvGridLine;
 
 #define NV_MAX_TABLE_WORDS 32u
-#define NV_LENGTH_TAG_MASK 3u
 #define NV_GRID_LINE_TAG_SHIFT 14u
 #define NV_GRID_LINE_TAG_NICHE 0xC000u
 #define NV_GRID_LINE_PAYLOAD_MASK 0x3FFFu
@@ -112,15 +121,33 @@ NV_INLINE int32_t nv_field_i32(uint32_t word, NvFieldSpec f) {
   return nv_bits_sign_extend(nv_field_bits(word, f), f.bits);
 }
 
-/* Tag `11` is unused by Rust and normalizes to `auto`, so every bit pattern is valid. */
+/* Primary tag `11` and unknown sub-tags under `10` normalize to `auto`, so every bit pattern is valid. */
 NV_INLINE NvLengthUnit nv_length_unit(uint32_t word) {
   const uint32_t tag = word & NV_LENGTH_TAG_MASK;
-  return tag == 0u ? NV_LENGTH_POINTS : tag == 1u ? NV_LENGTH_PERCENT : NV_LENGTH_AUTO;
+  if (tag == NV_LENGTH_TAG_POINTS) return NV_LENGTH_POINTS;
+  if (tag == NV_LENGTH_TAG_PERCENT) return NV_LENGTH_PERCENT;
+  if (tag != NV_LENGTH_TAG_EXT) return NV_LENGTH_AUTO;
+  switch (word & NV_LENGTH_EXT_MASK) {
+    case NV_LENGTH_EXT_CQW: return NV_LENGTH_CQW;
+    case NV_LENGTH_EXT_CQH: return NV_LENGTH_CQH;
+    case NV_LENGTH_EXT_CQI: return NV_LENGTH_CQI;
+    case NV_LENGTH_EXT_CQB: return NV_LENGTH_CQB;
+    default: return NV_LENGTH_AUTO;
+  }
 }
 
-/* Raw `f32` bits of a length's magnitude (tag bits cleared; the unused tag `11` decodes to 0). */
+/* Raw `f32` bits of a length's magnitude (tag/sub-tag bits cleared; `auto`/unknown decodes to 0). */
 NV_INLINE uint32_t nv_length_value_bits(uint32_t word) {
-  return (word & NV_LENGTH_TAG_MASK) == NV_LENGTH_TAG_MASK ? 0u : word & ~NV_LENGTH_TAG_MASK;
+  const uint32_t tag = word & NV_LENGTH_TAG_MASK;
+  if (tag == NV_LENGTH_TAG_POINTS || tag == NV_LENGTH_TAG_PERCENT) return word & ~NV_LENGTH_TAG_MASK;
+  if (tag == NV_LENGTH_TAG_EXT) {
+    const uint32_t ext = word & NV_LENGTH_EXT_MASK;
+    if (ext == NV_LENGTH_EXT_CQW || ext == NV_LENGTH_EXT_CQH || ext == NV_LENGTH_EXT_CQI ||
+        ext == NV_LENGTH_EXT_CQB) {
+      return word & ~NV_LENGTH_EXT_MASK;
+    }
+  }
+  return 0u;
 }
 
 /* Decodes a 16-bit packed `GridLine` word (unused tag `11` normalizes to `Auto`). */

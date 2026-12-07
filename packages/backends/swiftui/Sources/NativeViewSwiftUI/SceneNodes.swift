@@ -169,7 +169,7 @@ public struct NvRuntimeTables {
                 switch len.unit {
                 case .points: return CGFloat(len.value)
                 case .percent: return CGFloat(len.value) / 100.0 * basis
-                case .auto: return 0
+                case .auto, .cqw, .cqh, .cqi, .cqb: return 0
                 }
             }
             top += resolve(NvTables.Layout.paddingTop, basis: rect.width)

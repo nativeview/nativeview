@@ -50,6 +50,11 @@ test('field specs, lengths, colors', () => {
   assert.deepEqual(decodeLength(0x4248_0001), { unit: LengthUnit.Percent, value: 50 });
   assert.deepEqual(decodeLength(2), { unit: LengthUnit.Auto, value: 0 });
   assert.deepEqual(decodeLength(0x3f80_0003), { unit: LengthUnit.Auto, value: 0 });
+  assert.deepEqual(decodeLength(0x4248_0006), { unit: LengthUnit.Cqw, value: 50 });
+  assert.deepEqual(decodeLength(0x41c8_000a), { unit: LengthUnit.Cqh, value: 25 });
+  assert.deepEqual(decodeLength(0x4120_000e), { unit: LengthUnit.Cqi, value: 10 });
+  assert.deepEqual(decodeLength(0x4296_0012), { unit: LengthUnit.Cqb, value: 75 });
+  assert.deepEqual(decodeLength(0x4248_0016), { unit: LengthUnit.Auto, value: 0 });
   assert.deepEqual(rgba(0x8040_2010), { r: 0x10, g: 0x20, b: 0x40, a: 0x80 });
 });
 

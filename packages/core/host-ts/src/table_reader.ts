@@ -5,7 +5,20 @@
  * belongs to raw `NodeId` `owners[r]` (unsorted), found in O(1) through the published paged
  * node-index → row index. Out-of-range reads throw `RangeError`.
  */
-import { NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN } from './generated/nv_abi.generated.ts';
+import {
+  NV_LENGTH_EXT_CQB,
+  NV_LENGTH_EXT_CQH,
+  NV_LENGTH_EXT_CQI,
+  NV_LENGTH_EXT_CQW,
+  NV_LENGTH_EXT_MASK,
+  NV_LENGTH_TAG_EXT,
+  NV_LENGTH_TAG_MASK,
+  NV_LENGTH_TAG_PERCENT,
+  NV_LENGTH_TAG_POINTS,
+  NV_ROW_INDEX_NO_PAGE,
+  NV_ROW_INDEX_PAGE_BITS,
+  NV_ROW_INDEX_PAGE_LEN,
+} from './generated/nv_abi.generated.ts';
 import { Key64 } from './key64.ts';
 
 /** Low bits of a raw `NodeId` holding its slot index (`index: 24 | generation: 8`). */
@@ -159,7 +172,7 @@ export function extractSigned(f: FieldSpec, value: number): number {
   return f.bits >= 32 ? value | 0 : (extractBits(f, value) << (32 - f.bits)) >> (32 - f.bits);
 }
 
-export const LengthUnit = { Points: 0, Percent: 1, Auto: 2 } as const;
+export const LengthUnit = { Points: 0, Percent: 1, Auto: 2, Cqw: 3, Cqh: 4, Cqi: 5, Cqb: 6 } as const;
 export type LengthUnit = (typeof LengthUnit)[keyof typeof LengthUnit];
 
 /** Decoded `nativeview_store::Length` (f32 bits with a 2-bit unit tag in the low mantissa bits). */
@@ -192,11 +205,22 @@ export function f64FromBits(lo: number, hi: number): number {
   return FLOAT_SCRATCH.getFloat64(0, true);
 }
 
-/** Every bit pattern decodes; the unused tag `11` normalizes to `auto` with value 0, like Rust. */
+/** Every bit pattern decodes; primary tag `11` and unknown sub-tags under `10` normalize to `auto` with value 0. */
 export function decodeLength(word: number): LengthValue {
-  const tag = word & 3;
-  if (tag === 3) return { unit: LengthUnit.Auto, value: 0 };
-  return { unit: tag as LengthUnit, value: f32FromBits(word & ~3) };
+  const tag = word & NV_LENGTH_TAG_MASK;
+  if (tag === NV_LENGTH_TAG_POINTS) return { unit: LengthUnit.Points, value: f32FromBits(word & ~NV_LENGTH_TAG_MASK) };
+  if (tag === NV_LENGTH_TAG_PERCENT) return { unit: LengthUnit.Percent, value: f32FromBits(word & ~NV_LENGTH_TAG_MASK) };
+  if (tag === NV_LENGTH_TAG_EXT) {
+    const value = f32FromBits(word & ~NV_LENGTH_EXT_MASK);
+    switch (word & NV_LENGTH_EXT_MASK) {
+      case NV_LENGTH_EXT_CQW: return { unit: LengthUnit.Cqw, value };
+      case NV_LENGTH_EXT_CQH: return { unit: LengthUnit.Cqh, value };
+      case NV_LENGTH_EXT_CQI: return { unit: LengthUnit.Cqi, value };
+      case NV_LENGTH_EXT_CQB: return { unit: LengthUnit.Cqb, value };
+      default: return { unit: LengthUnit.Auto, value: 0 };
+    }
+  }
+  return { unit: LengthUnit.Auto, value: 0 };
 }
 
 /** Every 16-bit pattern decodes; the unused tag `11` normalizes to `Auto` with value 0, like Rust. */

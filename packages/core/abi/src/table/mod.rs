@@ -38,6 +38,33 @@ nativeview_abi_macros::abi_consts! {
     /// [`NvTableView::row_index_dir`] entry of a node-index range that has no page.
     #[nativeview_abi(hex)]
     pub const NV_ROW_INDEX_NO_PAGE: u32 = u32::MAX;
+
+    /// Primary 2-bit tag mask in a packed `Length` word (`00` points, `01` percent, `10` ext, `11` niche).
+    pub const NV_LENGTH_TAG_MASK: u32 = 0x03;
+    /// Primary `Length` tag: logical points (`px`).
+    pub const NV_LENGTH_TAG_POINTS: u32 = 0x00;
+    /// Primary `Length` tag: percentage (`%`).
+    pub const NV_LENGTH_TAG_PERCENT: u32 = 0x01;
+    /// Primary `Length` tag: extended sub-tagged unit (`auto` or `cqw`/`cqh`/`cqi`/`cqb`).
+    pub const NV_LENGTH_TAG_EXT: u32 = 0x02;
+    /// 5-bit extended sub-tag mask when `(word & NV_LENGTH_TAG_MASK) == NV_LENGTH_TAG_EXT`.
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_MASK: u32 = 0x1F;
+    /// Extended `Length` sub-tag: `auto`.
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_AUTO: u32 = 0x02;
+    /// Extended `Length` sub-tag: `cqw` (1% of query container width).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_CQW: u32 = 0x06;
+    /// Extended `Length` sub-tag: `cqh` (1% of query container height).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_CQH: u32 = 0x0A;
+    /// Extended `Length` sub-tag: `cqi` (1% of query container inline size).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_CQI: u32 = 0x0E;
+    /// Extended `Length` sub-tag: `cqb` (1% of query container block size).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_CQB: u32 = 0x12;
 }
 
 nativeview_abi_macros::abi_aliases! {

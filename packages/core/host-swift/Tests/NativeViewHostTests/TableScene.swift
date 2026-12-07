@@ -70,6 +70,11 @@ final class TableSceneTests: XCTestCase {
         XCTAssertEqual(LengthValue(word: 0x4248_0001), LengthValue(unit: .percent, value: 50))
         XCTAssertEqual(LengthValue(word: 2), LengthValue(unit: .auto, value: 0))
         XCTAssertEqual(LengthValue(word: 0x3F80_0003), LengthValue(unit: .auto, value: 0))
+        XCTAssertEqual(LengthValue(word: 0x4248_0006), LengthValue(unit: .cqw, value: 50))
+        XCTAssertEqual(LengthValue(word: 0x41C8_000A), LengthValue(unit: .cqh, value: 25))
+        XCTAssertEqual(LengthValue(word: 0x4120_000E), LengthValue(unit: .cqi, value: 10))
+        XCTAssertEqual(LengthValue(word: 0x4296_0012), LengthValue(unit: .cqb, value: 75))
+        XCTAssertEqual(LengthValue(word: 0x4248_0016), LengthValue(unit: .auto, value: 0))
         XCTAssertEqual(Rgba(packed: 0x8040_2010).r, 0x10)
         XCTAssertEqual(Rgba(packed: 0x8040_2010).a, 0x80)
     }

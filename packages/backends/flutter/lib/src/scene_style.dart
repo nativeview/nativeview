@@ -100,7 +100,7 @@ final class NvTextStyle {
   /// Resolves an explicit line height: `auto` (or valid `0`) resets to normal (`null`), whereas
   /// invalid (NaN / infinite / negative) values inherit [fallback].
   static double? _lineHeight(LengthValue lh, double fontSize, double? fallback) => switch (lh.unit) {
-        LengthUnit.auto => null,
+        LengthUnit.auto || LengthUnit.cqw || LengthUnit.cqh || LengthUnit.cqi || LengthUnit.cqb => null,
         LengthUnit.points => !lh.value.isFinite || lh.value < 0
             ? fallback
             : lh.value > 0

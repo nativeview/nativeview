@@ -44,17 +44,17 @@ impl ContainerUnit {
 pub struct Length(pub u32);
 
 impl Length {
-    const TAG_MASK: u32 = 0b11;
-    const TAG_POINTS: u32 = 0b00;
-    const TAG_PERCENT: u32 = 0b01;
-    const TAG_EXT: u32 = 0b10;
+    const TAG_MASK: u32 = nativeview_abi::table::NV_LENGTH_TAG_MASK;
+    const TAG_POINTS: u32 = nativeview_abi::table::NV_LENGTH_TAG_POINTS;
+    const TAG_PERCENT: u32 = nativeview_abi::table::NV_LENGTH_TAG_PERCENT;
+    const TAG_EXT: u32 = nativeview_abi::table::NV_LENGTH_TAG_EXT;
 
-    const EXT_MASK: u32 = 0b1_1111;
-    const EXT_AUTO: u32 = 0b0_0010;
-    const EXT_CQW: u32 = 0b0_0110;
-    const EXT_CQH: u32 = 0b0_1010;
-    const EXT_CQI: u32 = 0b0_1110;
-    const EXT_CQB: u32 = 0b1_0010;
+    const EXT_MASK: u32 = nativeview_abi::table::NV_LENGTH_EXT_MASK;
+    const EXT_AUTO: u32 = nativeview_abi::table::NV_LENGTH_EXT_AUTO;
+    const EXT_CQW: u32 = nativeview_abi::table::NV_LENGTH_EXT_CQW;
+    const EXT_CQH: u32 = nativeview_abi::table::NV_LENGTH_EXT_CQH;
+    const EXT_CQI: u32 = nativeview_abi::table::NV_LENGTH_EXT_CQI;
+    const EXT_CQB: u32 = nativeview_abi::table::NV_LENGTH_EXT_CQB;
 
     pub const AUTO: Self = Self(Self::EXT_AUTO);
     pub const ZERO: Self = Self(0);

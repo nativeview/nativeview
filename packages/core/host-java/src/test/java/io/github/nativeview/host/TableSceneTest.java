@@ -224,6 +224,16 @@ final class TableSceneTest {
         c.eq(Length.unit(2), Length.AUTO, "auto");
         c.eq(Length.unit(0x3F800003), Length.AUTO, "tag 11");
         c.that(Length.value(0x3F800003) == 0f, "tag 11 value");
+        c.eq(Length.unit(0x42480006), Length.CQW, "cqw");
+        c.that(Length.value(0x42480006) == 50f, "cqw value");
+        c.eq(Length.unit(0x41C8000A), Length.CQH, "cqh");
+        c.that(Length.value(0x41C8000A) == 25f, "cqh value");
+        c.eq(Length.unit(0x4120000E), Length.CQI, "cqi");
+        c.that(Length.value(0x4120000E) == 10f, "cqi value");
+        c.eq(Length.unit(0x42960012), Length.CQB, "cqb");
+        c.that(Length.value(0x42960012) == 75f, "cqb value");
+        c.eq(Length.unit(0x42480016), Length.AUTO, "unknown ext sub-tag");
+        c.that(Length.value(0x42480016) == 0f, "unknown ext sub-tag value");
         c.eq(GridLine.kind(0), GridLine.AUTO, "grid auto");
         c.eq(GridLine.kind(0xC000), GridLine.AUTO, "grid unused tag 11");
         c.eq(GridLine.kind(GridLine.encodeLine(-3)), GridLine.LINE, "grid line kind");

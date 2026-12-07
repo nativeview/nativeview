@@ -7,7 +7,20 @@ library;
 
 import 'dart:typed_data';
 
-import 'generated/nv_abi_const.generated.dart' show nvRowIndexNoPage, nvRowIndexPageBits, nvRowIndexPageLen;
+import 'generated/nv_abi_const.generated.dart'
+    show
+        nvLengthExtCqb,
+        nvLengthExtCqh,
+        nvLengthExtCqi,
+        nvLengthExtCqw,
+        nvLengthExtMask,
+        nvLengthTagExt,
+        nvLengthTagMask,
+        nvLengthTagPercent,
+        nvLengthTagPoints,
+        nvRowIndexNoPage,
+        nvRowIndexPageBits,
+        nvRowIndexPageLen;
 import 'key64.dart';
 
 /// Low bits of a raw `NodeId` holding its slot index (`index: 24 | generation: 8`).
@@ -127,19 +140,32 @@ int _signExtend(int raw, int width) {
   return raw >= sign ? raw - span : raw;
 }
 
-/// Decoded `nativeview_store::Length` (f32 bits with a 2-bit unit tag in the low mantissa bits).
-enum LengthUnit { points, percent, auto }
+/// Decoded `nativeview_store::Length` (f32 bits with a 2-bit primary tag and 5-bit extended sub-tags).
+enum LengthUnit { points, percent, auto, cqw, cqh, cqi, cqb }
 
 final class LengthValue {
   const LengthValue(this.unit, this.value);
 
-  /// Every bit pattern decodes; the unused tag `11` normalizes to `auto` with value 0, like Rust.
+  /// Every bit pattern decodes; primary tag `11` and unknown sub-tags under `10` normalize to `auto` with value 0.
   factory LengthValue.decode(int word) {
-    final tag = word & 3;
-    if (tag == 3) {
-      return const LengthValue(LengthUnit.auto, 0);
+    final tag = word & nvLengthTagMask;
+    if (tag == nvLengthTagPoints) {
+      return LengthValue(LengthUnit.points, f32FromBits(word & ~nvLengthTagMask));
     }
-    return LengthValue(LengthUnit.values[tag], f32FromBits(word & 0xFFFFFFFC));
+    if (tag == nvLengthTagPercent) {
+      return LengthValue(LengthUnit.percent, f32FromBits(word & ~nvLengthTagMask));
+    }
+    if (tag == nvLengthTagExt) {
+      final v = f32FromBits(word & ~nvLengthExtMask);
+      return switch (word & nvLengthExtMask) {
+        nvLengthExtCqw => LengthValue(LengthUnit.cqw, v),
+        nvLengthExtCqh => LengthValue(LengthUnit.cqh, v),
+        nvLengthExtCqi => LengthValue(LengthUnit.cqi, v),
+        nvLengthExtCqb => LengthValue(LengthUnit.cqb, v),
+        _ => const LengthValue(LengthUnit.auto, 0),
+      };
+    }
+    return const LengthValue(LengthUnit.auto, 0);
   }
 
   /// Decodes `Option<Length>` (`OptEncoding.tagXor`: low tag bits `00` = `null`, else XOR `0b11`).

@@ -191,6 +191,16 @@ static void test_table_word(void) {
   CHECK(nv_length_value_bits(2u) == 0u);
   CHECK(nv_length_unit(UINT32_C(0x3F800003)) == NV_LENGTH_AUTO);
   CHECK(nv_length_value_bits(UINT32_C(0x3F800003)) == 0u);
+  CHECK(nv_length_unit(UINT32_C(0x42480006)) == NV_LENGTH_CQW);
+  CHECK(nv_length_value_bits(UINT32_C(0x42480006)) == UINT32_C(0x42480000));
+  CHECK(nv_length_unit(UINT32_C(0x41C8000A)) == NV_LENGTH_CQH);
+  CHECK(nv_length_value_bits(UINT32_C(0x41C8000A)) == UINT32_C(0x41C80000));
+  CHECK(nv_length_unit(UINT32_C(0x4120000E)) == NV_LENGTH_CQI);
+  CHECK(nv_length_value_bits(UINT32_C(0x4120000E)) == UINT32_C(0x41200000));
+  CHECK(nv_length_unit(UINT32_C(0x42960012)) == NV_LENGTH_CQB);
+  CHECK(nv_length_value_bits(UINT32_C(0x42960012)) == UINT32_C(0x42960000));
+  CHECK(nv_length_unit(UINT32_C(0x42480016)) == NV_LENGTH_AUTO);
+  CHECK(nv_length_value_bits(UINT32_C(0x42480016)) == 0u);
   CHECK(nv_color_channel(UINT32_C(0x80402010), 0) == 0x10);
   CHECK(nv_color_channel(UINT32_C(0x80402010), 3) == 0x80);
   CHECK(nv_color_channel(UINT32_C(0x80402010), 4) == 0); /* no shift by 32 (UBSan) */
