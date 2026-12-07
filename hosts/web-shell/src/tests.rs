@@ -10,7 +10,17 @@ use crate::session::*;
     feature = "dev"
 ))]
 use nativeview_abi::{InteractionEvent, TimestampUs, ROOT_NODE_ID};
+#[cfg(all(
+    feature = "app-studio",
+    feature = "app-kitchen-sink",
+    feature = "dev"
+))]
 use nativeview_tables::TestIdExt;
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(feature = "app-studio", feature = "app-kitchen-sink", feature = "dev")
+))]
+#[allow(unused_imports)]
 use nativeview_abi::SurfaceId;
 #[cfg(all(
     feature = "app-studio",
@@ -24,6 +34,11 @@ use nativeview_canvas::Canvas;
     feature = "dev"
 ))]
 use nativeview_image::{Image, ImageFit, ImageSrc, ImageSrcView};
+#[cfg(all(
+    feature = "app-studio",
+    feature = "app-kitchen-sink",
+    feature = "dev"
+))]
 use nativeview_tables::tables::{Interaction, TextContent};
 #[cfg(all(
     feature = "app-studio",

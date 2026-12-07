@@ -8,7 +8,7 @@
 			type="image/svg+xml"
 			href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1120'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%2338bdf8'/%3E%3C/svg%3E"
 		/>
-		<title>Aether Workspace · Native View Engine Web WASM</title>
+		<title>Native View Engine · Web WASM</title>
 		<style>
 			:root {
 				color-scheme: dark;
@@ -106,6 +106,10 @@
 				background: #0b1120;
 			}
 
+			.app-switcher:empty {
+				display: none;
+			}
+
 			.app-tab {
 				padding: 3px 10px;
 				border-radius: 999px;
@@ -186,13 +190,10 @@
 			<header class="topbar">
 				<div class="brand">
 					<span class="brand-dot"></span>
-					<span id="nv-brand-title">Aether Workspace + NV Studio · Web WASM</span>
+					<span id="nv-brand-title">Native View Engine · Web WASM</span>
 				</div>
 				<div class="topbar-right">
-					<nav class="app-switcher" aria-label="NV Web Demo App">
-						<a id="tab-studio" class="app-tab" href="?app=studio" data-active="true">Studio</a>
-						<a id="tab-kitchen-sink" class="app-tab" href="?app=kitchen-sink" data-active="false">Kitchen Sink</a>
-					</nav>
+					<nav id="nv-app-switcher" class="app-switcher" aria-label="NV Web Apps"></nav>
 					<button id="nv-tv-toggle" type="button" class="app-tab" data-testid="shell-tv-toggle" data-active="false" style="display:none;cursor:pointer;background:transparent;border:1px solid var(--border);font:inherit" title="Toggle TV D-Pad & Gamepad Spatial Navigation (?tv=1)">TV D-Pad</button>
 					<a id="nv-reset-btn" class="app-tab" data-testid="shell-reset-btn" href="?reset=1" title="Clear persisted workspace snapshot & state">Reset</a>
 					<div id="nv-status" class="status-pill" data-state="booting">Booting WASM…</div>
@@ -203,56 +204,42 @@
 			</main>
 		</div>
 
-		<script data-nv-app-select>(()=>{let a=document.getElementById("app"),p=(new URL(location).searchParams.get("app")||"studio").toLowerCase();a&&(a.dataset.nvApp=p,a.dataset.nvSchema=p=="kitchen-sink"?2:4)})();</script>
-		<script data-nv-snapshot-boot>(()=>{try{let L=localStorage,D=document,a=D.getElementById('app');if(!a)return;let q=new URL(location).searchParams,g=x=>q.get(x),P=a.dataset.nvApp,V=a.dataset.nvSchema,Z=':'+P+':v'+V,k='nv:snap'+Z,s='nv:state'+Z,e,r,i,S;if(g('reset')==1)return delete L[k],delete L[s];if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\n'))>0))return;let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));if(f!='NV_WEB_SNAPSHOT'||u!=V||n.length-4||!M||o!=r.length)return;S=(t,c,h)=>{t='data-nv-'+t;e=D.querySelector(`[${t}]`)||D.head.appendChild(D.createElement('style'));e.setAttribute(t,'');h&&(e.dataset.nvHashes=h);e.textContent=c};S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nvRestored=1;z&&(e=a.querySelectorAll('.nv-s'),z.replace(/(\d+):(\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))}catch{}})()</script>
+		<script data-nv-snapshot-boot>(()=>{try{let L=localStorage,D=document,a=D.getElementById('app');if(!a)return;let q=new URL(location).searchParams,g=x=>q.get(x),P=(g('app')||a.dataset.nvApp||L['nv:default-app']||'').trim().toLowerCase(),V=a.dataset.nvSchema||'';if(P&&!V){let px='nv:snap:'+P+':v';for(let j=0;j<L.length;j++){let K=L.key(j);if(K&&K.startsWith(px)&&L['nv:state:'+P+':v'+K.slice(px.length)]){V=K.slice(px.length);break}}}let Z=':'+P+':v'+V,k='nv:snap'+Z,s='nv:state'+Z,e,r,i,S;if(g('reset')==1){if(P){let sp='nv:snap:'+P+':v',st='nv:state:'+P+':v';for(let j=L.length-1;j>=0;j--){let K=L.key(j);if(K&&(K.startsWith(sp)||K.startsWith(st)))delete L[K]}}return}if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\n'))>0))return;let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));if(f!='NV_WEB_SNAPSHOT'||u!=V||n.length-4||!M||o!=r.length)return;S=(t,c,h)=>{t='data-nv-'+t;e=D.querySelector(`[${t}]`)||D.head.appendChild(D.createElement('style'));e.setAttribute(t,'');h&&(e.dataset.nvHashes=h);e.textContent=c};S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nvRestored=1;z&&(e=a.querySelectorAll('.nv-s'),z.replace(/(\d+):(\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))}catch{}})()</script>
 		<script data-nv-replay>(()=>{let W=window,K='keydown',D=document,a=D.getElementById('app'),q=[],d=0;if(a){let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,I=t=>(t=t?.closest('[data-nv-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nvId:0,P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;(m||c||k=='Escape'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},L=[['click',e=>{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);(!h||h=='#')&&n&&P({k:'p',id:n,x:e.clientX||0,y:e.clientY||0})}],[K,e=>R(e,I(G(e))||1,1)],['submit',e=>{e.preventDefault();e=G(e);P({k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''})}],['change',e=>{e=G(e)?.dataset;e&&(e.nvDirty=1)}],[K,e=>!e.__n&&R(e,1),W]],T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));T('add');((D.__nvHost??={}).replay??={})['app']=()=>d?[]:(d=1,T('remove'),q.splice(0))}})();</script>
 		<script type="module">
 			const statusEl = document.getElementById("nv-status");
 			const appEl = document.getElementById("app");
 			const brandTitleEl = document.getElementById("nv-brand-title");
-			const tabStudio = document.getElementById("tab-studio");
-			const tabKitchenSink = document.getElementById("tab-kitchen-sink");
+			const switcherEl = document.getElementById("nv-app-switcher");
 			const tvToggleBtn = document.getElementById("nv-tv-toggle");
 			const resetBtn = document.getElementById("nv-reset-btn");
 
 			const params = new URLSearchParams(window.location.search);
-			const appParam = (params.get("app") || "studio").trim().toLowerCase();
-			const isKitchenSink = appParam === "kitchen-sink";
 			const pairParam = (params.get("pair") || "").trim();
 			const pairToken = (params.get("token") || params.get("pair_token") || "").trim();
 			const isPaired = pairParam.length > 0;
-			// `nv dev` hot reload: `?ws=<url>`, or `?dev` for the default `ws://<host>:8089`.
 			const wsParam = (params.get("ws") || "").trim();
 			const hotReloadWsUrl =
 				wsParam === "off" || wsParam === "none"
 					? null
 					: wsParam || (params.has("dev") ? `ws://${window.location.hostname}:8089` : null);
-			// One production bundle per app (`pkg/studio`, `pkg/kitchen-sink`); hot reload and pairing
-			// live only in `pkg/dev` (hosts/web-shell/build.sh). `?bundle=<name>` overrides.
-			const BUNDLES = ["studio", "kitchen-sink", "dev"];
-			const bundleParam = (params.get("bundle") || "").trim().toLowerCase();
-			const bundle = BUNDLES.includes(bundleParam)
-				? bundleParam
-				: isPaired || hotReloadWsUrl
-					? "dev"
-					: isKitchenSink
-						? "kitchen-sink"
-						: "studio";
-			window.__nvBundle = bundle;
 
-			// Preserve any `?ws=...` setting when switching apps via the topbar links.
-			const buildAppHref = (appName) => {
+			if (statusEl && appEl && appEl.dataset.nvRestored === "1") {
+				statusEl.textContent = "Instant snapshot · booting…";
+				statusEl.dataset.state = "connecting";
+			}
+
+			const buildAppHref = (appSlug, defaultApp) => {
 				const next = new URLSearchParams(window.location.search);
 				next.delete("pair");
 				next.delete("token");
 				next.delete("pair_token");
 				next.delete("reset");
-				// A production bundle holds one app; only the dev bundle can switch apps.
 				if (next.get("bundle") !== "dev") next.delete("bundle");
-				if (appName === "studio") {
+				if (appSlug === defaultApp) {
 					next.delete("app");
 				} else {
-					next.set("app", appName);
+					next.set("app", appSlug);
 				}
 				const qs = next.toString();
 				return qs ? `?${qs}` : window.location.pathname;
@@ -267,32 +254,9 @@
 				return `?${next.toString()}`;
 			};
 
-			if (tabStudio) {
-				tabStudio.href = buildAppHref("studio");
-				tabStudio.dataset.active = String(!isPaired && !isKitchenSink);
-			}
-			if (tabKitchenSink) {
-				tabKitchenSink.href = buildAppHref("kitchen-sink");
-				tabKitchenSink.dataset.active = String(!isPaired && isKitchenSink);
-			}
 			if (resetBtn) {
 				resetBtn.href = buildResetHref();
 				if (isPaired) resetBtn.style.display = "none";
-			}
-			if (statusEl && appEl && appEl.dataset.nvRestored === "1") {
-				statusEl.textContent = "Instant snapshot · booting…";
-				statusEl.dataset.state = "connecting";
-			}
-			if (isPaired) {
-				document.title = "Paired Live View · Native View Engine Web WASM";
-				if (brandTitleEl) {
-					brandTitleEl.textContent = "Native View Engine · Live Paired Client (QUIC/WebTransport + WS)";
-				}
-			} else if (isKitchenSink) {
-				document.title = "Kitchen Sink · Native View Engine Web WASM";
-				if (brandTitleEl) {
-					brandTitleEl.textContent = "Native View Engine · Kitchen Sink Gallery (Web WASM)";
-				}
 			}
 
 			function hexToUint8Array(hex) {
@@ -481,11 +445,67 @@
 				return host;
 			}
 
-			async function boot() {
+			async function loadAppsManifest() {
 				try {
-					// build.sh publishes each bundle under a content-hashed directory (immutable) and names
-					// its entry files in manifest.json, which is always revalidated. The wasm download starts
-					// in parallel with the JS glue import and is compiled while streaming.
+					const res = await fetch(new URL("./apps.json", window.location.href), { cache: "no-cache" });
+					if (res.ok) return await res.json();
+				} catch {}
+				return { defaultApp: "", apps: [], extraBundles: {} };
+			}
+
+			function renderSwitcher(apps, activeSlug, defaultApp) {
+				if (!switcherEl) return;
+				switcherEl.innerHTML = "";
+				for (const item of apps) {
+					const a = document.createElement("a");
+					a.id = `tab-${item.slug}`;
+					a.className = "app-tab";
+					a.href = buildAppHref(item.slug, defaultApp);
+					a.dataset.active = String(!isPaired && item.slug === activeSlug);
+					a.textContent = item.label || item.slug;
+					switcherEl.appendChild(a);
+				}
+			}
+
+			async function boot() {
+				let bundle = (params.get("bundle") || "").trim().toLowerCase();
+				try {
+					const appsManifest = await loadAppsManifest();
+					const catalog = Array.isArray(appsManifest.apps) ? appsManifest.apps : [];
+					const defaultApp = (appsManifest.defaultApp || catalog[0]?.slug || "").trim().toLowerCase();
+					const requestedApp = (params.get("app") || appEl?.dataset.nvApp || defaultApp).trim().toLowerCase();
+					const appEntry = catalog.find((item) => item.slug === requestedApp) || catalog[0] || null;
+					const activeSlug = appEntry ? appEntry.slug : requestedApp;
+
+					const validBundles = new Set([
+						...catalog.map((a) => a.bundle || a.slug),
+						...Object.keys(appsManifest.extraBundles || {}),
+					]);
+					if (!bundle || (validBundles.size > 0 && !validBundles.has(bundle))) {
+						bundle = isPaired || hotReloadWsUrl ? "dev" : appEntry?.bundle || activeSlug || "dev";
+					}
+					window.__nvBundle = bundle;
+
+					renderSwitcher(catalog, activeSlug, defaultApp);
+					if (isPaired) {
+						document.title = "Paired Live View · Native View Engine Web WASM";
+						if (brandTitleEl) {
+							brandTitleEl.textContent = "Native View Engine · Live Paired Client (QUIC/WebTransport + WS)";
+						}
+					} else if (appEntry) {
+						if (appEntry.title) document.title = appEntry.title;
+						if (brandTitleEl && appEntry.brandTitle) brandTitleEl.textContent = appEntry.brandTitle;
+					}
+					if (appEl && activeSlug) {
+						appEl.dataset.nvApp = activeSlug;
+						if (appEntry?.schemaVersion) appEl.dataset.nvSchema = String(appEntry.schemaVersion);
+					}
+					try {
+						if (defaultApp && !isPaired && params.get("reset") !== "1") {
+							localStorage.setItem("nv:default-app", defaultApp);
+						}
+					} catch {}
+
 					const pkgUrl = new URL(`./pkg/${bundle}/`, window.location.href);
 					const manifestRes = await fetch(new URL("manifest.json", pkgUrl), { cache: "no-cache" });
 					if (!manifestRes.ok) throw new Error(`pkg/${bundle}/manifest.json: HTTP ${manifestRes.status}`);
@@ -500,16 +520,27 @@
 					if (isPaired) {
 						bootPairedClient(wasmMod, pairParam, pairToken);
 					} else {
-						const mode = isKitchenSink ? "kitchen-sink" : "studio";
+						const registered =
+							typeof wasmMod.registered_web_apps === "function"
+								? JSON.parse(wasmMod.registered_web_apps())
+								: [];
+						const resolvedMeta =
+							registered.find((a) => a.slug === activeSlug) || registered[0] || appEntry;
+						const slug = resolvedMeta?.slug || activeSlug;
+						if (!slug) throw new Error("No web app registered in this bundle.");
+						if (catalog.length === 0 && registered.length > 0) {
+							renderSwitcher(registered, slug, registered[0].slug);
+						}
+						if (resolvedMeta?.title) document.title = resolvedMeta.title;
+						if (brandTitleEl && resolvedMeta?.brandTitle) brandTitleEl.textContent = resolvedMeta.brandTitle;
+
 						const ssrParam = params.get("ssr");
 						const wantSsrDemo = ssrParam === "1" || ssrParam === "true";
-						if (statusEl) statusEl.dataset.mode = mode;
-						if (appEl) appEl.dataset.nvMode = mode;
+						if (statusEl) statusEl.dataset.mode = slug;
+						if (appEl) appEl.dataset.nvMode = slug;
 
 						if (wantSsrDemo && appEl) {
-							const ssr = isKitchenSink
-								? wasmMod.render_kitchen_sink_ssr_bundle()
-								: wasmMod.render_studio_ssr_bundle();
+							const ssr = wasmMod.render_web_app_ssr_bundle(slug);
 							const baseStyle = document.createElement("style");
 							baseStyle.setAttribute("data-nv-base", "");
 							baseStyle.textContent = ssr.base_css;
@@ -532,14 +563,10 @@
 
 						const hasPreRenderedSsr = Boolean(appEl && appEl.querySelector("[data-nv-ssr-hash]"));
 						const controller = hasPreRenderedSsr
-							? isKitchenSink
-								? wasmMod.hydrate_kitchen_sink_app("app", hotReloadWsUrl)
-								: wasmMod.hydrate_studio_workspace_app("app", hotReloadWsUrl)
-							: isKitchenSink
-								? wasmMod.start_kitchen_sink_app("app", hotReloadWsUrl)
-								: wasmMod.start_studio_workspace_app("app", hotReloadWsUrl);
+							? wasmMod.hydrate_web_app(slug, "app", hotReloadWsUrl)
+							: wasmMod.start_web_app(slug, "app", hotReloadWsUrl);
 						window.__nvController = controller;
-						if (tvToggleBtn && isKitchenSink && typeof controller.set_tv_mode === "function") {
+						if (tvToggleBtn && resolvedMeta?.supportsTvMode && typeof controller.set_tv_mode === "function") {
 							tvToggleBtn.style.display = "";
 							tvToggleBtn.dataset.active = String(Boolean(controller.tv_mode_enabled()));
 							tvToggleBtn.addEventListener("click", () => {
@@ -560,7 +587,7 @@
 					if (appEl && !hasInstantPaint) {
 						appEl.innerHTML = `
               <div class="boot-fallback">
-                <strong>Failed to load the <code>${bundle}</code> NV Web WASM bundle.</strong><br />
+                <strong>Failed to load the <code>${bundle || "default"}</code> NV Web WASM bundle.</strong><br />
                 Run <code>./hosts/web-shell/build.sh</code> (or <code>--dev</code>) from the repository root, then serve
                 <code>hosts/web-shell</code> over HTTP.<br /><br />
                 <code>${String(err)}</code>

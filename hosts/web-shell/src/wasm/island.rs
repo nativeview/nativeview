@@ -1,17 +1,17 @@
-//! Island entrypoint (`mount_island`) delegating lifecycle [`IslandState`] management to
-//! [`nativeview_island_web::IslandController`].
+//! App-agnostic island entrypoint (`mount_island`) delegating lifecycle [`IslandState`] management
+//! to [`nativeview_island_web::IslandController`] and app lookup to [`crate::registry`].
 
 use std::cell::Cell;
 
 use nativeview_abi::SurfaceId;
-use nativeview_backend_web_runtime::{MountMode, WebAppSession, clear_persisted_snapshot};
-use nativeview_island::{IslandConfig, island_storage_key};
+use nativeview_backend_web_runtime::{clear_persisted_snapshot, MountMode};
+use nativeview_island::{island_storage_key, IslandConfig};
 pub use nativeview_island_web::IslandController;
 use nativeview_island_web::IslandMountHandle;
 use wasm_bindgen::prelude::*;
 
-use crate::app_sessions::{WebAppSessionExt, schema_version_for_slug};
-use crate::wasm_shell::start_shell_surface;
+use crate::registry::{find_app, schema_version_for_slug};
+use crate::wasm_shell::start_shell_surface_with_tv;
 
 thread_local! {
     static NEXT_ISLAND_SURFACE_ID: Cell<u32> = const { Cell::new(100) };
@@ -34,19 +34,26 @@ fn mount_for_slug(
     hydrate: bool,
     force_reset: bool,
 ) -> Result<Box<dyn IslandMountHandle>, JsValue> {
+    let app = find_app(slug).ok_or_else(|| {
+        JsValue::from_str(&format!("nativeview-web-shell bundle does not include island app '{slug}'"))
+    })?;
     let sid = next_island_surface_id();
     let ws_url = cfg.effective_ws_url();
     let mode = MountMode::Embedded {
-        snapshot_key: Some(island_storage_key(slug, Some(mount_id))),
+        snapshot_key: Some(island_storage_key(app.slug, Some(mount_id))),
         reset: force_reset || cfg.reset,
     };
-    let ctrl = match slug {
-        #[cfg(feature = "app-studio")]
-        "studio" => start_shell_surface("StudioWorkspaceApp", sid, mount_id, ws_url, hydrate, mode, WebAppSession::new_studio_workspace, None)?,
-        #[cfg(feature = "app-kitchen-sink")]
-        "kitchen-sink" => start_shell_surface("KitchenSinkApp", sid, mount_id, ws_url, hydrate, mode, WebAppSession::new_kitchen_sink, None)?,
-        other => return Err(JsValue::from_str(&format!("nativeview-web-shell bundle does not include island app '{other}'"))),
-    };
+    let ctrl = start_shell_surface_with_tv(
+        app.app_name,
+        sid,
+        mount_id,
+        ws_url,
+        hydrate,
+        mode,
+        app.build_session,
+        None,
+        app.attach_tv,
+    )?;
     Ok(Box::new(ctrl))
 }
 

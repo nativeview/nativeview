@@ -1380,12 +1380,9 @@
       },
       {
         "id": "web-shell",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "wasm32 talc host with real browser DOM/Canvas2D/ARIA, coalesced WebAsyncWakeGuard, nv-abi-only WebDirectHost registering Direct-FFI web modules (app-scene, clipboard, system-env, linking, haptics), Option B NV0Q v2 MutationObserver hydration, localStorage snapshot boot, feature-gated fullstack bundle, and 8-suite live Chrome CDP E2E.",
-        "gaps": [
-          "Hardcodes workspace demo app entrypoints."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "App-agnostic wasm32 talc host with WebAppDescriptor registry (compiles & tests with --no-default-features), generic start_web_app/hydrate_web_app/render_web_app_ssr_bundle/registered_web_apps entrypoints, manifest-driven apps.json + index.html + build.sh, isolated optional src/apps/ demo plugins, real browser DOM/Canvas2D/ARIA, coalesced WebAsyncWakeGuard, nv-abi-only WebDirectHost registering Direct-FFI web modules, Option B NV0Q v2 MutationObserver hydration, localStorage snapshot boot, and live Chrome CDP E2E."
       },
       {
         "id": "windows-shell",

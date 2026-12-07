@@ -1,30 +1,14 @@
 #!/usr/bin/env bash
-# Build the nativeview-web-shell browser bundles into hosts/web-shell/pkg/<bundle>/.
+# Build nativeview-web-shell browser bundles into hosts/web-shell/pkg/<bundle>/ from apps.json.
 #
 # Each bundle is published as pkg/<bundle>/<content-hash>/ (JS glue, wasm, wasm-bindgen snippets,
 # precompressed .br/.gz) plus pkg/<bundle>/manifest.json naming the entry files in it. Everything
-# under the hash directory is immutable; only index.html and the manifests change between builds
-# (see README.md "Caching").
+# under the hash directory is immutable; only index.html, apps.json, and manifests change between
+# builds (see README.md "Caching").
 #
-#   studio        `--no-default-features --features app-studio`        production Studio Workspace
-#   kitchen-sink  `--no-default-features --features app-kitchen-sink`  production Kitchen Sink
-#   dev           default features: both apps, NV_HOT_PATCH hot reload, pairing, popups, scene view, probes
-#
-# index.html loads pkg/<app> for `?app=<app>` and pkg/dev for `?dev`, `?ws=<url>`, `?pair=...`
-# (or an explicit `?bundle=<name>`). Usage: build.sh [--release | --dev] [studio|kitchen-sink|dev ...]
-# (default: all three bundles).
-#
-# Release (default) is a size pipeline tuned for the *brotli* bytes users download, measured in
-# docs/research/wasm-size/toolchain.md:
-#   1. pinned nightly + -Zbuild-std (std rebuilt with optimize_for_size), panic = "abort" with
-#      messages and locations kept: production panics print `[NV Web Panic] <message> at file:line`
-#   2. wasm-bindgen (names kept for step 3; `target_features` kept so externref glue is used)
-#   3. sort functions by size (function order alone is worth ~1 KB brotli / ~22 KB gzip)
-#   4. wasm-opt with a compression-friendly pass list (NOT -Oz: -Oz grows the brotli size)
-#   5. minify the JS glue, precompress .br/.gz next to every shipped file
-# --dev keeps the fast stable debug build without post-processing (what `nv dev` and the E2E use).
-# Both profiles publish through the same content-hashed layout.
-# Each release bundle is checked against its own brotli budget (wasm + JS); over budget fails.
+# Usage: build.sh [--release | --dev] [<bundle> ...]
+# Bundles, Cargo features, asset directories, and brotli budgets are declared in apps.json
+# (override manifest path via NV_WEB_APPS_MANIFEST).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,8 +16,46 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SCRIPT_DIR}/../../scripts/lib/repo-tool.sh"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 PKG_ROOT="${SCRIPT_DIR}/pkg"
+APPS_MANIFEST="${NV_WEB_APPS_MANIFEST:-${SCRIPT_DIR}/apps.json}"
 
-usage() { echo "Usage: $0 [--release | --dev] [studio|kitchen-sink|issues|dev ...]" >&2; exit 1; }
+require() {
+  command -v "$1" >/dev/null 2>&1 || { echo "Error: '$1' not found. $2" >&2; exit 1; }
+}
+require node "Install Node.js to read ${APPS_MANIFEST}"
+
+manifest_query() {
+  node -e '
+    const fs = require("node:fs");
+    const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const bundles = new Map();
+    for (const a of m.apps || []) bundles.set(a.bundle || a.slug, a);
+    for (const [k, v] of Object.entries(m.extraBundles || {})) bundles.set(k, v);
+    const cmd = process.argv[2], name = process.argv[3] || "";
+    if (cmd === "list") {
+      console.log([...bundles.keys()].join(" "));
+    } else if (cmd === "defaults") {
+      console.log((m.defaultBundles || [...bundles.keys()]).join("\n"));
+    } else if (cmd === "has") {
+      process.exit(bundles.has(name) ? 0 : 1);
+    } else if (cmd === "features") {
+      const b = bundles.get(name);
+      const useProbes = b.probeEnv && process.env[b.probeEnv] === "1";
+      console.log(useProbes && b.probeFeatures ? b.probeFeatures : (b.features || ""));
+    } else if (cmd === "budget") {
+      const b = bundles.get(name);
+      const envVal = b.brotliBudgetEnv && process.env[b.brotliBudgetEnv];
+      console.log(envVal || String(b.brotliBudget || 524288));
+    } else if (cmd === "assets") {
+      const b = bundles.get(name);
+      for (const dir of (b.assetDirs || [])) console.log(dir);
+    }
+  ' "${APPS_MANIFEST}" "$@"
+}
+
+usage() {
+  echo "Usage: $0 [--release | --dev] [$(manifest_query list | tr ' ' '|') ...]" >&2
+  exit 1
+}
 
 PROFILE="wasm-release"
 BUNDLES=()
@@ -41,36 +63,29 @@ for arg in "$@"; do
   case "$arg" in
     --dev|--debug) PROFILE="debug" ;;
     --release) PROFILE="wasm-release" ;;
-    studio|kitchen-sink|issues|dev) BUNDLES+=("$arg") ;;
-    *) usage ;;
-  esac
-done
-(( ${#BUNDLES[@]} )) || BUNDLES=(studio kitchen-sink dev)
-
-# Cargo feature selection per bundle.
-bundle_features() {
-  case "$1" in
-    studio) echo "--no-default-features --features app-studio" ;;
-    kitchen-sink) echo "--no-default-features --features app-kitchen-sink" ;;
-    issues)
-      if [[ "${NV_ISSUES_PROBES:-0}" == "1" ]]; then
-        echo "--no-default-features --features app-issues,issues-probes"
+    -h|--help) usage ;;
+    *)
+      if manifest_query has "$arg"; then
+        BUNDLES+=("$arg")
       else
-        echo "--no-default-features --features app-issues"
+        usage
       fi
       ;;
-    dev) echo "" ;;
   esac
-}
+done
+if (( ! ${#BUNDLES[@]} )); then
+  while IFS= read -r b; do
+    [[ -n "$b" ]] && BUNDLES+=("$b")
+  done < <(manifest_query defaults)
+fi
 
-# Brotli (wasm + JS) budgets, ~3% above measured sizes.
-bundle_budget() {
-  case "$1" in
-    studio) echo "${WASM_BROTLI_BUDGET_STUDIO:-316416}" ;;
-    kitchen-sink) echo "${WASM_BROTLI_BUDGET_KITCHEN_SINK:-315392}" ;;
-    issues) echo "${WASM_BROTLI_BUDGET_ISSUES:-282000}" ;;
-    dev) echo "${WASM_BROTLI_BUDGET_DEV:-485376}" ;;
-  esac
+bundle_features() { manifest_query features "$1"; }
+bundle_budget() { manifest_query budget "$1"; }
+bundle_asset_dirs() {
+  local rel
+  while IFS= read -r rel; do
+    [[ -n "$rel" ]] && echo "${REPO_ROOT}/${rel}"
+  done < <(manifest_query assets "$1")
 }
 
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
@@ -81,9 +96,6 @@ TARGET="wasm32-unknown-unknown"
 WASM_BINDGEN_BIN="${WASM_BINDGEN:-wasm-bindgen}"
 WASM_OPT_BIN="${WASM_OPT:-wasm-opt}"
 
-require() {
-  command -v "$1" >/dev/null 2>&1 || { echo "Error: '$1' not found. $2" >&2; exit 1; }
-}
 require "${WASM_BINDGEN_BIN}" "Install with: cargo install wasm-bindgen-cli"
 
 LOCKED_VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' "${REPO_ROOT}/Cargo.lock" || true)
@@ -94,7 +106,6 @@ if [[ -n "${LOCKED_VER}" && "${CLI_VER}" != "${LOCKED_VER}" ]]; then
   exit 1
 fi
 
-# A fresh staging directory next to pkg/<bundle> (same filesystem, so publishing is a rename).
 new_stage_dir() {
   mkdir -p "${PKG_ROOT}"
   rm -rf "${PKG_ROOT}/.$1.staging"
@@ -102,20 +113,6 @@ new_stage_dir() {
   echo "${PKG_ROOT}/.$1.staging"
 }
 
-# Source app `assets/` directories shipped with each bundle (document-base-relative `assets/<rel>`).
-bundle_asset_dirs() {
-  case "$1" in
-    studio) echo "${REPO_ROOT}/examples/studio-workspace/assets" ;;
-    kitchen-sink) echo "${REPO_ROOT}/examples/kitchen-sink/assets" ;;
-    issues) echo "${REPO_ROOT}/examples/fullstack-issues/client/assets" ;;
-    dev)
-      echo "${REPO_ROOT}/examples/studio-workspace/assets"
-      echo "${REPO_ROOT}/examples/kitchen-sink/assets"
-      ;;
-  esac
-}
-
-# Copies only regular files from src_dir into dst_dir (never following symlinks outside src_dir).
 copy_regular_tree() {
   local src_dir="$1" dst_dir="$2" rel parent
   while IFS= read -r -d '' rel; do
@@ -126,9 +123,6 @@ copy_regular_tree() {
   done < <(cd "${src_dir}" && find . -type f -print0)
 }
 
-# Stages each bundle's app `assets/` into both `pkg/<bundle>/assets/` (for downstream packagers
-# like `nativeview-docs-site --web-shell-dist`) and `hosts/web-shell/assets/` (served next to
-# `index.html` for document-base-relative `asset://<rel>` -> `assets/<rel>`).
 stage_bundle_assets() {
   local bundle="$1" out_dir="$2" src_dir any_assets=0
   local bundle_assets="${out_dir}/assets"
@@ -145,9 +139,6 @@ stage_bundle_assets() {
   fi
 }
 
-# Publishes a finished staging directory as pkg/<bundle>/<hash>/ + pkg/<bundle>/manifest.json.
-# The hash covers every shipped file's path and bytes (not the derived .br/.gz), so any change to
-# the glue, the wasm or a snippet yields a new directory. Sets PUBLISHED_HASH.
 publish_bundle() {
   local bundle="$1" stage_dir="$2" out_dir="$3"
   PUBLISHED_HASH=$(cd "${stage_dir}" \
@@ -182,11 +173,6 @@ require "${WASM_OPT_BIN}" "Install binaryen (brew install binaryen)."
 require wasm-tools "Install with: cargo install wasm-tools"
 require brotli "Install with: brew install brotli"
 
-# --- 1. Compile: pinned nightly, std rebuilt for size (optimize_for_size), panic = "abort". ------
-# Panic messages, `{:?}` formatting and file:line locations are kept on purpose: a production panic
-# must be diagnosable from the console (`[NV Web Panic] ...`). Stripping them with
-# -Cpanic=immediate-abort -Zfmt-debug=shallow -Zlocation-detail=none saved ~23 KB brotli; see
-# docs/research/wasm-size/toolchain.md for the decision.
 WASM_TOOLCHAIN="${NV_WASM_TOOLCHAIN:-nightly-2026-10-20}"
 if ! rustup run "${WASM_TOOLCHAIN}" rustc --version >/dev/null 2>&1; then
   rustup toolchain install "${WASM_TOOLCHAIN}" --profile minimal --component rust-src
@@ -210,21 +196,14 @@ build_release_bundle() {
   )
   WASM_INPUT="${TARGET_DIR}/${TARGET}/wasm-release/nativeview_web_shell.wasm"
 
-  # --- 2. Bindings. The name section is kept for step 3 and dropped by wasm-opt in step 4. ---------
   stage_dir="$(new_stage_dir "${bundle}")"
   "${WASM_BINDGEN_BIN}" --target web --out-dir "${stage_dir}" --no-typescript \
     --remove-producers-section "${WASM_INPUT}"
   WASM_OUT="${stage_dir}/nativeview_web_shell_bg.wasm"
   JS_OUT="${stage_dir}/nativeview_web_shell.js"
 
-  # --- 3. Order functions by size. -------------------------------------------------------------------
-  # Step 4 must not run --reorder-functions (or -O2+/-Os/-Oz, which include it) after this.
   repo_tool wasm sort-funcs "${WASM_OUT}" "${WASM_OUT}"
 
-  # --- 4. wasm-opt tuned for brotli size. -----------------------------------------------------------
-  # -Oz/-Os/-O2+ shrink raw bytes but grow brotli bytes (inlining, local-cse, memory-packing,
-  # coalesce/simplify-locals and reorder-functions all hurt compressibility of LLVM -Oz output).
-  # This list only runs passes that measured as brotli-positive.
   WASM_OPT_PASSES=(
     --strip-debug --strip-producers --strip-target-features
     --duplicate-function-elimination --remove-unused-module-elements
@@ -234,7 +213,6 @@ build_release_bundle() {
   "${WASM_OPT_BIN}" "${WASM_OPT_PASSES[@]}" "${WASM_OUT}" -o "${WASM_OUT}.opt"
   mv "${WASM_OUT}.opt" "${WASM_OUT}"
 
-  # --- 5. Minify JS glue + precompress. --------------------------------------------------------------
   if command -v npx >/dev/null 2>&1; then
     while IFS= read -r js; do
       npx -y terser@5 "${js}" --module --compress passes=3 --mangle --toplevel -o "${js}.min"

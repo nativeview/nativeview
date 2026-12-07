@@ -1,20 +1,19 @@
-//! Thin Web WASM host composition (`nativeview-web-shell`) mounting NV apps onto browser DOM via
-//! [`nativeview_backend_web_runtime`] with feature-gated app modules and `wasm_bindgen` entrypoints.
-
-#[cfg(not(any(feature = "app-studio", feature = "app-kitchen-sink", feature = "app-issues")))]
-compile_error!("nativeview-web-shell bundles at least one app: enable `app-studio`, `app-kitchen-sink`, and/or `app-issues`");
+//! App-agnostic Web WASM host composition (`nativeview-web-shell`) mounting registered NV apps
+//! onto browser DOM via [`nativeview_backend_web_runtime`] and [`registry::WebAppDescriptor`].
 
 #[cfg(target_arch = "wasm32")]
 #[global_allocator]
 static ALLOC: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
 
 mod app_sessions;
+pub mod apps;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod close_bridge_session_tests;
 #[cfg(feature = "web-host-services")]
 pub mod host;
 #[cfg(all(test, feature = "dev", not(target_arch = "wasm32")))]
 mod pairing_tests;
+pub mod registry;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(target_arch = "wasm32")]
@@ -26,7 +25,7 @@ pub use host as host_services;
 pub(crate) use wasm::appearance as wasm_appearance;
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
 pub use wasm::issues::probe as wasm_issues_probe;
-#[cfg(all(target_arch = "wasm32", any(feature = "app-studio", feature = "app-kitchen-sink")))]
+#[cfg(target_arch = "wasm32")]
 pub use wasm::island as wasm_island;
 #[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
 pub use wasm::issues as wasm_issues;
@@ -74,6 +73,7 @@ pub use nativeview_backend_web_runtime::{HotReloadAction, PairClientMachine, Pai
 #[cfg(feature = "multi-window")]
 pub use nativeview_backend_web_runtime::{PopupWindowError, PopupWindowSpec, WebMultiWindowHost, DEFAULT_WINDOW_SYNC_CHANNEL};
 pub use nativeview_backend_web_runtime::{WebAppSession, DEFAULT_SURFACE_ID};
+pub use registry::{find_app, register_web_app, registered_apps, registered_apps_json, schema_version_for_slug, WebAppDescriptor};
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
 pub use wasm_shell::NvWebHost;
 #[cfg(target_arch = "wasm32")]
@@ -89,8 +89,18 @@ pub use wasm_issues_probe::{nv_probe_cross_origin_cors, nv_probe_fetch_transport
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub use wasm_probe::run_semantic_style_hydration_probe;
 #[cfg(target_arch = "wasm32")]
-pub use wasm_shell::{active_shell_count, active_surface_ids, WebAppController};
+pub use wasm_shell::{
+    active_shell_count, active_surface_ids, hydrate_web_app, hydrate_web_app_on_surface,
+    registered_web_apps, render_web_app_ssr_bundle, render_web_app_ssr_document, start_web_app,
+    start_web_app_on_surface, WebAppController,
+};
 #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
-pub use wasm_shell::{hydrate_kitchen_sink_app, hydrate_kitchen_sink_app_on_surface, render_kitchen_sink_ssr_bundle, start_kitchen_sink_app, start_kitchen_sink_app_on_surface};
+pub use apps::kitchen_sink::wasm_exports::{
+    hydrate_kitchen_sink_app, hydrate_kitchen_sink_app_on_surface, render_kitchen_sink_ssr_bundle,
+    start_kitchen_sink_app, start_kitchen_sink_app_on_surface,
+};
 #[cfg(all(target_arch = "wasm32", feature = "app-studio"))]
-pub use wasm_shell::{hydrate_studio_workspace_app, hydrate_studio_workspace_app_on_surface, render_studio_ssr_bundle, render_studio_ssr_document, start_studio_workspace_app, start_studio_workspace_app_on_surface};
+pub use apps::studio::wasm_exports::{
+    hydrate_studio_workspace_app, hydrate_studio_workspace_app_on_surface, render_studio_ssr_bundle,
+    render_studio_ssr_document, start_studio_workspace_app, start_studio_workspace_app_on_surface,
+};

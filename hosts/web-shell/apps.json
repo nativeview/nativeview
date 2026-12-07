@@ -1,0 +1,48 @@
+{
+  "defaultApp": "studio",
+  "defaultBundles": ["studio", "kitchen-sink", "dev"],
+  "apps": [
+    {
+      "slug": "studio",
+      "label": "Studio",
+      "title": "Aether Workspace · Native View Engine Web WASM",
+      "brandTitle": "Aether Workspace + NV Studio · Web WASM",
+      "schemaVersion": 4,
+      "bundle": "studio",
+      "features": "--no-default-features --features app-studio",
+      "brotliBudgetEnv": "WASM_BROTLI_BUDGET_STUDIO",
+      "brotliBudget": 316416,
+      "assetDirs": ["examples/studio-workspace/assets"],
+      "supportsTvMode": false
+    },
+    {
+      "slug": "kitchen-sink",
+      "label": "Kitchen Sink",
+      "title": "Kitchen Sink · Native View Engine Web WASM",
+      "brandTitle": "Native View Engine · Kitchen Sink Gallery (Web WASM)",
+      "schemaVersion": 2,
+      "bundle": "kitchen-sink",
+      "features": "--no-default-features --features app-kitchen-sink",
+      "brotliBudgetEnv": "WASM_BROTLI_BUDGET_KITCHEN_SINK",
+      "brotliBudget": 315392,
+      "assetDirs": ["examples/kitchen-sink/assets"],
+      "supportsTvMode": true
+    }
+  ],
+  "extraBundles": {
+    "issues": {
+      "features": "--no-default-features --features app-issues",
+      "probeEnv": "NV_ISSUES_PROBES",
+      "probeFeatures": "--no-default-features --features app-issues,issues-probes",
+      "brotliBudgetEnv": "WASM_BROTLI_BUDGET_ISSUES",
+      "brotliBudget": 282000,
+      "assetDirs": ["examples/fullstack-issues/client/assets"]
+    },
+    "dev": {
+      "features": "",
+      "brotliBudgetEnv": "WASM_BROTLI_BUDGET_DEV",
+      "brotliBudget": 485376,
+      "assetDirs": ["examples/studio-workspace/assets", "examples/kitchen-sink/assets"]
+    }
+  }
+}
