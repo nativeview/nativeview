@@ -14,4 +14,18 @@ if(NOT TARGET nv_shader_gtk)
     TARGET nv_shader_gtk ALIAS nv::shader_gtk TOOLKIT GTK
     SOURCES PaintComponent.cpp LIBS nv::shader_cxx
   )
+
+  option(NV_SHADER_GTK_BUILD_TESTS "Build nv_shader_gtk unit tests" ${PROJECT_IS_TOP_LEVEL})
+  if(NV_SHADER_GTK_BUILD_TESTS)
+    enable_testing()
+    add_executable(nv_shader_gtk_test tests/paint_component.cpp)
+    set_target_properties(nv_shader_gtk_test PROPERTIES
+      CXX_STANDARD 20
+      CXX_STANDARD_REQUIRED ON
+      CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(nv_shader_gtk_test PRIVATE nv::shader_gtk)
+    nv_set_desktop_warnings(nv_shader_gtk_test)
+    add_test(NAME nv_shader_gtk COMMAND nv_shader_gtk_test)
+  endif()
 endif()

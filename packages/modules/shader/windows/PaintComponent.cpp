@@ -1,6 +1,6 @@
-// `nv.shader` Windows Direct2D `PaintComponent`: cached `ID2D1Bitmap` (`DXGI_FORMAT_R8G8B8A8_UNORM`,
+// `nv.shader` Windows Direct2D `PaintComponent`: cached `ID2D1Bitmap` (`DXGI_FORMAT_B8G8R8A8_UNORM`,
 // `D2D1_ALPHA_MODE_PREMULTIPLIED`) evaluated via `nv::shader_cxx` with rounded / squircle clip-to-bounds
-// and device-lost / render-target cleanup.
+// and COM-referenced render-target / device-lost cleanup.
 #include <nv/shader/windows/paint_component.hpp>
 
 #include <nv/host/clock.hpp>
@@ -60,6 +60,8 @@ WinShaderPaintComponent::WinShaderPaintComponent(size_t max_entries, size_t max_
 #endif
 }
 
+WinShaderPaintComponent::~WinShaderPaintComponent() noexcept { clear(); }
+
 void WinShaderPaintComponent::prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
                                             const host::TableReader& table, std::span<const uint32_t> dirty_owners,
                                             std::span<const uint32_t> detached_owners,
@@ -71,10 +73,21 @@ void WinShaderPaintComponent::prepare_batch(const host::SceneReader& scene, cons
 }
 
 #if defined(_WIN32)
+void WinShaderPaintComponent::release_target() noexcept {
+  cache_.clear();
+  if (target_ != nullptr) {
+    target_->Release();
+    target_ = nullptr;
+  }
+}
+
 void WinShaderPaintComponent::bind_target(ID2D1RenderTarget* rt) noexcept {
   if (rt == target_) return;
-  cache_.clear();
+  release_target();
   target_ = rt;
+  if (target_ != nullptr) {
+    target_->AddRef();
+  }
 }
 
 ID2D1Bitmap* WinShaderPaintComponent::rasterize_bitmap(ID2D1RenderTarget* rt,
@@ -83,17 +96,20 @@ ID2D1Bitmap* WinShaderPaintComponent::rasterize_bitmap(ID2D1RenderTarget* rt,
   if (rt == nullptr || w == 0u || h == 0u) return nullptr;
   const size_t pitch = static_cast<size_t>(w) * 4u;
   const size_t byte_len = pitch * static_cast<size_t>(h);
-  scratch_rgba_.resize(byte_len);
+  scratch_bgra_.resize(byte_len);
 
   const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
-  if (!shader_cxx::render_preset_rgba_buffer(entry.row.preset, w, h, time_s, uniforms, scratch_rgba_)) {
+  // Little-endian ARGB32 words (`(a<<24)|(r<<16)|(g<<8)|b`) lay out in memory as premultiplied
+  // BGRA8, matching `DXGI_FORMAT_B8G8R8A8_UNORM` supported by all Direct2D targets including DC/WARP.
+  if (!shader_cxx::render_preset_argb32_strided(entry.row.preset, w, h, time_s, uniforms, scratch_bgra_.data(),
+                                                pitch)) {
     return nullptr;
   }
 
   ID2D1Bitmap* bmp = nullptr;
   const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
-      D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-  const HRESULT hr = rt->CreateBitmap(D2D1::SizeU(w, h), scratch_rgba_.data(), static_cast<UINT32>(pitch), &props,
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+  const HRESULT hr = rt->CreateBitmap(D2D1::SizeU(w, h), scratch_bgra_.data(), static_cast<UINT32>(pitch), &props,
                                       &bmp);
   if (FAILED(hr) || bmp == nullptr) {
     if (bmp != nullptr) bmp->Release();
@@ -198,19 +214,17 @@ bool WinShaderPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node
 void WinShaderPaintComponent::clear() noexcept {
   state_.clear();
 #if defined(_WIN32)
-  cache_.clear();
-  scratch_rgba_.clear();
-  scratch_rgba_.shrink_to_fit();
-  target_ = nullptr;
+  release_target();
+  scratch_bgra_.clear();
+  scratch_bgra_.shrink_to_fit();
 #endif
 }
 
 void WinShaderPaintComponent::prune_resources() noexcept {
 #if defined(_WIN32)
-  cache_.clear();
-  scratch_rgba_.clear();
-  scratch_rgba_.shrink_to_fit();
-  target_ = nullptr;
+  release_target();
+  scratch_bgra_.clear();
+  scratch_bgra_.shrink_to_fit();
 #endif
 }
 
@@ -218,8 +232,8 @@ void WinShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept 
 #if defined(_WIN32)
   cache_.trim_memory(level);
   if (level >= NV_MEMORY_PRESSURE_BACKGROUND) {
-    scratch_rgba_.clear();
-    scratch_rgba_.shrink_to_fit();
+    scratch_bgra_.clear();
+    scratch_bgra_.shrink_to_fit();
   }
 #else
   (void)level;

@@ -33,6 +33,7 @@ class WinShaderPaintComponent final : public nv::win::WinPaintComponent {
  public:
   explicit WinShaderPaintComponent(size_t max_entries = shader_cxx::kDefaultSurfaceCacheMaxEntries,
                                    size_t max_bytes = shader_cxx::kDefaultSurfaceCacheMaxBytes) noexcept;
+  ~WinShaderPaintComponent() noexcept override;
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SHADER_DESC.key; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
@@ -55,16 +56,25 @@ class WinShaderPaintComponent final : public nv::win::WinPaintComponent {
   /// Explicitly trims cached Direct2D bitmaps according to OS memory pressure.
   void trim_memory(NvMemoryPressureLevel level) noexcept;
 
+#if defined(_WIN32)
+  [[nodiscard]] size_t cached_bitmap_count() const noexcept { return cache_.size(); }
+  [[nodiscard]] size_t cached_bitmap_bytes() const noexcept { return cache_.total_bytes(); }
+#endif
+
  private:
   shader_cxx::ShaderPaintState state_;
 #if defined(_WIN32)
   void bind_target(ID2D1RenderTarget* rt) noexcept;
+  void release_target() noexcept;
   [[nodiscard]] ID2D1Bitmap* rasterize_bitmap(ID2D1RenderTarget* rt, const shader_cxx::ShaderPaintState::Entry& entry,
                                               uint32_t w, uint32_t h, float time_s);
 
+  // `target_` holds a COM reference (`AddRef`/`Release`) so destroyed render-target addresses
+  // cannot be reused and alias stale bitmaps across device-lost. Declared before `cache_` so
+  // cached bitmaps are always released before the render target that owns them.
   ID2D1RenderTarget* target_ = nullptr;
   shader_cxx::ShaderSurfaceCache<ID2D1Bitmap*, D2DBitmapDeleter> cache_;
-  std::vector<uint8_t> scratch_rgba_;
+  std::vector<uint8_t> scratch_bgra_;
 #endif
 };
 

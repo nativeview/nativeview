@@ -156,7 +156,11 @@ bool GtkShaderPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t node
     cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
     cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
   }
-  cairo_paint(ctx.cr);
+  // Fill only the surface quad so `CAIRO_EXTEND_PAD` serves bilinear edge sampling without
+  // smearing outside `content_rect` when `clip_to_bounds` is false.
+  cairo_new_path(ctx.cr);
+  cairo_rectangle(ctx.cr, 0.0, 0.0, static_cast<double>(rw), static_cast<double>(rh));
+  cairo_fill(ctx.cr);
 
   if (owned_transient != nullptr) {
     cairo_surface_destroy(owned_transient);

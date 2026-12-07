@@ -241,7 +241,16 @@ class ShaderPaintState {
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
                      host::ResourceLookup resources, host::PaintInvalidator invalidator, bool full) {
-    const uint64_t now_ms = host::steady_now_ms();
+    prepare_batch_at(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
+                     invalidator, full, host::steady_now_ms());
+  }
+
+  /// Deterministic-clock variant of `prepare_batch` (also used directly by unit tests).
+  void prepare_batch_at(const host::SceneReader& scene, const host::SceneTables& tables,
+                        const host::TableReader& table, std::span<const uint32_t> dirty_owners,
+                        std::span<const uint32_t> detached_owners, std::span<const uint32_t> resource_dirty_owners,
+                        host::ResourceBinder& binder, host::ResourceLookup resources,
+                        host::PaintInvalidator invalidator, bool full, uint64_t now_ms) {
     const auto drop_owner = [&](uint32_t nid) {
       binder.clear(nid);
       live_nodes_.erase(nid);

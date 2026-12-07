@@ -7,6 +7,7 @@
 #include <nv/shader/paint_state.hpp>
 #include <nv/shader/source.hpp>
 #include <nv/shader/uniforms.hpp>
+#include "scene_helper.hpp"
 
 #include <array>
 #include <bit>
@@ -471,6 +472,122 @@ void test_row_and_surface_cache() {
   CHECK(destroyed == 5u);
 }
 
+void test_paint_state_lifecycle_and_clock() {
+  nv::shader_test::ShaderSceneFixture fx;
+  const auto uniforms_v1 = make_single_float_uniform("uSpeed", std::bit_cast<uint32_t>(1.0f));
+  const auto uniforms_v2 = make_single_float_uniform("uSpeed", std::bit_cast<uint32_t>(3.5f));
+  const auto source_v1 = make_source_bytes(kLangBitSksl, {"half4 main(float2 p) { return half4(1.0); }", "", "", ""});
+  fx.set_resource(10u, kUniformsKind, uniforms_v1);
+  fx.set_resource(20u, kSourceKind, source_v1);
+
+  const uint32_t nid = fx.add_shader_node({
+      .preset = ShaderPreset::MeshGradient,
+      .source_id = 20u,
+      .uniforms_id = 10u,
+      .time_s = 1.0f,
+      .flags = kShaderFlagClipToBounds | kShaderFlagAnimate,
+      .border_radius = 12.0f,
+      .corner_curve = NV_CORNER_CURVE_CONTINUOUS,
+  });
+
+  ShaderPaintState state;
+  nv::host::ResourceUsers res_users;
+  std::vector<uint32_t> invalidated;
+  const nv::host::PaintInvalidator invalidator{
+      [](void* ctx, uint32_t node_id) noexcept { static_cast<std::vector<uint32_t>*>(ctx)->push_back(node_id); },
+      &invalidated,
+  };
+
+  auto sync = [&](std::span<const uint32_t> dirty, std::span<const uint32_t> detached,
+                  std::span<const uint32_t> res_dirty, bool full, uint64_t now_ms) {
+    invalidated.clear();
+    const auto reader = fx.open_scene();
+    nv::host::SceneTables tables;
+    tables.bind(reader);
+    const auto tbl = reader.find_table(nv::host::Key64{NV_TABLE_SHADER_DESC.key});
+    CHECK(tbl.has_value());
+    if (!tbl) return;
+    nv::host::ResourceBinder binder(res_users, static_cast<uint16_t>(tbl->slot()));
+    state.prepare_batch_at(reader, tables, *tbl, dirty, detached, res_dirty, binder, fx.resource_lookup(), invalidator,
+                           full, now_ms);
+  };
+
+  // Initial sync at t=1000ms: animated node runs, binds resources, invalidates once.
+  const std::array<uint32_t, 1> one_nid = {nid};
+  sync(one_nid, {}, {}, true, 1000u);
+  CHECK(state.size() == 1u);
+  CHECK(state.has_live_nodes());
+  CHECK(invalidated.size() == 1u && invalidated[0] == nid);
+  const auto* e = state.find(nid);
+  CHECK(e != nullptr);
+  if (e == nullptr) return;
+  CHECK(e->corner_curve == NV_CORNER_CURVE_CONTINUOUS);
+  CHECK(e->border_radius == 12.0f);
+  CHECK(e->uniforms_view.has_value() && e->uniforms_view->float_by_hash_or(kUSpeed, 0.0f) == 1.0f);
+  CHECK(e->source_view.has_value() && e->source_view->sksl().has_value());
+  CHECK(std::fabs(e->resolved_time_s(1500u) - 1.5f) < 1e-5f);
+
+  // Resource-dirty invalidation without any shader table edit re-reads uniforms & preserves running clock.
+  fx.set_resource(10u, kUniformsKind, uniforms_v2);
+  sync({}, {}, one_nid, false, 1500u);
+  CHECK(invalidated.size() == 1u && invalidated[0] == nid);
+  CHECK(e->uniforms_view.has_value() && e->uniforms_view->float_by_hash_or(kUSpeed, 0.0f) == 3.5f);
+  CHECK(std::fabs(e->resolved_time_s(2000u) - 2.0f) < 1e-5f);
+
+  // Pause at t=2250ms: accumulates 1.25s, stops running, freezes time at 2.25s.
+  fx.set_shader_node(nid, {
+      .preset = ShaderPreset::MeshGradient,
+      .source_id = 20u,
+      .uniforms_id = 10u,
+      .time_s = 1.0f,
+      .flags = kShaderFlagClipToBounds | kShaderFlagAnimate | kShaderFlagPaused,
+      .border_radius = 12.0f,
+      .corner_curve = NV_CORNER_CURVE_CONTINUOUS,
+  });
+  sync(one_nid, {}, {}, false, 2250u);
+  CHECK(!state.has_live_nodes());
+  CHECK(std::fabs(e->resolved_time_s(9999u) - 2.25f) < 1e-5f);
+
+  // Resume at t=5000ms: continues smoothly from 2.25s (+0.5s at 5500ms -> 2.75s).
+  fx.set_shader_node(nid, {
+      .preset = ShaderPreset::MeshGradient,
+      .source_id = 20u,
+      .uniforms_id = 10u,
+      .time_s = 1.0f,
+      .flags = kShaderFlagClipToBounds | kShaderFlagAnimate,
+      .border_radius = 12.0f,
+      .corner_curve = NV_CORNER_CURVE_CONTINUOUS,
+  });
+  sync(one_nid, {}, {}, false, 5000u);
+  CHECK(state.has_live_nodes());
+  CHECK(std::fabs(e->resolved_time_s(5500u) - 2.75f) < 1e-5f);
+
+  // Base time_s change resets accumulated clock cleanly.
+  fx.set_shader_node(nid, {
+      .preset = ShaderPreset::MeshGradient,
+      .source_id = 20u,
+      .uniforms_id = 10u,
+      .time_s = 4.0f,
+      .flags = kShaderFlagClipToBounds | kShaderFlagAnimate,
+      .border_radius = 12.0f,
+      .corner_curve = NV_CORNER_CURVE_CONTINUOUS,
+  });
+  sync(one_nid, {}, {}, false, 6000u);
+  CHECK(std::fabs(e->resolved_time_s(6250u) - 4.25f) < 1e-5f);
+
+  // Live node invalidation callback fires for running nodes.
+  invalidated.clear();
+  state.invalidate_live_nodes(invalidator);
+  CHECK(invalidated.size() == 1u && invalidated[0] == nid);
+
+  // Detach removes node and clears live set.
+  fx.detach_shader_node(nid);
+  sync({}, one_nid, {}, false, 7000u);
+  CHECK(state.size() == 0u);
+  CHECK(!state.has_live_nodes());
+  CHECK(state.find(nid) == nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -479,6 +596,7 @@ int main() {
   test_source_decode_and_validation();
   test_cpu_evaluator_parity_with_rust();
   test_row_and_surface_cache();
+  test_paint_state_lifecycle_and_clock();
   if (g_failures != 0) {
     std::fprintf(stderr, "nv_shader_core_test FAILED (%d failures)\n", g_failures);
     return EXIT_FAILURE;
