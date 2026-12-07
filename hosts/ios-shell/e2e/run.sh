@@ -229,6 +229,7 @@ jq -e '
   .status == "PASS"
   and .node_count == 5
   and .hit_test_passed == true
+  and .blur_uikit_passed == true
   and .initial_label == "Clicks: 0"
   and .post_props_title == "NV iOS Sim E2E"
   and .post_tap_label == "Clicks: 2"

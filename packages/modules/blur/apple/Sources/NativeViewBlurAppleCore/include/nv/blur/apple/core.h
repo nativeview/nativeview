@@ -52,6 +52,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL nvHasTint;
 /// Packed little-endian RGBA (`r | g << 8 | b << 16 | a << 24`).
 @property (nonatomic, readonly) uint32_t nvTintRgba;
+@property (nonatomic, readonly) CGFloat nvBlurCornerRadius;
 @property (nonatomic, readonly, nullable) NvBlurPlatformView *nvTintOverlayView;
 
 /// Applies blur material (`NvAppleBlurMaterial`), intensity `[0, 1]`, optional LE RGBA tint,
@@ -62,6 +63,10 @@ NS_ASSUME_NONNULL_BEGIN
                     tintRgba:(uint32_t)tintRgba
                  baseOpacity:(float)baseOpacity
                      visible:(BOOL)visible;
+
+/// Applies a rounded corner clip radius (clamped to `[0, min(w, h) / 2]` once laid out) onto
+/// both the visual effect view and its tint overlay so neither bleeds square corners.
+- (void)applyBlurCornerRadius:(CGFloat)cornerRadius;
 @end
 
 NS_ASSUME_NONNULL_END

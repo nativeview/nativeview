@@ -184,10 +184,25 @@ int main() {
       NSColor *insideSemi = [[repSemiTint colorAtX:60 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       NSColor *outsideBlur = [[repSemiTint colorAtX:10 y:10] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       NSColor *insideChild = [[repSemiTint colorAtX:140 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      // Top-left corner pixel (21, 21) lies inside blur bounds (20,20,240,110) but outside the
+      // r=20 rounded corner circle (distance from (40,40) is ~26.9 > 20): must show red backdrop.
+      NSColor *clippedCorner = [[repSemiTint colorAtX:21 y:21] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      CHECK(near(blur.nvBlurCornerRadius, 20.0));
+      CHECK(blur.layer.masksToBounds);
+      CHECK(near(blur.nvTintOverlayView.layer.cornerRadius, 20.0));
       CHECK(insideSemi != nil && insideSemi.blueComponent > zeroTintInside.blueComponent + 0.15);
       CHECK(insideSemi.blueComponent < 0.95);  // semi-transparent blend, not opaque solid fill
       CHECK(outsideBlur != nil && outsideBlur.redComponent > 0.70 && outsideBlur.blueComponent < 0.30);
+      CHECK(clippedCorner != nil && clippedCorner.redComponent > 0.70 && clippedCorner.blueComponent < 0.30);
       CHECK(insideChild != nil && insideChild.greenComponent > 0.70 && insideChild.redComponent < 0.30);
+
+      // 3c. Clearing border_radius to 0 removes the corner clip so (21, 21) renders tinted blur.
+      CHECK(w.set_f32(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 0.0f));
+      CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
+      CHECK(near(blur.nvBlurCornerRadius, 0.0));
+      NSBitmapImageRep *repSquare = render_offscreen(rootView);
+      NSColor *squareCorner = [[repSquare colorAtX:21 y:21] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      CHECK(squareCorner != nil && squareCorner.blueComponent > zeroTintInside.blueComponent + 0.15);
 
       // 4. Hidden visibility drops alpha to 0 so the red backdrop shows through cleanly.
       CHECK(w.set(kBlur, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_VISIBILITY, NV_VISIBILITY_HIDDEN));

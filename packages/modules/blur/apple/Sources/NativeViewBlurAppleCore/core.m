@@ -15,6 +15,15 @@ static float nv_blur_clamp01(float v) {
   return v;
 }
 
+static CGFloat nv_blur_clamp_radius(CGFloat radius, CGRect bounds) {
+  if (!isfinite(radius) || radius <= 0.0) return 0.0;
+  const CGFloat minSide = fmin(bounds.size.width, bounds.size.height);
+  if (minSide > 0.0) {
+    return fmin(radius, minSide * 0.5);
+  }
+  return radius;
+}
+
 #if TARGET_OS_OSX
 static NSVisualEffectMaterial nv_map_macos_blur_material(uint32_t raw) {
   switch (raw) {
@@ -40,6 +49,21 @@ static NSColor *nv_blur_nscolor_from_rgba(uint32_t rgba) {
                              green:(CGFloat)((rgba >> 8u) & 0xFFu) / 255.0
                               blue:(CGFloat)((rgba >> 16u) & 0xFFu) / 255.0
                              alpha:(CGFloat)((rgba >> 24u) & 0xFFu) / 255.0];
+}
+
+static NSImage *nv_blur_rounded_mask_image(CGFloat radius) {
+  const CGFloat r = fmax(1.0, radius);
+  const CGFloat edge = ceil(r) * 2.0 + 1.0;
+  NSImage *image = [NSImage imageWithSize:NSMakeSize(edge, edge)
+                                  flipped:NO
+                           drawingHandler:^BOOL(NSRect dstRect) {
+                             [[NSColor blackColor] setFill];
+                             [[NSBezierPath bezierPathWithRoundedRect:dstRect xRadius:r yRadius:r] fill];
+                             return YES;
+                           }];
+  image.capInsets = NSEdgeInsetsMake(r, r, r, r);
+  image.resizingMode = NSImageResizingModeStretch;
+  return image;
 }
 
 /// Click-through tint overlay subview for AppKit `NSVisualEffectView`.
@@ -91,12 +115,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readwrite) float nvEffectiveAlpha;
 @property (nonatomic, readwrite) BOOL nvHasTint;
 @property (nonatomic, readwrite) uint32_t nvTintRgba;
+@property (nonatomic, readwrite) CGFloat nvBlurCornerRadius;
 @end
 
 @implementation NvAppleBlurSurfaceView {
 #if TARGET_OS_OSX
   NvAppleBlurTintOverlayView *_tintOverlay;
+  CGFloat _nvAppliedMaskRadius;
 #endif
+  CGFloat _nvRequestedCornerRadius;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -125,6 +152,11 @@ NS_ASSUME_NONNULL_BEGIN
     _nvEffectiveAlpha = 1.0f;
     _nvHasTint = NO;
     _nvTintRgba = 0u;
+    _nvRequestedCornerRadius = 0.0;
+    _nvBlurCornerRadius = 0.0;
+#if TARGET_OS_OSX
+    _nvAppliedMaskRadius = -1.0;
+#endif
   }
   return self;
 }
@@ -133,7 +165,50 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)isFlipped {
   return YES;
 }
+
+- (void)layout {
+  [super layout];
+  [self _syncBlurCornerRadiusAndTintBounds];
+}
+#else
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  [self _syncBlurCornerRadiusAndTintBounds];
+}
 #endif
+
+- (void)_syncBlurCornerRadiusAndTintBounds {
+  const CGFloat r = nv_blur_clamp_radius(_nvRequestedCornerRadius, self.bounds);
+  _nvBlurCornerRadius = r;
+#if TARGET_OS_OSX
+  self.wantsLayer = YES;
+  self.layer.cornerRadius = r;
+  if (r > 0.0) {
+    self.layer.masksToBounds = YES;
+  }
+  if (_nvAppliedMaskRadius != r) {
+    _nvAppliedMaskRadius = r;
+    self.maskImage = (r > 0.0) ? nv_blur_rounded_mask_image(r) : nil;
+  }
+  if (_tintOverlay != nil) {
+    _tintOverlay.frame = self.bounds;
+    _tintOverlay.layer.cornerRadius = r;
+    _tintOverlay.layer.masksToBounds = (r > 0.0);
+  }
+#else
+  self.layer.cornerRadius = r;
+  if (r > 0.0) {
+    self.clipsToBounds = YES;
+  }
+  self.contentView.layer.cornerRadius = r;
+  self.contentView.clipsToBounds = (r > 0.0);
+#endif
+}
+
+- (void)applyBlurCornerRadius:(CGFloat)cornerRadius {
+  _nvRequestedCornerRadius = (isfinite(cornerRadius) && cornerRadius > 0.0) ? cornerRadius : 0.0;
+  [self _syncBlurCornerRadiusAndTintBounds];
+}
 
 - (nullable NvBlurPlatformView *)nvTintOverlayView {
 #if TARGET_OS_OSX
@@ -165,7 +240,6 @@ NS_ASSUME_NONNULL_BEGIN
   self.material = nv_map_macos_blur_material(resolvedMat);
   self.alphaValue = (CGFloat)effectiveAlpha;
   if (_tintOverlay != nil) {
-    _tintOverlay.frame = self.bounds;
     _tintOverlay.layer.backgroundColor =
         hasTint ? nv_blur_nscolor_from_rgba(tintRgba).CGColor : [NSColor clearColor].CGColor;
   }
@@ -175,6 +249,7 @@ NS_ASSUME_NONNULL_BEGIN
   self.contentView.backgroundColor =
       hasTint ? nv_blur_uicolor_from_rgba(tintRgba) : [UIColor clearColor];
 #endif
+  [self _syncBlurCornerRadiusAndTintBounds];
 }
 
 @end

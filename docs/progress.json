@@ -304,9 +304,9 @@
         "id": "swiftui",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NvSwiftUIPaintComponent registry + live NvSurfaceRepresentable with intrinsic size measurement, shared NativeViewAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift).",
+        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NvSwiftUIPaintComponent & NvSwiftUIOverlayComponent registry + live NvSurfaceRepresentable with intrinsic size measurement, shared NativeViewAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents, TextInput + BlurSurface overlays, and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift).",
         "gaps": [
-          "Typed NvTable-driven SwiftUI native views remain to be wired onto blur/webview/video Apple leaves."
+          "Typed NvTable-driven SwiftUI native views remain to be wired onto webview/video Apple leaves (nv.blur_surface is wired via NativeViewBlurSwiftUI in standard-swift)."
         ]
       },
       {
@@ -572,9 +572,9 @@
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nv.blur_surface NvTable spec with CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) verified offscreen on real AppKit views (material sweep, bounds/radius/tint/compositing/ARC teardown in macos_blur_test), and verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
+        "summary": "Standalone nv.blur_surface NvTable spec with CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) with stretchable maskImage/cornerRadius clipping verified live on AppKit (macos_blur_test), UIKit iOS Simulator (hosts/ios-shell/e2e/run.sh), and SwiftUI (NativeViewBlurSwiftUI wired in standard-swift with live NSHostingView pixel, material, corner-clip, and ARC detach tests), plus verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
         "gaps": [
-          "UIKit/SwiftUI pixel verification across iOS/macOS shells and Windows blur leaf (M5 component plugin) remain open."
+          "Windows blur leaf (M5 component plugin) remains open off-machine."
         ]
       },
       {

@@ -3,6 +3,7 @@
 #if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
 
 #import "../RCTNvComponentView.h"
+#import "nv_host_modules.generated.h"
 #import <UIKit/UIKit.h>
 #import <nv/apple/demo_app.hpp>
 #import <nv/apple/node_press.h>
@@ -59,6 +60,7 @@ void write_marker_and_exit(bool passed,
                            uint32_t nodeCount,
                            CGRect buttonFrame,
                            bool hitTestPassed,
+                           bool blurUiKitPassed,
                            NSString *initialLabel,
                            NSString *postPropsTitle,
                            NSString *postTapLabel,
@@ -68,6 +70,7 @@ void write_marker_and_exit(bool passed,
     @"detail" : @(detail.c_str()),
     @"node_count" : @(nodeCount),
     @"hit_test_passed" : @(hitTestPassed),
+    @"blur_uikit_passed" : @(blurUiKitPassed),
     @"button_frame" : @[
       @(finite_or_zero(buttonFrame.origin.x)),
       @(finite_or_zero(buttonFrame.origin.y)),
@@ -134,6 +137,7 @@ void run_probe(RCTNvComponentView *componentView,
     uint32_t nodeCount = 0;
     CGRect buttonFrame = CGRectZero;
     bool hitTestPassed = false;
+    bool blurUiKitPassed = false;
     NSString *initialLabel = @"";
     NSString *postPropsTitle = @"";
     NSString *postTapLabel = @"";
@@ -141,8 +145,8 @@ void run_probe(RCTNvComponentView *componentView,
 
     auto fail = [&](const std::string &reason) {
       if (teardownBlock != nil) teardownBlock();
-      write_marker_and_exit(false, reason, nodeCount, buttonFrame, hitTestPassed, initialLabel,
-                            postPropsTitle, postTapLabel,
+      write_marker_and_exit(false, reason, nodeCount, buttonFrame, hitTestPassed, blurUiKitPassed,
+                            initialLabel, postPropsTitle, postTapLabel,
                             emittedCount->load(std::memory_order_relaxed));
     };
 
@@ -281,12 +285,80 @@ void run_probe(RCTNvComponentView *componentView,
       return;
     }
 
+#if defined(NV_MOD_BLUR) && NV_MOD_BLUR
+    // Live UIKit `UIVisualEffectView` verification for `packages/modules/blur/apple`.
+    __weak NvAppleBlurSurfaceView *weakBlur = nil;
+    @autoreleasepool {
+      NvAppleBlurSurfaceView *blurView =
+          [[NvAppleBlurSurfaceView alloc] initWithFrame:CGRectMake(12.0, 12.0, 180.0, 90.0)];
+      weakBlur = blurView;
+      [componentView addSubview:blurView];
+      [blurView applyBlurCornerRadius:18.0];
+      for (uint32_t mat = NV_APPLE_BLUR_MATERIAL_ULTRA_THIN;
+           mat <= NV_APPLE_BLUR_MATERIAL_SYSTEM_MATERIAL; ++mat) {
+        [blurView applyBlurMaterialRaw:mat
+                             intensity:0.75f
+                               hasTint:YES
+                              tintRgba:0x80F03C14u
+                           baseOpacity:0.8f
+                               visible:YES];
+        if (![blurView isKindOfClass:[UIVisualEffectView class]] ||
+            ![blurView.effect isKindOfClass:[UIBlurEffect class]] ||
+            blurView.nvBlurMaterialRaw != mat) {
+          fail("UIVisualEffectView blur material mismatch for raw=" + std::to_string(mat));
+          return;
+        }
+      }
+      // Invalid material clamps to regular; corner radius + tint + effective alpha verified.
+      [blurView applyBlurMaterialRaw:7u
+                           intensity:0.75f
+                             hasTint:YES
+                            tintRgba:0x80F03C14u
+                         baseOpacity:0.8f
+                             visible:YES];
+      [blurView layoutIfNeeded];
+      CGFloat tintAlpha = 0.0;
+      [blurView.contentView.backgroundColor getRed:nil green:nil blue:nil alpha:&tintAlpha];
+      if (blurView.nvBlurMaterialRaw != NV_APPLE_BLUR_MATERIAL_REGULAR ||
+          std::fabs(blurView.nvEffectiveAlpha - 0.6f) > 1e-4f ||
+          std::fabs(static_cast<float>(blurView.alpha) - 0.6f) > 1e-4f ||
+          std::fabs(static_cast<double>(blurView.nvBlurCornerRadius) - 18.0) > 1e-3 ||
+          !blurView.clipsToBounds ||
+          std::fabs(static_cast<double>(blurView.contentView.layer.cornerRadius) - 18.0) > 1e-3 ||
+          !blurView.contentView.clipsToBounds ||
+          std::fabs(static_cast<double>(tintAlpha) - (128.0 / 255.0)) > 0.02) {
+        fail("UIVisualEffectView blur properties/radius/tint invariants failed");
+        return;
+      }
+      [blurView applyBlurMaterialRaw:NV_APPLE_BLUR_MATERIAL_REGULAR
+                           intensity:1.0f
+                             hasTint:NO
+                            tintRgba:0u
+                         baseOpacity:1.0f
+                             visible:YES];
+      CGFloat clearedAlpha = 1.0;
+      [blurView.contentView.backgroundColor getRed:nil green:nil blue:nil alpha:&clearedAlpha];
+      if (blurView.nvHasTint || clearedAlpha > 0.01) {
+        fail("UIVisualEffectView tint clear failed");
+        return;
+      }
+      [blurView removeFromSuperview];
+    }
+    if (weakBlur != nil) {
+      fail("UIVisualEffectView blur surface leaked after removeFromSuperview");
+      return;
+    }
+    blurUiKitPassed = true;
+#else
+    blurUiKitPassed = true;
+#endif
+
     if (teardownBlock != nil) {
       teardownBlock();
     }
-    write_marker_and_exit(true, "all UIKit + hitTest + recognizer + libnv_runtime + DemoApp assertions passed",
-                          nodeCount, buttonFrame, hitTestPassed, initialLabel, postPropsTitle,
-                          postTapLabel, totalEmitted);
+    write_marker_and_exit(true, "all UIKit + hitTest + recognizer + blur + libnv_runtime + DemoApp assertions passed",
+                          nodeCount, buttonFrame, hitTestPassed, blurUiKitPassed, initialLabel,
+                          postPropsTitle, postTapLabel, totalEmitted);
   });
 }
 

@@ -708,7 +708,7 @@ suite_swiftui_kit() {
     --package-path "$REPO_ROOT/packages/backends/swiftui" \
     --scratch-path "$BUILD_ROOT/backend-swiftui" \
     -Xswiftc -warnings-as-errors
-  for mod in media-fit svg canvas image text-input toggle gauge progress date-text charts; do
+  for mod in media-fit svg canvas image text-input toggle gauge progress date-text charts blur; do
     swift test \
       --package-path "$REPO_ROOT/packages/modules/$mod" \
       --scratch-path "$BUILD_ROOT/${mod}-apple" \

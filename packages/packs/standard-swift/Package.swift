@@ -5,7 +5,7 @@ let osModules = [
     "clipboard", "filesystem", "secure-store", "linking", "system-env",
     "haptics", "desktop-menu", "camera", "app-scene",
 ]
-let visualModules = ["media-fit", "svg", "image", "toggle", "gauge", "progress", "date-text", "charts", "text-input"]
+let visualModules = ["media-fit", "svg", "image", "toggle", "gauge", "progress", "date-text", "charts", "text-input", "blur"]
 
 let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewSwiftUI", package: "swiftui"),
@@ -32,6 +32,7 @@ let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewDateTextSwiftUI", package: "date-text"),
     .product(name: "NativeViewChartsSwiftUI", package: "charts"),
     .product(name: "NativeViewTextInputSwiftUI", package: "text-input"),
+    .product(name: "NativeViewBlurSwiftUI", package: "blur"),
 ]
 
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
@@ -46,6 +47,7 @@ let testOnlyVisualAppleDeps: [Target.Dependency] = [
     .product(name: "NativeViewDateTextApple", package: "date-text"),
     .product(name: "NativeViewChartsApple", package: "charts"),
     .product(name: "NativeViewTextInputApple", package: "text-input"),
+    .product(name: "NativeViewBlurApple", package: "blur"),
 ]
 
 let package = Package(

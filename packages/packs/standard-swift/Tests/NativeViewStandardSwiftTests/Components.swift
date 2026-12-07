@@ -1,6 +1,8 @@
 import CNvAbi
 import CoreGraphics
 import Foundation
+import NativeViewBlurApple
+import NativeViewBlurSwiftUI
 import NativeViewChartsApple
 import NativeViewChartsSwiftUI
 import NativeViewDateTextApple
@@ -31,15 +33,15 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllEightComponents() {
+    func testStandardComponentsRegistersAllNineComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 1)
-        XCTAssertEqual(registry.count, 8)
+        XCTAssertEqual(registry.overlayCount, 2)
+        XCTAssertEqual(registry.count, 9)
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 1)
-        XCTAssertEqual(registry.count, 8)
+        XCTAssertEqual(registry.overlayCount, 2)
+        XCTAssertEqual(registry.count, 9)
     }
 
     @MainActor

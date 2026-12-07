@@ -62,12 +62,16 @@ class BlurTablePlugin final : public nv::apple::NativeViewComponent {
     const auto tint = row.opt_color(NV_TABLE_BLUR_SURFACE_TINT);
     const float baseOpacity = ctx.view_data != nullptr ? ctx.view_data->style.opacity : 1.0f;
     const BOOL visible = (ctx.view_data == nullptr || ctx.view_data->style.visible) ? YES : NO;
-    [(NvAppleBlurSurfaceView *)view applyBlurMaterialRaw:rawMat
-                                                intensity:intensity
-                                                  hasTint:tint.has_value() ? YES : NO
-                                                 tintRgba:tint ? tint->packed : 0u
-                                              baseOpacity:baseOpacity
-                                                  visible:visible];
+    const CGFloat radius =
+        ctx.view_data != nullptr ? static_cast<CGFloat>(ctx.view_data->style.border_radius) : 0.0;
+    NvAppleBlurSurfaceView *blurView = (NvAppleBlurSurfaceView *)view;
+    [blurView applyBlurCornerRadius:radius];
+    [blurView applyBlurMaterialRaw:rawMat
+                         intensity:intensity
+                           hasTint:tint.has_value() ? YES : NO
+                          tintRgba:tint ? tint->packed : 0u
+                       baseOpacity:baseOpacity
+                           visible:visible];
   }
 
   NvPlatformView *_Nullable child_container(NvPlatformView *_Nonnull view) const override {

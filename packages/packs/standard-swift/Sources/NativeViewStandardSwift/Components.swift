@@ -1,3 +1,4 @@
+import NativeViewBlurSwiftUI
 import NativeViewChartsSwiftUI
 import NativeViewDateTextSwiftUI
 import NativeViewGaugeSwiftUI
@@ -9,20 +10,20 @@ import NativeViewTextInputSwiftUI
 import NativeViewToggleSwiftUI
 
 /// Registers the standard Wave 1 SwiftUI paint & interactive overlay module leaves (`nv.svg`,
-/// `nv.image`, `nv.toggle`, `nv.gauge`, `nv.progress`, `nv.date_text`, `nv.chart`, and
-/// `nv.text_input`).
+/// `nv.image`, `nv.toggle`, `nv.gauge`, `nv.progress`, `nv.date_text`, `nv.chart`,
+/// `nv.text_input`, and `nv.blur_surface`).
 public enum NvStandardComponents {
-    /// Registers all 7 standard visual `PaintComponent` modules and the `nv.text_input` overlay component onto `registry`.
+    /// Registers all 7 standard visual `PaintComponent` modules and the `nv.text_input` + `nv.blur_surface` overlay components onto `registry`.
     public static func register(on registry: NvSwiftUIComponentRegistry) {
         registry.register([
             NvSvgPaintComponent(), NvImagePaintComponent(),
             NvTogglePaintComponent(), NvGaugePaintComponent(), NvProgressPaintComponent(),
             NvDateTextPaintComponent(), NvChartPaintComponent(),
         ])
-        registry.register(NvTextInputOverlayComponent())
+        registry.registerOverlays([NvTextInputOverlayComponent(), NvBlurSurfaceOverlayComponent()])
     }
 
-    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 8 standard components.
+    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 9 standard components.
     public static func makeRegistry() -> NvSwiftUIComponentRegistry {
         let registry = NvSwiftUIComponentRegistry()
         register(on: registry)

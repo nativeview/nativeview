@@ -21,6 +21,7 @@ workspace = true
 
 [package.metadata.nativeview]
 host_module = "blur"
+swift_target = "NativeViewBlurApple"
 tables = ["BlurSurface"]
 
 [package.metadata.nativeview.component]
