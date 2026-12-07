@@ -57,6 +57,8 @@ pub struct HeadlessBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) track_mutations: bool,
     pub(crate) last_mutations: Vec<HeadlessMutation>,
     pub(crate) pending_events: EventBatchBuf,
+    pub(crate) pending_layout_entries: Vec<(NodeId, LayoutRect)>,
+    pub(crate) pending_layout_slots: Vec<u32>,
     pub(crate) walk_stack: Vec<(NodeId, usize)>,
 }
 
@@ -82,6 +84,8 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             track_mutations: true,
             last_mutations: Vec::new(),
             pending_events: EventBatchBuf::new(),
+            pending_layout_entries: Vec::new(),
+            pending_layout_slots: Vec::new(),
             walk_stack: Vec::new(),
         }
     }
@@ -158,6 +162,8 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             track_mutations: self.track_mutations,
             last_mutations: self.last_mutations,
             pending_events: self.pending_events,
+            pending_layout_entries: self.pending_layout_entries,
+            pending_layout_slots: self.pending_layout_slots,
             walk_stack: self.walk_stack,
         }
     }

@@ -105,6 +105,9 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) commit_changed_marks: Vec<u32>,
     pub(crate) commit_changed_epoch: u32,
     pub(crate) commit_changed_override: Option<bool>,
+    pub(crate) layout_emit_marks: Vec<u32>,
+    pub(crate) layout_emit_epoch: u32,
+    pub(crate) layout_dfs_scratch: Vec<NodeId>,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
     pub(crate) focus_policy: Box<dyn FocusTraversalPolicy>,
     pub(crate) focus_scratch: FocusTraversalScratch,
@@ -174,6 +177,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             commit_changed_marks: Vec::new(),
             commit_changed_epoch: 0,
             commit_changed_override: None,
+            layout_emit_marks: Vec::new(),
+            layout_emit_epoch: 0,
+            layout_dfs_scratch: Vec::new(),
             focus_dfs_scratch: Vec::new(),
             focus_policy: Box::new(TabOrderPolicy),
             focus_scratch: FocusTraversalScratch::default(),
@@ -385,6 +391,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             commit_changed_marks: Vec::new(),
             commit_changed_epoch: 0,
             commit_changed_override: None,
+            layout_emit_marks: self.layout_emit_marks,
+            layout_emit_epoch: self.layout_emit_epoch,
+            layout_dfs_scratch: self.layout_dfs_scratch,
             focus_dfs_scratch: self.focus_dfs_scratch,
             focus_policy: self.focus_policy,
             focus_scratch: self.focus_scratch,
@@ -554,6 +563,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.commit_changed_marks.clear();
         self.commit_changed_epoch = 0;
         self.commit_changed_override = None;
+        self.layout_emit_marks.clear();
+        self.layout_emit_epoch = 0;
+        self.layout_dfs_scratch.clear();
         self.focus_dfs_scratch.clear();
         self.focus_scratch.clear();
         self.last_focus_transition = None;

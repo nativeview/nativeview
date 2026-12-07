@@ -76,7 +76,7 @@ impl YogaLayoutEngine {
         let hoisted_overlay = !self.dry_run && self.top_layer.is_hoisted(id);
         entry.is_hoisted_overlay = hoisted_overlay;
         entry.is_display_contents = is_contents;
-        let (layout, visual) = (store.try_row::<Layout>(id), store.try_row::<Visual>(id));
+        let (layout, visual, scroll) = (store.try_row::<Layout>(id), store.try_row::<Visual>(id), store.try_row::<Scroll>(id));
         let mut props = layout
             .as_ref()
             .map_or(NvYogaLayoutProps { flex_shrink: 1.0, ..Default::default() }, NvYogaLayoutProps::from_store_layout);
@@ -86,7 +86,7 @@ impl YogaLayoutEngine {
         if props.flex_shrink > 0.0 && preserve {
             props.flex_shrink = 0.0;
         }
-        let mut ext = NvYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref());
+        let mut ext = NvYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref(), scroll.as_ref());
         ext.display = encode_display(eff_display);
         if !hidden_node && !is_contents && hoisted_overlay {
             ext.position_mode = 1;
@@ -608,6 +608,11 @@ impl YogaLayoutEngine {
             }
         }
 
+        if let Some(td) = changes.table(Scroll::slot()) {
+            for &id in &td.detached {
+                if store.is_live(id) && !store.is_inline(id) && node_depth_within_limit(store, id).is_some() { let _ = self.ensure_node(store, id, epoch); }
+            }
+        }
         self.resync_table_delta_children(store, changes, Scroll::slot(), scroll_axes_mask, epoch);
         self.resync_table_delta_children(
             store,

@@ -30,6 +30,13 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             if idx < self.prev_rects.len() {
                 self.prev_rects[idx] = (0, LayoutRect::default());
             }
+            if idx < self.pending_layout_slots.len() {
+                let slot = self.pending_layout_slots[idx];
+                if slot != 0 {
+                    self.pending_layout_entries[(slot - 1) as usize].0 = NodeId::NULL;
+                    self.pending_layout_slots[idx] = 0;
+                }
+            }
             if self.track_mutations {
                 self.last_mutations.push(HeadlessMutation::Remove(id));
             }
@@ -65,13 +72,22 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         let outcome = self.scene.commit_frame_with(store, changes, hooks);
         let laid_out = outcome.layout_ran;
         let layout_us = t_layout.elapsed().as_micros() as u64;
-        self.scene.push_changed_layout_events(
-            store,
-            changes,
-            self.surface_id,
-            TimestampUs::ZERO,
-            &mut self.pending_events,
-        );
+        let entries = &mut self.pending_layout_entries;
+        let slots = &mut self.pending_layout_slots;
+        self.scene
+            .for_each_changed_layout_listener(store, changes, |id, rect| {
+                let idx = id.index();
+                if slots.len() <= idx {
+                    slots.resize(store.capacity().max(idx + 1), 0);
+                }
+                let slot = slots[idx];
+                if slot != 0 {
+                    entries[(slot - 1) as usize] = (id, rect);
+                } else {
+                    entries.push((id, rect));
+                    slots[idx] = entries.len() as u32;
+                }
+            });
 
         let t_diff = Instant::now();
         if self.track_mutations && laid_out {
@@ -145,6 +161,25 @@ impl<L: StoreLayoutEngine> StoreBackend for HeadlessBackend<L> {
             out.extend_from_validated(self.pending_events.as_validated());
             self.pending_events.clear();
         }
+        if !self.pending_layout_entries.is_empty() {
+            for (id, r) in self.pending_layout_entries.drain(..) {
+                if id != NodeId::NULL {
+                    let idx = id.index();
+                    if idx < self.pending_layout_slots.len() {
+                        self.pending_layout_slots[idx] = 0;
+                    }
+                    out.push_layout(
+                        self.surface_id,
+                        id,
+                        TimestampUs::ZERO,
+                        r.x,
+                        r.y,
+                        r.width,
+                        r.height,
+                    );
+                }
+            }
+        }
     }
 
     fn layout_of(&self, node_id: NodeId) -> Option<LayoutRect> {
@@ -157,5 +192,7 @@ impl<L: StoreLayoutEngine> StoreBackend for HeadlessBackend<L> {
         self.rect_gen = 0;
         self.last_mutations.clear();
         self.pending_events.clear();
+        self.pending_layout_entries.clear();
+        self.pending_layout_slots.clear();
     }
 }

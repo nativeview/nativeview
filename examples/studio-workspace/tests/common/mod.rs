@@ -138,10 +138,25 @@ impl MultiBackendHarness {
             rect.width > 0.0 && rect.height > 0.0,
             "zero-sized control '{test_id}': {rect:?}"
         );
+        let is_target_or_descendant = |h: Option<NodeId>| {
+            let Some(mut cur) = h else {
+                return false;
+            };
+            for _ in 0..=nativeview_layout::MAX_TREE_DEPTH {
+                if cur == node_id {
+                    return true;
+                }
+                let Some(parent) = store.parent(cur) else {
+                    break;
+                };
+                cur = parent;
+            }
+            false
+        };
         let mut cx = rect.x + rect.width * 0.5;
         let mut cy = rect.y + rect.height * 0.5;
         let mut hit = self.headless.hit_test(store, cx, cy);
-        if hit != Some(node_id)
+        if !is_target_or_descendant(hit)
             && let Some(layout_rect) = self.headless.layout_of(node_id)
             && self.headless.scene_mut().scroll_into_view_box_with_transform(
                 store,
@@ -166,9 +181,9 @@ impl MultiBackendHarness {
             "hit_test missed '{test_id}' at ({cx}, {cy}) rect={rect:?}"
         );
         let hit = hit.expect("checked above");
-        assert_eq!(
-            hit, node_id,
-            "hit_test at center of '{test_id}' hit Node#{hit} instead of Node#{node_id}"
+        assert!(
+            is_target_or_descendant(Some(hit)),
+            "hit_test at center of '{test_id}' hit unrelated Node#{hit} instead of Node#{node_id} (or a descendant)"
         );
 
         let mut batch = EventBatchBuf::new();

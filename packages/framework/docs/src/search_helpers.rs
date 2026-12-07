@@ -1,36 +1,55 @@
 //! Pure, zero-allocation scroll-spy and search-match highlighting helpers for `nativeview-docs`.
 
-/// Determines the active ToC heading ID for the current scroll position without heap allocations.
+/// Determines the active ToC heading ID for the current scroll position without heap allocations
+/// over any `(heading_id, top_relative_to_scroll_container)` iterator in document order.
 ///
-/// `headings` contains `(heading_id, top_relative_to_scroll_container)` in document order.
 /// - Returns `None` when `headings` is empty.
 /// - Returns the final heading when `at_bottom` is `true` so short trailing sections activate.
 /// - Otherwise returns the last heading whose `top <= activation_offset`, defaulting to the first
 ///   heading when scrolled above all headings.
 #[inline]
-pub fn active_heading_for_scroll<'a>(
-    headings: &'a [(&'a str, f32)],
+pub fn active_heading_for_scroll_iter<'a, I>(
+    headings: I,
     activation_offset: f32,
     at_bottom: bool,
-) -> Option<&'a str> {
-    if headings.is_empty() {
-        return None;
-    }
+) -> Option<&'a str>
+where
+    I: IntoIterator<Item = (&'a str, f32)>,
+{
+    let mut iter = headings.into_iter();
+    let (first_id, first_top) = iter.next()?;
     if at_bottom {
-        return headings.last().map(|&(id, _)| id);
+        let mut last = first_id;
+        for (id, _) in iter {
+            last = id;
+        }
+        return Some(last);
     }
     let threshold = if activation_offset.is_finite() {
         activation_offset
     } else {
         0.0
     };
-    let mut active = headings[0].0;
-    for &(id, top) in headings {
+    let mut active = first_id;
+    if first_top.is_finite() && first_top <= threshold {
+        active = first_id;
+    }
+    for (id, top) in iter {
         if top.is_finite() && top <= threshold {
             active = id;
         }
     }
     Some(active)
+}
+
+/// Slice convenience wrapper around [`active_heading_for_scroll_iter`].
+#[inline]
+pub fn active_heading_for_scroll<'a>(
+    headings: &'a [(&'a str, f32)],
+    activation_offset: f32,
+    at_bottom: bool,
+) -> Option<&'a str> {
+    active_heading_for_scroll_iter(headings.iter().copied(), activation_offset, at_bottom)
 }
 
 /// Splits `text` into borrowed `(slice, is_match)` segments matching whitespace-separated tokens

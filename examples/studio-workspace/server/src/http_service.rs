@@ -4,7 +4,6 @@
 use core::convert::Infallible;
 use core::future::Future;
 use core::pin::Pin;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -137,7 +136,7 @@ impl WsUpgradePolicy for LoopbackOriginWsPolicy {
 #[derive(Clone)]
 pub(crate) struct StudioCompositeService {
     live: SyncLiveHttpService<StudioHttpState, (), AnonymousAuth>,
-    web_dir: Option<Arc<PathBuf>>,
+    static_store: Option<Arc<static_files::StaticFileStore>>,
     room_name: Arc<String>,
 }
 
@@ -164,9 +163,9 @@ impl Service<Request<Incoming>> for StudioCompositeService {
                 return this.live.call(req).await;
             }
             if req.method() == Method::GET
-                && let Some(dir) = this.web_dir.as_ref()
+                && let Some(store) = this.static_store.as_ref()
             {
-                if let Some(resp) = static_files::serve_static_file(Arc::clone(dir), path).await {
+                if let Some(resp) = store.serve(path).await {
                     return Ok(resp);
                 }
                 eprintln!("[studio-sync-server] static 404 path={path}");
@@ -207,7 +206,7 @@ pub(crate) fn build_composite_service(
     app_factory: UiHostAppFactory,
     room_id: RoomId,
     room_name: Arc<String>,
-    web_dir: Option<Arc<PathBuf>>,
+    static_store: Option<Arc<static_files::StaticFileStore>>,
     allowed_origins: [String; 2],
     max_live_updates: usize,
 ) -> Result<StudioCompositeService, String> {
@@ -274,7 +273,7 @@ pub(crate) fn build_composite_service(
 
     Ok(StudioCompositeService {
         live,
-        web_dir,
+        static_store,
         room_name,
     })
 }

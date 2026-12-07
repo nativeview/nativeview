@@ -4,7 +4,7 @@ use std::ffi::c_void;
 
 use nativeview_tables::tables::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, Direction, Display, FlexDirection, FlexWrap,
-    JustifyContent, LayoutRef, Overflow, Position, VisualRef,
+    JustifyContent, LayoutRef, Overflow, Position, ScrollRef, VisualRef,
 };
 use nativeview_store::Length;
 
@@ -200,15 +200,23 @@ impl NvYogaLayoutProps {
 }
 
 impl NvYogaLayoutExt {
-    pub fn from_store(l: Option<&LayoutRef<'_>>, v: Option<&VisualRef<'_>>) -> Self {
-        let overflow = v.map_or(0, |vis| {
-            let map = |o: Overflow| match o {
-                Overflow::Visible => 0u8,
-                Overflow::Hidden => 1u8,
-                Overflow::Scroll | Overflow::Auto => 2u8,
-            };
-            map(vis.overflow_x()).max(map(vis.overflow_y()))
-        });
+    pub fn from_store(
+        l: Option<&LayoutRef<'_>>,
+        v: Option<&VisualRef<'_>>,
+        s: Option<&ScrollRef<'_>>,
+    ) -> Self {
+        let (ox, oy) = match s {
+            Some(sc) => sc.axes().to_overflow(),
+            None => v.map_or((Overflow::Visible, Overflow::Visible), |vis| {
+                (vis.overflow_x(), vis.overflow_y())
+            }),
+        };
+        let map = |o: Overflow| match o {
+            Overflow::Visible => 0u8,
+            Overflow::Hidden => 1u8,
+            Overflow::Scroll | Overflow::Auto => 2u8,
+        };
+        let overflow = map(ox).max(map(oy));
         let bw = v.map_or(0.0, |vis| vis.border_width());
         let border_width = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
         let Some(l) = l else {
@@ -398,4 +406,50 @@ unsafe extern "C" {
         ideal: u8,
     ) -> NvYogaRect;
     pub fn nv_yg_node_get_layout_rect(node: YGNodeRef) -> NvYogaRect;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_tables::tables::{Scroll, ScrollAxes, Visual};
+
+    #[test]
+    fn from_store_folds_scroll_axes_into_yoga_overflow_and_falls_back_to_visual() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let id = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.edit::<Visual>(n).overflow_x(Overflow::Visible).overflow_y(Overflow::Hidden);
+            tx.edit::<Scroll>(n).axes(ScrollAxes::Vertical);
+            tx.commit_into(&mut changes);
+            n
+        };
+        assert_eq!(
+            NvYogaLayoutExt::from_store(None, store.try_row::<Visual>(id).as_ref(), store.try_row::<Scroll>(id).as_ref()).overflow,
+            2,
+            "ScrollAxes::Vertical must map to YGOverflowScroll (2)"
+        );
+        for (axes, expected) in [
+            (ScrollAxes::Horizontal, 2u8),
+            (ScrollAxes::Both, 2u8),
+            (ScrollAxes::None, 1u8),
+        ] {
+            let mut tx = store.tx();
+            tx.edit::<Scroll>(id).axes(axes);
+            tx.commit_into(&mut changes);
+            assert_eq!(
+                NvYogaLayoutExt::from_store(None, store.try_row::<Visual>(id).as_ref(), store.try_row::<Scroll>(id).as_ref()).overflow,
+                expected
+            );
+        }
+        let mut tx = store.tx();
+        tx.detach::<Scroll>(id);
+        tx.commit_into(&mut changes);
+        assert_eq!(
+            NvYogaLayoutExt::from_store(None, store.try_row::<Visual>(id).as_ref(), store.try_row::<Scroll>(id).as_ref()).overflow,
+            1
+        );
+    }
 }

@@ -10,7 +10,7 @@ use nativeview_tables::tables::{
     BoxSizing as NvBoxSizing, ContainerType, Display as NvDisplay,
     FlexDirection as NvFlexDirection, FlexWrap as NvFlexWrap, GridLine as NvGridLine,
     JustifyContent as NvJustifyContent, Layout as NvLayout, Overflow as NvOverflow,
-    Position as NvPosition, Scroll, ScrollAxes, Visual,
+    Position as NvPosition, Scroll, Visual,
 };
 
 use taffy::geometry::{Line, Point, Rect, Size};
@@ -128,20 +128,18 @@ impl<'a> StyleView<'a> {
 
     #[inline(always)]
     fn effective_overflow(&self) -> (NvOverflow, NvOverflow) {
-        if let Some(sc) = self.store.try_row::<Scroll>(self.id) {
-            return match sc.axes() {
-                ScrollAxes::Vertical => (NvOverflow::Hidden, NvOverflow::Auto),
-                ScrollAxes::Horizontal => (NvOverflow::Auto, NvOverflow::Hidden),
-                ScrollAxes::Both => (NvOverflow::Auto, NvOverflow::Auto),
-                ScrollAxes::None => (NvOverflow::Hidden, NvOverflow::Hidden),
-            };
-        }
         match self.responsive() {
-            Some(r) => (r.overflow_x, r.overflow_y),
-            None => {
-                let v = self.store.row::<Visual>(self.id);
-                (v.overflow_x(), v.overflow_y())
-            }
+            Some(r) => match r.scroll_axes {
+                Some(axes) => axes.to_overflow(),
+                None => (r.overflow_x, r.overflow_y),
+            },
+            None => match self.store.try_row::<Scroll>(self.id) {
+                Some(sc) => sc.axes().to_overflow(),
+                None => {
+                    let v = self.store.row::<Visual>(self.id);
+                    (v.overflow_x(), v.overflow_y())
+                }
+            },
         }
     }
 

@@ -8,7 +8,7 @@ use nativeview_mdx::TocHeading;
 use nativeview_reactive::{create_effect, on_cleanup, StoredValue, Task};
 
 use crate::hooks::DocsState;
-use crate::search_helpers::active_heading_for_scroll;
+use crate::search_helpers::active_heading_for_scroll_iter;
 
 /// Vertical threshold (pt) from the top of `docs-main-scroll` below which a heading activates.
 pub const SCROLL_SPY_OFFSET_PT: f32 = 48.0;
@@ -209,30 +209,38 @@ impl DocsScrollSpyState {
         if content_height.is_finite() && content_height > 0.0 {
             self.content_height = content_height;
         }
-        if let Some(expected) = self.suppressed_scroll_target_y.take()
-            && (self.scroll_y - expected).abs() <= PROGRAMMATIC_JUMP_EPS_PT
-        {
-            return None;
-        }
-        if self.heading_content_y.is_empty() {
-            return None;
-        }
         let vp_h = if self.viewport_height > 0.0 {
             self.viewport_height
         } else {
             (fallback_viewport_height - FALLBACK_NAVBAR_HEIGHT_PT).max(0.0)
         };
+        if let Some(expected) = self.suppressed_scroll_target_y.take() {
+            let clamped_expected = if self.content_height > 0.0 && vp_h > 0.0 {
+                expected.min((self.content_height - vp_h).max(0.0))
+            } else {
+                expected
+            };
+            if (self.scroll_y - clamped_expected).abs() <= PROGRAMMATIC_JUMP_EPS_PT {
+                return None;
+            }
+        }
+        if self.heading_content_y.is_empty() {
+            return None;
+        }
         let at_bottom = self.scroll_y > 0.0
             && self.content_height > 0.0
             && vp_h > 0.0
             && (self.scroll_y + vp_h >= self.content_height - AT_BOTTOM_EPS_PT);
 
-        let mut rel: Vec<(&str, f32)> = Vec::with_capacity(self.heading_content_y.len());
-        for (id, top) in &self.heading_content_y {
-            rel.push((id.as_str(), *top - self.scroll_y));
-        }
-        let active = active_heading_for_scroll(&rel, SCROLL_SPY_OFFSET_PT, at_bottom)
-            .map(str::to_owned);
+        let scroll_y = self.scroll_y;
+        let active = active_heading_for_scroll_iter(
+            self.heading_content_y
+                .iter()
+                .map(|(id, top)| (id.as_str(), *top - scroll_y)),
+            SCROLL_SPY_OFFSET_PT,
+            at_bottom,
+        )
+        .map(str::to_owned);
         Some(active)
     }
 
@@ -408,6 +416,38 @@ mod tests {
         assert_eq!(
             spy.on_scroll(f32::NAN, f32::INFINITY, 600.0),
             Some(Some("a".into()))
+        );
+    }
+
+    #[test]
+    fn jump_to_trailing_heading_before_first_scroll_suppresses_clamped_echo() {
+        let mut spy = DocsScrollSpyState::for_page_toc(&toc(&["intro", "arch", "api", "faq"]));
+        // Layout metrics arrived, but NO scroll event has ever arrived yet (`content_height == 0.0`).
+        spy.set_layout_metrics(
+            600.0,
+            vec![
+                ("intro".into(), 100.0),
+                ("arch".into(), 500.0),
+                ("api".into(), 1100.0),
+                ("faq".into(), 1524.0),
+            ],
+        );
+        assert_eq!(spy.content_height(), 0.0);
+        // Jump to trailing `faq` requests unclamped 1500.0 because content_height is not yet known.
+        assert!(spy.jump_to_anchor("faq"));
+        assert_eq!(spy.requested_scroll(), (Some(1500.0), 1));
+
+        // Scroll container clamps the programmatic jump to max_scroll = 1700 - 600 = 1100.0 and
+        // emits `on_scroll(1100.0, 1700.0, 800.0)`. Must be recognized as the clamped echo!
+        assert_eq!(
+            spy.on_scroll(1100.0, 1700.0, 800.0),
+            None,
+            "clamped programmatic scroll echo for trailing heading must be suppressed"
+        );
+        // Subsequent manual scroll up must still update active heading normally.
+        assert_eq!(
+            spy.on_scroll(480.0, 1700.0, 800.0),
+            Some(Some("arch".into()))
         );
     }
 }

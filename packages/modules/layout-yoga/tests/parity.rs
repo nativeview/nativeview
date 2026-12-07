@@ -426,3 +426,97 @@ fn yoga_handles_reparenting_removal_and_reset_cleanly() {
     engine.compute_layout(&fresh, NodeId::ROOT, viewport);
     assert_eq!(engine.layout_of(NodeId::ROOT).unwrap().width, 300.0);
 }
+
+#[test]
+fn scroll_axes_overflow_parity_between_taffy_and_yoga_including_detach() {
+    use nativeview_layout::TaffyStoreLayout;
+    use nativeview_tables::tables::{Scroll, ScrollAxes};
+
+    if !require_yoga_or_skip() {
+        return;
+    }
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (scroller, inner) = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        let ch = tx.create();
+        let leaf = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(240.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+        // Constrained 200px scroll container with an auto-sized child wrapping a 500px leaf.
+        // Without `Scroll` on `ch`, `ch` has `overflow: visible` so both Taffy & Yoga preserve
+        // `ch = 500px`; attaching `Scroll` to `ch` folds its overflow so both clamp `ch = 200px`.
+        tx.edit::<Layout>(sc)
+            .width(Length::points(240.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+        tx.edit::<Layout>(ch)
+            .width(Length::points(240.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Layout>(leaf)
+            .width(Length::points(240.0))
+            .height(Length::points(500.0))
+            .flex_shrink(0.0);
+        tx.set_children(ch, &[leaf]);
+        tx.set_children(sc, &[ch]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        (sc, ch)
+    };
+
+    let vp = Viewport {
+        width: 240.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    };
+    let mut taffy = TaffyStoreLayout::new();
+    let mut yoga = YogaLayoutEngine::new().expect("yoga");
+    taffy.sync_changes(&store, &changes);
+    yoga.sync_changes(&store, &changes);
+    taffy.compute_layout(&store, NodeId::ROOT, vp);
+    yoga.compute_layout(&store, NodeId::ROOT, vp);
+
+    assert_eq!(taffy.layout_of(scroller).expect("taffy scroller").height, 200.0);
+    assert_eq!(yoga.layout_of(scroller).expect("yoga scroller").height, 200.0);
+    assert_eq!(taffy.layout_of(inner).expect("taffy inner").height, 500.0);
+    assert_eq!(yoga.layout_of(inner).expect("yoga inner").height, 500.0);
+
+    // Attaching `Scroll` to `inner` makes it a nested scroll container: both Taffy & Yoga clamp it to 200px.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(inner).axes(ScrollAxes::Vertical);
+        tx.commit_into(&mut changes);
+    }
+    taffy.sync_changes(&store, &changes);
+    yoga.sync_changes(&store, &changes);
+    taffy.compute_layout(&store, NodeId::ROOT, vp);
+    yoga.compute_layout(&store, NodeId::ROOT, vp);
+    assert_eq!(taffy.layout_of(inner).expect("taffy nested scroll").height, 200.0);
+    assert_eq!(
+        yoga.layout_of(inner).expect("yoga nested scroll").height,
+        200.0,
+        "Yoga must fold Scroll::axes into overflow/shrink parity for nested scroll containers"
+    );
+
+    // Detaching `Scroll` from `inner` restores `overflow: visible` and 500px intrinsic height in both.
+    {
+        let mut tx = store.tx();
+        tx.detach::<Scroll>(inner);
+        tx.commit_into(&mut changes);
+    }
+    taffy.sync_changes(&store, &changes);
+    yoga.sync_changes(&store, &changes);
+    taffy.compute_layout(&store, NodeId::ROOT, vp);
+    yoga.compute_layout(&store, NodeId::ROOT, vp);
+    assert_eq!(taffy.layout_of(inner).expect("taffy detached").height, 500.0);
+    assert_eq!(
+        yoga.layout_of(inner).expect("yoga detached").height,
+        500.0,
+        "detaching Scroll must restore intrinsic height parity between Taffy and Yoga"
+    );
+}

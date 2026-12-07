@@ -491,6 +491,9 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.render_and_rasterize()?;
         } else {
             self.replica.commit_changes(&ChangeSet::default())?;
+            if self.dispatch_changed_layout_events() {
+                self.ingest_frame()?;
+            }
             self.rasterize_current();
         }
         Ok(())
@@ -515,6 +518,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.pixel_buffer_dirty = true;
         self.a11y_needs_full_sync = true;
         self.replica.commit_changes(&ChangeSet::default())?;
+        if self.dispatch_changed_layout_events() {
+            self.ingest_frame()?;
+        }
         if self.offscreen_mode == OffscreenMode::Lazy {
             self.rasterize_current();
         }

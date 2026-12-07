@@ -279,3 +279,68 @@ fn display_none_collapses_to_zero_layout_no_hit_and_auto_cursor() {
     assert!(backend.is_interaction_target(&store, hidden_sized));
     assert_eq!(backend.layout_of(sibling).unwrap().y, 40.0);
 }
+
+#[test]
+fn repeated_commits_without_drain_events_coalesce_layout_events_and_drop_removed() {
+    use nativeview_abi::{EventBatchBuf, LayoutEvent};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = HeadlessBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 400.0,
+            height: 300.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    let (box_a, box_b) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        tx.edit::<Layout>(a)
+            .width(Length::points(100.0))
+            .height(Length::points(40.0))
+            .listeners(EventSet::one(LayoutEvent::Layout));
+        tx.edit::<Layout>(b)
+            .width(Length::points(80.0))
+            .height(Length::points(30.0))
+            .listeners(EventSet::one(LayoutEvent::Layout));
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+    backend.commit(&store, &changes).expect("initial commit");
+
+    // 100 consecutive resizes WITHOUT calling `drain_events()`.
+    for i in 1..=100u32 {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(box_a).width(Length::points(100.0 + i as f32));
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("resize commit");
+    }
+    // Remove `box_b` before draining; its stale pending layout event must be dropped.
+    {
+        let mut tx = store.tx();
+        tx.remove(box_b);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("remove commit");
+
+    let mut drained = EventBatchBuf::new();
+    backend.drain_events(&mut drained);
+    let layout_evs: Vec<_> = drained
+        .as_validated()
+        .iter()
+        .filter(|e| e.layout_event() == Some(LayoutEvent::Layout))
+        .collect();
+    assert_eq!(
+        layout_evs.len(),
+        1,
+        "100 unread commits must coalesce to 1 Layout event for live box_a (removed box_b dropped)"
+    );
+    assert_eq!(layout_evs[0].node(), box_a);
+    assert_eq!(layout_evs[0].width(), 200.0);
+}

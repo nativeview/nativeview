@@ -404,13 +404,14 @@ pub(crate) fn preserve_scroll_child_intrinsic_size(
     if !scroll_main {
         return false;
     }
-    let child_overflow_visible = store.try_row::<Visual>(id).is_none_or(|v| {
-        if is_col {
-            v.overflow_y() == Overflow::Visible
-        } else {
-            v.overflow_x() == Overflow::Visible
-        }
-    });
+    let child_overflow_visible = store.try_row::<Scroll>(id).is_none()
+        && store.try_row::<Visual>(id).is_none_or(|v| {
+            if is_col {
+                v.overflow_y() == Overflow::Visible
+            } else {
+                v.overflow_x() == Overflow::Visible
+            }
+        });
     if !child_overflow_visible {
         return false;
     }

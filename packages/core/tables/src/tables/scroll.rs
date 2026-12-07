@@ -23,6 +23,19 @@ impl ScrollAxes {
             Self::None => (false, false),
         }
     }
+
+    /// Single-source `(overflow_x, overflow_y)` equivalent of these scroll axes, shared across
+    /// layout engines (Taffy, Yoga) and paint/clipping backends.
+    #[inline]
+    pub const fn to_overflow(self) -> (super::Overflow, super::Overflow) {
+        use super::Overflow;
+        match self {
+            Self::Vertical => (Overflow::Hidden, Overflow::Auto),
+            Self::Horizontal => (Overflow::Auto, Overflow::Hidden),
+            Self::Both => (Overflow::Auto, Overflow::Auto),
+            Self::None => (Overflow::Hidden, Overflow::Hidden),
+        }
+    }
 }
 
 #[repr(u8)]

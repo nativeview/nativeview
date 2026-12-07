@@ -10,7 +10,8 @@ use nativeview_tables::container::{ContainerEnv, ContainerRules};
 use nativeview_tables::media::{ConditionalTier, MediaEnv, MediaQuery, cascade_display};
 use nativeview_tables::tables::{
     ContainerType, GridItem, GridLayout, Layout as NvLayout, Position as NvPosition,
-    Overflow as NvOverflow, Responsive, ResponsiveRules, Transform as TransformTable, Visual,
+    Overflow as NvOverflow, Responsive, ResponsiveRules, Scroll, ScrollAxes,
+    Transform as TransformTable, Visual,
 };
 use super::container::scope::{
     ContainerRecord, ContainerScope, GenSlots, resolve_named_container,
@@ -120,6 +121,7 @@ pub(crate) struct ResolvedResponsiveStyle {
     pub(crate) border_width: f32,
     pub(crate) overflow_x: NvOverflow,
     pub(crate) overflow_y: NvOverflow,
+    pub(crate) scroll_axes: Option<ScrollAxes>,
     pub(crate) grid_template_columns: ResourceId,
     pub(crate) grid_template_rows: ResourceId,
     pub(crate) grid_item_words: [Word; 2],
@@ -149,6 +151,7 @@ impl ResolvedResponsiveStyle {
             border_width: vis.border_width(),
             overflow_x: vis.overflow_x(),
             overflow_y: vis.overflow_y(),
+            scroll_axes: store.try_row::<Scroll>(id).map(|s| s.axes()),
             grid_template_columns,
             grid_template_rows,
             grid_item_words,
@@ -171,6 +174,7 @@ impl ResolvedResponsiveStyle {
             border_width: 0.0,
             overflow_x: NvOverflow::Visible,
             overflow_y: NvOverflow::Visible,
+            scroll_axes: None,
             grid_template_columns: ResourceId::NONE,
             grid_template_rows: ResourceId::NONE,
             grid_item_words,
@@ -192,6 +196,11 @@ impl ResolvedResponsiveStyle {
             if let Some(oy) = pv.get_prop(Visual::OVERFLOW_Y) {
                 self.overflow_y = oy;
             }
+        }
+        if pv.has_table::<Scroll>()
+            && let Some(axes) = pv.get_prop(Scroll::AXES)
+        {
+            self.scroll_axes = Some(axes);
         }
         if pv.has_table::<GridLayout>() {
             if let Some(cols) = pv.get_res_id(GridLayout::TEMPLATE_COLUMNS) {

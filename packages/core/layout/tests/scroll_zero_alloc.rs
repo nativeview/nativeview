@@ -185,3 +185,209 @@ fn scroll_anchor_capture_and_reconcile_1k_is_zero_alloc_steady_state() {
         "steady-state Layer-1 scroll anchor capture + reconcile must perform 0 heap allocs, saw {allocs}"
     );
 }
+
+#[test]
+fn push_changed_layout_events_dedup_and_wide_tree_zero_alloc() {
+    use nativeview_abi::{EventBatchBuf, EventSet, LayoutEvent, SurfaceId, TimestampUs};
+    use nativeview_engine::LayoutRect;
+    use nativeview_layout::StoreLayoutEngine;
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let kids: Vec<NodeId> = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(500.0))
+            .height(Length::points(500.0))
+            .flex_direction(FlexDirection::Column);
+        let mut kids = Vec::with_capacity(96);
+        for _ in 0..96 {
+            let k = tx.create();
+            tx.edit::<Layout>(k)
+                .width(Length::points(100.0))
+                .height(Length::points(10.0))
+                .listeners(EventSet::one(LayoutEvent::Layout));
+            kids.push(k);
+        }
+        tx.set_children(NodeId::ROOT, &kids);
+        tx.commit_into(&mut changes);
+        kids
+    };
+
+    // 1. Incremental `Some(rects)` + `Layout` table delta: O(1) dedup, 0 steady-state allocs.
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 500.0,
+        height: 500.0,
+        scale_factor: 1.0,
+    });
+    scene.commit_frame(&store, &changes);
+    let mut out = EventBatchBuf::with_capacity(128, 0);
+    // Warm up marks & event buffer capacity.
+    assert_eq!(
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out),
+        96
+    );
+    {
+        let mut tx = store.tx();
+        for &k in &kids {
+            tx.edit::<Layout>(k).width(Length::points(120.0));
+        }
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    out.clear();
+    let (emitted, allocs) = count_allocs(|| {
+        scene.push_changed_layout_events(
+            &store,
+            &changes,
+            SurfaceId::ROOT,
+            TimestampUs::ZERO,
+            &mut out,
+        )
+    });
+    assert_eq!(emitted, 96, "each listener must be emitted exactly once (deduplicated)");
+    assert_eq!(allocs, 0, "steady-state push_changed_layout_events (Some(rects)) must be 0-alloc");
+
+    // 2. Engine returning `changed_rects() == None` over >64 children: reusable DFS scratch, 0 allocs.
+    struct NoChangedRectsEngine(TaffyStoreLayout);
+    impl StoreLayoutEngine for NoChangedRectsEngine {
+        fn name(&self) -> &'static str {
+            "no-changed-rects"
+        }
+        fn set_text_measurer(&mut self, m: std::sync::Arc<dyn nativeview_layout::TextMeasurer>) {
+            self.0.set_text_measurer(m);
+        }
+        fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
+            self.0.sync_changes(store, changes);
+        }
+        fn compute_layout(&mut self, store: &NodeStore, root: NodeId, vp: Viewport) -> bool {
+            self.0.compute_layout(store, root, vp)
+        }
+        fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
+            self.0.layout_of(id)
+        }
+        fn reset(&mut self) {
+            self.0.reset();
+        }
+        fn top_layer(&self) -> &nativeview_layout::TopLayerIndex {
+            self.0.top_layer()
+        }
+        fn changed_rects(&self) -> Option<&[NodeId]> {
+            None
+        }
+    }
+
+    let mut fallback_scene = LaidOutScene::new(NoChangedRectsEngine(TaffyStoreLayout::new()));
+    fallback_scene.set_viewport(Viewport {
+        width: 500.0,
+        height: 500.0,
+        scale_factor: 1.0,
+    });
+    let mut full = ChangeSet::default();
+    full.created.push(NodeId::ROOT);
+    full.created.extend_from_slice(&kids);
+    full.children.push(NodeId::ROOT);
+    fallback_scene.commit_frame(&store, &full);
+    out.clear();
+    // Warm up `layout_dfs_scratch` for 96 children.
+    assert_eq!(
+        fallback_scene.push_changed_layout_events(
+            &store,
+            &full,
+            SurfaceId::ROOT,
+            TimestampUs::ZERO,
+            &mut out
+        ),
+        96
+    );
+    out.clear();
+    let (emitted_none, allocs_none) = count_allocs(|| {
+        fallback_scene.push_changed_layout_events(
+            &store,
+            &full,
+            SurfaceId::ROOT,
+            TimestampUs::ZERO,
+            &mut out,
+        )
+    });
+    assert_eq!(emitted_none, 96);
+    assert_eq!(
+        allocs_none, 0,
+        "steady-state wide-tree DFS fallback (>64 children) must be 0-alloc"
+    );
+}
+
+#[test]
+fn responsive_media_scroll_axes_updates_taffy_overflow() {
+    use nativeview_store::RowPatch;
+    use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{Responsive, ResponsiveRules};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (scroller, inner) = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        let child = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(200.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+        // `sc` is a flex item with `flex_grow: 1` and a tall 500px child.
+        // Without `Scroll` (default `overflow: visible`), CSS min-height:auto forces `sc` to 500px.
+        // When `@media (min-width: 600px)` sets `Scroll::AXES = ScrollAxes::Vertical`, effective
+        // overflow becomes `(Hidden, Auto)` so `sc` shrinks to fit the 200px root!
+        tx.edit::<Layout>(sc)
+            .width(Length::points(200.0))
+            .flex_grow(1.0)
+            .flex_direction(FlexDirection::Column);
+        let mut patch = RowPatch::new();
+        patch.set(Scroll::AXES, ScrollAxes::Vertical);
+        let rules = ResponsiveRules::new(vec![ResponsiveRule {
+            query: MediaQuery::min_width(600),
+            patch,
+        }]);
+        tx.edit::<Responsive>(sc).rules(Some(&rules));
+
+        tx.edit::<Layout>(child)
+            .width(Length::points(200.0))
+            .height(Length::points(500.0))
+            .flex_shrink(0.0);
+        tx.set_children(sc, &[child]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        (sc, child)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 200.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    });
+    scene.set_media_env(MediaEnv {
+        width_pt: 400.0,
+        ..Default::default()
+    });
+    scene.commit_frame(&store, &changes);
+    assert_eq!(
+        scene.layout_of(scroller).expect("narrow scroller").height,
+        500.0,
+        "before @media matches, overflow is visible so min-height:auto expands scroller to child's 500px"
+    );
+
+    scene.set_media_env(MediaEnv {
+        width_pt: 800.0,
+        ..Default::default()
+    });
+    scene.recompute_layout(&store);
+    assert_eq!(
+        scene.layout_of(scroller).expect("wide scroller").height,
+        200.0,
+        "@media Scroll::AXES override must fold into TaffyStoreLayout overflow and clamp scroller to 200px"
+    );
+    assert_eq!(scene.layout_of(inner).expect("child").height, 500.0);
+}

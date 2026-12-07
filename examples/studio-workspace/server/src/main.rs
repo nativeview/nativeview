@@ -232,6 +232,9 @@ async fn run() -> Result<(), String> {
     );
 
     let room_name_arc = Arc::new(room_name.clone());
+    let static_store = web_dir
+        .clone()
+        .map(|dir| Arc::new(static_files::StaticFileStore::new(dir)));
     let composite = build_composite_service(
         Arc::clone(&sync_wire),
         registry,
@@ -239,7 +242,7 @@ async fn run() -> Result<(), String> {
         app_factory,
         room_id,
         Arc::clone(&room_name_arc),
-        web_dir.clone(),
+        static_store.clone(),
         [https_origin.clone(), localhost_origin],
         max_live_updates,
     )?;
@@ -265,10 +268,10 @@ async fn run() -> Result<(), String> {
     });
 
     if let Some((http_listener, http_addr)) = http_static
-        && let Some(static_root) = web_dir.clone()
+        && let Some(static_store) = static_store.clone()
     {
         let http_svc = static_files::StudioStaticService {
-            web_dir: static_root,
+            static_store,
             room_name: Arc::clone(&room_name_arc),
         };
         let mut http_shutdown = shutdown_rx.clone();

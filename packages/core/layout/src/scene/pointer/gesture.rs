@@ -442,68 +442,80 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
-    /// Appends a `LayoutEvent::Layout` (committed absolute pre-scroll rect) for every node
-    /// subscribed to [`LayoutEvent::Layout`] whose rect changed on the latest layout pass or whose
-    /// [`NvLayout`] row was inserted/modified in `changes`. Zero steady-state allocations.
-    pub fn push_changed_layout_events(
-        &self,
+    /// Visits every live node carrying a `LayoutEvent::Layout` listener whose rect changed during
+    /// the latest layout pass (or whose [`NvLayout`] row changed in `changes`), deduplicated in
+    /// O(1) via generation-stamped marks and reusing internal DFS scratch (0 steady-state allocs).
+    pub fn for_each_changed_layout_listener(
+        &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
-        surface: SurfaceId,
-        timestamp: TimestampUs,
-        out: &mut EventBatchBuf,
+        mut f: impl FnMut(NodeId, nativeview_engine::LayoutRect),
     ) -> usize {
         let layout_changes = changes.table(NvLayout::slot());
         if !self.last_layout_ran && layout_changes.is_none() {
             return 0;
         }
         let mut emitted = 0usize;
-        let mut emit_if_listening = |id: NodeId| {
-            if store.is_live(id)
-                && has_layout_listener(store, id)
-                && let Some(r) = self.layout_of(id)
-            {
-                out.push_layout(surface, id, timestamp, r.x, r.y, r.width, r.height);
-                emitted += 1;
-            }
-        };
-
         if self.last_layout_ran {
-            match self.changed_rects() {
+            let rects_opt: Option<&[NodeId]> = match self.commit_changed_override {
+                None => self.layout.changed_rects(),
+                Some(true) => Some(&self.commit_changed_rects),
+                Some(false) => None,
+            };
+            match rects_opt {
                 Some(rects) => {
-                    for &id in rects {
-                        emit_if_listening(id);
-                    }
                     if let Some(td) = layout_changes {
-                        for &id in &td.nodes {
-                            if !rects.contains(&id) {
-                                emit_if_listening(id);
+                        self.layout_emit_epoch = self.layout_emit_epoch.wrapping_add(1);
+                        if self.layout_emit_epoch == 0 {
+                            self.layout_emit_marks.fill(0);
+                            self.layout_emit_epoch = 1;
+                        }
+                        let epoch = self.layout_emit_epoch;
+                        let cap = store.capacity();
+                        let marks = &mut self.layout_emit_marks;
+                        for &id in rects.iter().chain(&td.nodes) {
+                            if !store.is_live(id) || !has_layout_listener(store, id) {
+                                continue;
+                            }
+                            let idx = id.index();
+                            if marks.len() <= idx {
+                                marks.resize(cap.max(idx + 1), 0);
+                            }
+                            if marks[idx] == epoch {
+                                continue;
+                            }
+                            marks[idx] = epoch;
+                            if let Some(r) = self.layout.layout_of(id) {
+                                f(id, r);
+                                emitted += 1;
+                            }
+                        }
+                    } else {
+                        for &id in rects {
+                            if store.is_live(id)
+                                && has_layout_listener(store, id)
+                                && let Some(r) = self.layout.layout_of(id)
+                            {
+                                f(id, r);
+                                emitted += 1;
                             }
                         }
                     }
                 }
                 None => {
                     if store.is_live(NodeId::ROOT) {
-                        let mut stack = [NodeId::NULL; 64];
-                        let mut overflow: Vec<NodeId> = Vec::new();
-                        let mut sp = 0usize;
-                        stack[sp] = NodeId::ROOT;
-                        sp += 1;
-                        while sp > 0 || !overflow.is_empty() {
-                            let id = if let Some(n) = overflow.pop() {
-                                n
-                            } else {
-                                sp -= 1;
-                                stack[sp]
-                            };
-                            emit_if_listening(id);
+                        self.layout_dfs_scratch.clear();
+                        self.layout_dfs_scratch.push(NodeId::ROOT);
+                        while let Some(id) = self.layout_dfs_scratch.pop() {
+                            if store.is_live(id)
+                                && has_layout_listener(store, id)
+                                && let Some(r) = self.layout.layout_of(id)
+                            {
+                                f(id, r);
+                                emitted += 1;
+                            }
                             for &cid in store.children(id).iter().rev() {
-                                if sp < stack.len() {
-                                    stack[sp] = cid;
-                                    sp += 1;
-                                } else {
-                                    overflow.push(cid);
-                                }
+                                self.layout_dfs_scratch.push(cid);
                             }
                         }
                     }
@@ -511,10 +523,32 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         } else if let Some(td) = layout_changes {
             for &id in &td.nodes {
-                emit_if_listening(id);
+                if store.is_live(id)
+                    && has_layout_listener(store, id)
+                    && let Some(r) = self.layout.layout_of(id)
+                {
+                    f(id, r);
+                    emitted += 1;
+                }
             }
         }
         emitted
+    }
+
+    /// Appends a `LayoutEvent::Layout` (committed absolute pre-scroll rect) for every node
+    /// subscribed to [`LayoutEvent::Layout`] whose rect changed on the latest layout pass or whose
+    /// [`NvLayout`] row was inserted/modified in `changes`. O(N) time and zero steady-state allocs.
+    pub fn push_changed_layout_events(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) -> usize {
+        self.for_each_changed_layout_listener(store, changes, |id, r| {
+            out.push_layout(surface, id, timestamp, r.x, r.y, r.width, r.height);
+        })
     }
 
     #[inline]

@@ -56,9 +56,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
     }
 
-    /// Dispatches the current logical viewport dimensions to the mounted app as a `Layout` event
-    /// plus any subscribed non-root node layout changes so responsive layouts and layout observers
-    /// (e.g. scroll-spy / `use_node_rect`) react immediately.
+    /// Dispatches the current logical viewport dimensions to the mounted app as a root `Layout`
+    /// event so responsive layouts react immediately. Subscribed non-root node rects are emitted
+    /// only *after* relayout completes (`dispatch_post_commit_events` / `dispatch_changed_layout_events`).
     pub fn notify_viewport_resize(&mut self) -> bool {
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
         batch.clear();
@@ -72,24 +72,31 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.viewport.width,
             self.viewport.height,
         );
-        self.replica
-            .backend()
-            .layout_tree()
-            .scene()
-            .push_changed_layout_events(
-                self.replica.store(),
-                self.replica.last_changes(),
-                self.surface_id,
-                ts,
-                &mut batch,
-            );
         let handled = self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         handled
     }
 
+    /// Dispatches post-relayout `LayoutEvent::Layout` observer rects after an empty-delta
+    /// viewport or scale-factor relayout pass. Returns `true` when the app dirtied state.
+    pub(crate) fn dispatch_changed_layout_events(&mut self) -> bool {
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        batch.clear();
+        let ts = TimestampUs(now_us());
+        let empty = nativeview_store::ChangeSet::default();
+        let (store, _, backend) = self.replica.parts_mut();
+        backend
+            .layout_tree_mut()
+            .scene_mut()
+            .push_changed_layout_events(store, &empty, self.surface_id, ts, &mut batch);
+        let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());
+        self.event_batch_scratch = batch;
+        handled
+    }
+
     /// Dispatches post-commit unmount focus recovery and changed `LayoutEvent::Layout` observer
-    /// rects after a committed frame. Returns `true` when the app dirtied state and needs pass 2.
+    /// rects after a committed frame (including nodes mounted during `pass == 1`). Returns `true`
+    /// on `pass == 0` when the app dirtied state and needs pass 2.
     pub(crate) fn dispatch_post_commit_events(&mut self, pass: u8, frame_committed: bool) -> bool {
         let focus_transition = self.replica.backend_mut().take_focus_transition();
         if let Some((prev, next, _)) = focus_transition {
@@ -99,9 +106,6 @@ impl<A: DesktopApp> DesktopSession<A> {
             if let Some(new_id) = next {
                 self.mark_a11y_dirty(new_id);
             }
-        }
-        if pass > 0 {
-            return false;
         }
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
         batch.clear();
@@ -120,21 +124,15 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
         if frame_committed {
-            self.replica
-                .backend()
-                .layout_tree()
-                .scene()
-                .push_changed_layout_events(
-                    self.replica.store(),
-                    self.replica.last_changes(),
-                    self.surface_id,
-                    ts,
-                    &mut batch,
-                );
+            let (store, changes, backend) = self.replica.parts_mut();
+            backend
+                .layout_tree_mut()
+                .scene_mut()
+                .push_changed_layout_events(store, changes, self.surface_id, ts, &mut batch);
         }
         let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
-        handled
+        pass == 0 && handled
     }
 
     /// The reusable one-close-event batch (`EventBatchBuf::with_capacity(1, 8)`).

@@ -60,13 +60,13 @@ impl SkiaDocsHarness {
     fn commit_and_dispatch_layout(&mut self) {
         self.commit_frame();
         let mut batch = EventBatchBuf::new();
-        self.replica
-            .backend()
-            .layout_tree()
-            .scene()
+        let (store, changes, backend) = self.replica.parts_mut();
+        backend
+            .layout_tree_mut()
+            .scene_mut()
             .push_changed_layout_events(
-                self.replica.store(),
-                self.replica.last_changes(),
+                store,
+                changes,
                 SurfaceId::ROOT,
                 TimestampUs(self.frame * 16_000),
                 &mut batch,

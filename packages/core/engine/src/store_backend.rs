@@ -118,6 +118,11 @@ impl<B: StoreBackend> StoreWireReplica<B> {
         (&self.store, &mut self.backend)
     }
 
+    #[inline]
+    pub fn parts_mut(&mut self) -> (&NodeStore, &ChangeSet, &mut B) {
+        (&self.store, &self.changes, &mut self.backend)
+    }
+
     /// Runs an in-place [`nativeview_store::Transaction`] over the replica store (e.g. per-frame
     /// [`crate::FrameTickHook`] mutations) and commits any resulting changes into `backend`,
     /// reusing the replica's `ChangeSet` buffer with zero steady-state allocations.
