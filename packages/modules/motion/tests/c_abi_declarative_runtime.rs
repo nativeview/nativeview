@@ -4,10 +4,11 @@
 
 mod common;
 
-use common::read_prop;
+use common::{read_prop, scene_dirty_indices, table_dirty_owners};
 use nativeview_abi::{
-    NvBufferSlice, NvRuntimeApi, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeStatus, NvSceneView,
-    NvTickOutcome, NV_RUNTIME_ABI_VERSION, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
+    NvBufferSlice, NvCommitView, NvRuntimeApi, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeStatus,
+    NvSceneView, NvTickHookVtable, NvTickOutcome, NV_RUNTIME_ABI_VERSION, NV_TICK_DEMAND_IDLE,
+    NV_TICK_DEMAND_NEXT_FRAME,
 };
 use nativeview_motion::{
     nv_motion_install_declarative_hook, EasingCurve, Motion, SpringSpec, TransitionProperty,
@@ -17,6 +18,7 @@ use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{Layout, Transform, Typography, Visual};
 use nativeview_test_support::count_allocs;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 nativeview_test_support::install_counting_allocator!();
 
@@ -325,5 +327,220 @@ fn c_abi_declarative_motion_zero_alloc_in_steady_state_active_and_idle() {
     assert_eq!(
         idle_allocs, 0,
         "idle C-ABI declarative motion ticks must allocate 0 times (got {idle_allocs})"
+    );
+}
+
+#[test]
+fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
+    static DESTROYS: AtomicU32 = AtomicU32::new(0);
+    DESTROYS.store(0, Ordering::SeqCst);
+
+    unsafe extern "C" fn dummy_tick(
+        _ctx: *mut core::ffi::c_void,
+        _dt: f32,
+        _now: u64,
+        _out: *mut u32,
+    ) -> u32 {
+        NV_TICK_DEMAND_IDLE
+    }
+    unsafe extern "C" fn count_destroy(_ctx: *mut core::ffi::c_void) {
+        DESTROYS.fetch_add(1, Ordering::SeqCst);
+    }
+
+    let rt = CAbiRuntime::new();
+    // Hold an active scene borrow so `add_tick_hook` fails with `SceneBusy` (Busy).
+    let mut view = NvSceneView::default();
+    let rc_acq = unsafe { (rt.api.scene_acquire)(rt.handle, &raw mut view) };
+    assert_eq!(rc_acq, NvRuntimeStatus::Ok.as_i32());
+
+    let vtable = NvTickHookVtable {
+        struct_size: core::mem::size_of::<NvTickHookVtable>() as u32,
+        priority: 10,
+        demand: None,
+        on_commit: None,
+        tick: Some(dummy_tick),
+        set_reduced_motion: None,
+        has_publish_overrides: None,
+        take_publish_dirty: None,
+        collect_publish_overrides: None,
+        on_scene_reset: None,
+        destroy: Some(count_destroy),
+    };
+    let mut out_id = 0u64;
+    let rc_add = unsafe {
+        (rt.api.add_tick_hook)(
+            rt.handle,
+            &raw const vtable,
+            core::ptr::dangling_mut::<u8>().cast(),
+            &raw mut out_id,
+        )
+    };
+    assert_eq!(rc_add, NvRuntimeStatus::Busy.as_i32());
+    assert_eq!(out_id, 0);
+    // Runtime must NOT call `destroy` on failed `add_tick_hook` — caller keeps ownership.
+    assert_eq!(DESTROYS.load(Ordering::SeqCst), 0);
+
+    // Also exercise `nv_motion_install_declarative_hook` under `SceneBusy` (must cleanly free
+    // its own `ctx` exactly once without double-free).
+    let rc_motion = unsafe { nv_motion_install_declarative_hook(rt.api, rt.handle, &raw mut out_id) };
+    assert_eq!(rc_motion, NvRuntimeStatus::Busy.as_i32());
+
+    let rc_rel = unsafe { (rt.api.scene_release)(rt.handle) };
+    assert_eq!(rc_rel, NvRuntimeStatus::Ok.as_i32());
+}
+
+#[test]
+fn c_abi_install_rejects_pre_v17_runtime_api_without_oob_read() {
+    #[repr(C)]
+    struct PreV17Header {
+        abi_version: u32,
+        struct_size: u32,
+        schema_hash: u64,
+    }
+    let old = PreV17Header {
+        abi_version: 16,
+        struct_size: (16 + 55 * core::mem::size_of::<usize>()) as u32,
+        schema_hash: 0,
+    };
+    let rt = CAbiRuntime::new();
+    let mut out_id = 0u64;
+    let rc = unsafe {
+        nv_motion_install_declarative_hook(
+            (&raw const old).cast::<NvRuntimeApi>(),
+            rt.handle,
+            &raw mut out_id,
+        )
+    };
+    assert_eq!(rc, NvRuntimeStatus::Unsupported.as_i32());
+    assert_eq!(out_id, 0);
+}
+
+#[test]
+fn c_abi_removing_animating_hook_restores_base_values_and_marks_node_dirty() {
+    let rt = CAbiRuntime::new();
+    let hook_id = rt.install_motion();
+
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut enc = WireEncoder::default();
+    let mut buf = Vec::new();
+
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n)
+            .width(Length::points(100.0))
+            .height(Length::points(40.0));
+        tx.edit::<Visual>(n).opacity(0.0);
+        tx.edit::<Transform>(n).translate_x(0.0);
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new([
+            TransitionSpec::all(200).easing(EasingCurve::Linear),
+        ])));
+        tx.commit_into(&mut changes);
+        n
+    };
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    let _ = rt.tick_ex(1.0 / 60.0, 0);
+
+    // Start animation 0.0 -> 1.0 and advance halfway (opacity ~0.5, tx ~50).
+    {
+        let mut tx = src.tx();
+        tx.edit::<Visual>(node).opacity(1.0);
+        tx.edit::<Transform>(node).translate_x(100.0);
+        tx.commit_into(&mut changes);
+    }
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    let _ = rt.tick_ex(0.1, 100);
+    rt.with_scene(|v| {
+        assert!((read_prop(v, node, Visual::OPACITY).unwrap() - 0.5).abs() < 1e-2);
+        assert!((read_prop(v, node, Transform::TRANSLATE_X).unwrap() - 50.0).abs() < 1.0);
+    });
+
+    // Remove the animating hook mid-flight!
+    assert_eq!(rt.remove_hook(hook_id), NvRuntimeStatus::Ok.as_i32());
+
+    // Next tick MUST publish base store values (1.0, 100.0) AND mark node dirty in SceneDelta &
+    // table dirty_owners so retained hosts never stay frozen mid-animation!
+    let o = rt.tick_ex(1.0 / 60.0, 216);
+    assert_eq!(o.changed, 1);
+    assert_eq!(o.demand, NV_TICK_DEMAND_IDLE);
+    rt.with_scene(|v| {
+        assert!((read_prop(v, node, Visual::OPACITY).unwrap() - 1.0).abs() < 1e-4);
+        assert!((read_prop(v, node, Transform::TRANSLATE_X).unwrap() - 100.0).abs() < 1e-4);
+        assert!(
+            scene_dirty_indices(v).contains(&(node.index() as u32)),
+            "removed hook must dirty previously overridden node in SceneDelta"
+        );
+        assert!(
+            table_dirty_owners::<Visual>(v).contains(&node),
+            "removed hook must dirty Visual table owner"
+        );
+        assert!(
+            table_dirty_owners::<Transform>(v).contains(&node),
+            "removed hook must dirty Transform table owner"
+        );
+    });
+}
+
+#[test]
+fn c_abi_late_install_extra_demand_schedules_tick_without_demand_callback() {
+    static TICKS: AtomicU32 = AtomicU32::new(0);
+    TICKS.store(0, Ordering::SeqCst);
+
+    unsafe extern "C" fn seed_on_commit(
+        _ctx: *mut core::ffi::c_void,
+        _commit: *const NvCommitView,
+        _out_next_ms: *mut u32,
+    ) -> u32 {
+        NV_TICK_DEMAND_NEXT_FRAME
+    }
+    unsafe extern "C" fn run_tick(
+        _ctx: *mut core::ffi::c_void,
+        _dt: f32,
+        _now: u64,
+        _out_next_ms: *mut u32,
+    ) -> u32 {
+        TICKS.fetch_add(1, Ordering::SeqCst);
+        NV_TICK_DEMAND_IDLE
+    }
+
+    let rt = CAbiRuntime::new();
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut enc = WireEncoder::default();
+    let mut buf = Vec::new();
+    {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+    }
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+
+    let vtable = NvTickHookVtable {
+        struct_size: core::mem::size_of::<NvTickHookVtable>() as u32,
+        priority: 10,
+        demand: None, // Returns Idle from `demand()`; only `on_commit` asks for NextFrame!
+        on_commit: Some(seed_on_commit),
+        tick: Some(run_tick),
+        set_reduced_motion: None,
+        has_publish_overrides: None,
+        take_publish_dirty: None,
+        collect_publish_overrides: None,
+        on_scene_reset: None,
+        destroy: None,
+    };
+    let mut hook_id = 0u64;
+    let rc = unsafe {
+        (rt.api.add_tick_hook)(rt.handle, &raw const vtable, core::ptr::null_mut(), &raw mut hook_id)
+    };
+    assert_eq!(rc, NvRuntimeStatus::Ok.as_i32());
+
+    let _ = rt.tick_ex(1.0 / 60.0, 16);
+    assert_eq!(
+        TICKS.load(Ordering::SeqCst),
+        1,
+        "extra_demand returned by seed on_commit must schedule the hook in FrameTickRegistry"
     );
 }

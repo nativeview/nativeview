@@ -4,6 +4,7 @@
 /// autofill hints, secure masking, submit, and focus/blur routing via `RuntimeEvent.tableText`.
 library;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
@@ -323,17 +324,33 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     if (_controlled.userEdited(clamped)) {
       _emitTableText(TextInputTable.eventChange, clamped);
       if (widget.controller.dispatchIsSynchronous) {
-        // `dispatch` defers ticks to the next vsync frame; flush synchronously so controlled-text
-        // acceptance, transform, or rejection is read from the runtime's newly published frame.
-        widget.controller.tick();
-        if (widget.controller.isDisposed || !mounted) return clamped;
-        final verdict = _readCurrentVerdict();
-        final value = verdict?.value ?? _controlled.appValue;
-        final valueGen = verdict?.valueGen ?? _controlled.lastValueGen;
-        if (_controlled.appAnswered(value, valueGen: valueGen)) {
-          _applyHostText(value);
+        final inBuild = SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks;
+        if (!forceEndComposition && !inBuild && !widget.controller.isAbsorbingFrame) {
+          // Direct user input outside build/absorb: flush synchronously so controlled-text
+          // acceptance, transform, or rejection is read from the runtime's newly published frame.
+          widget.controller.tick();
+          if (widget.controller.isDisposed || !mounted) return clamped;
+          final verdict = _readCurrentVerdict();
+          final value = verdict?.value ?? _controlled.appValue;
+          final valueGen = verdict?.valueGen ?? _controlled.lastValueGen;
+          if (_controlled.appAnswered(value, valueGen: valueGen)) {
+            _applyHostText(value);
+          }
+          return value;
         }
-        return value;
+        Future<void>.microtask(() {
+          if (!mounted || widget.controller.isDisposed) return;
+          if (widget.controller.isAbsorbingFrame) {
+            widget.controller.scheduleTick();
+            return;
+          }
+          widget.controller.tick();
+          if (!mounted || widget.controller.isDisposed) return;
+          final verdict = _readCurrentVerdict();
+          if (verdict != null && _controlled.appAnswered(verdict.value, valueGen: verdict.valueGen)) {
+            _applyHostText(verdict.value);
+          }
+        });
       }
     } else if (_controlled.replayPendingPublish(clamped)) {
       _applyHostText(_controlled.appValue);

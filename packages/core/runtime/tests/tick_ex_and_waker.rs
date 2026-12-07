@@ -412,5 +412,83 @@ fn c_abi_tick_ex_reports_outcome_accepts_null_and_enforces_owner_thread() {
         (api.destroy)(rt_ptr);
         (api.destroy)(h);
     }
+}
 
+#[test]
+fn reduced_motion_survives_layout_engine_swap_and_scroll_physics_replacement() {
+    use nativeview_layout::{LaidOutScene, StoreLayoutEngine, TaffyStoreLayout};
+    use nativeview_tables::media::MediaEnv;
+    use std::sync::atomic::AtomicBool;
+
+    // 1. LaidOutScene::swap_layout_engine and replace_layout_engine preserve MediaEnv::reduced_motion.
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    let mut env = MediaEnv::default();
+    env.reduced_motion = true;
+    assert!(scene.set_media_env(env));
+    assert!(scene.media_env().reduced_motion);
+
+    let mut swapped = scene.swap_layout_engine(TaffyStoreLayout::new());
+    assert!(
+        swapped.media_env().reduced_motion,
+        "swap_layout_engine must preserve MediaEnv.reduced_motion"
+    );
+    swapped.replace_layout_engine(TaffyStoreLayout::new());
+    assert!(
+        swapped.media_env().reduced_motion,
+        "replace_layout_engine must preserve MediaEnv.reduced_motion"
+    );
+
+    // 2. SurfaceRuntime::set_scroll_physics propagates active reduced_motion to the new engine.
+    struct ReducedPhysicsSpy {
+        saw_reduced: Arc<AtomicBool>,
+    }
+    impl ScrollPhysicsEngine for ReducedPhysicsSpy {
+        fn set_reduced_motion(
+            &mut self,
+            reduced: bool,
+            _offsets: &mut ScrollOffsets,
+            _out_visual_changed: &mut Vec<NodeId>,
+            _out_clamped_changed: &mut Vec<NodeId>,
+        ) -> bool {
+            self.saw_reduced.store(reduced, Ordering::SeqCst);
+            false
+        }
+        fn on_scroll_delta(
+            &mut self,
+            ctx: &ScrollContainerCtx,
+            dx: f32,
+            dy: f32,
+            kind: ScrollInputKind,
+            out: &mut ScrollDeltaResult,
+        ) {
+            InstantScrollPhysics.on_scroll_delta(ctx, dx, dy, kind, out);
+        }
+        fn step(
+            &mut self,
+            _store: &NodeStore,
+            _bounds: &dyn ScrollBoundsLookup,
+            _offsets: &mut ScrollOffsets,
+            _dt_s: f32,
+            _out_visual_changed: &mut Vec<NodeId>,
+            _out_clamped_changed: &mut Vec<NodeId>,
+        ) -> bool {
+            false
+        }
+        fn has_active(&self) -> bool {
+            false
+        }
+    }
+
+    let mut rt = RuntimeBuilder::new().build();
+    rt.set_reduced_motion(true).expect("set_reduced_motion");
+    let saw_reduced = Arc::new(AtomicBool::new(false));
+    rt.set_scroll_physics(Box::new(ReducedPhysicsSpy {
+        saw_reduced: Arc::clone(&saw_reduced),
+    }))
+    .expect("set_scroll_physics");
+    assert!(
+        saw_reduced.load(Ordering::SeqCst),
+        "set_scroll_physics must propagate active reduced_motion to the newly installed engine"
+    );
+    let _ = <TaffyStoreLayout as StoreLayoutEngine>::media_env;
 }

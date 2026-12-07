@@ -357,6 +357,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// with [`Self::commit_frame`] (empty or full `ChangeSet`) to lay out and re-resolve them.
     pub fn swap_layout_engine<L2: StoreLayoutEngine>(mut self, mut next: L2) -> LaidOutScene<L2> {
         next.set_text_measurer(Arc::clone(&self.text_measurer));
+        next.set_media_env(self.layout.media_env());
         for &slot in self.measure_hooks.order_slots() {
             if let Some(hook) = self.measure_hooks.get(slot) {
                 next.register_measure_hook(slot, Arc::clone(hook));
@@ -404,6 +405,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// `DynLayoutEngine`), avoiding any intermediate allocation.
     pub fn replace_layout_engine(&mut self, mut next: L) {
         next.set_text_measurer(Arc::clone(&self.text_measurer));
+        next.set_media_env(self.layout.media_env());
         for &slot in self.measure_hooks.order_slots() {
             if let Some(hook) = self.measure_hooks.get(slot) {
                 next.register_measure_hook(slot, Arc::clone(hook));

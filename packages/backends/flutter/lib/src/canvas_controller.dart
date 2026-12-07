@@ -108,6 +108,7 @@ class NvCanvasController extends ChangeNotifier {
   double _scale = 0;
 
   bool get isDisposed => session.isDisposed;
+  bool get isAbsorbingFrame => _absorbDepth > 0;
 
   /// `true` when events target a local runtime rather than an asynchronous paired server.
   bool get dispatchIsSynchronous => !isPairConnected;

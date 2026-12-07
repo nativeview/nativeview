@@ -245,3 +245,47 @@ pub(super) fn sort_and_dedup_tail(buf: &mut Vec<NodeId>, start: usize) -> usize 
     buf.truncate(start + write);
     write
 }
+
+/// Synthesizes `settled` entries for nodes present in `prev_nodes` that are no longer actively
+/// overridden in `entries` and not already in `settled`, then updates `prev_nodes` in place.
+pub(super) fn reconcile_channel(
+    store: &NodeStore,
+    entries: &[nativeview_engine::NodePublishOverride],
+    has_chan: fn(&nativeview_engine::NodePublishOverride) -> bool,
+    settled: &mut Vec<NodeId>,
+    prev_nodes: &mut Vec<NodeId>,
+    stamp: &mut [u32],
+    epoch: &mut u32,
+) {
+    if !prev_nodes.is_empty() {
+        *epoch = epoch.wrapping_add(1);
+        if *epoch == 0 {
+            stamp.fill(0);
+            *epoch = 1;
+        }
+        let cur = *epoch;
+        for entry in entries {
+            if has_chan(entry)
+                && let Some(slot) = stamp.get_mut(entry.node.index())
+            {
+                *slot = cur;
+            }
+        }
+        for &id in settled.iter() {
+            if let Some(slot) = stamp.get_mut(id.index()) {
+                *slot = cur;
+            }
+        }
+        for &id in prev_nodes.iter() {
+            if store.is_live(id) && stamp.get(id.index()).copied() != Some(cur) {
+                settled.push(id);
+            }
+        }
+    }
+    prev_nodes.clear();
+    for entry in entries {
+        if has_chan(entry) && store.is_live(entry.node) {
+            prev_nodes.push(entry.node);
+        }
+    }
+}

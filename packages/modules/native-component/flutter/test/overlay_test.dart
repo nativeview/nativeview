@@ -30,6 +30,8 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   @override
   bool get isDisposed => _disposed;
   @override
+  bool get isAbsorbingFrame => false;
+  @override
   bool get isPairConnected => false;
   @override
   bool get dispatchIsSynchronous => true;

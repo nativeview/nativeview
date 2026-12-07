@@ -225,6 +225,8 @@ impl SurfaceState {
         let t_pub = Timer::start();
         self.tick_hooks
             .collect_publish_overrides(&mut self.publish_overrides);
+        self.override_buffers
+            .reconcile_orphaned_overrides(store, &mut self.publish_overrides);
         self.delta.record(store, changes, scene, laid_out);
 
         store.publish_table_views(

@@ -6,8 +6,8 @@ use core::ffi::c_void;
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
     slab_ptr, ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvNodeRow, NvPublishOverride,
-    NvRuntimeHandle, NvRuntimeStatus, NvTickHookVtable, NvTickOutcome, NV_OVERRIDE_VISUAL_MASK,
-    NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    NvRuntimeHandle, NvRuntimeStatus, NvTickHookVtable, NvTickOutcome, NV_SETTLED_TRANSFORM,
+    NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
     FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, TickHookId, TickPriority,
@@ -109,6 +109,9 @@ unsafe extern "C" fn emit_settled_override(
 struct CAbiTickHook {
     vtable: NvTickHookVtable,
     ctx: SendPtr,
+    /// Armed immediately before `push_with_priority`; while `false`, `Drop` leaves `ctx` to the
+    /// caller so failed/panicking `add_tick_hook` calls never double-free `ctx`.
+    owns_ctx: bool,
     /// Reusable `NvTableView` scratch populated and cleared synchronously inside `on_commit`
     /// (capacity stays warm for 0 allocs; never retains borrowed pointers across calls).
     tables: Vec<NvTableView>,
@@ -122,8 +125,10 @@ unsafe impl Send for CAbiTickHook {}
 
 impl Drop for CAbiTickHook {
     fn drop(&mut self) {
-        if let Some(destroy) = self.vtable.destroy {
-            // SAFETY: Hook ownership transferred to `SurfaceRuntime` on `add_tick_hook`.
+        if self.owns_ctx
+            && let Some(destroy) = self.vtable.destroy
+        {
+            // SAFETY: Hook ownership transferred to `SurfaceRuntime` on `add_tick_hook` success.
             unsafe { destroy(self.ctx.as_ptr()) };
         }
     }
@@ -201,7 +206,6 @@ impl FrameTickHook for CAbiTickHook {
         let Some(f) = self.vtable.collect_publish_overrides else {
             return;
         };
-        let _ = NV_OVERRIDE_VISUAL_MASK;
         // SAFETY: `out` lives for the synchronous call; both trampolines push directly into `out`.
         unsafe {
             f(
@@ -263,13 +267,20 @@ pub(super) unsafe extern "C" fn rt_add_tick_hook(
             ));
         }
         let priority = TickPriority(vtable.priority.clamp(i16::MIN as i32, i16::MAX as i32) as i16);
-        let adapter = Box::new(CAbiTickHook {
-            vtable,
-            ctx: SendPtr(ctx),
-            tables: Vec::new(),
-            dirty_buf: Vec::new(),
-        });
-        let (id, _waker) = rt.add_tick_hook_with_priority_shared(priority, adapter)?;
+        let ctx_ptr = SendPtr(ctx);
+        let (id, _waker) = rt.add_tick_hook_with_priority_scoped(
+            priority,
+            move || {
+                Box::new(CAbiTickHook {
+                    vtable,
+                    ctx: ctx_ptr,
+                    owns_ctx: false,
+                    tables: Vec::new(),
+                    dirty_buf: Vec::new(),
+                })
+            },
+            |adapter| adapter.owns_ctx = true,
+        )?;
         // SAFETY: `out_hook_id` is null or a valid caller out slot.
         unsafe { write_opt(out_hook_id, id.raw()) };
         Ok(())
@@ -284,7 +295,6 @@ pub(super) unsafe extern "C" fn rt_remove_tick_hook(
         if hook_id == 0 {
             return Err(RuntimeError::InvalidArg("hook_id must be non-zero"));
         }
-        // Construct TickHookId via `remove_tick_hook_raw` — check if TickHookId::from_raw exists!
         if rt.remove_tick_hook_shared(TickHookId::from_raw(hook_id))? {
             Ok(())
         } else {

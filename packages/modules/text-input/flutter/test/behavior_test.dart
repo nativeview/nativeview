@@ -25,6 +25,9 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
   final ValueNotifier<int> _closeTarget = ValueNotifier<int>(0);
   final ValueNotifier<int> _focused = ValueNotifier<int>(0);
   bool _disposed = false;
+  bool absorbingFrame = false;
+  int tickCalls = 0;
+  bool Function()? onTick;
 
   void setFocused(int nodeId) => _focused.value = nodeId;
 
@@ -36,6 +39,8 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
 
   @override
   bool get isDisposed => _disposed;
+  @override
+  bool get isAbsorbingFrame => absorbingFrame;
 
   @override
   bool get isPairConnected => !synchronous;
@@ -68,7 +73,11 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
   }
 
   @override
-  bool tick([double dtSeconds = 0]) => false;
+  bool tick([double dtSeconds = 0]) {
+    tickCalls++;
+    if (onTick != null) return onTick!();
+    return false;
+  }
 
   @override
   void reportFocus(int nodeId, {required bool focused}) {
@@ -535,5 +544,75 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     expect(c.dispatched.any((e) => e.interaction == NvInteractionEvent.keyDown && e.nodeId == 99 && e.code == 'KeyK'),
         isTrue, reason: 'canvas reclaimed primary keyboard focus after focus left TextInput overlay');
+  });
+
+  testWidgets('disabling a composing input mid-build and focusing off while absorbing defer tick safely', (tester) async {
+    final c = _FakeCanvasController(_inputScene(value: ''), synchronous: true);
+    var tickDuringAbsorb = false;
+    c.onTick = () {
+      if (c.absorbingFrame) tickDuringAbsorb = true;
+      // Mirror real `NvCanvasController.tick() -> _absorbFrame -> notifyListeners() -> setState()`:
+      // if called synchronously during `didUpdateWidget` (build phase), Flutter throws!
+      c.notifyListeners();
+      return true;
+    };
+    addTearDown(c.dispose);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 400,
+          height: 200,
+          child: NvCanvasView(controller: c, overlays: const [NvTextInputFlutterOverlay()], autofocus: true),
+        ),
+      ),
+    );
+    await tester.pump();
+    c.setFocused(2);
+    await tester.pump();
+
+    // Enter active IME composition on the focused input.
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'nihao',
+        selection: TextSelection.collapsed(offset: 5),
+        composing: TextRange(start: 0, end: 5),
+      ),
+    );
+    await tester.pump();
+
+    // Case 1: Programmatic focus move off a composing input while `_absorbFrame` is active must
+    // NOT call `tick()` re-entrantly during absorb, and flushes cleanly once absorb finishes.
+    c.tickCalls = 0;
+    c.absorbingFrame = true;
+    c.setFocused(0);
+    expect(tickDuringAbsorb, isFalse, reason: 'tick() must not re-enter _absorbFrame');
+    expect(c.tickCalls, 0);
+    c.absorbingFrame = false;
+    await tester.pump();
+    expect(c.tickCalls, greaterThanOrEqualTo(1));
+    expect(tester.takeException(), isNull);
+
+    // Re-focus and re-enter composition.
+    c.setFocused(2);
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'kanji',
+        selection: TextSelection.collapsed(offset: 5),
+        composing: TextRange(start: 0, end: 5),
+      ),
+    );
+    await tester.pump();
+
+    // Case 2: Disabling the composing input triggers `didUpdateWidget -> _onControllerFocusChanged ->
+    // _reconcileEditingValue(forceEndComposition: true)` during build; deferred tick must NOT throw
+    // `setState() called during build`.
+    c.tickCalls = 0;
+    c.publish(_inputScene(frameId: 2, value: '', disabled: true));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(c.tickCalls, greaterThanOrEqualTo(1));
   });
 }

@@ -300,6 +300,8 @@ final class _PackFakeController extends ChangeNotifier implements NvCanvasContro
   @override
   bool get isDisposed => _disposed;
   @override
+  bool get isAbsorbingFrame => false;
+  @override
   bool get isPairConnected => true;
   @override
   bool get dispatchIsSynchronous => false;

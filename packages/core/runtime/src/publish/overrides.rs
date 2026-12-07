@@ -16,7 +16,9 @@ use nativeview_engine::{
 use nativeview_store::{NodeStore, NvTable, Rgba, TableSlot};
 use nativeview_tables::tables::{Transform, Typography, Visual};
 
-use super::shadow::{empty_table_view, patch_row_prop, sort_and_dedup_tail, SparseTableShadow};
+use super::shadow::{
+    empty_table_view, patch_row_prop, reconcile_channel, sort_and_dedup_tail, SparseTableShadow,
+};
 use crate::delta::SceneDelta;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +49,11 @@ pub(crate) struct PublishOverrideBuffers {
     /// Epoch-stamped node slot membership set for O(1) active-override lookup in `build_dirty_patch`.
     override_stamp: Vec<u32>,
     override_epoch: u32,
+    /// Previously published overridden nodes per channel, used to synthesize settle/dirty entries
+    /// if a hook is removed mid-animation or drops an override without emitting `settled_*`.
+    prev_visual_nodes: Vec<NodeId>,
+    prev_transform_nodes: Vec<NodeId>,
+    prev_typography_nodes: Vec<NodeId>,
 }
 
 /// Deferred pointer patch into `published_tables[table_idx]` applied once `dirty_buf` stops growing.
@@ -83,6 +90,60 @@ impl PublishOverrideBuffers {
         self.visual_dirty_indices.clear();
         self.transform.reset_cache();
         self.typography.reset_cache();
+        self.prev_visual_nodes.clear();
+        self.prev_transform_nodes.clear();
+        self.prev_typography_nodes.clear();
+    }
+
+    #[inline]
+    pub(crate) fn has_prev_overrides(&self) -> bool {
+        !self.prev_visual_nodes.is_empty()
+            || !self.prev_transform_nodes.is_empty()
+            || !self.prev_typography_nodes.is_empty()
+    }
+
+    /// Synthesizes `settled_*` entries for any node whose override disappeared since the previous
+    /// published frame (e.g. a tick hook removed mid-animation), then updates `prev_*_nodes`
+    /// in place (0-alloc once warm).
+    pub(crate) fn reconcile_orphaned_overrides(
+        &mut self,
+        store: &NodeStore,
+        overrides: &mut ScenePublishOverrides,
+    ) {
+        if overrides.entries.is_empty() && !self.has_prev_overrides() {
+            return;
+        }
+        let cap = store.node_rows().len();
+        if self.override_stamp.len() < cap {
+            self.override_stamp.resize(cap, 0);
+        }
+        reconcile_channel(
+            store,
+            &overrides.entries,
+            NodePublishOverride::has_visual,
+            &mut overrides.settled_visual,
+            &mut self.prev_visual_nodes,
+            &mut self.override_stamp,
+            &mut self.override_epoch,
+        );
+        reconcile_channel(
+            store,
+            &overrides.entries,
+            NodePublishOverride::has_transform,
+            &mut overrides.settled_transform,
+            &mut self.prev_transform_nodes,
+            &mut self.override_stamp,
+            &mut self.override_epoch,
+        );
+        reconcile_channel(
+            store,
+            &overrides.entries,
+            NodePublishOverride::has_text_color,
+            &mut overrides.settled_typography,
+            &mut self.prev_typography_nodes,
+            &mut self.override_stamp,
+            &mut self.override_epoch,
+        );
     }
 
     #[inline]

@@ -209,6 +209,48 @@ impl FrameTickRegistry {
         (id, slot, demand)
     }
 
+    /// Merges `extra` demand into an existing registered `slot` (anchoring `AfterMs` to
+    /// `last_now_ms`) and updates `earliest_deadline_ms`.
+    pub fn merge_slot_demand(&mut self, slot: usize, extra: TickDemand) {
+        let extra = extra.normalize();
+        if extra.is_idle() || slot >= self.slots.len() || self.slots[slot].is_none() {
+            return;
+        }
+        let now_ms = self.last_now_ms.map_or(0, MonotonicMs::raw);
+        let current = if slot < 64 {
+            if self.active_mask.contains(slot) {
+                TickDemand::NextFrame
+            } else if self.timed_mask.contains(slot) {
+                let rem = self.deadlines_ms[slot]
+                    .raw()
+                    .saturating_sub(now_ms)
+                    .min(u64::from(u32::MAX)) as u32;
+                TickDemand::AfterMs(rem).normalize()
+            } else {
+                TickDemand::Idle
+            }
+        } else {
+            let ov = &self.overflow[slot - 64];
+            if ov.active {
+                TickDemand::NextFrame
+            } else if ov.timed {
+                let rem = ov
+                    .deadline_ms
+                    .raw()
+                    .saturating_sub(now_ms)
+                    .min(u64::from(u32::MAX)) as u32;
+                TickDemand::AfterMs(rem).normalize()
+            } else {
+                TickDemand::Idle
+            }
+        };
+        let merged = current.merge(extra);
+        self.set_slot_demand(slot, merged, now_ms);
+        if matches!(merged, TickDemand::AfterMs(_)) {
+            self.recompute_earliest_deadline();
+        }
+    }
+
     /// Removes the hook identified by `id` without shifting any other slot's index.
     pub fn remove(&mut self, id: TickHookId) -> bool {
         let Some(order_pos) = self.order.iter().position(|&slot| {

@@ -215,8 +215,10 @@ impl<'a> CommitViewSource<'a> {
                 return None;
             }
             let page_len = NV_ROW_INDEX_PAGE_LEN as usize;
-            let page_off = (page as usize) * page_len + (idx & (page_len - 1));
-            let total_entries = (view.row_index_page_count as usize) * page_len;
+            let page_off = (page as usize)
+                .checked_mul(page_len)?
+                .checked_add(idx & (page_len - 1))?;
+            let total_entries = (view.row_index_page_count as usize).checked_mul(page_len)?;
             if page_off >= total_entries {
                 return None;
             }
