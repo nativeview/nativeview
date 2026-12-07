@@ -981,23 +981,25 @@
       {
         "id": "notifications",
         "category": "os-service",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": true,
         "interface_id": "0x0015",
         "leaves": {
-          "android": "cross-verified",
-          "apple": "cross-verified",
+          "android": "verified",
+          "apple": "verified",
+          "cxx": "verified",
+          "dart": "verified",
           "linux": "cross-verified",
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
-        "summary": "Standalone Direct-FFI native OS notifications capability (SLOT_NOTIFICATIONS, NOTIFICATIONS_POLICY) with zero-alloc validation & Unicode/Bidi/control-character sanitization, deterministic MemoryNotifications, Apple UNUserNotificationCenter core with unbundled/headless process guard and synchronized delegate teardown, pure-C11 Linux org.freedesktop.Notifications GIO D-Bus core on a dedicated GMainLoop thread (zero libnotify/GTK3), Win32 Shell_NotifyIconW NIF_INFO core with per-notification generation IDs (no MSIX identity required; balloons do not render action buttons), zero-AndroidX Android NotificationManager/NotificationChannel Java host with POST_NOTIFICATIONS runtime permission handling, and Browser Notification Web API leaf (nativeview-notifications-web).",
+        "summary": "Standalone Direct-FFI native OS notifications capability (SLOT_NOTIFICATIONS, NOTIFICATIONS_POLICY) with zero-alloc validation & Unicode/Bidi/control-character sanitization, deterministic MemoryNotifications, Swift 6 Apple package (`NativeViewNotificationsApple`) and canonical Apple UNUserNotificationCenter core with unbundled/headless process guard and synchronized delegate teardown, shared C++20 host adapters (`host_helpers.hpp`, Apple/Linux/Windows Direct-FFI hosts, `CMakeLists.txt`), pure-C11 Linux org.freedesktop.Notifications GIO D-Bus core on a dedicated GMainLoop thread (zero libnotify/GTK3), Win32 Shell_NotifyIconW NIF_INFO core with per-notification generation IDs, zero-AndroidX Android NotificationManager/NotificationChannel host + Kotlin `AndroidNotificationsHost` (Robolectric verified), pure-Dart `nativeview_notifications_dart`, Browser Notification Web API leaf (`nativeview-notifications-web`), and standalone desktop Skia + Web showcase example.",
         "gaps": [
-          "Apple SwiftPM wrapper (`Package.swift` / Swift host bindings wiring) is not yet shipped.",
-          "Android JNI bridge connecting `NativeNotificationsHost.java` to Rust `NativeNotifications` / Direct-FFI is not yet wired.",
-          "Host-shell wiring (`hosts/*`) for desktop and mobile shells is not yet connected.",
-          "Live bundled macOS/iOS app, live Linux D-Bus desktop daemon, live Windows desktop, and Android Emulator runtime notification delivery QA remain for target-host verification."
+          "Host-shell wiring (`hosts/*`), Flutter plugin leaf, and live bundled macOS/iOS app, live Linux D-Bus desktop daemon, live Windows desktop, and Android Emulator runtime notification delivery QA remain open."
         ]
       },
       {
@@ -1056,14 +1058,25 @@
         "level": "L2",
         "direct_spec": false,
         "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "compose": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "cross-verified"
+          "web": "cross-verified",
+          "windows": "cross-verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep",
-        "summary": "Standalone portable fragment shader module (`nv.shader` NvTable, `nv.res.shader_uniforms` xxh64-sorted finite-sanitized FlatResource with 0-alloc ShaderUniformsView, `nv.res.shader_source` validated multi-target bundle, 5 built-in presets lowered to SkSL/GLSL ES 3.00/WGSL/MSL with std140/WGSL uniform packing + 0-alloc CPU reference evaluator `eval_preset_rgba`), paired with `nativeview-shader-skia` (`BeforeBorders` `SkRuntimeEffect` + negative-caching `SlabLru` `ShaderEffectCache` + `CornerCurve::Continuous` squircle clipping + live animation/pause clock) and `nativeview-shader-web` (SSR `<canvas>` attributes + CSS gradient fallbacks + `wasm32` shared offscreen WebGL2/Canvas2D renderer with context-loss recovery, HiDPI CSS size locking, and rAF animation driver).",
+        "summary": "Standalone portable fragment shader module (`nv.shader` NvTable, `nv.res.shader_uniforms` xxh64-sorted finite-sanitized FlatResource with 0-alloc ShaderUniformsView, `nv.res.shader_source` validated multi-target bundle, 5 built-in presets lowered to SkSL/GLSL ES 3.00/WGSL/MSL + 0-alloc CPU reference evaluator `eval_preset_rgba`) with leaves across Skia (`SkRuntimeEffect`), Web (WebGL2/Canvas2D/SSR), C++20 core + GTK4 (Cairo) + Qt 6 (`QImage`) + Windows Direct2D (`ID2D1Bitmap`), Apple Metal GPU + SwiftUI + ObjC++ `PaintComponent`, Android 13+ (`RuntimeShader` AGSL + CPU fallback) + Jetpack Compose (`ShaderBrush`), pure Dart (VM + `dart2js`) + Flutter (`NvShaderTablePainter`), and standalone Skia desktop + Web showcase example.",
         "gaps": [
-          "Live headless-browser WebGL2 tests for `nativeview-shader-web` are not yet wired into CI.",
-          "Native host shader leaves (Apple Metal/SwiftUI, Android AGSL, GTK4, Qt 6, Windows, Flutter Impeller) and build-time `naga` compiler integration remain open."
+          "Live headless-browser WebGL2 tests, live Windows Direct2D execution on Windows hardware, Wave 3.50 adversarial review fixes, and optional build-time `naga` compiler integration remain open."
         ]
       },
       {
@@ -1672,8 +1685,8 @@
               {
                 "id": "pointer-hover-cursors",
                 "name": "Unified Pointer, Touch, Mouse & Trackpad Pipeline (Hover + Cursors)",
-                "status": "partial",
-                "evidence": "Declarative :hover/:active/:focus/:focus-visible/:disabled StateStyleRule, CursorKind, zero-JS Web @media (hover:hover), and winit cursor sync shipped; Rank 5 P5a adds a core pointer-resolution stage (untargeted RAW_POINTER samples, multi-pointer PointerTable, W3C set/release/has pointer capture with Got/LostPointerCapture, isPrimary, NvPointerExt pressure/tilt) driven by SurfaceRuntime, Skia and skia-desktop (winit Touch). P5b adds the core gesture arena (Tap / CapturePan / ScrollDrag / ContextMenu, Flutter rules, touch scroll handoff into ScrollPhysicsEngine with release-velocity fling, long-press ContextMenu on the frame clock, touch_action, NV_POINTER_OUTCOME_CONSUMED) and moves the Flutter canvas, SwiftUI canvas, Win32 and Qt Quick hosts onto raw samples. Native-widget hosts (AppKit/UIKit/GTK/Qt Widgets/Android views/Compose) still use their platform recognizers until P5c.",
+                "status": "done",
+                "evidence": "Declarative :hover/:active/:focus/:focus-visible/:disabled StateStyleRule, CursorKind, zero-JS Web @media (hover:hover), and winit cursor sync shipped; Rank 5 P5a–P5c landed end-to-end: core untargeted RAW_POINTER resolution with multi-pointer PointerTable and W3C pointer capture (Got/LostPointerCapture, isPrimary, NvPointerExt pressure/tilt), core gesture arena (Tap / CapturePan / ScrollDrag / ContextMenu, touch scroll handoff into ScrollPhysicsEngine, W3C click-count detail, right-click/Shift+F10 ContextMenu synthesis, on_pan), and raw pointer sample + OS gesture settings forwarding across Skia, skia-desktop, Flutter, SwiftUI, Win32, Qt Quick, AppKit, UIKit, GTK4, Qt 6 Widgets, Android Views, and Jetpack Compose.",
                 "edge_cases": "Sticky hover after touch tap on hybrid devices; pointer capture when drag exits window; platform touch slop."
               },
               {
@@ -1898,7 +1911,7 @@
                 "id": "native-platform-views",
                 "name": "Native Platform View Embedding (WebView, Camera, Video, Blur, Maps)",
                 "status": "partial",
-                "evidence": "Standalone Direct-FFI camera (L2 across 9 leaves), video (0x001C, Apple/Skia/Web), webview (0x001B, Apple/Web), and blur (Apple/Windows/Flutter/Web) modules shipped; Windows/Linux/Android/Flutter WebView & VideoPlayer leaves and Maps remain open.",
+                "evidence": "Standalone Direct-FFI camera (across 9 leaves), video (Apple AVPlayer, Android MediaPlayer, Flutter PlatformView, Skia, Web), webview (Apple WKWebView, Android android.webkit.WebView, Flutter PlatformView, Web), and blur (Apple NSVisualEffectView, Windows DWM, Flutter BackdropFilter, Web) modules shipped; Windows WebView2/MediaFoundation, Linux WebKitGTK/GStreamer, Qt WebEngine/Multimedia, and Maps remain open.",
                 "edge_cases": "Z-order overlays above embedded native views; cooperative gesture arbitration; hardware release on unmount."
               },
               {
