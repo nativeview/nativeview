@@ -19,6 +19,8 @@ static A11yRole role_for_aria(uint8_t aria) noexcept {
     case NV_ARIA_ROLE_SCROLL_AREA: return A11yRole::ScrollArea;
     case NV_ARIA_ROLE_LIST: return A11yRole::List;
     case NV_ARIA_ROLE_LIST_ITEM: return A11yRole::ListItem;
+    case NV_ARIA_ROLE_TREE: return A11yRole::Tree;
+    case NV_ARIA_ROLE_TREE_ITEM: return A11yRole::TreeItem;
     case NV_ARIA_ROLE_CHECKBOX: return A11yRole::CheckBox;
     case NV_ARIA_ROLE_SWITCH: return A11yRole::Switch;
     case NV_ARIA_ROLE_RADIO: return A11yRole::Radio;

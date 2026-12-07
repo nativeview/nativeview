@@ -147,8 +147,8 @@ impl WebBackend {
     }
 
     /// Moves DOM focus to the newly active `[tabindex="0"]` sibling inside the same composite
-    /// ARIA container (`radiogroup`, `tablist`, `menu`, `listbox`) whenever a focused item lost
-    /// roving `tabindex="0"` in this commit and focus has not already moved elsewhere.
+    /// ARIA container (`radiogroup`, `tablist`, `menu`, `listbox`, `tree`) whenever a focused item
+    /// lost roving `tabindex="0"` in this commit and focus has not already moved elsewhere.
     pub(crate) fn sync_roving_tabindex_focus(&mut self, doc: &web_sys::Document, store: &NodeStore) {
         let pending = std::mem::take(&mut self.pending_roving_focus);
         for id in pending {
@@ -165,9 +165,9 @@ impl WebBackend {
             {
                 continue;
             }
-            let Ok(Some(group)) =
-                lost_el.closest("[role=\"radiogroup\"],[role=\"tablist\"],[role=\"menu\"],[role=\"listbox\"]")
-            else {
+            let Ok(Some(group)) = lost_el.closest(
+                "[role=\"radiogroup\"],[role=\"tablist\"],[role=\"menu\"],[role=\"listbox\"],[role=\"tree\"]",
+            ) else {
                 continue;
             };
             if let Ok(Some(next)) =

@@ -366,6 +366,8 @@ static NSAccessibilityRole appkit_role_for(A11yRole role) {
     case A11yRole::ScrollArea: return NSAccessibilityScrollAreaRole;
     case A11yRole::Image: return NSAccessibilityImageRole;
     case A11yRole::List: return NSAccessibilityListRole;
+    case A11yRole::Tree: return NSAccessibilityOutlineRole;
+    case A11yRole::TreeItem: return NSAccessibilityRowRole;
     case A11yRole::CheckBox:
     case A11yRole::Switch: return NSAccessibilityCheckBoxRole;
     case A11yRole::Radio: return NSAccessibilityRadioButtonRole;

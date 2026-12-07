@@ -163,6 +163,7 @@ pub fn is_composite_aria_group(store: &NodeStore, id: NodeId) -> bool {
                         | AriaRole::RadioGroup
                         | AriaRole::ListBox
                         | AriaRole::Grid
+                        | AriaRole::Tree
                 )
             })
 }
@@ -275,8 +276,10 @@ mod tests {
         let plain = tx.create();
         let text_host = tx.create();
         let roving = tx.create();
+        let tree = tx.create();
         tx.edit::<Interaction>(text_host).captures_text_keys(true);
         tx.edit::<Interaction>(roving).roving_focus_group(true);
+        tx.edit::<Accessibility>(tree).role(Some(AriaRole::Tree));
         tx.commit_into(&mut changes);
 
         assert!(store.try_row::<Interaction>(text_host).is_some_and(|i| i.captures_text_keys()));
@@ -288,6 +291,7 @@ mod tests {
 
         assert!(!is_composite_aria_group(&store, plain));
         assert!(is_composite_aria_group(&store, roving));
+        assert!(is_composite_aria_group(&store, tree));
 
         // Dead nodes must return false even if they previously carried the flags.
         let mut tx = store.tx();

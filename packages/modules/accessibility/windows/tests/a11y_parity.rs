@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use accesskit::{Action, ActionData, ActionRequest, Live, Orientation, Role, TreeId};
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{NvLayoutRect, NvSceneView, NvScrollOffset};
+use nativeview_accessibility::{SetSemantics, TableSemantics};
 use nativeview_accessibility_windows::ffi::{
     nv_a11y_win_activate, nv_a11y_win_create, nv_a11y_win_destroy,
     nv_a11y_win_handle_wm_getobject, nv_a11y_win_is_active, nv_a11y_win_set_window_focus,
@@ -535,4 +536,59 @@ fn moved_container_updates_descendant_bounds_and_skipped_frame_rebuilds() {
             .iter()
             .any(|(id, n)| *id == child_ak && n.value() == Some("Updated After Skip") || n.label() == Some("Updated After Skip")));
     }
+}
+
+#[test]
+fn windows_bridge_mirrors_set_semantics_and_table_semantics() {
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let (tree, item, cell) = {
+        let mut tx = store.tx();
+        let tree = tx.create();
+        let item = tx.create();
+        let cell = tx.create();
+        tx.set_children(NodeId::ROOT, &[tree, cell]);
+        tx.set_children(tree, &[item]);
+        tx.edit::<Accessibility>(tree).role(Some(AriaRole::Tree)).label("Files");
+        tx.edit::<Accessibility>(item)
+            .role(Some(AriaRole::TreeItem))
+            .level(Some(2))
+            .label("main.rs");
+        tx.edit::<SetSemantics>(item).pos_in_set(3).set_size(8);
+        tx.edit::<Accessibility>(cell).role(Some(AriaRole::Cell)).label("42");
+        tx.edit::<TableSemantics>(cell)
+            .row_count(10)
+            .col_count(4)
+            .row_index(2)
+            .col_index(3);
+        tx.commit_into(&mut changes);
+        (tree, item, cell)
+    };
+
+    let mut mirror = WinA11yBridge::new();
+    mirror.activate();
+    let pub1 = PublishedScene::build(&store, &changes, 1, 1, vec![]);
+    let view1 = pub1.view(&store);
+    let resources = MapResources(HashMap::new());
+    // SAFETY: `view1` borrows live local slices for this call.
+    let upd = unsafe { mirror.sync_scene(&view1, &resources, 0, 1.0, "SemanticsTest") }
+        .expect("initial tree update");
+
+    let tree_ak = mirror.encode_store_node_id(tree);
+    let item_ak = mirror.encode_store_node_id(item);
+    let cell_ak = mirror.encode_store_node_id(cell);
+
+    let tree_node = upd.nodes.iter().find(|(id, _)| *id == tree_ak).map(|(_, n)| n).unwrap();
+    assert_eq!(tree_node.role(), Role::Tree);
+
+    let item_node = upd.nodes.iter().find(|(id, _)| *id == item_ak).map(|(_, n)| n).unwrap();
+    assert_eq!(item_node.role(), Role::TreeItem);
+    assert_eq!(item_node.position_in_set(), Some(2));
+    assert_eq!(item_node.size_of_set(), Some(8));
+
+    let cell_node = upd.nodes.iter().find(|(id, _)| *id == cell_ak).map(|(_, n)| n).unwrap();
+    assert_eq!(cell_node.role(), Role::Cell);
+    assert_eq!(cell_node.row_index(), Some(1));
+    assert_eq!(cell_node.column_index(), Some(2));
 }

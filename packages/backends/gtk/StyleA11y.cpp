@@ -71,6 +71,8 @@ GtkAccessibleRole aria_role_to_gtk(uint8_t role) noexcept {
     case NV_ARIA_ROLE_COMBO_BOX: return GTK_ACCESSIBLE_ROLE_COMBO_BOX;
     case NV_ARIA_ROLE_GRID: return GTK_ACCESSIBLE_ROLE_GRID;
     case NV_ARIA_ROLE_GRID_CELL: return GTK_ACCESSIBLE_ROLE_GRID_CELL;
+    case NV_ARIA_ROLE_TREE: return GTK_ACCESSIBLE_ROLE_TREE;
+    case NV_ARIA_ROLE_TREE_ITEM: return GTK_ACCESSIBLE_ROLE_TREE_ITEM;
     default: return GTK_ACCESSIBLE_ROLE_GENERIC;  // scroll area, code, code block: no GTK role
   }
 }

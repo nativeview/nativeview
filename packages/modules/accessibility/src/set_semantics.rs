@@ -165,5 +165,44 @@ mod tests {
         assert_eq!(delta.nodes[0].0, item_ak);
         assert_eq!(delta.nodes[0].1.position_in_set(), Some(3));
         assert_eq!(delta.nodes[0].1.size_of_set(), Some(7));
+
+        // Clearing fields to 0 removes position_in_set / size_of_set via targeted delta.
+        {
+            let mut tx = store.tx();
+            tx.edit::<SetSemantics>(item).pos_in_set(0).set_size(0);
+            tx.commit_into(&mut changes);
+        }
+        let cleared = bridge
+            .sync_changes(&store, &changes, &EmptyGeo, "App", false)
+            .expect("clearing SetSemantics update");
+        assert_eq!(cleared.nodes.len(), 1);
+        assert_eq!(cleared.nodes[0].0, item_ak);
+        assert_eq!(cleared.nodes[0].1.position_in_set(), None);
+        assert_eq!(cleared.nodes[0].1.size_of_set(), None);
+
+        // Re-populate then detach SetSemantics -> clears AccessKit properties cleanly.
+        {
+            let mut tx = store.tx();
+            tx.edit::<SetSemantics>(item).pos_in_set(2).set_size(5);
+            tx.commit_into(&mut changes);
+        }
+        let repop = bridge
+            .sync_changes(&store, &changes, &EmptyGeo, "App", false)
+            .expect("repopulate SetSemantics");
+        assert_eq!(repop.nodes[0].1.position_in_set(), Some(1));
+        assert_eq!(repop.nodes[0].1.size_of_set(), Some(5));
+
+        {
+            let mut tx = store.tx();
+            tx.detach::<SetSemantics>(item);
+            tx.commit_into(&mut changes);
+        }
+        let detached = bridge
+            .sync_changes(&store, &changes, &EmptyGeo, "App", false)
+            .expect("detach SetSemantics update");
+        assert_eq!(detached.nodes.len(), 1);
+        assert_eq!(detached.nodes[0].0, item_ak);
+        assert_eq!(detached.nodes[0].1.position_in_set(), None);
+        assert_eq!(detached.nodes[0].1.size_of_set(), None);
     }
 }

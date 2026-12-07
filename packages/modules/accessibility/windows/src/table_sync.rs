@@ -5,6 +5,7 @@ use nativeview_abi::table::{
     NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
 use nativeview_abi::NvNodeRow;
+use nativeview_accessibility::{SetSemantics, TableSemantics};
 use nativeview_codec::ByteReader;
 use nativeview_store::{FlatResource, NodeId, NvTable, RowPatch, StrProp, TxCore, ValidatedWords};
 use nativeview_tables::tables::{
@@ -159,6 +160,8 @@ pub(crate) struct BoundA11yTables<'a> {
     pub(crate) text_content: Option<TableBinding<'a>>,
     pub(crate) text_input: Option<TableBinding<'a>>,
     pub(crate) overlay: Option<TableBinding<'a>>,
+    pub(crate) table_semantics: Option<TableBinding<'a>>,
+    pub(crate) set_semantics: Option<TableBinding<'a>>,
 }
 
 impl<'a> BoundA11yTables<'a> {
@@ -179,6 +182,8 @@ impl<'a> BoundA11yTables<'a> {
                 text_content: TableBinding::bind::<TextContent>(tables),
                 text_input: TableBinding::bind::<TextInput>(tables),
                 overlay: TableBinding::bind::<Overlay>(tables),
+                table_semantics: TableBinding::bind::<TableSemantics>(tables),
+                set_semantics: TableBinding::bind::<SetSemantics>(tables),
             }
         }
     }
@@ -368,5 +373,15 @@ pub(crate) fn sync_all_tables(
     {
         sync_str_prop(tx, id, text_slab, w, Overlay::ANCHOR_ID);
     }
+    let _ = sync_table_scalars::<TableSemantics>(
+        tx,
+        id,
+        node_idx,
+        row,
+        bound.table_semantics,
+        patch_words,
+    );
+    let _ =
+        sync_table_scalars::<SetSemantics>(tx, id, node_idx, row, bound.set_semantics, patch_words);
     aria_rel_rid
 }
