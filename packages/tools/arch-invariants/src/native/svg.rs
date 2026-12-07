@@ -19,7 +19,7 @@ pub struct Required {
 /// Native renderers: platform path API, fill rule, and generated-reader tokens.
 pub const RENDERERS: &[Required] = &[
     Required {
-        file: "packages/modules/svg/apple/Sources/NativeViewSvgAppleCore/core.m",
+        file: "packages/modules/svg/apple/Sources/NativeViewSvgAppleCore/core.mm",
         tokens: &[
             "CGContextAddQuadCurveToPoint",
             "CGContextAddCurveToPoint",

@@ -29,7 +29,7 @@ roxmltree = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-engine = { workspace = true }
-nativeview-svg = { workspace = true, features = ["markup"] }
+nativeview-svg = { path = ".", features = ["markup"] }
 nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

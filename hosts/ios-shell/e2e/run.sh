@@ -15,36 +15,19 @@ BUNDLE_ID="io.github.nativeview.ios-shell-e2e"
 TIMEOUT_SEC="${NV_IOS_E2E_TIMEOUT_SEC:-60}"
 
 # Discover available iOS Simulator devices (prefer an already-booted iPhone, else newest iPhone).
-SIM_INFO="$(python3 - <<'PY'
-import json, subprocess, sys
-raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
-data = json.loads(raw)
-booted = []
-shutdown = []
-for runtime, devs in data.get("devices", {}).items():
-    if "iOS" not in runtime:
-        continue
-    for d in devs:
-        if not d.get("isAvailable", False):
-            continue
-        name = d.get("name", "")
-        if "iPhone" not in name:
-            continue
-        entry = (runtime, name, d["udid"], d.get("state", ""))
-        if d.get("state") == "Booted":
-            booted.append(entry)
-        else:
-            shutdown.append(entry)
-if booted:
-    rt, name, udid, state = booted[-1]
-    print(f"{udid}\t{state}\t{name}\t{rt}")
-elif shutdown:
-    # Sort by runtime string descending so newest iOS runtime wins.
-    shutdown.sort(key=lambda e: (e[0], e[1]))
-    rt, name, udid, state = shutdown[-1]
-    print(f"{udid}\t{state}\t{name}\t{rt}")
-PY
-)" || SIM_INFO=""
+SIM_INFO="$(xcrun simctl list devices available -j | jq -r '
+  [
+    .devices | to_entries[]
+    | select(.key | contains("iOS"))
+    | .key as $rt
+    | .value[]
+    | select(.isAvailable == true and ((.name // "") | contains("iPhone")))
+    | { rt: $rt, name: .name, udid: .udid, state: (.state // "") }
+  ]
+  | ([ .[] | select(.state == "Booted") ] | last)
+    // (sort_by(.rt, .name) | last)
+  | if . == null then empty else "\(.udid)\t\(.state)\t\(.name)\t\(.rt)" end
+')" || SIM_INFO=""
 
 if [ -z "$SIM_INFO" ]; then
   if [ -n "${CI:-}" ]; then
@@ -156,32 +139,28 @@ xcrun simctl bootstatus "$SIM_UDID" -b >/dev/null
 xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
 
 set +e
-python3 - "$SIM_UDID" "$BUNDLE_ID" "$RESULT_FILE" "$APP_LOG" "$TIMEOUT_SEC" <<'PY'
-import os, subprocess, sys
-
-udid, bundle_id, result_file, log_path, timeout_s = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
-env = os.environ.copy()
-env["SIMCTL_CHILD_NV_IOS_E2E_PROBE"] = "1"
-env["SIMCTL_CHILD_NV_IOS_E2E_RESULT_PATH"] = result_file
-
-with open(log_path, "wb") as logf:
-    proc = subprocess.Popen(
-        ["xcrun", "simctl", "launch", "--console", "--terminate-running-process", udid, bundle_id],
-        env=env,
-        stdout=logf,
-        stderr=subprocess.STDOUT,
-    )
-    try:
-        rc = proc.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-        subprocess.run(["xcrun", "simctl", "terminate", udid, bundle_id], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        sys.stderr.write(f"error: iOS Simulator E2E timed out after {timeout_s}s\n")
-        sys.exit(124)
-    sys.exit(rc)
-PY
+SIMCTL_CHILD_NV_IOS_E2E_PROBE=1 \
+SIMCTL_CHILD_NV_IOS_E2E_RESULT_PATH="$RESULT_FILE" \
+  xcrun simctl launch --console --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" >"$APP_LOG" 2>&1 &
+LAUNCH_PID=$!
+ELAPSED=0
+TIMED_OUT=0
+while kill -0 "$LAUNCH_PID" 2>/dev/null; do
+  if [ "$ELAPSED" -ge "$TIMEOUT_SEC" ]; then
+    TIMED_OUT=1
+    kill -9 "$LAUNCH_PID" 2>/dev/null || true
+    xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+    break
+  fi
+  sleep 1
+  ELAPSED=$((ELAPSED + 1))
+done
+wait "$LAUNCH_PID"
 LAUNCH_RC=$?
+if [ "$TIMED_OUT" -eq 1 ]; then
+  echo "error: iOS Simulator E2E timed out after ${TIMEOUT_SEC}s" >&2
+  LAUNCH_RC=124
+fi
 set -e
 
 if [ ! -f "$RESULT_FILE" ]; then
@@ -195,18 +174,16 @@ fi
 
 echo "iOS Simulator E2E result: $(cat "$RESULT_FILE")"
 
-python3 - "$RESULT_FILE" <<'PY'
-import json, sys
-with open(sys.argv[1], "r", encoding="utf-8") as f:
-    r = json.load(f)
-if r.get("status") != "PASS":
-    sys.stderr.write(f"error: iOS Simulator E2E FAILED: {r.get('detail')}\n")
-    sys.exit(1)
-assert r["node_count"] == 5, f"expected 5 nodes, got {r['node_count']}"
-assert r["initial_label"] == "Clicks: 0", f"bad initial_label: {r['initial_label']}"
-assert r["post_props_title"] == "NV iOS Sim E2E", f"bad post_props_title: {r['post_props_title']}"
-assert r["post_tap_label"] == "Clicks: 2", f"bad post_tap_label: {r['post_tap_label']}"
-assert r["emitted_events"] >= 2, f"expected >=2 emitted_events, got {r['emitted_events']}"
-bf = r["button_frame"]
-assert bf[2] > 0 and abs(bf[3] - 44.0) <= 1.0, f"bad button_frame: {bf}"
-PY
+jq -e '
+  .status == "PASS"
+  and .node_count == 5
+  and .initial_label == "Clicks: 0"
+  and .post_props_title == "NV iOS Sim E2E"
+  and .post_tap_label == "Clicks: 2"
+  and .emitted_events >= 2
+  and (.button_frame[2] > 0)
+  and ((.button_frame[3] - 44.0) | fabs <= 1.0)
+' "$RESULT_FILE" >/dev/null || {
+  echo "error: iOS Simulator E2E assertion failed: $(cat "$RESULT_FILE")" >&2
+  exit 1
+}

@@ -76,7 +76,7 @@ pub(crate) struct SurfaceState {
     /// Reusable publish-time overrides collected from [`FrameTickHook`]s immediately before publish.
     pub(crate) publish_overrides: ScenePublishOverrides,
     /// Reusable shadow slabs patching [`Self::publish_overrides`] into `NvSceneView`.
-    pub(crate) override_buffers: crate::publish_overrides::PublishOverrideBuffers,
+    pub(crate) override_buffers: crate::publish::PublishOverrideBuffers,
     /// Published rects and dirty / moved / removed sets.
     pub(crate) delta: SceneDelta,
     pub(crate) published_tables: Vec<NvTableView>,

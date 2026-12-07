@@ -1,6 +1,9 @@
 //! Zero-copy [`NvSceneView`] publication from the active `NodeStore`: invalidation,
 //! pointer-drift validation, and per-frame publish of rows, rects, slabs, tables, and resources.
 
+mod overrides;
+pub(crate) use overrides::PublishOverrideBuffers;
+
 use nativeview_abi::table::NV_ROW_INDEX_PAGE_LEN;
 use nativeview_abi::{
     slab_ptr, NvNodeRow, NvSceneView, NvScrollOffset, NV_RUNTIME_SCHEMA_HASH,

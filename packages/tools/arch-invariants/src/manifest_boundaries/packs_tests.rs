@@ -101,6 +101,8 @@ fn android_pack_catches_unregistered_component_settings_drift_and_mismatched_reg
 includeBuild("../../modules/svg/android") { name = "nativeview-svg-android" }
 includeBuild("../../modules/svg/compose") { name = "nativeview-svg-compose" }
 includeBuild("../../modules/clipboard/android") { name = "nativeview-clipboard-android" }
+includeBuild("../../modules/haptics/android") { name = "nativeview-haptics-android" }
+includeBuild("../../modules/haptics/compose") { name = "nativeview-haptics-compose" }
 "#;
     let build = r#"
 dependencies {
@@ -108,6 +110,8 @@ dependencies {
     api("io.github.nativeview:nativeview-svg-android")
     api("io.github.nativeview:nativeview-svg-compose")
     api("io.github.nativeview:nativeview-clipboard-android")
+    api("io.github.nativeview:nativeview-haptics-android")
+    api("io.github.nativeview:nativeview-haptics-compose")
 }
 "#;
     let reg_ok = r#"
@@ -119,7 +123,11 @@ object NvStandardAndroidComponents {
     let tracked: BTreeSet<&str> = [
         "packages/modules/svg/android/build.gradle.kts",
         "packages/modules/svg/compose/build.gradle.kts",
+        "packages/modules/svg/compose/src/main/kotlin/io/github/nativeview/modules/svg/compose/NvSvgComposeComponent.kt",
         "packages/modules/clipboard/android/build.gradle.kts",
+        "packages/modules/haptics/android/build.gradle.kts",
+        "packages/modules/haptics/compose/build.gradle.kts",
+        "packages/modules/haptics/compose/src/main/kotlin/io/github/nativeview/haptics/compose/ComposeHapticsPerformer.kt",
     ]
     .into_iter()
     .collect();

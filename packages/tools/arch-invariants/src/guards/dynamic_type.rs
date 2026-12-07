@@ -5,6 +5,7 @@
 //!
 //! Only explicitly audited geometric (non-text) or viewport-clamped overlay containers are permitted:
 //! - `layout.rs::Separator`: 1px hairline divider (`height_px(1.0)` only)
+//! - `primitives/icon.rs::Icon`: square vector icon sized via `dim = size.resolved_px(&theme)` (`theme.scaled_control_px`)
 //! - `forms.rs::Switch`: `track_style` (`track_h`) & `thumb_style` (`thumb_dim`) scaled geometry only
 //! - `bottom_sheet.rs::BottomSheet`: `sheet_style` (`sheet_h`) detent & `handle_bar_style` (`4.0`) only
 //! - Anchored overlay viewport clamping (`overlays/mod.rs::apply_anchored_viewport_bounds`):
@@ -106,6 +107,11 @@ pub fn scan_dynamic_type_fixed_height(
                     return arg
                         .and_then(literal_f64)
                         .is_some_and(|v| (v - 1.0).abs() < 1e-6);
+                }
+                if self.rel == "packages/framework/ui/src/components/primitives/icon.rs"
+                    && fn_name == "Icon"
+                {
+                    return arg.and_then(single_ident).as_deref() == Some("dim");
                 }
                 if self.rel == "packages/framework/ui/src/components/inputs/forms.rs"
                     && fn_name == "Switch"

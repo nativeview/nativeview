@@ -355,6 +355,28 @@ pub fn validate_android_pack(
     let declared_android_stems: BTreeSet<String> = android_caps.iter().map(|c| normalize_stem(c)).collect();
 
     for cap in &compose_caps {
+        let compose_art = format!("nativeview-{cap}-compose");
+        // OS-service Compose performers (e.g. `haptics/compose/.../ComposeHapticsPerformer.kt`)
+        // provide host-service bindings rather than visual `Nv*ComposeComponent` table painters.
+        // When tracked main sources exist under `packages/modules/<rel>/src/main/` and none define
+        // `*ComposeComponent.kt`, treat the module as a non-component service leaf.
+        let is_service_only_compose = included_modules.get(&compose_art).is_some_and(|rel_mod| {
+            let main_prefix = format!("packages/modules/{rel_mod}/src/main/");
+            let mut has_main_code = false;
+            let mut has_component = false;
+            for p in tracked.iter().filter(|p| p.starts_with(&main_prefix)) {
+                if p.ends_with(".kt") || p.ends_with(".java") {
+                    has_main_code = true;
+                }
+                if p.ends_with("ComposeComponent.kt") {
+                    has_component = true;
+                }
+            }
+            has_main_code && !has_component
+        });
+        if is_service_only_compose {
+            continue;
+        }
         let stem = normalize_stem(cap);
         if !reg_compose.contains(&stem) {
             push_sync(out, ANDROID_REG, cap, format!("Declared `nativeview-{cap}-compose` is not registered in NvStandardAndroidComponents.composeRegistry()"));

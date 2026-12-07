@@ -445,7 +445,7 @@ impl RuntimeBuilder {
                     scene,
                     tick_hooks,
                     publish_overrides: nativeview_engine::ScenePublishOverrides::default(),
-                    override_buffers: crate::publish_overrides::PublishOverrideBuffers::default(),
+                    override_buffers: crate::publish::PublishOverrideBuffers::default(),
                     delta: SceneDelta::default(),
                     published_tables: Vec::new(),
                     published_dirty_buf: Vec::new(),

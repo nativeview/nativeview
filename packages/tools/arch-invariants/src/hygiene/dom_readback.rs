@@ -81,8 +81,6 @@ pub const ALLOWED_READS: &[(&str, &str, &str)] = &[
     ("packages/modules/island/web/src/loader.rs", "", "the island loader bootstraps islands from server markup"),
     ("packages/modules/native-component/web/src/wasm.rs", "component_event", "event bridge: identifies the dispatching element"),
     ("packages/modules/charts/web/src/lib.rs", "", "selection events resolve and restyle the tiles of the chart's own inner SVG markup"),
-    ("packages/modules/video/web/src/wasm.rs", "", "adopts an SSR <video> once (keeps a src the browser already loads)"),
-    ("packages/modules/webview/web/src/wasm.rs", "adopted_content", "reads an iframe's markup once when first met, so an adopted frame is not reloaded"),
 ];
 
 /// `(path or path prefix, why)`: module files that write `class` / `style` / core attribute names
@@ -91,6 +89,7 @@ pub const ALLOWED_CORE_WRITES: &[(&str, &str)] = &[
     ("packages/modules/inspector/web/src/", "styles the inspector's own overlay chrome, not node elements"),
     ("packages/modules/charts/web/src/lib.rs", "sets aria-pressed on the legend tiles it renders inside the node"),
     ("packages/modules/canvas/web/src/painter.rs", "applies its `write_inline_css` size lock through CSSOM in the frame it is measured"),
+    ("packages/modules/haptics/web/src/overlay.rs", "configures aria-hidden, tabindex, and inline style on its own detached <label><input switch> decoration elements"),
 ];
 
 /// Attribute names the core sync owns on every element it mounts.
