@@ -1,0 +1,145 @@
+import CNvAbi
+import Foundation
+import NativeViewHost
+import NativeViewLinkingApple
+import ShowcaseKit
+import XCTest
+
+@MainActor
+final class LinkingShowcaseControllerTests: XCTestCase {
+    func testInMemoryPresetsCanOpenAndOpenUrl() {
+        let memory = InMemoryLinkingHost()
+        let controller = LinkingShowcaseController(mode: .inMemory, memoryHost: memory)
+
+        for preset in UrlPreset.all {
+            controller.selectPreset(preset)
+            controller.checkCanOpenUrl(preset.url)
+            XCTAssertEqual(controller.lastCanOpenResult, true, "Expected \(preset.url) allowed")
+            XCTAssertNil(controller.lastError)
+
+            controller.openUrl(preset.url)
+            XCTAssertNil(controller.lastError)
+        }
+
+        XCTAssertEqual(controller.openedCount, UrlPreset.all.count)
+        XCTAssertEqual(memory.openedUrls, UrlPreset.all.map(\.url))
+
+        // Unregistered custom scheme fails cleanly with I/O Error and never records an open.
+        let unregistered = "nv-unregistered-xyz://open"
+        controller.checkCanOpenUrl(unregistered)
+        XCTAssertEqual(controller.lastCanOpenResult, false)
+        XCTAssertNil(controller.lastError)
+
+        controller.openUrl(unregistered)
+        XCTAssertTrue(controller.lastError?.contains("I/O Error") == true)
+        XCTAssertEqual(controller.openedCount, UrlPreset.all.count)
+    }
+
+    func testAllPolicyValidationRejectionProbes() {
+        let memory = InMemoryLinkingHost()
+        let controller = LinkingShowcaseController(mode: .inMemory, memoryHost: memory)
+
+        for probe in InvalidUrlProbe.allCases {
+            controller.runInvalidUrlProbe(probe)
+            XCTAssertNotNil(
+                controller.validationError,
+                "Expected structured validationError for \(probe.rawValue)"
+            )
+            XCTAssertTrue(
+                controller.lastError?.contains("Invalid Argument") == true,
+                "Expected Invalid Argument for \(probe.rawValue), got \(String(describing: controller.lastError))"
+            )
+        }
+
+        XCTAssertEqual(controller.openedCount, 0)
+        XCTAssertTrue(memory.openedUrls.isEmpty)
+    }
+
+    func testInboundDeepLinkQueueInitialUrlPollOverflowAndDiscard() {
+        let memory = InMemoryLinkingHost()
+        let controller = LinkingShowcaseController(
+            mode: .inMemory,
+            memoryHost: memory,
+            initialUrl: "  nvdemo://launch/cold-start  "
+        )
+
+        XCTAssertEqual(controller.initialUrl, "nvdemo://launch/cold-start")
+        XCTAssertEqual(controller.wakeCount, 1)
+
+        // Duplicate launch replay while undrained must not duplicate the entry.
+        controller.simulateInitialUrl("nvdemo://launch/cold-start")
+        XCTAssertEqual(controller.takeNextDeepLink(), "nvdemo://launch/cold-start")
+        XCTAssertNil(controller.takeNextDeepLink())
+
+        // Surface targeting: surface #2 entry is skipped by surface #1 and dropped on discardSurface(2).
+        controller.simulateIncomingDeepLink("nvdemo://for-surface-2", targetSurface: 2)
+        controller.simulateIncomingDeepLink("nvdemo://broadcast-1", targetSurface: 0)
+        controller.simulateIncomingDeepLink("nvdemo://for-surface-1", targetSurface: 1)
+        controller.discardSurface(2)
+
+        let polled = controller.pollDeepLinks()
+        XCTAssertEqual(polled, ["nvdemo://broadcast-1", "nvdemo://for-surface-1"])
+        XCTAssertEqual(controller.lastDrainedUrl, "nvdemo://for-surface-1")
+        XCTAssertTrue(controller.pollDeepLinks().isEmpty)
+
+        // Overflow eviction respects NvDeepLinkPolicy.maxPendingUrls.
+        let total = LinkingPolicyLimits.maxQueueDepth + 3
+        for idx in 0..<total {
+            controller.simulateIncomingDeepLink("nvdemo://burst/\(idx)", targetSurface: 0)
+        }
+        let burst = controller.pollDeepLinks()
+        XCTAssertEqual(burst.count, LinkingPolicyLimits.maxQueueDepth)
+        XCTAssertEqual(burst.first, "nvdemo://burst/3")
+        XCTAssertEqual(burst.last, "nvdemo://burst/\(total - 1)")
+
+        // Invalid inbound URL is rejected and does not fire wake-up.
+        let wakesBefore = controller.wakeCount
+        controller.simulateIncomingDeepLink("not a valid url", targetSurface: 0)
+        XCTAssertTrue(controller.lastError?.contains("Invalid Argument") == true)
+        XCTAssertEqual(controller.wakeCount, wakesBefore)
+    }
+
+    func testLiveAppleHostSafeProbesPolicyGuardAndInboundEventSink() {
+        let apple = AppleLinkingHost()
+        let controller = LinkingShowcaseController(mode: .appleHost, appleHost: apple)
+
+        // LaunchServices pre-check on unregistered scheme returns false / I/O Error without modal alert.
+        let unregistered = "nv-showcase-unregistered-xyz://open"
+        controller.checkCanOpenUrl(unregistered)
+        XCTAssertEqual(controller.lastCanOpenResult, false)
+        XCTAssertNil(controller.lastError)
+
+        controller.openUrl(unregistered)
+        XCTAssertTrue(controller.lastError?.contains("I/O Error") == true)
+
+        // Dangerous scheme probes are blocked before reaching NSWorkspace.openURL.
+        controller.runInvalidUrlProbe(.blockedFile)
+        XCTAssertEqual(controller.validationError, .blockedScheme("file"))
+        XCTAssertTrue(controller.lastError?.contains("Invalid Argument") == true)
+
+        controller.runInvalidUrlProbe(.blockedJavascript)
+        XCTAssertEqual(controller.validationError, .blockedScheme("javascript"))
+        XCTAssertTrue(controller.lastError?.contains("Invalid Argument") == true)
+
+        // Contract-invalid probes hit real AppleLinkingHost and return Invalid Argument.
+        controller.runInvalidUrlProbe(.oversizeUrl)
+        XCTAssertTrue(controller.lastError?.contains("Invalid Argument") == true)
+
+        controller.runInvalidUrlProbe(.embeddedNul)
+        XCTAssertTrue(controller.lastError?.contains("Invalid Argument") == true)
+
+        // Inbound deep links enqueue on real AppleLinkingHost and wake through NvDirectEventSink.
+        controller.simulateIncomingDeepLink("nvdemo://apple-other", targetSurface: 2)
+        controller.simulateIncomingDeepLink("  nvdemo://apple-live/42 \n", targetSurface: 0)
+        XCTAssertEqual(controller.wakeCount, 2)
+
+        controller.discardSurface(2)
+        XCTAssertEqual(controller.pollDeepLinks(), ["nvdemo://apple-live/42"])
+        XCTAssertTrue(controller.pollDeepLinks().isEmpty)
+
+        // Switching drivers preserves clean controller state.
+        controller.switchMode(.inMemory)
+        XCTAssertEqual(controller.mode, .inMemory)
+        XCTAssertNil(controller.lastError)
+    }
+}
