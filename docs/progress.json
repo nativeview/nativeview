@@ -505,7 +505,7 @@
           "web"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Platform-universal Direct-FFI multi-surface lifecycle, AppPresence, app badges, anchored flyouts, modal sheets, PiP, and display work-area module (ADR-015, single-source APP_SCENE_POLICY via nv_policy!, HostAppScene/MemoryAppScene backed by WindowManager) with cross-platform leaves across Apple (macOS/iOS/SwiftUI), Windows, Linux/GTK4/Qt6, Web Extension/Document PiP/PWA, Android, and a colocated multi-platform example app.",
+        "summary": "Platform-universal Direct-FFI multi-surface lifecycle, AppPresence, app badges, anchored flyouts, modal sheets, PiP, and display work-area module (ADR-015, single-source APP_SCENE_POLICY via nv_policy!, HostAppScene/MemoryAppScene backed by WindowManager) with cross-platform leaves across Apple (macOS/iOS/SwiftUI), Windows, Linux/GTK4/Qt6, Web Extension/Document PiP/PWA, Android, a colocated multi-platform example app, and standalone desktop Qt 6 Widgets and GTK4 CMake showcases.",
         "gaps": [
           "Live Windows MSVC /W4 /WX runtime run and native Linux Wayland gtk4-layer-shell runtime verification pending off-machine."
         ]

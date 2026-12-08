@@ -76,3 +76,31 @@ cargo nv run packages/modules/app-scene/example -t windows --shell skia
 cargo nv build packages/modules/app-scene/example -t linux --shell gtk
 cargo nv run packages/modules/app-scene/example -t linux --shell skia
 ```
+
+## Standalone Desktop CMake Showcases (C++20 / C11)
+
+Run `cargo xtask codegen abi` first on a fresh checkout so generated ABI and policy headers exist for both targets.
+
+### Qt 6 Widgets (`qt/`)
+
+Standalone CMake C++20 Qt 6 Widgets showcase (`packages/modules/app-scene/example/qt/`) wired directly to `nv::app_scene::QtAppSceneHost`, sharing surface descriptors, generated `APP_SCENE_POLICY` validation probes, and wire event decoders with `gtk/` via `presets.hpp`:
+
+```bash
+cmake -S packages/modules/app-scene/example/qt -B packages/modules/app-scene/example/qt/build
+cmake --build packages/modules/app-scene/example/qt/build
+QT_QPA_PLATFORM=offscreen ctest --test-dir packages/modules/app-scene/example/qt/build --output-on-failure
+packages/modules/app-scene/example/qt/build/app_scene_qt_showcase
+```
+
+On macOS with Homebrew Qt 6, pass `-DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt` (or `/opt/homebrew/opt/qtbase`) if Qt 6 is not already on `CMAKE_PREFIX_PATH`.
+
+### GTK4 (`gtk/`)
+
+Standalone CMake C++20 GTK4 showcase (`packages/modules/app-scene/example/gtk/`) wired directly to `nv::app_scene::GtkAppSceneHost`:
+
+```bash
+cmake -S packages/modules/app-scene/example/gtk -B packages/modules/app-scene/example/gtk/build
+cmake --build packages/modules/app-scene/example/gtk/build
+ctest --test-dir packages/modules/app-scene/example/gtk/build --output-on-failure
+packages/modules/app-scene/example/gtk/build/app_scene_gtk_showcase
+```
