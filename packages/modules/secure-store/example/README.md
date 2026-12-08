@@ -40,7 +40,7 @@ swift run --package-path packages/modules/secure-store/example/macos SecureStore
 
 ## Apple iOS Simulator (`ios/`)
 
-Standalone iOS Simulator `.app` bundle in `packages/modules/secure-store/example/ios/` mounting the shared `ShowcaseKit` (`SecureStoreShowcaseView`) over `AppleSecureStoreHost` (`Security.framework` Keychain) and `In-Memory Preview`. Ad-hoc signs the Simulator bundle with `entitlements.plist` (`application-identifier` and `keychain-access-groups`) so `SecItem*` operations work on iOS Simulator without `-34018` (`errSecMissingEntitlement`), while still surfacing any Keychain errors cleanly and keeping `In-Memory Preview` always available.
+Standalone iOS Simulator `.app` bundle in `packages/modules/secure-store/example/ios/` mounting the shared `ShowcaseKit` (`SecureStoreShowcaseView`) over `AppleSecureStoreHost` (`Security.framework` Keychain) and `In-Memory Preview`. `build-simulator.sh` ad-hoc signs the Simulator bundle with `entitlements.plist` (`application-identifier` and `keychain-access-groups`) to configure Keychain entitlements for Simulator testing (live iOS Simulator `securityd` verification remains pending healthy `CoreSimulatorService`). Any Keychain errors are surfaced in the UI, and `In-Memory Preview` remains available for local testing.
 
 ```bash
 # Build NvSecureStoreShowcase.app for iOS Simulator (Swift 6, warnings as errors)
