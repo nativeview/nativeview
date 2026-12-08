@@ -44,6 +44,17 @@ impl Drop for NativeDisplayGuard {
 pub struct NativeClipboard {
     #[cfg(target_os = "linux")]
     linux: crate::linux::LinuxClipboard,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pasteboard_name: Option<String>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Drop for NativeClipboard {
+    fn drop(&mut self) {
+        if let Some(ref name) = self.pasteboard_name {
+            platform::release_named(name);
+        }
+    }
 }
 
 impl Default for NativeClipboard {
@@ -58,6 +69,21 @@ impl NativeClipboard {
         Self {
             #[cfg(target_os = "linux")]
             linux: crate::linux::LinuxClipboard::new(),
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            pasteboard_name: None,
+        }
+    }
+
+    /// Creates a [`NativeClipboard`] bound to an isolated named `NSPasteboard` on macOS.
+    ///
+    /// The named pasteboard is released automatically on [`Drop`], allowing tests and
+    /// conformance probes to exercise the live Apple clipboard core without mutating the user's
+    /// general pasteboard. Passing an empty string binds the general pasteboard.
+    #[cfg(target_os = "macos")]
+    pub fn with_pasteboard_name(name: impl Into<String>) -> Self {
+        let name = name.into();
+        Self {
+            pasteboard_name: (!name.is_empty()).then_some(name),
         }
     }
 
@@ -103,7 +129,11 @@ impl NativeClipboard {
         {
             self.linux.read_text()
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::read_text_named(self.pasteboard_name.as_deref())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::read_text()
         }
@@ -114,7 +144,11 @@ impl NativeClipboard {
         {
             self.linux.write_text(text)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::write_text_named(self.pasteboard_name.as_deref(), text)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::write_text(text)
         }
@@ -125,7 +159,11 @@ impl NativeClipboard {
         {
             self.linux.has_text()
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::has_text_named(self.pasteboard_name.as_deref())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::has_text()
         }
@@ -136,7 +174,11 @@ impl NativeClipboard {
         {
             self.linux.clear()
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::clear_named(self.pasteboard_name.as_deref())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::clear()
         }
@@ -147,7 +189,11 @@ impl NativeClipboard {
         {
             self.linux.read_rich()
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::read_rich_named(self.pasteboard_name.as_deref())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::read_rich()
         }
@@ -158,7 +204,11 @@ impl NativeClipboard {
         {
             self.linux.write_rich(payload)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::write_rich_named(self.pasteboard_name.as_deref(), &payload)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::write_rich(payload)
         }
@@ -169,7 +219,11 @@ impl NativeClipboard {
         {
             self.linux.has_format(format)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::has_format_named(self.pasteboard_name.as_deref(), format)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::has_format(format)
         }
@@ -180,7 +234,11 @@ impl NativeClipboard {
         {
             self.linux.read_image_png()
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::read_image_png_named(self.pasteboard_name.as_deref())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::read_image_png()
         }
@@ -191,7 +249,11 @@ impl NativeClipboard {
         {
             self.linux.write_image_png(png)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::write_image_png_named(self.pasteboard_name.as_deref(), png)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::write_image_png(png)
         }
@@ -202,7 +264,11 @@ impl NativeClipboard {
         {
             self.linux.read_files()
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::read_files_named(self.pasteboard_name.as_deref())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::read_files()
         }
@@ -213,7 +279,11 @@ impl NativeClipboard {
         {
             self.linux.write_files(paths)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            platform::write_files_named(self.pasteboard_name.as_deref(), &paths)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             platform::write_files(&paths)
         }

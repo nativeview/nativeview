@@ -15,11 +15,14 @@ use nativeview_abi::{
 };
 use nativeview_codec::ByteWriter;
 use nativeview_codegen::abi::jni_frame;
-use nativeview_codegen::{ConformanceCase, ConformanceCheck, HostConformanceVectors};
+use nativeview_codegen::{
+    ConformanceCase, ConformanceCheck, HostConformanceVectors, PackDirectConformanceVectors,
+    PackDirectExpectedMenuItem,
+};
 use nativeview_engine::Viewport;
 use nativeview_host_conformance::{
     CaseVector, Check, FRAME_TOLERANCE, Host, PIXEL_TOLERANCE, SKIPS, Skip, WATCHED_EVENTS, cases,
-    pack_cases,
+    direct_pack_vectors, pack_cases,
 };
 use nativeview_store::ResourceId;
 use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SceneReadGuard};
@@ -30,6 +33,35 @@ pub(crate) fn host_conformance_vectors() -> Result<HostConformanceVectors, Strin
 
 pub(crate) fn pack_conformance_vectors() -> Result<HostConformanceVectors, String> {
     vectors_from_cases(pack_cases(), &[])
+}
+
+pub(crate) fn pack_direct_conformance_vectors() -> PackDirectConformanceVectors {
+    let v = direct_pack_vectors();
+    let map_item = |e: nativeview_host_conformance::ExpectedMenuItem| PackDirectExpectedMenuItem {
+        item_id: e.item_id,
+        label: e.label,
+        enabled: e.enabled,
+        checked: e.checked,
+    };
+    PackDirectConformanceVectors {
+        hosts: Host::ALL.iter().map(|h| h.id()).collect(),
+        menu_items_wire: v.menu_items_wire,
+        menu_patch_wire: v.menu_patch_wire,
+        invalid_menu_wires: v.invalid_menu_wires,
+        expected_menu_initial: v.expected_menu_initial.into_iter().map(map_item).collect(),
+        expected_menu_patched: v.expected_menu_patched.into_iter().map(map_item).collect(),
+        clipboard_utf8_bytes: v.clipboard_utf8.as_bytes().to_vec(),
+        clipboard_large_len: v.clipboard_large_len,
+        clipboard_nul_bytes: v.clipboard_nul.to_vec(),
+        standard_path_kinds: v.standard_path_kinds,
+        linking_valid_url: v.linking_valid_url,
+        linking_invalid_can_open_urls: v
+            .linking_invalid_can_open_urls
+            .into_iter()
+            .map(|s| s.as_bytes().to_vec())
+            .collect(),
+        linking_blocked_open_url: v.linking_blocked_open_url,
+    }
 }
 
 fn vectors_from_cases(

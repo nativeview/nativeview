@@ -116,8 +116,10 @@ The web probe (`hosts/web-shell/e2e/conformance.mjs`) runs live inside headless 
 
 1. **Framework + skia-shell** (runs locally): crate, codegen, C++ / Java renders compiled by their suites, skia-shell runner; migrate skia-shell duplicates.
 2. **macOS, GTK, Qt, Windows, Android JVM** runners; migrate their duplicates per host (one commit each).
-3. **Module probes:** components (paint pixel at node), desktop-menu dump, Direct-FFI module calls; extend `Step` instead of adding new per-host suites.
-4. **Web** probe in `web-e2e`.
+3. **Module probes** (landed, opt-in `feature = "pack-probes"`, strictly outside zero-module backend conformance):
+   - **Pack scene/paint probes (`pack_cases()`, 5/5, 0 skips across all 6 live hosts: `skia-shell`, `macos`, `gtk`, `qt`, `android-jvm`, `web`)**: optional-module `PaintComponent` rendering and live `FlatResource` deltas (`charts`, `gauge`, `canvas`, `svg`, `shader`), guarded by `every_pack_conformance_runner_runs_the_whole_pack_list`.
+   - **Direct-FFI & `desktop-menu` probes (`run_direct_pack` / `pack_direct_conformance.generated.hpp`, 5/5, 0 skips across all 4 live desktop hosts: `skia-shell`, `macos`, `gtk`, `qt`)**: canonical `desktop-menu` tree dump, live item patch, and invalid-DAG rejection plus `clipboard`, `filesystem`, `linking`, and `system-env` Direct-FFI contracts, guarded by `every_direct_pack_conformance_runner_runs_the_whole_direct_suite`.
+4. **Web** probe in `web-e2e` (landed: 27/27 core + 5/5 pack, 0 skips).
 
 ## 6. Migration map (old test → case)
 

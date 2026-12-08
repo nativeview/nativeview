@@ -14,6 +14,7 @@
 #include "helpers.hpp"
 
 #include <nv/host/launch_options.hpp>
+#include <nv/host/testing/pack_direct_conformance.generated.hpp>
 #include <nv/os_modules/ui_dispatch_qt.hpp>
 
 #include <QApplication>
@@ -516,6 +517,33 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
   test_qt_clipboard_leaf(mods.clipboard());
   test_qt_filesystem_and_cancel(mods.filesystem());
   test_qt_secure_store_linking_and_haptics(mods);
+
+  // Single-sourced Direct-FFI + desktop-menu pack conformance (`[INV:host-conformance-single-source]`).
+  {
+    const auto direct_report = nv::host::pack_direct::run(
+        "qt",
+        api,
+        kSurf,
+        [&](uint32_t item_id) -> nv::host::pack_direct::MenuItemDump {
+          auto& dm = mods.desktop_menu();
+#if defined(__APPLE__)
+          if (dm.item_handle(item_id) == nullptr) return {};
+          return nv::host::pack_direct::MenuItemDump{
+              true, dm.item_title(item_id), dm.item_enabled(item_id), dm.item_checked(item_id)};
+#elif !defined(_WIN32)
+          QAction* act = dm.action_for_item(item_id);
+          if (act == nullptr) return {};
+          return nv::host::pack_direct::MenuItemDump{
+              true, act->text().toStdString(), act->isEnabled(), act->isChecked()};
+#else
+          (void)dm;
+          (void)item_id;
+          return {};
+#endif
+        });
+    NV_CHECK(direct_report.print("qt (pack_direct)"));
+  }
+
   test_qt_offthread_wire_bridge_and_shutdown(mods);
 
   {

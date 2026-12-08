@@ -12,6 +12,7 @@ pub mod java_host;
 pub mod jni_frame;
 pub mod layout;
 pub mod model;
+pub mod pack_direct;
 pub mod policy;
 pub mod scene_facts;
 pub mod shared_values;

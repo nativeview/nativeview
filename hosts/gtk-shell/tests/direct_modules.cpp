@@ -13,6 +13,7 @@
 
 #include <nv/filesystem/helpers.hpp>
 #include <nv/host/launch_options.hpp>
+#include <nv/host/testing/pack_direct_conformance.generated.hpp>
 #include <nv/linking/validate.hpp>
 #include <nv/os_modules/ui_dispatch_gtk.hpp>
 #include <nv/secure_store/validate.hpp>
@@ -524,6 +525,21 @@ void test_gtk_direct_cdylib_e2e_and_teardown() {
     NV_CHECK(async1.find("ac=1;ast=0;at=nv-direct-cdylib-probe") != std::string::npos);
 
     mods.clipboard().clear(kSurf);
+  }
+
+  // Single-sourced Direct-FFI + desktop-menu pack conformance (`[INV:host-conformance-single-source]`).
+  {
+    const auto direct_report = nv::host::pack_direct::run(
+        "gtk",
+        api,
+        kSurf,
+        [&](uint32_t item_id) -> nv::host::pack_direct::MenuItemDump {
+          auto& dm = mods.desktop_menu();
+          if (dm.action_for_item(item_id) == nullptr) return {};
+          return nv::host::pack_direct::MenuItemDump{
+              true, dm.item_label(item_id), dm.item_enabled(item_id), dm.item_checked(item_id)};
+        });
+    NV_CHECK(direct_report.print("gtk (pack_direct)"));
   }
 
   // Unregister cleanly after `host` destroyed (verifies lease draining without deadlock).

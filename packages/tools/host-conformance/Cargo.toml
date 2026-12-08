@@ -12,6 +12,8 @@ default = []
 pack-probes = [
     "dep:nativeview-canvas",
     "dep:nativeview-charts",
+    "dep:nativeview-codec",
+    "dep:nativeview-desktop-menu",
     "dep:nativeview-gauge",
     "dep:nativeview-shader",
     "dep:nativeview-svg",
@@ -21,6 +23,8 @@ pack-probes = [
 nativeview-abi = { workspace = true }
 nativeview-canvas = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }
+nativeview-codec = { workspace = true, optional = true }
+nativeview-desktop-menu = { workspace = true, optional = true }
 nativeview-engine = { workspace = true }
 nativeview-gauge = { workspace = true, optional = true }
 nativeview-layout = { workspace = true }

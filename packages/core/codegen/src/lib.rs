@@ -126,6 +126,9 @@ pub use abi::host_conformance::{
     ConformanceCase, ConformanceCheck, HostConformanceVectors, generate_host_conformance_files,
     generate_pack_conformance_files,
 };
+pub use abi::pack_direct::{
+    PackDirectConformanceVectors, PackDirectExpectedMenuItem, generate_pack_direct_conformance_files,
+};
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
 pub use targets::export_common::{
     export_lib_stem, ios_core_framework_name, nitro_ios_anchor_fn, rn_codegen_spec_name,

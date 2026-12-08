@@ -11,7 +11,10 @@ use accesskit::Toggled;
 use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
 use nativeview_accessibility::{AccessKitTreeBridge, aria_role_to_accesskit};
 use nativeview_engine::Viewport;
-use nativeview_host_conformance::{A11y, CaseVector, Event, Host, Probe, Rect, cases, pack_cases, run};
+use nativeview_host_conformance::{
+    A11y, CaseVector, DirectPackProbe, Event, Host, MenuItemDump, Probe, Rect, ThemeSnapshotDump,
+    cases, pack_cases, run, run_direct_pack,
+};
 use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -198,4 +201,120 @@ fn skia_shell_runs_every_conformance_case() {
 #[test]
 fn skia_shell_runs_every_pack_conformance_case() {
     run(Host::SkiaShell, &pack_cases(), SkiaProbe::new).assert_complete(Host::SkiaShell);
+}
+
+struct SkiaDirectPackProbe {
+    menu_backend: std::sync::Arc<nativeview_desktop_menu::MemoryDesktopMenu>,
+    menu: nativeview_desktop_menu::DesktopMenuService,
+    clipboard: nativeview_clipboard::ClipboardService,
+    filesystem: nativeview_filesystem::FilesystemService,
+    linking: nativeview_linking::LinkingService,
+    system_env: nativeview_system_env::SystemEnvService,
+}
+
+impl SkiaDirectPackProbe {
+    fn new() -> Self {
+        use std::sync::Arc;
+        // `cargo test` runs tests on worker threads while libtest holds the main thread, so
+        // AppKit's main-queue `NativeDesktopMenu` cannot synchronously pump here (`macos-shell`,
+        // `gtk-shell`, and `qt-shell` exercise the live native menu cores on their main threads).
+        // `DesktopMenuService::new(MemoryDesktopMenu)` still executes production `DesktopMenuRules`
+        // validation and full tree/patch snapshots on every OS.
+        let menu_backend = Arc::new(nativeview_desktop_menu::MemoryDesktopMenu::new());
+
+        #[cfg(target_os = "macos")]
+        let clipboard = nativeview_clipboard::ClipboardService::new(Arc::new(
+            nativeview_clipboard::NativeClipboard::with_pasteboard_name(format!(
+                "io.github.nativeview.skia.pack_direct.{}",
+                std::process::id()
+            )),
+        ));
+        #[cfg(not(target_os = "macos"))]
+        let clipboard = nativeview_clipboard::ClipboardService::new(Arc::new(
+            nativeview_clipboard::MemoryClipboard::new(),
+        ));
+
+        Self {
+            menu: nativeview_desktop_menu::DesktopMenuService::new(Arc::clone(&menu_backend)),
+            menu_backend,
+            clipboard,
+            filesystem: nativeview_filesystem::FilesystemService::new(Arc::new(
+                nativeview_filesystem::NativeFilesystem::new(),
+            )),
+            linking: nativeview_linking::LinkingService::new(Arc::new(
+                nativeview_linking::NativeLinking::new(),
+            )),
+            system_env: nativeview_system_env::SystemEnvService::new(Arc::new(
+                nativeview_system_env::NativeSystemEnv::new(),
+            )),
+        }
+    }
+}
+
+impl DirectPackProbe for SkiaDirectPackProbe {
+    fn set_app_menu(&mut self, items: Vec<nativeview_desktop_menu::MenuItemSpec>) -> Result<(), nativeview_abi::NvModStatus> {
+        self.menu.set_app_menu(items)
+    }
+
+    fn update_menu_item(&mut self, patch: nativeview_desktop_menu::MenuItemPatch) -> Result<(), nativeview_abi::NvModStatus> {
+        self.menu.update_item(patch)
+    }
+
+    fn inspect_menu_item(&mut self, item_id: u32) -> Option<MenuItemDump> {
+        self.menu_backend.app_menu().into_iter().find(|i| i.id == item_id).map(|i| MenuItemDump {
+            label: i.label,
+            enabled: i.enabled,
+            checked: i.checked,
+        })
+    }
+
+    fn clipboard_clear(&mut self) -> Result<(), nativeview_abi::NvModStatus> {
+        self.clipboard.clear()
+    }
+
+    fn clipboard_has_text(&mut self) -> Result<bool, nativeview_abi::NvModStatus> {
+        self.clipboard.has_text()
+    }
+
+    fn clipboard_read_text(&mut self) -> Result<Option<String>, nativeview_abi::NvModStatus> {
+        self.clipboard.read_text()
+    }
+
+    fn clipboard_write_text_raw(&mut self, bytes: &[u8]) -> Result<(), nativeview_abi::NvModStatus> {
+        let s = core::str::from_utf8(bytes).map_err(|_| nativeview_abi::NvModStatus::InvalidArg)?;
+        self.clipboard.write_text(s)
+    }
+
+    fn filesystem_standard_path(&mut self, kind: u8) -> Result<String, nativeview_abi::NvModStatus> {
+        let k = nativeview_filesystem::StandardPathKind::try_from_u8(kind)
+            .ok_or(nativeview_abi::NvModStatus::InvalidArg)?;
+        self.filesystem.standard_path(k)
+    }
+
+    fn linking_can_open_url(&mut self, url: &str) -> Result<bool, nativeview_abi::NvModStatus> {
+        self.linking.can_open_url(url)
+    }
+
+    fn linking_open_url(&mut self, url: &str) -> Result<(), nativeview_abi::NvModStatus> {
+        self.linking.open_url(url)
+    }
+
+    fn system_env_theme(&mut self) -> Result<ThemeSnapshotDump, nativeview_abi::NvModStatus> {
+        let t = self.system_env.get_theme()?;
+        Ok(ThemeSnapshotDump {
+            color_scheme: t.color_scheme as u8,
+            scale_factor_x100: t.scale_factor_x100,
+            font_scale_x1000: t.font_scale_x1000,
+        })
+    }
+
+    fn system_env_locale(&mut self) -> Result<String, nativeview_abi::NvModStatus> {
+        Ok(self.system_env.get_locale()?.language)
+    }
+}
+
+#[test]
+fn skia_shell_runs_every_direct_pack_conformance_case() {
+    let mut probe = SkiaDirectPackProbe::new();
+    run_direct_pack(Host::SkiaShell, &mut probe).assert_complete(Host::SkiaShell);
 }

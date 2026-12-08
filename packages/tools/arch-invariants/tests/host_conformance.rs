@@ -171,3 +171,63 @@ fn every_pack_conformance_runner_runs_the_whole_pack_list() {
     }
     assert!(problems.is_empty(), "[INV:host-conformance-single-source] pack runners: {problems:#?}");
 }
+
+/// [INV:host-conformance-single-source] every desktop host runs the single-sourced Direct-FFI +
+/// `desktop-menu` pack conformance suite and checks its report without filtering cases.
+#[test]
+fn every_direct_pack_conformance_runner_runs_the_whole_direct_suite() {
+    let idx = repo_index();
+    let runners: &[(&str, &str, &str, &str)] = &[
+        (
+            "skia-shell",
+            "hosts/skia-shell/src/window/conformance_tests.rs",
+            "run_direct_pack(Host::SkiaShell",
+            ".assert_complete(Host::SkiaShell)",
+        ),
+        (
+            "macos",
+            "hosts/macos-shell/tests/os_modules.mm",
+            "nv::host::pack_direct::run(",
+            ".print(\"macos (pack_direct)\")",
+        ),
+        (
+            "gtk",
+            "hosts/gtk-shell/tests/direct_modules.cpp",
+            "nv::host::pack_direct::run(",
+            ".print(\"gtk (pack_direct)\")",
+        ),
+        (
+            "qt",
+            "hosts/qt-shell/tests/direct_modules.cpp",
+            "nv::host::pack_direct::run(",
+            ".print(\"qt (pack_direct)\")",
+        ),
+    ];
+    let mut problems = Vec::new();
+    for &(host, path, needle, report_needle) in runners {
+        let Some(text) = idx.read_text(path) else {
+            problems.push(format!("{host}: direct-pack runner `{path}` is missing"));
+            continue;
+        };
+        let Some(call_pos) = text.find(needle) else {
+            problems.push(format!("{host}: `{path}` never calls `{needle}`"));
+            continue;
+        };
+        if !text[call_pos..].contains(report_needle) {
+            problems.push(format!(
+                "{host}: `{path}` ignores the direct-pack report (missing `{report_needle}` after `{needle}`)"
+            ));
+        }
+        for forbidden in ["pack_direct/", "kExpectedMenuInitial", "kExpectedMenuPatched"] {
+            if text.contains(forbidden) {
+                problems.push(format!(
+                    "{host}: `{path}` filters or duplicates direct-pack vectors (`{forbidden}`)"
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "[INV:host-conformance-single-source] direct-pack runners: {problems:#?}"
+    );
+}

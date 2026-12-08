@@ -163,7 +163,7 @@ target_compile_options(nv_macos_os_modules_test PRIVATE -fobjc-arc -Wall -Wextra
 target_compile_definitions(nv_macos_os_modules_test PRIVATE
   NV_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nv_test_dylib_direct_ffi>"
 )
-target_link_libraries(nv_macos_os_modules_test PRIVATE nv_test_macos_shell ${NV_APPLE_OS_MODULE_TARGETS})
+target_link_libraries(nv_macos_os_modules_test PRIVATE nv_test_macos_shell nv::host_test_support ${NV_APPLE_OS_MODULE_TARGETS})
 nv_configure_host_modules(TARGET nv_macos_os_modules_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "camera;notifications")
 add_dependencies(nv_macos_os_modules_test nv_test_dylib_direct_ffi)
 add_test(NAME macos_os_modules_test COMMAND nv_macos_os_modules_test)

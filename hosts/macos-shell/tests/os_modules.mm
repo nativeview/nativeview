@@ -10,6 +10,7 @@
 #import <nv/macos_shell/component_view.h>
 
 #include <nv/host/owned_events.hpp>
+#include <nv/host/testing/pack_direct_conformance.generated.hpp>
 
 #include <atomic>
 #include <cstdio>
@@ -45,8 +46,23 @@ int main() {
 
     // Isolated named macOS NSPasteboard so the user's system clipboard is never clobbered.
     const std::string pb_name = "io.github.nativeview.test.clipboard." + std::to_string(static_cast<long>(::getpid()));
-    nv::macos::DirectOsModules modules(pb_name);
+    nv::macos::DirectOsModules modules(pb_name, /*apply_menu_to_nsapp=*/false);
     CHECK(modules.registerAll(api));
+
+    // Single-sourced Direct-FFI + desktop-menu pack conformance (`[INV:host-conformance-single-source]`).
+    {
+      const auto direct_report = nv::host::pack_direct::run(
+          "macos",
+          api,
+          NvSurfaceToken{0u, 0u},
+          [&](uint32_t item_id) -> nv::host::pack_direct::MenuItemDump {
+            auto &dm = modules.desktopMenu();
+            if (dm.item_handle(item_id) == nullptr) return {};
+            return nv::host::pack_direct::MenuItemDump{
+                true, dm.item_title(item_id), dm.item_enabled(item_id), dm.item_checked(item_id)};
+          });
+      CHECK(direct_report.print("macos (pack_direct)"));
+    }
 
     // Direct C++ leaf assertions before loading the cdylib.
     {

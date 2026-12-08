@@ -90,7 +90,6 @@ unsafe extern "C" {
         nul_paths: *const u8,
         total_len: usize,
     ) -> i32;
-    #[cfg(test)]
     fn nv_clip_apple_rs_release_named(pb_name: *const u8, pb_name_len: usize);
 }
 
@@ -290,54 +289,9 @@ pub(crate) fn write_files_named(pb_name: Option<&str>, paths: &[String]) -> Resu
     }
 }
 
-#[cfg(test)]
 pub(crate) fn release_named(pb_name: &str) {
     if !pb_name.is_empty() {
         // SAFETY: Name slice is valid for the duration of the call.
         unsafe { nv_clip_apple_rs_release_named(pb_name.as_ptr(), pb_name.len()) };
     }
-}
-
-pub fn read_text() -> Result<Option<String>, ServiceError> {
-    read_text_named(None)
-}
-
-pub fn write_text(text: &str) -> Result<(), ServiceError> {
-    write_text_named(None, text)
-}
-
-pub fn has_text() -> Result<bool, ServiceError> {
-    has_text_named(None)
-}
-
-pub fn clear() -> Result<(), ServiceError> {
-    clear_named(None)
-}
-
-pub fn read_rich() -> Result<Option<RichClipboardPayload>, ServiceError> {
-    read_rich_named(None)
-}
-
-pub fn write_rich(payload: RichClipboardPayload) -> Result<(), ServiceError> {
-    write_rich_named(None, &payload)
-}
-
-pub fn has_format(format: ClipboardFormat) -> Result<bool, ServiceError> {
-    has_format_named(None, format)
-}
-
-pub fn read_image_png() -> Result<Option<Vec<u8>>, ServiceError> {
-    read_image_png_named(None)
-}
-
-pub fn write_image_png(png: &[u8]) -> Result<(), ServiceError> {
-    write_image_png_named(None, png)
-}
-
-pub fn read_files() -> Result<Option<Vec<String>>, ServiceError> {
-    read_files_named(None)
-}
-
-pub fn write_files(paths: &[String]) -> Result<(), ServiceError> {
-    write_files_named(None, paths)
 }

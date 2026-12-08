@@ -54,7 +54,8 @@ static NSURL* nv_nsurl_from_validated_utf8(const uint8_t* ptr, size_t len) {
 int32_t nv_linking_apple_open_url(const uint8_t* url, size_t url_len) {
   size_t start = 0u;
   size_t len = 0u;
-  if (!nv_linking_apple_validate_url(url, url_len, 0u, &start, &len)) {
+  if (nv_linking_apple_validate_outgoing_url(url, url_len, 0u, 1u, &start, &len, NULL) !=
+      NV_LINKING_APPLE_URL_OK) {
     return NV_LINKING_APPLE_INVALID_ARG;
   }
   @try {
@@ -96,7 +97,8 @@ int32_t nv_linking_apple_can_open_url(
   *out_can = 0u;
   size_t start = 0u;
   size_t len = 0u;
-  if (!nv_linking_apple_validate_url(url, url_len, 0u, &start, &len)) {
+  if (nv_linking_apple_validate_outgoing_url(url, url_len, 0u, 1u, &start, &len, NULL) !=
+      NV_LINKING_APPLE_URL_OK) {
     return NV_LINKING_APPLE_INVALID_ARG;
   }
   @try {
