@@ -157,7 +157,14 @@ fn app_scene_demo_surfaces_hydrate_browser_caps_and_sync_shared_atom() {
     click_button_by_text(&pop_guard.mount, "Resume");
     popover.pump();
 
-    if let Some(badge_btn) = find_button_by_text(&pop_guard.mount, "Set Badge") {
+    let supports_badge = pop_text.contains("badge=true");
+    let badge_btn = find_button_by_text(&pop_guard.mount, "Set Badge");
+    assert_eq!(
+        badge_btn.is_some(),
+        supports_badge,
+        "Set Badge button presence must match caps.supports_app_badge ({supports_badge})"
+    );
+    if let Some(badge_btn) = badge_btn {
         badge_btn.click();
         popover.pump();
         assert!(
@@ -286,9 +293,23 @@ async fn yield_browser_task() {
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
+struct EventSinkGuard<'a> {
+    scene: &'a WebAppScene,
+}
+
+impl Drop for EventSinkGuard<'_> {
+    fn drop(&mut self) {
+        self.scene.set_event_sink(None);
+    }
+}
+
 #[wasm_bindgen_test]
 async fn web_app_scene_realizes_html_popover_lifecycle_and_light_dismiss() {
     let (_win, doc) = window_and_document();
+    // Declare `events` strictly before `scene` and detach via RAII guard so unwind drop order
+    // never frees `events` while `scene` holds a raw `sink_ctx` pointer to it.
+    let events: Rc<RefCell<Vec<(SurfaceId, SurfaceLifecycleKind)>>> =
+        Rc::new(RefCell::new(Vec::new()));
     let scene = WebAppScene::new();
 
     let caps = scene.capabilities().expect("capabilities");
@@ -304,8 +325,6 @@ async fn web_app_scene_realizes_html_popover_lifecycle_and_light_dismiss() {
     assert!(displays[0].bounds_width >= 100.0 && displays[0].bounds_height >= 100.0);
 
     // Capture Direct-FFI lifecycle events emitted when the browser light-dismisses a popover.
-    let events: Rc<RefCell<Vec<(SurfaceId, SurfaceLifecycleKind)>>> =
-        Rc::new(RefCell::new(Vec::new()));
     unsafe extern "C" fn record_event(
         ctx: *mut core::ffi::c_void,
         _target: SurfaceToken,
@@ -318,7 +337,8 @@ async fn web_app_scene_realizes_html_popover_lifecycle_and_light_dismiss() {
         if ctx.is_null() {
             return NvModStatus::InvalidArg.as_i32();
         }
-        // SAFETY: `ctx` is an `Rc<RefCell<Vec<...>>>` kept alive until `scene.set_event_sink(None)`.
+        // SAFETY: `ctx` is an `Rc<RefCell<Vec<...>>>` declared before `scene` and detached by
+        // `_sink_guard` before either drops, including on panic unwind.
         let log = unsafe { &*(ctx as *const RefCell<Vec<(SurfaceId, SurfaceLifecycleKind)>>) };
         // SAFETY: Direct-FFI emitter guarantees `(ptr, len)` is readable during this call.
         if let Some(bytes) = unsafe { sink_bytes(ptr, len) }
@@ -333,6 +353,7 @@ async fn web_app_scene_realizes_html_popover_lifecycle_and_light_dismiss() {
         sink_ctx: Rc::as_ptr(&events).cast::<core::ffi::c_void>().cast_mut(),
         emit_fn: Some(record_event),
     }));
+    let sink_guard = EventSinkGuard { scene: &scene };
 
     let mut spec = SurfaceOpenSpec::status_flyout(
         "popover",
@@ -411,7 +432,7 @@ async fn web_app_scene_realizes_html_popover_lifecycle_and_light_dismiss() {
         events.borrow()
     );
 
-    scene.set_event_sink(None);
+    drop(sink_guard);
     drop(scene);
     assert!(
         doc.query_selector("[id^=\"nv-flyout-root-\"]")

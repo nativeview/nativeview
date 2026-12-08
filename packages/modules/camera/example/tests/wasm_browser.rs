@@ -267,18 +267,38 @@ async fn camera_demo_mounts_live_fake_stream_preview_controls_and_snapshot() {
         .text_content()
         .unwrap_or_default();
     query_html(&doc, "cam-btn-snapshot").click();
-    let captured = wait_until(&handle, 60, 50, || {
+    let captured = wait_until(&handle, 80, 50, || {
         let cur = query_html(&doc, "cam-photo-readout")
             .text_content()
             .unwrap_or_default();
-        cur != readout_before && (cur.contains("Snapshot") || cur.contains("px") || cur.contains("B"))
+        cur != readout_before
+            && !cur.contains("grabbing")
+            && !cur.contains("failed")
+            && cur.starts_with("Snapshot (")
+            && cur.contains(" ms): ")
     })
     .await;
+    let final_readout = query_html(&doc, "cam-photo-readout")
+        .text_content()
+        .unwrap_or_default();
     assert!(
         captured,
-        "Quick Snapshot did not complete against live fake stream: readout={:?} status={:?}",
-        query_html(&doc, "cam-photo-readout").text_content(),
+        "Quick Snapshot did not complete against live fake stream: readout={final_readout:?} status={:?}",
         query_html(&doc, "cam-status-line").text_content(),
+    );
+    let after_colon = final_readout
+        .split_once(" ms): ")
+        .map(|(_, rest)| rest)
+        .unwrap_or_default();
+    let dims_token = after_colon.split(' ').next().unwrap_or_default();
+    let (w_str, h_str) = dims_token
+        .split_once('x')
+        .unwrap_or_else(|| panic!("expected WxH dimensions in snapshot readout: {final_readout:?}"));
+    let snap_w: u32 = w_str.parse().expect("snapshot width u32");
+    let snap_h: u32 = h_str.parse().expect("snapshot height u32");
+    assert!(
+        snap_w > 0 && snap_h > 0 && after_colon.contains("blob:"),
+        "expected non-zero snapshot dimensions and blob: URL, got: {final_readout:?}"
     );
 
     // 6. Stop camera session cleanly and verify IDLE state + session reset.
