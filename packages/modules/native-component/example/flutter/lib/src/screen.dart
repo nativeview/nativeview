@@ -33,26 +33,37 @@ final class ShowcaseScreen extends StatefulWidget {
 }
 
 final class _ShowcaseScreenState extends State<ShowcaseScreen> {
-  late final bool _ownsController;
+  bool _ownsController = false;
   late ShowcaseCanvasController _controller;
   late NvNativeComponentRegistry<NvNativeComponentBuilder> _registry;
   late NvNativeComponentFlutterOverlay _overlay;
 
   ShowcaseState get _state => _controller.state;
 
-  @override
-  void initState() {
-    super.initState();
-    _ownsController = widget.controller == null;
-    _controller = widget.controller ??
-        ShowcaseCanvasController(
-          ShowcaseState(),
-          onStateChanged: _onControllerStateChanged,
-        );
-    if (!_ownsController) {
+  void _attachController(ShowcaseCanvasController? external) {
+    if (external != null) {
+      _ownsController = false;
+      _controller = external;
       _controller.addListener(_onControllerStateChanged);
+    } else {
+      _ownsController = true;
+      _controller = ShowcaseCanvasController(
+        ShowcaseState(),
+        onStateChanged: _onControllerStateChanged,
+      );
     }
-    _registry = widget.registry ?? NvNativeComponentRegistry<NvNativeComponentBuilder>();
+  }
+
+  void _detachController() {
+    if (_ownsController) {
+      _controller.dispose();
+    } else {
+      _controller.removeListener(_onControllerStateChanged);
+    }
+  }
+
+  void _bindRegistry(NvNativeComponentRegistry<NvNativeComponentBuilder>? external) {
+    _registry = external ?? NvNativeComponentRegistry<NvNativeComponentBuilder>();
     if (_registry.find(kRatingCardComponent) == null) {
       registerDefaultShowcaseComponents(
         _registry,
@@ -63,28 +74,27 @@ final class _ShowcaseScreenState extends State<ShowcaseScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _attachController(widget.controller);
+    _bindRegistry(widget.registry);
+  }
+
+  @override
   void didUpdateWidget(covariant ShowcaseScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.controller, widget.controller) && widget.controller != null) {
-      if (!_ownsController) {
-        _controller.removeListener(_onControllerStateChanged);
-      }
-      _controller = widget.controller!;
-      _controller.addListener(_onControllerStateChanged);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      _detachController();
+      _attachController(widget.controller);
     }
-    if (!identical(oldWidget.registry, widget.registry) && widget.registry != null) {
-      _registry = widget.registry!;
-      _overlay = NvNativeComponentFlutterOverlay(registry: _registry);
+    if (!identical(oldWidget.registry, widget.registry)) {
+      _bindRegistry(widget.registry);
     }
   }
 
   @override
   void dispose() {
-    if (_ownsController) {
-      _controller.dispose();
-    } else {
-      _controller.removeListener(_onControllerStateChanged);
-    }
+    _detachController();
     super.dispose();
   }
 

@@ -30,9 +30,11 @@ pub fn allocate_surface_id() -> u32 {
 
 /// Removes a showcase instance's published frame slot and metrics from shared registries.
 pub fn unregister_surface(surface_id: u32) -> bool {
-    if let Ok(mut guard) = DesktopSurfaceProducer::shared().lock() {
-        guard.metrics_by_surface.remove(&surface_id);
-    }
+    DesktopSurfaceProducer::shared()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .metrics_by_surface
+        .remove(&surface_id);
     GpuSurfaceFrameHub::shared().remove_surface(surface_id)
 }
 

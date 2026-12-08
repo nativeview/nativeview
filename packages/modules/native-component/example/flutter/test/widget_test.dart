@@ -233,9 +233,76 @@ void main() {
     // Unmount entire showcase cleanly: zero leaked listeners, stale emit drops safely.
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+    expect(c1.isDisposed, isFalse);
+    expect(c2.isDisposed, isFalse);
     expect(c2.hasActiveListeners, isFalse);
     expect(staleEmit('onReset'), isFalse);
     expect(c2.dispatchedEvents, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('didUpdateWidget handles null -> external -> null controller and registry swaps', (
+    tester,
+  ) async {
+    final external1 = ShowcaseCanvasController(ShowcaseState()..rating = 5);
+    final external2 = ShowcaseCanvasController(ShowcaseState()..rating = 2);
+    final registry1 = NvNativeComponentRegistry<NvNativeComponentBuilder>();
+    final registry2 = NvNativeComponentRegistry<NvNativeComponentBuilder>()
+      ..register(
+        kRatingCardComponent,
+        (context, props, emit) => const Text('Custom Rating Builder', key: Key('custom-rating')),
+      );
+    addTearDown(() {
+      if (!external1.isDisposed) external1.dispose();
+      if (!external2.isDisposed) external2.dispose();
+    });
+
+    // 1. Start with null controller & null registry (widget owns controller).
+    await tester.pumpWidget(_wrapScreen(const ShowcaseScreen()));
+    await tester.pumpAndSettle();
+    final owned1 =
+        tester.widget<NvCanvasView>(find.byType(NvCanvasView)).controller as ShowcaseCanvasController;
+    expect(owned1.isDisposed, isFalse);
+    expect(find.text('3/5'), findsOneWidget);
+
+    // 2. Swap null -> external1 controller and null -> empty registry1:
+    //    owned1 is disposed; external1 is bound; defaults register on registry1.
+    await tester.pumpWidget(_wrapScreen(ShowcaseScreen(controller: external1, registry: registry1)));
+    await tester.pumpAndSettle();
+    expect(owned1.isDisposed, isTrue);
+    expect(external1.isDisposed, isFalse);
+    expect(external1.hasActiveListeners, isTrue);
+    expect(registry1.find(kRatingCardComponent), isNotNull);
+    expect(find.text('5/5'), findsOneWidget);
+
+    // 3. Swap external1 -> null controller and registry1 -> custom registry2:
+    //    external1 is NOT disposed and loses listeners; fresh owned2 is created; registry2 renders.
+    await tester.pumpWidget(_wrapScreen(ShowcaseScreen(registry: registry2)));
+    await tester.pumpAndSettle();
+    expect(external1.isDisposed, isFalse);
+    expect(external1.hasActiveListeners, isFalse);
+    final owned2 =
+        tester.widget<NvCanvasView>(find.byType(NvCanvasView)).controller as ShowcaseCanvasController;
+    expect(identical(owned1, owned2), isFalse);
+    expect(owned2.isDisposed, isFalse);
+    expect(find.byKey(const Key('custom-rating')), findsOneWidget);
+
+    // 4. Swap null -> external2 controller and registry2 -> null registry:
+    //    owned2 is disposed; external2 is bound; fresh default registry renders RatingCardView.
+    await tester.pumpWidget(_wrapScreen(ShowcaseScreen(controller: external2)));
+    await tester.pumpAndSettle();
+    expect(owned2.isDisposed, isTrue);
+    expect(external2.isDisposed, isFalse);
+    expect(external2.hasActiveListeners, isTrue);
+    expect(find.byKey(const Key('custom-rating')), findsNothing);
+    expect(find.byType(RatingCardView), findsOneWidget);
+    expect(find.text('2/5'), findsOneWidget);
+
+    // 5. Unmount with external2 attached: external2 must NOT be disposed and leaks zero listeners.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(external2.isDisposed, isFalse);
+    expect(external2.hasActiveListeners, isFalse);
     expect(tester.takeException(), isNull);
   });
 }

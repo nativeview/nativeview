@@ -414,21 +414,30 @@ impl TypedStyle {
         }
         if (em & E_PAD_INLINE_ANY) != 0 {
             if clear_left != clear_right {
+                let lm = self.layout_mask.bits();
                 let (pad_start, pad_end) = self.layout_ext.as_deref().map_or((None, None), |e| {
                     (
                         ((em & E_PAD_INLINE_START) != 0).then_some(e.padding_inline.start).flatten(),
                         ((em & E_PAD_INLINE_END) != 0).then_some(e.padding_inline.end).flatten(),
                     )
                 });
+                let pad_start = pad_start
+                    .or_else(|| (lm & L_PAD_LEFT != 0).then_some(self.layout.padding.left));
+                let pad_end = pad_end
+                    .or_else(|| (lm & L_PAD_RIGHT != 0).then_some(self.layout.padding.right));
                 let is_rtl = dir == Some(LayoutDirection::Rtl);
                 if clear_left {
                     if let Some(v) = if is_rtl { pad_start } else { pad_end } {
                         self.layout.padding.right = v;
                         self.layout_mask |= L_PAD_RIGHT;
+                    } else {
+                        self.layout_mask &= !L_PAD_RIGHT;
                     }
                 } else if let Some(v) = if is_rtl { pad_end } else { pad_start } {
                     self.layout.padding.left = v;
                     self.layout_mask |= L_PAD_LEFT;
+                } else {
+                    self.layout_mask &= !L_PAD_LEFT;
                 }
             }
             self.ext_mut().padding_inline = LogicalInlineEdges::default();
@@ -478,21 +487,24 @@ impl TypedStyle {
         if (lm & L_PAD_X) == 0 {
             return;
         }
-        if dir == Some(LayoutDirection::Rtl) {
-            let em = self.layout_ext_mask.bits();
-            if set_start && !set_end && (lm & L_PAD_LEFT) != 0 && (em & E_PAD_INLINE_END) == 0 {
-                self.ext_mut().padding_inline.end = Some(self.layout.padding.left);
-                self.layout_ext_mask |= E_PAD_INLINE_END;
-            }
-            if !set_start && set_end && (lm & L_PAD_RIGHT) != 0 && (em & E_PAD_INLINE_START) == 0 {
-                self.ext_mut().padding_inline.start = Some(self.layout.padding.right);
-                self.layout_ext_mask |= E_PAD_INLINE_START;
-            }
-            self.layout_mask &= !L_PAD_X;
+        let em = self.layout_ext_mask.bits();
+        // If inline padding is already active, `L_PAD_LEFT`/`L_PAD_RIGHT` hold logical start/end;
+        // otherwise they are physical left/right and map swapped in explicit RTL.
+        let swap_rtl = dir == Some(LayoutDirection::Rtl) && (em & E_PAD_INLINE_ANY) == 0;
+        let (start_bit, start_val, end_bit, end_val) = if swap_rtl {
+            (L_PAD_RIGHT, self.layout.padding.right, L_PAD_LEFT, self.layout.padding.left)
         } else {
-            if set_start { self.layout_mask &= !L_PAD_LEFT; }
-            if set_end { self.layout_mask &= !L_PAD_RIGHT; }
+            (L_PAD_LEFT, self.layout.padding.left, L_PAD_RIGHT, self.layout.padding.right)
+        };
+        if !set_start && (lm & start_bit) != 0 && (em & E_PAD_INLINE_START) == 0 {
+            self.ext_mut().padding_inline.start = Some(start_val);
+            self.layout_ext_mask |= E_PAD_INLINE_START;
         }
+        if !set_end && (lm & end_bit) != 0 && (em & E_PAD_INLINE_END) == 0 {
+            self.ext_mut().padding_inline.end = Some(end_val);
+            self.layout_ext_mask |= E_PAD_INLINE_END;
+        }
+        self.layout_mask &= !L_PAD_X;
     }
 
     /// Sets logical `padding-inline-start` in points (maps to left in LTR, right in RTL).

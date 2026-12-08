@@ -429,3 +429,88 @@ fn clear_diff_from_resets_padding_phys_x_even_when_override_mask_sets_pad_left_o
         "dropping E_PAD_PHYS_X with L_PAD_LEFT/RIGHT overrides must still clear padding_phys_*"
     );
 }
+
+#[test]
+fn rtl_transitions_preserve_untouched_horizontal_padding_when_physical_and_logical_coexist() {
+    // 1. padding_x(10) + padding_inline_start(20) -> .rtl().padding_right(5) (chained & merged):
+    //    canonicalizes untouched edge (10) as inline-end -> physical left in RTL.
+    let base_start = TypedStyle::new().padding_x(10.0).padding_inline_start(20.0);
+    assert_eq!(base_start.layout_mask().bits() & (L_PAD_LEFT | L_PAD_RIGHT), 0);
+    assert_eq!(base_start.layout_ext_mask().bits() & E_PAD_INLINE_ANY, E_PAD_INLINE_ANY);
+
+    for style in [
+        base_start.clone().rtl().padding_right(5.0),
+        base_start.clone().merged(&TypedStyle::new().rtl().padding_right(5.0)),
+        TypedStyle::new().ltr().padding_x(10.0).padding_inline_start(20.0).rtl().padding_right(5.0),
+        TypedStyle::new()
+            .ltr()
+            .padding_x(10.0)
+            .padding_inline_start(20.0)
+            .merged(&TypedStyle::new().rtl().padding_right(5.0)),
+    ] {
+        let (store, node) = apply_style(&style);
+        let lay = store.row::<Layout>(node);
+        assert!(!lay.padding_inline_logical());
+        assert_eq!(lay.padding_left(), Length::points(10.0));
+        assert_eq!(lay.padding_right(), Length::points(5.0));
+    }
+
+    // 2. padding_x(10) + padding_inline_start(20) -> .rtl().padding_inline_start(30) (chained & merged):
+    //    must preserve logical inline-end = 10 alongside updated inline-start = 30.
+    for style in [
+        base_start.clone().rtl().padding_inline_start(30.0),
+        base_start.clone().merged(&TypedStyle::new().rtl().padding_inline_start(30.0)),
+        TypedStyle::new()
+            .ltr()
+            .padding_x(10.0)
+            .padding_inline_start(20.0)
+            .merged(&TypedStyle::new().rtl().padding_inline_start(30.0)),
+    ] {
+        let (store, node) = apply_style(&style);
+        let lay = store.row::<Layout>(node);
+        assert!(lay.padding_inline_logical());
+        assert_eq!(lay.padding_left(), Length::points(30.0)); // inline-start
+        assert_eq!(lay.padding_right(), Length::points(10.0)); // preserved inline-end
+    }
+
+    // 3. Symmetric: padding_x(10) + padding_inline_end(20) -> .rtl().padding_left(5) (chained & merged):
+    //    canonicalizes untouched edge (10) as inline-start -> physical right in RTL.
+    let base_end = TypedStyle::new().padding_x(10.0).padding_inline_end(20.0);
+    assert_eq!(base_end.layout_mask().bits() & (L_PAD_LEFT | L_PAD_RIGHT), 0);
+    assert_eq!(base_end.layout_ext_mask().bits() & E_PAD_INLINE_ANY, E_PAD_INLINE_ANY);
+
+    for style in [
+        base_end.clone().rtl().padding_left(5.0),
+        base_end.clone().merged(&TypedStyle::new().rtl().padding_left(5.0)),
+        TypedStyle::new().ltr().padding_x(10.0).padding_inline_end(20.0).rtl().padding_left(5.0),
+        TypedStyle::new()
+            .ltr()
+            .padding_x(10.0)
+            .padding_inline_end(20.0)
+            .merged(&TypedStyle::new().rtl().padding_left(5.0)),
+    ] {
+        let (store, node) = apply_style(&style);
+        let lay = store.row::<Layout>(node);
+        assert!(!lay.padding_inline_logical());
+        assert_eq!(lay.padding_left(), Length::points(5.0));
+        assert_eq!(lay.padding_right(), Length::points(10.0));
+    }
+
+    // 4. Symmetric: padding_x(10) + padding_inline_end(20) -> .rtl().padding_inline_end(30) (chained & merged):
+    //    must preserve logical inline-start = 10 alongside updated inline-end = 30.
+    for style in [
+        base_end.clone().rtl().padding_inline_end(30.0),
+        base_end.clone().merged(&TypedStyle::new().rtl().padding_inline_end(30.0)),
+        TypedStyle::new()
+            .ltr()
+            .padding_x(10.0)
+            .padding_inline_end(20.0)
+            .merged(&TypedStyle::new().rtl().padding_inline_end(30.0)),
+    ] {
+        let (store, node) = apply_style(&style);
+        let lay = store.row::<Layout>(node);
+        assert!(lay.padding_inline_logical());
+        assert_eq!(lay.padding_left(), Length::points(10.0)); // preserved inline-start
+        assert_eq!(lay.padding_right(), Length::points(30.0)); // inline-end
+    }
+}
