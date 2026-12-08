@@ -16,6 +16,7 @@
 #include <QMainWindow>
 #include <QPainter>
 #include <QPen>
+#include <QPointer>
 #include <QPushButton>
 #include <QStatusBar>
 #include <QVBoxLayout>
@@ -81,7 +82,23 @@ class SvgStageWidget final : public QWidget {
   std::function<void(const sc::SceneParams&, const sc::EncodedPicture&)> on_metrics_changed_;
 };
 
+std::vector<uint8_t> image_to_tight_rgba(const QImage& img) {
+  if (img.isNull() || img.width() <= 0 || img.height() <= 0) return {};
+  const QImage premul = img.format() == QImage::Format_RGBA8888_Premultiplied
+                            ? img
+                            : img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+  const int w = premul.width();
+  const int h = premul.height();
+  std::vector<uint8_t> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+  for (int y = 0; y < h; ++y) {
+    std::memcpy(out.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u, premul.constScanLine(y),
+                static_cast<size_t>(w) * 4u);
+  }
+  return out;
+}
+
 std::vector<uint8_t> rasterize_qt_svg(const sc::SceneParams& params, int width, int height) {
+  if (width <= 0 || height <= 0) return {};
   const sc::EncodedPicture pic = sc::build_showcase_picture(params);
   QImage img(width, height, QImage::Format_RGBA8888_Premultiplied);
   img.fill(Qt::transparent);
@@ -92,12 +109,7 @@ std::vector<uint8_t> rasterize_qt_svg(const sc::SceneParams& params, int width, 
         p, QRectF(fit.x, fit.y, fit.w, fit.h), pic.bytes, sc::effective_tint(params.tint), params.rtl_mirror);
     if (!ok) return {};
   }
-  std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
-  for (int y = 0; y < height; ++y) {
-    std::memcpy(out.data() + static_cast<size_t>(y) * static_cast<size_t>(width) * 4u, img.constScanLine(y),
-                static_cast<size_t>(width) * 4u);
-  }
-  return out;
+  return image_to_tight_rgba(img);
 }
 
 bool verify_distinct(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
@@ -200,22 +212,25 @@ int run_self_test_impl(int& argc, char** argv) {
     return 1;
   }
 
-  // 5. Verify live QWidget::paintEvent path offscreen via QWidget::render.
+  // 5. Verify live QWidget::paintEvent path offscreen via QWidget::render across two distinct scenes.
   SvgStageWidget stage;
   stage.resize(static_cast<int>(sc::kStageWidth), static_cast<int>(sc::kStageHeight));
-  QImage widget_img(stage.size(), QImage::Format_RGBA8888_Premultiplied);
-  widget_img.fill(Qt::transparent);
-  stage.render(&widget_img);
-  std::vector<uint8_t> widget_bytes(static_cast<size_t>(widget_img.width()) * static_cast<size_t>(widget_img.height()) *
-                                    4u);
-  for (int y = 0; y < widget_img.height(); ++y) {
-    std::memcpy(widget_bytes.data() + static_cast<size_t>(y) * static_cast<size_t>(widget_img.width()) * 4u,
-                widget_img.constScanLine(y), static_cast<size_t>(widget_img.width()) * 4u);
-  }
-  if (sc::count_non_zero_bytes(widget_bytes) == 0u) {
+  auto render_stage = [&](sc::SvgScene scene) -> std::vector<uint8_t> {
+    sc::SceneParams p = stage.params();
+    p.scene = scene;
+    stage.set_params(p);
+    QImage widget_img(stage.size(), QImage::Format_RGBA8888_Premultiplied);
+    widget_img.fill(Qt::transparent);
+    stage.render(&widget_img);
+    return image_to_tight_rgba(widget_img);
+  };
+  const std::vector<uint8_t> stage_a = render_stage(sc::kAllScenes[0]);
+  const std::vector<uint8_t> stage_b = render_stage(sc::kAllScenes[1]);
+  if (sc::count_non_zero_bytes(stage_a) == 0u || sc::count_non_zero_bytes(stage_b) == 0u) {
     std::cerr << "FAIL: SvgStageWidget::render produced blank output\n";
     return 1;
   }
+  if (!verify_distinct("SvgStageWidget::render scene A vs B", stage_a, stage_b)) return 1;
 
   std::cout << "PASS: svg_qt_self_test (4 scenes, 4 tints, zoom/fit, RTL horizontal symmetry)\n";
   return 0;
@@ -247,8 +262,11 @@ int run_gui(int& argc, char** argv) {
   auto* status_label = new QLabel(central);
   window.statusBar()->addPermanentWidget(status_label, 1);
 
-  stage->set_on_metrics_changed([status_label](const sc::SceneParams& p, const sc::EncodedPicture& pic) {
-    status_label->setText(QString::fromStdString(sc::format_status(p, pic)));
+  QPointer<QLabel> safe_status(status_label);
+  stage->set_on_metrics_changed([safe_status](const sc::SceneParams& p, const sc::EncodedPicture& pic) {
+    if (safe_status) {
+      safe_status->setText(QString::fromStdString(sc::format_status(p, pic)));
+    }
   });
 
   // Scene selector row.

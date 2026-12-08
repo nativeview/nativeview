@@ -4,6 +4,7 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,56 +19,61 @@ namespace {
 
 namespace sc = nv::canvas::showcase;
 
+using CairoSurfacePtr = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
+using CairoContextPtr = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
+
 struct CairoRaster {
   int width = 0;
   int height = 0;
   std::vector<uint8_t> rgba;  // unpremultiplied RGBA8888, tightly packed
 
   std::array<uint8_t, 4> pixel(int x, int y) const noexcept {
+    if (rgba.empty() || x < 0 || y < 0 || x >= width || y >= height) return {0u, 0u, 0u, 0u};
     const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
+    if (idx + 3u >= rgba.size()) return {0u, 0u, 0u, 0u};
     return {rgba[idx], rgba[idx + 1u], rgba[idx + 2u], rgba[idx + 3u]};
   }
 };
 
+std::vector<uint8_t> extract_unpremul_rgba(cairo_surface_t* surface, int width, int height) {
+  std::vector<uint8_t> rgba(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+  const unsigned char* data = cairo_image_surface_get_data(surface);
+  const int stride = cairo_image_surface_get_stride(surface);
+  for (int y = 0; y < height; ++y) {
+    const auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
+    for (int x = 0; x < width; ++x) {
+      const uint32_t argb = row[x];
+      const uint8_t a = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
+      const uint8_t r = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
+      const uint8_t g = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
+      const uint8_t b = static_cast<uint8_t>(argb & 0xFFu);
+      const auto px = nv::canvas::testing::unpremul_rgba(r, g, b, a);
+      const size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
+      rgba[dst] = px[0];
+      rgba[dst + 1u] = px[1];
+      rgba[dst + 2u] = px[2];
+      rgba[dst + 3u] = px[3];
+    }
+  }
+  return rgba;
+}
+
 CairoRaster rasterize_cairo(std::span<const uint8_t> bytes, int width, int height) {
   CairoRaster out{};
   if (width <= 0 || height <= 0) return out;
-  cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
-  if (surface == nullptr || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-    if (surface != nullptr) cairo_surface_destroy(surface);
-    return out;
-  }
-  cairo_t* cr = cairo_create(surface);
+  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
+  if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return out;
+  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
   const nv::canvas::DrawListDecodeResult res =
-      nv::canvas_gtk::render_draw_list_to_cairo(cr, static_cast<double>(width), static_cast<double>(height), bytes);
-  cairo_destroy(cr);
-  cairo_surface_flush(surface);
+      nv::canvas_gtk::render_draw_list_to_cairo(cr.get(), static_cast<double>(width), static_cast<double>(height), bytes);
+  cr.reset();
+  cairo_surface_flush(surface.get());
 
   if (res.ok()) {
     out.width = width;
     out.height = height;
-    out.rgba.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
-    const unsigned char* data = cairo_image_surface_get_data(surface);
-    const int stride = cairo_image_surface_get_stride(surface);
-    for (int y = 0; y < height; ++y) {
-      const auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
-      for (int x = 0; x < width; ++x) {
-        const uint32_t argb = row[x];
-        const uint8_t a = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
-        const uint8_t r = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
-        const uint8_t g = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
-        const uint8_t b = static_cast<uint8_t>(argb & 0xFFu);
-        const auto px = nv::canvas::testing::unpremul_rgba(r, g, b, a);
-        const size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
-        out.rgba[dst] = px[0];
-        out.rgba[dst + 1u] = px[1];
-        out.rgba[dst + 2u] = px[2];
-        out.rgba[dst + 3u] = px[3];
-      }
-    }
+    out.rgba = extract_unpremul_rgba(surface.get(), width, height);
   }
-
-  cairo_surface_destroy(surface);
   return out;
 }
 
@@ -89,14 +95,42 @@ struct GuiState {
   GtkWidget* drawing_area = nullptr;
   GtkWidget* status_label = nullptr;
   GtkWidget* zoom_button = nullptr;
+  guint status_idle_id = 0u;
+  std::string last_status_text;
   bool active = false;
 
-  void refresh(float width, float height) {
+  static gboolean on_status_idle(gpointer user_data) {
+    auto* st = static_cast<GuiState*>(user_data);
+    if (st == nullptr) return G_SOURCE_REMOVE;
+    st->status_idle_id = 0u;
+    st->update_status_now();
+    return G_SOURCE_REMOVE;
+  }
+
+  void rebuild_encoded(float width, float height) {
     encoded = sc::build_showcase_draw_list(width, height, params);
-    if (active && status_label != nullptr) {
-      const std::string status = sc::format_status(params, encoded);
-      gtk_label_set_text(GTK_LABEL(status_label), status.c_str());
+  }
+
+  void update_status_now() {
+    if (!active || status_label == nullptr) return;
+    const std::string status = sc::format_status(params, encoded);
+    if (status == last_status_text) return;
+    last_status_text = status;
+    gtk_label_set_text(GTK_LABEL(status_label), last_status_text.c_str());
+  }
+
+  void schedule_status_update() {
+    if (!active || status_label == nullptr) return;
+    const std::string status = sc::format_status(params, encoded);
+    if (status == last_status_text) return;
+    if (status_idle_id == 0u) {
+      status_idle_id = g_idle_add(on_status_idle, this);
     }
+  }
+
+  void refresh(float width, float height) {
+    rebuild_encoded(width, height);
+    update_status_now();
   }
 
   void queue_redraw() {
@@ -109,16 +143,31 @@ struct GuiState {
 
   void teardown() noexcept {
     active = false;
+    if (status_idle_id != 0u) {
+      g_source_remove(status_idle_id);
+      status_idle_id = 0u;
+    }
+    last_status_text.clear();
     drawing_area = nullptr;
     status_label = nullptr;
     zoom_button = nullptr;
   }
 };
 
+void on_resize(GtkDrawingArea*, int width, int height, gpointer user_data) {
+  auto* st = static_cast<GuiState*>(user_data);
+  if (st == nullptr || width <= 0 || height <= 0) return;
+  st->rebuild_encoded(static_cast<float>(width), static_cast<float>(height));
+  st->schedule_status_update();
+}
+
 void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr || width <= 0 || height <= 0) return;
-  st->refresh(static_cast<float>(width), static_cast<float>(height));
+  if (st->encoded.bytes.empty()) {
+    st->rebuild_encoded(static_cast<float>(width), static_cast<float>(height));
+    st->schedule_status_update();
+  }
   (void)nv::canvas_gtk::render_draw_list_to_cairo(
       cr, static_cast<double>(width), static_cast<double>(height), st->encoded.bytes);
 }
@@ -201,6 +250,11 @@ int run_self_test_impl() {
   }
   const CairoRaster parity_raster =
       rasterize_cairo(parity_bytes, nv::canvas::testing::kParityWidth, nv::canvas::testing::kParityHeight);
+  if (parity_raster.rgba.empty() || parity_raster.width < nv::canvas::testing::kParityWidth ||
+      parity_raster.height < nv::canvas::testing::kParityHeight) {
+    std::cerr << "FAIL: rasterize_cairo returned empty canonical parity raster\n";
+    return 1;
+  }
   std::string failure;
   if (!nv::canvas::testing::verify_canonical_parity_96x96(
           [&](int x, int y) { return parity_raster.pixel(x, y); }, &failure)) {
@@ -214,13 +268,45 @@ int run_self_test_impl() {
   const sc::EncodedScene parity_scene =
       sc::build_showcase_draw_list(sc::kCanvasWidth, sc::kCanvasHeight, parity_scene_params);
   const CairoRaster parity_stage = rasterize_cairo(parity_scene.bytes, kW, kH);
+  if (parity_stage.rgba.empty() || parity_stage.width < nv::canvas::testing::kParityWidth ||
+      parity_stage.height < nv::canvas::testing::kParityHeight) {
+    std::cerr << "FAIL: rasterize_cairo returned empty showcase parity raster\n";
+    return 1;
+  }
   if (!nv::canvas::testing::verify_canonical_parity_96x96(
           [&](int x, int y) { return parity_stage.pixel(x, y); }, &failure)) {
     std::cerr << "FAIL: showcase Parity 96x96 probe failed: " << failure << "\n";
     return 1;
   }
 
-  // 4. Construct GtkDrawingArea when a display is available; succeed cleanly headless otherwise.
+  // 4. Verify live on_draw callback directly onto an offscreen Cairo surface across two distinct scenes,
+  // plus construct GtkDrawingArea when a display is available.
+  {
+    GuiState probe_state{};
+    auto render_on_draw = [&](sc::CanvasScene scene, bool prebuild) -> std::vector<uint8_t> {
+      probe_state.params.scene = scene;
+      if (prebuild) {
+        probe_state.rebuild_encoded(static_cast<float>(kW), static_cast<float>(kH));
+      } else {
+        probe_state.encoded = {};
+      }
+      CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kW, kH), &cairo_surface_destroy);
+      if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
+      CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+      on_draw(nullptr, cr.get(), kW, kH, &probe_state);
+      cr.reset();
+      cairo_surface_flush(surface.get());
+      return extract_unpremul_rgba(surface.get(), kW, kH);
+    };
+    const std::vector<uint8_t> draw_a = render_on_draw(sc::kAllScenes[0], false);
+    const std::vector<uint8_t> draw_b = render_on_draw(sc::kAllScenes[1], true);
+    if (sc::count_non_zero_bytes(draw_a) == 0u || sc::count_non_zero_bytes(draw_b) == 0u) {
+      std::cerr << "FAIL: on_draw produced blank output\n";
+      return 1;
+    }
+    if (!verify_distinct("on_draw scene A vs B", draw_a, draw_b)) return 1;
+  }
+
   bool widget_checked = false;
   if (gtk_init_check()) {
     GuiState probe_state{};
@@ -228,8 +314,10 @@ int run_self_test_impl() {
     gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(area), kW);
     gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(area), kH);
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), on_draw, &probe_state, nullptr);
+    g_signal_connect(area, "resize", G_CALLBACK(on_resize), &probe_state);
     g_object_ref_sink(area);
     g_object_unref(area);
+    probe_state.teardown();
     widget_checked = true;
   }
 
@@ -376,6 +464,7 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   gtk_widget_set_hexpand(area, TRUE);
   gtk_widget_set_vexpand(area, TRUE);
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), on_draw, st, nullptr);
+  g_signal_connect(area, "resize", G_CALLBACK(on_resize), st);
   st->drawing_area = area;
   gtk_box_append(GTK_BOX(root), area);
 

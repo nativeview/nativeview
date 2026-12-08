@@ -15,8 +15,11 @@
 #include <QImage>
 #include <QLabel>
 #include <QMainWindow>
+#include <QMetaObject>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QStatusBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -65,10 +68,18 @@ class ShaderStageWidget final : public QWidget {
 
   void set_on_status_changed(std::function<void(const std::string&)> cb) {
     on_status_changed_ = std::move(cb);
+    last_status_text_.clear();
     notify_status();
   }
 
  protected:
+  void showEvent(QShowEvent* event) override {
+    QWidget::showEvent(event);
+    if (params_.animate && !anim_timer_.isActive()) {
+      anim_timer_.start();
+    }
+  }
+
   void hideEvent(QHideEvent* event) override {
     stop_animation();
     QWidget::hideEvent(event);
@@ -88,7 +99,7 @@ class ShaderStageWidget final : public QWidget {
     const float h = std::max(1.0f, static_cast<float>(height()) - kPad * 2.0f);
     nv::qt::QtPaintContext ctx{&painter};
     (void)component_.paint(ctx, session_.node_id(), NvLayoutRect{kPad, kPad, w, h});
-    notify_status();
+    schedule_notify_status();
   }
 
  private:
@@ -98,10 +109,27 @@ class ShaderStageWidget final : public QWidget {
   }
 
   void notify_status() {
-    if (on_status_changed_) {
-      on_status_changed_(
-          sc::format_status(params_, component_.cached_surface_count(), component_.cached_surface_bytes()));
-    }
+    if (!on_status_changed_) return;
+    const std::string text =
+        sc::format_status(params_, component_.cached_surface_count(), component_.cached_surface_bytes());
+    if (text == last_status_text_) return;
+    last_status_text_ = text;
+    on_status_changed_(last_status_text_);
+  }
+
+  void schedule_notify_status() {
+    if (!on_status_changed_) return;
+    const std::string text =
+        sc::format_status(params_, component_.cached_surface_count(), component_.cached_surface_bytes());
+    if (text == last_status_text_ || status_update_queued_) return;
+    status_update_queued_ = true;
+    QMetaObject::invokeMethod(
+        this,
+        [this]() {
+          status_update_queued_ = false;
+          notify_status();
+        },
+        Qt::QueuedConnection);
   }
 
   nv::shader_qt::QtShaderPaintComponent component_;
@@ -109,28 +137,38 @@ class ShaderStageWidget final : public QWidget {
   sc::SceneParams params_{};
   QTimer anim_timer_;
   std::function<void(const std::string&)> on_status_changed_;
+  std::string last_status_text_;
+  bool status_update_queued_ = false;
 };
 
 std::vector<uint8_t> image_to_tight_rgba(const QImage& img) {
-  std::vector<uint8_t> out(static_cast<size_t>(img.width()) * static_cast<size_t>(img.height()) * 4u);
-  for (int y = 0; y < img.height(); ++y) {
-    std::memcpy(out.data() + static_cast<size_t>(y) * static_cast<size_t>(img.width()) * 4u, img.constScanLine(y),
-                static_cast<size_t>(img.width()) * 4u);
+  if (img.isNull() || img.width() <= 0 || img.height() <= 0) return {};
+  const QImage premul = img.format() == QImage::Format_RGBA8888_Premultiplied
+                            ? img
+                            : img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+  const int w = premul.width();
+  const int h = premul.height();
+  std::vector<uint8_t> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+  for (int y = 0; y < h; ++y) {
+    std::memcpy(out.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u, premul.constScanLine(y),
+                static_cast<size_t>(w) * 4u);
   }
   return out;
 }
 
 QImage render_shader_qt(nv::shader_qt::QtShaderPaintComponent& comp, sc::ShaderShowcaseSession& session,
                         const sc::SceneParams& params, int width, int height, bool full = false) {
-  if (!session.sync(comp, params, full)) return {};
+  if (width <= 0 || height <= 0 || !session.sync(comp, params, full)) return {};
   QImage img(width, height, QImage::Format_RGBA8888_Premultiplied);
   img.fill(Qt::transparent);
-  QPainter p(&img);
-  nv::qt::QtPaintContext ctx{&p};
-  if (!comp.paint(ctx, session.node_id(),
-                  NvLayoutRect{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)})) {
-    return {};
+  bool painted = false;
+  {
+    QPainter p(&img);
+    nv::qt::QtPaintContext ctx{&p};
+    painted = comp.paint(ctx, session.node_id(),
+                         NvLayoutRect{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)});
   }
+  if (!painted) return {};
   return img;
 }
 
@@ -211,7 +249,8 @@ int run_self_test_impl(int& argc, char** argv) {
   sc::SceneParams unclipped = base;
   unclipped.clip_to_bounds = false;
   const QImage unclipped_img = render_shader_qt(comp, session, unclipped, kW, kH);
-  if (unclipped_img.pixelColor(0, 0).alpha() != 255) {
+  if (unclipped_img.isNull() || unclipped_img.width() != kW || unclipped_img.height() != kH ||
+      unclipped_img.pixelColor(0, 0).alpha() != 255) {
     std::cerr << "FAIL: unclipped corner should be opaque\n";
     return 1;
   }
@@ -221,7 +260,8 @@ int run_self_test_impl(int& argc, char** argv) {
   circular.corner_curve = NV_CORNER_CURVE_CIRCULAR;
   circular.border_radius = 20.0f;
   const QImage circ_img = render_shader_qt(comp, session, circular, kW, kH);
-  if (circ_img.pixelColor(0, 0).alpha() != 0 || circ_img.pixelColor(kW / 2, kH / 2).alpha() != 255) {
+  if (circ_img.isNull() || circ_img.width() != kW || circ_img.height() != kH ||
+      circ_img.pixelColor(0, 0).alpha() != 0 || circ_img.pixelColor(kW / 2, kH / 2).alpha() != 255) {
     std::cerr << "FAIL: circular clip did not mask corner cleanly\n";
     return 1;
   }
@@ -229,7 +269,8 @@ int run_self_test_impl(int& argc, char** argv) {
   sc::SceneParams continuous = circular;
   continuous.corner_curve = NV_CORNER_CURVE_CONTINUOUS;
   const QImage cont_img = render_shader_qt(comp, session, continuous, kW, kH);
-  if (cont_img.pixelColor(0, 0).alpha() != 0 || cont_img.pixelColor(kW / 2, kH / 2).alpha() != 255) {
+  if (cont_img.isNull() || cont_img.width() != kW || cont_img.height() != kH ||
+      cont_img.pixelColor(0, 0).alpha() != 0 || cont_img.pixelColor(kW / 2, kH / 2).alpha() != 255) {
     std::cerr << "FAIL: continuous clip did not mask corner cleanly\n";
     return 1;
   }
@@ -259,16 +300,25 @@ int run_self_test_impl(int& argc, char** argv) {
     }
   }
 
-  // 5. Verify live QWidget::paintEvent path offscreen.
+  // 5. Verify live QWidget::paintEvent path offscreen via QWidget::render across two distinct presets.
   ShaderStageWidget stage;
   stage.resize(static_cast<int>(sc::kStageWidth), static_cast<int>(sc::kStageHeight));
-  QImage widget_img(stage.size(), QImage::Format_RGBA8888_Premultiplied);
-  widget_img.fill(Qt::transparent);
-  stage.render(&widget_img);
-  if (sc::count_non_zero_bytes(image_to_tight_rgba(widget_img)) == 0u) {
+  auto render_stage = [&](nv::shader_cxx::ShaderPreset preset) -> std::vector<uint8_t> {
+    sc::SceneParams p = stage.params();
+    p.preset = preset;
+    stage.set_params(p);
+    QImage widget_img(stage.size(), QImage::Format_RGBA8888_Premultiplied);
+    widget_img.fill(Qt::transparent);
+    stage.render(&widget_img);
+    return image_to_tight_rgba(widget_img);
+  };
+  const std::vector<uint8_t> stage_a = render_stage(sc::kAllPresets[0]);
+  const std::vector<uint8_t> stage_b = render_stage(sc::kAllPresets[1]);
+  if (sc::count_non_zero_bytes(stage_a) == 0u || sc::count_non_zero_bytes(stage_b) == 0u) {
     std::cerr << "FAIL: ShaderStageWidget::render produced blank output\n";
     return 1;
   }
+  if (!verify_distinct("ShaderStageWidget::render preset A vs B", stage_a, stage_b)) return 1;
 
   std::cout << "PASS: shader_qt_self_test (5 presets, 3 palettes, iTime, circular/continuous clip, cache eviction)\n";
   return 0;
@@ -300,8 +350,11 @@ int run_gui(int& argc, char** argv) {
   auto* status_label = new QLabel(central);
   window.statusBar()->addPermanentWidget(status_label, 1);
 
-  stage->set_on_status_changed([status_label](const std::string& text) {
-    status_label->setText(QString::fromStdString(text));
+  QPointer<QLabel> safe_status(status_label);
+  stage->set_on_status_changed([safe_status](const std::string& text) {
+    if (safe_status) {
+      safe_status->setText(QString::fromStdString(text));
+    }
   });
 
   // Preset selector row.

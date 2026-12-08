@@ -20,8 +20,9 @@ QColor color_of(DrawColorRgba c) noexcept { return QColor(c.r, c.g, c.b, c.a); }
 
 QPainterPath rounded_rect_path(const QRectF& r, qreal radius) {
   QPainterPath path;
-  const qreal clamped = std::clamp(radius, 0.0, std::min(r.width(), r.height()) * 0.5);
-  if (clamped > 0.0) {
+  const qreal max_r = std::max<qreal>(0, std::min(r.width(), r.height()) * qreal{0.5});
+  const qreal clamped = std::clamp<qreal>(radius, 0, max_r);
+  if (clamped > qreal{0}) {
     path.addRoundedRect(r, clamped, clamped);
   } else {
     path.addRect(r);

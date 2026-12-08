@@ -4,6 +4,7 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,46 +18,47 @@ namespace {
 
 namespace sc = nv::svg::showcase;
 
+using CairoSurfacePtr = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
+using CairoContextPtr = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
+
+std::vector<uint8_t> extract_surface_rgba(cairo_surface_t* surface, int width, int height) {
+  std::vector<uint8_t> out(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+  const unsigned char* data = cairo_image_surface_get_data(surface);
+  const int stride = cairo_image_surface_get_stride(surface);
+  for (int y = 0; y < height; ++y) {
+    const auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
+    for (int x = 0; x < width; ++x) {
+      const uint32_t argb = row[x];
+      const size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
+      out[dst + 0u] = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
+      out[dst + 1u] = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
+      out[dst + 2u] = static_cast<uint8_t>(argb & 0xFFu);
+      out[dst + 3u] = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
+    }
+  }
+  return out;
+}
+
 std::vector<uint8_t> rasterize_cairo_svg(const sc::SceneParams& params, int width, int height) {
   if (width <= 0 || height <= 0) return {};
   const sc::EncodedPicture pic = sc::build_showcase_picture(params);
-  cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
-  if (surface == nullptr || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-    if (surface != nullptr) cairo_surface_destroy(surface);
-    return {};
-  }
-  cairo_t* cr = cairo_create(surface);
-  cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-  cairo_paint(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
+  if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
+  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+  cairo_set_operator(cr.get(), CAIRO_OPERATOR_CLEAR);
+  cairo_paint(cr.get());
+  cairo_set_operator(cr.get(), CAIRO_OPERATOR_OVER);
 
   const sc::RectF fit = sc::compute_fit_rect(static_cast<float>(width), static_cast<float>(height), params.fit);
-  cairo_translate(cr, static_cast<double>(fit.x), static_cast<double>(fit.y));
+  cairo_translate(cr.get(), static_cast<double>(fit.x), static_cast<double>(fit.y));
   const bool drawn = nv::svg_gtk::render_svg_to_cairo(
-      cr, static_cast<double>(fit.w), static_cast<double>(fit.h), pic.bytes, sc::effective_tint(params.tint),
+      cr.get(), static_cast<double>(fit.w), static_cast<double>(fit.h), pic.bytes, sc::effective_tint(params.tint),
       params.rtl_mirror);
-  cairo_destroy(cr);
-  cairo_surface_flush(surface);
+  cr.reset();
+  cairo_surface_flush(surface.get());
 
-  std::vector<uint8_t> out;
-  if (drawn) {
-    out.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
-    const unsigned char* data = cairo_image_surface_get_data(surface);
-    const int stride = cairo_image_surface_get_stride(surface);
-    for (int y = 0; y < height; ++y) {
-      const auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
-      for (int x = 0; x < width; ++x) {
-        const uint32_t argb = row[x];
-        const size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
-        out[dst + 0u] = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
-        out[dst + 1u] = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
-        out[dst + 2u] = static_cast<uint8_t>(argb & 0xFFu);
-        out[dst + 3u] = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
-      }
-    }
-  }
-  cairo_surface_destroy(surface);
-  return out;
+  if (!drawn) return {};
+  return extract_surface_rgba(surface.get(), width, height);
 }
 
 bool verify_distinct(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
@@ -213,7 +215,33 @@ int run_self_test_impl() {
     return 1;
   }
 
-  // 5. Construct GtkDrawingArea when display is present; succeed cleanly headless otherwise.
+  // 5. Verify live on_draw callback directly onto an offscreen Cairo surface across two distinct scenes,
+  // plus construct GtkDrawingArea when display is present.
+  {
+    constexpr int kStageW = static_cast<int>(sc::kStageWidth);
+    constexpr int kStageH = static_cast<int>(sc::kStageHeight);
+    GuiState probe_state{};
+    auto render_on_draw = [&](sc::SvgScene scene) -> std::vector<uint8_t> {
+      probe_state.params.scene = scene;
+      probe_state.rebuild();
+      CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kStageW, kStageH),
+                              &cairo_surface_destroy);
+      if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
+      CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+      on_draw(nullptr, cr.get(), kStageW, kStageH, &probe_state);
+      cr.reset();
+      cairo_surface_flush(surface.get());
+      return extract_surface_rgba(surface.get(), kStageW, kStageH);
+    };
+    const std::vector<uint8_t> draw_a = render_on_draw(sc::kAllScenes[0]);
+    const std::vector<uint8_t> draw_b = render_on_draw(sc::kAllScenes[1]);
+    if (sc::count_non_zero_bytes(draw_a) == 0u || sc::count_non_zero_bytes(draw_b) == 0u) {
+      std::cerr << "FAIL: on_draw produced blank output\n";
+      return 1;
+    }
+    if (!verify_distinct("on_draw scene A vs B", draw_a, draw_b)) return 1;
+  }
+
   bool widget_checked = false;
   if (gtk_init_check()) {
     GuiState probe_state{};

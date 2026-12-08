@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QStatusBar>
 #include <QVBoxLayout>
@@ -80,7 +81,7 @@ class CanvasStageWidget final : public QWidget {
 };
 
 std::vector<uint8_t> image_to_tight_rgba(const QImage& img) {
-  if (img.isNull()) return {};
+  if (img.isNull() || img.width() <= 0 || img.height() <= 0) return {};
   const QImage premul = img.format() == QImage::Format_RGBA8888_Premultiplied
                             ? img
                             : img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
@@ -96,6 +97,7 @@ std::vector<uint8_t> image_to_tight_rgba(const QImage& img) {
 }
 
 std::array<uint8_t, 4> fetch_unpremul_qt(const QImage& img, int x, int y) noexcept {
+  if (img.isNull() || x < 0 || y < 0 || x >= img.width() || y >= img.height()) return {0u, 0u, 0u, 0u};
   const uint8_t* px = img.constScanLine(y) + static_cast<size_t>(x) * 4u;
   return nv::canvas::testing::unpremul_rgba(px[0], px[1], px[2], px[3]);
 }
@@ -200,6 +202,11 @@ int run_self_test_impl(int& argc, char** argv) {
   }
   const QImage parity_img = nv::canvas_qt::rasterize_draw_list(
       parity_bytes, QSizeF(nv::canvas::testing::kParityWidth, nv::canvas::testing::kParityHeight), 1.0);
+  if (parity_img.isNull() || parity_img.width() < nv::canvas::testing::kParityWidth ||
+      parity_img.height() < nv::canvas::testing::kParityHeight) {
+    std::cerr << "FAIL: rasterize_draw_list returned invalid canonical parity image\n";
+    return 1;
+  }
   std::string failure;
   if (!nv::canvas::testing::verify_canonical_parity_96x96(
           [&](int x, int y) { return fetch_unpremul_qt(parity_img, x, y); }, &failure)) {
@@ -214,22 +221,36 @@ int run_self_test_impl(int& argc, char** argv) {
       sc::build_showcase_draw_list(sc::kCanvasWidth, sc::kCanvasHeight, parity_scene_params);
   const QImage parity_stage_img = nv::canvas_qt::rasterize_draw_list(
       parity_scene.bytes, QSizeF(sc::kCanvasWidth, sc::kCanvasHeight), 1.0);
+  if (parity_stage_img.isNull() || parity_stage_img.width() < nv::canvas::testing::kParityWidth ||
+      parity_stage_img.height() < nv::canvas::testing::kParityHeight) {
+    std::cerr << "FAIL: rasterize_draw_list returned invalid showcase parity image\n";
+    return 1;
+  }
   if (!nv::canvas::testing::verify_canonical_parity_96x96(
           [&](int x, int y) { return fetch_unpremul_qt(parity_stage_img, x, y); }, &failure)) {
     std::cerr << "FAIL: showcase Parity 96x96 probe failed: " << failure << "\n";
     return 1;
   }
 
-  // 4. Verify live QWidget::paintEvent path offscreen via QWidget::render.
+  // 4. Verify live QWidget::paintEvent path offscreen via QWidget::render across two distinct scenes.
   CanvasStageWidget stage;
   stage.resize(static_cast<int>(sc::kCanvasWidth), static_cast<int>(sc::kCanvasHeight));
-  QImage widget_img(stage.size(), QImage::Format_RGBA8888_Premultiplied);
-  widget_img.fill(Qt::transparent);
-  stage.render(&widget_img);
-  if (sc::count_non_zero_bytes(image_to_tight_rgba(widget_img)) == 0u) {
+  auto render_stage = [&](sc::CanvasScene scene) -> std::vector<uint8_t> {
+    sc::SceneParams p = stage.params();
+    p.scene = scene;
+    stage.set_params(p);
+    QImage widget_img(stage.size(), QImage::Format_RGBA8888_Premultiplied);
+    widget_img.fill(Qt::transparent);
+    stage.render(&widget_img);
+    return image_to_tight_rgba(widget_img);
+  };
+  const std::vector<uint8_t> stage_a = render_stage(sc::kAllScenes[0]);
+  const std::vector<uint8_t> stage_b = render_stage(sc::kAllScenes[1]);
+  if (sc::count_non_zero_bytes(stage_a) == 0u || sc::count_non_zero_bytes(stage_b) == 0u) {
     std::cerr << "FAIL: CanvasStageWidget::render produced blank output\n";
     return 1;
   }
+  if (!verify_distinct("CanvasStageWidget::render scene A vs B", stage_a, stage_b)) return 1;
 
   std::cout << "PASS: canvas_qt_self_test (4 scenes, 3 palettes, clip/zoom/step, 12 parity probes)\n";
   return 0;
@@ -261,8 +282,11 @@ int run_gui(int& argc, char** argv) {
   auto* status_label = new QLabel(central);
   window.statusBar()->addPermanentWidget(status_label, 1);
 
-  stage->set_on_metrics_changed([status_label](const sc::SceneParams& p, const sc::EncodedScene& enc) {
-    status_label->setText(QString::fromStdString(sc::format_status(p, enc)));
+  QPointer<QLabel> safe_status(status_label);
+  stage->set_on_metrics_changed([safe_status](const sc::SceneParams& p, const sc::EncodedScene& enc) {
+    if (safe_status) {
+      safe_status->setText(QString::fromStdString(sc::format_status(p, enc)));
+    }
   });
 
   // Scene selector row.

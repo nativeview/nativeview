@@ -236,8 +236,7 @@ class ShaderShowcaseSession {
     if (!ShaderUniformsView::decode(uniforms).has_value()) {
       return false;
     }
-    const uint32_t res_id = next_resource_id_++;
-    fixture_.set_resource(res_id, kUniformsKind, uniforms);
+    fixture_.set_resource(kUniformsResourceId, kUniformsKind, uniforms);
 
     uint32_t flags = 0u;
     if (params.clip_to_bounds) flags |= kShaderFlagClipToBounds;
@@ -246,7 +245,7 @@ class ShaderShowcaseSession {
     fixture_.set_shader_node(node_id_, nv::shader_test::ShaderNodeSpec{
                                            .preset = params.preset,
                                            .source_id = 0u,
-                                           .uniforms_id = res_id,
+                                           .uniforms_id = kUniformsResourceId,
                                            .time_s = params.time_s,
                                            .flags = flags,
                                            .border_radius = params.clip_to_bounds ? params.border_radius : 0.0f,
@@ -267,9 +266,10 @@ class ShaderShowcaseSession {
   }
 
  private:
+  static constexpr uint32_t kUniformsResourceId = 1u;
+
   nv::shader_test::ShaderSceneFixture fixture_;
   uint32_t node_id_ = 0u;
-  uint32_t next_resource_id_ = 1u;
   uint64_t frame_id_ = 1u;
 };
 
