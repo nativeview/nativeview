@@ -1,3 +1,4 @@
+import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
@@ -229,6 +230,11 @@ final class ShowcaseRenderingTests: XCTestCase {
         bridge.update(config: initialConfig, stageSize: initialSize)
         XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
         XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(
+            bridge.rawResourcePayloadStatusForTesting(id: SceneState.uniformsResourceId),
+            Int32(NV_RUNTIME_INVALID_ARG.rawValue),
+            "resource_payload must reject calls when activeBorrows == 0"
+        )
 
         let expectedUniforms = initialConfig.encodedUniformBytes()
         let expectedSource = CustomShaderSources.encodedPlasmaSource()
@@ -241,10 +247,14 @@ final class ShowcaseRenderingTests: XCTestCase {
             XCTAssertEqual(initialRect.height, 64, accuracy: 0.01)
 
             // Borrow raw resource pointers before concurrent rebuild/sync cycles run.
-            let borrowedUniforms = try XCTUnwrap(bridge.state.resourcePayload(id: SceneState.uniformsResourceId))
-            let borrowedSource = try XCTUnwrap(bridge.state.resourcePayload(id: SceneState.sourceResourceId))
-            let uniformPtr = try XCTUnwrap(borrowedUniforms.slice.ptr)
-            let sourcePtr = try XCTUnwrap(borrowedSource.slice.ptr)
+            guard case .found(_, let borrowedUniformSlice) = bridge.state.resourcePayload(id: SceneState.uniformsResourceId),
+                  case .found(_, let borrowedSourceSlice) = bridge.state.resourcePayload(id: SceneState.sourceResourceId)
+            else {
+                XCTFail("Expected borrowed shader resource payloads")
+                return
+            }
+            let uniformPtr = try XCTUnwrap(borrowedUniformSlice.ptr)
+            let sourcePtr = try XCTUnwrap(borrowedSourceSlice.ptr)
 
             // Rebuild & publish several frames with different sizes/palettes/sources while borrowed.
             for step in 0 ..< 6 {
@@ -269,13 +279,31 @@ final class ShowcaseRenderingTests: XCTestCase {
             let postUpdateRect = try XCTUnwrap(borrowedScene.rect(2))
             XCTAssertEqual(postUpdateRect.width, 96, accuracy: 0.01)
             XCTAssertEqual(postUpdateRect.height, 64, accuracy: 0.01)
-            XCTAssertEqual(Array(UnsafeBufferPointer(start: uniformPtr, count: borrowedUniforms.slice.len)), expectedUniforms)
-            XCTAssertEqual(Array(UnsafeBufferPointer(start: sourcePtr, count: borrowedSource.slice.len)), expectedSource)
+            XCTAssertEqual(Array(UnsafeBufferPointer(start: uniformPtr, count: borrowedUniformSlice.len)), expectedUniforms)
+            XCTAssertEqual(Array(UnsafeBufferPointer(start: sourcePtr, count: borrowedSourceSlice.len)), expectedSource)
+
+            // Subsequent session.resource lookups in the outer borrow must still return the borrowed frame's bytes.
+            let (uniformKind, uniformBytes) = try bridge.controller.session.resource(
+                SceneState.uniformsResourceId,
+                in: borrowedScene
+            )
+            let (sourceKind, sourceBytes) = try bridge.controller.session.resource(
+                SceneState.sourceResourceId,
+                in: borrowedScene
+            )
+            XCTAssertEqual(uniformKind, NvShaderTables.Shader.uniformsResourceKind)
+            XCTAssertEqual(sourceKind, NvShaderTables.Shader.sourceResourceKind)
+            XCTAssertEqual(uniformBytes, expectedUniforms)
+            XCTAssertEqual(sourceBytes, expectedSource)
         }
 
         // Releasing the final borrow drains every retired snapshot.
         XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
         XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(
+            bridge.rawResourcePayloadStatusForTesting(id: SceneState.uniformsResourceId),
+            Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+        )
     }
 
     @MainActor
@@ -283,6 +311,7 @@ final class ShowcaseRenderingTests: XCTestCase {
         let renderer = NvShaderMetalRenderer(maxCachedPipelines: 16, maxPooledTextures: 4)
         let bridge = try ShaderShowcaseSceneBridge(renderer: renderer)
         XCTAssertEqual(bridge.diagnostics.gpuRenders, 0)
+        XCTAssertEqual(bridge.diagnostics.cpuFallbackRenders, 0)
         XCTAssertEqual(bridge.diagnostics.cachedPipelines, 0)
         XCTAssertEqual(bridge.diagnostics.cachedFrameCount, 0)
 
@@ -295,9 +324,21 @@ final class ShowcaseRenderingTests: XCTestCase {
         }
 
         _ = try XCTUnwrap(nvRenderScene(bridge.controller.store, width: smallSize.width, height: smallSize.height))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        XCTAssertEqual(bridge.diagnostics.gpuRenders, 1)
-        XCTAssertEqual(bridge.diagnostics.cachedPipelines, 1)
+        let diagnosticsSynced = expectation(description: "diagnostics refresh dispatched on main queue")
+        DispatchQueue.main.async {
+            diagnosticsSynced.fulfill()
+        }
+        wait(for: [diagnosticsSynced], timeout: 2.0)
+
+        if bridge.isMetalAvailable {
+            XCTAssertEqual(bridge.diagnostics.gpuRenders, 1)
+            XCTAssertEqual(bridge.diagnostics.cpuFallbackRenders, 0)
+            XCTAssertEqual(bridge.diagnostics.cachedPipelines, 1)
+        } else {
+            XCTAssertEqual(bridge.diagnostics.gpuRenders, 0)
+            XCTAssertEqual(bridge.diagnostics.cpuFallbackRenders, 1)
+            XCTAssertEqual(bridge.diagnostics.cachedPipelines, 0)
+        }
         XCTAssertEqual(bridge.diagnostics.cachedFrameCount, 1)
     }
 }

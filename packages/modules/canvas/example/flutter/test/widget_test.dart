@@ -252,4 +252,29 @@ void main() {
     );
     expect(_diffPixels(base, stepped), greaterThan(200));
   });
+
+  test('small 64x48 viewport builds valid draw lists and rasterizes cleanly across all scenes', () async {
+    const smallSize = Size(64, 48);
+    for (final scene in ShowcaseScene.values) {
+      final config = CanvasShowcaseConfig(
+        scene: scene,
+        palette: ShowcasePalette.ocean,
+        clipEnabled: true,
+        zoom: ShowcaseZoom.compact,
+      );
+      final frame = buildCanvasSceneFrame(config, smallSize, cornerRadius: 0.0);
+      final check = NvDrawListPainter.validate(frame.drawListBytes);
+      expect(check.isOk, isTrue, reason: 'scene ${scene.label} must produce a valid draw list at 64x48');
+      final rect = frame.tree.rectOf(2);
+      expect(rect.width, closeTo(64.0, 0.01));
+      expect(rect.height, closeTo(48.0, 0.01));
+
+      final rgba = await _rasterizeFrame(frame, smallSize);
+      var opaqueCount = 0;
+      for (var i = 3; i < rgba.length; i += 4) {
+        if (rgba[i] > 0) opaqueCount++;
+      }
+      expect(opaqueCount, greaterThan(500), reason: 'scene ${scene.label} must render pixels at 64x48');
+    }
+  });
 }

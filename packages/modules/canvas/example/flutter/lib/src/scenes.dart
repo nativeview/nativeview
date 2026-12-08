@@ -21,8 +21,8 @@ import 'state.dart';
   CanvasShowcaseConfig config, [
   Size size = CanvasShowcaseConfig.defaultStageSize,
 ]) {
-  final w = math.max(96.0, size.width.isFinite ? size.width : CanvasShowcaseConfig.defaultStageSize.width);
-  final h = math.max(96.0, size.height.isFinite ? size.height : CanvasShowcaseConfig.defaultStageSize.height);
+  final w = math.max(1.0, (size.width.isFinite && size.width > 0) ? size.width : CanvasShowcaseConfig.defaultStageSize.width);
+  final h = math.max(1.0, (size.height.isFinite && size.height > 0) ? size.height : CanvasShowcaseConfig.defaultStageSize.height);
   final enc = DrawListEncoder();
   final colors = config.palette.colors;
   switch (config.scene) {
@@ -94,7 +94,7 @@ void _paintPrimitives(
   if (config.clipEnabled) {
     final insetX = width * 0.14;
     final insetY = height * 0.14;
-    p.clipRect(insetX, insetY, width - insetX * 2.0, height - insetY * 2.0);
+    p.clipRect(insetX, insetY, math.max(1.0, width - insetX * 2.0), math.max(1.0, height - insetY * 2.0));
   }
 
   final (rx, ry) = _scaled(36.0, 28.0, width, height, zoom);
@@ -187,7 +187,8 @@ void _paintTelemetry(
     colors.wash(config.clampedWashOpacity),
   );
   if (config.clipEnabled) {
-    p.clipRect(width * 0.2, 24.0, width * 0.6, height - 48.0);
+    final clipY = math.min(24.0, height * 0.2);
+    p.clipRect(width * 0.2, clipY, math.max(1.0, width * 0.6), math.max(1.0, height - clipY * 2.0));
   }
   for (var band = 0; band < 4; band++) {
     final bx = 64.0 + band * 140.0 + (config.phaseStep % 5) * 8.0;
@@ -270,7 +271,7 @@ void _paintClipStack(
 
   final pad1 = (24.0 / zoom).clamp(10.0, 60.0).toDouble();
   p
-    ..clipRect(pad1, pad1, width - pad1 * 2.0, height - pad1 * 2.0)
+    ..clipRect(pad1, pad1, math.max(1.0, width - pad1 * 2.0), math.max(1.0, height - pad1 * 2.0))
     ..fillRect(0.0, 0.0, width, height, colors.surface);
   for (var i = 0; i < 14; i++) {
     final x = -40.0 + i * 52.0 + offset;
@@ -280,7 +281,7 @@ void _paintClipStack(
   final extra = config.clipEnabled ? 46.0 : 22.0;
   final pad2 = pad1 + extra;
   p
-    ..clipRect(pad2, pad2, math.max(24.0, width - pad2 * 2.0), math.max(24.0, height - pad2 * 2.0))
+    ..clipRect(pad2, pad2, math.max(1.0, width - pad2 * 2.0), math.max(1.0, height - pad2 * 2.0))
     ..fillRoundedRect(0.0, 0.0, width, height, 20.0, wash)
     ..fillCircle(width * 0.5, height * 0.5, 96.0 * zoom, colors.primary)
     ..fillCircle(width * 0.5 + (offset - 24.0), height * 0.5, 46.0 * zoom, colors.secondary)
@@ -300,20 +301,24 @@ void _paintParity(
 ) {
   _emitCanonicalParity96x96(p);
   const x0 = 112.0;
-  final panelW = math.max(60.0, width - x0 - 16.0);
+  final panelW = math.max(1.0, width - x0 - 16.0);
+  final panelH = math.max(1.0, height - 32.0);
   if (config.clipEnabled) {
-    p.clipRect(x0, 16.0, panelW, height - 32.0);
+    p.clipRect(x0, 16.0, panelW, panelH);
   }
-  p.fillRoundedRect(x0, 16.0, panelW, height - 32.0, 12.0, colors.surface);
+  p.fillRoundedRect(x0, 16.0, panelW, panelH, 12.0, colors.surface);
   const barCount = 6;
   final zoom = config.zoom.scale;
+  final slotW = math.max(1.0, panelW - 40.0) / barCount;
+  final maxBarH = math.max(1.0, height - 64.0);
+  final minBarH = math.min(18.0, maxBarH);
   for (var i = 0; i < barCount; i++) {
-    final bx = x0 + 20.0 + i * ((panelW - 40.0) / barCount);
+    final bx = x0 + 20.0 + i * slotW;
     final phaseH = 36.0 + ((i + config.phaseStep) % 6) * 26.0;
-    final bh = (phaseH * zoom).clamp(18.0, height - 64.0).toDouble();
+    final bh = (phaseH * zoom).clamp(minBarH, maxBarH).toDouble();
     final by = height - 28.0 - bh;
     final col = i.isEven ? colors.primary : colors.secondary;
-    p.fillRoundedRect(bx, by, 34.0, bh, 6.0, col);
+    p.fillRoundedRect(bx, by, math.min(34.0, math.max(1.0, slotW - 4.0)), bh, 6.0, col);
   }
   if (config.clipEnabled) {
     p.restoreClip();

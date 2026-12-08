@@ -1,3 +1,4 @@
+import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
@@ -210,6 +211,11 @@ final class RenderVerificationTests: XCTestCase {
         let bridge = try SvgShowcaseSceneBridge(initialConfig: initialConfig, stageSize: initialSize, cornerRadius: 0)
         XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
         XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(
+            bridge.rawResourcePayloadStatusForTesting(id: SvgSceneState.pictureResourceId),
+            Int32(NV_RUNTIME_INVALID_ARG.rawValue),
+            "resource_payload must reject calls when activeBorrows == 0"
+        )
 
         try bridge.controller.session.withScene { borrowedScene in
             XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
@@ -218,8 +224,11 @@ final class RenderVerificationTests: XCTestCase {
             XCTAssertEqual(initialRootRect.width, 64, accuracy: 0.01)
             XCTAssertEqual(initialRootRect.height, 48, accuracy: 0.01)
 
-            let borrowedPayload = try XCTUnwrap(bridge.state.resourcePayload(id: SvgSceneState.pictureResourceId))
-            let payloadPtr = try XCTUnwrap(borrowedPayload.bytes)
+            guard case .found(_, let rawPtr, let rawLen) = bridge.state.resourcePayload(id: SvgSceneState.pictureResourceId) else {
+                XCTFail("Expected borrowed svg_picture resource payload")
+                return
+            }
+            let payloadPtr = try XCTUnwrap(rawPtr)
 
             for scene in ShowcaseScene.allCases {
                 bridge.update(
@@ -237,10 +246,25 @@ final class RenderVerificationTests: XCTestCase {
             XCTAssertEqual(postUpdateRootRect.width, 64, accuracy: 0.01)
             XCTAssertEqual(postUpdateRootRect.height, 48, accuracy: 0.01)
             XCTAssertEqual(borrowedScene.facts.layoutDirection[1], UInt8(nvLayoutDirRtl))
-            XCTAssertEqual(Array(UnsafeBufferPointer(start: payloadPtr, count: borrowedPayload.len)), expectedBytes)
+            XCTAssertEqual(Array(UnsafeBufferPointer(start: payloadPtr, count: rawLen)), expectedBytes)
+
+            let (kindAfterUpdates, bytesAfterUpdates) = try bridge.controller.session.resource(
+                SvgSceneState.pictureResourceId,
+                in: borrowedScene
+            )
+            XCTAssertEqual(kindAfterUpdates, NvSvgPicture.kind)
+            XCTAssertEqual(
+                bytesAfterUpdates,
+                expectedBytes,
+                "session.resource must return the borrowed frame's bytes even after overlapping updates"
+            )
         }
 
         XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
         XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(
+            bridge.rawResourcePayloadStatusForTesting(id: SvgSceneState.pictureResourceId),
+            Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+        )
     }
 }

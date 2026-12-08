@@ -182,7 +182,7 @@ private final class SceneState: @unchecked Sendable {
         rootChildren.append(blurNode)
         setChildren(root, rootChildren)
         lock.unlock()
-        _ = toDrop
+        withExtendedLifetime(toDrop) {}
     }
 
     func acquireScene() -> NvSceneView {
@@ -285,7 +285,7 @@ private final class SceneState: @unchecked Sendable {
         activeSnapshot = snapshot
         activeBorrows += 1
         lock.unlock()
-        _ = toDrop
+        withExtendedLifetime(toDrop) {}
         return view
     }
 
@@ -302,7 +302,7 @@ private final class SceneState: @unchecked Sendable {
             retiredSnapshots.removeAll()
         }
         lock.unlock()
-        _ = toDrop
+        withExtendedLifetime(toDrop) {}
         return 0
     }
 

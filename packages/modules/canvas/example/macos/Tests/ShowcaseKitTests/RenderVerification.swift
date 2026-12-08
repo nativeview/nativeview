@@ -1,3 +1,4 @@
+import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewCanvasApple
@@ -219,6 +220,11 @@ final class RenderVerificationTests: XCTestCase {
         bridge.publishRaw(bytes: initialBytes, metrics: initialMetrics, stageSize: initialSize, cornerRadius: 0)
         XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
         XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(
+            bridge.rawResourcePayloadStatusForTesting(id: CanvasSceneState.drawListResourceId),
+            Int32(NV_RUNTIME_INVALID_ARG.rawValue),
+            "resource_payload must reject calls when activeBorrows == 0"
+        )
 
         try bridge.controller.session.withScene { borrowedScene in
             XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 1)
@@ -227,8 +233,11 @@ final class RenderVerificationTests: XCTestCase {
             XCTAssertEqual(initialRect.width, 64, accuracy: 0.01)
             XCTAssertEqual(initialRect.height, 48, accuracy: 0.01)
 
-            let borrowedPayload = try XCTUnwrap(bridge.state.resourcePayload(id: CanvasSceneState.drawListResourceId))
-            let payloadPtr = try XCTUnwrap(borrowedPayload.bytes)
+            guard case .found(_, let rawPtr, let rawLen) = bridge.state.resourcePayload(id: CanvasSceneState.drawListResourceId) else {
+                XCTFail("Expected borrowed draw_list resource payload")
+                return
+            }
+            let payloadPtr = try XCTUnwrap(rawPtr)
 
             for scene in ShowcaseScene.allCases {
                 bridge.update(
@@ -245,10 +254,52 @@ final class RenderVerificationTests: XCTestCase {
             let postUpdateRect = try XCTUnwrap(borrowedScene.rect(2))
             XCTAssertEqual(postUpdateRect.width, 64, accuracy: 0.01)
             XCTAssertEqual(postUpdateRect.height, 48, accuracy: 0.01)
-            XCTAssertEqual(Array(UnsafeBufferPointer(start: payloadPtr, count: borrowedPayload.len)), initialBytes)
+            XCTAssertEqual(Array(UnsafeBufferPointer(start: payloadPtr, count: rawLen)), initialBytes)
+
+            let (kindAfterUpdates, bytesAfterUpdates) = try bridge.controller.session.resource(
+                CanvasSceneState.drawListResourceId,
+                in: borrowedScene
+            )
+            XCTAssertEqual(kindAfterUpdates, NvDrawList.kind)
+            XCTAssertEqual(
+                bytesAfterUpdates,
+                initialBytes,
+                "session.resource must return the borrowed frame's bytes even after overlapping updates"
+            )
         }
 
         XCTAssertEqual(bridge.state.activeBorrowCountForTesting, 0)
         XCTAssertEqual(bridge.state.retiredSnapshotCountForTesting, 0)
+        XCTAssertEqual(
+            bridge.rawResourcePayloadStatusForTesting(id: CanvasSceneState.drawListResourceId),
+            Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+        )
+    }
+
+    @MainActor
+    func testSmall64x48ViewportUpdatesAndRendersValidDrawListsAcrossAllScenes() throws {
+        let smallSize = CGSize(width: 64, height: 48)
+        let bridge = try CanvasShowcaseSceneBridge(stageSize: smallSize, cornerRadius: 0)
+
+        for scene in ShowcaseScene.allCases {
+            let cfg = CanvasShowcaseConfig(
+                scene: scene,
+                palette: .ocean,
+                clipEnabled: true,
+                zoom: .compact
+            )
+            let (bytes, _) = CanvasSceneBuilder.encode(config: cfg, size: smallSize)
+            _ = try NvDrawListRenderer.validate(Data(bytes))
+
+            bridge.update(config: cfg, stageSize: smallSize, cornerRadius: 0)
+            try bridge.controller.session.withScene { sceneView in
+                let rect = try XCTUnwrap(sceneView.rect(2))
+                XCTAssertEqual(rect.width, 64, accuracy: 0.01)
+                XCTAssertEqual(rect.height, 48, accuracy: 0.01)
+            }
+            let rgba = try renderStage(bridge, size: smallSize)
+            let nonZeroAlpha = stride(from: 3, to: rgba.count, by: 4).filter { rgba[$0] > 0 }.count
+            XCTAssertGreaterThan(nonZeroAlpha, 500, "scene \(scene) must render pixels at 64x48")
+        }
     }
 }

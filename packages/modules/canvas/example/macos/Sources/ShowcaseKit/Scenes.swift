@@ -17,8 +17,8 @@ public enum CanvasSceneBuilder {
         config: CanvasShowcaseConfig,
         size: CGSize = CanvasShowcaseConfig.defaultStageSize
     ) -> (bytes: [UInt8], metrics: DrawListMetrics) {
-        let w = Float(max(96.0, size.width.isFinite ? size.width : CanvasShowcaseConfig.defaultStageSize.width))
-        let h = Float(max(96.0, size.height.isFinite ? size.height : CanvasShowcaseConfig.defaultStageSize.height))
+        let w = Float(max(1.0, (size.width.isFinite && size.width > 0) ? size.width : CanvasShowcaseConfig.defaultStageSize.width))
+        let h = Float(max(1.0, (size.height.isFinite && size.height > 0) ? size.height : CanvasShowcaseConfig.defaultStageSize.height))
         var enc = DrawListEncoder(capacityWords: 160)
         let colors = config.palette.colors
         switch config.scene {
@@ -98,7 +98,7 @@ public enum CanvasSceneBuilder {
         if config.clipEnabled {
             let insetX = width * 0.14
             let insetY = height * 0.14
-            p.clipRect(insetX, insetY, width - insetX * 2.0, height - insetY * 2.0)
+            p.clipRect(insetX, insetY, max(1.0, width - insetX * 2.0), max(1.0, height - insetY * 2.0))
         }
 
         // Solid rect + stepped horizontal gradient strip + translucent alpha-blended overlap.
@@ -197,7 +197,8 @@ public enum CanvasSceneBuilder {
             peakBarColor: colors.wash(opacity: config.clampedWashOpacity)
         )
         if config.clipEnabled {
-            p.clipRect(width * 0.2, 24.0, width * 0.6, height - 48.0)
+            let clipY = min(24.0, height * 0.2)
+            p.clipRect(width * 0.2, clipY, max(1.0, width * 0.6), max(1.0, height - clipY * 2.0))
         }
         for band in 0 ..< 4 {
             let bx = 64.0 + Float(band) * 140.0 + Float(config.phaseStep % 5) * 8.0
@@ -277,7 +278,7 @@ public enum CanvasSceneBuilder {
 
         // Depth 1 aperture.
         let pad1 = min(60.0, max(10.0, 24.0 / zoom))
-        p.clipRect(pad1, pad1, width - pad1 * 2.0, height - pad1 * 2.0)
+        p.clipRect(pad1, pad1, max(1.0, width - pad1 * 2.0), max(1.0, height - pad1 * 2.0))
         p.fillRect(0.0, 0.0, width, height, colors.surface)
         for i in 0 ..< 14 {
             let x = -40.0 + Float(i) * 52.0 + offset
@@ -287,7 +288,7 @@ public enum CanvasSceneBuilder {
         // Depth 2 aperture.
         let extra: Float = config.clipEnabled ? 46.0 : 22.0
         let pad2 = pad1 + extra
-        p.clipRect(pad2, pad2, max(24.0, width - pad2 * 2.0), max(24.0, height - pad2 * 2.0))
+        p.clipRect(pad2, pad2, max(1.0, width - pad2 * 2.0), max(1.0, height - pad2 * 2.0))
         p.fillRoundedRect(0.0, 0.0, width, height, 20.0, wash)
         p.fillCircle(width * 0.5, height * 0.5, 96.0 * zoom, colors.primary)
         p.fillCircle(width * 0.5 + (offset - 24.0), height * 0.5, 46.0 * zoom, colors.secondary)
@@ -311,20 +312,24 @@ public enum CanvasSceneBuilder {
     ) {
         emitCanonicalParity96x96(into: &p)
         let x0: Float = 112.0
-        let panelW = max(60.0, width - x0 - 16.0)
+        let panelW = max(1.0, width - x0 - 16.0)
+        let panelH = max(1.0, height - 32.0)
         if config.clipEnabled {
-            p.clipRect(x0, 16.0, panelW, height - 32.0)
+            p.clipRect(x0, 16.0, panelW, panelH)
         }
-        p.fillRoundedRect(x0, 16.0, panelW, height - 32.0, 12.0, colors.surface)
+        p.fillRoundedRect(x0, 16.0, panelW, panelH, 12.0, colors.surface)
         let barCount = 6
         let zoom = config.zoom.scale
+        let slotW = max(1.0, panelW - 40.0) / Float(barCount)
+        let maxBarH = max(1.0, height - 64.0)
+        let minBarH = min(18.0, maxBarH)
         for i in 0 ..< barCount {
-            let bx = x0 + 20.0 + Float(i) * ((panelW - 40.0) / Float(barCount))
+            let bx = x0 + 20.0 + Float(i) * slotW
             let phaseH = 36.0 + Float((UInt32(i) + config.phaseStep) % 6) * 26.0
-            let bh = min(max(18.0, phaseH * zoom), height - 64.0)
+            let bh = min(max(minBarH, phaseH * zoom), maxBarH)
             let by = height - 28.0 - bh
             let col = i.isMultiple(of: 2) ? colors.primary : colors.secondary
-            p.fillRoundedRect(bx, by, 34.0, bh, 6.0, col)
+            p.fillRoundedRect(bx, by, min(34.0, max(1.0, slotW - 4.0)), bh, 6.0, col)
         }
         if config.clipEnabled {
             p.restoreClip()
