@@ -105,14 +105,17 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
                 emit_dart_pod_ffi_struct(&mut ffi_body, s, spec)?;
             }
         }
-        emit_dart_pod_option_structs(&mut ffi_body, spec)?;
+        let mut ffi_modules = CodeWriter::with_capacity(8 * 1024);
         for m in &spec.modules {
             let pascal = to_pascal_case(&m.name);
             for (idx, ev) in m.events.iter().enumerate() {
-                emit_dart_module_event_emitter(&mut ffi_body, m, &pascal, idx + 1, ev);
+                emit_dart_module_event_emitter(&mut ffi_modules, m, &pascal, idx + 1, ev);
             }
-            emit_dart_direct_host_ffi_only(&mut ffi_body, m, spec);
+            emit_dart_direct_host_ffi_only(&mut ffi_modules, m, spec);
         }
+        let ffi_modules_str = ffi_modules.into_string();
+        emit_dart_pod_option_structs(&mut ffi_body, spec, &ffi_modules_str)?;
+        ffi_body.push_str(&ffi_modules_str);
         let ffi_str = ffi_body.into_string();
         let import_ffi = spec_needs_dart_ffi(spec);
         let import_isolate = spec_needs_dart_isolate(spec);
@@ -192,15 +195,18 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         }
     }
 
-    emit_dart_pod_option_structs(&mut body, spec)?;
-
+    let mut iface_body = CodeWriter::with_capacity(12 * 1024);
     for m in &spec.modules {
-        emit_dart_module(&mut body, m, spec);
+        emit_dart_module(&mut iface_body, m, spec);
     }
 
     for v in &spec.views {
-        emit_dart_view(&mut body, v, spec);
+        emit_dart_view(&mut iface_body, v, spec);
     }
+    let iface_str = iface_body.into_string();
+
+    emit_dart_pod_option_structs(&mut body, spec, &iface_str)?;
+    body.push_str(&iface_str);
 
     let import_ffi = spec_needs_dart_ffi(spec);
     let import_isolate = spec_needs_dart_isolate(spec);

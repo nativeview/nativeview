@@ -68,12 +68,39 @@ pub(super) fn emit_dart_pod_ffi_struct(
     Ok(())
 }
 
-/// Emits library-private POD Option `ffi.Struct`s (`_NvHybridOpt*`).
+/// Returns true if `ident` appears as a standalone Dart identifier in `haystack`.
+fn ident_appears_in(haystack: &str, ident: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(ident) {
+        let pos = start + rel;
+        let end = pos + ident.len();
+        let before_ok = pos == 0 || !is_ident_byte(bytes[pos - 1]);
+        let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Emits library-private POD Option `ffi.Struct`s (`_NvHybridOpt*`) that are actually
+/// referenced by `used_in` so generated files stay free of `unused_element` warnings.
 pub(super) fn emit_dart_pod_option_structs(
     out: &mut CodeWriter,
     spec: &HybridFileSpec,
+    used_in: &str,
 ) -> Result<(), CodegenError> {
     for (suffix, inner) in spec.collect_pod_option_types(PodOptionScope::Interfaces) {
+        let struct_name = format!("_NvHybridOpt{suffix}");
+        if !ident_appears_in(used_in, &struct_name) {
+            continue;
+        }
         let (ann, field_ty) = if matches!(inner, HybridType::Bool) {
             (Some("@ffi.Uint8()".to_string()), "int".to_string())
         } else {
@@ -82,10 +109,7 @@ pub(super) fn emit_dart_pod_option_structs(
                 dart_ffi_struct_field_type(&inner, spec)?,
             )
         };
-        writeln!(
-            out,
-            "final class _NvHybridOpt{suffix} extends ffi.Struct {{"
-        );
+        writeln!(out, "final class {struct_name} extends ffi.Struct {{");
         writeln!(out, "  @ffi.Uint8()");
         writeln!(out, "  external int isSome;");
         if let Some(ann) = ann {
@@ -142,5 +166,19 @@ fn abi_read(src: &str, ty: &HybridType, depth: usize) -> String {
             format!("List<{}>.generate({len}, ({i}) => {elem_expr})", dart_type(elem))
         }
         _ => src.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ident_appears_in;
+
+    #[test]
+    fn ident_appears_in_respects_identifier_boundaries() {
+        assert!(ident_appears_in("(_NvHybridOptU32 _p0)", "_NvHybridOptU32"));
+        assert!(ident_appears_in("_NvHybridOptU32", "_NvHybridOptU32"));
+        assert!(!ident_appears_in("_NvHybridOptU32Extra _p0", "_NvHybridOptU32"));
+        assert!(!ident_appears_in("my_NvHybridOptU32 _p0", "_NvHybridOptU32"));
+        assert!(!ident_appears_in("ffi.Pointer<ffi.Uint32>", "_NvHybridOptU32"));
     }
 }

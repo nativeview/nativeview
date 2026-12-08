@@ -499,6 +499,7 @@
           "android": "verified",
           "apple": "verified",
           "cxx": "verified",
+          "dart": "verified",
           "gtk": "verified",
           "linux": "cross-verified",
           "qt": "verified",
@@ -806,6 +807,7 @@
         "leaves": {
           "apple": "verified",
           "cxx": "verified",
+          "dart": "verified",
           "gtk": "verified",
           "linux": "cross-verified",
           "qt": "verified",
@@ -1628,6 +1630,7 @@
           "android": "verified",
           "apple": "verified",
           "cxx": "verified",
+          "dart": "verified",
           "web": "verified",
           "windows": "verified"
         },

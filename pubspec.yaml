@@ -65,10 +65,12 @@ workspace:
 
   # Unpublished L1 Modules (publish_to: none)
   - packages/modules/adaptive-paint/dart
+  - packages/modules/app-scene/dart
   - packages/modules/blur/dart
   - packages/modules/blur/flutter
   - packages/modules/canvas/dart
   - packages/modules/canvas/flutter
+  - packages/modules/desktop-menu/dart
   - packages/modules/native-component/dart
   - packages/modules/native-component/flutter
   - packages/modules/notifications/flutter
@@ -82,3 +84,4 @@ workspace:
   - packages/modules/web-auth/flutter
   - packages/modules/webview/dart
   - packages/modules/webview/flutter
+  - packages/modules/widgets/dart
