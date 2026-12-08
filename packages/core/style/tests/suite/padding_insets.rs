@@ -4,7 +4,10 @@
 
 use nativeview_abi::EdgeInsets;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
-use nativeview_style::{E_PAD_INLINE_ANY, E_PAD_PHYS_X, L_PAD_ALL, TypedStyle};
+use nativeview_style::{
+    E_PAD_INLINE_ANY, E_PAD_PHYS_X, L_PAD_ALL, L_PAD_LEFT, L_PAD_RIGHT, StyleOverrideMask,
+    TypedStyle,
+};
 use nativeview_tables::tables::{register_core_tables, Layout};
 
 fn apply_style(style: &TypedStyle) -> (NodeStore, NodeId) {
@@ -198,4 +201,124 @@ fn inherited_direction_logical_padding_uses_sparse_overlay_only_when_asymmetric_
     assert_eq!(lay3.padding_left(), Length::points(71.0));
     assert_eq!(lay3.padding_right(), Length::points(12.0));
     assert_eq!((lay3.padding_phys_left(), lay3.padding_phys_right()), (0.0, 0.0));
+}
+
+#[test]
+fn horizontal_padding_setters_and_merge_clear_stale_padding_phys_x() {
+    let base_with_phys = TypedStyle::new()
+        .padding_inline_start(16.0)
+        .padding_inline_end(4.0)
+        .add_padding_insets(EdgeInsets { top: 0.0, right: 0.0, bottom: 0.0, left: 59.0 });
+    assert_ne!(base_with_phys.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+
+    // Every horizontal physical padding setter must clear E_PAD_PHYS_X and reset padding_phys_x.
+    for overwritten in [
+        base_with_phys.clone().padding(12.0),
+        base_with_phys.clone().padding_xy(12.0, 8.0),
+        base_with_phys.clone().padding_x(12.0),
+        base_with_phys.clone().padding_left(12.0),
+        base_with_phys.clone().padding_right(12.0),
+        base_with_phys.clone().padding_insets(EdgeInsets::all(12.0)),
+    ] {
+        assert_eq!(overwritten.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+        assert_eq!(
+            overwritten.layout_ext().map_or((0.0, 0.0), |e| e.padding_phys_x),
+            (0.0, 0.0),
+        );
+        let (store, node) = apply_style(&overwritten);
+        let lay = store.row::<Layout>(node);
+        assert_eq!((lay.padding_phys_left(), lay.padding_phys_right()), (0.0, 0.0));
+    }
+
+    // Vertical-only padding setters preserve E_PAD_PHYS_X.
+    let vertical_only = base_with_phys.clone().padding_top(10.0).padding_y(6.0);
+    assert_ne!(vertical_only.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+    assert_eq!(
+        vertical_only.layout_ext().map(|e| e.padding_phys_x),
+        Some((59.0, 0.0)),
+    );
+
+    // Merging a style that overwrites horizontal padding clears stale E_PAD_PHYS_X.
+    for other in [
+        TypedStyle::new().padding(20.0),
+        TypedStyle::new().padding_x(20.0),
+        TypedStyle::new().padding_left(20.0),
+        TypedStyle::new().padding_right(20.0),
+    ] {
+        let merged = base_with_phys.clone().merged(&other);
+        assert_eq!(merged.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+        assert_eq!(
+            merged.layout_ext().map_or((0.0, 0.0), |e| e.padding_phys_x),
+            (0.0, 0.0),
+        );
+    }
+
+    // Merging a style that carries its own E_PAD_PHYS_X replaces the previous overlay cleanly.
+    let other_with_phys = TypedStyle::new()
+        .padding_inline_start(10.0)
+        .padding_inline_end(2.0)
+        .add_padding_insets(EdgeInsets { top: 0.0, right: 44.0, bottom: 0.0, left: 0.0 });
+    let merged_phys = base_with_phys.clone().merged(&other_with_phys);
+    assert_ne!(merged_phys.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+    assert_eq!(
+        merged_phys.layout_ext().map(|e| e.padding_phys_x),
+        Some((0.0, 44.0)),
+    );
+
+    // Merging vertical-only padding keeps E_PAD_PHYS_X intact.
+    let merged_v = base_with_phys.clone().merged(&TypedStyle::new().padding_bottom(14.0));
+    assert_ne!(merged_v.layout_ext_mask().bits() & E_PAD_PHYS_X, 0);
+    assert_eq!(
+        merged_v.layout_ext().map(|e| e.padding_phys_x),
+        Some((59.0, 0.0)),
+    );
+}
+
+#[test]
+fn clear_diff_from_resets_padding_phys_x_even_when_override_mask_sets_pad_left_or_right() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        n
+    };
+
+    // Frame 1: un-overridden style writes padding_phys_left = 59.0, padding_phys_right = 0.0.
+    let f1 = TypedStyle::new()
+        .padding_inline_start(16.0)
+        .padding_inline_end(4.0)
+        .add_padding_insets(EdgeInsets { top: 0.0, right: 0.0, bottom: 0.0, left: 59.0 });
+    {
+        let mut tx = store.tx();
+        f1.apply_to_tx(&mut tx, node);
+        tx.commit_into(&mut changes);
+    }
+    let lay1 = store.row::<Layout>(node);
+    assert_eq!((lay1.padding_phys_left(), lay1.padding_phys_right()), (59.0, 0.0));
+
+    // Frame 2: next style drops E_PAD_PHYS_X while standalone modifiers gain explicit
+    // L_PAD_LEFT / L_PAD_RIGHT overrides. `clear_diff_from` MUST still zero padding_phys_{left,right}.
+    let f2 = TypedStyle::new().padding_top(8.0);
+    let mut overrides = StyleOverrideMask::new();
+    overrides.mark_layout(L_PAD_LEFT | L_PAD_RIGHT);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(node)
+            .padding_left(Length::points(10.0))
+            .padding_right(Length::points(12.0));
+        f1.clear_diff_from(Some(&f2), &mut tx, node, Some(&overrides));
+        f2.apply_to_tx_with_prev(Some(&f1), &mut tx, node, Some(&overrides));
+        tx.commit_into(&mut changes);
+    }
+    let lay2 = store.row::<Layout>(node);
+    assert_eq!(lay2.padding_left(), Length::points(10.0));
+    assert_eq!(lay2.padding_right(), Length::points(12.0));
+    assert_eq!(
+        (lay2.padding_phys_left(), lay2.padding_phys_right()),
+        (0.0, 0.0),
+        "dropping E_PAD_PHYS_X with L_PAD_LEFT/RIGHT overrides must still clear padding_phys_*"
+    );
 }

@@ -371,8 +371,7 @@ impl TypedStyle {
             row = row.container_type(ContainerType::Normal);
         }
         if dropped_ext & E_PAD_PHYS_X != 0 {
-            if ov_lm & L_PAD_LEFT == 0 { row = row.padding_phys_left(0.0); }
-            if ov_lm & L_PAD_RIGHT == 0 { row = row.padding_phys_right(0.0); }
+            row = row.padding_phys_left(0.0).padding_phys_right(0.0);
         }
         let _ = row;
     }

@@ -2,13 +2,14 @@
 
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
-use nativeview_tables::tables::Layout;
+use nativeview_tables::tables::{Direction, Layout};
 
 use crate::TaffyStoreLayout;
 
 use super::{
     CompactEdges, DEFAULT_FLASH_TTL, InspectorFlags, InspectorHeatTracker, LayoutWarningFlags,
     MAX_FLASH_RECTS, ResolvedBoxEdges, SceneDirtyKind, compute_layout_warnings, margin_edge_bands,
+    resolve_fallback_box_edges,
 };
 
 #[test]
@@ -211,4 +212,42 @@ fn negative_margin_bands_preserve_perpendicular_positive_margins_and_scroll_warn
     assert!(!w_scroll.contains(LayoutWarningFlags::OVERFLOW_CLIP));
     let w_hidden = compute_layout_warnings(&store, scroller, bb, bb, edges, vp, true, false);
     assert!(w_hidden.contains(LayoutWarningFlags::OVERFLOW_CLIP));
+}
+
+#[test]
+fn resolve_fallback_box_edges_honors_inherited_rtl_logical_and_physical_padding() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (ancestor, safe_box) = {
+        let mut tx = store.tx();
+        let anc = tx.create();
+        let sb = tx.create();
+        tx.set_children(NodeId::ROOT, &[anc]);
+        tx.set_children(anc, &[sb]);
+        tx.edit::<Layout>(anc).direction(Direction::Rtl);
+        tx.edit::<Layout>(sb)
+            .padding_left(Length::points(16.0))
+            .padding_right(Length::points(4.0))
+            .padding_inline_logical(true)
+            .padding_phys_left(59.0)
+            .padding_phys_right(0.0);
+        tx.commit_into(&mut changes);
+        (anc, sb)
+    };
+
+    let bb = LayoutRect { x: 0.0, y: 0.0, width: 300.0, height: 100.0 };
+    // Inherited RTL: physical left = end(4) + phys_left(59) = 63, physical right = start(16) + 0 = 16.
+    let edges_rtl = resolve_fallback_box_edges(&store, safe_box, bb);
+    assert_eq!(edges_rtl.padding, [0.0, 16.0, 0.0, 63.0]);
+    assert_eq!(edges_rtl.content_w, 221.0);
+
+    // Flip ancestor to LTR: physical left = start(16) + phys_left(59) = 75, physical right = end(4) = 4.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(ancestor).direction(Direction::Ltr);
+        tx.commit_into(&mut changes);
+    }
+    let edges_ltr = resolve_fallback_box_edges(&store, safe_box, bb);
+    assert_eq!(edges_ltr.padding, [0.0, 4.0, 0.0, 75.0]);
+    assert_eq!(edges_ltr.content_w, 221.0);
 }

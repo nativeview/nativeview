@@ -203,7 +203,10 @@ impl YogaLayoutEngine {
             let prev_rtl = self.resolved_rtl[idx];
             self.resolved_rtl[idx] = rtl;
             self.resolved_text[idx] = resolve_inherited_text(store, id, parent_text);
-            if prev_rtl != rtl && store.try_row::<Layout>(id).is_some_and(|l| l.padding_phys_left() > 0.0 || l.padding_phys_right() > 0.0) { self.sync_node_props(store, id, 0); }
+            if prev_rtl != rtl && store.try_row::<Layout>(id).is_some_and(|l| l.padding_phys_left() > 0.0 || l.padding_phys_right() > 0.0) {
+                self.sync_node_props(store, id, 0);
+                self.layout_dirty = true;
+            }
 
             if store.is_inline_context_root(id) {
                 let (layout_changed, _) = self.paragraphs.sync_inherited_paragraph(

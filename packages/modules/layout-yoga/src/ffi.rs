@@ -216,6 +216,8 @@ impl NvYogaLayoutProps {
             let (base_l, base_r) = if rtl { (ext.pad_end, ext.pad_start) } else { (ext.pad_start, ext.pad_end) };
             self.pad_left = base_l + ex_l;
             self.pad_right = base_r + ex_r;
+            ext.has_pad_start = 0;
+            ext.has_pad_end = 0;
             ext.pad_start = 0.0;
             ext.pad_end = 0.0;
         } else {
@@ -477,5 +479,46 @@ mod tests {
             NvYogaLayoutExt::from_store(None, store.try_row::<Visual>(id).as_ref(), store.try_row::<Scroll>(id).as_ref()).overflow,
             1
         );
+    }
+
+    #[test]
+    fn apply_padding_insets_clears_logical_edge_presence_flags_when_folding_to_physical() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let id = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.edit::<nativeview_tables::tables::Layout>(n)
+                .padding_left(Length::points(16.0))
+                .padding_right(Length::points(4.0))
+                .padding_inline_logical(true)
+                .padding_phys_left(59.0)
+                .padding_phys_right(0.0);
+            tx.commit_into(&mut changes);
+            n
+        };
+        let l = store.try_row::<nativeview_tables::tables::Layout>(id).expect("Layout row");
+
+        // Zero physical insets keep Yoga's native YGEdgeStart / YGEdgeEnd flags enabled.
+        let mut props_zero = NvYogaLayoutProps::from_store_layout(&l);
+        let mut ext_zero = NvYogaLayoutExt::from_store(Some(&l), None, None);
+        props_zero.apply_padding_insets(&mut ext_zero, true, true, 0.0, 0.0);
+        assert_eq!((ext_zero.has_pad_start, ext_zero.has_pad_end), (1, 1));
+        assert_eq!((ext_zero.pad_start, ext_zero.pad_end), (16.0, 4.0));
+
+        // Non-zero physical insets fold into pad_left/pad_right and clear has_pad_{start,end}
+        // so Yoga sets YGEdgeStart/YGEdgeEnd = YGUndefined instead of 0.0f.
+        let mut props_rtl = NvYogaLayoutProps::from_store_layout(&l);
+        let mut ext_rtl = NvYogaLayoutExt::from_store(Some(&l), None, None);
+        props_rtl.apply_padding_insets(&mut ext_rtl, true, true, 59.0, 0.0);
+        assert_eq!((props_rtl.pad_left, props_rtl.pad_right), (63.0, 16.0));
+        assert_eq!((ext_rtl.has_pad_start, ext_rtl.has_pad_end), (0, 0));
+        assert_eq!((ext_rtl.pad_start, ext_rtl.pad_end), (0.0, 0.0));
+
+        let mut props_ltr = NvYogaLayoutProps::from_store_layout(&l);
+        let mut ext_ltr = NvYogaLayoutExt::from_store(Some(&l), None, None);
+        props_ltr.apply_padding_insets(&mut ext_ltr, true, false, 59.0, 0.0);
+        assert_eq!((props_ltr.pad_left, props_ltr.pad_right), (75.0, 4.0));
+        assert_eq!((ext_ltr.has_pad_start, ext_ltr.has_pad_end), (0, 0));
     }
 }

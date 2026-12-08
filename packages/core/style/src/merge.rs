@@ -79,6 +79,9 @@ impl TypedStyle {
             if lm & L_PAD_RIGHT != 0 { self.layout.padding.right = l.padding.right; }
             if lm & L_PAD_BOTTOM != 0 { self.layout.padding.bottom = l.padding.bottom; }
             if lm & L_PAD_LEFT != 0 { self.layout.padding.left = l.padding.left; }
+            if lm & (L_PAD_LEFT | L_PAD_RIGHT) != 0 {
+                self.clear_padding_phys_x();
+            }
             if lm & L_MAR_TOP != 0 { self.layout.margin.top = l.margin.top; }
             if lm & L_MAR_RIGHT != 0 { self.layout.margin.right = l.margin.right; }
             if lm & L_MAR_BOTTOM != 0 { self.layout.margin.bottom = l.margin.bottom; }

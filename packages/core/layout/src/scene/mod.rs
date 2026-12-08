@@ -6,6 +6,7 @@
 //! export, `SkiaBackend` adds painting, text focus, and motion, and `nativeview-runtime` adds the
 //! zero-copy `NvSceneView` publisher (the only one) and C ABI.
 
+mod cascade_support;
 mod close_request;
 mod commit;
 mod focus_recovery;

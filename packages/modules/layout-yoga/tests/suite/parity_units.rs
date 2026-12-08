@@ -542,3 +542,92 @@ fn scroll_shrink_preservation_negative_and_incremental_flip_cases() {
         yoga.layout_of(dyn_child)
     );
 }
+
+#[test]
+fn inherited_rtl_with_logical_padding_and_physical_padding_insets_honors_both_and_toggles() {
+    use nativeview_tables::tables::Direction;
+
+    if !require_yoga_or_skip() {
+        return;
+    }
+
+    let mut store = NodeStore::new();
+    let mut taffy = TaffyStoreLayout::new();
+    let mut yoga = YogaLayoutEngine::new().expect("real RN Yoga");
+    let mut changes = ChangeSet::default();
+    let (ancestor, safe_box, child) = {
+        let mut tx = store.tx();
+        let ancestor = tx.create();
+        let safe_box = tx.create();
+        let child = tx.create();
+        tx.set_children(NodeId::ROOT, &[ancestor]);
+        tx.set_children(ancestor, &[safe_box]);
+        tx.set_children(safe_box, &[child]);
+
+        // Ancestor sets explicit RTL; `safe_box` inherits direction, has logical
+        // `padding_inline_start=16, padding_inline_end=4` plus physical left notch `59`.
+        tx.edit::<Layout>(ancestor)
+            .width(Length::points(300.0))
+            .height(Length::points(100.0))
+            .direction(Direction::Rtl);
+        tx.edit::<Layout>(safe_box)
+            .width(Length::points(300.0))
+            .height(Length::points(100.0))
+            .padding_left(Length::points(16.0))
+            .padding_right(Length::points(4.0))
+            .padding_inline_logical(true)
+            .padding_phys_left(59.0)
+            .padding_phys_right(0.0);
+        tx.edit::<Layout>(child)
+            .width(Length::percent(100.0))
+            .height(Length::points(20.0));
+        tx.commit_into(&mut changes);
+        (ancestor, safe_box, child)
+    };
+
+    let vp = Viewport { width: 300.0, height: 100.0, scale_factor: 1.0 };
+    taffy.sync_changes(&store, &changes);
+    yoga.sync_changes(&store, &changes);
+    assert!(taffy.compute_layout(&store, NodeId::ROOT, vp));
+    assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+
+    // Inherited RTL: physical left = end(4) + notch(59) = 63, right = start(16) + 0 = 16.
+    // Child fills remaining width: 300 - 63 - 16 = 221, starting at x = 63.
+    let y_rtl = yoga.layout_of(child).expect("yoga child laid out in RTL");
+    assert_eq!((y_rtl.x, y_rtl.width), (63.0, 221.0));
+    assert_rect_parity("rtl_left_notch", child, taffy.layout_of(child).unwrap(), y_rtl);
+
+    // Toggle ancestor to LTR: physical left = start(16) + notch(59) = 75, right = end(4) = 4.
+    changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(ancestor).direction(Direction::Ltr);
+        tx.commit_into(&mut changes);
+    }
+    taffy.sync_changes(&store, &changes);
+    yoga.sync_changes(&store, &changes);
+    assert!(taffy.compute_layout(&store, NodeId::ROOT, vp));
+    assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+    let y_ltr = yoga.layout_of(child).expect("yoga child laid out in LTR");
+    assert_eq!((y_ltr.x, y_ltr.width), (75.0, 221.0));
+    assert_rect_parity("ltr_left_notch", child, taffy.layout_of(child).unwrap(), y_ltr);
+
+    // Switch notch to right side (left=0, right=44) under RTL:
+    // physical left = end(4) + 0 = 4, physical right = start(16) + 44 = 60, width = 236, x = 4.
+    changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(ancestor).direction(Direction::Rtl);
+        tx.edit::<Layout>(safe_box)
+            .padding_phys_left(0.0)
+            .padding_phys_right(44.0);
+        tx.commit_into(&mut changes);
+    }
+    taffy.sync_changes(&store, &changes);
+    yoga.sync_changes(&store, &changes);
+    assert!(taffy.compute_layout(&store, NodeId::ROOT, vp));
+    assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+    let y_rtl_r = yoga.layout_of(child).expect("yoga child laid out in RTL right notch");
+    assert_eq!((y_rtl_r.x, y_rtl_r.width), (4.0, 236.0));
+    assert_rect_parity("rtl_right_notch", child, taffy.layout_of(child).unwrap(), y_rtl_r);
+}

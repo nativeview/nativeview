@@ -12,7 +12,8 @@ use nativeview_abi::ReprEnum;
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    Display, Isolation, Layout as NvLayout, Position, TextContent, Visual, is_translucent_opacity,
+    Direction, Display, Isolation, Layout as NvLayout, Position, TextContent, Visual,
+    is_translucent_opacity,
 };
 
 use crate::scene::{StackingStyleSource, ZOrder};
@@ -205,24 +206,58 @@ pub fn resolve_fallback_box_edges(
                 0.0
             }
         };
+        let is_rtl = if l.padding_inline_logical() || l.margin_inline_logical() {
+            let mut cur = Some(id);
+            let mut rtl = false;
+            for _ in 0..MAX_TREE_DEPTH {
+                let Some(node) = cur else {
+                    break;
+                };
+                match store
+                    .try_row::<NvLayout>(node)
+                    .map_or(Direction::Inherit, |r| r.direction())
+                {
+                    Direction::Ltr => break,
+                    Direction::Rtl => {
+                        rtl = true;
+                        break;
+                    }
+                    Direction::Inherit => cur = store.parent(node).filter(|&p| p != node),
+                }
+            }
+            rtl
+        } else {
+            false
+        };
+        let (mut ml, mut mr) = (px(l.margin_left()), px(l.margin_right()));
+        if l.margin_inline_logical() && is_rtl {
+            core::mem::swap(&mut ml, &mut mr);
+        }
         edges.margin = [
             px(l.margin_top()),
-            px(l.margin_right()),
+            mr,
             px(l.margin_bottom()),
-            px(l.margin_left()),
+            ml,
         ];
-        edges.padding = [
-            px(l.padding_top()).max(0.0),
-            px(l.padding_right()).max(0.0),
-            px(l.padding_bottom()).max(0.0),
+        let (mut pl, mut pr) = (
             px(l.padding_left()).max(0.0),
-        ];
+            px(l.padding_right()).max(0.0),
+        );
+        if l.padding_inline_logical() && is_rtl {
+            core::mem::swap(&mut pl, &mut pr);
+        }
         if l.padding_phys_right().is_finite() && l.padding_phys_right() > 0.0 {
-            edges.padding[1] += l.padding_phys_right();
+            pr += l.padding_phys_right();
         }
         if l.padding_phys_left().is_finite() && l.padding_phys_left() > 0.0 {
-            edges.padding[3] += l.padding_phys_left();
+            pl += l.padding_phys_left();
         }
+        edges.padding = [
+            px(l.padding_top()).max(0.0),
+            pr,
+            px(l.padding_bottom()).max(0.0),
+            pl,
+        ];
     }
     if let Some(v) = store.try_row::<Visual>(id) {
         let bw = v.border_width();
