@@ -191,16 +191,7 @@ class ShowcaseController(
         return try {
             val sid = host.openSurface(SURFACE_TOKEN, spec)
             synchronized(stateLock) {
-                _surfaces[sid] = TrackedSurface(
-                    id = sid,
-                    key = spec.surfaceKey,
-                    role = spec.role,
-                    title = spec.title,
-                    bounds = spec.initialBounds,
-                    state = SceneState.Normal,
-                    closePending = false,
-                    hibernateOnDismiss = spec.hibernateOnDismiss,
-                )
+                upsertTrackedSurfaceLocked(sid, spec)
                 _selectedSurfaceId = sid
                 _lastError = null
                 _lastErrorStatus = null
@@ -223,16 +214,7 @@ class ShowcaseController(
             val sid = host.toggleSurface(SURFACE_TOKEN, spec)
             synchronized(stateLock) {
                 if (sid != null) {
-                    _surfaces[sid] = TrackedSurface(
-                        id = sid,
-                        key = spec.surfaceKey,
-                        role = spec.role,
-                        title = spec.title,
-                        bounds = spec.initialBounds,
-                        state = SceneState.Normal,
-                        closePending = false,
-                        hibernateOnDismiss = spec.hibernateOnDismiss,
-                    )
+                    upsertTrackedSurfaceLocked(sid, spec)
                     _selectedSurfaceId = sid
                     _lastOperation = "Toggled ON ${spec.role.name} '${spec.surfaceKey}' (#$sid)"
                     recordLocked("toggleSurface", "ON sid=$sid key=${spec.surfaceKey}", "OK")
@@ -337,13 +319,24 @@ class ShowcaseController(
     }
 
     fun closeSurface(surfaceId: Int, force: Boolean): Boolean {
+        synchronized(stateLock) {
+            recordLocked("closeSurface", "sid=$surfaceId force=$force", "REQ")
+        }
         return try {
             host.closeSurface(SURFACE_TOKEN, surfaceId, force)
             synchronized(stateLock) {
                 _lastError = null
                 _lastErrorStatus = null
-                _lastOperation = if (force) "Force-closed #$surfaceId" else "Close requested for #$surfaceId"
-                recordLocked("closeSurface", "sid=$surfaceId force=$force", "OK")
+                if (force) {
+                    _lastOperation = "Force-closed #$surfaceId"
+                } else if (_surfaces.containsKey(surfaceId)) {
+                    val surface = _surfaces[surfaceId]
+                    if (surface?.closePending == true) {
+                        _lastOperation = "Close requested for #$surfaceId"
+                    } else if (surface?.state == SceneState.Hibernated) {
+                        _lastOperation = "Hibernated #$surfaceId"
+                    }
+                }
             }
             notifyChanged()
             true
@@ -494,6 +487,24 @@ class ShowcaseController(
     private fun notifyChanged() {
         val cb = synchronized(stateLock) { if (disposed) null else _onChanged }
         cb?.invoke()
+    }
+
+    private fun upsertTrackedSurfaceLocked(sid: Int, spec: SurfaceOpenSpec) {
+        val existing = _surfaces[sid]
+        _surfaces[sid] = if (existing != null) {
+            existing.copy(state = SceneState.Normal, closePending = false)
+        } else {
+            TrackedSurface(
+                id = sid,
+                key = spec.surfaceKey,
+                role = spec.role,
+                title = spec.title,
+                bounds = spec.initialBounds,
+                state = SceneState.Normal,
+                closePending = false,
+                hibernateOnDismiss = spec.hibernateOnDismiss,
+            )
+        }
     }
 
     private fun recordFailure(action: String, code: Int, message: String) {

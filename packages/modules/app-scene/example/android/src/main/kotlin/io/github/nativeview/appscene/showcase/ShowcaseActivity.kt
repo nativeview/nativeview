@@ -15,6 +15,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.nativeview.appscene.AndroidAppSceneHost
 import io.github.nativeview.hybrid.AppPresence
 import io.github.nativeview.hybrid.NvAppSceneSurfacePolicy
 import io.github.nativeview.hybrid.SceneState
@@ -74,12 +75,20 @@ class ShowcaseActivity : Activity() {
     internal lateinit var palette: ShowcasePalette
         private set
 
+    var launchedSurfaceId: Int? = null
+        private set
+    var launchedSurfaceKey: String? = null
+        private set
+    var launchedSurfaceTitle: String? = null
+        private set
+
     private lateinit var badgeInput: EditText
     private lateinit var titleInput: EditText
     private lateinit var vetoCheck: CheckBox
     private lateinit var statusText: TextView
     private lateinit var displaysText: TextView
     private lateinit var surfacesText: TextView
+    private lateinit var surfacesListContainer: LinearLayout
     private lateinit var logText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,13 +97,25 @@ class ShowcaseActivity : Activity() {
             Configuration.UI_MODE_NIGHT_YES
         palette = if (isDark) ShowcasePalette.Dark else ShowcasePalette.Light
 
+        val extraId = intent?.getIntExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_ID, 0) ?: 0
+        val extraKey = intent?.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_KEY)?.takeIf { it.isNotEmpty() }
+        val extraTitle = intent?.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_TITLE)?.takeIf { it.isNotEmpty() }
+        if (extraId > 0) {
+            launchedSurfaceId = extraId
+            launchedSurfaceKey = extraKey
+            launchedSurfaceTitle = extraTitle
+            title = extraTitle ?: "Secondary #$extraId"
+        }
+
         controller = ShowcaseController(context = applicationContext, activity = this)
         savedInstanceState?.let { state ->
             controller.vetoCloseRequests = state.getBoolean(KEY_VETO, false)
         }
 
         val initialBadge = savedInstanceState?.getString(KEY_DRAFT_BADGE) ?: "3"
-        val initialTitle = savedInstanceState?.getString(KEY_DRAFT_TITLE) ?: DEFAULT_SURFACE_TITLE
+        val initialTitle = savedInstanceState?.getString(KEY_DRAFT_TITLE)
+            ?: launchedSurfaceTitle
+            ?: DEFAULT_SURFACE_TITLE
 
         setContentView(buildUi(initialBadge, initialTitle))
         controller.onChanged = {
@@ -104,6 +125,18 @@ class ShowcaseActivity : Activity() {
                 }
             }
         }
+        renderState()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        controller.refreshCapabilitiesAndDisplays()
+        renderState()
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        controller.refreshCapabilitiesAndDisplays()
         renderState()
     }
 
@@ -141,12 +174,30 @@ class ShowcaseActivity : Activity() {
         column.addView(
             TextView(this).apply {
                 contentDescription = TAG_HEADING
-                text = "NV App Scene Showcase"
+                text = launchedSurfaceId?.let { sid ->
+                    val label = launchedSurfaceTitle ?: "Secondary #$sid"
+                    "NV App Scene Secondary — $label (#$sid)"
+                } ?: "NV App Scene Showcase"
                 textSize = 20f
                 setTextColor(palette.primaryText)
                 setTypeface(null, Typeface.BOLD)
             },
         )
+        launchedSurfaceId?.let { sid ->
+            val keyLabel = launchedSurfaceKey ?: "secondary"
+            val titleLabel = launchedSurfaceTitle ?: "Secondary #$sid"
+            val bannerCard = makeCard("Adjacent Secondary Surface Identity")
+            bannerCard.addView(
+                TextView(this).apply {
+                    contentDescription = TAG_SECONDARY_BANNER
+                    text = "surfaceId=#$sid  key=\"$keyLabel\"  title=\"$titleLabel\""
+                    textSize = 12f
+                    setTextColor(palette.primaryText)
+                    typeface = Typeface.MONOSPACE
+                },
+            )
+            column.addView(bannerCard)
+        }
         column.addView(
             TextView(this).apply {
                 text = "AndroidAppSceneHost · Policy caps: key=${NvAppSceneSurfacePolicy.MAX_SURFACE_KEY_BYTES}B, " +
@@ -243,6 +294,11 @@ class ShowcaseActivity : Activity() {
             setPadding(0, dp(4), 0, dp(4))
         }
         surfaceCard.addView(surfacesText)
+        surfacesListContainer = LinearLayout(this).apply {
+            contentDescription = TAG_SURFACE_LIST
+            orientation = LinearLayout.VERTICAL
+        }
+        surfaceCard.addView(surfacesListContainer)
         column.addView(surfaceCard)
 
         val controlCard = makeCard("Selected Surface Controls")
@@ -441,6 +497,32 @@ class ShowcaseActivity : Activity() {
                 if (s.closePending) " [CLOSE_PENDING]" else ""
         }.ifEmpty { "(no open surfaces)" }
 
+        surfacesListContainer.removeAllViews()
+        for (s in controller.surfaces) {
+            val isSelected = s.id == selectedId
+            val prefix = if (isSelected) "* " else ""
+            val rowBtn = makeButton("$prefix#${s.id} [${s.role.name}] ${s.title}") {
+                controller.selectedSurfaceId = s.id
+                titleInput.setText(s.title)
+                renderState()
+            }.apply {
+                contentDescription = "$TAG_SURFACE_ROW_PREFIX${s.id}"
+                typeface = Typeface.create(Typeface.MONOSPACE, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(6).toFloat()
+                    setColor(palette.buttonBg)
+                    setStroke(dp(if (isSelected) 2 else 1), if (isSelected) palette.primaryText else palette.cardBorder)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    topMargin = dp(4)
+                }
+            }
+            surfacesListContainer.addView(rowBtn)
+        }
+
         logText.text = controller.events.joinToString("\n") { ev ->
             "#${ev.sequence} [${ev.action}] ${ev.status}: ${ev.detail}"
         }.ifEmpty { "(no events)" }
@@ -451,9 +533,12 @@ class ShowcaseActivity : Activity() {
     companion object {
         const val TAG_ROOT = "app_scene_root"
         const val TAG_HEADING = "app_scene_heading"
+        const val TAG_SECONDARY_BANNER = "app_scene_secondary_banner"
         const val TAG_STATUS = "app_scene_status"
         const val TAG_DISPLAYS = "app_scene_displays"
         const val TAG_SURFACES = "app_scene_surfaces"
+        const val TAG_SURFACE_LIST = "app_scene_surface_list"
+        const val TAG_SURFACE_ROW_PREFIX = "surface_row:"
         const val TAG_BADGE_INPUT = "app_scene_badge_input"
         const val TAG_TITLE_INPUT = "app_scene_title_input"
         const val TAG_VETO_CHECK = "app_scene_veto_check"

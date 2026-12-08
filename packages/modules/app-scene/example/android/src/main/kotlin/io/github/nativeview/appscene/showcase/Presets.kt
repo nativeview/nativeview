@@ -44,7 +44,10 @@ enum class ValidationProbe(val label: String) {
     FLYOUT_NO_ANCHOR("Flyout anchor=None"),
     OVERSIZED_BADGE("Badge > cap"),
     CONTROL_CHAR_BADGE("Ctrl char badge"),
+    OVERSIZED_PROPS("Props > cap"),
     ZERO_ID_FOCUS("Focus id=0"),
+    ZERO_ID_TITLE("Title id=0"),
+    INVALID_SET_BOUNDS("Invalid bounds"),
     REANCHOR_NONE("Reanchor None");
 
     fun invoke(host: AndroidAppSceneHost, surfaceToken: Long) {
@@ -107,7 +110,15 @@ enum class ValidationProbe(val label: String) {
                 "9".repeat(NvAppSceneSurfacePolicy.MAX_APP_BADGE_BYTES + 1),
             )
             CONTROL_CHAR_BADGE -> host.setAppBadge(surfaceToken, "1\u0007")
+            OVERSIZED_PROPS -> host.openSurface(
+                surfaceToken,
+                ShowcasePresets.primarySpec(key = "probe-props").copy(
+                    initialProps = ByteArray(NvAppSceneSurfacePolicy.MAX_INITIAL_PROPS_BYTES + 1),
+                ),
+            )
             ZERO_ID_FOCUS -> host.focusSurface(surfaceToken, 0)
+            ZERO_ID_TITLE -> host.setSurfaceTitle(surfaceToken, 0, "Title")
+            INVALID_SET_BOUNDS -> host.setSurfaceBounds(surfaceToken, 1, ScreenRect(0f, 0f, 0f, 100f))
             REANCHOR_NONE -> host.reanchorFlyout(
                 surfaceToken,
                 FlyoutReanchorSpec(
