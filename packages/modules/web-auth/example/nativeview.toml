@@ -1,0 +1,10 @@
+[app]
+name = "NV WebAuth Showcase"
+id = "io.github.nativeview.webauth.showcase"
+executable = "NvWebAuthShowcase"
+width = 760
+height = 640
+
+[web]
+root = "web"
+index = "index.html"

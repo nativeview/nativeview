@@ -5,12 +5,12 @@ name = "nativeview-example-share-showcase"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Standalone interactive share showcase built on nativeview-view, nativeview-ui, and nativeview-share across Skia desktop and Web."
+description = "Standalone interactive share showcase built on nativeview-view, nativeview-ui, and nativeview-share across Skia desktop, iOS, and Web."
 publish = false
 
 [lib]
 name = "nativeview_share_showcase"
-crate-type = ["rlib", "cdylib"]
+crate-type = ["rlib", "staticlib", "cdylib"]
 
 [[bin]]
 name = "share-showcase"
@@ -28,6 +28,8 @@ web = [
 [dependencies]
 nativeview-abi = { path = "../../../core/abi" }
 nativeview-app = { path = "../../../core/app" }
+nativeview-engine = { path = "../../../core/engine" }
+nativeview-interop = { path = "../../../core/interop" }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-share = { path = ".." }
 nativeview-style = { path = "../../../core/style" }
@@ -41,11 +43,10 @@ nativeview-share-web = { path = "../web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Window"], optional = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
 nativeview-backend-web-runtime = { path = "../../../backends/web-runtime" }
-nativeview-engine = { path = "../../../core/engine" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-backend-headless = { path = "../../../backends/headless" }

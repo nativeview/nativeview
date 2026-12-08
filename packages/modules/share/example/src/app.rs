@@ -1,15 +1,16 @@
 //! Interactive `view!` UI for the standalone `nativeview-share` showcase.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
+use nativeview_interop::traits::{use_trait, SafeAreaInsets};
 use nativeview_reactive::{create_effect, SharedSignal};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::FlexWrap;
+use nativeview_tables::tables::{FlexWrap, OverflowWrap, ScrollAxes};
 use nativeview_ui::{
     use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
-use nativeview_view::{component, view, AnyView, View};
+use nativeview_view::{component, view, AnyView, ScrollProps, View};
 
 use crate::actions::{trigger_check_can_share, trigger_share};
 use crate::state::{OutcomeKind, ShareSnapshot, SHARE_PRESETS};
@@ -92,16 +93,31 @@ pub fn ShareShowcaseApp() -> impl View {
         }) {
             Node(
                 test_id: "share-showcase-root",
+                with: ScrollProps::new().axes(ScrollAxes::Vertical),
                 style: move || {
                     let theme = use_theme();
-                    TypedStyle::col()
+                    TypedStyle::new()
                         .width_pct(100.0)
-                        .max_width_px(740.0)
-                        .padding(16.0)
-                        .gap(12.0)
+                        .height_pct(100.0)
                         .bg(theme.surface.base)
                 },
             ) {
+                Node(
+                    style: move || {
+                        let safe = use_trait::<SafeAreaInsets>();
+                        let insets = EdgeInsets {
+                            top: 16.0 + safe.top,
+                            right: 16.0 + safe.right,
+                            bottom: 24.0 + safe.bottom,
+                            left: 16.0 + safe.left,
+                        };
+                        TypedStyle::col()
+                            .width_pct(100.0)
+                            .max_width_px(740.0)
+                            .padding_insets(insets)
+                            .gap(12.0)
+                    },
+                ) {
                 Node(
                     style: TypedStyle::row()
                         .width_pct(100.0)
@@ -237,7 +253,10 @@ pub fn ShareShowcaseApp() -> impl View {
                             test_id: "preview-text",
                             style: move || {
                                 let theme = use_theme();
-                                TypedStyle::new().color(theme.text.secondary).font_size(12.0)
+                                TypedStyle::new()
+                                    .color(theme.text.secondary)
+                                    .font_size(12.0)
+                                    .overflow_wrap(OverflowWrap::BreakWord)
                             },
                         )
                         Text(
@@ -248,7 +267,10 @@ pub fn ShareShowcaseApp() -> impl View {
                             test_id: "preview-url",
                             style: move || {
                                 let theme = use_theme();
-                                TypedStyle::new().color(theme.text.secondary).font_size(12.0)
+                                TypedStyle::new()
+                                    .color(theme.text.secondary)
+                                    .font_size(12.0)
+                                    .overflow_wrap(OverflowWrap::BreakWord)
                             },
                         )
                         Text(
@@ -348,7 +370,10 @@ pub fn ShareShowcaseApp() -> impl View {
                         test_id: "share-outcome-readout",
                         style: move || {
                             let theme = use_theme();
-                            TypedStyle::new().color(theme.text.primary).font_size(12.0)
+                            TypedStyle::new()
+                                .color(theme.text.primary)
+                                .font_size(12.0)
+                                .overflow_wrap(OverflowWrap::BreakWord)
                         },
                     )
                     Text(
@@ -364,9 +389,13 @@ pub fn ShareShowcaseApp() -> impl View {
                         test_id: "share-status-readout",
                         style: move || {
                             let theme = use_theme();
-                            TypedStyle::new().color(theme.text.secondary).font_size(11.0)
+                            TypedStyle::new()
+                                .color(theme.text.secondary)
+                                .font_size(11.0)
+                                .overflow_wrap(OverflowWrap::BreakWord)
                         },
                     )
+                }
                 }
             }
         }

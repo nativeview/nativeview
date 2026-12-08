@@ -1,0 +1,10 @@
+[app]
+name = "NV Share Showcase"
+id = "io.github.nativeview.share.showcase"
+executable = "NvShareShowcase"
+width = 760
+height = 560
+
+[web]
+root = "web"
+index = "index.html"

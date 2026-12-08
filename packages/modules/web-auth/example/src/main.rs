@@ -1,6 +1,6 @@
 //! CLI entrypoint for the standalone `nativeview-web-auth` desktop Skia showcase.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 enum WebAuthCliMode {
     Desktop,
     Help,
@@ -9,7 +9,7 @@ enum WebAuthCliMode {
     },
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn parse_cli(args: impl Iterator<Item = String>) -> Result<WebAuthCliMode, String> {
     let mut mode = WebAuthCliMode::Desktop;
     let mut iter = args;
@@ -37,7 +37,7 @@ fn parse_cli(args: impl Iterator<Item = String>) -> Result<WebAuthCliMode, Strin
     Ok(mode)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match parse_cli(std::env::args().skip(1))? {
         WebAuthCliMode::Help => {
@@ -65,5 +65,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn main() {}

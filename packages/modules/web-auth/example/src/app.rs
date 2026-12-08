@@ -1,15 +1,16 @@
 //! Interactive `view!` UI for the standalone `nativeview-web-auth` showcase.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
-use nativeview_reactive::SharedSignal;
+use nativeview_interop::traits::{use_trait, SafeAreaInsets};
+use nativeview_reactive::{create_effect, SharedSignal};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::FlexWrap;
+use nativeview_tables::tables::{FlexWrap, OverflowWrap, ScrollAxes};
 use nativeview_ui::{
     use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
-use nativeview_view::{component, view, AnyView, View};
+use nativeview_view::{component, view, AnyView, ScrollProps, View};
 
 use crate::actions::{
     trigger_cancel_session, trigger_check_can_authenticate, trigger_sign_in,
@@ -26,10 +27,14 @@ pub fn WebAuthShowcaseApp() -> impl View {
     let shared_snap = SharedSignal::new(WebAuthSnapshot::default());
     let snap = shared_snap.subscribe();
 
-    // Probe initial `can_authenticate()` status on mount when the host is already bound.
-    if host.peek_env().is_some() {
-        trigger_check_can_authenticate(&host, &snap);
-    }
+    // Probe initial `can_authenticate()` status on mount and whenever the Direct-FFI host binds/rebinds.
+    let host_init = host.clone();
+    let snap_init = snap.clone();
+    create_effect(move || {
+        if host_init.env().is_some() {
+            trigger_check_can_authenticate(&host_init, &snap_init);
+        }
+    });
 
     let url_buttons: Vec<AnyView> = AUTH_URL_PRESETS
         .into_iter()
@@ -120,16 +125,31 @@ pub fn WebAuthShowcaseApp() -> impl View {
         }) {
             Node(
                 test_id: "web-auth-showcase-root",
+                with: ScrollProps::new().axes(ScrollAxes::Vertical),
                 style: move || {
                     let theme = use_theme();
-                    TypedStyle::col()
+                    TypedStyle::new()
                         .width_pct(100.0)
-                        .max_width_px(740.0)
-                        .padding(16.0)
-                        .gap(12.0)
+                        .height_pct(100.0)
                         .bg(theme.surface.base)
                 },
             ) {
+                Node(
+                    style: move || {
+                        let safe = use_trait::<SafeAreaInsets>();
+                        let insets = EdgeInsets {
+                            top: 16.0 + safe.top,
+                            right: 16.0 + safe.right,
+                            bottom: 24.0 + safe.bottom,
+                            left: 16.0 + safe.left,
+                        };
+                        TypedStyle::col()
+                            .width_pct(100.0)
+                            .max_width_px(740.0)
+                            .padding_insets(insets)
+                            .gap(12.0)
+                    },
+                ) {
                 Node(
                     style: TypedStyle::row()
                         .width_pct(100.0)
@@ -231,6 +251,7 @@ pub fn WebAuthShowcaseApp() -> impl View {
                             TypedStyle::new()
                                 .color(theme.text.secondary)
                                 .font_size(11.0)
+                                .overflow_wrap(OverflowWrap::BreakWord)
                         },
                     )
                     Node(
@@ -414,6 +435,7 @@ pub fn WebAuthShowcaseApp() -> impl View {
                             TypedStyle::new()
                                 .color(theme.text.secondary)
                                 .font_size(12.0)
+                                .overflow_wrap(OverflowWrap::BreakWord)
                         },
                     )
                     Text(
@@ -424,6 +446,7 @@ pub fn WebAuthShowcaseApp() -> impl View {
                             TypedStyle::new()
                                 .color(theme.text.secondary)
                                 .font_size(12.0)
+                                .overflow_wrap(OverflowWrap::BreakWord)
                         },
                     )
                     Text(
@@ -439,8 +462,10 @@ pub fn WebAuthShowcaseApp() -> impl View {
                             TypedStyle::new()
                                 .color(theme.text.secondary)
                                 .font_size(11.0)
+                                .overflow_wrap(OverflowWrap::BreakWord)
                         },
                     )
+                }
                 }
             }
         }
