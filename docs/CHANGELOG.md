@@ -4,6 +4,23 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Waves 3.67–3.75 — Android, Desktop Qt 6 / GTK4 / Linux, Web/WASM, & iOS Simulator Module Showcases + Security/Lifecycle Hardening (`packages/modules/*`, `packages/framework/{mdx,docs}`)
+
+- **Standalone Android & Android TV Showcases (`system-env`, `linking`, `notifications`, `haptics`, `clipboard`, `filesystem`, `secure-store`, `webview`, `tv`, `video`)**:
+  - Added runnable standalone Android SDK Views showcase apps with Robolectric unit/UI tests across `system-env`, `linking`, `notifications`, `haptics`, `clipboard`, `filesystem`, `secure-store`, `webview`, `video`, and `tv` (`LEANBACK_LAUNCHER` D-pad + predictive back), all registered in `gradle/test-settings.gradle.kts` (`[INV:android-test-settings-sync]`).
+  - Added single-source Java `NvDeepLinkPolicy` and hardened core Android leaves: marshaled `JsBridge.postMessage` onto the main thread in `webview/android`, aligned RFC 3986 authority/port/scheme validation in `linking/android/UrlValidator.java`, and hardened `video/android` container cleanup and thread-safe event marshaling.
+- **Standalone Qt 6 Widgets, GTK4, & Linux GIO Showcases (`desktop-menu`, `clipboard`, `linking`, `system-env`, `filesystem`, `app-scene`, `secure-store`, `notifications`)**:
+  - Added standalone CMake C++20/C11 Qt 6 Widgets and GTK4 showcases with CTest suites across `desktop-menu`, `clipboard`, `linking` (Qt 6 + POSIX `AF_UNIX` IPC), `system-env`, `filesystem`, and `app-scene`, plus standalone Linux GTK4 + GIO showcases for `secure-store` (`org.freedesktop.secrets`) and `notifications` (D-Bus).
+  - Fixed root-cause bugs exposed during live self-tests and adversarial reviews: routed `linking/linux/core.c` outgoing URL checks through `nv_linking_c_validate_outgoing_url(..., deny_blocked_schemes = 1)` across GIO, `xdg-open`, and fallback paths; tightened RFC 3986 authority/port checks in `packages/modules/linking/cxx/include/nv/linking/url_validate_c.h`; and fixed a use-after-move in `clipboard/qt/Core.cpp` async write validation.
+- **Web/WASM `accessibility` Showcase (`packages/modules/accessibility/example/`)**:
+  - Added runnable Web/WASM showcase exercising `TableSemanticsWebSystem` and `SetSemanticsWebSystem` with WAI-ARIA 1.2 table/list/region roles and keyboard activation, verified live in headless Chrome.
+- **Standalone iOS Simulator SwiftUI Showcase (`packages/modules/video/example/ios/`)**:
+  - Extended `packages/modules/video/example/macos/` `ShowcaseKit` to `.iOS(.v16)` with `#if canImport(UIKit)` `AVPlayerLayer` mounting and responsive portrait layout, and added runnable standalone `NvVideoShowcase.app` (`build-simulator.sh`, Swift 6 `-warnings-as-errors`) verified live on `iPhone 17` (`iOS 26.5`).
+- **`mdx` / `docs` `CodeHighlighter` & Video Apple/Flutter Hardening**:
+  - Fixed `DocsShell` `code_highlighter` precedence under outer ambients, synchronized `StreamingMarkdownView` deferred/ambient state, and hardened `video` Apple (`NaN`/non-finite rate & volume sanitization) and Flutter (LIFO channel handler stack, post-dispose capability guards, stale position updates).
+
+---
+
 ## Wave 3.54B+C — All-Platform Native `Scroll::paging` & `NV_SCROLL_EVENT_SNAP` Emission + 14 Adversarial Review Fixes (`packages/backends/*`, `packages/core/{host-java,host-dart}`)
 
 - **All-Platform Scroll Paging & Snap Event Emission**:
