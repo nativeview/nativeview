@@ -1,6 +1,6 @@
 # `nativeview-linking` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-linking` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), and Flutter:
+Interactive cross-platform showcases exercising `nativeview-linking` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), Android, and Flutter:
 
 - Probing handler availability (`can_open_url` / `canOpenUrl`) and opening preset or custom URLs (`https://`, `mailto:`, `nvdemo://`, `nv://`),
 - Enforcing single-source URL validation and `NvDeepLinkPolicy` limits (8 KiB max URL length, 16-entry bounded deep-link queue, RFC 3986 scheme rules, control/NUL byte rejection, and blocked dangerous schemes such as `javascript:`, `file:`, and `data:`),
@@ -51,6 +51,19 @@ Standalone SwiftPM showcase in `packages/modules/linking/example/macos/` dependi
 swift run --package-path packages/modules/linking/example/macos LinkingShowcaseApp
 swift build --package-path packages/modules/linking/example/macos -Xswiftc -warnings-as-errors
 swift test --package-path packages/modules/linking/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Android (`android/`)
+
+Standalone Android application in `packages/modules/linking/example/android/` depending on `nativeview-linking-android` (`ActivityLinking`, `NativeLinkingHost`, `UrlValidator`, generated `NvDeepLinkPolicy`) and `nativeview-host-java`. Declares `<queries>` and `ACTION_VIEW`/`BROWSABLE` intent filters for `nvdemo://` and `nv://` so deep links route directly into `ShowcaseActivity.onCreate` / `onNewIntent`.
+
+```bash
+# Run Robolectric unit tests and assemble the debug APK
+./gradlew -p packages/modules/linking/example/android testDebugUnitTest assembleDebug --no-daemon
+
+# Install on an Android emulator or device and deliver a live deep link
+adb install -r packages/modules/linking/example/android/build/outputs/apk/debug/android-debug.apk
+adb shell am start -a android.intent.action.VIEW -d "nvdemo://docs/getting-started"
 ```
 
 ## Flutter

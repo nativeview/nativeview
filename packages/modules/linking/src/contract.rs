@@ -28,6 +28,10 @@ nativeview_abi::nv_policy! {
         PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/linking/cxx/include/" },
         PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/linking/apple/Sources/" },
         PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/linking/dart/lib/" },
+        PolicyConsumer {
+            lang: PolicyLang::Java,
+            path: "packages/modules/linking/android/src/main/java/io/github/nativeview/linking/",
+        },
     ];
     /// Maximum number of queued deep links; a full queue evicts its oldest entry.
     pub const MAX_PENDING_URLS: usize = 16;

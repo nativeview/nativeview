@@ -74,4 +74,21 @@ class NativeLinkingHostTest {
         shadowOf(app).checkActivities(true)
         assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, opener.open("nv-unregistered-scheme://foo"))
     }
+
+    @Test
+    fun urlValidatorEnforcesGeneratedPolicyCapsAndDangerousSchemes() {
+        assertEquals(16, UrlValidator.maxPendingUrls())
+        assertEquals(8192, UrlValidator.maxUrlBytes())
+        assertEquals("https://nativeview.dev/docs", UrlValidator.validateContractUrl("  https://nativeview.dev/docs \r\n"))
+        assertNull(UrlValidator.validateContractUrl("   "))
+        assertNull(UrlValidator.validateContractUrl("https://example.com/" + "a".repeat(UrlValidator.maxUrlBytes())))
+        assertNull(UrlValidator.validateContractUrl("https://example.com/a\u0000b"))
+        assertEquals("https://nativeview.dev/docs", UrlValidator.validateOutgoingUrl("https://nativeview.dev/docs", true))
+        try {
+            UrlValidator.validateOutgoingUrl("javascript:alert(1)", true)
+            throw AssertionError("Expected DirectException")
+        } catch (e: WireCodec.DirectException) {
+            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
+        }
+    }
 }

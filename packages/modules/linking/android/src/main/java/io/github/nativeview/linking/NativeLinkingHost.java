@@ -20,7 +20,12 @@ public final class NativeLinkingHost {
     /** Registers the Linking host ops for this process (refcounted; pair with {@link LinkingNative#release}). */
     public static int acquire(Context context) {
         final Context app = context.getApplicationContext();
-        return LinkingNative.acquire(new IntentOpener(app != null ? app : context));
+        return LinkingNative.acquire(createIntentOpener(app != null ? app : context));
+    }
+
+    /** Creates an {@code Intent.ACTION_VIEW} / {@code PackageManager} {@link LinkingNative.Opener}. */
+    public static LinkingNative.Opener createIntentOpener(Context context) {
+        return new IntentOpener(context);
     }
 
     /** {@code Intent.ACTION_VIEW} opener over an application (or Activity) {@link Context}. */
