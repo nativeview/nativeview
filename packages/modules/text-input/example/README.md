@@ -74,3 +74,14 @@ flutter analyze
 flutter test
 flutter run -d macos
 ```
+
+## macOS SwiftUI Showcase (`macos/`)
+
+Standalone Swift 6 package exercising `NvSceneCanvasView` + `NvTextInputOverlayComponent` (`NSTextField` / `NSSecureTextField` / `NSTextView`, `NvTextInputSpans`, password masking & a11y, and controlled `Change`/`Submit` event round-trips).
+
+```bash
+cd packages/modules/text-input/example/macos
+swift build
+swift test
+swift run TextInputShowcaseApp
+```
