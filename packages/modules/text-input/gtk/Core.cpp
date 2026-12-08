@@ -39,6 +39,18 @@ GtkAccessibleRole resolve_role(const host::SceneReader& scene, const host::Scene
   return is_search ? GTK_ACCESSIBLE_ROLE_SEARCH_BOX : GTK_ACCESSIBLE_ROLE_TEXT_BOX;
 }
 
+GtkInputPurpose resolve_input_purpose(const TextInputSnapshot& snap) noexcept {
+  if (snap.effective_secure()) return GTK_INPUT_PURPOSE_PASSWORD;
+  switch (snap.effective_mode()) {
+    case NV_INPUT_MODE_EMAIL: return GTK_INPUT_PURPOSE_EMAIL;
+    case NV_INPUT_MODE_TEL: return GTK_INPUT_PURPOSE_PHONE;
+    case NV_INPUT_MODE_URL: return GTK_INPUT_PURPOSE_URL;
+    case NV_INPUT_MODE_NUMERIC: return GTK_INPUT_PURPOSE_DIGITS;
+    case NV_INPUT_MODE_DECIMAL: return GTK_INPUT_PURPOSE_NUMBER;
+    default: return GTK_INPUT_PURPOSE_FREE_FORM;
+  }
+}
+
 GtkIMContext* find_widget_im_context(GtkWidget* widget, bool multiline) noexcept {
   if (widget == nullptr) return nullptr;
   GtkWidget* owner = widget;
@@ -202,10 +214,12 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       f.secure = snap.effective_secure();
       f.spans_res = snap.spans_res;
 
+      const GtkInputPurpose purpose = resolve_input_purpose(snap);
       if (!f.multiline) {
         GtkEntry* e = GTK_ENTRY(f.widget);
         gtk_entry_set_placeholder_text(e, snap.placeholder.empty() ? nullptr : snap.placeholder.c_str());
         gtk_entry_set_visibility(e, snap.effective_secure() ? FALSE : TRUE);
+        gtk_entry_set_input_purpose(e, purpose);
         {
           // Shrinking max_length truncates and emits "changed": host write, not user edit.
           const auto write = f.text.host_write();
@@ -214,6 +228,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
         }
         gtk_editable_set_editable(GTK_EDITABLE(e), snap.read_only ? FALSE : TRUE);
       } else {
+        gtk_text_view_set_input_purpose(GTK_TEXT_VIEW(f.widget), purpose);
         gtk_text_view_set_editable(GTK_TEXT_VIEW(f.widget), snap.read_only ? FALSE : TRUE);
       }
 

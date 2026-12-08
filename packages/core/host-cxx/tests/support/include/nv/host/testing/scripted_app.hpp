@@ -20,6 +20,7 @@
 #include <vector>
 
 #include <nv/generated/nv_abi.generated.h>
+#include <nv/generated/nv_scene_facts.generated.hpp>
 #include <nv/host/nv02_writer.hpp>
 #include <nv/host/owned_events.hpp>
 

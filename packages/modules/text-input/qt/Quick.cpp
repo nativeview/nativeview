@@ -69,12 +69,14 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
     bool dirty = false;
     const bool next_multiline = snap.effective_multiline();
     const bool next_secure = snap.effective_secure();
+    const uint8_t next_mode = snap.effective_mode();
     const QString next_placeholder = nv::qt::scene_string(snap.placeholder);
-    if (multiline_ != next_multiline || secure_ != next_secure || read_only_ != snap.read_only ||
-        max_length_ != snap.max_length || placeholder_ != next_placeholder || !(style_ == style) ||
-        content_box_ != content_box || disabled_ != disabled) {
+    if (multiline_ != next_multiline || secure_ != next_secure || effective_mode_ != next_mode ||
+        read_only_ != snap.read_only || max_length_ != snap.max_length || placeholder_ != next_placeholder ||
+        !(style_ == style) || content_box_ != content_box || disabled_ != disabled) {
       multiline_ = next_multiline;
       secure_ = next_secure;
+      effective_mode_ = next_mode;
       read_only_ = snap.read_only;
       max_length_ = snap.max_length;
       placeholder_ = next_placeholder;
@@ -167,12 +169,8 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
       case Qt::ImSurroundingText: return QVariant(edit_);
       case Qt::ImCursorPosition:
       case Qt::ImAnchorPosition: return QVariant(caret_);
-      case Qt::ImHints: {
-        Qt::InputMethodHints hints = Qt::ImhNone;
-        if (secure_) hints |= Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText;
-        if (multiline_) hints |= Qt::ImhMultiLine;
-        return static_cast<int>(hints);
-      }
+      case Qt::ImHints:
+        return static_cast<int>(resolve_input_method_hints(secure_, multiline_, effective_mode_));
       case Qt::ImCursorRectangle: {
         const QFontMetricsF fm(style_.font);
         const QPointF at = position() + content_box_.topLeft();
@@ -198,6 +196,7 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
   QtHost* host_;
   uint32_t id_;
   bool multiline_ = false;
+  uint8_t effective_mode_ = NV_INPUT_MODE_TEXT;
   bool secure_ = false;
   bool read_only_ = false;
   bool disabled_ = false;

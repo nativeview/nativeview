@@ -3,6 +3,9 @@
 #pragma once
 
 #include <nv/qt/host.hpp>
+#include <nv/text_input/nv_text_input_values.generated.h>
+
+#include <Qt>
 
 #include <cstdint>
 #include <memory>
@@ -12,6 +15,27 @@ class NvQtQuickItem;
 }
 
 namespace nv::text_input_qt {
+
+/// Maps `nv.text_input` effective secure/multiline/input-mode state onto Qt `Qt::InputMethodHints`
+/// shared by Qt Widgets (`QLineEdit`/`QPlainTextEdit`) and Qt Quick (`NvQtQuickTextInputItem`).
+[[nodiscard]] inline Qt::InputMethodHints resolve_input_method_hints(
+    bool secure, bool multiline, uint8_t effective_mode) noexcept {
+  Qt::InputMethodHints hints = Qt::ImhNone;
+  if (secure) {
+    hints |= Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase;
+  } else {
+    switch (effective_mode) {
+      case NV_INPUT_MODE_EMAIL: hints |= Qt::ImhEmailCharactersOnly; break;
+      case NV_INPUT_MODE_TEL: hints |= Qt::ImhDialableCharactersOnly; break;
+      case NV_INPUT_MODE_URL: hints |= Qt::ImhUrlCharactersOnly; break;
+      case NV_INPUT_MODE_NUMERIC: hints |= Qt::ImhDigitsOnly; break;
+      case NV_INPUT_MODE_DECIMAL: hints |= Qt::ImhFormattedNumbersOnly; break;
+      default: break;
+    }
+  }
+  if (multiline) hints |= Qt::ImhMultiLine;
+  return hints;
+}
 
 /// Creates the Qt Widgets `nv.text_input` `QtWidgetNativeViewComponent` (`QLineEdit` / `QPlainTextEdit`).
 [[nodiscard]] std::unique_ptr<nv::qt::QtWidgetNativeViewComponent> make_widget_text_input_component();

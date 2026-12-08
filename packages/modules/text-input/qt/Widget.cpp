@@ -227,6 +227,9 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
       const bool secure = snap.effective_secure();
       f->secure = secure;
       f->spans_res = snap.spans_res;
+      const Qt::InputMethodHints im_hints =
+          resolve_input_method_hints(secure, snap.effective_multiline(), snap.effective_mode());
+      if (f->widget->inputMethodHints() != im_hints) f->widget->setInputMethodHints(im_hints);
       if (f->line != nullptr) {
         QLineEdit& e = *f->line;
         if (e.placeholderText() != placeholder) e.setPlaceholderText(placeholder);

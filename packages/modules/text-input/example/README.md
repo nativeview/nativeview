@@ -39,3 +39,26 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
   RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo test --manifest-path packages/modules/text-input/example/Cargo.toml \
   --target wasm32-unknown-unknown --features web --test wasm_browser
 ```
+
+## Qt 6 Widgets Showcase (`qt/`)
+
+Exercises `nv::text_input_qt::make_widget_text_input_component()` mounted inside a live `NvQtWidget` across all 5 presets (`QLineEdit` ↔ `QPlainTextEdit`, `Qt::InputMethodHints`, password masking + span suppression, single-line styled-span painting, multiline `QSyntaxHighlighter`, and controlled `Change`/`Submit` round-trips).
+
+```bash
+cmake -S packages/modules/text-input/example/qt -B /tmp/nv-text-input-qt-build -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/nv-text-input-qt-build -j4
+ctest --test-dir /tmp/nv-text-input-qt-build --output-on-failure
+/tmp/nv-text-input-qt-build/text_input_qt_showcase
+```
+
+## GTK4 Showcase (`gtk/`)
+
+Exercises `nv::text_input_gtk::make_text_input_component()` mounted inside a live `NvGtkHost` across all 5 presets (`GtkEntry` ↔ `GtkTextView`, `GtkInputPurpose`, password masking + Pango span suppression, `PangoAttrList` / `GtkTextTag` styled spans, and controlled `Change`/`Submit` round-trips).
+
+```bash
+cmake -S packages/modules/text-input/example/gtk -B /tmp/nv-text-input-gtk-build -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/nv-text-input-gtk-build -j4
+ctest --test-dir /tmp/nv-text-input-gtk-build --output-on-failure
+GDK_BACKEND=none /tmp/nv-text-input-gtk-build/text_input_gtk_showcase --self-test
+/tmp/nv-text-input-gtk-build/text_input_gtk_showcase
+```
