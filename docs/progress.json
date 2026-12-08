@@ -759,8 +759,11 @@
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "macos"
+        ],
         "disposition": "keep-and-harden",
-        "summary": "Direct-FFI v2 native menu bar, non-blocking context menus, and system tray (zero GTK3/muda/tray-icon/libappindicator): multi-DPI icon_frames, live title, split left/right clicks, 28 B screen-space TrayAnchorRect, flat DOD MenuBuilder/MenuTree, 0-alloc Accelerator matching, canonical per-OS C-ABI cores across Apple AppKit, Win32 NOTIFYICON_VERSION_4, pure-GIO Linux SNI + com.canonical.dbusmenu, GTK4/Qt6 window menus, web fallback, and standalone pure-spec packages/modules/desktop-menu/example Skia desktop showcase app.",
+        "summary": "Direct-FFI v2 native menu bar, non-blocking context menus, and system tray (zero GTK3/muda/tray-icon/libappindicator): multi-DPI icon_frames, live title, split left/right clicks, 28 B screen-space TrayAnchorRect, flat DOD MenuBuilder/MenuTree, 0-alloc Accelerator matching, canonical per-OS C-ABI cores across Apple AppKit, Win32 NOTIFYICON_VERSION_4, pure-GIO Linux SNI + com.canonical.dbusmenu, GTK4/Qt6 window menus, web fallback, and standalone packages/modules/desktop-menu/example showcase apps (Skia desktop and macOS SwiftUI).",
         "gaps": [
           "Live Windows MSVC /W4 /WX and native Linux GIO desktop runtime verification pending off-machine."
         ]

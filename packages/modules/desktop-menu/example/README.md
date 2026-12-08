@@ -1,26 +1,39 @@
-# `nativeview-desktop-menu` Standalone Showcase Example
+# `nativeview-desktop-menu` Standalone Showcase Examples
 
-Pure-spec Desktop Skia showcase exercising `nativeview-desktop-menu` (`NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`) over Direct-FFI (`DirectDesktopMenuClient` + `DesktopMenuDesktopBridge` registering `MemoryDesktopMenu` without linking OS native cores into the app crate):
+Interactive cross-platform showcases exercising `nativeview-desktop-menu` across Desktop Skia and macOS SwiftUI (`NSMenu` / `NSStatusItem`):
 
-- Validated flat menu DAG construction via `MenuBuilder` / `MenuTree` (submenus, checkboxes, radio groups, separators, and `PredefinedMenuRole` items),
-- Full `DirectDesktopMenuClient` method coverage (`capabilities`, `set_app_menu`, `set_window_menu`, O(1) `update_item`, `show_context_menu`, `set_tray_icon`, O(1) `update_tray_icon`, `get_tray_anchor_rect`, and `remove_tray_icon`),
-- Portable zero-allocation `Accelerator` parsing, per-platform formatting (`macOS`, `Windows`, `Linux`), and live key-chord matching (`Accelerator::matches`).
+- Validated flat menu trees with submenus, checkboxes, radio groups, separators, keyboard accelerators, and predefined roles (`PredefinedMenuRole`),
+- Full menu and system-tray operations (`capabilities`, `setAppMenu` / `set_app_menu`, O(1) `updateItem` / `update_item`, native context menus, Retina 1×/2× `setTrayIcon` / `set_tray_icon`, O(1) `updateTrayIcon` / `update_tray_icon`, `getTrayAnchorRect` / `get_tray_anchor_rect`, and `removeTrayIcon` / `remove_tray_icon`),
+- Live event logging (`menuAction`, `contextMenuClosed`, `trayActivated`, `trayAvailabilityChanged`) and embedded-NUL contract validation probes.
 
-## Run Desktop Skia Window
+Run `cargo xtask codegen abi` first on a fresh checkout so generated ABI bindings exist for all targets:
+
+```bash
+cargo xtask codegen abi
+```
+
+## Desktop Skia (Rust)
+
+Run the interactive Skia window (backed by `MemoryDesktopMenu` over Direct-FFI):
 
 ```bash
 cargo run --manifest-path packages/modules/desktop-menu/example/Cargo.toml
 ```
 
-## Run Headless Skia Smoke & Screenshot
+Run headless smoke, screenshot capture, and native tests:
 
 ```bash
 cargo run --manifest-path packages/modules/desktop-menu/example/Cargo.toml -- --headless-smoke
 cargo run --manifest-path packages/modules/desktop-menu/example/Cargo.toml -- --screenshot /tmp/desktop-menu-showcase.png
+cargo test --manifest-path packages/modules/desktop-menu/example/Cargo.toml
 ```
 
-## Run Headless & CPU-Skia Verification
+## Apple SwiftUI (macOS)
+
+Standalone SwiftPM showcase in `packages/modules/desktop-menu/example/macos/` depending on `NativeViewDesktopMenuApple` (`NvDesktopMenuAppleHost`). The GUI executable installs menus and a Retina status-bar item directly on macOS AppKit (`applyToNSApp: true`); `swift test` runs in isolated mode (`applyToNSApp: false`) so it never mutates `NSApp.mainMenu`.
 
 ```bash
-cargo test --manifest-path packages/modules/desktop-menu/example/Cargo.toml
+swift build --package-path packages/modules/desktop-menu/example/macos -Xswiftc -warnings-as-errors
+swift test --package-path packages/modules/desktop-menu/example/macos -Xswiftc -warnings-as-errors
+swift run --package-path packages/modules/desktop-menu/example/macos DesktopMenuShowcaseApp
 ```
