@@ -118,3 +118,13 @@ swift test --package-path packages/modules/app-scene/example/macos -Xswiftc -war
 swift build --package-path packages/modules/app-scene/example/macos -Xswiftc -warnings-as-errors
 swift run --package-path packages/modules/app-scene/example/macos AppSceneShowcaseApp
 ```
+
+## Standalone Android Showcase (`android/`)
+
+Standalone Android SDK showcase (`packages/modules/app-scene/example/android/`, Gradle subproject `:nativeview-app-scene-example-android`) wired directly to `AndroidAppSceneHost`, covering live capabilities, `DisplayManager` display snapshots, launcher app badges, `AppPresence` handling, Primary/Secondary/Sheet/Picture-in-Picture surface lifecycle controls, close-veto handling (`CloseRequested` + `respondCloseRequest`), and generated `NvAppSceneSurfacePolicy` validation probes.
+
+Run `cargo xtask codegen abi` first on a fresh checkout so generated Kotlin ABI and policy bindings exist:
+
+```bash
+./scripts/test-android.sh :nativeview-app-scene-example-android:testDebugUnitTest --no-daemon
+```
