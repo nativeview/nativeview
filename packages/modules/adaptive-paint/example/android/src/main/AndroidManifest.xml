@@ -2,7 +2,7 @@
     <application
         android:allowBackup="false"
         android:label="NativeView AdaptivePaint Showcase"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight">
+        android:theme="@style/Theme.AdaptivePaintShowcase">
 
         <activity
             android:name=".MainActivity"

@@ -1,6 +1,6 @@
 # `nativeview-example-adaptive-paint-showcase`
 
-Standalone interactive showcase for `nativeview-adaptive-paint` across Skia desktop and Web/WASM.
+Standalone interactive showcase for `nativeview-adaptive-paint` across Skia desktop, Web/WASM, macOS SwiftUI, and Android Views.
 
 ## What It Exercises
 

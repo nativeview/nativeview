@@ -28,7 +28,6 @@ android {
 
     testOptions {
         unitTests {
-            isReturnDefaultValues = true
             isIncludeAndroidResources = true
             all { test ->
                 test.testLogging {

@@ -4,7 +4,7 @@ Standalone zero-AndroidX Android Views showcase for `nativeview-adaptive-paint-a
 
 ## What It Exercises
 
-- Live Android Light and Dark framework themes (`Theme.DeviceDefault.Light` and `Theme.DeviceDefault`) resolved through `AndroidSystemPalette` implementing `AdaptivePaintResolver.SystemColorLookup` across all 16 non-`NONE` `NvAdaptivePaintTables.Values.SystemColor` roles.
+- Live Android Light and Dark framework themes (`Theme.DeviceDefault.Light` and `Theme.DeviceDefault`) resolved through `SystemPalette` implementing `AdaptivePaintResolver.SystemColorLookup` across all 16 non-`NONE` `NvAdaptivePaintTables.Values.SystemColor` roles.
 - 4-word sparse `nv.adaptive_paint` row packing via `AdaptivePaintResolver.packRow(...)` and `NvAdaptivePaintTables.AdaptivePaint`.
 - Interactive 3-tier precedence resolution (`SystemColor` > explicit Light/Dark pair with `SemanticTone` > fixed RGBA) using `AdaptivePaintResolver.resolveBackground`, `resolveForeground`, and `resolveBorder`.
 - NativeView packed `RGBA8888` to Android `ARGB8888` conversion via `Rgba.toArgb(...)`.

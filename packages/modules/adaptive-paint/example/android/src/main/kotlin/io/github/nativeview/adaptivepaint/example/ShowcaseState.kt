@@ -34,9 +34,7 @@ data class SwatchInfo(
     val lightRgba: Int,
     val darkRgba: Int,
     val activeRgba: Int,
-) {
-    val deltaRgba: Int get() = AndroidSystemPalette.rgbDistance(lightRgba, darkRgba)
-}
+)
 
 data class ResolvedSurface(
     val bgRgba: Int,
@@ -47,6 +45,25 @@ data class ResolvedSurface(
 ) {
     val hexWords: String
         get() = rowWords.joinToString(" ") { w -> String.format(Locale.US, "0x%08X", w) }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ResolvedSurface) return false
+        return bgRgba == other.bgRgba &&
+            fgRgba == other.fgRgba &&
+            borderRgba == other.borderRgba &&
+            tier == other.tier &&
+            rowWords.contentEquals(other.rowWords)
+    }
+
+    override fun hashCode(): Int {
+        var result = bgRgba
+        result = 31 * result + fgRgba
+        result = 31 * result + borderRgba
+        result = 31 * result + tier.hashCode()
+        result = 31 * result + rowWords.contentHashCode()
+        return result
+    }
 }
 
 /** Mutable showcase state driving 4-word {@code nv.adaptive_paint} packing and 3-tier resolution. */
@@ -241,6 +258,9 @@ class ShowcaseState {
                 darkBorder = packRgba(239, 68, 68),
             ),
         )
+
+        fun toneLabel(tone: Int): String =
+            TONE_PRESETS.firstOrNull { it.tone == tone }?.label ?: "Tone($tone)"
 
         fun roleLabel(role: Int): String = when (role) {
             SystemColor.NONE -> "None"

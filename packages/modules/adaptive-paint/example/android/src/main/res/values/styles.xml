@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.AdaptivePaintShowcase" parent="android:Theme.DeviceDefault.Light" />
+</resources>

@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import io.github.nativeview.host.Rgba
+import io.github.nativeview.modules.adaptivepaint.AdaptivePaintResolver
 import io.github.nativeview.modules.adaptivepaint.generated.NvAdaptivePaintTables.AdaptivePaint
 import io.github.nativeview.modules.adaptivepaint.generated.NvAdaptivePaintTables.Values.SystemColor
 import kotlin.math.roundToInt
@@ -18,15 +19,17 @@ import kotlin.math.roundToInt
 /**
  * Standalone zero-AndroidX Android Views showcase for {@code nativeview-adaptive-paint-android}.
  *
- * Exercises live Android Light/Dark framework themes through {@link AndroidSystemPalette},
+ * Exercises live Android Light/Dark framework themes through {@link SystemPalette},
  * 4-word {@code nv.adaptive_paint} packing via {@code AdaptivePaintResolver.packRow}, and
  * 3-tier precedence resolution (SystemColor > explicit Light/Dark pair > fixed RGBA).
  */
 class MainActivity : Activity() {
     internal val state = ShowcaseState()
-    internal lateinit var palette: AndroidSystemPalette
+    internal lateinit var palette: SystemPalette
         private set
 
+    internal lateinit var scrollView: ScrollView
+        private set
     internal lateinit var stageContainer: LinearLayout
         private set
     internal lateinit var previewCard: LinearLayout
@@ -59,21 +62,23 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        palette = AndroidSystemPalette(this)
+        palette = SystemPalette(this)
 
-        val scroll = ScrollView(this)
+        scrollView = ScrollView(this).apply {
+            isFillViewport = true
+        }
         stageContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(24))
         }
-        scroll.addView(stageContainer)
+        scrollView.addView(stageContainer)
 
         buildHeader()
         buildControls()
         buildPreviewCard()
         buildSwatchGallery()
 
-        setContentView(scroll)
+        setContentView(scrollView)
         render()
     }
 
@@ -320,6 +325,7 @@ class MainActivity : Activity() {
         val accentArgb = Rgba.toArgb(accentRgba)
         val onAccentArgb = Rgba.toArgb(onAccentRgba)
 
+        scrollView.setBackgroundColor(canvasArgb)
         stageContainer.setBackgroundColor(canvasArgb)
         headerTitle.setTextColor(primaryLabelArgb)
         headerSubtitle.setTextColor(secondaryLabelArgb)
@@ -364,11 +370,12 @@ class MainActivity : Activity() {
         previewBadge.setTextColor(
             if (Rgba.luma(resolved.borderRgba) >= 150) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt(),
         )
+        val encodedTone = AdaptivePaintResolver.bgTone(resolved.rowWords)
         previewDetail.text =
             "bg=${ShowcaseState.formatHex(resolved.bgRgba)}  " +
             "fg=${ShowcaseState.formatHex(resolved.fgRgba)}  " +
             "border=${ShowcaseState.formatHex(resolved.borderRgba)}  " +
-            "tone=${state.currentTonePreset().label}"
+            "tone=${ShowcaseState.toneLabel(encodedTone)}"
         previewDetail.setTextColor(cardFgArgb)
         previewWords.text = "row words: ${resolved.hexWords}"
         previewWords.setTextColor(cardFgArgb)
