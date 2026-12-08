@@ -134,12 +134,12 @@ pub fn edit_root_manifest(
     })
 }
 
-const CLI_MANIFEST_REL: &str = "packages/tools/xtask/Cargo.toml";
+const CLI_MANIFEST_REL: &str = "packages/tools/abi-codegen/Cargo.toml";
 const CLI_MODULES_MARKER: &str = "# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nativeview]`)";
 const CLI_MODULES_END_MARKER: &str = "# end capability modules";
 
-/// Adds a table-declaring module root crate to `packages/tools/xtask/Cargo.toml` in sorted order so
-/// `packages/tools/xtask/build.rs` auto-registers its `[package.metadata.nativeview].tables`.
+/// Adds a table-declaring module root crate to `packages/tools/abi-codegen/Cargo.toml` in sorted order so
+/// `packages/tools/abi-codegen/build.rs` auto-registers its `[package.metadata.nativeview].tables`.
 pub fn edit_cli_manifest(repo_root: &Path, name: &CapName) -> Result<PlannedFile, ScaffoldError> {
     let text = read(repo_root, CLI_MANIFEST_REL)?;
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();

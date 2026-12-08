@@ -55,6 +55,7 @@ members = [
     "packages/framework/i18n",
     "packages/framework/mdx",
     "packages/framework/docs",
+    "packages/tools/abi-codegen",
     "packages/tools/cli",
     "packages/tools/workspace-hack",
     "packages/tools/xtask",

@@ -13,6 +13,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Unified `nv dev` Workflow & Docs (`packages/tools/cli`, `docs/content/hosts/iphone.mdx`, `docs/content/reference/cli.mdx`)**:
   - Enabled live `NvWireFrame` pairing by default in `nv dev` (`--no-pair` to disable), added `-t ios|ios-sim|skia|web` single-command launching with live-session reuse, auto-started unified `nv dev` from `nv run --pair-dev` when no daemon is running, and added interactive TTY shortcuts (`[p]` iPhone, `[i]` iOS Simulator, `[s]` Skia desktop, `[w]` Web, `[r]` rebuild, `[q]` quit) with clean `stty` restoration on `Ctrl-C`/`SIGTERM`.
   - Added the iPhone development and deployment guide (`docs/content/hosts/iphone.mdx`) and updated `docs/content/reference/cli.mdx`.
+- **Lean `nativeview-abi-codegen`, `< 5 ms` Warm ABI Stamp & CoreDevice Tunnel Fix (`packages/tools/abi-codegen`, `packages/tools/cli`, `packages/tools/xtask`)**:
+  - Split host ABI/table/policy/conformance codegen out of monolithic `nativeview-xtask` into `packages/tools/abi-codegen` (`nativeview-abi-codegen`, zero dependency on `nativeview-cli`, Skia, Web, `tokio`, `quinn`, `rustls`, or `ring`; `xtask codegen abi` delegates directly) and added an `xxh64` input-metadata stamp + sentinel check in `ensure_sdk_abi_headers` (`< 5 ms` on warm checkouts).
+  - Updated `devicectl.rs` to accept Xcode 15–27 `available (paired)` devices whose CoreDevice tunnel is idle/on-demand (`connection.state = "disconnected"` with `transportType` or `bootState = "booted"`), and clarified iOS/Simulator `--pair-only` cross-compile skip logs.
 
 ---
 

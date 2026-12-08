@@ -191,11 +191,19 @@ fn scaffolded_modules_pass_every_repository_guard() {
                 .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
                 .unwrap_or_default();
             assert_eq!(tables, vec![plan.name.pascal.as_str()], "[INV:module-scaffold-roundtrip] [package.metadata.nativeview] tables");
-            let xtask_file = plan.files.iter().find(|f| f.rel == "packages/tools/xtask/Cargo.toml").expect("xtask Cargo.toml edit");
-            let xtask_toml: toml::Table = xtask_file.content.parse().expect("edited xtask Cargo.toml parses");
-            let xtask_deps = xtask_toml["dependencies"].as_table().expect("xtask dependencies");
+            let codegen_file = plan
+                .files
+                .iter()
+                .find(|f| f.rel == "packages/tools/abi-codegen/Cargo.toml")
+                .expect("abi-codegen Cargo.toml edit");
+            let codegen_toml: toml::Table =
+                codegen_file.content.parse().expect("edited abi-codegen Cargo.toml parses");
+            let codegen_deps = codegen_toml["dependencies"].as_table().expect("abi-codegen dependencies");
             let root_pkg = format!("nativeview-{}", plan.name.kebab);
-            assert!(xtask_deps.contains_key(&root_pkg), "[INV:module-scaffold-roundtrip] xtask/Cargo.toml missing {root_pkg}");
+            assert!(
+                codegen_deps.contains_key(&root_pkg),
+                "[INV:module-scaffold-roundtrip] abi-codegen/Cargo.toml missing {root_pkg}"
+            );
         }
         if plan.request.component {
             let opt = nv_meta

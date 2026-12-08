@@ -327,6 +327,7 @@ fn is_xtask_codegen_input(path: &str) -> bool {
         || path.starts_with("packages/backends/")
         || path.starts_with("packages/framework/mdx/")
         || is_module_crate_input(path)
+        || path.starts_with("packages/tools/abi-codegen/")
         || path.starts_with("packages/tools/xtask/")
         || path.starts_with("packages/tools/cli/")
         || path.starts_with("packages/tools/host-conformance/")

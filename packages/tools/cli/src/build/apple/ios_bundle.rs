@@ -502,7 +502,9 @@ pub(crate) fn build_ios_sim_app(
     let min_ios = manifest.apple.min_ios.as_str();
 
     let dylib = if pair_only {
-        println!("==> Skipping app cdylib cross-compile (--pair-only).");
+        println!(
+            "==> Skipping iOS Simulator (aarch64-apple-ios-sim) app cross-compile (live-pairing thin client; Rust app runs on Mac)."
+        );
         None
     } else {
         println!("==> Building app cdylib '{}' ({IOS_SIM_RUST_TARGET})...", app.package_name);

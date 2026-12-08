@@ -1,13 +1,155 @@
 //! `nv codegen` — pure-`nativeview-codegen` user commands (`hybrid`, `import-rn`, `export`) and
 //! monorepo `cargo xtask codegen abi` dispatch helper for local SDK checkouts.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::UNIX_EPOCH;
 
 use clap::Subcommand;
+use nativeview_abi::xxh64;
 use nativeview_codegen::{ExportTarget, HybridTarget};
 
 use crate::cargo_env::NvSdkRoot;
+
+const ABI_STAMP_SEED: u64 = 0x4E56_4142_4943_4F44;
+const ABI_GENERATED_SENTINELS: &[&str] = &[
+    "packages/core/host-cxx/include/nv/generated/nv_abi.generated.h",
+    "packages/core/host-cxx/include/nv/generated/nv_tables.generated.h",
+    "packages/core/host-ts/src/generated/nv_abi.generated.ts",
+    "cxx/cmake/NvModuleCatalog.generated.cmake",
+];
+
+fn collect_abi_input_entries(
+    root: &Path,
+    dir: &Path,
+    include_all_files: bool,
+    out: &mut Vec<(String, u64, u64, u32)>,
+) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if meta.is_dir() {
+            if matches!(name_str.as_ref(), "target" | "build" | "node_modules" | ".git" | "tests") {
+                continue;
+            }
+            let all_below = include_all_files || name_str == "templates";
+            collect_abi_input_entries(root, &path, all_below, out);
+        } else if meta.is_file() {
+            let relevant = include_all_files
+                || name_str == "Cargo.toml"
+                || name_str == "build.rs"
+                || name_str.ends_with(".rs");
+            if !relevant {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let (secs, nanos) = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or((0, 0), |d| (d.as_secs(), d.subsec_nanos()));
+            out.push((rel, meta.len(), secs, nanos));
+        }
+    }
+}
+
+/// Computes a fast `xxh64` metadata fingerprint over every source/template/manifest input that
+/// feeds `nativeview-abi-codegen` (`< 5 ms` on a warm checkout).
+pub fn compute_abi_codegen_stamp(root: &Path) -> String {
+    let mut entries = Vec::with_capacity(512);
+    for rel_dir in [
+        "packages/core/abi",
+        "packages/core/codec",
+        "packages/core/codegen",
+        "packages/core/tables",
+        "packages/core/store",
+        "packages/core/engine",
+        "packages/core/runtime",
+        "packages/tools/host-conformance",
+        "packages/tools/abi-codegen",
+    ] {
+        let dir = root.join(rel_dir);
+        if dir.is_dir() {
+            collect_abi_input_entries(root, &dir, false, &mut entries);
+        }
+    }
+    let modules_dir = root.join("packages/modules");
+    if let Ok(rd) = fs::read_dir(&modules_dir) {
+        for entry in rd.flatten() {
+            let mod_dir = entry.path();
+            if !mod_dir.is_dir() {
+                continue;
+            }
+            let cargo_toml = mod_dir.join("Cargo.toml");
+            if let Ok(meta) = fs::metadata(&cargo_toml) {
+                let rel = cargo_toml
+                    .strip_prefix(root)
+                    .unwrap_or(&cargo_toml)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let (secs, nanos) = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or((0, 0), |d| (d.as_secs(), d.subsec_nanos()));
+                entries.push((rel, meta.len(), secs, nanos));
+            }
+            let src_dir = mod_dir.join("src");
+            if src_dir.is_dir() {
+                collect_abi_input_entries(root, &src_dir, false, &mut entries);
+            }
+        }
+    }
+    entries.sort();
+    let mut buf = Vec::with_capacity(entries.len() * 64);
+    buf.extend_from_slice(&(entries.len() as u64).to_le_bytes());
+    for (rel, len, secs, nanos) in &entries {
+        buf.extend_from_slice(rel.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(&len.to_le_bytes());
+        buf.extend_from_slice(&secs.to_le_bytes());
+        buf.extend_from_slice(&nanos.to_le_bytes());
+    }
+    let hash = xxh64(&buf, ABI_STAMP_SEED);
+    format!("v1:{hash:016x}")
+}
+
+fn abi_stamp_path(root: &Path) -> PathBuf {
+    let target_dir = crate::cargo_env::resolve_cargo_target_dir_or_fallback(root);
+    let canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root_hash = xxh64(canon.to_string_lossy().as_bytes(), ABI_STAMP_SEED);
+    target_dir
+        .join("nv-generated")
+        .join(format!("abi-codegen-{root_hash:016x}.stamp"))
+}
+
+fn all_abi_sentinels_present(root: &Path) -> bool {
+    ABI_GENERATED_SENTINELS.iter().all(|rel| root.join(rel).is_file())
+}
+
+fn abi_codegen_stamp_is_fresh(root: &Path, expected_stamp: &str) -> bool {
+    if std::env::var("NV_FORCE_CODEGEN")
+        .ok()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
+    {
+        return false;
+    }
+    if !all_abi_sentinels_present(root) {
+        return false;
+    }
+    let stamp_path = abi_stamp_path(root);
+    fs::read_to_string(&stamp_path)
+        .ok()
+        .is_some_and(|s| s.trim() == expected_stamp)
+}
 
 /// CLI subcommands under `nv codegen`.
 #[derive(Subcommand)]
@@ -86,7 +228,9 @@ pub fn parse_hybrid_targets(target: &str) -> Result<Vec<HybridTarget>, String> {
 /// Ensures generated host ABI headers exist for `sdk_root`:
 /// - Packaged SDKs (`sdk-manifest.json` with `prebuilt_codegen: true`) are strictly read-only:
 ///   skips codegen and verifies the pre-materialized `nv_abi.generated.h` header is present.
-/// - Local monorepo checkouts invoke `cargo run --locked -q -p nativeview-xtask -- codegen abi`.
+/// - Local monorepo checkouts check a fast input-metadata stamp (`< 5 ms` when warm) and only
+///   invoke the lean `nativeview-abi-codegen` binary (falling back to `nativeview-xtask`) when
+///   ABI/spec/template inputs changed or generated sentinels are missing.
 pub fn ensure_sdk_abi_headers(sdk_root: &NvSdkRoot) -> Result<(), String> {
     if sdk_root.has_prebuilt_codegen() {
         let abi_header = sdk_root
@@ -101,27 +245,48 @@ pub fn ensure_sdk_abi_headers(sdk_root: &NvSdkRoot) -> Result<(), String> {
         }
         return Ok(());
     }
-    let xtask_manifest = sdk_root.path().join("packages/tools/xtask/Cargo.toml");
-    if !xtask_manifest.is_file() {
+    let root = sdk_root.path();
+    let lean_manifest = root.join("packages/tools/abi-codegen/Cargo.toml");
+    let xtask_manifest = root.join("packages/tools/xtask/Cargo.toml");
+    let use_lean = lean_manifest.is_file();
+    if !use_lean && !xtask_manifest.is_file() {
         return Err(format!(
-            "SDK root '{}' has neither `sdk-manifest.json` (`prebuilt_codegen: true`) nor `packages/tools/xtask/Cargo.toml`",
-            sdk_root.path().display()
+            "SDK root '{}' has neither `sdk-manifest.json` (`prebuilt_codegen: true`) nor `packages/tools/abi-codegen/Cargo.toml`",
+            root.display()
         ));
     }
+    let stamp = compute_abi_codegen_stamp(root);
+    if abi_codegen_stamp_is_fresh(root, &stamp) {
+        return Ok(());
+    }
     let mut cmd = Command::new("cargo");
-    cmd.current_dir(sdk_root.path());
-    crate::cargo_env::apply_default_public_cache_env(&mut cmd, sdk_root.path());
+    cmd.current_dir(root);
+    crate::cargo_env::apply_default_public_cache_env(&mut cmd, root);
     cmd.args(["run"]);
-    if sdk_root.path().join("Cargo.lock").is_file() {
+    if root.join("Cargo.lock").is_file() {
         cmd.arg("--locked");
     }
-    cmd.args(["-q", "-p", "nativeview-xtask", "--", "codegen", "abi"]);
+    if use_lean {
+        cmd.args(["-q", "-p", "nativeview-abi-codegen", "--", "--quiet"]);
+    } else {
+        cmd.args(["-q", "-p", "nativeview-xtask", "--", "codegen", "abi"]);
+    }
+    let label = if use_lean {
+        "cargo run -p nativeview-abi-codegen"
+    } else {
+        "cargo xtask codegen abi"
+    };
     let status = cmd
         .status()
-        .map_err(|e| format!("failed to run `cargo xtask codegen abi`: {e}"))?;
+        .map_err(|e| format!("failed to run `{label}`: {e}"))?;
     if !status.success() {
-        return Err(format!("`cargo xtask codegen abi` exited with {status}"));
+        return Err(format!("`{label}` exited with {status}"));
     }
+    let stamp_path = abi_stamp_path(root);
+    if let Some(parent) = stamp_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&stamp_path, format!("{stamp}\n"));
     Ok(())
 }
 
@@ -228,5 +393,56 @@ pub fn cmd_codegen(action: CodegenAction) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abi_codegen_stamp_invalidates_on_input_change_and_missing_sentinels() {
+        let tmp = std::env::temp_dir().join(format!(
+            "nv_abi_stamp_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("packages/core/abi/src")).unwrap();
+        fs::create_dir_all(tmp.join("packages/modules/camera/src")).unwrap();
+        fs::write(tmp.join("packages/core/abi/src/lib.rs"), "pub const A: u32 = 1;\n").unwrap();
+        fs::write(tmp.join("packages/modules/camera/Cargo.toml"), "[package]\nname = \"camera\"\n").unwrap();
+        fs::write(tmp.join("packages/modules/camera/src/spec.rs"), "// spec\n").unwrap();
+
+        let stamp1 = compute_abi_codegen_stamp(&tmp);
+        assert_eq!(stamp1, compute_abi_codegen_stamp(&tmp), "stamp must be deterministic");
+        assert!(
+            !abi_codegen_stamp_is_fresh(&tmp, &stamp1),
+            "stamp must miss when generated sentinels are absent"
+        );
+
+        for rel in ABI_GENERATED_SENTINELS {
+            let p = tmp.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, "// generated\n").unwrap();
+        }
+        let stamp_file = abi_stamp_path(&tmp);
+        fs::create_dir_all(stamp_file.parent().unwrap()).unwrap();
+        fs::write(&stamp_file, format!("{stamp1}\n")).unwrap();
+        assert!(
+            abi_codegen_stamp_is_fresh(&tmp, &stamp1),
+            "stamp must hit when inputs match and sentinels exist"
+        );
+
+        // Editing a module spec changes size -> invalidates stamp.
+        fs::write(
+            tmp.join("packages/modules/camera/src/spec.rs"),
+            "// spec updated with extra content\n",
+        )
+        .unwrap();
+        let stamp2 = compute_abi_codegen_stamp(&tmp);
+        assert_ne!(stamp1, stamp2, "spec change must invalidate stamp");
+        assert!(!abi_codegen_stamp_is_fresh(&tmp, &stamp2));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

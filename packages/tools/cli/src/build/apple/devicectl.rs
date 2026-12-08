@@ -21,13 +21,40 @@ pub(crate) struct IosPhysicalDevice {
     pub os_version: String,
     pub connection_state: String,
     pub pairing_state: String,
+    pub transport_type: Option<String>,
+    pub boot_state: Option<String>,
     pub developer_mode_enabled: Option<bool>,
 }
 
 impl IosPhysicalDevice {
-    fn is_connected(&self) -> bool {
+    fn is_actively_connected(&self) -> bool {
         self.connection_state.eq_ignore_ascii_case("connected")
             || self.connection_state.eq_ignore_ascii_case("available")
+    }
+
+    /// True when the device is reachable by `xcrun devicectl` (`available (paired)`).
+    ///
+    /// In Xcode 15–27 CoreDevice JSON, `properties.connection.state == "disconnected"` (or
+    /// legacy `tunnelState == "disconnected"`) means the CoreDevice tunnel is idle/on-demand,
+    /// not that the phone is unplugged — `devicectl install`/`launch` opens the tunnel
+    /// automatically when paired over USB (`wired`) or Wi-Fi (`localNetwork`).
+    fn is_connected(&self) -> bool {
+        if self.is_actively_connected() {
+            return true;
+        }
+        self.connection_state.eq_ignore_ascii_case("disconnected")
+            && self.is_paired()
+            && (self.transport_type.is_some()
+                || self
+                    .boot_state
+                    .as_deref()
+                    .is_some_and(|b| b.eq_ignore_ascii_case("booted")))
+    }
+
+    fn is_wired(&self) -> bool {
+        self.transport_type
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case("wired"))
     }
 
     fn is_paired(&self) -> bool {
@@ -299,6 +326,20 @@ pub(crate) fn select_physical_ios_device(
             &["/properties/connection/pairingState", "/connectionProperties/pairingState"],
         )
         .to_owned();
+        let transport_type = {
+            let s = str_at(
+                dev,
+                &[
+                    "/properties/connection/transportType",
+                    "/connectionProperties/transportType",
+                ],
+            );
+            (!s.is_empty()).then(|| s.to_owned())
+        };
+        let boot_state = {
+            let s = str_at(dev, &["/properties/state/bootState"]);
+            (!s.is_empty()).then(|| s.to_owned())
+        };
         candidates.push(IosPhysicalDevice {
             identifier,
             udid,
@@ -307,6 +348,8 @@ pub(crate) fn select_physical_ios_device(
             os_version,
             connection_state,
             pairing_state,
+            transport_type,
+            boot_state,
             developer_mode_enabled: parse_devicectl_dev_mode(dev),
         });
     }
@@ -320,7 +363,9 @@ pub(crate) fn select_physical_ios_device(
 
     let rank = |d: &IosPhysicalDevice| {
         (
+            d.is_actively_connected(),
             d.is_connected(),
+            d.is_wired(),
             d.is_paired(),
             d.developer_mode_enabled == Some(true),
             d.marketing_name.contains("iPhone"),
@@ -555,6 +600,37 @@ mod tests {
         assert_eq!(leg.name, "Dev Phone");
         assert_eq!(leg.os_version, "18.2");
         assert_eq!(leg.developer_mode_enabled, Some(true));
+
+        // Xcode 27 CoreDevice reports wired/Wi-Fi `available (paired)` devices with an idle
+        // on-demand tunnel as `connection.state = "disconnected"` + `transportType = "wired"`.
+        let on_demand_tunnel_json = r#"{
+          "result": {
+            "devices": [
+              {
+                "identifier": "UUID-OFFLINE",
+                "properties": {
+                  "connection": { "pairingState": "paired", "state": "unavailable" },
+                  "hardware": { "platform": "iOS", "reality": "physical", "marketingName": "iPhone 12 mini", "udid": "UDID-12" },
+                  "state": { "name": "Old iPhone", "developerModeStatus": { "disabled": {} } }
+                }
+              },
+              {
+                "identifier": "UUID-WIRED-IDLE",
+                "properties": {
+                  "connection": { "pairingState": "paired", "state": "disconnected", "transportType": "wired" },
+                  "hardware": { "platform": "iOS", "reality": "physical", "marketingName": "iPhone 15 Pro Max", "udid": "UDID-15PM" },
+                  "software": { "osVersionNumber": { "stringValue": "27.2.1" } },
+                  "state": { "name": "Dev iPhone", "bootState": "booted", "developerModeStatus": { "enabled": { "mode": 1 } } }
+                }
+              }
+            ]
+          }
+        }"#;
+        let wired = select_physical_ios_device(on_demand_tunnel_json, None)
+            .expect("paired wired device with idle CoreDevice tunnel is reachable");
+        assert_eq!(wired.identifier, "UUID-WIRED-IDLE");
+        assert!(wired.is_connected());
+        assert!(wired.is_wired());
     }
 
     #[test]

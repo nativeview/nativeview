@@ -19,29 +19,28 @@ use nativeview_engine::Viewport;
 use nativeview_host_conformance::{Check, FRAME_TOLERANCE, Host, PIXEL_TOLERANCE, SKIPS, WATCHED_EVENTS, cases};
 use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 
-pub(crate) fn host_conformance_vectors() -> HostConformanceVectors {
-    HostConformanceVectors {
-        cases: cases()
-            .into_iter()
-            .map(|c| {
-                let (packed_jni_frames, checks) =
-                    pack_case_jni_frames(c.viewport.0, c.viewport.1, &c.frames, &c.checks);
-                ConformanceCase {
-                    name: c.name,
-                    width: c.viewport.0,
-                    height: c.viewport.1,
-                    checks,
-                    frames: c.frames,
-                    packed_jni_frames,
-                }
-            })
-            .collect(),
+pub(crate) fn host_conformance_vectors() -> Result<HostConformanceVectors, String> {
+    let mut out_cases = Vec::new();
+    for c in cases() {
+        let (packed_jni_frames, checks) =
+            pack_case_jni_frames(c.viewport.0, c.viewport.1, &c.frames, &c.checks)?;
+        out_cases.push(ConformanceCase {
+            name: c.name,
+            width: c.viewport.0,
+            height: c.viewport.1,
+            checks,
+            frames: c.frames,
+            packed_jni_frames,
+        });
+    }
+    Ok(HostConformanceVectors {
+        cases: out_cases,
         skips: SKIPS.iter().map(|s| (s.host.id(), s.case, s.reason)).collect(),
         hosts: Host::ALL.iter().map(|h| h.id()).collect(),
         frame_tolerance: FRAME_TOLERANCE,
         pixel_tolerance: PIXEL_TOLERANCE,
         watched_events: WATCHED_EVENTS.iter().map(|&e| e as u32).collect(),
-    }
+    })
 }
 
 struct WireReplayApp {
@@ -74,7 +73,7 @@ fn pack_case_jni_frames(
     height: f32,
     frames: &[Vec<u8>],
     checks: &[Check],
-) -> (Vec<Vec<u8>>, Vec<ConformanceCheck>) {
+) -> Result<(Vec<Vec<u8>>, Vec<ConformanceCheck>), String> {
     let pending = Rc::new(RefCell::new(None));
     let app = WireReplayApp { pending: Rc::clone(&pending), current: Vec::new() };
     let mut rt = RuntimeBuilder::new()
@@ -100,7 +99,7 @@ fn pack_case_jni_frames(
                 }
                 let _ = rt.tick(0.0).expect("conformance frame ticks cleanly");
                 let guard = rt.acquire_scene().expect("conformance SurfaceRuntime scene acquires cleanly");
-                packed[i as usize] = encode_jni_scene_view(guard.view());
+                packed[i as usize] = encode_jni_scene_view(guard.view())?;
             }
             Check::Focus { node } => {
                 let target = NodeId::from_raw_or_null(node);
@@ -121,7 +120,7 @@ fn pack_case_jni_frames(
                         let guard = rt.acquire_scene().expect("post-focus acquire");
                         if guard.view().dirty_count > 0 {
                             let idx = packed.len();
-                            packed.push(encode_jni_scene_view(guard.view()));
+                            packed.push(encode_jni_scene_view(guard.view())?);
                             flat.value = u32::try_from(idx + 1).expect("packed frame idx fits u32");
                         }
                     }
@@ -132,7 +131,7 @@ fn pack_case_jni_frames(
         out_checks.push(flat);
     }
 
-    (packed, out_checks)
+    Ok((packed, out_checks))
 }
 
 /// # Safety
@@ -146,7 +145,7 @@ unsafe fn raw_bytes<'a, T>(ptr: *const T, count: usize) -> &'a [u8] {
     unsafe { core::slice::from_raw_parts(ptr.cast::<u8>(), len) }
 }
 
-fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
+fn encode_jni_scene_view(v: &NvSceneView) -> Result<Vec<u8>, String> {
     let tables_n = v.table_count as usize;
     let tables: &[NvTableView] = if v.tables.is_null() || tables_n == 0 {
         &[]
@@ -180,7 +179,7 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
             "paragraph_run_count" => i64::from(v.paragraph_run_count),
             "paragraph_text_len" => i64::from(v.paragraph_text_len.raw()),
             "overlay_count" => i64::from(v.overlay_count),
-            other => panic!("unmapped NvJniFrame::HEADER slot `{other}`"),
+            other => return Err(format!("unmapped NvJniFrame::HEADER slot `{other}`")),
         };
         header.push(word);
     }
@@ -196,7 +195,7 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
                 "detached_count" => i64::from(tv.detached_count),
                 "row_index_dir_len" => i64::from(tv.row_index_dir_len),
                 "row_index_page_count" => i64::from(tv.row_index_page_count),
-                other => panic!("unmapped NvJniFrame::TABLE_HEADER slot `{other}`"),
+                other => return Err(format!("unmapped NvJniFrame::TABLE_HEADER slot `{other}`")),
             };
             header.push(word);
         }
@@ -206,8 +205,8 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
     let mut slabs: Vec<&[u8]> = Vec::with_capacity(
         jni_frame::SLABS.len() + SceneFact::ALL.len() + tables_n * jni_frame::TABLE_SLABS.len(),
     );
-    // SAFETY: every pointer/count pair is validated by `SurfaceRuntime::acquire_scene` and held alive.
     for &slot in jni_frame::SLABS {
+        // SAFETY: every pointer/count pair is validated by `SurfaceRuntime::acquire_scene` and held alive.
         let bytes = unsafe {
             match slot {
                 "rows" => raw_bytes::<NvNodeRow>(v.rows, v.node_capacity as usize),
@@ -224,7 +223,7 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
                 "paragraph_runs" => raw_bytes::<NvTextRun>(v.paragraph_runs, v.paragraph_run_count as usize),
                 "paragraph_text" => raw_bytes::<u8>(v.paragraph_text, v.paragraph_text_len.as_usize()),
                 "overlays" => raw_bytes::<NvOverlayItem>(v.overlays, v.overlay_count as usize),
-                other => panic!("unmapped NvJniFrame::SLABS slot `{other}`"),
+                other => return Err(format!("unmapped NvJniFrame::SLABS slot `{other}`")),
             }
         };
         slabs.push(bytes);
@@ -243,8 +242,8 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
         let row_words = (tv.row_count as usize) * (tv.words as usize);
         let owners_n = if tv.owners.is_null() { 0 } else { tv.row_count as usize };
         let page_words = (tv.row_index_page_count as usize) * (NV_ROW_INDEX_PAGE_LEN as usize);
-        // SAFETY: `tv` table slabs are valid for the `SceneReadGuard` lifetime.
         for &slot in jni_frame::TABLE_SLABS {
+            // SAFETY: `tv` table slabs are valid for the `SceneReadGuard` lifetime.
             let bytes = unsafe {
                 match slot {
                     "rows" => raw_bytes::<u32>(tv.rows, row_words),
@@ -253,7 +252,7 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
                     "detached_owners" => raw_bytes::<NodeId>(tv.detached_owners, tv.detached_count as usize),
                     "row_index_dir" => raw_bytes::<u32>(tv.row_index_dir, tv.row_index_dir_len as usize),
                     "row_index_pages" => raw_bytes::<u32>(tv.row_index_pages, page_words),
-                    other => panic!("unmapped NvJniFrame::TABLE_SLABS slot `{other}`"),
+                    other => return Err(format!("unmapped NvJniFrame::TABLE_SLABS slot `{other}`")),
                 }
             };
             slabs.push(bytes);
@@ -269,7 +268,7 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
     for s in slabs {
         w.write_bytes(s).expect("packed JNI frame slab fits ByteWriter");
     }
-    w.into_bytes()
+    Ok(w.into_bytes())
 }
 
 fn flatten(check: &Check) -> ConformanceCheck {

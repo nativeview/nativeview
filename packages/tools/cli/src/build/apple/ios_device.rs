@@ -343,7 +343,9 @@ pub(crate) fn build_ios_device_app(
         .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
 
     let framework_dir = if opts.pair_only {
-        println!("==> Skipping app cdylib cross-compile (--pair-only).");
+        println!(
+            "==> Skipping iOS (aarch64-apple-ios) app cross-compile (live-pairing thin client; Rust app runs on Mac)."
+        );
         None
     } else {
         println!(
