@@ -1,32 +1,34 @@
-# `nativeview-system-env` Standalone Showcase Example
+# `nativeview-system-env` Standalone Showcase Examples
 
-Pure-spec cross-platform showcase exercising `nativeview-system-env` (`NV_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014`) over Direct-FFI (`DirectSystemEnvClient::get_theme` & `get_locale`) on both Skia desktop (`MemorySystemEnv` with live mutation presets) and Web/WASM (`WebSystemEnv` reading live `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl`):
+Cross-platform showcases exercising `nativeview-system-env` across Skia desktop (`MemorySystemEnv` Direct-FFI preview), Web/WASM (`WebSystemEnv` reading `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl`), Apple macOS SwiftUI (`NativeViewSystemEnvApple` / `AppleSystemEnvHost`), and Flutter (`nativeview_system_env_dart` / `DartSystemEnvHost` + `SystemEnvSnapshotProvider`):
 
 - Live `RawThemeSnapshot` readout: color scheme, contrast level, reduced motion, reduced transparency, packed RGBA accent color, font scale, and display scale factor (DPR),
-- Live `LocaleSnapshot` readout: normalized BCP-47 tag, language, region, LTR/RTL text direction, 12h/24h clock preference, and IANA timezone,
-- Dynamic `ThemeProvider` re-theming driven directly by the live `RawThemeSnapshot` (Light / Dark / High Contrast),
-- Live `EVENT_THEME_CHANGED` and `EVENT_LOCALE_CHANGED` Direct-FFI event subscriptions plus manual Refresh button.
+- Live `LocaleSnapshot` readout: normalized BCP-47 tag, language, region, LTR/RTL text direction, 12h/24h clock preference, and timezone,
+- Interactive simulation/override presets (Light/Dark, High Contrast, Reduced Motion, RTL `ar-EG` / `he-IL`, `ja-JP`, `en-US`, font scale and DPR controls) plus live OS refresh,
+- Live retained `theme_changed` and `locale_changed` change-event subscriptions and history log.
 
-## Run Desktop Skia Window
+## Desktop Skia Window
 
 ```bash
 cargo run --manifest-path packages/modules/system-env/example/Cargo.toml
 ```
 
-## Run Headless Skia Smoke & Screenshot
+### Headless Skia Smoke & Screenshot
 
 ```bash
 cargo run --manifest-path packages/modules/system-env/example/Cargo.toml -- --headless-smoke
 cargo run --manifest-path packages/modules/system-env/example/Cargo.toml -- --screenshot /tmp/system-env-showcase.png
 ```
 
-## Run Native Headless & CPU-Skia Verification
+### Native Headless & CPU-Skia Verification
 
 ```bash
 cargo test --manifest-path packages/modules/system-env/example/Cargo.toml
 ```
 
-## Run Live Browser (`wasm32`) Verification
+## Web (`wasm32`) Showcase
+
+### Live Browser Verification
 
 ```bash
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
@@ -34,10 +36,48 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
   --target wasm32-unknown-unknown --features web --test wasm_browser
 ```
 
-## Build Web Bundle
+### Build Web Bundle
 
 ```bash
 wasm-pack build packages/modules/system-env/example --target web --out-dir web/pkg -- --features web
 ```
 
 Then serve `packages/modules/system-env/example/web/` with any static HTTP server and open `index.html`.
+
+## Apple macOS SwiftUI Showcase (`macos/`)
+
+Standalone SwiftPM package (`packages/modules/system-env/example/macos/`) exercising `AppleSystemEnvHost` (`NativeViewSystemEnvApple`) for live OS `RawThemeSnapshot` and `LocaleSnapshot` queries, retained `theme_changed` / `locale_changed` event observation, interactive theme/locale presets, and font/display scale sliders.
+
+Note: run `cargo xtask codegen abi` once in a fresh checkout before building Swift or Dart packages so the gitignored `*.generated.*` ABI headers and bindings exist.
+
+```bash
+# Build (warnings as errors)
+swift build --package-path packages/modules/system-env/example/macos -Xswiftc -warnings-as-errors
+
+# Run macOS SwiftUI showcase window
+swift run --package-path packages/modules/system-env/example/macos
+
+# Run host and preset tests
+swift test --package-path packages/modules/system-env/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter Showcase (`flutter/`)
+
+Standalone Flutter package (`packages/modules/system-env/example/flutter/`) wiring `DartSystemEnvHost` and `SystemEnvSnapshotProvider` (`nativeview_system_env_dart`) to Flutter's `MediaQuery` and `PlatformDispatcher`, exercising `parsePlatformLocale`, `clampFontScaleX1000`, `clampScaleFactorX100`, `packAccentRgba`, interactive presets, and retained change-event logging.
+
+```bash
+# Fetch dependencies, analyze, and run widget tests
+(cd packages/modules/system-env/example/flutter && flutter pub get && flutter analyze && flutter test)
+
+# Generate local platform runner scaffolding (gitignored) and launch the Flutter showcase app
+(cd packages/modules/system-env/example/flutter && flutter create --platforms=macos . && flutter run -d macos)
+```
+
+## Platform-Native SystemEnv Suites
+
+```bash
+cargo test -p nativeview-system-env
+cargo test -p nativeview-system-env-web
+swift test --package-path packages/modules/system-env
+(cd packages/modules/system-env/dart && dart test)
+```

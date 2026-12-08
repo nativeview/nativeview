@@ -1,0 +1,9 @@
+.dart_tool/
+build/
+pubspec.lock
+android/
+ios/
+linux/
+macos/
+web/
+windows/
