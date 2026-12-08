@@ -23,6 +23,7 @@ import io.github.nativeview.modules.shader.generated.NvShaderTables
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Arrays
+import kotlin.math.max
 
 /** In-memory [FrameHost] serving `nv.res.shader_uniforms` flat resources to [NvSceneRenderer]. */
 private class ShowcaseFrameHost : FrameHost {
@@ -76,7 +77,8 @@ class StageHost(
     private val renderer: NvSceneRenderer = NvSceneRenderer(context, stageRoot, density, registry)
     private val frameHost = ShowcaseFrameHost()
 
-    private var frameId: Long = 0L
+    internal var frameId: Long = 0L
+        private set
     private var lastEncodedUniforms: ByteArray = ByteArray(0)
 
     var lastWidthDp: Float = DEFAULT_STAGE_WIDTH_DP
@@ -93,8 +95,8 @@ class StageHost(
     /** Publishes [config] as a real `NvSceneView` frame and reconciles it through [NvSceneRenderer]. */
     fun apply(config: ShowcaseConfig, widthDp: Float = lastWidthDp, heightDp: Float = lastHeightDp) {
         if (isDisposed) return
-        val w = if (widthDp.isFinite() && widthDp >= 16f) widthDp else DEFAULT_STAGE_WIDTH_DP
-        val h = if (heightDp.isFinite() && heightDp >= 16f) heightDp else DEFAULT_STAGE_HEIGHT_DP
+        val w = if (widthDp.isFinite() && widthDp > 0f) max(1f, widthDp) else DEFAULT_STAGE_WIDTH_DP
+        val h = if (heightDp.isFinite() && heightDp > 0f) max(1f, heightDp) else DEFAULT_STAGE_HEIGHT_DP
         lastWidthDp = w
         lastHeightDp = h
 
@@ -124,14 +126,15 @@ class StageHost(
         val prevBottom = view.bottom
         val prevMeasuredWidth = view.measuredWidth
         val prevMeasuredHeight = view.measuredHeight
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
-        )
-        view.layout(0, 0, w, h)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        try {
+        return try {
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, w, h)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bmp))
+            bmp
         } finally {
             view.measure(
                 View.MeasureSpec.makeMeasureSpec(prevMeasuredWidth, View.MeasureSpec.EXACTLY),
@@ -139,7 +142,6 @@ class StageHost(
             )
             view.layout(prevLeft, prevTop, prevRight, prevBottom)
         }
-        return bmp
     }
 
     fun dispose() {

@@ -227,6 +227,71 @@ class MainActivityTest {
     }
 
     @Test
+    fun pendingResizeRunnableQueuedBeforeOnStopNeverRestartsTickerWhileBackgrounded() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            activity.requireByTag<Button>(MainActivity.TAG_BTN_ANIMATE).performClick()
+            assertTrue(activity.stageHost.component.isTickScheduled())
+
+            // Queue a resize runnable onto stageFrame before backgrounding.
+            val stageRoot = activity.stageHost.stageRoot
+            val nextW = if (stageRoot.width == 220) 260 else 220
+            val nextH = if (stageRoot.height == 140) 160 else 140
+            stageRoot.layout(0, 0, nextW, nextH)
+
+            // Transition to stopped BEFORE the posted pendingResizeRunnable executes.
+            controller.pause().stop()
+            assertFalse("onStop must stop the ticker immediately", activity.stageHost.component.isTickScheduled())
+            assertFalse("onStop must clear live shader nodes", activity.stageHost.component.hasLiveNodes())
+
+            // Drain all pending main-looper callbacks and also trigger a layout while stopped.
+            shadowOf(Looper.getMainLooper()).idle()
+            stageRoot.layout(0, 0, nextW + 20, nextH + 10)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse(
+                "queued or stopped-state resize runnable must not restart ticker while backgrounded",
+                activity.stageHost.component.isTickScheduled(),
+            )
+            assertFalse(
+                "queued or stopped-state resize runnable must not re-register live nodes while backgrounded",
+                activity.stageHost.component.hasLiveNodes(),
+            )
+
+            // Returning to foreground resumes the ticker at the latest stage size.
+            controller.start().resume()
+            assertTrue("onStart must resume ticker on foreground return", activity.stageHost.component.isTickScheduled())
+            assertTrue(activity.stageHost.component.hasLiveNodes())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun startupAppliesSinglePreAttachFrameAndSmallPositiveSizesUseOneDpFloor() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create().start()
+        val activity = controller.get()
+        try {
+            assertEquals("create+start must apply a single initial frame before attach", 1L, activity.stageHost.frameId)
+
+            activity.stageHost.apply(activity.config, 8f, 6f)
+            assertEquals(8f, activity.stageHost.lastWidthDp, 1e-4f)
+            assertEquals(6f, activity.stageHost.lastHeightDp, 1e-4f)
+
+            activity.stageHost.apply(activity.config, 0.25f, 0.5f)
+            assertEquals(1f, activity.stageHost.lastWidthDp, 1e-4f)
+            assertEquals(1f, activity.stageHost.lastHeightDp, 1e-4f)
+
+            activity.stageHost.apply(activity.config, 0f, -4f)
+            assertEquals(StageHost.DEFAULT_STAGE_WIDTH_DP, activity.stageHost.lastWidthDp, 1e-4f)
+            assertEquals(StageHost.DEFAULT_STAGE_HEIGHT_DP, activity.stageHost.lastHeightDp, 1e-4f)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun stageRootHierarchyRendersAndSnapshotRestoresViewBounds() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()

@@ -131,14 +131,15 @@ class StageHost(
         val prevBottom = view.bottom
         val prevMeasuredWidth = view.measuredWidth
         val prevMeasuredHeight = view.measuredHeight
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
-        )
-        view.layout(0, 0, w, h)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        try {
+        return try {
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, w, h)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bmp))
+            bmp
         } finally {
             view.measure(
                 View.MeasureSpec.makeMeasureSpec(prevMeasuredWidth, View.MeasureSpec.EXACTLY),
@@ -146,7 +147,6 @@ class StageHost(
             )
             view.layout(prevLeft, prevTop, prevRight, prevBottom)
         }
-        return bmp
     }
 
     fun dispose() {

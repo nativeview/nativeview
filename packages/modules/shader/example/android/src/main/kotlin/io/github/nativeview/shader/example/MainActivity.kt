@@ -75,8 +75,9 @@ class MainActivity : Activity() {
     private lateinit var pauseButton: Button
     private lateinit var clipButton: Button
     private lateinit var curveButton: Button
+    private var isStarted = false
     private val pendingResizeRunnable = Runnable {
-        if (!isDestroyed && !isFinishing && ::stageHost.isInitialized && !stageHost.isDisposed) {
+        if (isStarted && !isDestroyed && !isFinishing && ::stageHost.isInitialized && !stageHost.isDisposed) {
             applyConfig()
         }
     }
@@ -102,7 +103,6 @@ class MainActivity : Activity() {
         setContentView(buildUi())
         val density = resources.displayMetrics.density.takeIf { it.isFinite() && it > 0f } ?: 1f
         stageHost = StageHost(this, stageFrame, density)
-        applyConfig()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -118,12 +118,17 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        isStarted = true
         if (::stageHost.isInitialized && !stageHost.isDisposed) {
             applyConfig()
         }
     }
 
     override fun onStop() {
+        isStarted = false
+        if (::stageFrame.isInitialized) {
+            stageFrame.removeCallbacks(pendingResizeRunnable)
+        }
         if (::stageHost.isInitialized && !stageHost.isDisposed && config.isRunning) {
             stageHost.apply(config.copy(paused = true))
         }
@@ -229,8 +234,19 @@ class MainActivity : Activity() {
         stageFrame = FrameLayout(this).apply {
             tag = TAG_STAGE
             setBackgroundColor(Color.parseColor("#0B1120"))
+            addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        if (isStarted && ::stageHost.isInitialized && !stageHost.isDisposed) {
+                            refreshUi()
+                        }
+                    }
+
+                    override fun onViewDetachedFromWindow(v: View) = Unit
+                },
+            )
             addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-                if (::stageHost.isInitialized && !stageHost.isDisposed && (r - l != or - ol || b - t != ob - ot)) {
+                if (isStarted && ::stageHost.isInitialized && !stageHost.isDisposed && (r - l != or - ol || b - t != ob - ot)) {
                     stageFrame.removeCallbacks(pendingResizeRunnable)
                     stageFrame.post(pendingResizeRunnable)
                 }
