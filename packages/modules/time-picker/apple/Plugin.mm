@@ -29,7 +29,7 @@
 
 @implementation NvMacTimePicker
 
-- (BOOL)nvOwnsNativePointer { return self.enabled; }
+- (BOOL)nvOwnsNativePointer { return self.enabled && self.superview != nil && !self.hidden; }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   (void)event;
@@ -52,7 +52,9 @@
 @end
 
 @implementation NvIosTimePicker
-- (BOOL)nvOwnsNativePointer { return self.enabled; }
+- (BOOL)nvOwnsNativePointer {
+  return self.enabled && self.userInteractionEnabled && self.superview != nil && !self.hidden;
+}
 @end
 
 /// Wrapper `UIView` anchoring a compact time `UIDatePicker` to its intrinsic pill size at the
@@ -66,7 +68,10 @@
 
 @implementation NvIosTimePickerContainer
 
-- (BOOL)nvOwnsNativePointer { return _picker.enabled; }
+- (BOOL)nvOwnsNativePointer {
+  return self.userInteractionEnabled && self.superview != nil && !self.hidden && _picker.enabled &&
+         _picker.userInteractionEnabled && _picker.superview != nil && !_picker.hidden;
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if ((self = [super initWithFrame:frame])) {
@@ -151,43 +156,47 @@
 
 #if TARGET_OS_OSX
 - (void)handleTimePickerAction:(id)sender {
-  if (self.syncing) return;
+  __strong NvAppleTimePickerTarget *strongSelf = self;
+  if (strongSelf.syncing) return;
   NSDatePicker *picker = [sender isKindOfClass:[NSDatePicker class]] ? (NSDatePicker *)sender : nil;
   if (picker == nil) return;
   const int32_t raw = nv::time_picker::apple::seconds_from_nsdate(picker.dateValue);
-  const int32_t clamped = nv::time_picker::apple::clamp_time(raw, self.minSeconds, self.maxSeconds);
-  if (self.interactive && clamped != nv::time_picker::apple::kTimeNone) {
-    [self _dispatchSeconds:clamped];
+  const int32_t clamped = nv::time_picker::apple::clamp_time(raw, strongSelf.minSeconds, strongSelf.maxSeconds);
+  if (strongSelf.interactive && clamped != nv::time_picker::apple::kTimeNone &&
+      clamped != strongSelf.controlledSeconds) {
+    [strongSelf _dispatchSeconds:clamped];
   }
-  if (self.nodeId == 0u) return;
+  if (strongSelf.nodeId == 0u) return;
   // Controlled snapback: restore `controlledSeconds` if Rust rejected or clamped the edit.
-  const int32_t expectedSecs =
-      nv::time_picker::apple::display_seconds_for(self.controlledSeconds, self.minSeconds, self.maxSeconds);
+  const int32_t expectedSecs = nv::time_picker::apple::display_seconds_for(
+      strongSelf.controlledSeconds, strongSelf.minSeconds, strongSelf.maxSeconds);
   if (nv::time_picker::apple::seconds_from_nsdate(picker.dateValue) != expectedSecs) {
-    self.syncing = YES;
+    strongSelf.syncing = YES;
     picker.dateValue = nv::time_picker::apple::display_nsdate_for(
-        self.controlledSeconds, self.minSeconds, self.maxSeconds);
-    self.syncing = NO;
+        strongSelf.controlledSeconds, strongSelf.minSeconds, strongSelf.maxSeconds);
+    strongSelf.syncing = NO;
   }
 }
 #else
 - (void)handleTimePickerAction:(UIDatePicker *)sender {
-  if (self.syncing || sender == nil) return;
+  __strong NvAppleTimePickerTarget *strongSelf = self;
+  if (strongSelf.syncing || sender == nil) return;
   const int32_t raw = nv::time_picker::apple::seconds_from_nsdate(sender.date);
-  const int32_t clamped = nv::time_picker::apple::clamp_time(raw, self.minSeconds, self.maxSeconds);
-  if (self.interactive && clamped != nv::time_picker::apple::kTimeNone) {
-    [self _dispatchSeconds:clamped];
+  const int32_t clamped = nv::time_picker::apple::clamp_time(raw, strongSelf.minSeconds, strongSelf.maxSeconds);
+  if (strongSelf.interactive && clamped != nv::time_picker::apple::kTimeNone &&
+      clamped != strongSelf.controlledSeconds) {
+    [strongSelf _dispatchSeconds:clamped];
   }
-  if (self.nodeId == 0u) return;
+  if (strongSelf.nodeId == 0u) return;
   // Controlled snapback: restore `controlledSeconds` if Rust rejected or clamped the edit.
-  const int32_t expectedSecs =
-      nv::time_picker::apple::display_seconds_for(self.controlledSeconds, self.minSeconds, self.maxSeconds);
+  const int32_t expectedSecs = nv::time_picker::apple::display_seconds_for(
+      strongSelf.controlledSeconds, strongSelf.minSeconds, strongSelf.maxSeconds);
   if (nv::time_picker::apple::seconds_from_nsdate(sender.date) != expectedSecs) {
-    self.syncing = YES;
+    strongSelf.syncing = YES;
     [sender setDate:nv::time_picker::apple::display_nsdate_for(
-                        self.controlledSeconds, self.minSeconds, self.maxSeconds)
+                        strongSelf.controlledSeconds, strongSelf.minSeconds, strongSelf.maxSeconds)
            animated:NO];
-    self.syncing = NO;
+    strongSelf.syncing = NO;
   }
 }
 #endif
@@ -319,6 +328,10 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
         if (curCat != s_cat && ![curCat isEqualToString:s_cat]) {
           s_size[0] = CGSizeZero;
           s_size[1] = CGSizeZero;
+          s_last_w[0].store(0.0f, std::memory_order_relaxed);
+          s_last_w[1].store(0.0f, std::memory_order_relaxed);
+          s_last_h[0].store(0.0f, std::memory_order_relaxed);
+          s_last_h[1].store(0.0f, std::memory_order_relaxed);
           s_cat = [curCat copy];
         }
         if (s_size[slot].width <= 0.0) {
@@ -456,6 +469,7 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
       return;
     }
 
+    const int32_t displayedSecs = display_seconds_for(clamped, lo, hi);
     NSDate *minNS = nsdate_from_seconds(lo);
     NSDate *maxNS = nsdate_from_seconds(hi);
     if (minNS != nil && maxNS != nil && [minNS compare:maxNS] == NSOrderedDescending) {
@@ -472,15 +486,25 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
       const NSDatePickerElementFlags elements = shows_seconds(props.step_seconds)
           ? NSDatePickerElementFlagHourMinuteSecond
           : NSDatePickerElementFlagHourMinute;
-      if (target != nil) target.syncing = YES;
-      if (picker.datePickerElements != elements) picker.datePickerElements = elements;
-      picker.locale = clockLocale;
-      picker.minDate = nil;
-      picker.maxDate = nil;
-      picker.dateValue = valNS;
-      picker.minDate = minNS;
-      picker.maxDate = maxNS;
-      if (target != nil) target.syncing = NO;
+      const BOOL localeChanged = ![picker.locale.localeIdentifier isEqualToString:clockLocale.localeIdentifier];
+      const BOOL minChanged = (picker.minDate == nil) != (minNS == nil) ||
+                              (minNS != nil && seconds_from_nsdate(picker.minDate) != lo);
+      const BOOL maxChanged = (picker.maxDate == nil) != (maxNS == nil) ||
+                              (maxNS != nil && seconds_from_nsdate(picker.maxDate) != hi);
+      const BOOL valChanged = seconds_from_nsdate(picker.dateValue) != displayedSecs;
+      if (picker.datePickerElements != elements || localeChanged || minChanged || maxChanged || valChanged) {
+        if (target != nil) target.syncing = YES;
+        if (picker.datePickerElements != elements) picker.datePickerElements = elements;
+        if (localeChanged) picker.locale = clockLocale;
+        if (valChanged || minChanged || maxChanged) {
+          picker.minDate = nil;
+          picker.maxDate = nil;
+          if (valChanged) picker.dateValue = valNS;
+          picker.minDate = minNS;
+          picker.maxDate = maxNS;
+        }
+        if (target != nil) target.syncing = NO;
+      }
       picker.enabled = interactive ? YES : NO;
       picker.userInterfaceLayoutDirection = is_rtl ? NSUserInterfaceLayoutDirectionRightToLeft
                                                    : NSUserInterfaceLayoutDirectionLeftToRight;
@@ -494,7 +518,6 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
       wrap.tag = static_cast<NSInteger>(ctx.node_id);
       const BOOL nextRtl = is_rtl ? YES : NO;
       const BOOL next24 = props.use_24h ? YES : NO;
-      const int32_t displayedSecs = display_seconds_for(clamped, lo, hi);
       const BOOL needsLayout =
           (wrap.nvRtl != nextRtl) || (wrap.nvDisplayedSeconds != displayedSecs) || (wrap.nvUse24h != next24);
       wrap.nvRtl = nextRtl;
@@ -503,15 +526,25 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
       NvIosTimePicker *picker = wrap.picker;
       picker.tag = static_cast<NSInteger>(ctx.node_id);
       const NSInteger interval = ios_minute_interval(props.step_seconds);
-      if (target != nil) target.syncing = YES;
-      picker.locale = clockLocale;
-      if (picker.minuteInterval != interval) picker.minuteInterval = interval;
-      picker.minimumDate = nil;
-      picker.maximumDate = nil;
-      [picker setDate:valNS animated:NO];
-      picker.minimumDate = minNS;
-      picker.maximumDate = maxNS;
-      if (target != nil) target.syncing = NO;
+      const BOOL localeChanged = ![picker.locale.localeIdentifier isEqualToString:clockLocale.localeIdentifier];
+      const BOOL minChanged = (picker.minimumDate == nil) != (minNS == nil) ||
+                              (minNS != nil && seconds_from_nsdate(picker.minimumDate) != lo);
+      const BOOL maxChanged = (picker.maximumDate == nil) != (maxNS == nil) ||
+                              (maxNS != nil && seconds_from_nsdate(picker.maximumDate) != hi);
+      const BOOL valChanged = seconds_from_nsdate(picker.date) != displayedSecs;
+      if (localeChanged || picker.minuteInterval != interval || minChanged || maxChanged || valChanged) {
+        if (target != nil) target.syncing = YES;
+        if (localeChanged) picker.locale = clockLocale;
+        if (picker.minuteInterval != interval) picker.minuteInterval = interval;
+        if (valChanged || minChanged || maxChanged) {
+          picker.minimumDate = nil;
+          picker.maximumDate = nil;
+          if (valChanged) [picker setDate:valNS animated:NO];
+          picker.minimumDate = minNS;
+          picker.maximumDate = maxNS;
+        }
+        if (target != nil) target.syncing = NO;
+      }
       picker.enabled = interactive ? YES : NO;
       picker.semanticContentAttribute = is_rtl ? UISemanticContentAttributeForceRightToLeft
                                                : UISemanticContentAttributeForceLeftToRight;

@@ -75,7 +75,13 @@ final class NativeViewTimePickerAppleTests: XCTestCase {
         XCTAssertEqual(NvTimePickerModel.normalizeStepSeconds(0), 60)
         XCTAssertTrue(NvTimePickerModel.showsSeconds(15))
         XCTAssertFalse(NvTimePickerModel.showsSeconds(60))
+        XCTAssertTrue(NvTimePickerModel.showsSeconds(90))
+        XCTAssertFalse(NvTimePickerModel.showsSeconds(120))
+        XCTAssertTrue(NvTimePickerModel.showsSeconds(150))
         XCTAssertEqual(NvTimePickerModel.iosMinuteInterval(15), 1)
+        XCTAssertEqual(NvTimePickerModel.iosMinuteInterval(90), 1)
+        XCTAssertEqual(NvTimePickerModel.iosMinuteInterval(120), 2)
+        XCTAssertEqual(NvTimePickerModel.iosMinuteInterval(150), 1)
         XCTAssertEqual(NvTimePickerModel.iosMinuteInterval(900), 15)
         XCTAssertEqual(NvTimePickerModel.iosMinuteInterval(420), 6)
         XCTAssertEqual(NvTimePickerModel.iosMinuteInterval(3600), 30)
@@ -220,14 +226,23 @@ final class NativeViewTimePickerAppleTests: XCTestCase {
         let model = NvTimePickerModel(value: 36_000, min: 32_400, max: 61_200, use24h: true)
         let view = NvTimePickerDisplayView(model: model, onChange: { emitted.values.append($0) })
         view.dispatchTimeChange(80_000)
+        view.dispatchTimeChange(36_000) // unchanged -> suppressed
         XCTAssertEqual(emitted.values, [61_200])
+
+        // Selecting 00:00 (0) from TIME_NONE (-1) must still dispatch.
+        let unsetView = NvTimePickerDisplayView(
+            model: NvTimePickerModel(value: -1),
+            onChange: { emitted.values.append($0) }
+        )
+        unsetView.dispatchTimeChange(0)
+        XCTAssertEqual(emitted.values, [61_200, 0])
 
         let disView = NvTimePickerDisplayView(
             model: NvTimePickerModel(value: 36_000, disabled: true),
             onChange: { emitted.values.append($0) }
         )
         disView.dispatchTimeChange(40_000)
-        XCTAssertEqual(emitted.values, [61_200])
+        XCTAssertEqual(emitted.values, [61_200, 0])
     }
     #endif
 }

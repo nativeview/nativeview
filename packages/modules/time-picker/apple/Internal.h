@@ -26,7 +26,7 @@ struct WallTime {
 }
 
 [[nodiscard]] constexpr bool shows_seconds(uint32_t step_seconds) noexcept {
-  return normalize_step_seconds(step_seconds) < 60u;
+  return (normalize_step_seconds(step_seconds) % 60u) != 0u;
 }
 
 [[nodiscard]] constexpr std::optional<int32_t> pack_time(uint8_t hour, uint8_t minute, uint8_t second) noexcept {
@@ -64,9 +64,11 @@ struct WallTime {
 }
 
 /// Maps `step_seconds` to a valid UIKit `UIDatePicker.minuteInterval` in `1..=30` dividing `60`.
+/// Returns `1` whenever `shows_seconds(step_seconds)` is true so non-minute steps never make
+/// intermediate minutes unreachable on iOS.
 [[nodiscard]] constexpr NSInteger ios_minute_interval(uint32_t step_seconds) noexcept {
+  if (shows_seconds(step_seconds)) return 1;
   const uint32_t normalized = normalize_step_seconds(step_seconds);
-  if (normalized < 60u) return 1;
   const uint32_t mins = std::clamp(normalized / 60u, 1u, 30u);
   constexpr uint32_t kDivisors[] = {1u, 2u, 3u, 4u, 5u, 6u, 10u, 12u, 15u, 20u, 30u};
   uint32_t best = 1u;

@@ -107,13 +107,44 @@ public struct NvStepperModel: Hashable, Sendable {
         let st = normalizeStep(step)
         let lo64 = Double(lo)
         let hi64 = Double(hi)
-        let raw = Double(cur) + Double(deltaSteps) * Double(st)
+        let cur64 = Double(cur)
+        let st64 = Double(st)
+        let span64 = hi64 - lo64
+        let eps = Swift.min(1e-5 * Swift.max(st64, 1e-6), span64 * 0.25)
+
+        let target: Double
+        if span64.isFinite && st64 >= span64 * 1e-7 {
+            let kCur = (cur64 - lo64) / st64
+            let kRound = kCur.rounded()
+            if abs(kCur - kRound) <= 1e-4 {
+                target = lo64 + (kRound + Double(deltaSteps)) * st64
+            } else {
+                target = cur64 + Double(deltaSteps) * st64
+            }
+        } else {
+            target = cur64 + Double(deltaSteps) * st64
+        }
+
+        let atHi = (hi64 - cur64) <= eps
+        let atLo = (cur64 - lo64) <= eps
+
         let next64: Double
         if deltaSteps > 0 {
-            next64 = raw > hi64 ? (wraps ? lo64 : hi64) : Swift.min(hi64, Swift.max(lo64, raw))
+            if atHi {
+                next64 = wraps ? lo64 : hi64
+            } else if target >= hi64 - eps {
+                next64 = hi64
+            } else {
+                next64 = Swift.min(hi64, Swift.max(lo64, target))
+            }
+        } else if atLo {
+            next64 = wraps ? hi64 : lo64
+        } else if target <= lo64 + eps {
+            next64 = lo64
         } else {
-            next64 = raw < lo64 ? (wraps ? hi64 : lo64) : Swift.min(hi64, Swift.max(lo64, raw))
+            next64 = Swift.min(hi64, Swift.max(lo64, target))
         }
+
         let next = canonicalZero(Float(next64))
         return next == cur ? nil : next
     }

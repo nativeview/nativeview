@@ -107,7 +107,7 @@ void test_measure_leaf_and_props() {
 
   Nv02FrameBuilder b(1u);
   declare_tables_with_time_picker(b);
-  b.create_nodes({1u, 2u, 3u, 4u, 5u, 6u});
+  b.create_nodes({1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u});
 
   // Node 2: 14:30:45, 24h, step_seconds=15 (shows seconds), bounds [09:00, 17:00], tint, opacity=0.75, focusable=false.
   {
@@ -167,7 +167,17 @@ void test_measure_leaf_and_props() {
             set_field(lay, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL), lay);
   }
 
-  b.set_children(1u, {2u, 3u, 4u, 6u});
+  // Node 7: step_seconds=90 (90 % 60 != 0 -> shows seconds), Node 8: step_seconds=120 (minute-only),
+  // Node 9: step_seconds=150 (150 % 60 != 0 -> shows seconds).
+  for (const auto [nid, step_s] : std::array<std::pair<uint32_t, uint32_t>, 3>{{{7u, 90u}, {8u, 120u}, {9u, 150u}}}) {
+    std::array<uint32_t, NV_TABLE_TIME_PICKER_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_TIME_PICKER_DEFAULTS), std::end(NV_TABLE_TIME_PICKER_DEFAULTS), row.begin());
+    const uint32_t m = set_field(row, NV_TABLE_TIME_PICKER_VALUE, 36000u) |
+                       set_field(row, NV_TABLE_TIME_PICKER_STEP_SECONDS, step_s);
+    b.patch(kTimePickerSlot, nid, m, row);
+  }
+
+  b.set_children(1u, {2u, 3u, 4u, 6u, 7u, 8u, 9u});
   const std::vector<uint8_t> raw = b.finish();
 
   RCTNvMacComponentView *v = make_time_picker_view();
@@ -185,6 +195,10 @@ void test_measure_leaf_and_props() {
   EXPECT(utc_seconds(tp2.minDate) == 32400);
   EXPECT(utc_seconds(tp2.maxDate) == 61200);
   EXPECT(tp2.enabled == YES);
+  tp2.hidden = YES;
+  EXPECT([(id<NvNativePointerView>)tp2 nvOwnsNativePointer] == NO);
+  tp2.hidden = NO;
+  EXPECT([(id<NvNativePointerView>)tp2 nvOwnsNativePointer] == YES);
   EXPECT(tp2.refusesFirstResponder == YES);
   EXPECT(std::abs(tp2.layer.opacity - 0.75f) < 0.02f);
   EXPECT([tp2.accessibilityLabel isEqualToString:@"Standup time"]);
@@ -210,6 +224,13 @@ void test_measure_leaf_and_props() {
   EXPECT(tp6.minDate == nil && tp6.maxDate == nil);
   EXPECT(tp6.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft);
 
+  NSDatePicker *tp7 = (NSDatePicker *)[v nativeViewForNodeId:7u];
+  NSDatePicker *tp8 = (NSDatePicker *)[v nativeViewForNodeId:8u];
+  NSDatePicker *tp9 = (NSDatePicker *)[v nativeViewForNodeId:9u];
+  EXPECT([tp7 isKindOfClass:[NSDatePicker class]] && tp7.datePickerElements == NSDatePickerElementFlagHourMinuteSecond);
+  EXPECT([tp8 isKindOfClass:[NSDatePicker class]] && tp8.datePickerElements == NSDatePickerElementFlagHourMinute);
+  EXPECT([tp9 isKindOfClass:[NSDatePicker class]] && tp9.datePickerElements == NSDatePickerElementFlagHourMinuteSecond);
+
   // Verify zero timezone drift under UTC+14.
   NSTimeZone *kiriTz = [NSTimeZone timeZoneWithName:@"Pacific/Kiritimati"];
   if (kiriTz != nil) {
@@ -233,6 +254,7 @@ struct LiveTimePickerApp {
   static constexpr uint32_t kComposite = 3u;
   static constexpr uint32_t kCompositeChild = 4u;
   static constexpr uint32_t kSelfDestruct = 5u;
+  static constexpr uint32_t kUnsetPicker = 6u;
 
   enum class Step : uint8_t { Initial = 0, SyncValue, ClearBounds, DisablePicker, RemoveSelfDestruct, RemoveChild };
 
@@ -269,7 +291,7 @@ struct LiveTimePickerApp {
     Nv02FrameBuilder b(frame_id);
     if (app->step == Step::Initial) {
       declare_tables_with_time_picker(b);
-      b.create_nodes({1u, kPicker, kComposite, kCompositeChild, kSelfDestruct});
+      b.create_nodes({1u, kPicker, kComposite, kCompositeChild, kSelfDestruct, kUnsetPicker});
       std::array<uint32_t, NV_TABLE_TIME_PICKER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_TIME_PICKER_DEFAULTS), std::end(NV_TABLE_TIME_PICKER_DEFAULTS), row.begin());
       row[NV_TABLE_TIME_PICKER_EVENTS_WORD] = NV_TIME_PICKER_EVENT_SET_CHANGE;
@@ -281,7 +303,11 @@ struct LiveTimePickerApp {
       b.patch(kTimePickerSlot, kComposite, m, row);
       b.set_children(kComposite, {kCompositeChild});
       b.patch(kTimePickerSlot, kSelfDestruct, m, row);
-      b.set_children(1u, {kPicker, kComposite, kSelfDestruct});
+      std::array<uint32_t, NV_TABLE_TIME_PICKER_WORDS> unsetRow{};
+      std::copy(std::begin(NV_TABLE_TIME_PICKER_DEFAULTS), std::end(NV_TABLE_TIME_PICKER_DEFAULTS), unsetRow.begin());
+      unsetRow[NV_TABLE_TIME_PICKER_EVENTS_WORD] = NV_TIME_PICKER_EVENT_SET_CHANGE;
+      b.patch(kTimePickerSlot, kUnsetPicker, (1u << NV_TABLE_TIME_PICKER_EVENTS_WORD), unsetRow);
+      b.set_children(1u, {kPicker, kComposite, kSelfDestruct, kUnsetPicker});
     } else if (app->step == Step::SyncValue) {
       std::array<uint32_t, NV_TABLE_TIME_PICKER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_TIME_PICKER_DEFAULTS), std::end(NV_TABLE_TIME_PICKER_DEFAULTS), row.begin());
@@ -311,7 +337,7 @@ struct LiveTimePickerApp {
                          set_field(row, NV_TABLE_TIME_PICKER_DISABLED, 1u);
       b.patch(kTimePickerSlot, kPicker, m, row);
     } else if (app->step == Step::RemoveSelfDestruct) {
-      b.set_children(1u, {kPicker, kComposite}).remove_nodes({kSelfDestruct});
+      b.set_children(1u, {kPicker, kComposite, kUnsetPicker}).remove_nodes({kSelfDestruct});
     } else if (app->step == Step::RemoveChild) {
       b.set_children(kComposite, {}).remove_nodes({kCompositeChild});
     }
@@ -372,6 +398,19 @@ void test_live_events_clamp_snapback_and_teardown() {
   }
   EXPECT(utc_seconds(picker.dateValue) == 51300);
 
+  // Redundant unchanged time edit emits ZERO events.
+  LiveTimePickerApp::events.clear();
+  EXPECT([picker sendAction:picker.action to:picker.target]);
+  EXPECT(LiveTimePickerApp::events.empty());
+
+  // Selecting 00:00 (0) from TIME_NONE (-1) MUST still dispatch Change(0).
+  NSDatePicker *unsetPicker = (NSDatePicker *)[v nativeViewForNodeId:LiveTimePickerApp::kUnsetPicker];
+  EXPECT([unsetPicker isKindOfClass:[NSDatePicker class]]);
+  unsetPicker.dateValue = make_utc_time(0, 0, 0);
+  EXPECT([unsetPicker sendAction:unsetPicker.action to:unsetPicker.target]);
+  EXPECT(LiveTimePickerApp::events.size() == 1u && LiveTimePickerApp::events[0].node_id == LiveTimePickerApp::kUnsetPicker &&
+         LiveTimePickerApp::events[0].payload0 == 0u);
+
   // Rejected edit above max -> clamps emitted payload to 61200 and snaps picker back to 51300.
   LiveTimePickerApp::events.clear();
   LiveTimePickerApp::current->auto_sync = false;
@@ -396,13 +435,16 @@ void test_live_events_clamp_snapback_and_teardown() {
   EXPECT(LiveTimePickerApp::events.empty());
   EXPECT(utc_seconds(picker.dateValue) == 51300);
 
-  // Synchronous self-destruction inside dispatch leaves zero UAF.
+  // Synchronous self-destruction inside dispatch leaves zero ARC UAF on target (`strongSelf` pin).
   NSDatePicker *sd = (NSDatePicker *)[v nativeViewForNodeId:LiveTimePickerApp::kSelfDestruct];
   EXPECT([sd isKindOfClass:[NSDatePicker class]]);
-  sd.dateValue = make_utc_time(12, 0, 0);
-  EXPECT([sd sendAction:sd.action to:sd.target]);
+  @autoreleasepool {
+    sd.dateValue = make_utc_time(12, 0, 0);
+    EXPECT([sd sendAction:sd.action to:sd.target]);
+  }
   EXPECT([v nativeViewForNodeId:LiveTimePickerApp::kSelfDestruct] == nil);
   EXPECT(sd.target == nil);
+  EXPECT([(id<NvNativePointerView>)sd nvOwnsNativePointer] == NO);
 
   // Visual-children container swaps to real NSDatePicker when child is removed.
   EXPECT([[v nativeViewForNodeId:LiveTimePickerApp::kComposite] isKindOfClass:[NvAppleContainerView class]]);

@@ -8,8 +8,9 @@ import UIKit
 #endif
 
 #if os(macOS)
-/// Native AppKit `NSStepper` representable preserving `minValue`, `maxValue`, `increment`,
-/// `valueWraps`, programmatic update suppression, controlled snapback, and `Change` + `Commit`.
+/// Native AppKit `NSStepper` representable using virtual step-delta capture (`[-1, 0, +1]` around `0`)
+/// so every step routes through Rust-identical grid-aligned `f64` math (`NvStepperModel.stepValue`)
+/// while preserving native boundary arrow state, programmatic update suppression, and `Change` + `Commit`.
 public struct NvAppleStepperRepresentable: NSViewRepresentable {
     public let model: NvStepperModel
     public let isDisabled: Bool
@@ -32,6 +33,8 @@ public struct NvAppleStepperRepresentable: NSViewRepresentable {
     public final class Coordinator: NSObject {
         var minVal: Float = 0
         var maxVal: Float = 100
+        var stepVal: Float = 1
+        var wrapsVal = false
         var controlledValue: Float = 0
         var interactive = true
         var syncing = false
@@ -39,15 +42,22 @@ public struct NvAppleStepperRepresentable: NSViewRepresentable {
 
         @objc func handleAction(_ sender: Any?) {
             guard !syncing, interactive, let stepper = sender as? NSStepper else { return }
-            let next = NvStepperModel.clampValue(Float(stepper.doubleValue), min: minVal, max: maxVal)
-            if next != controlledValue {
-                onStep?(next)
-            }
-            if abs(stepper.doubleValue - Double(controlledValue)) > 1e-6 {
-                syncing = true
-                stepper.doubleValue = Double(controlledValue)
-                syncing = false
-            }
+            let raw = stepper.doubleValue
+            syncing = true
+            stepper.doubleValue = 0
+            syncing = false
+            let delta: Int32 = raw > 0.5 ? 1 : (raw < -0.5 ? -1 : 0)
+            guard delta != 0,
+                  let next = NvStepperModel.stepValue(
+                      current: controlledValue,
+                      min: minVal,
+                      max: maxVal,
+                      step: stepVal,
+                      wraps: wrapsVal,
+                      deltaSteps: delta
+                  )
+            else { return }
+            onStep?(next)
         }
     }
 
@@ -67,24 +77,37 @@ public struct NvAppleStepperRepresentable: NSViewRepresentable {
         let st = model.normalizedStep
         let clamped = model.clampedValue
         let interactive = !isDisabled && hi > lo
+        let canDec = NvStepperModel.canDecrement(current: clamped, min: lo, max: hi, wraps: model.wraps, disabled: !interactive)
+        let canInc = NvStepperModel.canIncrement(current: clamped, min: lo, max: hi, wraps: model.wraps, disabled: !interactive)
 
         let coord = context.coordinator
         coord.minVal = lo
         coord.maxVal = hi
+        coord.stepVal = st
+        coord.wrapsVal = model.wraps
         coord.controlledValue = clamped
         coord.interactive = interactive
         coord.onStep = onStep
 
-        coord.syncing = true
-        stepper.minValue = Double(lo)
-        stepper.maxValue = Double(hi > lo ? hi : lo)
-        stepper.increment = Double(st)
-        stepper.valueWraps = model.wraps
-        stepper.doubleValue = Double(clamped)
-        coord.syncing = false
+        let vMin: Double = canDec ? -1 : 0
+        let vMax: Double = canInc ? 1 : 0
+        if stepper.minValue != vMin || stepper.maxValue != vMax || stepper.increment != 1
+            || stepper.valueWraps != false || stepper.doubleValue != 0
+        {
+            coord.syncing = true
+            stepper.minValue = vMin
+            stepper.maxValue = vMax
+            stepper.increment = 1
+            stepper.valueWraps = false
+            stepper.doubleValue = 0
+            coord.syncing = false
+        }
 
         stepper.isEnabled = interactive
         stepper.userInterfaceLayoutDirection = isRtl ? .rightToLeft : .leftToRight
+        stepper.setAccessibilityMinValue(NSNumber(value: Double(lo)))
+        stepper.setAccessibilityMaxValue(NSNumber(value: Double(hi)))
+        stepper.setAccessibilityValue(NSNumber(value: Double(clamped)))
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSStepper, context: Context) -> CGSize? {
@@ -103,8 +126,9 @@ public struct NvAppleStepperRepresentable: NSViewRepresentable {
     }
 }
 #elseif os(iOS) || os(visionOS)
-/// Native UIKit `UIStepper` representable preserving `minimumValue`, `maximumValue`, `stepValue`,
-/// `wraps`, `tintColor`, programmatic update suppression, controlled snapback, and `Change` + `Commit`.
+/// Native UIKit `UIStepper` representable using virtual step-delta capture (`[-1, 0, +1]` around `0`)
+/// so every step routes through Rust-identical grid-aligned `f64` math (`NvStepperModel.stepValue`),
+/// native boundary buttons disable accurately, and `|min| >= 2^53` never triggers a UIKit range exception.
 public struct NvAppleStepperRepresentable: UIViewRepresentable {
     public let model: NvStepperModel
     public let isDisabled: Bool
@@ -130,6 +154,8 @@ public struct NvAppleStepperRepresentable: UIViewRepresentable {
     public final class Coordinator: NSObject {
         var minVal: Float = 0
         var maxVal: Float = 100
+        var stepVal: Float = 1
+        var wrapsVal = false
         var controlledValue: Float = 0
         var interactive = true
         var syncing = false
@@ -137,15 +163,22 @@ public struct NvAppleStepperRepresentable: UIViewRepresentable {
 
         @objc func handleAction(_ sender: UIStepper) {
             guard !syncing, interactive else { return }
-            let next = NvStepperModel.clampValue(Float(sender.value), min: minVal, max: maxVal)
-            if next != controlledValue {
-                onStep?(next)
-            }
-            if abs(sender.value - Double(controlledValue)) > 1e-6 {
-                syncing = true
-                sender.value = Double(controlledValue)
-                syncing = false
-            }
+            let raw = sender.value
+            syncing = true
+            sender.value = 0
+            syncing = false
+            let delta: Int32 = raw > 0.5 ? 1 : (raw < -0.5 ? -1 : 0)
+            guard delta != 0,
+                  let next = NvStepperModel.stepValue(
+                      current: controlledValue,
+                      min: minVal,
+                      max: maxVal,
+                      step: stepVal,
+                      wraps: wrapsVal,
+                      deltaSteps: delta
+                  )
+            else { return }
+            onStep?(next)
         }
     }
 
@@ -165,31 +198,40 @@ public struct NvAppleStepperRepresentable: UIViewRepresentable {
         let st = model.normalizedStep
         let clamped = model.clampedValue
         let interactive = !isDisabled && hi > lo
+        let canDec = NvStepperModel.canDecrement(current: clamped, min: lo, max: hi, wraps: model.wraps, disabled: !interactive)
+        let canInc = NvStepperModel.canIncrement(current: clamped, min: lo, max: hi, wraps: model.wraps, disabled: !interactive)
 
         let coord = context.coordinator
         coord.minVal = lo
         coord.maxVal = hi
+        coord.stepVal = st
+        coord.wrapsVal = model.wraps
         coord.controlledValue = clamped
         coord.interactive = interactive
         coord.onStep = onStep
 
-        let safeMin = Double(lo)
-        let safeMax = hi > lo ? Double(hi) : safeMin + 1.0
-        coord.syncing = true
-        if safeMin >= stepper.maximumValue {
-            stepper.maximumValue = safeMax
-            stepper.minimumValue = safeMin
-        } else {
-            stepper.minimumValue = safeMin
-            stepper.maximumValue = safeMax
+        let vMin: Double = interactive ? (canDec ? -1 : 0) : 0
+        let vMax: Double = interactive ? (canInc ? 1 : 0) : 1
+        if stepper.minimumValue != vMin || stepper.maximumValue != vMax || stepper.stepValue != 1
+            || stepper.wraps != false || stepper.value != 0
+        {
+            coord.syncing = true
+            if vMin >= stepper.maximumValue {
+                stepper.maximumValue = vMax
+                stepper.minimumValue = vMin
+            } else {
+                stepper.minimumValue = vMin
+                stepper.maximumValue = vMax
+            }
+            stepper.stepValue = 1
+            stepper.wraps = false
+            stepper.value = 0
+            coord.syncing = false
         }
-        stepper.stepValue = Double(st)
-        stepper.wraps = model.wraps
-        stepper.value = Double(clamped)
-        coord.syncing = false
 
         stepper.isEnabled = interactive
         stepper.semanticContentAttribute = isRtl ? .forceRightToLeft : .forceLeftToRight
+        stepper.accessibilityValue = model.formattedValue
         if let override = tintColorOverride {
             stepper.tintColor = UIColor(override)
         } else if let t = model.tint {
@@ -206,8 +248,10 @@ public struct NvAppleStepperRepresentable: UIViewRepresentable {
 
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIStepper, context: Context) -> CGSize? {
         let fit = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
-        let w = proposal.width ?? (fit.width > 0 ? ceil(fit.width) : CGFloat(NvStepperModel.defaultWidthPx))
-        let h = proposal.height ?? (fit.height > 0 ? ceil(fit.height) : CGFloat(NvStepperModel.defaultHeightPx))
+        let naturalW = fit.width > 0 ? ceil(fit.width) : CGFloat(NvStepperModel.defaultWidthPx)
+        let naturalH = fit.height > 0 ? ceil(fit.height) : CGFloat(NvStepperModel.defaultHeightPx)
+        let w = proposal.width.map { min($0, naturalW) } ?? naturalW
+        let h = proposal.height.map { min($0, naturalH) } ?? naturalH
         return CGSize(width: max(0, w), height: max(0, h))
     }
 

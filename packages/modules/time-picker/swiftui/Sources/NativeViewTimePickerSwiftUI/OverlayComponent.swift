@@ -79,7 +79,7 @@ internal struct NvSwiftUITimePickerView: View {
     internal func dispatchTimeChange(_ candidateSeconds: Int32) {
         guard !descriptor.isDisabled else { return }
         let clamped = descriptor.model.clamp(candidateSeconds)
-        guard clamped != NvTimePickerModel.timeNone else { return }
+        guard clamped != NvTimePickerModel.timeNone, clamped != descriptor.model.clampedValue else { return }
         controller.dispatchEvent(NvEvent(
             surfaceId: controller.surfaceId,
             nodeId: descriptor.id.raw,

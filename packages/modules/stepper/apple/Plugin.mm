@@ -28,7 +28,7 @@
 
 @implementation NvMacStepper
 
-- (BOOL)nvOwnsNativePointer { return self.enabled; }
+- (BOOL)nvOwnsNativePointer { return self.enabled && self.superview != nil && !self.hidden; }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   (void)event;
@@ -51,7 +51,9 @@
 @end
 
 @implementation NvIosStepper
-- (BOOL)nvOwnsNativePointer { return self.enabled; }
+- (BOOL)nvOwnsNativePointer {
+  return self.enabled && self.userInteractionEnabled && self.superview != nil && !self.hidden;
+}
 @end
 
 /// Wrapper `UIView` anchoring a `UIStepper` to its intrinsic pill size at the leading edge so
@@ -63,7 +65,10 @@
 
 @implementation NvIosStepperContainer
 
-- (BOOL)nvOwnsNativePointer { return _stepper.enabled; }
+- (BOOL)nvOwnsNativePointer {
+  return self.userInteractionEnabled && self.superview != nil && !self.hidden && _stepper.enabled &&
+         _stepper.userInteractionEnabled && _stepper.superview != nil && !_stepper.hidden;
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if ((self = [super initWithFrame:frame])) {
@@ -99,6 +104,8 @@
 @property (nonatomic, assign) BOOL syncing;
 @property (nonatomic, assign) float minVal;
 @property (nonatomic, assign) float maxVal;
+@property (nonatomic, assign) float stepVal;
+@property (nonatomic, assign) BOOL wrapsVal;
 @property (nonatomic, assign) float controlledValue;
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId value:(float)value;
@@ -119,6 +126,8 @@
     _interactive = YES;
     _minVal = 0.0f;
     _maxVal = 100.0f;
+    _stepVal = 1.0f;
+    _wrapsVal = NO;
     _controlledValue = value;
   }
   return self;
@@ -145,38 +154,42 @@
 
 #if TARGET_OS_OSX
 - (void)handleStepperAction:(id)sender {
-  if (self.syncing || !self.interactive) return;
+  __strong NvAppleStepperTarget *strongSelf = self;
+  if (strongSelf.syncing || !strongSelf.interactive) return;
   NSStepper *stepper = [sender isKindOfClass:[NSStepper class]] ? (NSStepper *)sender : nil;
   if (stepper == nil) return;
-  const float next =
-      nv::stepper::apple::clamp_stepper_value(static_cast<float>(stepper.doubleValue), self.minVal, self.maxVal);
-  if (next != self.controlledValue) {
-    [self _dispatchEvent:NV_STEPPER_EVENT_CHANGE value:next];
-    if (self.nodeId == 0u) return;
-    [self _dispatchEvent:NV_STEPPER_EVENT_COMMIT value:next];
-    if (self.nodeId == 0u) return;
-  }
-  if (std::abs(stepper.doubleValue - static_cast<double>(self.controlledValue)) > 1e-6) {
-    self.syncing = YES;
-    stepper.doubleValue = static_cast<double>(self.controlledValue);
-    self.syncing = NO;
+  const double raw = stepper.doubleValue;
+  strongSelf.syncing = YES;
+  stepper.doubleValue = 0.0;
+  strongSelf.syncing = NO;
+  const int32_t delta = raw > 0.5 ? 1 : (raw < -0.5 ? -1 : 0);
+  if (delta == 0) return;
+  const auto next = nv::stepper::apple::step_stepper_value(
+      strongSelf.controlledValue, strongSelf.minVal, strongSelf.maxVal, strongSelf.stepVal,
+      strongSelf.wrapsVal ? true : false, delta);
+  if (next.has_value()) {
+    [strongSelf _dispatchEvent:NV_STEPPER_EVENT_CHANGE value:*next];
+    if (strongSelf.nodeId == 0u) return;
+    [strongSelf _dispatchEvent:NV_STEPPER_EVENT_COMMIT value:*next];
   }
 }
 #else
 - (void)handleStepperAction:(UIStepper *)sender {
-  if (self.syncing || !self.interactive || sender == nil) return;
-  const float next =
-      nv::stepper::apple::clamp_stepper_value(static_cast<float>(sender.value), self.minVal, self.maxVal);
-  if (next != self.controlledValue) {
-    [self _dispatchEvent:NV_STEPPER_EVENT_CHANGE value:next];
-    if (self.nodeId == 0u) return;
-    [self _dispatchEvent:NV_STEPPER_EVENT_COMMIT value:next];
-    if (self.nodeId == 0u) return;
-  }
-  if (std::abs(sender.value - static_cast<double>(self.controlledValue)) > 1e-6) {
-    self.syncing = YES;
-    sender.value = static_cast<double>(self.controlledValue);
-    self.syncing = NO;
+  __strong NvAppleStepperTarget *strongSelf = self;
+  if (strongSelf.syncing || !strongSelf.interactive || sender == nil) return;
+  const double raw = sender.value;
+  strongSelf.syncing = YES;
+  sender.value = 0.0;
+  strongSelf.syncing = NO;
+  const int32_t delta = raw > 0.5 ? 1 : (raw < -0.5 ? -1 : 0);
+  if (delta == 0) return;
+  const auto next = nv::stepper::apple::step_stepper_value(
+      strongSelf.controlledValue, strongSelf.minVal, strongSelf.maxVal, strongSelf.stepVal,
+      strongSelf.wrapsVal ? true : false, delta);
+  if (next.has_value()) {
+    [strongSelf _dispatchEvent:NV_STEPPER_EVENT_CHANGE value:*next];
+    if (strongSelf.nodeId == 0u) return;
+    [strongSelf _dispatchEvent:NV_STEPPER_EVENT_COMMIT value:*next];
   }
 }
 #endif
@@ -404,6 +417,8 @@ class StepperViewComponent final : public nv::apple::NativeViewComponent {
     const float st = normalize_stepper_step(props.step);
     const float clamped = clamp_stepper_value(props.value, lo, hi);
     const bool interactive = !props.disabled && hi > lo;
+    const bool can_dec = can_decrement(clamped, lo, hi, props.wraps, !interactive);
+    const bool can_inc = can_increment(clamped, lo, hi, props.wraps, !interactive);
 
     NvAppleStepperTarget *target = nil;
     if (const auto it = targets_.find(ctx.node_id); it != targets_.end()) {
@@ -413,6 +428,8 @@ class StepperViewComponent final : public nv::apple::NativeViewComponent {
       target.interactive = interactive ? YES : NO;
       target.minVal = lo;
       target.maxVal = hi;
+      target.stepVal = st;
+      target.wrapsVal = props.wraps ? YES : NO;
       target.controlledValue = clamped;
     }
 
@@ -436,13 +453,20 @@ class StepperViewComponent final : public nv::apple::NativeViewComponent {
       NvMacStepper *stepper = (NvMacStepper *)view;
       stepper.nvNodeId = ctx.node_id;
       stepper.nvFocusHost = ctx.host;
-      if (target != nil) target.syncing = YES;
-      stepper.minValue = static_cast<double>(lo);
-      stepper.maxValue = static_cast<double>(hi > lo ? hi : lo);
-      stepper.increment = static_cast<double>(st);
-      stepper.valueWraps = props.wraps ? YES : NO;
-      stepper.doubleValue = static_cast<double>(clamped);
-      if (target != nil) target.syncing = NO;
+      // Virtual step-delta capture (`[-1, 0, +1]` around `0`): preserves native boundary arrow
+      // state while routing every step through Rust-identical grid-aligned `f64` math.
+      const double vMin = can_dec ? -1.0 : 0.0;
+      const double vMax = can_inc ? 1.0 : 0.0;
+      if (stepper.minValue != vMin || stepper.maxValue != vMax || stepper.increment != 1.0 ||
+          stepper.valueWraps != NO || stepper.doubleValue != 0.0) {
+        if (target != nil) target.syncing = YES;
+        stepper.minValue = vMin;
+        stepper.maxValue = vMax;
+        stepper.increment = 1.0;
+        stepper.valueWraps = NO;
+        stepper.doubleValue = 0.0;
+        if (target != nil) target.syncing = NO;
+      }
       stepper.enabled = interactive ? YES : NO;
       stepper.userInterfaceLayoutDirection = is_rtl ? NSUserInterfaceLayoutDirectionRightToLeft
                                                     : NSUserInterfaceLayoutDirectionLeftToRight;
@@ -458,20 +482,26 @@ class StepperViewComponent final : public nv::apple::NativeViewComponent {
       wrap.nvRtl = nextRtl;
       NvIosStepper *stepper = wrap.stepper;
       stepper.tag = static_cast<NSInteger>(ctx.node_id);
-      const double safeMin = static_cast<double>(lo);
-      const double safeMax = hi > lo ? static_cast<double>(hi) : safeMin + 1.0;
-      if (target != nil) target.syncing = YES;
-      if (safeMin >= stepper.maximumValue) {
-        stepper.maximumValue = safeMax;
-        stepper.minimumValue = safeMin;
-      } else {
-        stepper.minimumValue = safeMin;
-        stepper.maximumValue = safeMax;
+      // Virtual step-delta capture: when interactive (`hi > lo`), at least one of `can_dec`/`can_inc`
+      // is true so `vMin < vMax` always holds; when non-interactive, use guaranteed sentinel `(0, 1)`
+      // so UIKit never raises `NSInvalidArgumentException` even for `|min| >= 2^53`.
+      const double vMin = interactive ? (can_dec ? -1.0 : 0.0) : 0.0;
+      const double vMax = interactive ? (can_inc ? 1.0 : 0.0) : 1.0;
+      if (stepper.minimumValue != vMin || stepper.maximumValue != vMax || stepper.stepValue != 1.0 ||
+          stepper.wraps != NO || stepper.value != 0.0) {
+        if (target != nil) target.syncing = YES;
+        if (vMin >= stepper.maximumValue) {
+          stepper.maximumValue = vMax;
+          stepper.minimumValue = vMin;
+        } else {
+          stepper.minimumValue = vMin;
+          stepper.maximumValue = vMax;
+        }
+        stepper.stepValue = 1.0;
+        stepper.wraps = NO;
+        stepper.value = 0.0;
+        if (target != nil) target.syncing = NO;
       }
-      stepper.stepValue = static_cast<double>(st);
-      stepper.wraps = props.wraps ? YES : NO;
-      stepper.value = static_cast<double>(clamped);
-      if (target != nil) target.syncing = NO;
       stepper.enabled = interactive ? YES : NO;
       stepper.semanticContentAttribute = is_rtl ? UISemanticContentAttributeForceRightToLeft
                                                 : UISemanticContentAttributeForceLeftToRight;

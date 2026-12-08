@@ -60,7 +60,7 @@ public struct NvTimePickerModel: Hashable, Sendable {
         Self.normalizeStepSeconds(stepSeconds)
     }
 
-    /// `true` when `normalizedStepSeconds < 60` (seconds granularity).
+    /// `true` when `normalizedStepSeconds % 60 != 0` (seconds granularity).
     public var showsSeconds: Bool {
         Self.showsSeconds(stepSeconds)
     }
@@ -135,12 +135,12 @@ public struct NvTimePickerModel: Hashable, Sendable {
     }
 
     public static func showsSeconds(_ stepSeconds: UInt32) -> Bool {
-        normalizeStepSeconds(stepSeconds) < 60
+        (normalizeStepSeconds(stepSeconds) % 60) != 0
     }
 
     public static func iosMinuteInterval(_ stepSeconds: UInt32) -> Int {
+        if showsSeconds(stepSeconds) { return 1 }
         let norm = normalizeStepSeconds(stepSeconds)
-        if norm < 60 { return 1 }
         let mins = Swift.min(30, Swift.max(1, Int(norm / 60)))
         let divisors = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30]
         var best = 1

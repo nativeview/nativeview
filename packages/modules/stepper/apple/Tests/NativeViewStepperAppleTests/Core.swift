@@ -84,6 +84,29 @@ final class NativeViewStepperAppleTests: XCTestCase {
         XCTAssertEqual(NvStepperModel.stepValue(current: 10, min: 0, max: 10, step: 1, wraps: true, deltaSteps: 1), 0)
         XCTAssertEqual(NvStepperModel.stepValue(current: 0, min: 0, max: 10, step: 1, wraps: true, deltaSteps: -1), 10)
 
+        // Decimal grid-aligned regressions matching Rust `step_stepper_value`.
+        var v: Float = 0.0
+        for _ in 0..<10 {
+            v = NvStepperModel.stepValue(current: v, min: 0.0, max: 1.0, step: 0.1, wraps: true, deltaSteps: 1) ?? -1
+        }
+        XCTAssertEqual(v, 1.0)
+        XCTAssertEqual(NvStepperModel.stepValue(current: v, min: 0.0, max: 1.0, step: 0.1, wraps: true, deltaSteps: 1), 0.0)
+
+        v = 1.0
+        for _ in 0..<10 {
+            v = NvStepperModel.stepValue(current: v, min: 0.0, max: 1.0, step: 0.1, wraps: true, deltaSteps: -1) ?? -1
+        }
+        XCTAssertEqual(v, 0.0)
+        XCTAssertEqual(NvStepperModel.stepValue(current: v, min: 0.0, max: 1.0, step: 0.1, wraps: true, deltaSteps: -1), 1.0)
+
+        XCTAssertEqual(NvStepperModel.stepValue(current: 0.6, min: 0.1, max: 0.7, step: 0.1, wraps: true, deltaSteps: 1), 0.7)
+        XCTAssertEqual(NvStepperModel.stepValue(current: 0.9, min: 0.0, max: 1.0, step: 0.3, wraps: true, deltaSteps: 1), 1.0)
+
+        // Large equal bounds (|min| >= 2^53) never step and clamp safely.
+        XCTAssertNil(NvStepperModel.stepValue(current: 1e20, min: 1e20, max: 1e20, step: 1.0, wraps: true, deltaSteps: 1))
+        XCTAssertFalse(NvStepperModel.canDecrement(current: 1e20, min: 1e20, max: 1e20, wraps: true, disabled: false))
+        XCTAssertFalse(NvStepperModel.canIncrement(current: 1e20, min: 1e20, max: 1e20, wraps: true, disabled: false))
+
         XCTAssertEqual(NvStepperModel.encodeValue(-0.0), Float(0).bitPattern)
         XCTAssertEqual(NvStepperModel.decodeValue(Float(5.5).bitPattern), 5.5)
         XCTAssertNil(NvStepperModel.decodeValue(Float.nan.bitPattern))

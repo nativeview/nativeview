@@ -13,8 +13,10 @@
 #import <nv/segmented_control/apple/plugin.h>
 #import <nv/select/apple/plugin.h>
 #import <nv/slider/apple/plugin.h>
+#import <nv/stepper/apple/plugin.h>
 #import <nv/svg/apple/plugin.h>
 #import <nv/text_input/apple/plugin.h>
+#import <nv/time_picker/apple/plugin.h>
 #import <nv/toggle/apple/plugin.h>
 
 #include <cmath>
@@ -103,6 +105,26 @@ void log_native_fitting_sizes() {
                                                                     target:nil
                                                                     action:nil];
   NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSZeroRect];
+  NSDatePicker *tp = [[NSDatePicker alloc] initWithFrame:NSZeroRect];
+  tp.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
+  tp.datePickerElements = NSDatePickerElementFlagHourMinute;
+  NSStepper *st = [[NSStepper alloc] initWithFrame:NSZeroRect];
+
+  auto tpComp = nv::time_picker::apple::make_time_picker_view_component();
+  auto stComp = nv::stepper::apple::make_stepper_view_component();
+  CHECK(tpComp->has_leaf_measurer());
+  CHECK(stComp->has_leaf_measurer());
+  NvLeafMeasureInput leafIn{};
+  leafIn.known_width = NAN;
+  leafIn.known_height = NAN;
+  leafIn.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  leafIn.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+  float lw = 0.0f, lh = 0.0f;
+  CHECK(tpComp->measure_leaf(leafIn, lw, lh) && lw > 0.0f && lh > 0.0f);
+  CHECK(stComp->measure_leaf(leafIn, lw, lh) && lw > 0.0f && lh > 0.0f);
+  leafIn.flags = NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN;
+  CHECK(!tpComp->measure_leaf(leafIn, lw, lh));
+  CHECK(!stComp->measure_leaf(leafIn, lw, lh));
 
   std::printf("AppKit fittingSize reference (macOS runtime):\n");
   std::printf("  NSSwitch(regular): %.1fx%.1f\n", sw.fittingSize.width, sw.fittingSize.height);
@@ -114,6 +136,8 @@ void log_native_fitting_sizes() {
   std::printf("  NSProgressBar:     %.1fx%.1f\n", pi.fittingSize.width, pi.fittingSize.height);
   std::printf("  NSPopUpButton:     %.1fx%.1f\n", pop.fittingSize.width, pop.fittingSize.height);
   std::printf("  NSDatePicker:      %.1fx%.1f\n", dp.fittingSize.width, dp.fittingSize.height);
+  std::printf("  NSDatePicker(time):%.1fx%.1f\n", tp.fittingSize.width, tp.fittingSize.height);
+  std::printf("  NSStepper:         %.1fx%.1f\n", st.fittingSize.width, st.fittingSize.height);
   std::printf("  NSSegmentedControl:%.1fx%.1f\n", seg.fittingSize.width, seg.fittingSize.height);
   std::printf("  NSColorWell:       %.1fx%.1f\n", well.fittingSize.width, well.fittingSize.height);
 }
@@ -140,6 +164,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   [root registerTablePlugin:nv::slider::apple::make_slider_view_component()];
   [root registerTablePlugin:nv::select::apple::make_select_view_component()];
   [root registerTablePlugin:nv::date_picker::apple::make_date_picker_view_component()];
+  [root registerTablePlugin:nv::time_picker::apple::make_time_picker_view_component()];
+  [root registerTablePlugin:nv::stepper::apple::make_stepper_view_component()];
   [root registerTablePlugin:nv::segmented_control::apple::make_segmented_control_view_component()];
   [root registerTablePlugin:nv::color_picker::apple::make_color_picker_view_component()];
 

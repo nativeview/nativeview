@@ -9,8 +9,8 @@ import UIKit
 
 #if os(macOS)
 /// Native AppKit `NSDatePicker` representable preserving 12h/24h locale (`en_US`/`en_GB`),
-/// `.hourMinute` vs `.hourMinuteSecond` (`stepSeconds < 60`), UTC zero-DST reference date,
-/// `[min, max]` clamping, tint, RTL, and controlled snapback.
+/// `.hourMinute` vs `.hourMinuteSecond` (`stepSeconds % 60 != 0`), UTC zero-DST reference date,
+/// `[min, max]` clamping, tint, RTL, and async-safe controlled snapback.
 public struct NvAppleTimePickerRepresentable: NSViewRepresentable {
     public let model: NvTimePickerModel
     public let isDisabled: Bool
@@ -43,16 +43,20 @@ public struct NvAppleTimePickerRepresentable: NSViewRepresentable {
             guard !syncing, let picker = sender as? NSDatePicker else { return }
             if !isDisabled, let raw = NvTimePickerModel.seconds(from: picker.dateValue) {
                 let clamped = model.clamp(raw)
-                if clamped != NvTimePickerModel.timeNone {
+                if clamped != NvTimePickerModel.timeNone && clamped != model.clampedValue {
                     onChange?(clamped)
                 }
             }
-            // Controlled snapback: restore model display time if parent rejected or clamped.
-            let expected = model.displaySeconds
-            if NvTimePickerModel.seconds(from: picker.dateValue) != expected {
-                syncing = true
-                picker.dateValue = model.displayDate
-                syncing = false
+            // Defer controlled snapback to the next MainActor turn so async SwiftUI state updates
+            // accepted by the parent never visibly flicker before updateNSView runs.
+            Task { @MainActor [weak self, weak picker] in
+                guard let self, let picker, !self.syncing else { return }
+                let expected = self.model.displaySeconds
+                if NvTimePickerModel.seconds(from: picker.dateValue) != expected {
+                    self.syncing = true
+                    picker.dateValue = self.model.displayDate
+                    self.syncing = false
+                }
             }
         }
     }
@@ -79,17 +83,36 @@ public struct NvAppleTimePickerRepresentable: NSViewRepresentable {
         coord.onChange = onChange
 
         let elements: NSDatePicker.ElementFlags = model.showsSeconds ? .hourMinuteSecond : .hourMinute
-        coord.syncing = true
-        if picker.datePickerElements != elements {
-            picker.datePickerElements = elements
+        let targetLocale = NvTimePickerModel.locale(use24h: model.use24h)
+        let (lo, hi) = model.normalizedBounds
+        let targetSecs = model.displaySeconds
+        let minNS = model.minDate
+        let maxNS = model.maxDate
+        let localeChanged = picker.locale?.identifier != targetLocale.identifier
+        let minChanged = (picker.minDate == nil) != (minNS == nil)
+            || (minNS != nil && picker.minDate.flatMap { NvTimePickerModel.seconds(from: $0) } != lo)
+        let maxChanged = (picker.maxDate == nil) != (maxNS == nil)
+            || (maxNS != nil && picker.maxDate.flatMap { NvTimePickerModel.seconds(from: $0) } != hi)
+        let valChanged = NvTimePickerModel.seconds(from: picker.dateValue) != targetSecs
+        if picker.datePickerElements != elements || localeChanged || minChanged || maxChanged || valChanged {
+            coord.syncing = true
+            if picker.datePickerElements != elements {
+                picker.datePickerElements = elements
+            }
+            if localeChanged {
+                picker.locale = targetLocale
+            }
+            if valChanged || minChanged || maxChanged {
+                picker.minDate = nil
+                picker.maxDate = nil
+                if valChanged {
+                    picker.dateValue = model.displayDate
+                }
+                picker.minDate = minNS
+                picker.maxDate = maxNS
+            }
+            coord.syncing = false
         }
-        picker.locale = NvTimePickerModel.locale(use24h: model.use24h)
-        picker.minDate = nil
-        picker.maxDate = nil
-        picker.dateValue = model.displayDate
-        picker.minDate = model.minDate
-        picker.maxDate = model.maxDate
-        coord.syncing = false
 
         picker.isEnabled = !isDisabled
         picker.userInterfaceLayoutDirection = isRtl ? .rightToLeft : .leftToRight
@@ -157,15 +180,20 @@ public struct NvAppleTimePickerRepresentable: UIViewRepresentable {
             guard !syncing else { return }
             if !isDisabled, let raw = NvTimePickerModel.seconds(from: sender.date) {
                 let clamped = model.clamp(raw)
-                if clamped != NvTimePickerModel.timeNone {
+                if clamped != NvTimePickerModel.timeNone && clamped != model.clampedValue {
                     onChange?(clamped)
                 }
             }
-            let expected = model.displaySeconds
-            if NvTimePickerModel.seconds(from: sender.date) != expected {
-                syncing = true
-                sender.setDate(model.displayDate, animated: false)
-                syncing = false
+            // Defer controlled snapback to the next MainActor turn so accepted async SwiftUI
+            // state updates never flicker or disrupt an open compact popover.
+            Task { @MainActor [weak self, weak sender] in
+                guard let self, let sender, !self.syncing else { return }
+                let expected = self.model.displaySeconds
+                if NvTimePickerModel.seconds(from: sender.date) != expected {
+                    self.syncing = true
+                    sender.setDate(self.model.displayDate, animated: false)
+                    self.syncing = false
+                }
             }
         }
     }
@@ -192,17 +220,36 @@ public struct NvAppleTimePickerRepresentable: UIViewRepresentable {
         coord.onChange = onChange
 
         let interval = model.iosMinuteInterval
-        coord.syncing = true
-        picker.locale = NvTimePickerModel.locale(use24h: model.use24h)
-        if picker.minuteInterval != interval {
-            picker.minuteInterval = interval
+        let targetLocale = NvTimePickerModel.locale(use24h: model.use24h)
+        let (lo, hi) = model.normalizedBounds
+        let targetSecs = model.displaySeconds
+        let minNS = model.minDate
+        let maxNS = model.maxDate
+        let localeChanged = picker.locale?.identifier != targetLocale.identifier
+        let minChanged = (picker.minimumDate == nil) != (minNS == nil)
+            || (minNS != nil && picker.minimumDate.flatMap { NvTimePickerModel.seconds(from: $0) } != lo)
+        let maxChanged = (picker.maximumDate == nil) != (maxNS == nil)
+            || (maxNS != nil && picker.maximumDate.flatMap { NvTimePickerModel.seconds(from: $0) } != hi)
+        let valChanged = NvTimePickerModel.seconds(from: picker.date) != targetSecs
+        if localeChanged || picker.minuteInterval != interval || minChanged || maxChanged || valChanged {
+            coord.syncing = true
+            if localeChanged {
+                picker.locale = targetLocale
+            }
+            if picker.minuteInterval != interval {
+                picker.minuteInterval = interval
+            }
+            if valChanged || minChanged || maxChanged {
+                picker.minimumDate = nil
+                picker.maximumDate = nil
+                if valChanged {
+                    picker.setDate(model.displayDate, animated: false)
+                }
+                picker.minimumDate = minNS
+                picker.maximumDate = maxNS
+            }
+            coord.syncing = false
         }
-        picker.minimumDate = nil
-        picker.maximumDate = nil
-        picker.setDate(model.displayDate, animated: false)
-        picker.minimumDate = model.minDate
-        picker.maximumDate = model.maxDate
-        coord.syncing = false
 
         picker.isEnabled = !isDisabled
         picker.semanticContentAttribute = isRtl ? .forceRightToLeft : .forceLeftToRight
@@ -222,8 +269,10 @@ public struct NvAppleTimePickerRepresentable: UIViewRepresentable {
 
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIDatePicker, context: Context) -> CGSize? {
         let fit = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
-        let w = proposal.width ?? (fit.width > 0 ? ceil(fit.width) : CGFloat(NvTimePickerModel.defaultWidthPx))
-        let h = proposal.height ?? (fit.height > 0 ? ceil(fit.height) : CGFloat(NvTimePickerModel.defaultHeightPx))
+        let naturalW = fit.width > 0 ? ceil(fit.width) : CGFloat(NvTimePickerModel.defaultWidthPx)
+        let naturalH = fit.height > 0 ? ceil(fit.height) : CGFloat(NvTimePickerModel.defaultHeightPx)
+        let w = proposal.width.map { min($0, naturalW) } ?? naturalW
+        let h = proposal.height.map { min($0, naturalH) } ?? naturalH
         return CGSize(width: max(0, w), height: max(0, h))
     }
 
@@ -255,7 +304,7 @@ public struct NvTimePickerDisplayView: View {
     internal func dispatchTimeChange(_ candidateSeconds: Int32) {
         guard !model.disabled else { return }
         let clamped = model.clamp(candidateSeconds)
-        if clamped != NvTimePickerModel.timeNone {
+        if clamped != NvTimePickerModel.timeNone && clamped != model.clampedValue {
             onChange?(clamped)
         }
     }

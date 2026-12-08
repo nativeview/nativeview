@@ -128,9 +128,16 @@ internal struct NvSwiftUIStepperView: View {
         let radius = NvOverlayGeometry.clampedCornerRadius(descriptor.borderRadius, in: frame.size)
         let a11yVal = descriptor.accessibilityValue ?? descriptor.model.formattedValue
 
-        let base = nativeStepper
+        #if os(macOS)
+        let styledStepper = nativeStepper
             .disabled(descriptor.isDisabled)
-            .opacity(descriptor.isDisabled ? NvStepperModel.disabledAlpha : 1.0)
+            .opacity(descriptor.isDisabled && descriptor.opacity >= 1.0 ? NvStepperModel.disabledAlpha : 1.0)
+        #else
+        let styledStepper = nativeStepper
+            .disabled(descriptor.isDisabled)
+        #endif
+
+        let base = styledStepper
             .frame(width: frame.width, height: frame.height, alignment: .leading)
             .environment(\.layoutDirection, descriptor.isRtl ? .rightToLeft : .leftToRight)
             .nvOverlayChrome(
@@ -185,8 +192,15 @@ public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendabl
     public var ownsNativePointer: Bool { true }
 
     public func ownsNativePointer(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool {
-        mountsNativeOverlays && !tables.hasVisualChildren(nodeIndex) && !tables.isSubtreeDisabled(nodeIndex)
-            && table.bool(rowIndex, NvStepperTables.Stepper.disabled) != true
+        guard mountsNativeOverlays,
+              !tables.hasVisualChildren(nodeIndex),
+              !tables.isSubtreeDisabled(nodeIndex),
+              table.bool(rowIndex, NvStepperTables.Stepper.disabled) != true,
+              let minV = table.f32(rowIndex, NvStepperTables.Stepper.min),
+              let maxV = table.f32(rowIndex, NvStepperTables.Stepper.max)
+        else { return false }
+        let (lo, hi) = NvStepperModel.normalizeBounds(min: minV, max: maxV)
+        return hi > lo
     }
 
     private static let probeLock = NSLock()

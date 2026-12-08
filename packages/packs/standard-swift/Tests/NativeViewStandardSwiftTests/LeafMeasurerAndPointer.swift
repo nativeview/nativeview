@@ -23,6 +23,7 @@ import NativeViewStandardSwift
 import NativeViewStepperApple
 import NativeViewStepperSwiftUI
 @testable import NativeViewSwiftUI
+import NativeViewSwiftUITestSupport
 import NativeViewTimePickerApple
 import NativeViewTimePickerSwiftUI
 import NativeViewToggleApple
@@ -100,6 +101,89 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
         XCTAssertFalse(NvCheckboxOverlayComponent().ownsNativePointer)
         XCTAssertFalse(NvSelectOverlayComponent().ownsNativePointer)
         XCTAssertFalse(NvDatePickerOverlayComponent().ownsNativePointer)
+    }
+
+    @MainActor
+    func testRowLevelOwnsNativePointerForTimePickerAndStepper() throws {
+        let d = NvSwiftUISceneDouble.shared
+        d.reset()
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 320, height: 320))
+        let tpOk = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 156, height: 36))
+        let tpDis = d.addNode(parent: root, rect: CGRect(x: 0, y: 40, width: 156, height: 36))
+        let tpChildHost = d.addNode(parent: root, rect: CGRect(x: 0, y: 80, width: 156, height: 36))
+        let tpVisChild = d.addNode(parent: tpChildHost, rect: CGRect(x: 0, y: 80, width: 40, height: 20))
+        let stOk = d.addNode(parent: root, rect: CGRect(x: 0, y: 120, width: 94, height: 32))
+        let stDis = d.addNode(parent: root, rect: CGRect(x: 0, y: 160, width: 94, height: 32))
+        let stEmpty = d.addNode(parent: root, rect: CGRect(x: 0, y: 200, width: 94, height: 32))
+        let stHugeEmpty = d.addNode(parent: root, rect: CGRect(x: 0, y: 240, width: 94, height: 32))
+        let stChildHost = d.addNode(parent: root, rect: CGRect(x: 100, y: 120, width: 94, height: 32))
+        let stVisChild = d.addNode(parent: stChildHost, rect: CGRect(x: 100, y: 120, width: 20, height: 20))
+        let stNoneChildHost = d.addNode(parent: root, rect: CGRect(x: 100, y: 160, width: 94, height: 32))
+        let stNoneChild = d.addNode(parent: stNoneChildHost, rect: CGRect(x: 100, y: 160, width: 20, height: 20))
+        let disAnc = d.addNode(parent: root, rect: CGRect(x: 100, y: 200, width: 94, height: 32))
+        let stAncChild = d.addNode(parent: disAnc, rect: CGRect(x: 100, y: 200, width: 94, height: 32))
+        d.setChildren(root, [tpOk, tpDis, tpChildHost, stOk, stDis, stEmpty, stHugeEmpty, stChildHost, stNoneChildHost, disAnc])
+        d.setChildren(tpChildHost, [tpVisChild])
+        d.setChildren(stChildHost, [stVisChild])
+        d.setChildren(stNoneChildHost, [stNoneChild])
+        d.setDisplayNone(stNoneChild, true)
+        d.setChildren(disAnc, [stAncChild])
+
+        d.edit(NvTables.Interaction.key, words: NvTables.Interaction.words, sparse: true, defaults: NvTables.Interaction.defaults, disAnc) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Interaction.disabled, 1)
+        }
+        for n in [tpOk, tpChildHost] {
+            d.edit(NvTimePickerTables.TimePicker.key, words: NvTimePickerTables.TimePicker.words, sparse: true, defaults: NvTimePickerTables.TimePicker.defaults, n, primary: true) {
+                NvSwiftUISceneDouble.put(&$0, NvTimePickerTables.TimePicker.value, 36_000)
+            }
+        }
+        d.edit(NvTimePickerTables.TimePicker.key, words: NvTimePickerTables.TimePicker.words, sparse: true, defaults: NvTimePickerTables.TimePicker.defaults, tpDis, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvTimePickerTables.TimePicker.disabled, 1)
+        }
+        for n in [stOk, stChildHost, stNoneChildHost, stAncChild] {
+            d.edit(NvStepperTables.Stepper.key, words: NvStepperTables.Stepper.words, sparse: true, defaults: NvStepperTables.Stepper.defaults, n, primary: true) {
+                NvSwiftUISceneDouble.put(&$0, NvStepperTables.Stepper.min, Float(0).bitPattern)
+                NvSwiftUISceneDouble.put(&$0, NvStepperTables.Stepper.max, Float(10).bitPattern)
+            }
+        }
+        d.edit(NvStepperTables.Stepper.key, words: NvStepperTables.Stepper.words, sparse: true, defaults: NvStepperTables.Stepper.defaults, stDis, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvStepperTables.Stepper.disabled, 1)
+        }
+        d.edit(NvStepperTables.Stepper.key, words: NvStepperTables.Stepper.words, sparse: true, defaults: NvStepperTables.Stepper.defaults, stEmpty, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvStepperTables.Stepper.min, Float(5).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvStepperTables.Stepper.max, Float(5).bitPattern)
+        }
+        d.edit(NvStepperTables.Stepper.key, words: NvStepperTables.Stepper.words, sparse: true, defaults: NvStepperTables.Stepper.defaults, stHugeEmpty, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvStepperTables.Stepper.min, Float(1e20).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvStepperTables.Stepper.max, Float(1e20).bitPattern)
+        }
+
+        let tpComp = NvTimePickerOverlayComponent()
+        let stComp = NvStepperOverlayComponent()
+        let controller = try d.makeController(surfaceId: 910, components: NvSwiftUIComponentRegistry(overlays: [tpComp, stComp]))
+        controller.store.sync()
+
+        func owns(_ comp: any NvSwiftUIOverlayComponent, _ id: NodeId) -> Bool {
+            controller.store.withTables { t in
+                guard let tbl = t.scene.table(key: comp.tableKey),
+                      let idx = t.scene.index(of: id),
+                      let row = t.scene.tableRow(tbl, forNode: idx)
+                else { return false }
+                return comp.ownsNativePointer(tables: t, table: tbl, rowIndex: row, nodeIndex: idx)
+            } ?? false
+        }
+
+        XCTAssertTrue(owns(tpComp, tpOk))
+        XCTAssertFalse(owns(tpComp, tpDis))
+        XCTAssertFalse(owns(tpComp, tpChildHost))
+
+        XCTAssertTrue(owns(stComp, stOk))
+        XCTAssertTrue(owns(stComp, stNoneChildHost), "display:none child does not disable native pointer ownership")
+        XCTAssertFalse(owns(stComp, stDis))
+        XCTAssertFalse(owns(stComp, stEmpty), "empty range (min == max) must not own native pointer")
+        XCTAssertFalse(owns(stComp, stHugeEmpty), "large empty range (1e20 == 1e20) must not own native pointer")
+        XCTAssertFalse(owns(stComp, stChildHost))
+        XCTAssertFalse(owns(stComp, stAncChild))
     }
 
     #if os(macOS)
