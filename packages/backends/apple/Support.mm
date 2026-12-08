@@ -410,9 +410,9 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   const BOOL isElement = !sem.hidden && sem.role != A11yRole::None &&
       (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role || sem.current.has_value() || sem.selected.has_value());
   const bool isSelected = isElement && ((sem.selected.has_value() && *sem.selected == NV_ARIA_TRI_STATE_TRUE) || sem.current.has_value());
-  NSString *labelStr = isElement ? nsstring_or_nil_from_utf8(sem.label) : nil;
   NSString *hintStr = isElement ? nsstring_or_nil_from_utf8(sem.hint) : nil;
 #if TARGET_OS_OSX
+  NSString *labelStr = isElement ? nsstring_or_nil_from_utf8(sem.label) : nil;
   view.accessibilityElement = isElement;
   view.accessibilityRole = appkit_role_for(sem.role);
   if (sem.role == A11yRole::Switch) {
@@ -437,15 +437,33 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   }
   else if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
 #else
-  view.isAccessibilityElement = isElement;
+  const BOOL isContainerRole =
+      (kind == NodeKind::Scroll) ||
+      sem.role == A11yRole::None || sem.role == A11yRole::Group ||
+      sem.role == A11yRole::ScrollArea || sem.role == A11yRole::List ||
+      sem.role == A11yRole::ListItem || sem.role == A11yRole::Tree ||
+      [view isKindOfClass:[UIScrollView class]];
+  const BOOL isUiKitElement = !sem.hidden && !isContainerRole;
+  view.isAccessibilityElement = isUiKitElement;
+  if (!isUiKitElement && !sem.hidden) {
+    if (sem.role == A11yRole::List) {
+      view.accessibilityContainerType = UIAccessibilityContainerTypeList;
+    } else if (sem.has_explicit_label) {
+      view.accessibilityContainerType = UIAccessibilityContainerTypeSemanticGroup;
+    } else {
+      view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
+    }
+  }
   view.accessibilityElementsHidden = sem.hidden;
-  view.accessibilityLabel = labelStr;
-  view.accessibilityHint = hintStr;
-  if (isElement && sem.has_explicit_value) view.accessibilityValue = nsstring_or_nil_from_utf8(sem.value) ?: @"";
-  else if (isElement && sem.role == A11yRole::ProgressBar && sem.value_now.has_value()) {
+  view.accessibilityLabel = (!sem.hidden && (isUiKitElement || sem.has_explicit_label))
+                                ? nsstring_or_nil_from_utf8(sem.label)
+                                : nil;
+  view.accessibilityHint = isUiKitElement ? hintStr : nil;
+  if (isUiKitElement && sem.has_explicit_value) view.accessibilityValue = nsstring_or_nil_from_utf8(sem.value) ?: @"";
+  else if (isUiKitElement && sem.role == A11yRole::ProgressBar && sem.value_now.has_value()) {
     view.accessibilityValue = [NSString stringWithFormat:@"%g", *sem.value_now];
   }
-  else if (isElement && sem.checked.has_value() &&
+  else if (isUiKitElement && sem.checked.has_value() &&
            (sem.role == A11yRole::CheckBox || sem.role == A11yRole::Switch || sem.role == A11yRole::Radio)) {
     view.accessibilityValue = *sem.checked == NV_ARIA_TRI_STATE_TRUE ? @"1" : @"0";
   }

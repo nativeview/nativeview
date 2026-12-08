@@ -10,6 +10,8 @@
 #include <nv/host/leaf_measure.hpp>
 #include <nv/paint_helpers.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -100,6 +102,44 @@ NSString *_Nullable format_iso_nsstring(int32_t packed) {
 
 - (BOOL)resignFirstResponder {
   return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
+}
+
+@end
+#else
+/// Wrapper `UIView` anchoring a compact `UIDatePicker` to its intrinsic pill size at the leading
+/// edge so stretched flex containers never create a wide dead-space accessibility hit box.
+@interface NvIosDatePickerContainer : UIView
+@property (nonatomic, strong, readonly) UIDatePicker *picker;
+@property (nonatomic, assign) BOOL nvRtl;
+@end
+
+@implementation NvIosDatePickerContainer
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _picker = [[UIDatePicker alloc] initWithFrame:CGRectZero];
+    _picker.datePickerMode = UIDatePickerModeDate;
+    if (@available(iOS 14.0, *)) {
+      _picker.preferredDatePickerStyle = UIDatePickerStyleCompact;
+    }
+    _picker.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    [self addSubview:_picker];
+    self.isAccessibilityElement = NO;
+    self.accessibilityElements = @[_picker];
+  }
+  return self;
+}
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  const CGRect b = self.bounds;
+  if (CGRectIsEmpty(b)) return;
+  const CGSize fit = [_picker sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+  const CGFloat w = std::min(b.size.width, fit.width > 0.0 ? std::ceil(fit.width) : b.size.width);
+  const CGFloat h = std::min(b.size.height, fit.height > 0.0 ? std::ceil(fit.height) : b.size.height);
+  const CGFloat x = _nvRtl ? (b.size.width - w) : 0.0;
+  const CGFloat y = std::floor((b.size.height - h) * 0.5);
+  _picker.frame = CGRectMake(x, y, w, h);
 }
 
 @end
@@ -233,21 +273,28 @@ void apply_date_picker_accessibility(NvPlatformView *view,
     view.accessibilityValue = valStr;
   }
 #else
-  if (!hidden && !explicit_role && default_role) {
-    view.isAccessibilityElement = YES;
-    view.accessibilityTraits |= UIAccessibilityTraitButton;
-  }
-  if (!hidden) {
-    UIAccessibilityTraits traits = view.accessibilityTraits;
-    if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
-    else traits &= ~UIAccessibilityTraitNotEnabled;
-    view.accessibilityTraits = traits;
+  // Compact `UIDatePicker` is a composite `UIControl` whose internal button opens the calendar
+  // popover; marking the outer `UIDatePicker` as an accessibility leaf hides that trigger from
+  // VoiceOver and XCTest. Only apply leaf a11y onto composite `NvAppleContainerView`s.
+  if (![view isKindOfClass:[UIDatePicker class]]) {
+    if (!hidden && !explicit_role && default_role) {
+      view.isAccessibilityElement = YES;
+      view.accessibilityTraits |= UIAccessibilityTraitButton;
+    }
+    if (!hidden) {
+      UIAccessibilityTraits traits = view.accessibilityTraits;
+      if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
+      else traits &= ~UIAccessibilityTraitNotEnabled;
+      view.accessibilityTraits = traits;
+    }
+    if (!hidden && !explicit_value) {
+      view.accessibilityValue = valStr;
+    }
+  } else {
+    view.isAccessibilityElement = NO;
   }
   if (!hidden && !explicit_label) {
     view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
-  }
-  if (!hidden && !explicit_value) {
-    view.accessibilityValue = valStr;
   }
 #endif
 }
@@ -260,9 +307,22 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
   bool has_leaf_measurer() const noexcept override { return true; }
 
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
-    return nv::host::leaf_measure_clamped_box(input, static_cast<float>(NV_DATE_PICKER_DEFAULT_WIDTH_PX),
-                                              static_cast<float>(NV_DATE_PICKER_DEFAULT_HEIGHT_PX),
-                                              static_cast<float>(NV_DATE_PICKER_MIN_WIDTH_PX), out_w, out_h);
+#if TARGET_OS_OSX
+    const float w = static_cast<float>(NV_DATE_PICKER_DEFAULT_WIDTH_PX);
+    const float h = static_cast<float>(NV_DATE_PICKER_DEFAULT_HEIGHT_PX);
+#else
+    static const CGSize kPickerSize = []() -> CGSize {
+      UIDatePicker *probe = [[UIDatePicker alloc] initWithFrame:CGRectZero];
+      probe.datePickerMode = UIDatePickerModeDate;
+      if (@available(iOS 14.0, *)) probe.preferredDatePickerStyle = UIDatePickerStyleCompact;
+      const CGSize sz = [probe sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+      return CGSizeMake(std::max(static_cast<CGFloat>(NV_DATE_PICKER_DEFAULT_WIDTH_PX), std::ceil(sz.width)),
+                        std::max(static_cast<CGFloat>(NV_DATE_PICKER_DEFAULT_HEIGHT_PX), std::ceil(sz.height)));
+    }();
+    const float w = static_cast<float>(kPickerSize.width);
+    const float h = static_cast<float>(kPickerSize.height);
+#endif
+    return nv::host::leaf_measure_clamped_box(input, w, h, static_cast<float>(NV_DATE_PICKER_MIN_WIDTH_PX), out_w, out_h);
   }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
@@ -306,16 +366,15 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
     picker.wantsLayer = YES;
     return picker;
 #else
-    UIDatePicker *picker = [[UIDatePicker alloc] initWithFrame:CGRectZero];
+    NvIosDatePickerContainer *wrap = [[NvIosDatePickerContainer alloc] initWithFrame:CGRectZero];
+    wrap.tag = static_cast<NSInteger>(ctx.node_id);
+    wrap.userInteractionEnabled = YES;
+    UIDatePicker *picker = wrap.picker;
     picker.tag = static_cast<NSInteger>(ctx.node_id);
-    picker.datePickerMode = UIDatePickerModeDate;
-    if (@available(iOS 14.0, *)) {
-      picker.preferredDatePickerStyle = UIDatePickerStyleCompact;
-    }
     picker.calendar = utcCal;
     picker.timeZone = utcCal.timeZone;
     [picker addTarget:target action:@selector(handleDatePickerAction:) forControlEvents:UIControlEventValueChanged];
-    return picker;
+    return wrap;
 #endif
   }
 
@@ -395,8 +454,11 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
       apply_date_picker_accessibility(picker, sem, props, interactive, clamped);
     }
 #else
-    if ([view isKindOfClass:[UIDatePicker class]]) {
-      UIDatePicker *picker = (UIDatePicker *)view;
+    if ([view isKindOfClass:[NvIosDatePickerContainer class]]) {
+      NvIosDatePickerContainer *wrap = (NvIosDatePickerContainer *)view;
+      wrap.tag = static_cast<NSInteger>(ctx.node_id);
+      wrap.nvRtl = is_rtl ? YES : NO;
+      UIDatePicker *picker = wrap.picker;
       picker.tag = static_cast<NSInteger>(ctx.node_id);
       if (target != nil) target.syncing = YES;
       picker.minimumDate = nil;
@@ -413,8 +475,12 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
           (ctx.view_data == nullptr || (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible))
               ? YES
               : NO;
+      wrap.userInteractionEnabled = hit;
       picker.userInteractionEnabled = hit;
+      wrap.isAccessibilityElement = NO;
+      wrap.accessibilityElements = (sem != nullptr && sem->hidden) ? @[] : @[picker];
       apply_date_picker_accessibility(picker, sem, props, interactive, clamped);
+      [wrap setNeedsLayout];
     }
 #endif
   }
@@ -432,8 +498,8 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }
 #else
-      if ([view isKindOfClass:[UIDatePicker class]]) {
-        [(UIDatePicker *)view removeTarget:target action:nil forControlEvents:UIControlEventAllEvents];
+      if ([view isKindOfClass:[NvIosDatePickerContainer class]]) {
+        [((NvIosDatePickerContainer *)view).picker removeTarget:target action:nil forControlEvents:UIControlEventAllEvents];
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }

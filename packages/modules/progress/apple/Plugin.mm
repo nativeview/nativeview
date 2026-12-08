@@ -184,19 +184,34 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
   bool has_leaf_measurer() const noexcept override { return true; }
 
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
-    static const float kNativeHeight = []() -> float {
 #if TARGET_OS_OSX
+    static const float kNativeHeight = []() -> float {
       NSProgressIndicator *probe = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
       probe.style = NSProgressIndicatorStyleBar;
       const CGFloat h = probe.fittingSize.height;
       return h > 0.0 ? static_cast<float>(h) : 16.0f;
-#else
-      UIProgressView *probe = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-      const CGFloat h = [probe sizeThatFits:CGSizeMake(120.0, 0.0)].height;
-      return h > 0.0 ? static_cast<float>(h) : 4.0f;
-#endif
     }();
     return nv::host::leaf_measure_clamped_box(input, 120.0f, kNativeHeight, 0.0f, out_w, out_h);
+#else
+    const bool indeterminate = nv::host::leaf_row_bits(input, NV_TABLE_PROGRESS_INDETERMINATE) != 0u;
+    if (indeterminate) {
+      static const CGSize kSpinnerSize = []() -> CGSize {
+        UIActivityIndicatorView *probe =
+            [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        const CGSize sz = [probe sizeThatFits:CGSizeZero];
+        return CGSizeMake(sz.width > 0.0 ? std::ceil(sz.width) : 20.0,
+                          sz.height > 0.0 ? std::ceil(sz.height) : 20.0);
+      }();
+      return nv::host::leaf_measure_fixed_box(input, static_cast<float>(kSpinnerSize.width),
+                                              static_cast<float>(kSpinnerSize.height), out_w, out_h);
+    }
+    static const float kBarHeight = []() -> float {
+      UIProgressView *probe = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+      const CGFloat h = [probe sizeThatFits:CGSizeMake(120.0, 0.0)].height;
+      return h > 0.0 ? static_cast<float>(std::ceil(h)) : 4.0f;
+    }();
+    return nv::host::leaf_measure_clamped_box(input, 120.0f, kBarHeight, 0.0f, out_w, out_h);
+#endif
   }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {

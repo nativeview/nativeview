@@ -347,6 +347,7 @@ void apply_ios_button(NvIosButton *button,
 
   cfg.buttonSize = ios_button_size(props.size);
   cfg.title = nv::apple::nsstring_from_utf8_or_empty(props.label);
+  cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
   cfg.showsActivityIndicator = props.loading ? YES : NO;
 
   if (is_destructive) {

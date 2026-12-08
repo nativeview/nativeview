@@ -150,6 +150,19 @@ inline bool blur_platform_view(NvPlatformView *_Nonnull view) { return is_platfo
 inline bool blur_platform_view(NvPlatformView *_Nonnull view) { return [view resignFirstResponder]; }
 #endif
 
+/// Returns true when `view` is or sits inside an enabled native OS slider control (`UISlider` / `NSSlider`)
+/// that owns continuous pointer tracking directly without core raw-pointer capture.
+[[nodiscard]] inline bool is_enabled_native_slider(NvPlatformView *_Nullable view) noexcept {
+  for (NvPlatformView *v = view; v != nil; v = v.superview) {
+#if TARGET_OS_OSX
+    if ([v isKindOfClass:[NSSlider class]]) return ((NSSlider *)v).enabled ? true : false;
+#else
+    if ([v isKindOfClass:[UISlider class]]) return ((UISlider *)v).enabled ? true : false;
+#endif
+  }
+  return false;
+}
+
 /// Returns `it->second.bytes.size()` when `node_id` is cached in `nodes`, else `0`.
 template <typename NodeMap>
 [[nodiscard]] inline size_t payload_byte_length_for(const NodeMap &nodes, uint32_t node_id) noexcept {

@@ -10,6 +10,7 @@
 #include <nv/select/nv_select_policy.generated.h>
 #include <nv/select/nv_select_tables.generated.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -245,18 +246,22 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
   if (@available(iOS 15.0, *)) {
     UIButtonConfiguration *cfg = button.configuration != nil
         ? [button.configuration copy]
-        : [UIButtonConfiguration plainButtonConfiguration];
+        : [UIButtonConfiguration grayButtonConfiguration];
+    cfg.cornerStyle = UIButtonConfigurationCornerStyleMedium;
     cfg.title = displayTitle;
-    cfg.baseForegroundColor = hasValid ? nil : [UIColor placeholderTextColor];
+    cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    cfg.baseForegroundColor = hasValid ? [UIColor labelColor] : [UIColor secondaryLabelColor];
     UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithScale:UIImageSymbolScaleSmall];
     cfg.image = [UIImage systemImageNamed:@"chevron.up.chevron.down" withConfiguration:symCfg];
     cfg.imagePlacement = NSDirectionalRectEdgeTrailing;
     cfg.imagePadding = 6.0;
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(6.0, 12.0, 6.0, 12.0);
     button.configuration = cfg;
+    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
     button.changesSelectionAsPrimaryAction = NO;
   } else {
     [button setTitle:displayTitle forState:UIControlStateNormal];
-    [button setTitleColor:(hasValid ? nil : [UIColor placeholderTextColor]) forState:UIControlStateNormal];
+    [button setTitleColor:(hasValid ? [UIColor labelColor] : [UIColor secondaryLabelColor]) forState:UIControlStateNormal];
   }
 
   if (@available(iOS 14.0, *)) {
@@ -365,8 +370,12 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
   bool has_leaf_measurer() const noexcept override { return true; }
 
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
-    return nv::host::leaf_measure_clamped_box(input, static_cast<float>(NV_SELECT_DEFAULT_WIDTH_PX),
-                                              static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX),
+#if TARGET_OS_OSX
+    const float h = static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX);
+#else
+    const float h = std::max(static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX), 38.0f);
+#endif
+    return nv::host::leaf_measure_clamped_box(input, static_cast<float>(NV_SELECT_DEFAULT_WIDTH_PX), h,
                                               static_cast<float>(NV_SELECT_MIN_WIDTH_PX), out_w, out_h);
   }
 

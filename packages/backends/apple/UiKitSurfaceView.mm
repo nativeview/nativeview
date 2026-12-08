@@ -104,6 +104,10 @@ using nv::apple::NodeView;
   if (!nv::apple::clip_path_contains_point(self.layer, viewportPt, self.bounds.size)) return nil;
   return [super hitTest:point withEvent:event];
 }
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view {
+  if (nv::apple::is_enabled_native_slider(view)) return NO;
+  return [super touchesShouldCancelInContentView:view];
+}
 @end
 
 @interface NvUiKitSurfaceView () <UIScrollViewDelegate>
@@ -178,6 +182,8 @@ using nv::apple::NodeView;
     }
     case NodeKind::Scroll: {
       NvIosScrollView *scroll = [[NvIosScrollView alloc] initWithFrame:CGRectZero];
+      scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+      scroll.delaysContentTouches = NO;
       scroll.delegate = self;
       view = scroll;
       break;

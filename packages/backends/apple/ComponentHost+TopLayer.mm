@@ -137,59 +137,52 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   [super touchesBegan:touches withEvent:event];
+  NvAppleComponentHost *host = self.nvHost;
+  if (host != nil && !host.hasOpenModalOverlay) {
+    NSMutableSet<UITouch *> *keep = nil;
+    for (UITouch *touch in touches) {
+      if (nv::apple::is_enabled_native_slider(touch.view)) { [self ignoreTouch:touch forEvent:event]; }
+      else { if (keep == nil) keep = [NSMutableSet setWithCapacity:touches.count]; [keep addObject:touch]; }
+    }
+    if (keep == nil) return;
+    touches = keep;
+  }
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_DOWN buttons:1u remove:NO];
   constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
   if (!_claimed && (outcome & kClaim) != 0u) {
-    _claimed = YES;
-    self.cancelsTouchesInView = YES;
-    self.state = UIGestureRecognizerStateBegan;
-  } else if (!_claimed) {
-    self.cancelsTouchesInView = NO;
-  }
-  (void)event;
+    _claimed = YES; self.cancelsTouchesInView = YES; self.state = UIGestureRecognizerStateBegan;
+  } else if (!_claimed) { self.cancelsTouchesInView = NO; }
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-  [super touchesMoved:touches withEvent:event];
+  [super touchesMoved:touches withEvent:event]; (void)event;
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_MOVE buttons:1u remove:NO];
   constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
   if (!_claimed && (outcome & kClaim) != 0u) {
-    _claimed = YES;
-    self.cancelsTouchesInView = YES;
-    self.state = UIGestureRecognizerStateBegan;
-  } else if (_claimed) {
-    self.state = UIGestureRecognizerStateChanged;
-  }
-  (void)event;
+    _claimed = YES; self.cancelsTouchesInView = YES; self.state = UIGestureRecognizerStateBegan;
+  } else if (_claimed) { self.state = UIGestureRecognizerStateChanged; }
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-  [super touchesEnded:touches withEvent:event];
+  [super touchesEnded:touches withEvent:event]; (void)event;
   (void)[self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_UP buttons:0u remove:YES];
   if (_touchIds.count == 0u) {
     self.state = _claimed ? UIGestureRecognizerStateEnded : UIGestureRecognizerStateFailed;
-    _claimed = NO;
-    self.cancelsTouchesInView = NO;
+    _claimed = NO; self.cancelsTouchesInView = NO;
   }
-  (void)event;
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-  [super touchesCancelled:touches withEvent:event];
+  [super touchesCancelled:touches withEvent:event]; (void)event;
   (void)[self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_CANCEL buttons:0u remove:YES];
   if (_touchIds.count == 0u) {
     self.state = _claimed ? UIGestureRecognizerStateCancelled : UIGestureRecognizerStateFailed;
-    _claimed = NO;
-    self.cancelsTouchesInView = NO;
+    _claimed = NO; self.cancelsTouchesInView = NO;
   }
-  (void)event;
 }
 
 - (void)reset {
-  [super reset];
-  [_touchIds removeAllObjects];
-  _claimed = NO;
-  self.cancelsTouchesInView = NO;
+  [super reset]; [_touchIds removeAllObjects]; _claimed = NO; self.cancelsTouchesInView = NO;
 }
 @end
 #endif
@@ -513,11 +506,16 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
        t == NSEventTypeLeftMouseUp || t == NSEventTypeRightMouseUp || t == NSEventTypeOtherMouseUp ||
        t == NSEventTypeMouseExited);
   if (!isDragOrUp && !NSPointInRect(p, overlay.bounds)) return NO;
-  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
-    _mouseButtonsMask |= nv::host::w3c_button_bit(button);
-  } else if (kind == NV_INTERACTION_EVENT_POINTER_UP) {
-    _mouseButtonsMask &= static_cast<uint16_t>(~nv::host::w3c_button_bit(button));
+  if (t == NSEventTypeLeftMouseDown && !self.hasOpenModalOverlay && root.superview != nil &&
+      nv::apple::is_enabled_native_slider([root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]])) {
+    _nativeSliderTracking = YES; return NO;
   }
+  if (_nativeSliderTracking) {
+    if (t == NSEventTypeLeftMouseUp) _nativeSliderTracking = NO;
+    if (t == NSEventTypeLeftMouseDragged || t == NSEventTypeLeftMouseUp) return NO;
+  }
+  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) { _mouseButtonsMask |= nv::host::w3c_button_bit(button); }
+  else if (kind == NV_INTERACTION_EVENT_POINTER_UP) { _mouseButtonsMask &= static_cast<uint16_t>(~nv::host::w3c_button_bit(button)); }
   const BOOL hasPressure = (t != NSEventTypeMouseMoved && t != NSEventTypeMouseExited);
   const float pressure = hasPressure ? event.pressure : 0.0f;
   const uint64_t tsUs = event.timestamp > 0.0 ? static_cast<uint64_t>(event.timestamp * 1e6) : 0u;
@@ -626,8 +624,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 #if TARGET_OS_OSX
   if (_topLayerPressMonitor != nil) [NSEvent removeMonitor:_topLayerPressMonitor];
   if (_topLayerTabMonitor != nil) [NSEvent removeMonitor:_topLayerTabMonitor];
-  _topLayerPressMonitor = nil;
-  _topLayerTabMonitor = nil;
+  _topLayerPressMonitor = nil; _topLayerTabMonitor = nil; _nativeSliderTracking = NO;
 #else
   [_topLayerPressRecognizer.view removeGestureRecognizer:_topLayerPressRecognizer];
   _topLayerPressRecognizer = nil;

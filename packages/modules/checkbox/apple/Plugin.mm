@@ -10,6 +10,7 @@
 #include <nv/host/leaf_measure.hpp>
 #include <nv/paint_helpers.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -194,7 +195,11 @@ class CheckboxViewComponent final : public nv::apple::NativeViewComponent {
   bool has_leaf_measurer() const noexcept override { return true; }
 
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+#if TARGET_OS_OSX
     const float sz = static_cast<float>(NV_CHECKBOX_BOX_SIZE_PX);
+#else
+    const float sz = std::max(static_cast<float>(NV_CHECKBOX_BOX_SIZE_PX), 24.0f);
+#endif
     return nv::host::leaf_measure_fixed_box(input, sz, sz, out_w, out_h);
   }
 
@@ -316,10 +321,17 @@ class CheckboxViewComponent final : public nv::apple::NativeViewComponent {
       UIButton *btn = (UIButton *)view;
       btn.tag = static_cast<NSInteger>(ctx.node_id);
       if (target != nil) target.syncing = YES;
-      [btn setImage:[UIImage systemImageNamed:nv_checkbox_symbol_name(props.state)] forState:UIControlStateNormal];
+      UIImageSymbolConfiguration *symCfg =
+          [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightMedium];
+      [btn setImage:[UIImage systemImageNamed:nv_checkbox_symbol_name(props.state) withConfiguration:symCfg]
+           forState:UIControlStateNormal];
       if (target != nil) target.syncing = NO;
       btn.enabled = !props.disabled;
-      btn.tintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
+      if (props.tint.has_value()) {
+        btn.tintColor = nv::apple::color_from_rgba(*props.tint);
+      } else {
+        btn.tintColor = props.state == NV_CHECKBOX_STATE_UNCHECKED ? [UIColor secondaryLabelColor] : nil;
+      }
       btn.userInteractionEnabled =
           (ctx.view_data == nullptr || (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible))
               ? YES
