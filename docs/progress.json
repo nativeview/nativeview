@@ -712,13 +712,17 @@
         "direct_spec": false,
         "leaves": {
           "apple": "verified",
+          "cxx": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Native color picker (`nv.color_picker`) schema, zero-alloc hex codec, `ColorPickerEvent` ABI (`Change`/`Commit`), `COLOR_PICKER_POLICY`, zero-alloc `ColorPickerMeasureHook`, Web (`ColorPickerWebSystem` emitting `<input type=\"color\">` with controlled snapback), Skia (`ColorPickerSkiaSystem` with alpha checkerboard and optional hex readout), Apple AppKit/UIKit (`nv::color_picker_apple` `NSColorWell`/`UIColorWell`) + SwiftUI (`NvColorPickerOverlayComponent`), and `nativeview-ui` `NativeColorPicker`.",
+        "summary": "Native color picker (`nv.color_picker`) schema, zero-alloc hex codec, `ColorPickerEvent` ABI (`Change`/`Commit`), `COLOR_PICKER_POLICY`, zero-alloc `ColorPickerMeasureHook`, Web (`ColorPickerWebSystem` emitting `<input type=\"color\">` with controlled snapback), Skia (`ColorPickerSkiaSystem` with alpha checkerboard and optional hex readout), Apple AppKit/UIKit (`nv::color_picker_apple` `NSColorWell`/`UIColorWell`) + SwiftUI (`NvColorPickerOverlayComponent`), shared C++20 core (`nv::color_picker_cxx`), GTK4 (`GtkColorDialogButton`), Qt 6 Widgets (`QPushButton` + `QColorDialog`) & Quick (`QQuickPaintedItem`), Windows Win32 (`BS_OWNERDRAW` + `ChooseColorW`) & Direct2D fallback, and `nativeview-ui` `NativeColorPicker`.",
         "gaps": [
-          "Native host widget leaves (C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
+          "Native host widget leaves (Android/Compose, Dart/Flutter) remain open for follow-up slices."
         ]
       },
       {
@@ -1145,13 +1149,17 @@
         "direct_spec": false,
         "leaves": {
           "apple": "verified",
+          "cxx": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Native segmented control (`nv.segmented_control`) schema, zero-copy `SegmentedOptions` FlatResource (`nv.res.segmented_options`), `SegmentedControlEvent` ABI, `SEGMENTED_CONTROL_POLICY`, zero-alloc `SegmentedControlMeasureHook`, Web (`SegmentedControlWebSystem` emitting `role=\"radiogroup\"` + `role=\"radio\"` buttons), Skia (`SegmentedControlSkiaSystem` with light/dark track/pill/dividers), Apple AppKit/UIKit (`nv::segmented_control_apple` `NSSegmentedControl`/`UISegmentedControl`) + SwiftUI (`NvSegmentedControlOverlayComponent`), and `nativeview-ui` `NativeSegmentedControl`.",
+        "summary": "Native segmented control (`nv.segmented_control`) schema, zero-copy `SegmentedOptions` FlatResource (`nv.res.segmented_options`), `SegmentedControlEvent` ABI, `SEGMENTED_CONTROL_POLICY`, zero-alloc `SegmentedControlMeasureHook`, Web (`SegmentedControlWebSystem` emitting `role=\"radiogroup\"` + `role=\"radio\"` buttons), Skia (`SegmentedControlSkiaSystem` with light/dark track/pill/dividers), Apple AppKit/UIKit (`nv::segmented_control_apple` `NSSegmentedControl`/`UISegmentedControl`) + SwiftUI (`NvSegmentedControlOverlayComponent`), shared C++20 core (`nv::segmented_control_cxx`), GTK4 (`.linked` `GtkBox` + `GtkToggleButton`s), Qt 6 Widgets (`QButtonGroup` + `QPushButton`s) & Quick (`QQuickPaintedItem`), Windows Win32 (`NvSegmentedControlWin32`) & Direct2D fallback, and `nativeview-ui` `NativeSegmentedControl`.",
         "gaps": [
-          "Native host widget leaves (C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
+          "Native host widget leaves (Android/Compose, Dart/Flutter) remain open for follow-up slices."
         ]
       },
       {
