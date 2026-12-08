@@ -11,6 +11,7 @@
 #include <nv/slider/state.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -21,12 +22,16 @@
 
 #if TARGET_OS_OSX
 /// Native `NSSlider` subclass preserving first-click activation and runtime focus forwarding.
-@interface NvMacSlider : NSSlider
+@interface NvMacSlider : NSSlider <NvContinuousDragView>
 @property (nonatomic, assign) uint32_t nvNodeId;
 @property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
 @end
 
 @implementation NvMacSlider
+
+- (BOOL)nvOwnsContinuousDrag {
+  return self.enabled;
+}
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   (void)event;
@@ -48,19 +53,23 @@
 /// `UISlider` subclass forwarding VoiceOver `accessibilityIncrement`/`accessibilityDecrement`
 /// commits explicitly so touch drags only commit once on touch-up (even on iOS 26 fluid sliders
 /// where `UISlider.tracking` is `NO` during gesture-driven drags).
-@interface NvIosSlider : UISlider
+@interface NvIosSlider : UISlider <NvContinuousDragView>
 @property (nonatomic, weak, nullable) NvAppleSliderTarget *nvTarget;
 @end
 
 /// Non-transformed host `UIView` wrapping a real `UISlider` so `SceneReconciler::place()` and
 /// `CALayer` chrome/masks operate on an identity transform while vertical rotation and LTR
 /// orientation stay isolated on the inner `UISlider`.
-@interface NvIosSliderContainer : UIView
+@interface NvIosSliderContainer : UIView <NvContinuousDragView>
 @property (nonatomic, strong, readonly) NvIosSlider *slider;
 @property (nonatomic, assign) BOOL nvVertical;
 @end
 
 @implementation NvIosSliderContainer
+
+- (BOOL)nvOwnsContinuousDrag {
+  return _slider.enabled;
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if ((self = [super initWithFrame:frame])) {
@@ -122,7 +131,7 @@
 - (void)handleSliderChange:(UISlider *)sender;
 - (void)handleSliderCommit:(UISlider *)sender;
 - (void)handleSliderCancel:(UISlider *)sender;
-- (void)handleSliderAccessibilityAdjust:(UISlider *)sender;
+- (void)handleSliderAccessibilityStep:(float)direction fromSlider:(UISlider *)sender;
 #endif
 @end
 
@@ -210,24 +219,33 @@
 
 - (void)handleSliderCommit:(UISlider *)sender {
   self.dragging = NO;
-  if (self.syncing || !self.interactive || sender == nil) return;
-  const float q = nv::slider::quantize_slider_value(sender.value, self.minVal, self.maxVal, self.stepVal);
-  [self _dispatchEvent:NV_SLIDER_EVENT_CHANGE value:q];
-  [self _dispatchEvent:NV_SLIDER_EVENT_COMMIT value:q];
+  if (self.syncing || sender == nil || self.nodeId == 0u) return;
+  if (self.interactive) {
+    const float q = nv::slider::quantize_slider_value(sender.value, self.minVal, self.maxVal, self.stepVal);
+    [self _dispatchEvent:NV_SLIDER_EVENT_CHANGE value:q];
+    [self _dispatchEvent:NV_SLIDER_EVENT_COMMIT value:q];
+    if (self.nodeId == 0u) return;
+  }
   [self _snapIosSliderIfNeeded:sender];
 }
 
 - (void)handleSliderCancel:(UISlider *)sender {
   self.dragging = NO;
-  if (self.syncing || sender == nil) return;
+  if (self.syncing || sender == nil || self.nodeId == 0u) return;
   [self _snapIosSliderIfNeeded:sender];
 }
 
-- (void)handleSliderAccessibilityAdjust:(UISlider *)sender {
-  if (self.syncing || !self.interactive || sender == nil) return;
-  const float q = nv::slider::quantize_slider_value(sender.value, self.minVal, self.maxVal, self.stepVal);
-  [self _dispatchEvent:NV_SLIDER_EVENT_CHANGE value:q];
-  [self _dispatchEvent:NV_SLIDER_EVENT_COMMIT value:q];
+- (void)handleSliderAccessibilityStep:(float)direction fromSlider:(UISlider *)sender {
+  if (self.syncing || !self.interactive || sender == nil || !sender.enabled || self.nodeId == 0u) return;
+  const float span = self.maxVal - self.minVal;
+  if (!(span > 0.0f)) return;
+  const float delta = self.stepVal > 0.0f ? self.stepVal : (span * 0.1f);
+  const float next =
+      nv::slider::quantize_slider_value(self.controlledValue + direction * delta, self.minVal, self.maxVal, self.stepVal);
+  if (std::abs(next - self.controlledValue) <= 1e-6f) return;
+  [self _dispatchEvent:NV_SLIDER_EVENT_CHANGE value:next];
+  [self _dispatchEvent:NV_SLIDER_EVENT_COMMIT value:next];
+  if (self.nodeId == 0u) return;
   [self _snapIosSliderIfNeeded:sender];
 }
 #endif
@@ -237,14 +255,18 @@
 #if !TARGET_OS_OSX
 @implementation NvIosSlider
 
+- (BOOL)nvOwnsContinuousDrag {
+  return self.enabled;
+}
+
 - (void)accessibilityIncrement {
-  [super accessibilityIncrement];
-  [self.nvTarget handleSliderAccessibilityAdjust:self];
+  if (!self.enabled) return;
+  [self.nvTarget handleSliderAccessibilityStep:1.0f fromSlider:self];
 }
 
 - (void)accessibilityDecrement {
-  [super accessibilityDecrement];
-  [self.nvTarget handleSliderAccessibilityAdjust:self];
+  if (!self.enabled) return;
+  [self.nvTarget handleSliderAccessibilityStep:-1.0f fromSlider:self];
 }
 
 @end
@@ -290,20 +312,31 @@ void apply_slider_accessibility(NvPlatformView *view,
   (void)hi;
   (void)has_value_min;
   (void)has_value_max;
-  if (!hidden && !explicit_role && default_role) {
+  view.accessibilityElementsHidden = hidden ? YES : NO;
+  if (hidden) {
+    view.isAccessibilityElement = NO;
+    view.accessibilityLabel = nil;
+    view.accessibilityHint = nil;
+    view.accessibilityValue = nil;
+    return;
+  }
+  if (!explicit_role && default_role) {
     view.isAccessibilityElement = YES;
     view.accessibilityTraits |= UIAccessibilityTraitAdjustable;
   }
-  if (!hidden) {
-    UIAccessibilityTraits traits = view.accessibilityTraits;
-    if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
-    else traits &= ~UIAccessibilityTraitNotEnabled;
-    view.accessibilityTraits = traits;
-  }
-  if (!hidden && !explicit_label) {
+  UIAccessibilityTraits traits = view.accessibilityTraits;
+  if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
+  else traits &= ~UIAccessibilityTraitNotEnabled;
+  view.accessibilityTraits = traits;
+  if (explicit_label) {
+    view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(sem->label);
+  } else {
     view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
   }
-  if (!hidden && !explicit_value) {
+  view.accessibilityHint = (sem != nullptr && !sem->hint.empty()) ? nv::apple::nsstring_or_nil_from_utf8(sem->hint) : nil;
+  if (explicit_value) {
+    view.accessibilityValue = nv::apple::nsstring_or_nil_from_utf8(sem->value) ?: @"";
+  } else {
     view.accessibilityValue = [NSString stringWithFormat:@"%g", static_cast<double>(has_value_now ? *sem->value_now : quantized)];
   }
 #endif
@@ -321,17 +354,21 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
     const bool vertical = nv::host::leaf_row_bits(input, NV_TABLE_SLIDER_VERTICAL) != 0u;
     const float inset_x = nv::host::leaf_clamp_non_neg(input.padding_x) + nv::host::leaf_clamp_non_neg(input.border_width) * 2.0f;
     const float inset_y = nv::host::leaf_clamp_non_neg(input.padding_y) + nv::host::leaf_clamp_non_neg(input.border_width) * 2.0f;
-    static const float kThickness = []() -> float {
-      float t = static_cast<float>(NV_SLIDER_THICKNESS_PX);
+    float thickness = static_cast<float>(NV_SLIDER_THICKNESS_PX);
 #if !TARGET_OS_OSX
+    static std::atomic<float> s_ios_thickness{0.0f};
+    const float cached = s_ios_thickness.load(std::memory_order_relaxed);
+    if (cached > 0.0f) {
+      thickness = cached;
+    } else if ([NSThread isMainThread]) {
       UISlider *probe = [[UISlider alloc] initWithFrame:CGRectZero];
       const CGFloat h = probe.intrinsicContentSize.height;
-      if (h > 0.0) t = std::max(t, static_cast<float>(std::ceil(h)));
+      if (h > 0.0) thickness = std::max(thickness, static_cast<float>(std::ceil(h)));
+      s_ios_thickness.store(thickness, std::memory_order_relaxed);
+    }
 #endif
-      return t;
-    }();
-    const float base_w = vertical ? kThickness : static_cast<float>(NV_SLIDER_DEFAULT_LENGTH_PX);
-    const float base_h = vertical ? static_cast<float>(NV_SLIDER_DEFAULT_LENGTH_PX) : kThickness;
+    const float base_w = vertical ? thickness : static_cast<float>(NV_SLIDER_DEFAULT_LENGTH_PX);
+    const float base_h = vertical ? static_cast<float>(NV_SLIDER_DEFAULT_LENGTH_PX) : thickness;
     const float cw = std::max(0.0f, base_w - inset_x);
     const float ch = std::max(0.0f, base_h - inset_y);
     const float thumb_w = std::max(0.0f, static_cast<float>(NV_SLIDER_THUMB_DIAMETER_PX) - inset_x);
@@ -480,7 +517,10 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
       wrap.tag = static_cast<NSInteger>(ctx.node_id);
       UISlider *slider = wrap.slider;
       slider.tag = static_cast<NSInteger>(ctx.node_id);
-      if (target != nil) target.syncing = YES;
+      if (target != nil) {
+        target.syncing = YES;
+        if (!interactive) target.dragging = NO;
+      }
       wrap.nvVertical = props.vertical ? YES : NO;
       const float maxV = hi > lo ? hi : lo + 1.0f;
       if (std::abs(slider.minimumValue - lo) > 1e-6f) slider.minimumValue = lo;
@@ -497,8 +537,14 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
               : NO;
       wrap.userInteractionEnabled = hit;
       slider.userInteractionEnabled = hit;
-      // Keep the wrapper transparent to accessibility so VoiceOver and XCTest target the inner `UISlider`.
+      // Keep the wrapper transparent to accessibility and clear stale attributes written onto it.
       wrap.isAccessibilityElement = NO;
+      wrap.accessibilityLabel = nil;
+      wrap.accessibilityHint = nil;
+      wrap.accessibilityValue = nil;
+      wrap.accessibilityTraits = UIAccessibilityTraitNone;
+      wrap.accessibilityContainerType = UIAccessibilityContainerTypeNone;
+      wrap.accessibilityElementsHidden = (sem != nullptr && sem->hidden) ? YES : NO;
       wrap.accessibilityElements = (sem != nullptr && sem->hidden) ? @[] : @[slider];
       apply_slider_accessibility(slider, sem, props, interactive, lo, hi, q);
     }
@@ -531,9 +577,24 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
     }
   }
 
-  bool focus_view(NvPlatformView *_Nonnull view) override { return nv::apple::focus_platform_view(view); }
-  bool blur_view(NvPlatformView *_Nonnull view) override { return nv::apple::blur_platform_view(view); }
-  bool is_view_focused(NvPlatformView *_Nonnull view) const override { return nv::apple::is_platform_view_focused(view); }
+  bool focus_view(NvPlatformView *_Nonnull view) override {
+#if !TARGET_OS_OSX
+    if ([view isKindOfClass:[NvIosSliderContainer class]]) view = ((NvIosSliderContainer *)view).slider;
+#endif
+    return nv::apple::focus_platform_view(view);
+  }
+  bool blur_view(NvPlatformView *_Nonnull view) override {
+#if !TARGET_OS_OSX
+    if ([view isKindOfClass:[NvIosSliderContainer class]]) view = ((NvIosSliderContainer *)view).slider;
+#endif
+    return nv::apple::blur_platform_view(view);
+  }
+  bool is_view_focused(NvPlatformView *_Nonnull view) const override {
+#if !TARGET_OS_OSX
+    if ([view isKindOfClass:[NvIosSliderContainer class]]) view = ((NvIosSliderContainer *)view).slider;
+#endif
+    return nv::apple::is_platform_view_focused(view);
+  }
 
   void clear() noexcept override {
     for (auto &[_, target] : targets_) [target invalidate];

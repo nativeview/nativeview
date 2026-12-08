@@ -138,11 +138,16 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   [super touchesBegan:touches withEvent:event];
   NvAppleComponentHost *host = self.nvHost;
-  if (host != nil && !host.hasOpenModalOverlay) {
+  if (host != nil) {
     NSMutableSet<UITouch *> *keep = nil;
     for (UITouch *touch in touches) {
-      if (nv::apple::is_enabled_native_slider(touch.view)) { [self ignoreTouch:touch forEvent:event]; }
-      else { if (keep == nil) keep = [NSMutableSet setWithCapacity:touches.count]; [keep addObject:touch]; }
+      if (nv::apple::owns_continuous_drag(touch.view)) {
+        const BOOL blocked =
+            host.hasOpenTopLayerOverlay && [host pressTopLayerAtPoint:[touch locationInView:self.view] hitView:touch.view];
+        if (!blocked) { [self ignoreTouch:touch forEvent:event]; continue; }
+      }
+      if (keep == nil) keep = [NSMutableSet setWithCapacity:touches.count];
+      [keep addObject:touch];
     }
     if (keep == nil) return;
     touches = keep;
@@ -190,6 +195,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 @implementation NvAppleComponentHost (TopLayer)
 
 - (BOOL)hasOpenModalOverlay { return [_reconciler topLayer].topmost_modal() != 0u ? YES : NO; }
+- (BOOL)hasOpenTopLayerOverlay { return ![_reconciler topLayer].empty() ? YES : NO; }
 - (uint32_t)closeRequestTargetNodeId { return [_reconciler topLayer].close_target(); }
 - (nullable NvPlatformView *)contentContainerView { return _reconciler.contentContainerView; }
 - (nullable NvPlatformView *)overlayContainerView { return _reconciler.overlayContainerView; }
@@ -506,13 +512,14 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
        t == NSEventTypeLeftMouseUp || t == NSEventTypeRightMouseUp || t == NSEventTypeOtherMouseUp ||
        t == NSEventTypeMouseExited);
   if (!isDragOrUp && !NSPointInRect(p, overlay.bounds)) return NO;
-  if (t == NSEventTypeLeftMouseDown && !self.hasOpenModalOverlay && root.superview != nil &&
-      nv::apple::is_enabled_native_slider([root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]])) {
-    _nativeSliderTracking = YES; return NO;
-  }
-  if (_nativeSliderTracking) {
-    if (t == NSEventTypeLeftMouseUp) _nativeSliderTracking = NO;
-    if (t == NSEventTypeLeftMouseDragged || t == NSEventTypeLeftMouseUp) return NO;
+  // Let continuous-drag controls (e.g. `NSSlider`) handle `LeftMouseDown` through AppKit's modal
+  // tracking loop; run `pressTopLayerAtPoint:hitView:` first if any top-layer overlay is open.
+  if (t == NSEventTypeLeftMouseDown && root.superview != nil) {
+    NSView *hit = [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]];
+    if (nv::apple::owns_continuous_drag(hit)) {
+      if (![_reconciler topLayer].empty() && [self pressTopLayerAtPoint:p hitView:hit]) return YES;
+      return NO;
+    }
   }
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) { _mouseButtonsMask |= nv::host::w3c_button_bit(button); }
   else if (kind == NV_INTERACTION_EVENT_POINTER_UP) { _mouseButtonsMask &= static_cast<uint16_t>(~nv::host::w3c_button_bit(button)); }
@@ -624,7 +631,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 #if TARGET_OS_OSX
   if (_topLayerPressMonitor != nil) [NSEvent removeMonitor:_topLayerPressMonitor];
   if (_topLayerTabMonitor != nil) [NSEvent removeMonitor:_topLayerTabMonitor];
-  _topLayerPressMonitor = nil; _topLayerTabMonitor = nil; _nativeSliderTracking = NO;
+  _topLayerPressMonitor = nil; _topLayerTabMonitor = nil;
 #else
   [_topLayerPressRecognizer.view removeGestureRecognizer:_topLayerPressRecognizer];
   _topLayerPressRecognizer = nil;

@@ -105,7 +105,8 @@ using nv::apple::NodeView;
   return [super hitTest:point withEvent:event];
 }
 - (BOOL)touchesShouldCancelInContentView:(UIView *)view {
-  if (nv::apple::is_enabled_native_slider(view)) return NO;
+  if (nv::apple::owns_continuous_drag(view)) return NO;
+  if ([view isKindOfClass:[UIControl class]]) return YES;
   return [super touchesShouldCancelInContentView:view];
 }
 @end
@@ -183,7 +184,6 @@ using nv::apple::NodeView;
     case NodeKind::Scroll: {
       NvIosScrollView *scroll = [[NvIosScrollView alloc] initWithFrame:CGRectZero];
       scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-      scroll.delaysContentTouches = NO;
       scroll.delegate = self;
       view = scroll;
       break;

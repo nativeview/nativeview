@@ -72,7 +72,6 @@ NS_ASSUME_NONNULL_BEGIN
   /// App-local event monitors: top-layer press on pointer DOWN, Tab trapped in the topmost modal.
   id _topLayerPressMonitor;
   id _topLayerTabMonitor;
-  BOOL _nativeSliderTracking;
 #else
   id<NSObject> _memoryWarningObserver;
   id<NSObject> _didEnterBackgroundObserver;
@@ -129,6 +128,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Top-layer input and focus hooks, implemented by `NvAppleComponentHost (TopLayer)`.
 @interface NvAppleComponentHost (TopLayerInternal)
+/// YES when any top-layer overlay (modal or non-modal light-dismiss) is open.
+- (BOOL)hasOpenTopLayerOverlay;
 /// Installs / removes the top-layer press and Tab-trap input hooks.
 - (void)_installTopLayerInput;
 - (void)_removeTopLayerInput;

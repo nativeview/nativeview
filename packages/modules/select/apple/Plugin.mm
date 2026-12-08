@@ -137,6 +137,10 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
 @property (nonatomic, assign) BOOL menuBuilt;
 @property (nonatomic, assign) int32_t lastAppliedIndex;
 @property (nonatomic, copy, nullable) NSString *lastAppliedPlaceholder;
+@property (nonatomic, assign) BOOL hasTint;
+@property (nonatomic, assign) uint32_t controlledTint;
+@property (nonatomic, assign) BOOL lastAppliedHasTint;
+@property (nonatomic, assign) uint32_t lastAppliedTint;
 #endif
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId;
@@ -243,6 +247,7 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
       ? nv::select::apple::nsstring_from_sv(options_[static_cast<size_t>(sel)].label)
       : ph;
 
+  UIColor *validColor = self.hasTint ? nv::apple::color_from_rgba(self.controlledTint) : [UIColor labelColor];
   if (@available(iOS 15.0, *)) {
     UIButtonConfiguration *cfg = button.configuration != nil
         ? [button.configuration copy]
@@ -250,7 +255,7 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
     cfg.cornerStyle = UIButtonConfigurationCornerStyleMedium;
     cfg.title = displayTitle;
     cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
-    cfg.baseForegroundColor = hasValid ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+    cfg.baseForegroundColor = hasValid ? validColor : [UIColor secondaryLabelColor];
     UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithScale:UIImageSymbolScaleSmall];
     cfg.image = [UIImage systemImageNamed:@"chevron.up.chevron.down" withConfiguration:symCfg];
     cfg.imagePlacement = NSDirectionalRectEdgeTrailing;
@@ -261,7 +266,7 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
     button.changesSelectionAsPrimaryAction = NO;
   } else {
     [button setTitle:displayTitle forState:UIControlStateNormal];
-    [button setTitleColor:(hasValid ? [UIColor labelColor] : [UIColor secondaryLabelColor]) forState:UIControlStateNormal];
+    [button setTitleColor:(hasValid ? validColor : [UIColor secondaryLabelColor]) forState:UIControlStateNormal];
   }
 
   if (@available(iOS 14.0, *)) {
@@ -293,6 +298,8 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
   self.menuBuilt = YES;
   self.lastAppliedIndex = sel;
   self.lastAppliedPlaceholder = ph;
+  self.lastAppliedHasTint = self.hasTint;
+  self.lastAppliedTint = self.controlledTint;
   self.syncing = NO;
 }
 
@@ -536,9 +543,16 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
               : NO;
       btn.userInteractionEnabled = hit;
       if (target != nil) {
+        const BOOL hasTint = props.tint.has_value() ? YES : NO;
+        const uint32_t tintPacked = props.tint.value_or(0u);
+        target.hasTint = hasTint;
+        target.controlledTint = tintPacked;
         const bool placeholder_changed = target.lastAppliedPlaceholder == nil ||
                                          ![target.lastAppliedPlaceholder isEqualToString:target.placeholderText];
-        if (options_changed || !target.menuBuilt || target.lastAppliedIndex != valid_index || placeholder_changed) {
+        const bool tint_changed =
+            target.lastAppliedHasTint != hasTint || (hasTint && target.lastAppliedTint != tintPacked);
+        if (options_changed || !target.menuBuilt || target.lastAppliedIndex != valid_index ||
+            placeholder_changed || tint_changed) {
           [target syncButtonAppearanceAndMenu:btn];
         }
       }

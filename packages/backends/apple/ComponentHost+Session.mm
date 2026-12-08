@@ -610,7 +610,9 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
 static uint32_t nv_apple_leaf_measure_trampoline(void *ctx, const NvLeafMeasureInput *input,
                                                  float *out_w, float *out_h) {
   if (ctx == nullptr || input == nullptr || out_w == nullptr || out_h == nullptr) return 0u;
-  return static_cast<const nv::apple::ComponentPlugin *>(ctx)->measure_leaf(*input, *out_w, *out_h) ? 1u : 0u;
+  @autoreleasepool {
+    return static_cast<const nv::apple::ComponentPlugin *>(ctx)->measure_leaf(*input, *out_w, *out_h) ? 1u : 0u;
+  }
 }
 
 - (BOOL)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin {

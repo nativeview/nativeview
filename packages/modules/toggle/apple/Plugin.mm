@@ -181,6 +181,7 @@ class ToggleViewComponent final : public nv::apple::NativeViewComponent {
   bool has_leaf_measurer() const noexcept override { return true; }
 
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    if (nv::host::leaf_has_visual_children(input)) return false;
     static std::atomic<bool> probed{false};
     static CGSize cached = CGSizeZero;
     CGSize native_size{};

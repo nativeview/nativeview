@@ -401,6 +401,22 @@ static NSAccessibilityRole appkit_role_for(A11yRole role) {
     default: return NSAccessibilityGroupRole;
   }
 }
+#else
+static bool uikit_has_interactive_descendant(UIView *view) {
+  UIAccessibilityTraits kInteractiveTraits =
+      UIAccessibilityTraitButton | UIAccessibilityTraitLink | UIAccessibilityTraitAdjustable;
+  if (@available(iOS 17.0, *)) kInteractiveTraits |= UIAccessibilityTraitToggleButton;
+  for (UIView *child in view.subviews) {
+    if (child.hidden || child.accessibilityElementsHidden) continue;
+    if ([child isKindOfClass:[UIControl class]] ||
+        ([child isKindOfClass:[UITextView class]] && ((UITextView *)child).editable) ||
+        (child.isAccessibilityElement && (child.accessibilityTraits & kInteractiveTraits) != 0u)) {
+      return true;
+    }
+    if (uikit_has_interactive_descendant(child)) return true;
+  }
+  return false;
+}
 #endif
 
 void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSemantics &sem) {
@@ -437,22 +453,32 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   }
   else if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
 #else
+  const bool hasLeafSemantics = sem.has_explicit_label || !sem.hint.empty() || sem.focusable || isSelected;
+  const bool hasSubviews = view.subviews.count > 0u;
+  const BOOL isAlwaysContainer =
+      (kind == NodeKind::Scroll) || sem.role == A11yRole::None || sem.role == A11yRole::ScrollArea ||
+      sem.role == A11yRole::List || sem.role == A11yRole::Tree || [view isKindOfClass:[UIScrollView class]];
+  const BOOL isSemanticLeafGroup =
+      sem.role == A11yRole::Group && !hasSubviews && hasLeafSemantics;
+  const BOOL isLeafOrInteractiveListItem =
+      sem.role == A11yRole::ListItem &&
+      ((!hasSubviews && hasLeafSemantics) || (sem.focusable && !uikit_has_interactive_descendant(view)));
   const BOOL isContainerRole =
-      (kind == NodeKind::Scroll) ||
-      sem.role == A11yRole::None || sem.role == A11yRole::Group ||
-      sem.role == A11yRole::ScrollArea || sem.role == A11yRole::List ||
-      sem.role == A11yRole::ListItem || sem.role == A11yRole::Tree ||
-      [view isKindOfClass:[UIScrollView class]];
+      isAlwaysContainer ||
+      (sem.role == A11yRole::Group && !isSemanticLeafGroup) ||
+      (sem.role == A11yRole::ListItem && !isLeafOrInteractiveListItem);
   const BOOL isUiKitElement = !sem.hidden && !isContainerRole;
   view.isAccessibilityElement = isUiKitElement;
   if (!isUiKitElement && !sem.hidden) {
-    if (sem.role == A11yRole::List) {
+    if (sem.role == A11yRole::List || sem.role == A11yRole::Tree) {
       view.accessibilityContainerType = UIAccessibilityContainerTypeList;
     } else if (sem.has_explicit_label) {
       view.accessibilityContainerType = UIAccessibilityContainerTypeSemanticGroup;
     } else {
       view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
     }
+  } else {
+    view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
   }
   view.accessibilityElementsHidden = sem.hidden;
   view.accessibilityLabel = (!sem.hidden && (isUiKitElement || sem.has_explicit_label))

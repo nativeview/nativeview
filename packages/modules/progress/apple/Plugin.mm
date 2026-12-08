@@ -185,6 +185,7 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
   bool has_leaf_measurer() const noexcept override { return true; }
 
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    if (nv::host::leaf_has_visual_children(input)) return false;
 #if !TARGET_OS_OSX
     if (nv::host::leaf_row_bits(input, NV_TABLE_PROGRESS_INDETERMINATE) != 0u) {
       static std::atomic<bool> spinner_probed{false};

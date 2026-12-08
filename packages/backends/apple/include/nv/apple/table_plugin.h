@@ -31,6 +31,12 @@ typedef NSData *_Nullable (^NvAppleResourceProvider)(uint32_t resourceId, uint64
 /// safe to invoke synchronously inside `prepare_batch` or asynchronously from background decodes).
 typedef void (^NvAppleInvalidateNode)(uint32_t nodeId);
 
+/// Implemented by native Apple views that own continuous pointer drags directly (e.g. sliders),
+/// allowing host gesture/scroll arbiters to yield without coupling to widget classes.
+@protocol NvContinuousDragView <NSObject>
+- (BOOL)nvOwnsContinuousDrag;
+@end
+
 NS_ASSUME_NONNULL_END
 
 #ifdef __cplusplus
@@ -150,15 +156,13 @@ inline bool blur_platform_view(NvPlatformView *_Nonnull view) { return is_platfo
 inline bool blur_platform_view(NvPlatformView *_Nonnull view) { return [view resignFirstResponder]; }
 #endif
 
-/// Returns true when `view` is or sits inside an enabled native OS slider control (`UISlider` / `NSSlider`)
-/// that owns continuous pointer tracking directly without core raw-pointer capture.
-[[nodiscard]] inline bool is_enabled_native_slider(NvPlatformView *_Nullable view) noexcept {
+/// Returns true when `view` is or sits inside a native view implementing `NvContinuousDragView`
+/// that currently owns continuous pointer tracking directly without core raw-pointer capture.
+[[nodiscard]] inline bool owns_continuous_drag(NvPlatformView *_Nullable view) noexcept {
   for (NvPlatformView *v = view; v != nil; v = v.superview) {
-#if TARGET_OS_OSX
-    if ([v isKindOfClass:[NSSlider class]]) return ((NSSlider *)v).enabled ? true : false;
-#else
-    if ([v isKindOfClass:[UISlider class]]) return ((UISlider *)v).enabled ? true : false;
-#endif
+    if ([v conformsToProtocol:@protocol(NvContinuousDragView)]) {
+      return [(id<NvContinuousDragView>)v nvOwnsContinuousDrag] ? true : false;
+    }
   }
   return false;
 }
