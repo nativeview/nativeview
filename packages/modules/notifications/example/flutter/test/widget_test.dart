@@ -1,0 +1,192 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nativeview_notifications_flutter/nativeview_notifications_flutter.dart';
+import 'package:notifications_showcase_flutter/main.dart';
+
+Future<void> _scrollAndTap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  const methodChannel = MethodChannel(nvNotificationsFlutterChannelName);
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, null);
+  });
+
+  testWidgets('exercises FlutterNotificationsAdapter over MethodChannel end-to-end', (tester) async {
+    var permission = NotificationPermission.notDetermined.rawValue;
+    final active = <String, Map<Object?, Object?>>{};
+    final pendingEvents = <Map<String, Object?>>[];
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (call) async {
+      switch (call.method) {
+        case 'checkPermission':
+          return permission;
+        case 'requestPermission':
+          permission = NotificationPermission.granted.rawValue;
+          return permission;
+        case 'scheduleOrShow':
+          final args = call.arguments as Map<Object?, Object?>;
+          active[args['id']! as String] = args;
+          return null;
+        case 'cancelNotification':
+          final args = call.arguments as Map<Object?, Object?>;
+          active.remove(args['id']! as String);
+          return null;
+        case 'cancelAll':
+          active.clear();
+          return null;
+        case 'pollEvents':
+          final out = List<Map<String, Object?>>.from(pendingEvents);
+          pendingEvents.clear();
+          return out;
+        default:
+          throw MissingPluginException('unknown ${call.method}');
+      }
+    });
+
+    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.macOS);
+    final controller = NotificationsShowcaseController(adapter: adapter);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(NotificationsShowcaseApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Permission: Not Determined'), findsOneWidget);
+
+    // 1. Request permission -> Granted.
+    await _scrollAndTap(tester, find.byKey(const Key('btn-request-permission')));
+    expect(find.text('Permission: Granted'), findsOneWidget);
+
+    // 2. Send notification using form defaults (includes 2 action buttons).
+    await _scrollAndTap(tester, find.byKey(const Key('btn-send')));
+    expect(active['notif-1']?['title'], 'Build Finished');
+    expect(active['notif-1']?['actionLabels'], <String>['Open', 'Dismiss']);
+    expect(find.text('Active: 1'), findsOneWidget);
+
+    // 3. Post multi-action preset (4 actions = NvNotificationsPolicy.maxNotificationActionLabels).
+    await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
+    expect(active['notif-actions']?['actionLabels'], <String>['Reply', 'Approve', 'Open Diff', 'Mute']);
+    expect(find.text('Active: 2'), findsOneWidget);
+
+    // 4. Cancel single notification by ID button.
+    await _scrollAndTap(tester, find.byKey(const Key('cancel-notif-1')));
+    expect(active.containsKey('notif-1'), isFalse);
+    expect(active.containsKey('notif-actions'), isTrue);
+    expect(find.text('Active: 1'), findsOneWidget);
+
+    // 5. Enqueue clicked (with actionIndex) & dismissed events and poll into live event log.
+    pendingEvents.addAll(<Map<String, Object?>>[
+      <String, Object?>{
+        'kind': NotificationEventKind.clicked.rawValue,
+        'id': 'notif-actions',
+        'actionIndex': 1,
+      },
+      <String, Object?>{
+        'kind': NotificationEventKind.dismissed.rawValue,
+        'id': 'notif-1',
+        'actionIndex': null,
+      },
+    ]);
+    await _scrollAndTap(tester, find.byKey(const Key('btn-poll-events')));
+    expect(find.text('Events: 2'), findsOneWidget);
+    expect(find.text('#1 Clicked notif-actions (action #1)'), findsOneWidget);
+    expect(find.text('#2 Dismissed notif-1'), findsOneWidget);
+    expect(find.text('Active: 0'), findsOneWidget);
+
+    // 6. Send preset then Cancel All.
+    await _scrollAndTap(tester, find.byKey(const Key('preset-critical')));
+    expect(active.containsKey('notif-critical'), isTrue);
+    await _scrollAndTap(tester, find.byKey(const Key('btn-cancel-all')));
+    expect(active, isEmpty);
+    expect(find.text('Active: 0'), findsOneWidget);
+  });
+
+  testWidgets('policy validation rejects invalid/oversized payloads before channel calls', (tester) async {
+    var channelCalls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (call) async {
+      if (call.method == 'checkPermission') {
+        return NotificationPermission.granted.rawValue;
+      }
+      channelCalls += 1;
+      return null;
+    });
+
+    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.iOS);
+    final controller = NotificationsShowcaseController(adapter: adapter);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(NotificationsShowcaseApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    // Invalid ID with whitespace.
+    await _scrollAndTap(tester, find.byKey(const Key('probe-invalid-id')));
+    expect(find.byKey(const Key('status-error-banner')), findsOneWidget);
+    expect(find.textContaining('must not contain whitespace'), findsOneWidget);
+
+    // Oversized title (> NvNotificationsPolicy.maxNotificationTitleBytes).
+    await _scrollAndTap(tester, find.byKey(const Key('probe-oversized-title')));
+    expect(find.byKey(const Key('status-error-banner')), findsOneWidget);
+    expect(
+      find.textContaining('<=${NvNotificationsPolicy.maxNotificationTitleBytes} UTF-8 bytes'),
+      findsOneWidget,
+    );
+
+    // Too many action labels (> NvNotificationsPolicy.maxNotificationActionLabels).
+    await _scrollAndTap(tester, find.byKey(const Key('probe-too-many-actions')));
+    expect(find.byKey(const Key('status-error-banner')), findsOneWidget);
+    expect(
+      find.textContaining('at most ${NvNotificationsPolicy.maxNotificationActionLabels} entries'),
+      findsOneWidget,
+    );
+
+    expect(channelCalls, 0);
+  });
+
+  testWidgets('delayed notification schedules, fires, and leaves zero pending timers on dispose',
+      (tester) async {
+    final memory = InMemoryNotificationsAdapter(initialPermission: NotificationPermission.granted);
+    final controller = NotificationsShowcaseController(adapter: memory);
+    var controllerDisposed = false;
+    addTearDown(() {
+      if (!controllerDisposed) {
+        controller.dispose();
+      }
+    });
+
+    await tester.pumpWidget(NotificationsShowcaseApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    // Trigger 2-second delayed preset.
+    await _scrollAndTap(tester, find.byKey(const Key('preset-delayed')));
+    expect(find.text('Scheduled: 1'), findsOneWidget);
+    expect(memory.activeNotifications, isEmpty);
+
+    // Advance fake clock past 2 seconds -> notification delivers cleanly.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('Scheduled: 0'), findsOneWidget);
+    expect(find.text('Active: 1'), findsOneWidget);
+    expect(memory.activeNotifications.single.id, 'notif-delayed');
+
+    // Simulate click action #0 via UI button and confirm event log update.
+    await _scrollAndTap(tester, find.byKey(const Key('sim-click-notif-delayed')));
+    expect(find.text('Events: 1'), findsOneWidget);
+    expect(find.text('#1 Clicked notif-delayed (action #0)'), findsOneWidget);
+
+    // Schedule another delayed notification and dispose widget tree -> no pending timer assertion.
+    await _scrollAndTap(tester, find.byKey(const Key('preset-delayed')));
+    expect(find.text('Scheduled: 1'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controllerDisposed = true;
+    controller.dispose();
+  });
+}

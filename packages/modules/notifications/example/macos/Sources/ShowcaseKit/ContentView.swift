@@ -1,0 +1,366 @@
+import NativeViewNotificationsApple
+import SwiftUI
+
+/// Reusable macOS SwiftUI showcase exercising `NativeViewNotificationsApple` permission queries,
+/// instant & delayed notification delivery, action buttons, cancellation, C11 policy validation,
+/// and live `NotificationEventRecord` inspection.
+public struct NotificationsShowcaseView: View {
+    @ObservedObject private var controller: NotificationsShowcaseController
+
+    public init(controller: NotificationsShowcaseController) {
+        self.controller = controller
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                headerSection
+                statusBanner
+                permissionSection
+                composerSection
+                activeNotificationsSection
+                eventLogSection
+            }
+            .padding(20)
+        }
+        .frame(minWidth: 740, minHeight: 640)
+        .onAppear {
+            controller.checkPermission()
+        }
+    }
+
+    private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center) {
+                Text("NativeView Notifications (Apple SwiftUI)")
+                    .font(.title2.weight(.semibold))
+                Spacer()
+                Picker(
+                    "Backend",
+                    selection: Binding(
+                        get: { controller.backendMode },
+                        set: { controller.selectBackendMode($0) }
+                    )
+                ) {
+                    ForEach(NotificationsBackendMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 280)
+            }
+
+            HStack(spacing: 8) {
+                badge(
+                    label: "Permission: \(permissionDisplayName(controller.permission))",
+                    color: permissionColor(controller.permission)
+                )
+                badge(
+                    label: controller.isBundled ? "Bundled .app" : "Unbundled CLI",
+                    color: controller.isBundled ? .green : .orange
+                )
+                badge(
+                    label: "Active: \(controller.activeNotifications.count)",
+                    color: .blue
+                )
+                badge(
+                    label: "Scheduled: \(controller.pendingDelayedIds.count)",
+                    color: .purple
+                )
+                badge(
+                    label: "Events: \(controller.eventLog.count)",
+                    color: .secondary
+                )
+                Spacer()
+                Text(controller.lastOperation)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusBanner: some View {
+        if let err = controller.lastError {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(err)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                if !controller.validationErrors.isEmpty {
+                    ForEach(controller.validationErrors, id: \.self) { msg in
+                        Text("• \(msg)")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private var permissionSection: some View {
+        GroupBox("Authorization") {
+            HStack(spacing: 12) {
+                Button("Check Permission") {
+                    controller.checkPermission()
+                }
+                Button("Request Permission") {
+                    controller.requestPermission()
+                }
+                .buttonStyle(.borderedProminent)
+                Spacer()
+                Text("Delivered total: \(controller.deliveredCount)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private var composerSection: some View {
+        GroupBox("Compose & Deliver") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    TextField("ID (<= \(NotificationsPolicyLimits.maxIdBytes)B)", text: $controller.draftId)
+                    TextField("Tag (optional)", text: $controller.draftTag)
+                }
+                .textFieldStyle(.roundedBorder)
+
+                HStack(spacing: 12) {
+                    TextField("Title (<= \(NotificationsPolicyLimits.maxTitleBytes)B)", text: $controller.draftTitle)
+                    TextField("Subtitle (optional)", text: $controller.draftSubtitle)
+                }
+                .textFieldStyle(.roundedBorder)
+
+                TextField("Body (<= \(NotificationsPolicyLimits.maxBodyBytes)B)", text: $controller.draftBody)
+                    .textFieldStyle(.roundedBorder)
+
+                HStack(spacing: 16) {
+                    Picker("Urgency", selection: $controller.draftUrgency) {
+                        Text(urgencyDisplayName(.low)).tag(NotificationUrgency.low)
+                        Text(urgencyDisplayName(.normal)).tag(NotificationUrgency.normal)
+                        Text(urgencyDisplayName(.critical)).tag(NotificationUrgency.critical)
+                    }
+                    .frame(maxWidth: 200)
+
+                    Toggle("Silent", isOn: $controller.draftSilent)
+
+                    Stepper(
+                        "Delay: \(controller.draftDelaySeconds)s",
+                        value: $controller.draftDelaySeconds,
+                        in: 0...30
+                    )
+                    Spacer()
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Action Buttons (\(controller.draftActionLabels.count)/\(NotificationsPolicyLimits.maxActionLabels))")
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Button("Add Action") {
+                            controller.addActionLabel()
+                        }
+                        .disabled(controller.draftActionLabels.count >= NotificationsPolicyLimits.maxActionLabels)
+                    }
+                    ForEach(Array(controller.draftActionLabels.enumerated()), id: \.offset) { idx, _ in
+                        HStack {
+                            TextField(
+                                "Action #\(idx + 1)",
+                                text: Binding(
+                                    get: {
+                                        controller.draftActionLabels.indices.contains(idx)
+                                            ? controller.draftActionLabels[idx]
+                                            : ""
+                                    },
+                                    set: { newValue in
+                                        if controller.draftActionLabels.indices.contains(idx) {
+                                            controller.draftActionLabels[idx] = newValue
+                                        }
+                                    }
+                                )
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            Button("Remove") {
+                                controller.removeActionLabel(at: idx)
+                            }
+                        }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Button(controller.draftDelaySeconds > 0 ? "Schedule (+\(controller.draftDelaySeconds)s)" : "Send Now") {
+                        controller.sendDraft()
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("Validate Only") {
+                        controller.validateDraft()
+                    }
+                    Spacer()
+                }
+
+                Divider()
+
+                HStack(spacing: 8) {
+                    Text("Presets:")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    ForEach(NotificationsPreset.all) { preset in
+                        Button(preset.buttonLabel) {
+                            controller.sendPreset(preset)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Text("C11 Validation Probes:")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    ForEach(InvalidPayloadCase.allCases) { probe in
+                        Button(probe.rawValue) {
+                            controller.runInvalidPayloadProbe(probe)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private var activeNotificationsSection: some View {
+        GroupBox("Active & Scheduled Notifications") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    TextField("Cancel by ID", text: $controller.cancelIdInput)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Cancel ID") {
+                        controller.cancelNotification(id: controller.cancelIdInput)
+                    }
+                    Button("Cancel All", role: .destructive) {
+                        controller.cancelAll()
+                    }
+                }
+
+                if !controller.pendingDelayedIds.isEmpty {
+                    HStack(spacing: 6) {
+                        Text("Scheduled:")
+                            .font(.caption.weight(.medium))
+                        ForEach(controller.pendingDelayedIds, id: \.self) { id in
+                            Button("Cancel \(id)") {
+                                controller.cancelNotification(id: id)
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                if controller.activeNotifications.isEmpty {
+                    Text("No active notifications.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(controller.activeNotifications) { item in
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(item.title) [\(item.id)]")
+                                    .font(.callout.weight(.medium))
+                                Text(item.body)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                if !item.actionLabels.isEmpty {
+                                    Text("Actions: \(item.actionLabels.joined(separator: ", "))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if controller.activeSimulatedHost != nil {
+                                Button("Click") {
+                                    controller.simulateAndPollEvent(id: item.id, kind: .clicked)
+                                }
+                                .controlSize(.small)
+                                if !item.actionLabels.isEmpty {
+                                    Button("Action #0") {
+                                        controller.simulateAndPollEvent(id: item.id, kind: .clicked, actionIndex: 0)
+                                    }
+                                    .controlSize(.small)
+                                }
+                                Button("Dismiss") {
+                                    controller.simulateAndPollEvent(id: item.id, kind: .dismissed)
+                                }
+                                .controlSize(.small)
+                            }
+                            Button("Cancel") {
+                                controller.cancelNotification(id: item.id)
+                            }
+                            .controlSize(.small)
+                        }
+                        .padding(8)
+                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private var eventLogSection: some View {
+        GroupBox("Live Event Log (NotificationEventRecord)") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Button("Poll Events") {
+                        controller.pollEvents()
+                    }
+                    Button("Clear Log") {
+                        controller.clearEventLog()
+                    }
+                    .disabled(controller.eventLog.isEmpty)
+                    Spacer()
+                    Text("Queue cap: \(NotificationsPolicyLimits.maxPendingEvents)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if controller.eventLog.isEmpty {
+                    Text("No events polled yet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(controller.eventLog) { entry in
+                        HStack {
+                            Text("#\(entry.id)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text(entry.summary)
+                                .font(.callout)
+                            Spacer()
+                        }
+                    }
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func badge(label: String, color: Color) -> some View {
+        Text(label)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.16), in: Capsule())
+            .foregroundStyle(color)
+    }
+
+    private func permissionColor(_ permission: NotificationPermission) -> Color {
+        switch permission {
+        case .granted, .provisional: return .green
+        case .denied: return .red
+        case .notDetermined: return .secondary
+        }
+    }
+}

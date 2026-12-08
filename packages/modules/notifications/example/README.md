@@ -1,38 +1,63 @@
-# `nativeview-notifications` Standalone Showcase Example
+# `nativeview-notifications` Standalone Showcase Examples
 
-Interactive cross-platform showcase exercising `nativeview-notifications` Direct-FFI (`DirectNotificationsClient`) across Skia desktop (pure-spec `MemoryNotifications` via `OwnedHostOps<NvModNotificationsHostOps>`, keeping OS ObjC/C notification cores strictly in host shells) and Web (`WebNotifications` via `OwnedHostBridge` + `WebDirectState` + `WebHostDrainGuard`):
+Interactive cross-platform showcases exercising `nativeview-notifications` across Desktop Skia, Web WASM, Apple SwiftUI (macOS), and Flutter:
 
-- Checking (`check_permission`) and requesting (`request_permission`) notification authorization,
-- Posting normal, critical, silent, and multi-action (`action_labels`) notifications,
-- Cancelling the last delivered notification (`cancel_notification`) or all notifications (`cancel_all`),
-- Atomically draining and inspecting clicked, action-clicked, and dismissed events (`poll_events`).
+- Checking and requesting notification permission (`check_permission` / `request_permission`),
+- Posting instant and delayed notifications with title, body, subtitle, tag, urgency, silent delivery, and action buttons,
+- Cancelling a single notification by ID (`cancel_notification`) or all notifications (`cancel_all`),
+- Atomically draining and inspecting clicked, action-clicked, and dismissed events (`poll_events`),
+- Displaying policy validation rejections from the shared notification limits.
 
-## Run Desktop Skia Window
+Run `cargo xtask codegen abi` first on a fresh checkout so generated ABI and policy files exist for all targets:
+
+```bash
+cargo xtask codegen abi
+```
+
+## Desktop Skia (Rust)
+
+Run the interactive Skia window (backed by `MemoryNotifications` over `OwnedHostOps<NvModNotificationsHostOps>`):
 
 ```bash
 cargo run --manifest-path packages/modules/notifications/example/Cargo.toml
 ```
 
-## Run Headless Skia Smoke & Screenshot
+Run headless smoke, screenshot capture, and native tests:
 
 ```bash
 cargo run --manifest-path packages/modules/notifications/example/Cargo.toml -- --headless-smoke
 cargo run --manifest-path packages/modules/notifications/example/Cargo.toml -- --screenshot /tmp/notifications-showcase.png
-```
-
-## Run Native Headless & Skia Tests
-
-```bash
 cargo test --manifest-path packages/modules/notifications/example/Cargo.toml
 ```
 
-## Build Web Bundle
+## Web WASM (Rust)
 
-Run `cargo xtask codegen abi` first on a fresh checkout so generated policy files exist:
+Build the Web bundle backed by `WebNotifications`:
 
 ```bash
-cargo xtask codegen abi
 wasm-pack build packages/modules/notifications/example --target web --out-dir web/pkg -- --features web
 ```
 
 Then serve `packages/modules/notifications/example/web/` with any static HTTP server and open `index.html`.
+
+## Apple SwiftUI (macOS)
+
+Standalone SwiftPM showcase in `packages/modules/notifications/example/macos/` depending on `NativeViewNotificationsApple`. When run as an unbundled executable via `swift run`, `AppleNotificationsHost` reports `unsupported` rather than touching `UNUserNotificationCenter`; switch to the in-memory driver in the toolbar to test delivery and event polling without an `.app` bundle.
+
+```bash
+swift run --package-path packages/modules/notifications/example/macos NotificationsShowcaseApp
+swift build --package-path packages/modules/notifications/example/macos -Xswiftc -warnings-as-errors
+swift test --package-path packages/modules/notifications/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Flutter
+
+Standalone Flutter showcase in `packages/modules/notifications/example/flutter/` depending on `nativeview_notifications_flutter` and `nativeview_notifications_dart`:
+
+```bash
+cd packages/modules/notifications/example/flutter
+flutter pub get
+flutter analyze
+flutter test
+flutter run
+```
