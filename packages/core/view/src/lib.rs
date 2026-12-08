@@ -88,6 +88,7 @@ pub mod modifier;
 pub mod node;
 pub mod prop;
 pub mod region;
+pub mod safe_area;
 pub mod surface;
 pub mod traits;
 pub mod view;
@@ -117,6 +118,9 @@ pub use prop::{
     TextProp,
 };
 pub use region::{ChildGroupTree, Region, RegionChild, RegionId};
+pub use safe_area::{
+    use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
+};
 pub use surface::ReactiveSurface;
 pub use traits::{PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope};
 pub use view::{
@@ -157,6 +161,9 @@ pub mod prelude {
     pub use crate::node::{LeafNode, Node, Text, TextView};
     pub use crate::prop::{
         IntoOptProp, IntoOptTextProp, IntoProp, IntoTextProp, OptProp, OptTextProp, Prop, TextProp,
+    };
+    pub use crate::safe_area::{
+        use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
     };
     pub use crate::surface::ReactiveSurface;
     pub use crate::traits::{

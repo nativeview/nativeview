@@ -521,3 +521,61 @@ fn trait_value_scope_reads_parent_not_self_across_updates() {
         "0:0:34:0"
     );
 }
+
+#[test]
+fn view_safe_area_pads_consumes_and_exposes_window_insets_without_ui() {
+    use nativeview_abi::EdgeInsets;
+    use nativeview_interop::traits::{ReactiveTraitStore, TraitStore};
+    use nativeview_tables::tables::{Layout, TextContent};
+    use nativeview_tables::TestIdExt;
+    use nativeview_view::{
+        use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges,
+        SafeAreaInsets, Text, TraitProvider,
+    };
+
+    let mut raw = TraitStore::new();
+    raw.set::<SafeAreaInsets>(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+    let store = ReactiveTraitStore::new_root(raw);
+    let store_for_mount = store.clone();
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        TraitProvider::new(
+            store_for_mount,
+            SafeArea::new()
+                .test_id("outer-sa")
+                .edges(SafeAreaEdges::TOP | SafeAreaEdges::HORIZONTAL)
+                .base_padding(EdgeInsets::all(8.0))
+                .children((
+                    Text(|| {
+                        let s = use_safe_area_insets();
+                        format!("{}:{}:{}:{}", s.top, s.right, s.bottom, s.left)
+                    })
+                    .test_id("scoped"),
+                    Text(|| {
+                        let s = use_window_safe_area_insets();
+                        format!("{}:{}:{}:{}", s.top, s.right, s.bottom, s.left)
+                    })
+                    .test_id("raw"),
+                    SafeArea::new()
+                        .test_id("inner-sa")
+                        .child(Text("inner")),
+                )),
+        )
+    });
+
+    surface.reconcile(FrameId(1));
+    let outer = surface.store().find_by_test_id("outer-sa").expect("outer");
+    let outer_l = surface.store().try_row::<Layout>(outer).expect("layout");
+    assert_eq!(outer_l.padding_top().value(), 67.0);
+    assert_eq!(outer_l.padding_bottom().value(), 8.0);
+
+    let scoped = surface.store().find_by_test_id("scoped").expect("scoped");
+    let raw_node = surface.store().find_by_test_id("raw").expect("raw");
+    assert_eq!(surface.store().row::<TextContent>(scoped).text(), "0:0:34:0");
+    assert_eq!(surface.store().row::<TextContent>(raw_node).text(), "59:0:34:0");
+
+    let inner = surface.store().find_by_test_id("inner-sa").expect("inner");
+    let inner_l = surface.store().try_row::<Layout>(inner).expect("inner layout");
+    assert_eq!(inner_l.padding_top().value(), 0.0);
+    assert_eq!(inner_l.padding_bottom().value(), 34.0);
+}

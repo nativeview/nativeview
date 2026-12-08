@@ -1,85 +1,17 @@
-//! Consumable safe-area hooks ([`use_safe_area_insets`], [`use_window_safe_area_insets`]),
-//! [`SafeArea`] inset container, and safe-by-default [`AppShell`] root layout built on
-//! `nativeview_interop::traits::SafeAreaInsets` and `TraitValueScope`.
+//! Safe-by-default [`AppShell`] root layout and re-exports of [`nativeview_view::safe_area`]
+//! (`SafeArea`, `SafeAreaEdges`, `SafeAreaInsets`, `use_safe_area_insets`,
+//! `use_window_safe_area_insets`).
 
 use nativeview_abi::EdgeInsets;
-pub use nativeview_interop::traits::{SafeAreaEdges, SafeAreaInsets};
-use nativeview_interop::traits::{use_trait, use_trait_store};
 use nativeview_style::TypedStyle;
+pub use nativeview_view::{
+    use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
+};
 use nativeview_view::{
     component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TraitValueScope, View,
 };
 
 use crate::theme::use_theme;
-
-/// Subscribes strictly to the unconsumed [`SafeAreaInsets`] in the nearest [`TraitScope`] or root
-/// `ReactiveTraitStore`, clamping any non-finite or negative values to `0.0`.
-#[track_caller]
-#[inline]
-pub fn use_safe_area_insets() -> SafeAreaInsets {
-    use_trait::<SafeAreaInsets>().sanitized()
-}
-
-/// Subscribes to the raw physical OS [`SafeAreaInsets`] published on the root
-/// `ReactiveTraitStore` (ignoring ancestor consumption scopes).
-///
-/// Falls back to [`use_safe_area_insets`] when no root `ReactiveTraitStore` is mounted (for
-/// example inside isolated `TraitScope` previews or unit tests).
-#[track_caller]
-#[inline]
-pub fn use_window_safe_area_insets() -> SafeAreaInsets {
-    if let Some(store) = use_trait_store() {
-        store.read_reactive::<SafeAreaInsets>().sanitized()
-    } else {
-        use_safe_area_insets()
-    }
-}
-
-/// Container that pads its children by unconsumed [`SafeAreaInsets`] on the selected `edges`
-/// (default [`SafeAreaEdges::ALL`]) while painting its own background edge-to-edge, and consumes
-/// those edges for descendants via `TraitValueScope` so nested safe-area containers never
-/// double-pad.
-#[component]
-pub fn SafeArea(
-    #[prop(default = SafeAreaEdges::ALL)] edges: Prop<SafeAreaEdges>,
-    #[prop(default = true)] consume: Prop<bool>,
-    #[prop(default)] base_padding: OptProp<EdgeInsets>,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
-    #[prop(default)] test_id: OptTextProp,
-    children: AnyView,
-) -> impl View {
-    let edges = edges.into_copy();
-    let consume = consume.into_copy();
-    let base_padding = base_padding.into_copy();
-    let nv_style = nv_style.into_copy();
-
-    let inner = TraitValueScope::<SafeAreaInsets, _>::new(
-        move || {
-            let current = use_safe_area_insets();
-            if consume.get() {
-                current.consuming(edges.get())
-            } else {
-                current
-            }
-        },
-        children,
-    );
-
-    Node::new()
-        .test_id(test_id)
-        .with(with)
-        .style(move || {
-            let safe = use_safe_area_insets().masked(edges.get());
-            let base = base_padding.get().unwrap_or(EdgeInsets::all(0.0));
-            let combined = safe.add_to_edge_insets(base);
-            TypedStyle::new()
-                .flex_col()
-                .merge_opt(nv_style.get().as_ref())
-                .padding_insets(combined)
-        })
-        .child(inner)
-}
 
 /// Safe-by-default root application shell (`100% × 100%`, edge-to-edge canvas background) with
 /// optional `top` (e.g. [`Navbar`](crate::Navbar)) and `bottom` (e.g. tab/action bar) chrome slots.
