@@ -5,6 +5,8 @@
 //! - Delegates `impl = "host"` modules to [`super::host`] and wire/event helpers to
 //!   [`super::codec`].
 
+use std::collections::BTreeSet;
+
 use crate::naming::{dart_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{
     HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
@@ -27,24 +29,27 @@ use super::codec::{
     push_dart_direct_param_types,
 };
 use super::host::emit_dart_direct_host_module;
+use super::super::pod_abi::pod_opt_struct_name;
 use super::super::type_helpers::{dart_direct_method_sig, dart_key64_const, dart_type};
 
 pub(crate) fn emit_dart_direct_host_ffi_only(
     out: &mut CodeWriter,
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     let pascal = to_pascal_case(&m.name);
     if let Some(ref batch) = DirectBatchSpec::from_module(m, spec) {
         emit_dart_batch_builder(out, batch, spec);
     }
-    emit_dart_direct_host_module(out, m, &pascal, spec);
+    emit_dart_direct_host_module(out, m, &pascal, spec, used_opt_pods);
 }
 
 pub(crate) fn emit_dart_direct_module(
     out: &mut CodeWriter,
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     let pascal = to_pascal_case(&m.name);
     for (idx, ev) in m.events.iter().enumerate() {
@@ -54,10 +59,10 @@ pub(crate) fn emit_dart_direct_module(
         emit_dart_batch_builder(out, batch, spec);
     }
     if m.implementation == HybridImpl::Host {
-        emit_dart_direct_host_module(out, m, &pascal, spec);
+        emit_dart_direct_host_module(out, m, &pascal, spec, used_opt_pods);
         return;
     }
-    emit_dart_direct_rust_client(out, m, &pascal, spec);
+    emit_dart_direct_rust_client(out, m, &pascal, spec, used_opt_pods);
 }
 
 fn emit_dart_direct_rust_client(
@@ -65,6 +70,7 @@ fn emit_dart_direct_rust_client(
     m: &HybridModuleSpec,
     pascal: &str,
     spec: &HybridFileSpec,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     let snake = to_snake_case(&m.name);
     let has_async = m.methods.iter().any(|mt| mt.is_async);
@@ -88,7 +94,13 @@ fn emit_dart_direct_rust_client(
             dart_params.push("int".to_owned());
         }
         for p in &method.params {
-            push_dart_direct_param_types(&p.ty, spec, &mut native_params, Some(&mut dart_params));
+            push_dart_direct_param_types(
+                &p.ty,
+                spec,
+                &mut native_params,
+                Some(&mut dart_params),
+                used_opt_pods,
+            );
         }
         if method.is_async {
             native_params.push("ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>>".to_owned());
@@ -147,7 +159,7 @@ fn emit_dart_direct_rust_client(
                     dart_direct_c_scalar_dart(ty, spec),
                 ),
                 DirectOkKind::OptPod { suffix, .. } => {
-                    let s = format!("_NvHybridOpt{suffix}");
+                    let s = pod_opt_struct_name(suffix, used_opt_pods);
                     (s.clone(), s)
                 }
                 _ => ("ffi.Int32".to_owned(), "int".to_owned()),
@@ -316,9 +328,9 @@ fn emit_dart_direct_rust_client(
 
     for (idx, method) in m.methods.iter().enumerate() {
         if method.is_async {
-            emit_dart_direct_async_method(out, m, idx, method, spec);
+            emit_dart_direct_async_method(out, m, idx, method, spec, used_opt_pods);
         } else {
-            emit_dart_direct_sync_method(out, m, idx, method, spec);
+            emit_dart_direct_sync_method(out, m, idx, method, spec, used_opt_pods);
         }
     }
     if let Some(ref b) = batch {
@@ -334,6 +346,7 @@ fn emit_dart_direct_async_method(
     idx: usize,
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     let ret = DirectReturnSpec::classify(method, spec);
     let ok_ty = match &method.return_type {
@@ -370,7 +383,7 @@ fn emit_dart_direct_async_method(
         args.push("_handle".to_owned());
     }
     args.push("_nvReqId".to_owned());
-    emit_dart_direct_call_params(out, indent, method, spec, &mut args);
+    emit_dart_direct_call_params(out, indent, method, spec, &mut args, used_opt_pods);
     args.push("_nvOnDone".to_owned());
     args.push("_nvDoneCtx".to_owned());
     writeln!(out, "{indent}return _nvFn{idx}({});", args.join(", "));
@@ -441,6 +454,7 @@ fn emit_dart_direct_sync_method(
     idx: usize,
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     let ret = DirectReturnSpec::classify(method, spec);
     let ret_dart_ty = match &method.return_type {
@@ -477,7 +491,7 @@ fn emit_dart_direct_sync_method(
         );
         args.push("_handle".to_owned());
     }
-    emit_dart_direct_call_params(out, indent, method, spec, &mut args);
+    emit_dart_direct_call_params(out, indent, method, spec, &mut args, used_opt_pods);
 
     if !ret.returns_status_i32() {
         match &ret.ok {

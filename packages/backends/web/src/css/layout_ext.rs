@@ -32,7 +32,7 @@ pub fn write_compact_transform_into(tf: Option<Transform2D>, out: &mut String) {
 /// Snaps non-finite, negative, or sub-millipixel (`< 0.0005`, which `write_f32` prints as `"0"`)
 /// values to `0.0`.
 #[inline]
-pub(crate) fn snap_non_neg_px(v: f32) -> f32 {
+pub fn snap_non_neg_px(v: f32) -> f32 {
     if v.is_finite() && v >= SUB_MILLIPIXEL {
         v
     } else {

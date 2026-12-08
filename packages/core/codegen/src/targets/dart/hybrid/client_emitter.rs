@@ -10,15 +10,27 @@ fn return_type_needs_free_bytes(ty: &HybridType, spec: &HybridFileSpec) -> bool 
     }
 }
 
+pub(super) struct DartClientTarget<'a> {
+    pub(super) pascal: &'a str,
+    pub(super) interface_id: crate::schema::hybrid::InterfaceId,
+    pub(super) schema_hash: u64,
+    pub(super) methods: &'a [HybridMethodSpec],
+    pub(super) view: Option<&'a HybridViewSpec>,
+}
+
 pub(super) fn emit_dart_client(
     out: &mut CodeWriter,
-    pascal: &str,
-    interface_id: crate::schema::hybrid::InterfaceId,
-    schema_hash: u64,
-    methods: &[HybridMethodSpec],
-    view: Option<&HybridViewSpec>,
+    target: &DartClientTarget<'_>,
     spec: &HybridFileSpec,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
+    let DartClientTarget {
+        pascal,
+        interface_id,
+        schema_hash,
+        methods,
+        view,
+    } = *target;
     let needs_free_bytes = methods
         .iter()
         .any(|m| return_type_needs_free_bytes(&m.return_type, spec));
@@ -152,7 +164,7 @@ pub(super) fn emit_dart_client(
     }
 
     for (idx, m) in methods.iter().enumerate() {
-        emit_dart_client_method(out, idx, m, spec);
+        emit_dart_client_method(out, idx, m, spec, used_opt_pods);
     }
 
     writeln!(out, "}}");
@@ -288,6 +300,7 @@ pub(super) fn emit_dart_client_method(
     method_idx: usize,
     m: &HybridMethodSpec,
     spec: &HybridFileSpec,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     let needs_arena = method_needs_arena(m, spec);
     let ret_dart_ty = match &m.return_type {
@@ -317,9 +330,10 @@ pub(super) fn emit_dart_client_method(
         let pname = dart_ident(&p.name);
         if let (HybridType::Optional(inner), Some(suffix)) = (&p.ty, p.ty.optional_pod_suffix(spec))
         {
+            let opt_ty = pod_opt_struct_name(&suffix, used_opt_pods);
             writeln!(
                 out,
-                "{indent}final _nvArg{idx} = ffi.Struct.create<_NvHybridOpt{suffix}>();"
+                "{indent}final _nvArg{idx} = ffi.Struct.create<{opt_ty}>();"
             );
             writeln!(out, "{indent}if ({pname} != null) {{");
             writeln!(out, "{indent}  _nvArg{idx}.isSome = 1;");
@@ -392,6 +406,7 @@ pub(super) fn emit_dart_client_method(
         HybridType::Result { ok, .. } => {
             let has_ok = !matches!(ok.as_ref(), HybridType::Void);
             if has_ok {
+                record_optional_pod(ok, spec, used_opt_pods);
                 let ok_native = dart_native_value_type(ok, spec);
                 writeln!(
                     out,

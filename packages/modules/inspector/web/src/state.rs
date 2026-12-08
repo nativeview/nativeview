@@ -6,7 +6,7 @@
 //! and `collect_ancestors` never observe it.
 
 use std::cell::Cell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use nativeview_abi::table::effect;
 use nativeview_abi::NodeId;
@@ -22,43 +22,94 @@ pub use nativeview_layout::{
 
 use nativeview_backend_web::{DomOverlayCommitCtx, DomOverlayLayer, WebBackend};
 
-#[cfg(target_arch = "wasm32")]
 #[derive(Clone, Default)]
 struct InspectorHooks {
     on_close: Option<Rc<dyn Fn()>>,
     on_flags_change: Option<Rc<dyn Fn(InspectorFlags)>>,
 }
 
-#[cfg(target_arch = "wasm32")]
+struct HookEntry {
+    liveness: Weak<()>,
+    hooks: InspectorHooks,
+}
+
 thread_local! {
-    static INSPECTOR_HOOKS: std::cell::RefCell<nativeview_abi::hash::HashMap<usize, InspectorHooks>> =
+    static INSPECTOR_HOOKS: std::cell::RefCell<nativeview_abi::hash::HashMap<u64, HookEntry>> =
         std::cell::RefCell::new(nativeview_abi::hash::HashMap::default());
 }
 
-#[cfg(target_arch = "wasm32")]
-#[inline]
-fn backend_hook_key(backend: &mut WebBackend) -> usize {
-    backend.with_pending_events(|q| std::ptr::from_mut(q) as usize)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn lookup_hooks(key: usize) -> InspectorHooks {
-    if key == 0 {
-        return InspectorHooks::default();
+fn collect_dead_entries(
+    map: &mut nativeview_abi::hash::HashMap<u64, HookEntry>,
+    evicted: &mut Vec<HookEntry>,
+) {
+    if !map.values().any(|entry| entry.liveness.strong_count() == 0) {
+        return;
     }
-    INSPECTOR_HOOKS.with(|map| map.borrow().get(&key).cloned().unwrap_or_default())
+    let dead_keys: Vec<u64> = map
+        .iter()
+        .filter_map(|(&id, entry)| (entry.liveness.strong_count() == 0).then_some(id))
+        .collect();
+    for id in dead_keys {
+        if let Some(entry) = map.remove(&id) {
+            evicted.push(entry);
+        }
+    }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn update_hooks(key: usize, f: impl FnOnce(&mut InspectorHooks)) {
-    INSPECTOR_HOOKS.with(|map| {
-        let mut map = map.borrow_mut();
-        let entry = map.entry(key).or_default();
-        f(entry);
-        if entry.on_close.is_none() && entry.on_flags_change.is_none() {
-            map.remove(&key);
+fn prune_dead_hooks() {
+    let mut evicted = Vec::new();
+    let _ = INSPECTOR_HOOKS.try_with(|cell| {
+        if let Ok(mut map) = cell.try_borrow_mut() {
+            collect_dead_entries(&mut map, &mut evicted);
         }
     });
+    drop(evicted);
+}
+
+fn lookup_hooks(backend_id: u64) -> InspectorHooks {
+    let mut evicted = Vec::new();
+    let hooks = INSPECTOR_HOOKS.with(|cell| {
+        let mut map = cell.borrow_mut();
+        collect_dead_entries(&mut map, &mut evicted);
+        if backend_id == 0 {
+            return InspectorHooks::default();
+        }
+        map.get(&backend_id)
+            .map(|entry| entry.hooks.clone())
+            .unwrap_or_default()
+    });
+    drop(evicted);
+    hooks
+}
+
+fn update_hooks<R>(
+    backend_id: u64,
+    liveness: Weak<()>,
+    f: impl FnOnce(&mut InspectorHooks) -> R,
+) -> Option<R> {
+    let mut evicted = Vec::new();
+    let prev = INSPECTOR_HOOKS.with(|cell| {
+        let mut map = cell.borrow_mut();
+        collect_dead_entries(&mut map, &mut evicted);
+        if backend_id == 0 || liveness.strong_count() == 0 {
+            return None;
+        }
+        let entry = map.entry(backend_id).or_insert_with(|| HookEntry {
+            liveness: liveness.clone(),
+            hooks: InspectorHooks::default(),
+        });
+        entry.liveness = liveness;
+        let out = f(&mut entry.hooks);
+        if entry.hooks.on_close.is_none()
+            && entry.hooks.on_flags_change.is_none()
+            && let Some(removed) = map.remove(&backend_id)
+        {
+            evicted.push(removed);
+        }
+        Some(out)
+    });
+    drop(evicted);
+    prev
 }
 
 pub(crate) const MAX_SC_CANDIDATES: usize = 64;
@@ -122,14 +173,17 @@ pub struct WebInspectorState {
     pub(crate) walk_scratch: Vec<NodeId>,
     /// Per-node flush counter `(owner, count, last_frame)` indexed by `NodeIndex`.
     pub(crate) node_flushes: IndexVec<NodeIndex, (NodeId, u64, u64)>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) backend_key: usize,
+    pub(crate) backend_id: u64,
     #[cfg(target_arch = "wasm32")]
     pub(crate) dom: Option<crate::dom::WebInspectorOverlay>,
-    #[cfg(target_arch = "wasm32")]
     pub(crate) on_close: Option<Rc<dyn Fn()>>,
-    #[cfg(target_arch = "wasm32")]
     pub(crate) on_flags_change: Option<Rc<dyn Fn(InspectorFlags)>>,
+}
+
+impl Drop for WebInspectorState {
+    fn drop(&mut self) {
+        prune_dead_hooks();
+    }
 }
 
 impl WebInspectorState {
@@ -143,13 +197,10 @@ impl WebInspectorState {
             sc_candidates: Vec::new(),
             walk_scratch: Vec::new(),
             node_flushes: IndexVec::new(),
-            #[cfg(target_arch = "wasm32")]
-            backend_key: 0,
+            backend_id: 0,
             #[cfg(target_arch = "wasm32")]
             dom: None,
-            #[cfg(target_arch = "wasm32")]
             on_close: None,
-            #[cfg(target_arch = "wasm32")]
             on_flags_change: None,
         }
     }
@@ -256,7 +307,7 @@ impl DomOverlayLayer for WebInspectorState {
             if self.dom.as_ref().is_some_and(|d| !d.is_connected()) {
                 self.dom = None;
             }
-            let hooks = lookup_hooks(self.backend_key);
+            let hooks = lookup_hooks(self.backend_id);
             let on_close = self.on_close.clone().or(hooks.on_close);
             self.on_close = on_close.clone();
             let on_flags_change = self.on_flags_change.clone().or(hooks.on_flags_change);
@@ -305,9 +356,7 @@ impl DomOverlayLayer for WebInspectorState {
 /// Extension methods attaching [`WebInspectorState`] to [`WebBackend`] via [`DomOverlayLayer`].
 pub trait WebBackendInspectorExt {
     fn inspector_flags(&self) -> InspectorFlags;
-    #[cfg(target_arch = "wasm32")]
     fn set_inspector_on_close(&mut self, cb: Option<Rc<dyn Fn()>>);
-    #[cfg(target_arch = "wasm32")]
     fn set_inspector_on_flags_change(&mut self, cb: Option<Rc<dyn Fn(InspectorFlags)>>);
     fn set_inspector_flags(&mut self, flags: InspectorFlags);
     fn set_inspector_flags_with_store(&mut self, store: &NodeStore, flags: InspectorFlags);
@@ -323,15 +372,17 @@ impl WebBackendInspectorExt for WebBackend {
             .map_or(InspectorFlags::NONE, WebInspectorState::flags)
     }
 
-    #[cfg(target_arch = "wasm32")]
     fn set_inspector_on_close(&mut self, cb: Option<Rc<dyn Fn()>>) {
-        let key = backend_hook_key(self);
-        update_hooks(key, |h| h.on_close = cb.clone());
+        let key = self.instance_id();
+        let liveness = self.liveness_token();
+        let prev = update_hooks(key, liveness, |h| std::mem::replace(&mut h.on_close, cb.clone()));
+        drop(prev);
         if let Some(insp) = self
             .overlay_layer_mut()
             .and_then(|l| l.as_any_mut().downcast_mut::<WebInspectorState>())
         {
-            insp.backend_key = key;
+            insp.backend_id = key;
+            #[cfg(target_arch = "wasm32")]
             if let Some(dom) = insp.dom.as_ref() {
                 dom.set_on_close(cb.clone());
             }
@@ -339,15 +390,19 @@ impl WebBackendInspectorExt for WebBackend {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
     fn set_inspector_on_flags_change(&mut self, cb: Option<Rc<dyn Fn(InspectorFlags)>>) {
-        let key = backend_hook_key(self);
-        update_hooks(key, |h| h.on_flags_change = cb.clone());
+        let key = self.instance_id();
+        let liveness = self.liveness_token();
+        let prev = update_hooks(key, liveness, |h| {
+            std::mem::replace(&mut h.on_flags_change, cb.clone())
+        });
+        drop(prev);
         if let Some(insp) = self
             .overlay_layer_mut()
             .and_then(|l| l.as_any_mut().downcast_mut::<WebInspectorState>())
         {
-            insp.backend_key = key;
+            insp.backend_id = key;
+            #[cfg(target_arch = "wasm32")]
             if let Some(dom) = insp.dom.as_ref() {
                 dom.set_on_flags_change(cb.clone());
             }
@@ -409,15 +464,10 @@ fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>
         };
         insp.flags.get().is_empty() || detached
     });
-    #[cfg(target_arch = "wasm32")]
-    let hook_key = backend_hook_key(backend);
+    let hook_key = backend.instance_id();
     if stale || backend.inspector_state().is_none() {
-        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
         let mut next = WebInspectorState::new(flags);
-        #[cfg(target_arch = "wasm32")]
-        {
-            next.backend_key = hook_key;
-        }
+        next.backend_id = hook_key;
         backend.set_overlay_layer(Some(Box::new(next)));
     }
     #[cfg(target_arch = "wasm32")]
@@ -446,6 +496,12 @@ fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>
         return;
     };
     insp.flags.set(flags);
+    insp.backend_id = hook_key;
+    let hooks = lookup_hooks(hook_key);
+    let on_close = insp.on_close.clone().or(hooks.on_close);
+    insp.on_close = on_close.clone();
+    let on_flags_change = insp.on_flags_change.clone().or(hooks.on_flags_change);
+    insp.on_flags_change = on_flags_change.clone();
     if let Some(store) = store {
         collect_sc_candidates(store, &mut insp.sc_candidates, &mut insp.walk_scratch);
     }
@@ -454,13 +510,7 @@ fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>
         if store.is_none() && insp.sc_candidates.is_empty() {
             insp.sc_candidates.extend(live_keys);
         }
-        insp.backend_key = hook_key;
         insp.last_node_count = live_count;
-        let hooks = lookup_hooks(hook_key);
-        let on_close = insp.on_close.clone().or(hooks.on_close);
-        insp.on_close = on_close.clone();
-        let on_flags_change = insp.on_flags_change.clone().or(hooks.on_flags_change);
-        insp.on_flags_change = on_flags_change.clone();
         let overlay = insp.dom.get_or_insert_with(|| {
             crate::dom::WebInspectorOverlay::attach(
                 mount_root,
@@ -477,65 +527,10 @@ fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>
             insp.last_commit_us,
         );
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (on_close, on_flags_change);
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nativeview_store::ChangeSet;
-    use nativeview_engine::StoreBackend;
-    use nativeview_tables::tables::register_core_tables;
-
-    #[test]
-    fn reenable_after_hud_close_replaces_stale_inspector_state() {
-        register_core_tables();
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-        let child = {
-            let mut tx = store.tx();
-            let _ = tx.create_at(NodeId::ROOT);
-            let n = tx.create();
-            tx.edit::<Visual>(n).opacity(0.5);
-            tx.set_children(NodeId::ROOT, &[n]);
-            tx.commit_into(&mut changes);
-            n
-        };
-
-        let mut backend = WebBackend::new();
-        backend.commit(&store, &changes).expect("initial commit");
-        backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
-        assert_eq!(backend.inspector_flags(), InspectorFlags::ALL);
-        assert_eq!(backend.inspector_state().expect("active").sc_candidates, vec![child]);
-
-        // Mutate child so cumulative heat > 0 on the current inspector box.
-        {
-            let mut tx = store.tx();
-            tx.edit::<Visual>(child).opacity(0.6);
-            tx.commit_into(&mut changes);
-        }
-        backend.commit(&store, &changes).expect("second commit");
-        assert!(
-            backend
-                .inspector_state()
-                .expect("active")
-                .heat
-                .heat_of(child)
-                .is_some_and(|h| h.dirty_commits > 0)
-        );
-
-        // Simulate HUD `×` click clearing shared `flags` BEFORE deferred `on_close` drops the box.
-        backend
-            .inspector_state()
-            .expect("box still allocated before microtask")
-            .flags
-            .set(InspectorFlags::NONE);
-        assert_eq!(backend.inspector_flags(), InspectorFlags::NONE);
-
-        // Re-enabling immediately must drop the stale box and allocate a fresh inspector state.
-        backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
-        let fresh = backend.inspector_state().expect("fresh inspector state");
-        assert_eq!(fresh.flags(), InspectorFlags::ALL);
-        assert!(fresh.heat.heat_of(child).is_none(), "stale heat must be dropped on re-enable");
-        assert_eq!(fresh.sc_candidates, vec![child]);
-    }
-}
+#[path = "tests.rs"]
+mod tests;

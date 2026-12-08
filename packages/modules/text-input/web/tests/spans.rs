@@ -269,3 +269,66 @@ fn spans_backdrop_mirrors_padding_phys_with_rtl_and_percent_lengths() {
     assert!(css.contains("padding-left:calc(10% + 59px);"), "{css}");
     assert!(css.contains("padding-right:8px;"), "{css}");
 }
+
+#[test]
+fn spans_backdrop_snaps_sub_millipixel_padding_phys_like_input_css() {
+    use nativeview_backend_web::write_store_node_css;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut spans = TextInputSpans::new();
+    spans.push(TextInputSpan::new(0, 4).with_color(ColorRgba::rgba(37, 99, 235, 255)));
+
+    let (sub_px, nan_neg) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b]);
+
+        // Sub-millipixel physical insets (< 0.0005) must snap to 0.0 so input and backdrop both
+        // emit logical `padding-inline-start`/`padding-inline-end` instead of `calc(...)`.
+        tx.edit::<Layout>(a)
+            .padding_left(Length::points(16.0))
+            .padding_right(Length::points(4.0))
+            .padding_inline_logical(true)
+            .padding_phys_left(0.0004)
+            .padding_phys_right(0.0001);
+        tx.edit::<TextInput>(a).value("test").spans(Some(&spans));
+
+        tx.edit::<Layout>(b)
+            .padding_left(Length::points(12.0))
+            .padding_right(Length::points(6.0))
+            .padding_inline_logical(true)
+            .padding_phys_left(f32::NAN)
+            .padding_phys_right(-3.0);
+        tx.edit::<TextInput>(b).value("test").spans(Some(&spans));
+
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+
+    let mut words = Vec::new();
+    assert!(spans.write_words(&mut words));
+    let view = TextInputSpansView::decode(&words).expect("valid spans");
+
+    for node in [sub_px, nan_neg] {
+        let mut input_css = String::new();
+        write_store_node_css(&store, node, false, &mut input_css);
+        let mut backdrop_css = String::new();
+        write_backdrop_node_css(&store, node, view, &mut backdrop_css);
+
+        assert!(
+            input_css.contains("padding-inline-start:") && input_css.contains("padding-inline-end:"),
+            "input CSS should emit logical inline padding: {input_css}"
+        );
+        assert!(
+            backdrop_css.contains("padding-inline-start:")
+                && backdrop_css.contains("padding-inline-end:"),
+            "backdrop CSS must snap sub-millipixel padding_phys_* and match input logical form: {backdrop_css}"
+        );
+        assert!(
+            !backdrop_css.contains("var(--nv-rtl"),
+            "backdrop CSS must not enter write_directional_padding_css for snapped 0.0 insets: {backdrop_css}"
+        );
+    }
+}

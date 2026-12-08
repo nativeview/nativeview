@@ -12,7 +12,10 @@ use super::codec::{
     dart_direct_c_scalar_dart, dart_direct_c_scalar_native, emit_dart_wire_read,
     emit_dart_wire_write,
 };
+use std::collections::BTreeSet;
+
 use super::host::async_request_id_param;
+use super::super::pod_abi::pod_opt_struct_name;
 use super::super::type_helpers::dart_type;
 
 pub(crate) fn emit_dart_host_thunk(
@@ -20,6 +23,7 @@ pub(crate) fn emit_dart_host_thunk(
     idx: usize,
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     let ret = DirectReturnSpec::classify(method, spec);
     let mname = dart_ident(&to_camel_case(&method.name));
@@ -36,7 +40,8 @@ pub(crate) fn emit_dart_host_thunk(
                 params.push(format!("{} _p{pidx}", dart_direct_c_scalar_dart(&p.ty, spec)));
             }
             DirectParamKind::OptPod { suffix, .. } => {
-                params.push(format!("_NvHybridOpt{suffix} _p{pidx}"));
+                let opt_ty = pod_opt_struct_name(&suffix, used_opt_pods);
+                params.push(format!("{opt_ty} _p{pidx}"));
             }
             DirectParamKind::Str | DirectParamKind::Bytes | DirectParamKind::WireEncoded => {
                 params.push(format!("ffi.Pointer<ffi.Uint8> _p{pidx}Ptr"));

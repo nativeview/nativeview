@@ -1,6 +1,8 @@
 //! POD struct conversions between a Dart class and its `ffi.Struct` (`NvHybrid<Name>`), including
 //! (nested) `[T; N]` fields as `ffi.Array` (`@ffi.Array.multi([N, M])` when nested).
 
+use std::collections::BTreeSet;
+
 use crate::writer::CodeWriter;
 
 use super::*;
@@ -68,39 +70,37 @@ pub(super) fn emit_dart_pod_ffi_struct(
     Ok(())
 }
 
-/// Returns true if `ident` appears as a standalone Dart identifier in `haystack`.
-fn ident_appears_in(haystack: &str, ident: &str) -> bool {
-    let bytes = haystack.as_bytes();
-    let mut start = 0;
-    while let Some(rel) = haystack[start..].find(ident) {
-        let pos = start + rel;
-        let end = pos + ident.len();
-        let before_ok = pos == 0 || !is_ident_byte(bytes[pos - 1]);
-        let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
-        if before_ok && after_ok {
-            return true;
-        }
-        start = pos + 1;
+/// Records `suffix` as emitted and returns its library-private POD Option `ffi.Struct` name.
+pub(super) fn pod_opt_struct_name(suffix: &str, used: &mut BTreeSet<String>) -> String {
+    used.insert(suffix.to_owned());
+    format!("_NvHybridOpt{suffix}")
+}
+
+/// Records the POD Option suffix of `ty`, if `ty` lowers to a library-private `_NvHybridOpt*`
+/// `ffi.Struct`.
+pub(super) fn record_optional_pod(
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+    used: &mut BTreeSet<String>,
+) {
+    if let Some(suffix) = ty.optional_pod_suffix(spec) {
+        used.insert(suffix.into_owned());
     }
-    false
 }
 
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// Emits library-private POD Option `ffi.Struct`s (`_NvHybridOpt*`) that are actually
-/// referenced by `used_in` so generated files stay free of `unused_element` warnings.
+/// Emits library-private POD Option `ffi.Struct`s (`_NvHybridOpt*`) whose suffixes were actually
+/// emitted into `used`, so generated files stay free of `unused_element` warnings without scanning
+/// raw Dart text.
 pub(super) fn emit_dart_pod_option_structs(
     out: &mut CodeWriter,
     spec: &HybridFileSpec,
-    used_in: &str,
+    used: &BTreeSet<String>,
 ) -> Result<(), CodegenError> {
     for (suffix, inner) in spec.collect_pod_option_types(PodOptionScope::Interfaces) {
-        let struct_name = format!("_NvHybridOpt{suffix}");
-        if !ident_appears_in(used_in, &struct_name) {
+        if !used.contains(suffix.as_ref()) {
             continue;
         }
+        let struct_name = format!("_NvHybridOpt{suffix}");
         let (ann, field_ty) = if matches!(inner, HybridType::Bool) {
             (Some("@ffi.Uint8()".to_string()), "int".to_string())
         } else {
@@ -171,14 +171,88 @@ fn abi_read(src: &str, ty: &HybridType, depth: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::ident_appears_in;
+    use super::super::generate_hybrid_dart;
+    use crate::parse_hybrid_rust_spec;
 
     #[test]
-    fn ident_appears_in_respects_identifier_boundaries() {
-        assert!(ident_appears_in("(_NvHybridOptU32 _p0)", "_NvHybridOptU32"));
-        assert!(ident_appears_in("_NvHybridOptU32", "_NvHybridOptU32"));
-        assert!(!ident_appears_in("_NvHybridOptU32Extra _p0", "_NvHybridOptU32"));
-        assert!(!ident_appears_in("my_NvHybridOptU32 _p0", "_NvHybridOptU32"));
-        assert!(!ident_appears_in("ffi.Pointer<ffi.Uint32>", "_NvHybridOptU32"));
+    fn pod_option_structs_track_emitted_suffixes_and_ignore_comments_and_strings() {
+        // `fetch_async` returns `Option<u32>` asynchronously (wire-encoded, never emits
+        // `_NvHybridOptU32`), while `set_signed` takes `Option<i32>`, which DOES emit
+        // `_NvHybridOptI32`.
+        let src = r#"
+            #[nativeview_hybrid_spec(namespace = "pod_opt_probe")]
+            pub mod ffi {
+                #[nv_hybrid_module(
+                    name = "PodOptProbe",
+                    binding = "direct",
+                    impl = "host",
+                    interface_id = 0x00F1
+                )]
+                pub trait PodOptProbeSpec {
+                    async fn fetch_async(&self) -> Result<Option<u32>, NvModStatus>;
+                    fn set_signed(&self, value: Option<i32>) -> Result<(), NvModStatus>;
+                }
+            }
+        "#;
+        let spec = parse_hybrid_rust_spec(src).expect("parse hybrid spec");
+        let files = generate_hybrid_dart(&spec).expect("generate dart");
+        let ffi_file = files
+            .iter()
+            .find(|f| f.relative_path == "pod_opt_probe_hybrid.generated.dart")
+            .expect("ffi generated file");
+
+        assert!(
+            ffi_file
+                .content
+                .contains("final class _NvHybridOptI32 extends ffi.Struct"),
+            "used Option<i32> param must emit _NvHybridOptI32:\n{}",
+            ffi_file.content
+        );
+        assert!(
+            !ffi_file
+                .content
+                .contains("final class _NvHybridOptU32 extends ffi.Struct"),
+            "unused async Option<u32> return must not emit _NvHybridOptU32:\n{}",
+            ffi_file.content
+        );
+
+        // Also test a spec with a view whose default string literal literally contains
+        // `// _NvHybridOptU32` and `_NvHybridOptU32`: neither may trigger struct emission.
+        let view_src = r#"
+            #[nativeview_hybrid_spec(namespace = "pod_opt_string_probe")]
+            pub mod ffi {
+                #[nv_hybrid_module(
+                    name = "PodOptHost",
+                    binding = "direct",
+                    impl = "host",
+                    interface_id = 0x00F2
+                )]
+                pub trait PodOptHostSpec {
+                    async fn read_opt(&self) -> Result<Option<u32>, NvModStatus>;
+                    fn write_opt(&self, v: Option<i32>) -> Result<(), NvModStatus>;
+                }
+
+                #[nv_hybrid_view(name = "ProbeView", binding = "vtable")]
+                pub trait ProbeViewSpec {
+                    #[prop(default = "// _NvHybridOptU32 _NvHybridOptU32")]
+                    fn hint(&self) -> String;
+                }
+            }
+        "#;
+        let view_spec = parse_hybrid_rust_spec(view_src).expect("parse view spec");
+        let view_files = generate_hybrid_dart(&view_spec).expect("generate view dart");
+        let generated = &view_files[0].content;
+        assert!(
+            generated.contains("// _NvHybridOptU32"),
+            "sanity check: string default should appear in generated Dart:\n{generated}"
+        );
+        assert!(
+            generated.contains("final class _NvHybridOptI32 extends ffi.Struct"),
+            "used Option<i32> param must emit _NvHybridOptI32:\n{generated}"
+        );
+        assert!(
+            !generated.contains("final class _NvHybridOptU32 extends ffi.Struct"),
+            "string/comment mention of _NvHybridOptU32 must never cause struct emission:\n{generated}"
+        );
     }
 }

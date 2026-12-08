@@ -117,7 +117,10 @@ mod retag_tests;
 mod tests;
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_WEB_BACKEND_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Optional host callback invoked when a live browser event is pushed.
 pub type RenderCallback = Rc<dyn Fn()>;
@@ -224,6 +227,8 @@ pub use visual_viewport::{
 
 /// Unified Web DOM / WASM / SSR / Hydration [`nativeview_engine::StoreBackend`].
 pub struct WebBackend {
+    pub(crate) instance_id: u64,
+    pub(crate) liveness: Rc<()>,
     pub(crate) surface_id: Rc<Cell<SurfaceId>>,
     pub(crate) viewport: Viewport,
     pub(crate) id_scope: Option<String>,
@@ -347,6 +352,8 @@ impl WebBackend {
     /// Creates a new [`WebBackend`] with an empty [`WebTableRegistry`] and stylesheet cache.
     pub fn new() -> Self {
         Self {
+            instance_id: NEXT_WEB_BACKEND_ID.fetch_add(1, Ordering::Relaxed),
+            liveness: Rc::new(()),
             surface_id: Rc::new(Cell::new(SurfaceId::ROOT)),
             viewport: Viewport::default(),
             id_scope: None,
@@ -562,6 +569,12 @@ impl WebBackend {
     /// Returns the active surface [`Viewport`].
     #[inline]
     pub fn viewport(&self) -> Viewport { self.viewport }
+    /// Returns this backend instance's unique monotonic identifier.
+    #[inline]
+    pub fn instance_id(&self) -> u64 { self.instance_id }
+    /// Returns a weak liveness token invalidated when this [`WebBackend`] is dropped.
+    #[inline]
+    pub fn liveness_token(&self) -> Weak<()> { Rc::downgrade(&self.liveness) }
     /// Returns the active [`SurfaceId`].
     #[inline]
     pub fn surface_id(&self) -> SurfaceId { self.surface_id.get() }

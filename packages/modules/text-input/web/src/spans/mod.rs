@@ -23,7 +23,7 @@ pub(crate) use dom::SpanBackdropStore;
 use core::fmt::Write as _;
 
 use nativeview_abi::{ColorRgba, NodeId};
-use nativeview_backend_web::css::layout_ext::write_directional_padding_css;
+use nativeview_backend_web::css::layout_ext::{snap_non_neg_px, write_directional_padding_css};
 use nativeview_backend_web::css::{write_font_style_css, write_px, WriteCss};
 use nativeview_backend_web::html::push_text_escaped;
 use nativeview_backend_web::ResolvedNodeStyle;
@@ -342,8 +342,8 @@ pub fn write_backdrop_node_css(
         };
         emit_pad("padding-top:", l.padding_top(), out);
         emit_pad("padding-bottom:", l.padding_bottom(), out);
-        let ex_l = if l.padding_phys_left().is_finite() { l.padding_phys_left().max(0.0) } else { 0.0 };
-        let ex_r = if l.padding_phys_right().is_finite() { l.padding_phys_right().max(0.0) } else { 0.0 };
+        let ex_l = snap_non_neg_px(l.padding_phys_left());
+        let ex_r = snap_non_neg_px(l.padding_phys_right());
         if ex_l > 0.0 || ex_r > 0.0 {
             write_directional_padding_css(
                 l.direction(),

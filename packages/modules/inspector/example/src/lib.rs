@@ -4,6 +4,7 @@
 //! (`WebInspectorState` / `DomOverlayLayer`) across Skia desktop and Web/WASM.
 
 pub mod app;
+mod panels;
 pub mod state;
 
 #[cfg(not(target_arch = "wasm32"))]

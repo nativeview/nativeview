@@ -14,6 +14,9 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::super::named_params;
+use std::collections::BTreeSet;
+
+use super::super::pod_abi::pod_opt_struct_name;
 use super::super::type_helpers::{dart_ffi_call_param_type, dart_native_value_type, dart_type};
 
 /// Emits Dart statements writing `expr` of type `ty` into `WireWriter` `w`.
@@ -244,6 +247,7 @@ pub(crate) fn push_dart_direct_param_types(
     spec: &HybridFileSpec,
     native_params: &mut Vec<String>,
     mut dart_params: Option<&mut Vec<String>>,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     match classify_direct_param(ty, spec) {
         DirectParamKind::Scalar => {
@@ -253,7 +257,7 @@ pub(crate) fn push_dart_direct_param_types(
             }
         }
         DirectParamKind::OptPod { suffix, .. } => {
-            let s = format!("_NvHybridOpt{suffix}");
+            let s = pod_opt_struct_name(&suffix, used_opt_pods);
             native_params.push(s.clone());
             if let Some(dp) = dart_params.as_mut() {
                 dp.push(s);
@@ -456,6 +460,7 @@ pub(crate) fn emit_dart_direct_call_params(
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
     args: &mut Vec<String>,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     for (pidx, p) in method.params.iter().enumerate() {
         let pn = dart_ident(&p.name);
@@ -467,9 +472,10 @@ pub(crate) fn emit_dart_direct_call_params(
                 _ => args.push(pn),
             },
             DirectParamKind::OptPod { suffix, inner } => {
+                let opt_ty = pod_opt_struct_name(&suffix, used_opt_pods);
                 writeln!(
                     out,
-                    "{indent}final _nvOpt{pidx} = ffi.Struct.create<_NvHybridOpt{suffix}>();"
+                    "{indent}final _nvOpt{pidx} = ffi.Struct.create<{opt_ty}>();"
                 );
                 writeln!(out, "{indent}if ({pn} != null) {{");
                 writeln!(out, "{indent}  _nvOpt{pidx}.isSome = 1;");

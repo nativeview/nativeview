@@ -197,14 +197,31 @@ fn sync_live_snapshot(session: &WebAppSession, bridge: &InspectorUiBridge, targe
     }
 }
 
+const MAX_TEARDOWN_RETRIES: u8 = 4;
+
 fn teardown_inspector_hooks(session: &Rc<RefCell<WebAppSession>>) {
+    teardown_inspector_hooks_attempt(session, MAX_TEARDOWN_RETRIES);
+}
+
+fn teardown_inspector_hooks_attempt(session: &Rc<RefCell<WebAppSession>>, retries_left: u8) {
     if let Ok(mut guard) = session.try_borrow_mut() {
         guard.backend_mut().set_inspector_on_close(None);
         guard.backend_mut().set_inspector_on_flags_change(None);
         guard
             .backend_mut()
             .set_inspector_flags(InspectorFlags::NONE);
+        return;
     }
+    if retries_left == 0 {
+        return;
+    }
+    let weak = Rc::downgrade(session);
+    let owner_key = Rc::as_ptr(session) as usize;
+    nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
+        if let Some(s) = weak.upgrade() {
+            teardown_inspector_hooks_attempt(&s, retries_left - 1);
+        }
+    });
 }
 
 /// Live handle keeping the mounted browser inspector showcase surface alive until dropped.

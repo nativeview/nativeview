@@ -5,6 +5,8 @@
 //!   `DirectAsyncSlab`, RAII-safe `close()` (cancels/settles in-flight async ops and unregisters
 //!   before closing callables and freeing ops), and full slice/enum/option/error validation.
 
+use std::collections::BTreeSet;
+
 use crate::naming::{dart_ident, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::targets::batch_model::DirectBatchSpec;
@@ -54,6 +56,7 @@ pub(crate) fn emit_dart_direct_host_module(
     m: &HybridModuleSpec,
     pascal: &str,
     spec: &HybridFileSpec,
+    used_opt_pods: &mut BTreeSet<String>,
 ) {
     let has_async = m.methods.iter().any(|mt| mt.is_async);
 
@@ -68,7 +71,7 @@ pub(crate) fn emit_dart_direct_host_module(
             native_params.push("ffi.Uint64".to_owned());
         }
         for p in &method.params {
-            push_dart_direct_param_types(&p.ty, spec, &mut native_params, None);
+            push_dart_direct_param_types(&p.ty, spec, &mut native_params, None, used_opt_pods);
         }
         if method.is_async {
             native_params.push("ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>>".to_owned());
@@ -339,7 +342,7 @@ pub(crate) fn emit_dart_direct_host_module(
     writeln!(out);
 
     for (idx, method) in m.methods.iter().enumerate() {
-        emit_dart_host_thunk(out, idx, method, spec);
+        emit_dart_host_thunk(out, idx, method, spec, used_opt_pods);
     }
     if m.surface_scoped {
         writeln!(
