@@ -4,6 +4,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `Pressable` Trigger Migration, Unified Android/Compose Gradle Sweeps & Kitchen Sink Native Controls Showcase (`nativeview-ui`, `gradle`, `arch-invariants`, `scaffold`, `examples/kitchen-sink`)
+
+- **`Pressable` (`nv.pressable`) Trigger Migration (`packages/framework/ui`, `packages/modules/{button,toggle}`, `packages/backends/web`)**:
+  - Added `PressActivationKeys` (`EnterAndSpace`, `SpaceOnly`, `None`), ARIA state props (`aria_checked`, `aria_selected`, `aria_pressed`, `aria_has_popup`), and `keep_focus_on_press` on `Pressable`, plus `Switch::haptic` opt-in override and `!ev.shift()` guards on Space activation.
+  - Migrated `Checkbox`, `Switch`, `RadioGroup` options (`RadioOption`), `TabTrigger`, and `DropdownMenu`/`ContextMenu` items + trigger onto public `Pressable` (keeping `Disclosure` on native `<details>`/`<summary>`), gating disabled `KeyDown` listeners cleanly.
+  - Updated `PressableWebSystem` (`<button type="button" data-nv-pressable="">` for `Button | Checkbox | Switch | Radio | Tab | MenuItem`), `ToggleWebSystem::commit_node` (`was_input` guard), Web `keys.rs` consumed-`<button>` click-synthesis suppression (`should_prevent_default_consumed_button_key`), Jetpack Compose `NvPressableComposeComponent` (`ownsBoxAndClick = false`, preserving non-button ARIA roles & `nvBox`), and Flutter `NvPressableFlutterOverlay` (`pointerEventsNone` `IgnorePointer`, `listensPress` tap gating, single-source canvas semantics for non-button roles).
+- **Unified Android & Compose Gradle Coverage (`gradle/test-settings.gradle.kts`, `arch-invariants`, `scaffold`, `.pi/land.json`)**:
+  - Registered all 10 Android Views and Jetpack Compose control subprojects (`button`, `checkbox`, `slider`, `select`, `date-picker` × `{android,compose}`) in `gradle/test-settings.gradle.kts` (54/54 unified Gradle tests passing across all 12 control subprojects).
+  - Added mechanical invariant `[INV:android-test-settings-sync]` covering `packages/{modules,backends,packs,framework}` Gradle libraries (`build.gradle{.kts}`, `rootProject.name`, sorted order, duplicates), wired `gradle/**` and `flutter/android` into `.pi/land.json`, and updated `nv new module --leaves android` in `packages/tools/scaffold` to insert sorted entries idempotently.
+- **Kitchen Sink Native OS Controls Showcase (`examples/kitchen-sink`, `packages/nativeview`)**:
+  - Added `NativeControlsCard` (grouped under `examples/kitchen-sink/src/sections/forms/`) pairing all 7 `Native*` controls (`NativeButton`, `NativeSwitch`, `NativeCheckbox`, `NativeSlider`, `NativeProgress`, `NativeSelect`, `NativeDatePicker`) side-by-side with styled `nativeview-ui` counterparts over shared live reactive signals.
+  - Wired all 7 Web & Skia systems + measure hooks into Kitchen Sink and unified `StandardSkiaDesktopBridge::configure_backend` in `packages/nativeview/src/desktop.rs` to register `Select` and `DatePicker` Skia systems and measure hooks.
+  - Verified bidirectional Native ↔ Styled headless sync, element-scoped Web SSR tags, per-control Skia pixel-diff rasterization, `wasm32` builds, `clippy -D warnings`, Compose/Flutter tests, and all 3 fresh-eyes adversarial review fix passes (`RN1`, `RN2`, `RN3`).
+
+---
+
 ## Wave 3.58 — Block & Inline LaTeX Math in `nativeview-mdx` and Opt-In `MathView` Rendering in `nativeview-docs` (`packages/framework/{mdx,docs,math}`, `examples/nativeview-docs-site`)
 
 - **First-Class Math AST & Parser (`packages/framework/mdx`, zero dependency on `nativeview-math`)**:
