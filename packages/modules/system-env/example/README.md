@@ -1,6 +1,6 @@
 # `nativeview-system-env` Standalone Showcase Examples
 
-Cross-platform showcases exercising `nativeview-system-env` across Skia desktop (`MemorySystemEnv` Direct-FFI preview), Web/WASM (`WebSystemEnv` reading `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl`), Apple macOS SwiftUI (`NativeViewSystemEnvApple` / `AppleSystemEnvHost`), and Flutter (`nativeview_system_env_dart` / `DartSystemEnvHost` + `SystemEnvSnapshotProvider`):
+Cross-platform showcases exercising `nativeview-system-env` across Skia desktop (`MemorySystemEnv` Direct-FFI preview), Web/WASM (`WebSystemEnv` reading `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl`), Apple macOS SwiftUI (`NativeViewSystemEnvApple` / `AppleSystemEnvHost`), Android (`nativeview-system-env-android` / `AndroidSystemEnvHost`), and Flutter (`nativeview_system_env_dart` / `DartSystemEnvHost` + `SystemEnvSnapshotProvider`):
 
 - Live `RawThemeSnapshot` readout: color scheme, contrast level, reduced motion, reduced transparency, packed RGBA accent color, font scale, and display scale factor (DPR),
 - Live `LocaleSnapshot` readout: normalized BCP-47 tag, language, region, LTR/RTL text direction, 12h/24h clock preference, and timezone,
@@ -59,6 +59,18 @@ swift run --package-path packages/modules/system-env/example/macos
 
 # Run host and preset tests
 swift test --package-path packages/modules/system-env/example/macos -Xswiftc -warnings-as-errors
+```
+
+## Android Showcase (`android/`)
+
+Standalone Android application (`packages/modules/system-env/example/android/`) depending on `nativeview-system-env-android` (`AndroidSystemEnvHost`) and `nativeview-host-java`. Handles live `Configuration` changes (`uiMode`, `locale`, `layoutDirection`, `fontScale`, `density`), interactive theme/locale/scale presets, and generated wire event round-trip verification (`SystemEnvThemeChangedEvent` / `SystemEnvLocaleChangedEvent`).
+
+```bash
+# Run Robolectric unit tests and assemble the debug APK
+./gradlew -p packages/modules/system-env/example/android testDebugUnitTest assembleDebug --no-daemon
+
+# Install on a running Android emulator or connected device
+adb install -r packages/modules/system-env/example/android/build/outputs/apk/debug/android-debug.apk
 ```
 
 ## Flutter Showcase (`flutter/`)
