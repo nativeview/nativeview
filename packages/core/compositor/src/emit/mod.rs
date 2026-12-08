@@ -495,9 +495,17 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             {
                 let text = tc.text();
                 if !text.is_empty() && resolved_text.font_size > 0.0 && resolved_text.text_color.a > 0 {
+                    let (cl, ct, cr, cb) =
+                        self.layout_scene.paragraph_content_insets(self.store, id, width);
+                    let content_rect = LayoutRect {
+                        x: local_rect.x + cl,
+                        y: local_rect.y + ct,
+                        width: (local_rect.width - cl - cr).max(0.0),
+                        height: (local_rect.height - ct - cb).max(0.0),
+                    };
                     let (str_off, str_len) = arenas.push_str(text);
                     arenas.ops.push(LocalPaintOp::DrawText {
-                        local_rect,
+                        local_rect: content_rect,
                         str_off,
                         str_len,
                         font_size: resolved_text.font_size,

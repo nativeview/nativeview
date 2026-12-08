@@ -282,3 +282,89 @@ fn skia_inherited_typography_and_explicit_default_resets() {
     assert!(c2_r.get().is_max_lines_explicit());
     assert!(c2_r.get().is_vertical_align_explicit());
 }
+
+#[test]
+fn draw_text_insets_rect_by_padding_and_border_matching_oracle() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 240.0,
+            height: 120.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    let mut tx = store.tx();
+    let padded = tx.create();
+    let plain = tx.create();
+    tx.set_children(NodeId::ROOT, &[padded, plain]);
+
+    tx.edit::<Layout>(padded)
+        .width(Length::points(120.0))
+        .height(Length::points(40.0))
+        .padding_left(Length::points(10.0))
+        .padding_right(Length::points(14.0))
+        .padding_top(Length::points(6.0))
+        .padding_bottom(Length::points(8.0));
+    tx.edit::<Visual>(padded)
+        .border_width(2.0)
+        .border_color(Rgba::WHITE);
+    tx.edit::<TextContent>(padded).text("Badge");
+    tx.edit::<Typography>(padded)
+        .color(Rgba::WHITE)
+        .font_size(14.0);
+
+    tx.edit::<Layout>(plain)
+        .width(Length::points(100.0))
+        .height(Length::points(24.0));
+    tx.edit::<TextContent>(plain).text("Plain");
+    tx.edit::<Typography>(plain)
+        .color(Rgba::WHITE)
+        .font_size(14.0);
+    tx.commit_into(&mut changes);
+
+    backend.commit(&store, &changes).unwrap();
+
+    let padded_box = backend.layout_of(padded).expect("padded layout rect");
+    let plain_box = backend.layout_of(plain).expect("plain layout rect");
+
+    let dl = backend.materialize_display_list().clone();
+    let oracle = backend.rebuild_display_list(&store).clone();
+    assert_eq!(
+        dl.ops, oracle.ops,
+        "retained DrawText must match oracle DisplayList exactly"
+    );
+
+    let mut padded_text_rect = None;
+    let mut plain_text_rect = None;
+    for op in &dl.ops {
+        if let PaintOp::DrawText { rect, text, .. } = op {
+            if text == "Badge" {
+                padded_text_rect = Some(*rect);
+            } else if text == "Plain" {
+                plain_text_rect = Some(*rect);
+            }
+        }
+    }
+
+    let pr = padded_text_rect.expect("Badge DrawText op");
+    assert!((pr.x - (padded_box.x + 12.0)).abs() < 0.01, "left inset = pad 10 + border 2: {pr:?}");
+    assert!((pr.y - (padded_box.y + 8.0)).abs() < 0.01, "top inset = pad 6 + border 2: {pr:?}");
+    assert!(
+        (pr.width - (padded_box.width - 28.0)).abs() < 0.01,
+        "width = box - (10+2) - (14+2): {pr:?}"
+    );
+    assert!(
+        (pr.height - (padded_box.height - 18.0)).abs() < 0.01,
+        "height = box - (6+2) - (8+2): {pr:?}"
+    );
+
+    let zr = plain_text_rect.expect("Plain DrawText op");
+    assert!((zr.x - plain_box.x).abs() < 0.01);
+    assert!((zr.y - plain_box.y).abs() < 0.01);
+    assert!((zr.width - plain_box.width).abs() < 0.01);
+    assert!((zr.height - plain_box.height).abs() < 0.01);
+}

@@ -632,8 +632,18 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 } else if let Some(tc) = self.store.try_row::<TextContent>(id) {
                     let text = tc.text();
                     if !text.is_empty() && rt.font_size > 0.0 && rt.text_color.a > 0 {
+                        let (cl, ct, cr, cb) = self
+                            .layout_tree
+                            .scene()
+                            .paragraph_content_insets(self.store, id, rect.width);
+                        let content_rect = LayoutRect {
+                            x: rect.x + cl,
+                            y: rect.y + ct,
+                            width: (rect.width - cl - cr).max(0.0),
+                            height: (rect.height - ct - cb).max(0.0),
+                        };
                         self.ops.push(PaintOp::DrawText {
-                            rect,
+                            rect: content_rect,
                             text: text.to_owned(),
                             font_size: rt.font_size,
                             font_weight: rt.font_weight,
