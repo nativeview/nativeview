@@ -7,8 +7,10 @@
 # dir of its own: building it into this worktree's target before the restore would defeat the seed.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# shellcheck source=scripts/lib/cargo.sh
+source "scripts/lib/cargo.sh"
 tool_target="${NV_REPO_TOOL_TARGET:-$HOME/.cache/native-view-engine/repo-tool-target}"
-CARGO_TARGET_DIR="$tool_target" cargo build --locked --quiet -p nativeview-repo-tools
+CARGO_TARGET_DIR="$tool_target" nv_cargo build --locked --quiet -p nativeview-repo-tools
 seed() { "$tool_target/debug/nv-repo" seed "$@"; }
 if [ "${1:-restore}" = save ]; then seed save; exit; fi
 seed restore "${@:2}"
@@ -45,6 +47,6 @@ xtask_bin="$target_dir/debug/nativeview-xtask"
 if seed xtask-fresh && "$xtask_bin" codegen abi; then
   :
 else
-  cargo run --locked -p nativeview-xtask -- codegen abi
+  nv_cargo run --locked -p nativeview-xtask -- codegen abi
 fi
 seed sync

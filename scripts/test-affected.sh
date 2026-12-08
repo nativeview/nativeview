@@ -39,18 +39,18 @@ finish() {
   exit 1
 }
 # The cdylibs the native-host tests load: their leaves have `test = false`, only a build links them.
-stage "host cdylibs" cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
+stage "host cdylibs" nv_cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
 if [ "$affected" = ALL ] && [ "${LAND_RUNNER:-}" = test_changed ]; then
   # An agent never runs the whole workspace (a lockfile or toolchain change selects ALL): build every
   # test binary; the land verifier runs them all on main after the landing.
   echo "[affected] every package is affected: building the workspace's tests; the land verifier runs them on main"
-  stage "workspace test build" cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-run
+  stage "workspace test build" nv_cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-run
   finish
 fi
 if [ "$affected" = ALL ]; then
   echo "[affected] workspace tests: all packages"
-  stage "workspace tests" cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast
-  stage "workspace doctests" cargo test --locked --workspace --exclude nativeview-arch-invariants --doc
+  stage "workspace tests" nv_cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast
+  stage "workspace doctests" nv_cargo test --locked --workspace --exclude nativeview-arch-invariants --doc
   finish
 fi
 filter="" pkgs=() doc_pkgs=() count=0
@@ -68,13 +68,13 @@ if [ "$count" -eq 0 ]; then
   finish
 fi
 printf '[affected] workspace tests: %d affected packages by %s\n' "$count" "$since"
-stage "affected tests" cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast --no-tests=pass -E "$filter"
+stage "affected tests" nv_cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast --no-tests=pass -E "$filter"
 # nextest's exit code 101: the build failed, no test ran. Build only the affected packages (their own
 # feature set, so mostly a rebuild) to still run their tests: a compile error elsewhere stays reported.
 if [ "$stage_code" -eq 101 ]; then
   echo "[affected] the workspace-wide test build failed: building only the affected packages" >&2
-  stage "affected tests (affected packages only)" cargo nextest run --locked --no-fail-fast --no-tests=pass "${pkgs[@]}"
+  stage "affected tests (affected packages only)" nv_cargo nextest run --locked --no-fail-fast --no-tests=pass "${pkgs[@]}"
 fi
 # `--doc` on a package without a doctest-capable lib target is an error, not a no-op.
-[ "${#doc_pkgs[@]}" -eq 0 ] || stage "affected doctests" cargo test --locked --doc "${doc_pkgs[@]}"
+[ "${#doc_pkgs[@]}" -eq 0 ] || stage "affected doctests" nv_cargo test --locked --doc "${doc_pkgs[@]}"
 finish

@@ -163,6 +163,8 @@ fn fake_cargo(script: &str, args: &[&str], fail: &[(&str, u8)]) -> Run {
         // The agent runner (`test_changed`) sets this and would turn "all packages" into a build only.
         .env_remove("LAND_RUNNER")
         .env_remove("LAND_BASE")
+        // Isolate fake `cargo` tests from a locally installed `flint` binary.
+        .env("NV_NO_FLINT", "1")
         .env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()));
     run_cmd(cmd, None)
 }
@@ -182,6 +184,57 @@ fn cargo_affected_runs_one_subcommand_over_the_affected_packages() {
     for bad in [&["--files", "x"][..], &["--files", "--", "check"], &["--files", "x", "--"], &[]] {
         assert_eq!(fake_cargo("cargo-affected.sh", bad, &[]).code, 2, "{bad:?}");
     }
+}
+
+#[test]
+fn nv_cargo_routes_through_flint_when_installed_and_falls_back_cleanly() {
+    let real = std::env::var("CARGO").expect("cargo sets CARGO for tests");
+    let run_with = |flint_help: &str, envs: &[(&str, &str)]| {
+        let bin = tmp();
+        put(bin.path(), "cargo", format!("#!/bin/sh\n[ \"$1\" = metadata ] && exec '{real}' \"$@\"\necho \"cargo $*\"\n"));
+        put(bin.path(), "flint", format!("#!/bin/sh\n[ \"$1\" = --help ] && {{ echo \"{flint_help}\"; exit 0; }}\necho \"flint $*\"\n"));
+        for tool in ["cargo", "flint"] {
+            Command::new("chmod").arg("+x").arg(bin.path().join(tool)).status().expect("chmod");
+        }
+        let mut cmd = Command::new("bash");
+        cmd.arg(repo_root().join("scripts/test-affected.sh"))
+            .args(["--files", "packages/core/layout/src/lib.rs"])
+            .env("NV_REPO_TOOL", common::NV_REPO)
+            .env_remove("CI")
+            .env_remove("NV_NO_FLINT")
+            .env_remove("NV_FLINT_BACKEND")
+            .env_remove("LAND_RUNNER")
+            .env_remove("LAND_BASE")
+            .env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()));
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        run_cmd(cmd, None)
+    };
+
+    // Patched flint with nextest support routes build, nextest, and doctests through `flint +<tc> --llvm`.
+    let patched = run_with("usage: flint build | test | nextest | check", &[]);
+    assert_eq!(patched.code, 0, "{}", patched.all());
+    assert!(patched.stdout.contains("flint +1.98.1 --llvm build --locked -p nativeview-example-kitchen-sink"), "{}", patched.stdout);
+    assert!(patched.stdout.contains("flint +1.98.1 --llvm nextest run --locked"), "{}", patched.stdout);
+    assert!(!patched.stdout.lines().any(|l| l.starts_with("cargo ")), "{}", patched.stdout);
+
+    // Older flint without nextest support falls back to `cargo` for nextest only.
+    let unpatched = run_with("usage: flint build | test | check", &[]);
+    assert_eq!(unpatched.code, 0, "{}", unpatched.all());
+    assert!(unpatched.stdout.contains("flint +1.98.1 --llvm build --locked"), "{}", unpatched.stdout);
+    assert!(unpatched.stdout.contains("cargo nextest run --locked"), "{}", unpatched.stdout);
+
+    // CI stays on plain `cargo` (GHCR OCI kache).
+    let ci = run_with("usage: flint build | test | nextest | check", &[("CI", "true")]);
+    assert_eq!(ci.code, 0, "{}", ci.all());
+    assert!(!ci.stdout.lines().any(|l| l.starts_with("flint ")), "{}", ci.stdout);
+
+    // NV_FLINT_BACKEND=1 invokes flint's native codegen backend without `--llvm`.
+    let native = run_with("usage: flint build | test | nextest | check", &[("NV_FLINT_BACKEND", "1")]);
+    assert_eq!(native.code, 0, "{}", native.all());
+    assert!(native.stdout.contains("flint build --locked -p nativeview-example-kitchen-sink"), "{}", native.stdout);
+    assert!(native.stdout.contains("flint nextest run --locked"), "{}", native.stdout);
 }
 
 #[test]

@@ -25,7 +25,7 @@ shift
 affected="$(repo_tool affected "${files[@]}")"
 if [ "$affected" = ALL ]; then
   echo "[cargo-affected] cargo $sub: every package"
-  exec cargo "$sub" --workspace "$@"
+  nv_cargo_exec "$sub" --workspace "$@"
 fi
 pkgs=()
 while IFS="$(printf '\t')" read -r name _; do
@@ -38,4 +38,4 @@ if [ "${#pkgs[@]}" -eq 0 ]; then
   exit 0
 fi
 printf '[cargo-affected] cargo %s: %d affected packages\n' "$sub" "$(( ${#pkgs[@]} / 2 ))"
-exec cargo "$sub" "${pkgs[@]}" "$@"
+nv_cargo_exec "$sub" "${pkgs[@]}" "$@"
