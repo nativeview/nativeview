@@ -28,7 +28,9 @@ public struct NotificationsShowcaseView: View {
             #endif
         }
         .clipped()
-        #if os(macOS)
+        #if os(iOS)
+        .scrollDismissesKeyboard(.interactively)
+        #elseif os(macOS)
         .frame(minWidth: 740, minHeight: 640)
         #endif
         .onAppear {
@@ -55,7 +57,7 @@ public struct NotificationsShowcaseView: View {
 
             #if os(iOS)
             VStack(alignment: .leading, spacing: 6) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 6)], alignment: .leading, spacing: 6) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 6)], alignment: .leading, spacing: 6) {
                     badge(
                         label: "Perm: \(permissionDisplayName(controller.permission))",
                         color: permissionColor(controller.permission)
@@ -150,6 +152,15 @@ public struct NotificationsShowcaseView: View {
 
     private var permissionSection: some View {
         GroupBox("Authorization") {
+            #if os(iOS)
+            VStack(alignment: .leading, spacing: 8) {
+                permissionButtons
+                Text("Delivered total: \(controller.deliveredCount)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 4)
+            #else
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     permissionButtons
@@ -166,10 +177,19 @@ public struct NotificationsShowcaseView: View {
                 }
             }
             .padding(.top, 4)
+            #endif
         }
     }
 
     private var permissionButtons: some View {
+        #if os(iOS)
+        LazyVGrid(columns: twoColumnGrid, spacing: 8) {
+            gridButton("Check Permission") { controller.checkPermission() }
+                .buttonStyle(.bordered)
+            gridButton("Request Permission") { controller.requestPermission() }
+                .buttonStyle(.borderedProminent)
+        }
+        #else
         HStack(spacing: 10) {
             Button("Check Permission") {
                 controller.checkPermission()
@@ -180,6 +200,7 @@ public struct NotificationsShowcaseView: View {
             }
             .buttonStyle(.borderedProminent)
         }
+        #endif
     }
 
     private var composerSection: some View {
@@ -187,7 +208,15 @@ public struct NotificationsShowcaseView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     TextField("ID (<= \(NotificationsPolicyLimits.maxIdBytes)B)", text: $controller.draftId)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
                     TextField("Tag (optional)", text: $controller.draftTag)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
                 }
                 .textFieldStyle(.roundedBorder)
 
@@ -291,19 +320,11 @@ public struct NotificationsShowcaseView: View {
                     Text("Presets:")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                    LazyVGrid(columns: twoColumnGrid, spacing: 6) {
                         ForEach(NotificationsPreset.all) { preset in
-                            Button {
-                                controller.sendPreset(preset)
-                            } label: {
-                                Text(preset.buttonLabel)
-                                    .font(.caption.weight(.medium))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            gridButton(preset.buttonLabel, caption: true) { controller.sendPreset(preset) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                         }
                     }
                 }
@@ -312,19 +333,11 @@ public struct NotificationsShowcaseView: View {
                     Text("C11 Validation Probes:")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                    LazyVGrid(columns: twoColumnGrid, spacing: 6) {
                         ForEach(InvalidPayloadCase.allCases) { probe in
-                            Button {
-                                controller.runInvalidPayloadProbe(probe)
-                            } label: {
-                                Text(probe.rawValue)
-                                    .font(.caption.weight(.medium))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            gridButton(probe.rawValue, caption: true) { controller.runInvalidPayloadProbe(probe) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                         }
                     }
                 }
@@ -361,6 +374,20 @@ public struct NotificationsShowcaseView: View {
     private var activeNotificationsSection: some View {
         GroupBox("Active & Scheduled Notifications") {
             VStack(alignment: .leading, spacing: 10) {
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Cancel by ID", text: $controller.cancelIdInput)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    LazyVGrid(columns: twoColumnGrid, spacing: 8) {
+                        gridButton("Cancel ID") { controller.cancelNotification(id: controller.cancelIdInput) }
+                            .buttonStyle(.bordered)
+                        gridButton("Cancel All", role: .destructive) { controller.cancelAll() }
+                            .buttonStyle(.bordered)
+                    }
+                }
+                #else
                 HStack(spacing: 8) {
                     TextField("Cancel by ID", text: $controller.cancelIdInput)
                         .textFieldStyle(.roundedBorder)
@@ -371,8 +398,22 @@ public struct NotificationsShowcaseView: View {
                         controller.cancelAll()
                     }
                 }
+                #endif
 
                 if !controller.pendingDelayedIds.isEmpty {
+                    #if os(iOS)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Scheduled:")
+                            .font(.caption.weight(.medium))
+                        LazyVGrid(columns: twoColumnGrid, spacing: 6) {
+                            ForEach(controller.pendingDelayedIds, id: \.self) { id in
+                                gridButton("Cancel \(id)") { controller.cancelNotification(id: id) }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    #else
                     HStack(spacing: 6) {
                         Text("Scheduled:")
                             .font(.caption.weight(.medium))
@@ -383,6 +424,7 @@ public struct NotificationsShowcaseView: View {
                             .controlSize(.small)
                         }
                     }
+                    #endif
                 }
 
                 if controller.activeNotifications.isEmpty {
@@ -393,33 +435,22 @@ public struct NotificationsShowcaseView: View {
                     ForEach(controller.activeNotifications) { item in
                         #if os(iOS)
                         VStack(alignment: .leading, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(item.title) [\(item.id)]")
-                                    .font(.callout.weight(.medium))
-                                Text(item.body)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                if !item.actionLabels.isEmpty {
-                                    Text("Actions: \(item.actionLabels.joined(separator: ", "))")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            HStack(spacing: 6) {
+                            notificationSummary(item)
+                            LazyVGrid(columns: twoColumnGrid, spacing: 6) {
                                 if controller.activeSimulatedHost != nil {
-                                    Button("Click") {
+                                    gridButton("Click") {
                                         controller.simulateAndPollEvent(id: item.id, kind: .clicked)
                                     }
                                     if !item.actionLabels.isEmpty {
-                                        Button("Action #0") {
+                                        gridButton("Action #0") {
                                             controller.simulateAndPollEvent(id: item.id, kind: .clicked, actionIndex: 0)
                                         }
                                     }
-                                    Button("Dismiss") {
+                                    gridButton("Dismiss") {
                                         controller.simulateAndPollEvent(id: item.id, kind: .dismissed)
                                     }
                                 }
-                                Button("Cancel", role: .destructive) {
+                                gridButton("Cancel", role: .destructive) {
                                     controller.cancelNotification(id: item.id)
                                 }
                             }
@@ -431,18 +462,7 @@ public struct NotificationsShowcaseView: View {
                         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                         #else
                         HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(item.title) [\(item.id)]")
-                                    .font(.callout.weight(.medium))
-                                Text(item.body)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                if !item.actionLabels.isEmpty {
-                                    Text("Actions: \(item.actionLabels.joined(separator: ", "))")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            notificationSummary(item)
                             Spacer()
                             if controller.activeSimulatedHost != nil {
                                 Button("Click") {
@@ -513,9 +533,47 @@ public struct NotificationsShowcaseView: View {
         }
     }
 
+    #if os(iOS)
+    private var twoColumnGrid: [GridItem] {
+        [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+    }
+
+    private func gridButton(
+        _ title: String,
+        role: ButtonRole? = nil,
+        caption: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(role: role, action: action) {
+            Text(title)
+                .font(caption ? .caption.weight(.medium) : nil)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity)
+        }
+    }
+    #endif
+
+    private func notificationSummary(_ item: DeliveredNotificationEntry) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(item.title) [\(item.id)]")
+                .font(.callout.weight(.medium))
+            Text(item.body)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !item.actionLabels.isEmpty {
+                Text("Actions: \(item.actionLabels.joined(separator: ", "))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private func badge(label: String, color: Color) -> some View {
         Text(label)
             .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(color.opacity(0.16), in: Capsule())

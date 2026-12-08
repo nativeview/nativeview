@@ -77,7 +77,7 @@ public func describeDirectError(_ error: Error) -> String {
     case .status(let code):
         switch code {
         case ModStatus.unsupported.rawValue:
-            return "Unsupported (\(code)): macOS UNUserNotificationCenter requires a bundled .app (switch to Simulated Driver to test delivery unbundled)."
+            return "Unsupported (\(code)): Apple UNUserNotificationCenter requires a bundled .app (switch to Simulated Driver to test delivery unbundled)."
         case ModStatus.permissionDenied.rawValue:
             return "Permission Denied (\(code))."
         case ModStatus.invalidArg.rawValue:
