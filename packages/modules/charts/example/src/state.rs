@@ -115,12 +115,12 @@ impl PalettePreset {
     }
 }
 
-/// Complete immutable snapshot of interactive charts showcase controls.
+/// Immutable snapshot of interactive `ChartSpec` controls (`palette` updates separately so
+/// palette switches never rebuild `ChartSpec`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChartParams {
     pub kind: ChartKind,
     pub y_scale: AxisScale,
-    pub palette: PalettePreset,
     pub revision: u32,
 }
 
@@ -129,7 +129,6 @@ impl Default for ChartParams {
         Self {
             kind: ChartKind::Line,
             y_scale: AxisScale::Linear,
-            palette: PalettePreset::Dark,
             revision: 0,
         }
     }

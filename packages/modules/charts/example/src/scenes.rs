@@ -17,7 +17,6 @@ pub const CHART_HEIGHT: f32 = 280.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpecMetrics {
     pub point_count: usize,
-    pub series_count: usize,
 }
 
 impl SpecMetrics {
@@ -26,17 +25,8 @@ impl SpecMetrics {
         let series_points: usize = spec.series.iter().map(|s| s.points.len()).sum();
         let treemap_tiles: usize = spec.treemap_groups.iter().map(|g| g.items.len()).sum();
         let heatmap_cells = spec.heatmap_cells.len();
-        let point_count = series_points + treemap_tiles + heatmap_cells;
-        let series_count = if !spec.series.is_empty() {
-            spec.series.len()
-        } else if !spec.treemap_groups.is_empty() {
-            spec.treemap_groups.len()
-        } else {
-            spec.y_labels.len()
-        };
         Self {
-            point_count,
-            series_count,
+            point_count: series_points + treemap_tiles + heatmap_cells,
         }
     }
 }
@@ -157,34 +147,32 @@ pub fn build_showcase_spec(params: &ChartParams) -> ChartSpec {
             ChartSpec::sparkline()
                 .series(ChartSeries::from_ys("FPS", ChartColorSlot::Series1, samples).area_fill(true))
         }
-        ChartKind::Treemap => ChartSpec::treemap()
-            .treemap_group(
-                ChartTreemapGroup::new("Core", ChartColorSlot::Series0).items(vec![
-                    ChartTreemapItem::new("store", perturb(120.0, rev, 1), ChartColorSlot::Series0)
-                        .detail("120 KB"),
-                    ChartTreemapItem::new("layout", perturb(92.0, rev, 2), ChartColorSlot::Series1)
-                        .detail("92 KB"),
-                    ChartTreemapItem::new("abi", perturb(58.0, rev, 3), ChartColorSlot::Series5)
-                        .detail("58 KB")
-                        .hatched(true),
-                ]),
-            )
-            .treemap_group(
-                ChartTreemapGroup::new("Backends", ChartColorSlot::Series2).items(vec![
-                    ChartTreemapItem::new("skia", perturb(145.0, rev, 4), ChartColorSlot::Series2)
-                        .detail("145 KB"),
-                    ChartTreemapItem::new("web", perturb(84.0, rev, 5), ChartColorSlot::Series3)
-                        .detail("84 KB"),
-                ]),
-            )
-            .treemap_group(
-                ChartTreemapGroup::new("Modules", ChartColorSlot::Series4).items(vec![
-                    ChartTreemapItem::new("charts", perturb(76.0, rev, 6), ChartColorSlot::Series4)
-                        .detail("76 KB"),
-                    ChartTreemapItem::new("gauge", perturb(38.0, rev, 7), ChartColorSlot::Series1)
-                        .detail("38 KB"),
-                ]),
-            ),
+        ChartKind::Treemap => {
+            let tile = |name: &str, base: f32, salt: usize, slot: ChartColorSlot| {
+                let w = perturb(base, rev, salt);
+                ChartTreemapItem::new(name, w, slot).detail(format!("{w:.0} KB"))
+            };
+            ChartSpec::treemap()
+                .treemap_group(
+                    ChartTreemapGroup::new("Core", ChartColorSlot::Series0).items(vec![
+                        tile("store", 120.0, 1, ChartColorSlot::Series0),
+                        tile("layout", 92.0, 2, ChartColorSlot::Series1),
+                        tile("abi", 58.0, 3, ChartColorSlot::Series5).hatched(true),
+                    ]),
+                )
+                .treemap_group(
+                    ChartTreemapGroup::new("Backends", ChartColorSlot::Series2).items(vec![
+                        tile("skia", 145.0, 4, ChartColorSlot::Series2),
+                        tile("web", 84.0, 5, ChartColorSlot::Series3),
+                    ]),
+                )
+                .treemap_group(
+                    ChartTreemapGroup::new("Modules", ChartColorSlot::Series4).items(vec![
+                        tile("charts", 76.0, 6, ChartColorSlot::Series4),
+                        tile("gauge", 38.0, 7, ChartColorSlot::Series1),
+                    ]),
+                )
+        }
         ChartKind::Heatmap => {
             let rows = ["Line", "Bar", "Tree", "Heat"];
             let cols = ["Skia", "Web", "Apple", "Qt", "GTK"];

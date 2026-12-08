@@ -8,7 +8,7 @@
 
 use nativeview_charts::ChartKind;
 use nativeview_charts_showcase::state::{
-    ALL_CHART_KINDS, PalettePreset, kind_label, kind_test_id,
+    ALL_CHART_KINDS, PalettePreset, kind_label, kind_test_id, kind_title,
 };
 use nativeview_charts_showcase::web_mount::start_charts_showcase;
 use wasm_bindgen::JsCast;
@@ -53,6 +53,11 @@ fn web_charts_showcase_renders_all_kinds_log10_palettes_and_data_updates_in_chro
         Some("line"),
         "initial chart kind should be line"
     );
+    assert_eq!(
+        host.get_attribute("aria-label").as_deref(),
+        Some(kind_title(ChartKind::Line)),
+        "host aria-label must reflect dynamic Chart::aria_label"
+    );
 
     let svg = host
         .query_selector("svg")
@@ -95,6 +100,47 @@ fn web_charts_showcase_renders_all_kinds_log10_palettes_and_data_updates_in_chro
             "expected data-nv-chart-kind={}",
             kind.as_str()
         );
+        assert_eq!(
+            host.get_attribute("aria-label").as_deref(),
+            Some(kind_title(kind)),
+            "host aria-label must track Chart::aria_label for `{}`",
+            kind_label(kind)
+        );
+        let scale_badge_text = container
+            .query_selector("[data-testid='badge-scale']")
+            .expect("query badge-scale")
+            .expect("badge-scale")
+            .text_content()
+            .unwrap_or_default();
+        let toggle_scale_btn = container
+            .query_selector("[data-testid='toggle-scale-btn']")
+            .expect("query toggle-scale-btn")
+            .expect("toggle-scale-btn");
+        if kind.is_cartesian() {
+            assert!(
+                scale_badge_text.contains("Linear") || scale_badge_text.contains("Log10"),
+                "Cartesian `{}` should show active scale, got `{scale_badge_text}`",
+                kind_label(kind)
+            );
+            assert!(
+                !toggle_scale_btn.has_attribute("disabled"),
+                "toggle-scale-btn must be enabled for Cartesian `{}`",
+                kind_label(kind)
+            );
+        } else {
+            assert_eq!(
+                scale_badge_text.trim(),
+                "Scale: N/A",
+                "non-Cartesian `{}` must display Scale: N/A",
+                kind_label(kind)
+            );
+            assert!(
+                toggle_scale_btn.has_attribute("disabled")
+                    || toggle_scale_btn.get_attribute("aria-disabled").as_deref() == Some("true"),
+                "toggle-scale-btn must be disabled for non-Cartesian `{}`",
+                kind_label(kind)
+            );
+        }
         let cur_svg = host
             .query_selector("svg")
             .expect("query svg")

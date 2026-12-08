@@ -11,7 +11,7 @@ use nativeview_ui::{
     AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
     ThemeProvider, use_theme,
 };
-use nativeview_view::{AnyView, AriaProps, View, component, table_effect, view};
+use nativeview_view::{AnyView, View, component, table_effect, view};
 
 use crate::scenes::{CHART_HEIGHT, CHART_WIDTH, SpecMetrics, build_showcase_spec};
 use crate::state::{
@@ -32,7 +32,6 @@ pub fn ShowcaseApp() -> impl View {
         let params = ChartParams {
             kind: kind.get(),
             y_scale: y_scale.get(),
-            palette: PalettePreset::Dark,
             revision: revision.get(),
         };
         build_showcase_spec(&params)
@@ -161,9 +160,15 @@ pub fn ShowcaseApp() -> impl View {
                         Badge(
                             test_id: "badge-scale",
                             variant: BadgeVariant::Neutral,
-                            label: move || match y_scale.get() {
-                                AxisScale::Linear => "Scale: Linear".to_owned(),
-                                AxisScale::Log10 => "Scale: Log10".to_owned(),
+                            label: move || {
+                                if !kind.get().is_cartesian() {
+                                    "Scale: N/A".to_owned()
+                                } else {
+                                    match y_scale.get() {
+                                        AxisScale::Linear => "Scale: Linear".to_owned(),
+                                        AxisScale::Log10 => "Scale: Log10".to_owned(),
+                                    }
+                                }
                             },
                         )
                         Badge(
@@ -199,7 +204,6 @@ pub fn ShowcaseApp() -> impl View {
                 ) {
                     Node(
                         test_id: "showcase-chart",
-                        aria: AriaProps::new().label("Interactive chart showcase"),
                         with: (spec_modifier, palette_modifier),
                         style: TypedStyle::new()
                             .width_px(CHART_WIDTH)
@@ -234,14 +238,18 @@ pub fn ShowcaseApp() -> impl View {
                         Button(
                             test_id: "toggle-scale-btn",
                             size: ButtonSize::Sm,
+                            disabled: move || !kind.get().is_cartesian(),
                             variant: move || {
-                                if y_scale.get() == AxisScale::Log10 {
+                                if kind.get().is_cartesian() && y_scale.get() == AxisScale::Log10 {
                                     ButtonVariant::Primary
                                 } else {
                                     ButtonVariant::Outline
                                 }
                             },
                             on_press: move |()| {
+                                if !kind.peek().is_cartesian() {
+                                    return;
+                                }
                                 let next = match y_scale.peek() {
                                     AxisScale::Linear => AxisScale::Log10,
                                     AxisScale::Log10 => AxisScale::Linear,
@@ -249,9 +257,15 @@ pub fn ShowcaseApp() -> impl View {
                                 y_scale.set(next);
                             },
                         ) {
-                            Text(move || match y_scale.get() {
-                                AxisScale::Linear => "Y-Axis: Linear",
-                                AxisScale::Log10 => "Y-Axis: Log10",
+                            Text(move || {
+                                if !kind.get().is_cartesian() {
+                                    "Y-Axis: N/A"
+                                } else {
+                                    match y_scale.get() {
+                                        AxisScale::Linear => "Y-Axis: Linear",
+                                        AxisScale::Log10 => "Y-Axis: Log10",
+                                    }
+                                }
                             })
                         }
                         Button(

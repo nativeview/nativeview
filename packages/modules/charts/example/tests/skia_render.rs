@@ -41,10 +41,21 @@ fn every_chart_kind_validates_flat_words_across_scales_and_revisions() {
                 let spec = build_showcase_spec(&ChartParams {
                     kind,
                     y_scale,
-                    palette: PalettePreset::Dark,
                     revision,
                 });
                 assert_eq!(spec.kind, kind);
+                if kind == ChartKind::Treemap {
+                    for group in &spec.treemap_groups {
+                        for item in &group.items {
+                            assert_eq!(
+                                item.detail,
+                                format!("{:.0} KB", item.weight),
+                                "treemap tile `{}` detail must match weight at rev {revision}",
+                                item.label
+                            );
+                        }
+                    }
+                }
                 let metrics = SpecMetrics::of(&spec);
                 assert!(
                     metrics.point_count >= 5,
