@@ -97,9 +97,21 @@ class ShowcaseActivity : Activity() {
             Configuration.UI_MODE_NIGHT_YES
         palette = if (isDark) ShowcasePalette.Dark else ShowcasePalette.Light
 
-        val extraId = intent?.getIntExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_ID, 0) ?: 0
-        val extraKey = intent?.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_KEY)?.takeIf { it.isNotEmpty() }
-        val extraTitle = intent?.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_TITLE)?.takeIf { it.isNotEmpty() }
+        val extraId = try {
+            intent?.getIntExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_ID, 0) ?: 0
+        } catch (_: RuntimeException) {
+            0
+        }
+        val extraKey = try {
+            intent?.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_KEY)?.takeIf { it.isNotEmpty() }
+        } catch (_: RuntimeException) {
+            null
+        }
+        val extraTitle = try {
+            intent?.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_TITLE)?.takeIf { it.isNotEmpty() }
+        } catch (_: RuntimeException) {
+            null
+        }
         if (extraId > 0) {
             launchedSurfaceId = extraId
             launchedSurfaceKey = extraKey

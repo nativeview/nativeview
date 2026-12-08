@@ -76,11 +76,18 @@ class ShowcaseModel(
         reload("Loaded")
     }
 
-    fun switchNamespace(newNamespace: String) {
-        namespace = newNamespace
-        lastReadBytes = null
-        lastReadKey = null
-        reload("Namespace -> $newNamespace")
+    fun switchNamespace(newNamespace: String): Boolean {
+        return try {
+            StorageCodec.validateNamespace(newNamespace)
+            namespace = newNamespace
+            lastReadBytes = null
+            lastReadKey = null
+            reload("Namespace -> $newNamespace")
+            true
+        } catch (e: WireCodec.DirectException) {
+            recordDirectError("Switch Namespace", e)
+            false
+        }
     }
 
     fun applyPrefixFilter(filter: String) {

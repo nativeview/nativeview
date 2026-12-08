@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import NativeViewHost
@@ -253,5 +254,93 @@ final class AppleStorageHostTests: XCTestCase {
         XCTAssertNil(try reopened.get(namespace: ns, key: insertedKey))
         XCTAssertNil(try reopened.get(namespace: ns, key: failingKey))
         XCTAssertEqual(try reopened.listKeys(namespace: ns).count, 2)
+    }
+
+    func testFileStorageHostHashCollisionChainProbeDeleteShiftAndBatchRollback() throws {
+        func makeRecordData(key: [UInt8], value: [UInt8]) -> Data {
+            var bytes: [UInt8] = [0x4E, 0x56, 0x4B, 0x56, 0x01] // "NVKV" v1
+            let kl = UInt32(key.count)
+            let vl = UInt32(value.count)
+            bytes.append(contentsOf: [
+                UInt8(kl & 0xFF), UInt8((kl >> 8) & 0xFF), UInt8((kl >> 16) & 0xFF), UInt8((kl >> 24) & 0xFF),
+                UInt8(vl & 0xFF), UInt8((vl >> 8) & 0xFF), UInt8((vl >> 16) & 0xFF), UInt8((vl >> 24) & 0xFF),
+            ])
+            bytes.append(contentsOf: key)
+            bytes.append(contentsOf: value)
+            return Data(bytes)
+        }
+
+        let dir = makeTempDir()
+        let host = AppleFileStorageHost(rootDirectory: dir)
+        let ns = "collision_ns"
+        let nsDir = dir.appendingPathComponent(ns, isDirectory: true)
+        try FileManager.default.createDirectory(at: nsDir, withIntermediateDirectories: true)
+
+        let keyA = Array("colliding_slot0".utf8)
+        let valA = Array("val_slot0".utf8)
+        let keyB = Array("colliding_slot1_probe".utf8)
+        let valB = Array("val_slot1".utf8)
+        let keyC = Array("colliding_slot2_tail".utf8)
+        let valC = Array("val_slot2".utf8)
+
+        let hashB = StorageKeyCodec.encodeHex(Array(SHA256.hash(data: keyB)))
+        let slot0URL = nsDir.appendingPathComponent("\(hashB).rec")
+        let slot1URL = nsDir.appendingPathComponent("\(hashB)_1.rec")
+        let slot2URL = nsDir.appendingPathComponent("\(hashB)_2.rec")
+
+        // 1. Seed slot 0 at <sha256(keyB)>.rec with keyA, then put(keyB) -> probes into _1.rec.
+        try makeRecordData(key: keyA, value: valA).write(to: slot0URL, options: .atomic)
+        try host.put(namespace: ns, key: keyB, value: valB)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: slot1URL.path), "expected keyB to probe into _1.rec")
+        XCTAssertEqual(try host.get(namespace: ns, key: keyB), valB)
+
+        // Seed slot 2 at <sha256(keyB)>_2.rec with keyC so the collision chain has 3 dense slots.
+        try makeRecordData(key: keyC, value: valC).write(to: slot2URL, options: .atomic)
+
+        // 2. Collision batch rollback: overwrite + delete keyB in the collision chain, then fail on op 2.
+        let failingKey = Array("trigger_rollback".utf8)
+        host.onBeforeBatchMutation = { opIndex, _ in
+            if opIndex == 2 {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
+            }
+        }
+        XCTAssertThrowsError(try host.commitBatch(namespace: ns, ops: [
+            .put(key: keyB, value: Array("mutated_b".utf8)),
+            .delete(key: keyB),
+            .put(key: failingKey, value: Array("never".utf8)),
+        ])) { err in
+            XCTAssertEqual(err as? DirectError, .status(ModStatus.ioError.rawValue))
+        }
+        host.onBeforeBatchMutation = nil
+
+        // Rollback must restore all 3 slots intact with original keyB value.
+        XCTAssertEqual(try host.get(namespace: ns, key: keyB), valB)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: slot0URL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: slot1URL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: slot2URL.path))
+
+        // 3. Tail-shift delete on keyB (slot 1) shifts slot 2 (keyC) into _1.rec and removes _2.rec.
+        XCTAssertTrue(try host.delete(namespace: ns, key: keyB))
+        XCTAssertNil(try host.get(namespace: ns, key: keyB))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: slot0URL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: slot1URL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: slot2URL.path))
+
+        let remaining = try host.scanPrefix(namespace: ns, prefix: Array("colliding_".utf8), limit: 16)
+        XCTAssertEqual(remaining, [
+            StorageEntry(key: keyA, value: valA),
+            StorageEntry(key: keyC, value: valC),
+        ])
+
+        // 4. Corrupt header lengths (0xFFFF_FFFF) throw ModStatus.codec without trapping.
+        let corruptKey = Array("corrupt_len_key".utf8)
+        let corruptHash = StorageKeyCodec.encodeHex(Array(SHA256.hash(data: corruptKey)))
+        let corruptURL = nsDir.appendingPathComponent("\(corruptHash).rec")
+        let corruptBytes: [UInt8] = [0x4E, 0x56, 0x4B, 0x56, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+        try Data(corruptBytes).write(to: corruptURL, options: .atomic)
+        XCTAssertThrowsError(try host.get(namespace: ns, key: corruptKey)) { err in
+            XCTAssertEqual(err as? DirectError, .status(ModStatus.codec.rawValue))
+        }
     }
 }

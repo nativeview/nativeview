@@ -162,6 +162,8 @@ class AndroidStorageHostTest {
             "v1:QQ==QQ==",   // mid-string pad
             "v1:QQ-_",       // base64url chars
             "v1:QQ@!",       // illegal chars
+            "v1:QR==",       // non-zero trailing pad bits (padCount=2, sextet 17 & 0x0F != 0)
+            "v1:QUJ=",       // non-zero trailing pad bits (padCount=1, sextet 9 & 0x03 != 0)
         )
         for (bad in badEnvelopes) {
             try {

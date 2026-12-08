@@ -162,16 +162,32 @@ object StorageCodec {
             else -> 1
         }
         val dataEnd = len - padCount
+        var lastSextet = 0
         for (i in 0 until dataEnd) {
-            val ch = b64[i]
-            val valid = (ch in 'A'..'Z') || (ch in 'a'..'z') || (ch in '0'..'9') || ch == '+' || ch == '/'
-            if (!valid) {
+            val sextet = decodeBase64Sextet(b64[i])
+            if (sextet < 0) {
                 throw WireCodec.DirectException(
                     WireCodec.ModStatus.CODEC.code,
                     "invalid RFC 4648 base64 character at index $i",
                 )
             }
+            lastSextet = sextet
         }
+        if ((padCount == 2 && (lastSextet and 0x0F) != 0) || (padCount == 1 && (lastSextet and 0x03) != 0)) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.CODEC.code,
+                "non-canonical RFC 4648 base64 trailing pad bits",
+            )
+        }
+    }
+
+    private fun decodeBase64Sextet(ch: Char): Int = when (ch) {
+        in 'A'..'Z' -> ch.code - 'A'.code
+        in 'a'..'z' -> ch.code - 'a'.code + 26
+        in '0'..'9' -> ch.code - '0'.code + 52
+        '+' -> 62
+        '/' -> 63
+        else -> -1
     }
 
     fun encodeHex(bytes: ByteArray): String {

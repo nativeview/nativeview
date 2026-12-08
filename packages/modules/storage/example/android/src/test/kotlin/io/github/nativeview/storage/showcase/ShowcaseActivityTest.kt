@@ -347,4 +347,31 @@ class ShowcaseActivityTest {
             controller.destroy()
         }
     }
+
+    @Test
+    fun switchNamespaceValidatesBeforeMutatingState() {
+        val (controller, _) = launchIsolated()
+        val activity = controller.get()
+        try {
+            val initialNs = activity.model.namespace
+            assertEquals(ShowcasePresets.DEFAULT_NAMESPACE, initialNs)
+            click(activity, ShowcaseActivity.TAG_BTN_SAVE_THEME)
+            assertEquals(1, activity.model.keyCount)
+
+            for (badNs in listOf("", ".", "..", "bad..ns", "bad/ns", "CON")) {
+                assertFalse("invalid namespace '$badNs' must be rejected", activity.model.switchNamespace(badNs))
+                assertEquals(initialNs, activity.model.namespace)
+                assertEquals(WireCodec.ModStatus.INVALID_ARG.code, activity.model.lastErrorStatus)
+                assertEquals(1, activity.model.keyCount)
+            }
+
+            // Valid namespace still switches cleanly and clears error.
+            assertTrue(activity.model.switchNamespace(ShowcasePresets.SECONDARY_NAMESPACE))
+            assertEquals(ShowcasePresets.SECONDARY_NAMESPACE, activity.model.namespace)
+            assertNull(activity.model.lastError)
+        } finally {
+            activity.model.clearAllForTeardown()
+            controller.destroy()
+        }
+    }
 }

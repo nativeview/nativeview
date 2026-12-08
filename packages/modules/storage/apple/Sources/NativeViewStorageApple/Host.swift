@@ -517,8 +517,11 @@ public final class AppleFileStorageHost: StorageStore, @unchecked Sendable {
         else {
             throw DirectError.status(ModStatus.codec.rawValue)
         }
-        let keyLen = Int(readU32LE(bytes, offset: 5))
-        let valLen = Int(readU32LE(bytes, offset: 9))
+        guard let keyLen = Int(exactly: readU32LE(bytes, offset: 5)),
+              let valLen = Int(exactly: readU32LE(bytes, offset: 9))
+        else {
+            throw DirectError.status(ModStatus.codec.rawValue)
+        }
         guard keyLen >= 1,
               keyLen <= StorageLimits.maxKeyLength,
               valLen >= 0,

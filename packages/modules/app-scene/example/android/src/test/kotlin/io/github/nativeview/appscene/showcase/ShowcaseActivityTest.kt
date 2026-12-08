@@ -484,4 +484,59 @@ class ShowcaseActivityTest {
         assertEquals(WireCodec.ModStatus.INVALID_ARG.code, activity.controller.lastErrorStatus)
         assertEquals(beforeBounds, activity.controller.surfaces.first { it.id == pid }.bounds)
     }
+
+    @Test
+    fun malformedIntentExtrasFallBackSafelyWithoutCrashing() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val throwingIntent = object : Intent(app, ShowcaseActivity::class.java) {
+            override fun getIntExtra(name: String?, defaultValue: Int): Int {
+                throw android.os.BadParcelableException("corrupt parcelable extra")
+            }
+
+            override fun getStringExtra(name: String?): String? {
+                throw android.os.BadParcelableException("corrupt parcelable extra")
+            }
+        }
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java, throwingIntent).setup()
+        val activity = controller.get()
+        try {
+            assertNull(activity.launchedSurfaceId)
+            assertNull(activity.launchedSurfaceKey)
+            assertNull(activity.launchedSurfaceTitle)
+            val heading = (findByDesc(activity, ShowcaseActivity.TAG_HEADING) as TextView).text.toString()
+            assertEquals("NV App Scene Showcase", heading)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun gracefulCloseUpdatesLastOperationForVetoedAndManualRespondModes() {
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val pid = activity.controller.openPrimary()!!
+
+            // 1. autoRespondCloseRequests = true, vetoCloseRequests = true -> "Vetoed close for #<id>".
+            activity.controller.autoRespondCloseRequests = true
+            activity.controller.vetoCloseRequests = true
+            assertTrue(activity.controller.closeSurface(pid, force = false))
+            assertEquals("Vetoed close for #$pid", activity.controller.lastOperation)
+            assertTrue(activity.controller.surfaces.any { it.id == pid })
+            assertFalse(activity.controller.surfaces.first { it.id == pid }.closePending)
+
+            // 2. autoRespondCloseRequests = false -> "Close requested for #<id>" and closePending stays true.
+            activity.controller.autoRespondCloseRequests = false
+            assertTrue(activity.controller.closeSurface(pid, force = false))
+            assertEquals("Close requested for #$pid", activity.controller.lastOperation)
+            assertTrue(activity.controller.surfaces.first { it.id == pid }.closePending)
+
+            // Explicit allow completes the pending close.
+            assertTrue(activity.controller.respondCloseRequest(pid, allow = true))
+            assertEquals("Allowed close for #$pid", activity.controller.lastOperation)
+            assertFalse(activity.controller.surfaces.any { it.id == pid })
+        } finally {
+            controller.destroy()
+        }
+    }
 }
