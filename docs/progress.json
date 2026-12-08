@@ -357,6 +357,15 @@
         ]
       },
       {
+        "id": "math",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Opt-in pure-Rust zero-WebView LaTeX math add-on (bounded recursive-descent TeX parser with graceful error recovery, Unicode Greek/operator/blackboard-bold symbols, natural spoken-text screen-reader label generator, deterministic TeX 2D box layout and XML-escaped vector SVG emitter, declarative NativeView MathView component behind default view feature, wasm32-unknown-unknown clean, CountingAlloc guards, and Criterion benches).",
+        "gaps": [
+          "Visual glyph metrics use portable proportional heuristics rather than embedded OpenType MATH table shaping."
+        ]
+      },
+      {
         "id": "mdx",
         "level": "L3",
         "disposition": "keep",

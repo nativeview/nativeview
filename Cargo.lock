@@ -4613,6 +4613,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-math"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-mdx"
 version = "0.1.0-rc.1"
 dependencies = [
