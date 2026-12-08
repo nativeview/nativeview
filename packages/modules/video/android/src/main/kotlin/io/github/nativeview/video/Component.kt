@@ -56,6 +56,7 @@ class VideoPlayerContainerView internal constructor(
     private var attachingSessionId: Int = 0
     private var attachGeneration: Long = 0L
     private var holderCallbackRegistered: Boolean = false
+    private var destroyingSurface: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     internal fun currentAttachGeneration(): Long = attachGeneration
@@ -94,12 +95,17 @@ class VideoPlayerContainerView internal constructor(
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
-            if (activeHolder === holder) {
-                activeHolder = null
-            }
-            val sid = boundSessionId
-            if (sid != 0 && attachedToHost) {
-                host.updateSessionSurfaceHolder(sid, this@VideoPlayerContainerView, null)
+            destroyingSurface = true
+            try {
+                if (activeHolder === holder) {
+                    activeHolder = null
+                }
+                val sid = boundSessionId
+                if (sid != 0 && attachedToHost) {
+                    host.updateSessionSurfaceHolder(sid, this@VideoPlayerContainerView, null)
+                }
+            } finally {
+                destroyingSurface = false
             }
         }
     }
@@ -116,11 +122,17 @@ class VideoPlayerContainerView internal constructor(
 
     private fun ensureHolderCallbackRegistered() {
         if (!holderCallbackRegistered) {
-            surfaceView.holder.addCallback(holderCallback)
+            val holder = surfaceView.holder
+            holder.addCallback(holderCallback)
             holderCallbackRegistered = true
-        }
-        if (activeHolder == null && surfaceView.holder.surface?.isValid == true) {
-            activeHolder = surfaceView.holder
+            if (
+                activeHolder == null &&
+                !destroyingSurface &&
+                !holder.isCreating &&
+                holder.surface?.isValid == true
+            ) {
+                activeHolder = holder
+            }
         }
     }
 

@@ -468,4 +468,127 @@ class ComponentTest {
             texture.release()
         }
     }
+
+    @Test
+    fun reentrantBindDuringSurfaceDestroyedDoesNotResurrectDyingSurface() {
+        val context = RuntimeEnvironment.getApplication()
+        val localBackends = ArrayList<FakeMediaBackend>()
+        var onPaused: ((Int) -> Unit)? = null
+        val reentrantSink = object : VideoEventSink {
+            override fun emitReady(surfaceToken: Long, sessionId: Int, durationMs: Long, width: Int, height: Int) {}
+            override fun emitStateChanged(surfaceToken: Long, sessionId: Int, state: VideoPlaybackState) {
+                if (state == VideoPlaybackState.Paused) {
+                    onPaused?.invoke(sessionId)
+                }
+            }
+            override fun emitProgress(surfaceToken: Long, sessionId: Int, positionMs: Long, durationMs: Long, bufferedMs: Long) {}
+            override fun emitEnded(surfaceToken: Long, sessionId: Int) {}
+            override fun emitError(surfaceToken: Long, sessionId: Int, code: Int, message: String) {}
+        }
+        val localHost = AndroidVideoHost(
+            context = context,
+            mediaFactory = { FakeMediaBackend().also { localBackends.add(it) } },
+            eventSink = reentrantSink,
+            progressHandler = Handler(Looper.getMainLooper()),
+        )
+
+        val surfaceToken = 19L or (1L shl 32)
+        val sid1 = localHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/dying1.mp4", autoplay = true, allowBackgroundAudio = false, volume = 1.0f),
+        )
+        val sid2 = localHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/dying2.mp4", autoplay = true, allowBackgroundAudio = false, volume = 1.0f),
+        )
+        val sid3 = localHost.createSession(
+            surfaceToken,
+            VideoPlayerConfig(sourceUri = "https://example.com/dying3.mp4", autoplay = true, allowBackgroundAudio = false, volume = 1.0f),
+        )
+        localBackends[0].triggerPrepared(15_000L, 1280, 720)
+        localBackends[1].triggerPrepared(15_000L, 1280, 720)
+        localBackends[2].triggerPrepared(15_000L, 1280, 720)
+
+        val texture = SurfaceTexture(0)
+        val dyingSurface = Surface(texture)
+        try {
+            val validHolder = object : SurfaceHolder {
+                val callbacks = ArrayList<SurfaceHolder.Callback>()
+                override fun addCallback(callback: SurfaceHolder.Callback) {
+                    callbacks.add(callback)
+                }
+                override fun removeCallback(callback: SurfaceHolder.Callback) {
+                    callbacks.remove(callback)
+                }
+                override fun isCreating(): Boolean = false
+                @Deprecated("Deprecated in Java")
+                override fun setType(type: Int) {}
+                override fun setFixedSize(width: Int, height: Int) {}
+                override fun setSizeFromLayout() {}
+                override fun setFormat(format: Int) {}
+                override fun setKeepScreenOn(screenOn: Boolean) {}
+                override fun lockCanvas(): android.graphics.Canvas? = null
+                override fun lockCanvas(dirty: android.graphics.Rect?): android.graphics.Canvas? = null
+                override fun unlockCanvasAndPost(canvas: android.graphics.Canvas?) {}
+                override fun getSurfaceFrame(): android.graphics.Rect = android.graphics.Rect()
+                override fun getSurface(): Surface = dyingSurface
+            }
+            val customSurfaceView = object : SurfaceView(context) {
+                override fun getHolder(): SurfaceHolder = validHolder
+            }
+
+            val container = VideoPlayerContainerView(context, localHost, customSurfaceView)
+            container.bind(sid1)
+            assertSame(validHolder, localBackends[0].displayHolder)
+            assertEquals(VideoPlaybackState.Playing, localHost.playbackState(surfaceToken, sid1).state)
+
+            // Case 1: Re-entrant `bind(sid2)` from the synchronous `Paused` callback during `surfaceDestroyed`.
+            // Per Android's SurfaceHolder contract, `dyingSurface.isValid` is still true during `surfaceDestroyed`.
+            var reentrantBindCount = 0
+            onPaused = { pausedSid ->
+                if (pausedSid == sid1) {
+                    reentrantBindCount++
+                    container.bind(sid2)
+                }
+            }
+            for (cb in validHolder.callbacks.toList()) cb.surfaceDestroyed(validHolder)
+
+            assertEquals(1, reentrantBindCount)
+            assertEquals(sid2, container.boundSessionId)
+            assertNull(localBackends[0].displayHolder)
+            assertNull(localBackends[1].displayHolder)
+            assertEquals(0, localBackends[1].displayHistory.count { it != null })
+
+            // Deliver a fresh surfaceCreated -> sid2 now attaches cleanly and resumes.
+            for (cb in validHolder.callbacks.toList()) cb.surfaceCreated(validHolder)
+            assertSame(validHolder, localBackends[1].displayHolder)
+            localHost.play(surfaceToken, sid2)
+            assertEquals(VideoPlaybackState.Playing, localHost.playbackState(surfaceToken, sid2).state)
+
+            // Case 2: Re-entrant `detachAndCleanup()` + `bind(sid3)` during `surfaceDestroyed`
+            // (resets holderCallbackRegistered=false while still inside surfaceDestroyed).
+            onPaused = { pausedSid ->
+                if (pausedSid == sid2) {
+                    reentrantBindCount++
+                    container.detachAndCleanup()
+                    container.bind(sid3)
+                }
+            }
+            for (cb in validHolder.callbacks.toList()) cb.surfaceDestroyed(validHolder)
+
+            assertEquals(2, reentrantBindCount)
+            assertEquals(sid3, container.boundSessionId)
+            assertNull(localBackends[1].displayHolder)
+            assertNull(localBackends[2].displayHolder)
+            assertEquals(0, localBackends[2].displayHistory.count { it != null })
+
+            // Subsequent surfaceCreated attaches sid3 to the new surface cleanly.
+            for (cb in validHolder.callbacks.toList()) cb.surfaceCreated(validHolder)
+            assertSame(validHolder, localBackends[2].displayHolder)
+        } finally {
+            localHost.close()
+            dyingSurface.release()
+            texture.release()
+        }
+    }
 }
